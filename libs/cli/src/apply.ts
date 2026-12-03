@@ -18,6 +18,7 @@ import {
   readMigrationFile,
 } from "./lock.ts";
 import type { SchemaLock } from "./lock.ts";
+import { replayOptions } from "./replay.ts";
 
 export class ApplicationError extends Data.TaggedError("ApplicationError")<{
   readonly message: string;
@@ -191,6 +192,7 @@ export const adoptGenerated = (
   target: string,
   directory: string,
   id: number,
+  replayDatabase?: string,
 ) =>
   withMigrationDirectoryLock(
     directory,
@@ -214,6 +216,7 @@ export const adoptGenerated = (
         files.filter((file) => file.id <= id),
         (actual, expected) => verifySchema(actual, expected, `schema at migration ${id}`),
         id === lock.lastMigrationId ? lock.database : undefined,
+        replayOptions(lock, replayDatabase),
       );
     }),
   );

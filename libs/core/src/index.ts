@@ -13,6 +13,7 @@ export type {
   MigrationExecutor,
   MigrationRun,
   MigrationSource,
+  ReplayOptions,
 } from "./executor.ts";
 export { continuesRun, formatExtractOmissions, migrationRun, nextMigration } from "./executor.ts";
 

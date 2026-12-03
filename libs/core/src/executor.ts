@@ -1,6 +1,6 @@
 import type { Effect } from "effect";
 
-import type { DatabaseSchema } from "./model.ts";
+import type { DatabaseExternals, DatabaseSchema } from "./model.ts";
 
 export interface MigrationSource {
   /** A root baseline records the original prefix tip as the logical checkpoint. */
@@ -19,6 +19,13 @@ export interface ExecutionResult {
   readonly appliedIds: readonly number[];
   readonly lastAppliedId: number;
   readonly rolledBackId?: number;
+}
+
+export interface ReplayOptions {
+  /** External declarations of the generation lock, created as stand-ins before replay (ADR 0024). */
+  readonly externals?: DatabaseExternals;
+  /** A database to replay in instead of the driver's default; nothing is kept in it. */
+  readonly replayDatabase?: string;
 }
 
 export interface ExtractOptions {
@@ -80,6 +87,7 @@ export interface MigrationExecutor<E extends Error = Error, R = never> {
     prefix: readonly MigrationSource[],
     verifySchema: (actual: DatabaseSchema, expected: DatabaseSchema) => Effect.Effect<void, V, RV>,
     desired?: DatabaseSchema,
+    options?: ReplayOptions,
   ) => Effect.Effect<void, E | V, R | RV>;
   readonly apply: <V extends Error, RV>(
     target: string,
@@ -96,7 +104,10 @@ export interface MigrationExecutor<E extends Error = Error, R = never> {
   ) => Effect.Effect<ExecutionResult, E | V, R | RV>;
   readonly checkpoint: (target: string) => Effect.Effect<MigrationCheckpoint, E, R>;
   /** Replay a verified prefix on an empty database and render its state as one SQL migration. */
-  readonly compact?: (migrations: readonly MigrationSource[]) => Effect.Effect<string, E, R>;
+  readonly compact?: (
+    migrations: readonly MigrationSource[],
+    options?: ReplayOptions,
+  ) => Effect.Effect<string, E, R>;
   /** Equal to the `Dialect.name` that produced the lock. Core and the CLI compare it only for equality. */
   readonly dialect: string;
   /** Schema-only SQL in parts, with the objects the driver left out. */

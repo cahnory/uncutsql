@@ -243,6 +243,18 @@ Executors share the dialect-neutral checks of a migration run:
 
 Error messages and everything that touches the database stay in the executor.
 
+### Replay
+
+Decided by [ADR 0032](../../docs/adr/0032-postgresql-adopt.md) Decision 1.
+
+- `adopt(target, prefix, verifySchema, desired?, options?)` and `compact(migrations, options?)` take
+  an optional `ReplayOptions`.
+- `externals` are the external declarations of the generation lock, to create as stand-ins before
+  replay. `replayDatabase` is a database to replay in instead of the driver's default; nothing is
+  kept in it. It can carry credentials.
+- Not breaking: existing callers and implementers compile unchanged. SQLite, libSQL and D1 ignore
+  the options.
+
 ### Extract
 
 Decided by [ADR 0031](../../docs/adr/0031-postgresql-extract.md) Decision 2.

@@ -29,6 +29,13 @@ const migrationNumber = Argument.String("N").pipe(
   Argument.withSchema(Schema.Int),
 );
 
+const replayDatabase = Flag.String("replay-database").pipe(
+  Flag.withDescription(
+    "Replay migrations in this empty database, for drivers that replay in a database.",
+  ),
+  Flag.withDefault(undefined),
+);
+
 const migrationContext = (outputDirectory: string | undefined) =>
   Effect.gen(function* () {
     const config = yield* resolveConfig(yield* root, process.cwd());
@@ -77,11 +84,11 @@ export const down = Command.make("down", executionInputs, execute("down")).pipe(
 
 export const adopt = Command.make(
   "adopt",
-  { databaseTarget, migrationNumber, outputDirectory },
-  ({ databaseTarget, migrationNumber, outputDirectory }) =>
+  { databaseTarget, migrationNumber, outputDirectory, replayDatabase },
+  ({ databaseTarget, migrationNumber, outputDirectory, replayDatabase }) =>
     Effect.gen(function* () {
       const { directory, driver } = yield* migrationContext(outputDirectory);
-      yield* adoptGenerated(driver, databaseTarget, directory, migrationNumber);
+      yield* adoptGenerated(driver, databaseTarget, directory, migrationNumber, replayDatabase);
       yield* Console.log(`Initialized database history through migration ${migrationNumber}.`);
     }),
 ).pipe(
@@ -96,13 +103,14 @@ export const compact = Command.make(
   {
     migrationNumber,
     outputDirectory,
+    replayDatabase,
     yes: Flag.Boolean("yes").pipe(
       Flag.withoutNegation,
       Flag.withDescription("Confirm deletion of the superseded migration files."),
       Flag.withDefault(false),
     ),
   },
-  ({ migrationNumber, outputDirectory, yes }) =>
+  ({ migrationNumber, outputDirectory, replayDatabase, yes }) =>
     Effect.gen(function* () {
       const { directory, driver } = yield* migrationContext(outputDirectory);
       yield* reportCommand(
@@ -113,6 +121,7 @@ export const compact = Command.make(
             directory,
             migrationNumber,
             yes ? () => Effect.succeed(true) : confirmCompaction,
+            replayDatabase,
           ),
           (done) =>
             done ? `Compacted migrations 1 through ${migrationNumber}.` : "Compaction cancelled.",

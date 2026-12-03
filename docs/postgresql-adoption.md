@@ -1570,3 +1570,13 @@ No coverage change: corpus acceptance stays 1 of 15 (6.7%).
 - Slices: PGA-13-2 rendering on a session, -3 the `compact` operation with the restore check, -4 closure through the CLI.
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-12-2 — Replay options contract and CLI
+
+[ADR 0032](adr/0032-postgresql-adopt.md) Decision 1, "Contract" and "CLI".
+
+- Core exports `ReplayOptions` (`externals`, `replayDatabase`); `MigrationExecutor.adopt` and `compact` take it as an optional last parameter. Not breaking: no driver changed.
+- `uncutsql adopt` and `uncutsql compact` accept `--replay-database <url>`. Both pass the lock's externals for every N. Absent values are omitted from the options.
+- `libs/cli/tests/replay.test.ts` checks what a fake driver receives below and at the last migration, with and without the flag.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).

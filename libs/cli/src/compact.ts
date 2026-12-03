@@ -15,6 +15,7 @@ import {
 } from "./generate.ts";
 import { baselineFilename, GenerationError, hashMigration, migrationFilename } from "./lock.ts";
 import type { SchemaLock } from "./lock.ts";
+import { replayOptions } from "./replay.ts";
 
 export interface CompactionPreview {
   readonly baselinePath: string;
@@ -71,6 +72,7 @@ export const compactGenerated = (
   directory: string,
   id: number,
   confirm: (preview: CompactionPreview) => Effect.Effect<boolean, Error>,
+  replayDatabase?: string,
 ) =>
   withMigrationDirectoryLock(
     directory,
@@ -110,7 +112,7 @@ export const compactGenerated = (
         return false;
       }
       const tip = prefix[prefix.length - 1]!;
-      const rendered = yield* executor.compact(prefix);
+      const rendered = yield* executor.compact(prefix, replayOptions(lock, replayDatabase));
       const sql = `-- uncutsql-chain v1 root ${tip.schemaHash}\n${rendered}`;
       const baseline = { checkpoint: tip.sha256, id, sha256: hashMigration(sql) };
       yield* Effect.uninterruptible(

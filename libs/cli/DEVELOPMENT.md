@@ -79,6 +79,11 @@ with data changes, confirm separately that the existing rows reflect those chang
 
 Run `uncutsql apply app.sqlite migrations` to apply later migrations.
 
+`adopt` and `compact` pass the driver a `ReplayOptions`: `externals` from the lock's database,
+whatever N is, and `replayDatabase` from `--replay-database <url>`. Absent values are omitted. There
+is no configuration key for the URL: it depends on the environment and can carry credentials, while
+`uncutsql.config.json` is committed. Drivers that replay in memory ignore both.
+
 ## Review migration decisions
 
 Migration generation stops when columns or tables are removed until their intent

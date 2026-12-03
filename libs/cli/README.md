@@ -155,6 +155,10 @@ All commands accept `--config`, `--dialect`, `--driver`, `--schema` and `--migra
 | `uncutsql compact <N> [migrations]`          | Replace migrations 1 to N with a single baseline. SQLite only.                  |
 | `uncutsql codegen [generator]`               | Run the configured code generators.                                             |
 
+`adopt` and `compact` accept `--replay-database <url>`: an empty database to replay the migrations
+in, for drivers that replay in a database. Drivers that replay in memory ignore it. It has no
+configuration key, because the URL can carry credentials.
+
 `format` drops comments and normalizes quoting and spacing, so use it to see how UncutSQL reads
 a schema rather than to rewrite your files.
 

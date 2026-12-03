@@ -275,6 +275,7 @@ Closed: corpus acceptance stays 1 of 15 (6.7%); CLI-extracted files rebuild a ne
 
 - [ ] Mark migrations 1 to N as applied to an existing PostgreSQL database by replaying them in memory and comparing the result with live introspection, as SQLite does.
   - Planned in [ADR 0032](../adr/0032-postgresql-adopt.md) Decisions 1–3 and 5 ([PGA-12-1](../postgresql-adoption.md#pga-12-1--adopt-adr)): replay in one rolled-back transaction on a temporary or supplied database, then an exact comparison and history rows in one transaction.
+  - Contract and CLI done ([PGA-12-2](../postgresql-adoption.md#pga-12-2--replay-options-contract-and-cli)): `ReplayOptions` and `--replay-database`; the PostgreSQL driver does not adopt yet.
 - [ ] Explain differences in terms of objects, not raw catalog rows.
   - Planned in [ADR 0032](../adr/0032-postgresql-adopt.md) Decision 4 ([PGA-12-1](../postgresql-adoption.md#pga-12-1--adopt-adr)): missing, unexpected or changed objects with the attribute, from the catalog fingerprint.
 
