@@ -196,6 +196,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] Report the diagnostics of failed preconditions at their statement in the SQLite and PostgreSQL language services.
 - [x] Apply the ADR's decisions on what completion, hover, go-to-definition and rename see inside a script, including objects changed by `ALTER` or `RENAME`.
 - [x] Cover each decision with unit tests in each service and in the extension-host test (`pnpm --filter uncutsql-vscode check:editor`).
+- [x] VS Code: say "has errors" for suspended checks and refused rename, since they also cover failed preconditions (wording only). Done.
 
 Done, with limits recorded for [SQLite](../../libs/sqlite/DEVELOPMENT.md#language-service-inside-a-script-adr-0036-decision-6) and [PostgreSQL](../../libs/postgresql/DEVELOPMENT.md#language-service-inside-a-script-adr-0036-decision-6).
 

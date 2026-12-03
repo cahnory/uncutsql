@@ -742,7 +742,7 @@ const replaceText = async (doc, from, to, text) => {
 
 /**
  * Project diagnostics: an unresolved table (already in `unresolved`), an unresolved column,
- * a duplicate across two files, then the suspension while a file fails to parse.
+ * a duplicate across two files, then the suspension while a file has errors.
  * Each is fixed and the finding must disappear.
  */
 async function projectChecks({ broken, column, duplicate, unresolved }) {
@@ -1090,7 +1090,7 @@ async function sqliteRename(root) {
     await expectRefusal(users, column, "title", [usersPath, "CHECK"]);
     const eof = notesDoc.getText().length;
     await replaceText(notesDoc, eof, eof, "CREATE TABLE");
-    await expectRefusal(users, table, "members", [notesPath, "fails to parse"]);
+    await expectRefusal(users, table, "members", [notesPath, "has errors"]);
     await replaceText(notesDoc, eof, eof + "CREATE TABLE".length, "");
     await vscode.workspace.fs.writeFile(
       view,
@@ -1156,7 +1156,7 @@ async function postgresqlRename(root) {
     await expectRefusal(pub, pubText.indexOf("CREATE"), "x", ["table or column"]);
     const eof = app.getText().length;
     await replaceText(app, eof, eof, "CREATE TABLE");
-    await expectRefusal(pub, table, "members", [appPath, "fails to parse"]);
+    await expectRefusal(pub, table, "members", [appPath, "has errors"]);
     await replaceText(app, eof, eof + "CREATE TABLE".length, "");
     await plannedRename(pub, table, "members", "members", {
       [appPath]: 1,

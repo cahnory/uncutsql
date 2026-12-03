@@ -112,7 +112,11 @@ export interface SchemaCandidate {
 }
 
 export interface LanguageService {
-  /** Analyzes one document. Synchronous and total: it never throws, and a parse failure is a diagnostic. */
+  /**
+   * Analyzes one document. Synchronous and total: it never throws. Each diagnostic is either a
+   * parse failure or a statement whose precondition fails (it cannot apply). Either kind means the
+   * document has errors, which suspends project checks.
+   */
   readonly analyze: (source: string) => SchemaAnalysis;
   /** The completion context at `offset`. Pure, synchronous and total; `undefined` where no site is known. */
   readonly complete?: (source: string, offset: number) => SchemaCompletion | undefined;

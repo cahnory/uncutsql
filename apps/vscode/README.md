@@ -6,7 +6,7 @@ Language support for [UncutSQL](https://github.com/cahnory/uncutsql) schema file
   the project, a `REFERENCES` target that no file declares is a **warning** (SQLite accepts it,
   and your migrations remain the authority), and a table or column declared more than once is an
   **error** that links to the other declarations. While any project file has a syntax error,
-  these two checks are suspended and each open file says which file fails to parse.
+  these two checks are suspended and each open file says which file has errors.
 - **Outline**: tables and their columns, indexes, views (and, for PostgreSQL, schemas) in the
   Outline view and breadcrumbs.
 - **Go to Definition** (F12): from a table or column in a `REFERENCES` clause to its
@@ -21,7 +21,8 @@ Language support for [UncutSQL](https://github.com/cahnory/uncutsql) schema file
 - **Rename** (F2): on a table or column declaration or reference, renames it in every project file,
   open or not, quoting the new name when the dialect requires it (`order` becomes `"order"`). A
   qualifier such as `public.` is never edited. Rename is all or nothing and is refused, with a
-  message naming the file, when a project file fails to parse; when a view, trigger, `CHECK`
+  message naming the file, when a project file has a syntax error or a statement that cannot apply;
+  when a view, trigger, `CHECK`
   constraint, `DEFAULT` or generated column expression, or index expression contains the same name
   (even if it denotes another table or column); for SQLite `TEMP` tables; and for an invalid name
   (in PostgreSQL, longer than 63 bytes). Dialects without a language service rename support, such
@@ -64,14 +65,14 @@ Names are suggested at these places, including each following item of a list:
 In PostgreSQL, tables outside `public`, external ones included, are inserted qualified
 (`app.orders`), and after a written schema (`app.▮`) only that schema's tables are suggested.
 
-While a file fails to parse, as it usually does while you type, its suggestions come from the
-last version of it that parsed since it was opened.
+While a file has a syntax error or a statement that cannot apply, as it usually does while you
+type, its suggestions come from the last version of it without errors since it was opened.
 
 Limits:
 
 - No names inside expressions (`CHECK`, `DEFAULT`, `WHERE`, index expressions), views or triggers.
 - No keywords, types or functions.
-- A closed file that fails to parse suggests nothing.
+- A closed file that has a syntax error or a statement that cannot apply suggests nothing.
 - PostgreSQL: no suggestions for `ALTER TABLE IF EXISTS ▮` or `ALTER SEQUENCE … OWNED BY ▮`.
 - Dialects without completion support in their language service, such as a custom one, get none.
   The editor's own word suggestions may still appear.

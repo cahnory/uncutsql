@@ -74,7 +74,8 @@ export interface CompletionSource {
  * analyzed from their current text (cached by document version through
  * `analyze`); closed files are read from disk and re-analyzed only when their
  * modification time changes. Completion instead reads `lastGood`, the last
- * analysis of an open buffer without diagnostics, and never analyzes a buffer.
+ * analysis of an open buffer without errors (a syntax error or a statement that
+ * cannot apply), and never analyzes a buffer.
  * Nothing is persisted.
  */
 export function createIndex(
@@ -123,7 +124,7 @@ export function createIndex(
     },
     /**
      * Completion sources in schema file order: the last good analysis of each open
-     * buffer, and each closed file that parses. Files with nothing to offer are left out.
+     * buffer, and each closed file without errors. Files with nothing to offer are left out.
      */
     async completionSources(
       path: string,
