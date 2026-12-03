@@ -35,7 +35,7 @@ Terms used in this roadmap:
 
 | ID     | Depends on                     | Deliverable                      | Status  |
 | ------ | ------------------------------ | -------------------------------- | ------- |
-| SCR-01 | —                              | Script semantics ADR             | Pending |
+| SCR-01 | —                              | Script semantics ADR             | ✅ Done |
 | SCR-02 | SCR-01                         | Static replay conformance checks | Pending |
 | SCR-03 | SCR-02                         | SQLite                           | Pending |
 | SCR-04 | SCR-03                         | D1 and libSQL                    | Pending |
@@ -69,14 +69,16 @@ flowchart TD
     S11 --> S12
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
+    class S1 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
 
 ### SCR-01 — Script semantics ADR
 
-- [ ] Record an inventory in `docs/script-semantics.md`: for each dialect and derived target, every statement form its migration lowering and encoding can emit (with the source file that emits it), and every statement form its schema language accepts today.
-- [ ] Record an ADR (next free number in `docs/adr/` on this branch and on `main`) that decides:
+- [x] Record an inventory in `docs/script-semantics.md`: for each dialect and derived target, every statement form its migration lowering and encoding can emit (with the source file that emits it), and every statement form its schema language accepts today.
+  - Done (SCR-01-1): [inventory](../script-semantics.md).
+- [x] Record an ADR (next free number in `docs/adr/` on this branch and on `main`) that decides:
   - the classes of statements: structural (changes the structure), data (`INSERT`, `UPDATE`, `DELETE`, `INSERT … SELECT`: checked against the structure at that point, structure unchanged), session and transaction (`BEGIN`, `COMMIT`, `SAVEPOINT`, `PRAGMA`, `SET`), and not supported yet;
   - which of the data and session statements a schema file may contain, and the diagnostic for the others;
   - the precondition of each structural statement form in the inventory, and the diagnostic when it fails (invariant 4);
@@ -85,12 +87,13 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
   - what the language services show inside a script: the structure as of a statement or the final structure, for completion, hover, go-to-definition and rename, and how an object defined by `CREATE` and later changed by `ALTER` or `RENAME` in the same script is navigated;
   - what `verify` (SCR-09) does with a migration that contains a statement not supported yet;
   - the implementation slices per dialect for SCR-03 to SCR-07.
+  - Done (SCR-01-1): [ADR 0036](../adr/0036-script-semantics.md). Its Decision 5 compares structures with `diffDatabases` after a per-dialect normal form, because raw models differ in written form (PostgreSQL column `REFERENCES` against the generated `ADD CONSTRAINT … FOREIGN KEY`).
 
 **Acceptance:** the ADR is accepted, it decides every item above, and the inventory lists every dialect and derived target.
 
 **Depends on:** —
 
-**Design:** Decided: the rule in Goal and scope and invariants 1 to 10. Undecided: every item listed in this milestone. Out of this ADR: cross-migration decision and identity tracking (invariant 8).
+**Design:** [ADR 0036](../adr/0036-script-semantics.md). Decided: the rule in Goal and scope and invariants 1 to 10. Out of this ADR: cross-migration decision and identity tracking (invariant 8).
 
 ### SCR-02 — Static replay conformance checks
 
@@ -251,6 +254,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ## References
 
+- [ADR 0036](../adr/0036-script-semantics.md) and the [statement inventory](../script-semantics.md): script semantics.
 - [Dialects roadmap](dialects.md) and its invariants.
 - [ADR 0004](../adr/0004-postgresql-migrations-and-driver.md): migration files and decisions.
 - [ADR 0032](../adr/0032-postgresql-adopt.md) and [ADR 0033](../adr/0033-postgresql-compact.md): native replay.
