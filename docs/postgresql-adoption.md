@@ -1464,3 +1464,31 @@ Native tests on PostgreSQL 18.7: ADR tests 1, 2 (self-check, formatting fixed po
 Fixed along the way: the apply-time external check refused a correctly declared column or function type of an extension installed outside `public` (`is extensions.citext, declared citext`).
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%). The corpus extract stage is PGA-11-7.
+
+## PGA-11-7 — Corpus extract stage
+
+[ADR 0031](adr/0031-postgresql-extract.md) Decision 9 in `apps/postgresql-corpus` ([method](../apps/postgresql-corpus/DEVELOPMENT.md#extract-stage)). Run on embedded PostgreSQL 18.7; the manifest holds the first three omission lines of each entry, and the counts are also in the [report](postgresql-corpus-report.md).
+
+| Entry                 | Kind    | Extract                                               |
+| --------------------- | ------- | ----------------------------------------------------- |
+| `danbooru`            | pg_dump | omissions: 36 unsupported, 363 dependent              |
+| `feedbin`             | pg_dump | omissions: 1 unsupported                              |
+| `graphile-starter`    | pg_dump | omissions: 15 unsupported, 23 unmanaged, 30 dependent |
+| `pagila`              | pg_dump | not run: extension `vector` unavailable               |
+| `supabase-postgres`   | pg_dump | not run: extension `supabase_vault` unavailable       |
+| `atuin-server`        | ddl     | round-trips                                           |
+| `dittofeed`           | ddl     | round-trips                                           |
+| `hoppscotch`          | ddl     | round-trips                                           |
+| `nextjs-saas-starter` | ddl     | round-trips                                           |
+| `temporal`            | ddl     | round-trips                                           |
+| `vercel-ai-chatbot`   | ddl     | round-trips                                           |
+| `hatchet`             | ddl     | omissions: 180 unsupported, 5 dependent               |
+| `temporal-visibility` | ddl     | omissions: 1 unsupported, 76 dependent                |
+| `umami`               | ddl     | fails (replay)                                        |
+| `harbor`              | ddl     | not run: does not load                                |
+
+The acceptance holds: the three `pg_dump` entries that load are `omissions` with complete omissions, and none is `fails`. No `pg_dump` entry round-trips yet.
+
+`umami` (`ddl`, not counted) fails because its migration history renames a column, which keeps the old `NOT NULL` constraint name (`event_data_event_data_type_not_null`). The model holds no such names ([PGA-11-4](#pga-11-4--definitions-and-parts)), so the replayed database gets the default one, and extract reports nothing. Keeping or reporting the name needs a decision.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).

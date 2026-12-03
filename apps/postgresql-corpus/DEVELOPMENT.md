@@ -6,7 +6,7 @@
 
 - `pnpm corpus:postgresql` (root) or `pnpm --filter @uncutsql/postgresql-corpus report` writes the report.
 - `pnpm corpus:postgresql --check` exits with status 1 when the committed report differs from the regenerated one.
-- `pnpm corpus:postgresql --native` loads every entry into native PostgreSQL, records the result in the manifest `native` field, then writes the report. See [Native mode](#native-mode). It cannot be combined with `--check`.
+- `pnpm corpus:postgresql --native` loads every entry into native PostgreSQL, extracts those that load, records the results in the manifest `native` and `extract` fields, then writes the report. See [Native mode](#native-mode). It cannot be combined with `--check`.
 - `--corpus <dir>` and `--output <file>` override the corpus directory and report path (used by tests).
 - `pnpm --filter @uncutsql/postgresql-corpus check:test` runs the tests, which include the `--check` comparison against the committed report. Regenerate and commit the report whenever the corpus, the harness or the dialect changes what it accepts.
 
@@ -14,26 +14,28 @@
 
 - `corpus/manifest.json`: `{ "entries": [...] }`, one entry per schema.
 - `corpus/<id>/`: the entry's files and its upstream license text.
-- `src/split.ts`: statement splitter. `src/classify.ts`: form keys. `src/manifest.ts`: manifest validation and sha256 checks. `src/analyze.ts`: per-entry analysis. `src/render.ts`: the pure Markdown renderer. `src/native.ts`: native loading, role and extension scanning. `src/report.ts`: the CLI.
+- `src/split.ts`: statement splitter. `src/classify.ts`: form keys. `src/manifest.ts`: manifest validation and sha256 checks. `src/analyze.ts`: per-entry analysis. `src/render.ts`: the pure Markdown renderer. `src/native.ts`: native loading, role and extension scanning. `src/extract-stage.ts`: the extract stage. `src/report.ts`: the CLI.
 - `tests/fixtures/`: self-written fixtures for the tests; they are not corpus entries.
 
 ## Manifest fields
 
 Each entry is validated at load; an error names the entry (or its index when the id is missing). Unknown fields are rejected.
 
-| Field             | Meaning                                                                                                                                                         |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `id`              | Entry directory name: lowercase letters, digits, `.`, `_`, `-`. Unique.                                                                                         |
-| `kind`            | `ddl` (hand-written or ORM-generated DDL users would write in schema files) or `pg_dump` (schema-only `pg_dump` output that `extract` must handle unrewritten). |
-| `origin`          | `application`, `prisma`, `rails`, `django`, `drizzle`, `typeorm` or `other`.                                                                                    |
-| `source`          | Upstream URL.                                                                                                                                                   |
-| `revision`        | Upstream commit or tag.                                                                                                                                         |
-| `license`         | SPDX id, from the permissive list below.                                                                                                                        |
-| `licenseFile`     | Path of the upstream license text inside the entry directory.                                                                                                   |
-| `postgresVersion` | PostgreSQL version the schema targets, or `unspecified`.                                                                                                        |
-| `files`           | Ordered `{ path, sha256 }` list, relative to the entry directory. The harness concatenates them in order and verifies each sha256 (lowercase hex).              |
-| `native`          | Optional `{ status, server, detail? }` written by `--native` (see [Native mode](#native-mode)); shown in the report, `not checked` when absent.                 |
-| `notes`           | Optional string.                                                                                                                                                |
+| Field             | Meaning                                                                                                                                                                                            |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`              | Entry directory name: lowercase letters, digits, `.`, `_`, `-`. Unique.                                                                                                                            |
+| `kind`            | `ddl` (hand-written or ORM-generated DDL users would write in schema files) or `pg_dump` (schema-only `pg_dump` output that `extract` must handle unrewritten).                                    |
+| `origin`          | `application`, `prisma`, `rails`, `django`, `drizzle`, `typeorm` or `other`.                                                                                                                       |
+| `source`          | Upstream URL.                                                                                                                                                                                      |
+| `revision`        | Upstream commit or tag.                                                                                                                                                                            |
+| `license`         | SPDX id, from the permissive list below.                                                                                                                                                           |
+| `licenseFile`     | Path of the upstream license text inside the entry directory.                                                                                                                                      |
+| `postgresVersion` | PostgreSQL version the schema targets, or `unspecified`.                                                                                                                                           |
+| `files`           | Ordered `{ path, sha256 }` list, relative to the entry directory. The harness concatenates them in order and verifies each sha256 (lowercase hex).                                                 |
+| `native`          | Optional `{ status, server, detail? }` written by `--native` (see [Native mode](#native-mode)); shown in the report, `not checked` when absent.                                                    |
+| `managedSchemas`  | Optional schema names, distinct and including `public`: the scope of the [extract stage](#extract-stage). Absent: every user namespace. `supabase-postgres` leaves `auth` and `storage` unmanaged. |
+| `extract`         | Optional `{ status, server, detail? }` written by `--native` for `valid` entries and removed for others; `not checked` in the report when absent.                                                  |
+| `notes`           | Optional string.                                                                                                                                                                                   |
 
 ## Corpus sources
 
@@ -97,9 +99,27 @@ Per entry:
 | `invalid`    | A statement failed; the load stopped there.                                                   | `<id>/<file>:<line>:<column>: <server message>` of the first failure. |
 | `unverified` | An extension used by `CREATE EXTENSION` is not available on the server; nothing was executed. | The missing extensions.                                               |
 
-`server` is the server's `server_version` (for example `18.7`). The writer keeps the manifest's field order and two-space JSON (oxfmt-stable); a new `native` field goes last in its entry.
+`server` is the server's `server_version` (for example `18.7`). The writer keeps the manifest's field order and two-space JSON (oxfmt-stable); a new `native` or `extract` field goes last in its entry.
 
-Tests: `tests/native-scan.test.ts` covers role and extension scanning, status mapping and the manifest writer without a server. `tests/native.test.ts` loads the `tests/fixtures/native/` fixtures on the server and is skipped with its reason under `UNCUTSQL_POSTGRES=off`.
+Tests: `tests/native-scan.test.ts` covers role and extension scanning, status mapping and the manifest writer without a server. `tests/extract-stage.test.ts` covers extract status mapping, completeness and the two manifest fields. `tests/native.test.ts` loads and extracts the `tests/fixtures/native/` fixtures on the server and is skipped with its reason under `UNCUTSQL_POSTGRES=off`.
+
+## Extract stage
+
+[ADR 0031 Decision 9](../../docs/adr/0031-postgresql-extract.md#decision-9--invariant-7-on-the-corpus). `--native` runs it for every `valid` entry, in the database where the entry was just loaded. The scope is the entry's `managedSchemas`, or every user namespace. Steps, in order; the first failing one stops the stage:
+
+1. `extract`: the driver's `extract` on that scope.
+2. `round trip`: the concatenated parts parse and model; without omissions, their canonical model equals `inspectDatabase` of the database.
+3. `fixed point`: formatting each part changes nothing.
+4. `completeness`: every catalog relation, function, type, constraint, index, trigger, policy and rule of the scope is in the model or named by an omission, directly or through the table, view or domain that owns it. The corpus reads the catalog with its own query; overloads of a function are compared by count.
+5. `replay`, only without omissions: the first migration generated from the parts is applied to a second fresh database, and the `catalogFingerprint` of both is equal. That database is empty, so an entry whose `managedSchemas` makes the parts declare external objects fails here.
+
+| `status`      | Meaning                    | `detail`                                                                                        |
+| ------------- | -------------------------- | ----------------------------------------------------------------------------------------------- |
+| `round-trips` | Every step holds.          | None.                                                                                           |
+| `omissions`   | Steps 1 to 4 hold.         | Counts per category, then `: ` and the first three omission lines. The report shows the counts. |
+| `fails`       | A step failed or differed. | The step and its first difference, shortened to 400 characters.                                 |
+
+The PGA-11 acceptance counts `pg_dump` entries only: none may be `fails`. `ddl` entries are recorded.
 
 ## Form keys
 
@@ -110,7 +130,7 @@ Tests: `tests/native-scan.test.ts` covers role and extension scanning, status ma
 
 ## Report
 
-`renderReport` is pure and deterministic: entries sorted by id, forms ranked by schemas blocked, then occurrences, then name (code-unit order). It has no timestamps or absolute paths, and its tables are aligned as oxfmt formats Markdown, so the file passes `pnpm check:format` unchanged. Sections: summary per kind with the accepted share, ranked blocking forms for `ddl`, `pg_dump` and overall, environment forms, and a per-schema table with the manifest `native` value.
+`renderReport` is pure and deterministic: entries sorted by id, forms ranked by schemas blocked, then occurrences, then name (code-unit order). It has no timestamps or absolute paths, and its tables are aligned as oxfmt formats Markdown, so the file passes `pnpm check:format` unchanged. Sections: summary per kind with the accepted share, ranked blocking forms for `ddl`, `pg_dump` and overall, environment forms, and a per-schema table with the manifest `native` and `extract` values. The summary counts `round-trips` and `omissions` per kind.
 
 [ADR 0019](../../docs/adr/0019-postgresql-adoption-priorities.md) turns the report into the milestone order and fixes how milestones record their acceptance rate.
 

@@ -287,6 +287,9 @@ importers:
       '@uncutsql/postgresql':
         specifier: workspace:*
         version: link:../../libs/postgresql
+      '@uncutsql/postgresql-driver':
+        specifier: workspace:*
+        version: link:../../libs/postgresql-driver
       effect:
         specifier: 4.1.4
         version: 4.1.4

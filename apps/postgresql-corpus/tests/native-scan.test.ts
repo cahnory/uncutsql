@@ -126,13 +126,16 @@ test("writes native results into the manifest, keeping its other fields and orde
     writeNativeResults(
       directory,
       new Map([
-        ["accepted", { detail: "2 statements executed", server: "18.7", status: "valid" as const }],
+        [
+          "accepted",
+          { native: { detail: "2 statements executed", server: "18.7", status: "valid" as const } },
+        ],
       ]),
     );
     assert.equal(readFileSync(join(directory, "manifest.json"), "utf8"), before);
     writeNativeResults(
       directory,
-      new Map([["dump", { server: "18.7", status: "unverified" as const }]]),
+      new Map([["dump", { native: { server: "18.7", status: "unverified" as const } }]]),
     );
     const entries = loadCorpus(directory);
     assert.deepEqual(entries[0]!.entry.native, { server: "18.7", status: "unverified" });

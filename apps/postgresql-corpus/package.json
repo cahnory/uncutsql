@@ -12,6 +12,7 @@
     "@uncutsql/codec": "workspace:*",
     "@uncutsql/core": "workspace:*",
     "@uncutsql/postgresql": "workspace:*",
+    "@uncutsql/postgresql-driver": "workspace:*",
     "effect": "4.1.4"
   },
   "devDependencies": {

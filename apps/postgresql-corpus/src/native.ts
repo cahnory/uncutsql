@@ -5,7 +5,9 @@ import pg from "pg";
 
 import type { Cluster } from "@uncutsql/postgresql/native-testing";
 
-import type { LoadedEntry, NativeResult } from "./manifest.ts";
+import { extractCheck, extractStage } from "./extract-stage.ts";
+import type { ExtractOutcome, Loaded } from "./extract-stage.ts";
+import type { EntryResult, LoadedEntry, NativeResult } from "./manifest.ts";
 import type { SplitStatement } from "./split.ts";
 import { splitStatements } from "./split.ts";
 
@@ -220,12 +222,35 @@ export const serverVersion = (cluster: Cluster): Promise<string> =>
 
 let databases = 0;
 
+/** Runs `body` with a fresh database created from template0 by `admin`, dropped afterward. */
+const withFreshDatabase = async <A>(
+  admin: pg.Client,
+  body: (name: string) => Promise<A>,
+): Promise<A> => {
+  databases += 1;
+  const name = `uncutsql_corpus_${process.pid}_${databases}`;
+  const database = admin.escapeIdentifier(name);
+  await admin.query(
+    `CREATE DATABASE ${database} TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER libc LOCALE 'C'`,
+  );
+  try {
+    return await body(name);
+  } finally {
+    await admin.query(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
+  }
+};
+
 /**
  * Loads `loaded` into a fresh database of `cluster` and returns the outcome. Missing roles are
  * created NOLOGIN first and dropped afterward with the database; roles that already exist are left
- * untouched. Missing extensions stop the load before any statement runs.
+ * untouched. Missing extensions stop the load before any statement runs. A loaded database is
+ * passed to `extract` before it is dropped, while the roles still exist.
  */
-export const loadEntry = async (cluster: Cluster, loaded: LoadedEntry): Promise<LoadOutcome> => {
+export const loadEntry = async (
+  cluster: Cluster,
+  loaded: LoadedEntry,
+  extract?: (admin: pg.Client, database: string) => Promise<void>,
+): Promise<LoadOutcome> => {
   const { metaCommands, statements } = entryStatements(loaded);
   const admin = cluster.connection(cluster.adminDatabase);
   return using(admin, async (client) => {
@@ -254,35 +279,34 @@ export const loadEntry = async (cluster: Cluster, loaded: LoadedEntry): Promise<
       ).rows.map((row) => row.rolname),
     );
     const created = roles.filter((role) => !existing.has(role));
-    databases += 1;
-    const name = `uncutsql_corpus_${process.pid}_${databases}`;
-    const database = client.escapeIdentifier(name);
     for (const role of created) {
       await client.query(`CREATE ROLE ${client.escapeIdentifier(role)} NOLOGIN`);
     }
     try {
-      await client.query(
-        `CREATE DATABASE ${database} TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER libc LOCALE 'C'`,
-      );
-      try {
-        return await using(cluster.connection(name), async (target): Promise<LoadOutcome> => {
-          // A server error ends the load; the connection stays usable for `end()`.
-          for (const statement of statements) {
-            try {
-              await target.query(statement.text);
-            } catch (cause) {
-              return {
-                kind: "failed",
-                location: `${statement.file}:${statement.line}:${statement.column}`,
-                message: cause instanceof Error ? cause.message : String(cause),
-              };
+      return await withFreshDatabase(client, async (name) => {
+        const outcome = await using(
+          cluster.connection(name),
+          async (target): Promise<LoadOutcome> => {
+            // A server error ends the load; the connection stays usable for `end()`.
+            for (const statement of statements) {
+              try {
+                await target.query(statement.text);
+              } catch (cause) {
+                return {
+                  kind: "failed",
+                  location: `${statement.file}:${statement.line}:${statement.column}`,
+                  message: cause instanceof Error ? cause.message : String(cause),
+                };
+              }
             }
-          }
-          return { kind: "loaded", metaCommands, statements: statements.length };
-        });
-      } finally {
-        await client.query(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
-      }
+            return { kind: "loaded", metaCommands, statements: statements.length };
+          },
+        );
+        if (outcome.kind === "loaded") {
+          await extract?.(client, name);
+        }
+        return outcome;
+      });
     } finally {
       for (const role of created) {
         await client.query(`DROP ROLE IF EXISTS ${client.escapeIdentifier(role)}`);
@@ -291,16 +315,44 @@ export const loadEntry = async (cluster: Cluster, loaded: LoadedEntry): Promise<
   });
 };
 
-/** Loads every entry and returns its manifest `native` value, keyed by entry id. */
+/** The extract stage on the database `name`, where `loaded` was just loaded. */
+const extractLoaded = (
+  cluster: Cluster,
+  admin: pg.Client,
+  name: string,
+  loaded: LoadedEntry,
+): Promise<ExtractOutcome> => {
+  const open = <A>(database: string, body: (database: Loaded) => Promise<A>) =>
+    using(cluster.connection(database), (client) =>
+      body({ client, target: cluster.url(database) }),
+    );
+  return open(name, (source) =>
+    extractStage(source, loaded.entry.managedSchemas, (body) =>
+      withFreshDatabase(admin, (replay) => open(replay, body)),
+    ),
+  );
+};
+
+/**
+ * Loads every entry, extracts those that load, and returns their manifest `native` and
+ * `extract` values, keyed by entry id.
+ */
 export const validateEntries = async (
   cluster: Cluster,
   entries: readonly LoadedEntry[],
-  progress: (id: string, result: NativeResult) => void = () => {},
-): Promise<Map<string, NativeResult>> => {
+  progress: (id: string, result: EntryResult) => void = () => {},
+): Promise<Map<string, EntryResult>> => {
   const server = await serverVersion(cluster);
-  const results = new Map<string, NativeResult>();
+  const results = new Map<string, EntryResult>();
   for (const loaded of entries) {
-    const result = nativeResult(await loadEntry(cluster, loaded), server);
+    let extracted: ExtractOutcome | undefined;
+    const outcome = await loadEntry(cluster, loaded, async (admin, name) => {
+      extracted = await extractLoaded(cluster, admin, name, loaded);
+    });
+    const result: EntryResult = {
+      native: nativeResult(outcome, server),
+      ...(extracted === undefined ? {} : { extract: extractCheck(extracted, server) }),
+    };
     results.set(loaded.entry.id, result);
     progress(loaded.entry.id, result);
   }

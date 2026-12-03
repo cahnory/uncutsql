@@ -60,3 +60,22 @@ test("renders the same report regardless of input order, with environment forms 
   assert.match(report, /\| overall +\| 2 +\| 1 +\| 50\.0% +\|/);
   assert.doesNotMatch(report, /\d{4}-\d{2}-\d{2}|\/Users\/|[A-Z]:\\/);
 });
+
+test("counts extract statuses per kind and shows them per schema", () => {
+  const extracted = (id: string, status: "fails" | "omissions" | "round-trips") => {
+    const item = analysis(id, "pg_dump", []);
+    return { ...item, entry: { ...item.entry, extract: { server: "18.7", status } } };
+  };
+  const report = renderReport([
+    extracted("a", "round-trips"),
+    extracted("b", "omissions"),
+    extracted("c", "omissions"),
+    extracted("d", "fails"),
+    analysis("e", "ddl", []),
+  ]);
+  assert.match(report, /Extract round-trips \| Extract omissions \|/);
+  assert.match(report, /\| pg_dump +\| 4 +\| 4 +\| 100\.0% +\| 1 +\| 2 +\|/);
+  assert.match(report, /\| ddl +\| 1 +\| 1 +\| 100\.0% +\| 0 +\| 0 +\|/);
+  assert.match(report, /\| Native +\| Extract +\|/);
+  assert.match(report, /\| not checked \| fails on 18\.7 +\|/);
+});

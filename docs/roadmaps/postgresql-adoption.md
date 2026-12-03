@@ -59,8 +59,7 @@ flowchart TD
     P14 --> P15[PGA-15 Next wave]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class P1,P2,P3,P4,P5,P6,P7,P8,P9,P10 done
-    class P11 active
+    class P1,P2,P3,P4,P5,P6,P7,P8,P9,P10,P11 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The Status column and the `class` lines of the diagram are updated when a milestone starts or closes: the task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -270,7 +269,8 @@ Closed: corpus acceptance stays 1 of 15 (6.7%); through the CLI, an interrupted 
 - [x] Ignore roles, grants and ownership. Report row-level security policies as unmanaged until PGA-15 decides otherwise.
   - [PGA-11-3](../postgresql-adoption.md#pga-11-3--collecting-introspection): introspection for extract ignores them and reports row-level security, policies and rules as unmanaged.
   - [PGA-11-6](../postgresql-adoption.md#pga-11-6--extract-operation): `extract` is exposed with this behavior.
-- [ ] Check the property in invariant 7 on every corpus `pg_dump` loaded into native PostgreSQL.
+- [x] Check the property in invariant 7 on every corpus `pg_dump` loaded into native PostgreSQL.
+  - [PGA-11-7](../postgresql-adoption.md#pga-11-7--corpus-extract-stage): the three dumps that load extract with complete omissions and none fails; two need extensions the server lacks.
 
 **Acceptance:** extraction round-trips on the corpus databases that use only supported forms. The other databases produce complete diagnostics.
 

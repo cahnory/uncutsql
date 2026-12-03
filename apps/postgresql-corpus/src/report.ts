@@ -1,6 +1,7 @@
 // `report` writes docs/postgresql-corpus-report.md from the corpus; `report --check` exits
 // non-zero when the committed report differs. `report --native` first loads every entry into
-// native PostgreSQL and records the result in the manifest's `native` field. `--corpus` and
+// native PostgreSQL, extracts those that load, and records the results in the manifest's `native`
+// and `extract` fields. `--corpus` and
 // `--output` override the paths. Only `--native` loads `pg` and the server helpers.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
@@ -8,7 +9,7 @@ import { parseArgs } from "node:util";
 
 import { analyzeEntry } from "./analyze.ts";
 import { loadCorpus, writeNativeResults } from "./manifest.ts";
-import { nativeCell, renderReport, reportCommand } from "./render.ts";
+import { extractCell, nativeCell, renderReport, reportCommand } from "./render.ts";
 
 const root = resolve(import.meta.dirname, "../../..");
 export const defaultCorpus = resolve(import.meta.dirname, "../corpus");
@@ -32,7 +33,9 @@ const recordNative = async (corpus: string): Promise<void> => {
   const cluster = config.kind === "embedded" ? await startEmbedded() : externalCluster(config.url);
   try {
     const results = await validateEntries(cluster, entries, (id, result) => {
-      process.stdout.write(`${id}: ${nativeCell(result)}\n`);
+      process.stdout.write(
+        `${id}: ${nativeCell(result.native)}; extract ${extractCell(result.extract)}\n`,
+      );
     });
     writeNativeResults(corpus, results);
   } finally {
