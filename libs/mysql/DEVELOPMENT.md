@@ -465,6 +465,26 @@ document, `combineSchemas` (concatenation in source order), `toDatabaseSchema`, 
 `encodeMigration`, `resolveSemanticSchema` and `supportsDropGuards: true`. It has no
 `emptyDatabaseSchema`, so the CLI's default empty baseline applies.
 
+## Static replay: databases (ADR 0036 S6-1)
+
+- `toDatabaseSchema` applies statements in source order. `src/documents.ts` keeps the document
+  boundaries of `combineSchemas` beside the combined array; MariaDB's record uses the same
+  function. Diagnostics carry `statement` and `document`; the whole-document checks
+  (`checkFormDependence`, `checkIndexTypes`, `validateDatabase`) are located at the statement
+  that declares the table.
+- A database reported missing is not reported again until a statement creates or drops it.
+- `ALTER DATABASE` replaces the namespace's pair (`InvalidCharset` under the profile's charset
+  table); existing tables keep theirs, which generated scripts change with `ALTER TABLE`.
+- `DROP DATABASE` removes the namespace, its tables and views and the names they claim. A
+  foreign key of another database that references it gives `DependentObject` (MySQL error
+  3730; not probed natively, to confirm with H6 in S6-2); collisions with what the refused drop
+  keeps are then not reported. Views of other databases that read it are left as written (H2).
+- Statements the grammar does not read fail with `… at <line>:<column> is not supported yet`
+  (`src/codecs/unsupported.ts`). An unknown keyword after `CREATE` ends with
+  `(other statements are not supported yet)`.
+- Statement members have a `verb` (`create` when absent); `ALTER_DATABASE` and `DROP_DATABASE`
+  are the `alter` and `drop` ones. The migration writer uses their codecs.
+
 ## Migration script format
 
 An empty plan is `""`. Otherwise the script is:
@@ -499,6 +519,10 @@ Names are bare or in backticks, never in `"`. The script has no transaction cont
 
 ## Breaking changes
 
+- SCR-06-1: `Statement`, `MysqlStatementMembers` and `MysqlGrammar` gain the `ALTER DATABASE`
+  and `DROP DATABASE` forms. Changed messages: the unknown-`CREATE` rejection ends with "not
+  supported yet"; another leading verb gives `The <VERB> <OBJECT> statement at … is not
+  supported yet` instead of `Expected CREATE`; a missing database is reported once.
 - PGA-04-9: `resolveSemanticSchema` gives `enum` columns a `text` domain with `values`, so their
   generated types become literal unions
   ([opt-out](../../docs/codegen.md#enum-columns)).
@@ -547,6 +571,6 @@ Any other value, a malformed URL, a failed download or a server that cannot star
 `tests/conformance.test.ts` runs `replayConformance` ([ADR 0036](../../docs/adr/0036-script-semantics.md)
 Decision 8) over `schemas`, `equivalences` and `differences` (`tests/fixtures/{equivalence,difference}/`).
 Each `notReplayableYet` entry is the slice that adds the first statement the fixture fails on:
-`DROP TABLE`, `DROP VIEW` and `RENAME TABLE` wait for S6-2, `DROP DATABASE` and qualified names for
-S6-1, column actions for S6-3, keys and checks for S6-4. MariaDB runs these pairs too.
+`DROP TABLE`, `DROP VIEW` and `RENAME TABLE` wait for S6-2, column actions for S6-3, keys and
+checks for S6-4. MariaDB runs these pairs too.
 Native tests never skip on their own. The client is `mysql2`, used from tests only.

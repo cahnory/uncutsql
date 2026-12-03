@@ -10,7 +10,7 @@ import type { DatabaseSchema, DatabaseTable, SchemaDiffError } from "@uncutsql/c
 import { toDatabaseSchema as mysqlToDatabaseSchema, supportIndexes } from "@uncutsql/mysql";
 
 import { collationCharsets, defaultCollations } from "../src/charsets.ts";
-import { fromDatabaseSchema, schema, toDatabaseSchema, trivia } from "../src/index.ts";
+import { dialect, fromDatabaseSchema, schema, toDatabaseSchema, trivia } from "../src/index.ts";
 import { mariadbUsableKeyPart } from "../src/model.ts";
 
 const schemaDocument = document(schema, trivia);
@@ -227,5 +227,24 @@ test("key parts: a DESC key part covers a foreign key, a prefix does not", () =>
   assert.deepEqual(
     supportIndexes(prefix, mariadbUsableKeyPart).map((index) => index.name),
     ["a"],
+  );
+});
+
+test("ALTER DATABASE takes MariaDB's charset table, and combined documents are located", () => {
+  const text = "CREATE DATABASE d; ALTER DATABASE d COLLATE utf8mb4_uca1400_ai_ci";
+  assert.deepEqual(modelOf(text).namespaces![0]!.options, {
+    "mysql:charset": "utf8mb4",
+    "mysql:collation": "utf8mb4_uca1400_ai_ci",
+  });
+  const ast = dialect.combineSchemas!([parse("CREATE DATABASE d"), parse("DROP DATABASE e")]);
+  const result = run(Effect.result(dialect.toDatabaseSchema(ast)));
+  assert.ok(Result.isFailure(result));
+  assert.deepEqual(
+    (result.failure as SchemaDiffError).diagnostics.map(({ code, document, statement }) => [
+      code,
+      document,
+      statement,
+    ]),
+    [["UndeclaredNamespace", 1, 0]],
   );
 });

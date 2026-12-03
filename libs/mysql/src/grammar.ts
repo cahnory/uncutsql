@@ -40,6 +40,8 @@ import type {
 } from "./codecs/create-table/types.ts";
 import { createViewRule } from "./codecs/create-view.ts";
 import type { CreateView } from "./codecs/create-view.ts";
+import { alterDatabaseRule, dropDatabaseRule } from "./codecs/database-changes.ts";
+import type { AlterDatabase, DropDatabase } from "./codecs/database-changes.ts";
 import { castTypeRule, copyCastTypes, mysqlCastTypes } from "./codecs/expression/cast-type.ts";
 import type { CastType, MysqlCastTypes } from "./codecs/expression/cast-type.ts";
 import { expressionFamily } from "./codecs/expression/expression-family.ts";
@@ -65,6 +67,8 @@ import type { MysqlTrivia } from "./lexer/trivia.ts";
 
 /** The codecs of one MySQL grammar. Each `mysqlGrammar()` call builds its own. */
 export interface MysqlGrammar {
+  /** `ALTER {DATABASE | SCHEMA} name option […]`. */
+  readonly alterDatabase: Codec<AlterDatabase>;
   /** The cast types of `CAST(expr AS type)`. */
   readonly castType: Codec<CastType>;
   /** One column attribute, through the column attribute members. */
@@ -81,6 +85,8 @@ export interface MysqlGrammar {
   readonly createTable: Codec<CreateTable>;
   /** `CREATE VIEW [db.]name [(column, …)] AS query`. */
   readonly createView: Codec<CreateView>;
+  /** `DROP {DATABASE | SCHEMA} name`. */
+  readonly dropDatabase: Codec<DropDatabase>;
   /** The expression of ADR 0009 Decision 4. */
   readonly expression: Codec<Expression>;
   /** A database, table, column, index or constraint name: bare unless reserved, or backticked. */
@@ -94,7 +100,7 @@ export interface MysqlGrammar {
   readonly query: Codec<Query>;
   /** A schema document: statements separated by `;`, with empty statements allowed. */
   readonly schema: Codec<readonly Statement[]>;
-  /** One statement without terminator, dispatched on the keyword after `CREATE`. */
+  /** One statement without terminator, dispatched on its verb and the keyword after it. */
   readonly statement: Codec<Statement>;
   /** The statement kinds. A frozen record. */
   readonly statements: MysqlStatementMembers;
@@ -240,22 +246,33 @@ export const assembleMysqlGrammar = (
   const tableElement = tableElementRule(tableElements, columnDefinition, names, syntax);
   const tableOptions = Object.freeze(mysqlTableOptionMembers(syntax));
   const tableOption = tableOptionRule(tableOptions, syntax);
-  const createDatabase = createDatabaseRule({
+  const databaseRules = {
     characterSet: tableOptions.CharacterSet,
     collate: tableOptions.Collate,
     names,
     syntax,
-  });
+  };
+  const createDatabase = createDatabaseRule(databaseRules);
+  const alterDatabase = alterDatabaseRule(databaseRules);
+  const dropDatabase = dropDatabaseRule(databaseRules);
   const createTable = createTableRule({ names, syntax, tableElement, tableOption });
   const createIndex = createIndexRule({ indexTypes, keyParts, names, syntax });
   // Queries take the expression as a parameter; the subset has no subquery, so no knot.
   const query = rules.query({ expression, names, syntax });
   const createView = createViewRule({ names, query, syntax });
   const statements = Object.freeze(
-    mysqlStatementMembers({ createDatabase, createIndex, createTable, createView }),
+    mysqlStatementMembers({
+      alterDatabase,
+      createDatabase,
+      createIndex,
+      createTable,
+      createView,
+      dropDatabase,
+    }),
   );
   const statement = statementRule(statements, tokens.trivia);
   return Object.freeze({
+    alterDatabase,
     castType,
     columnAttribute,
     columnAttributes,
@@ -264,6 +281,7 @@ export const assembleMysqlGrammar = (
     createIndex,
     createTable,
     createView,
+    dropDatabase,
     expression,
     identifier: names.identifier,
     lexicon: freezeLexicon(lexicon),

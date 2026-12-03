@@ -33,20 +33,20 @@ Terms used in this roadmap:
 
 ## Milestones
 
-| ID     | Depends on                     | Deliverable                      | Status  |
-| ------ | ------------------------------ | -------------------------------- | ------- |
-| SCR-01 | —                              | Script semantics ADR             | ✅ Done |
-| SCR-02 | SCR-01                         | Static replay conformance checks | ✅ Done |
-| SCR-03 | SCR-02                         | SQLite                           | ✅ Done |
-| SCR-04 | SCR-03                         | D1 and libSQL                    | ✅ Done |
-| SCR-05 | SCR-02                         | PostgreSQL                       | ✅ Done |
-| SCR-06 | SCR-02                         | MySQL and MariaDB                | Pending |
-| SCR-07 | SCR-02                         | DuckDB                           | Pending |
-| SCR-08 | SCR-03, SCR-05                 | Language services                | Pending |
-| SCR-09 | SCR-04, SCR-05, SCR-06, SCR-07 | Chain verification               | Pending |
-| SCR-10 | SCR-01                         | Rebase ADR                       | Pending |
-| SCR-11 | SCR-09, SCR-10                 | `rebase` command                 | Pending |
-| SCR-12 | SCR-08, SCR-11                 | Release                          | Pending |
+| ID     | Depends on                     | Deliverable                      | Status         |
+| ------ | ------------------------------ | -------------------------------- | -------------- |
+| SCR-01 | —                              | Script semantics ADR             | ✅ Done        |
+| SCR-02 | SCR-01                         | Static replay conformance checks | ✅ Done        |
+| SCR-03 | SCR-02                         | SQLite                           | ✅ Done        |
+| SCR-04 | SCR-03                         | D1 and libSQL                    | ✅ Done        |
+| SCR-05 | SCR-02                         | PostgreSQL                       | ✅ Done        |
+| SCR-06 | SCR-02                         | MySQL and MariaDB                | 🚧 In progress |
+| SCR-07 | SCR-02                         | DuckDB                           | Pending        |
+| SCR-08 | SCR-03, SCR-05                 | Language services                | Pending        |
+| SCR-09 | SCR-04, SCR-05, SCR-06, SCR-07 | Chain verification               | Pending        |
+| SCR-10 | SCR-01                         | Rebase ADR                       | Pending        |
+| SCR-11 | SCR-09, SCR-10                 | `rebase` command                 | Pending        |
+| SCR-12 | SCR-08, SCR-11                 | Release                          | Pending        |
 
 ```mermaid
 flowchart TD
@@ -70,6 +70,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class S1,S2,S3,S4,S5 done
+    class S6 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -157,6 +158,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 ### SCR-06 — MySQL and MariaDB
 
 - [ ] Parse, encode and format every statement form of the MySQL inventory in `libs/mysql`, including `CHANGE`, `MODIFY`, `RENAME TABLE` and `RENAME INDEX`, and apply them in `toDatabaseSchema`.
+  - SCR-06-1: source-order replay with statement locations, `ALTER DATABASE` and `DROP DATABASE`, for MariaDB too ([notes](../../libs/mysql/DEVELOPMENT.md#static-replay-databases-adr-0036-s6-1)).
 - [ ] Cover the forms MariaDB emits differently, in `libs/mariadb`, without MySQL branching on it.
 - [ ] Accept them in schema files as the ADR decides; document them in both README.md files.
 

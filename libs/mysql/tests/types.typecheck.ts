@@ -5,6 +5,7 @@ import type { TypeNameKey } from "../src/codecs/type-name.ts";
 import type { grammar, MysqlGrammarOverrides, MysqlTrivia } from "../src/index.ts";
 import { mysqlGrammar, rejectingMember } from "../src/index.ts";
 import type {
+  AlterDatabase,
   CastType,
   CheckAttribute,
   ColumnAttribute,
@@ -19,6 +20,7 @@ import type {
   createView,
   DatabaseOption,
   DefaultAttribute,
+  DropDatabase,
   Expression,
   ExpressionDefault,
   ExpressionKeyPart,
@@ -58,7 +60,12 @@ assertType<Equal<typeof createTable, Codec<CreateTable>>>();
 assertType<Equal<typeof createIndex, Codec<CreateIndex>>>();
 assertType<Equal<typeof createView, Codec<CreateView>>>();
 assertType<Equal<typeof query, Codec<Query>>>();
-assertType<Equal<Statement, CreateDatabase | CreateIndex | CreateTable | CreateView>>();
+assertType<
+  Equal<
+    Statement,
+    AlterDatabase | CreateDatabase | CreateIndex | CreateTable | CreateView | DropDatabase
+  >
+>();
 
 // The grammar's fields.
 assertType<Equal<typeof grammar.columnAttribute, Codec<ColumnAttribute>>>();

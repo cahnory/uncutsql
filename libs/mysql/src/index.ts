@@ -72,6 +72,7 @@ export type {
 export type { CharsetPair } from "./model/charsets.ts";
 export type { CreateDatabase, DatabaseOption } from "./codecs/create-database.ts";
 export type { CreateIndex } from "./codecs/create-index.ts";
+export type { AlterDatabase, DropDatabase } from "./codecs/database-changes.ts";
 export type { CreateView } from "./codecs/create-view.ts";
 export type {
   AllColumns,

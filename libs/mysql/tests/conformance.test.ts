@@ -90,6 +90,10 @@ const rejected = [...filesOf("rejected/invalid"), ...filesOf("rejected/out-of-sc
 const table = `CREATE TABLE IF NOT EXISTS app.t (id INT NOT NULL AUTO_INCREMENT PRIMARY KEY, a VARCHAR(10) NOT NULL DEFAULT 'x', CONSTRAINT ck CHECK (a <> '')) ENGINE = InnoDB`;
 
 const mysqlCorpus: RuleCorpus = {
+  alterDatabase: {
+    accepted: ["ALTER DATABASE d CHARACTER SET = latin1 COLLATE = latin1_bin"],
+    rejected: ["CREATE DATABASE d", "ALTER DATABASE d", "ALTER DATABASE d READ ONLY 0"],
+  },
   castType: {
     accepted: ["SIGNED", "unsigned integer", "DECIMAL(8, 2)", "CHAR(3)", "DATETIME(6)", "JSON"],
     rejected: ["INT", "VARCHAR(3)", "DECIMAL("],
@@ -272,6 +276,10 @@ const mysqlCorpus: RuleCorpus = {
       "CREATE TABLE t (a INT)",
     ],
   },
+  dropDatabase: {
+    accepted: ["DROP DATABASE d"],
+    rejected: ["DROP TABLE t", "DROP DATABASE IF EXISTS d"],
+  },
   expression: {
     accepted: ["a AND b OR NOT c", "a BETWEEN 1 AND 2", "CASE WHEN a THEN 1 END"],
     rejected: ["a AND", "(SELECT 1)", "1 +"],
@@ -345,9 +353,17 @@ const mysqlCorpus: RuleCorpus = {
       "CREATE UNIQUE TABLE t (a INT)",
     ],
   },
+  "statements.ALTER_DATABASE.codec": {
+    accepted: ["ALTER SCHEMA d COLLATE utf8mb4_bin"],
+    rejected: ["ALTER TABLE t DROP COLUMN a"],
+  },
   "statements.DATABASE.codec": {
     accepted: ["CREATE DATABASE d", "CREATE SCHEMA d"],
     rejected: ["CREATE TABLE t (a INT)", "CREATE DATABASE d READ ONLY 0"],
+  },
+  "statements.DROP_DATABASE.codec": {
+    accepted: ["DROP SCHEMA d"],
+    rejected: ["DROP VIEW v"],
   },
   "statements.INDEX.codec": {
     accepted: ["CREATE UNIQUE INDEX u ON t (a)"],
@@ -555,7 +571,6 @@ const notReplayableYet: Readonly<Record<string, string>> = {
   "tests/fixtures/schema/valid/columns.sql": "S6-2",
   "tests/fixtures/schema/valid/comments-and-case.sql": "S6-2",
   "tests/fixtures/schema/valid/create-index.sql": "S6-2",
-  "tests/fixtures/schema/valid/databases.sql": "S6-1",
   "tests/fixtures/schema/valid/defaults.sql": "S6-2",
   "tests/fixtures/schema/valid/empty-statements.sql": "S6-2",
   "tests/fixtures/schema/valid/foreign-keys.sql": "S6-4",
@@ -563,7 +578,7 @@ const notReplayableYet: Readonly<Record<string, string>> = {
   "tests/fixtures/schema/valid/index-types.sql": "S6-2",
   "tests/fixtures/schema/valid/indexes.sql": "S6-2",
   "tests/fixtures/schema/valid/keys.sql": "S6-2",
-  "tests/fixtures/schema/valid/qualified-names.sql": "S6-1",
+  "tests/fixtures/schema/valid/qualified-names.sql": "S6-2",
   "tests/fixtures/schema/valid/view-characteristics.sql": "S6-2",
   "tests/fixtures/schema/valid/views.sql": "S6-2",
 };

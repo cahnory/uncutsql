@@ -24,8 +24,8 @@ To apply those migrations, also install [@uncutsql/mariadb-driver](../mariadb-dr
 ## What you can parse and format
 
 The grammar reads and writes the same schema statements as
-[@uncutsql/mysql](../mysql/README.md#what-you-can-write-in-a-schema), with MariaDB's reserved
-words. Names that MariaDB reserves, such as `offset` or `returning`, are written in backticks;
+[@uncutsql/mysql](../mysql/README.md#what-you-can-write-in-a-schema), including `ALTER DATABASE`
+and `DROP DATABASE`, with MariaDB's reserved words and character sets. Names that MariaDB reserves, such as `offset` or `returning`, are written in backticks;
 names that only MySQL reserves, such as `database` or `stored`, can be bare.
 
 **Not supported yet** (rejected with a message naming the form):

@@ -26,7 +26,9 @@ import type { CreateDatabase } from "./codecs/create-database.ts";
 import type { CreateIndex } from "./codecs/create-index.ts";
 import type { CreateTable } from "./codecs/create-table/types.ts";
 import type { CreateView } from "./codecs/create-view.ts";
+import type { AlterDatabase, DropDatabase } from "./codecs/database-changes.ts";
 import type { Statement } from "./codecs/schema.ts";
+import { statementLocation } from "./documents.ts";
 import { familyGrammar } from "./grammar.ts";
 import { trivia } from "./lexer/trivia.ts";
 import type { CharsetPair } from "./model/charsets.ts";
@@ -41,6 +43,14 @@ import { tableModel, tableSyntax } from "./model/tables.ts";
 import { queryRelations, viewModel, viewsInDependencyOrder, viewSyntax } from "./model/views.ts";
 
 type Side = DiffDiagnostic["side"];
+
+/** The codes of a collision with an existing object. */
+const collisions: ReadonlySet<string> = new Set([
+  "CaseCollision",
+  "DuplicateConstraintName",
+  "IgnoredIfNotExists",
+  "RelationNameCollision",
+]);
 
 /** The comparison key of a relation under the case rules: its database and folded name. */
 const relationCaseKey = (identity: TableIdentity): string =>
@@ -81,11 +91,13 @@ export const mysqlModel = (profile: Partial<ModelProfile> = {}): MysqlModel => {
  * once, column ← table ← declared database; the server's and the connection database's defaults
  * are not.
  *
- * Statements are read in order, as MySQL executes them: a qualifier must name a database that an
- * earlier `CREATE DATABASE` declares, and `IF NOT EXISTS` on an existing object adds nothing.
- * Names that differ only by case, and references whose spelling differs from the declaration
- * only by case, are reported, since their meaning depends on `lower_case_table_names`. It fails
- * with a `SchemaDiffError` listing every diagnostic.
+ * Statements apply in source order, as MySQL executes them (ADR 0036 Decision 3): a qualifier
+ * must name a database that an earlier `CREATE DATABASE` declares and no later `DROP DATABASE`
+ * removed, and `IF NOT EXISTS` on an existing object adds nothing. `ALTER DATABASE` changes the
+ * defaults that later tables inherit. Names that differ only by case, and references whose
+ * spelling differs from the declaration only by case, are reported, since their meaning depends
+ * on `lower_case_table_names`. It fails with a `SchemaDiffError` listing every diagnostic, each
+ * with the `statement` (and, in a combined document, the `document`) it comes from.
  */
 const toSchema = (
   rules: ModelRules,
@@ -94,7 +106,12 @@ const toSchema = (
 ): Effect.Effect<DatabaseSchema, SchemaDiffError> =>
   Effect.suspend(() => {
     const diagnostics: DiffDiagnostic[] = [];
+    // Databases that a refused DROP DATABASE keeps: what then collides with them is not reported.
+    const kept = new Set<string>();
     const report = (table: TableIdentity, code: string, message: string, column?: string) => {
+      if (table.schema !== undefined && kept.has(table.schema) && collisions.has(code)) {
+        return;
+      }
       diagnostics.push({ code, message, side, table, ...(column === undefined ? {} : { column }) });
     };
     const namespaces = new Map<
@@ -110,27 +127,53 @@ const toSchema = (
     // The foreign keys' generated keys the server holds, per table (ADR 0010 fact 5).
     const generated = new Map<string, readonly LiveKey[]>();
 
-    /** Checks a qualifier against the declared databases; `false` when it names none. */
-    const database = (owner: TableIdentity, name: string, what: string): boolean => {
+    // The databases already reported as missing: nothing more is reported on them.
+    const missing = new Set<string>();
+    // The statement that declares each table and view, for the checks made on the whole document.
+    const origin = new Map<string, number>();
+    let position = 0;
+
+    /** Checks a database name against the declared ones; `false` when it names none. */
+    const database = (
+      owner: TableIdentity,
+      name: string,
+      mismatch: (declared: string) => string,
+      undeclared: string,
+    ): boolean => {
       if (namespaces.has(name)) {
         return true;
       }
-      const declared = namespaceCase.get(caseKey(name));
-      if (declared !== undefined) {
-        report(
-          owner,
-          "CaseMismatch",
-          `${what} refers to database ${name}, declared as ${declared}: the spellings differ only by case`,
-        );
-      } else {
-        report(
-          owner,
-          "UndeclaredNamespace",
-          `${what} is in database ${name}, which no earlier CREATE DATABASE declares`,
-        );
+      if (!missing.has(name)) {
+        missing.add(name);
+        const declared = namespaceCase.get(caseKey(name));
+        if (declared !== undefined) {
+          report(owner, "CaseMismatch", mismatch(declared));
+        } else {
+          report(owner, "UndeclaredNamespace", undeclared);
+        }
       }
       return false;
     };
+
+    /** Checks the qualifier of an object. */
+    const qualifier = (owner: TableIdentity, name: string, what: string): boolean =>
+      database(
+        owner,
+        name,
+        (declared) =>
+          `${what} refers to database ${name}, declared as ${declared}: the spellings differ only by case`,
+        `${what} is in database ${name}, which no earlier CREATE DATABASE declares`,
+      );
+
+    /** Checks the target of `ALTER DATABASE` or `DROP DATABASE`. */
+    const target = (name: string, verb: string): boolean =>
+      database(
+        { name },
+        name,
+        (declared) =>
+          `${verb} ${name}: database ${name} is declared as ${declared}: the spellings differ only by case`,
+        `${verb} ${name}: database ${name} is not declared by an earlier statement`,
+      );
 
     const createDatabase = (statement: CreateDatabase) => {
       const identity = { name: statement.name };
@@ -152,6 +195,9 @@ const toSchema = (
       const pair = Result.isSuccess(resolved) ? resolved.success : undefined;
       const model = namespaceModel(statement.name, pair);
       const existing = namespaces.get(statement.name);
+      if (existing !== undefined && kept.has(statement.name)) {
+        return;
+      }
       if (existing !== undefined) {
         if (
           !statement.ifNotExists ||
@@ -181,6 +227,79 @@ const toSchema = (
         namespaceCase.set(caseKey(statement.name), statement.name);
       }
       namespaces.set(statement.name, { model, pair });
+      missing.delete(statement.name);
+    };
+
+    // Existing tables keep their pair: only later tables inherit the new one.
+    const alterDatabase = (statement: AlterDatabase) => {
+      const { name } = statement;
+      if (!target(name, "ALTER DATABASE")) {
+        return;
+      }
+      const resolved = rules.charsets.optionsCharsetPair(statement.options);
+      if (Result.isFailure(resolved)) {
+        report({ name }, "InvalidCharset", `ALTER DATABASE ${name}: ${resolved.failure.message}`);
+        return;
+      }
+      namespaces.set(name, {
+        model: namespaceModel(name, resolved.success),
+        pair: resolved.success,
+      });
+    };
+
+    /** Removes a table or view and the names it claims. */
+    const removeRelation = (identity: TableIdentity) => {
+      const key = tableKey(identity);
+      const table = relations.get(key);
+      if (table !== undefined) {
+        const nameScope = rules.constraintNameScope;
+        for (const name of nameScope.names(table)) {
+          constraintNames.delete(JSON.stringify([nameScope.scope(identity), foldKey(name)]));
+        }
+      }
+      relations.delete(key);
+      views.delete(key);
+      generated.delete(key);
+      origin.delete(key);
+      if (relationCase.get(relationCaseKey(identity)) === identity.name) {
+        relationCase.delete(relationCaseKey(identity));
+      }
+    };
+
+    // The objects of the database go with it; MySQL refuses to drop a table that a foreign key of
+    // another database references.
+    const dropDatabase = (statement: DropDatabase) => {
+      const { name } = statement;
+      if (!target(name, "DROP DATABASE")) {
+        return;
+      }
+      for (const table of relations.values()) {
+        const reference =
+          table.identity.schema === name
+            ? undefined
+            : table.constraints.find(
+                (item) => item.kind === "ForeignKey" && item.properties["database"] === name,
+              );
+        if (reference !== undefined) {
+          report(
+            { name },
+            "DependentObject",
+            `DROP DATABASE ${name}: a foreign key of table ${relationLabel(table.identity)} references table ${name}.${String(reference.properties["table"])}`,
+          );
+          kept.add(name);
+          return;
+        }
+      }
+      for (const { identity } of [...relations.values(), ...views.values()]) {
+        if (identity.schema === name) {
+          removeRelation(identity);
+        }
+      }
+      namespaces.delete(name);
+      missing.delete(name);
+      if (namespaceCase.get(caseKey(name)) === name) {
+        namespaceCase.delete(caseKey(name));
+      }
     };
 
     const createTable = (statement: CreateTable) => {
@@ -189,7 +308,7 @@ const toSchema = (
       const local = (code: string, message: string, column?: string) =>
         report(identity, code, message, column);
       if (statement.database !== undefined) {
-        database(identity, statement.database, `Table ${label}`);
+        qualifier(identity, statement.database, `Table ${label}`);
       }
       const inherited =
         statement.database === undefined ? undefined : namespaces.get(statement.database)?.pair;
@@ -207,7 +326,7 @@ const toSchema = (
         if (
           target.schema !== undefined &&
           target.schema !== identity.schema &&
-          !database(identity, target.schema, `A foreign key of ${label}`)
+          !qualifier(identity, target.schema, `A foreign key of ${label}`)
         ) {
           continue;
         }
@@ -259,6 +378,7 @@ const toSchema = (
           relationCase.set(relationCaseKey(identity), statement.name);
         }
         relations.set(key, table);
+        origin.set(key, position);
         generated.set(key, live);
         for (const item of ownNames) {
           constraintNames.add(item);
@@ -283,7 +403,7 @@ const toSchema = (
       const label = relationLabel(identity);
       const local = (code: string, message: string) => report(identity, code, message);
       const what = `Index ${statement.name} on ${label}`;
-      if (statement.database !== undefined && !database(identity, statement.database, what)) {
+      if (statement.database !== undefined && !qualifier(identity, statement.database, what)) {
         return;
       }
       const key = tableKey(identity);
@@ -319,12 +439,12 @@ const toSchema = (
       const label = relationLabel(identity);
       const local = (code: string, message: string) => report(identity, code, message);
       if (statement.database !== undefined) {
-        database(identity, statement.database, `View ${label}`);
+        qualifier(identity, statement.database, `View ${label}`);
       }
       for (const target of queryRelations(statement.query)) {
         if (
           target.schema !== undefined &&
-          !database(identity, target.schema, `A FROM table of view ${label}`)
+          !qualifier(identity, target.schema, `A FROM table of view ${label}`)
         ) {
           continue;
         }
@@ -358,10 +478,22 @@ const toSchema = (
         relationCase.set(relationCaseKey(identity), statement.name);
       }
       views.set(key, viewModel(statement, identity));
+      origin.set(key, position);
     };
 
-    for (const statement of statements) {
+    /** Locates the diagnostics reported since `from` at the statement `index`. */
+    const locate = (from: number, index: number) => {
+      for (let at = from; at < diagnostics.length; at += 1) {
+        diagnostics[at] = { ...diagnostics[at]!, ...statementLocation(statements, index) };
+      }
+    };
+    for (const [index, statement] of statements.entries()) {
+      const before = diagnostics.length;
+      position = index;
       switch (statement._tag) {
+        case "AlterDatabase":
+          alterDatabase(statement);
+          break;
         case "CreateDatabase":
           createDatabase(statement);
           break;
@@ -374,9 +506,14 @@ const toSchema = (
         case "CreateView":
           createView(statement);
           break;
+        case "DropDatabase":
+          dropDatabase(statement);
+          break;
       }
+      locate(before, index);
     }
     for (const [key, table] of relations) {
+      const before = diagnostics.length;
       checkFormDependence(
         table,
         generated.get(key) ?? [],
@@ -384,6 +521,7 @@ const toSchema = (
         rules.usableKeyPart,
       );
       checkIndexTypes(table, (code, message) => report(table.identity, code, message), rules);
+      locate(before, origin.get(key)!);
     }
     const result: DatabaseSchema = {
       namespaces: [...namespaces.values()].map((item) => item.model),
@@ -391,9 +529,14 @@ const toSchema = (
       ...(views.size ? { views: [...views.values()] } : {}),
     };
     // Undeclared namespaces are reported above, in statement order.
-    diagnostics.push(
-      ...validateDatabase(result, side).filter((item) => item.code !== "UndeclaredNamespace"),
-    );
+    for (const item of validateDatabase(result, side)) {
+      if (item.code !== "UndeclaredNamespace") {
+        const at = origin.get(tableKey(item.table));
+        diagnostics.push(
+          at === undefined ? item : { ...item, ...statementLocation(statements, at) },
+        );
+      }
+    }
     return diagnostics.length
       ? Effect.fail(new SchemaDiffError({ diagnostics }))
       : Effect.succeed(result);

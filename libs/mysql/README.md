@@ -21,6 +21,11 @@ To apply those migrations, also install [@uncutsql/mysql-driver](../mysql-driver
 
 - **`CREATE DATABASE`** (or `CREATE SCHEMA`), with a character set and collation. Objects can be
   qualified with a declared database; unqualified objects go to the database you connect to.
+- **`ALTER DATABASE name`** (or `ALTER SCHEMA`) with a character set, a collation or both, and
+  **`DROP DATABASE name`**. Statements apply in order: the database must be declared by an
+  earlier statement. Tables created after `ALTER DATABASE` inherit the new defaults; existing
+  tables keep theirs. `DROP DATABASE` removes the database's tables and views, and is refused
+  while a foreign key of another database references one of its tables.
 - **`CREATE TABLE`** with `ENGINE = InnoDB`, a table character set and collation, and:
   - column attributes `NOT NULL` / `NULL`, `DEFAULT` (a literal, `CURRENT_TIMESTAMP` or an
     `(expression)`), `ON UPDATE CURRENT_TIMESTAMP`, `AUTO_INCREMENT`, `CHECK`, `UNIQUE`,
@@ -48,7 +53,9 @@ To apply those migrations, also install [@uncutsql/mysql-driver](../mysql-driver
 `binary`, `varbinary`, the `text` and `blob` families, `enum`, `set` and `json`. As in MySQL,
 trailing spaces of `enum` and `set` members are deleted.
 
-**Not supported yet** (rejected with a message naming the form): the `bit` and spatial types,
+**Not supported yet** (rejected with a message naming the form): other `ALTER`, `DROP` and
+`RENAME` statements, data statements, `DROP DATABASE IF EXISTS`, `ALTER DATABASE` without a
+name, the `bit` and spatial types,
 other storage engines, partitions, `FULLTEXT` and `SPATIAL` indexes, temporary tables,
 `CREATE TABLE … LIKE / SELECT`, triggers, procedures, functions and events.
 

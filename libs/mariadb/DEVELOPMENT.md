@@ -150,7 +150,9 @@ and refused on encode) and independence from MySQL's `grammar` and from a second
 
 `tests/conformance.test.ts` runs `replayConformance` ([ADR 0036](../../docs/adr/0036-script-semantics.md)
 Decision 8) over MariaDB's schemas and over MySQL's `equivalences` and `differences` (imported from
-`@uncutsql/mysql/conformance`). Every fixture in its `notReplayableYet` list waits for S6-5.
+`@uncutsql/mysql/conformance`). Every fixture in its `notReplayableYet` list waits for S6-5. `ALTER DATABASE` and
+`DROP DATABASE` replay through MySQL's grammar and model under MariaDB's profile
+([notes](../mysql/DEVELOPMENT.md#static-replay-databases-adr-0036-s6-1)).
 
 ### Fixtures and corpus
 

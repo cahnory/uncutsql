@@ -9,25 +9,37 @@ import type { CreateIndex } from "./create-index.ts";
 import type { CreateTable } from "./create-table/types.ts";
 import { createViewKeywords, createViewModifiers } from "./create-view.ts";
 import type { CreateView } from "./create-view.ts";
+import type { AlterDatabase, DropDatabase } from "./database-changes.ts";
+import { notSupportedYet } from "./unsupported.ts";
 
 /** A schema statement. */
-export type Statement = CreateDatabase | CreateIndex | CreateTable | CreateView;
+export type Statement =
+  | AlterDatabase
+  | CreateDatabase
+  | CreateIndex
+  | CreateTable
+  | CreateView
+  | DropDatabase;
 
-/** A statement kind: the codec of the statements read after `CREATE` and its keywords. */
+/** A statement kind: the codec of the statements read after a verb and its keywords. */
 export interface StatementMember<A extends { readonly _tag: string }> {
-  /** Reads from `CREATE` and writes the whole statement, without terminator. */
+  /** Reads from the verb and writes the whole statement, without terminator. */
   readonly codec: Codec<A>;
-  /** The words after `CREATE` (and its modifiers) that select this member, in lower case. */
+  /** The words after the verb (and its modifiers) that select this member, in lower case. */
   readonly keywords: readonly string[];
-  /** Words accepted between `CREATE` and the keyword, for dispatch only; the codec judges them. */
+  /** Words accepted between the verb and the keyword, for dispatch only; the codec judges them. */
   readonly modifiers: readonly string[];
   /** One entry per tag the codec writes: the encoder's dispatch table. */
   readonly tags: { readonly [Tag in A["_tag"]]: true };
+  /** The first word of the statement, in lower case; `create` when absent. */
+  readonly verb?: "alter" | "drop";
 }
 
 /** The MySQL statement kinds. */
 export interface MysqlStatementMembers {
+  readonly ALTER_DATABASE: StatementMember<AlterDatabase>;
   readonly DATABASE: StatementMember<CreateDatabase>;
+  readonly DROP_DATABASE: StatementMember<DropDatabase>;
   readonly INDEX: StatementMember<CreateIndex>;
   readonly TABLE: StatementMember<CreateTable>;
   readonly VIEW: StatementMember<CreateView>;
@@ -35,16 +47,32 @@ export interface MysqlStatementMembers {
 
 /** Builds the statement kinds of the subset. */
 export const mysqlStatementMembers = (codecs: {
+  readonly alterDatabase: Codec<AlterDatabase>;
   readonly createDatabase: Codec<CreateDatabase>;
   readonly createIndex: Codec<CreateIndex>;
   readonly createTable: Codec<CreateTable>;
   readonly createView: Codec<CreateView>;
+  readonly dropDatabase: Codec<DropDatabase>;
 }): MysqlStatementMembers => ({
+  ALTER_DATABASE: {
+    codec: codecs.alterDatabase,
+    keywords: ["database", "schema"],
+    modifiers: [],
+    tags: { AlterDatabase: true },
+    verb: "alter",
+  },
   DATABASE: {
     codec: codecs.createDatabase,
     keywords: ["database", "schema"],
     modifiers: [],
     tags: { CreateDatabase: true },
+  },
+  DROP_DATABASE: {
+    codec: codecs.dropDatabase,
+    keywords: ["database", "schema"],
+    modifiers: [],
+    tags: { DropDatabase: true },
+    verb: "drop",
   },
   INDEX: {
     codec: codecs.createIndex,
@@ -79,6 +107,7 @@ interface AnyStatementMember {
   readonly keywords: readonly string[];
   readonly modifiers: readonly string[];
   readonly tags: Readonly<Record<string, true>>;
+  readonly verb?: string;
 }
 
 /** The next bare word at `cursor`, folded, and the cursor after it. */
@@ -95,10 +124,11 @@ const word = (cursor: Cursor): { readonly next: Cursor; readonly word: string } 
 };
 
 /**
- * Builds one statement, without terminator, from a member record: it reads `CREATE`, the
- * modifiers of any member and a keyword, then runs that keyword's member from `CREATE`, so
- * errors keep their positions. An unknown keyword is a committed error, and a value whose
- * `_tag` no member claims fails to encode. A tag or keyword claimed twice throws a `TypeError`.
+ * Builds one statement, without terminator, from a member record: it reads a verb, the
+ * modifiers of the verb's members and a keyword, then runs that keyword's member from the verb,
+ * so errors keep their positions. An unknown keyword after `CREATE`, and any other verb or
+ * object, are committed errors, and a value whose `_tag` no member claims fails to encode. A tag,
+ * or a keyword of one verb, claimed twice throws a `TypeError`.
  */
 export const statementRule = (
   members: MysqlStatementMembers,
@@ -106,17 +136,22 @@ export const statementRule = (
 ): Codec<Statement> => {
   const record = members as unknown as Readonly<Record<string, AnyStatementMember>>;
   const writers = new Map<string, AnyStatementMember["codec"]>();
-  const readers = new Map<string, AnyStatementMember["codec"]>();
-  const modifiers = new Set<string>();
+  const verbs = new Map<
+    string,
+    { readonly modifiers: Set<string>; readonly readers: Map<string, AnyStatementMember["codec"]> }
+  >();
   for (const member of Object.values(record)) {
+    const verb = member.verb ?? "create";
+    const entry = verbs.get(verb) ?? { modifiers: new Set(), readers: new Map() };
+    verbs.set(verb, entry);
     for (const modifier of member.modifiers) {
-      modifiers.add(modifier);
+      entry.modifiers.add(modifier);
     }
     for (const key of member.keywords) {
-      if (readers.has(key)) {
+      if (entry.readers.has(key)) {
         throw new TypeError(`statementRule found ${key} in two statement members`);
       }
-      readers.set(key, member.codec);
+      entry.readers.set(key, member.codec);
     }
     for (const tag of Object.keys(member.tags)) {
       if (writers.has(tag)) {
@@ -125,25 +160,32 @@ export const statementRule = (
       writers.set(tag, member.codec);
     }
   }
-  const keys = [...readers.keys()].map((key) => key.toUpperCase());
-  const expected = `${keys.slice(0, -1).join(", ")} or ${keys.at(-1)} after CREATE (other statements are not supported)`;
+  const keys = [...(verbs.get("create")?.readers.keys() ?? [])].map((key) => key.toUpperCase());
+  const expected = `${keys.slice(0, -1).join(", ")} or ${keys.at(-1)} after CREATE (other statements are not supported yet)`;
   return make<Statement>({
     decode: (cursor) =>
       Effect.gen(function* () {
         const start = (yield* trivia.decode(cursor)).next;
-        const create = word(start);
-        if (create?.word !== "create") {
+        const first = word(start);
+        if (first === undefined) {
           return yield* Effect.fail(parseError(start, "CREATE"));
         }
-        let next = (yield* trivia.decode(create.next)).next;
+        const verb = verbs.get(first.word);
+        let next = (yield* trivia.decode(first.next)).next;
         let found = word(next);
-        while (found !== undefined && modifiers.has(found.word)) {
+        while (found !== undefined && verb?.modifiers.has(found.word)) {
           next = (yield* trivia.decode(found.next)).next;
           found = word(next);
         }
-        const codec = found === undefined ? undefined : readers.get(found.word);
+        const codec = found === undefined ? undefined : verb?.readers.get(found.word);
         if (codec === undefined) {
-          return yield* Effect.fail(parseError(next, expected, true));
+          if (first.word === "create") {
+            return yield* Effect.fail(parseError(next, expected, true));
+          }
+          const subject = [first.word, ...(found === undefined ? [] : [found.word])]
+            .join(" ")
+            .toUpperCase();
+          return yield* Effect.fail(notSupportedYet(start, `The ${subject} statement`));
         }
         return (yield* codec.decode(start)) as Read<Statement>;
       }) as Effect.Effect<Read<Statement>, never>,

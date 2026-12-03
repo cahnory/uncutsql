@@ -173,7 +173,7 @@ No data or session statement is emitted.
 
 ### Accepted by the schema language today
 
-`mysqlStatementMembers` (`libs/mysql/src/codecs/schema.ts:44-68`) dispatches on the word after `CREATE`.
+`mysqlStatementMembers` (`libs/mysql/src/codecs/schema.ts`) dispatches on the verb and the word after it.
 
 | Form                                                                                         | Rule                                                   |
 | -------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
@@ -181,8 +181,10 @@ No data or session statement is emitted.
 | `CREATE [UNIQUE \| FULLTEXT \| SPATIAL] INDEX …`                                             | `codecs/create-index.ts`                               |
 | `CREATE TABLE [IF NOT EXISTS] …` (no `TEMPORARY`, `LIKE` or query)                           | `codecs/create-table`, refusal at `create-table.ts:42` |
 | `CREATE [OR REPLACE] [SQL SECURITY {DEFINER \| INVOKER}] VIEW …` (no `ALGORITHM`, `DEFINER`) | `codecs/create-view.ts:44-57`                          |
+| `ALTER {DATABASE \| SCHEMA} name <charset and collation options>`                            | `codecs/database-changes.ts` (S6-1)                    |
+| `DROP {DATABASE \| SCHEMA} name` (no `IF EXISTS`)                                            | `codecs/database-changes.ts` (S6-1)                    |
 
-Emitted but not accepted: every `ALTER`, `DROP` and `RENAME` form.
+Emitted but not accepted yet: every `ALTER TABLE`, `DROP TABLE`, `DROP VIEW` and `RENAME TABLE` form.
 
 ## MariaDB (derived from MySQL)
 

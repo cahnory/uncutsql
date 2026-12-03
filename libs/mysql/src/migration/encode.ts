@@ -126,9 +126,21 @@ const encodeStatement = (
           ifNotExists: false,
         });
       case "AlterDatabase":
-        return `ALTER DATABASE ${yield* name(statement.name)} ${yield* charsetPair(statement.charset, statement.collation)}`;
+        return yield* grammar.alterDatabase.encode({
+          _tag: "AlterDatabase",
+          keyword: "DATABASE",
+          name: statement.name,
+          options: [
+            { _tag: "CharacterSet", charset: statement.charset },
+            { _tag: "Collate", collation: statement.collation },
+          ],
+        });
       case "DropDatabase":
-        return `DROP DATABASE ${yield* name(statement.name)}`;
+        return yield* grammar.dropDatabase.encode({
+          _tag: "DropDatabase",
+          keyword: "DATABASE",
+          name: statement.name,
+        });
       case "DropViews":
         return `DROP VIEW ${(yield* Effect.forEach(statement.views, relation)).join(", ")}`;
       case "DropTables":

@@ -1,6 +1,7 @@
 import { document } from "@uncutsql/codec";
 import type { EncodeError, ParseError } from "@uncutsql/codec";
 import type { Dialect, SchemaDiffError } from "@uncutsql/core";
+import { dialect as mysql } from "@uncutsql/mysql";
 import type { MigrationPlan, MigrationPlanError, Statement } from "@uncutsql/mysql";
 
 import { schema } from "./grammar.ts";
@@ -21,7 +22,8 @@ export const dialect: Dialect<
   MigrationPlan,
   ParseError | EncodeError | SchemaDiffError | MigrationPlanError
 > = {
-  combineSchemas: (parts) => parts.flat(),
+  // MySQL's, so the shared model reads the document boundaries.
+  combineSchemas: mysql.combineSchemas!,
   encodeMigration,
   format: schemaDocument.encode,
   lowerMigration,
