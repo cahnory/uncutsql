@@ -581,8 +581,9 @@ document, `combineSchemas` (concatenation in source order), `toDatabaseSchema`, 
 - Drop guards replay as ordinary checks (ADR 0036 Decision 4.4); H6 confirmed for them.
 - **H9, normal form** (`model/normal-form.ts`): column checks become table constraints; every
   `CHECK` and foreign key gets its written or derived name; `supportIndexes` join the indexes and
-  foreign keys lose their `index` name; constraints are sorted. Confirmed: the list of fixtures not
-  replayable yet is empty. Referential actions are not folded.
+  foreign keys lose their `index` name; constraints are sorted, the primary key first so that
+  lowering accepts the normal form ([rebase H1](../cli/DEVELOPMENT.md#rebase-decisions)).
+  Confirmed: the list of fixtures not replayable yet is empty. Referential actions are not folded.
 - Not checked, though the server refuses it: foreign-key column types, and `ADD PRIMARY KEY` on a
   nullable foreign-key column (1832). The model shares one name space between `CHECK`s and foreign
   keys, as for `CREATE TABLE`; the server does not.

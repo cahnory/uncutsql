@@ -9,8 +9,10 @@ import type { ModelRules } from "./profile.ts";
 
 const byText = (left: string, right: string): number => (left < right ? -1 : left > right ? 1 : 0);
 
+// The primary key stays first, where a model read from SQL holds it: lowering refuses a model
+// that it cannot read back as given.
 const sortKey = (item: Constraint): string =>
-  JSON.stringify([item.kind, String(item.properties["name"] ?? "")]);
+  JSON.stringify([item.kind !== "PrimaryKey", item.kind, String(item.properties["name"] ?? "")]);
 
 const normalTable = (rules: ModelRules, table: DatabaseTable): DatabaseTable => {
   const named = constraintNames(table, rules.derivedNames).map(

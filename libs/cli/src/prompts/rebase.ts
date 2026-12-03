@@ -1,6 +1,6 @@
 import { select, text } from "@clack/prompts";
 
-import { retargetable } from "../rebase-decisions.ts";
+import { decisionKind, decisionSubject, retargetable } from "../rebase-decisions.ts";
 import type { RebaseDecision, RebaseResolution } from "../rebase-decisions.ts";
 import { style } from "../terminal.ts";
 import { promptIO } from "./conversation.ts";
@@ -8,16 +8,41 @@ import type { Conversation } from "./conversation.ts";
 
 const cancelled = "Rebase cancelled.";
 
-const chooseAction = async (failure: RebaseDecision, question: string, ui: Conversation) => {
-  const choices: { label: string; value: "skip" | "retarget" }[] = [
-    { label: style("red", "Skip: remove the statement from the migration"), value: "skip" },
-    ...(retargetable(failure.code)
+type Action = "skip" | "retarget" | "regenerate";
+
+const chooseAction = async (
+  failure: RebaseDecision,
+  question: string,
+  edits: boolean,
+  ui: Conversation,
+) => {
+  const kind = decisionKind(failure.id);
+  const statement = kind === "statement" && edits;
+  const choices: { label: string; value: Action }[] = [
+    ...(statement
+      ? [
+          {
+            label: style("red", "Skip: remove the statement from the migration"),
+            value: "skip" as const,
+          },
+        ]
+      : []),
+    ...(statement && retargetable(failure.code)
       ? [{ label: "Retarget: use an existing name instead", value: "retarget" as const }]
       : []),
+    {
+      label: style(
+        "red",
+        kind === "final"
+          ? "Regenerate a migration and the later ones from the schema"
+          : "Regenerate this migration and the later ones from the schema",
+      ),
+      value: "regenerate",
+    },
   ];
   if (!ui.line) {
     const selected = ui.answer(
-      await select<"skip" | "retarget" | "cancel">({
+      await select<Action | "cancel">({
         initialValue: "cancel",
         message: question,
         options: [...choices, { label: "Cancel rebase", value: "cancel" }],
@@ -45,8 +70,7 @@ const chooseAction = async (failure: RebaseDecision, question: string, ui: Conve
 };
 
 // No name is listed or suggested: the replay checks what is typed.
-const askName = async (ui: Conversation) => {
-  const question = "Name to use instead";
+const askName = async (question: string, ui: Conversation) => {
   while (true) {
     const answer = ui.answer(
       ui.line
@@ -60,12 +84,20 @@ const askName = async (ui: Conversation) => {
   }
 };
 
-export const promptRebaseDecision = (failure: RebaseDecision, ui: Conversation) =>
+/** `edits` is false when the dialect cannot skip or retarget a statement. */
+export const promptRebaseDecision = (failure: RebaseDecision, edits: boolean, ui: Conversation) =>
   promptIO(async (): Promise<RebaseResolution> => {
     const action = await chooseAction(
       failure,
-      `${failure.migration} statement ${failure.statement}: ${failure.message}`,
+      `${decisionSubject(failure)}: ${failure.message}`,
+      edits,
       ui,
     );
-    return action === "skip" ? { action } : { action, target: await askName(ui) };
+    if (action === "retarget") {
+      return { action, target: await askName("Name to use instead", ui) };
+    }
+    if (action === "regenerate" && decisionKind(failure.id) === "final") {
+      return { action, from: await askName("First branch migration to regenerate", ui) };
+    }
+    return { action };
   });

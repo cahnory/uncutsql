@@ -285,7 +285,19 @@ const renamedColumn = (t: TestContext, dialect: keyof typeof dialects) => {
     assert.equal(f.run("generate").stdout, "No schema changes.\n");
     return sql;
   };
-  return { ...f, answer, apply, branch, decisions, rebased, renamed, resolutions, stops, write };
+  return {
+    ...f,
+    answer,
+    apply,
+    before,
+    branch,
+    decisions,
+    rebased,
+    renamed,
+    resolutions,
+    stops,
+    write,
+  };
 };
 
 for (const dialect of ["sqlite", "postgresql"] as const) {
@@ -342,9 +354,136 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
     f.refusesWith(() => f.interact("q\n"), /Rebase cancelled/);
     f.refusesWith(() => f.interact(""), /Rebase cancelled/);
     f.refusesWith(() => f.interact("2\nmissing\n"), /retargeted statement still fails/);
-    const result = f.interact("2\ny\n");
-    assert.doesNotMatch(result.stderr, /Regenerate/);
-    f.rebased(result, "retargeted");
+    f.rebased(f.interact("2\ny\n"), "retargeted");
+  });
+
+  test(`${dialect}: rebase regenerates a statement on a renamed column`, (t) => {
+    const f = renamedColumn(t, dialect);
+    // The branch adds a table and writes into x, then adds another table.
+    f.branch();
+    f.generate("migrations", [f.before, b, c]);
+    // The schema sources drop the renamed column, which the generated migration has to ask about.
+    const dropped = "CREATE TABLE a (id integer);";
+    f.writeSchema(dropped, b, c);
+    f.write("--write-decisions");
+    assert.equal(f.decisions().migration, undefined);
+    f.answer({ action: "regenerate" });
+    f.stops(/Unresolved migration decisions/, /--merge-decisions/);
+    f.write("--merge-decisions");
+    const document = f.decisions();
+    assert.deepEqual(f.resolutions(), [{ action: "regenerate" }]);
+    assert.equal(document.migration.decisions.length, 1);
+    assert.deepEqual(document.migration.decisions[0].resolution, { action: "pending" });
+    f.stops(/Unresolved decision/, /--merge-decisions/);
+    document.migration.decisions[0].resolution = { action: "drop" };
+    writeFileSync(f.path("uncutsql.rebase.json"), JSON.stringify(document));
+    f.write("--merge-decisions");
+    assert.deepEqual(f.decisions().migration.decisions[0].resolution, { action: "drop" });
+
+    const result = f.apply();
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(
+      result.stdout,
+      "Copied 000002.sql from target\nRegenerated 000002.sql–000003.sql as 000003.sql\nUpdated migrations/uncutsql.lock.json\n",
+    );
+    assert.deepEqual(Object.keys(f.snapshot("migrations")), [
+      "000001.sql",
+      "000002.sql",
+      "000003.sql",
+      "uncutsql.lock.json",
+    ]);
+    const sql = f.read("migrations", "000003.sql");
+    assert.match(sql, /^-- uncutsql-decisions: /m);
+    assert.match(sql, /^-- uncutsql-down/m);
+    // The handwritten statement on x is gone.
+    assert.doesNotMatch(sql.replaceAll(/^--.*$/gm, ""), /\bx\b/);
+    assert.equal(header(sql)[0], hashMigration(f.read("migrations", "000002.sql")));
+    assert.equal(header(sql)[1], schemaDigest(f.lock("migrations").database));
+    const verify = f.run("verify");
+    assert.equal(verify.status, 0, verify.stderr);
+    assert.equal(f.run("generate").stdout, "No schema changes.\n");
+  });
+
+  test(`${dialect}: rebase --interactive regenerates and asks the migration decisions`, (t) => {
+    const f = renamedColumn(t, dialect);
+    f.branch();
+    f.writeSchema("CREATE TABLE a (id integer);", b);
+    f.refusesWith(() => f.interact("3\nq\n"), /cancelled/);
+    // Regenerate, then the first resolution of the dropped column.
+    const result = f.interact("3\n1\n");
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Regenerated 000002\.sql as 000003\.sql/);
+    assert.equal(f.run("verify").status, 0);
+  });
+
+  test(`${dialect}: a failing final check is resolved by regenerate with from`, (t) => {
+    const f = project(t, dialect);
+    f.generate("migrations", [a]);
+    f.fork();
+    f.generate("target", [a, b]);
+    f.generate("migrations", [a, c], [a, c, d]);
+    // The schema sources have one more table than both chains.
+    const e = "CREATE TABLE e (id integer);";
+    f.writeSchema(a, b, c, d, e);
+    f.refuses(/Replayed migrations differ from the schema sources/, /--write-decisions/);
+    assert.equal(f.rebase("--write-decisions").status, 0);
+    const document = JSON.parse(f.read(".", "uncutsql.rebase.json"));
+    const [{ message, ...decision }] = document.decisions;
+    assert.deepEqual(decision, {
+      code: "FinalCheck",
+      id: "final",
+      resolution: { action: "pending" },
+    });
+    assert.match(message, /"e"/);
+    const apply = () => f.rebase("--decisions", "uncutsql.rebase.json");
+    const answer = (from: string) => {
+      document.decisions[0].resolution = { action: "regenerate", from };
+      writeFileSync(f.path("uncutsql.rebase.json"), JSON.stringify(document));
+    };
+    f.refusesWith(apply, /final check: the decision is pending/);
+    answer("000009.sql");
+    f.refusesWith(apply, /000009\.sql is not a migration of this branch/);
+    answer("000003.sql");
+    const branch = f.snapshot("migrations");
+    const result = apply();
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(
+      result.stdout,
+      "Copied 000002.sql from target\nKept 000002.sql as 000003.sql\nRegenerated 000003.sql as 000004.sql\nUpdated migrations/uncutsql.lock.json\n",
+    );
+    assert.equal(body(f.read("migrations", "000003.sql")), body(branch["000002.sql"]!));
+    const sql = f.read("migrations", "000004.sql");
+    assert.match(sql, /CREATE TABLE [\w".]*\bd\b/);
+    assert.match(sql, /CREATE TABLE [\w".]*\be\b/);
+    const verify = f.run("verify");
+    assert.equal(verify.status, 0, verify.stderr);
+    assert.equal(f.run("generate").stdout, "No schema changes.\n");
+  });
+
+  test(`${dialect}: a branch migration that does not parse is resolved by regenerate`, (t) => {
+    const f = project(t, dialect);
+    f.generate("migrations", [a]);
+    f.fork();
+    f.generate("target", [a, b]);
+    f.generate("migrations", [a, c]);
+    const sql = `${f.read("migrations", "000002.sql")}NOT SQL;\n`;
+    writeFileSync(f.path("migrations", "000002.sql"), sql);
+    writeFileSync(
+      f.path("migrations", "uncutsql.lock.json"),
+      JSON.stringify({ ...f.lock("migrations"), lastMigrationSha256: hashMigration(sql) }),
+    );
+    f.writeSchema(a, b, c);
+    f.refuses(/migrations\/000002\.sql:\d+: /, /--write-decisions/);
+    assert.equal(f.rebase("--write-decisions").status, 0);
+    const document = JSON.parse(f.read(".", "uncutsql.rebase.json"));
+    assert.equal(document.decisions[0].id, `${hashMigration(sql)}/parse`);
+    assert.equal(document.decisions[0].statement, undefined);
+    document.decisions[0].resolution = { action: "regenerate" };
+    writeFileSync(f.path("uncutsql.rebase.json"), JSON.stringify(document));
+    const result = f.rebase("--decisions", "uncutsql.rebase.json");
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Regenerated 000002\.sql as 000003\.sql/);
+    assert.equal(f.run("verify").status, 0);
   });
 
   test(`${dialect}: a decision file must match the current failures`, (t) => {
@@ -364,7 +503,12 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
     assert.deepEqual(f.resolutions(), [{ action: "skip" }, { action: "pending" }]);
     f.answer({ action: "skip" }, { action: "skip" });
     f.write("--merge-decisions");
-    assert.deepEqual(f.resolutions(), [{ action: "skip" }, { action: "skip" }]);
+    // Both skipped, the table that the schema sources lack is left: the final check fails.
+    assert.deepEqual(f.resolutions(), [
+      { action: "skip" },
+      { action: "skip" },
+      { action: "pending" },
+    ]);
     f.answer({ action: "retarget", target: "b" });
     f.stops(/000003\.sql statement \d+: the decision no longer applies/, /--merge-decisions/);
     f.write("--merge-decisions");
@@ -406,7 +550,10 @@ test("rebase refuses skip and retarget for a dialect without editStatements", (t
     JSON.stringify({ dialect: "./dialect.ts", schema: "schema.sql" }),
   );
   f.stops(/skip and retarget are not supported yet for the sqlite dialect/);
-  f.refusesWith(() => f.interact("1\n"), /not supported yet for the sqlite dialect/);
+  // Regenerate is the only choice, and works without editStatements.
+  const result = f.interact("1\n");
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Regenerated 000002\.sql as 000003\.sql/);
 });
 
 const compact = (directory: string, id: number) =>

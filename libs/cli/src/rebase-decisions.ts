@@ -4,23 +4,36 @@
 export type RebaseResolution =
   | { readonly action: "pending" }
   | { readonly action: "skip" }
-  | { readonly action: "retarget"; readonly target: string };
+  | { readonly action: "retarget"; readonly target: string }
+  /** `from`, a branch migration's original file name, answers the final decision only. */
+  | { readonly action: "regenerate"; readonly from?: string };
 
 export interface RebaseDecision {
   readonly code: string;
-  /** `<branch file sha256>/<statement>`. */
+  /** `<branch file sha256>/<statement>`, `<branch file sha256>/parse` or `final`. */
   readonly id: string;
   readonly message: string;
-  /** The branch migration's original file name. */
-  readonly migration: string;
+  /** The branch migration's original file name; absent on the final decision. */
+  readonly migration?: string;
   readonly resolution: RebaseResolution;
-  /** 1-based, counted in the branch's original file. */
-  readonly statement: number;
+  /** 1-based, counted in the branch's original file; only on a statement decision. */
+  readonly statement?: number;
 }
+
+export const decisionKind = (id: string) =>
+  id === "final" ? "final" : id.endsWith("/parse") ? "parse" : "statement";
+
+/** How messages name what a decision is about. */
+export const decisionSubject = ({ id, migration, statement }: RebaseDecision) =>
+  decisionKind(id) === "final"
+    ? "final check"
+    : statement === undefined
+      ? migration!
+      : `${migration} statement ${statement}`;
 
 export interface RebaseDecisions {
   readonly decisions: readonly RebaseDecision[];
-  /** Migration decisions of a `regenerate`, which is not supported yet: nothing reads it. */
+  /** The migration decisions document of a `regenerate`, validated and merged by core. */
   readonly migration?: object;
   /** The hash of the target's tip migration. */
   readonly onto: string;
@@ -38,45 +51,67 @@ const onlyKeys = (value: Record<string, unknown>, keys: readonly string[]) =>
 
 const text = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
 
+const expected = {
+  final: "pending, or regenerate with from",
+  parse: "pending or regenerate",
+  statement: "pending, skip, retarget with a target, or regenerate",
+};
+
 const decodeResolution = (value: unknown, id: string): RebaseResolution => {
+  const kind = decisionKind(id);
   if (record(value)) {
-    const { action, target } = value;
-    if ((action === "pending" || action === "skip") && onlyKeys(value, ["action"])) {
+    const { action, from, target } = value;
+    if (action === "pending" && onlyKeys(value, ["action"])) {
       return { action };
     }
-    if (action === "retarget" && text(target) && onlyKeys(value, ["action", "target"])) {
-      return { action, target };
-    }
     if (action === "regenerate") {
-      throw new Error(`Decision ${id}: regenerate is not supported yet`);
+      if (kind !== "final" && onlyKeys(value, ["action"])) {
+        return { action };
+      }
+      if (kind === "final" && text(from) && onlyKeys(value, ["action", "from"])) {
+        return { action, from };
+      }
+    }
+    if (kind === "statement") {
+      if (action === "skip" && onlyKeys(value, ["action"])) {
+        return { action };
+      }
+      if (action === "retarget" && text(target) && onlyKeys(value, ["action", "target"])) {
+        return { action, target };
+      }
     }
   }
-  throw new Error(
-    `Decision ${id}: the resolution must be pending, skip, or retarget with a target`,
-  );
+  throw new Error(`Decision ${id}: the resolution must be ${expected[kind]}`);
 };
 
 const decodeDecision = (value: unknown): RebaseDecision => {
-  if (
-    !record(value) ||
-    !onlyKeys(value, ["id", "migration", "statement", "code", "message", "resolution"]) ||
-    !text(value.id) ||
-    !text(value.migration) ||
-    !text(value.code) ||
-    typeof value.message !== "string" ||
-    !Number.isSafeInteger(value.statement) ||
-    (value.statement as number) < 1
-  ) {
-    throw new Error("Invalid rebase decision");
+  if (record(value) && text(value.id) && text(value.code) && typeof value.message === "string") {
+    const kind = decisionKind(value.id);
+    const { migration, statement } = value;
+    const keys = [
+      "id",
+      "code",
+      "message",
+      "resolution",
+      ...(kind === "final" ? [] : ["migration"]),
+      ...(kind === "statement" ? ["statement"] : []),
+    ];
+    if (
+      onlyKeys(value, keys) &&
+      (kind === "final" || text(migration)) &&
+      (kind !== "statement" || (Number.isSafeInteger(statement) && (statement as number) >= 1))
+    ) {
+      return {
+        code: value.code,
+        id: value.id,
+        message: value.message,
+        ...(kind !== "final" && { migration: migration as string }),
+        resolution: decodeResolution(value.resolution, value.id),
+        ...(kind === "statement" && { statement: statement as number }),
+      };
+    }
   }
-  return {
-    code: value.code,
-    id: value.id,
-    message: value.message,
-    migration: value.migration,
-    resolution: decodeResolution(value.resolution, value.id),
-    statement: value.statement as number,
-  };
+  throw new Error("Invalid rebase decision");
 };
 
 /** Throws on anything that is not a rebase decision document. */

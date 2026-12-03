@@ -42,9 +42,7 @@ instead of the count. `uncutsql verify` requires a dialect.
 ## Rebase
 
 `rebaseGenerated(dialect, ast, directory, onto, managedSchemas?, confirmExternals?, answers?)`
-(`rebase.ts`) implements [ADR 0037](../../docs/adr/0037-rebase.md) Decisions 1 to 4 and 7 for
-`skip`, `retarget` and `pending`. `regenerate` and the parse and `final` decisions are not
-implemented yet, so a branch file that does not parse and a failed final check are final.
+(`rebase.ts`) implements [ADR 0037](../../docs/adr/0037-rebase.md) Decisions 1 to 5 and 7.
 
 - Both directory writer locks are held from the first read to the end of publication. `--onto`
   may not be the migrations directory.
@@ -55,7 +53,9 @@ implemented yet, so a branch file that does not parse and a failed final check a
   lock's schema is not compared, and a target file that `verify` only warns about (a statement
   that does not parse, such as in some SQLite baselines) stops rebase.
 - A branch file that does not parse stops the replay there; statement failures before it are
-  reported first, and no decision is made.
+  reported first. Only the first such file gets a parse decision, since later ones are not reached.
+- When the target is a prefix of the branch, or the branch has no own migration, a failed final
+  check makes no decision; a prefix target makes no parse decision either.
 - Copied files are written from their strictly decoded text, so their bytes do not change.
   Files already identical in the directory are not rewritten. Without own migrations the target
   lock's text is written as is.
@@ -75,12 +75,29 @@ for the answers a merge keeps (same id; a `retarget` only while the code is `Und
   that an earlier answer causes or reveals gets a new decision.
 - `prepareRebaseDecisions(…, previous?)` returns the document, all pending or with the answers of
   `previous`. Here an answer that the dialect refuses is kept and has no effect.
-- With a decision file or `ask`, a refused answer or a retargeted statement that still fails stops
-  rebase. Without `editStatements`, `ask` is not called.
+- With a decision file or `ask`, a refused answer, a retargeted statement that still fails or a
+  `from` that is not a branch migration stops rebase. Without `editStatements`, the prompt offers
+  only Regenerate.
 - A file is read only with `--decisions`; the default `uncutsql.rebase.json` is where the writer
   modes write when no path is given.
-- `migration` is accepted as an object, neither validated nor kept by a merge, until `regenerate`
-  exists. `regenerate` resolutions are refused.
+- A `regenerate` ends the replay before its migration. Pending decisions of the replaced
+  migrations are not listed; a file that still has decisions for statements no longer reached is
+  refreshed with `--merge-decisions`.
+- The final decision (id `final`, code `FinalCheck`, no `migration` or `statement`) is made once
+  every earlier failure is answered. The parse decision has id `<sha256>/parse`, code
+  `ParseError` and no `statement`.
+- `migration` is written when a `regenerate` has migration questions and nothing before it is
+  pending; a merge keeps its answers with `mergeMigrationDecisions`. So after choosing
+  `regenerate`, `--merge-decisions` adds the questions. `ask` callers also pass `askMigration`.
+- The generated migration comes from `renderMigrationFile`, both sides through `normalizeSchema`,
+  and is replayed once more against the schema sources before publication. When the normal forms
+  do not differ, the replaced migrations are removed and nothing is generated
+  (`RebaseResult.regenerated` has no `to`).
+- H1 (ADR 0037 Decision 5) was false for MySQL and MariaDB: their normal form sorted `CHECK`s and
+  foreign keys before the primary key, an order lowering refused. With the primary key first,
+  lowering accepts the normal forms of every dialect's schema fixtures and equivalence and
+  difference pairs that it accepts raw (SQLite, PostgreSQL, MySQL, MariaDB, DuckDB; D1 and libSQL
+  use SQLite's). The MySQL and MariaDB conformance tests keep the schema fixtures writable.
 - An edited migration's down section or unavailable line is replaced (ADR 0037 Decision 3 item 5),
   with statement numbers of the original file. Skipping every statement leaves a migration without
   statements.

@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "UncutSQL rebase decisions",
-  "description": "Working document of uncutsql rebase. Edit resolutions only. The CLI also checks the target tip, decision identities and retarget names.",
+  "description": "Working document of uncutsql rebase. Edit resolutions only. The CLI also checks the target tip, decision identities, retarget names and from names.",
   "type": "object",
   "properties": {
     "$schema": {
@@ -24,7 +24,7 @@
     },
     "migration": {
       "type": "object",
-      "description": "Migration decisions of a regenerate, which is not supported yet."
+      "description": "Migration decisions of a regenerate, in the migration decisions format. Edit resolutions only."
     }
   },
   "required": ["version", "onto", "decisions"],
@@ -57,39 +57,82 @@
           "type": "object"
         }
       },
-      "required": ["id", "migration", "statement", "code", "message", "resolution"],
+      "required": ["id", "code", "message", "resolution"],
       "additionalProperties": false,
       "if": {
         "properties": {
-          "code": {
-            "type": "string",
-            "pattern": "^Undeclared[A-Z]"
+          "id": {
+            "const": "final"
           }
         }
       },
       "then": {
         "properties": {
+          "migration": false,
+          "statement": false,
           "resolution": {
-            "$ref": "#/definitions/retargetResolution"
+            "$ref": "#/definitions/finalResolution"
           }
         }
       },
       "else": {
-        "properties": {
-          "resolution": {
-            "$ref": "#/definitions/skipResolution"
+        "if": {
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "/parse$"
+            }
+          }
+        },
+        "then": {
+          "required": ["migration"],
+          "properties": {
+            "migration": {},
+            "statement": false,
+            "resolution": {
+              "$ref": "#/definitions/parseResolution"
+            }
+          }
+        },
+        "else": {
+          "required": ["migration", "statement"],
+          "properties": {
+            "migration": {},
+            "statement": {}
+          },
+          "if": {
+            "properties": {
+              "code": {
+                "type": "string",
+                "pattern": "^Undeclared[A-Z]"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "resolution": {
+                "$ref": "#/definitions/retargetResolution"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "resolution": {
+                "$ref": "#/definitions/skipResolution"
+              }
+            }
           }
         }
       }
     },
     "retargetResolution": {
       "type": "object",
-      "description": "Choose skip or retarget. Pending stops rebase.",
+      "description": "Choose skip, retarget or regenerate. Pending stops rebase.",
       "properties": {
         "action": {
           "type": "string",
-          "enum": ["pending", "skip", "retarget"],
-          "description": "skip removes the statement. retarget uses another existing name for the missing object in this statement."
+          "enum": ["pending", "skip", "retarget", "regenerate"],
+          "description": "skip removes the statement. retarget uses another existing name for the missing object in this statement. regenerate replaces this migration and the later ones with one generated from the schema."
         },
         "target": {
           "type": "string",
@@ -123,12 +166,59 @@
       "properties": {
         "action": {
           "type": "string",
-          "enum": ["pending", "skip"],
-          "description": "skip removes the statement. Pending stops rebase."
+          "enum": ["pending", "skip", "regenerate"],
+          "description": "skip removes the statement. regenerate replaces this migration and the later ones with one generated from the schema. Pending stops rebase."
         }
       },
       "required": ["action"],
       "additionalProperties": false
+    },
+    "parseResolution": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": ["pending", "regenerate"],
+          "description": "regenerate replaces this migration and the later ones with one generated from the schema. Pending stops rebase."
+        }
+      },
+      "required": ["action"],
+      "additionalProperties": false
+    },
+    "finalResolution": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": ["pending", "regenerate"],
+          "description": "regenerate replaces the migration named by from and the later ones with one generated from the schema. Pending stops rebase."
+        },
+        "from": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "The original file name of a branch migration. Required only for regenerate."
+        }
+      },
+      "required": ["action"],
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "action": {
+            "const": "regenerate"
+          }
+        }
+      },
+      "then": {
+        "required": ["from"],
+        "properties": {
+          "from": {}
+        }
+      },
+      "else": {
+        "properties": {
+          "from": false
+        }
+      }
     }
   }
 }

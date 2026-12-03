@@ -253,7 +253,9 @@ test("rebase decisions schema agrees with the decoder", () => {
     ["DuplicateTable", { action: "skip" }, true],
     ["UndeclaredColumn", { action: "retarget" }, false],
     ["UndeclaredColumn", { action: "skip", target: "y" }, false],
-    ["UndeclaredColumn", { action: "regenerate" }, false],
+    ["UndeclaredColumn", { action: "regenerate" }, true],
+    ["DuplicateTable", { action: "regenerate" }, true],
+    ["UndeclaredColumn", { action: "regenerate", from: "000002.sql" }, false],
   ] as const) {
     const value = document(code, resolution);
     assert.equal(validate(value), valid, JSON.stringify(resolution));
@@ -264,4 +266,27 @@ test("rebase decisions schema agrees with the decoder", () => {
     }
   }
   assert.equal(validate(document("DuplicateTable", { action: "retarget", target: "y" })), false);
+
+  const from = "000002.sql";
+  const parse = { code: "ParseError", id: "abc/parse", message: "m", migration: from };
+  const final = { code: "FinalCheck", id: "final", message: "m" };
+  for (const [decision, resolution, valid] of [
+    [parse, { action: "pending" }, true],
+    [parse, { action: "regenerate" }, true],
+    [parse, { action: "skip" }, false],
+    [{ ...parse, statement: 1 }, { action: "pending" }, false],
+    [final, { action: "pending" }, true],
+    [final, { action: "regenerate", from }, true],
+    [final, { action: "regenerate" }, false],
+    [final, { action: "skip" }, false],
+    [{ ...final, migration: from }, { action: "pending" }, false],
+  ] as const) {
+    const value = { decisions: [{ ...decision, resolution }], onto: "def", version: 1 };
+    assert.equal(validate(value), valid, JSON.stringify(value));
+    if (valid) {
+      assert.doesNotThrow(() => decodeRebaseDecisions(value));
+    } else {
+      assert.throws(() => decodeRebaseDecisions(value));
+    }
+  }
 });

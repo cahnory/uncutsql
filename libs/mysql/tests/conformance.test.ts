@@ -638,6 +638,17 @@ replayConformance(
   notReplayableYet,
 );
 
+// ADR 0037 H1: `rebase` lowers a regenerated migration between normal-form models.
+test("every schema fixture can be written from its normal form", () => {
+  for (const { file, text } of schemas) {
+    const model = run(Effect.flatMap(dialect.parse(text), (ast) => dialect.toDatabaseSchema(ast)));
+    assert.doesNotThrow(
+      () => run(Effect.flatMap(dialect.normalizeSchema!(model), fromDatabaseSchema)),
+      file,
+    );
+  }
+});
+
 test("the schema corpus is every valid fixture", () => {
   assert.deepEqual(
     schemas.map((fixture) => fixture.file),

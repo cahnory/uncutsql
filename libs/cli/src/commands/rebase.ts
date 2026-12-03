@@ -8,7 +8,7 @@ import type { DecisionWriterFlag } from "../config.ts";
 import { readDecisions, writeDecisions } from "../decision-file.ts";
 import type { ConfirmExternals } from "../generate.ts";
 import { reportCommand, withConversation } from "../prompts/conversation.ts";
-import { confirmExternals } from "../prompts/generate.ts";
+import { confirmExternals, promptDecisions } from "../prompts/generate.ts";
 import { promptRebaseDecision } from "../prompts/rebase.ts";
 import type { RebaseDecisions } from "../rebase-decisions.ts";
 import { prepareRebaseDecisions, rebaseGenerated } from "../rebase.ts";
@@ -27,7 +27,7 @@ const inputs = {
   ),
   interactive: Flag.Boolean("interactive").pipe(
     Flag.withoutNegation,
-    Flag.withDescription("Answer failing statements and confirm externals interactively."),
+    Flag.withDescription("Answer rebase failures and confirm externals interactively."),
     Flag.withDefault(false),
   ),
   onto: Flag.String("onto").pipe(
@@ -39,11 +39,22 @@ const inputs = {
 };
 
 const describeResult = (result: RebaseResult, directory: string, onto: string) => {
-  const { copied, edited, kept, lockPath } = result;
+  const { copied, edited, kept, lockPath, regenerated } = result;
   if (lockPath === undefined) {
     return `Nothing to rebase: ${onto} is a prefix of ${directory}. Nothing changed.`;
   }
-  const range = copied.length > 1 ? `${copied[0]}–${copied.at(-1)}` : copied[0];
+  const span = (names: readonly string[]) =>
+    names.length > 1 ? `${names[0]}–${names.at(-1)}` : names[0];
+  const range = span(copied);
+  // The generated migration follows every kept and edited one.
+  const replaced =
+    regenerated === undefined
+      ? []
+      : [
+          regenerated.to === undefined
+            ? `${style("yellow", "Removed", process.stdout)} ${span(regenerated.from)}: no change is left to generate`
+            : `${style("yellow", "Regenerated", process.stdout)} ${span(regenerated.from)} as ${regenerated.to}`,
+        ];
   const statements = (verb: string, numbers: readonly number[]) =>
     numbers.length
       ? [`${verb} statement${numbers.length > 1 ? "s" : ""} ${numbers.join(", ")}`]
@@ -63,6 +74,7 @@ const describeResult = (result: RebaseResult, directory: string, onto: string) =
       ? []
       : [`${style("green", "Copied", process.stdout)} ${range} from ${onto}`]),
     ...migrations.map(({ line }) => line),
+    ...replaced,
     `${style("cyan", "Updated", process.stdout)} ${lockPath}`,
   ].join("\n");
 };
@@ -73,7 +85,7 @@ const rebaseDecisionFile = <E extends Error, R>(
   merge: (_fresh: RebaseDecisions, previous: unknown) => merge(previous),
   schema: "rebase.schema.json",
   written: (_document: RebaseDecisions, path: string, flag: DecisionWriterFlag) =>
-    `Wrote ${path}. Review pending resolutions. When all choices are complete, rerun with --decisions ${path} instead of ${flag}.\n`,
+    `Wrote ${path}. Review pending resolutions. After choosing regenerate, run --merge-decisions with the same path to review its migration decisions. When all choices are complete, rerun with --decisions ${path} instead of ${flag}.\n`,
 });
 
 export const rebase = Command.make("rebase", inputs, (input) =>
@@ -142,7 +154,10 @@ export const rebase = Command.make("rebase", inputs, (input) =>
         ? // One conversation, so that piped answers are read by a single reader.
           withConversation("Rebase cancelled.", (ui) =>
             run((changes) => confirmExternals(changes, ui), {
-              ask: (failure) => promptRebaseDecision(failure, ui),
+              ask: (failure) =>
+                promptRebaseDecision(failure, dialect.editStatements !== undefined, ui),
+              askMigration: (fresh) =>
+                promptDecisions(fresh, dialect.supportsDropGuards === true, ui),
             }),
           )
         : file === undefined
