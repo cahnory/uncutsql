@@ -32,8 +32,15 @@ export interface DiffDiagnostic {
   /** Dialect adapters may contribute their own validation codes. */
   readonly code: string;
   readonly column?: string;
+  /**
+   * 0-based index of the failing statement's document in the parts given to
+   * `Dialect.combineSchemas`; absent for one document.
+   */
+  readonly document?: number;
   readonly message: string;
   readonly side: "before" | "after";
+  /** 0-based index of the failing statement in its document. */
+  readonly statement?: number;
   readonly table: TableIdentity;
 }
 export class SchemaDiffError extends Data.TaggedError("SchemaDiffError")<{

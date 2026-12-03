@@ -217,6 +217,15 @@ selects or imports a dialect, and dialect packages must not run the core diff or
 logical planner on behalf of callers. The CLI demonstrates the wiring and tests
 its workflow with a separate fixture adapter that has a different AST and plan.
 
+Static replay ([ADR 0036](../../docs/adr/0036-script-semantics.md) Decisions 3 and 5):
+
+- `diffStructures(dialect, a, b)` is `diffDatabases` after the optional
+  `Dialect.normalizeSchema` on both sides (identity when absent); two structures are equal when
+  it reports no change. `generate` keeps raw `diffDatabases`. No dialect has a normal form yet.
+- `DiffDiagnostic.statement` and `.document` locate a failing statement (0-based; `document`
+  indexes the parts given to `combineSchemas`, absent for one document). No dialect sets them yet,
+  and `SchemaDiffError.message` does not include them.
+
 `decodeDatabaseSchema(unknown)` validates JSON-restored/external model shapes and
 serializable semantic values with path-based SchemaModelError failures. Model
 validation is separate from duplicate-identity checking in the diff. Lock versions,

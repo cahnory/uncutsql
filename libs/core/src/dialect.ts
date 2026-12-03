@@ -26,6 +26,12 @@ export interface Dialect<
     after: DatabaseSchema,
   ) => Effect.Effect<PhysicalPlan, E, R>;
   readonly name: string;
+  /**
+   * The normal form used to compare structures (`diffStructures`). It folds only distinctions
+   * the engine does not store: the column or table form of a constraint, an omitted constraint
+   * name versus the name the engine derives, and constraint order. Identity when absent.
+   */
+  readonly normalizeSchema?: (schema: DatabaseSchema) => Effect.Effect<DatabaseSchema, E, R>;
   readonly parse: (source: string) => Effect.Effect<Ast, E, R>;
   /** Derive semantic facts from a structural schema, including decoded snapshots. */
   readonly resolveSemanticSchema?: (

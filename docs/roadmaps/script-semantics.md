@@ -33,20 +33,20 @@ Terms used in this roadmap:
 
 ## Milestones
 
-| ID     | Depends on                     | Deliverable                      | Status  |
-| ------ | ------------------------------ | -------------------------------- | ------- |
-| SCR-01 | —                              | Script semantics ADR             | ✅ Done |
-| SCR-02 | SCR-01                         | Static replay conformance checks | Pending |
-| SCR-03 | SCR-02                         | SQLite                           | Pending |
-| SCR-04 | SCR-03                         | D1 and libSQL                    | Pending |
-| SCR-05 | SCR-02                         | PostgreSQL                       | Pending |
-| SCR-06 | SCR-02                         | MySQL and MariaDB                | Pending |
-| SCR-07 | SCR-02                         | DuckDB                           | Pending |
-| SCR-08 | SCR-03, SCR-05                 | Language services                | Pending |
-| SCR-09 | SCR-04, SCR-05, SCR-06, SCR-07 | Chain verification               | Pending |
-| SCR-10 | SCR-01                         | Rebase ADR                       | Pending |
-| SCR-11 | SCR-09, SCR-10                 | `rebase` command                 | Pending |
-| SCR-12 | SCR-08, SCR-11                 | Release                          | Pending |
+| ID     | Depends on                     | Deliverable                      | Status         |
+| ------ | ------------------------------ | -------------------------------- | -------------- |
+| SCR-01 | —                              | Script semantics ADR             | ✅ Done        |
+| SCR-02 | SCR-01                         | Static replay conformance checks | 🚧 In progress |
+| SCR-03 | SCR-02                         | SQLite                           | Pending        |
+| SCR-04 | SCR-03                         | D1 and libSQL                    | Pending        |
+| SCR-05 | SCR-02                         | PostgreSQL                       | Pending        |
+| SCR-06 | SCR-02                         | MySQL and MariaDB                | Pending        |
+| SCR-07 | SCR-02                         | DuckDB                           | Pending        |
+| SCR-08 | SCR-03, SCR-05                 | Language services                | Pending        |
+| SCR-09 | SCR-04, SCR-05, SCR-06, SCR-07 | Chain verification               | Pending        |
+| SCR-10 | SCR-01                         | Rebase ADR                       | Pending        |
+| SCR-11 | SCR-09, SCR-10                 | `rebase` command                 | Pending        |
+| SCR-12 | SCR-08, SCR-11                 | Release                          | Pending        |
 
 ```mermaid
 flowchart TD
@@ -70,6 +70,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class S1 done
+    class S2 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -90,7 +91,8 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### SCR-02 — Static replay conformance checks
 
-- [ ] Add a static replay check to `libs/conformance` next to `migrationFiles` (`libs/conformance/src/migration.ts`): for each schema fixture, `toDatabaseSchema(parse(up file))` equals the fixture's model, and `toDatabaseSchema(parse(up file + teardown file))` equals the baseline, with the equality decided by SCR-01.
+- [x] Add a static replay check to `libs/conformance` next to `migrationFiles` (`libs/conformance/src/migration.ts`): for each schema fixture, `toDatabaseSchema(parse(up file))` equals the fixture's model, and `toDatabaseSchema(parse(up file + teardown file))` equals the baseline, with the equality decided by SCR-01.
+  - Done (SCR-02-1): [`replayConformance`](../../libs/conformance/README.md), with core `diffStructures`; no dialect runs it yet.
 - [ ] Add equivalence fixtures in the format the ADR decides: pairs of scripts that must give equal structures (for example `CREATE TABLE` + `ALTER TABLE … ADD COLUMN` against one `CREATE TABLE`).
 - [ ] Wire the check into each dialect's conformance test with an explicit list of fixtures not replayable yet. Each dialect milestone empties its own list.
 

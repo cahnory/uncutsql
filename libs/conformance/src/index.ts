@@ -6,5 +6,15 @@ export { migrationConformance } from "./migration.ts";
 export type { MigrationUnderTest, NativeTargets } from "./migration.ts";
 export { modelConformance } from "./model.ts";
 export type { DialectUnderTest, SchemaFixture } from "./model.ts";
+export {
+  checkDifference,
+  checkEquivalence,
+  checkReplay,
+  registerReplayConformance,
+  replayConformance,
+  scriptPairs,
+} from "./replay.ts";
+export type { ReplayUnderTest, ScriptPair } from "./replay.ts";
+export type { Register } from "./migration.ts";
 export { coverage, rulesOf } from "./rules.ts";
 export type { Enumeration, RuleCorpus, RuleFixture, TextRule } from "./rules.ts";
