@@ -9,8 +9,8 @@ import type {
 
 import type { AlterTableAction } from "../codecs/alter-table.ts";
 import type { ForeignKeyElement } from "../codecs/create-table/types.ts";
-import { constraintNames } from "../migration/names.ts";
-import type { NamedConstraint } from "../migration/names.ts";
+import { constraintNames } from "./constraint-names.ts";
+import type { NamedConstraint } from "./constraint-names.ts";
 import { keyPartColumns } from "./constraints.ts";
 import { relationIdentity, relationLabel } from "./identity.ts";
 import { checkIndexName, coveringTerms, covers, supportIndexes, surviving } from "./indexes.ts";
@@ -113,7 +113,7 @@ export const dropKeys = (
   rules: ModelRules,
 ): DroppedKeys => {
   const label = relationLabel(table.identity);
-  const names = constraintNames(table);
+  const names = constraintNames(table, rules.derivedNames);
   const removed = new Set<Constraint>();
   // The indexes of the table, generated keys included, by folded name.
   const indexes = new Set([
@@ -138,25 +138,48 @@ export const dropKeys = (
     }
     return key;
   };
+  const named = (kind: NamedConstraint["kind"], name: string): NamedConstraint | undefined =>
+    names.find((item) => item.kind === kind && foldKey(item.name) === foldKey(name));
+  const dropNamed = (action: AlterTableAction, kind: NamedConstraint["kind"], name: string) => {
+    const found = named(kind, name);
+    const what = kind === "Check" ? "CHECK" : "foreign key";
+    if (found === undefined || removed.has(found.constraint)) {
+      refuse(action, "UndeclaredConstraint", `${name} is not a ${what} of ${label}`);
+    } else if (found.column !== undefined && rules.columnChecks === "attribute") {
+      refuse(
+        action,
+        "UndeclaredConstraint",
+        `${name} is the CHECK of a column of ${label}, which only redefining the column removes`,
+      );
+    } else {
+      removed.add(found.constraint);
+    }
+  };
   for (const action of actions) {
     switch (action._tag) {
       case "DropPrimaryKey":
         dropPrimary(action);
         break;
       case "DropCheck":
-      case "DropForeignKey": {
-        const kind = action._tag === "DropCheck" ? "Check" : "ForeignKey";
-        const found = names.find(
-          (item) => item.kind === kind && foldKey(item.name) === foldKey(action.name),
-        );
-        if (found === undefined || removed.has(found.constraint)) {
+        dropNamed(action, "Check", action.name);
+        break;
+      case "DropForeignKey":
+        dropNamed(action, "ForeignKey", action.name);
+        break;
+      case "DropConstraint": {
+        const other =
+          named("Check", action.name) === undefined &&
+          (named("ForeignKey", action.name) !== undefined ||
+            indexes.has(foldKey(action.name)) ||
+            (primary !== undefined && foldKey(action.name) === "primary"));
+        if (other) {
           refuse(
             action,
             "UndeclaredConstraint",
-            `${action.name} is not a ${kind === "Check" ? "CHECK" : "foreign key"} of ${label}`,
+            `${action.name} is not a CHECK of ${label}, and DROP CONSTRAINT of a key or foreign key is not supported yet: write DROP FOREIGN KEY, DROP INDEX or DROP PRIMARY KEY`,
           );
         } else {
-          removed.add(found.constraint);
+          dropNamed(action, "Check", action.name);
         }
         break;
       }
@@ -285,52 +308,69 @@ export const addGeneratedKeys = (
 };
 
 /**
- * Gives the new `CHECK`s and foreign keys that declare no name the names MySQL gives them in
- * `ALTER TABLE` (after the highest `<table>_chk_<n>` or `_ibfk_<n>` the statement keeps), and
- * writes in the model every name that its position no longer derives. `previous` holds the names
- * the table's constraints keep; `added`, in statement order, the new ones. The server also counts
- * the foreign keys the statement drops (`dropped`), not the `CHECK`s.
+ * Gives the new `CHECK`s and foreign keys that declare no name the names the server gives them in
+ * `ALTER TABLE` (`addedNames`), and writes in the model every name that its position no longer
+ * derives. `previous` holds the names the table's constraints keep; `added`, in statement order,
+ * the new ones; `dropped` the foreign keys the statement drops.
  */
 export const nameConstraints = (
   table: DatabaseTable,
   previous: ReadonlyMap<Constraint, NamedConstraint>,
   added: readonly Constraint[],
   dropped: readonly string[],
+  rules: ModelRules,
 ): {
   readonly names: readonly string[];
   readonly renamed: boolean;
   readonly table: DatabaseTable;
 } => {
   const live = new Map<Constraint, string>();
+  const known: Pick<NamedConstraint, "kind" | "name">[] = [];
   for (const [item, named] of previous) {
     live.set(item, named.name);
+    known.push(named);
   }
-  const highest = (infix: string): number => {
-    const prefix = `${table.name}${infix}`;
-    const counted = infix === "_ibfk_" ? [...live.values(), ...dropped] : [...live.values()];
-    return counted.reduce((max, name) => {
-      const rest = name.startsWith(prefix) ? name.slice(prefix.length) : "";
-      return /^[1-9]\d*$/.test(rest) ? Math.max(max, Number(rest)) : max;
-    }, 0);
-  };
-  const next = { Check: highest("_chk_"), ForeignKey: highest("_ibfk_") };
+  const taken = new Set(
+    [
+      ...known.map((item) => item.name),
+      ...added.flatMap((item) => {
+        const declared = item.properties["name"];
+        return typeof declared === "string" ? [declared] : [];
+      }),
+    ].map(foldKey),
+  );
   for (const item of added) {
     const declared = item.properties["name"];
-    const kind = item.kind as "Check" | "ForeignKey";
-    live.set(
-      item,
-      typeof declared === "string"
-        ? declared
-        : `${table.name}_${kind === "Check" ? "chk" : "ibfk"}_${(next[kind] += 1)}`,
-    );
+    const kind = item.kind as NamedConstraint["kind"];
+    if (typeof declared === "string") {
+      live.set(item, declared);
+      continue;
+    }
+    const column = table.columns.find((entry) => entry.constraints.includes(item))?.name;
+    const name = (kind === "Check" ? rules.addedNames.check : rules.addedNames.foreignKey)({
+      ...(column === undefined ? {} : { column }),
+      constraint: item,
+      dropped,
+      previous: [...known],
+      table: table.name,
+      taken: (candidate) => taken.has(foldKey(candidate)),
+    });
+    live.set(item, name);
+    known.push({ kind, name });
+    taken.add(foldKey(name));
   }
   let result = table;
   let renamed = false;
   for (let changed = true; changed;) {
     changed = false;
-    for (const { constraint, derived, name } of constraintNames(result)) {
+    for (const { column, constraint, derived, name } of constraintNames(
+      result,
+      rules.derivedNames,
+    )) {
       const expected = live.get(constraint);
-      if (!derived || expected === undefined || expected === name) {
+      // An attribute of a column takes its name from the column.
+      const follows = column !== undefined && rules.columnChecks === "attribute";
+      if (!derived || follows || expected === undefined || expected === name) {
         continue;
       }
       const written = { ...constraint, properties: { name: expected, ...constraint.properties } };
@@ -349,7 +389,8 @@ export const nameConstraints = (
       break;
     }
   }
-  return { names: constraintNames(result).map((item) => item.name), renamed, table: result };
+  const names = constraintNames(result, rules.derivedNames).map((item) => item.name);
+  return { names, renamed, table: result };
 };
 
 /** Whether the table's primary key or a unique index without prefix is on exactly `columns`. */

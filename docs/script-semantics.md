@@ -201,7 +201,7 @@ MariaDB runs MySQL's lowering with `mariadbLoweringProfile` (`libs/mariadb/src/l
 | `renameRule` keeps names (P14, `lowering.ts:53-54`) | `RENAME TABLE` keeps every constraint name; MySQL renames derived names.         |
 | `scriptHeader`                                      | `-- MariaDB commits each statement: …` (`lowering.ts:56-58`).                    |
 
-Its schema language is MySQL's statements with MariaDB's type names, key parts and column attributes (`libs/mariadb/src/grammar.ts:65-95`).
+Its schema language is MySQL's statements with MariaDB's type names, key parts and column attributes (`libs/mariadb/src/grammar.ts`), plus `ALTER TABLE t DROP CONSTRAINT c` (S6-5). Every emitted form is accepted.
 
 ## DuckDB
 

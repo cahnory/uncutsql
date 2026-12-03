@@ -1,0 +1,8 @@
+CREATE TABLE p (id INT PRIMARY KEY);
+CREATE TABLE gone (id INT PRIMARY KEY);
+CREATE TABLE child (a INT, FOREIGN KEY (a) REFERENCES gone (id));
+CREATE TABLE t (a INT, CHECK (a > 0), FOREIGN KEY (a) REFERENCES p (id));
+-- RENAME TABLE keeps every constraint name.
+RENAME TABLE t TO u;
+DROP TABLE child;
+DROP TABLE gone;

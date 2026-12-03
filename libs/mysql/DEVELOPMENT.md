@@ -213,6 +213,8 @@ replacement. Nothing is mutated or registered, and hooks never name a target.
   committed error at the attribute, and encoding fails with `Expected <text>`. MySQL's list
   holds one rule, `GENERATED ALWAYS AS directly after the type`. The result is copied and
   frozen.
+- `dropConstraint: boolean` (SCR-06-5). Whether `ALTER TABLE` reads `DROP CONSTRAINT name`
+  (`DropConstraint`); MySQL's grammar names it as not supported yet and refuses to encode it.
 - `indexTypes: (base: MysqlIndexTypes) => MysqlIndexTypes` (PGA-08-11-b, ADR 0021). Maps
   `BTREE` and `HASH` to `{ _tag: "Accepted" }` or `{ _tag: "Rejected", message }`. Every
   `PRIMARY KEY`, `UNIQUE`, `INDEX` and `CREATE INDEX` reads it; MySQL's refuses `HASH` with
@@ -313,7 +315,8 @@ driver-hook slice rewords them.
 
 ## Model profile
 
-`mysqlModel(profile?)` (`src/database.ts`) returns `{ toDatabaseSchema, fromDatabaseSchema }`
+`mysqlModel(profile?)` (`src/database.ts`) returns `{ toDatabaseSchema, fromDatabaseSchema,
+normalizeSchema }`
 under a `ModelProfile` (`src/model/profile.ts`, ADR 0012 Decision 4). Each field given replaces
 the one of `mysqlModelProfile`; the exported `toDatabaseSchema` and `fromDatabaseSchema` are
 `mysqlModel()`'s, with unchanged signatures. Instances share no state.
@@ -326,6 +329,16 @@ the one of `mysqlModelProfile`; the exported `toDatabaseSchema` and `fromDatabas
 | `renameRule`          | `RenameRule`: `(name, from, to) => string`, on `RENAME TABLE`        | `renamedConstraintName` (`model/rename.ts`)                                                                         |
 | `indexTypes`          | `readonly IndexType[]`: the types kept as `mysql:using`              | `[]`                                                                                                                |
 | `impliedIndexType`    | `ImpliedIndexType`: `(index, column(key)) => IndexType \| undefined` | `() => undefined`                                                                                                   |
+
+The static replay fields (SCR-06-5; [MariaDB's values](../mariadb/DEVELOPMENT.md#static-replay-adr-0036-s6-5)):
+
+| Field                   | Type                                         | MySQL's value                                     |
+| ----------------------- | -------------------------------------------- | ------------------------------------------------- |
+| `derivedNames`          | `DerivedNames`: names of unnamed constraints | `mysqlDerivedNames` (`model/constraint-names.ts`) |
+| `addedNames`            | `AddedNames`: the same in `ALTER TABLE`      | `mysqlAddedNames`                                 |
+| `columnChecks`          | `"constraint" \| "attribute"`                | `"constraint"`                                    |
+| `dropListOrder`         | `"any" \| "childrenFirst"`                   | `"any"`                                           |
+| `foreignKeyReplacement` | `"refused" \| "accepted"`                    | `"refused"`                                       |
 
 - **`charsets`.** `collations` maps each collation to its charset and `defaults` each charset
   to its default collation; the key order of `defaults` is the order of messages' charset lists.
@@ -507,7 +520,7 @@ document, `combineSchemas` (concatenation in source order), `toDatabaseSchema`, 
 - **H6 (drop part) confirmed, with one precision:** `DROP TABLE` of a parent fails (3730), but one
   statement listing the parent and its child succeeds in either order.
 - Native checks: `libs/mysql-driver/tests/native.test.ts` (S6-2), including the replayed model of a
-  swap-and-drop script against the live one. MariaDB is not probed (S6-5).
+  swap-and-drop script against the live one. MariaDB: [S6-5](../mariadb/DEVELOPMENT.md#static-replay-adr-0036-s6-5).
 
 ## Static replay: columns (ADR 0036 S6-3)
 
@@ -543,7 +556,7 @@ document, `combineSchemas` (concatenation in source order), `toDatabaseSchema`, 
 - Open, from reading `migration/alter.ts` (no migration reproduces it yet): a migration that renames
   `a` and adds a new `a` before it, with an unchanged key on the renamed column, writes no index
   action, so the server would put the key on the new column.
-- Native checks: `tests/native.test.ts` (S6-3). MariaDB is not probed (S6-5).
+- Native checks: `tests/native.test.ts` (S6-3). MariaDB: [S6-5](../mariadb/DEVELOPMENT.md#static-replay-adr-0036-s6-5).
 
 ## Static replay: keys and constraints (ADR 0036 S6-4)
 
@@ -573,8 +586,7 @@ document, `combineSchemas` (concatenation in source order), `toDatabaseSchema`, 
 - Not checked, though the server refuses it: foreign-key column types, and `ADD PRIMARY KEY` on a
   nullable foreign-key column (1832). The model shares one name space between `CHECK`s and foreign
   keys, as for `CREATE TABLE`; the server does not.
-- For S6-5: MariaDB inherits these actions, with MySQL's derived names and numbering in replay and
-  with `DROP CHECK` accepted; it has no normal form.
+- MariaDB inherits these actions with its own rules ([S6-5](../mariadb/DEVELOPMENT.md#static-replay-adr-0036-s6-5)).
 - Native checks: `tests/native.test.ts` (S6-4).
 
 ## Migration script format
@@ -611,6 +623,9 @@ Names are bare or in backticks, never in `"`. The script has no transaction cont
 
 ## Breaking changes
 
+- SCR-06-5: `ModelProfile` gains the required `addedNames`, `columnChecks`, `derivedNames`,
+  `dropListOrder` and `foreignKeyReplacement`; `MysqlModel` gains `normalizeSchema`;
+  `AlterTableAction` gains `DropConstraint`. The MariaDB dialect record gains `normalizeSchema`.
 - SCR-06-4: `AlterTableAction` and `MysqlGrammar.alterTableAction` gain the key and constraint
   actions; the dialect record gains `normalizeSchema`.
 - SCR-06-3: `Statement`, `MysqlStatementMembers` and `MysqlGrammar` gain `ALTER TABLE`

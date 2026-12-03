@@ -3,13 +3,12 @@ import type { EncodeError, ParseError } from "@uncutsql/codec";
 import type { Dialect, SchemaDiffError } from "@uncutsql/core";
 
 import type { Statement } from "./codecs/schema.ts";
-import { toDatabaseSchema } from "./database.ts";
+import { normalizeSchema, toDatabaseSchema } from "./database.ts";
 import { combineDocuments } from "./documents.ts";
 import { schema } from "./grammar.ts";
 import { encodeMigration } from "./migration/encode.ts";
 import { lowerMigration } from "./migration/lower.ts";
 import type { MigrationPlan, MigrationPlanError } from "./migration/plan.ts";
-import { normalizeSchema } from "./model/normal-form.ts";
 import { resolveSemanticSchema } from "./semantic/schema.ts";
 import { trivia } from "./tokens.ts";
 

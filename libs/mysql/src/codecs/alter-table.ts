@@ -84,9 +84,12 @@ type AddedElement =
   | { readonly _tag: "AddCheck"; readonly element: CheckElement }
   | { readonly _tag: "AddForeignKey"; readonly element: ForeignKeyElement };
 
-/** `DROP {INDEX | KEY} name`, `DROP FOREIGN KEY name` and `DROP CHECK name`. */
+/**
+ * `DROP {INDEX | KEY} name`, `DROP FOREIGN KEY name`, `DROP CHECK name` and, in the grammars
+ * that read it, `DROP CONSTRAINT name`.
+ */
 interface DroppedKey {
-  readonly _tag: "DropCheck" | "DropForeignKey" | "DropIndex";
+  readonly _tag: "DropCheck" | "DropConstraint" | "DropForeignKey" | "DropIndex";
   readonly name: string;
 }
 
@@ -130,6 +133,8 @@ export interface AlterTableRules {
   readonly collate: Codec<CollateOption>;
   readonly columnDefinition: Codec<ColumnDefinition>;
   readonly defaultAttribute: Codec<DefaultAttribute>;
+  /** Whether `DROP CONSTRAINT name` is read. */
+  readonly dropConstraint: boolean;
   readonly names: MysqlNames;
   readonly syntax: MysqlSyntax;
   readonly tableElement: Codec<TableElement>;
@@ -141,6 +146,7 @@ export const alterTableActionRule = ({
   collate,
   columnDefinition,
   defaultAttribute,
+  dropConstraint,
   names,
   syntax,
   tableElement,
@@ -391,6 +397,12 @@ export const alterTableActionRule = ({
       (value) => Effect.map(name(value.name), (text) => `${verb} ${text}`),
     );
 
+  // Left unread, the form is named as not supported yet by `ALTER TABLE`.
+  const unreadDropConstraint = make<DroppedKey>({
+    decode: (cursor) => Effect.fail(parseError(cursor, "an ALTER TABLE action")),
+    encode: () => encodeError("ALTER TABLE … DROP CONSTRAINT is not supported yet"),
+  });
+
   const dropPrimaryKey = member<DroppedPrimaryKey>(
     "DROP PRIMARY KEY",
     phrase("DROP PRIMARY KEY"),
@@ -427,6 +439,9 @@ export const alterTableActionRule = ({
         DefaultCharset: defaultCharset,
         DropCheck: dropKey("DropCheck", "DROP CHECK"),
         DropColumn: drop,
+        DropConstraint: dropConstraint
+          ? dropKey("DropConstraint", "DROP CONSTRAINT")
+          : unreadDropConstraint,
         DropDefault: alterColumn,
         DropForeignKey: dropKey("DropForeignKey", "DROP FOREIGN KEY"),
         DropIndex: dropKey(

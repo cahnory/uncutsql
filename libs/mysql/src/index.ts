@@ -18,9 +18,13 @@ export type { MysqlTrivia, MysqlTriviaRejection } from "./tokens.ts";
 export { fromDatabaseSchema, mysqlModel, toDatabaseSchema } from "./database.ts";
 export type { MysqlModel } from "./database.ts";
 export { mysqlModelProfile } from "./model/profile.ts";
+export type { AddedNameContext, AddedNames } from "./model/constraint-names.ts";
 export type {
+  ColumnCheckForm,
   ColumnTerm,
   ConstraintNameScope,
+  DropListOrder,
+  ForeignKeyReplacement,
   ImpliedIndexType,
   ModelProfile,
   UsableKeyPart,

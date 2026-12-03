@@ -113,14 +113,16 @@ const columnCombinations = (base: MysqlColumnCombinations): MysqlColumnCombinati
 
 /**
  * Builds an independent MariaDB 12.3 grammar: MySQL's assembly with MariaDB's comment rules,
- * keywords, type names, cast types, index types, key parts and column attribute rules. Each call builds its own
- * frozen record of codecs; nothing is registered or shared.
+ * keywords, type names, cast types, index types, key parts, column attribute rules and
+ * `DROP CONSTRAINT`. Each call builds its own frozen record of codecs; nothing is registered or
+ * shared.
  */
 export const mariadbGrammar = (): MariadbGrammar =>
   mysqlGrammar({
     castTypes,
     columnAttributes,
     columnCombinations,
+    dropConstraint: true,
     indexTypes,
     keyParts,
     lexicon,

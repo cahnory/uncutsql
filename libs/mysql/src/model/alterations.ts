@@ -112,6 +112,8 @@ export const describeAction = (action: AlterTableAction): string => {
       return `DROP FOREIGN KEY ${action.name}`;
     case "DropCheck":
       return `DROP CHECK ${action.name}`;
+    case "DropConstraint":
+      return `DROP CONSTRAINT ${action.name}`;
     case "RenameIndex":
       return `RENAME INDEX ${action.name} TO ${action.target}`;
   }
@@ -337,8 +339,12 @@ export const alterTableModel = (
             origin,
           );
         }
-        // Checks are constraints of the table on the server: a redefinition keeps them.
-        const checks = column.constraints.filter((item) => item.kind === "Check");
+        // A check that is a constraint of the table survives a redefinition; one that is an
+        // attribute of the column is replaced.
+        const checks =
+          rules.columnChecks === "constraint"
+            ? column.constraints.filter((item) => item.kind === "Check")
+            : [];
         entries.push({
           action,
           column: {
@@ -512,12 +518,21 @@ export const alterTableModel = (
   }
 
   // CHECKs: one that reads only a dropped column goes with it.
-  const removed = new Set<Constraint>();
+  const removed = new Set<Constraint>(
+    rules.columnChecks === "constraint"
+      ? []
+      : table.columns.flatMap((column) => {
+          const action = targets.get(column.key);
+          return action !== undefined && (defines(action) || action._tag === "DropColumn")
+            ? column.constraints.filter((item) => item.kind === "Check")
+            : [];
+        }),
+  );
   for (const item of [
     ...table.constraints,
     ...table.columns.flatMap((column) => column.constraints),
   ]) {
-    if (item.kind !== "Check") {
+    if (item.kind !== "Check" || removed.has(item)) {
       continue;
     }
     const read = expressionColumns(item.properties["expression"]);
@@ -836,7 +851,7 @@ export const alterTableModel = (
   const droppedForeignKeys = pruned.names
     .filter((item) => item.kind === "ForeignKey" && pruned.removed.has(item.constraint))
     .map((item) => item.name);
-  const named = nameConstraints(result, previous, added, droppedForeignKeys);
+  const named = nameConstraints(result, previous, added, droppedForeignKeys, rules);
   const after = named.renamed
     ? adoptKeys(result, named.table, remaining, rules.usableKeyPart)
     : { live: remaining, table: named.table };
@@ -850,7 +865,9 @@ export const alterTableModel = (
       seen.add(foldKey(name));
     }
   }
-  const droppedNames = new Set(droppedForeignKeys.map(foldKey));
+  const droppedNames = new Set(
+    rules.foreignKeyReplacement === "refused" ? droppedForeignKeys.map(foldKey) : [],
+  );
   for (const [index, { action, element }] of foreignKeys.entries()) {
     const name = element.constraint;
     if (name !== undefined && droppedNames.has(foldKey(name))) {

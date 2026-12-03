@@ -152,6 +152,8 @@ export interface MysqlGrammarOverrides {
    * encode. `base` holds MySQL's (`GENERATED ALWAYS AS` directly after the type).
    */
   readonly columnCombinations?: (base: MysqlColumnCombinations) => MysqlColumnCombinations;
+  /** Whether `ALTER TABLE` reads `DROP CONSTRAINT name` (MySQL's grammar does not yet). */
+  readonly dropConstraint?: boolean;
   /**
    * The index types of `USING`, read by every PRIMARY KEY, UNIQUE, INDEX and CREATE INDEX: each
    * accepted or refused with a committed error. `base` is MySQL's (`HASH` refused).
@@ -280,6 +282,7 @@ export const assembleMysqlGrammar = (
     collate: tableOptions.Collate,
     columnDefinition,
     defaultAttribute: columnAttributes.Default as Codec<DefaultAttribute>,
+    dropConstraint: overrides.dropConstraint ?? false,
     names,
     syntax,
     tableElement,

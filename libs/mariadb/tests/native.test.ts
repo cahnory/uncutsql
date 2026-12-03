@@ -661,6 +661,47 @@ const pairCase = async (
   return scriptStatements(script);
 };
 
+// ADR 0036 S6-5: the ALTER TABLE and DROP TABLE forms where static replay differs from MySQL's.
+
+native("what MariaDB refuses of an ALTER TABLE or DROP TABLE action (S6-5)", async () => {
+  const refusals: readonly (readonly [string, number])[] = [
+    ["ALTER TABLE t DROP CHECK c", 1064],
+    ["ALTER TABLE t DROP CONSTRAINT a", 1091],
+    ["ALTER TABLE t DROP CONSTRAINT c, DROP CONSTRAINT c", 1091],
+    ["ALTER TABLE t DROP COLUMN b", 1054],
+    ["DROP TABLE p, t", 1451],
+  ];
+  await server.withDatabase(async (client) => {
+    await client.query("CREATE TABLE p (id INT PRIMARY KEY)");
+    await client.query(
+      "CREATE TABLE t (a INT CHECK (a > 0), b INT, d INT CHECK (b > 0), CONSTRAINT c CHECK (a < 9), FOREIGN KEY (a) REFERENCES p (id))",
+    );
+    for (const [statement, errno] of refusals) {
+      await assert.rejects(client.query(statement), { errno }, statement);
+    }
+  });
+});
+
+native("a replayed ALTER TABLE and DROP TABLE script is the live structure (S6-5)", async () => {
+  const scripts = globSync("*.a.sql", {
+    cwd: new URL("./fixtures/equivalence/", import.meta.url),
+  }).toSorted();
+  assert.ok(scripts.length >= 4);
+  for (const file of scripts) {
+    const script = readFileSync(new URL(`./fixtures/equivalence/${file}`, import.meta.url), "utf8");
+    const catalog = (sql: string) =>
+      server.withDatabase(async (client) => {
+        await client.query(sql);
+        return catalogSnapshot(client, []);
+      });
+    assert.deepEqual(
+      await catalog(`SET FOREIGN_KEY_CHECKS = 0; ${restored(script)}`),
+      await catalog(script),
+      file,
+    );
+  }
+});
+
 native(
   "view characteristics: a characteristics-only change replaces the view (ADR 0021)",
   async () => {

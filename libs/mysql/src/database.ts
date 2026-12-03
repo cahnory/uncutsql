@@ -41,6 +41,7 @@ import { checkFormDependence, checkIndexTypes, withIndex } from "./model/indexes
 import type { LiveKey } from "./model/indexes.ts";
 import { caseKey, foldKey, isSystemDatabase, systemDatabases } from "./model/names.ts";
 import { namespaceStatement } from "./model/namespaces.ts";
+import { normalForm } from "./model/normal-form.ts";
 import { modelRules, mysqlModelProfile } from "./model/profile.ts";
 import type { ModelProfile, ModelRules } from "./model/profile.ts";
 import { renameReferences, renameTableModel } from "./model/renames.ts";
@@ -76,6 +77,8 @@ export interface MysqlModel {
   readonly fromDatabaseSchema: (
     model: DatabaseSchema,
   ) => Effect.Effect<readonly Statement[], EncodeError | SchemaDiffError>;
+  /** The normal form of ADR 0036 Decision 5, under the profile's names and key-part rule. */
+  readonly normalizeSchema: (model: DatabaseSchema) => Effect.Effect<DatabaseSchema>;
   /**
    * Maps a schema document to the shared model (ADR 0009 Decisions 3, 5 and 6), under the
    * profile's charset table, constraint-name scope and key-part rule.
@@ -94,6 +97,7 @@ export const mysqlModel = (profile: Partial<ModelProfile> = {}): MysqlModel => {
   const rules = modelRules({ ...mysqlModelProfile, ...profile });
   return {
     fromDatabaseSchema: (model) => fromSchema(rules, model),
+    normalizeSchema: (model) => normalForm(rules, model),
     toDatabaseSchema: (statements, side) => toSchema(rules, statements, side),
   };
 };
@@ -556,8 +560,8 @@ const toSchema = (
 
     const identityOf = (item: TableName) => relationIdentity(item.database, item.name);
 
-    // All or none. As MySQL does, a table referenced only by tables of the same list is dropped,
-    // whatever their order.
+    // All or none. A table referenced by tables of the same list is dropped: in any order, or
+    // only after them (`dropListOrder`).
     const dropTable = (statement: DropTable) => {
       const targets = statement.tables.map(identityOf);
       const listed = new Set(targets.map(tableKey));
@@ -582,7 +586,7 @@ const toSchema = (
         dropped.add(key);
         const child = [...relations].find(
           ([other, table]) =>
-            !listed.has(other) &&
+            !(rules.dropListOrder === "any" ? listed : dropped).has(other) &&
             table.constraints.some(
               (item) =>
                 item.kind === "ForeignKey" &&
@@ -1061,6 +1065,9 @@ const mysql = mysqlModel();
 
 /** See `toSchema`: MySQL's profile. */
 export const toDatabaseSchema: MysqlModel["toDatabaseSchema"] = mysql.toDatabaseSchema;
+
+/** MySQL's normal form (`model/normal-form.ts`). */
+export const normalizeSchema: MysqlModel["normalizeSchema"] = mysql.normalizeSchema;
 
 /** See `fromSchema`: MySQL's profile. */
 export const fromDatabaseSchema: MysqlModel["fromDatabaseSchema"] = mysql.fromDatabaseSchema;

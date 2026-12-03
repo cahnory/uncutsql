@@ -6,7 +6,7 @@ import type { MigrationPlan, MigrationPlanError, Statement } from "@uncutsql/mys
 
 import { schema } from "./grammar.ts";
 import { encodeMigration, lowerMigration } from "./lowering.ts";
-import { toDatabaseSchema } from "./model.ts";
+import { normalizeSchema, toDatabaseSchema } from "./model.ts";
 import { trivia } from "./tokens.ts";
 
 /** The schema document with MariaDB's trivia. */
@@ -28,6 +28,7 @@ export const dialect: Dialect<
   format: schemaDocument.encode,
   lowerMigration,
   name: "mariadb",
+  normalizeSchema,
   parse: schemaDocument.decode,
   supportsDropGuards: true,
   toDatabaseSchema,

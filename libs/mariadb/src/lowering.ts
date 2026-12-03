@@ -1,14 +1,10 @@
 import { mysqlLowering } from "@uncutsql/mysql";
-import type {
-  DerivedNameContext,
-  DerivedNames,
-  LoweringProfile,
-  MysqlLowering,
-} from "@uncutsql/mysql";
+import type { LoweringProfile, MysqlLowering } from "@uncutsql/mysql";
 
-import { mariadbModelProfile, mariadbRenameRule } from "./model.ts";
+import { mariadbDerivedNames, mariadbModelProfile, mariadbRenameRule } from "./model.ts";
 
 export { mariadbRenameRule };
+export { checkName, mariadbDerivedNames } from "./model.ts";
 
 /*
  * MariaDB's lowering profile (ADR 0012 Decision 4, rows 22, 25 and 31 after P12, P13, P14 and
@@ -16,40 +12,6 @@ export { mariadbRenameRule };
  * plain and expression changes are lowered in place, which matches P11 (VIRTUAL ↔ STORED and
  * VIRTUAL ↔ plain fail with errno 1907), so the others stay `UnsupportedGeneratedChange`.
  */
-
-/** `CONSTRAINT_<n>`: a table-level `CHECK` that declares no name. */
-export const checkName = (n: number): string => `CONSTRAINT_${n}`;
-
-/**
- * P12 and P13: a column-level `CHECK` is named after its column, a table-level one
- * `CONSTRAINT_<n>` with the lowest number free in the table. A foreign key takes its
- * `index_name`, else `1`, `2`, … counting only the table's foreign keys with neither.
- */
-export const mariadbDerivedNames: DerivedNames = Object.freeze({
-  check: ({ column, taken }: DerivedNameContext) => {
-    if (column !== undefined) {
-      return column;
-    }
-    let n = 1;
-    while (taken(checkName(n))) {
-      n += 1;
-    }
-    return checkName(n);
-  },
-  foreignKey: ({ constraint, previous }: DerivedNameContext) => {
-    const index = constraint.properties["index"];
-    if (typeof index === "string") {
-      return index;
-    }
-    const numbered = previous.filter(
-      (item) =>
-        item.kind === "ForeignKey" &&
-        item.derived &&
-        typeof item.constraint.properties["index"] !== "string",
-    );
-    return String(numbered.length + 1);
-  },
-});
 
 /** The first line of MariaDB's scripts. */
 export const mariadbScriptHeader =

@@ -25,12 +25,30 @@ To apply those migrations, also install [@uncutsql/mariadb-driver](../mariadb-dr
 
 The grammar reads and writes the same schema statements as
 [@uncutsql/mysql](../mysql/README.md#what-you-can-write-in-a-schema), including `ALTER DATABASE`,
-`DROP DATABASE`, `DROP TABLE`, `DROP VIEW`, `RENAME TABLE` (which keeps every constraint
-name, as MariaDB does) and the column actions of `ALTER TABLE`, with MariaDB's reserved words and character sets. Names that MariaDB reserves, such as `offset` or `returning`, are written in backticks;
-names that only MySQL reserves, such as `database` or `stored`, can be bare.
+`DROP DATABASE`, `DROP TABLE`, `DROP VIEW`, `RENAME TABLE` and the column, key and constraint
+actions of `ALTER TABLE`, with MariaDB's reserved words and character sets. It also reads
+`ALTER TABLE … DROP CONSTRAINT name`, which drops a table `CHECK`. Names that MariaDB reserves,
+such as `offset` or `returning`, are written in backticks; names that only MySQL reserves, such
+as `database` or `stored`, can be bare.
+
+Statements apply as MariaDB applies them, which differs from MySQL here:
+
+- `RENAME TABLE` keeps every constraint name;
+- unnamed constraints added by `ALTER TABLE` take the lowest free `CONSTRAINT_<n>` for a
+  `CHECK`, and for a foreign key its index name, else the number after the table's highest;
+- a column `CHECK` is part of its column: `MODIFY`, `CHANGE` or `DROP COLUMN` removes it, and
+  `DROP CONSTRAINT` does not;
+- one `ALTER TABLE` may drop a foreign key and add one of the same name;
+- `DROP TABLE a, b` is refused when a later table of the list references an earlier one: list
+  children first.
+
+`DROP CHECK` is read as in MySQL, but MariaDB itself refuses it: write `DROP CONSTRAINT`.
 
 **Not supported yet** (rejected with a message naming the form):
 
+- `DROP CONSTRAINT` of a foreign key or key: write `DROP FOREIGN KEY`, `DROP INDEX` or
+  `DROP PRIMARY KEY`;
+- renaming a column that a `CHECK` reads, unless the statement redefines that column;
 - the `UUID`, `INET4` and `INET6` types;
 - `JSON`: MariaDB stores it as `LONGTEXT COLLATE utf8mb4_bin` with an implicit check. Declare
   that column and a named table `CHECK (JSON_VALID(…))` instead;

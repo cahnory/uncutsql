@@ -15,6 +15,7 @@ import {
   grammarConformance,
   modelConformance,
   replayConformance,
+  scriptPairs,
 } from "@uncutsql/conformance";
 import type { RuleCorpus, TextRule } from "@uncutsql/conformance";
 import {
@@ -115,9 +116,11 @@ const mariadbCorpus: RuleCorpus = {
       "ALTER COLUMN a SET DEFAULT 1",
       "ALTER COLUMN a DROP DEFAULT",
       "DEFAULT CHARACTER SET = ascii COLLATE = ascii_bin",
+      "DROP CONSTRAINT c",
     ],
     rejected: [
-      "DROP CONSTRAINT c",
+      "DROP CONSTRAINT",
+      "DROP CONSTRAINT IF EXISTS c",
       "ADD a INT",
       "RENAME COLUMN a b",
       "ALTER COLUMN a SET DEFAULT NOW()",
@@ -602,20 +605,22 @@ modelConformance("MariaDB", { dialect, fromDatabaseSchema, schemas });
 
 /**
  * Fixtures the static replay cannot read yet, with the slice of ADR 0036 expected to fix each.
- * MariaDB runs MySQL's equivalence and difference pairs as well as its own schemas.
+ * MariaDB runs MySQL's equivalence and difference pairs, its own pairs and its schemas.
  */
-const notReplayableYet: Readonly<Record<string, string>> = {
-  "../mysql/tests/fixtures/schema/valid/foreign-keys.sql": "S6-5",
-  "../mysql/tests/fixtures/schema/valid/qualified-names.sql": "S6-5",
-  "equivalence/key-actions": "S6-5",
-  "tests/fixtures/schema/valid/checks.sql": "S6-5",
-  "tests/fixtures/schema/valid/generated.sql": "S6-5",
-  "tests/fixtures/schema/valid/name-scope.sql": "S6-5",
-};
+const notReplayableYet: Readonly<Record<string, string>> = {};
 
 replayConformance(
   "MariaDB",
-  { dialect, differences, equivalences, fromDatabaseSchema, schemas },
+  {
+    dialect,
+    differences,
+    equivalences: [
+      ...equivalences,
+      ...scriptPairs(new URL("./fixtures/equivalence/", import.meta.url)),
+    ],
+    fromDatabaseSchema,
+    schemas,
+  },
   notReplayableYet,
 );
 
