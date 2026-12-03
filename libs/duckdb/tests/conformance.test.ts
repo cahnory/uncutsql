@@ -327,9 +327,33 @@ const duckdbCorpus: RuleCorpus = {
       "CREATE VIEW v AS SELECT 1",
       "CREATE MACRO m() AS 1",
       "CREATE SEQUENCE s",
-      "DROP TABLE t",
+      "DROP SEQUENCE s",
       "CREATE TABLE t (a INTEGER);",
     ],
+  },
+  "statements.BEGIN.codec": {
+    accepted: ["BEGIN", "begin transaction", "BEGIN WORK"],
+    rejected: ["BEGIN TRANSACTION READ ONLY", "COMMIT"],
+  },
+  "statements.COMMIT.codec": {
+    accepted: ["COMMIT", "COMMIT TRANSACTION", "commit work"],
+    rejected: ["ROLLBACK", "BEGIN"],
+  },
+  "statements.DROP_INDEX.codec": {
+    accepted: ["DROP INDEX i", "DROP INDEX s.i RESTRICT"],
+    rejected: ["DROP INDEX IF EXISTS i", "DROP INDEX i CASCADE", "DROP TABLE t"],
+  },
+  "statements.DROP_SCHEMA.codec": {
+    accepted: ["DROP SCHEMA s", "DROP SCHEMA s RESTRICT"],
+    rejected: ["DROP SCHEMA IF EXISTS s", "DROP SCHEMA s CASCADE", "DROP SCHEMA memory.s"],
+  },
+  "statements.DROP_TABLE.codec": {
+    accepted: ["DROP TABLE t", 'DROP TABLE s."T" RESTRICT'],
+    rejected: ["DROP TABLE IF EXISTS t", "DROP TABLE t CASCADE", "DROP TABLE a.b.c", "DROP VIEW v"],
+  },
+  "statements.DROP_VIEW.codec": {
+    accepted: ["DROP VIEW v", "DROP VIEW s.v"],
+    rejected: ["DROP VIEW IF EXISTS v", "DROP VIEW v CASCADE", "DROP TABLE t"],
   },
   "statements.INDEX.codec": {
     accepted: ["CREATE INDEX i ON t (a)", "CREATE UNIQUE INDEX i ON s.t ((a * 2))"],
@@ -441,17 +465,6 @@ modelConformance("DuckDB", { dialect, fromDatabaseSchema, schemas });
 const notReplayableYet: Readonly<Record<string, string>> = {
   "equivalence/add-column": "S7-2",
   "equivalence/rename-table": "S7-2",
-  "equivalence/transaction": "S7-1",
-  "tests/fixtures/schema/valid/checks-and-generated.sql": "S7-1",
-  "tests/fixtures/schema/valid/columns.sql": "S7-1",
-  "tests/fixtures/schema/valid/empty-statements.sql": "S7-1",
-  "tests/fixtures/schema/valid/foreign-keys.sql": "S7-1",
-  "tests/fixtures/schema/valid/indexes.sql": "S7-1",
-  "tests/fixtures/schema/valid/keys.sql": "S7-1",
-  "tests/fixtures/schema/valid/names-and-case.sql": "S7-1",
-  "tests/fixtures/schema/valid/nested-types.sql": "S7-1",
-  "tests/fixtures/schema/valid/schemas.sql": "S7-1",
-  "tests/fixtures/schema/valid/views.sql": "S7-1",
 };
 
 replayConformance(

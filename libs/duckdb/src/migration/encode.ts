@@ -9,7 +9,8 @@ import type { AlterAction, MigrationPlan, PlannedStatement } from "./plan.ts";
 
 /*
  * The script of ADR 0014 Decision 3: `-- WARNING:` lines, then one transaction with one statement
- * per line. The migration-only statements are written here from the grammar's name, string,
+ * per line. `BEGIN`, `COMMIT` and the `DROP` statements are written by the grammar, the other
+ * migration-only statements here from the grammar's name, string,
  * type-name and expression codecs; they are not grammar rules. The script never writes SET,
  * RESET, PRAGMA, ATTACH, DETACH, USE, INSTALL, LOAD, COPY, EXPORT, IMPORT, CHECKPOINT or CALL,
  * nor block comments, `e'…'` strings or dollar quotes.
@@ -28,6 +29,14 @@ const qualified = (identity: TableIdentity) =>
 
 const names = (values: readonly string[]) =>
   Effect.map(Effect.forEach(values, name), (items) => items.join(", "));
+
+/** `DROP … schema.name`, written by the grammar. */
+const drop = (tag: "DropIndex" | "DropTable" | "DropView", identity: TableIdentity) =>
+  grammar.statement.encode({
+    _tag: tag,
+    name: identity.name,
+    schema: identity.schema ?? defaultNamespace,
+  });
 
 /** A rebuild copy, always quoted as the driver's allowlist expects (Decision 3). */
 const copyName = (copy: string) => `"${copy.replaceAll('"', '""')}"`;
@@ -75,15 +84,15 @@ const encodeStatement = (statement: PlannedStatement): Effect.Effect<string, Enc
       case "CreateSchema":
         return yield* grammar.createSchema.encode({ ...statement.definition, ifNotExists: false });
       case "DropSchema":
-        return `DROP SCHEMA ${yield* name(statement.name)}`;
+        return yield* grammar.statement.encode({ _tag: "DropSchema", name: statement.name });
       case "DropView":
-        return `DROP VIEW ${yield* qualified(statement.view)}`;
+        return yield* drop("DropView", statement.view);
       case "DropIndex":
-        return `DROP INDEX ${yield* qualified({ name: statement.name, schema: statement.schema })}`;
+        return yield* drop("DropIndex", { name: statement.name, schema: statement.schema });
       case "CopyOut":
         return `CREATE TEMPORARY TABLE ${copyName(statement.copy)} AS SELECT ${yield* names(statement.columns)} FROM ${yield* qualified(statement.table)}`;
       case "DropTable":
-        return `DROP TABLE ${yield* qualified(statement.table)}`;
+        return yield* drop("DropTable", statement.table);
       case "RenameTable":
         return `ALTER TABLE ${yield* qualified(statement.table)} RENAME TO ${yield* name(statement.target)}`;
       case "AlterTable":
@@ -118,10 +127,8 @@ export const encodeMigration = (plan: MigrationPlan): Effect.Effect<string, Enco
     const warnings = plan.warnings.map(
       (warning) => `-- WARNING: ${warning.message.replace(/[\r\n]+/g, " ")}`,
     );
-    return [
-      ...warnings,
-      "BEGIN;",
-      ...statements.map((statement) => `${statement};`),
-      "COMMIT;",
-    ].join("\n");
+    const begin = yield* grammar.statement.encode({ _tag: "Begin" });
+    const commit = yield* grammar.statement.encode({ _tag: "Commit" });
+    const lines = [begin, ...statements, commit].map((statement) => `${statement};`);
+    return [...warnings, ...lines].join("\n");
   });

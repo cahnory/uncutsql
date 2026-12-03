@@ -38,6 +38,8 @@ export type {
 } from "./codecs/create-index.ts";
 export type { CreateSchema } from "./codecs/create-schema.ts";
 export type { CreateView } from "./codecs/create-view.ts";
+export type { DropIndex, DropSchema, DropTable, DropView } from "./codecs/drop.ts";
+export type { Begin, Commit, TransactionWord } from "./codecs/session.ts";
 export type {
   AllColumns,
   CompoundSelect,

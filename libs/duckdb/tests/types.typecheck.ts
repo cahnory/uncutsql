@@ -4,9 +4,11 @@ import type { Codec } from "@uncutsql/codec";
 import type { PrimitiveTypeName } from "../src/codecs/type-name.ts";
 import type {
   AllColumns,
+  Begin,
   ColumnAttribute,
   ColumnDefinition,
   ColumnIndexTerm,
+  Commit,
   CompoundSelect,
   CreateIndex,
   createIndex,
@@ -16,6 +18,10 @@ import type {
   createTable,
   CreateView,
   createView,
+  DropIndex,
+  DropSchema,
+  DropTable,
+  DropView,
   DuckdbColumnAttributeMembers,
   DuckdbStatementMembers,
   DuckdbTableConstraintMembers,
@@ -55,7 +61,21 @@ assertType<Equal<typeof statement, Codec<Statement>>>();
 assertType<Equal<typeof createSchema, Codec<CreateSchema>>>();
 assertType<Equal<typeof createTable, Codec<CreateTable>>>();
 assertType<Equal<typeof createIndex, Codec<CreateIndex>>>();
-assertType<Equal<Statement, CreateIndex | CreateSchema | CreateTable | CreateView>>();
+assertType<
+  Equal<
+    Statement,
+    | Begin
+    | Commit
+    | CreateIndex
+    | CreateSchema
+    | CreateTable
+    | CreateView
+    | DropIndex
+    | DropSchema
+    | DropTable
+    | DropView
+  >
+>();
 assertType<Equal<typeof createView, Codec<CreateView>>>();
 assertType<Equal<typeof query, Codec<Query>>>();
 assertType<Equal<typeof grammar.query, Codec<Query>>>();

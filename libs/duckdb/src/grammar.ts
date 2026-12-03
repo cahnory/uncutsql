@@ -26,6 +26,7 @@ import type {
 } from "./codecs/create-table/types.ts";
 import { createViewRule } from "./codecs/create-view.ts";
 import type { CreateView } from "./codecs/create-view.ts";
+import { dropIndexRule, dropSchemaRule, dropTableRule, dropViewRule } from "./codecs/drop.ts";
 import { duckdbExpressionMembers, rejectedSubqueries } from "./codecs/expression/duckdb-members.ts";
 import { expressionFamily } from "./codecs/expression/expression-family.ts";
 import type { ExpressionFamily } from "./codecs/expression/expression-family.ts";
@@ -37,6 +38,7 @@ import { queryRule } from "./codecs/query/query.ts";
 import type { Query } from "./codecs/query/types.ts";
 import { duckdbStatementMembers, schemaRule, statementRule } from "./codecs/schema.ts";
 import type { DuckdbStatementMembers, Statement } from "./codecs/schema.ts";
+import { beginRule, commitRule } from "./codecs/session.ts";
 import { typeNameRule } from "./codecs/type-name.ts";
 import type { TypeName } from "./codecs/type-name.ts";
 import { copyLexicon, duckdbLexicon, freezeLexicon } from "./lexer/lexicon.ts";
@@ -67,7 +69,7 @@ export interface DuckdbGrammar {
   readonly query: Codec<Query>;
   /** A schema document: statements separated by `;`, with empty statements allowed. */
   readonly schema: Codec<readonly Statement[]>;
-  /** One statement without terminator, dispatched on the keyword after `CREATE`. */
+  /** One statement without terminator, dispatched on its first words. */
   readonly statement: Codec<Statement>;
   /** The statement kinds. A frozen record. */
   readonly statements: DuckdbStatementMembers;
@@ -146,7 +148,18 @@ export const assembleDuckdbGrammar = (rules: DuckdbGrammarRules): DuckdbGrammar 
   const query = rules.query({ expression, names: lexical, syntax });
   const createView = createViewRule({ names: lexical, query, syntax });
   const statements = Object.freeze(
-    rules.statements({ createIndex, createSchema, createTable, createView }),
+    rules.statements({
+      begin: beginRule(syntax),
+      commit: commitRule(syntax),
+      createIndex,
+      createSchema,
+      createTable,
+      createView,
+      dropIndex: dropIndexRule({ names: lexical, syntax }),
+      dropSchema: dropSchemaRule({ names: lexical, syntax }),
+      dropTable: dropTableRule({ names: lexical, syntax }),
+      dropView: dropViewRule({ names: lexical, syntax }),
+    }),
   );
   const statement = statementRule(statements, trivia);
   return Object.freeze({

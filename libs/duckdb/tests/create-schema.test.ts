@@ -6,15 +6,8 @@ import { Effect, Result } from "effect";
 import { document, ParseError } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
-import { duckdbStatementMembers, statementRule } from "../src/codecs/schema.ts";
-import {
-  createIndex,
-  createSchema,
-  createTable,
-  createView,
-  schema,
-  statement,
-} from "../src/index.ts";
+import { statementRule } from "../src/codecs/schema.ts";
+import { createSchema, grammar, schema, statement } from "../src/index.ts";
 import type { CreateSchema, Statement } from "../src/index.ts";
 import { trivia } from "../src/tokens.ts";
 
@@ -68,6 +61,12 @@ test("CREATE SCHEMA refuses OR REPLACE, qualified names and AUTHORIZATION by nam
   committed(createSchema, "CREATE SCHEMA s AUTHORIZATION u", "AUTHORIZATION is not supported", 16);
 });
 
+const failureOf = (text: string): string => {
+  const result = decode(statement, text);
+  assert.ok(Result.isFailure(result), text);
+  return result.failure.message;
+};
+
 test("statements dispatch on the keyword after CREATE and its modifiers", () => {
   assert.equal(parse(statement, "CREATE SCHEMA s")._tag, "CreateSchema");
   assert.equal(parse(statement, "CREATE TABLE t (a INTEGER)")._tag, "CreateTable");
@@ -89,12 +88,16 @@ test("statements dispatch on the keyword after CREATE and its modifiers", () => 
     "TEMPORARY views are not supported",
     7,
   );
-  const other = "INDEX, SCHEMA, TABLE or VIEW after CREATE (other statements are not supported)";
-  committed(statement, "CREATE SEQUENCE s", other, 7);
-  committed(statement, "create  unique macro m() AS 1", other, 15);
-  const drop = decode(statement, "DROP TABLE t");
-  assert.ok(Result.isFailure(drop));
-  assert.deepEqual(drop.failure.expected, ["CREATE (other statements are not supported)"]);
+  committed(statement, "CREATE SEQUENCE s", "supported syntax", 0);
+  assert.match(
+    failureOf("CREATE SEQUENCE s"),
+    /^The CREATE SEQUENCE statement at 1:1 is not supported yet$/,
+  );
+  assert.match(failureOf("create  unique macro m() AS 1"), /^The CREATE MACRO statement/);
+  assert.match(failureOf("ALTER TABLE t ADD COLUMN a INTEGER"), /^The ALTER TABLE statement/);
+  assert.match(failureOf("DROP SEQUENCE s"), /^The DROP SEQUENCE statement/);
+  assert.match(failureOf("SELECT 1"), /^The SELECT statement/);
+  assert.match(failureOf("ROLLBACK"), /^The ROLLBACK statement/);
   // An unknown tag fails to encode.
   const unknown = run(
     Effect.result(statement.encode({ _tag: "CreateSequence" } as unknown as Statement)),
@@ -103,7 +106,7 @@ test("statements dispatch on the keyword after CREATE and its modifiers", () => 
 });
 
 test("a keyword or tag claimed by two statement members throws", () => {
-  const members = duckdbStatementMembers({ createIndex, createSchema, createTable, createView });
+  const members = grammar.statements;
   assert.throws(
     () =>
       statementRule(

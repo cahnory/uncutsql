@@ -200,7 +200,8 @@ and the TypeScript packages.
   (`ddlSyntax(tokens)`, `src/codecs/create-table/clauses.ts`) once, then three frozen member
   records from `duckdbGrammarRules`: `columnAttributes` (`Check`, `Default`, `Generated`,
   `NotNull`, `Null`, `PrimaryKey`, `References`, `Unique`), `tableConstraints` (`Check`,
-  `ForeignKey`, `PrimaryKey`, `Unique`) and `statements` (`INDEX`, `SCHEMA`, `TABLE`, `VIEW`).
+  `ForeignKey`, `PrimaryKey`, `Unique`) and `statements` (`BEGIN`, `COMMIT`, `DROP_INDEX`,
+  `DROP_SCHEMA`, `DROP_TABLE`, `DROP_VIEW`, `INDEX`, `SCHEMA`, `TABLE`, `VIEW`).
   Each record is keyed by the tag its member writes and tried in key order. The rule codecs
   (`columnAttribute`, `columnDefinition`, `tableElement`, `createSchema`, `createTable`,
   `createIndex`, `query`, `createView`, `statement`, `schema`) are grammar fields too.
@@ -237,11 +238,15 @@ and the TypeScript packages.
 - **Combinations** (`columnCombinationProblem`). A generated column takes no other attribute, and
   a column takes one `DEFAULT` and one `PRIMARY KEY`, as DuckDB requires. A refusal is a committed
   error at the attribute and fails encoding too.
-- **Dispatch** (`statementRule`). It reads `CREATE`, skips the modifiers of any member (`OR`,
-  `REPLACE`, `TEMP`, `TEMPORARY`, `UNIQUE`, `SECURE`) and runs the member of the next word from
-  `CREATE`, which names the modifier it refuses. Another word is the committed "INDEX, SCHEMA,
-  TABLE or VIEW after CREATE (other statements are not supported)". A keyword or tag claimed twice throws at
+- **Dispatch** (`statementRule`). Members name their verb (`create` when absent). It reads the
+  verb, skips that verb's modifiers (after `CREATE`: `OR`, `REPLACE`, `TEMP`, `TEMPORARY`,
+  `UNIQUE`, `SECURE`) and runs the member of the next word, or the verb's own member (`BEGIN`,
+  `COMMIT`), from the verb. Any other statement is the committed "The CREATE SEQUENCE statement
+  at 1:1 is not supported yet" (`unsupported.ts`). A keyword or tag claimed twice throws at
   assembly.
+- **Drops and transactions** (`drop.ts`, `session.ts`). One name per `DROP`, as in DuckDB;
+  `RESTRICT` is kept. `IF EXISTS`, `CASCADE` and `BEGIN … READ` are not supported yet. `BEGIN`
+  and `COMMIT` keep an optional `TRANSACTION` or `WORK`.
 - **Document** (`schemaRule`). Statements separated by `;`, with empty statements and an
   optional final `;`. It writes each statement followed by `;`, one per line; `CREATE TABLE`
   writes one element per line. The source map has one node per statement.
@@ -264,7 +269,8 @@ and the TypeScript packages.
   literals, struct keys and cast types are kept.
 - **Namespaces.** `main` comes first with `{ "duckdb:predefined": true }`. `CREATE SCHEMA` of
   `main`, `temp`, `system`, `pg_catalog` or `information_schema` is `PredefinedNamespace`.
-- **Statement order.** A table follows its `CREATE SCHEMA` (`UndeclaredNamespace`) and the
+- **Statement order.** See [static replay](#static-replay-source-order-session-and-drops-adr-0036-s7-1).
+  A table follows its `CREATE SCHEMA` (`UndeclaredNamespace`) and the
   tables its foreign keys reference. `IF NOT EXISTS` on an equal table adds nothing, on a
   different one is `IgnoredIfNotExists`.
 - **Diagnostics.** `DuplicateNamespace`, `DuplicateRelation` (tables and views per schema, P14), `DuplicateColumn`, `NullablePrimaryKey`, `MultiplePrimaryKeys`, `UnknownColumn`,
@@ -303,6 +309,27 @@ and the TypeScript packages.
   restored model compares views by identity. It refuses with an `EncodeError` what the subset
   cannot write (see its doc comment), and checks that the result reads back as the same model.
 
+## Static replay: source order, session and drops (ADR 0036 S7-1)
+
+`toDatabaseSchema` applies statements in order. A statement with a diagnostic changes nothing,
+and the relations, indexes and schemas it names are remembered: later absences and collisions on
+them are not reported. Each diagnostic has `statement`, and `document` in an AST of
+`combineSchemas` (`src/documents.ts`, boundaries kept beside the array). `BEGIN` and `COMMIT`
+have no effect.
+
+| Statement     | Refusals                                                                                           |
+| ------------- | -------------------------------------------------------------------------------------------------- |
+| `DROP TABLE`  | `UndeclaredTable`, `WrongObjectKind`, `DependentObject` (another table's foreign key)              |
+| `DROP VIEW`   | `UndeclaredView`, `WrongObjectKind`                                                                |
+| `DROP INDEX`  | `UndeclaredIndex`, `WrongObjectKind` (unqualified names are in `main`)                             |
+| `DROP SCHEMA` | `UndeclaredNamespace`, `DependentObject` (a table or view is left), `PredefinedNamespace` (`main`) |
+
+**H3 confirmed** on DuckDB 2.0.1 (`libs/duckdb-driver/tests/replay.test.ts`): a view is bound at
+`CREATE VIEW`, and dropping what it reads is not refused. Binding goes through the views it reads,
+so a new view over a broken one is refused, and replay checks FROM relations the same way. DuckDB
+also binds columns; replay does not resolve a view's columns, so a view naming a missing column,
+or reading a view that lost one, is accepted.
+
 ## Migrations
 
 `src/migration/` holds ADR 0014's plan (`plan.ts`), lowering (`lower.ts`), in-place
@@ -330,7 +357,7 @@ alterations (`alter.ts`), encoder (`encode.ts`) and canonical model (`canonical.
   contains data` in declared spellings, and the guard reads the column only for `IS NOT NULL`, so
   a column holding only `NULL` passes.
 - **The `dialect` record** (`src/dialect.ts`, Decision 6): `name: "duckdb"`, `parse` and `format`
-  over the schema document with trivia, `combineSchemas` as `parts.flat()`, `toDatabaseSchema`,
+  over the schema document with trivia, `combineSchemas` as `combineDocuments`, `toDatabaseSchema`,
   `lowerMigration`, `encodeMigration`, `supportsDropGuards: true`, and `emptyDatabaseSchema` with
   only `main` (`duckdb:predefined`). `resolveSemanticSchema` is required (ADR 0015 slice 7), as in
   the PostgreSQL record.
@@ -389,7 +416,8 @@ An empty plan encodes to `""`. Otherwise the script is:
 4. `COMMIT;`.
 
 Every relation is schema-qualified. Names use the bare-or-`"…"` codec, rebuild copies are always
-`"__uncutsql_copy_<n>"` in `temp`, and strings use `'…'` with `''`. The script never contains
+`"__uncutsql_copy_<n>"` in `temp`, and strings use `'…'` with `''`. `BEGIN`, `COMMIT` and the `DROP` statements are grammar
+rules; the other migration-only statements are not yet. The script never contains
 `SET`, `RESET`, `PRAGMA`, `ATTACH`, `DETACH`, `USE`, `INSTALL`, `LOAD`, `COPY`, `EXPORT`,
 `IMPORT`, `CHECKPOINT` or `CALL`, block comments, backticks, `e'…'` strings, dollar quotes,
 `IF NOT EXISTS`, `CASCADE` or `CONSTRAINT`. The migration-only forms are:
@@ -460,8 +488,10 @@ A rebuild copies out with `CREATE TEMPORARY TABLE`, refills with `INSERT … SEL
   combination rules on decode and encode, and the member records' keys and freezing.
 - `tests/conformance.test.ts` also runs `replayConformance` ([ADR 0036](../../docs/adr/0036-script-semantics.md)
   Decision 8) over `schemas`, `equivalences` and `differences` (`tests/fixtures/{equivalence,difference}/`).
-  Schema fixtures and `transaction` wait for S7-1 (`BEGIN`/`COMMIT` and drops); `ADD COLUMN` and
-  `RENAME TO` wait for S7-2.
+  `ADD COLUMN` and `RENAME TO` wait for S7-2.
+- `tests/replay.test.ts`: source order, locations in combined documents, each `DROP` refusal,
+  view binding, failure silencing and the unread forms. `libs/duckdb-driver/tests/replay.test.ts`
+  runs the same rules on the native engine.
 - `tests/conformance.test.ts`: `captureIsolation` at module load, `grammarConformance` over a
   corpus covering every rule (each attribute, constraint and statement member, the name classes,
   `expression`, `query`, `createView`, `typeName` and `schema` with every fixture), the fixture directories (rejected
@@ -593,5 +623,9 @@ lowering of either model (`UnsupportedExternal`). So are `extensions` and `exter
 
 ## Breaking changes
 
+- SCR-07-1: an unread statement's parse error is "The … statement at <line>:<column> is not
+  supported yet", instead of "… (other statements are not supported)". A statement with a
+  diagnostic is no longer applied, so errors that followed from it are no longer reported.
+  `StatementMember` gains `verb`, and `Statement` six members.
 - PGA-04-9: `resolveSemanticSchema` gives `ENUM`, also nested, a `text` domain with `values`, so
   generated types become literal unions ([opt-out](../../docs/codegen.md#enum-columns)).

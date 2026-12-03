@@ -26,7 +26,10 @@ import type { CreateIndex } from "./codecs/create-index.ts";
 import type { CreateSchema } from "./codecs/create-schema.ts";
 import type { CreateTable } from "./codecs/create-table/types.ts";
 import type { CreateView } from "./codecs/create-view.ts";
+import type { DropIndex, DropSchema, DropTable, DropView } from "./codecs/drop.ts";
+import type { TableReference } from "./codecs/query/types.ts";
 import type { Statement } from "./codecs/schema.ts";
+import { statementLocation } from "./documents.ts";
 import { schema } from "./grammar.ts";
 import { trivia } from "./lexer/trivia.ts";
 import { expressionModel, sequenceCalls, sequenceMessage } from "./model/constraints.ts";
@@ -51,6 +54,12 @@ import {
 
 type Side = DiffDiagnostic["side"];
 
+/** The FROM relations of a view, resolved from its schema. */
+interface ViewReads {
+  readonly schema: string;
+  readonly targets: readonly TableReference[];
+}
+
 /** A table without the indexes later statements added, as its `CREATE TABLE` declares it. */
 const withoutIndexes = ({ indexes: _indexes, ...table }: DatabaseTable): DatabaseTable => table;
 
@@ -66,11 +75,16 @@ const withoutIndexes = ({ indexes: _indexes, ...table }: DatabaseTable): Databas
  * a `DatabaseView` whose `query` is the semantic value of its query; views share the table name
  * space of their schema (P14).
  *
- * Statements are read in order, as DuckDB executes them: a table follows the `CREATE SCHEMA` of
- * its schema and the tables its foreign keys reference, an index follows its table, a view
- * follows the tables and views it reads (an unqualified one in the view's schema, then in
- * `main`), and `IF NOT EXISTS` on an existing object adds nothing. It fails with a
- * `SchemaDiffError` listing every diagnostic.
+ * Statements apply in source order, as DuckDB executes them (ADR 0036 Decision 3): a table
+ * follows the `CREATE SCHEMA` of its schema and the tables its foreign keys reference, an index
+ * follows its table, and a view follows the tables and views it reads (an unqualified one in the
+ * view's schema, then in `main`), which must still resolve, through the views it reads too. A
+ * later drop of what a view reads is not refused. `IF NOT EXISTS` on an existing object adds
+ * nothing. `DROP TABLE` removes the table's indexes and is refused while another table's foreign
+ * key references it; `DROP SCHEMA` takes an empty schema. `BEGIN` and `COMMIT` change nothing.
+ * A statement applies whole or not at all, and nothing more is reported on an object that a
+ * failed statement names. It fails with a `SchemaDiffError` listing every diagnostic, each with
+ * the `statement` (and, in a combined document, the `document`) it comes from.
  */
 export const toDatabaseSchema = (
   statements: readonly Statement[],
@@ -78,17 +92,68 @@ export const toDatabaseSchema = (
 ): Effect.Effect<DatabaseSchema, SchemaDiffError> =>
   Effect.suspend(() => {
     const diagnostics: DiffDiagnostic[] = [];
-    const report = (table: TableIdentity, code: string, message: string, column?: string) => {
-      diagnostics.push({ code, message, side, table, ...(column === undefined ? {} : { column }) });
-    };
     const namespaces = new Map<string, DatabaseNamespace>([
       [defaultNamespace, namespaceModel(defaultNamespace)],
     ]);
     // Tables and views share one name space per schema (P14).
     const relations = new Map<string, DatabaseTable>();
     const views = new Map<string, DatabaseView>();
+    // What each view reads, to bind a later view that reads it.
+    const reads = new Map<string, ViewReads>();
     // Index names per schema key, by folded name: the declared spelling (P14).
     const indexNames = new Map<string, Map<string, string>>();
+    // The statement that declares each table and view, for the checks made on the whole document.
+    const origin = new Map<string, number>();
+    // The objects that failed statements name: nothing more is reported on them.
+    const failedNamespaces = new Set<string>();
+    const failedRelations = new Set<string>();
+    const failedIndexes = new Set<string>();
+    let position = 0;
+    // Whether the current statement failed, reported or not: it then changes nothing.
+    let failed = false;
+
+    const report = (table: TableIdentity, code: string, message: string, column?: string) => {
+      failed = true;
+      diagnostics.push({
+        code,
+        message,
+        side,
+        table,
+        ...(column === undefined ? {} : { column }),
+        ...statementLocation(statements, position),
+      });
+    };
+    /** Fails the statement without a diagnostic when an earlier failure named `key`. */
+    const silenced = (keys: ReadonlySet<string>, key: string): boolean => {
+      if (!keys.has(key)) {
+        return false;
+      }
+      failed = true;
+      return true;
+    };
+    /** `silenced` for a missing relation, which a failed statement or its schema may name. */
+    const missing = (identity: TableIdentity): boolean =>
+      silenced(failedRelations, tableKey(identity)) ||
+      (!namespaces.has(identity.schema!) && silenced(failedNamespaces, identity.schema!));
+    const indexKey = (schema: string, key: string) => JSON.stringify([schema, key]);
+    const namespaceName = (key: string, written: string | undefined) =>
+      namespaces.get(key)?.name ?? written ?? defaultNamespace;
+    const labelOf = (identity: TableIdentity) =>
+      relationLabel(
+        namespaces.get(identity.schema!)?.name ?? identity.schema!,
+        (relations.get(tableKey(identity)) ?? views.get(tableKey(identity)))?.name ?? identity.name,
+      );
+    /** Checks the schema of a created object. */
+    const declaredSchema = (identity: TableIdentity, what: string, written: string | undefined) => {
+      const key = identity.schema!;
+      if (!namespaces.has(key) && !silenced(failedNamespaces, key)) {
+        report(
+          identity,
+          "UndeclaredNamespace",
+          `${what} is in schema ${written}, which no earlier CREATE SCHEMA declares`,
+        );
+      }
+    };
 
     const createSchema = (statement: CreateSchema) => {
       const key = foldKey(statement.name);
@@ -101,12 +166,14 @@ export const toDatabaseSchema = (
             ? `Schema ${statement.name}: main is predefined; remove the statement`
             : `Schema ${statement.name} is a DuckDB internal schema (${reservedNamespaces.slice(1).join(", ")}) and cannot be declared`,
         );
+        failedNamespaces.add(key);
         return;
       }
       const existing = namespaces.get(key);
       if (existing === undefined) {
         namespaces.set(key, namespaceModel(statement.name));
-      } else if (!statement.ifNotExists) {
+        failedNamespaces.delete(key);
+      } else if (!statement.ifNotExists && !silenced(failedNamespaces, key)) {
         report(
           identity,
           "DuplicateNamespace",
@@ -114,73 +181,84 @@ export const toDatabaseSchema = (
             ? `Schema ${statement.name} is created twice`
             : `Schema ${statement.name} repeats schema ${existing.name}: DuckDB compares names case-insensitively`,
         );
+        failedNamespaces.add(key);
       }
     };
 
     const createTable = (statement: CreateTable) => {
       const identity = relationIdentity(statement.schema, statement.name);
-      const namespace = namespaces.get(identity.schema!);
+      const key = tableKey(identity);
       const label = relationLabel(
-        namespace?.name ?? statement.schema ?? defaultNamespace,
+        namespaceName(identity.schema!, statement.schema),
         statement.name,
       );
       const local = (code: string, message: string, column?: string) =>
         report(identity, code, message, column);
-      if (namespace === undefined) {
-        local(
-          "UndeclaredNamespace",
-          `Table ${label} is in schema ${statement.schema}, which no earlier CREATE SCHEMA declares`,
-        );
-      }
-      const table = tableModel(statement, identity, label, (key) => relations.get(key), local);
-      const key = tableKey(identity);
+      declaredSchema(identity, `Table ${label}`, statement.schema);
+      const table = tableModel(
+        statement,
+        identity,
+        label,
+        (target) => relations.get(target),
+        local,
+        (target) => silenced(failedRelations, target),
+      );
       const existing = relations.get(key);
       const view = views.get(key);
-      if (view !== undefined) {
-        local(
-          "DuplicateRelation",
-          `Table ${label} has the name of view ${view.name} of its schema: tables and views share a name space`,
-        );
-      } else if (existing === undefined) {
-        relations.set(key, table);
-      } else if (
-        !statement.ifNotExists ||
-        !schemaValueEqual(
+      const unchanged =
+        statement.ifNotExists &&
+        existing !== undefined &&
+        schemaValueEqual(
           withoutIndexes(existing) as unknown as SchemaValue,
           table as unknown as SchemaValue,
-        )
-      ) {
-        // IF NOT EXISTS has no model meaning: a different definition would be silently skipped.
-        local(
-          statement.ifNotExists ? "IgnoredIfNotExists" : "DuplicateRelation",
-          statement.ifNotExists
-            ? `CREATE TABLE IF NOT EXISTS ${label} differs from the existing table ${existing.name} and would be skipped`
-            : `Table ${label} repeats table ${existing.name} of its schema: DuckDB compares names case-insensitively`,
         );
+      if ((existing ?? view) !== undefined && !unchanged && !silenced(failedRelations, key)) {
+        if (view !== undefined) {
+          local(
+            "DuplicateRelation",
+            `Table ${label} has the name of view ${view.name} of its schema: tables and views share a name space`,
+          );
+        } else {
+          // IF NOT EXISTS has no model meaning: a different definition would be silently skipped.
+          local(
+            statement.ifNotExists ? "IgnoredIfNotExists" : "DuplicateRelation",
+            statement.ifNotExists
+              ? `CREATE TABLE IF NOT EXISTS ${label} differs from the existing table ${existing!.name} and would be skipped`
+              : `Table ${label} repeats table ${existing!.name} of its schema: DuckDB compares names case-insensitively`,
+          );
+        }
+      }
+      if (failed) {
+        failedRelations.add(key);
+      } else if (!unchanged) {
+        relations.set(key, table);
+        origin.set(key, position);
+        failedRelations.delete(key);
       }
     };
 
     const createIndex = (statement: CreateIndex) => {
       const identity = relationIdentity(statement.schema, statement.table);
       const schema = identity.schema!;
-      const label = relationLabel(
-        namespaces.get(schema)?.name ?? statement.schema ?? defaultNamespace,
-        statement.table,
-      );
+      const label = relationLabel(namespaceName(schema, statement.schema), statement.table);
       const local = (code: string, message: string, column?: string) =>
         report(identity, code, message, column);
       const what = `Index ${statement.name} on ${label}`;
+      const index = indexModel(statement);
+      const own = indexKey(schema, index.key);
       const table = relations.get(tableKey(identity));
       if (table === undefined) {
-        local(
-          "UnknownTable",
-          views.has(tableKey(identity))
-            ? `${what}: ${label} is a view, which takes no index`
-            : `${what}: no earlier CREATE TABLE declares the table`,
-        );
+        if (!missing(identity)) {
+          local(
+            "UnknownTable",
+            views.has(tableKey(identity))
+              ? `${what}: ${label} is a view, which takes no index`
+              : `${what}: no earlier CREATE TABLE declares the table`,
+          );
+        }
+        failedIndexes.add(own);
         return;
       }
-      const index = indexModel(statement);
       for (const term of statement.terms) {
         if ("expression" in term) {
           for (const name of sequenceCalls(expressionModel(term.expression))) {
@@ -200,68 +278,261 @@ export const toDatabaseSchema = (
       const names = indexNames.get(schema) ?? new Map<string, string>();
       indexNames.set(schema, names);
       const existing = names.get(index.key);
-      if (existing !== undefined) {
+      if (existing !== undefined && !silenced(failedIndexes, own)) {
         local(
           "DuplicateIndex",
           existing === statement.name
             ? `${what}: index ${statement.name} already exists in its schema`
             : `${what} repeats index ${existing} of its schema: DuckDB compares names case-insensitively`,
         );
+      }
+      if (failed) {
+        failedIndexes.add(own);
         return;
       }
+      failedIndexes.delete(own);
       names.set(index.key, statement.name);
       relations.set(tableKey(identity), { ...table, indexes: [...(table.indexes ?? []), index] });
+    };
+
+    /**
+     * The first relation that binding `view` cannot resolve, through the views it reads, with the
+     * keys it may have.
+     */
+    const unbound = (
+      view: ViewReads,
+      path: ReadonlySet<string>,
+    ): { readonly keys: readonly string[]; readonly written: string } | undefined => {
+      for (const target of view.targets) {
+        const keys = candidateIdentities(target, view.schema).map(tableKey);
+        const found = keys.find((key) => relations.has(key) || views.has(key));
+        const written =
+          target.schema === undefined ? target.table : `${target.schema}.${target.table}`;
+        if (found === undefined || path.has(found)) {
+          return { keys, written };
+        }
+        const next = reads.get(found);
+        const missing = next === undefined ? undefined : unbound(next, new Set([...path, found]));
+        if (missing !== undefined) {
+          return missing;
+        }
+      }
+      return undefined;
     };
 
     const createView = (statement: CreateView) => {
       const identity = relationIdentity(statement.schema, statement.name);
       const schema = identity.schema!;
-      const namespace = namespaces.get(schema);
-      const label = relationLabel(
-        namespace?.name ?? statement.schema ?? defaultNamespace,
-        statement.name,
-      );
+      const key = tableKey(identity);
+      const label = relationLabel(namespaceName(schema, statement.schema), statement.name);
       const local = (code: string, message: string) => report(identity, code, message);
-      if (namespace === undefined) {
-        local(
-          "UndeclaredNamespace",
-          `View ${label} is in schema ${statement.schema}, which no earlier CREATE SCHEMA declares`,
-        );
-      }
-      for (const target of queryRelations(statement.query)) {
-        const found = candidateIdentities(target, schema).some((candidate) => {
-          const key = tableKey(candidate);
-          return relations.has(key) || views.has(key);
-        });
-        if (!found) {
-          const written =
-            target.schema === undefined ? target.table : `${target.schema}.${target.table}`;
-          local(
-            "UnknownTable",
-            `View ${label} reads ${written}, which no earlier CREATE TABLE or CREATE VIEW declares`,
-          );
+      declaredSchema(identity, `View ${label}`, statement.schema);
+      const own: ViewReads = { schema, targets: queryRelations(statement.query) };
+      for (const target of own.targets) {
+        const direct: ViewReads = { schema, targets: [target] };
+        const missing = unbound(direct, new Set());
+        if (missing === undefined || missing.keys.some((item) => silenced(failedRelations, item))) {
+          continue;
         }
+        const written =
+          target.schema === undefined ? target.table : `${target.schema}.${target.table}`;
+        const through = candidateIdentities(target, schema).some((item) =>
+          views.has(tableKey(item)),
+        );
+        local(
+          "UnknownTable",
+          through
+            ? `View ${label} reads view ${written}, which reads ${missing.written}, which is no longer declared`
+            : `View ${label} reads ${written}, which no earlier CREATE TABLE or CREATE VIEW declares`,
+        );
       }
       const model = viewModel(statement, identity);
       for (const name of sequenceCalls(model.query)) {
         local("SequenceNotSupported", sequenceMessage(`View ${label}`, name));
       }
-      const key = tableKey(identity);
       const existing = relations.get(key) ?? views.get(key);
-      if (existing !== undefined) {
+      if (existing !== undefined && !silenced(failedRelations, key)) {
         local(
           "DuplicateRelation",
           existing.name === statement.name
             ? `View ${label} has the name of a table or view of its schema`
             : `View ${label} repeats ${existing.name} of its schema: DuckDB compares names case-insensitively`,
         );
+      }
+      if (failed) {
+        failedRelations.add(key);
         return;
       }
       views.set(key, model);
+      reads.set(key, own);
+      origin.set(key, position);
+      failedRelations.delete(key);
     };
 
-    for (const statement of statements) {
+    /** Whether `identity` is a relation of `kind`, reporting why it is not. */
+    const existing = (identity: TableIdentity, kind: "table" | "view", what: string) => {
+      const key = tableKey(identity);
+      if ((kind === "table" ? relations : views).has(key)) {
+        return true;
+      }
+      if ((kind === "table" ? views : relations).has(key)) {
+        report(
+          identity,
+          "WrongObjectKind",
+          `${what}: ${labelOf(identity)} is a ${kind === "table" ? "view" : "table"}`,
+        );
+      } else if (!missing(identity)) {
+        report(
+          identity,
+          kind === "table" ? "UndeclaredTable" : "UndeclaredView",
+          `${what}: ${kind} ${labelOf(identity)} is not declared by an earlier statement`,
+        );
+      }
+      return false;
+    };
+
+    const removeRelation = (key: string) => {
+      relations.delete(key);
+      views.delete(key);
+      reads.delete(key);
+      origin.delete(key);
+    };
+
+    // The table's indexes go with it.
+    const dropTable = (statement: DropTable) => {
+      const identity = relationIdentity(statement.schema, statement.name);
+      const key = tableKey(identity);
+      const label = relationLabel(
+        namespaceName(identity.schema!, statement.schema),
+        statement.name,
+      );
+      const what = `DROP TABLE ${label}`;
+      if (existing(identity, "table", what)) {
+        const child = [...relations].find(
+          ([other, table]) =>
+            other !== key &&
+            table.constraints.some(
+              (item) =>
+                item.kind === "ForeignKey" &&
+                tableKey({
+                  name: item.properties["table"] as string,
+                  schema: item.properties["schema"] as string,
+                }) === key,
+            ),
+        );
+        if (child !== undefined && !silenced(failedRelations, child[0])) {
+          report(
+            identity,
+            "DependentObject",
+            `${what}: a foreign key of table ${labelOf(child[1].identity)} references it`,
+          );
+        }
+      }
+      if (failed) {
+        failedRelations.add(key);
+        return;
+      }
+      for (const index of relations.get(key)!.indexes ?? []) {
+        indexNames.get(identity.schema!)?.delete(index.key);
+      }
+      removeRelation(key);
+    };
+
+    const dropView = (statement: DropView) => {
+      const identity = relationIdentity(statement.schema, statement.name);
+      const key = tableKey(identity);
+      const label = relationLabel(
+        namespaceName(identity.schema!, statement.schema),
+        statement.name,
+      );
+      if (existing(identity, "view", `DROP VIEW ${label}`)) {
+        removeRelation(key);
+      } else {
+        failedRelations.add(key);
+      }
+    };
+
+    const dropIndex = (statement: DropIndex) => {
+      const identity = relationIdentity(statement.schema, statement.name);
+      const schema = identity.schema!;
+      const label = relationLabel(namespaceName(schema, statement.schema), statement.name);
+      const what = `DROP INDEX ${label}`;
+      const own = indexKey(schema, identity.name);
+      if (indexNames.get(schema)?.has(identity.name) !== true) {
+        const key = tableKey(identity);
+        if (!silenced(failedIndexes, own)) {
+          const other = relations.has(key) ? "table" : views.has(key) ? "view" : undefined;
+          report(
+            identity,
+            other === undefined ? "UndeclaredIndex" : "WrongObjectKind",
+            other === undefined
+              ? `${what}: index ${label} is not declared by an earlier statement`
+              : `${what}: ${label} is a ${other}`,
+          );
+        }
+        failedIndexes.add(own);
+        return;
+      }
+      indexNames.get(schema)!.delete(identity.name);
+      for (const [key, table] of relations) {
+        if (
+          table.identity.schema === schema &&
+          table.indexes?.some((index) => index.key === identity.name)
+        ) {
+          const indexes = table.indexes.filter((index) => index.key !== identity.name);
+          relations.set(key, indexes.length ? { ...table, indexes } : withoutIndexes(table));
+        }
+      }
+    };
+
+    // DuckDB drops a schema only when it is empty: no CASCADE is read.
+    const dropSchema = (statement: DropSchema) => {
+      const key = foldKey(statement.name);
+      const identity = { name: key };
+      const what = `DROP SCHEMA ${statement.name}`;
+      if (key === defaultNamespace) {
+        report(
+          identity,
+          "PredefinedNamespace",
+          `${what}: main is predefined and cannot be dropped`,
+        );
+      } else if (!namespaces.has(key)) {
+        if (!silenced(failedNamespaces, key)) {
+          report(
+            identity,
+            "UndeclaredNamespace",
+            `${what}: schema ${statement.name} is not declared by an earlier statement`,
+          );
+        }
+      } else {
+        const content = [...relations, ...views].filter(([, item]) => item.identity.schema === key);
+        const blocker = content.find(([item]) => !failedRelations.has(item));
+        if (blocker !== undefined) {
+          const [item, relation] = blocker;
+          report(
+            identity,
+            "DependentObject",
+            `${what}: ${views.has(item) ? "view" : "table"} ${labelOf(relation.identity)} is still in the schema`,
+          );
+        } else if (content.length) {
+          failed = true;
+        }
+      }
+      if (failed) {
+        failedNamespaces.add(key);
+        return;
+      }
+      namespaces.delete(key);
+      indexNames.delete(key);
+    };
+
+    for (const [index, statement] of statements.entries()) {
+      position = index;
+      failed = false;
       switch (statement._tag) {
+        case "Begin":
+        case "Commit":
+          break;
         case "CreateIndex":
           createIndex(statement);
           break;
@@ -274,6 +545,18 @@ export const toDatabaseSchema = (
         case "CreateView":
           createView(statement);
           break;
+        case "DropIndex":
+          dropIndex(statement);
+          break;
+        case "DropSchema":
+          dropSchema(statement);
+          break;
+        case "DropTable":
+          dropTable(statement);
+          break;
+        case "DropView":
+          dropView(statement);
+          break;
       }
     }
     const result: DatabaseSchema = {
@@ -284,12 +567,17 @@ export const toDatabaseSchema = (
     // Undeclared namespaces, duplicate columns and duplicate indexes are reported above, in
     // statement order.
     diagnostics.push(
-      ...validateDatabase(result, side).filter(
-        (item) =>
-          item.code !== "UndeclaredNamespace" &&
-          item.code !== "DuplicateColumn" &&
-          item.code !== "DuplicateIndex",
-      ),
+      ...validateDatabase(result, side)
+        .filter(
+          (item) =>
+            item.code !== "UndeclaredNamespace" &&
+            item.code !== "DuplicateColumn" &&
+            item.code !== "DuplicateIndex",
+        )
+        .map((item) => {
+          const index = origin.get(tableKey(item.table));
+          return index === undefined ? item : { ...item, ...statementLocation(statements, index) };
+        }),
     );
     return diagnostics.length
       ? Effect.fail(new SchemaDiffError({ diagnostics }))

@@ -16,7 +16,8 @@ It reads and writes this subset of a DuckDB schema:
   nested types `STRUCT`, `LIST`, `ARRAY` and `MAP`;
 - enforced constraints: `NOT NULL`, `DEFAULT`, `CHECK`, `PRIMARY KEY`, `UNIQUE` and
   `FOREIGN KEY`;
-- **`CREATE INDEX`** and **`CREATE VIEW`**.
+- **`CREATE INDEX`** and **`CREATE VIEW`**;
+- **`DROP SCHEMA`**, **`DROP TABLE`**, **`DROP VIEW`**, **`DROP INDEX`**, `BEGIN` and `COMMIT`.
 
 **Not supported yet**, and rejected with a message naming the form when the package reads
 schemas: sequences, `CREATE TYPE` (named types), macros, triggers, procedures and temporary
@@ -26,8 +27,8 @@ objects. Comments are not kept, and a DuckDB `#` is not a comment.
 
 The `schema` codec (and `duckdbGrammar().schema`) reads and writes a schema document: statements
 separated by `;`, with empty statements and an optional final `;`. `statement`, `createSchema`,
-`createTable`, `createIndex` and `createView` read one statement, and `query` reads the query of
-a view.
+`createTable`, `createIndex` and `createView` read one statement (`statement` reads any of the
+statements below), and `query` reads the query of a view.
 
 ```ts
 import { Effect } from "effect";
@@ -63,6 +64,10 @@ Effect.runSync(codec.encode(statements)); // "CREATE TABLE t (\n  id INTEGER PRI
   - `UNION`, `INTERSECT` and `EXCEPT`, each with an optional `ALL`; `INTERSECT` binds tighter;
   - `ORDER BY expr [ASC | DESC] [NULLS FIRST | NULLS LAST]` and `LIMIT n [OFFSET m]`, with
     integer constants.
+- **`DROP SCHEMA name`**, **`DROP TABLE [schema.]name`**, **`DROP VIEW [schema.]name`** and
+  **`DROP INDEX [schema.]name`**, each with an optional `RESTRICT`.
+- **`BEGIN`** and **`COMMIT`**, each with an optional `TRANSACTION` or `WORK`. They change
+  nothing in the schema.
 
 Formatting writes one statement per line, each followed by `;`, and one column or constraint per
 line. Keywords are in upper case, and comments are not kept. Constraints stay where they were
@@ -89,7 +94,9 @@ expression is put in parentheses unless DuckDB reads it bare (`DEFAULT (NOT TRUE
   `NATURAL` and `LATERAL` joins, a comma-separated `FROM` list (write `CROSS JOIN`), parenthesized
   joins and query operands, column aliases after a table alias, samples, `OFFSET` without `LIMIT`,
   and `LIMIT ALL`, percentages or expressions;
-- every other statement, including `CREATE SEQUENCE`.
+- on `DROP`: `IF EXISTS` and `CASCADE`; `BEGIN … READ ONLY` and `READ WRITE`;
+- every other statement, including `CREATE SEQUENCE`, `ALTER TABLE`, `INSERT`, `SELECT` and
+  `ROLLBACK`: the error ends with "is not supported yet".
 
 DuckDB refuses a foreign key to a table in another schema; the parser does not check it, and the
 model reports it. DuckDB also refuses a `STRUCT`, `LIST`, `ARRAY`, `MAP` or `UNION` column as a
@@ -102,6 +109,14 @@ a column, such as `(p.x)` or `(len(tags))`, is a valid index term.
 `toDatabaseSchema(statements)` maps a parsed document to the UncutSQL schema model, and
 `fromDatabaseSchema(model)` writes a model back as statements.
 
+- **Order.** Statements apply in the order written, several files in the order they are combined.
+  A statement that fails changes nothing, and the error gives the index of the statement (and of
+  its file) in each diagnostic.
+- **Drops.** A dropped object must exist and be of the kind named. `DROP TABLE` also removes the
+  table's indexes, and is refused while a foreign key of another table references it.
+  `DROP SCHEMA` needs an empty schema, and `main` cannot be dropped. As in DuckDB, dropping what
+  a view reads is not refused: the view stays, and a later view cannot read it while it is
+  broken.
 - **Schemas.** The model always holds `main`, the schema of unqualified names. `CREATE SCHEMA`
   of `main`, `temp`, `system`, `pg_catalog` or `information_schema` is an error. A table must
   follow the `CREATE SCHEMA` of its schema.
