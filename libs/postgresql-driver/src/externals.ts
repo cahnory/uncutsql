@@ -45,8 +45,8 @@ const formatType = (type: DataType): string => {
   return `${prefix}${base}${suffix}${zone}${arrays}`;
 };
 
-/** A declared signature type as `to_regprocedure` reads it. */
-const signatureType = (type: DataType): string => {
+/** A declared type as `to_regprocedure` and DDL read it under `search_path = public`. */
+export const signatureType = (type: DataType): string => {
   if (isEnum(type)) {
     return `${quoted(type.schema!)}.${quoted(type.name)}${"[]".repeat(type.dimensions ?? 0)}`;
   }

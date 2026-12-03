@@ -120,7 +120,8 @@ const replayOn = (
   target: ReplayTarget | undefined,
   migrations: readonly MigrationSource[],
   options: ReplayOptions = {},
-) => withReplayDatabase(target, options, (session) => replay(session, migrations));
+) =>
+  withReplayDatabase(target, options, (session) => replay(session, migrations, options.externals));
 
 const temporaryName = (client: pg.Client) =>
   `__uncutsql_replay_${sha256(client.database!).slice(0, 16)}`;
@@ -191,10 +192,149 @@ native("an invalid prefix is refused before any query", async () => {
     await messageOf(replay(session, [source(1, "CREATE TABLE t (a integer);")])),
     /^Invalid migration script: /,
   );
-  assert.equal(
-    await messageOf(replay(session, prefix.migrations, { tables: modelOf(first).tables })),
-    "Internal error: replay stand-ins not implemented",
+});
+
+const declarations = `
+  DECLARE EXTERNAL EXTENSION citext SCHEMA extensions;
+  DECLARE EXTERNAL EXTENSION pg_trgm SCHEMA extensions;
+  DECLARE EXTERNAL TYPE auth.role AS ENUM ('member', 'admin');
+  DECLARE EXTERNAL TABLE auth.users (
+    id uuid PRIMARY KEY,
+    email text NOT NULL UNIQUE,
+    handle extensions.citext,
+    role auth.role NOT NULL,
+    UNIQUE (id, role)
   );
+  DECLARE EXTERNAL FUNCTION auth.uid() RETURNS uuid STABLE;
+  DECLARE EXTERNAL FUNCTION auth.normalize(text) RETURNS text IMMUTABLE;
+  DECLARE EXTERNAL FUNCTION auth.ids(auth.role) RETURNS SETOF uuid STABLE;
+  DECLARE EXTERNAL FUNCTION auth.touch() RETURNS trigger;`;
+
+const managed = `${declarations}
+  CREATE TABLE profiles (
+    id integer PRIMARY KEY,
+    user_id uuid NOT NULL DEFAULT auth.uid() REFERENCES auth.users (id),
+    email text REFERENCES auth.users (email),
+    role auth.role NOT NULL DEFAULT 'member',
+    handle extensions.citext UNIQUE,
+    title text,
+    score real DEFAULT extensions.similarity('a', 'b'),
+    CONSTRAINT similar_title CHECK (extensions.similarity(title, 'x') < 1),
+    CONSTRAINT own CHECK (user_id <> auth.uid() OR role = 'admin'),
+    CONSTRAINT normal CHECK (title = auth.normalize(title))
+  );
+  CREATE INDEX profiles_title_trgm ON profiles USING gin (title extensions.gin_trgm_ops);
+  CREATE INDEX profiles_title_gist ON profiles USING gist (title extensions.gist_trgm_ops);
+  CREATE INDEX profiles_normal ON profiles (auth.normalize(title));
+  CREATE TRIGGER touch BEFORE UPDATE ON profiles FOR EACH ROW EXECUTE FUNCTION auth.touch();
+  CREATE FUNCTION mine(who uuid DEFAULT auth.uid()) RETURNS integer LANGUAGE sql STABLE
+    AS $$SELECT id FROM public.profiles WHERE user_id = who$$;
+  CREATE VIEW members AS
+    SELECT p.id, u.email, u.role, u.handle, auth.uid() AS viewer,
+      extensions.similarity(p.title, u.email) AS score
+    FROM profiles p JOIN auth.users u ON u.id = p.user_id
+    WHERE u.role = 'member';
+  CREATE VIEW admins AS SELECT auth.ids('admin') AS id;`;
+
+const changed = `${managed}
+  CREATE TABLE notes (
+    id integer PRIMARY KEY,
+    author uuid,
+    role auth.role,
+    CONSTRAINT author FOREIGN KEY (author, role) REFERENCES auth.users (id, role)
+  );`;
+
+/** The real objects behind {@link declarations}, with what a declaration leaves out. */
+const realObjects = `
+  CREATE SCHEMA extensions;
+  CREATE EXTENSION citext SCHEMA extensions;
+  CREATE EXTENSION pg_trgm SCHEMA extensions;
+  CREATE SCHEMA auth;
+  CREATE TYPE auth.role AS ENUM ('member', 'admin');
+  CREATE TABLE auth.users (
+    created_at timestamptz NOT NULL DEFAULT now(),
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    email text NOT NULL CONSTRAINT users_email UNIQUE,
+    handle extensions.citext,
+    role auth.role NOT NULL DEFAULT 'member',
+    UNIQUE (id, role)
+  );
+  INSERT INTO auth.users (email) VALUES ('a@example.com');
+  CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE plpgsql STABLE
+    AS $$BEGIN RETURN (SELECT id FROM auth.users LIMIT 1); END$$;
+  CREATE FUNCTION auth.normalize(value text) RETURNS text LANGUAGE plpgsql IMMUTABLE
+    AS $$BEGIN RETURN lower(value); END$$;
+  CREATE FUNCTION auth.ids(wanted auth.role) RETURNS SETOF uuid LANGUAGE plpgsql STABLE
+    AS $$BEGIN RETURN QUERY SELECT id FROM auth.users WHERE role = wanted; END$$;
+  CREATE FUNCTION auth.touch() RETURNS trigger LANGUAGE plpgsql
+    AS $$BEGIN RETURN NEW; END$$;`;
+
+native("replay over stand-ins equals apply over the real external objects", async () => {
+  const { migrations, models } = generate([managed, changed]);
+  const desired = models[1]!;
+  const expected = await server.withDatabase(async (client) => {
+    await client.query(realObjects);
+    const url = (await server.cluster()).url(client.database!);
+    await Effect.runPromise(applyMigrations(url, migrations, desired, verify));
+    const { rows } = await client.query(
+      `SELECT id, database_json, catalog_json FROM public.__uncutsql_migrations ORDER BY id`,
+    );
+    return rows.map((row) => ({
+      fingerprint: JSON.parse(row.catalog_json) as unknown,
+      id: row.id as number,
+      model: JSON.parse(row.database_json) as unknown,
+    }));
+  });
+  await withTarget(async (target) => {
+    const snapshots = await Effect.runPromise(
+      replayOn(target, migrations, { externals: desired.externals! }),
+    );
+    assert.deepEqual(rowsOf(snapshots), expected);
+    assert.deepEqual(
+      snapshots[1]!.model.namespaces?.map(({ name }) => name),
+      ["public"],
+    );
+  });
+});
+
+native("external extensions are created after the ones they require", async () => {
+  await withTarget(async (target) => {
+    const extensions = ["earthdistance", "cube"].map((name) => ({ name, schema: "extensions" }));
+    const snapshots = await Effect.runPromise(
+      replayOn(target, prefix.migrations, { externals: { extensions } }),
+    );
+    assert.equal(snapshots.length, 4);
+  });
+});
+
+native("a stand-in the server cannot create is named", async () => {
+  await withTarget(async (target) => {
+    assert.match(
+      await messageOf(
+        replayOn(target, prefix.migrations, {
+          externals: { extensions: [{ name: "no_such_extension", schema: "extensions" }] },
+        }),
+      ),
+      /^Replay cannot create the stand-in for external extension no_such_extension: .*Nothing was written to the target database\.$/,
+    );
+  });
+});
+
+native("an undeclared external object fails with the declaration hint", async () => {
+  await withTarget(async (target) => {
+    for (const statement of [
+      "CREATE VIEW v AS SELECT id FROM auth.users",
+      "CREATE TABLE t (a uuid DEFAULT gen_missing_uuid())",
+      "CREATE TABLE t (a extensions.citext)",
+      "CREATE TABLE auth.t (a integer)",
+    ]) {
+      assert.match(
+        await messageOf(replayOn(target, [script(1, statement)])),
+        /\. If it is an external object, declare it in the schema files\. Nothing was written to the target database\.$/,
+        statement,
+      );
+    }
+  });
 });
 
 native("the temporary database is dropped after a failure, and a leftover first", async () => {
@@ -216,7 +356,7 @@ native("the temporary database is dropped after a failure, and a leftover first"
     await leftover.end().catch(() => undefined);
     assert.equal(
       error.message,
-      'Replay of migration 3 failed at statement 3 of 4 (CREATE TABLE c (x nosuchtype)): type "nosuchtype" does not exist. Nothing was written to the target database.',
+      'Replay of migration 3 failed at statement 3 of 4 (CREATE TABLE c (x nosuchtype)): type "nosuchtype" does not exist. If it is an external object, declare it in the schema files. Nothing was written to the target database.',
     );
     assert.equal(await databaseExists(client, name), false);
     // A failing step is numbered over the whole script.

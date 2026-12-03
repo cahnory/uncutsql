@@ -5,11 +5,15 @@ import { Cause, Effect, Exit, Option } from "effect";
 
 import { migrationRun } from "@uncutsql/core";
 import type {
+  DatabaseExtension,
   DatabaseExternals,
+  DatabaseFunction,
   DatabaseSchema,
+  DatabaseTable,
   MigrationSource,
   ReplayOptions,
 } from "@uncutsql/core";
+import type { DataType } from "@uncutsql/postgresql";
 
 import type { CatalogFingerprint } from "./catalog.ts";
 import { redactMessage } from "./connection.ts";
@@ -25,6 +29,7 @@ import {
   scopeOf,
   withClient,
 } from "./execution.ts";
+import { signatureType } from "./externals.ts";
 import { emptySchema, query } from "./history.ts";
 import type { HistorySession } from "./history.ts";
 import { inspectDatabase, listUserNamespaces, literal } from "./inspect.ts";
@@ -234,10 +239,135 @@ export const checkPrefix = (
     );
   });
 
-const hasExternals = (externals: DatabaseExternals | undefined) =>
-  Object.values(externals ?? {}).some((declarations: readonly unknown[]) => declarations.length);
-
 const nothingWritten = "Nothing was written to the target database.";
+
+/** The SQLSTATEs of a missing relation, function or operator, type or other object, and schema. */
+const undefinedObject = new Set(["42P01", "42883", "42704", "3F000"]);
+
+const externalHint = "If it is an external object, declare it in the schema files";
+
+interface StandIn {
+  readonly label: string;
+  readonly sql: string;
+}
+
+const qualified = (schema: string, name: string) => `${quoteIdent(schema)}.${quoteIdent(name)}`;
+
+const typeSql = (type: unknown) => signatureType(type as DataType);
+
+const tableStandIn = ({ columns, constraints, identity, name }: DatabaseTable): StandIn => {
+  const elements = [
+    ...columns.map((column) => {
+      const notNull = column.constraints.some((item) => item.kind === "NotNull");
+      return `${quoteIdent(column.name)} ${typeSql(column.dataType)}${notNull ? " NOT NULL" : ""}`;
+    }),
+    ...constraints.map((constraint) => {
+      const key = (constraint.properties["columns"] as readonly string[]).map(quoteIdent);
+      return `${constraint.kind === "PrimaryKey" ? "PRIMARY KEY" : "UNIQUE"} (${key.join(", ")})`;
+    }),
+  ];
+  return {
+    label: `table ${identity.schema}.${name}`,
+    sql: `CREATE TABLE ${qualified(identity.schema!, name)} (${elements.join(", ")})`,
+  };
+};
+
+const functionStandIn = ({ definition, identity, name, signature }: DatabaseFunction): StandIn => {
+  const returns = definition["returns"] as unknown as {
+    readonly setOf?: boolean;
+    readonly type: DataType;
+  };
+  const result = typeSql(returns.type);
+  const setOf = returns.setOf === true;
+  const volatility = definition["volatility"];
+  // A SQL function cannot return `trigger`.
+  const body =
+    result === "trigger"
+      ? "LANGUAGE plpgsql AS 'BEGIN RETURN NULL; END'"
+      : `LANGUAGE sql AS ${literal(`SELECT NULL::${result}${setOf ? " WHERE false" : ""}`)}`;
+  return {
+    label: `function ${identity.schema}.${name}`,
+    sql: [
+      `CREATE FUNCTION ${qualified(identity.schema!, name)}(${signature.map(typeSql).join(", ")})`,
+      `RETURNS ${setOf ? "SETOF " : ""}${result}`,
+      ...(typeof volatility === "string" ? [volatility.toUpperCase()] : []),
+      body,
+    ].join(" "),
+  };
+};
+
+/** The declared extensions, each after the declared ones it requires. */
+const orderedExtensions = (session: HistorySession, extensions: readonly DatabaseExtension[]) =>
+  Effect.gen(function* () {
+    // `plpgsql` is installed in every database.
+    let pending = extensions.filter(({ name }) => name !== "plpgsql");
+    if (pending.length < 2) {
+      return pending;
+    }
+    const rows = yield* query(
+      session,
+      "Read the requirements of the external extensions",
+      `SELECT e.name, v.requires::text[] AS requires FROM pg_available_extensions e
+      JOIN pg_available_extension_versions v ON v.name = e.name AND v.version = e.default_version
+      WHERE e.name IN (${pending.map(({ name }) => literal(name)).join(", ")})`,
+    );
+    const requires = new Map(
+      rows.map((row) => [row["name"], (row["requires"] ?? []) as readonly string[]]),
+    );
+    const ordered: DatabaseExtension[] = [];
+    while (pending.length) {
+      const waiting = new Set(pending.map(({ name }) => name));
+      const ready = pending.filter(
+        ({ name }) => !requires.get(name)?.some((other) => waiting.has(other)),
+      );
+      const next = ready.length ? ready : pending;
+      ordered.push(...next);
+      pending = pending.filter((extension) => !next.includes(extension));
+    }
+    return ordered;
+  });
+
+/**
+ * ADR 0032 Decision 2: creates one stand-in for each declaration of `externals`, in dependency
+ * order. Must run in the replay transaction, before the first migration.
+ */
+const createStandIns = (session: HistorySession, externals: DatabaseExternals) =>
+  Effect.gen(function* () {
+    const { enums = [], extensions = [], functions = [], tables = [] } = externals;
+    const schemas = new Set([
+      ...[...enums, ...tables, ...functions].map(({ identity }) => identity.schema!),
+      ...extensions.map(({ schema }) => schema ?? "public"),
+    ]);
+    // These exist in every database.
+    for (const name of ["public", "pg_catalog", "information_schema"]) {
+      schemas.delete(name);
+    }
+    const standIns: readonly StandIn[] = [
+      ...[...schemas].map((name) => ({
+        label: `schema ${name}`,
+        sql: `CREATE SCHEMA ${quoteIdent(name)}`,
+      })),
+      ...(yield* orderedExtensions(session, extensions)).map(({ name, schema }) => ({
+        label: `extension ${name}`,
+        sql: `CREATE EXTENSION ${quoteIdent(name)} SCHEMA ${quoteIdent(schema ?? "public")}`,
+      })),
+      ...enums.map(({ identity, name, values }) => ({
+        label: `type ${identity.schema}.${name}`,
+        sql: `CREATE TYPE ${qualified(identity.schema!, name)} AS ENUM (${values.map(literal).join(", ")})`,
+      })),
+      ...tables.map(tableStandIn),
+      ...functions.map(functionStandIn),
+    ];
+    for (const { label, sql } of standIns) {
+      yield* Effect.tryPromise({
+        catch: (cause) =>
+          new PostgresExecutionError({
+            message: `Replay cannot create the stand-in for external ${label}: ${describeServerError(cause).replace(/\.$/, "")}. ${nothingWritten}`,
+          }),
+        try: () => session.query(sql),
+      });
+    }
+  });
 
 /**
  * ADR 0032 Decision 2: runs `prefix` on the empty database of `session` in one transaction that is
@@ -252,23 +382,24 @@ export const replay = <E = never, R = never>(
 ): Effect.Effect<readonly ReplaySnapshot[], E | PostgresExecutionError, R> =>
   Effect.gen(function* () {
     const checked = yield* checkPrefix(prefix);
-    if (hasExternals(externals)) {
-      return yield* fail("Internal error: replay stand-ins not implemented");
-    }
     return yield* inTransaction(session, () =>
       Effect.gen(function* () {
+        yield* createStandIns(session, externals ?? {});
         const snapshots: ReplaySnapshot[] = [];
         let scope = scopeOf({ snapshot: emptySchema });
         for (const { migration, script } of checked) {
           const { id } = migration;
           const total = script.steps.at(-1)?.number ?? script.commit;
-          const statementFailure = (_: number, statement: ScriptStatement, cause: unknown) =>
-            new PostgresExecutionError({
-              message: `Replay of migration ${id} failed at statement ${statement.number} of ${total} (${excerpt(statement.sql)}): ${describeServerError(cause).replace(/\.$/, "")}. ${nothingWritten}`,
+          const statementFailure = (_: number, statement: ScriptStatement, cause: unknown) => {
+            const code = (cause as { code?: string }).code ?? "";
+            const hint = undefinedObject.has(code) ? ` ${externalHint}.` : "";
+            return new PostgresExecutionError({
+              message: `Replay of migration ${id} failed at statement ${statement.number} of ${total} (${excerpt(statement.sql)}): ${describeServerError(cause).replace(/\.$/, "")}.${hint} ${nothingWritten}`,
               migrationId: id,
               statementCount: total,
               statementNumber: statement.number,
             });
+          };
           const snapshot = yield* Effect.gen(function* () {
             scope = yield* executeUp(session, id, script, scope, statementFailure);
             for (const step of script.steps) {

@@ -160,8 +160,20 @@ Messages mask the password of the URL in use.
 **Replay.** `replay(session, prefix, externals, use?)` checks the prefix before any query
 (`checkPrefix`: apply's run validation, then `parseScript` on every script), then runs it in one
 `READ COMMITTED` transaction with the settings of migration transactions, always rolled back. A
-root baseline may be the first entry. `externals` must be empty: stand-ins are not implemented.
+root baseline may be the first entry.
 
+- **Stand-ins.** Before migration 1, in the same transaction, `replay` creates one object per
+  declaration of `externals`, in this order: schemas (not `public`, `pg_catalog` or
+  `information_schema`); extensions (`CREATE EXTENSION name SCHEMA s` without a version, each after
+  the declared ones it requires, `plpgsql` skipped); enums; tables (declared columns, types,
+  `NOT NULL`, `PRIMARY KEY` and `UNIQUE`); functions (declared signature and volatility, body
+  `SELECT NULL::<result>`, with `WHERE false` for `SETOF`; a `trigger` result gets a PL/pgSQL body,
+  since SQL functions cannot return it). Their schemas exist before migration 1, so they never
+  enter the scope. A refused one fails with "Replay cannot create the stand-in for external <kind>
+  <name>: <server error>".
+- **Stand-in limits.** The replay server must provide the declared extensions, and an extension
+  they require must be declared too. A stand-in cannot use an object that a migration creates. A
+  function declared without a volatility is `VOLATILE`.
 - **Steps** run in the same transaction after their migration's body, as `transactionalStep`
   (`src/script.ts`) writes them: without `CONCURRENTLY`. No progress row is written.
 - **Scope** is apply's (`executeUp`): `public`, then the namespaces each migration creates.
@@ -169,7 +181,8 @@ root baseline may be the first entry. `externals` must be empty: stand-ins are n
   fingerprint, the content of apply's history row, and returns them with the `MigrationSource`.
   `use` receives them before the rollback.
 - A failure reads "Replay of migration 3 failed at statement 5 of 8 (<excerpt>): <server error>.
-  Nothing was written to the target database."
+  Nothing was written to the target database." For SQLSTATE 42P01, 42883, 42704 and 3F000, "If it
+  is an external object, declare it in the schema files." follows the server error.
 
 `src/execution.ts` holds what apply and replay share.
 

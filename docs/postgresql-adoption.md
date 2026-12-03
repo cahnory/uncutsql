@@ -1599,3 +1599,13 @@ No coverage change: corpus acceptance stays 1 of 15 (6.7%).
 - The emptiness test of a supplied database follows `isNonempty`, so functions or sequences alone in `public` are not refused. Such leftovers enter the replayed snapshots.
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-12-4-b — Stand-ins
+
+[ADR 0032](adr/0032-postgresql-adopt.md) Decision 2, "Stand-ins first" ([notes and limits](../libs/postgresql-driver/DEVELOPMENT.md#replay-adr-0032-decisions-1-and-2)).
+
+- **H3 confirmed on the tested forms** (`tests/replay.native.test.ts`, PostgreSQL 18.7): replayed snapshots over stand-ins equal apply's history rows over real objects with extra columns, defaults, rows and PL/pgSQL bodies. Forms: foreign keys to a primary key, a unique key and a composite key; views; column defaults, `CHECK`, an index expression, a function argument default, a `SETOF` function in a select list and a trigger calling external functions; external enum columns; `citext` columns, `pg_trgm` functions and `gin_trgm_ops` and `gist_trgm_ops` indexes, both extensions in schema `extensions`. Extension operators were not tested.
+- Beyond the ADR: the stand-in of a `trigger` function is PL/pgSQL, and external extensions are ordered by their requirements.
+- An undeclared relation, function, type or schema fails with the declaration hint.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).
