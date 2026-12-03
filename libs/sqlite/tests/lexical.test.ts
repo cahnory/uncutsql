@@ -296,6 +296,11 @@ test("sqliteSchemaStatements reads INDEX, VIEW and TRIGGER names from its record
     lexical: arrayLexical,
     queries: arrayQueries,
   });
+  assertReservesArray(
+    ["DROP TABLE $", "DROP INDEX $.i", "DROP VIEW IF EXISTS main.$", "DROP TRIGGER $"],
+    reserving.dropStatement,
+    grammar.statements["DROP"]!.codec as typeof reserving.dropStatement,
+  );
   // SQLite's side: the statements of the default grammar's codec modules.
   assertReservesArray(
     ["CREATE INDEX $ ON t (a)", "CREATE INDEX $.i ON t (a)", "CREATE INDEX i ON $ (a)"],

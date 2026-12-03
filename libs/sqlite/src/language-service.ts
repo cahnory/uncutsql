@@ -16,6 +16,7 @@ import type {
   SchemaSymbolKind,
 } from "@uncutsql/core";
 
+import type { DropStatement } from "./codecs/drop-statement.ts";
 import type { SessionStatement } from "./codecs/session-statements.ts";
 import { grammar } from "./grammar.ts";
 import { identifierPart, uppercaseAscii } from "./lexer/characters.ts";
@@ -24,7 +25,10 @@ import type { Statement } from "./schema.ts";
 
 type MutableSymbol = Omit<SchemaSymbol, "children"> & { children: SchemaSymbol[] };
 
-const kinds: Record<Exclude<Statement, SessionStatement>["_tag"], SchemaSymbolKind> = {
+const kinds: Record<
+  Exclude<Statement, DropStatement | SessionStatement>["_tag"],
+  SchemaSymbolKind
+> = {
   CreateIndex: "index",
   CreateTable: "table",
   CreateTableAs: "table",
@@ -105,10 +109,14 @@ const analyze = (source: string): SchemaAnalysis => {
   const afterHeader = (node: SourceNode, header: SourceNode) =>
     identifiersIn({ ...node, children: node.children.filter((child) => child !== header) });
   for (const [index, statement] of parsed.success.value.entries()) {
-    // Session and transaction statements declare and read no name.
+    // DROP, session and transaction statements declare no symbol.
     if (
       statement._tag === "Begin" ||
       statement._tag === "Commit" ||
+      statement._tag === "DropIndex" ||
+      statement._tag === "DropTable" ||
+      statement._tag === "DropTrigger" ||
+      statement._tag === "DropView" ||
       statement._tag === "PragmaForeignKeys"
     ) {
       continue;

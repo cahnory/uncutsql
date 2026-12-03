@@ -22,6 +22,8 @@ import type { CreateTrigger } from "./codecs/create-trigger/create-trigger-rule.
 import { triggerActionRule } from "./codecs/create-trigger/trigger-action-rule.ts";
 import { createViewBodyRule } from "./codecs/create-view/create-view-rule.ts";
 import type { CreateView } from "./codecs/create-view/create-view-rule.ts";
+import { dropStatementRule } from "./codecs/drop-statement.ts";
+import type { DropStatement } from "./codecs/drop-statement.ts";
 import type { Expression, ExpressionNode } from "./codecs/expression/types.ts";
 import type { SqliteLexical } from "./codecs/lexical.ts";
 import type { ResultColumnContext } from "./codecs/query/result-column.ts";
@@ -53,17 +55,25 @@ import { unsupportedStatement } from "./unsupported-statement.ts";
 export type Statement<
   CreateTableBody = CreateTableStatement,
   Self extends ExpressionNode = Expression,
-> = CreateTableBody | CreateIndex<Self> | CreateView<Self> | CreateTrigger<Self> | SessionStatement;
+> =
+  | CreateTableBody
+  | CreateIndex<Self>
+  | CreateView<Self>
+  | CreateTrigger<Self>
+  | DropStatement
+  | SessionStatement;
 
 /**
  * The SQLite statements other than CREATE TABLE with explicit columns: CREATE
- * TABLE AS, INDEX, VIEW and TRIGGER, over the expression type `Self`.
+ * TABLE AS, INDEX, VIEW and TRIGGER, over the expression type `Self`, and the
+ * DROP statements.
  */
 export interface SqliteSchemaStatements<Self extends ExpressionNode = Expression> {
   readonly createIndexBody: Codec<CreateIndex<Self>>;
   readonly createTableAs: Codec<CreateTableAsDefinition<Self>>;
   readonly createTriggerBody: Codec<CreateTrigger<Self>>;
   readonly createViewBody: Codec<CreateView<Self>>;
+  readonly dropStatement: Codec<DropStatement>;
 }
 
 /**
@@ -91,6 +101,7 @@ export const sqliteSchemaStatements = <Self extends ExpressionNode>({
     lexical,
   ),
   createViewBody: createViewBodyRule(queries.schema, lexical),
+  dropStatement: dropStatementRule(lexical),
 });
 
 /** A schema statement: tagged. */
@@ -147,6 +158,7 @@ export type SqliteStatementMembers<
 > = {
   readonly BEGIN: StatementMember<Begin>;
   readonly COMMIT: StatementMember<Commit>;
+  readonly DROP: StatementMember<DropStatement>;
   readonly INDEX: StatementMember<CreateIndex<Self>>;
   readonly PRAGMA: StatementMember<PragmaForeignKeys>;
   readonly TABLE: StatementMember<CreateTableBody, E, R>;
@@ -203,6 +215,13 @@ export const sqliteStatements = ({
     codec: pragmaForeignKeysStatement,
     modifiers: [],
     tags: { PragmaForeignKeys: true },
+    withoutCreate: true,
+  },
+
+  DROP: {
+    codec: statements.dropStatement,
+    modifiers: [],
+    tags: { DropIndex: true, DropTable: true, DropTrigger: true, DropView: true },
     withoutCreate: true,
   },
 });

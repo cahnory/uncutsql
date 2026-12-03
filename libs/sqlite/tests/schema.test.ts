@@ -90,7 +90,7 @@ test("statement dispatch keeps its error messages and positions", () => {
     ["CREATE TEMP INDEX i ON t (a)", 'Expected INDEX at 1:8, found "TEMP INDEX i ON "'],
     ["CREATE VIEW v AS", "Expected SELECT or VALUES at 1:17, found end of input"],
     ["CREATE TRIGGER t", "Expected INSERT or DELETE or UPDATE at 1:17, found end of input"],
-    ["DROP TABLE t", "The DROP statement at 1:1 is not supported yet"],
+    ["DROP SCHEMA s", "The DROP statement at 1:1 is not supported yet"],
   ] satisfies [string, string][]) {
     assert.equal(Effect.runSync(Effect.flip(schema.decode(source))).message, message, source);
   }
@@ -110,6 +110,7 @@ test("statement kinds dispatch by tag and validate their record at assembly", ()
     "BEGIN",
     "COMMIT",
     "PRAGMA",
+    "DROP",
   ]);
   const { INDEX, TABLE } = grammar.statements;
   // Typed loosely: these calls need not infer member types.

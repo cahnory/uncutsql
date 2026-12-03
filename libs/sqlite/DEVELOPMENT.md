@@ -165,6 +165,38 @@ trigger `InvalidTrigger` (both were `EncodeError`); a table, view or index name 
 kind of object is `RelationNameCollision` (a table or view against a view was `EncodeError`;
 index against table keeps `DuplicateIndex`). Tests: `tests/script-replay.test.ts`.
 
+### Static replay: drops (ADR 0036, S3-2)
+
+- [x] `DROP TABLE | INDEX | VIEW | TRIGGER [IF EXISTS] [schema.]name`
+      (`src/codecs/drop-statement.ts`) is one statement member, `DROP`, with the tags `DropTable`,
+      `DropIndex`, `DropView` and `DropTrigger`. `temp` scratch tables are ordinary structure.
+- [x] An unqualified name is searched in `temp`, then `main`, then the other schemas; found in
+      several of those others, it is `IncompatibleChange` (the script does not give SQLite's
+      `ATTACH` order).
+- [x] **H1 confirmed** on SQLite 3.54.1 (`libs/sqlite-driver/tests/replay-drop.test.ts`):
+      foreign-key parents, view bodies and trigger bodies are accepted at `CREATE` and at the
+      `DROP` of what they name, and fail only when used.
+- [x] End resolution (`src/references.ts`): foreign-key parents, table sources, `IN table`,
+      `INDEXED BY` and trigger action targets that name a dropped object must resolve in the final
+      structure. A view body or trigger resolves unqualified names in its own schema, one in
+      `temp` in any schema. A view does not resolve a foreign-key parent (`WrongObjectKind`).
+- [ ] Not checked at the end: references to names that no statement ever dropped (accepted as
+      before S3-2), columns, and the referenced key of a recreated parent.
+
+Corrections to the SQLite rows of ADR 0036 Decision 3, observed natively:
+
+- `DROP VIEW` also removes the view's triggers, as `DROP TABLE` removes the table's, `temp`
+  triggers included.
+- `IF EXISTS` has no effect when SQLite's lookup finds nothing: `DROP INDEX` looks among indexes
+  and `DROP TRIGGER` among triggers, so another kind of object under that name is ignored.
+  `DROP TABLE` and `DROP VIEW` look among both tables and views, and still fail on the other one.
+  Without `IF EXISTS`, replay reports `WrongObjectKind` where SQLite may only say "no such …".
+- For S3-3: `ALTER TABLE … RENAME TO` fails natively when a view names a dropped table.
+
+Changed diagnostics: new codes `UndeclaredIndex`, `UndeclaredView` (as a drop failure),
+`UndeclaredTrigger` and `IncompatibleChange`. libSQL's vector index rules read the latest table
+declared before the index. Tests: `tests/drop.test.ts`.
+
 ### Table options hook
 
 `sqliteGrammar({ tableOptions })` replaces the options read after a CREATE TABLE
@@ -186,7 +218,7 @@ method); compare the element types instead ([record](../../docs/dialects-poc.md#
 | Family                  | Remaining input syntax                                                 |
 | ----------------------- | ---------------------------------------------------------------------- |
 | Queries                 | Contextual-keyword/legacy-quoting compatibility and further edge cases |
-| Schema DDL              | ALTER TABLE, DROP TABLE, DROP INDEX, DROP VIEW and DROP TRIGGER        |
+| Schema DDL              | ALTER TABLE                                                            |
 | Data changes            | INSERT/REPLACE, UPSERT, UPDATE, DELETE and RETURNING                   |
 | Transactions            | Other BEGIN forms, END, ROLLBACK, SAVEPOINT and RELEASE                |
 | Database administration | ATTACH/DETACH, other pragmas, VACUUM, ANALYZE, REINDEX and EXPLAIN     |
@@ -683,6 +715,15 @@ service. No grammar or codec changes.
   supported yet" instead of "Expected CREATE".
 - **Migration:** narrow on `_tag` before reading `name`; declare a table before its indexes and
   triggers.
+
+### DROP statements join `Statement` (SCR-03-2)
+
+- **Exports:** `Statement`, `SqliteSchemaStatements`, `SqliteStatementMembers`,
+  `grammar.statements`; new `DropStatement`, `DropTable`, `DropIndex`, `DropView`, `DropTrigger`.
+- **Old:** `DROP` was a parse error.
+- **New:** `Statement` also holds the four drops, `SqliteSchemaStatements` has `dropStatement`, and
+  the record has the member `DROP` (`withoutCreate`).
+- **Migration:** narrow on `_tag`: a drop has `name` and `schema` but no `temporary`.
 
 ## Roadmap
 

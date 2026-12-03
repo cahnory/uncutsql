@@ -151,7 +151,8 @@ test("a statement that is not read is a parse error at that statement", () => {
     ["COMMIT TRANSACTION", "COMMIT"],
     ["PRAGMA journal_mode=WAL", "PRAGMA"],
     ["PRAGMA foreign_keys", "PRAGMA"],
-    ["DROP TABLE t", "DROP"],
+    ["DROP TABLE t, u", "DROP"],
+    ["DROP SCHEMA s", "DROP"],
     ["alter TABLE t ADD COLUMN b", "ALTER"],
     ["INSERT INTO t VALUES (1)", "INSERT"],
   ] as const) {

@@ -64,8 +64,10 @@ The rebuild writes, per table: the replacement `CREATE TABLE`, the row copy, the
 | `CREATE [UNIQUE] INDEX [IF NOT EXISTS] …`                                      | `codecs/create-index`                                            |
 | `CREATE [TEMP \| TEMPORARY] VIEW …`                                            | `codecs/create-view`                                             |
 | `CREATE [TEMP \| TEMPORARY] TRIGGER …`                                         | `codecs/create-trigger`                                          |
+| `BEGIN [IMMEDIATE]`, `COMMIT`, `PRAGMA foreign_keys=ON \| OFF` (S3-1)          | `codecs/session-statements.ts`                                   |
+| `DROP TABLE \| INDEX \| VIEW \| TRIGGER [IF EXISTS] [schema.]name` (S3-2)      | `codecs/drop-statement.ts`                                       |
 
-Emitted but not accepted: every T and D form, `DROP TABLE`, `DROP INDEX`, `DROP VIEW`, `DROP TRIGGER`, `ALTER TABLE … RENAME TO`, `ALTER TABLE … ADD COLUMN`.
+Emitted but not accepted: every D form, `ALTER TABLE … RENAME TO`, `ALTER TABLE … ADD COLUMN`.
 
 ## D1 (derived from SQLite)
 

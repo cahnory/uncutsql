@@ -22,6 +22,7 @@ import type {
 import type { CreateIndex } from "./codecs/create-index.ts";
 import type { CreateTrigger } from "./codecs/create-trigger.ts";
 import type { CreateView } from "./codecs/create-view.ts";
+import type { DropStatement } from "./codecs/drop-statement.ts";
 import type { Expression } from "./codecs/expression/types.ts";
 import type { TableDefinition } from "./codecs/table-definition.ts";
 import type { TableOption } from "./codecs/table-options.ts";
@@ -31,6 +32,8 @@ import { grammar as defaultGrammar } from "./grammar.ts";
 import { indexesFromDatabaseSchema, indexModel } from "./indexes.ts";
 import { codecsOf } from "./profile-codecs.ts";
 import type { ProfileCodecs, SqliteProfileGrammar } from "./profile-codecs.ts";
+import { foreignKeyParents, triggerReferences, viewReferences } from "./references.ts";
+import type { NameReference } from "./references.ts";
 import { foldIdentifier, tableIdentity } from "./schema-identity.ts";
 import { semanticValue, syntaxValue } from "./schema-value.ts";
 import type { Statement } from "./schema.ts";
@@ -143,6 +146,25 @@ const temporaryDiagnostics = (
 const written = (schema: string | undefined, name: string) =>
   schema === undefined ? name : `${schema}.${name}`;
 
+type RelationKind = "an index" | "a table" | "a view";
+type ObjectKind = RelationKind | "a trigger";
+
+/** What each DROP statement removes, and the code for a name that denotes nothing. */
+const drops = {
+  DropIndex: { code: "UndeclaredIndex", kind: "an index", verb: "DROP INDEX" },
+  DropTable: { code: "UndeclaredTable", kind: "a table", verb: "DROP TABLE" },
+  DropTrigger: { code: "UndeclaredTrigger", kind: "a trigger", verb: "DROP TRIGGER" },
+  DropView: { code: "UndeclaredView", kind: "a view", verb: "DROP VIEW" },
+} as const;
+
+/** The kinds each DROP looks a name up among: SQLite finds tables and views together. */
+const lookups: Readonly<Record<ObjectKind, readonly ObjectKind[]>> = {
+  "an index": ["an index"],
+  "a table": ["a table", "a view"],
+  "a trigger": ["a trigger"],
+  "a view": ["a table", "a view"],
+};
+
 /** An object that a failed statement names; without a schema it stands for any schema. */
 interface FailedName {
   readonly kind: "relation" | "trigger";
@@ -150,11 +172,16 @@ interface FailedName {
   readonly schema?: string;
 }
 
-interface TableEntry {
+/** An object in the structure, with the statement that declared it and that statement's index. */
+interface Entry<Model, Statement> {
+  readonly at: number;
+  readonly model: Model;
+  readonly statement: Statement;
+}
+
+/** The model of a table is without its indexes, which later statements add. */
+interface TableEntry extends Entry<DatabaseTable, CreateTable> {
   readonly indexes: CreateIndex[];
-  /** Without its indexes, which later statements add. */
-  readonly model: DatabaseTable;
-  readonly statement: CreateTable;
 }
 
 /**
@@ -163,12 +190,17 @@ interface TableEntry {
  */
 const structureBuilder = (tableOptions: OptionKeys, side: DiffDiagnostic["side"]) => {
   const tables = new Map<string, TableEntry>();
-  const views = new Map<string, DatabaseView>();
-  const triggers = new Map<string, DatabaseTrigger>();
+  const views = new Map<string, Entry<DatabaseView, CreateView>>();
+  const triggers = new Map<string, Entry<DatabaseTrigger, CreateTrigger>>();
   /** The tables, views and indexes by the name they take in their schema. */
-  const relationNames = new Map<string, "an index" | "a table" | "a view">();
+  const relationNames = new Map<string, RelationKind>();
+  /** What DROP statements removed from `relationNames`, to resolve references at the end. */
+  const dropped = new Map<string, RelationKind>();
   const failed: FailedName[] = [];
   const key = (schema: string, name: string) => JSON.stringify([schema, name]);
+  const parts = (identity: string) => JSON.parse(identity) as [schema: string, name: string];
+  const viewModels = () => Array.from(views.values(), (entry) => entry.model);
+  const triggerModels = () => Array.from(triggers.values(), (entry) => entry.model);
 
   const isFailed = ({ kind, name, schema }: FailedName) =>
     failed.some(
@@ -186,7 +218,7 @@ const structureBuilder = (tableOptions: OptionKeys, side: DiffDiagnostic["side"]
   const taken = (
     verb: string,
     target: string,
-    kind: "an index" | "a table" | "a view",
+    kind: RelationKind,
     table: DiffDiagnostic["table"],
   ): DiffDiagnostic => ({
     code: "RelationNameCollision",
@@ -195,7 +227,7 @@ const structureBuilder = (tableOptions: OptionKeys, side: DiffDiagnostic["side"]
     table,
   });
 
-  const createTable = (statement: CreateTable): readonly DiffDiagnostic[] => {
+  const createTable = (statement: CreateTable, at: number): readonly DiffDiagnostic[] => {
     const model = tableModel(statement, tableOptions);
     const id = tableIdentity(statement);
     const identity = key(id.schema, id.name);
@@ -213,16 +245,16 @@ const structureBuilder = (tableOptions: OptionKeys, side: DiffDiagnostic["side"]
     if (diagnostics.length) {
       return refuse([{ kind: "relation", name: id.name, schema: id.schema }], diagnostics);
     }
-    tables.set(identity, { indexes: [], model, statement });
+    tables.set(identity, { at, indexes: [], model, statement });
     relationNames.set(identity, "a table");
     return [];
   };
 
-  const createView = (statement: CreateView): readonly DiffDiagnostic[] => {
+  const createView = (statement: CreateView, at: number): readonly DiffDiagnostic[] => {
     const model = viewModel(statement);
     const id = tableIdentity(statement);
     const identity = key(id.schema, id.name);
-    const existing = views.get(identity);
+    const existing = views.get(identity)?.model;
     const diagnostics = [
       ...validateDatabase({ tables: [], views: existing ? [existing, model] : [model] }, side),
       ...temporaryDiagnostics(statement, side),
@@ -236,7 +268,7 @@ const structureBuilder = (tableOptions: OptionKeys, side: DiffDiagnostic["side"]
     if (diagnostics.length) {
       return refuse([{ kind: "relation", name: id.name, schema: id.schema }], diagnostics);
     }
-    views.set(identity, model);
+    views.set(identity, { at, model, statement });
     relationNames.set(identity, "a view");
     return [];
   };
@@ -263,7 +295,7 @@ const structureBuilder = (tableOptions: OptionKeys, side: DiffDiagnostic["side"]
     const requested = { catalog: index.schema ?? "main", name: index.table };
     const target = written(index.schema, index.name);
     if (candidates.length === 0) {
-      const view = named(views.values()).length > 0;
+      const view = named(viewModels()).length > 0;
       const unresolved: FailedName = {
         kind: "relation",
         name: tableName,
@@ -336,13 +368,13 @@ const structureBuilder = (tableOptions: OptionKeys, side: DiffDiagnostic["side"]
   };
 
   const relations = (): DatabaseSchema => ({
-    ...(views.size ? { views: [...views.values()] } : {}),
+    ...(views.size ? { views: viewModels() } : {}),
     tables: Array.from(tables.values(), ({ indexes, model, statement }) =>
       indexes.length ? tableModel(statement, tableOptions, indexes) : model,
     ),
   });
 
-  const createTrigger = (trigger: CreateTrigger) =>
+  const createTrigger = (trigger: CreateTrigger, at: number) =>
     Effect.gen(function* () {
       const name = foldIdentifier(trigger.name);
       const schema = trigger.schema === undefined ? undefined : foldIdentifier(trigger.schema);
@@ -356,7 +388,7 @@ const structureBuilder = (tableOptions: OptionKeys, side: DiffDiagnostic["side"]
       };
       const current: DatabaseSchema = {
         tables: Array.from(tables.values(), (entry) => entry.model),
-        views: [...views.values()],
+        views: viewModels(),
       };
       const result = yield* Effect.result(triggerModel(trigger, current));
       if (Result.isFailure(result)) {
@@ -400,7 +432,7 @@ const structureBuilder = (tableOptions: OptionKeys, side: DiffDiagnostic["side"]
       }
       const model = result.success;
       const identity = key(model.identity.catalog, model.identity.name);
-      const existing = triggers.get(identity);
+      const existing = triggers.get(identity)?.model;
       const diagnostics = validateDatabase(
         { ...current, triggers: existing ? [existing, model] : [model] },
         side,
@@ -409,15 +441,236 @@ const structureBuilder = (tableOptions: OptionKeys, side: DiffDiagnostic["side"]
       if (diagnostics.length) {
         return refuse([{ kind: "trigger", name, schema: model.identity.catalog }], diagnostics);
       }
-      triggers.set(identity, model);
+      triggers.set(identity, { at, model, statement: trigger });
       return [];
     });
 
+  /** Removes a relation from its name space, remembering it for the references to it. */
+  const release = (identity: string) => {
+    dropped.set(identity, relationNames.get(identity)!);
+    relationNames.delete(identity);
+  };
+
+  const remove = (kind: ObjectKind, identity: string) => {
+    const [schema, name] = parts(identity);
+    if (kind === "a trigger") {
+      triggers.delete(identity);
+      return;
+    }
+    if (kind === "an index") {
+      for (const { indexes, model } of tables.values()) {
+        const position = indexes.findIndex((index) => foldIdentifier(index.name) === name);
+        if (model.identity.catalog === schema && position >= 0) {
+          indexes.splice(position, 1);
+        }
+      }
+    } else {
+      for (const index of tables.get(identity)?.indexes ?? []) {
+        release(key(schema, foldIdentifier(index.name)));
+      }
+      tables.delete(identity);
+      views.delete(identity);
+      // SQLite drops the triggers on a table or view with it, `temp` triggers included.
+      for (const [trigger, { model }] of triggers) {
+        if (model.target.catalog === schema && model.target.name === name) {
+          triggers.delete(trigger);
+        }
+      }
+    }
+    release(identity);
+  };
+
+  /**
+   * The schemas among `identities` that SQLite searches for `name`: the written one, otherwise
+   * `temp`, then `main`, then the others.
+   */
+  const search = (identities: Iterable<string>, name: string, schema: string | undefined) => {
+    const found = [...identities]
+      .map(parts)
+      .filter((item) => item[1] === name && (schema === undefined || item[0] === schema))
+      .map((item) => item[0]);
+    const preferred = ["temp", "main"].find((item) => found.includes(item));
+    return preferred === undefined ? found : [preferred];
+  };
+
+  const drop = (statement: DropStatement): readonly DiffDiagnostic[] => {
+    const { code, kind, verb } = drops[statement._tag];
+    const name = foldIdentifier(statement.name);
+    const schema = statement.schema === undefined ? undefined : foldIdentifier(statement.schema);
+    const objects = new Map<string, ObjectKind>(relationNames);
+    const triggerNames = new Map<string, ObjectKind>(
+      Array.from(triggers.keys(), (identity) => [identity, "a trigger"]),
+    );
+    const among = kind === "a trigger" ? triggerNames : objects;
+    const candidates = [...among].filter(([, item]) => lookups[kind].includes(item));
+    const schemas = search(
+      candidates.map(([identity]) => identity),
+      name,
+      schema,
+    );
+    const target = written(statement.schema, statement.name);
+    const fail = (failure: string, reason: string, found = schema) =>
+      refuse(
+        [
+          {
+            kind: kind === "a trigger" ? "trigger" : "relation",
+            name,
+            ...(found === undefined ? {} : { schema: found }),
+          },
+        ],
+        [
+          {
+            code: failure,
+            message: `${verb} ${target}: ${reason}`,
+            side,
+            table: { catalog: found ?? "main", name: statement.name },
+          },
+        ],
+      );
+    const wrong = (actual: ObjectKind, found: string) =>
+      fail("WrongObjectKind", `${statement.name} is ${actual}, not ${kind}`, found);
+    if (schemas.length > 1) {
+      return fail("IncompatibleChange", "the name is in several schemas; qualify it");
+    }
+    const [found] = schemas;
+    if (found !== undefined) {
+      const identity = key(found, name);
+      const actual = among.get(identity)!;
+      if (actual !== kind) {
+        return wrong(actual, found);
+      }
+      remove(kind, identity);
+      return [];
+    }
+    // As in SQLite, IF EXISTS accepts a name that the lookup of this DROP does not find.
+    if (statement.ifExists) {
+      return [];
+    }
+    for (const others of [objects, triggerNames]) {
+      const [other] = search(others.keys(), name, schema);
+      if (other !== undefined) {
+        return wrong(others.get(key(other, name))!, other);
+      }
+    }
+    return fail(code, `${kind.slice(kind.indexOf(" ") + 1)} ${target} is not declared`);
+  };
+
+  /**
+   * The references of the final structure that name a dropped object and no longer resolve, each
+   * at the statement that holds it (ADR 0036 Decision 3, H1).
+   */
+  const unresolved = (): readonly {
+    readonly at: number;
+    readonly diagnostic: DiffDiagnostic;
+  }[] => {
+    const found: { at: number; diagnostic: DiffDiagnostic }[] = [];
+    if (!dropped.size) {
+      return found;
+    }
+    const check = (
+      at: number,
+      verb: string,
+      holder: NonNullable<DiffDiagnostic["table"]>,
+      references: readonly NameReference[],
+    ) => {
+      const reported = new Set<string>();
+      for (const reference of references) {
+        // Unqualified names resolve in the holder's schema; those of `temp`, in any schema.
+        const scope = reference.schema ?? (holder.catalog === "temp" ? undefined : holder.catalog);
+        const wanted: readonly RelationKind[] =
+          reference.kind === "index"
+            ? ["an index"]
+            : reference.kind === "table"
+              ? ["a table"]
+              : ["a table", "a view"];
+        const named = (entries: ReadonlyMap<string, RelationKind>) =>
+          [...entries].filter(([identity]) => {
+            const [schema, name] = parts(identity);
+            return name === reference.name && (scope === undefined || schema === scope);
+          });
+        const gone = named(dropped).find(([, kind]) =>
+          reference.kind === "index" ? kind === "an index" : kind !== "an index",
+        );
+        const present = named(relationNames);
+        const id = `${reference.kind} ${scope} ${reference.name}`;
+        if (
+          gone === undefined ||
+          present.some(([, kind]) => wanted.includes(kind)) ||
+          reported.has(id) ||
+          isFailed({
+            kind: "relation",
+            name: reference.name,
+            ...(scope === undefined ? {} : { schema: scope }),
+          })
+        ) {
+          continue;
+        }
+        reported.add(id);
+        const target = written(reference.schema, reference.name);
+        const other = present.find(([, kind]) => kind !== "an index")?.[1];
+        const noun = gone[1].slice(gone[1].indexOf(" ") + 1);
+        found.push({
+          at,
+          diagnostic: {
+            code:
+              reference.kind !== "index" && other !== undefined
+                ? "WrongObjectKind"
+                : drops[
+                    gone[1] === "an index"
+                      ? "DropIndex"
+                      : gone[1] === "a view"
+                        ? "DropView"
+                        : "DropTable"
+                  ].code,
+            message: `${verb}: ${reference.kind === "table" ? "foreign-key parent" : noun} ${target} ${
+              reference.kind !== "index" && other !== undefined
+                ? `is ${other} at the end of the script`
+                : "is not declared at the end of the script"
+            }`,
+            side,
+            table: holder,
+          },
+        });
+      }
+    };
+    for (const { at, model, statement } of tables.values()) {
+      check(
+        at,
+        `CREATE TABLE ${written(statement.schema, statement.name)}`,
+        model.identity,
+        foreignKeyParents(statement).map((parent) => ({
+          kind: "table",
+          name: foldIdentifier(parent),
+        })),
+      );
+    }
+    for (const { at, model, statement } of views.values()) {
+      check(
+        at,
+        `CREATE VIEW ${written(statement.schema, statement.name)}`,
+        model.identity,
+        viewReferences(statement),
+      );
+    }
+    for (const { at, model, statement } of triggers.values()) {
+      check(
+        at,
+        `CREATE TRIGGER ${written(statement.schema, statement.name)}`,
+        model.identity,
+        triggerReferences(statement),
+      );
+    }
+    return found.sort((a, b) => a.at - b.at);
+  };
+
   /** The diagnostics of a statement that cannot apply; `[]` when it applied or has no effect. */
-  const apply = (statement: Statement): Effect.Effect<readonly DiffDiagnostic[], never, never> => {
+  const apply = (
+    statement: Statement,
+    at: number,
+  ): Effect.Effect<readonly DiffDiagnostic[], never, never> => {
     switch (statement._tag) {
       case "CreateTable": {
-        return Effect.sync(() => createTable(statement));
+        return Effect.sync(() => createTable(statement, at));
       }
       case "CreateTableAs": {
         const catalog = statement.schema ?? (statement.temporary ? "temp" : "main");
@@ -440,10 +693,16 @@ const structureBuilder = (tableOptions: OptionKeys, side: DiffDiagnostic["side"]
         return Effect.sync(() => createIndex(statement));
       }
       case "CreateView": {
-        return Effect.sync(() => createView(statement));
+        return Effect.sync(() => createView(statement, at));
       }
       case "CreateTrigger": {
-        return createTrigger(statement);
+        return createTrigger(statement, at);
+      }
+      case "DropIndex":
+      case "DropTable":
+      case "DropTrigger":
+      case "DropView": {
+        return Effect.sync(() => drop(statement));
       }
       // Session and transaction statements have no structural effect.
       case "Begin":
@@ -455,9 +714,9 @@ const structureBuilder = (tableOptions: OptionKeys, side: DiffDiagnostic["side"]
   };
 
   const database = (): DatabaseSchema =>
-    triggers.size ? { ...relations(), triggers: [...triggers.values()] } : relations();
+    triggers.size ? { ...relations(), triggers: triggerModels() } : relations();
 
-  return { apply, database };
+  return { apply, database, unresolved };
 };
 
 /** SQLite resolves identifiers, placement and vendor options; core receives normalized keys. */
@@ -472,11 +731,15 @@ const toDatabaseSchemaOf = (
     const diagnostics: DiffDiagnostic[] = [];
     let failures = 0;
     for (const [index, statement] of statements.entries()) {
-      const found = yield* structure.apply(statement);
+      const found = yield* structure.apply(statement, index);
       for (const diagnostic of found) {
         diagnostics.push({ ...diagnostic, ...statementLocation(statements, index) });
       }
       failures += found.length;
+    }
+    for (const { at, diagnostic } of structure.unresolved()) {
+      diagnostics.push({ ...diagnostic, ...statementLocation(statements, at) });
+      failures += 1;
     }
     if (failures) {
       return yield* Effect.fail(new SchemaDiffError({ diagnostics }));

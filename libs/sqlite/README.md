@@ -36,20 +36,28 @@ their combined order):
   window functions and `WITH` / recursive CTEs.
 - **`CREATE TRIGGER`** on tables and views, with `SELECT`, `INSERT`, `UPDATE` and `DELETE`
   actions.
+- **`DROP TABLE`**, **`DROP INDEX`**, **`DROP VIEW`** and **`DROP TRIGGER`**, one name each, with
+  an optional schema and `IF EXISTS`. Dropping a table removes its indexes and triggers; dropping
+  a view removes its triggers.
 - **`BEGIN`**, **`BEGIN IMMEDIATE`**, **`COMMIT`** and **`PRAGMA foreign_keys=ON | OFF`**. They
   have no effect on the schema.
 
-The table of a `CREATE INDEX` and the table or view of a `CREATE TRIGGER` must be declared by an
-earlier statement; in a schema directory, which is read in sorted path order, that is the same
-file or an earlier one. Foreign-key parents and the contents of views and trigger bodies may be
-declared later.
+The table of a `CREATE INDEX`, the table or view of a `CREATE TRIGGER` and the target of a `DROP`
+must be declared by an earlier statement; in a schema directory, which is read in sorted path
+order, that is the same file or an earlier one. A `DROP` of a missing object is an error unless it
+says `IF EXISTS`, and so is a `DROP` of an object of another kind (`DROP TABLE` on a view).
+
+Foreign-key parents and the contents of views and trigger bodies may be declared later. They may
+also name an object that is dropped: it is an error, reported at the statement that holds the
+name, only if nothing of that name is declared at the end.
 
 Expressions cover what defaults, checks, generated columns and views commonly use: arithmetic
 and comparison operators, function calls (including aggregates with `FILTER` and `OVER`),
 `CASE`, `CAST`, `IN`, `BETWEEN`, `LIKE` / `GLOB`, `EXISTS`, JSON `->` / `->>`, `COLLATE` and
 row values.
 
-Other statements (`ALTER TABLE`, `DROP`, `INSERT`, `SAVEPOINT`, `ROLLBACK`, other pragmas, …)
+Other statements (`ALTER TABLE`, other `DROP` forms, `INSERT`, `SAVEPOINT`, `ROLLBACK`, other
+pragmas, …)
 are not supported yet: they are rejected with the file, line and column. `CREATE TABLE … AS
 SELECT` can be parsed but not used for migrations: tables need explicit columns.
 

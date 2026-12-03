@@ -150,6 +150,13 @@ export type {
   StatementOf,
 } from "./schema.ts";
 export type {
+  DropIndex,
+  DropStatement,
+  DropTable,
+  DropTrigger,
+  DropView,
+} from "./codecs/drop-statement.ts";
+export type {
   Begin,
   Commit,
   PragmaForeignKeys,

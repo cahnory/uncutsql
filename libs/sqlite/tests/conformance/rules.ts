@@ -198,14 +198,23 @@ export const shared: RuleCorpus = {
   },
   schemaGrammar: {
     accepted: [`${createTableSource};\nCREATE INDEX "i" ON "t" ("a");`],
-    rejected: [`${createTableSource}\n${createTableSource}`, "DROP TABLE t;"],
+    rejected: [`${createTableSource}\n${createTableSource}`, "ALTER TABLE t RENAME TO u;"],
   },
-  // The session and transaction statements read from their first word.
+  // The session, transaction and DROP statements read from their first word.
   "statements.BEGIN.codec": {
     accepted: ["BEGIN", "BEGIN IMMEDIATE"],
     rejected: ["BEGIN;", "BEGIN EXCLUSIVE", "COMMIT"],
   },
   "statements.COMMIT.codec": { accepted: ["COMMIT"], rejected: ["COMMIT;", "ROLLBACK"] },
+  "statements.DROP.codec": {
+    accepted: [
+      `DROP TABLE "t"`,
+      `DROP INDEX IF EXISTS "main"."i"`,
+      "drop view temp.v",
+      `DROP TRIGGER "g"`,
+    ],
+    rejected: [`DROP TABLE "t";`, `DROP TABLE "a", "b"`, `DROP SCHEMA "s"`, "DROP TABLE"],
+  },
   // Each other member reads from CREATE, without terminator, and only its own kind.
   "statements.INDEX.codec": {
     accepted: [`CREATE UNIQUE INDEX "i" ON "t" ("a" DESC) WHERE "a" > 0`],

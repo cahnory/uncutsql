@@ -232,8 +232,12 @@ const reservedDiagnostics = (
   }
   const diagnostics: DiffDiagnostic[] = [];
   for (const statement of statements) {
-    // Triggers and the session statements take no table, view or index name.
-    if (statement._tag === "CreateTrigger" || !("name" in statement)) {
+    // Triggers, DROP and session statements take no table, view or index name.
+    if (
+      statement._tag === "CreateTrigger" ||
+      statement._tag.startsWith("Drop") ||
+      !("name" in statement)
+    ) {
       continue;
     }
     const name = fold(statement.name);
@@ -270,9 +274,17 @@ export const libsqlDiagnostics = (
   const tables = statements.filter((statement) => statement._tag === "CreateTable");
   return [
     ...tables.flatMap((table) => tableDiagnostics(table, side)),
-    ...statements.flatMap((statement) =>
+    ...statements.flatMap((statement, index) =>
       statement._tag === "CreateIndex" && isVectorIndex(statement)
-        ? vectorIndexDiagnostics(statement, tables, side)
+        ? // The indexed table is the latest declared before the index: one may be dropped.
+          vectorIndexDiagnostics(
+            statement,
+            statements
+              .slice(0, index)
+              .filter((item) => item._tag === "CreateTable")
+              .reverse(),
+            side,
+          )
         : [],
     ),
     ...reservedDiagnostics(statements, side),

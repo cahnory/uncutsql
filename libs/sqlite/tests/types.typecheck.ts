@@ -41,6 +41,7 @@ import type {
   CreateTableStatement,
   CreateTrigger,
   CreateView,
+  DropStatement,
   IndexTerm,
   SessionStatement,
   SqliteColumnConstraintMembers,
@@ -524,7 +525,12 @@ type _PublishedTableConstraint = Assert<Equal<Value<typeof tableConstraint>, Tab
 type _DefaultStatement = Assert<
   Equal<
     Statement,
-    CreateTableStatement | CreateIndex | CreateView | CreateTrigger | SessionStatement
+    | CreateTableStatement
+    | CreateIndex
+    | CreateView
+    | CreateTrigger
+    | DropStatement
+    | SessionStatement
   >
 >;
 g.createTableStatement.encode({
@@ -655,6 +661,7 @@ type _MiniSchemaStatements = Assert<
     | CreateIndex<MiniExpression>
     | CreateView<MiniExpression>
     | CreateTrigger<MiniExpression>
+    | DropStatement
     | SessionStatement
   >
 >;

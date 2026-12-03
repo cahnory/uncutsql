@@ -111,6 +111,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [ ] Parse, encode and format every statement form of the SQLite inventory, symmetrically (dialects invariant 6), in `libs/sqlite`.
 - [ ] Apply them in `toDatabaseSchema` in source order, with the preconditions and diagnostics of the ADR, including the rebuild pattern of `libs/sqlite/src/rebuild.ts`.
   - S3-1 done (SCR-03-1): source order, statement locations and session statements ([notes](../../libs/sqlite/DEVELOPMENT.md#static-replay-adr-0036-s3-1)).
+  - S3-2 done (SCR-03-2): the four `DROP` forms and end resolution of references to dropped objects; H1 confirmed ([notes](../../libs/sqlite/DEVELOPMENT.md#static-replay-drops-adr-0036-s3-2)).
 - [ ] Accept them in schema files as the ADR decides; document them in `libs/sqlite/README.md`.
 - [ ] Compare static replay with native replay on the conformance fixtures in `libs/sqlite-driver` (in-memory database).
 
