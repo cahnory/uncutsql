@@ -1,10 +1,9 @@
 // @uncutsql/postgresql-driver (ADR 0004): the migration executor. `apply` and `rollback` follow
-// the SQLite driver's `runMigrations` step for step; `extract` follows ADR 0031; `adopt` and
-// `compact` are not exported (ADR 0004, "Execution loop and executor operations"). This entry
-// point exposes no `pg` type.
+// the SQLite driver's `runMigrations` step for step; `extract` follows ADR 0031 and `adopt` ADR
+// 0032; `compact` is not exported. This entry point exposes no `pg` type.
 import { Effect } from "effect";
 
-import { continuesRun, migrationRun, nextMigration } from "@uncutsql/core";
+import { continuesRun, formatExtractOmissions, migrationRun, nextMigration } from "@uncutsql/core";
 import type {
   DatabaseSchema,
   ExecutionResult,
@@ -34,20 +33,25 @@ import { checkExtensions } from "./extensions.ts";
 import { checkExternals } from "./externals.ts";
 import { extractSchema } from "./extract.ts";
 import {
+  checkUntracked,
   deleteProgress,
+  emptySchema,
   forgetMigration,
   query,
   readHistory,
   readProgress,
+  readServerVersionNum,
   recordMigration,
   recordProgressError,
   startProgress,
   updateProgress,
 } from "./history.ts";
 import type { History, HistorySession, HistoryState, Progress } from "./history.ts";
-import { readInvalidIndexes } from "./inspect.ts";
+import { inspectRefusals, readInvalidIndexes } from "./inspect.ts";
+import { omissionOfRefusal } from "./omissions.ts";
 import { differsMessage, exemptIndexes, resumption } from "./progress.ts";
 import type { ObjectName, ProgressState } from "./progress.ts";
+import { checkPrefix, redacted, replay, withReplayDatabase } from "./replay.ts";
 import { excerpt, parseScript } from "./script.ts";
 import type { Script, ScriptStep } from "./script.ts";
 
@@ -102,10 +106,31 @@ const withoutUnpinnedVersions = (
   };
 };
 
-/** The entries of two fingerprints that differ, in their declared order. */
-const changedEntries = (actual: CatalogFingerprint, expected: CatalogFingerprint) =>
-  (Object.keys(actual) as (keyof CatalogFingerprint)[]).filter(
+/**
+ * The indented object lines of the differences between the live fingerprint and an expected one;
+ * none when they are exactly equal.
+ */
+const differenceLines = (actual: CatalogFingerprint, expected: CatalogFingerprint): string => {
+  const changed = (Object.keys(actual) as (keyof CatalogFingerprint)[]).filter(
     (key) => JSON.stringify(actual[key]) !== JSON.stringify(expected[key]),
+  );
+  if (!changed.length) {
+    return "";
+  }
+  const described = describeDifferences(expected, actual);
+  // An empty entry that an older history row lacks differs without naming any object.
+  const lines = described.length
+    ? described
+    : changed.map((name) => `unrecorded catalog entry ${name}`);
+  return lines.map((line) => `\n  ${line}`).join("");
+};
+
+/** The canonical form of the model that apply and adopt verify against. */
+const canonicalizeDesired = (desired: DatabaseSchema) =>
+  canonicalDatabaseSchema(desired).pipe(
+    Effect.mapError(
+      (error) => new PostgresExecutionError({ message: `Invalid desired model: ${error.message}` }),
+    ),
   );
 
 /** Exact fingerprint equality with a recorded state (ADR 0004, "Verification per stage"). */
@@ -116,28 +141,16 @@ const verifyFingerprint = (
   label: string,
 ) =>
   Effect.gen(function* () {
-    const changed = changedEntries(actual, expected.fingerprint);
-    if (!changed.length) {
+    const lines = differenceLines(actual, expected.fingerprint);
+    if (!lines) {
       return;
     }
-    const [row] = yield* query(
-      session,
-      "Read server_version_num",
-      "SELECT current_setting('server_version_num')::integer AS version",
-    );
-    const current = Number(row?.["version"]);
+    const current = yield* readServerVersionNum(session);
     const upgrade =
       expected.serverVersionNum !== undefined && expected.serverVersionNum !== current
         ? `\nThe server changed from server_version_num ${expected.serverVersionNum} to ${current}: a server upgrade can change deparsed catalog text without a schema change`
         : "";
-    const described = describeDifferences(expected.fingerprint, actual);
-    // An empty entry that an older history row lacks differs without naming any object.
-    const lines = described.length
-      ? described
-      : changed.map((name) => `unrecorded catalog entry ${name}`);
-    return yield* fail(
-      `Database catalog differs from ${label}:${lines.map((line) => `\n  ${line}`).join("")}${upgrade}`,
-    );
+    return yield* fail(`Database catalog differs from ${label}:${lines}${upgrade}`);
   });
 
 /** The state recorded in history and progress rows, as a progress state. */
@@ -328,12 +341,7 @@ const runMigrations = <V extends Error, RV>(
     let canonicalDesired: DatabaseSchema | undefined;
     const verifyDesired = (actual: DatabaseSchema) =>
       Effect.gen(function* () {
-        canonicalDesired ??= yield* canonicalDatabaseSchema(desired).pipe(
-          Effect.mapError(
-            (error) =>
-              new PostgresExecutionError({ message: `Invalid desired model: ${error.message}` }),
-          ),
-        );
+        canonicalDesired ??= yield* canonicalizeDesired(desired);
         yield* verifySchema(
           withoutUnpinnedVersions(actual, canonicalDesired),
           canonicalDesired,
@@ -509,7 +517,7 @@ const runMigrations = <V extends Error, RV>(
               const actual = yield* inspect(session, scope);
               if (history.lastId === 0 && isNonempty(actual.model)) {
                 return yield* fail(
-                  "Refusing to apply to a nonempty database without migration history; apply to an empty database (adopt is not available for PostgreSQL yet)",
+                  "Refusing to apply to a nonempty database without migration history. Use adopt <database> <migration-number> to verify it and initialize its history, or apply to an empty database.",
                 );
               }
               yield* verifySchema(actual.model, history.tip.snapshot, "applied");
@@ -586,7 +594,13 @@ const runMigrations = <V extends Error, RV>(
               if (next.id === lastId) {
                 yield* verifyDesired(updated.model);
               }
-              yield* recordMigration(session, next, updated.model, updated.fingerprint);
+              yield* recordMigration(
+                session,
+                next,
+                updated.model,
+                updated.fingerprint,
+                yield* readServerVersionNum(session),
+              );
               yield* commit("Commit applied migration");
               appliedIds.push(next.id);
               return { id: next.id, kind: "applied" } as const;
@@ -663,7 +677,13 @@ const runMigrations = <V extends Error, RV>(
                 if (id === lastId) {
                   yield* verifyDesired(live.model);
                 }
-                yield* recordMigration(session, next, live.model, live.fingerprint);
+                yield* recordMigration(
+                  session,
+                  next,
+                  live.model,
+                  live.fingerprint,
+                  yield* readServerVersionNum(session),
+                );
               }
               yield* deleteProgress(session, id);
               yield* commit("Commit completed migration");
@@ -700,6 +720,95 @@ const runMigrations = <V extends Error, RV>(
     );
   });
 
+/**
+ * ADR 0032 Decisions 3, 5 and 6: replays `prefix`, compares the target with its last snapshot and,
+ * in the transaction of the comparison, writes one history row per migration. Under the migration
+ * lock throughout.
+ */
+const adopt: NonNullable<MigrationExecutor<PostgresExecutionError>["adopt"]> = (
+  target,
+  prefix,
+  verifySchema,
+  desired,
+  options = {},
+) =>
+  Effect.gen(function* () {
+    yield* checkPrefix(prefix);
+    yield* withLockedClient(target, (session) =>
+      Effect.gen(function* () {
+        // Before the replay, so that a tracked database fails early.
+        yield* inTransaction(session, () =>
+          Effect.andThen(
+            query(session, "Begin adoption precheck", "SET TRANSACTION READ ONLY"),
+            checkUntracked(session),
+          ),
+        );
+        const replayed = yield* withReplayDatabase(
+          { session, url: target },
+          options,
+          (replaySession) =>
+            Effect.gen(function* () {
+              const serverVersionNum = yield* readServerVersionNum(replaySession);
+              const snapshots = yield* replay(replaySession, prefix, options.externals);
+              return { serverVersionNum, snapshots };
+            }),
+        );
+        // `checkPrefix` refused an empty prefix.
+        const tip = replayed.snapshots.at(-1)!;
+        if (desired !== undefined) {
+          const expected = yield* canonicalizeDesired(desired);
+          yield* verifySchema(withoutUnpinnedVersions(tip.model, expected), expected);
+        }
+        yield* inTransaction(session, (commit) =>
+          Effect.gen(function* () {
+            yield* checkUntracked(session);
+            const scope = scopeOf({ snapshot: tip.model });
+            const refusals = yield* inspectRefusals(session, scope);
+            if (refusals.length) {
+              return yield* fail(
+                [
+                  "Cannot adopt: the managed schemas hold objects UncutSQL cannot manage:",
+                  ...formatExtractOmissions(refusals.map(omissionOfRefusal)),
+                  "Drop or move them out of the managed schemas, then run adopt again.",
+                ].join("\n"),
+              );
+            }
+            const { externals } = options;
+            yield* checkExternals(session, {
+              ...emptySchema,
+              ...(externals === undefined ? {} : { externals }),
+            });
+            const live = yield* inspect(session, scope);
+            const version = yield* readServerVersionNum(session);
+            const lines = differenceLines(live.fingerprint, tip.fingerprint);
+            if (lines) {
+              const servers =
+                replayed.serverVersionNum === version
+                  ? ""
+                  : `\nThe replay server has server_version_num ${replayed.serverVersionNum} and the target ${version}: different servers can deparse catalog text differently without a schema change`;
+              return yield* fail(
+                `Database differs from migration ${tip.migration.id}:${lines}${servers}`,
+              );
+            }
+            yield* verifySchema(live.model, tip.model);
+            yield* readHistory(session, false, true);
+            for (const { fingerprint, migration, model } of replayed.snapshots.slice(0, -1)) {
+              yield* recordMigration(
+                session,
+                migration,
+                model,
+                fingerprint,
+                replayed.serverVersionNum,
+              );
+            }
+            yield* recordMigration(session, tip.migration, live.model, live.fingerprint, version);
+            yield* commit("Commit adoption");
+          }),
+        );
+      }),
+    );
+  }).pipe(redacted(target));
+
 export const applyMigrations: MigrationExecutor<PostgresExecutionError>["apply"] = (...args) =>
   runMigrations("up", ...args);
 
@@ -707,6 +816,7 @@ export const rollbackMigration: MigrationExecutor<PostgresExecutionError>["apply
   runMigrations("down", ...args);
 
 export const executor: MigrationExecutor<PostgresExecutionError> = {
+  adopt,
   apply: applyMigrations,
   checkpoint,
   dialect: "postgresql",

@@ -1,7 +1,7 @@
 # @uncutsql/postgresql-driver
 
 The PostgreSQL driver for [UncutSQL](../../README.md). It applies and rolls back migrations on a
-**PostgreSQL 18** server and extracts the schema of an existing database, using
+**PostgreSQL 18** server, and extracts and adopts existing databases, using
 [pg](https://node-postgres.com).
 
 ## Setup
@@ -68,9 +68,9 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
   pinned version. Extra columns and keys are accepted. The check also runs when nothing is pending, but not on `down`.
   Privileges on external objects are not checked.
 - **Start from an empty `public` schema.** Objects in other schemas do not count, but extensions
-  installed in `public` do. A `public` schema that already has tables, views, enum types or
-  extensions but no UncutSQL history is refused: `adopt` and `compact` are not available for PostgreSQL
-  yet.
+  installed in `public` do. `apply` refuses a `public` schema that already has tables, views, enum
+  types or extensions but no UncutSQL history: [adopt](#adopt-an-existing-database) such a
+  database. `compact` is not available for PostgreSQL yet.
 - **One transaction per migration.** If a statement fails, the error names the statement and
   includes PostgreSQL's details, and that migration is rolled back. Concurrent index statements
   after `COMMIT` are the exception (see below). Earlier migrations of the
@@ -143,8 +143,8 @@ PGPASSWORD=… npx uncutsql extract "postgresql://app@db.example.com/app" schema
 
 `extract` writes schema files from a live database, reading it in one read-only transaction. The
 [CLI README](../cli/README.md#start-from-an-existing-database) describes the command and the file
-layout. This driver cannot `adopt` yet: generate migrations from the files and apply them to a
-**new** database.
+layout. To keep using the source database, generate the first migration from the files, then
+[adopt](#adopt-an-existing-database) the database at migration 1.
 
 - **Scope.** The `managedSchemas` of your configuration, or `public` alone. A listed schema that
   the database lacks is an error. The other schemas are named after the success message ("Not
@@ -176,6 +176,55 @@ layout. This driver cannot `adopt` yet: generate migrations from the files and a
   - Do not change the schema while extracting. PostgreSQL reads definitions from its latest
     catalog, so a concurrent change can make extraction fail ("Extracted schema does not read back
     as the database: …") or appear in some definitions: run `extract` again.
+
+## Adopt an existing database
+
+```sh
+PGPASSWORD=… npx uncutsql adopt "postgresql://app@db.example.com/app" 2
+```
+
+`adopt <database> <N>` records migrations 1 to N (or from the baseline) as applied to a database
+that has no UncutSQL history, without running them on it. It replays them in a separate database,
+compares your database with the result and, only when they match, writes the history. `apply` then
+continues at N+1, and `down` can roll back N. Any failure leaves your database unchanged.
+
+**Replay database.** By default the driver creates a temporary database on the same server
+(`__uncutsql_replay_…`), with your database's encoding and locale, and drops it afterwards. This
+needs `CREATEDB` or superuser. Otherwise pass `--replay-database <url>` with an **empty** database
+on a PostgreSQL 18 server, where your role has `CONNECT` and `CREATE` on the database and on its
+`public` schema. Everything replayed there is rolled back. In both cases the replay server must
+provide the extensions your migrations use, and untrusted ones need a superuser. The replay creates
+empty stand-ins for the external objects your schema files declare.
+
+**Compared.** The managed schemas (`public` and those the migrations create) must match migration N
+exactly, including definitions such as defaults, view queries and index expressions, comments and
+extension versions. When N is the last migration, they must also match your schema files. Declared
+external objects are checked as `apply` checks them. Differences are listed object by object:
+
+```
+Database differs from migration 2:
+  missing index public.orders_ref_idx
+  changed column public.orders.status: default 'new'::text instead of 'open'::text
+```
+
+**Ignored.** Other schemas, objects that extensions own, roles, grants, ownership, rows and
+physical settings such as `fillfactor`, statistics targets, tablespaces or clustering.
+
+**Refused.** A database that already has UncutSQL history or an unfinished migration. Unsupported
+objects, invalid indexes, row-level security, policies and rules in the managed schemas are all
+listed in one message: drop them or move them out, then run `adopt` again.
+
+**Extension versions** must match even when your schema files do not pin them. For "changed
+extension citext: version 1.4 instead of 1.8", run `ALTER EXTENSION citext UPDATE` on your
+database, or use a replay database that installs your version.
+
+**Limits.**
+
+- An external object that only an older migration uses must still be declared.
+- Data statements you added to migrations run against empty tables during the replay.
+- A replay database on another PostgreSQL 18 minor version may report differences that are not
+  schema changes.
+- Do not change the schema with other tools while adopting: such changes are not detected reliably.
 
 ## Use as a library
 

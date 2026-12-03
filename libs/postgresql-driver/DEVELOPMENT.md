@@ -7,7 +7,7 @@ Optional PostgreSQL 18 migration executor ([ADR 0004](../../docs/adr/0004-postgr
 This package owns `pg` access. It depends on `@uncutsql/postgresql`; the dialect never imports
 this driver.
 
-The entry point exports `executor` (`apply`, `checkpoint`, `extract`, `rollback`,
+The entry point exports `executor` (`adopt`, `apply`, `checkpoint`, `extract`, `rollback`,
 `dialect: "postgresql"`), `applyMigrations`, `rollbackMigration`, `extract` and
 `PostgresExecutionError`.
 
@@ -35,9 +35,47 @@ from an empty `public` schema; without history, a `public` schema holding object
 
 ## Unsupported operations
 
-`adopt` and `compact` are not implemented, so the CLI reports "Driver does not support adoption"
-and "Driver does not support compaction". Existing nonempty databases cannot be brought under
-uncutsql yet.
+`compact` is not implemented, so the CLI reports "Driver does not support compaction".
+
+## Adopt (ADR 0032 Decisions 3, 5 and 6)
+
+`executor.adopt(target, prefix, verifySchema, desired?, options?)` (`src/index.ts`):
+
+1. `checkPrefix` on the prefix, before connecting.
+2. One client on the target, under the migration lock for the whole run.
+3. **Precheck**, in a read-only transaction (`checkUntracked`): a relation of any kind named
+   `__uncutsql_migrations` or `__uncutsql_progress` in `public` fails with "Database already has
+   UncutSQL migration history (__uncutsql_migrations); run apply instead of adopt", or "…an
+   unfinished migration (__uncutsql_progress)…".
+4. **Replay** (below). With `desired`, the tip is verified against it as apply verifies its last
+   migration.
+5. One write transaction with apply's settings:
+   - the precheck again;
+   - `inspectRefusals` over the tip's scope: every refusal of `inspectDatabase`, no invalid index
+     exempted, without the extract-only attribute reads. They fail with "Cannot adopt: the managed
+     schemas hold objects UncutSQL cannot manage:", one `formatExtractOmissions` line each and
+     "Drop or move them out of the managed schemas, then run adopt again.";
+   - `checkExternals` on `options.externals`;
+   - the live fingerprint must equal the tip's, or "Database differs from migration N:" with the
+     object lines, and both `server_version_num` values when the servers differ. Then
+     `verifySchema(live, tip)`;
+   - `readHistory` creates the table, then one row per migration of the prefix. Rows before N hold
+     the replayed snapshot and the replay server's `server_version_num`; row N holds the live model,
+     fingerprint and the target's version. No progress table is created.
+
+Errors mask the target's password.
+
+**Tests:** `tests/adopt.native.test.ts` (ADR 0032 Decision 8 tests 4 to 7).
+
+### Breaking changes
+
+- Apply's refusal of a nonempty database without history now reads "Refusing to apply to a nonempty
+  database without migration history. Use adopt <database> <migration-number> to verify it and
+  initialize its history, or apply to an empty database."
+- `uncutsql adopt` no longer fails with "Driver does not support adoption", and the CLI's extract
+  success message for this driver is now its adopt text.
+- In a history that `adopt` wrote, rows before the adopted migration carry the replay server's
+  `server_version_num`. The table format is unchanged.
 
 ## Extract (ADR 0031)
 
@@ -139,7 +177,7 @@ history table.
 
 ## Replay (ADR 0032 Decisions 1 and 2)
 
-`src/replay.ts` replays a migration prefix for `adopt` and `compact`. Neither is exported yet.
+`src/replay.ts` replays a migration prefix for `adopt`, and for `compact` once implemented.
 
 **Replay database.** `withReplayDatabase(target, options, use)` runs `use` on:
 
@@ -637,7 +675,7 @@ Run `pnpm --filter @uncutsql/postgresql-driver check` to verify the driver. Its 
 acceptance) runs in about 35 s wall time on the embedded PostgreSQL 18.7 cluster, startup
 included. `tests/external-scope.native.test.ts` (the PGA-02 acceptance),
 `tests/extract.native.test.ts`, `tests/references.native.test.ts` (ADR 0031) and
-`tests/replay.native.test.ts` (ADR 0032) start their own clusters. `UNCUTSQL_POSTGRES=off` skips
+`tests/replay.native.test.ts` and `tests/adopt.native.test.ts` (ADR 0032) start their own clusters. `UNCUTSQL_POSTGRES=off` skips
 them all with their reason, and `UNCUTSQL_POSTGRES_URL` selects an external server; any other value, a malformed URL or an embedded server that cannot start fails the
 run. The embedded server has no pgvector: tests that need it skip with "extension vector is not
 available on this server", and run when `UNCUTSQL_POSTGRES_URL` points at a server that has it

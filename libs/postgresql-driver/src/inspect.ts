@@ -1918,6 +1918,22 @@ const building = <A>(build: () => A): Effect.Effect<A, PostgresExecutionError> =
     try: build,
   });
 
+/**
+ * Every refusal `inspectDatabase` would throw for `scope`, none of the invalid indexes exempted
+ * (ADR 0032 Decision 3).
+ */
+export const inspectRefusals = (
+  session: PostgresSession,
+  scope: readonly string[],
+): Effect.Effect<readonly Refusal[], PostgresExecutionError> =>
+  Effect.flatMap(readRows(session, scope), (rows) =>
+    building(() => {
+      const collection: Collection = { omitted: new Set(), refusals: [], units: new Map() };
+      buildModel(rows, {}, collection);
+      return collection.refusals;
+    }),
+  );
+
 export interface ExtractInspection {
   /** The canonical model without the refused units; their dependents are still in it. */
   readonly model: DatabaseSchema;

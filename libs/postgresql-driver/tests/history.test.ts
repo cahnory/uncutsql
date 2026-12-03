@@ -5,7 +5,7 @@ import { Effect } from "effect";
 
 import { catalogFingerprint } from "../src/catalog.ts";
 import type { PostgresSession } from "../src/connection.ts";
-import { emptyFingerprint, emptySchema, readHistory } from "../src/history.ts";
+import { emptyFingerprint, emptySchema, readHistory, recordMigration } from "../src/history.ts";
 import type { HistorySession } from "../src/history.ts";
 
 /** The `pg_attribute` rows of a well-formed history table. */
@@ -66,6 +66,27 @@ test("a history row written before the fingerprint had comments decodes them as 
   assert.deepEqual(comments, []);
   const { tip } = await Effect.runPromise(readHistory(history(older), false, false));
   assert.deepEqual(tip.fingerprint, emptyFingerprint);
+});
+
+test("a history row takes the baseline checkpoint and the given server version", async () => {
+  let values: readonly unknown[] | undefined;
+  const session: HistorySession = {
+    query: async (_, given) => {
+      values = given;
+      return { rows: [] };
+    },
+  };
+  const migration = { baselineCheckpoint: "b".repeat(64), id: 3, sha256: "a".repeat(64), sql: "" };
+  await Effect.runPromise(
+    recordMigration(session, migration, emptySchema, emptyFingerprint, 180099),
+  );
+  assert.deepEqual(values, [
+    3,
+    "b".repeat(64),
+    JSON.stringify(emptySchema),
+    JSON.stringify(emptyFingerprint),
+    180099,
+  ]);
 });
 
 test("the fingerprint has the entries of the empty one, with one row per enum", async () => {

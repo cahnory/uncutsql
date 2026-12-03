@@ -278,6 +278,7 @@ Closed: corpus acceptance stays 1 of 15 (6.7%); CLI-extracted files rebuild a ne
   - Contract and CLI done ([PGA-12-2](../postgresql-adoption.md#pga-12-2--replay-options-contract-and-cli)): `ReplayOptions` and `--replay-database`; the PostgreSQL driver does not adopt yet.
   - Replay done without stand-ins ([PGA-12-4-a](../postgresql-adoption.md#pga-12-4-a--replay-environment-and-replay)): temporary or supplied replay database and per-migration snapshots, not exported yet.
   - Stand-ins for external declarations done ([PGA-12-4-b](../postgresql-adoption.md#pga-12-4-b--stand-ins)): H3 confirmed on the tested forms.
+  - Driver `adopt` done ([PGA-12-5](../postgresql-adoption.md#pga-12-5--adopt)); the CLI acceptance (PGA-12-6) remains.
 - [x] Explain differences in terms of objects, not raw catalog rows.
   - Done ([PGA-12-3](../postgresql-adoption.md#pga-12-3--object-level-differences)): `apply` and `down` drift lists missing, unexpected or changed objects; `adopt` (PGA-12-5) will use the same lines.
 

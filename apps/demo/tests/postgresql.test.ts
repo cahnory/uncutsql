@@ -102,7 +102,10 @@ test(
         assert.match(ok(["up", url]), /Applied 000003.sql/);
 
         for (const [args, message] of [
-          [["adopt", url, "1"], /Driver does not support adoption/],
+          [
+            ["adopt", url, "1"],
+            /Database already has UncutSQL migration history \(__uncutsql_migrations\); run apply instead of adopt/,
+          ],
           [["compact", "2", "--yes"], /Driver does not support compaction/],
         ] as const) {
           const result = run(cwd, [...args]);
@@ -548,7 +551,7 @@ test(
           assert.match(extracted.stderr, omission);
           assert.match(
             extracted.stdout,
-            /^Extracted schema to schema\. This driver cannot adopt an existing database yet: generate migrations from this schema and apply them to a new database; applying them to this database is not supported\.$/m,
+            /^Extracted schema to schema\.\nFor an untracked database, generate the first migration from this schema, then run adopt at migration 1\. If migrations already exist, use adopt with the matching migration number\.$/m,
           );
           const files = readdirSync(schema, { encoding: "utf8", recursive: true })
             .filter((file) => file.endsWith(".uncut.sql"))

@@ -1609,3 +1609,12 @@ No coverage change: corpus acceptance stays 1 of 15 (6.7%).
 - An undeclared relation, function, type or schema fails with the declaration hint.
 
 No coverage change: corpus acceptance stays 1 of 15 (6.7%).
+
+## PGA-12-5 — Adopt
+
+[ADR 0032](adr/0032-postgresql-adopt.md) Decisions 3, 5 and 6: `executor.adopt` of the PostgreSQL driver ([notes and breaking changes](../libs/postgresql-driver/DEVELOPMENT.md#adopt-adr-0032-decisions-3-5-and-6)).
+
+- **Decision 8 tests 4 to 7 pass** (`tests/adopt.native.test.ts`, PostgreSQL 18.7): a plain database adopted at migration 2 of 3 gets the history rows apply writes, then applies and rolls back; the refusals, the difference lines (with `citext` 1.4 against 1.8) and an externals mismatch leave no history table.
+- `libs/cli/README.md` still says PostgreSQL cannot adopt; PGA-12-6 updates it.
+
+No coverage change: corpus acceptance stays 1 of 15 (6.7%).

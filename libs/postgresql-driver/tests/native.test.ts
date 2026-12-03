@@ -1412,8 +1412,9 @@ test("apply refuses reserved desired names and invalid files before connecting",
   assert.equal(invalid.message, "Invalid migration IDs, SQL or checksums");
 });
 
-test("the executor has apply, checkpoint, extract, rollback and the dialect only", () => {
+test("the executor has adopt, apply, checkpoint, extract, rollback and the dialect only", () => {
   assert.deepEqual(Object.keys(executor).toSorted(), [
+    "adopt",
     "apply",
     "checkpoint",
     "dialect",
@@ -2386,7 +2387,7 @@ native("an untracked nonempty database is refused", async () => {
       const target = await urlOf(client);
       assert.equal(
         (await applyFailure(target, files, models[1]!)).message,
-        "Refusing to apply to a nonempty database without migration history; apply to an empty database (adopt is not available for PostgreSQL yet)",
+        "Refusing to apply to a nonempty database without migration history. Use adopt <database> <migration-number> to verify it and initialize its history, or apply to an empty database.",
       );
       assert.equal(await tableExists(client, '"__uncutsql_migrations"'), false);
     });

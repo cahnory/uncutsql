@@ -1,6 +1,6 @@
 // Replay of a migration prefix (ADR 0032 Decisions 1 and 2): the replay database, and one
 // transaction that runs the prefix, takes a snapshot per migration and is always rolled back.
-// `adopt` and `compact` are not built on it yet.
+// `adopt` is built on it; `compact` is not implemented yet.
 import { Cause, Effect, Exit, Option } from "effect";
 
 import { migrationRun } from "@uncutsql/core";
@@ -52,7 +52,8 @@ export interface ReplayTarget {
 
 const quoteIdent = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
-const redacted =
+/** Masks the password of `url` in the messages of the driver's errors. */
+export const redacted =
   (url: string) =>
   <A, E, R>(self: Effect.Effect<A, E, R>): Effect.Effect<A, E | PostgresExecutionError, R> =>
     Effect.mapError(self, (error) =>

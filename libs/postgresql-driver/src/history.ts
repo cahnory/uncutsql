@@ -282,12 +282,47 @@ export const readHistory = (
     };
   });
 
-/** Records an applied migration with the canonical live model and the catalog fingerprint. */
+/** The `server_version_num` of the server `session` is connected to. */
+export const readServerVersionNum = (
+  session: HistorySession,
+): Effect.Effect<number, PostgresExecutionError> =>
+  Effect.map(
+    query(
+      session,
+      "Read server_version_num",
+      "SELECT current_setting('server_version_num')::integer AS version",
+    ),
+    ([row]) => Number(row?.["version"]),
+  );
+
+/**
+ * Refuses a database that already has the history table or the progress table, as a relation of
+ * any kind (ADR 0032 Decisions 3 and 6).
+ */
+export const checkUntracked = (
+  session: HistorySession,
+): Effect.Effect<void, PostgresExecutionError> =>
+  Effect.gen(function* () {
+    for (const [table, held] of [
+      [historyTable, "UncutSQL migration history"],
+      [progressTable, "an unfinished migration"],
+    ] as const) {
+      if ((yield* relationKind(session, "Inspect applied history", table)) !== undefined) {
+        return yield* fail(`Database already has ${held} (${table}); run apply instead of adopt`);
+      }
+    }
+  });
+
+/**
+ * Records an applied migration with the canonical model, the catalog fingerprint and the
+ * `server_version_num` of the server they were read on.
+ */
 export const recordMigration = (
   session: HistorySession,
   migration: MigrationSource,
   snapshot: DatabaseSchema,
   fingerprint: CatalogFingerprint,
+  serverVersionNum: number,
 ): Effect.Effect<void, PostgresExecutionError> =>
   Effect.asVoid(
     query(
@@ -295,13 +330,13 @@ export const recordMigration = (
       "Record applied migration",
       `INSERT INTO ${historyName} (id, sha256, dialect, format_version, database_json,
         catalog_json, server_version_num, applied_at)
-      VALUES ($1, $2, 'postgresql', 1, $3, $4, current_setting('server_version_num')::integer,
-        now())`,
+      VALUES ($1, $2, 'postgresql', 1, $3, $4, $5, now())`,
       [
         migration.id,
         migration.baselineCheckpoint ?? migration.sha256,
         JSON.stringify(snapshot),
         JSON.stringify(fingerprint),
+        serverVersionNum,
       ],
     ),
   );
