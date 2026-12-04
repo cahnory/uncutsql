@@ -58,6 +58,7 @@ import { extractTests } from "./native/extract.ts";
 import { migrationTests } from "./native/migrations.ts";
 import {
   externalCluster,
+  leftoverAction,
   nativeServer,
   offReason,
   orphanedSegments,
@@ -257,6 +258,24 @@ test("configuration: only unattached segments of this user whose creator exited 
   // 40003 is a server of a parallel test process, between creating its segment and attaching it.
   const alive = (pid: number) => pid === 40003;
   assert.deepEqual(orphanedSegments(listing, "me", alive), ["272498689"]);
+});
+
+test("configuration: leftover clusters are stopped or removed only when their test process is gone", () => {
+  const data = "/tmp/uncutsql-pg-abc/data";
+  const minute = 60 * 1000;
+  const postgres = (parent: number) => ({ command: `postgres -D ${data} -p 5432`, parent });
+  // In use by a live test process, or still initializing: kept.
+  assert.equal(leftoverAction(data, 4000, minute, postgres(3999)), "keep");
+  assert.equal(leftoverAction(data, undefined, minute, undefined), "keep");
+  // Its test process died and pid 1 adopted the server: stopped.
+  assert.equal(leftoverAction(data, 4000, minute, postgres(1)), "stop");
+  // The server is gone, or its pid now runs another program: removed, never stopped.
+  assert.equal(leftoverAction(data, 4000, minute, undefined), "remove");
+  assert.equal(
+    leftoverAction(data, 4000, minute, { command: "/usr/sbin/cfprefsd agent", parent: 1 }),
+    "remove",
+  );
+  assert.equal(leftoverAction(data, undefined, 2 * 60 * minute, undefined), "remove");
 });
 
 // ---------------------------------------------------------------------------

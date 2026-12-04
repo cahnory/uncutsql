@@ -31,7 +31,7 @@
   "scripts": {
     "build": "tsdown",
     "check": "pnpm check:types && pnpm check:test",
-    "check:test": "node --test --test-reporter=../../scripts/test-reporter.ts tests/*.test.ts",
+    "check:test": "node --test --test-global-setup=tests/global-setup.ts --test-reporter=../../scripts/test-reporter.ts tests/*.test.ts",
     "check:types": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
