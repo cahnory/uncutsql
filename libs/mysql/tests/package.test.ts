@@ -15,14 +15,16 @@ test("dependencies are exactly codec, core and effect at the PostgreSQL-pinned e
   assert.equal(manifest.dependencies["@uncutsql/core"], "workspace:*");
 });
 
-test("devDependencies are exactly the conformance suite, the pinned mysql2 client and tsdown", () => {
+test("devDependencies are exactly the conformance suite, the pinned mysql2 client, the pinned env-paths of the native cache and tsdown", () => {
   assert.deepEqual(Object.keys(manifest.devDependencies).sort(), [
     "@uncutsql/conformance",
+    "env-paths",
     "mysql2",
     "tsdown",
   ]);
   assert.equal(manifest.devDependencies["@uncutsql/conformance"], "workspace:*");
   assert.equal(manifest.devDependencies.mysql2, "3.24.6");
+  assert.equal(manifest.devDependencies["env-paths"], "4.0.0");
 });
 
 test("the MySQL client is a test-only devDependency and no other driver or server package is used", () => {

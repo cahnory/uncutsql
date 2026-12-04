@@ -260,8 +260,9 @@ temporary table leaves it unchanged.
 MariaDB distribution record and uses the harness of `@uncutsql/mysql/native-testing`. The
 environment selects the server:
 
-- Unset: an embedded server, cached in `$TMPDIR/uncutsql-mariadb/12.3.4-<platform>`
-  (`os.tmpdir()`). Later runs reuse that tree without network access.
+- Unset: an embedded server, cached in `uncutsql-mariadb/12.3.4-<platform>` under the user cache
+  directory (`~/Library/Caches` on macOS, `$XDG_CACHE_HOME` or `~/.cache` on Linux). Later runs
+  reuse that tree without network access. Delete it to download and build again.
   - **linux-x64**: the first run downloads the official
     `mariadb-12.3.4-linux-systemd-x86_64.tar.gz` (about 456 MB) from `archive.mariadb.org`,
     verifies its pinned SHA-256 and extracts it.
