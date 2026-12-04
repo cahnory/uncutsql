@@ -33,14 +33,14 @@ Terms used in this roadmap:
 
 ## Milestones
 
-| ID     | Depends on     | Deliverable                       | Status   |
-| ------ | -------------- | --------------------------------- | -------- |
-| UDF-01 | —              | Up and down files ADR             | ✅ Done  |
-| UDF-02 | UDF-01         | Pair checksum in core and drivers | ⬜ To do |
-| UDF-03 | UDF-02         | `generate`, `apply`, `verify`     | ⬜ To do |
-| UDF-04 | UDF-03         | `rebase` and `compact`            | ⬜ To do |
-| UDF-05 | UDF-03, UDF-04 | Documentation and examples        | ⬜ To do |
-| UDF-06 | UDF-05         | Release                           | ⬜ To do |
+| ID     | Depends on     | Deliverable                       | Status         |
+| ------ | -------------- | --------------------------------- | -------------- |
+| UDF-01 | —              | Up and down files ADR             | ✅ Done        |
+| UDF-02 | UDF-01         | Pair checksum in core and drivers | 🟨 In progress |
+| UDF-03 | UDF-02         | `generate`, `apply`, `verify`     | ⬜ To do       |
+| UDF-04 | UDF-03         | `rebase` and `compact`            | ⬜ To do       |
+| UDF-05 | UDF-03, UDF-04 | Documentation and examples        | ⬜ To do       |
+| UDF-06 | UDF-05         | Release                           | ⬜ To do       |
 
 ```mermaid
 flowchart TD
@@ -53,6 +53,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class U1 done
+    class U2 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -73,6 +74,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 ### UDF-02 — Pair checksum in core and drivers
 
 - [ ] Add the pair checksum to `libs/core` as the ADR decides, export it, and change `MigrationSource` and `migrationRun` (`libs/core/src/executor.ts`) to check it instead of the hash of `sql`.
+  - Core exports and tests `hashMigrationPair` using the [ADR checksum contract](../adr/0041-up-down-migration-files.md#checksum-and-execution). Source validation is pending.
 - [ ] Use it in every driver that hashes migrations or records them in its history: SQLite, PostgreSQL, and the experimental MySQL, MariaDB, DuckDB, D1 and libSQL drivers.
 - [ ] Update `libs/conformance`: remove `upLine` and build `MigrationSource` values as pairs, so every driver's conformance and native tests exercise the pair checksum, including a changed down file being refused.
 

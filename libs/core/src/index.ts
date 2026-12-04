@@ -1,6 +1,7 @@
 export * from "./model.ts";
 export * from "./diff.ts";
 export * from "./migration.ts";
+export { hashMigrationPair } from "./migration-checksum.ts";
 export { StatementEditError } from "./dialect.ts";
 export type { Dialect, ExternalUse, StatementEdit } from "./dialect.ts";
 export { changedExternals, diffStructures } from "./structure.ts";

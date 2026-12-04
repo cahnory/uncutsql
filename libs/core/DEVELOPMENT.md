@@ -252,6 +252,11 @@ core comparison in the application. An executor owns connections, physical
 transactions and applied-history recording. It is selected independently from the
 syntax dialect; core itself has no database driver or filesystem dependency.
 
+`hashMigrationPair(up, down)` synchronously returns lowercase hexadecimal SHA-256 of
+the ASCII tag `uncutsql-migration-pair-v1`, one NUL byte, and the raw 32-byte SHA-256
+digests of up and down in that order. Strings are UTF-8 encoded and byte arrays are
+hashed verbatim. BOMs, line endings and all other bytes contribute to the checksum.
+
 Executors share the dialect-neutral checks of a migration run:
 
 - `migrationRun(direction, migrations, checkpoint, sha256)` returns the
