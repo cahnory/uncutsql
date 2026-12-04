@@ -3,14 +3,13 @@
 // acceptance is in `external-scope.native.test.ts`. `UNCUTSQL_POSTGRES=off` skips them with
 // their reason; `UNCUTSQL_POSTGRES_URL` selects an external server.
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { existsSync, globSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { Effect, Fiber } from "effect";
 import type pg from "pg";
 
-import { migrationConformance } from "@uncutsql/conformance";
+import { migrationConformance, migrationSource } from "@uncutsql/conformance";
 import type { NativeTargets } from "@uncutsql/conformance";
 import {
   diffDatabases,
@@ -1331,15 +1330,11 @@ const migrationFiles = (steps: readonly (string | Step)[]) => {
     const up = upMigration(before, after, typeof step === "string" ? undefined : step.action);
     const sql = encode(up, before, after);
     const downPlan = planDownMigration(up);
-    return {
-      down:
-        typeof downPlan === "string"
-          ? { reason: downPlan }
-          : { sql: encode(downPlan, after, before) },
+    return migrationSource({
+      down: typeof downPlan === "string" ? { reason: downPlan } : encode(downPlan, after, before),
       id: index + 1,
-      sha256: createHash("sha256").update(sql, "utf8").digest("hex"),
-      sql,
-    };
+      up: sql,
+    });
   });
   return { files, models };
 };
@@ -3061,7 +3056,7 @@ native("concurrent build: a partial index on a label added by the same migration
   const models = ["", typed, labelled].map(modelOf);
   const files = [1, 2].map((id): MigrationSource => {
     const sql = encode(upMigration(models[id - 1]!, models[id]!), models[id - 1]!, models[id]!);
-    return { id, sha256: createHash("sha256").update(sql, "utf8").digest("hex"), sql };
+    return migrationSource({ id, up: sql });
   });
   assert.match(
     files[1]!.sql,
@@ -3310,12 +3305,11 @@ native("enums: a later migration adds a value before another one", async () => {
   const next = modelOf(first.replace("('closed')", "('open', 'closed')"));
   const sql = encode(upMigration(models[1]!, next), models[1]!, next);
   // PostgreSQL cannot remove a value, so the file has no down SQL.
-  const added: MigrationSource = {
+  const added = migrationSource({
     down: { reason: "enum values cannot be removed" },
     id: 2,
-    sha256: createHash("sha256").update(sql, "utf8").digest("hex"),
-    sql,
-  };
+    up: sql,
+  });
   await server.withDatabase(async (client) => {
     const target = await urlOf(client);
     assert.deepEqual(await apply(target, [...files, added], next), {

@@ -81,6 +81,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
   - [x] PostgreSQL compact validates the external prefix before connecting and restore-checks the parsed baseline at the tip ID. Core and driver pair validation remain pending.
 - [ ] Update `libs/conformance`: remove `upLine` and build `MigrationSource` values as pairs, so every driver's conformance and native tests exercise the pair checksum, including a changed down file being refused.
   - [x] Conformance sources and header fixtures use separate directional SQL. Pair validation and driver checksum adoption remain open.
+  - [x] Driver tests build every migration source through `migrationSource` in `@uncutsql/conformance`, so the checksum switch touches one helper. Pair validation remains open.
 
 **Acceptance:** `pnpm check` passes. A test in core shows that changing only the down script changes the checksum and makes `migrationRun` refuse the run. Every driver's tests pass with the new conformance helpers.
 

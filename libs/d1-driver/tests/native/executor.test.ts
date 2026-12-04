@@ -1,7 +1,7 @@
 // The D1 executor on local D1 (ADR 0016 Decisions 5 and 7): migrationConformance, the rebuild
 // acceptance, the tip guard under a concurrent applier, drift, read-back, extract and checkpoint.
 import assert from "node:assert/strict";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,7 +9,7 @@ import { test } from "node:test";
 
 import { Effect } from "effect";
 
-import { migrationConformance } from "@uncutsql/conformance";
+import { migrationConformance, migrationSource } from "@uncutsql/conformance";
 import type { NativeTargets } from "@uncutsql/conformance";
 import { diffDatabases, planDatabaseMigration } from "@uncutsql/core";
 import type { DatabaseSchema, MigrationExecutor, MigrationSource } from "@uncutsql/core";
@@ -83,16 +83,9 @@ const script = (before: string, after: string) => run(scriptEffect(before, after
 const source = (
   id: number,
   up: string,
-  down: NonNullable<MigrationSource["down"]> = { reason: "fixture has no rollback SQL" },
-): MigrationSource => {
-  const sql = `-- uncutsql-chain v1 root ${"a".repeat(64)}\n${up}`;
-  return {
-    down,
-    id,
-    sha256: createHash("sha256").update(sql, "utf8").digest("hex"),
-    sql,
-  };
-};
+  down: string | { readonly reason: string } = { reason: "fixture has no rollback SQL" },
+): MigrationSource =>
+  migrationSource({ down, id, up: `-- uncutsql-chain v1 root ${"a".repeat(64)}\n${up}` });
 
 const verify = (actual: DatabaseSchema, expected: DatabaseSchema, stage: string) =>
   Effect.flatMap(diffDatabases(expected, actual), (diff) =>
@@ -104,9 +97,9 @@ const verify = (actual: DatabaseSchema, expected: DatabaseSchema, stage: string)
 /** Files 1 (empty → `before`) and 2 (`before` → `after`, down to `before`), with their models. */
 const files = async (before: string, after: string, firstDown?: { readonly reason: string }) => ({
   desired: await run(model(after)),
-  first: source(1, await script("", before), firstDown ?? { sql: await script(before, "") }),
+  first: source(1, await script("", before), firstDown ?? (await script(before, ""))),
   initial: await run(model(before)),
-  second: source(2, await script(before, after), { sql: await script(after, before) }),
+  second: source(2, await script(before, after), await script(after, before)),
 });
 
 const apply = (

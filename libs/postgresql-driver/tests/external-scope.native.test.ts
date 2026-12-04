@@ -2,12 +2,12 @@
 // unmanaged `auth` schema and a foreign key to its table is generated, applied and checked for
 // drift, and nothing in `auth` changes. The environment variables of `native.test.ts` apply.
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { test } from "node:test";
 
 import { Effect } from "effect";
 import type pg from "pg";
 
+import { migrationSource } from "@uncutsql/conformance";
 import {
   checkManagedScope,
   diffDatabases,
@@ -49,12 +49,7 @@ const migration = (id: number, before: DatabaseSchema, after: DatabaseSchema): M
   const sql = encode(up, before, after);
   const down = planDownMigration(up);
   assert.ok(typeof down !== "string", String(down));
-  return {
-    down: { sql: encode(down, after, before) },
-    id,
-    sha256: createHash("sha256").update(sql, "utf8").digest("hex"),
-    sql,
-  };
+  return migrationSource({ down: encode(down, after, before), id, up: sql });
 };
 
 const verify = (actual: DatabaseSchema, expected: DatabaseSchema, stage: string) =>

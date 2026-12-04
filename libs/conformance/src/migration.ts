@@ -11,6 +11,7 @@ import {
   resolveMigrationDecisions,
 } from "@uncutsql/core";
 import type {
+  DatabaseExternals,
   DatabaseMigration,
   DatabaseSchema,
   MigrationExecutor,
@@ -47,6 +48,37 @@ const noRollback = "executor has no rollback";
 
 const sha256 = (sql: string): string => createHash("sha256").update(sql, "utf8").digest("hex");
 
+/** A test migration: its ID, up and down SQL, and the optional fields a source can carry. */
+export interface MigrationSourceInput {
+  readonly baselineCheckpoint?: string;
+  /** Omitted: the source has no `down` field, the missing-down path of a driver. */
+  readonly down?: string | { readonly reason: string } | undefined;
+  readonly downExternals?: DatabaseExternals;
+  readonly externals?: DatabaseExternals;
+  readonly id: number;
+  readonly up: string;
+}
+
+/** Builds the `MigrationSource` a driver test feeds its executor, with the checksum of `up`. */
+export const migrationSource = (input: MigrationSourceInput): MigrationSource => {
+  const { baselineCheckpoint, down, downExternals, externals, id, up } = input;
+  return {
+    ...(baselineCheckpoint === undefined ? {} : { baselineCheckpoint }),
+    ...(down === undefined
+      ? {}
+      : {
+          down:
+            typeof down === "string"
+              ? { sql: down, ...(downExternals === undefined ? {} : { externals: downExternals }) }
+              : { reason: down.reason },
+        }),
+    ...(externals === undefined ? {} : { externals }),
+    id,
+    sha256: sha256(up),
+    sql: up,
+  };
+};
+
 /** Fails with the stage and the changed objects when the live model differs from `expected`. */
 const verifyWith =
   (stages: string[]) =>
@@ -73,12 +105,8 @@ const script = <Ast, Plan>(
     subject.dialect.encodeMigration(plan),
   );
 
-const source = (id: number, sql: string, down: string): MigrationSource => ({
-  down: { sql: down },
-  id,
-  sha256: sha256(sql),
-  sql,
-});
+const source = (id: number, sql: string, down: string): MigrationSource =>
+  migrationSource({ down, id, up: sql });
 
 /** Files 1 (baseline → fixture) and 2 (fixture → baseline, every removal answered `drop`). */
 export const migrationFiles = <Ast, Plan>(

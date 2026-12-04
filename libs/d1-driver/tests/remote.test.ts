@@ -1,12 +1,12 @@
 // The REST transport of d1:// targets (ADR 0016 Decision 4) against a recorded fake fetch: request
 // shape, the executor end to end, error mapping with remedies, and the token kept out of messages.
 import assert from "node:assert/strict";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 
 import { Effect } from "effect";
 
-import { migrationConformance } from "@uncutsql/conformance";
+import { migrationConformance, migrationSource } from "@uncutsql/conformance";
 import { diffDatabases, planDatabaseMigration } from "@uncutsql/core";
 import type { DatabaseSchema, MigrationSource } from "@uncutsql/core";
 import { dialect } from "@uncutsql/d1";
@@ -232,13 +232,8 @@ const source = async (
   const next = await run(model(after));
   const plan = planDatabaseMigration(await run(diffDatabases(previous, next)));
   const lowered = await run(dialect.lowerMigration(plan, previous, next));
-  const sql = `-- uncutsql-chain v1 root ${"a".repeat(64)}\n${await run(dialect.encodeMigration(lowered))}`;
-  return {
-    down: { sql: down },
-    id,
-    sha256: createHash("sha256").update(sql, "utf8").digest("hex"),
-    sql,
-  };
+  const up = `-- uncutsql-chain v1 root ${"a".repeat(64)}\n${await run(dialect.encodeMigration(lowered))}`;
+  return migrationSource({ down, id, up });
 };
 const verify = (actual: DatabaseSchema, expected: DatabaseSchema) =>
   Effect.flatMap(diffDatabases(expected, actual), (diff) =>

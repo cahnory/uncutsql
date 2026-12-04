@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { Effect } from "effect";
 import type pg from "pg";
 
+import { migrationSource } from "@uncutsql/conformance";
 import { diffDatabases, planDatabaseMigration, planDownMigration } from "@uncutsql/core";
 import type { DatabaseSchema, MigrationSource, ReplayOptions } from "@uncutsql/core";
 import { dialect, encodeMigration, lowerMigration } from "@uncutsql/postgresql";
@@ -43,7 +44,7 @@ const generate = (...texts: readonly string[]) => {
     const downSql = encode(down as Exclude<typeof down, string>, after, before);
     before = after;
     models.push(after);
-    return { down: { sql: downSql }, id: index + 1, sha256: sha256(sql), sql };
+    return migrationSource({ down: downSql, id: index + 1, up: sql });
   });
   return { migrations, models };
 };

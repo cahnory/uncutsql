@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { Effect } from "effect";
 import type pg from "pg";
 
+import { migrationSource } from "@uncutsql/conformance";
 import type {
   DatabaseSchema,
   MigrationCheckpoint,
@@ -30,11 +31,7 @@ const native = (name: string, body: () => Promise<void>): void => {
   test(name, { skip: server.skip }, body);
 };
 
-const source = (id: number, sql: string): MigrationSource => ({
-  id,
-  sha256: createHash("sha256").update(sql, "utf8").digest("hex"),
-  sql,
-});
+const source = (id: number, sql: string): MigrationSource => migrationSource({ id, up: sql });
 
 const script = (id: number, ...statements: readonly string[]) =>
   source(id, ["BEGIN", ...statements, "COMMIT"].map((statement) => `${statement};\n`).join(""));

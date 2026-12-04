@@ -4,7 +4,6 @@
 // selects an external server.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -13,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { Console, Effect, Fiber } from "effect";
 import type { Connection } from "mysql2/promise";
 
-import { migrationConformance } from "@uncutsql/conformance";
+import { migrationConformance, migrationSource } from "@uncutsql/conformance";
 import type { NativeTargets } from "@uncutsql/conformance";
 import {
   diffDatabases,
@@ -486,15 +485,11 @@ const migrationFiles = (steps: readonly string[]) => {
     const up = upMigration(before, after);
     const sql = encode(up, before, after);
     const downPlan = planDownMigration(up);
-    return {
-      down:
-        typeof downPlan === "string"
-          ? { reason: downPlan }
-          : { sql: encode(downPlan, after, before) },
+    return migrationSource({
+      down: typeof downPlan === "string" ? { reason: downPlan } : encode(downPlan, after, before),
       id: index + 1,
-      sha256: createHash("sha256").update(sql, "utf8").digest("hex"),
-      sql,
-    };
+      up: sql,
+    });
   });
   return { files, models };
 };
@@ -761,11 +756,7 @@ native("a failing statement names it, and earlier files stay committed", async (
 // ---------------------------------------------------------------------------
 // Partial failure and resumption (DIA-10-27, ADR 0010 Decision 8, partial-failure tests 1–5).
 
-const source = (id: number, sql: string): MigrationSource => ({
-  id,
-  sha256: createHash("sha256").update(sql, "utf8").digest("hex"),
-  sql,
-});
+const source = (id: number, sql: string): MigrationSource => migrationSource({ id, up: sql });
 
 /** Applies with the test hook ending the connection at `point` of statement `statement`. */
 const applyStopped = (

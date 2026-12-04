@@ -1,9 +1,9 @@
 // Test support: applies the first migration of extracted parts, as `generate` writes it.
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 
 import { Effect } from "effect";
 
+import { migrationSource } from "@uncutsql/conformance";
 import { diffDatabases } from "@uncutsql/core";
 import type { ExtractedPart } from "@uncutsql/core";
 
@@ -17,7 +17,7 @@ export const applyExtracted = async (target: string, parts: readonly ExtractedPa
   const result = await Effect.runPromise(
     applyMigrations(
       target,
-      [{ id: 1, sha256: createHash("sha256").update(sql, "utf8").digest("hex"), sql }],
+      [migrationSource({ id: 1, up: sql })],
       desired,
       (actual, expected, stage) =>
         Effect.flatMap(Effect.orDie(diffDatabases(expected, actual)), (diff) =>

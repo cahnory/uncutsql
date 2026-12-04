@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { Effect, Fiber } from "effect";
 import pg from "pg";
 
+import { migrationSource } from "@uncutsql/conformance";
 import { diffDatabases, planDatabaseMigration } from "@uncutsql/core";
 import type { DatabaseSchema, MigrationSource, ReplayOptions } from "@uncutsql/core";
 import { dialect, encodeMigration, lowerMigration } from "@uncutsql/postgresql";
@@ -25,7 +26,7 @@ const native = (name: string, body: () => Promise<void>): void => {
 
 const sha256 = (sql: string) => createHash("sha256").update(sql, "utf8").digest("hex");
 
-const source = (id: number, sql: string): MigrationSource => ({ id, sha256: sha256(sql), sql });
+const source = (id: number, sql: string): MigrationSource => migrationSource({ id, up: sql });
 
 const script = (id: number, ...statements: readonly string[]) =>
   source(id, ["BEGIN", ...statements, "COMMIT"].map((statement) => `${statement};\n`).join(""));

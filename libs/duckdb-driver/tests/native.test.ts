@@ -2,14 +2,13 @@
 // dialect's harness and skip under `UNCUTSQL_DUCKDB=off`.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import { Effect, Exit } from "effect";
 
-import { migrationConformance } from "@uncutsql/conformance";
+import { migrationConformance, migrationSource } from "@uncutsql/conformance";
 import type { NativeTargets } from "@uncutsql/conformance";
 import {
   diffDatabases,
@@ -279,8 +278,6 @@ interface Step {
   readonly schema: string;
 }
 
-const sha256 = (sql: string) => createHash("sha256").update(sql, "utf8").digest("hex");
-
 /** Migration files 1…n from the empty database through each schema, with down SQL. */
 const migrationFiles = (steps: readonly (string | Step)[]) => {
   const models = [
@@ -293,15 +290,11 @@ const migrationFiles = (steps: readonly (string | Step)[]) => {
     const up = upMigration(before, after, typeof step === "string" ? undefined : step.action);
     const sql = encode(up, before, after);
     const downPlan = planDownMigration(up);
-    return {
-      down:
-        typeof downPlan === "string"
-          ? { reason: downPlan }
-          : { sql: encode(downPlan, after, before) },
+    return migrationSource({
+      down: typeof downPlan === "string" ? { reason: downPlan } : encode(downPlan, after, before),
       id: index + 1,
-      sha256: sha256(sql),
-      sql,
-    };
+      up: sql,
+    });
   });
   return { files, models };
 };
@@ -835,7 +828,7 @@ native("ATTACH is refused by the allowlist, and by the engine when executed dire
   await withTarget(async (path) => {
     const other = join(path, "..", "other.duckdb");
     const sql = `BEGIN;\nATTACH '${other}' AS other;\nCOMMIT;\n`;
-    const file: MigrationSource = { id: 1, sha256: sha256(sql), sql };
+    const file = migrationSource({ id: 1, up: sql });
     const refused = await applyFailure(path, [file], modelOf(""));
     assert.match(refused.message, /^Migration 1: Invalid migration script: .*not allowed/);
     assert.equal(refused.statementNumber, 2);

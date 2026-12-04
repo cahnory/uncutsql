@@ -9,6 +9,7 @@ import { test } from "node:test";
 
 import { Effect, Result } from "effect";
 
+import { migrationSource } from "@uncutsql/conformance";
 import { diffDatabases, planDatabaseMigration } from "@uncutsql/core";
 import type { DatabaseSchema, MigrationSource } from "@uncutsql/core";
 import { dialect } from "@uncutsql/libsql";
@@ -42,12 +43,8 @@ const native = (name: string, body: () => Promise<void>): void => {
 };
 
 const hash = (sql: string) => createHash("sha256").update(sql).digest("hex");
-const source = (id: number, sql: string, down?: string): MigrationSource => ({
-  id,
-  sha256: hash(sql),
-  sql,
-  ...(down === undefined ? {} : { down: { sql: down } }),
-});
+const source = (id: number, sql: string, down?: string): MigrationSource =>
+  migrationSource({ down, id, up: sql });
 const model = (sql: string): DatabaseSchema =>
   Effect.runSync(Effect.flatMap(dialect.parse(sql), dialect.toDatabaseSchema));
 const script = (previous: DatabaseSchema, next: DatabaseSchema) =>
@@ -365,7 +362,10 @@ native("a migration file with the CLI header lines applies, checkpoints and roll
       appliedIds: [1],
       lastAppliedId: 1,
     });
-    assert.deepEqual(await run(executor.checkpoint(path)), { id: 1, sha256: hash(file) });
+    assert.deepEqual(await run(executor.checkpoint(path)), {
+      id: 1,
+      sha256: migrations[0]!.sha256,
+    });
     assert.deepEqual(
       query(path, "SELECT dialect FROM __uncutsql_migrations").map((row) => row.dialect),
       ["libsql"],

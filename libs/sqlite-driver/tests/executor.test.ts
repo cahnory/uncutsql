@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 
 import { Effect, Result } from "effect";
 
+import { migrationSource } from "@uncutsql/conformance";
 import { diffDatabases, planDatabaseMigration } from "@uncutsql/core";
 import type { DatabaseSchema, MigrationSource } from "@uncutsql/core";
 import { encodeMigration, lowerMigration, schema, toDatabaseSchema } from "@uncutsql/sqlite";
@@ -18,7 +19,7 @@ import { compactSqlite } from "../src/compact.ts";
 import { applyMigrations, rollbackMigration, SqliteExecutionError } from "../src/index.ts";
 
 const hash = (sql: string) => createHash("sha256").update(sql).digest("hex");
-const source = (id: number, sql: string): MigrationSource => ({ id, sha256: hash(sql), sql });
+const source = (id: number, sql: string): MigrationSource => migrationSource({ id, up: sql });
 const model = (sql: string) => Effect.runSync(Effect.flatMap(schema.decode(sql), toDatabaseSchema));
 const verify = (actual: DatabaseSchema, expected: DatabaseSchema, stage: "applied" | "desired") =>
   Effect.gen(function* () {
@@ -74,7 +75,7 @@ test("executor applies and rolls back a migration file carrying the CLI header l
     '-- uncutsql-decisions: {"decisions":[]}',
     up,
   ].join("\n");
-  const migration: MigrationSource = { down: { sql: down }, id: 1, sha256: hash(file), sql: file };
+  const migration = migrationSource({ down, id: 1, up: file });
   const empty = { tables: [] };
   const target = fixture();
   try {
