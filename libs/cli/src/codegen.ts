@@ -20,6 +20,8 @@ import type { InputError } from "./schema-input.ts";
 export interface CodegenOptions {
   readonly config?: string | undefined;
   readonly dialect?: string | undefined;
+  /** Accepts the experimental dialect with this name, as `--experimental-dialect` (ADR 0040). */
+  readonly experimentalDialect?: string | undefined;
   readonly generator?: string | undefined;
   readonly schema?: string | undefined;
 }

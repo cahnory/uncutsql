@@ -13,7 +13,12 @@ export { redactTarget } from "@uncutsql/mysql-driver";
 const instance = mysqlExecutor(mariadbProfile);
 
 /** The MariaDB 12.3 executor: `mysqlExecutor` under MariaDB's driver profile. */
-export const executor: MigrationExecutor<MysqlExecutionError> = instance;
+export const executor: MigrationExecutor<MysqlExecutionError> = {
+  ...instance,
+  // A proof of concept: the CLI loads it only when the project accepts it (ADR 0040).
+  experimental: true,
+  name: "mariadb",
+};
 
 export const applyMigrations: MigrationExecutor<MysqlExecutionError>["apply"] = instance.apply;
 

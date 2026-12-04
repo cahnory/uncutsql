@@ -7,6 +7,7 @@ import { continuesRun, decodeDatabaseSchema, migrationRun, nextMigration } from 
 import type {
   DatabaseSchema,
   ExecutionResult,
+  ExecutorCapabilities,
   MigrationCheckpoint,
   MigrationExecutor,
   MigrationSource,
@@ -52,7 +53,7 @@ const digest = (sql: string) => createHash("sha256").update(sql, "utf8").digest(
  */
 export const sqliteExecutor = <C extends SqliteConnection, Ast>(
   profile: SqliteProfile<C, Ast>,
-): Required<MigrationExecutor<SqliteExecutionError>> => {
+): Required<ExecutorCapabilities<SqliteExecutionError>> => {
   const { dialect } = profile;
   const open = (label: string, target: string, access: "read" | "write") =>
     native(label, () => openConnection(profile, target, access));

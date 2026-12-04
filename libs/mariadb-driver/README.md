@@ -6,6 +6,9 @@
 > architecture holds beyond them. Its coverage is partial, it can lag behind or break between
 > releases, and gaps are not prioritized. Do not rely on it for production databases. See
 > [Experimental dialects](../../README.md#experimental-dialects).
+>
+> The CLI loads it only once your configuration accepts it with `"experimentalDriver": "mariadb"`. See
+> [Experimental plugins](../../README.md#experimental-plugins).
 
 The MariaDB driver for [UncutSQL](../../README.md). It connects to a **MariaDB 12.3 LTS** server
 through `@uncutsql/mysql-driver`, which it shares with the MySQL driver.

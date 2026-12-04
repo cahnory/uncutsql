@@ -2,7 +2,7 @@
 // libSQL profile, for local database files.
 import { Data, Effect } from "effect";
 
-import type { MigrationExecutor } from "@uncutsql/core";
+import type { ExecutorCapabilities, MigrationExecutor } from "@uncutsql/core";
 import { SqliteExecutionError, sqliteExecutor } from "@uncutsql/sqlite-driver";
 
 import { isRemoteTarget, libsqlProfile, remoteTargetMessage } from "./profile.ts";
@@ -35,7 +35,10 @@ const local = <A, E, R>(
       )
     : Effect.mapError(effect(), toLibsql);
 
-const libsqlExecutor: Required<MigrationExecutor<LibsqlExecutionError>> = {
+const libsqlExecutor: Required<ExecutorCapabilities<LibsqlExecutionError>> & {
+  readonly experimental: true;
+  readonly name: string;
+} = {
   adopt: (target, prefix, verifySchema, desired) =>
     local(target, () => protocol.adopt(target, prefix, verifySchema, desired)),
   apply: (target, migrations, desired, verifySchema, checkpoint) =>
@@ -43,7 +46,10 @@ const libsqlExecutor: Required<MigrationExecutor<LibsqlExecutionError>> = {
   checkpoint: (target) => local(target, () => protocol.checkpoint(target)),
   compact: (migrations) => Effect.mapError(protocol.compact(migrations), toLibsql),
   dialect: protocol.dialect,
+  // A proof of concept: the CLI loads it only when the project accepts it (ADR 0040).
+  experimental: true,
   extract: (target) => local(target, () => protocol.extract(target)),
+  name: "libsql",
   rollback: (target, migrations, desired, verifySchema, checkpoint) =>
     local(target, () => protocol.rollback(target, migrations, desired, verifySchema, checkpoint)),
 };

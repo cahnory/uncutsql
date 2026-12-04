@@ -30,6 +30,42 @@ const moduleUrl = ({ directory, specifier }: PluginSelection): string =>
       ? pathToFileURL(resolve(directory, specifier)).href
       : resolveModule(specifier, pathToFileURL(resolve(directory, "package.json")).href);
 
+const experimentalPlugins = "https://github.com/cahnory/uncutsql#experimental-plugins";
+
+// ADR 0040: an experimental plugin loads only when the project accepts it by its declared name.
+// A stable plugin ignores the acceptance, whatever it names.
+const checkExperimental = (
+  kind: "dialect" | "driver",
+  adapter: Record<string, unknown>,
+  accepted: string | undefined,
+) => {
+  if (adapter.experimental === undefined || adapter.experimental === false) {
+    return;
+  }
+  if (adapter.experimental !== true) {
+    throw new Error("Adapter experimental must be a boolean");
+  }
+  const { name } = adapter;
+  if (typeof name !== "string" || !name.trim()) {
+    throw new Error("Adapter declares experimental without a nonempty name");
+  }
+  if (accepted === name) {
+    return;
+  }
+  const key = kind === "dialect" ? "experimentalDialect" : "experimentalDriver";
+  const quoted = JSON.stringify(name);
+  throw new Error(
+    [
+      `the ${quoted} ${kind} is experimental: its coverage is partial and it can break between releases.`,
+      ...(accepted === undefined
+        ? []
+        : [`${key} accepts ${JSON.stringify(accepted)}, not ${quoted}.`]),
+      `To use it anyway, add "${key}": ${quoted} to the configuration or pass --experimental-${kind} ${name}.`,
+      `See ${experimentalPlugins}`,
+    ].join("\n"),
+  );
+};
+
 const load = (selection: PluginSelection | undefined, kind: keyof typeof exportNames) =>
   Effect.tryPromise({
     catch: (cause) =>
@@ -65,6 +101,7 @@ const load = (selection: PluginSelection | undefined, kind: keyof typeof exportN
           throw new Error(`Adapter is missing ${method}()`);
         }
       }
+      checkExperimental(kind, exported, selection.experimental);
       return exported;
     },
   });

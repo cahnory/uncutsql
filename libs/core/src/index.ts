@@ -9,6 +9,7 @@ export { decodeDatabaseSchema, SchemaModelError } from "./decode.ts";
 export type {
   ExecutionOptions,
   ExecutionResult,
+  ExecutorCapabilities,
   ExtractedPart,
   ExtractOmission,
   ExtractOptions,

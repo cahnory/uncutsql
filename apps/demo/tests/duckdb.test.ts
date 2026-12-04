@@ -24,6 +24,8 @@ const project = () => {
     JSON.stringify({
       dialect: import.meta.resolve("@uncutsql/duckdb"),
       driver: import.meta.resolve("@uncutsql/duckdb-driver"),
+      experimentalDialect: "duckdb",
+      experimentalDriver: "duckdb",
     }),
   );
   return cwd;

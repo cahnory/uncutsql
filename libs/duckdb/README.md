@@ -6,6 +6,9 @@
 > architecture holds beyond them. Its coverage is partial, it can lag behind or break between
 > releases, and gaps are not prioritized. Do not rely on it for production databases. See
 > [Experimental dialects](../../README.md#experimental-dialects).
+>
+> The CLI loads it only once your configuration accepts it with `"experimentalDialect": "duckdb"`. See
+> [Experimental plugins](../../README.md#experimental-plugins).
 
 The DuckDB dialect for [UncutSQL](../../README.md). It reads your DuckDB schema files, writes
 the migrations that take a database from one schema to the next and resolves schemas for

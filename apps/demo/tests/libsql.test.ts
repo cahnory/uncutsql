@@ -34,6 +34,8 @@ const project = () => {
     JSON.stringify({
       dialect: import.meta.resolve("@uncutsql/libsql"),
       driver: import.meta.resolve("@uncutsql/libsql-driver"),
+      experimentalDialect: "libsql",
+      experimentalDriver: "libsql",
       generators: {
         db: {
           mapper: "application",

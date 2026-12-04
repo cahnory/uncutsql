@@ -98,6 +98,7 @@ test("the root entry point exports the grammar and the dialect record", async ()
   assert.deepEqual(Object.keys(dialect).sort(), [
     "combineSchemas",
     "encodeMigration",
+    "experimental",
     "format",
     "lowerMigration",
     "name",

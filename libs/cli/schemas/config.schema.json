@@ -18,6 +18,16 @@
       "pattern": "\\S",
       "description": "Database driver module specifier, resolved relative to this config."
     },
+    "experimentalDialect": {
+      "type": "string",
+      "pattern": "\\S",
+      "description": "Name of the experimental dialect this project accepts, such as mysql. Ignored when the dialect is stable."
+    },
+    "experimentalDriver": {
+      "type": "string",
+      "pattern": "\\S",
+      "description": "Name of the experimental driver this project accepts, such as mysql. Ignored when the driver is stable."
+    },
     "schema": {
       "type": "string",
       "pattern": "\\S",

@@ -35,5 +35,8 @@ export const executor: MigrationExecutor<DuckdbExecutionError> = {
   apply: applyMigrations,
   checkpoint: (target, options = {}) => readCheckpoint(target, { open: options }),
   dialect: "duckdb",
+  // A proof of concept: the CLI loads it only when the project accepts it (ADR 0040).
+  experimental: true,
+  name: "duckdb",
   rollback: rollbackMigration,
 };

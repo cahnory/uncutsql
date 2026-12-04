@@ -89,6 +89,26 @@ Their READMEs describe what each one accepts: [MySQL](libs/mysql/README.md),
 [MariaDB](libs/mariadb/README.md), [DuckDB](libs/duckdb/README.md),
 [Cloudflare D1](libs/d1/README.md), [libSQL](libs/libsql/README.md).
 
+### Experimental plugins
+
+A dialect or a driver can declare itself experimental. The five dialects above and their drivers
+do, and so can a third-party plugin. The CLI then refuses to load it until your configuration
+accepts it by name, once for the dialect and once for the driver:
+
+```json
+{
+  "dialect": "@uncutsql/mysql",
+  "driver": "@uncutsql/mysql-driver",
+  "experimentalDialect": "mysql",
+  "experimentalDriver": "mysql"
+}
+```
+
+`uncutsql init` asks you to confirm and writes these keys for you. On the command line,
+`--experimental-dialect <name>` and `--experimental-driver <name>` do the same for one command.
+The error message gives the exact name to use. When a plugin is no longer experimental, its key
+is ignored, and you can remove it.
+
 ## Quick start
 
 UncutSQL requires **Node.js 24.11** or later. The CLI, the dialect (which understands SQL) and

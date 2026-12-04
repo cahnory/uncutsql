@@ -43,7 +43,11 @@ const flip = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(Effect.fli
 
 test("executor is mysqlExecutor(mysqlProfile)", () => {
   const instance = mysqlExecutor(mysqlProfile);
-  assert.deepEqual(Object.keys(instance).toSorted(), Object.keys(executor).toSorted());
+  // The export adds only its maturity (ADR 0040): the factory stays profile-only.
+  assert.deepEqual(
+    [...Object.keys(instance), "experimental", "name"].toSorted(),
+    Object.keys(executor).toSorted(),
+  );
   assert.equal(instance.dialect, executor.dialect);
   assert.equal(mysqlProfile.dialect.name, "mysql");
   assert.equal(mysqlProfile.targetScheme, "mysql");

@@ -6,6 +6,9 @@
 > architecture holds beyond them. Its coverage is partial, it can lag behind or break between
 > releases, and gaps are not prioritized. Do not rely on it for production databases. See
 > [Experimental dialects](../../README.md#experimental-dialects).
+>
+> The CLI loads it only once your configuration accepts it with `"experimentalDriver": "mysql"`. See
+> [Experimental plugins](../../README.md#experimental-plugins).
 
 The MySQL driver for [UncutSQL](../../README.md). It applies and rolls back migrations on a
 **MySQL 8.4 LTS** server, using [mysql2](https://sidorares.github.io/node-mysql2/docs).

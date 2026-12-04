@@ -26,6 +26,8 @@ export const dialect: Dialect<
   // `parse`, `format`, `combineSchemas`, `toDatabaseSchema` and `resolveSemanticSchema`.
   ...sqlite,
   encodeMigration,
+  // A proof of concept: the CLI loads it only when the project accepts it (ADR 0040).
+  experimental: true,
   lowerMigration,
   name: "d1",
   supportsDropGuards: true,

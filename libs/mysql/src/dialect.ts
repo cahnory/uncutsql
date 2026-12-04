@@ -29,6 +29,8 @@ export const dialect: Dialect<
   // The concatenation, which keeps the document boundaries for the diagnostics.
   combineSchemas: combineDocuments,
   encodeMigration,
+  // A proof of concept: the CLI loads it only when the project accepts it (ADR 0040).
+  experimental: true,
   format: schemaDocument.encode,
   lowerMigration,
   name: "mysql",

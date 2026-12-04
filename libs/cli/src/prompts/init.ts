@@ -8,6 +8,14 @@ import { planSetup, writeSetup } from "../init.ts";
 import officialPlugins from "../official-plugins.json" with { type: "json" };
 import { promptIO, withConversation } from "./conversation.ts";
 
+const experimentalPlugins = "https://github.com/cahnory/uncutsql#experimental-plugins";
+
+/** The name an official experimental package is accepted by (ADR 0040 Decision 6). */
+const experimentalName = (kind: "dialect" | "driver", specifier: string | undefined) =>
+  officialPlugins.find((plugin) =>
+    kind === "dialect" ? plugin.dialect === specifier : plugin.drivers.includes(specifier ?? ""),
+  )?.experimental;
+
 export const initProject = (options: Parameters<typeof resolveConfig>[0], cwd: string) =>
   withConversation("Initialization cancelled.", (ui) =>
     Effect.gen(function* () {
@@ -30,6 +38,11 @@ export const initProject = (options: Parameters<typeof resolveConfig>[0], cwd: s
         );
         return answer.trim() || fallback;
       };
+      const display = (label: string, value: string) =>
+        (label === "Dialect" || label === "Driver") &&
+        experimentalName(label === "Dialect" ? "dialect" : "driver", value) !== undefined
+          ? `${value} (experimental)`
+          : value;
       const choose = async (label: string, values: string[], isConfig = false) => {
         const question = numbered(
           isConfig ? "Choose a config file" : `Choose a ${label.toLowerCase()} module`,
@@ -41,7 +54,7 @@ export const initProject = (options: Parameters<typeof resolveConfig>[0], cwd: s
             await select<string | typeof custom | typeof later>({
               message: question,
               options: [
-                ...values.map((value) => ({ label: value, value })),
+                ...values.map((value) => ({ label: display(label, value), value })),
                 { label: isConfig ? "Custom filename…" : "Custom module…", value: custom },
                 ...(isConfig ? [] : [{ label: "Configure later", value: later }]),
               ],
@@ -60,7 +73,9 @@ export const initProject = (options: Parameters<typeof resolveConfig>[0], cwd: s
               );
         }
         ui.output.write(`${question}\n`);
-        values.forEach((name, index) => ui.output.write(`  ${index + 1}) ${name}\n`));
+        values.forEach((name, index) =>
+          ui.output.write(`  ${index + 1}) ${display(label, name)}\n`),
+        );
         while (true) {
           const answer = isConfig
             ? await ask("Choose a number or enter a custom filename", "1")
@@ -148,7 +163,39 @@ export const initProject = (options: Parameters<typeof resolveConfig>[0], cwd: s
           },
         }),
       );
-      const plan = yield* promptIO(() => planSetup(selected, options, cwd, configPath, answers));
+      // ADR 0040 Decision 6: one confirmation accepts the experimental dialect and driver chosen.
+      const acceptances = {
+        experimentalDialect: experimentalName("dialect", answers.dialect),
+        experimentalDriver: experimentalName("driver", answers.driver),
+      };
+      const pending = (["experimentalDialect", "experimentalDriver"] as const).filter(
+        (key) =>
+          acceptances[key] !== undefined &&
+          (options[key] ?? selected.config[key]) !== acceptances[key],
+      );
+      if (pending.length) {
+        const modules = pending.map((key) =>
+          key === "experimentalDialect" ? answers.dialect : answers.driver,
+        );
+        const caution =
+          `${modules.join(" and ")} ${modules.length > 1 ? "are" : "is"} experimental: ` +
+          "a proof of concept with partial coverage that can break between releases.\n" +
+          `See ${experimentalPlugins}`;
+        if (ui.line) {
+          ui.output.write(caution + "\n");
+        } else {
+          note(caution, "Experimental", { output: ui.output });
+        }
+        if (!(yield* promptIO(() => ui.confirm("Use it anyway?", false)))) {
+          return "Initialization cancelled.\n";
+        }
+      }
+      const plan = yield* promptIO(() =>
+        planSetup(selected, options, cwd, configPath, {
+          ...answers,
+          ...Object.fromEntries(pending.map((key) => [key, acceptances[key]])),
+        }),
+      );
       const preview = [
         `${plan.source ? (plan.updated === undefined ? "Reuse" : "Update") : "Create"} ${plan.configPath}`,
         `${plan.starter ? "Create empty schema" : "Use existing schema"}: ${plan.starter ?? plan.schemaPath}`,

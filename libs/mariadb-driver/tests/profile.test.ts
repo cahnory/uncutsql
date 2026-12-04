@@ -23,9 +23,14 @@ test("the executor is mysqlExecutor under MariaDB's profile", () => {
     "apply",
     "checkpoint",
     "dialect",
+    "experimental",
+    "name",
     "rollback",
   ]);
   assert.equal(executor.dialect, "mariadb");
+  // ADR 0040: experimental, accepted as experimentalDriver: "mariadb".
+  assert.equal(executor.experimental, true);
+  assert.equal(executor.name, "mariadb");
   assert.equal(mariadbProfile.dialect.name, dialect.name);
   assert.equal(mariadbProfile.targetScheme, "mariadb");
   assert.equal(mariadbProfile.passwordVariable, "UNCUTSQL_MARIADB_PASSWORD");
