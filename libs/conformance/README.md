@@ -44,13 +44,13 @@ pnpm --filter @uncutsql/conformance check
   target) and `MigrationUnderTest<Ast, Plan, E>`: a `DialectUnderTest` with the driver's
   `executor` and its `targets`.
 - `migrationConformance(name, subject)`: one test that `executor.dialect === dialect.name`, then
-  per schema one test on a fresh target. File 1 (baseline `emptyDatabaseSchema ?? { tables: [] }`
+  per schema one test on a fresh target. Migration 1 (baseline `emptyDatabaseSchema ?? { tables: [] }`
   → schema, through `diffDatabases`, `planDatabaseMigration`, `lowerMigration`,
-  `encodeMigration`, preceded by the `-- uncutsql-up` line) applies and checkpoints at
-  `{ id: 1, sha256 }`. File 2 (schema → baseline, every decision answered `drop`) applies after
-  that checkpoint. Re-applying both executes nothing. With `executor.rollback`, rolling back file
-  2 (down SQL: file 1's script) restores the schema's model; without it, a test per schema is
-  skipped with "executor has no rollback". A `skip` reason skips every native test; an empty
+  `encodeMigration`) applies and checkpoints at `{ id: 1, sha256 }`. Migration 2 (schema →
+  baseline, every decision answered `drop`) applies after that checkpoint. Each migration uses
+  the other's encoded up SQL as its down SQL. Re-applying both executes nothing. With
+  `executor.rollback`, rolling back migration 2 restores the schema's model. Without it, a test
+  per schema is skipped with "executor has no rollback". A `skip` reason skips every native test; an empty
   `skip` string throws at registration.
 - `ScriptPair` (`name`, script texts `a` and `b`) and `scriptPairs(directoryUrl)`: the
   `<name>.a.sql`/`<name>.b.sql` pairs of a directory, sorted by name; an unpaired or otherwise

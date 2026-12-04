@@ -356,9 +356,6 @@ native("a migration file with the CLI header lines applies, checkpoints and roll
     const file = [
       `-- uncutsql-chain v1 root ${hash("root")}`,
       '-- uncutsql-decisions: {"decisions":[]}',
-      "-- uncutsql-down v1",
-      ...down.split("\n").map((line) => `-- | ${line}`),
-      "-- uncutsql-up",
       up,
     ].join("\n");
     const migrations = [source(1, file, down)];

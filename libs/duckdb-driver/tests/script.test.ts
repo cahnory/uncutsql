@@ -67,11 +67,6 @@ test("checkScript skips the CLI header lines and returns only the body statement
   const file = [
     `-- uncutsql-chain v1 root ${"a".repeat(64)}`,
     '-- uncutsql-decisions: {"decisions":[]}',
-    "-- uncutsql-down v1",
-    "-- | BEGIN;",
-    "-- | DROP TABLE main.t;",
-    "-- | COMMIT;",
-    "-- uncutsql-up",
     "-- WARNING: Dropping table main.audit removes all its data.",
     wrap("CREATE TABLE main.t (id INTEGER);", "CREATE INDEX t_id ON main.t (id);"),
   ].join("\n");
@@ -79,6 +74,7 @@ test("checkScript skips the CLI header lines and returns only the body statement
     { number: 2, sql: "CREATE TABLE main.t (id INTEGER)" },
     { number: 3, sql: "CREATE INDEX t_id ON main.t (id)" },
   ]);
+  assert.deepEqual(body(wrap("DROP TABLE main.t;")), [{ number: 2, sql: "DROP TABLE main.t" }]);
   assert.deepEqual(body("begin;\ncommit"), []);
 });
 

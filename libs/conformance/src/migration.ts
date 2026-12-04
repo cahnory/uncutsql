@@ -43,9 +43,6 @@ export type Register = (
   body: () => Promise<void>,
 ) => void;
 
-/** The line the CLI writes before the up script of a migration file (ADR 0007 Decision 4). */
-export const upLine = "-- uncutsql-up";
-
 const noRollback = "executor has no rollback";
 
 const sha256 = (sql: string): string => createHash("sha256").update(sql, "utf8").digest("hex");
@@ -76,11 +73,12 @@ const script = <Ast, Plan>(
     subject.dialect.encodeMigration(plan),
   );
 
-/** A migration file: the CLI's up line, then the script; hashed whole, as the CLI hashes it. */
-const source = (id: number, up: string, down?: string): MigrationSource => {
-  const sql = `${upLine}\n${up}`;
-  return { ...(down === undefined ? {} : { down: { sql: down } }), id, sha256: sha256(sql), sql };
-};
+const source = (id: number, sql: string, down: string): MigrationSource => ({
+  down: { sql: down },
+  id,
+  sha256: sha256(sql),
+  sql,
+});
 
 /** Files 1 (baseline → fixture) and 2 (fixture → baseline, every removal answered `drop`). */
 export const migrationFiles = <Ast, Plan>(
@@ -115,7 +113,7 @@ export const migrationFiles = <Ast, Plan>(
     const resolved = yield* resolveMigrationDecisions(model, baseline, answers);
     const teardown = yield* script(subject, planDatabaseMigration(resolved.diff), model, baseline);
     // Rolling back the teardown recreates the fixture: the same transition as file 1.
-    return { baseline, files: [source(1, up), source(2, teardown, up)], model };
+    return { baseline, files: [source(1, up, teardown), source(2, teardown, up)], model };
   });
 
 const run = <A>(effect: Effect.Effect<A, Error>): Promise<A> => Effect.runPromise(effect);

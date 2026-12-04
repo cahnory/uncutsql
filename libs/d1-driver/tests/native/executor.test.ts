@@ -80,10 +80,14 @@ const scriptEffect = (before: string, after: string) =>
 
 const script = (before: string, after: string) => run(scriptEffect(before, after));
 
-const source = (id: number, up: string, down?: string): MigrationSource => {
-  const sql = `-- uncutsql-up\n${up}`;
+const source = (
+  id: number,
+  up: string,
+  down: NonNullable<MigrationSource["down"]> = { reason: "fixture has no rollback SQL" },
+): MigrationSource => {
+  const sql = `-- uncutsql-chain v1 root ${"a".repeat(64)}\n${up}`;
   return {
-    ...(down === undefined ? {} : { down: { sql: down } }),
+    down,
     id,
     sha256: createHash("sha256").update(sql, "utf8").digest("hex"),
     sql,
@@ -98,11 +102,11 @@ const verify = (actual: DatabaseSchema, expected: DatabaseSchema, stage: string)
   );
 
 /** Files 1 (empty → `before`) and 2 (`before` → `after`, down to `before`), with their models. */
-const files = async (before: string, after: string) => ({
+const files = async (before: string, after: string, firstDown?: { readonly reason: string }) => ({
   desired: await run(model(after)),
-  first: source(1, await script("", before)),
+  first: source(1, await script("", before), firstDown ?? { sql: await script(before, "") }),
   initial: await run(model(before)),
-  second: source(2, await script(before, after), await script(after, before)),
+  second: source(2, await script(before, after), { sql: await script(after, before) }),
 });
 
 const apply = (
@@ -168,12 +172,22 @@ const rebuilds = [
   ],
 ] as const;
 
+const familyDown = { reason: "Removing self-referencing tables is not supported" };
+
+test("the rebuild fixtures mark their initial down as unavailable", async () => {
+  for (const [label, from, to] of rebuilds) {
+    const { first, second } = await files(family, family.replace(from, to), familyDown);
+    assert.deepEqual(first.down, familyDown, label);
+    assert.ok(second.down && "sql" in second.down, label);
+  }
+});
+
 for (const [label, from, to] of rebuilds) {
   test(`rebuilding ${label} keeps every row and link`, { skip }, () =>
     withTarget(async (target, db) => {
       const after = family.replace(from, to);
       assert.notEqual(after, family);
-      const { desired, first, initial, second } = await files(family, after);
+      const { desired, first, initial, second } = await files(family, after, familyDown);
       assert.match(second.sql, /__uncutsql_rebuild/);
       await run(apply(local, target, [first], initial));
       await db.batch(familyRows.map((sql) => db.prepare(sql)));

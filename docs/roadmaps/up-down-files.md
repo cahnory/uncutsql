@@ -77,6 +77,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
   - Core exports and tests `hashMigrationPair` using the [ADR checksum contract](../adr/0041-up-down-migration-files.md#checksum-and-execution). Source validation is pending.
 - [ ] Use it in every driver that hashes migrations or records them in its history: SQLite, PostgreSQL, and the experimental MySQL, MariaDB, DuckDB, D1 and libSQL drivers.
 - [ ] Update `libs/conformance`: remove `upLine` and build `MigrationSource` values as pairs, so every driver's conformance and native tests exercise the pair checksum, including a changed down file being refused.
+  - [x] Conformance sources and header fixtures use separate directional SQL. Pair validation and driver checksum adoption remain open.
 
 **Acceptance:** `pnpm check` passes. A test in core shows that changing only the down script changes the checksum and makes `migrationRun` refuse the run. Every driver's tests pass with the new conformance helpers.
 

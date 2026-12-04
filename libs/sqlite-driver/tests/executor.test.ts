@@ -67,15 +67,11 @@ const exec = (path: string, sql: string) => {
 };
 
 test("executor applies and rolls back a migration file carrying the CLI header lines", async () => {
-  // The shape `renderMigrationFile` writes: chain, decisions, the commented down body and up.
   const up = "BEGIN;\nCREATE TABLE t (id INTEGER PRIMARY KEY);\nCOMMIT;";
   const down = "BEGIN;\nDROP TABLE t;\nCOMMIT;";
   const file = [
     `-- uncutsql-chain v1 root ${hash("root")}`,
     '-- uncutsql-decisions: {"decisions":[]}',
-    "-- uncutsql-down v1",
-    ...down.split("\n").map((line) => `-- | ${line}`),
-    "-- uncutsql-up",
     up,
   ].join("\n");
   const migration: MigrationSource = { down: { sql: down }, id: 1, sha256: hash(file), sql: file };
