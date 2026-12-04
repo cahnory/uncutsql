@@ -45,38 +45,49 @@ npx uncutsql apply app.sqlite
 
 ## Supported databases
 
-The goal is full coverage of each dialect. Today each one covers part of its schema SQL, and
+UncutSQL is built for **SQLite** and **PostgreSQL 18**. They are where the development effort
+goes: the goal is full coverage of their schema SQL. Today each one covers part of it, and
 coverage grows release by release. Anything not covered yet is rejected with a file, line and
 column, never ignored.
 
-|                                            | SQLite         | PostgreSQL 18 | MySQL 8.4 LTS | DuckDB 2.0 |
-| ------------------------------------------ | -------------- | ------------- | ------------- | ---------- |
-| Tables, indexes, views                     | ✓              | ✓             | ✓             | ✓          |
-| Triggers                                   | ✓              | ✓             | not yet       | not yet    |
-| Schemas / databases as namespaces          | `main`, `temp` | ✓             | ✓             | ✓          |
-| Check, format, diff                        | ✓              | ✓             | ✓             | ✓          |
-| Generate, apply and roll back migrations   | ✓              | ✓             | ✓             | ✓          |
-| Extract the schema of an existing database | ✓              | ✓             | not yet       | not yet    |
-| Adopt an existing database, compact        | ✓              | ✓             | not yet       | not yet    |
-| Kysely and Effect SQL code generation      | ✓              | ✓             | ✓             | ✓          |
-| VS Code language support                   | ✓              | ✓             | not yet       | not yet    |
+|                                            | SQLite         | PostgreSQL 18 |
+| ------------------------------------------ | -------------- | ------------- |
+| Tables, indexes, views                     | ✓              | ✓             |
+| Triggers                                   | ✓              | ✓             |
+| Schemas as namespaces                      | `main`, `temp` | ✓             |
+| Check, format, diff                        | ✓              | ✓             |
+| Generate, apply and roll back migrations   | ✓              | ✓             |
+| Extract the schema of an existing database | ✓              | ✓             |
+| Adopt an existing database, compact        | ✓              | ✓             |
+| Kysely and Effect SQL code generation      | ✓              | ✓             |
+| VS Code language support                   | ✓              | ✓             |
 
-Compatible engines reuse the closest dialect and describe only how they differ:
+Each README lists exactly what it accepts today: [SQLite](libs/sqlite/README.md),
+[PostgreSQL](libs/postgresql/README.md).
 
-|                                          | MariaDB 12.3 LTS | Cloudflare D1 | libSQL 0.9                                |
-| ---------------------------------------- | ---------------- | ------------- | ----------------------------------------- |
-| Schema SQL                               | MySQL's          | SQLite's      | SQLite's, with `RANDOM ROWID` and vectors |
-| Generate, apply and roll back migrations | ✓                | ✓             | ✓                                         |
-| Adopt an existing database, extract      | not yet          | ✓             | ✓                                         |
-| Compact                                  | not yet          | not yet       | ✓                                         |
-| Kysely and Effect SQL code generation    | not yet          | ✓             | ✓                                         |
-| VS Code language support                 | not yet          | ✓             | not yet                                   |
+### Experimental dialects
 
-Each dialect's README lists exactly what it accepts today:
-[SQLite](libs/sqlite/README.md), [PostgreSQL](libs/postgresql/README.md),
-[MySQL](libs/mysql/README.md), [DuckDB](libs/duckdb/README.md),
-[MariaDB](libs/mariadb/README.md), [Cloudflare D1](libs/d1/README.md),
-[libSQL](libs/libsql/README.md).
+> [!CAUTION]
+> MySQL, MariaDB, DuckDB, Cloudflare D1 and libSQL are **experimental**. They are proofs of
+> concept, not actively developed: they exist to check that the architecture holds for needs
+> that SQLite and PostgreSQL alone would not reveal. Their packages are published, but their
+> coverage is partial, they can lag behind or break between releases, and gaps are not
+> prioritized. Do not rely on them for production databases.
+
+|                                          | MySQL 8.4 LTS | MariaDB 12.3 LTS | DuckDB 2.0 | Cloudflare D1 | libSQL 0.9 |
+| ---------------------------------------- | ------------- | ---------------- | ---------- | ------------- | ---------- |
+| Schema SQL                               | partial       | MySQL's          | partial    | SQLite's      | SQLite's ¹ |
+| Generate, apply and roll back migrations | ✓             | ✓                | ✓          | ✓             | ✓          |
+| Extract, adopt an existing database      | not yet       | not yet          | not yet    | ✓             | ✓          |
+| Compact                                  | not yet       | not yet          | not yet    | not yet       | ✓          |
+| Kysely and Effect SQL code generation    | ✓             | not yet          | ✓          | ✓             | ✓          |
+| VS Code language support                 | not yet       | not yet          | not yet    | ✓             | not yet    |
+
+¹ With `RANDOM ROWID` and vector columns.
+
+Their READMEs describe what each one accepts: [MySQL](libs/mysql/README.md),
+[MariaDB](libs/mariadb/README.md), [DuckDB](libs/duckdb/README.md),
+[Cloudflare D1](libs/d1/README.md), [libSQL](libs/libsql/README.md).
 
 ## Quick start
 
@@ -171,8 +182,8 @@ export const addUser = (db: Kysely<DB>, email: string) =>
   db.insertInto("users").values({ email }).returning("id").executeTakeFirstOrThrow();
 ```
 
-The [code generation guide](docs/codegen.md) covers Kysely, Effect SQL, PostgreSQL, MySQL and
-DuckDB driver settings, and CI checks.
+The [code generation guide](docs/codegen.md) covers Kysely, Effect SQL, PostgreSQL driver
+settings and CI checks.
 
 ## Packages
 
@@ -183,16 +194,6 @@ DuckDB driver settings, and CI checks.
 | [@uncutsql/sqlite-driver](libs/sqlite-driver/README.md)         | Apply migrations to a SQLite database file.                          |
 | [@uncutsql/postgresql](libs/postgresql/README.md)               | Read and write PostgreSQL schemas.                                   |
 | [@uncutsql/postgresql-driver](libs/postgresql-driver/README.md) | Apply migrations to a PostgreSQL 18 server.                          |
-| [@uncutsql/mysql](libs/mysql/README.md)                         | Read and write MySQL schemas.                                        |
-| [@uncutsql/mysql-driver](libs/mysql-driver/README.md)           | Apply migrations to a MySQL 8.4 LTS server.                          |
-| [@uncutsql/mariadb](libs/mariadb/README.md)                     | Read and write MariaDB schemas.                                      |
-| [@uncutsql/mariadb-driver](libs/mariadb-driver/README.md)       | Apply migrations to a MariaDB 12.3 LTS server.                       |
-| [@uncutsql/duckdb](libs/duckdb/README.md)                       | Read and write DuckDB schemas.                                       |
-| [@uncutsql/duckdb-driver](libs/duckdb-driver/README.md)         | Apply migrations to a DuckDB database file.                          |
-| [@uncutsql/d1](libs/d1/README.md)                               | Write Cloudflare D1 migrations from SQLite schemas.                  |
-| [@uncutsql/d1-driver](libs/d1-driver/README.md)                 | Apply migrations to a local or remote D1 database.                   |
-| [@uncutsql/libsql](libs/libsql/README.md)                       | Read and write libSQL schemas.                                       |
-| [@uncutsql/libsql-driver](libs/libsql-driver/README.md)         | Apply migrations to a libSQL database file.                          |
 | [@uncutsql/typescript](libs/typescript/README.md)               | Map a schema to TypeScript types (the mapper for code generation).   |
 | [@uncutsql/generator-kysely](libs/generator-kysely/README.md)   | Generate Kysely `DB` interfaces.                                     |
 | [@uncutsql/generator-effect](libs/generator-effect/README.md)   | Generate Effect SQL model classes.                                   |
@@ -200,6 +201,21 @@ DuckDB driver settings, and CI checks.
 | [@uncutsql/codec](libs/codec/README.md)                         | Write bidirectional parsers (the library the dialects are built on). |
 | [uncutsql](libs/uncutsql/README.md)                             | Reserve the name: its command runs `@uncutsql/cli` when installed.   |
 | [UncutSQL for VS Code](apps/vscode/README.md)                   | Get diagnostics, Outline and go-to-definition in the editor.         |
+
+Experimental packages, see [Experimental dialects](#experimental-dialects):
+
+| Package                                                   | Use it to                                           |
+| --------------------------------------------------------- | --------------------------------------------------- |
+| [@uncutsql/mysql](libs/mysql/README.md)                   | Read and write MySQL schemas.                       |
+| [@uncutsql/mysql-driver](libs/mysql-driver/README.md)     | Apply migrations to a MySQL 8.4 LTS server.         |
+| [@uncutsql/mariadb](libs/mariadb/README.md)               | Read and write MariaDB schemas.                     |
+| [@uncutsql/mariadb-driver](libs/mariadb-driver/README.md) | Apply migrations to a MariaDB 12.3 LTS server.      |
+| [@uncutsql/duckdb](libs/duckdb/README.md)                 | Read and write DuckDB schemas.                      |
+| [@uncutsql/duckdb-driver](libs/duckdb-driver/README.md)   | Apply migrations to a DuckDB database file.         |
+| [@uncutsql/d1](libs/d1/README.md)                         | Write Cloudflare D1 migrations from SQLite schemas. |
+| [@uncutsql/d1-driver](libs/d1-driver/README.md)           | Apply migrations to a local or remote D1 database.  |
+| [@uncutsql/libsql](libs/libsql/README.md)                 | Read and write libSQL schemas.                      |
+| [@uncutsql/libsql-driver](libs/libsql-driver/README.md)   | Apply migrations to a libSQL database file.         |
 
 You only install the CLI, one dialect, its driver if you run migrations, and the code
 generation packages if you use them.

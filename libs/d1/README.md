@@ -1,5 +1,12 @@
 # @uncutsql/d1
 
+> [!CAUTION]
+> **Experimental.** Cloudflare D1 support is a proof of concept, not actively developed.
+> UncutSQL focuses on SQLite and PostgreSQL; this package exists to check that the
+> architecture holds beyond them. Its coverage is partial, it can lag behind or break between
+> releases, and gaps are not prioritized. Do not rely on it for production databases. See
+> [Experimental dialects](../../README.md#experimental-dialects).
+
 The [Cloudflare D1](https://developers.cloudflare.com/d1/) dialect for
 [UncutSQL](../../README.md). D1 runs SQLite, so this package reads the same schema files as
 [@uncutsql/sqlite](../sqlite/README.md), and writes migrations in the form D1 accepts.

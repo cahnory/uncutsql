@@ -1,5 +1,12 @@
 # @uncutsql/mysql
 
+> [!CAUTION]
+> **Experimental.** MySQL support is a proof of concept, not actively developed.
+> UncutSQL focuses on SQLite and PostgreSQL; this package exists to check that the
+> architecture holds beyond them. Its coverage is partial, it can lag behind or break between
+> releases, and gaps are not prioritized. Do not rely on it for production databases. See
+> [Experimental dialects](../../README.md#experimental-dialects).
+
 The MySQL dialect for [UncutSQL](../../README.md). It reads your MySQL schema files and writes
 the migrations that take a database from one schema to the next. It targets
 **MySQL 8.4 LTS**.
