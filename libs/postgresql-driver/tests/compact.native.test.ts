@@ -265,6 +265,33 @@ const compact = (migrations: readonly MigrationSource[], options?: ReplayOptions
 const compactFailure = async (migrations: readonly MigrationSource[], options?: ReplayOptions) =>
   (await Effect.runPromise(Effect.flip(executor.compact!(migrations, options)))).message;
 
+test("compact checks IDs, checksums and scripts before opening the replay database", async () => {
+  const options = { replayDatabase: "invalid URL" };
+  const first = script(1, "CREATE TABLE public.t (id integer)");
+  for (const migration of [
+    { ...first, id: 2 },
+    { ...first, sql: first.sql + "\n" },
+  ]) {
+    assert.equal(
+      await compactFailure([migration], options),
+      "Invalid migration IDs, SQL or checksums",
+    );
+  }
+  assert.match(
+    await compactFailure([first, source(2, "CREATE TABLE public.u (id integer);")], options),
+    /^Invalid migration script: /,
+  );
+});
+
+native("compact restores the baseline of a one-migration prefix", () =>
+  withReplayUrl(async (replayDatabase) => {
+    const text = await compact([script(1, "CREATE TABLE public.t (id integer)")], {
+      replayDatabase,
+    });
+    assert.match(text, /^CREATE TABLE public\.t /m);
+  }),
+);
+
 /** The baseline file of `migrations` as the CLI loads it. */
 const baselineOf = (migrations: readonly MigrationSource[], sql: string): MigrationSource => {
   const { id, sha256 } = migrations.at(-1)!;

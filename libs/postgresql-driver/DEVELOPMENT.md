@@ -192,10 +192,10 @@ history table.
 
 Messages mask the password of the URL in use.
 
-**Replay.** `replay(session, prefix, externals, use?, run?)` checks the prefix before any query
-(`checkPrefix`: apply's run validation, then `parseScript` on every script), then runs it in one
-`READ COMMITTED` transaction with the settings of migration transactions, always rolled back. A
-root baseline may be the first entry.
+**Replay.** `replay(session, prefix, externals, use?, run?)` calls `checkPrefix` before any query.
+This applies run validation and parses every script. A root baseline may be the first entry.
+`replayScripts` runs the parsed scripts in a `READ COMMITTED` transaction with the migration
+transaction settings and rolls it back.
 
 - **Stand-ins.** Before migration 1, in the same transaction, `replay` creates one object per
   declaration of `externals`, in this order: schemas (not `public`, `pg_catalog` or
@@ -233,12 +233,11 @@ therefore report differences that are not schema changes.
 no temporary database. `checkPrefix` runs before connecting. `src/compact.ts` reads, writes and
 compares baselines on the replay session.
 
-1. **First replay** of the prefix, with stand-ins for `options.externals`. After the last
+1. **First replay** of the checked prefix, with stand-ins for `options.externals`. After the last
    migration's snapshot, in the tip's scope, `readData`, then `renderBaseline`. `readData` comes
    first because rendering changes `search_path`, on which row text depends.
-2. **Restore check**, on the same database after the rollback: a second replay of the root baseline
-   `[{ id: N, baselineCheckpoint: <migration N's sha256>, sha256, sql }]` through the same path,
-   also rolled back.
+2. **Restore check.** Parse the rendered baseline and pass the script and tip ID to
+   `replayScripts` on the same database in a second rolled-back transaction.
 3. `restoreDifferences` compares both tips. Any line fails with "Restored baseline differs from the
    replayed prefix:" and the lines indented by two spaces; otherwise the text is returned.
 

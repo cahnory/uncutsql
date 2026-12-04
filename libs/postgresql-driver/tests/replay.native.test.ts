@@ -13,8 +13,9 @@ import { dialect, encodeMigration, lowerMigration } from "@uncutsql/postgresql";
 import { nativeServer } from "@uncutsql/postgresql/native-testing";
 
 import { applyMigrations } from "../src/index.ts";
-import { replay, withReplayDatabase } from "../src/replay.ts";
+import { replay, replayScripts, withReplayDatabase } from "../src/replay.ts";
 import type { ReplaySnapshot, ReplayTarget } from "../src/replay.ts";
+import { parseScript } from "../src/script.ts";
 
 const server = nativeServer();
 
@@ -193,6 +194,30 @@ native("an invalid prefix is refused before any query", async () => {
     /^Invalid migration script: /,
   );
 });
+
+native("a parsed script failure reports its tip ID and rolls back on the same session", () =>
+  server.withDatabase(async (client) => {
+    const script = await Effect.runPromise(
+      parseScript(
+        "BEGIN;\nCREATE TABLE public.t (id integer);\nCOMMIT;\nCREATE INDEX CONCURRENTLY t_missing ON public.t (missing);\n",
+      ),
+    );
+    const error = await failureOf(
+      replayScripts(client, [{ migration: { id: 7 }, script }], undefined, undefined, {
+        nothingWritten: "Nothing was written.",
+      }),
+    );
+    assert.equal(error.migrationId, 7);
+    assert.equal(error.statementNumber, 4);
+    assert.equal(error.statementCount, 4);
+    assert.match(
+      error.message,
+      /^Replay of migration 7 failed at statement 4 of 4 .*Nothing was written\.$/,
+    );
+    const { rows } = await client.query("SELECT to_regclass('public.t') AS t");
+    assert.deepEqual(rows, [{ t: null }]);
+  }),
+);
 
 const declarations = `
   DECLARE EXTERNAL EXTENSION citext SCHEMA extensions;

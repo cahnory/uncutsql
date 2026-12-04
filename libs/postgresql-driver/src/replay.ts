@@ -208,20 +208,22 @@ export const withReplayDatabase = <A, E, R>(
     : withTemporaryDatabase(target, use).pipe(redacted(target.url));
 };
 
-/** The state of the replayed database after one migration: the history row apply would write. */
-export interface ReplaySnapshot {
+export interface ReplayScript<M extends { readonly id: number } = { readonly id: number }> {
+  readonly migration: M;
+  readonly script: Script;
+}
+
+/** The state of the replayed database after one script, with its migration identity. */
+export interface ReplaySnapshot<M extends { readonly id: number } = MigrationSource> {
   readonly fingerprint: CatalogFingerprint;
-  readonly migration: MigrationSource;
+  readonly migration: M;
   readonly model: DatabaseSchema;
 }
 
 /** Checks a prefix without a database: apply's run validation, then every script. */
 export const checkPrefix = (
   prefix: readonly MigrationSource[],
-): Effect.Effect<
-  readonly { readonly migration: MigrationSource; readonly script: Script }[],
-  PostgresExecutionError
-> =>
+): Effect.Effect<readonly ReplayScript<MigrationSource>[], PostgresExecutionError> =>
   Effect.gen(function* () {
     if (!migrationRun("up", prefix, undefined, digest)) {
       return yield* fail("Invalid migration IDs, SQL or checksums");
@@ -375,11 +377,7 @@ const createStandIns = (session: HistorySession, externals: DatabaseExternals, o
     }
   });
 
-/**
- * ADR 0032 Decision 2: runs `prefix` on the empty database of `session` in one transaction that is
- * always rolled back, with the statements after `COMMIT` inside it, and returns the snapshot after
- * each migration. `use` runs before the rollback.
- */
+/** Checks a caller-supplied prefix before replaying it, retaining the sources for adoption. */
 export const replay = <E = never, R = never>(
   session: HistorySession,
   prefix: readonly MigrationSource[],
@@ -387,53 +385,66 @@ export const replay = <E = never, R = never>(
   use?: (snapshots: readonly ReplaySnapshot[]) => Effect.Effect<void, E, R>,
   run: ReplayRun = {},
 ): Effect.Effect<readonly ReplaySnapshot[], E | PostgresExecutionError, R> =>
-  Effect.gen(function* () {
-    const checked = yield* checkPrefix(prefix);
-    const outcome = run.nothingWritten ?? nothingWritten;
-    return yield* inTransaction(session, () =>
-      Effect.gen(function* () {
-        yield* createStandIns(session, externals ?? {}, outcome);
-        const snapshots: ReplaySnapshot[] = [];
-        let scope = scopeOf({ snapshot: emptySchema });
-        for (const { migration, script } of checked) {
-          const { id } = migration;
-          const total = script.steps.at(-1)?.number ?? script.commit;
-          const statementFailure = (_: number, statement: ScriptStatement, cause: unknown) => {
-            const code = (cause as { code?: string }).code ?? "";
-            const hint = undefinedObject.has(code) ? ` ${externalHint}.` : "";
-            return new PostgresExecutionError({
-              message: `Replay of migration ${id} failed at statement ${statement.number} of ${total} (${excerpt(statement.sql)}): ${describeServerError(cause).replace(/\.$/, "")}.${hint} ${outcome}`,
-              migrationId: id,
-              statementCount: total,
-              statementNumber: statement.number,
+  Effect.flatMap(checkPrefix(prefix), (scripts) =>
+    replayScripts(session, scripts, externals, use, run),
+  );
+
+/**
+ * ADR 0032 Decision 2: runs parsed scripts in one transaction that is always rolled back,
+ * including the steps after COMMIT. It inspects the database after each script and calls
+ * `use` before the rollback.
+ */
+export const replayScripts = <M extends { readonly id: number }, E = never, R = never>(
+  session: HistorySession,
+  scripts: readonly ReplayScript<M>[],
+  externals?: DatabaseExternals,
+  use?: (snapshots: readonly ReplaySnapshot<M>[]) => Effect.Effect<void, E, R>,
+  run: ReplayRun = {},
+): Effect.Effect<readonly ReplaySnapshot<M>[], E | PostgresExecutionError, R> =>
+  inTransaction(session, () =>
+    Effect.gen(function* () {
+      const outcome = run.nothingWritten ?? nothingWritten;
+      yield* createStandIns(session, externals ?? {}, outcome);
+      const snapshots: ReplaySnapshot<M>[] = [];
+      let scope = scopeOf({ snapshot: emptySchema });
+      for (const { migration, script } of scripts) {
+        const { id } = migration;
+        const total = script.steps.at(-1)?.number ?? script.commit;
+        const statementFailure = (_: number, statement: ScriptStatement, cause: unknown) => {
+          const code = (cause as { code?: string }).code ?? "";
+          const hint = undefinedObject.has(code) ? ` ${externalHint}.` : "";
+          return new PostgresExecutionError({
+            message: `Replay of migration ${id} failed at statement ${statement.number} of ${total} (${excerpt(statement.sql)}): ${describeServerError(cause).replace(/\.$/, "")}.${hint} ${outcome}`,
+            migrationId: id,
+            statementCount: total,
+            statementNumber: statement.number,
+          });
+        };
+        const snapshot = yield* Effect.gen(function* () {
+          scope = yield* executeUp(session, id, script, scope, statementFailure);
+          for (const step of script.steps) {
+            const sql = transactionalStep(step);
+            yield* Effect.tryPromise({
+              catch: (cause) => statementFailure(id, step, cause),
+              try: () => session.query(sql),
             });
-          };
-          const snapshot = yield* Effect.gen(function* () {
-            scope = yield* executeUp(session, id, script, scope, statementFailure);
-            for (const step of script.steps) {
-              const sql = transactionalStep(step);
-              yield* Effect.tryPromise({
-                catch: (cause) => statementFailure(id, step, cause),
-                try: () => session.query(sql),
-              });
-            }
-            return yield* inspect(session, scope);
-          }).pipe(
-            Effect.mapError((error) =>
-              error.statementNumber === undefined
-                ? new PostgresExecutionError({
-                    message: `Replay of migration ${id} failed: ${error.message.replace(/\.$/, "")}. ${outcome}`,
-                    migrationId: id,
-                  })
-                : error,
-            ),
-          );
-          snapshots.push({ ...snapshot, migration });
-        }
-        if (use) {
-          yield* use(snapshots);
-        }
-        return snapshots;
-      }),
-    );
-  });
+          }
+          return yield* inspect(session, scope);
+        }).pipe(
+          Effect.mapError((error) =>
+            error.statementNumber === undefined
+              ? new PostgresExecutionError({
+                  message: `Replay of migration ${id} failed: ${error.message.replace(/\.$/, "")}. ${outcome}`,
+                  migrationId: id,
+                })
+              : error,
+          ),
+        );
+        snapshots.push({ ...snapshot, migration });
+      }
+      if (use) {
+        yield* use(snapshots);
+      }
+      return snapshots;
+    }),
+  );
