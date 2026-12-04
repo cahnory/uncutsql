@@ -16,6 +16,12 @@ Unit tests use fixture adapters; `tests/verify.test.ts` loads the SQLite and Pos
 dialects from their source. SQLite end-to-end tests live in `apps/demo`, whose manifest
 explicitly declares its selected dialect and driver.
 
+## Staged migration publication
+
+`publishMigrationPairs` expects the caller to hold the destination writer lock.
+Call `checkPublicationStage` before reading the lock or listing migrations. A retained
+stage requires manual recovery. See [ADR 0041](../../docs/adr/0041-up-down-migration-files.md#publication-and-interruption).
+
 ## Static replay in `verify`
 
 `verifyGenerated(directory, dialect, schema?)` implements

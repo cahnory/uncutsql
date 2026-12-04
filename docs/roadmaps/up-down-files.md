@@ -88,6 +88,7 @@ The CLI uses the [ADR pair checksum](../adr/0041-up-down-migration-files.md#chec
 ### UDF-03 — `generate`, `apply`, `verify`
 
 - [x] Skip standalone `.down.sql` files in `check` and the VS Code extension. The CLI checks readability and points to `verify`.
+- [x] Add staged pair publication and the interruption check. Failure-injection tests cover rollback and stage retention. See the [CLI development notes](../../libs/cli/DEVELOPMENT.md#staged-migration-publication).
 - [ ] `generate` renders and publishes the pair (`renderMigrationFile`, `publish`), with the down file as plain SQL, and writes the lock with `formatVersion: 3` and the pair checksum as `lastMigrationSha256`. The next chain header's parent is the pair checksum.
 - [ ] Listing and validation (`migrationFiles`, `validateMigrationFiles`, `readBaseline`) follow the ADR's naming rule: a missing half, an orphan half and an interrupted publication each have their own message.
 - [ ] Reading (`readMigrationFile`, `readCompactedBaseline`, `loadRange`) reads both files, checks the pair checksum, and reads the down script from the down file. `readDownMigration`'s envelope parsing is removed.

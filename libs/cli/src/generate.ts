@@ -1,4 +1,4 @@
-import { link, mkdir, open, readdir, readFile, rename, unlink } from "node:fs/promises";
+import { link, mkdir, open, readdir, readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
 
 import { Effect } from "effect";
@@ -23,8 +23,11 @@ import {
   schemaDigest,
 } from "./lock.ts";
 import type { SchemaLock } from "./lock.ts";
+import { removeIfPresent as remove, syncDirectory, writeNew } from "./publication.ts";
 import { toDesiredSchema } from "./schema-input.ts";
 import { renderMigrationFile } from "./workflow.ts";
+
+export { syncDirectory, writeNew } from "./publication.ts";
 
 const lockName = "uncutsql.lock.json";
 const writerName = ".uncutsql-generation.lock";
@@ -36,49 +39,12 @@ const io = <A>(label: string, operation: () => Promise<A>) =>
     catch: (cause) => new GenerationError({ message: `${label}: ${message(cause)}` }),
     try: operation,
   });
-const remove = async (path: string) => {
-  try {
-    await unlink(path);
-  } catch (cause) {
-    if (!hasCode(cause, "ENOENT")) {
-      throw cause;
-    }
-  }
-};
 const readOptional = async (path: string) => {
   try {
     return await readFile(path, "utf8");
   } catch (cause) {
     if (hasCode(cause, "ENOENT")) {
       return undefined;
-    }
-    throw cause;
-  }
-};
-export const syncDirectory = async (directory: string) => {
-  const handle = await open(directory, "r");
-  try {
-    await handle.sync();
-  } finally {
-    await handle.close();
-  }
-};
-export const writeNew = async (path: string, contents: string) => {
-  const handle = await open(path, "wx");
-  try {
-    await handle.writeFile(contents, "utf8");
-    await handle.sync();
-    await handle.close();
-  } catch (cause) {
-    try {
-      await handle.close();
-    } catch {
-      /* Preserve the write failure. */
-    }
-    try {
-      await remove(path);
-    } catch (cleanup) {
-      throw new Error(`${message(cause)}; cleanup failed: ${message(cleanup)}`);
     }
     throw cause;
   }
