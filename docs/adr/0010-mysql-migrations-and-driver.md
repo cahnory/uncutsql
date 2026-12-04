@@ -522,6 +522,7 @@ CREATE TABLE IF NOT EXISTS `__uncutsql_migrations` (
   - The lock is held by the session for the whole run, across implicit commits (fact 3), and released by `RELEASE_LOCK` or the end of the session.
   - A result of `0` fails with "Another uncutsql run, or a statement of an interrupted run, holds the migration lock for database d; retry when it has finished". After an interruption, the next run therefore waits until the server has finished the interrupted statement (Decision 3).
   - The tip read by the CLI is rechecked under the lock (`libs/core/src/executor.ts:42-43`).
+  - **Amended (2026-12-04, SCR-15-1)** by [ADR 0039](0039-migration-lock-wait.md): `GET_LOCK` waits with no timeout, the run says once which database it waits for, and the 5-second failure above is removed.
 
 ### Live introspection: a canonical model and a fingerprint
 
