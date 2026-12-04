@@ -273,11 +273,11 @@ Slices, files and test scenarios: A6 of the [ADR 0036 amendment](../adr/0036-scr
 ### SCR-12 — Release
 
 - [x] Add changesets for every changed package: the dialects (statements accepted in schema files), `@uncutsql/cli` (`verify` chain check, `rebase`), the language services and the VS Code extension where they changed.
-      Done: added `postgresql-script-statements`, `sqlite-script-statements`, `mysql-script-statements`, `duckdb-script-statements`, `edit-statements`, `rebase-command` and `vscode-script-statements`, and marked breaking CLI and PostgreSQL driver entries `major`. `@uncutsql/conformance` is never versioned, and the other drivers changed only tests and maintainer notes.
+      Done: changesets for the four dialects, edit statements, `rebase` and VS Code; the CLI and PostgreSQL driver entries are `major`.
 - [x] Check that every README lists the newly accepted statements and describes the others as not supported yet.
-      Done: gaps fixed in the PostgreSQL, MySQL, MariaDB and libSQL READMEs. SCR-15 is covered by the item below.
+      Done: gaps fixed in the PostgreSQL, MySQL, MariaDB and libSQL READMEs.
 - [x] After SCR-15: add changesets for the drivers it changes (@uncutsql/postgresql-driver, @uncutsql/mysql-driver, @uncutsql/mariadb-driver, @uncutsql/duckdb-driver as applicable) and, if users of the extension see the change, uncutsql-vscode; check that libs/cli/README.md describes the wait for the migration lock.
-      Done: `postgresql-driver-lock-wait` (major), `mysql-mariadb-driver-lock-wait` and `duckdb-driver-lock-wait` (minor). No VS Code changeset ([ADR 0039](../adr/0039-migration-lock-wait.md) Decision 5); the CLI README already describes the wait for all four engines.
+      Done: lock-wait changesets for the drivers (PostgreSQL `major`), no VS Code changeset ([ADR 0039](../adr/0039-migration-lock-wait.md)); the CLI README already describes the wait.
 
 **Acceptance:** `pnpm check` passes and the branch is ready for a pull request. Running Prepare release stays with the maintainer ([releasing](../releasing.md)).
 
