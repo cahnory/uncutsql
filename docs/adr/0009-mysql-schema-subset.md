@@ -352,6 +352,7 @@ So `CHARSET utf8mb4`, `CHARACTER SET = utf8mb4` and `DEFAULT CHARSET=utf8mb4 COL
 - The archive is downloaded over HTTPS only to a temporary file and verified before extraction. A mismatch deletes the file and fails.
 - Extraction uses the system `tar` (xz support is needed for Linux `.tar.xz`) into a staging directory, renamed atomically into the cache.
 - The cache is outside the repository: `join(os.tmpdir(), "uncutsql-mysql", "<version>-<platform>")`. A cached, extracted tree is reused without a network call.
+  **Amended (2026-12-04)**: the cache root is the user cache directory (`env-paths`: `~/Library/Caches/uncutsql-mysql` on macOS, `$XDG_CACHE_HOME` or `~/.cache` on Linux), because macOS deletes old files under `os.tmpdir()` and left partial server trees there.
 - The server is initialized with `mysqld --no-defaults --initialize-insecure` in a fresh `mkdtemp` directory.
 - It starts with `--no-defaults`, `--skip-networking` (socket in that temp directory only), `--mysqlx=OFF`, plus explicit datadir, socket, pid-file, tmpdir and log-error paths in that directory.
 - Readiness is the first successful connection, with a bounded timeout.
