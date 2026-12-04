@@ -76,7 +76,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] Use it in every driver that hashes migrations or records them in its history: SQLite, PostgreSQL, and the experimental MySQL, MariaDB, DuckDB, D1 and libSQL drivers.
 - [x] Update `libs/conformance`: remove `upLine` and build `MigrationSource` values as pairs, so every driver's conformance and native tests exercise the pair checksum, including a changed down file being refused.
 
-The CLI and drivers use the [ADR pair checksum](../adr/0041-up-down-migration-files.md#checksum-and-execution), and adoption and compaction validate their replay inputs. Native conformance checks that an edited down script leaves the checkpoint unchanged.
+The CLI uses the [ADR pair checksum](../adr/0041-up-down-migration-files.md#checksum-and-execution). Adoption and compaction validate replay inputs. Native tests confirm that editing a down script leaves the checkpoint unchanged.
 
 **Acceptance:** `pnpm check` passes. A test in core shows that changing only the down script changes the checksum and makes `migrationRun` refuse the run. Every driver's tests pass with the new conformance helpers.
 
