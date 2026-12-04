@@ -77,6 +77,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
   - Core exports and tests `hashMigrationPair` using the [ADR checksum contract](../adr/0041-up-down-migration-files.md#checksum-and-execution). Source validation is pending.
 - [ ] Use it in every driver that hashes migrations or records them in its history: SQLite, PostgreSQL, and the experimental MySQL, MariaDB, DuckDB, D1 and libSQL drivers.
   - [x] SQLite, libSQL and D1 adoption use the same core validation as apply before replaying any prefix SQL.
+  - [x] SQLite and libSQL compaction validate the full input prefix before opening the replay database.
   - [x] PostgreSQL compact validates the external prefix before connecting and restore-checks the parsed baseline at the tip ID. Core and driver pair validation remain pending.
 - [ ] Update `libs/conformance`: remove `upLine` and build `MigrationSource` values as pairs, so every driver's conformance and native tests exercise the pair checksum, including a changed down file being refused.
   - [x] Conformance sources and header fixtures use separate directional SQL. Pair validation and driver checksum adoption remain open.

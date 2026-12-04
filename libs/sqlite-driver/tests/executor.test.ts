@@ -495,6 +495,18 @@ test("live schema inspection matches legacy quoted declarations to canonical nam
   }
 });
 
+test("SQLite compaction validates the full prefix before replaying SQL", () => {
+  const down = { reason: "Test fixture" };
+  const prefix = [
+    { ...source(1, "BEGIN; INSERT INTO missing_table VALUES (1); COMMIT;"), down },
+    { ...source(2, "BEGIN; CREATE TABLE t(id INTEGER); COMMIT;"), down, sha256: "0".repeat(64) },
+  ];
+
+  assert.throws(() => compactSqlite(prefix, "__uncutsql_migrations"), {
+    message: "Invalid migration IDs, SQL or checksums",
+  });
+});
+
 test("SQLite baseline preserves seeded values, row IDs, triggers and the autoincrement sequence", () => {
   const prefix = [
     source(

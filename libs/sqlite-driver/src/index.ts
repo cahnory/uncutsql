@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { statSync } from "node:fs";
 
 import { Data, Effect } from "effect";
@@ -14,6 +13,7 @@ import type {
 } from "@uncutsql/core";
 
 import { compactWithProfile } from "./compact.ts";
+import { digest, invalidMigrationMessage } from "./migration-validation.ts";
 import { nodeSqliteProfile, openConnection } from "./profile.ts";
 import type { SqliteConnection, SqliteProfile } from "./profile.ts";
 
@@ -44,7 +44,6 @@ const native = <A>(label: string, operation: () => A) =>
       }),
     try: operation,
   });
-const digest = (sql: string) => createHash("sha256").update(sql, "utf8").digest("hex");
 
 /**
  * The migration protocol over a connection profile (ADR 0017 Decision 5): history, checkpoint,
@@ -264,9 +263,7 @@ export const sqliteExecutor = <C extends SqliteConnection, Ast>(
       const down = direction === "down";
       const run = migrationRun(direction, migrations, start, digest);
       if (!run) {
-        return yield* Effect.fail(
-          new SqliteExecutionError({ message: "Invalid migration IDs, SQL or checksums" }),
-        );
+        return yield* Effect.fail(new SqliteExecutionError({ message: invalidMigrationMessage }));
       }
       const { lastId } = run;
       const appliedIds: number[] = [];
@@ -435,7 +432,7 @@ export const sqliteExecutor = <C extends SqliteConnection, Ast>(
         Effect.gen(function* () {
           if (!migrationRun("up", prefix, undefined, digest)) {
             return yield* Effect.fail(
-              new SqliteExecutionError({ message: "Invalid migration IDs, SQL or checksums" }),
+              new SqliteExecutionError({ message: invalidMigrationMessage }),
             );
           }
           const snapshots: { migration: MigrationSource; schema: DatabaseSchema }[] = [];

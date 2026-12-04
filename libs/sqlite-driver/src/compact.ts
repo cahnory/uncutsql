@@ -1,5 +1,7 @@
+import { migrationRun } from "@uncutsql/core";
 import type { MigrationSource } from "@uncutsql/core";
 
+import { digest, invalidMigrationMessage } from "./migration-validation.ts";
 import { nodeSqliteProfile, openConnection } from "./profile.ts";
 import type { SqliteConnection, SqliteProfile } from "./profile.ts";
 
@@ -84,6 +86,9 @@ export const compactWithProfile = <C extends SqliteConnection, Ast>(
   migrations: readonly MigrationSource[],
   historyName: string,
 ) => {
+  if (!migrationRun("up", migrations, undefined, digest)) {
+    throw new Error(invalidMigrationMessage);
+  }
   const db = openConnection(profile, ":memory:", "write");
   let restored: C | undefined;
   try {
