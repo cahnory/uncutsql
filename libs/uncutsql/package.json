@@ -1,6 +1,6 @@
 {
   "name": "uncutsql",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Placeholder for UncutSQL: the uncutsql command is in @uncutsql/cli.",
   "license": "MIT",
   "repository": {
