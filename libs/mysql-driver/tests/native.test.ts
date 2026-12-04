@@ -589,9 +589,14 @@ test("the executor has apply, checkpoint, rollback and the dialect only", () => 
     "apply",
     "checkpoint",
     "dialect",
+    "experimental",
+    "name",
     "rollback",
   ]);
   assert.equal(executor.dialect, "mysql");
+  // ADR 0040: experimental, accepted as experimentalDriver: "mysql".
+  assert.equal(executor.experimental, true);
+  assert.equal(executor.name, "mysql");
 });
 
 native(

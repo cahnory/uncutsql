@@ -25,6 +25,8 @@ export const dialect: Dialect<
   // MySQL's, so the shared model reads the document boundaries.
   combineSchemas: mysql.combineSchemas!,
   encodeMigration,
+  // A proof of concept: the CLI loads it only when the project accepts it (ADR 0040).
+  experimental: true,
   format: schemaDocument.encode,
   lowerMigration,
   name: "mariadb",

@@ -90,6 +90,7 @@ test("the dialect record has the ADR 0014 Decision 6 members and the ADR 0015 re
     "combineSchemas",
     "emptyDatabaseSchema",
     "encodeMigration",
+    "experimental",
     "format",
     "lowerMigration",
     "name",

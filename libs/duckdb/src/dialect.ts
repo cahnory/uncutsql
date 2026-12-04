@@ -31,6 +31,8 @@ export const dialect: Dialect<
   // An empty DuckDB database holds only `main`, which is predefined.
   emptyDatabaseSchema: { namespaces: [namespaceModel(defaultNamespace)], tables: [] },
   encodeMigration,
+  // A proof of concept: the CLI loads it only when the project accepts it (ADR 0040).
+  experimental: true,
   format: schemaDocument.encode,
   lowerMigration,
   name: "duckdb",

@@ -6,6 +6,9 @@
 > architecture holds beyond them. Its coverage is partial, it can lag behind or break between
 > releases, and gaps are not prioritized. Do not rely on it for production databases. See
 > [Experimental dialects](../../README.md#experimental-dialects).
+>
+> The CLI loads it only once your configuration accepts it with `"experimentalDriver": "duckdb"`. See
+> [Experimental plugins](../../README.md#experimental-plugins).
 
 Migration driver for DuckDB 2.0.1 database files, used with
 [`@uncutsql/duckdb`](../duckdb/README.md).

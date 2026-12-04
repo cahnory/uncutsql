@@ -25,6 +25,8 @@ const project = () => {
     JSON.stringify({
       dialect: import.meta.resolve("@uncutsql/mariadb"),
       driver: import.meta.resolve("@uncutsql/mariadb-driver"),
+      experimentalDialect: "mariadb",
+      experimentalDriver: "mariadb",
     }),
   );
   return cwd;
@@ -131,6 +133,7 @@ test("CLI codegen refuses MariaDB, which has no semantic resolver", () => {
       join(cwd, "codegen.json"),
       JSON.stringify({
         dialect: import.meta.resolve("@uncutsql/mariadb"),
+        experimentalDialect: "mariadb",
         generators: {
           db: {
             mapper: "application",

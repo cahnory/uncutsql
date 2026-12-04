@@ -38,7 +38,8 @@ The driver is only needed by the commands that open a database
 Experimental dialects also exist for MySQL, MariaDB, DuckDB, Cloudflare D1 and libSQL
 (`@uncutsql/mysql`, `@uncutsql/mariadb`, `@uncutsql/duckdb`, `@uncutsql/d1`, `@uncutsql/libsql`
 and their `-driver` packages). They are proofs of concept, not actively developed: see
-[Experimental dialects](../../README.md#experimental-dialects).
+[Experimental dialects](../../README.md#experimental-dialects). The CLI loads them only once your
+configuration accepts them: see [Experimental plugins](../../README.md#experimental-plugins).
 
 Then set up the project:
 
@@ -64,16 +65,20 @@ partial setup. To set up a configuration with another name, pass `--config db/re
 }
 ```
 
-| Key              | Meaning                                                                              | Default                             |
-| ---------------- | ------------------------------------------------------------------------------------ | ----------------------------------- |
-| `dialect`        | Dialect module: a package name, a relative or absolute path, or a `file:` URL.       | none (required)                     |
-| `driver`         | Driver module, same forms. Only needed to open a database.                           | none                                |
-| `schema`         | Schema file or directory.                                                            | none                                |
-| `migrations`     | Directory holding the numbered migrations and `uncutsql.lock.json`.                  | `./migrations`                      |
-| `decisions`      | Decision file read by `generate` and `migration`.                                    | `uncutsql.decisions.json`           |
-| `managedSchemas` | Schemas that UncutSQL manages (PostgreSQL). See [Managed schemas](#managed-schemas). | `public` and the schemas you create |
-| `mappers`        | Named mapper profiles for code generation. See [Generate code](#generate-code).      | none                                |
-| `generators`     | Named code generators. See [Generate code](#generate-code).                          | none                                |
+| Key                   | Meaning                                                                              | Default                             |
+| --------------------- | ------------------------------------------------------------------------------------ | ----------------------------------- |
+| `dialect`             | Dialect module: a package name, a relative or absolute path, or a `file:` URL.       | none (required)                     |
+| `driver`              | Driver module, same forms. Only needed to open a database.                           | none                                |
+| `experimentalDialect` | Accept this experimental dialect, by name. See [Experimental plugins][experimental]. | none                                |
+| `experimentalDriver`  | Accept this experimental driver, by name.                                            | none                                |
+| `schema`              | Schema file or directory.                                                            | none                                |
+| `migrations`          | Directory holding the numbered migrations and `uncutsql.lock.json`.                  | `./migrations`                      |
+| `decisions`           | Decision file read by `generate` and `migration`.                                    | `uncutsql.decisions.json`           |
+| `managedSchemas`      | Schemas that UncutSQL manages (PostgreSQL). See [Managed schemas](#managed-schemas). | `public` and the schemas you create |
+| `mappers`             | Named mapper profiles for code generation. See [Generate code](#generate-code).      | none                                |
+| `generators`          | Named code generators. See [Generate code](#generate-code).                          | none                                |
+
+[experimental]: ../../README.md#experimental-plugins
 
 Paths and package names in the configuration resolve from the configuration file's directory.
 The `$schema` line is optional and gives completion and validation in editors.
@@ -97,8 +102,8 @@ export default defineConfig({
 });
 ```
 
-**Command-line overrides.** `--dialect`, `--driver`, `--schema` and `--migrations` override the
-configuration for one command. Paths given on the command line resolve from the current
+**Command-line overrides.** `--dialect`, `--driver`, `--experimental-dialect`,
+`--experimental-driver`, `--schema` and `--migrations` override the configuration for one command. Paths given on the command line resolve from the current
 directory, and positional arguments take precedence over these flags.
 
 ### Managed schemas

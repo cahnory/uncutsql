@@ -6,6 +6,9 @@
 > architecture holds beyond them. Its coverage is partial, it can lag behind or break between
 > releases, and gaps are not prioritized. Do not rely on it for production databases. See
 > [Experimental dialects](../../README.md#experimental-dialects).
+>
+> The CLI loads it only once your configuration accepts it with `"experimentalDialect": "d1"`. See
+> [Experimental plugins](../../README.md#experimental-plugins).
 
 The [Cloudflare D1](https://developers.cloudflare.com/d1/) dialect for
 [UncutSQL](../../README.md). D1 runs SQLite, so this package reads the same schema files as

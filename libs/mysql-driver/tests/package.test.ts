@@ -91,9 +91,14 @@ test("the entry point exports the executor, the error, the checks and the script
     "apply",
     "checkpoint",
     "dialect",
+    "experimental",
+    "name",
     "rollback",
   ]);
   assert.equal(driver.executor.dialect, "mysql");
+  // ADR 0040: experimental, accepted as experimentalDriver: "mysql".
+  assert.equal(driver.executor.experimental, true);
+  assert.equal(driver.executor.name, "mysql");
   const error = new driver.MysqlExecutionError({
     appliedIds: [1],
     message: "failed",

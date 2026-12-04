@@ -8,6 +8,14 @@ export const root = Command.make("uncutsql").pipe(
     config: configFlag("config", "Read configuration from this file."),
     dialect: configFlag("dialect", "Load this SQL dialect module."),
     driver: configFlag("driver", "Load this database driver module."),
+    experimentalDialect: configFlag(
+      "experimental-dialect",
+      "Accept the experimental dialect with this name.",
+    ),
+    experimentalDriver: configFlag(
+      "experimental-driver",
+      "Accept the experimental driver with this name.",
+    ),
     migrations: configFlag("migrations", "Directory containing migrations and the schema lock."),
     schema: configFlag("schema", "Read the schema from a file, directory, or stdin (-)."),
   }),

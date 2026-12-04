@@ -6,6 +6,9 @@
 > architecture holds beyond them. Its coverage is partial, it can lag behind or break between
 > releases, and gaps are not prioritized. Do not rely on it for production databases. See
 > [Experimental dialects](../../README.md#experimental-dialects).
+>
+> The CLI loads it only once your configuration accepts it with `"experimentalDriver": "libsql"`. See
+> [Experimental plugins](../../README.md#experimental-plugins).
 
 The [libSQL](https://github.com/tursodatabase/libsql) driver for [UncutSQL](../../README.md), for
 migrations written by [@uncutsql/libsql](../libsql/README.md). It applies and rolls back

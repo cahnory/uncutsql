@@ -25,11 +25,13 @@ export const planSetup = async (
   answers: {
     dialect: string | undefined;
     driver: string | undefined;
+    experimentalDialect?: string | undefined;
+    experimentalDriver?: string | undefined;
     migrations: string;
     schema: string;
   },
 ) => {
-  const { dialect, driver, migrations, schema } = answers;
+  const { dialect, driver, experimentalDialect, experimentalDriver, migrations, schema } = answers;
   const { config, directory, source } = selected;
   if (schema === "-") {
     throw new Error("Choose a filesystem path for the schema.");
@@ -69,6 +71,8 @@ export const planSetup = async (
   const fields = {
     dialect: pluginPath(options.dialect, dialect),
     driver: pluginPath(options.driver, driver),
+    experimentalDialect,
+    experimentalDriver,
     migrations: savedPath(config.migrations, migrationsPath),
     schema: savedPath(config.schema, schemaPath),
   };

@@ -24,6 +24,10 @@ export interface UncutConfig {
   readonly decisions?: string;
   readonly dialect?: string;
   readonly driver?: string;
+  /** Accepts the experimental dialect with this name (ADR 0040). Ignored for a stable dialect. */
+  readonly experimentalDialect?: string;
+  /** Accepts the experimental driver with this name (ADR 0040). Ignored for a stable driver. */
+  readonly experimentalDriver?: string;
   readonly generators?: Readonly<Record<string, GeneratorConfig>>;
   /**
    * Catalog names of the schemas UncutSQL manages, case-sensitive; must include `public`. Without
@@ -114,7 +118,16 @@ const validateManagedSchemas = (value: unknown) => {
   }
 };
 
-const pathFields = ["$schema", "dialect", "driver", "schema", "migrations", "decisions"];
+const stringFields = [
+  "$schema",
+  "dialect",
+  "driver",
+  "experimentalDialect",
+  "experimentalDriver",
+  "schema",
+  "migrations",
+  "decisions",
+];
 const validate = (value: unknown) => {
   if (!record(value)) {
     throw new Error("Expected a configuration object");
@@ -134,7 +147,7 @@ const validate = (value: unknown) => {
       validateManagedSchemas(field);
       continue;
     }
-    if (!pathFields.includes(key)) {
+    if (!stringFields.includes(key)) {
       throw new Error(`Unknown configuration option: ${key}`);
     }
     if (!nonemptyString(field)) {
@@ -155,6 +168,8 @@ export type DecisionWriterFlag = "--write-decisions" | "--rewrite-decisions" | "
 
 export interface PluginSelection {
   readonly directory: string;
+  /** The experimental plugin name the project accepts (ADR 0040). */
+  readonly experimental?: string | undefined;
   readonly specifier: string;
 }
 export interface ConfigSource {
@@ -195,6 +210,8 @@ export async function discoverInitConfigs(cwd: string) {
         [
           "dialect",
           "driver",
+          "experimentalDialect",
+          "experimentalDriver",
           "schema",
           "migrations",
           "decisions",
@@ -219,6 +236,8 @@ export const resolveConfig = (
     decisions?: string | undefined;
     dialect?: string | undefined;
     driver?: string | undefined;
+    experimentalDialect?: string | undefined;
+    experimentalDriver?: string | undefined;
     migrations?: string | undefined;
     schema?: string | undefined;
   },
@@ -288,12 +307,15 @@ export const resolveConfig = (
       }
       const { config, generators, mappers } = settings;
       const select = (key: "dialect" | "driver"): PluginSelection | undefined => {
+        const acceptance = key === "dialect" ? "experimentalDialect" : "experimentalDriver";
+        const name = options[acceptance] ?? config[acceptance];
+        const experimental = name === undefined ? {} : { experimental: name };
         const flag = options[key];
         if (flag !== undefined) {
-          return { directory: cwd, specifier: flag };
+          return { directory: cwd, ...experimental, specifier: flag };
         }
         const specifier = config[key];
-        return specifier === undefined ? undefined : { directory, specifier };
+        return specifier === undefined ? undefined : { directory, ...experimental, specifier };
       };
       return {
         config,

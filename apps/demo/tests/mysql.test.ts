@@ -24,6 +24,8 @@ const project = () => {
     JSON.stringify({
       dialect: import.meta.resolve("@uncutsql/mysql"),
       driver: import.meta.resolve("@uncutsql/mysql-driver"),
+      experimentalDialect: "mysql",
+      experimentalDriver: "mysql",
     }),
   );
   return cwd;

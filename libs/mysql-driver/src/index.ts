@@ -11,6 +11,7 @@ import type {
   DatabaseSchema,
   ExecutionOptions,
   ExecutionResult,
+  ExecutorCapabilities,
   MigrationCheckpoint,
   MigrationExecutor,
   MigrationSource,
@@ -548,8 +549,8 @@ const runMigrations = <V extends Error, RV>(
  */
 export const mysqlExecutor = (
   profile: MysqlDriverProfile,
-): MigrationExecutor<MysqlExecutionError> & {
-  readonly rollback: MigrationExecutor<MysqlExecutionError>["apply"];
+): ExecutorCapabilities<MysqlExecutionError> & {
+  readonly rollback: ExecutorCapabilities<MysqlExecutionError>["apply"];
 } => {
   const driver: Driver = {
     history: { dialect: profile.dialect.name, introspection: profile.introspection },
@@ -569,7 +570,12 @@ export const mysqlExecutor = (
 const mysqlInstance = mysqlExecutor(mysqlProfile);
 
 /** The MySQL 8.4 executor: `mysqlExecutor(mysqlProfile)`. */
-export const executor: MigrationExecutor<MysqlExecutionError> = mysqlInstance;
+export const executor: MigrationExecutor<MysqlExecutionError> = {
+  ...mysqlInstance,
+  // A proof of concept: the CLI loads it only when the project accepts it (ADR 0040).
+  experimental: true,
+  name: "mysql",
+};
 
 export const applyMigrations: MigrationExecutor<MysqlExecutionError>["apply"] = mysqlInstance.apply;
 

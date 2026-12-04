@@ -30,6 +30,8 @@ const project = () => {
     JSON.stringify({
       dialect: import.meta.resolve("@uncutsql/d1"),
       driver: import.meta.resolve("@uncutsql/d1-driver"),
+      experimentalDialect: "d1",
+      experimentalDriver: "d1",
       generators: {
         db: {
           mapper: "application",

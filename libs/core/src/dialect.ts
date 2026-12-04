@@ -66,6 +66,11 @@ export interface Dialect<
   /** The model of an empty database, used as the migration baseline before the first migration. Defaults to `{ tables: [] }`. */
   readonly emptyDatabaseSchema?: DatabaseSchema;
   readonly encodeMigration: (plan: PhysicalPlan) => Effect.Effect<string, E, R>;
+  /**
+   * When `true`, the dialect is a proof of concept with partial coverage: the CLI loads it only
+   * when the project accepts it by `name` (`experimentalDialect`, ADR 0040). Absent means stable.
+   */
+  readonly experimental?: boolean;
   readonly format: (ast: Ast) => Effect.Effect<string, E, R>;
   readonly lowerMigration: (
     migration: DatabaseMigration,

@@ -385,9 +385,14 @@ test("the executor has apply, checkpoint, rollback and the dialect only", () => 
     "apply",
     "checkpoint",
     "dialect",
+    "experimental",
+    "name",
     "rollback",
   ]);
   assert.equal(executor.dialect, "duckdb");
+  // ADR 0040: experimental, accepted as experimentalDriver: "duckdb".
+  assert.equal(executor.experimental, true);
+  assert.equal(executor.name, "duckdb");
 });
 
 test("apply refuses reserved desired names, invalid files and targets before opening", async () => {

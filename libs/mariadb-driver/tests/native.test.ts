@@ -515,9 +515,14 @@ test("the executor's dialect is mariadb", () => {
     "apply",
     "checkpoint",
     "dialect",
+    "experimental",
+    "name",
     "rollback",
   ]);
   assert.equal(executor.dialect, "mariadb");
+  // ADR 0040: experimental, accepted as experimentalDriver: "mariadb".
+  assert.equal(executor.experimental, true);
+  assert.equal(executor.name, "mariadb");
 });
 
 native(

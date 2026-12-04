@@ -583,6 +583,8 @@ export const makeExecutor = (open: OpenTarget): MigrationExecutor<D1ExecutionErr
         })),
       ),
     dialect: "d1",
+    // A proof of concept: the CLI loads it only when the project accepts it (ADR 0040).
+    experimental: true,
     extract: (target) =>
       withTransport(open, target, (transport) =>
         Effect.map(readState(transport, false), (state) => {
@@ -601,6 +603,7 @@ export const makeExecutor = (open: OpenTarget): MigrationExecutor<D1ExecutionErr
           return { omitted: [], parts };
         }),
       ),
+    name: "d1",
     rollback: (target, migrations, desired, verifySchema, checkpoint) =>
       runMigrations("down", target, migrations, desired, verifySchema, checkpoint),
   };

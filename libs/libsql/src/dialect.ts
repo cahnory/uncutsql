@@ -29,6 +29,8 @@ export const dialect: LibsqlDialect & {
   combineSchemas: sqlite.combineSchemas as NonNullable<LibsqlDialect["combineSchemas"]>,
   editStatements: sqliteStatementEditor(grammar),
   encodeMigration,
+  // A proof of concept: the CLI loads it only when the project accepts it (ADR 0040).
+  experimental: true,
   format: schema.encode,
   lowerMigration,
   name: "libsql",

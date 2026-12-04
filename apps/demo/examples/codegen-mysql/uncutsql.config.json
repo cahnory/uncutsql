@@ -1,6 +1,7 @@
 {
   "$schema": "../../node_modules/@uncutsql/cli/schemas/config.schema.json",
   "dialect": "@uncutsql/mysql",
+  "experimentalDialect": "mysql",
   "schema": "./schema",
   "mappers": {
     "application": {

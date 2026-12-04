@@ -9,22 +9,27 @@
   },
   {
     "dialect": "@uncutsql/mysql",
-    "drivers": ["@uncutsql/mysql-driver"]
+    "drivers": ["@uncutsql/mysql-driver"],
+    "experimental": "mysql"
   },
   {
     "dialect": "@uncutsql/mariadb",
-    "drivers": ["@uncutsql/mariadb-driver"]
+    "drivers": ["@uncutsql/mariadb-driver"],
+    "experimental": "mariadb"
   },
   {
     "dialect": "@uncutsql/duckdb",
-    "drivers": ["@uncutsql/duckdb-driver"]
+    "drivers": ["@uncutsql/duckdb-driver"],
+    "experimental": "duckdb"
   },
   {
     "dialect": "@uncutsql/d1",
-    "drivers": ["@uncutsql/d1-driver"]
+    "drivers": ["@uncutsql/d1-driver"],
+    "experimental": "d1"
   },
   {
     "dialect": "@uncutsql/libsql",
-    "drivers": ["@uncutsql/libsql-driver"]
+    "drivers": ["@uncutsql/libsql-driver"],
+    "experimental": "libsql"
   }
 ]

@@ -1,6 +1,7 @@
 {
   "$schema": "../../node_modules/@uncutsql/cli/schemas/config.schema.json",
   "dialect": "@uncutsql/duckdb",
+  "experimentalDialect": "duckdb",
   "schema": "./schema",
   "mappers": {
     "application": {

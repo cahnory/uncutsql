@@ -530,7 +530,7 @@ test("codegen loads the DuckDB dialect by path, reaches the mapper with a nested
   // The CLI does not depend on @uncutsql/duckdb, so the dialect is loaded from its source.
   const duckdb = new URL("../../duckdb/src/index.ts", import.meta.url).href;
   f.put("desired.sql", 'CREATE TABLE "child" ("tags" VARCHAR[]);');
-  f.configure({ dialect: duckdb, schema: "./desired.sql" });
+  f.configure({ dialect: duckdb, experimentalDialect: "duckdb", schema: "./desired.sql" });
 
   const { outputs } = await Effect.runPromise(f.run());
   assert.deepEqual(
@@ -559,7 +559,7 @@ test("codegen loads the MySQL dialect by path, reaches the mapper, and fails on 
   // The CLI does not depend on @uncutsql/mysql, so the dialect is loaded from its source.
   const mysql = new URL("../../mysql/src/index.ts", import.meta.url).href;
   f.put("desired.sql", "CREATE TABLE `child` (`id` int PRIMARY KEY);");
-  f.configure({ dialect: mysql, schema: "./desired.sql" });
+  f.configure({ dialect: mysql, experimentalDialect: "mysql", schema: "./desired.sql" });
 
   const { outputs } = await Effect.runPromise(f.run());
   assert.deepEqual(

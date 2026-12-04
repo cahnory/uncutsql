@@ -66,9 +66,14 @@ test("the entry point exports the executor and the script and target pieces", as
     "apply",
     "checkpoint",
     "dialect",
+    "experimental",
+    "name",
     "rollback",
   ]);
   assert.equal(driver.executor.dialect, "duckdb");
+  // ADR 0040: experimental, accepted as experimentalDriver: "duckdb".
+  assert.equal(driver.executor.experimental, true);
+  assert.equal(driver.executor.name, "duckdb");
   const error = new driver.DuckdbExecutionError({
     appliedIds: [1],
     message: "failed",

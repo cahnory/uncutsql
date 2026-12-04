@@ -92,8 +92,11 @@ export const formatExtractOmissions = (omitted: readonly ExtractOmission[]): rea
       return `${category} ${kind} ${name}${suffix}`;
     });
 
-/** Optional execution capability, selected and wired by the consumer separately from syntax. */
-export interface MigrationExecutor<E extends Error = Error, R = never> {
+/**
+ * What a driver can do with a database, and the dialect its history belongs to. Engine factories
+ * build it from a profile; a published driver adds its maturity (`MigrationExecutor`).
+ */
+export interface ExecutorCapabilities<E extends Error = Error, R = never> {
   /** Verify a replayed prefix against an existing target, then initialize its history. */
   readonly adopt?: <V extends Error, RV>(
     target: string,
@@ -133,7 +136,26 @@ export interface MigrationExecutor<E extends Error = Error, R = never> {
     options?: ExtractOptions,
   ) => Effect.Effect<ExtractResult, E, R>;
   /** Undo only the most recently applied migration. */
-  readonly rollback?: MigrationExecutor<E, R>["apply"];
+  readonly rollback?: ExecutorCapabilities<E, R>["apply"];
+}
+
+/**
+ * Optional execution capability, selected and wired by the consumer separately from syntax: a
+ * published driver's capabilities, and how the package presents itself (ADR 0040). Maturity
+ * belongs to the export, never to the factory that built the capabilities.
+ */
+export interface MigrationExecutor<E extends Error = Error, R = never> extends ExecutorCapabilities<
+  E,
+  R
+> {
+  /**
+   * When `true`, the driver is a proof of concept: the CLI loads it only when the project accepts
+   * it by `name` (`experimentalDriver`, ADR 0040). It states the driver's own maturity, whatever
+   * its dialect's. Absent means stable.
+   */
+  readonly experimental?: boolean;
+  /** Identifies the driver in an `experimentalDriver` opt-in. Required when `experimental` is set. */
+  readonly name?: string;
 }
 
 /** The positions a run of migration files covers. */

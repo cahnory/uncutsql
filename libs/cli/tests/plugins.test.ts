@@ -10,6 +10,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { Effect, Result } from "effect";
 
 import { resolveConfig, UsageError } from "../src/config.ts";
+import officialPlugins from "../src/official-plugins.json" with { type: "json" };
 import { loadDialect, loadDriver, loadLanguageService, PluginError } from "../src/plugins.ts";
 import { runCommands } from "../src/router.ts";
 
@@ -151,6 +152,161 @@ test("configuration and invalid adapter failures are actionable typed errors", a
     ]) {
       assert.equal(f.run(args).status, 2, args.join(" "));
     }
+  } finally {
+    f.close();
+  }
+});
+
+test("an experimental dialect loads only when the project accepts it by name (ADR 0040)", () => {
+  const f = fixture();
+  try {
+    const dialect = readFileSync(join(f.cwd, "dialect.mjs"), "utf8");
+    f.put(
+      "experimental.mjs",
+      dialect.replace("name: 'fixture',", "name: 'poc', experimental: true,"),
+    );
+    f.put("uncutsql.config.json", JSON.stringify({ dialect: "./experimental.mjs" }));
+    let result = f.run(["format"]);
+    assert.equal(result.status, 1);
+    assert.match(
+      result.stderr,
+      /Cannot load dialect "\.\/experimental\.mjs": the "poc" dialect is experimental/,
+    );
+    assert.match(result.stderr, /add "experimentalDialect": "poc" to the configuration/);
+    assert.match(result.stderr, /--experimental-dialect poc/);
+    assert.match(result.stderr, /#experimental-plugins/);
+
+    result = f.run(["format", "--experimental-dialect", "poc"]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, "fixture:input\n");
+
+    f.put(
+      "uncutsql.config.json",
+      JSON.stringify({ dialect: "./experimental.mjs", experimentalDialect: "other" }),
+    );
+    result = f.run(["format"]);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /experimentalDialect accepts "other", not "poc"/);
+    assert.equal(f.run(["format", "--experimental-dialect", "poc"]).status, 0);
+
+    f.put(
+      "uncutsql.config.json",
+      JSON.stringify({ dialect: "./experimental.mjs", experimentalDialect: "poc" }),
+    );
+    assert.equal(f.run(["format"]).status, 0);
+
+    // A stable dialect ignores the acceptance, whatever it names: graduation needs no edit.
+    f.put(
+      "uncutsql.config.json",
+      JSON.stringify({ dialect: "./dialect.mjs", experimentalDialect: "poc" }),
+    );
+    result = f.run(["format"]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stderr, "");
+  } finally {
+    f.close();
+  }
+});
+
+test("an experimental driver needs a name and its own acceptance, whatever its dialect (ADR 0040)", async () => {
+  const f = fixture();
+  try {
+    const driver = (fields: string) =>
+      `export const executor = {dialect:'fixture', ${fields} checkpoint() {}, apply() {}};`;
+    // Each variant has its own file: the module cache keeps the first import of a path.
+    const load = (file: string, experimental?: string) =>
+      Effect.runPromise(
+        Effect.result(
+          loadDriver({
+            directory: f.cwd,
+            specifier: `./${file}`,
+            ...(experimental === undefined ? {} : { experimental }),
+          }),
+        ),
+      );
+    f.put("unnamed.mjs", driver("experimental: true,"));
+    let result = await load("unnamed.mjs", "fixture");
+    assert.ok(Result.isFailure(result));
+    assert.match(result.failure.message, /experimental without a nonempty name/);
+
+    f.put("invalid.mjs", driver("experimental: 'yes', name: 'poc',"));
+    result = await load("invalid.mjs", "poc");
+    assert.ok(Result.isFailure(result));
+    assert.match(result.failure.message, /experimental must be a boolean/);
+
+    f.put("driver.mjs", driver("experimental: true, name: 'poc',"));
+    result = await load("driver.mjs");
+    assert.ok(Result.isFailure(result));
+    assert.match(result.failure.message, /the "poc" driver is experimental/);
+    assert.match(result.failure.message, /"experimentalDriver": "poc"/);
+    // Accepting the dialect's name does not accept the driver.
+    assert.ok(Result.isFailure(await load("driver.mjs", "fixture")));
+    assert.ok(Result.isSuccess(await load("driver.mjs", "poc")));
+
+    // The database commands load only the driver, so they check it too.
+    f.put("uncutsql.config.json", JSON.stringify({ dialect: "./bad.mjs", driver: "./driver.mjs" }));
+    const apply = f.run(["apply", "target"]);
+    assert.equal(apply.status, 1);
+    assert.match(
+      apply.stderr,
+      /Cannot load driver "\.\/driver\.mjs": the "poc" driver is experimental/,
+    );
+    assert.doesNotMatch(apply.stderr, /should not be loaded/);
+  } finally {
+    f.close();
+  }
+});
+
+test("official experimental labels match each package's declared maturity and name", async () => {
+  const source = (specifier: string) =>
+    new URL(`../../${specifier.replace("@uncutsql/", "")}/src/index.ts`, import.meta.url).href;
+  for (const plugin of officialPlugins) {
+    const { dialect } = await import(source(plugin.dialect));
+    assert.equal(dialect.experimental === true, plugin.experimental !== undefined, plugin.dialect);
+    if (plugin.experimental !== undefined) {
+      assert.equal(dialect.name, plugin.experimental, plugin.dialect);
+    }
+    for (const specifier of plugin.drivers) {
+      const { executor } = await import(source(specifier));
+      assert.equal(executor.experimental === true, plugin.experimental !== undefined, specifier);
+      if (plugin.experimental !== undefined) {
+        assert.equal(executor.name, plugin.experimental, specifier);
+      }
+    }
+  }
+});
+
+test("init asks once for experimental plugins already accepted by flag or config", () => {
+  const f = fixture();
+  try {
+    const args = [
+      "init",
+      "--dialect",
+      "@uncutsql/mysql",
+      "--driver",
+      "@uncutsql/mysql-driver",
+      "--experimental-dialect",
+      "mysql",
+    ];
+    // Only the driver is pending, so the caution names it alone.
+    let result = f.run(args, "\n\n\ny\ny\n");
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stderr, /@uncutsql\/mysql-driver is experimental/);
+    let config = JSON.parse(readFileSync(join(f.cwd, "uncutsql.config.json"), "utf8"));
+    assert.equal(config.experimentalDialect, undefined);
+    assert.equal(config.experimentalDriver, "mysql");
+
+    // Both accepted now: a rerun asks nothing.
+    result = f.run(["init", "--experimental-dialect", "mysql"], "\n\n\ny\n");
+    assert.equal(result.status, 0, result.stderr);
+    assert.doesNotMatch(result.stderr, /Use it anyway/);
+
+    // Declining cancels and writes nothing.
+    rmSync(join(f.cwd, "uncutsql.config.json"));
+    result = f.run(["init", "--dialect", "@uncutsql/duckdb"], "\n\n\n\nn\n");
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Initialization cancelled/);
+    assert.throws(() => readFileSync(join(f.cwd, "uncutsql.config.json")));
   } finally {
     f.close();
   }
@@ -338,35 +494,47 @@ test("init offers official plugins by number and accepts custom modules independ
   ] as const) {
     const f = fixture();
     try {
-      const result = f.run(["init"], ["", dialectAnswer, driverAnswer, "", "", "y", ""].join("\n"));
+      const accepted = (specifier: string | undefined) =>
+        /^@uncutsql\/(mysql|mariadb|duckdb|d1|libsql)(-driver)?$/.exec(specifier ?? "")?.[1];
+      const experimental = [accepted(dialect), accepted(driver)].some(Boolean);
+      const answers = [
+        "",
+        dialectAnswer,
+        driverAnswer,
+        "",
+        "",
+        ...(experimental ? ["y"] : []),
+        "y",
+      ];
+      const result = f.run(["init"], [...answers, ""].join("\n"));
       assert.equal(result.status, 0, result.stderr);
       assert.match(result.stderr, /1\) @uncutsql\/sqlite\n/);
       assert.match(result.stderr, /2\) @uncutsql\/postgresql\n/);
-      assert.match(result.stderr, /3\) @uncutsql\/mysql\n/);
-      assert.match(result.stderr, /4\) @uncutsql\/mariadb\n/);
-      assert.match(result.stderr, /5\) @uncutsql\/duckdb\n/);
-      assert.match(result.stderr, /6\) @uncutsql\/d1\n/);
-      assert.match(result.stderr, /7\) @uncutsql\/libsql\n/);
+      assert.match(result.stderr, /3\) @uncutsql\/mysql \(experimental\)\n/);
+      assert.match(result.stderr, /4\) @uncutsql\/mariadb \(experimental\)\n/);
+      assert.match(result.stderr, /5\) @uncutsql\/duckdb \(experimental\)\n/);
+      assert.match(result.stderr, /6\) @uncutsql\/d1 \(experimental\)\n/);
+      assert.match(result.stderr, /7\) @uncutsql\/libsql \(experimental\)\n/);
       if (dialect === "@uncutsql/postgresql") {
         assert.match(result.stderr, /1\) @uncutsql\/postgresql-driver\n/);
         assert.doesNotMatch(result.stderr, /@uncutsql\/sqlite-driver/);
       } else if (dialect === "@uncutsql/mysql") {
-        assert.match(result.stderr, /1\) @uncutsql\/mysql-driver\n/);
+        assert.match(result.stderr, /1\) @uncutsql\/mysql-driver \(experimental\)\n/);
         assert.doesNotMatch(result.stderr, /@uncutsql\/sqlite-driver|postgresql-driver/);
         assert.doesNotMatch(result.stderr, /mariadb-driver/);
       } else if (dialect === "@uncutsql/mariadb") {
-        assert.match(result.stderr, /1\) @uncutsql\/mariadb-driver\n/);
+        assert.match(result.stderr, /1\) @uncutsql\/mariadb-driver \(experimental\)\n/);
         assert.doesNotMatch(result.stderr, /sqlite-driver|postgresql-driver|mysql-driver/);
       } else if (dialect === "@uncutsql/duckdb") {
-        assert.match(result.stderr, /1\) @uncutsql\/duckdb-driver\n/);
+        assert.match(result.stderr, /1\) @uncutsql\/duckdb-driver \(experimental\)\n/);
         assert.doesNotMatch(result.stderr, /sqlite-driver|postgresql-driver|mysql-driver/);
         assert.doesNotMatch(result.stderr, /mariadb-driver/);
       } else if (dialect === "@uncutsql/d1") {
-        assert.match(result.stderr, /1\) @uncutsql\/d1-driver\n/);
+        assert.match(result.stderr, /1\) @uncutsql\/d1-driver \(experimental\)\n/);
         assert.doesNotMatch(result.stderr, /sqlite-driver|postgresql-driver|mysql-driver/);
         assert.doesNotMatch(result.stderr, /mariadb-driver|duckdb-driver/);
       } else if (dialect === "@uncutsql/libsql") {
-        assert.match(result.stderr, /1\) @uncutsql\/libsql-driver\n/);
+        assert.match(result.stderr, /1\) @uncutsql\/libsql-driver \(experimental\)\n/);
         assert.doesNotMatch(result.stderr, /sqlite-driver|postgresql-driver|mysql-driver/);
         assert.doesNotMatch(result.stderr, /mariadb-driver|duckdb-driver|d1-driver/);
       } else {
@@ -375,6 +543,9 @@ test("init offers official plugins by number and accepts custom modules independ
       const config = JSON.parse(readFileSync(join(f.cwd, "uncutsql.config.json"), "utf8"));
       assert.equal(config.dialect, dialect);
       assert.equal(config.driver, driver);
+      assert.equal(config.experimentalDialect, accepted(dialect));
+      assert.equal(config.experimentalDriver, accepted(driver));
+      assert.equal(result.stderr.includes("Use it anyway?"), experimental);
     } finally {
       f.close();
     }
