@@ -81,6 +81,10 @@ try {
     "uncutsql.config.json": JSON.stringify({ dialect: "./dialect.mjs" }),
     "users.uncut.sql": table,
   });
+  await folder("standalone-down", {
+    "uncutsql.config.json": JSON.stringify({ schema: "undo.down.sql" }),
+    "undo.down.sql": table,
+  });
   const workspace = join(directory, "uncutsql.code-workspace");
   await writeFile(
     workspace,
@@ -93,6 +97,7 @@ try {
         "loose",
         "relative",
         "no-service",
+        "standalone-down",
       ].map((path) => ({ path })),
     }),
   );

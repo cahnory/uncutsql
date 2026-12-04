@@ -94,6 +94,8 @@ workspace folder.
   resolve across them.
 - Without a configured schema, each `*.uncut.sql` file is checked on its own.
 
+The extension skips `*.down.sql` files for schema analysis, even when configured as the schema file.
+
 ## Dialects
 
 The extension uses the `dialect` from your configuration, loaded from your project's

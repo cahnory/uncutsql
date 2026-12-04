@@ -33,14 +33,14 @@ Terms used in this roadmap:
 
 ## Milestones
 
-| ID     | Depends on     | Deliverable                       | Status   |
-| ------ | -------------- | --------------------------------- | -------- |
-| UDF-01 | —              | Up and down files ADR             | ✅ Done  |
-| UDF-02 | UDF-01         | Pair checksum in core and drivers | ✅ Done  |
-| UDF-03 | UDF-02         | `generate`, `apply`, `verify`     | ⬜ To do |
-| UDF-04 | UDF-03         | `rebase` and `compact`            | ⬜ To do |
-| UDF-05 | UDF-03, UDF-04 | Documentation and examples        | ⬜ To do |
-| UDF-06 | UDF-05         | Release                           | ⬜ To do |
+| ID     | Depends on     | Deliverable                       | Status         |
+| ------ | -------------- | --------------------------------- | -------------- |
+| UDF-01 | —              | Up and down files ADR             | ✅ Done        |
+| UDF-02 | UDF-01         | Pair checksum in core and drivers | ✅ Done        |
+| UDF-03 | UDF-02         | `generate`, `apply`, `verify`     | 🟨 In progress |
+| UDF-04 | UDF-03         | `rebase` and `compact`            | ⬜ To do       |
+| UDF-05 | UDF-03, UDF-04 | Documentation and examples        | ⬜ To do       |
+| UDF-06 | UDF-05         | Release                           | ⬜ To do       |
 
 ```mermaid
 flowchart TD
@@ -53,6 +53,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class U1,U2 done
+    class U3 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -86,6 +87,7 @@ The CLI uses the [ADR pair checksum](../adr/0041-up-down-migration-files.md#chec
 
 ### UDF-03 — `generate`, `apply`, `verify`
 
+- [x] Skip standalone `.down.sql` files in `check` and the VS Code extension. The CLI checks readability and points to `verify`.
 - [ ] `generate` renders and publishes the pair (`renderMigrationFile`, `publish`), with the down file as plain SQL, and writes the lock with `formatVersion: 3` and the pair checksum as `lastMigrationSha256`. The next chain header's parent is the pair checksum.
 - [ ] Listing and validation (`migrationFiles`, `validateMigrationFiles`, `readBaseline`) follow the ADR's naming rule: a missing half, an orphan half and an interrupted publication each have their own message.
 - [ ] Reading (`readMigrationFile`, `readCompactedBaseline`, `loadRange`) reads both files, checks the pair checksum, and reads the down script from the down file. `readDownMigration`'s envelope parsing is removed.

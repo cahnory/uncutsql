@@ -169,6 +169,8 @@ All commands accept `--config`, `--dialect`, `--driver`, `--schema` and `--migra
 in, for drivers that replay in a database. Drivers that replay in memory ignore it. It has no
 configuration key, because the URL can carry credentials.
 
+`check` only checks readability for an explicit or configured `*.down.sql` file and directs you to `uncutsql verify` for the migration pair.
+
 `format` drops comments and normalizes quoting and spacing, so use it to see how UncutSQL reads
 a schema rather than to rewrite your files.
 

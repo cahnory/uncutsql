@@ -293,6 +293,20 @@ async function inactive() {
   assert.ok(!(await symbols(users))?.length, "no-service must have no Outline");
 }
 
+async function standaloneDown() {
+  const uri = vscode.Uri.joinPath(folder("standalone-down"), "undo.down.sql");
+  const doc = await vscode.workspace.openTextDocument(uri);
+  assert.ok(!(await symbols(uri))?.length, "a configured down file must have no Outline");
+  const edit = new vscode.WorkspaceEdit();
+  const offset = doc.getText().length;
+  const incomplete = "ALTER TABLE ";
+  edit.insert(uri, doc.positionAt(offset), incomplete);
+  assert.ok(await vscode.workspace.applyEdit(edit));
+  assert.deepEqual(await completionsAt(doc, offset + incomplete.length), []);
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  assert.deepEqual(uncutDiagnostics(uri), []);
+}
+
 exports.run = async () => {
   const workspaceRoot = vscode.Uri.joinPath(vscode.workspace.workspaceFile, "..");
   try {
@@ -328,6 +342,7 @@ async function checks(workspaceRoot) {
   await hasOutline("loose");
   await hasOutline("relative");
   await inactive();
+  await standaloneDown();
   await vscode.workspace.fs.writeFile(
     vscode.Uri.joinPath(workspaceRoot, "host-tests-passed"),
     new TextEncoder().encode(JSON.stringify({ loadMs })),
@@ -411,7 +426,7 @@ async function completionsAt(doc, offset) {
     doc.positionAt(offset),
   );
   const { Field, Struct } = vscode.CompletionItemKind;
-  return list.items.filter((item) => item.kind === Struct || item.kind === Field);
+  return (list?.items ?? []).filter((item) => item.kind === Struct || item.kind === Field);
 }
 
 /**
