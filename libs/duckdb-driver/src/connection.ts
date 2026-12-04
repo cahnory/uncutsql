@@ -2,10 +2,11 @@
 // here use `@duckdb/node-api` types; the entry point re-exports only `parseTarget`.
 import { realpathSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 
 import type { DuckDBConnection, DuckDBInstance } from "@duckdb/node-api";
-import { Effect } from "effect";
+import { Console, Effect } from "effect";
+
+import type { ExecutionOptions } from "@uncutsql/core";
 
 import { describeCause, DuckdbExecutionError } from "./error.ts";
 
@@ -110,10 +111,10 @@ export const verifyEngine = (
     },
   }).pipe(Effect.flatMap(checkEngine));
 
-/** How {@link openDatabase} opens a file. */
-export interface OpenOptions {
+/** How {@link openInstance} opens a file. */
+export interface OpenOptions extends ExecutionOptions {
   readonly readOnly?: boolean;
-  /** How long a refused open is retried, in milliseconds. */
+  /** For tests: fail after retrying a locked file this long, in milliseconds. Unbounded by default. */
   readonly retryFor?: number;
 }
 
@@ -121,44 +122,74 @@ export interface OpenOptions {
 const retryInterval = 50;
 const lockConflict = /Could not set lock on file/;
 
-const lockedMessage = (path: string, cause: unknown) =>
-  `Another process holds the DuckDB database ${path} (DuckDB allows one writing process); retry when it has finished: ${describeCause(cause)}`;
+const lockWaitMessage = (path: string, cause: string) =>
+  `Waiting for the DuckDB database ${path}: another process holds it (DuckDB allows one writing process): ${cause}`;
+
+const lockedMessage = (path: string, cause: string) =>
+  `Another process holds the DuckDB database ${path} (DuckDB allows one writing process): ${cause}`;
+
+/** One atomic attempt to open `path`: the instance, or the engine's lock conflict. */
+const attemptOpen = (path: string, readOnly: boolean) =>
+  Effect.tryPromise({
+    catch: (cause) => fail(`Cannot open the DuckDB database ${path}: ${describeCause(cause)}`),
+    try: async (): Promise<{ readonly instance: DuckDBInstance } | { readonly locked: string }> => {
+      const { DuckDBInstance } = await import("@duckdb/node-api");
+      try {
+        return {
+          instance: await DuckDBInstance.create(path, {
+            ...instanceOptions,
+            access_mode: readOnly ? "READ_ONLY" : "READ_WRITE",
+          }),
+        };
+      } catch (cause) {
+        const message = describeCause(cause);
+        if (!lockConflict.test(message)) {
+          throw cause;
+        }
+        return { locked: message };
+      }
+    },
+  });
 
 /**
- * Opens `path` with {@link instanceOptions} through `DuckDBInstance.create`, never `fromCache`, and
- * retries an open refused by another process's lock for up to `retryFor` milliseconds (5000).
+ * The retry loop of {@link openInstance}, for an uninterruptible region: each attempt completes, so
+ * an opened instance is never lost, and only the report and the pause run under `restore`.
+ */
+const openWith = (
+  restore: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>,
+  path: string,
+  options: OpenOptions,
+): Effect.Effect<DuckDBInstance, DuckdbExecutionError> =>
+  Effect.gen(function* () {
+    const { onLockWait = Console.error, retryFor = Number.POSITIVE_INFINITY } = options;
+    const deadline = Date.now() + retryFor;
+    let reported = false;
+    for (;;) {
+      const result = yield* attemptOpen(path, options.readOnly ?? false);
+      if ("instance" in result) {
+        return result.instance;
+      }
+      if (Date.now() >= deadline) {
+        return yield* fail(lockedMessage(path, result.locked));
+      }
+      if (!reported) {
+        reported = true;
+        yield* restore(onLockWait(lockWaitMessage(path, result.locked)));
+      }
+      yield* restore(Effect.sleep(retryInterval));
+    }
+  });
+
+/**
+ * Opens `path` with {@link instanceOptions} through `DuckDBInstance.create`, never `fromCache`.
+ * While another process's lock refuses the open, retries every 50 ms without a deadline and reports
+ * the wait once (ADR 0039). The wait is interruptible; any other failure fails at once.
  */
 export const openInstance = (
   path: string,
   options: OpenOptions = {},
 ): Effect.Effect<DuckDBInstance, DuckdbExecutionError> =>
-  Effect.tryPromise({
-    catch: (cause) =>
-      cause instanceof DuckdbExecutionError
-        ? cause
-        : fail(`Cannot open the DuckDB database ${path}: ${describeCause(cause)}`),
-    try: async () => {
-      const { DuckDBInstance } = await import("@duckdb/node-api");
-      const deadline = Date.now() + (options.retryFor ?? 5000);
-      const settings = {
-        ...instanceOptions,
-        access_mode: options.readOnly ? "READ_ONLY" : "READ_WRITE",
-      };
-      for (;;) {
-        try {
-          return await DuckDBInstance.create(path, settings);
-        } catch (cause) {
-          if (!lockConflict.test(describeCause(cause))) {
-            throw cause;
-          }
-          if (Date.now() >= deadline) {
-            throw fail(lockedMessage(path, cause));
-          }
-          await sleep(retryInterval);
-        }
-      }
-    },
-  });
+  Effect.uninterruptibleMask((restore) => openWith(restore, path, options));
 
 /**
  * Opens `path`, checks the engine, runs `body` on one connection, and closes the connection and
@@ -169,19 +200,21 @@ export const withDatabase = <A, E, R>(
   options: OpenOptions,
   body: (connection: DuckDBConnection) => Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E | DuckdbExecutionError, R> =>
-  Effect.acquireUseRelease(
-    openInstance(path, options),
-    (instance) =>
-      Effect.acquireUseRelease(
-        Effect.tryPromise({
-          catch: (cause) =>
-            fail(`Cannot connect to the DuckDB database ${path}: ${describeCause(cause)}`),
-          try: () => instance.connect(),
-        }),
-        (connection) => verifyEngine(connection).pipe(Effect.flatMap(() => body(connection))),
-        (connection) => Effect.sync(() => connection.closeSync()),
-      ),
-    (instance) => Effect.sync(() => instance.closeSync()),
+  // Not `acquireUseRelease`, whose acquire cannot be interrupted while it waits for the lock.
+  Effect.uninterruptibleMask((restore) =>
+    Effect.flatMap(openWith(restore, path, options), (instance) =>
+      restore(
+        Effect.acquireUseRelease(
+          Effect.tryPromise({
+            catch: (cause) =>
+              fail(`Cannot connect to the DuckDB database ${path}: ${describeCause(cause)}`),
+            try: () => instance.connect(),
+          }),
+          (connection) => verifyEngine(connection).pipe(Effect.flatMap(() => body(connection))),
+          (connection) => Effect.sync(() => connection.closeSync()),
+        ),
+      ).pipe(Effect.ensuring(Effect.sync(() => instance.closeSync()))),
+    ),
   );
 
 // The tail of the operations queued on each real path. It holds no configuration, and different
@@ -202,13 +235,25 @@ export const serialize = <A, E, R>(
     const current = new Promise<void>((resolve) => (release = resolve));
     const tail = previous.then(() => current);
     running.set(path, tail);
+    const forget = () => {
+      if (running.get(path) === tail) {
+        running.delete(path);
+      }
+    };
+    let turn = false;
     return Effect.promise(() => previous).pipe(
-      Effect.flatMap(() => effect),
+      Effect.flatMap(() => {
+        turn = true;
+        return effect;
+      }),
       Effect.ensuring(
         Effect.sync(() => {
           release();
-          if (running.get(path) === tail) {
-            running.delete(path);
+          // An operation interrupted before its turn leaves the earlier ones queued.
+          if (turn) {
+            forget();
+          } else {
+            void tail.then(forget);
           }
         }),
       ),

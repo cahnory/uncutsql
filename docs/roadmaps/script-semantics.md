@@ -49,7 +49,7 @@ Terms used in this roadmap:
 | SCR-12 | SCR-08, SCR-11, SCR-13, SCR-15         | Release                             | 🟡 In progress |
 | SCR-13 | SCR-09                                 | Externals at up and down            | ✅ Done        |
 | SCR-14 | SCR-05                                 | Externals in static replay (design) | ✅ Done        |
-| SCR-15 | —                                      | Waiting for the migration lock      | 🟡 In progress |
+| SCR-15 | —                                      | Waiting for the migration lock      | ✅ Done        |
 
 ```mermaid
 flowchart TD
@@ -77,8 +77,8 @@ flowchart TD
     S15[SCR-15 Migration lock wait] --> S12
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class S1,S2,S3,S4,S5,S6,S7,S8,S9,S10,S11,S13,S14 done
-    class S12,S15 active
+    class S1,S2,S3,S4,S5,S6,S7,S8,S9,S10,S11,S13,S14,S15 done
+    class S12 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -313,9 +313,8 @@ A run that finds the migration lock held gives up after 5 s with "retry when it 
   - Done: [ADR 0039](../adr/0039-migration-lock-wait.md) Decisions 1–3.
 - [x] Decide, in the same ADR: whether an optional bound on the wait is offered (CLI option or target parameter) and its message when reached; how a waiting run reports progress in the CLI and in the VS Code extension; and the implementation slices.
   - Done: no bound, a driver callback printed once by the CLI, nothing in the extension ([ADR 0039](../adr/0039-migration-lock-wait.md) Decisions 4–5); slices SCR-15-2 to SCR-15-5 in Decision 6.
-- [ ] Implement it in `libs/postgresql-driver`, `libs/mysql-driver` (MySQL and MariaDB) and `libs/duckdb-driver` as the ADR decides, and document it in `libs/cli/README.md`.
-  - PostgreSQL done (SCR-15-3, [notes](../../libs/postgresql-driver/DEVELOPMENT.md#locking-adr-0030-decision-4-amended-by-adr-0039)).
-  - MySQL and MariaDB done (SCR-15-4, [MySQL notes](../../libs/mysql-driver/DEVELOPMENT.md#locking-adr-0010-the-lock-amended-by-adr-0039), [MariaDB notes](../../libs/mariadb-driver/DEVELOPMENT.md#waiting-for-the-migration-lock-adr-0039)).
+- [x] Implement it in `libs/postgresql-driver`, `libs/mysql-driver` (MySQL and MariaDB) and `libs/duckdb-driver` as the ADR decides, and document it in `libs/cli/README.md`.
+  - Done: SCR-15-2 (core and CLI), SCR-15-3 ([PostgreSQL](../../libs/postgresql-driver/DEVELOPMENT.md#locking-adr-0030-decision-4-amended-by-adr-0039)), SCR-15-4 ([MySQL](../../libs/mysql-driver/DEVELOPMENT.md#locking-adr-0010-the-lock-amended-by-adr-0039), [MariaDB](../../libs/mariadb-driver/DEVELOPMENT.md#waiting-for-the-migration-lock-adr-0039)) and SCR-15-5 ([DuckDB](../../libs/duckdb-driver/DEVELOPMENT.md#waiting-for-the-file-adr-0014-one-writer-per-file-amended-by-adr-0039), CLI README).
 
 **Acceptance:** `pnpm check` passes. Native tests, for PostgreSQL, MySQL, MariaDB and DuckDB: two concurrent applies both succeed, the second finding every migration applied, even when the first holds the lock longer than 5 s; a run waits on a lock held by another session and proceeds once it is released; a table-lock wait still fails after its bound. The concurrent-apply tests of `libs/mysql-driver` and `libs/mariadb-driver` go back to requiring both runs to succeed.
 

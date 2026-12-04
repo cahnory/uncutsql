@@ -52,7 +52,8 @@ previous snapshot (rollback), the history row, `COMMIT` and a read-back of the t
   `temp` fails with "Migration left temporary tables behind".
 - `readCheckpoint` waits for the path's turn, returns `{ id: 0, sha256: null }` for a missing
   file without opening it, and otherwise opens read-only and never creates the table.
-- `RunOptions` (`open`, `trace`) is for tests: `trace` receives every sent statement.
+- The executor sets only `RunOptions.open.onLockWait`. `retryFor` and `trace` (every sent
+  statement) are for tests.
 
 ## Connection (`src/connection.ts`)
 
@@ -62,12 +63,27 @@ previous snapshot (rollback), the history row, `COMMIT` and a read-back of the t
   `false`, `enable_external_access` to `false` and `preserve_identifier_case` to `preserve_case`.
   `verifyEngine` reads them back from `duckdb_settings()` with `enable_legacy_parser` and
   `version()`; `checkEngine` fails with "@uncutsql/duckdb targets DuckDB 2.0.1 (<detail>)".
-- `openInstance` uses `DuckDBInstance.create`, never `fromCache`. Only a "Could not set lock on
-  file" error is retried, every 50 ms for `retryFor` ms (5000); other errors fail at once with
-  "Cannot open the DuckDB database <path>: <engine message>". `withDatabase` opens, connects,
-  verifies the engine, runs the body and closes both.
+- `openInstance` uses `DuckDBInstance.create`, never `fromCache`. `withDatabase` opens,
+  connects, verifies the engine, runs the body and closes both.
 - `serialize(path, effect)` queues operations per real path in a module map that holds only
-  promise tails and is emptied when a path's queue drains.
+  promise tails and is emptied when a path's queue drains. An operation interrupted before its
+  turn does not release the earlier ones' entry.
+
+### Waiting for the file (ADR 0014 "One writer per file", amended by ADR 0039)
+
+- The file lock is the migration lock. Only a "Could not set lock on file" error is retried, every
+  50 ms without a deadline, for `checkpoint` (a read-only open) and for a run; other errors fail
+  at once with "Cannot open the DuckDB database <path>: <engine message>".
+- Each attempt is uninterruptible, so an opened instance is never lost; the report and the pause
+  are interruptible. `withDatabase` therefore does not open through `acquireUseRelease`.
+- The first refused attempt calls `ExecutionOptions.onLockWait`, or `Console.error`, with
+  "Waiting for the DuckDB database <path>: another process holds it (DuckDB allows one writing
+  process): <engine message>". A call queued by `serialize` reports only if the file is still
+  locked at its turn.
+- `OpenOptions.retryFor` is for tests, unbounded by default; reaching it fails with "Another
+  process holds the DuckDB database <path> (DuckDB allows one writing process): <engine
+  message>".
+- Changed behavior: runs no longer fail after 5 s with "…; retry when it has finished: …".
 
 ## Script protocol (`src/script.ts`)
 
@@ -102,7 +118,8 @@ and skip `main.__uncutsql_migrations` with its constraints and indexes. Neither 
 - `tests/measure.ts` is run by hand: `node tests/measure.ts inspect [runs]` and
   `node tests/measure.ts spill <rows> <memory_limit> [threads]`.
 - `tests/native.test.ts` uses `withTarget` from `@uncutsql/duckdb/native-testing` and skips under
-  `UNCUTSQL_DUCKDB=off`. The lock tests hold the file from a child process. It runs
+  `UNCUTSQL_DUCKDB=off`. The lock tests hold the file from a child process, three of them for
+  6 s (beyond the former bound), including two applies from two processes. It runs
   `migrationConformance("DuckDB", …)` and the ADR 0014 Decision 8 driver list: history creation
   and validation, apply, no-op, rollback, drift, the untracked refusal, a failing statement (with
   the `trace` of sent statements), the drop guard, a child holding the file, concurrent applies,

@@ -3,11 +3,11 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { Effect } from "effect";
+import { Effect, Exit } from "effect";
 
 import { migrationConformance } from "@uncutsql/conformance";
 import type { NativeTargets } from "@uncutsql/conformance";
@@ -38,6 +38,7 @@ import { catalogFingerprint } from "../src/catalog.ts";
 import {
   instanceOptions,
   openInstance,
+  queuedPaths,
   serialize,
   supportedVersion,
   withDatabase,
@@ -67,7 +68,7 @@ setTimeout(() => { instance.closeSync(); process.exit(0); }, Number(process.argv
 const holdFromChild = async (
   path: string,
   holdMs: number,
-): Promise<{ readonly exited: Promise<void> }> => {
+): Promise<{ readonly exited: Promise<void>; readonly release: () => Promise<void> }> => {
   const child = spawn(
     process.execPath,
     [
@@ -88,7 +89,32 @@ const holdFromChild = async (
     child.stdout.on("data", (chunk) => String(chunk).includes("ready") && resolve());
     child.on("exit", () => reject(new Error(`the child process did not open ${path}: ${stderr}`)));
   });
-  return { exited };
+  const release = () => {
+    child.kill("SIGKILL");
+    return exited;
+  };
+  return { exited, release };
+};
+
+const escaped = (text: string) => text.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** The whole wait report for `path`, with the engine's lock conflict. */
+const waitReport = (path: string) =>
+  new RegExp(
+    `^Waiting for the DuckDB database ${escaped(path)}: another process holds it \\(DuckDB allows one writing process\\): IO Error: Could not set lock on file [\\s\\S]*\\(PID \\d+\\)`,
+  );
+
+/** Records the wait reports of one call. */
+const recorder = () => {
+  const reports: string[] = [];
+  let first!: () => void;
+  const reported = new Promise<void>((resolve) => (first = resolve));
+  const onLockWait = (message: string) =>
+    Effect.sync(() => {
+      reports.push(message);
+      first();
+    });
+  return { onLockWait, reported, reports };
 };
 
 const settings = (path: string) =>
@@ -121,30 +147,44 @@ native(
   },
 );
 
-native("a missing directory fails with the path and the engine's message", async () => {
-  await withTarget(async (path) => {
-    const missing = join(path, "..", "none", "app.duckdb");
-    const error = await Effect.runPromise(Effect.flip(openInstance(missing)));
-    assert.match(error.message, /^Cannot open the DuckDB database .*none\/app\.duckdb: .+/);
-  });
-});
+// Without a deadline, retrying one of these failures would run into the test timeout.
+test(
+  "an open that fails for another reason fails at once, without a wait report",
+  { skip: engine.skip, timeout: 4000 },
+  async () => {
+    await withTarget(async (path) => {
+      const missing = join(path, "..", "none", "app.duckdb");
+      const garbage = join(path, "..", "garbage.duckdb");
+      writeFileSync(garbage, "not a database ".repeat(1000));
+      for (const target of [missing, garbage]) {
+        const { onLockWait, reports } = recorder();
+        const error = await Effect.runPromise(
+          Effect.flip(openInstance(target, { onLockWait })),
+          // Interrupts a wrong retry loop when the test times out.
+          { signal: AbortSignal.timeout(3000) },
+        );
+        assert.match(error.message, /^Cannot open the DuckDB database .*\.duckdb: .+/);
+        assert.deepEqual(reports, []);
+      }
+    });
+  },
+);
 
-native("another process's lock is retried, then reported with the engine's message", async () => {
+native("a bounded open, for tests, fails with the engine's message", async () => {
   await withTarget(async (path) => {
-    const { exited } = await holdFromChild(path, 1500);
-    const error = await Effect.runPromise(Effect.flip(openInstance(path, { retryFor: 200 })));
+    const { release } = await holdFromChild(path, 30_000);
+    const { onLockWait, reports } = recorder();
+    const error = await Effect.runPromise(
+      Effect.flip(openInstance(path, { onLockWait, retryFor: 200 })),
+    );
     assert.match(
       error.message,
       new RegExp(
-        `^Another process holds the DuckDB database ${path.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\(DuckDB allows one writing process\\); retry when it has finished: IO Error: Could not set lock on file .*\\(PID \\d+\\)`,
+        `^Another process holds the DuckDB database ${escaped(path)} \\(DuckDB allows one writing process\\): IO Error: Could not set lock on file `,
       ),
     );
-    // The default 5-second retry outlasts the child's remaining hold.
-    const started = Date.now();
-    const instance = await Effect.runPromise(openInstance(path));
-    instance.closeSync();
-    assert.ok(Date.now() - started > 100, "the open waited for the child to release the lock");
-    await exited;
+    assert.equal(reports.length, 1);
+    await release();
   });
 });
 
@@ -601,17 +641,122 @@ native("the drop guard refuses a nonempty table and nothing is applied", async (
   });
 });
 
-native("a child process holding the file makes apply fail after the retry", async () => {
+/** Longer than the 5 s after which a run used to give up. */
+const longHold = 6000;
+
+native("checkpoint waits for a child process holding the file and reports once", async () => {
+  await withTarget(async (path) => {
+    const { exited } = await holdFromChild(path, longHold);
+    const { onLockWait, reports } = recorder();
+    const started = Date.now();
+    assert.deepEqual(await Effect.runPromise(executor.checkpoint(path, { onLockWait })), {
+      id: 0,
+      sha256: null,
+    });
+    assert.ok(Date.now() - started > 5000, "the checkpoint outlasted the former bound");
+    assert.equal(reports.length, 1);
+    assert.match(reports[0]!, waitReport(path));
+    await exited;
+  });
+});
+
+native("apply waits for a child process holding the file and reports once", async () => {
   const { files, models } = migrationFiles(steps.slice(0, 1));
   await withTarget(async (path) => {
-    const { exited } = await holdFromChild(path, 1500);
-    const error = await applyFailure(path, files, models[1]!, { open: { retryFor: 200 } });
-    assert.match(
-      error.message,
-      /^Another process holds the DuckDB database .* \(DuckDB allows one writing process\); retry when it has finished: /,
+    const { exited } = await holdFromChild(path, longHold);
+    const { onLockWait, reports } = recorder();
+    const started = Date.now();
+    const result = await Effect.runPromise(
+      executor.apply(path, files, models[1]!, verify, undefined, { onLockWait }),
     );
+    assert.ok(Date.now() - started > 5000, "the apply outlasted the former bound");
+    assert.deepEqual(result, { appliedIds: [1], lastAppliedId: 1 });
+    assert.equal(reports.length, 1);
+    assert.match(reports[0]!, waitReport(path));
     await exited;
-    assert.deepEqual(await apply(path, files, models[1]!), { appliedIds: [1], lastAppliedId: 1 });
+  });
+});
+
+native("an interrupted waiting run applies nothing and leaves the queue usable", async () => {
+  const { files, models } = migrationFiles(steps.slice(0, 1));
+  await withTarget(async (path) => {
+    const { release } = await holdFromChild(path, 30_000);
+    const { onLockWait, reported } = recorder();
+    const controller = new AbortController();
+    const waiting = Effect.runPromiseExit(
+      executor.apply(path, files, models[1]!, verify, undefined, { onLockWait }),
+      { signal: controller.signal },
+    );
+    await reported;
+    // A run queued behind the waiting one is interrupted before its turn.
+    const queued = new AbortController();
+    const behind = Effect.runPromiseExit(executor.apply(path, files, models[1]!, verify), {
+      signal: queued.signal,
+    });
+    queued.abort();
+    assert.ok(Exit.hasInterrupts(await behind));
+    assert.equal(queuedPaths(), 1);
+    controller.abort();
+    assert.ok(Exit.hasInterrupts(await waiting));
+    await release();
+    // Anything still retrying would open the released file within this pause.
+    await new Promise((done) => setTimeout(done, 200));
+    assert.equal(await tableExists(path, "__uncutsql_migrations"), false);
+    assert.equal(await tableExists(path, "t"), false);
+    assert.equal(queuedPaths(), 0);
+  });
+});
+
+// Applies the files given as JSON from another process, with the default report on stderr.
+const applyScript = `const { Effect } = await import(process.argv[1]);
+const { executor } = await import(process.argv[2]);
+const { desired, files } = JSON.parse(process.argv[4]);
+const result = await Effect.runPromise(
+  executor.apply(process.argv[3], files, desired, () => Effect.void),
+);
+console.log(JSON.stringify(result));`;
+
+native("two concurrent applies from two processes both succeed", async () => {
+  const { files, models } = migrationFiles(steps);
+  await withTarget(async (path) => {
+    let stdout = "";
+    let stderr = "";
+    let exited: Promise<number | null> | undefined;
+    // Holds the file in the first run's first transaction while the second process starts.
+    const slowVerify = (actual: DatabaseSchema, expected: DatabaseSchema, stage: string) =>
+      Effect.gen(function* () {
+        if (exited === undefined) {
+          const child = spawn(
+            process.execPath,
+            [
+              "--input-type=module",
+              "-e",
+              applyScript,
+              import.meta.resolve("effect"),
+              import.meta.resolve("../src/index.ts"),
+              path,
+              JSON.stringify({ desired: models[3], files }),
+            ],
+            { stdio: ["ignore", "pipe", "pipe"] },
+          );
+          child.stdout.on("data", (chunk) => (stdout += String(chunk)));
+          child.stderr.on("data", (chunk) => (stderr += String(chunk)));
+          exited = new Promise((resolve) => child.on("close", resolve));
+          yield* Effect.sleep(longHold);
+          assert.equal(stdout, "", "the second run is still waiting");
+        }
+        yield* verify(actual, expected, stage);
+      });
+    const first = await Effect.runPromise(applyMigrations(path, files, models[3]!, slowVerify));
+    assert.deepEqual(first, { appliedIds: [1, 2, 3], lastAppliedId: 3 });
+    assert.equal(await exited, 0, stderr);
+    assert.deepEqual(JSON.parse(stdout), { appliedIds: [], lastAppliedId: 3 });
+    assert.match(stderr.trim(), waitReport(path));
+    assert.equal(stderr.match(/Waiting for the DuckDB database/g)?.length, 1);
+    assert.deepEqual(
+      (await historyRows(path)).map((row) => row["id"]),
+      [1, 2, 3],
+    );
   });
 });
 

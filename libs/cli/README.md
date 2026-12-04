@@ -187,6 +187,25 @@ the cause and run `apply` again. MySQL commits each DDL statement, so its driver
 progress and resumes at the failed statement; see the
 [MySQL driver](../mysql-driver/README.md#when-a-migration-fails).
 
+### Waiting for the migration lock
+
+With PostgreSQL, MySQL, MariaDB and DuckDB, `apply`, `up` and `down` wait until the migration lock
+is released, then continue: a second `apply` finds the first one's migrations applied. The command
+says once, on stderr, what it is waiting for (the driver's message, which names the database),
+followed by `Nothing is applied while waiting; press Ctrl-C to stop.`
+
+| Engine     | The command waits for                                                                 |
+| ---------- | ------------------------------------------------------------------------------------- |
+| PostgreSQL | Another `uncutsql` run on the database, or a statement of an interrupted run.         |
+| MySQL      | Another `uncutsql` run on the database, or a statement of an interrupted run.         |
+| MariaDB    | Another `uncutsql` run on the database, or a statement of an interrupted run.         |
+| DuckDB     | Any process that holds the database file, an application that keeps it open included. |
+
+The wait has no time limit. To stop it, press Ctrl-C; to bound a run, use your CI job's timeout.
+PostgreSQL's `lock_timeout` and MySQL's and MariaDB's `lock_wait_timeout` do not bound this wait,
+only the waits for table locks. PostgreSQL `adopt` does not wait without limit: it fails after
+your `lock_timeout`, or five seconds.
+
 ## Confirm external objects
 
 [`DECLARE EXTERNAL`](../postgresql/README.md#objects-that-another-tool-owns) states what another
