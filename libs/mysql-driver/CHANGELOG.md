@@ -1,5 +1,24 @@
 # @uncutsql/mysql-driver
 
+## 0.3.0
+
+### Minor Changes
+
+- a22d4c2: **Breaking:** `apply` and `rollback` now wait for the migration lock until the run holding it releases it (`GET_LOCK` without a timeout), instead of failing after 5 s with "retry when it has finished", so concurrent applies both succeed. The first time they wait, they say on stderr which database they are waiting for, or call `ExecutionOptions.onLockWait` when it is given; a waiting run applies nothing until it gets the lock. Table-lock waits (`lock_wait_timeout`) keep their bound.
+
+  Breaking: a hand-written `MysqlDriverProfile` must now provide `lock` (`MysqlLockRules`, exported from `@uncutsql/mysql-driver`).
+
+### Patch Changes
+
+- Updated dependencies [d933ebf]
+- Updated dependencies [6d49b58]
+- Updated dependencies [c6ee8c6]
+- Updated dependencies [24f2a7e]
+- Updated dependencies [c6ee8c6]
+- Updated dependencies [74a41cc]
+  - @uncutsql/core@0.5.0
+  - @uncutsql/mysql@0.4.0
+
 ## 0.2.1
 
 ### Patch Changes

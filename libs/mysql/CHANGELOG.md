@@ -1,5 +1,22 @@
 # @uncutsql/mysql
 
+## 0.4.0
+
+### Minor Changes
+
+- c6ee8c6: **Breaking:** Schema files accept `ALTER DATABASE`, `DROP DATABASE`, `DROP TABLE`, `DROP VIEW`, `RENAME TABLE` and the column, key and constraint actions of `ALTER TABLE`, applied in order; MariaDB also accepts `ALTER TABLE … DROP CONSTRAINT` for a table `CHECK`. This covers what `uncutsql generate` writes. Other statements are not supported yet.
+
+  Breaking: the `Statement`, grammar and member types gain members, `ModelProfile` has new required fields, and some error messages changed.
+
+### Patch Changes
+
+- Updated dependencies [d933ebf]
+- Updated dependencies [6d49b58]
+- Updated dependencies [c6ee8c6]
+- Updated dependencies [24f2a7e]
+- Updated dependencies [74a41cc]
+  - @uncutsql/core@0.5.0
+
 ## 0.3.0
 
 ### Minor Changes

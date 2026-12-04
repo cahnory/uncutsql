@@ -1,5 +1,30 @@
 # @uncutsql/libsql
 
+## 0.2.0
+
+### Minor Changes
+
+- c6ee8c6: New optional `Dialect.editStatements` skips or retargets statements of a script and keeps the rest of the text; SQLite, D1, libSQL and PostgreSQL implement it. A refused edit fails with `StatementEditError`. `DiffDiagnostic.missing` names the missing object when `table` and `column` do not.
+- c55b0b8: The language service reports statements that cannot apply in order at their position, and completion, go to definition and rename follow `ALTER TABLE` and `DROP` inside a file.
+- c6ee8c6: **Breaking:** Schema files accept `DROP TABLE | INDEX | VIEW | TRIGGER`, `ALTER TABLE … RENAME TO` and `ADD [COLUMN]`, and `INSERT [OR ROLLBACK] INTO … SELECT`, `UPDATE` and `SELECT`, whose names are checked and which change nothing. This covers what `uncutsql generate` writes. `IF NOT EXISTS` has no effect over an equal object and is refused over a different one.
+
+  Breaking: the `Statement` union gains members. In `@uncutsql/libsql`, each schema rule applies to the schema as it stands after the statement, and `libsqlDiagnostics` is now a `SqliteStatementRule`.
+
+- ce61aaa: **Breaking:** SQLite, D1 and libSQL apply schema statements in the order they are written: the table of a `CREATE INDEX` and the table or view of a `CREATE TRIGGER` must be declared earlier (in a schema directory, in the same file or one that sorts before it). Diagnostics locate the failing statement. `BEGIN`, `BEGIN IMMEDIATE`, `COMMIT` and `PRAGMA foreign_keys=ON|OFF` are accepted and have no effect; other statements are reported as not supported yet.
+
+### Patch Changes
+
+- Updated dependencies [d933ebf]
+- Updated dependencies [6d49b58]
+- Updated dependencies [c6ee8c6]
+- Updated dependencies [24f2a7e]
+- Updated dependencies [74a41cc]
+- Updated dependencies [c55b0b8]
+- Updated dependencies [c6ee8c6]
+- Updated dependencies [ce61aaa]
+  - @uncutsql/core@0.5.0
+  - @uncutsql/sqlite@0.4.0
+
 ## 0.1.3
 
 ### Patch Changes

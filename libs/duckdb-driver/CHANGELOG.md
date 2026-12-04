@@ -1,5 +1,22 @@
 # @uncutsql/duckdb-driver
 
+## 0.2.0
+
+### Minor Changes
+
+- db1f61a: `checkpoint`, `apply` and `rollback` now wait for the database file lock with no deadline, instead of failing after 5 s with "retry when it has finished". They report the wait once, on stderr or through `ExecutionOptions.onLockWait` when it is given. Any other failure to open the file still fails at once.
+
+### Patch Changes
+
+- Updated dependencies [d933ebf]
+- Updated dependencies [6d49b58]
+- Updated dependencies [c6ee8c6]
+- Updated dependencies [c6ee8c6]
+- Updated dependencies [24f2a7e]
+- Updated dependencies [74a41cc]
+  - @uncutsql/core@0.5.0
+  - @uncutsql/duckdb@0.3.0
+
 ## 0.1.3
 
 ### Patch Changes
