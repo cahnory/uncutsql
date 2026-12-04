@@ -1,5 +1,11 @@
 # @uncutsql/core
 
+## 0.7.0
+
+### Minor Changes
+
+- 589548c: `Dialect` and `MigrationExecutor` accept an optional `experimental` flag, and `MigrationExecutor` an optional `name`, required when `experimental` is set. A plugin that sets the flag is loaded by the CLI only once the project accepts it by name (`experimentalDialect` or `experimentalDriver`). Existing plugins are unaffected.
+
 ## 0.6.0
 
 ### Minor Changes
