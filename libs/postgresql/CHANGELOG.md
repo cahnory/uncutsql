@@ -1,5 +1,27 @@
 # @uncutsql/postgresql
 
+## 0.4.0
+
+### Minor Changes
+
+- c6ee8c6: New optional `Dialect.editStatements` skips or retargets statements of a script and keeps the rest of the text; SQLite, D1, libSQL and PostgreSQL implement it. A refused edit fails with `StatementEditError`. `DiffDiagnostic.missing` names the missing object when `table` and `column` do not.
+- 24f2a7e: `Dialect.toDatabaseSchema` accepts `options.onExternalUse`, which reports what references resolved against externals when `Dialect.supportsExternals` is true (PostgreSQL). `MigrationSource` and its down SQL accept `externals`, what that SQL relies on.
+- 043ff3e: The language service reports statements that cannot apply in order at their position, and completion, go to definition and rename follow `ALTER TABLE`, `ALTER TYPE` and `DROP` inside a file.
+- c6ee8c6: **Breaking:** Schema files accept the statements `uncutsql generate` writes, applied in order: `DROP` of tables, indexes, views, materialized views, triggers, types, sequences, functions, schemas and extensions; more `ALTER TABLE`, `ALTER TYPE`, `ALTER SEQUENCE` and `ALTER EXTENSION` actions; `COMMENT ON … IS NULL`; `BEGIN`, `COMMIT`, `LOCK TABLE`, `INSERT INTO … SELECT` and temporary tables. See the README for the forms and their limits.
+
+  Breaking: `ALTER TABLE … SET DEFAULT` replaces an existing default and a second `COMMENT ON` replaces the first, instead of failing (`DuplicateDefault` and `DuplicateComment` are gone). Some error codes and messages changed. The `Statement` union and the grammar's member types gain members, and `AlterType` and `AlterSequence` are now unions.
+
+- 74a41cc: `Dialect.toDatabaseSchema` accepts `options.externals`, which seeds the structure with externals declared elsewhere when `Dialect.supportsExternals` is true (PostgreSQL). `changedExternals` lists the externals that are new or changed between two sets.
+
+### Patch Changes
+
+- Updated dependencies [d933ebf]
+- Updated dependencies [6d49b58]
+- Updated dependencies [c6ee8c6]
+- Updated dependencies [24f2a7e]
+- Updated dependencies [74a41cc]
+  - @uncutsql/core@0.5.0
+
 ## 0.3.0
 
 ### Minor Changes

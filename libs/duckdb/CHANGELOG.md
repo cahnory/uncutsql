@@ -1,5 +1,22 @@
 # @uncutsql/duckdb
 
+## 0.3.0
+
+### Minor Changes
+
+- c6ee8c6: **Breaking:** Schema files accept `ALTER TABLE`, `DROP SCHEMA | TABLE | VIEW | INDEX`, `BEGIN`, `COMMIT` and the statements of a table rebuild and of a drop guard, applied in order. This covers what `uncutsql generate` writes. Other statements are not supported yet.
+
+  Breaking: the `Statement` and member types gain members, some error messages changed, and errors that only followed from a failed statement are no longer reported.
+
+### Patch Changes
+
+- Updated dependencies [d933ebf]
+- Updated dependencies [6d49b58]
+- Updated dependencies [c6ee8c6]
+- Updated dependencies [24f2a7e]
+- Updated dependencies [74a41cc]
+  - @uncutsql/core@0.5.0
+
 ## 0.2.0
 
 ### Minor Changes

@@ -1,5 +1,24 @@
 # @uncutsql/postgresql-driver
 
+## 0.4.0
+
+### Minor Changes
+
+- c3d5e46: **Breaking:** `apply` and rollback check external objects before running anything, and report which migrations need each incompatible part. A rollback now fails when an external of its `down.externals` is incompatible.
+- db1f61a: `apply` and `down` now wait for the migration lock until the run holding it releases it, instead of failing after 5 s with "retry when it has finished". The first time they wait, they say on stderr which database they are waiting for, or call `ExecutionOptions.onLockWait` when it is given. The target's `lock_timeout` no longer bounds this wait, but still bounds table-lock waits. `adopt` is unchanged.
+
+### Patch Changes
+
+- Updated dependencies [d933ebf]
+- Updated dependencies [6d49b58]
+- Updated dependencies [c6ee8c6]
+- Updated dependencies [24f2a7e]
+- Updated dependencies [043ff3e]
+- Updated dependencies [c6ee8c6]
+- Updated dependencies [74a41cc]
+  - @uncutsql/core@0.5.0
+  - @uncutsql/postgresql@0.4.0
+
 ## 0.3.0
 
 ### Minor Changes

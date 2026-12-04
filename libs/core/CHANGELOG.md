@@ -1,5 +1,15 @@
 # @uncutsql/core
 
+## 0.5.0
+
+### Minor Changes
+
+- d933ebf: `diffStructures` compares two schema models after a dialect's optional `Dialect.normalizeSchema`. `DiffDiagnostic` has optional `statement` and `document` indexes that dialects set to locate a failing statement.
+- 6d49b58: `ExecutionOptions.onLockWait` lets a driver report that it is waiting for the migration lock. `MigrationExecutor.checkpoint`, `apply` and `rollback` take the options as a last optional parameter.
+- c6ee8c6: New optional `Dialect.editStatements` skips or retargets statements of a script and keeps the rest of the text; SQLite, D1, libSQL and PostgreSQL implement it. A refused edit fails with `StatementEditError`. `DiffDiagnostic.missing` names the missing object when `table` and `column` do not.
+- 24f2a7e: `Dialect.toDatabaseSchema` accepts `options.onExternalUse`, which reports what references resolved against externals when `Dialect.supportsExternals` is true (PostgreSQL). `MigrationSource` and its down SQL accept `externals`, what that SQL relies on.
+- 74a41cc: `Dialect.toDatabaseSchema` accepts `options.externals`, which seeds the structure with externals declared elsewhere when `Dialect.supportsExternals` is true (PostgreSQL). `changedExternals` lists the externals that are new or changed between two sets.
+
 ## 0.4.0
 
 ### Minor Changes

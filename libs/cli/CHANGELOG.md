@@ -1,5 +1,29 @@
 # @uncutsql/cli
 
+## 0.5.0
+
+### Minor Changes
+
+- ca2ce2a: **Breaking:** `apply`, `up` and `down` tell the driver which externals each migration, or down script, relies on, so that it can check them before running anything.
+
+  Breaking: they now need a dialect when the lock declares externals; `applyGenerated` takes it as `options.dialect`.
+
+- 6d49b58: `apply`, `up` and `down` print on stderr, once, that the driver is waiting for the migration lock, when the driver reports it; `applyGenerated` takes `options.onLockWait`. They no longer hold the migration directory lock while reading the database checkpoint, so `generate` is not blocked meanwhile.
+- e40f787: **Breaking:** `uncutsql generate` writes a new or changed `DECLARE EXTERNAL` into the lock only after confirmation, given by `--confirm-externals` or by answering "Do they match the database?" under `--interactive`. Otherwise it lists the externals and writes nothing. `extract` notes when the extracted schema declares externals. Breaking: `generateMigration` takes a `confirmExternals` callback (type `ConfirmExternals`, exported from the package API), and it fails with `GenerationError` when externals are new or changed and the callback is missing or returns `false`. `--confirm-externals` is a new flag.
+- c6ee8c6: New `uncutsql rebase --onto <directory>` moves a branch's migrations on top of another chain when both generated the same numbers. Statements that no longer apply are answered with rebase decisions (`skip`, `retarget`, `regenerate`), interactively or in a decision file (`@uncutsql/cli/schemas/rebase.schema.json`). The API exports `rebaseGenerated`.
+- 49c202d: **Breaking:** `uncutsql verify` replays the migrations statically and compares the resulting schema with the lock. A statement that is not supported yet gives a warning.
+
+  Breaking: `verify` now needs a dialect. `verifyGenerated` takes the dialect and the parsed schema files, and returns `{ count, warning? }`.
+
+### Patch Changes
+
+- Updated dependencies [d933ebf]
+- Updated dependencies [6d49b58]
+- Updated dependencies [c6ee8c6]
+- Updated dependencies [24f2a7e]
+- Updated dependencies [74a41cc]
+  - @uncutsql/core@0.5.0
+
 ## 0.4.0
 
 ### Minor Changes
