@@ -31,12 +31,13 @@ npm install --save-dev @uncutsql/cli @uncutsql/sqlite @uncutsql/sqlite-driver
 npm install --save-dev @uncutsql/cli @uncutsql/postgresql @uncutsql/postgresql-driver
 ```
 
-For PostgreSQL use `@uncutsql/postgresql` and `@uncutsql/postgresql-driver`; for MySQL,
-`@uncutsql/mysql` and `@uncutsql/mysql-driver`; for MariaDB, `@uncutsql/mariadb` and
-`@uncutsql/mariadb-driver`; for DuckDB, `@uncutsql/duckdb` and `@uncutsql/duckdb-driver`; for
-Cloudflare D1, `@uncutsql/d1` and `@uncutsql/d1-driver`; for libSQL, `@uncutsql/libsql` and
-`@uncutsql/libsql-driver`. The driver is only needed by the commands that
-open a database (`apply`, `up`, `down`, `adopt`, `extract`, `compact`).
+The driver is only needed by the commands that open a database
+(`apply`, `up`, `down`, `adopt`, `extract`, `compact`).
+
+Experimental dialects also exist for MySQL, MariaDB, DuckDB, Cloudflare D1 and libSQL
+(`@uncutsql/mysql`, `@uncutsql/mariadb`, `@uncutsql/duckdb`, `@uncutsql/d1`, `@uncutsql/libsql`
+and their `-driver` packages). They are proofs of concept, not actively developed: see
+[Experimental dialects](../../README.md#experimental-dialects).
 
 Then set up the project:
 

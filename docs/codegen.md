@@ -119,6 +119,10 @@ node-postgres returns `bigint` (`int8`) as a string, so use `integer` keys with 
 
 ## MySQL
 
+> [!CAUTION]
+> MySQL is an [experimental dialect](../README.md#experimental-dialects): a proof of concept, not
+> actively developed.
+
 Set `"dialect": "@uncutsql/mysql"` to generate from a MySQL 8.4 schema. The mapper and generators are the same. For `mysql2` defaults, which read `TINYINT(1)` as a number and `DECIMAL` as a string, add these `types.byKind` entries to the mapper's `options`:
 
 ```json
@@ -137,6 +141,10 @@ Set `"dialect": "@uncutsql/mysql"` to generate from a MySQL 8.4 schema. The mapp
 Use `"boolean"` instead if your driver casts `TINYINT(1)` to booleans. The facts assume the server defaults that the migration driver asserts: `sql_mode` `ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION` and `explicit_defaults_for_timestamp = ON`. Connect your application with the same settings, otherwise it can store zero dates or clipped numbers. `mysql2` returns `bigint` and `bigint unsigned` as imprecise numbers unless `supportBigNumbers` is set. Set it and match its representation with `"runtime": "bigint"` or a column override. `time` and `json` also need column overrides. A `TIMESTAMP` column ends in 2038, so its `CURRENT_TIMESTAMP` default stops working then. Generated table keys are unqualified, so a relation qualified with a database produces a `mysql.relation.default-database` warning: connect with that database as the default, or keep relations used by generated code unqualified. The [MySQL example](../apps/demo/examples/codegen-mysql/uncutsql.config.json) generates Kysely types and Effect SQL models from two tables and a view.
 
 ## DuckDB
+
+> [!CAUTION]
+> DuckDB is an [experimental dialect](../README.md#experimental-dialects): a proof of concept, not
+> actively developed.
 
 Set `"dialect": "@uncutsql/duckdb"` to generate from a DuckDB 2.0.1 schema. The mapper and generators are the same. For the `getRowObjectsJS()` representations of `@duckdb/node-api`, add these `types.byKind` entries to the mapper's `options`:
 
