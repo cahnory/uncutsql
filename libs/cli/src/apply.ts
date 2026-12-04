@@ -15,6 +15,7 @@ import type {
   DatabaseExternals,
   DatabaseSchema,
   Dialect,
+  ExecutionOptions,
   ExternalUse,
   MigrationCheckpoint,
   MigrationExecutor,
@@ -475,6 +476,11 @@ const withExternals = <Ast, Plan, E extends Error, R>(
 export interface ApplyOptions<Ast, Plan, E extends Error, R, LoadError> {
   /** The project's dialect, loaded only when the lock has externals, which require it. */
   readonly dialect?: Effect.Effect<Dialect<Ast, Plan, E, R>, LoadError, R>;
+  /**
+   * Told, at most once, that the driver is waiting for the migration lock. When absent, the
+   * driver writes its message to stderr itself.
+   */
+  readonly onLockWait?: (message: string) => Effect.Effect<void>;
   /** Told why migrations are checked against every external. Logged when absent. */
   readonly onWarning?: (warning: string) => Effect.Effect<void>;
 }
@@ -502,24 +508,48 @@ export const applyGenerated = <
         new ApplicationError({ message: "This driver does not support down migrations." }),
       );
     }
+    const { onLockWait } = options;
+    let reported = false;
+    const execution: ExecutionOptions = onLockWait
+      ? {
+          onLockWait: (message) =>
+            Effect.suspend(() => {
+              if (reported) {
+                return Effect.void;
+              }
+              reported = true;
+              return onLockWait(message);
+            }),
+        }
+      : {};
+    /** The lock, with the dialect when its externals require one. */
+    const readProject = (known?: Dialect<Ast, Plan, DialectError, DialectServices>) =>
+      Effect.gen(function* () {
+        const lock = yield* readMigrationLock(directory, executor.dialect);
+        if (!hasExternals(lock.database.externals)) {
+          return { dialect: undefined, lock };
+        }
+        if (!options.dialect) {
+          return yield* Effect.fail(
+            new ApplicationError({
+              message: "The lock declares external objects: select a dialect",
+            }),
+          );
+        }
+        const dialect = known ?? (yield* options.dialect);
+        yield* readMigrationLock(directory, dialect.name);
+        return { dialect, lock };
+      });
+    const checked = yield* withMigrationDirectoryLock(directory, false, readProject());
+    // The driver may wait here, so the directory lock is not held: a waiting or interrupted run
+    // leaves no writer file and does not block `generate`.
+    const checkpoint = yield* executor.checkpoint(target, execution);
     const loaded = yield* withMigrationDirectoryLock(
       directory,
       false,
       Effect.gen(function* () {
-        const lock = yield* readMigrationLock(directory, executor.dialect);
-        let dialect: Dialect<Ast, Plan, DialectError, DialectServices> | undefined;
-        if (hasExternals(lock.database.externals)) {
-          if (!options.dialect) {
-            return yield* Effect.fail(
-              new ApplicationError({
-                message: "The lock declares external objects: select a dialect",
-              }),
-            );
-          }
-          dialect = yield* options.dialect;
-          yield* readMigrationLock(directory, dialect.name);
-        }
-        const checkpoint = yield* executor.checkpoint(target);
+        // `generate` may have run meanwhile.
+        const { dialect, lock } = yield* readProject(checked.dialect);
         const migrations = yield* loadRange(directory, lock, checkpoint, direction);
         const loaded = { checkpoint, database: lock.database, migrations };
         if (!dialect || !migrations.length) {
@@ -557,6 +587,7 @@ export const applyGenerated = <
           stage === "applied" ? "last applied snapshot" : "generation lock",
         ),
       loaded.checkpoint,
+      execution,
     );
     const first = loaded.migrations[0];
     return { ...result, ...(first?.baselineCheckpoint && { baselineId: first.id }) };

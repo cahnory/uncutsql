@@ -548,10 +548,12 @@ export const mysqlExecutor = (
     script: scriptProtocol(profile.trivia),
   };
   return {
-    apply: (...args) => runMigrations(driver, "up", ...args),
+    apply: (target, migrations, desired, verifySchema, checkpoint) =>
+      runMigrations(driver, "up", target, migrations, desired, verifySchema, checkpoint),
     checkpoint: checkpointOf(driver),
     dialect: profile.dialect.name,
-    rollback: (...args) => runMigrations(driver, "down", ...args),
+    rollback: (target, migrations, desired, verifySchema, checkpoint) =>
+      runMigrations(driver, "down", target, migrations, desired, verifySchema, checkpoint),
   };
 };
 

@@ -7,6 +7,7 @@ export { changedExternals, diffStructures } from "./structure.ts";
 export type { ExternalChange } from "./structure.ts";
 export { decodeDatabaseSchema, SchemaModelError } from "./decode.ts";
 export type {
+  ExecutionOptions,
   ExecutionResult,
   ExtractedPart,
   ExtractOmission,

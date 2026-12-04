@@ -923,11 +923,21 @@ const compact: NonNullable<MigrationExecutor<PostgresExecutionError>["compact"]>
     });
   });
 
-export const applyMigrations: MigrationExecutor<PostgresExecutionError>["apply"] = (...args) =>
-  runMigrations("up", ...args);
+export const applyMigrations: MigrationExecutor<PostgresExecutionError>["apply"] = (
+  target,
+  migrations,
+  desired,
+  verifySchema,
+  checkpoint,
+) => runMigrations("up", target, migrations, desired, verifySchema, checkpoint);
 
-export const rollbackMigration: MigrationExecutor<PostgresExecutionError>["apply"] = (...args) =>
-  runMigrations("down", ...args);
+export const rollbackMigration: MigrationExecutor<PostgresExecutionError>["apply"] = (
+  target,
+  migrations,
+  desired,
+  verifySchema,
+  checkpoint,
+) => runMigrations("down", target, migrations, desired, verifySchema, checkpoint);
 
 export const executor: MigrationExecutor<PostgresExecutionError> = {
   adopt,

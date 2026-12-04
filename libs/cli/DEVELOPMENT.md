@@ -59,6 +59,19 @@ instead of the count. `uncutsql verify` requires a dialect.
 **Breaking changes:** `apply`, `up` and `down` require a dialect when the lock has externals; API
 callers pass `options.dialect`.
 
+## Waiting for the migration lock
+
+[ADR 0039](../../docs/adr/0039-migration-lock-wait.md) Decision 5.
+
+- `applyGenerated` passes one `ExecutionOptions` to `checkpoint` and to the run, and forwards the
+  first message only to `options.onLockWait`. Without `options.onLockWait` the options are empty,
+  so the driver writes to stderr itself.
+- `apply`, `up` and `down` print the message to stderr with how to stop. No `SIGINT` handler is
+  installed.
+- `checkpoint` runs outside the migration directory lock. The lock file and dialect checks run
+  under it before the call, and again after it, since `generate` may have run meanwhile; the
+  migration files are loaded then.
+
 ## Rebase
 
 `rebaseGenerated(dialect, ast, directory, onto, managedSchemas?, confirmExternals?, answers?)`

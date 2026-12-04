@@ -57,6 +57,8 @@ const execute =
       const { config, directory, driver } = yield* migrationContext(outputDirectory);
       const result = yield* applyGenerated(driver, databaseTarget, directory, direction, {
         dialect: loadConfiguredDialect(config),
+        onLockWait: (message) =>
+          Console.error(`${message}\nNothing is applied while waiting; press Ctrl-C to stop.`),
         onWarning: (warning) => Console.error(`${style("bold", "Warning:")} ${warning}`),
       });
       if (direction === "down") {

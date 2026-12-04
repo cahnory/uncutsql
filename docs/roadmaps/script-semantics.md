@@ -306,12 +306,12 @@ Slices, files and test scenarios: A6 of the [ADR 0036 amendment](../adr/0036-scr
 
 A run that finds the migration lock held gives up after 5 s with "retry when it has finished". That bound was taken from the table-lock waits (`lock_timeout`, `lock_wait_timeout`), where it keeps a DDL statement from queuing application traffic behind it. The migration lock is only taken by uncutsql runs, so waiting on it blocks nothing but the waiting run. Today a second `apply` started during a long one fails instead of waiting and finding everything applied, and a run after an interruption does not wait for the interrupted statement to finish, as [ADR 0010](../adr/0010-mysql-migrations-and-driver.md) "The lock" says it does.
 
-- [ ] Record an ADR (next free number in `docs/adr/` on this branch and on `main`) amending [ADR 0004](../adr/0004-postgresql-migrations-and-driver.md), [ADR 0010](../adr/0010-mysql-migrations-and-driver.md), [ADR 0014](../adr/0014-duckdb-migrations-and-driver.md) and [ADR 0030](../adr/0030-postgresql-non-transactional-steps.md) Decision 4. Decided, to be recorded:
+- [x] Record an ADR (next free number in `docs/adr/` on this branch and on `main`) amending [ADR 0004](../adr/0004-postgresql-migrations-and-driver.md), [ADR 0010](../adr/0010-mysql-migrations-and-driver.md), [ADR 0014](../adr/0014-duckdb-migrations-and-driver.md) and [ADR 0030](../adr/0030-postgresql-non-transactional-steps.md) Decision 4. Decided, to be recorded:
   - the wait for the migration lock is separate from the table-lock waits, which keep their 5 s bound and the target's configured value;
   - a run waits for the migration lock until it is released (`GET_LOCK` with no timeout on MySQL and MariaDB; PostgreSQL keeps ADR 0030's `pg_try_advisory_lock` polling, without the `lock_timeout` deadline; DuckDB keeps retrying the file lock), and says once, on stderr, which database it is waiting for;
   - Ctrl-C stops a waiting run with nothing applied.
   - Done: [ADR 0039](../adr/0039-migration-lock-wait.md) Decisions 1–3.
-- [ ] Decide, in the same ADR: whether an optional bound on the wait is offered (CLI option or target parameter) and its message when reached; how a waiting run reports progress in the CLI and in the VS Code extension; and the implementation slices.
+- [x] Decide, in the same ADR: whether an optional bound on the wait is offered (CLI option or target parameter) and its message when reached; how a waiting run reports progress in the CLI and in the VS Code extension; and the implementation slices.
   - Done: no bound, a driver callback printed once by the CLI, nothing in the extension ([ADR 0039](../adr/0039-migration-lock-wait.md) Decisions 4–5); slices SCR-15-2 to SCR-15-5 in Decision 6.
 - [ ] Implement it in `libs/postgresql-driver`, `libs/mysql-driver` (MySQL and MariaDB) and `libs/duckdb-driver` as the ADR decides, and document it in `libs/cli/README.md`.
 

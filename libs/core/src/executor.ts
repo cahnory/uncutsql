@@ -36,6 +36,11 @@ export interface ReplayOptions {
   readonly replayDatabase?: string;
 }
 
+export interface ExecutionOptions {
+  /** Told, at most once per call, that the call is waiting for the migration lock. */
+  readonly onLockWait?: (message: string) => Effect.Effect<void>;
+}
+
 export interface ExtractOptions {
   /** ADR 0024 managed schemas. Set only when configured and the dialect supports them. */
   readonly managedSchemas?: readonly string[];
@@ -109,8 +114,12 @@ export interface MigrationExecutor<E extends Error = Error, R = never> {
     /** With a checkpoint, files start immediately after it (at it for rollback).
      * Recheck the database position under the write transaction before executing. */
     checkpoint?: MigrationCheckpoint,
+    options?: ExecutionOptions,
   ) => Effect.Effect<ExecutionResult, E | V, R | RV>;
-  readonly checkpoint: (target: string) => Effect.Effect<MigrationCheckpoint, E, R>;
+  readonly checkpoint: (
+    target: string,
+    options?: ExecutionOptions,
+  ) => Effect.Effect<MigrationCheckpoint, E, R>;
   /** Replay a verified prefix on an empty database and render its state as one SQL migration. */
   readonly compact?: (
     migrations: readonly MigrationSource[],

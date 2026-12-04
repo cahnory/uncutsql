@@ -53,7 +53,7 @@ No CLI option and no target parameter bounds the wait, so there is no message fo
   }
   ```
 
-  The driver writes the message, as it writes its errors, and core and the CLI never read it. Without the callback, the driver writes the message to stderr itself (`Console.error`), so an older CLI and library users see it. An older driver ignores the options.
+  The driver writes the message, as it writes its errors, and core and the CLI never read it. Without the callback, the driver writes the message to stderr itself (`Console.error`), so an older CLI and library users see it. An older driver ignores the options at runtime. A driver wrapper that spreads all its arguments into a runner with a fixed number of parameters needs a type-only edit to compile against the new contract.
 
 - **Messages.**
   - PostgreSQL, MySQL and MariaDB: `Waiting for the migration lock of database <database>: another uncutsql run, or a statement of an interrupted run, holds it.`

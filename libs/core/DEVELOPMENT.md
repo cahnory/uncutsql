@@ -267,6 +267,16 @@ Executors share the dialect-neutral checks of a migration run:
 
 Error messages and everything that touches the database stay in the executor.
 
+### Execution options
+
+Decided by [ADR 0039](../../docs/adr/0039-migration-lock-wait.md) Decision 5.
+
+- `checkpoint`, `apply` and `rollback` take an optional `ExecutionOptions` as their last parameter.
+- A driver that waits for the migration lock calls `onLockWait` at most once per call, with a
+  message it writes; core and the CLI never read it. Without the callback, the driver writes the
+  message to stderr itself (`Console.error`).
+- Not breaking: older drivers ignore the options at runtime. No driver reports a wait yet. A driver wrapper that spreads all its arguments into a runner with a fixed number of parameters needs a type-only edit to compile against the new contract.
+
 ### Replay
 
 Decided by [ADR 0032](../../docs/adr/0032-postgresql-adopt.md) Decision 1.
