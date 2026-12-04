@@ -225,7 +225,7 @@ export const checkPrefix = (
   prefix: readonly MigrationSource[],
 ): Effect.Effect<readonly ReplayScript<MigrationSource>[], PostgresExecutionError> =>
   Effect.gen(function* () {
-    if (!migrationRun("up", prefix, undefined, digest)) {
+    if (!migrationRun("up", prefix, undefined)) {
       return yield* fail("Invalid migration IDs, SQL or checksums");
     }
     if (!prefix.length) {

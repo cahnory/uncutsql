@@ -3872,5 +3872,5 @@
   "dialect": "postgresql",
   "formatVersion": 2,
   "lastMigrationId": 2,
-  "lastMigrationSha256": "95ce3150846dff11c61655353c8ff92f347ea185af05cf3f32d3c69b3ff86072"
+  "lastMigrationSha256": "f42096fa2c3a096e3b23fd2d96f20bde2258471417dc8abb7004803611957f70"
 }

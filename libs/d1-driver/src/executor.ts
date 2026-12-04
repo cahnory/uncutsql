@@ -1,6 +1,5 @@
 // The D1 executor (ADR 0016 Decision 5): per migration, a read request, a replay on an in-memory
 // `node:sqlite` database, one atomic write batch guarded by the history tip, and a read-back.
-import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 
 import { Effect } from "effect";
@@ -42,7 +41,6 @@ const schemaConstraint = "uncutsql_schema_changed";
 const guardDdl = `CREATE TABLE ${guardTable} (tip INTEGER CONSTRAINT ${tipConstraint} CHECK (tip = 0), violations INTEGER CONSTRAINT ${foreignKeyConstraint} CHECK (violations = 0), schema INTEGER CONSTRAINT ${schemaConstraint} CHECK (schema = 0))`;
 
 const fail = (message: string) => Effect.fail(new D1ExecutionError({ message }));
-const digest = (sql: string) => createHash("sha256").update(sql, "utf8").digest("hex");
 
 /** The `main` objects of `sqlite_schema`, without `sqlite_…` and `_cf_…` (D1-11). */
 const schemaQuery = String.raw`SELECT type, name, tbl_name, sql FROM main.sqlite_schema WHERE name NOT LIKE 'sqlite\_%' ESCAPE '\' AND name NOT LIKE '\_cf\_%' ESCAPE '\' ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'view' THEN 1 WHEN 'index' THEN 2 ELSE 3 END, name`;
@@ -322,7 +320,7 @@ const replayPrefix = (prefix: readonly MigrationSource[]) =>
     Effect.sync(() => new DatabaseSync(":memory:", { enableForeignKeyConstraints: true })),
     (scratch) =>
       Effect.gen(function* () {
-        if (!migrationRun("up", prefix, undefined, digest)) {
+        if (!migrationRun("up", prefix, undefined)) {
           return yield* fail("Invalid migration IDs, SQL or checksums");
         }
         const snapshots: { migration: MigrationSource; schema: DatabaseSchema }[] = [];
@@ -402,7 +400,7 @@ export const makeExecutor = (open: OpenTarget): MigrationExecutor<D1ExecutionErr
         );
       }
       const down = direction === "down";
-      const run = migrationRun(direction, migrations, start, digest);
+      const run = migrationRun(direction, migrations, start);
       if (!run) {
         return yield* fail("Invalid migration IDs, SQL or checksums");
       }
@@ -434,10 +432,8 @@ export const makeExecutor = (open: OpenTarget): MigrationExecutor<D1ExecutionErr
             currentId = next.id;
             let sql = next.sql;
             if (down) {
-              if (!next.down || !("sql" in next.down)) {
-                return yield* fail(
-                  `Cannot roll back migration ${next.id}. ${next.down?.reason ?? "No down SQL is available."}`,
-                );
+              if (!("sql" in next.down)) {
+                return yield* fail(`Cannot roll back migration ${next.id}. ${next.down.reason}`);
               }
               sql = next.down.sql;
             }

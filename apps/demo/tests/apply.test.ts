@@ -83,7 +83,13 @@ test("CLI applies generated migrations and stores application history separately
     assert.equal(second.status, 0, second.stderr);
     assert.equal(second.stdout, "Applied 000002.sql.\n");
     assert.deepEqual(rows(database, "SELECT * FROM t"), [{ email: null, id: 7, name: "Ada" }]);
-    assert.equal(rows(database, "SELECT count(*) AS n FROM __uncutsql_migrations")[0]!.n, 2);
+    assert.deepEqual(rows(database, "SELECT id, sha256 FROM __uncutsql_migrations ORDER BY id"), [
+      {
+        id: 1,
+        sha256: hashMigration(readFileSync(join(cwd, "migrations", "000001.sql"), "utf8")),
+      },
+      { id: 2, sha256: JSON.parse(before).lastMigrationSha256 },
+    ]);
     const noop = run(cwd, ["apply", "app.sqlite"]);
     assert.equal(noop.status, 0, noop.stderr);
     assert.equal(noop.stdout, "Database is up to date.\n");

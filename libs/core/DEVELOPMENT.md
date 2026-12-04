@@ -238,8 +238,7 @@ External uses ([ADR 0038](../../docs/adr/0038-externals-at-up-and-down.md) Decis
   true. Each `ExternalUse` holds the statement (and the document of a combined schema) and the used
   part of the externals. The result and the diagnostics do not depend on the callback; core only
   defines the type.
-- `MigrationSource.externals` and `down.externals` are what the up and down SQL rely on. No
-  executor or command reads or sets them yet.
+- `MigrationSource.externals` and `down.externals` are what the up and down SQL rely on.
 
 `decodeDatabaseSchema(unknown)` validates JSON-restored/external model shapes and
 serializable semantic values with path-based SchemaModelError failures. Model
@@ -257,14 +256,18 @@ the ASCII tag `uncutsql-migration-pair-v1`, one NUL byte, and the raw 32-byte SH
 digests of up and down in that order. Strings are UTF-8 encoded and byte arrays are
 hashed verbatim. BOMs, line endings and all other bytes contribute to the checksum.
 
+`MigrationSource.sql` is the complete up file text. Its required `down` holds either
+`sql` for executable SQL or `reason` and `text` for an unavailable rollback. Both
+variants carry the complete down file text. `sha256` is the pair digest.
+
 Executors share the dialect-neutral checks of a migration run:
 
-- `migrationRun(direction, migrations, checkpoint, sha256)` returns the
+- `migrationRun(direction, migrations, checkpoint)` returns the
   `MigrationRun` (direction, the ID before the first file, the last ID and any
   root baseline), or `undefined` when IDs are not consecutive from the checkpoint,
-  a baseline is misplaced or malformed, a rollback does not match its checkpoint,
-  SQL is empty or contains NUL, or a checksum differs. The executor passes its own
-  SHA-256 function.
+  a baseline is misplaced or malformed, or a rollback does not match its checkpoint.
+  In both directions it verifies each pair digest and rejects blank text or NUL in either half
+  before execution. Core treats both texts as opaque.
 - `continuesRun(run, migrations, checkpoint, tip)` tells whether the history tip
   read under the write transaction is a matching prefix of the run.
 - `nextMigration(run, migrations, tipId)` returns the file to execute next, or

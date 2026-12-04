@@ -23,7 +23,6 @@ import { describeDifferences } from "./differences.ts";
 import { PostgresExecutionError } from "./error.ts";
 import {
   describeServerError,
-  digest,
   executeScript,
   executeUp,
   fail,
@@ -217,7 +216,7 @@ const describeProgress = (progress: Progress, migrations: readonly MigrationSour
     const sql =
       progress.direction === "up"
         ? file?.sql
-        : file?.down && "sql" in file.down
+        : file && "sql" in file.down
           ? file.down.sql
           : undefined;
     const script = sql === undefined ? undefined : yield* Effect.option(parseScript(sql));
@@ -356,7 +355,7 @@ const runMigrations = <V extends Error, RV>(
       );
     }
     const down = direction === "down";
-    const run = migrationRun(direction, migrations, start, digest);
+    const run = migrationRun(direction, migrations, start);
     if (!run) {
       return yield* fail("Invalid migration IDs, SQL or checksums");
     }
@@ -383,10 +382,8 @@ const runMigrations = <V extends Error, RV>(
         if (!down) {
           return yield* parseScript(next.sql);
         }
-        if (!next.down || !("sql" in next.down)) {
-          return yield* fail(
-            `Cannot roll back migration ${next.id}. ${next.down?.reason ?? "No down SQL is available."}`,
-          );
+        if (!("sql" in next.down)) {
+          return yield* fail(`Cannot roll back migration ${next.id}. ${next.down.reason}`);
         }
         return yield* parseScript(next.down.sql);
       });

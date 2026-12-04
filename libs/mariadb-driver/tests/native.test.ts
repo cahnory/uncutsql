@@ -1088,7 +1088,8 @@ native(
 // Partial failure and resumption (slice 10, part 2): ADR 0010's partial-failure tests 1–9 through
 // MySQL's test hook.
 
-const source = (id: number, sql: string): MigrationSource => migrationSource({ id, up: sql });
+const source = (id: number, sql: string): MigrationSource =>
+  migrationSource({ down: { reason: "Fixture has no rollback SQL." }, id, up: sql });
 
 /** The executor's effect with `hook` as the test hook. */
 const applyHooked = (
@@ -1311,10 +1312,11 @@ native(
 
     // A down that re-adds a UNIQUE key over duplicates stops at its second statement.
     const one = source(1, "CREATE TABLE t (a INT, UNIQUE KEY a (a))");
-    const two = {
-      ...source(2, "ALTER TABLE t DROP INDEX a;\nCREATE TABLE u (b INT)"),
-      down: { sql: "DROP TABLE u;\nALTER TABLE t ADD UNIQUE KEY a (a)" },
-    };
+    const two = migrationSource({
+      down: "DROP TABLE u;\nALTER TABLE t ADD UNIQUE KEY a (a)",
+      id: 2,
+      up: "ALTER TABLE t DROP INDEX a;\nCREATE TABLE u (b INT)",
+    });
     const oneModel = modelOf("CREATE TABLE t (a INT, UNIQUE KEY a (a))");
     const twoModel = modelOf("CREATE TABLE t (a INT); CREATE TABLE u (b INT)");
     await withTarget(async (client, target) => {

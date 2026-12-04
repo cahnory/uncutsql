@@ -48,8 +48,9 @@ pnpm --filter @uncutsql/conformance check
   → schema, through `diffDatabases`, `planDatabaseMigration`, `lowerMigration`,
   `encodeMigration`) applies and checkpoints at `{ id: 1, sha256 }`. Migration 2 (schema →
   baseline, every decision answered `drop`) applies after that checkpoint. Each migration uses
-  the other's encoded up SQL as its down SQL. Re-applying both executes nothing. With
-  `executor.rollback`, rolling back migration 2 restores the schema's model. Without it, a test
+  the other's encoded up SQL as its down SQL and hashes both texts. An altered down script
+  is refused on apply and rollback without moving the checkpoint. Re-applying both executes nothing.
+  With `executor.rollback`, rolling back migration 2 restores the schema's model. Without it, a test
   per schema is skipped with "executor has no rollback". A `skip` reason skips every native test; an empty
   `skip` string throws at registration.
 - `ScriptPair` (`name`, script texts `a` and `b`) and `scriptPairs(directoryUrl)`: the

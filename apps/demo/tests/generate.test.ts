@@ -77,7 +77,10 @@ test("CLI generates from a missing baseline, advances IDs and leaves no-op outpu
     assert.equal(second.status, 0, second.stderr);
     const secondSql = readFileSync(join(directory, "migrations", "000002.sql"), "utf8");
     assert.match(secondSql, /ADD COLUMN "email" TEXT/);
-    assert.equal(readLock(directory).lastMigrationId, 2);
+    const secondLock = readLock(directory);
+    assert.equal(secondLock.lastMigrationId, 2);
+    assert.equal(secondLock.lastMigrationSha256, hashMigration(secondSql));
+    assert.ok(secondSql.startsWith(`-- uncutsql-chain v1 ${firstLock.lastMigrationSha256} `));
     assert.equal(readFileSync(join(directory, "migrations", "000001.sql"), "utf8"), firstSql);
     const database = new DatabaseSync(":memory:");
     try {

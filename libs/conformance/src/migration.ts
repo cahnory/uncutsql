@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { test } from "node:test";
 
 import { Effect } from "effect";
 
 import {
   diffDatabases,
+  hashMigrationPair,
   planDatabaseMigration,
   prepareMigrationDecisions,
   resolveMigrationDecisions,
@@ -46,35 +46,29 @@ export type Register = (
 
 const noRollback = "executor has no rollback";
 
-const sha256 = (sql: string): string => createHash("sha256").update(sql, "utf8").digest("hex");
-
-/** A test migration: its ID, up and down SQL, and the optional fields a source can carry. */
+/** A test migration with up SQL and either down SQL or a reason rollback is unavailable. */
 export interface MigrationSourceInput {
   readonly baselineCheckpoint?: string;
-  /** Omitted: the source has no `down` field, the missing-down path of a driver. */
-  readonly down?: string | { readonly reason: string } | undefined;
+  readonly down: string | { readonly reason: string };
   readonly downExternals?: DatabaseExternals;
   readonly externals?: DatabaseExternals;
   readonly id: number;
   readonly up: string;
 }
 
-/** Builds the `MigrationSource` a driver test feeds its executor, with the checksum of `up`. */
+/** Builds a checksummed migration pair for a driver test. */
 export const migrationSource = (input: MigrationSourceInput): MigrationSource => {
   const { baselineCheckpoint, down, downExternals, externals, id, up } = input;
+  const sourceDown: MigrationSource["down"] =
+    typeof down === "string"
+      ? { sql: down, ...(downExternals === undefined ? {} : { externals: downExternals }) }
+      : { reason: down.reason, text: `-- uncutsql-down unavailable: ${down.reason}\n` };
   return {
     ...(baselineCheckpoint === undefined ? {} : { baselineCheckpoint }),
-    ...(down === undefined
-      ? {}
-      : {
-          down:
-            typeof down === "string"
-              ? { sql: down, ...(downExternals === undefined ? {} : { externals: downExternals }) }
-              : { reason: down.reason },
-        }),
+    down: sourceDown,
     ...(externals === undefined ? {} : { externals }),
     id,
-    sha256: sha256(up),
+    sha256: hashMigrationPair(up, "sql" in sourceDown ? sourceDown.sql : sourceDown.text),
     sql: up,
   };
 };
@@ -162,11 +156,28 @@ export const checkMigrations = async <Ast, Plan, E extends Error>(
     stages.length = 0;
   };
 
+  assert.ok("sql" in first.down);
+  const altered = { ...first, down: { ...first.down, sql: first.down.sql + "\n" } };
+  await assert.rejects(
+    run(executor.apply(target, [altered], model, verify)),
+    `${fixture.file}: apply accepted an altered down script`,
+  );
+  assert.deepEqual(await run(executor.checkpoint(target)), { id: 0, sha256: null });
+  assert.deepEqual(stages, []);
+
   const up = await run(executor.apply(target, [first], model, verify));
   assert.deepEqual(up.appliedIds, [1], `${fixture.file}: up applied`);
   verified("up");
   const checkpoint = await run(executor.checkpoint(target));
   assert.deepEqual(checkpoint, { id: 1, sha256: first.sha256 }, `${fixture.file}: checkpoint 1`);
+  if (executor.rollback) {
+    await assert.rejects(
+      run(executor.rollback(target, [altered], baseline, verify, checkpoint)),
+      `${fixture.file}: rollback accepted an altered down script`,
+    );
+    assert.deepEqual(await run(executor.checkpoint(target)), checkpoint);
+    assert.deepEqual(stages, []);
+  }
 
   const down = await run(executor.apply(target, [second], baseline, verify, checkpoint));
   assert.deepEqual(down.appliedIds, [2], `${fixture.file}: teardown applied`);

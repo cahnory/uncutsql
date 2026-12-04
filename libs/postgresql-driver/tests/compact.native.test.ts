@@ -31,7 +31,8 @@ const native = (name: string, body: () => Promise<void>): void => {
   test(name, { skip: server.skip }, body);
 };
 
-const source = (id: number, sql: string): MigrationSource => migrationSource({ id, up: sql });
+const source = (id: number, sql: string): MigrationSource =>
+  migrationSource({ down: { reason: "Fixture has no rollback SQL." }, id, up: sql });
 
 const script = (id: number, ...statements: readonly string[]) =>
   source(id, ["BEGIN", ...statements, "COMMIT"].map((statement) => `${statement};\n`).join(""));
@@ -352,10 +353,11 @@ const grown = [
     "ALTER TABLE app.renamed RENAME CONSTRAINT old_n_not_null TO renamed_n_not_null",
   ),
   source(3, "BEGIN;\nCOMMIT;\nCREATE INDEX CONCURRENTLY a_title ON app.a (title);\n"),
-  {
-    ...script(4, "CREATE TABLE app.c (id integer PRIMARY KEY)"),
-    down: { sql: "BEGIN;\nDROP TABLE app.c;\nCOMMIT;\n" },
-  },
+  migrationSource({
+    down: "BEGIN;\nDROP TABLE app.c;\nCOMMIT;\n",
+    id: 4,
+    up: "BEGIN;\nCREATE TABLE app.c (id integer PRIMARY KEY);\nCOMMIT;\n",
+  }),
 ];
 
 native("test 3: a baseline replaces its migrations, for new and existing databases", () =>
@@ -386,20 +388,23 @@ native("test 3: a baseline replaces its migrations, for new and existing databas
             appliedIds: [],
             lastAppliedId: 4,
           });
-          // A down script that leaves the table does not give the state of row 3.
-          await assert.rejects(
-            run(
-              rollbackMigration,
-              client,
-              [{ ...fourth, down: { sql: "BEGIN;\nCOMMIT;\n" } }],
-              last,
-            ),
-            /unexpected table app\.c/,
-          );
           assert.equal((await run(rollbackMigration, client, [fourth], last)).rolledBackId, 4);
           assert.deepEqual(await stateOf(client), atThree);
           assert.deepEqual(await checkpointOf(client), third);
         }
+
+        // A down script that leaves the table does not give the state of row 3.
+        await server.withDatabase(async (client) => {
+          const ineffective = migrationSource({ down: "BEGIN;\nCOMMIT;\n", id: 4, up: fourth.sql });
+          await run(applyMigrations, client, [baseline, ineffective]);
+          const tip = { id: 4, sha256: ineffective.sha256 };
+          await assert.rejects(
+            run(rollbackMigration, client, [ineffective], tip),
+            /unexpected table app\.c/,
+          );
+          assert.deepEqual(await stateOf(client), atFour);
+          assert.deepEqual(await checkpointOf(client), tip);
+        });
 
         // A second compaction replays the first baseline.
         const again = [baseline, fourth];

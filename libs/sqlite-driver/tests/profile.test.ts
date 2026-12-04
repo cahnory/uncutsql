@@ -187,7 +187,7 @@ test("a profile script runner's refusal fails the migration and rolls it back", 
       Effect.result(
         sqliteExecutor(neutralProfile).apply(
           target,
-          [migrationSource({ id: 1, up: sql })],
+          [migrationSource({ down: { reason: "Fixture has no rollback SQL." }, id: 1, up: sql })],
           model("CREATE TABLE a (id INTEGER PRIMARY KEY)"),
           verify,
         ),

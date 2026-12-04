@@ -27,7 +27,6 @@ import {
   baselineFilename,
   migrationFilename,
   readCompactedBaseline,
-  readDownMigration,
   readMigrationFile,
 } from "./lock.ts";
 import type { SchemaLock } from "./lock.ts";
@@ -75,6 +74,7 @@ export const loadRange = (
         const file = await readCompactedBaseline(directory, lock);
         files.push({
           baselineCheckpoint: baseline.checkpoint,
+          down: file.down,
           id: baseline.id,
           schemaHash: file.schemaHash,
           sha256: file.sha256,
@@ -86,6 +86,7 @@ export const loadRange = (
       for (let id = first; id <= last; id++) {
         const path = join(directory, migrationFilename(id));
         const {
+          down: migrationDown,
           parent: recordedParent,
           schemaHash,
           sha256,
@@ -98,9 +99,8 @@ export const loadRange = (
           throw new Error(`${path}: parent hash does not match migration ${id - 1}`);
         }
         parent = sha256;
-        // `verify` replays the SQL and leaves the down section alone.
         files.push({
-          ...(mode !== "verify" && { down: readDownMigration(sql) }),
+          down: migrationDown,
           id,
           schemaHash,
           sha256,
@@ -453,7 +453,7 @@ const withExternals = <Ast, Plan, E extends Error, R>(
     // A rollback runs the tip's down script only.
     const tip = migrations[0]!;
     const { down } = tip;
-    if (down === undefined || !("sql" in down)) {
+    if (!("sql" in down)) {
       return { migrations, warning: undefined };
     }
     const script = { path: `${files.at(-1)!.path} down script`, sql: down.sql };

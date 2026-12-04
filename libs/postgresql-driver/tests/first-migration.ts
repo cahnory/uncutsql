@@ -17,7 +17,7 @@ export const applyExtracted = async (target: string, parts: readonly ExtractedPa
   const result = await Effect.runPromise(
     applyMigrations(
       target,
-      [migrationSource({ id: 1, up: sql })],
+      [migrationSource({ down: { reason: "Fixture has no rollback SQL." }, id: 1, up: sql })],
       desired,
       (actual, expected, stage) =>
         Effect.flatMap(Effect.orDie(diffDatabases(expected, actual)), (diff) =>

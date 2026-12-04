@@ -1,13 +1,17 @@
 // The extract stage of native mode (ADR 0031 Decision 9): extract a loaded database with the
 // driver, then check the round trip, the formatting fixed point, completeness and the replay of
 // the first migration. The status mapping and completeness are pure; the rest needs a server.
-import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 
 import { Effect } from "effect";
 import type pg from "pg";
 
-import { diffDatabases, formatExtractOmissions, planDatabaseMigration } from "@uncutsql/core";
+import {
+  diffDatabases,
+  formatExtractOmissions,
+  hashMigrationPair,
+  planDatabaseMigration,
+} from "@uncutsql/core";
 import type { DatabaseSchema, ExtractOmission, ExtractResult } from "@uncutsql/core";
 import {
   canonicalDatabaseSchema,
@@ -279,10 +283,12 @@ const applyFirstMigration = async (target: string, sql: string) => {
   const script = await run(
     Effect.flatMap(lowerMigration(migration, empty, desired), encodeMigration),
   );
+  const reason = "The corpus only checks forward replay.";
+  const text = `-- uncutsql-down unavailable: ${reason}\n`;
   await run(
     executor.apply(
       target,
-      [{ id: 1, sha256: createHash("sha256").update(script, "utf8").digest("hex"), sql: script }],
+      [{ down: { reason, text }, id: 1, sha256: hashMigrationPair(script, text), sql: script }],
       desired,
       (actual, expected, stage) =>
         Effect.flatMap(Effect.orDie(diffDatabases(expected, actual)), (diff) =>

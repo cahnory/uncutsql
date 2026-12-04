@@ -26,7 +26,8 @@ const native = (name: string, body: () => Promise<void>): void => {
 
 const sha256 = (sql: string) => createHash("sha256").update(sql, "utf8").digest("hex");
 
-const source = (id: number, sql: string): MigrationSource => migrationSource({ id, up: sql });
+const source = (id: number, sql: string): MigrationSource =>
+  migrationSource({ down: { reason: "Fixture has no rollback SQL." }, id, up: sql });
 
 const script = (id: number, ...statements: readonly string[]) =>
   source(id, ["BEGIN", ...statements, "COMMIT"].map((statement) => `${statement};\n`).join(""));

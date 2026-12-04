@@ -170,8 +170,12 @@ const familyDown = { reason: "Removing self-referencing tables is not supported"
 test("the rebuild fixtures mark their initial down as unavailable", async () => {
   for (const [label, from, to] of rebuilds) {
     const { first, second } = await files(family, family.replace(from, to), familyDown);
-    assert.deepEqual(first.down, familyDown, label);
-    assert.ok(second.down && "sql" in second.down, label);
+    assert.deepEqual(
+      first.down,
+      { ...familyDown, text: `-- uncutsql-down unavailable: ${familyDown.reason}\n` },
+      label,
+    );
+    assert.ok("sql" in second.down, label);
   }
 });
 

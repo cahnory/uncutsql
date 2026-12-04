@@ -828,7 +828,11 @@ native("ATTACH is refused by the allowlist, and by the engine when executed dire
   await withTarget(async (path) => {
     const other = join(path, "..", "other.duckdb");
     const sql = `BEGIN;\nATTACH '${other}' AS other;\nCOMMIT;\n`;
-    const file = migrationSource({ id: 1, up: sql });
+    const file = migrationSource({
+      down: { reason: "Fixture has no rollback SQL." },
+      id: 1,
+      up: sql,
+    });
     const refused = await applyFailure(path, [file], modelOf(""));
     assert.match(refused.message, /^Migration 1: Invalid migration script: .*not allowed/);
     assert.equal(refused.statementNumber, 2);

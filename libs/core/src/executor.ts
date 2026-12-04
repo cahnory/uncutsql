@@ -1,22 +1,25 @@
 import type { Effect } from "effect";
 
+import { hashMigrationPair } from "./migration-checksum.ts";
 import type { DatabaseExternals, DatabaseSchema } from "./model.ts";
 
 export interface MigrationSource {
   /** A root baseline records the original prefix tip as the logical checkpoint. */
   readonly baselineCheckpoint?: string;
-  readonly down?:
+  readonly down:
     | {
         /** What the down SQL relies on (ADR 0038 Decision 2). */
         readonly externals?: DatabaseExternals;
+        /** The complete down file text. */
         readonly sql: string;
       }
-    | { readonly reason: string };
+    | { readonly reason: string; readonly text: string };
   /** What the up SQL relies on (ADR 0038 Decision 2). */
   readonly externals?: DatabaseExternals;
   readonly id: number;
+  /** The SHA-256 digest of the migration pair. */
   readonly sha256: string;
-  /** The whole migration file, including the CLI's `-- ` header lines. */
+  /** The complete up file text. */
   readonly sql: string;
 }
 export interface MigrationCheckpoint {
@@ -175,7 +178,6 @@ export const migrationRun = (
   direction: "up" | "down",
   migrations: readonly MigrationSource[],
   checkpoint: MigrationCheckpoint | undefined,
-  sha256: (sql: string) => string,
 ): MigrationRun | undefined => {
   const down = direction === "down";
   const baseline = migrations[0]?.baselineCheckpoint !== undefined ? migrations[0] : undefined;
@@ -193,14 +195,19 @@ export const migrationRun = (
       checkpoint !== undefined &&
       (migrations.length !== (checkpoint.id ? 1 : 0) ||
         (checkpoint.id > 0 && migrations[0]?.sha256 !== checkpoint.sha256))) ||
-    migrations.some(
-      (migration, index) =>
+    migrations.some((migration, index) => {
+      const { down, sql } = migration;
+      const downText = "sql" in down ? down.sql : down.text;
+      return (
         (index > 0 && migration.baselineCheckpoint !== undefined) ||
         migration.id !== offset + index + 1 ||
-        !migration.sql.trim() ||
-        migration.sql.includes("\0") ||
-        sha256(migration.sql) !== migration.sha256,
-    );
+        !sql.trim() ||
+        sql.includes("\0") ||
+        !downText.trim() ||
+        downText.includes("\0") ||
+        hashMigrationPair(sql, downText) !== migration.sha256
+      );
+    });
   if (invalid) {
     return undefined;
   }

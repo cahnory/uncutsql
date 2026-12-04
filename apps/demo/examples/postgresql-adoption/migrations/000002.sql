@@ -1,4 +1,4 @@
--- uncutsql-chain v1 b64c282e2d1e0fe6417729840eb2e70f18067be2a7062cd148f805e7b715ac46 87db49f7f496ac345e3a2be159ee027cd78347b3b185c9a107a4ae79824193f7
+-- uncutsql-chain v1 2df38ca9dbeeced1e4bcaf59aff49b09aaa4b05d7348d92d5c7a7f5252e371bb 87db49f7f496ac345e3a2be159ee027cd78347b3b185c9a107a4ae79824193f7
 -- uncutsql-down v1
 -- | -- WARNING: Dropping column public.User.authUserId removes its data.
 -- | BEGIN;

@@ -32,7 +32,11 @@ const upFile = (text: string) =>
     const target = yield* model(text);
     const plan = planDatabaseMigration(yield* diffDatabases(empty, target));
     const sql = yield* Effect.flatMap(lowerMigration(plan, empty, target), encodeMigration);
-    const source: MigrationSource = migrationSource({ id: 1, up: sql });
+    const source: MigrationSource = migrationSource({
+      down: { reason: "Fixture has no rollback SQL." },
+      id: 1,
+      up: sql,
+    });
     return { source, target };
   });
 

@@ -4,8 +4,8 @@ import { join } from "node:path";
 
 import { Data, Effect } from "effect";
 
-import { decodeDatabaseSchema, validateDatabase } from "@uncutsql/core";
-import type { DatabaseSchema } from "@uncutsql/core";
+import { decodeDatabaseSchema, hashMigrationPair, validateDatabase } from "@uncutsql/core";
+import type { DatabaseSchema, MigrationSource } from "@uncutsql/core";
 
 export class GenerationError extends Data.TaggedError("GenerationError")<{
   readonly message: string;
@@ -20,8 +20,10 @@ export interface SchemaLock {
 }
 export const migrationFilename = (id: number) => `${String(id).padStart(6, "0")}.sql`;
 export const baselineFilename = (id: number) => `baseline-${migrationFilename(id)}`;
-export const hashMigration = (sql: string) =>
-  createHash("sha256").update(sql, "utf8").digest("hex");
+export const hashMigration = (sql: string) => hashSource(sql, readDownMigration(sql));
+
+const hashSource = (sql: string, down: MigrationSource["down"]) =>
+  hashMigrationPair(sql, "sql" in down ? down.sql : down.text);
 
 /** The consumer owns lock metadata; core validates the embedded database model. */
 export const decodeLock = (
@@ -108,19 +110,25 @@ export const decodeLock = (
   });
 
 export const schemaDigest = (database: DatabaseSchema) =>
-  hashMigration(
-    JSON.stringify(database, (_key, value: unknown) =>
-      value && typeof value === "object" && !Array.isArray(value)
-        ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
-        : value,
-    ),
-  );
+  createHash("sha256")
+    .update(
+      JSON.stringify(database, (_key, value: unknown) =>
+        value && typeof value === "object" && !Array.isArray(value)
+          ? Object.fromEntries(
+              Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+            )
+          : value,
+      ),
+      "utf8",
+    )
+    .digest("hex");
 
 /** Hash the exact generated UTF-8 text, rejecting malformed byte sequences. */
 export const readMigrationFile = async (filename: string, tip?: SchemaLock) => {
   const bytes = await readFile(filename);
   const sql = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-  const sha256 = hashMigration(sql);
+  const down = readDownMigration(sql);
+  const sha256 = hashSource(sql, down);
   if (tip && sha256 !== tip.lastMigrationSha256) {
     throw new Error(`${filename}: content does not match the lock's migration hash`);
   }
@@ -131,7 +139,7 @@ export const readMigrationFile = async (filename: string, tip?: SchemaLock) => {
   if (tip && match[2] !== schemaDigest(tip.database)) {
     throw new Error(`${filename}: schema snapshot does not match the migration lock`);
   }
-  return { parent: match[1], schemaHash: match[2]!, sha256, sql };
+  return { down, parent: match[1], schemaHash: match[2]!, sha256, sql };
 };
 
 export const readCompactedBaseline = async (directory: string, lock: SchemaLock) => {
@@ -148,13 +156,15 @@ export const readCompactedBaseline = async (directory: string, lock: SchemaLock)
   return file;
 };
 
-export const readDownMigration = (source: string): { sql: string } | { reason: string } => {
+export const readDownMigration = (source: string): MigrationSource["down"] => {
   const [header, ...lines] = source.slice(source.indexOf("\n") + 1).split("\n");
-  if (header?.startsWith("-- uncutsql-down unavailable: ")) {
-    return { reason: header.slice("-- uncutsql-down unavailable: ".length) };
+  const unavailable = "-- uncutsql-down unavailable: ";
+  if (header?.startsWith(unavailable)) {
+    return { reason: header.slice(unavailable.length), text: header + "\n" };
   }
   if (header !== "-- uncutsql-down v1") {
-    return { reason: "This migration has no recorded down SQL." };
+    const reason = "This migration has no recorded down SQL.";
+    return { reason, text: unavailable + reason + "\n" };
   }
   const end = lines.indexOf("-- uncutsql-up");
   const body = lines.slice(0, end);

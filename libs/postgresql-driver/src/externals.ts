@@ -474,7 +474,7 @@ export const checkPendingExternals = (
 
 /** What the down SQL of `migration` relies on, when its source says. */
 export const downExternals = ({ down }: MigrationSource): DatabaseExternals | undefined =>
-  down !== undefined && "sql" in down ? down.externals : undefined;
+  "sql" in down ? down.externals : undefined;
 
 /**
  * ADR 0038 Decisions 2 and 3, rollback: checks what the down SQL of `migration` relies on, and

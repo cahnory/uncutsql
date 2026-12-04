@@ -19,7 +19,8 @@ import { compactSqlite } from "../src/compact.ts";
 import { applyMigrations, rollbackMigration, SqliteExecutionError } from "../src/index.ts";
 
 const hash = (sql: string) => createHash("sha256").update(sql).digest("hex");
-const source = (id: number, sql: string): MigrationSource => migrationSource({ id, up: sql });
+const source = (id: number, sql: string): MigrationSource =>
+  migrationSource({ down: { reason: "Fixture has no rollback SQL." }, id, up: sql });
 const model = (sql: string) => Effect.runSync(Effect.flatMap(schema.decode(sql), toDatabaseSchema));
 const verify = (actual: DatabaseSchema, expected: DatabaseSchema, stage: "applied" | "desired") =>
   Effect.gen(function* () {
@@ -497,10 +498,9 @@ test("live schema inspection matches legacy quoted declarations to canonical nam
 });
 
 test("SQLite compaction validates the full prefix before replaying SQL", () => {
-  const down = { reason: "Test fixture" };
   const prefix = [
-    { ...source(1, "BEGIN; INSERT INTO missing_table VALUES (1); COMMIT;"), down },
-    { ...source(2, "BEGIN; CREATE TABLE t(id INTEGER); COMMIT;"), down, sha256: "0".repeat(64) },
+    source(1, "BEGIN; INSERT INTO missing_table VALUES (1); COMMIT;"),
+    { ...source(2, "BEGIN; CREATE TABLE t(id INTEGER); COMMIT;"), sha256: "0".repeat(64) },
   ];
 
   assert.throws(() => compactSqlite(prefix, "__uncutsql_migrations"), {

@@ -1,12 +1,11 @@
 // Self-tests of the native migration checks on a synthetic dialect and an in-memory executor.
 // The executor reads the model produced by the selected script directly from its JSON.
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { test } from "node:test";
 
 import { Effect } from "effect";
 
-import { continuesRun, migrationRun, nextMigration } from "@uncutsql/core";
+import { continuesRun, hashMigrationPair, migrationRun, nextMigration } from "@uncutsql/core";
 import type {
   DatabaseSchema,
   DatabaseTable,
@@ -16,7 +15,7 @@ import type {
   MigrationSource,
 } from "@uncutsql/core";
 
-import { migrationConformance } from "../src/index.ts";
+import { migrationConformance, migrationSource } from "../src/index.ts";
 import type { MigrationUnderTest, NativeTargets, SchemaFixture } from "../src/index.ts";
 import { migrationFiles, registerMigrationConformance } from "../src/migration.ts";
 import type { Register } from "../src/migration.ts";
@@ -58,8 +57,6 @@ const schemas: readonly SchemaFixture[] = [
   { file: "two.sql", text: "t(a);u(b,c)" },
 ];
 
-const sha256 = (sql: string) => createHash("sha256").update(sql, "utf8").digest("hex");
-
 interface Target {
   history: MigrationCheckpoint[];
   model: DatabaseSchema;
@@ -81,7 +78,7 @@ const fakeExecutor = (targets: Map<string, Target>): MigrationExecutor => {
     checkpoint: MigrationCheckpoint | undefined,
     current: Target,
   ) => {
-    const run = migrationRun(direction, migrations, checkpoint, sha256);
+    const run = migrationRun(direction, migrations, checkpoint);
     assert.ok(run, "invalid migration run");
     assert.ok(continuesRun(run, migrations, checkpoint, tipOf(current)), "history diverged");
     return run;
@@ -111,7 +108,7 @@ const fakeExecutor = (targets: Map<string, Target>): MigrationExecutor => {
         const current = state(target);
         runOf("down", migrations, checkpoint, current);
         const [file] = migrations;
-        assert.ok(file?.down && "sql" in file.down, "no down SQL");
+        assert.ok(file && "sql" in file.down, "no down SQL");
         current.model = execute(file.down.sql);
         current.history.pop();
         yield* verifySchema(current.model, desired, "desired");
@@ -194,6 +191,17 @@ test("both migrations pair the verbatim encoded up SQL with the reverse script",
   assert.equal(second.sql, JSON.stringify(baseline));
   assert.deepEqual(first.down, { sql: second.sql });
   assert.deepEqual(second.down, { sql: first.sql });
+  assert.equal(first.sha256, hashMigrationPair(first.sql, second.sql));
+  assert.equal(second.sha256, hashMigrationPair(second.sql, first.sql));
+});
+
+test("migrationSource includes the complete unavailable text in the checksum", () => {
+  const up = "CREATE TABLE t (a);\n";
+  const reason = "The change cannot be reversed.";
+  const text = `-- uncutsql-down unavailable: ${reason}\n`;
+  const source = migrationSource({ down: { reason }, id: 1, up });
+  assert.deepEqual(source.down, { reason, text });
+  assert.equal(source.sha256, hashMigrationPair(up, text));
 });
 
 test("an executor whose dialect string differs from the dialect's name fails", async () => {

@@ -44,7 +44,7 @@ const native = (name: string, body: () => Promise<void>): void => {
 
 const hash = (sql: string) => createHash("sha256").update(sql).digest("hex");
 const source = (id: number, sql: string, down?: string): MigrationSource =>
-  migrationSource({ down, id, up: sql });
+  migrationSource({ down: down ?? { reason: "Fixture has no rollback SQL." }, id, up: sql });
 const model = (sql: string): DatabaseSchema =>
   Effect.runSync(Effect.flatMap(dialect.parse(sql), dialect.toDatabaseSchema));
 const script = (previous: DatabaseSchema, next: DatabaseSchema) =>

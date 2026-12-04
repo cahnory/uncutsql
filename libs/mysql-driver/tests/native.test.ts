@@ -756,7 +756,8 @@ native("a failing statement names it, and earlier files stay committed", async (
 // ---------------------------------------------------------------------------
 // Partial failure and resumption (DIA-10-27, ADR 0010 Decision 8, partial-failure tests 1–5).
 
-const source = (id: number, sql: string): MigrationSource => migrationSource({ id, up: sql });
+const source = (id: number, sql: string): MigrationSource =>
+  migrationSource({ down: { reason: "Fixture has no rollback SQL." }, id, up: sql });
 
 /** Applies with the test hook ending the connection at `point` of statement `statement`. */
 const applyStopped = (
@@ -976,10 +977,11 @@ native(
 
     // A down that re-adds a UNIQUE key over duplicates stops at its second statement.
     const one = source(1, "CREATE TABLE t (a INT, UNIQUE KEY a (a))");
-    const two = {
-      ...source(2, "ALTER TABLE t DROP INDEX a;\nCREATE TABLE u (b INT)"),
-      down: { sql: "DROP TABLE u;\nALTER TABLE t ADD UNIQUE KEY a (a)" },
-    };
+    const two = migrationSource({
+      down: "DROP TABLE u;\nALTER TABLE t ADD UNIQUE KEY a (a)",
+      id: 2,
+      up: "ALTER TABLE t DROP INDEX a;\nCREATE TABLE u (b INT)",
+    });
     const oneModel = modelOf("CREATE TABLE t (a INT, UNIQUE KEY a (a))");
     const twoModel = modelOf("CREATE TABLE t (a INT); CREATE TABLE u (b INT)");
     await withTarget(async (client, target) => {

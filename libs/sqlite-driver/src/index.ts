@@ -13,7 +13,7 @@ import type {
 } from "@uncutsql/core";
 
 import { compactWithProfile } from "./compact.ts";
-import { digest, invalidMigrationMessage } from "./migration-validation.ts";
+import { invalidMigrationMessage } from "./migration-validation.ts";
 import { nodeSqliteProfile, openConnection } from "./profile.ts";
 import type { SqliteConnection, SqliteProfile } from "./profile.ts";
 
@@ -261,7 +261,7 @@ export const sqliteExecutor = <C extends SqliteConnection, Ast>(
         );
       }
       const down = direction === "down";
-      const run = migrationRun(direction, migrations, start, digest);
+      const run = migrationRun(direction, migrations, start);
       if (!run) {
         return yield* Effect.fail(new SqliteExecutionError({ message: invalidMigrationMessage }));
       }
@@ -322,10 +322,10 @@ export const sqliteExecutor = <C extends SqliteConnection, Ast>(
                     currentId = next.id;
                     let sql = next.sql;
                     if (down) {
-                      if (!next.down || !("sql" in next.down)) {
+                      if (!("sql" in next.down)) {
                         return yield* Effect.fail(
                           new SqliteExecutionError({
-                            message: `Cannot roll back migration ${next.id}. ${next.down?.reason ?? "No down SQL is available."}`,
+                            message: `Cannot roll back migration ${next.id}. ${next.down.reason}`,
                           }),
                         );
                       }
@@ -430,7 +430,7 @@ export const sqliteExecutor = <C extends SqliteConnection, Ast>(
       open("Open migration replay", ":memory:", "write"),
       (scratch) =>
         Effect.gen(function* () {
-          if (!migrationRun("up", prefix, undefined, digest)) {
+          if (!migrationRun("up", prefix, undefined)) {
             return yield* Effect.fail(
               new SqliteExecutionError({ message: invalidMigrationMessage }),
             );
