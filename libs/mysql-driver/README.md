@@ -36,12 +36,17 @@ npx uncutsql down "mysql://app@db.example.com/app?ssl=true"
 
 - **Start from an empty database.** The first migration runs on a database with no tables or
   views. `adopt`, `extract` and `compact` are not available for MySQL yet.
-- **One run at a time.** A run holds a named lock on the database. If another run holds it for
-  more than five seconds, the new run stops and asks you to retry.
+- **One run at a time.** A run holds a named lock on the database. `apply` and `down` wait
+  until it is released, without a time limit, then continue: a second `apply` finds the first
+  one's migrations applied. A waiting run says once, on stderr: "Waiting for the migration lock of
+  database app: another uncutsql run, or a statement of an interrupted run, holds it." Press
+  Ctrl-C to stop it: nothing is applied while it waits. Neither `lock_wait_timeout` nor a server
+  statement time limit bounds this wait; to bound a run, use your CI job's timeout.
 - **Drift detection.** Before each migration, the driver checks that the live schema still
   matches the last recorded state, and reports any difference instead of overwriting it.
 - **Predictable session.** The driver sets a strict `sql_mode`, `utf8mb4`, foreign key checks
-  and a five-second lock wait, and checks they took effect, whatever the server defaults.
+  and a five-second wait for table locks (unless the server sets another value), and checks they
+  took effect, whatever the server defaults.
   Configure your application's connections the same way, or it may store values that the
   schema forbids, such as zero dates.
 - **Name case.** On servers with `lower_case_table_names = 1` (the Windows
@@ -72,7 +77,8 @@ cannot be completed, restore the database from a backup.
 
 An interrupted run (crash, Ctrl-C, lost connection) needs nothing special: the next run
 compares the database with the recorded progress and continues. If someone changed the
-database in the meantime, it lists the differences and asks you to undo them first.
+database in the meantime, it lists the differences and asks you to undo them first. If the
+server is still running a statement of the interrupted run, the next run waits for it.
 
 A removal answered `drop_if_empty` is checked before anything runs: if the table or column
 still holds data, nothing is applied.

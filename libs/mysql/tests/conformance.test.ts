@@ -14,9 +14,10 @@ import {
   captureIsolation,
   grammarConformance,
   modelConformance,
+  replayConformance,
 } from "@uncutsql/conformance";
 import type { RuleCorpus, TextRule } from "@uncutsql/conformance";
-import { schemas } from "@uncutsql/mysql/conformance";
+import { differences, equivalences, schemas } from "@uncutsql/mysql/conformance";
 
 import { castTypeNames } from "../src/codecs/expression/cast-type.ts";
 import {
@@ -89,6 +90,41 @@ const rejected = [...filesOf("rejected/invalid"), ...filesOf("rejected/out-of-sc
 const table = `CREATE TABLE IF NOT EXISTS app.t (id INT NOT NULL AUTO_INCREMENT PRIMARY KEY, a VARCHAR(10) NOT NULL DEFAULT 'x', CONSTRAINT ck CHECK (a <> '')) ENGINE = InnoDB`;
 
 const mysqlCorpus: RuleCorpus = {
+  alterDatabase: {
+    accepted: ["ALTER DATABASE d CHARACTER SET = latin1 COLLATE = latin1_bin"],
+    rejected: ["CREATE DATABASE d", "ALTER DATABASE d", "ALTER DATABASE d READ ONLY 0"],
+  },
+  alterTable: {
+    accepted: ["ALTER TABLE d.t ADD COLUMN a INT FIRST, DROP COLUMN b"],
+    rejected: ["CREATE TABLE t (a INT)", "ALTER TABLE t", "ALTER TABLE t DROP COLUMN a,"],
+  },
+  alterTableAction: {
+    accepted: [
+      "ADD COLUMN a INT AFTER b",
+      "MODIFY COLUMN a BIGINT NOT NULL",
+      "CHANGE COLUMN a b INT FIRST",
+      "DROP COLUMN a",
+      "RENAME COLUMN a TO b",
+      "ALTER COLUMN a SET DEFAULT 1",
+      "ALTER COLUMN a DROP DEFAULT",
+      "DEFAULT CHARACTER SET = ascii COLLATE = ascii_bin",
+      "ADD PRIMARY KEY (a)",
+      "ADD UNIQUE KEY u (a)",
+      "ADD CONSTRAINT c CHECK (a > 0)",
+      "ADD FOREIGN KEY (a) REFERENCES p (id)",
+      "DROP PRIMARY KEY",
+      "DROP INDEX i",
+      "DROP FOREIGN KEY f",
+      "DROP CHECK c",
+      "RENAME INDEX i TO j",
+    ],
+    rejected: [
+      "DROP CONSTRAINT c",
+      "ADD a INT",
+      "RENAME COLUMN a b",
+      "ALTER COLUMN a SET DEFAULT NOW()",
+    ],
+  },
   castType: {
     accepted: ["SIGNED", "unsigned integer", "DECIMAL(8, 2)", "CHAR(3)", "DATETIME(6)", "JSON"],
     rejected: ["INT", "VARCHAR(3)", "DECIMAL("],
@@ -271,6 +307,26 @@ const mysqlCorpus: RuleCorpus = {
       "CREATE TABLE t (a INT)",
     ],
   },
+  dropDatabase: {
+    accepted: ["DROP DATABASE d"],
+    rejected: ["DROP TABLE t", "DROP DATABASE IF EXISTS d"],
+  },
+  dropTable: {
+    accepted: ["DROP TABLE t", "drop table db.a, `B`"],
+    rejected: [
+      "DROP TABLE",
+      "DROP TABLE t,",
+      "DROP TABLE IF EXISTS t",
+      "DROP TEMPORARY TABLE t",
+      "DROP TABLE t CASCADE",
+      "DROP TABLE a.b.c",
+      "DROP VIEW v",
+    ],
+  },
+  dropView: {
+    accepted: ["DROP VIEW v", "drop view db.a, b"],
+    rejected: ["DROP VIEW", "DROP VIEW IF EXISTS v", "DROP VIEW v RESTRICT", "DROP TABLE t"],
+  },
   expression: {
     accepted: ["a AND b OR NOT c", "a BETWEEN 1 AND 2", "CASE WHEN a THEN 1 END"],
     rejected: ["a AND", "(SELECT 1)", "1 +"],
@@ -313,6 +369,10 @@ const mysqlCorpus: RuleCorpus = {
       "SELECT a FROM t OFFSET 1",
     ],
   },
+  renameTable: {
+    accepted: ["RENAME TABLE a TO b", "rename table db.a to db.`c`, b TO a"],
+    rejected: ["RENAME TABLE a", "RENAME TABLE a TO", "RENAME TABLE a TO b,", "RENAME USER a TO b"],
+  },
   schema: {
     accepted: [
       "",
@@ -334,7 +394,7 @@ const mysqlCorpus: RuleCorpus = {
     ],
     rejected: [
       "CREATE",
-      "DROP TABLE t",
+      "TRUNCATE TABLE t",
       "CREATE OR REPLACE VIEW v AS SELECT a FROM t",
       "CREATE ALGORITHM = UNDEFINED VIEW v AS SELECT a FROM t",
       "CREATE TRIGGER x",
@@ -344,13 +404,37 @@ const mysqlCorpus: RuleCorpus = {
       "CREATE UNIQUE TABLE t (a INT)",
     ],
   },
+  "statements.ALTER_DATABASE.codec": {
+    accepted: ["ALTER SCHEMA d COLLATE utf8mb4_bin"],
+    rejected: ["ALTER TABLE t DROP COLUMN a"],
+  },
+  "statements.ALTER_TABLE.codec": {
+    accepted: ["ALTER TABLE t DROP COLUMN a"],
+    rejected: ["ALTER SCHEMA d COLLATE utf8mb4_bin"],
+  },
   "statements.DATABASE.codec": {
     accepted: ["CREATE DATABASE d", "CREATE SCHEMA d"],
     rejected: ["CREATE TABLE t (a INT)", "CREATE DATABASE d READ ONLY 0"],
   },
+  "statements.DROP_DATABASE.codec": {
+    accepted: ["DROP SCHEMA d"],
+    rejected: ["DROP VIEW v"],
+  },
+  "statements.DROP_TABLE.codec": {
+    accepted: ["DROP TABLE t"],
+    rejected: ["DROP VIEW v"],
+  },
+  "statements.DROP_VIEW.codec": {
+    accepted: ["DROP VIEW v"],
+    rejected: ["DROP TABLE t"],
+  },
   "statements.INDEX.codec": {
     accepted: ["CREATE UNIQUE INDEX u ON t (a)"],
     rejected: ["CREATE TABLE t (a INT)", "CREATE INDEX i ON t (a) INVISIBLE"],
+  },
+  "statements.RENAME_TABLE.codec": {
+    accepted: ["RENAME TABLE a TO b"],
+    rejected: ["DROP TABLE t"],
   },
   "statements.TABLE.codec": {
     accepted: [table],
@@ -544,6 +628,26 @@ test("two grammar instances are independent, frozen and leave shared state untou
 // Model conformance with the exported dialect record (ADR 0010 Decision 6).
 
 modelConformance("MySQL", { dialect, fromDatabaseSchema, schemas });
+
+/** Fixtures the static replay cannot read yet, with the slice of ADR 0036 expected to fix each. */
+const notReplayableYet: Readonly<Record<string, string>> = {};
+
+replayConformance(
+  "MySQL",
+  { dialect, differences, equivalences, fromDatabaseSchema, schemas },
+  notReplayableYet,
+);
+
+// ADR 0037 H1: `rebase` lowers a regenerated migration between normal-form models.
+test("every schema fixture can be written from its normal form", () => {
+  for (const { file, text } of schemas) {
+    const model = run(Effect.flatMap(dialect.parse(text), (ast) => dialect.toDatabaseSchema(ast)));
+    assert.doesNotThrow(
+      () => run(Effect.flatMap(dialect.normalizeSchema!(model), fromDatabaseSchema)),
+      file,
+    );
+  }
+});
 
 test("the schema corpus is every valid fixture", () => {
   assert.deepEqual(

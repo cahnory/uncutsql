@@ -6,6 +6,7 @@ import { Effect } from "effect";
 import { continuesRun, formatExtractOmissions, migrationRun, nextMigration } from "@uncutsql/core";
 import type {
   DatabaseSchema,
+  ExecutionOptions,
   ExecutionResult,
   MigrationCheckpoint,
   MigrationExecutor,
@@ -17,6 +18,7 @@ import type { CatalogFingerprint } from "./catalog.ts";
 import { readData, renderBaseline, restoreDifferences } from "./compact.ts";
 import type { ReplayedState } from "./compact.ts";
 import { redactMessage, setUpSteps, setUpTransaction, withMigrationLock } from "./connection.ts";
+import type { MigrationLockWait } from "./connection.ts";
 import { describeDifferences } from "./differences.ts";
 import { PostgresExecutionError } from "./error.ts";
 import {
@@ -32,7 +34,12 @@ import {
   withClient,
 } from "./execution.ts";
 import { checkExtensions } from "./extensions.ts";
-import { checkExternals } from "./externals.ts";
+import {
+  checkDownExternals,
+  checkExternals,
+  checkPendingExternals,
+  downExternals,
+} from "./externals.ts";
 import { extractSchema } from "./extract.ts";
 import {
   checkUntracked,
@@ -240,8 +247,9 @@ const withCommitted = (message: string, appliedIds: readonly number[]): string =
 /** {@link withClient} under the migration lock, held over all the transactions of a run. */
 const withLockedClient = <A, E, R>(
   target: string,
+  wait: MigrationLockWait,
   use: (session: HistorySession) => Effect.Effect<A, E, R>,
-) => withClient(target, (session) => withMigrationLock(session, use(session)));
+) => withClient(target, (session) => withMigrationLock(session, use(session), wait));
 
 const checkpoint: MigrationExecutor<PostgresExecutionError>["checkpoint"] = (target) =>
   withClient(target, (session) => {
@@ -294,6 +302,18 @@ export const extract: NonNullable<MigrationExecutor<PostgresExecutionError>["ext
     ),
   );
 
+/**
+ * Runs `use` in a READ COMMITTED, read-only transaction with the script settings, then rolls it
+ * back.
+ */
+const inReadTransaction = <A, E, R>(session: HistorySession, use: Effect.Effect<A, E, R>) =>
+  Effect.acquireUseRelease(
+    query(session, "Begin externals preflight", "BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY"),
+    () => Effect.andThen(setUpTransaction(session), use),
+    // Nothing was written.
+    () => Effect.promise(() => session.query("ROLLBACK").catch(() => undefined)),
+  );
+
 /** The outcome of a run's first transaction for one file. */
 type Pending =
   | {
@@ -326,6 +346,7 @@ const runMigrations = <V extends Error, RV>(
     stage: "applied" | "desired",
   ) => Effect.Effect<void, V, RV>,
   start?: MigrationCheckpoint,
+  options?: ExecutionOptions,
 ): Effect.Effect<ExecutionResult, PostgresExecutionError | V, RV> =>
   Effect.gen(function* () {
     if (reservedNames(desired)) {
@@ -443,8 +464,39 @@ const runMigrations = <V extends Error, RV>(
         );
       });
 
-    return yield* withLockedClient(target, (session) =>
+    /**
+     * ADR 0038 Decision 2: before the first migration transaction, the externals that the rest of
+     * the run relies on are compared with the live catalog. Nothing is created.
+     */
+    const preflight = (session: HistorySession) =>
+      inReadTransaction(
+        session,
+        Effect.gen(function* () {
+          const history = yield* readHistory(session, down, false);
+          const tip = { id: history.lastId, sha256: history.sha256 };
+          // The first migration transaction refuses such a history.
+          if (!continuesRun(run, migrations, start, tip)) {
+            return;
+          }
+          const next = nextMigration(run, migrations, history.lastId);
+          if (!down) {
+            const pending = next ? migrations.slice(migrations.indexOf(next)) : [];
+            yield* checkPendingExternals(session, desired, pending);
+          } else if (next) {
+            yield* checkDownExternals(session, next);
+          }
+        }),
+      );
+    // Without externals to check, the run reads nothing more.
+    const needsPreflight = down
+      ? migrations.some((migration) => downExternals(migration) !== undefined)
+      : desired.externals !== undefined;
+
+    return yield* withLockedClient(target, options ?? {}, (session) =>
       Effect.gen(function* () {
+        if (needsPreflight) {
+          yield* preflight(session);
+        }
         let stepSettings = false;
         while (true) {
           currentId = undefined;
@@ -481,7 +533,9 @@ const runMigrations = <V extends Error, RV>(
                 const actual = yield* inspect(session, scope, {
                   exemptInvalidIndexes: exemptIndexes(targets, done),
                 });
-                if (!down) {
+                if (down) {
+                  yield* checkDownExternals(session, next);
+                } else {
                   yield* checkExtensions(session, desired);
                   yield* checkExternals(session, desired);
                 }
@@ -547,6 +601,8 @@ const runMigrations = <V extends Error, RV>(
               const script = yield* scriptOf(next);
               const stepsTotal = script.steps.length;
               if (down) {
+                // ADR 0038 Decision 3.
+                yield* checkDownExternals(session, next);
                 yield* executeScript(session, next.id, script);
                 const updated = yield* inspect(session, scopeOf(history.previous));
                 if (stepsTotal) {
@@ -736,7 +792,7 @@ const adopt: NonNullable<MigrationExecutor<PostgresExecutionError>["adopt"]> = (
 ) =>
   Effect.gen(function* () {
     yield* checkPrefix(prefix);
-    yield* withLockedClient(target, (session) =>
+    yield* withLockedClient(target, "deadline", (session) =>
       Effect.gen(function* () {
         // Before the replay, so that a tracked database fails early.
         yield* inTransaction(session, () =>
@@ -871,11 +927,23 @@ const compact: NonNullable<MigrationExecutor<PostgresExecutionError>["compact"]>
     });
   });
 
-export const applyMigrations: MigrationExecutor<PostgresExecutionError>["apply"] = (...args) =>
-  runMigrations("up", ...args);
+export const applyMigrations: MigrationExecutor<PostgresExecutionError>["apply"] = (
+  target,
+  migrations,
+  desired,
+  verifySchema,
+  checkpoint,
+  options,
+) => runMigrations("up", target, migrations, desired, verifySchema, checkpoint, options);
 
-export const rollbackMigration: MigrationExecutor<PostgresExecutionError>["apply"] = (...args) =>
-  runMigrations("down", ...args);
+export const rollbackMigration: MigrationExecutor<PostgresExecutionError>["apply"] = (
+  target,
+  migrations,
+  desired,
+  verifySchema,
+  checkpoint,
+  options,
+) => runMigrations("down", target, migrations, desired, verifySchema, checkpoint, options);
 
 export const executor: MigrationExecutor<PostgresExecutionError> = {
   adopt,

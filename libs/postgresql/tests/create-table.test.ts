@@ -444,7 +444,7 @@ test("the schema document splits statements on semicolons and dispatches by keyw
   assert.deepEqual(run(statements.decode(" ; ; ")), []);
   assert.equal(run(statements.encode([])), "");
   failure(schema, "CREATE TABLE a () CREATE TABLE b ()");
-  failure(schema, "DROP TABLE t");
+  failure(schema, "DROP ROLE s");
   // No fallback: a node no statement member claims fails to encode.
   const unknown = run(
     Effect.result(statements.encode([{ _tag: "CreateRule" } as unknown as Statement])),

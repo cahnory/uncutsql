@@ -20,7 +20,7 @@ import type {
 import type { Expression } from "../codecs/expression/types.ts";
 import { charsetTypes } from "../codecs/type-name.ts";
 import type { TypeNameKey } from "../codecs/type-name.ts";
-import { indexSyntax, tableConstraintSyntax } from "../model/constraints.ts";
+import { expressionColumns, indexSyntax, tableConstraintSyntax } from "../model/constraints.ts";
 import {
   charsetOption,
   collationOption,
@@ -104,22 +104,7 @@ export const foreignKeyTarget = (item: Constraint): TableIdentity =>
     String(item.properties["table"]),
   );
 
-/** The folded column names an expression reads. */
-export const expressionColumns = (value: unknown): ReadonlySet<string> => {
-  const columns = new Set<string>();
-  const visit = (node: unknown): void => {
-    if (Array.isArray(node)) {
-      node.forEach(visit);
-    } else if (isRecord(node)) {
-      if (node["_tag"] === "ColumnReference" && typeof node["column"] === "string") {
-        columns.add(foldKey(node["column"]));
-      }
-      Object.values(node).forEach(visit);
-    }
-  };
-  visit(value);
-  return columns;
-};
+export { expressionColumns };
 
 const findConstraint = (column: DatabaseColumn, kind: string): Constraint | undefined =>
   column.constraints.find((item) => item.kind === kind);

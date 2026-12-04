@@ -9,6 +9,10 @@ import type {
 import type { IndexType } from "../codecs/create-table/types.ts";
 import { charsetRules, mysqlCharsets } from "./charsets.ts";
 import type { CharsetRules, CharsetTable } from "./charsets.ts";
+import { mysqlAddedNames, mysqlDerivedNames } from "./constraint-names.ts";
+import type { AddedNames, DerivedNames } from "./constraint-names.ts";
+import { renamedConstraintName } from "./rename.ts";
+import type { RenameRule } from "./rename.ts";
 
 /*
  * The model profile of ADR 0012 Decision 4: the data and rules that `mysqlModel(profile)`
@@ -49,12 +53,38 @@ export type ImpliedIndexType = (
   column: (key: string) => DatabaseColumn | undefined,
 ) => IndexType | undefined;
 
+/**
+ * What a column-level `CHECK` is on the server: a `constraint` of the table, which redefining
+ * the column keeps and a constraint drop removes (MySQL), or an `attribute` of its column,
+ * which only redefining or dropping the column removes.
+ */
+export type ColumnCheckForm = "attribute" | "constraint";
+
+/**
+ * Which tables `DROP TABLE a, b` may drop together with their foreign keys' parents: in `any`
+ * order (MySQL), or only with each referencing table listed before (`childrenFirst`).
+ */
+export type DropListOrder = "any" | "childrenFirst";
+
+/** Whether one `ALTER TABLE` can drop a foreign key and add another of its name. */
+export type ForeignKeyReplacement = "accepted" | "refused";
+
 /** The fields of `mysqlModel(profile)`; each is optional and defaults to MySQL's. */
 export interface ModelProfile {
+  /** The names of the unnamed `CHECK`s and foreign keys that `ALTER TABLE` adds. */
+  readonly addedNames: AddedNames;
   /** The supported charsets, their collations and default collations. */
   readonly charsets: CharsetTable;
+  /** What a column-level `CHECK` is on the server. */
+  readonly columnChecks: ColumnCheckForm;
   /** The constraint names that must be unique together, and where. */
   readonly constraintNameScope: ConstraintNameScope;
+  /** The names of the `CHECK`s and foreign keys of a table that declare none. */
+  readonly derivedNames: DerivedNames;
+  /** The order `DROP TABLE` requires of a list holding a parent and its child. */
+  readonly dropListOrder: DropListOrder;
+  /** Whether one statement can drop and add a foreign key of one name. */
+  readonly foreignKeyReplacement: ForeignKeyReplacement;
   /** The index type the server chooses for an index declared without `USING` (none on MySQL). */
   readonly impliedIndexType: ImpliedIndexType;
   /**
@@ -62,6 +92,8 @@ export interface ModelProfile {
    * Decision 2): none on MySQL.
    */
   readonly indexTypes: readonly IndexType[];
+  /** The name a declared `CHECK` or foreign key has after `RENAME TABLE`. */
+  readonly renameRule: RenameRule;
   /** The name of the subset in diagnostics that refuse an extension; absent means `MySQL`. */
   readonly subsetName?: string;
   /** Which key parts count when a key covers a foreign key. */
@@ -104,28 +136,46 @@ export const mysqlUsableKeyPart: UsableKeyPart = (term) =>
 
 /** MySQL's model profile, the default of `mysqlModel`. */
 export const mysqlModelProfile: ModelProfile = Object.freeze({
+  addedNames: mysqlAddedNames,
   charsets: mysqlCharsets,
+  columnChecks: "constraint",
   constraintNameScope: mysqlConstraintNameScope,
+  derivedNames: mysqlDerivedNames,
+  dropListOrder: "any",
+  foreignKeyReplacement: "refused",
   impliedIndexType: () => undefined,
   indexTypes: Object.freeze([]),
+  renameRule: renamedConstraintName,
   usableKeyPart: mysqlUsableKeyPart,
 });
 
 /** A profile with its charset rules built once, as the model functions take it. */
 export interface ModelRules {
+  readonly addedNames: AddedNames;
   readonly charsets: CharsetRules;
+  readonly columnChecks: ColumnCheckForm;
   readonly constraintNameScope: ConstraintNameScope;
+  readonly derivedNames: DerivedNames;
+  readonly dropListOrder: DropListOrder;
+  readonly foreignKeyReplacement: ForeignKeyReplacement;
   readonly impliedIndexType: ImpliedIndexType;
   readonly indexTypes: readonly IndexType[];
+  readonly renameRule: RenameRule;
   readonly subsetName: string;
   readonly usableKeyPart: UsableKeyPart;
 }
 
 export const modelRules = (profile: ModelProfile): ModelRules => ({
+  addedNames: profile.addedNames,
   charsets: charsetRules(profile.charsets),
+  columnChecks: profile.columnChecks,
   constraintNameScope: profile.constraintNameScope,
+  derivedNames: profile.derivedNames,
+  dropListOrder: profile.dropListOrder,
+  foreignKeyReplacement: profile.foreignKeyReplacement,
   impliedIndexType: profile.impliedIndexType,
   indexTypes: profile.indexTypes,
+  renameRule: profile.renameRule,
   subsetName: profile.subsetName ?? "MySQL",
   usableKeyPart: profile.usableKeyPart,
 });

@@ -4,9 +4,12 @@ import type { Codec } from "@uncutsql/codec";
 import type { PrimitiveTypeName } from "../src/codecs/type-name.ts";
 import type {
   AllColumns,
+  AlterTable,
+  Begin,
   ColumnAttribute,
   ColumnDefinition,
   ColumnIndexTerm,
+  Commit,
   CompoundSelect,
   CreateIndex,
   createIndex,
@@ -14,8 +17,13 @@ import type {
   createSchema,
   CreateTable,
   createTable,
+  CreateTemporaryTable,
   CreateView,
   createView,
+  DropIndex,
+  DropSchema,
+  DropTable,
+  DropView,
   DuckdbColumnAttributeMembers,
   DuckdbStatementMembers,
   DuckdbTableConstraintMembers,
@@ -26,7 +34,9 @@ import type {
   FromItem,
   GeneratedAttribute,
   grammar,
+  Guard,
   IndexTerm,
+  Insert,
   Join,
   Query,
   query,
@@ -55,7 +65,25 @@ assertType<Equal<typeof statement, Codec<Statement>>>();
 assertType<Equal<typeof createSchema, Codec<CreateSchema>>>();
 assertType<Equal<typeof createTable, Codec<CreateTable>>>();
 assertType<Equal<typeof createIndex, Codec<CreateIndex>>>();
-assertType<Equal<Statement, CreateIndex | CreateSchema | CreateTable | CreateView>>();
+assertType<
+  Equal<
+    Statement,
+    | AlterTable
+    | Begin
+    | Commit
+    | CreateIndex
+    | CreateSchema
+    | CreateTable
+    | CreateTemporaryTable
+    | CreateView
+    | DropIndex
+    | DropSchema
+    | DropTable
+    | DropView
+    | Guard
+    | Insert
+  >
+>();
 assertType<Equal<typeof createView, Codec<CreateView>>>();
 assertType<Equal<typeof query, Codec<Query>>>();
 assertType<Equal<typeof grammar.query, Codec<Query>>>();
@@ -80,7 +108,11 @@ assertType<Equal<typeof grammar.columnAttributes, DuckdbColumnAttributeMembers>>
 assertType<Equal<typeof grammar.tableConstraints, DuckdbTableConstraintMembers>>();
 assertType<Equal<typeof grammar.statements, DuckdbStatementMembers>>();
 assertType<Equal<DuckdbStatementMembers["SCHEMA"], StatementMember<CreateSchema>>>();
-assertType<Equal<DuckdbStatementMembers["TABLE"], StatementMember<CreateTable>>>();
+assertType<
+  Equal<DuckdbStatementMembers["TABLE"], StatementMember<CreateTable | CreateTemporaryTable>>
+>();
+assertType<Equal<DuckdbStatementMembers["INSERT"], StatementMember<Insert>>>();
+assertType<Equal<DuckdbStatementMembers["SELECT"], StatementMember<Guard>>>();
 
 // Every attribute and constraint tag has a member, and every member writes its own tag.
 assertType<Equal<keyof DuckdbColumnAttributeMembers, ColumnAttribute["_tag"]>>();

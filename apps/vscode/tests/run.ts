@@ -66,6 +66,9 @@ try {
   );
   await standIn(directory, "@uncutsql/postgresql", "../../libs/postgresql/src/index.ts");
   await cp("tests/fixtures/postgresql", join(directory, "postgresql"), { recursive: true });
+  for (const name of ["sqlite-script", "postgresql-script"]) {
+    await cp(join("tests/fixtures", name), join(directory, name), { recursive: true });
+  }
   const table = "CREATE TABLE users (\n  id INTEGER PRIMARY KEY,\n  name TEXT\n);\n";
   await folder("loose", { "users.uncut.sql": table });
   await folder("relative", {
@@ -82,9 +85,15 @@ try {
   await writeFile(
     workspace,
     JSON.stringify({
-      folders: ["sqlite", "postgresql", "loose", "relative", "no-service"].map((path) => ({
-        path,
-      })),
+      folders: [
+        "sqlite",
+        "postgresql",
+        "sqlite-script",
+        "postgresql-script",
+        "loose",
+        "relative",
+        "no-service",
+      ].map((path) => ({ path })),
     }),
   );
   const args = [
@@ -129,7 +138,8 @@ try {
   const report = JSON.parse(await readFile(join(directory, "host-tests-passed"), "utf8"));
   console.log(
     "VS Code verified navigation, hover, Outline, project diagnostics, rename and completion in the sqlite," +
-      " postgresql, loose, relative and no-service folders.",
+      " postgresql, loose, relative and no-service folders, and script semantics in the sqlite-script and" +
+      " postgresql-script folders.",
   );
   console.log(`Dynamic load of the @uncutsql/sqlite stand-in: ${report.loadMs.toFixed(1)} ms.`);
 } finally {

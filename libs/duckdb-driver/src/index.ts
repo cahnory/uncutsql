@@ -18,7 +18,8 @@ export const applyMigrations: MigrationExecutor<DuckdbExecutionError>["apply"] =
   desired,
   verifySchema,
   start,
-) => runMigrations("up", target, migrations, desired, verifySchema, start);
+  options = {},
+) => runMigrations("up", target, migrations, desired, verifySchema, start, { open: options });
 
 /** Rolls back the latest applied migration with its down script. */
 export const rollbackMigration: MigrationExecutor<DuckdbExecutionError>["apply"] = (
@@ -27,11 +28,12 @@ export const rollbackMigration: MigrationExecutor<DuckdbExecutionError>["apply"]
   desired,
   verifySchema,
   start,
-) => runMigrations("down", target, migrations, desired, verifySchema, start);
+  options = {},
+) => runMigrations("down", target, migrations, desired, verifySchema, start, { open: options });
 
 export const executor: MigrationExecutor<DuckdbExecutionError> = {
   apply: applyMigrations,
-  checkpoint: (target) => readCheckpoint(target),
+  checkpoint: (target, options = {}) => readCheckpoint(target, { open: options }),
   dialect: "duckdb",
   rollback: rollbackMigration,
 };

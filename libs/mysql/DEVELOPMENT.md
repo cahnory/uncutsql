@@ -213,6 +213,8 @@ replacement. Nothing is mutated or registered, and hooks never name a target.
   committed error at the attribute, and encoding fails with `Expected <text>`. MySQL's list
   holds one rule, `GENERATED ALWAYS AS directly after the type`. The result is copied and
   frozen.
+- `dropConstraint: boolean` (SCR-06-5). Whether `ALTER TABLE` reads `DROP CONSTRAINT name`
+  (`DropConstraint`); MySQL's grammar names it as not supported yet and refuses to encode it.
 - `indexTypes: (base: MysqlIndexTypes) => MysqlIndexTypes` (PGA-08-11-b, ADR 0021). Maps
   `BTREE` and `HASH` to `{ _tag: "Accepted" }` or `{ _tag: "Rejected", message }`. Every
   `PRIMARY KEY`, `UNIQUE`, `INDEX` and `CREATE INDEX` reads it; MySQL's refuses `HASH` with
@@ -313,7 +315,8 @@ driver-hook slice rewords them.
 
 ## Model profile
 
-`mysqlModel(profile?)` (`src/database.ts`) returns `{ toDatabaseSchema, fromDatabaseSchema }`
+`mysqlModel(profile?)` (`src/database.ts`) returns `{ toDatabaseSchema, fromDatabaseSchema,
+normalizeSchema }`
 under a `ModelProfile` (`src/model/profile.ts`, ADR 0012 Decision 4). Each field given replaces
 the one of `mysqlModelProfile`; the exported `toDatabaseSchema` and `fromDatabaseSchema` are
 `mysqlModel()`'s, with unchanged signatures. Instances share no state.
@@ -323,8 +326,19 @@ the one of `mysqlModelProfile`; the exported `toDatabaseSchema` and `fromDatabas
 | `charsets`            | `CharsetTable`: `{ collations, defaults }`                           | `mysqlCharsets`: `collationCharsets` and `defaultCollations` of `model/charsets.ts`                                 |
 | `constraintNameScope` | `ConstraintNameScope`: `{ names(table), scope(identity), within }`   | Named `CHECK` and `FOREIGN KEY` constraints (column checks included), scoped per database, `within: "its database"` |
 | `usableKeyPart`       | `UsableKeyPart`: `(term: { column, length?, order? }) => boolean`    | No length and no `order` (`DESC`)                                                                                   |
+| `renameRule`          | `RenameRule`: `(name, from, to) => string`, on `RENAME TABLE`        | `renamedConstraintName` (`model/rename.ts`)                                                                         |
 | `indexTypes`          | `readonly IndexType[]`: the types kept as `mysql:using`              | `[]`                                                                                                                |
 | `impliedIndexType`    | `ImpliedIndexType`: `(index, column(key)) => IndexType \| undefined` | `() => undefined`                                                                                                   |
+
+The static replay fields (SCR-06-5; [MariaDB's values](../mariadb/DEVELOPMENT.md#static-replay-adr-0036-s6-5)):
+
+| Field                   | Type                                         | MySQL's value                                     |
+| ----------------------- | -------------------------------------------- | ------------------------------------------------- |
+| `derivedNames`          | `DerivedNames`: names of unnamed constraints | `mysqlDerivedNames` (`model/constraint-names.ts`) |
+| `addedNames`            | `AddedNames`: the same in `ALTER TABLE`      | `mysqlAddedNames`                                 |
+| `columnChecks`          | `"constraint" \| "attribute"`                | `"constraint"`                                    |
+| `dropListOrder`         | `"any" \| "childrenFirst"`                   | `"any"`                                           |
+| `foreignKeyReplacement` | `"refused" \| "accepted"`                    | `"refused"`                                       |
 
 - **`charsets`.** `collations` maps each collation to its charset and `defaults` each charset
   to its default collation; the key order of `defaults` is the order of messages' charset lists.
@@ -462,8 +476,119 @@ server. The script header is the profile's and keeps MySQL's wording by default.
 
 `dialect` (ADR 0010 Decision 6) has `name: "mysql"`, `parse` and `format` over the schema
 document, `combineSchemas` (concatenation in source order), `toDatabaseSchema`, `lowerMigration`,
-`encodeMigration`, `resolveSemanticSchema` and `supportsDropGuards: true`. It has no
+`encodeMigration`, `normalizeSchema`, `resolveSemanticSchema` and `supportsDropGuards: true`. It has no
 `emptyDatabaseSchema`, so the CLI's default empty baseline applies.
+
+## Static replay: databases (ADR 0036 S6-1)
+
+- `toDatabaseSchema` applies statements in source order. `src/documents.ts` keeps the document
+  boundaries of `combineSchemas` beside the combined array; MariaDB's record uses the same
+  function. Diagnostics carry `statement` and `document`; the whole-document checks
+  (`checkFormDependence`, `checkIndexTypes`, `validateDatabase`) are located at the statement
+  that declares the table.
+- A database reported missing is not reported again until a statement creates or drops it.
+- `ALTER DATABASE` replaces the namespace's pair (`InvalidCharset` under the profile's charset
+  table); existing tables keep theirs, which generated scripts change with `ALTER TABLE`.
+- `DROP DATABASE` removes the namespace, its tables and views and the names they claim. A
+  foreign key of another database that references it gives `DependentObject` (MySQL error
+  3730, confirmed natively in S6-2); collisions with what the refused drop
+  keeps are then not reported. Views of other databases that read it are left as written (H2).
+- Statements the grammar does not read fail with `… at <line>:<column> is not supported yet`
+  (`src/codecs/unsupported.ts`). An unknown keyword after `CREATE` ends with
+  `(other statements are not supported yet)`.
+- Statement members have a `verb` (`create` when absent); `ALTER_DATABASE` and `DROP_DATABASE`
+  are the `alter` and `drop` ones. The migration writer uses their codecs.
+
+## Static replay: tables and views (ADR 0036 S6-2)
+
+- `DROP TABLE`, `DROP VIEW` and `RENAME TABLE` (`codecs/table-changes.ts`, also used by the
+  migration writer) apply whole or not at all. Codes: `UndeclaredTable`, `UndeclaredView`,
+  `WrongObjectKind`, `DependentObject`, `UndeclaredNamespace`, `CaseMismatch` and, for a rename
+  target, `RelationNameCollision`, `CaseCollision` and `DuplicateConstraintName`. After a refused
+  statement, no existence or collision diagnostic is reported on the relations it names, until a
+  statement creates them.
+- `RENAME TABLE` (`model/renames.ts`) applies the profile's `renameRule` to declared constraint
+  names and rewrites foreign keys, its own included. Index names are unchanged, so a rename that
+  renames a foreign key whose generated key bears that name fails with `FormDependentIndexName`.
+  MySQL also renames views with `RENAME TABLE`; the replay refuses it (`WrongObjectKind`), since
+  ADR 0036 requires a table source.
+- Views are checked at `CREATE VIEW` only and keep their query. `fromDatabaseSchema` and
+  lowering refuse a model whose view reads a missing relation.
+- **H2 confirmed** on MySQL 8.4.13.1: `CREATE VIEW` over a missing table fails (1146); after a
+  `DROP TABLE` or `RENAME TABLE` of what a view reads, the statement succeeds and querying the view
+  fails (1356).
+- **H6 (drop part) confirmed, with one precision:** `DROP TABLE` of a parent fails (3730), but one
+  statement listing the parent and its child succeeds in either order.
+- Native checks: `libs/mysql-driver/tests/native.test.ts` (S6-2), including the replayed model of a
+  swap-and-drop script against the live one. MariaDB: [S6-5](../mariadb/DEVELOPMENT.md#static-replay-adr-0036-s6-5).
+
+## Static replay: columns (ADR 0036 S6-3)
+
+- `ALTER TABLE` column actions and `DEFAULT CHARACTER SET` (`codecs/alter-table.ts`, whose action
+  codec the migration writer uses) apply through `model/alterations.ts`. `COLUMN` is required;
+  every other action is `ALTER TABLE … <words> … is not supported yet`.
+- Codes: `UndeclaredTable`, `WrongObjectKind`, `UndeclaredColumn` (also a column targeted twice and
+  an expression or `AFTER` naming a missing column), `DuplicateColumn`, `DependentObject`,
+  `IncompatibleChange`, `DuplicateConstraintName`, `InvalidCharset`, and the column, AUTO_INCREMENT
+  and form-dependence codes of `CREATE TABLE`. After a refused `ALTER TABLE`, no existence or
+  duplicate diagnostic is reported on the table.
+- **H6 (column part) confirmed on MySQL 8.4.13.1, with these precisions:**
+  - targets are the columns before the statement, each once (1054, 1091). Renamed and redefined
+    columns keep their place, then added columns and `FIRST` / `AFTER` apply in statement order,
+    `AFTER` naming the new name. Names are free once all actions apply, so renames may swap.
+  - `DROP COLUMN` shrinks indexes and the primary key and drops those left empty. A `CHECK` reading
+    only that column goes; one reading other columns too refuses it (3959), even if they are all
+    dropped. A foreign key using it, on either side, refuses it (1828, 1829).
+  - A rename carries into indexes and foreign keys, but is refused like a drop when a `CHECK`
+    (3959), generated column (3108), default expression (3766) or functional key part (3837) that
+    the statement keeps reads the column. A change of case only is no rename.
+  - **Correction:** a key part follows the column name too. It goes to the first column, in the new
+    order, that was its column or that the statement adds under its name: `DROP COLUMN a, ADD
+    COLUMN a INT` keeps the keys on `a`. The replay does the same, and refuses it
+    (`IncompatibleChange`) when the added column is a `text`, `blob` or `json`, to which the server
+    gives a prefix.
+  - `MODIFY` and `CHANGE` keep column checks; a primary-key column stays `NOT NULL` and refuses
+    `NULL` (1171); `UNIQUE` adds another index (`a`, `a_2`); new string definitions take the default
+    charset the statement sets.
+- The server keeps the name of a generated foreign-key index when its column is renamed; the model
+  would derive another, so the replay reports `FormDependentIndexName`. Generated scripts declare
+  these indexes.
+- Open, from reading `migration/alter.ts` (no migration reproduces it yet): a migration that renames
+  `a` and adds a new `a` before it, with an unchanged key on the renamed column, writes no index
+  action, so the server would put the key on the new column.
+- Native checks: `tests/native.test.ts` (S6-3). MariaDB: [S6-5](../mariadb/DEVELOPMENT.md#static-replay-adr-0036-s6-5).
+
+## Static replay: keys and constraints (ADR 0036 S6-4)
+
+- `ADD PRIMARY KEY`, `ADD <index element>`, `ADD [CONSTRAINT n] CHECK | FOREIGN KEY`,
+  `DROP PRIMARY KEY | INDEX | FOREIGN KEY | CHECK` and `RENAME INDEX` apply through
+  `model/key-alterations.ts`, with the same statement rules as the column actions: drops and index
+  renames name what the table holds before the statement, and new keys read the columns after it.
+- Codes: `UndeclaredConstraint`, `UndeclaredIndex`, `DuplicateIndex`, `ReservedIndexName`,
+  `DuplicateConstraintName`, `IncompatibleChange` (a second primary key, a column count),
+  `UndeclaredTable`, `UndeclaredColumn`, `MissingReferencedKey` and `DependentObject`.
+- **Server behavior, probed on MySQL 8.4.13.1 and replayed:**
+  - an unnamed `CHECK` or foreign key added by `ALTER TABLE` takes the number after the highest
+    `<table>_chk_<n>` or `<table>_ibfk_<n>` of the table; foreign keys the statement drops still
+    count, dropped checks do not. The model writes a name only when its position no longer derives
+    it, which also applies to checks that column actions move;
+  - an index InnoDB generated for a foreign key stays after `DROP FOREIGN KEY` and is still
+    replaced by a later covering key; `RENAME INDEX` makes it ordinary. The model holds such a key
+    as an index (`LiveKey.modeled`);
+  - an index a foreign key needs is dropped only if another serves it (1553); a referenced key only
+    if another primary or unique key is on exactly the referenced columns;
+  - a foreign key name cannot be dropped and added in one statement (1826); a `CHECK` name can.
+- Drop guards replay as ordinary checks (ADR 0036 Decision 4.4); H6 confirmed for them.
+- **H9, normal form** (`model/normal-form.ts`): column checks become table constraints; every
+  `CHECK` and foreign key gets its written or derived name; `supportIndexes` join the indexes and
+  foreign keys lose their `index` name; constraints are sorted, the primary key first so that
+  lowering accepts the normal form ([rebase H1](../cli/DEVELOPMENT.md#rebase-decisions)).
+  Confirmed: the list of fixtures not replayable yet is empty. Referential actions are not folded.
+- Not checked, though the server refuses it: foreign-key column types, and `ADD PRIMARY KEY` on a
+  nullable foreign-key column (1832). The model shares one name space between `CHECK`s and foreign
+  keys, as for `CREATE TABLE`; the server does not.
+- MariaDB inherits these actions with its own rules ([S6-5](../mariadb/DEVELOPMENT.md#static-replay-adr-0036-s6-5)).
+- Native checks: `tests/native.test.ts` (S6-4).
 
 ## Migration script format
 
@@ -499,6 +624,21 @@ Names are bare or in backticks, never in `"`. The script has no transaction cont
 
 ## Breaking changes
 
+- SCR-06-5: `ModelProfile` gains the required `addedNames`, `columnChecks`, `derivedNames`,
+  `dropListOrder` and `foreignKeyReplacement`; `MysqlModel` gains `normalizeSchema`;
+  `AlterTableAction` gains `DropConstraint`. The MariaDB dialect record gains `normalizeSchema`.
+- SCR-06-4: `AlterTableAction` and `MysqlGrammar.alterTableAction` gain the key and constraint
+  actions; the dialect record gains `normalizeSchema`.
+- SCR-06-3: `Statement`, `MysqlStatementMembers` and `MysqlGrammar` gain `ALTER TABLE`
+  (`alterTable`, `alterTableAction`). Changed message: an `ALTER TABLE` the grammar does not read
+  names its action instead of `The ALTER TABLE statement`.
+- SCR-06-2: `Statement`, `MysqlStatementMembers` and `MysqlGrammar` gain `DROP TABLE`,
+  `DROP VIEW` and `RENAME TABLE`, and a member's `verb` may be `rename`. `ModelProfile` gains the
+  required `renameRule`.
+- SCR-06-1: `Statement`, `MysqlStatementMembers` and `MysqlGrammar` gain the `ALTER DATABASE`
+  and `DROP DATABASE` forms. Changed messages: the unknown-`CREATE` rejection ends with "not
+  supported yet"; another leading verb gives `The <VERB> <OBJECT> statement at … is not
+  supported yet` instead of `Expected CREATE`; a missing database is reported once.
 - PGA-04-9: `resolveSemanticSchema` gives `enum` columns a `text` domain with `values`, so their
   generated types become literal unions
   ([opt-out](../../docs/codegen.md#enum-columns)).
@@ -543,4 +683,9 @@ The 8.4.13.1 build reports `VERSION()` 8.4.13, so the version check asserts 8.4.
 workflow sets up.
 
 Any other value, a malformed URL, a failed download or a server that cannot start fails the run.
+
+`tests/conformance.test.ts` runs `replayConformance` ([ADR 0036](../../docs/adr/0036-script-semantics.md)
+Decision 8) over `schemas`, `equivalences` and `differences` (`tests/fixtures/{equivalence,difference}/`).
+Each `notReplayableYet` entry is the slice that adds the first statement the fixture fails on:
+the MySQL list is empty. MariaDB runs these pairs too.
 Native tests never skip on their own. The client is `mysql2`, used from tests only.

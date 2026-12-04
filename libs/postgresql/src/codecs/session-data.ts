@@ -1,0 +1,195 @@
+// The session, transaction and data statements that generated migrations write (ADR 0036). Only
+// the written forms are read; their variants are committed "not supported yet" errors.
+import { Effect } from "effect";
+
+import { located, make, parseError } from "@uncutsql/codec";
+import type { Codec, ParseError } from "@uncutsql/codec";
+
+import {
+  columnList,
+  decodeQualifiedName,
+  encodeQualifiedName,
+  finish,
+  need,
+  openParen,
+  peek,
+  phrase,
+  reader,
+  take,
+} from "./create-table/clauses.ts";
+import type { Reader } from "./create-table/clauses.ts";
+import { encodeError, rejectAt } from "./expression/members.ts";
+import { keyword } from "./lexical.ts";
+import type { PostgresNames } from "./lexical.ts";
+import type { Query } from "./query/types.ts";
+
+/** `BEGIN`. */
+export interface Begin {
+  readonly _tag: "Begin";
+}
+
+/** `COMMIT`. */
+export interface Commit {
+  readonly _tag: "Commit";
+}
+
+/** `LOCK TABLE [schema.]name IN ACCESS EXCLUSIVE MODE`. */
+export interface LockTable {
+  readonly _tag: "LockTable";
+  readonly name: string;
+  readonly schema?: string;
+}
+
+/** `INSERT INTO [schema.]name [(column, …)] query`. */
+export interface Insert {
+  readonly _tag: "Insert";
+  /** At least one column when present. */
+  readonly columns?: readonly string[];
+  readonly name: string;
+  readonly query: Query;
+  readonly schema?: string;
+}
+
+const notYet = (what: string): string => `supported syntax (${what} is not supported yet)`;
+
+const rejectWords = (
+  state: Reader,
+  statement: string,
+  words: readonly string[],
+): Effect.Effect<void, ParseError> =>
+  Effect.gen(function* () {
+    for (const word of words) {
+      if (yield* peek(state, keyword(word))) {
+        return yield* rejectAt(state.cursor, notYet(`${statement} ${word}`));
+      }
+    }
+  });
+
+/** A statement of one key word, refusing the clauses that PostgreSQL accepts after it. */
+const bare = <Tag extends "Begin" | "Commit">(
+  tag: Tag,
+  written: string,
+  clauses: readonly string[],
+): Codec<{ readonly _tag: Tag }> => {
+  const word = keyword(written);
+  return located(
+    tag,
+    make<{ readonly _tag: Tag }>({
+      decode: (cursor) =>
+        Effect.gen(function* () {
+          const state = reader(cursor);
+          if ((yield* take(state, word)) === undefined) {
+            return yield* Effect.fail(parseError(cursor, written));
+          }
+          yield* rejectWords(state, written, clauses);
+          return finish(state, { _tag: tag });
+        }),
+      encode: (value) =>
+        value._tag === tag ? Effect.succeed(written) : encodeError(`Expected ${written}`),
+    }),
+  );
+};
+
+export const beginRule = (): Codec<Begin> =>
+  bare("Begin", "BEGIN", [
+    "ATOMIC",
+    "DEFERRABLE",
+    "ISOLATION",
+    "NOT",
+    "READ",
+    "TRANSACTION",
+    "WORK",
+  ]);
+
+export const commitRule = (): Codec<Commit> =>
+  bare("Commit", "COMMIT", ["AND", "PREPARED", "TRANSACTION", "WORK"]);
+
+const words = {
+  insert: keyword("INSERT"),
+  into: keyword("INTO"),
+  lock: keyword("LOCK"),
+  mode: phrase("IN ACCESS EXCLUSIVE MODE"),
+  nowait: keyword("NOWAIT"),
+  only: keyword("ONLY"),
+  table: keyword("TABLE"),
+};
+
+export const lockTableRule = (names: PostgresNames): Codec<LockTable> =>
+  located(
+    "LockTable",
+    make<LockTable>({
+      decode: (cursor) =>
+        Effect.gen(function* () {
+          const state = reader(cursor);
+          if ((yield* take(state, words.lock)) === undefined) {
+            return yield* Effect.fail(parseError(cursor, "LOCK TABLE"));
+          }
+          if ((yield* take(state, words.table)) === undefined) {
+            return yield* rejectAt(state.cursor, notYet("LOCK without TABLE"));
+          }
+          if (yield* peek(state, words.only)) {
+            return yield* rejectAt(state.cursor, notYet("LOCK TABLE ONLY"));
+          }
+          const target = yield* decodeQualifiedName(names, state);
+          if ((yield* take(state, words.mode)) === undefined) {
+            return yield* rejectAt(
+              state.cursor,
+              notYet("LOCK TABLE other than of one table IN ACCESS EXCLUSIVE MODE"),
+            );
+          }
+          if (yield* peek(state, words.nowait)) {
+            return yield* rejectAt(state.cursor, notYet("LOCK TABLE … NOWAIT"));
+          }
+          return finish(state, { _tag: "LockTable" as const, ...target });
+        }),
+      encode: (value) =>
+        Effect.map(
+          encodeQualifiedName(names, value),
+          (target) => `LOCK TABLE ${target} IN ACCESS EXCLUSIVE MODE`,
+        ),
+    }),
+  );
+
+export const insertRule = ({
+  names,
+  query,
+}: {
+  readonly names: PostgresNames;
+  readonly query: Codec<Query>;
+}): Codec<Insert> => {
+  const columns = columnList(names);
+  return located(
+    "Insert",
+    make<Insert>({
+      decode: (cursor) =>
+        Effect.gen(function* () {
+          const state = reader(cursor);
+          if (
+            (yield* take(state, words.insert)) === undefined ||
+            (yield* take(state, words.into)) === undefined
+          ) {
+            return yield* Effect.fail(parseError(cursor, "INSERT INTO"));
+          }
+          const target = yield* decodeQualifiedName(names, state);
+          yield* rejectWords(state, "INSERT …", ["AS"]);
+          const list = (yield* peek(state, openParen)) ? yield* need(state, columns) : undefined;
+          yield* rejectWords(state, "INSERT …", ["DEFAULT", "OVERRIDING", "VALUES"]);
+          const body = yield* need(state, query);
+          yield* rejectWords(state, "INSERT …", ["ON", "RETURNING"]);
+          return finish(state, {
+            _tag: "Insert" as const,
+            ...target,
+            ...(list === undefined ? {} : { columns: list }),
+            query: body,
+          });
+        }),
+      encode: (value) =>
+        Effect.gen(function* () {
+          const target = yield* encodeQualifiedName(names, value);
+          const list =
+            value.columns === undefined ? "" : ` ${yield* columns.encode(value.columns)}`;
+          return `INSERT INTO ${target}${list} ${yield* query.encode(value.query)}`;
+        }),
+    }),
+  );
+};

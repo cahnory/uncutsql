@@ -198,12 +198,55 @@ export const shared: RuleCorpus = {
   },
   schemaGrammar: {
     accepted: [`${createTableSource};\nCREATE INDEX "i" ON "t" ("a");`],
-    rejected: [`${createTableSource}\n${createTableSource}`, "DROP TABLE t;"],
+    rejected: [`${createTableSource}\n${createTableSource}`, "ALTER TABLE t RENAME COLUMN a TO b;"],
   },
-  // Each member reads from CREATE, without terminator, and only its own kind.
+  // The ALTER, data, session, transaction and DROP statements read from their first word.
+  "statements.ALTER.codec": {
+    accepted: [
+      `ALTER TABLE "main"."t" RENAME TO "u"`,
+      `ALTER TABLE "t" ADD COLUMN "b" TEXT NOT NULL DEFAULT 'x'`,
+      "alter table t add b",
+    ],
+    rejected: [
+      `ALTER TABLE "t" RENAME TO "u";`,
+      `ALTER TABLE "t" RENAME COLUMN "a" TO "b"`,
+      `ALTER TABLE "t" DROP COLUMN "a"`,
+      `ALTER TABLE "t" ADD`,
+    ],
+  },
+  "statements.BEGIN.codec": {
+    accepted: ["BEGIN", "BEGIN IMMEDIATE"],
+    rejected: ["BEGIN;", "BEGIN EXCLUSIVE", "COMMIT"],
+  },
+  "statements.COMMIT.codec": { accepted: ["COMMIT"], rejected: ["COMMIT;", "ROLLBACK"] },
+  "statements.DROP.codec": {
+    accepted: [
+      `DROP TABLE "t"`,
+      `DROP INDEX IF EXISTS "main"."i"`,
+      "drop view temp.v",
+      `DROP TRIGGER "g"`,
+    ],
+    rejected: [`DROP TABLE "t";`, `DROP TABLE "a", "b"`, `DROP SCHEMA "s"`, "DROP TABLE"],
+  },
+  // Each other member reads from CREATE, without terminator, and only its own kind.
   "statements.INDEX.codec": {
     accepted: [`CREATE UNIQUE INDEX "i" ON "t" ("a" DESC) WHERE "a" > 0`],
     rejected: [`CREATE INDEX "i" ON "t" ();`, `CREATE VIEW "v" AS SELECT 1`],
+  },
+  "statements.INSERT.codec": {
+    accepted: [
+      `INSERT OR ROLLBACK INTO "main"."u" ("a", "b") SELECT "a", "b" FROM "main"."t"`,
+      "insert into t select 1 union select 2",
+    ],
+    rejected: [`INSERT INTO "t" SELECT 1;`, `INSERT INTO "t" VALUES (1)`, "INSERT INTO t"],
+  },
+  "statements.PRAGMA.codec": {
+    accepted: ["PRAGMA foreign_keys=ON", "pragma FOREIGN_KEYS = off"],
+    rejected: ["PRAGMA foreign_keys", "PRAGMA foreign_keys=1", "PRAGMA journal_mode=ON"],
+  },
+  "statements.SELECT.codec": {
+    accepted: [`SELECT * FROM "main"."v" LIMIT 0`],
+    rejected: ["SELECT 1;", "VALUES (1)", "SELECT"],
   },
   "statements.TABLE.codec": {
     accepted: [createTableSource, createTableAsSource],
@@ -212,6 +255,10 @@ export const shared: RuleCorpus = {
   "statements.TRIGGER.codec": {
     accepted: [`CREATE TEMP TRIGGER "g" AFTER INSERT ON "t" BEGIN SELECT 1; END`],
     rejected: [`CREATE TRIGGER "g" AFTER INSERT ON "t" BEGIN END`, createTableSource],
+  },
+  "statements.UPDATE.codec": {
+    accepted: [`UPDATE "main"."t" SET "a" = 1, "b" = "a" WHERE "a" > 0`, "update t set a = 1"],
+    rejected: [`UPDATE "t" SET "a" = 1;`, "UPDATE t", "UPDATE t SET (a) = 1"],
   },
   "statements.VIEW.codec": {
     accepted: [`CREATE VIEW "v" AS SELECT "a" FROM "t"`],

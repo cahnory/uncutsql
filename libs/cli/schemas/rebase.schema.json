@@ -1,0 +1,224 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "UncutSQL rebase decisions",
+  "description": "Working document of uncutsql rebase. Edit resolutions only. The CLI also checks the target tip, decision identities, retarget names and from names.",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "version": {
+      "const": 1
+    },
+    "onto": {
+      "type": "string",
+      "pattern": "\\S",
+      "description": "Hash of the target's tip migration; do not edit."
+    },
+    "decisions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/decision"
+      }
+    },
+    "migration": {
+      "type": "object",
+      "description": "Migration decisions of a regenerate, in the migration decisions format. Edit resolutions only."
+    }
+  },
+  "required": ["version", "onto", "decisions"],
+  "additionalProperties": false,
+  "definitions": {
+    "decision": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "Generated identity; do not edit."
+        },
+        "migration": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "statement": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "code": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "message": {
+          "type": "string"
+        },
+        "resolution": {
+          "type": "object"
+        }
+      },
+      "required": ["id", "code", "message", "resolution"],
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "id": {
+            "const": "final"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "migration": false,
+          "statement": false,
+          "resolution": {
+            "$ref": "#/definitions/finalResolution"
+          }
+        }
+      },
+      "else": {
+        "if": {
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "/parse$"
+            }
+          }
+        },
+        "then": {
+          "required": ["migration"],
+          "properties": {
+            "migration": {},
+            "statement": false,
+            "resolution": {
+              "$ref": "#/definitions/parseResolution"
+            }
+          }
+        },
+        "else": {
+          "required": ["migration", "statement"],
+          "properties": {
+            "migration": {},
+            "statement": {}
+          },
+          "if": {
+            "properties": {
+              "code": {
+                "type": "string",
+                "pattern": "^Undeclared[A-Z]"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "resolution": {
+                "$ref": "#/definitions/retargetResolution"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "resolution": {
+                "$ref": "#/definitions/skipResolution"
+              }
+            }
+          }
+        }
+      }
+    },
+    "retargetResolution": {
+      "type": "object",
+      "description": "Choose skip, retarget or regenerate. Pending stops rebase.",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": ["pending", "skip", "retarget", "regenerate"],
+          "description": "skip removes the statement. retarget uses another existing name for the missing object in this statement. regenerate replaces this migration and the later ones with one generated from the schema."
+        },
+        "target": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "The name of an existing object of the same kind. Required only for retarget."
+        }
+      },
+      "required": ["action"],
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "action": {
+            "const": "retarget"
+          }
+        }
+      },
+      "then": {
+        "required": ["target"],
+        "properties": {
+          "target": {}
+        }
+      },
+      "else": {
+        "properties": {
+          "target": false
+        }
+      }
+    },
+    "skipResolution": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": ["pending", "skip", "regenerate"],
+          "description": "skip removes the statement. regenerate replaces this migration and the later ones with one generated from the schema. Pending stops rebase."
+        }
+      },
+      "required": ["action"],
+      "additionalProperties": false
+    },
+    "parseResolution": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": ["pending", "regenerate"],
+          "description": "regenerate replaces this migration and the later ones with one generated from the schema. Pending stops rebase."
+        }
+      },
+      "required": ["action"],
+      "additionalProperties": false
+    },
+    "finalResolution": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": ["pending", "regenerate"],
+          "description": "regenerate replaces the migration named by from and the later ones with one generated from the schema. Pending stops rebase."
+        },
+        "from": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "The original file name of a branch migration. Required only for regenerate."
+        }
+      },
+      "required": ["action"],
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "action": {
+            "const": "regenerate"
+          }
+        }
+      },
+      "then": {
+        "required": ["from"],
+        "properties": {
+          "from": {}
+        }
+      },
+      "else": {
+        "properties": {
+          "from": false
+        }
+      }
+    }
+  }
+}

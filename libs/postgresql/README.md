@@ -34,16 +34,82 @@ To apply those migrations, also install
   `FOREIGN KEY` and `CHECK`, as `pg_dump` writes them. It must follow the `CREATE TABLE` it targets
   and gives the same schema as writing the constraint inside the table; a constraint name already
   on the table is an error. `ALTER TABLE [ONLY] table ALTER [COLUMN] column SET DEFAULT expression`
-  is accepted the same way: it sets the column default, and a column that already has a default or
-  is an identity or generated column is an error. Every other `ALTER TABLE` action, `IF EXISTS`, several actions, `USING
-  INDEX` and `NOT VALID` are rejected with a message naming them.
+  is accepted the same way: it sets or replaces the column default, and is an error on an identity
+  or generated column.
+- **`ALTER TABLE [ONLY] table ALTER [COLUMN] column`** with `DROP DEFAULT`, `SET NOT NULL`,
+  `DROP NOT NULL`, `TYPE type [COLLATE collation] [USING expression]`,
+  `ADD GENERATED ALWAYS | BY DEFAULT AS IDENTITY [(…)]`, `SET GENERATED …` and `SET` identity
+  sequence options, `DROP IDENTITY`, `SET EXPRESSION AS (…)` or `DROP EXPRESSION`. They fail where
+  PostgreSQL refuses them: identity actions on the wrong kind of column (adding one also needs a
+  `NOT NULL` integer column without a default), expression actions on a column that is not
+  generated (`DROP EXPRESSION` needs a stored one), `DROP NOT NULL` on a primary key or identity
+  column, and `TYPE` without `USING` when PostgreSQL has no cast (casts of extension types are not
+  known yet) or while a view, generated column or trigger uses the column. Existing rows are not
+  checked. `SET DATA TYPE`, `RESTART`, `IF EXISTS` and other `ALTER COLUMN` actions are not
+  supported yet.
+- **`DROP TABLE a [, …]`** and **`ALTER TABLE [ONLY] table`** with `RENAME TO`,
+  `ADD [COLUMN]`, `DROP [COLUMN]`, `RENAME [COLUMN] a TO b`, `DROP CONSTRAINT` or
+  `RENAME CONSTRAINT a TO b`. They apply where they are written, to what the statements before them
+  declare, and fail at that statement when PostgreSQL would refuse them. `DROP TABLE` also removes
+  the table's indexes, constraints, triggers, owned sequences and comments; a view reading it or
+  another table's foreign key refuses it (a list may drop both). `DROP COLUMN` removes every index
+  and constraint that involves the column, and is refused while a view, a foreign key, a generated
+  column, a trigger or another default uses it, or when it is the last column. A rename carries
+  into foreign keys, views, indexes, triggers, sequences, checks and comments, and constraints keep
+  their names. A column or constraint added by `ALTER TABLE` can only reference what is declared
+  before it. Every other `ALTER TABLE` action, several actions, `USING INDEX` and `NOT VALID` are
+  not supported yet, and rejected with a message naming them. `IF EXISTS`, `IF NOT EXISTS`,
+  `CASCADE` and `RESTRICT` on these statements are not supported yet either.
+- **`DROP SCHEMA schema`**, **`ALTER EXTENSION name UPDATE TO version`** and
+  **`DROP EXTENSION name`**, on what an earlier statement creates; external extensions cannot be
+  changed. A dropped schema must be empty (`DependentObject`), and `public` cannot be dropped yet.
+  The version is taken as written. `DROP EXTENSION` is refused (`DependentObject`) while a column,
+  constraint, index, view, trigger or function, external ones included, uses a type, function,
+  access method or operator class of the extension; uses of its operators and inside function
+  bodies are not seen. `IF EXISTS`, `CASCADE`, `RESTRICT`, lists and other `ALTER EXTENSION`
+  actions are not supported yet.
+- **`DROP INDEX [CONCURRENTLY] index`**, **`DROP [MATERIALIZED] VIEW view`** and
+  **`DROP TRIGGER name ON table`**, one object per statement. They apply where they are written and
+  fail at that statement when the object is not declared or is of another kind. A dropped view
+  takes its triggers and comments with it, and is refused while another view reads it. An index of
+  a `PRIMARY KEY` or `UNIQUE` constraint is dropped with its constraint only, and a unique index is
+  kept while a foreign key needs it. `IF EXISTS`, `CASCADE`, `RESTRICT` and lists of objects are
+  not supported yet.
+- **`DROP TYPE type`**, **`ALTER TYPE type RENAME TO name`** and
+  **`ALTER TYPE type RENAME VALUE 'a' TO 'b'`**, on a type that an earlier `CREATE TYPE` declares.
+  `DROP TYPE` is refused (`DependentObject`) while a column, constraint, index, view, trigger or
+  function uses the type, external ones included. A renamed type is renamed wherever it is used; a
+  renamed label is renamed in the type and in every literal listed under **Enums** below. So to
+  remove a value, create a new type, run
+  `ALTER TABLE t ALTER COLUMN c TYPE new USING c::text::new` (dropping a default that uses the old
+  type first), then `DROP TYPE old`. `IF EXISTS`, `CASCADE`, `RESTRICT`, lists of types and
+  `SET SCHEMA` are not supported yet.
 - **`ALTER SEQUENCE [schema.]name OWNED BY [schema.]table.column`**, as `pg_dump` writes it. It
   must follow the `CREATE SEQUENCE` and the `CREATE TABLE` it names and gives the same schema as
   `CREATE SEQUENCE … OWNED BY`. The table must be in the sequence's schema. A sequence that
   already has an owner (from `OWNED BY`, an earlier `ALTER SEQUENCE` or a `serial` column) is an
-  error: an owner is never replaced. Every other `ALTER SEQUENCE` action (`RESTART`, `RENAME TO`,
-  `SET SCHEMA`, `OWNER TO`, any sequence option), `IF EXISTS`, several actions and `OWNED BY NONE`
-  are rejected with a message naming them.
+  error: an owner is never replaced; write `OWNED BY NONE` first.
+- **`ALTER SEQUENCE sequence`** with `OWNED BY NONE`, `RENAME TO name` or
+  `[AS type] option …` (the options of `CREATE SEQUENCE`), and
+  **`DROP SEQUENCE a [, …] RESTRICT`**. They apply where they are written. Options change the
+  sequence as PostgreSQL does and are checked as in `CREATE SEQUENCE`; a renamed sequence is renamed
+  in the defaults and views that use it. A drop is refused (`DependentObject`) while a default or a
+  view uses the sequence, and a list applies whole or not at all. `RESTART`, `SET SCHEMA`,
+  `OWNER TO`, `IF EXISTS`, several actions, `CASCADE` and `DROP SEQUENCE` without `RESTRICT` are
+  not supported yet.
+- **`DROP FUNCTION f(type, …) [, …] RESTRICT`**, each function named by its input argument types.
+  It is refused (`DependentObject`) while a trigger, default, check, generated column, index or view
+  uses the function, unless the dependent is an argument default of a function dropped with it.
+  Function bodies are not read. Argument names and modes, `IF EXISTS`, `CASCADE`, and omitting the
+  argument types or `RESTRICT` are not supported yet.
+- **Session and data statements**, as generated migrations write them, are accepted with no effect
+  on the schema: `BEGIN`, `COMMIT`, `LOCK TABLE table IN ACCESS EXCLUSIVE MODE` and
+  `INSERT INTO table [(columns)] SELECT …`. The tables and columns they name must exist at that
+  statement. `CREATE TEMPORARY | TEMP TABLE … [ON COMMIT DROP]` is accepted too: the table lasts
+  until its `DROP TABLE`, the `COMMIT` for `ON COMMIT DROP`, or the end of the schema, and is never
+  part of it. Other statements on a temporary table, its foreign keys, `INSERT` into a view,
+  `INSERT … VALUES`, other lock modes, and other session statements (`SAVEPOINT`, `ROLLBACK`,
+  `SET`, `BEGIN` or `COMMIT` with options) are not supported yet.
 - **`CREATE [UNIQUE] INDEX name ON table [USING method] (…) [INCLUDE (…)] [WHERE …]`** on columns or
   expressions, with `COLLATE`, `ASC | DESC` and `NULLS FIRST | LAST`. The index name is required.
   `method` is one of the built-in access methods `btree` (the default: `USING btree` and no
@@ -68,13 +134,13 @@ To apply those migrations, also install
   them, is the same sequence as none). Values PostgreSQL rejects (another `AS` type, `INCREMENT 0`,
   `MINVALUE` not below `MAXVALUE`, a bound outside the type, `START` outside the bounds,
   `CACHE` below 1) are errors naming the option. `TEMP`, `UNLOGGED`, `SEQUENCE NAME`, `RESTART` and
-  `LOGGED` are rejected. A sequence shares its name space with tables, views and indexes.
+  `LOGGED` are not supported yet. A sequence shares its name space with tables, views and indexes.
 - **`DEFAULT nextval('name')`** (also `nextval('name'::regclass)`, `nextval(CAST('name' AS
   regclass))` and `pg_catalog.nextval(…)`, in `CREATE TABLE` and `ALTER TABLE … SET DEFAULT`)
   when the whole default is the call. The sequence must be declared earlier; all spellings are the
   same default. `regclass` is accepted only as the cast of a string literal. `nextval` inside a
   larger expression, a `CHECK`, an index, a generated column or a view, and `currval`, `lastval`
-  and `setval` anywhere, are rejected.
+  and `setval` anywhere, are not supported yet.
 - **`smallserial`, `serial` and `bigserial`** (also `serial2`, `serial4`, `serial8`) as the type of
   a `CREATE TABLE` column. Each means what PostgreSQL makes of it: a `smallint`, `integer` or
   `bigint` column that is `NOT NULL`, has a `nextval` default, and owns a sequence named
@@ -134,8 +200,7 @@ A trigger name is unique per table or view. Limits:
 
 - a `WHEN` condition changed in the database is found by `@uncutsql/postgresql-driver` through its
   catalog fingerprint, not by comparing it with the schema files;
-- there are no trigger renames, and `DROP TRIGGER`, `ALTER TRIGGER` and disabling a trigger are not
-  supported in schema files;
+- there are no trigger renames, and `ALTER TRIGGER` and disabling a trigger are not supported yet;
 - function bodies are opaque: the tables a trigger function reads or writes are not tracked;
 - whole-row `OLD` and `NEW` in `WHEN` are not supported yet;
 - code generation ignores triggers: a required column that a trigger fills is still required on
@@ -165,7 +230,6 @@ or a trigger `WHEN` condition. An index on an enum column can name `enum_ops` wi
 
 Limits:
 
-- `DROP TYPE` and `ALTER TYPE … RENAME` are not accepted in schema files.
 - Code generation types enum columns as the union of their labels. Enum arrays have no semantic
   domain yet: they are opaque and need a column override.
 - Literals in other positions are not checked, nor are function bodies.
@@ -176,18 +240,19 @@ Limits:
 **Not supported yet** (rejected with a message naming the form): domains, composite, range and table
 row types and other user-defined types,
 event triggers, indexes on materialized views, partitioned, inherited,
-temporary or unlogged tables,
+unlogged tables, other forms of temporary tables (see **Session and data statements** above),
 `EXCLUDE` constraints, function languages other than `sql` and `plpgsql`,
 `VARIADIC` and polymorphic arguments, row types in functions, `CREATE PROCEDURE`,
 `CREATE AGGREGATE`, SQL-standard function bodies (`BEGIN ATOMIC`, `RETURN`), `SET` of parameters
-other than `search_path` in a function, `DROP FUNCTION`, `INCLUDE` on `UNIQUE` and `PRIMARY KEY` constraints,
+other than `search_path` in a function, `INCLUDE` on `UNIQUE` and `PRIMARY KEY` constraints,
 index storage parameters `WITH (…)`, access methods and operator classes outside the built-in ones
 and the supported extensions (such as `rum`), user-defined operator classes and operator class
 parameters on indexes, and expression forms
 such as `ANY` / `ALL` after `LIKE` or other non-comparison operators, aggregate `FILTER`, and
 operators other than the arithmetic, comparison, `||`, `->`, `->>`, `#>`, `@>`, `?`, regular
 expression (`~`, `~*`, `!~`, `!~*`) and `LIKE` / `ILIKE` operator (`~~`, `~~*`, `!~~`, `!~~*`)
-ones, which expressions accept.
+ones, which expressions accept. Every other statement not listed above, such as `DROP ROLE`, is
+not supported yet.
 
 Unquoted names are folded to lower case, as PostgreSQL does. Unqualified names belong to
 `public`.
@@ -346,7 +411,7 @@ CREATE TABLE tokens (
 
 ### Comments
 
-`COMMENT ON … IS 'text'` documents these objects:
+`COMMENT ON … IS 'text'` documents these objects, and `IS NULL` removes the comment:
 
 ```sql
 COMMENT ON SCHEMA app IS 'Application data';
@@ -365,11 +430,11 @@ COMMENT ON FUNCTION app.normalize(text) IS 'Lower case, trimmed';
 - The text is a `'…'`, `E'…'` or dollar-quoted string, compared exactly. Formatting and canonical
   output write a standard string; a carriage return in it does not survive a line-ending
   conversion of the file.
-- Each object takes one comment. External objects, objects in schemas the files do not create and
-  objects an extension provides take none.
+- A later comment on an object replaces the earlier one. External objects, objects in schemas the
+  files do not create and objects an extension provides take none.
 - `standard public schema` on `public`, and an extension's own comment on that extension, are
   what the database already has: they are accepted and count as no comment.
-- Not supported yet: `IS NULL` and `IS ''` (remove the statement instead), `FUNCTION` without
+- Not supported yet: `IS ''` (write `IS NULL`), `FUNCTION` without
   parentheses, `OUT` arguments in a function signature, `NOT NULL` constraints, `PROCEDURE`,
   `ROUTINE`, `AGGREGATE`, `DOMAIN`, `DATABASE`, `ROLE` and every other kind. Adjacent strings and
   `U&'…'` are rejected.
@@ -562,6 +627,12 @@ Other changes involving an enum, and changing a generated column to an enum or f
 refused (`UnsupportedTypeChange`). As for any type change, there is no down migration.
 
 ## Editor support
+
+Statements are read in order: a statement that cannot apply (for example a second `DROP TABLE`)
+is reported in Problems, and completion, go to definition and rename follow `ALTER TABLE`,
+`ALTER TYPE` and `DROP`. Renaming edits one name of an object: after `ALTER TABLE a RENAME TO b`,
+renaming `a` leaves the uses of `b`. Statements on objects that the file never declares are only
+checked by the CLI. Constraint, index, view and sequence names are not renamed.
 
 The [UncutSQL VS Code extension](../../apps/vscode/README.md) uses this dialect when your
 configuration selects it: syntax errors, an Outline of schemas, tables, indexes, views, functions,

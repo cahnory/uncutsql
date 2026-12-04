@@ -1,17 +1,17 @@
 import type { EncodeError, ParseError } from "@uncutsql/codec";
-import type { Dialect, SchemaDiffError } from "@uncutsql/core";
-import { dialect as sqlite } from "@uncutsql/sqlite";
+import type { Dialect, SchemaDiffError, StatementEditError } from "@uncutsql/core";
+import { dialect as sqlite, sqliteStatementEditor } from "@uncutsql/sqlite";
 import type { MigrationPlan, MigrationPlanError } from "@uncutsql/sqlite";
 
 import type { LibsqlStatement } from "./diagnostics.ts";
-import { schema } from "./grammar.ts";
+import { grammar, schema } from "./grammar.ts";
 import { encodeMigration, lowerMigration, toDatabaseSchema } from "./model.ts";
 import { resolveSemanticSchema } from "./semantics.ts";
 
 type LibsqlDialect = Dialect<
   readonly LibsqlStatement[],
   MigrationPlan,
-  ParseError | EncodeError | SchemaDiffError | MigrationPlanError,
+  ParseError | EncodeError | SchemaDiffError | MigrationPlanError | StatementEditError,
   never,
   never
 >;
@@ -27,6 +27,7 @@ export const dialect: LibsqlDialect & {
 } = {
   // SQLite's concatenation: statements carry no option-specific state.
   combineSchemas: sqlite.combineSchemas as NonNullable<LibsqlDialect["combineSchemas"]>,
+  editStatements: sqliteStatementEditor(grammar),
   encodeMigration,
   format: schema.encode,
   lowerMigration,

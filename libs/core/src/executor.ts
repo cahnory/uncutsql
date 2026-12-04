@@ -5,7 +5,15 @@ import type { DatabaseExternals, DatabaseSchema } from "./model.ts";
 export interface MigrationSource {
   /** A root baseline records the original prefix tip as the logical checkpoint. */
   readonly baselineCheckpoint?: string;
-  readonly down?: { readonly sql: string } | { readonly reason: string };
+  readonly down?:
+    | {
+        /** What the down SQL relies on (ADR 0038 Decision 2). */
+        readonly externals?: DatabaseExternals;
+        readonly sql: string;
+      }
+    | { readonly reason: string };
+  /** What the up SQL relies on (ADR 0038 Decision 2). */
+  readonly externals?: DatabaseExternals;
   readonly id: number;
   readonly sha256: string;
   /** The whole migration file, including the CLI's `-- ` header lines. */
@@ -26,6 +34,11 @@ export interface ReplayOptions {
   readonly externals?: DatabaseExternals;
   /** A database to replay in instead of the driver's default; nothing is kept in it. */
   readonly replayDatabase?: string;
+}
+
+export interface ExecutionOptions {
+  /** Told, at most once per call, that the call is waiting for the migration lock. */
+  readonly onLockWait?: (message: string) => Effect.Effect<void>;
 }
 
 export interface ExtractOptions {
@@ -101,8 +114,12 @@ export interface MigrationExecutor<E extends Error = Error, R = never> {
     /** With a checkpoint, files start immediately after it (at it for rollback).
      * Recheck the database position under the write transaction before executing. */
     checkpoint?: MigrationCheckpoint,
+    options?: ExecutionOptions,
   ) => Effect.Effect<ExecutionResult, E | V, R | RV>;
-  readonly checkpoint: (target: string) => Effect.Effect<MigrationCheckpoint, E, R>;
+  readonly checkpoint: (
+    target: string,
+    options?: ExecutionOptions,
+  ) => Effect.Effect<MigrationCheckpoint, E, R>;
   /** Replay a verified prefix on an empty database and render its state as one SQL migration. */
   readonly compact?: (
     migrations: readonly MigrationSource[],

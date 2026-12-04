@@ -77,7 +77,7 @@ test("CLI handles help, usage errors, empty input and unsupported SQL", () => {
   const empty = run(["check"]);
   assert.equal(empty.status, 0);
   assert.match(empty.stdout, /Valid supported SQL syntax/);
-  const unsupported = run(["check"], "SELECT 1;");
+  const unsupported = run(["check"], "DELETE FROM t;");
   assert.equal(unsupported.status, 1);
   assert.match(unsupported.stderr, /<stdin>:1:1/);
 });
@@ -103,7 +103,7 @@ test("CLI diff reports structured changes and supports one stdin input", () => {
     assert.equal(invalid.status, 1);
     assert.equal(invalid.stdout, "");
     assert.match(invalid.stderr, /Duplicate column/);
-    const malformed = run(["diff", before, "-"], "SELECT 1");
+    const malformed = run(["diff", before, "-"], "DELETE FROM t");
     assert.equal(malformed.status, 1);
     assert.equal(malformed.stdout, "");
     assert.match(malformed.stderr, /<stdin>:1:1/);
@@ -176,7 +176,8 @@ test("configured multipart schemas use config-relative paths and retain part dia
       run(["--config", "project/settings.json", ...args], "", cwd);
     assert.match(invoke("generate").stderr, /no \*\.uncut\.sql/);
     put("nested/t.uncut.sql", "CREATE TABLE t (id) -- no terminator");
-    put("index.uncut.sql", "CREATE INDEX idx ON t(id)");
+    // Files apply in path order: the index file follows its table's.
+    put("nested/u-index.uncut.sql", "CREATE INDEX idx ON t(id)");
     put("ignored.sql", "invalid");
     const generated = invoke("generate");
     assert.equal(generated.status, 0, generated.stderr);

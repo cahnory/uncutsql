@@ -11,6 +11,7 @@ import {
   acceptsExtensionCall,
   extensionFunctionHint,
   extensionOverloads,
+  useExtensions,
 } from "./extensions/functions.ts";
 import type { ExtensionScope } from "./extensions/types.ts";
 import { defaultNamespace } from "./identity.ts";
@@ -54,6 +55,8 @@ export interface CallScope {
   readonly earlier: () => Iterable<DatabaseFunction>;
   /** The extensions, whose catalog functions calls reach too (ADR 0026 Decision 3). */
   readonly extensions: ExtensionScope;
+  /** Told each declared function that a call resolves to. */
+  readonly used?: (fn: DatabaseFunction) => void;
 }
 
 type Record_ = Readonly<Record<string, unknown>>;
@@ -266,10 +269,11 @@ export const resolveCalls = <T>(
     const schema = written ?? defaultNamespace;
     const earlier = [...scope.earlier()];
     const provided = extensionOverloads(schema, name, scope.extensions);
-    const found = [
-      ...candidates(earlier, schema, name, count).map(declaredCandidate),
-      ...provided.filter((fn) => acceptsExtensionCall(fn, count)).map(extensionCandidate(schema)),
-    ];
+    const declared = candidates(earlier, schema, name, count);
+    const accepted = provided.filter((fn) => acceptsExtensionCall(fn, count));
+    declared.forEach((fn) => scope.used?.(fn));
+    useExtensions(schema, name, accepted, scope.extensions);
+    const found = [...declared.map(declaredCandidate), ...accepted.map(extensionCandidate(schema))];
     if (found.length === 0) {
       const same = earlier.filter((fn) => fn.identity.schema === schema && fn.name === name);
       const total = scope.declared.get(callName(schema, name)) ?? 0;
@@ -376,10 +380,11 @@ export const resolveTriggerFunction = (
     (fn) => fn.identity.schema === schema && fn.name === name,
   );
   const provided = extensionOverloads(schema, name, scope.extensions);
-  const found = [
-    ...earlier.filter((fn) => fn.signature.length === 0).map(declaredCandidate),
-    ...provided.filter((fn) => fn.arguments.length === 0).map(extensionCandidate(schema)),
-  ];
+  const declared = earlier.filter((fn) => fn.signature.length === 0);
+  const accepted = provided.filter((fn) => fn.arguments.length === 0);
+  declared.forEach((fn) => scope.used?.(fn));
+  useExtensions(schema, name, accepted, scope.extensions);
+  const found = [...declared.map(declaredCandidate), ...accepted.map(extensionCandidate(schema))];
   if (found.length) {
     return found.every((item) => item.trigger) ? resolved(schema) : resolved(schema, wrongType);
   }

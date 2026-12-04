@@ -149,7 +149,9 @@ test("an undeclared foreign key target or column is located on the reference", (
       column: "id",
       message:
         "Table public.p references auth.users, which no CREATE TABLE or DECLARE EXTERNAL TABLE declares",
+      missing: { table: { name: "users", schema: "auth" } },
       side: "after",
+      statement: 0,
       table: { name: "p", schema: "public" },
     },
   ]);
@@ -162,9 +164,10 @@ test("an undeclared foreign key target or column is located on the reference", (
   assert.deepEqual(
     found.map((item) => [item.code, item.table.name, item.column]),
     [
-      ["UndeclaredColumn", "t", "b"],
+      // ALTER TABLE resolves at its statement, a declaration against the whole document.
       ["UndeclaredTable", "t", undefined],
       ["UndeclaredColumn", "t", undefined],
+      ["UndeclaredColumn", "t", "b"],
       ["UndeclaredTable", "u", "a"],
     ],
   );

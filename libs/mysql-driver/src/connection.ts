@@ -302,7 +302,10 @@ export interface MysqlSession {
 
 /** One open connection. Internal: the public API exposes no mysql2 type. */
 export interface MysqlConnection extends MysqlSession {
+  /** Ends the session; waits for a pending statement. */
   readonly close: () => Promise<void>;
+  /** Closes the socket at once, without waiting for a pending statement. */
+  readonly destroy: () => void;
 }
 
 /** Opens one connection to `target` with {@link connectionOptions}. */
@@ -317,6 +320,7 @@ export const openConnection = (
       const connection = await mysql.createConnection(connectionOptions(target, settings));
       return {
         close: () => connection.end(),
+        destroy: () => connection.destroy(),
         query: async (sql: string) => {
           const [rows] = await connection.query(sql);
           return Array.isArray(rows) ? (rows as Record<string, unknown>[]) : [];

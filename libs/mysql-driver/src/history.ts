@@ -3,16 +3,17 @@
 // validated from INFORMATION_SCHEMA.COLUMNS before every read, as the PostgreSQL driver does.
 import { createHash } from "node:crypto";
 
-import { Effect } from "effect";
+import { Console, Effect } from "effect";
 
 import { decodeDatabaseSchema } from "@uncutsql/core";
 import type { DatabaseSchema, MigrationSource } from "@uncutsql/core";
 
 import type { CatalogFingerprint } from "./catalog.ts";
-import type { MysqlSession } from "./connection.ts";
+import type { MysqlConnection, MysqlSession } from "./connection.ts";
 import { describeCause, MysqlExecutionError } from "./error.ts";
 import { mysqlIntrospection, query, quoteString } from "./inspect.ts";
 import type { MysqlIntrospection } from "./inspect.ts";
+import type { MysqlLockRules } from "./profile.ts";
 
 /** The history fields of a driver profile: the dialect name and how columns read back. */
 export interface HistoryRules {
@@ -459,9 +460,6 @@ export const finishMigration = (
 // ---------------------------------------------------------------------------
 // The migration lock (Decision 7, "The lock").
 
-/** Seconds `GET_LOCK` waits. */
-export const lockTimeout = 5;
-
 /**
  * `uncutsql:` and the first 32 hex digits of the SHA-256 of the connection's database name,
  * lower-cased unless `lower_case_table_names = 0`.
@@ -472,24 +470,48 @@ export const lockName = (database: string, lowerCaseTableNames: number): string 
     .digest("hex")
     .slice(0, 32)}`;
 
-export const lockMessage = (database: string): string =>
-  `Another uncutsql run, or a statement of an interrupted run, holds the migration lock for database ${database}; retry when it has finished`;
+export const lockWaitMessage = (database: string): string =>
+  `Waiting for the migration lock of database ${database}: another uncutsql run, or a statement of an interrupted run, holds it.`;
 
-/** Takes the session-level lock, waiting at most {@link lockTimeout} seconds. */
-export const acquireLock = (
+/** Runs one `GET_LOCK` statement: whether it took the lock, `false` when its timeout passed. */
+const getLock = (
   session: MysqlSession,
   database: string,
+  sql: string,
+): Effect.Effect<boolean, MysqlExecutionError> =>
+  Effect.gen(function* () {
+    const [row] = yield* query(session, sql, "Acquire the migration lock");
+    const acquired = row?.["acquired"];
+    if (acquired === null || acquired === undefined) {
+      return yield* fail(`Acquire the migration lock of database ${database}: GET_LOCK is NULL`);
+    }
+    return Number(acquired) === 1;
+  });
+
+/**
+ * Takes the session-level lock, waiting until it is released (ADR 0039). A held lock is reported
+ * once, to `onLockWait` or on stderr. Interrupting the wait destroys the connection, which ending
+ * would not: `COM_QUIT` waits behind the pending `GET_LOCK`.
+ */
+export const acquireLock = (
+  session: MysqlConnection,
+  database: string,
   name: string,
+  rules: MysqlLockRules,
+  onLockWait: (message: string) => Effect.Effect<void> = Console.error,
 ): Effect.Effect<void, MysqlExecutionError> =>
   Effect.gen(function* () {
-    const [row] = yield* query(
-      session,
-      `SELECT GET_LOCK(${quoteString(name)}, ${lockTimeout}) AS acquired`,
-      "Acquire the migration lock",
-    );
-    if (Number(row?.["acquired"]) !== 1) {
-      return yield* fail(lockMessage(database));
+    const lock = quoteString(name);
+    if (yield* getLock(session, database, `SELECT GET_LOCK(${lock}, 0) AS acquired`)) {
+      return;
     }
+    yield* onLockWait(lockWaitMessage(database));
+    const wait = rules.withoutTimeLimit(`SELECT GET_LOCK(${lock}, ${rules.timeout}) AS acquired`);
+    const attempt = getLock(session, database, wait).pipe(
+      Effect.onInterrupt(() => Effect.sync(() => session.destroy())),
+    );
+    // Only a positive timeout can pass: the wait is then issued again.
+    while (!(yield* attempt)) {}
   });
 
 /** Releases the lock; the end of the session would release it too. */

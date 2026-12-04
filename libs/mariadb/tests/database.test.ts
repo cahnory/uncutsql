@@ -10,13 +10,28 @@ import type { DatabaseSchema, DatabaseTable, SchemaDiffError } from "@uncutsql/c
 import { toDatabaseSchema as mysqlToDatabaseSchema, supportIndexes } from "@uncutsql/mysql";
 
 import { collationCharsets, defaultCollations } from "../src/charsets.ts";
-import { fromDatabaseSchema, schema, toDatabaseSchema, trivia } from "../src/index.ts";
+import { dialect, fromDatabaseSchema, schema, toDatabaseSchema, trivia } from "../src/index.ts";
 import { mariadbUsableKeyPart } from "../src/model.ts";
 
 const schemaDocument = document(schema, trivia);
 const run = <A, E>(effect: Effect.Effect<A, E>): A => Effect.runSync(effect);
 const parse = (text: string) => run(schemaDocument.decode(text));
 const modelOf = (text: string): DatabaseSchema => run(toDatabaseSchema(parse(text)));
+
+test("RENAME TABLE keeps every constraint name, and foreign keys follow the table", () => {
+  const { tables } = modelOf(`CREATE TABLE a (id INT NOT NULL PRIMARY KEY, KEY up (id),
+      CONSTRAINT a_chk_1 CHECK (id > 0), CONSTRAINT a_ibfk_1 FOREIGN KEY up (id) REFERENCES a (id));
+    RENAME TABLE a TO b`);
+  assert.deepEqual(
+    tables[0]!.constraints
+      .filter((item) => item.kind !== "PrimaryKey")
+      .map(({ properties }) => [properties["name"], properties["table"]]),
+    [
+      ["a_chk_1", undefined],
+      ["a_ibfk_1", "b"],
+    ],
+  );
+});
 
 const diagnostics = (text: string) => {
   const result = run(Effect.result(toDatabaseSchema(parse(text))));
@@ -227,5 +242,24 @@ test("key parts: a DESC key part covers a foreign key, a prefix does not", () =>
   assert.deepEqual(
     supportIndexes(prefix, mariadbUsableKeyPart).map((index) => index.name),
     ["a"],
+  );
+});
+
+test("ALTER DATABASE takes MariaDB's charset table, and combined documents are located", () => {
+  const text = "CREATE DATABASE d; ALTER DATABASE d COLLATE utf8mb4_uca1400_ai_ci";
+  assert.deepEqual(modelOf(text).namespaces![0]!.options, {
+    "mysql:charset": "utf8mb4",
+    "mysql:collation": "utf8mb4_uca1400_ai_ci",
+  });
+  const ast = dialect.combineSchemas!([parse("CREATE DATABASE d"), parse("DROP DATABASE e")]);
+  const result = run(Effect.result(dialect.toDatabaseSchema(ast)));
+  assert.ok(Result.isFailure(result));
+  assert.deepEqual(
+    (result.failure as SchemaDiffError).diagnostics.map(({ code, document, statement }) => [
+      code,
+      document,
+      statement,
+    ]),
+    [["UndeclaredNamespace", 1, 0]],
   );
 });

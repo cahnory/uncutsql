@@ -80,6 +80,7 @@ MariaDB, which `libs/mysql` never does. `src/tokens.ts` (`./tokens`) builds `tri
 | `charsets`            | `src/charsets.ts`: the subset's collations by full name, the `0900` aliases as their own names, MariaDB defaults | Rows 14, 15, P9       |
 | `constraintNameScope` | Per table: `CHECK` names, and each foreign key's constraint name, else its `index_name`                          | Row 23, P12, P13      |
 | `usableKeyPart`       | No prefix length; a `DESC` part covers a foreign key                                                             | Row 24, P13           |
+| `renameRule`          | `mariadbRenameRule`: `RENAME TABLE` keeps every constraint name                                                  | P14                   |
 | `indexTypes`          | `["HASH"]`: `USING HASH` is `mysql:using: "HASH"`                                                                | ADR 0021, I1–I4       |
 | `impliedIndexType`    | `mariadbImpliedIndexType`: `HASH` for a long unique key (see below)                                              | ADR 0021, PGA-08-11-b |
 
@@ -141,12 +142,48 @@ differences:
 (ADR 0012 Decision 6), so codegen does not accept MariaDB. `modelConformance` and the native
 migration tests use this record.
 
+## Static replay (ADR 0036 S6-5)
+
+Replay is MySQL's grammar and model
+([databases](../mysql/DEVELOPMENT.md#static-replay-databases-adr-0036-s6-1),
+[tables and views](../mysql/DEVELOPMENT.md#static-replay-tables-and-views-adr-0036-s6-2),
+[columns](../mysql/DEVELOPMENT.md#static-replay-columns-adr-0036-s6-3),
+[keys](../mysql/DEVELOPMENT.md#static-replay-keys-and-constraints-adr-0036-s6-4)) under MariaDB's
+hooks: `dropConstraint: true` on the grammar and these `ModelProfile` fields, each probed on
+MariaDB 12.3.4:
+
+| Field                   | MariaDB value                                                                                                                                                            |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `addedNames`            | `CHECK`: as in `CREATE TABLE`, dropped names free again; FK: `index_name`, else highest numeric FK name (dropped ones included) + 1                                      |
+| `columnChecks`          | `"attribute"`: redefining or dropping the column removes it; `DROP CONSTRAINT` cannot (1091); a column CHECK that reads another column refuses that column's drop (1054) |
+| `dropListOrder`         | `"childrenFirst"`: `DROP TABLE parent, child` fails (1451) after dropping the child                                                                                      |
+| `foreignKeyReplacement` | `"accepted"`: one statement drops and adds a foreign key of one name                                                                                                     |
+
+- `DROP CONSTRAINT` replays on table `CHECK`s only. MariaDB also drops foreign keys and keys with
+  it; the replay refuses them (`UndeclaredConstraint`, "not supported yet").
+- `DROP CHECK` stays accepted (S6-4, and MySQL's shared pairs use it), though MariaDB refuses it
+  (1064).
+- MariaDB rewrites a `CHECK` on `RENAME COLUMN`; the replay refuses the rename, as for MySQL.
+- H2 and the other H6 rules match MySQL's, the drop list order excepted.
+- **H9, normal form:** MySQL's (`mysqlModel(profile).normalizeSchema`) with MariaDB's derived
+  names and key-part rule. It folds column checks into table checks, as lowering writes them,
+  although MariaDB stores their level. A column check is named after its column and an unnamed
+  table check `CONSTRAINT_<n>`, so the two forms of one expression differ unless named alike.
+- Native checks: `tests/native.test.ts` (S6-5): the refusals, and every `.a.sql` of MariaDB's
+  pairs against the catalog of its replayed model.
+
 ## Testing
 
 `tests/trivia.test.ts` checks the comment rules and that `/*M!` is rejected wherever a token is
 read. `tests/grammar.test.ts` checks each rejection (committed, at its offset, with its message,
 and refused on encode) and independence from MySQL's `grammar` and from a second
 `mariadbGrammar()`.
+
+`tests/conformance.test.ts` runs `replayConformance` ([ADR 0036](../../docs/adr/0036-script-semantics.md)
+Decision 8) over MariaDB's schemas, over MySQL's `equivalences` and `differences` (imported from
+`@uncutsql/mysql/conformance`) and over MariaDB's own pairs in `tests/fixtures/equivalence/`.
+Its list of fixtures not replayable yet is empty. `tests/replay.test.ts` checks the refusals
+where MariaDB differs ([Static replay](#static-replay-adr-0036-s6-5)).
 
 ### Fixtures and corpus
 
@@ -259,4 +296,4 @@ so a change of server behavior fails the run. On an external server, P18 does no
 account's authentication plugin, and P19 asserts only the four system databases. P13 compares the
 index names with those derived by `@uncutsql/mysql`'s exports (`toDatabaseSchema`, `supportIndexes`).
 P4 checks reserved-ness with `CREATE TEMPORARY TABLE`: it has the same grammar and runs in 0.1 s
-instead of 27 s. The native file has 94 tests.
+instead of 27 s. The native file has 96 tests.

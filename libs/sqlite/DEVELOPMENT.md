@@ -105,6 +105,30 @@ parenthesized constant expressions and rejects column references and bind parame
 CHECK and generated expressions can reference columns. SQLite validates their
 context restrictions, including prohibiting subqueries.
 
+## Language service inside a script (ADR 0036 Decision 6)
+
+- `src/script-diagnostics.ts` runs `toDatabaseSchema` on the document and drops failures about
+  names the document never declares, and `UnsupportedSchemaStatement` (`CREATE TABLE … AS`). It
+  tells end-of-script failures and the missing name of a refused rename from the message text:
+  change both together.
+- `src/script-lifetimes.ts` holds tables and their lifetimes. A statement that failed changes
+  nothing. Foreign-key parent tokens stay unbound until a rename of the name (SQLite rewrites
+  them) or the DROP of their table; otherwise they name what holds the name at the end.
+- Ended lifetimes have a key suffix made from a hash of the source, so documents do not collide,
+  and no completion `kind`. `ALTER` and `DROP` names are occurrences, not references, and not
+  completion sites.
+- In a document with `DROP` or `RENAME`, each view and index adds a declaration with an empty
+  selection, so that the editor's rename clash check refuses its name. The check is not limited
+  to the renamed lifetime.
+- `complete` reparses the whole document when it contains the word `ALTER` or `DROP`.
+
+Limits:
+
+- The extension also offers the declarations of the current document's last analysis, so a table
+  or column declared after the site can still be listed. Excluding them needs a change of the
+  completion contract or of the extension.
+- Data statements have no rename sites: renaming a table or column that one names leaves it.
+
 ## CREATE TABLE and schema files
 
 - [x] CREATE TABLE, TEMP/TEMPORARY, IF NOT EXISTS and optional schema qualification.
@@ -140,6 +164,135 @@ rather than being silently discarded. Parsing does not perform full schema
 validation: conflicting constraints, STRICT type restrictions, name resolution
 and generated-column dependencies remain SQLite's responsibility.
 
+### Static replay (ADR 0036, S3-1)
+
+- [x] `toDatabaseSchema` applies statements one by one in source order. A statement applies
+      whole or returns its diagnostics. Index and trigger targets resolve at their statement;
+      foreign-key parents and view and trigger bodies are not resolved at a statement.
+- [x] Diagnostics carry `statement` and, for a combined AST, `document`. `combineSchemas`
+      returns the plain concatenation; `src/documents.ts` keeps the part lengths in a `WeakMap`
+      keyed by that array. A copy of the array (filter, spread, JSON) counts as one document.
+- [x] A failed statement records the objects it names (its own, and an unresolved target);
+      later diagnostics on them are not reported.
+- [x] `BEGIN`, `BEGIN IMMEDIATE`, `COMMIT` and `PRAGMA foreign_keys=ON|OFF` are statement
+      members `withoutCreate` (`src/codecs/session-statements.ts`).
+- [x] A statement with another first word is a `ParseError` subclass ending with "is not
+      supported yet" (`src/unsupported-statement.ts`). After `CREATE`, an unknown object kind
+      keeps its "Expected …" message.
+- [x] `IF NOT EXISTS` over an equal object of the same kind and identity (an index on the same
+      table) has no effect, and the first declaration is kept. Over a different object, or another
+      kind in the same name space, it is `IgnoredIfNotExists`. Tables compare without their
+      indexes; names compare as written, as the model stores them.
+
+Changed diagnostics: an index on an undeclared table is `UndeclaredTable` (was
+`IndexTableResolution`, kept for an ambiguous table); an index on a view is `WrongObjectKind`; a
+trigger on an undeclared target is `UndeclaredTable` or `UndeclaredView`, and another invalid
+trigger `InvalidTrigger` (both were `EncodeError`); a table, view or index name taken by another
+kind of object is `RelationNameCollision` (a table or view against a view was `EncodeError`;
+index against table keeps `DuplicateIndex`); a differing `CREATE … IF NOT EXISTS` is
+`IgnoredIfNotExists` instead of a duplicate or collision code. Tests: `tests/script-replay.test.ts`.
+
+### Static replay: drops (ADR 0036, S3-2)
+
+- [x] `DROP TABLE | INDEX | VIEW | TRIGGER [IF EXISTS] [schema.]name`
+      (`src/codecs/drop-statement.ts`) is one statement member, `DROP`, with the tags `DropTable`,
+      `DropIndex`, `DropView` and `DropTrigger`. `temp` scratch tables are ordinary structure.
+- [x] An unqualified name is searched in `temp`, then `main`, then the other schemas; found in
+      several of those others, it is `IncompatibleChange` (the script does not give SQLite's
+      `ATTACH` order).
+- [x] **H1 confirmed** on SQLite 3.54.1 (`libs/sqlite-driver/tests/replay-drop.test.ts`):
+      foreign-key parents, view bodies and trigger bodies are accepted at `CREATE` and at the
+      `DROP` of what they name, and fail only when used.
+- [x] End resolution (`src/references.ts`): foreign-key parents, table sources, `IN table`,
+      `INDEXED BY` and trigger action targets that name a dropped object must resolve in the final
+      structure. A view body or trigger resolves unqualified names in its own schema, one in
+      `temp` in any schema. A view does not resolve a foreign-key parent (`WrongObjectKind`).
+- [ ] Not checked at the end: references to names that no statement ever dropped (accepted as
+      before S3-2), columns, and the referenced key of a recreated parent.
+
+Corrections to the SQLite rows of ADR 0036 Decision 3, observed natively:
+
+- `DROP VIEW` also removes the view's triggers, as `DROP TABLE` removes the table's, `temp`
+  triggers included.
+- `IF EXISTS` has no effect when SQLite's lookup finds nothing: `DROP INDEX` looks among indexes
+  and `DROP TRIGGER` among triggers, so another kind of object under that name is ignored.
+  `DROP TABLE` and `DROP VIEW` look among both tables and views, and still fail on the other one.
+  Without `IF EXISTS`, replay reports `WrongObjectKind` where SQLite may only say "no such …".
+- For S3-3: `ALTER TABLE … RENAME TO` fails natively when a view names a dropped table.
+
+Changed diagnostics: new codes `UndeclaredIndex`, `UndeclaredView` (as a drop failure),
+`UndeclaredTrigger` and `IncompatibleChange`. Tests: `tests/drop.test.ts`.
+
+### Static replay: ALTER TABLE (ADR 0036, S3-3)
+
+- [x] `ALTER TABLE [schema.]t RENAME TO n | ADD [COLUMN] <column definition>`
+      (`src/codecs/alter-table.ts`) is one statement member, `ALTER`. The table is looked up as a
+      `DROP TABLE` target is.
+- [x] **H4 confirmed, with one exception**, on SQLite 3.54.1
+      (`libs/sqlite-driver/tests/replay-alter.test.ts`): with foreign keys on or off, the rename
+      rewrites foreign-key parents of the table's schema, view and trigger bodies, trigger and
+      index targets and table-qualified columns (`CHECK`, partial index `WHERE`). It does not
+      rewrite `x IN t`. `src/rename-references.ts` mirrors this.
+- [x] ADD COLUMN refuses what `src/add-column.ts` names; the planner's `unsupportedColumn` shares
+      its NOT NULL rule and stays stricter (`CHECK`, `REFERENCES`, virtual generated columns and
+      non-literal defaults replay). A foreign key of an added column resolves at the end and is
+      reported at the `ADD COLUMN`.
+- [ ] Not mirrored: SQLite also refuses a rename while a view or trigger reads a missing column,
+      and accepts some refused `ADD COLUMN` forms on an empty table.
+
+Corrections to ADR 0036, observed natively:
+
+- Decision 3: `RENAME TO` also requires every view and trigger of the table's schema and of
+  `temp` to find its tables and indexes, before and after the rename (`DependentObject`). Names
+  starting with `sqlite_` or `pragma_` are not required. A `sqlite_` target is
+  `IncompatibleChange`.
+- Decision 4, item 2: a view that still names `t` after `DROP TABLE main.t` makes the rename of the
+  replacement fail. Lowering drops the affected views before, so generated rebuilds are not
+  affected.
+
+Tests: `tests/alter-table.test.ts`.
+
+### Static replay: data statements (ADR 0036, S3-4)
+
+- [x] `INSERT [OR ROLLBACK] INTO … SELECT`, `UPDATE … SET … [WHERE]` and a query that starts with
+      `SELECT` (`src/codecs/data-statements.ts`) are the members `INSERT`, `UPDATE` and `SELECT`.
+- [x] `src/data-resolution.ts` resolves their names against the structure at the statement and
+      changes nothing: sources, aliases, CTEs, correlated subqueries, result aliases, `USING`,
+      `IN table`, `INDEXED BY` and the bodies of the views read. `rowid` resolves on tables
+      without `WITHOUT ROWID`. `sqlite_schema` exists in `main`, `temp` and any schema that has
+      held an object; `sqlite_sequence` per schema, while it has an `AUTOINCREMENT` table.
+- [x] The SQLite, D1 and libSQL lists of fixtures not replayable yet are empty.
+- [ ] Not checked: ambiguous names, column counts, whether a view target has an `INSTEAD OF`
+      trigger, and the columns of table-valued functions other than `pragma_foreign_key_check`.
+- [ ] Stricter than SQLite: an unresolved double-quoted name is not read as a string, and
+      `sqlite_sequence` goes with the last `AUTOINCREMENT` table.
+
+Tests: `tests/data-statements.test.ts`.
+
+### Statement edits (ADR 0037, SCR-11-2)
+
+`dialect.editStatements` is `sqliteStatementEditor(grammar)`: D1 inherits the SQLite record, and libSQL builds its own from its grammar. `skip` removes the statement and its `;`. `retarget` writes the statement in encoded form, so comments inside it are lost; the target is one unqualified name, and the written schema stays.
+
+| Failure                                | Renamed in the statement                                                             |
+| -------------------------------------- | ------------------------------------------------------------------------------------ |
+| `UndeclaredTable`, `UndeclaredView`    | table sources and qualifiers, statement targets, foreign-key parents                 |
+| `UndeclaredColumn` (data statements)   | `INSERT` columns, `UPDATE` assignments and column references that the table can hold |
+| `UndeclaredIndex`, `UndeclaredTrigger` | the `DROP` name; `INDEXED BY` for an index                                           |
+
+Without a catalog, an unqualified column belongs to the innermost query level that has sources, and is renamed only when the table is one of them. A statement in which nothing is renamed, and any other code, is refused as `UnsupportedRetarget`; replaying the result is the caller's check.
+
+### Static replay: native comparison (ADR 0036, S3-5)
+
+- [x] Rebuilds and drop guards replay through their statements' own effects; no pattern is
+      recognized as a unit.
+- [x] **H9 confirmed:** the SQLite dialect has no `normalizeSchema`. SQLite stores the `CREATE`
+      text, and every SQLite schema fixture and equivalence pair compares equal without folding,
+      constraint form, names and order included.
+- [x] `libs/sqlite-driver/tests/replay-native.test.ts` compares static replay with the model the
+      driver reads back after in-memory native replay (`adopt`), on every conformance fixture
+      (up, and up then teardown) and on rebuild, rename, add-column, drop and drop-guard
+      transitions. The SQLite list of fixtures not replayable yet is empty.
+
 ### Table options hook
 
 `sqliteGrammar({ tableOptions })` replaces the options read after a CREATE TABLE
@@ -161,14 +314,14 @@ method); compare the element types instead ([record](../../docs/dialects-poc.md#
 | Family                  | Remaining input syntax                                                 |
 | ----------------------- | ---------------------------------------------------------------------- |
 | Queries                 | Contextual-keyword/legacy-quoting compatibility and further edge cases |
-| Schema DDL              | ALTER TABLE, DROP TABLE, DROP INDEX, DROP VIEW and DROP TRIGGER        |
+| Schema DDL              | ALTER TABLE RENAME COLUMN and DROP COLUMN                              |
 | Data changes            | INSERT/REPLACE, UPSERT, UPDATE, DELETE and RETURNING                   |
-| Transactions            | BEGIN, COMMIT/END, ROLLBACK, SAVEPOINT and RELEASE                     |
-| Database administration | ATTACH/DETACH, PRAGMA, VACUUM, ANALYZE, REINDEX and EXPLAIN            |
+| Transactions            | Other BEGIN forms, END, ROLLBACK, SAVEPOINT and RELEASE                |
+| Database administration | ATTACH/DETACH, other pragmas, VACUUM, ANALYZE, REINDEX and EXPLAIN     |
 
 The migration renderer can emit some of these statements without exposing parsers
-for them. For example, generating ALTER TABLE ADD COLUMN does **not** mean that
-`schema.decode` accepts arbitrary ALTER TABLE input.
+for them. For example, generating INSERT … SELECT does **not** mean that
+`schema.decode` accepts it.
 
 ## Model and migration coverage
 
@@ -217,6 +370,15 @@ provides `schemas`: `tests/fixtures/schema/valid/*.sql` and the demo's
 grammar's rule corpus, which a derived grammar extends with its own inputs. It is not published (absent from `publishConfig.exports`; `files`
 is `dist`).
 
+The same test runs `replayConformance`
+([ADR 0036](../../docs/adr/0036-script-semantics.md) Decision 8) over `schemas`, `equivalences` and
+`differences`. The pairs are `tests/fixtures/{equivalence,difference}/<name>.{a,b}.sql`, whole
+scripts whose comments mean nothing, exported by `@uncutsql/sqlite/conformance`; D1
+(`tests/conformance.test.ts`) and libSQL (`tests/model.test.ts`) run them too. Each of the three
+test files has its own `notReplayableYet` literal, from fixture name to the ADR's slice expected to
+make it pass. A listed fixture that starts passing fails the test until it is removed from the list,
+in every target that lists it.
+
 ## Migration script format
 
 `encodeMigration` writes a script that `@uncutsql/sqlite-driver` executes and that a second driver
@@ -243,15 +405,16 @@ under [Breaking changes](#breaking-changes).
 `sqliteModel(profile?)` (`src/database.ts`, ADR 0017 Decision 4) returns
 `{ toDatabaseSchema, fromDatabaseSchema }`; the exported functions are `sqliteModel()`'s.
 
-| Field          | Default (`sqliteModelProfile`)                                         | Use                                                                                           |
-| -------------- | ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `grammar`      | the default grammar                                                    | Encodes each table, index, view and trigger for validation, and rereads restored models.      |
-| `tableOptions` | `{ STRICT: "sqlite:STRICT", "WITHOUT ROWID": "sqlite:WITHOUT ROWID" }` | Option word → model key, in this order in both directions. Other keys are refused on restore. |
+| Field           | Default (`sqliteModelProfile`)                                         | Use                                                                                                                                                                                                                                                   |
+| --------------- | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `grammar`       | the default grammar                                                    | Encodes each table, index, view and trigger for validation, and rereads restored models.                                                                                                                                                              |
+| `statementRule` | none                                                                   | Called after each CREATE TABLE, INDEX or VIEW and ALTER TABLE that applied, with the declaration it created or changed and all current ones; its diagnostics are located at that statement. The statement stays applied, so later ones still resolve. |
+| `tableOptions`  | `{ STRICT: "sqlite:STRICT", "WITHOUT ROWID": "sqlite:WITHOUT ROWID" }` | Option word → model key, in this order in both directions. Other keys are refused on restore.                                                                                                                                                         |
 
 A grammar with other option words passes `SqliteModelProfile<Option>`, which types
 `tableOptions` with one key per word; `sqliteModel` throws a `TypeError` for an unmapped word
-and for two words on one key. `tests/profiles.test.ts` proves both fields with a made-up
-`FOO BAR` option. Codecs come from `src/profile-codecs.ts`: the default grammar maps to the
+and for two words on one key. `tests/profiles.test.ts` proves `grammar` and `tableOptions`
+with a made-up `FOO BAR` option; libSQL's tests cover `statementRule`. Codecs come from `src/profile-codecs.ts`: the default grammar maps to the
 published codecs, any other grammar to its `createTable`, `columnDefinition`, statement members
 (INDEX, VIEW, TRIGGER) and `lexical.names.identifier`. Past the profile boundary, option words
 are opaque strings: `MigrationPlan` keeps SQLite's types.
@@ -637,6 +800,49 @@ service. No grammar or codec changes.
   existing type arguments still apply.
 - **Why:** it describes the SQLite statement kinds only; `statementBodyRule`
   takes any record of statement members.
+
+### Session statements join `Statement`; statements apply in source order (SCR-03-1)
+
+- **Exports:** `Statement`, `SqliteStatementMembers`, `grammar.statements`.
+- **Old:** every statement was a `CREATE` with a `name`; `toDatabaseSchema` resolved index and
+  trigger targets against all statements.
+- **New:** `Statement` also holds `Begin`, `Commit` and `PragmaForeignKeys`, the record has the
+  members `BEGIN`, `COMMIT` and `PRAGMA` (`withoutCreate`), and targets must be declared by an
+  earlier statement. A first word other than `CREATE` or a member key fails with "is not
+  supported yet" instead of "Expected CREATE".
+- **Migration:** narrow on `_tag` before reading `name`; declare a table before its indexes and
+  triggers.
+
+### DROP statements join `Statement` (SCR-03-2)
+
+- **Exports:** `Statement`, `SqliteSchemaStatements`, `SqliteStatementMembers`,
+  `grammar.statements`; new `DropStatement`, `DropTable`, `DropIndex`, `DropView`, `DropTrigger`.
+- **Old:** `DROP` was a parse error.
+- **New:** `Statement` also holds the four drops, `SqliteSchemaStatements` has `dropStatement`, and
+  the record has the member `DROP` (`withoutCreate`).
+- **Migration:** narrow on `_tag`: a drop has `name` and `schema` but no `temporary`.
+
+### ALTER TABLE statements join `Statement` (SCR-03-3)
+
+- **Exports:** `Statement`, `SqliteSchemaStatements`, `SqliteStatementSources`,
+  `SqliteStatementRules`, `SqliteStatementMembers`, `grammar.statements`; new
+  `AlterTableStatement`, `AlterTableRename`, `AlterTableAddColumn`.
+- **Old:** `ALTER` was a parse error; `SqliteStatementSources` had no column definition.
+- **New:** `Statement` also holds the two forms and takes a third parameter, `Column`.
+  `SqliteStatementSources` requires `columnDefinition` (a grammar has it), `SqliteSchemaStatements`
+  has `alterTable` and takes `Column`, and the record has the member `ALTER` (`withoutCreate`).
+- **Migration:** narrow on `_tag`; a grammar with other column constraints passes its column
+  definition type as `Column` when it annotates these types.
+
+### Data statements join `Statement` (SCR-03-4)
+
+- **Exports:** `Statement`, `SqliteSchemaStatements`, `SqliteStatementMembers`,
+  `grammar.statements`; new `DataStatement`, `Insert`, `Update`, `Select`.
+- **Old:** `INSERT`, `UPDATE` and `SELECT` statements were parse errors.
+- **New:** `Statement` also holds `Insert`, `Update` and `Select`, `SqliteSchemaStatements` has
+  `insert`, `update` and `select`, and the record has the members `INSERT`, `UPDATE` and `SELECT`
+  (`withoutCreate`).
+- **Migration:** narrow on `_tag`: `Select` has no `name`.
 
 ## Roadmap
 

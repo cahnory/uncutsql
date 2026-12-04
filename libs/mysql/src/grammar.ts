@@ -1,6 +1,8 @@
 import { lazy } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
+import { alterTableActionRule, alterTableRule } from "./codecs/alter-table.ts";
+import type { AlterTable, AlterTableAction } from "./codecs/alter-table.ts";
 import { createDatabaseRule } from "./codecs/create-database.ts";
 import type { CreateDatabase } from "./codecs/create-database.ts";
 import { createIndexRule } from "./codecs/create-index.ts";
@@ -35,11 +37,14 @@ import type {
   ColumnAttribute,
   ColumnDefinition,
   CreateTable,
+  DefaultAttribute,
   TableElement,
   TableOption,
 } from "./codecs/create-table/types.ts";
 import { createViewRule } from "./codecs/create-view.ts";
 import type { CreateView } from "./codecs/create-view.ts";
+import { alterDatabaseRule, dropDatabaseRule } from "./codecs/database-changes.ts";
+import type { AlterDatabase, DropDatabase } from "./codecs/database-changes.ts";
 import { castTypeRule, copyCastTypes, mysqlCastTypes } from "./codecs/expression/cast-type.ts";
 import type { CastType, MysqlCastTypes } from "./codecs/expression/cast-type.ts";
 import { expressionFamily } from "./codecs/expression/expression-family.ts";
@@ -52,6 +57,8 @@ import type { Query } from "./codecs/query/types.ts";
 import { mysqlStatementMembers, schemaRule, statementRule } from "./codecs/schema.ts";
 import type { MysqlStatementMembers, Statement } from "./codecs/schema.ts";
 import { mysqlSyntax } from "./codecs/syntax.ts";
+import { dropTableRule, dropViewRule, renameTableRule } from "./codecs/table-changes.ts";
+import type { DropTable, DropView, RenameTable } from "./codecs/table-changes.ts";
 import {
   copyTypeNameMembers,
   mysqlTypeNameMembers,
@@ -65,6 +72,12 @@ import type { MysqlTrivia } from "./lexer/trivia.ts";
 
 /** The codecs of one MySQL grammar. Each `mysqlGrammar()` call builds its own. */
 export interface MysqlGrammar {
+  /** `ALTER {DATABASE | SCHEMA} name option […]`. */
+  readonly alterDatabase: Codec<AlterDatabase>;
+  /** `ALTER TABLE [db.]name action [, …]`. */
+  readonly alterTable: Codec<AlterTable>;
+  /** One action of `ALTER TABLE`, which migration scripts share. */
+  readonly alterTableAction: Codec<AlterTableAction>;
   /** The cast types of `CAST(expr AS type)`. */
   readonly castType: Codec<CastType>;
   /** One column attribute, through the column attribute members. */
@@ -81,6 +94,12 @@ export interface MysqlGrammar {
   readonly createTable: Codec<CreateTable>;
   /** `CREATE VIEW [db.]name [(column, …)] AS query`. */
   readonly createView: Codec<CreateView>;
+  /** `DROP {DATABASE | SCHEMA} name`. */
+  readonly dropDatabase: Codec<DropDatabase>;
+  /** `DROP TABLE [db.]name [, …]`. */
+  readonly dropTable: Codec<DropTable>;
+  /** `DROP VIEW [db.]name [, …]`. */
+  readonly dropView: Codec<DropView>;
   /** The expression of ADR 0009 Decision 4. */
   readonly expression: Codec<Expression>;
   /** A database, table, column, index or constraint name: bare unless reserved, or backticked. */
@@ -92,9 +111,11 @@ export interface MysqlGrammar {
    * `ORDER BY` and `LIMIT`.
    */
   readonly query: Codec<Query>;
+  /** `RENAME TABLE [db.]a TO [db.]b [, …]`. */
+  readonly renameTable: Codec<RenameTable>;
   /** A schema document: statements separated by `;`, with empty statements allowed. */
   readonly schema: Codec<readonly Statement[]>;
-  /** One statement without terminator, dispatched on the keyword after `CREATE`. */
+  /** One statement without terminator, dispatched on its verb and the keyword after it. */
   readonly statement: Codec<Statement>;
   /** The statement kinds. A frozen record. */
   readonly statements: MysqlStatementMembers;
@@ -131,6 +152,8 @@ export interface MysqlGrammarOverrides {
    * encode. `base` holds MySQL's (`GENERATED ALWAYS AS` directly after the type).
    */
   readonly columnCombinations?: (base: MysqlColumnCombinations) => MysqlColumnCombinations;
+  /** Whether `ALTER TABLE` reads `DROP CONSTRAINT name` (MySQL's grammar does not yet). */
+  readonly dropConstraint?: boolean;
   /**
    * The index types of `USING`, read by every PRIMARY KEY, UNIQUE, INDEX and CREATE INDEX: each
    * accepted or refused with a committed error. `base` is MySQL's (`HASH` refused).
@@ -240,22 +263,54 @@ export const assembleMysqlGrammar = (
   const tableElement = tableElementRule(tableElements, columnDefinition, names, syntax);
   const tableOptions = Object.freeze(mysqlTableOptionMembers(syntax));
   const tableOption = tableOptionRule(tableOptions, syntax);
-  const createDatabase = createDatabaseRule({
+  const databaseRules = {
     characterSet: tableOptions.CharacterSet,
     collate: tableOptions.Collate,
     names,
     syntax,
-  });
+  };
+  const createDatabase = createDatabaseRule(databaseRules);
+  const alterDatabase = alterDatabaseRule(databaseRules);
+  const dropDatabase = dropDatabaseRule(databaseRules);
+  const tableChangeRules = { names, syntax };
+  const dropTable = dropTableRule(tableChangeRules);
+  const dropView = dropViewRule(tableChangeRules);
+  const renameTable = renameTableRule(tableChangeRules);
   const createTable = createTableRule({ names, syntax, tableElement, tableOption });
+  const alterTableAction = alterTableActionRule({
+    characterSet: tableOptions.CharacterSet,
+    collate: tableOptions.Collate,
+    columnDefinition,
+    defaultAttribute: columnAttributes.Default as Codec<DefaultAttribute>,
+    dropConstraint: overrides.dropConstraint ?? false,
+    names,
+    syntax,
+    tableElement,
+  });
+  const alterTable = alterTableRule({ action: alterTableAction, names, syntax });
   const createIndex = createIndexRule({ indexTypes, keyParts, names, syntax });
   // Queries take the expression as a parameter; the subset has no subquery, so no knot.
   const query = rules.query({ expression, names, syntax });
   const createView = createViewRule({ names, query, syntax });
   const statements = Object.freeze(
-    mysqlStatementMembers({ createDatabase, createIndex, createTable, createView }),
+    mysqlStatementMembers({
+      alterDatabase,
+      alterTable,
+      createDatabase,
+      createIndex,
+      createTable,
+      createView,
+      dropDatabase,
+      dropTable,
+      dropView,
+      renameTable,
+    }),
   );
   const statement = statementRule(statements, tokens.trivia);
   return Object.freeze({
+    alterDatabase,
+    alterTable,
+    alterTableAction,
     castType,
     columnAttribute,
     columnAttributes,
@@ -264,10 +319,14 @@ export const assembleMysqlGrammar = (
     createIndex,
     createTable,
     createView,
+    dropDatabase,
+    dropTable,
+    dropView,
     expression,
     identifier: names.identifier,
     lexicon: freezeLexicon(lexicon),
     query,
+    renameTable,
     schema: schemaRule(statement, tokens.trivia),
     statement,
     statements,

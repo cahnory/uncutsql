@@ -8,7 +8,7 @@ import { Effect, Result } from "effect";
 
 import type { DatabaseMigration, DatabaseSchema, Dialect, MigrationDecision } from "@uncutsql/core";
 
-import { readDecisions, writeDecisions } from "../src/decision-file.ts";
+import { migrationDecisionFile, readDecisions, writeDecisions } from "../src/decision-file.ts";
 import { generateMigration, prepareGeneratedDecisions, readBaseline } from "../src/generate.ts";
 import type { Conversation } from "../src/prompts/conversation.ts";
 import { chooseResolution } from "../src/prompts/generate.ts";
@@ -185,12 +185,16 @@ test("an enum rename is reviewed through a decision file and generated with its 
       writeFileSync(path, JSON.stringify(document));
     };
 
-    const written = await Effect.runPromise(writeDecisions(fresh, path, "--write-decisions"));
+    const written = await Effect.runPromise(
+      writeDecisions(fresh, path, "--write-decisions", migrationDecisionFile),
+    );
     assert.match(written, /After choosing an enum rename, .* review its values/);
     assert.doesNotMatch(written, /table rename/);
     renamePending("state");
     await assert.rejects(generate(), /Enum rename requires value decisions/);
-    await Effect.runPromise(writeDecisions(fresh, path, "--merge-decisions"));
+    await Effect.runPromise(
+      writeDecisions(fresh, path, "--merge-decisions", migrationDecisionFile),
+    );
     renamePending("b");
     const result = await generate();
     const sql = readFileSync(result.migrationPath!, "utf8");

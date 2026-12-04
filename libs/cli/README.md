@@ -138,24 +138,25 @@ standard input.
 All commands accept `--config`, `--dialect`, `--driver`, `--schema` and `--migrations`, and
 `--help`.
 
-| Command                                      | What it does                                                              |
-| -------------------------------------------- | ------------------------------------------------------------------------- |
-| `uncutsql init`                              | Create or complete the project configuration.                             |
-| `uncutsql check [schema]`                    | Validate the schema syntax. Nothing is executed.                          |
-| `uncutsql format [schema]`                   | Print the schema as canonical SQL on stdout. Files are never modified.    |
-| `uncutsql diff [schema]`                     | Show what changed since the last generated migration, as JSON. Read-only. |
-| `uncutsql` (no command)                      | Same as `uncutsql diff`.                                                  |
-| `uncutsql diff <before> <after>`             | Compare two schemas.                                                      |
-| `uncutsql migration <before> <after>`        | Print the migration SQL between two schemas, without writing anything.    |
-| `uncutsql decisions <before> <after>`        | Print the removal and rename questions between two schemas, as JSON.      |
-| `uncutsql generate [schema] [migrations]`    | Write the next numbered migration and update the lock.                    |
-| `uncutsql verify [migrations]`               | Check the whole migration chain and the lock, without a database.         |
-| `uncutsql apply <database> [migrations]`     | Apply pending migrations. `up` is an alias.                               |
-| `uncutsql down <database> [migrations]`      | Roll back the most recently applied migration.                            |
-| `uncutsql extract <database> [destination]`  | Write the schema of an existing database.                                 |
-| `uncutsql adopt <database> <N> [migrations]` | Mark migrations 1 to N as already applied to an existing database.        |
-| `uncutsql compact <N> [migrations]`          | Replace migrations 1 to N with a single baseline.                         |
-| `uncutsql codegen [generator]`               | Run the configured code generators.                                       |
+| Command                                              | What it does                                                                                      |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `uncutsql init`                                      | Create or complete the project configuration.                                                     |
+| `uncutsql check [schema]`                            | Validate the schema syntax. Nothing is executed.                                                  |
+| `uncutsql format [schema]`                           | Print the schema as canonical SQL on stdout. Files are never modified.                            |
+| `uncutsql diff [schema]`                             | Show what changed since the last generated migration, as JSON. Read-only.                         |
+| `uncutsql` (no command)                              | Same as `uncutsql diff`.                                                                          |
+| `uncutsql diff <before> <after>`                     | Compare two schemas.                                                                              |
+| `uncutsql migration <before> <after>`                | Print the migration SQL between two schemas, without writing anything.                            |
+| `uncutsql decisions <before> <after>`                | Print the removal and rename questions between two schemas, as JSON.                              |
+| `uncutsql generate [schema] [migrations]`            | Write the next numbered migration and update the lock.                                            |
+| `uncutsql verify [migrations]`                       | Check the whole migration chain and the lock, without a database.                                 |
+| `uncutsql apply <database> [migrations]`             | Apply pending migrations. `up` is an alias.                                                       |
+| `uncutsql down <database> [migrations]`              | Roll back the most recently applied migration.                                                    |
+| `uncutsql extract <database> [destination]`          | Write the schema of an existing database.                                                         |
+| `uncutsql adopt <database> <N> [migrations]`         | Mark migrations 1 to N as already applied to an existing database.                                |
+| `uncutsql compact <N> [migrations]`                  | Replace migrations 1 to N with a single baseline.                                                 |
+| `uncutsql rebase --onto <dir> [schema] [migrations]` | Replay this branch's migrations after another chain. See [Rebase migrations](#rebase-migrations). |
+| `uncutsql codegen [generator]`                       | Run the configured code generators.                                                               |
 
 `adopt` and `compact` accept `--replay-database <url>`: an empty database to replay the migrations
 in, for drivers that replay in a database. Drivers that replay in memory ignore it. It has no
@@ -185,6 +186,42 @@ fails, it is rolled back and stays pending, while the migrations before it remai
 the cause and run `apply` again. MySQL commits each DDL statement, so its driver records
 progress and resumes at the failed statement; see the
 [MySQL driver](../mysql-driver/README.md#when-a-migration-fails).
+
+### Waiting for the migration lock
+
+With PostgreSQL, MySQL, MariaDB and DuckDB, `apply`, `up` and `down` wait until the migration lock
+is released, then continue: a second `apply` finds the first one's migrations applied. The command
+says once, on stderr, what it is waiting for (the driver's message, which names the database),
+followed by `Nothing is applied while waiting; press Ctrl-C to stop.`
+
+| Engine     | The command waits for                                                                 |
+| ---------- | ------------------------------------------------------------------------------------- |
+| PostgreSQL | Another `uncutsql` run on the database, or a statement of an interrupted run.         |
+| MySQL      | Another `uncutsql` run on the database, or a statement of an interrupted run.         |
+| MariaDB    | Another `uncutsql` run on the database, or a statement of an interrupted run.         |
+| DuckDB     | Any process that holds the database file, an application that keeps it open included. |
+
+The wait has no time limit. To stop it, press Ctrl-C; to bound a run, use your CI job's timeout.
+PostgreSQL's `lock_timeout` and MySQL's and MariaDB's `lock_wait_timeout` do not bound this wait,
+only the waits for table locks. PostgreSQL `adopt` does not wait without limit: it fails after
+your `lock_timeout`, or five seconds.
+
+## Confirm external objects
+
+[`DECLARE EXTERNAL`](../postgresql/README.md#objects-that-another-tool-owns) states what another
+tool owns, and UncutSQL cannot check it against your database. When a migration would write a new
+or changed external into `uncutsql.lock.json`, `generate` writes nothing and lists them:
+
+```text
+New or changed externals need confirmation before they are written to the lock:
+  new table auth.users
+Check that they match the database, then run generate with --confirm-externals.
+```
+
+Confirm with `uncutsql generate --confirm-externals`, or answer the question that
+`generate --interactive` asks (the default is no). Externals already in the lock and removed
+externals need no confirmation. Editing only externals writes no migration and asks nothing; the
+confirmation comes with the next migration. Decision-file writing options ask nothing.
 
 ## Review removals and renames
 
@@ -229,6 +266,27 @@ The answers are stored inside the generated migration, so the decision file is n
 needed once the migration is written. A decision file that no longer matches the schema or
 the last migration is refused rather than applied.
 
+## External objects at `apply` and `down`
+
+When `uncutsql.lock.json` declares external objects, `apply`/`up` and `down` need a dialect
+(`--dialect` or configuration). From the SQL of the migrations, they find the externals, columns,
+keys and functions that each pending migration, or the down script being run, relies on. The
+[PostgreSQL driver](../postgresql-driver/README.md) checks them against the database before
+anything runs. If one is incompatible, nothing is applied or rolled back, and the report names the
+migrations that need it:
+
+```text
+External objects are not compatible with the migrations to apply; nothing was applied:
+  table auth.profiles column email is text, declared character varying(255): needed by migrations 4, 6
+Migrations relying on each external (change one before the first or after the last):
+  table auth.profiles: 4–6
+```
+
+A migration with a statement that is not supported yet, that UncutSQL cannot read, or that cannot
+apply (for example a use of an external that the lock no longer declares) gives a warning with the
+file and the reason. That migration and the later ones are then treated as needing every external
+of the lock; so is a down script after such a file, or one with such a statement.
+
 ## Roll back a migration
 
 ```sh
@@ -245,6 +303,85 @@ Run it again to go back further.
 - A migration that dropped a table or a column, or changed a column type, cannot be rolled back.
   Its file says so.
 
+## Rebase migrations
+
+`uncutsql rebase --onto <directory>` moves this branch's migrations on top of another chain, such
+as `main`, when both branches generated the same migration numbers. It replays the branch's SQL
+statements on the target chain. On success it renumbers the migrations, rewrites their headers and
+updates `uncutsql.lock.json`. Only use it for migrations that no shared database has applied; see
+[Shared databases](#shared-databases).
+
+Options:
+
+- `--onto <directory>` (required): the target's migrations directory, with its
+  `uncutsql.lock.json`. Rebase reads its files and never runs Git.
+- `[schema]` and `[migrations]`: as for other commands. The schema must already include the
+  target's schema changes.
+- `--interactive`: answer each failure and confirm new externals in the terminal. It cannot be
+  combined with the decision-file options, and the schema must be a file or directory, not `-`.
+- `--decisions <file>`: apply answers from a reviewed decision file.
+- `--write-decisions`, `--merge-decisions`, `--rewrite-decisions` `[file]`: write the decision file
+  (default `uncutsql.rebase.json` in the project directory). They stop before rebasing.
+- `--confirm-externals`: confirm new or changed externals without prompting.
+
+Rebase stops with a nonzero exit when a statement no longer applies, or the final check fails, and
+no answer is given.
+
+### Rebase decisions
+
+A statement that no longer applies on the target, for example one that changes a column the
+target renamed, gets a decision with an id `<sha256>/<statement>`. The table below applies to
+statement decisions. Its answer is one of:
+
+| Answer                                      | Effect                                                                           |
+| ------------------------------------------- | -------------------------------------------------------------------------------- |
+| `{ "action": "pending" }`                   | Unanswered. Rebase stops.                                                        |
+| `{ "action": "skip" }`                      | Drop the statement from the migration.                                           |
+| `{ "action": "retarget", "target": "new" }` | Apply the statement to the renamed object.                                       |
+| `{ "action": "regenerate" }`                | Replace this migration and the ones after it with one generated from the schema. |
+
+After choosing `regenerate`, run `--merge-decisions` to get the questions about the generated
+migration, then answer them. Rebase proposes no answers.
+
+`skip` and `retarget` are not supported yet for MySQL, MariaDB and DuckDB. There, only `regenerate`
+is offered, and a decision file with `skip` or `retarget` stops rebase.
+
+A branch migration that does not parse gets a decision with an id `<sha256>/parse`. Its answer is
+`{ "action": "pending" }` or `{ "action": "regenerate" }` only.
+
+When the replayed chain differs from the schema sources, rebase records a decision with id `final`
+and lists the differences in its message. Its answer is one of:
+
+| Answer                                             | Effect                                                                                                   |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `{ "action": "pending" }`                          | Unanswered. Rebase stops.                                                                                |
+| `{ "action": "regenerate", "from": "000006.sql" }` | Replace the branch migration named by `from`, and the ones after it, with one generated from the schema. |
+
+`from` is the original file name of the first branch migration to replace.
+
+After `skip` or `retarget`, the migration's down section is replaced by
+`-- uncutsql-down unavailable: rebase edited statements <n, …> of the up SQL.` That migration can
+no longer be rolled back.
+
+### Git recipe
+
+To rebase a branch onto `main` with Git, run these steps during the merge of `main`, before it is
+committed:
+
+```sh
+git worktree add --detach ../target main    # materialize the target
+git merge main                              # resolve the schema files
+git rm -r -q migrations && git checkout HEAD -- migrations   # keep the branch's migrations
+uncutsql rebase --onto ../target/migrations
+git add migrations
+```
+
+### Shared databases
+
+Rebase is for migrations that no shared database has applied. Rebase does not check for this. A
+database that applied the old branch migrations must be rolled back first (`uncutsql down` with the
+old files) or reset. Applying the rebased chain to such a database fails on the parent hash check.
+
 ## Start from an existing database
 
 You can bring a database that already exists under UncutSQL.
@@ -260,6 +397,10 @@ uncutsql extract postgresql://app@db.example.com/app schema/
 uncutsql generate schema/ migrations
 uncutsql adopt postgresql://app@db.example.com/app 1 migrations
 ```
+
+If the extracted schema declares external objects, the first `generate` needs
+[`--confirm-externals`](#confirm-external-objects), and `extract` says so (with a `dialect`
+configured).
 
 `extract` groups each table with its indexes and triggers. Use a file name such as
 `schema.sql` to get a single file, or `-` to print it. It reads declarations only, never rows.
@@ -414,12 +555,12 @@ existing ones.
 **5. Migrate.**
 
 ```sh
-uncutsql generate                      # writes migrations/000002.sql
+uncutsql generate --confirm-externals  # writes migrations/000002.sql
 uncutsql apply "$DATABASE_URL"
 ```
 
-`auth.users` must exist in every database you apply this to. A later `extract` writes the
-declaration itself.
+`--confirm-externals` [confirms](#confirm-external-objects) the new declaration of `auth.users`.
+It must exist in every database you apply this to. A later `extract` writes the declaration itself.
 
 **6. Generate code.**
 
@@ -496,7 +637,7 @@ The [code generation guide](../../docs/codegen.md) walks through Kysely and Effe
 ## Use in CI
 
 ```sh
-uncutsql verify             # migration chain and lock are intact
+uncutsql verify             # migrations are intact and lead to the lock's schema
 uncutsql check              # schema files parse
 uncutsql codegen --check    # generated code is up to date
 ```
@@ -504,6 +645,28 @@ uncutsql codegen --check    # generated code is up to date
 Run `verify` after a rebase as well. It checks every migration file name, every link of the
 chain and the lock, so it reports a missing file, a broken chain or an edit to a migration
 that may already be applied.
+
+### What `verify` replays
+
+`verify` needs a dialect (`--dialect` or configuration). After the checks above, it reads the
+SQL of the migrations in order, without a database, and compares the resulting schema with the
+lock.
+
+- A statement that cannot apply (for example, it changes a table that does not exist) fails
+  `verify`, which names the file and the statement number. A resulting schema that differs from
+  the lock fails it too, and the changes are listed.
+- A migration with a statement that is not supported yet, or that UncutSQL cannot read, gives a
+  warning with the file, the line and the last migration checked. That migration, the later ones
+  and the comparison with the lock are then not checked. The warning alone does not fail
+  `verify`.
+- After [compaction](#compact-old-migrations), replay starts from the baseline file, followed by
+  the later migrations. A SQLite baseline that restores rows or `AUTOINCREMENT` counters holds
+  statements that are not supported yet, so it gives the warning above.
+- PostgreSQL: the `DECLARE EXTERNAL` declarations of your `schema` files are what the
+  migrations may rely on. Keep a declaration, with every column, key and function the
+  migrations use, as long as the history needs it: until `compact` removes the last migration
+  using it, and while the baseline uses it. Without a `schema` setting there are none. Columns
+  read by view queries are not checked yet.
 
 ## Migration files and the lock
 

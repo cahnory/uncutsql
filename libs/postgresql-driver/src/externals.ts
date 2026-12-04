@@ -1,14 +1,17 @@
-// The apply-time check of external objects (ADR 0024 Decision 5): the declarations that the
-// generated migrations rely on, compared with the live catalog without locking anything.
+// The check of external objects (ADR 0024 Decision 5): the declarations that the generated
+// migrations rely on, compared with the live catalog without locking anything, and the report that
+// attributes each mismatch to the migrations relying on it (ADR 0038 Decisions 2 and 3).
 import { Effect } from "effect";
 
 import { functionKey, tableKey } from "@uncutsql/core";
 import type {
   DatabaseEnum,
   DatabaseExtension,
+  DatabaseExternals,
   DatabaseFunction,
   DatabaseSchema,
   DatabaseTable,
+  MigrationSource,
 } from "@uncutsql/core";
 import type { DataType } from "@uncutsql/postgresql";
 
@@ -105,34 +108,90 @@ const tableQuery = (schema: string, name: string): string => `
   JOIN pg_namespace n ON n.oid = c.relnamespace
   WHERE n.nspname = ${literal(schema)} AND c.relname = ${literal(name)}`;
 
+/** What of an external a mismatch is about. */
+export type ExternalPart =
+  | { readonly column: string; readonly kind: "column" }
+  | { readonly columns: readonly string[]; readonly kind: "key"; readonly primary: boolean }
+  /** A missing object, one of another kind, or any mismatch of a function, enum or extension. */
+  | { readonly kind: "object" };
+
+/** An external object: its identity among the externals of every kind, and its name in messages. */
+export interface ExternalObject {
+  readonly key: string;
+  readonly label: string;
+}
+
+export interface ExternalMismatch {
+  readonly external: ExternalObject;
+  /** The whole mismatch, starting with the label of its external. */
+  readonly message: string;
+  readonly part: ExternalPart;
+}
+
+const enumObject = ({ identity, name }: DatabaseEnum): ExternalObject => ({
+  key: `type ${tableKey(identity)}`,
+  label: `type ${identity.schema}.${name}`,
+});
+
+const tableObject = ({ identity, name }: DatabaseTable): ExternalObject => ({
+  key: `table ${tableKey(identity)}`,
+  label: `table ${identity.schema}.${name}`,
+});
+
+const functionObject = (fn: DatabaseFunction): ExternalObject => {
+  const signature = fn.signature as unknown as readonly DataType[];
+  return {
+    key: `function ${functionKey(fn)}`,
+    label: `function ${fn.identity.schema}.${fn.name}(${signature.map(formatType).join(", ")})`,
+  };
+};
+
+const extensionObject = ({ name }: DatabaseExtension): ExternalObject => ({
+  key: `extension ${name}`,
+  label: `extension ${name}`,
+});
+
+/** A mismatch of `external`, where `text` follows its label. */
+const mismatchOf = (
+  external: ExternalObject,
+  text: string,
+  part: ExternalPart = { kind: "object" },
+): ExternalMismatch => ({ external, message: `${external.label} ${text}`, part });
+
 const checkTable = (session: PostgresSession, table: DatabaseTable) =>
   Effect.gen(function* () {
     const schema = table.identity.schema!;
-    const label = `table ${schema}.${table.name}`;
+    const external = tableObject(table);
     const [row] = yield* catalogQuery(session, "external table", tableQuery(schema, table.name));
     if (row === undefined) {
-      return [`${label} is missing`];
+      return [mismatchOf(external, "is missing")];
     }
     if (row["kind"] !== "r" && row["kind"] !== "p") {
-      return [`${label} is not an ordinary or partitioned table`];
+      return [mismatchOf(external, "is not an ordinary or partitioned table")];
     }
     const columns = (row["columns"] ?? []) as readonly LiveColumn[];
     const keys = (row["keys"] ?? []) as readonly LiveKey[];
-    const mismatches: string[] = [];
+    const mismatches: ExternalMismatch[] = [];
     for (const column of table.columns) {
       const live = columns.find((item) => item.name === column.name);
-      const subject = `${label} column ${column.name}`;
+      const add = (text: string) =>
+        mismatches.push(
+          mismatchOf(external, `column ${column.name} ${text}`, {
+            column: column.name,
+            kind: "column",
+          }),
+        );
       if (live === undefined) {
-        mismatches.push(`${subject} is missing`);
+        add("is missing");
         continue;
       }
       const actual = liveText(live.type, live.dimensions, live.extensionType, live.enumType);
       const expected = formatType(column.dataType as unknown as DataType);
       if (actual !== expected) {
-        mismatches.push(`${subject} is ${actual}, declared ${expected}`);
+        add(`is ${actual}, declared ${expected}`);
       }
       if (!live.notNull && column.constraints.some((item) => item.kind === "NotNull")) {
-        mismatches.push(`${subject} is nullable, declared NOT NULL`);
+        add("is nullable, declared NOT NULL");
       }
     }
     for (const constraint of table.constraints) {
@@ -143,7 +202,11 @@ const checkTable = (session: PostgresSession, table: DatabaseTable) =>
       );
       if (!found) {
         mismatches.push(
-          `${label} has no ${primary ? "primary" : "unique"} key on (${declared.join(", ")})`,
+          mismatchOf(
+            external,
+            `has no ${primary ? "primary" : "unique"} key on (${declared.join(", ")})`,
+            { columns: declared, kind: "key", primary },
+          ),
         );
       }
     }
@@ -154,7 +217,7 @@ const checkFunction = (session: PostgresSession, fn: DatabaseFunction) =>
   Effect.gen(function* () {
     const schema = fn.identity.schema!;
     const signature = fn.signature as unknown as readonly DataType[];
-    const label = `function ${schema}.${fn.name}(${signature.map(formatType).join(", ")})`;
+    const external = functionObject(fn);
     const [row] = yield* catalogQuery(
       session,
       "external function",
@@ -167,12 +230,12 @@ const checkFunction = (session: PostgresSession, fn: DatabaseFunction) =>
         ${literal(signature.map(signatureType).join(", "))}))::oid`,
     );
     if (row === undefined) {
-      return [`${label} is missing`];
+      return [mismatchOf(external, "is missing")];
     }
     if (row["kind"] !== "f") {
-      return [`${label} is not an ordinary function`];
+      return [mismatchOf(external, "is not an ordinary function")];
     }
-    const mismatches: string[] = [];
+    const mismatches: ExternalMismatch[] = [];
     const returns = fn.definition["returns"] as unknown as {
       readonly setOf?: boolean;
       readonly type: DataType;
@@ -184,31 +247,32 @@ const checkFunction = (session: PostgresSession, fn: DatabaseFunction) =>
         ? String(row["result"])
         : `${row["returnsSet"] === true ? "SETOF " : ""}${liveText(String(row["result"]).replace(/^SETOF /, ""), 0, row["resultExtension"], row["resultEnum"])}`;
     if (result !== expected || row["returnsSet"] !== setOf) {
-      mismatches.push(`${label} returns ${result}, declared ${expected}`);
+      mismatches.push(mismatchOf(external, `returns ${result}, declared ${expected}`));
     }
     // Without a declared volatility, the live one is not compared.
     const volatility = fn.definition["volatility"];
     const names: Readonly<Record<string, string>> = { i: "immutable", s: "stable", v: "volatile" };
     const actual = names[String(row["volatility"])];
     if (volatility !== undefined && actual !== volatility) {
-      mismatches.push(`${label} is ${actual}, declared ${String(volatility)}`);
+      mismatches.push(mismatchOf(external, `is ${actual}, declared ${String(volatility)}`));
     }
     return mismatches;
   });
 
-const checkExtension = (session: PostgresSession, { name, schema, version }: DatabaseExtension) =>
-  Effect.map(installedExtension(session, name), (installed) => {
-    const label = `extension ${name}`;
+const checkExtension = (session: PostgresSession, extension: DatabaseExtension) =>
+  Effect.map(installedExtension(session, extension.name), (installed) => {
+    const { schema, version } = extension;
+    const external = extensionObject(extension);
     if (installed === undefined) {
-      return [`${label} is missing`];
+      return [mismatchOf(external, "is missing")];
     }
-    const mismatches: string[] = [];
+    const mismatches: ExternalMismatch[] = [];
     if (installed.schema !== schema) {
-      mismatches.push(`${label} is in schema ${installed.schema}, declared ${schema}`);
+      mismatches.push(mismatchOf(external, `is in schema ${installed.schema}, declared ${schema}`));
     }
     // Without a pinned version, the live one is not compared.
     if (version !== undefined && installed.version !== version) {
-      mismatches.push(`${label} is version ${installed.version}, declared ${version}`);
+      mismatches.push(mismatchOf(external, `is version ${installed.version}, declared ${version}`));
     }
     return mismatches;
   });
@@ -217,7 +281,7 @@ const labelList = (labels: readonly string[]): string =>
   `(${labels.map((label) => `'${label.replaceAll("'", "''")}'`).join(", ")})`;
 
 /** Generated code and literal checks rely on the exact labels, in sort order (ADR 0028). */
-const checkEnum = (session: PostgresSession, { identity, name, values }: DatabaseEnum) =>
+const checkEnum = (session: PostgresSession, item: DatabaseEnum) =>
   Effect.map(
     catalogQuery(
       session,
@@ -226,20 +290,25 @@ const checkEnum = (session: PostgresSession, { identity, name, values }: Databas
         WHERE e.enumtypid = t.oid ORDER BY e.enumsortorder) AS labels
       FROM pg_type t
       JOIN pg_namespace n ON n.oid = t.typnamespace
-      WHERE n.nspname = ${literal(identity.schema!)} AND t.typname = ${literal(name)}`,
+      WHERE n.nspname = ${literal(item.identity.schema!)} AND t.typname = ${literal(item.name)}`,
     ),
     ([row]) => {
-      const label = `type ${identity.schema}.${name}`;
+      const external = enumObject(item);
       if (row === undefined) {
-        return [`${label} is missing`];
+        return [mismatchOf(external, "is missing")];
       }
       if (row["kind"] !== "e") {
-        return [`${label} is not an enum`];
+        return [mismatchOf(external, "is not an enum")];
       }
       const labels = row["labels"] as readonly string[];
-      return JSON.stringify(labels) === JSON.stringify(values)
+      return JSON.stringify(labels) === JSON.stringify(item.values)
         ? []
-        : [`${label} has labels ${labelList(labels)}, declared ${labelList(values)}`];
+        : [
+            mismatchOf(
+              external,
+              `has labels ${labelList(labels)}, declared ${labelList(item.values)}`,
+            ),
+          ];
     },
   );
 
@@ -248,34 +317,175 @@ const byKey =
   (left: T, right: T): number =>
     key(left) < key(right) ? -1 : key(left) > key(right) ? 1 : 0;
 
+/** The externals in the order of the reports: enums, tables, functions, extensions. */
+const inOrder = (externals: DatabaseExternals = {}) => ({
+  enums: (externals.enums ?? []).toSorted(byKey((item) => tableKey(item.identity))),
+  extensions: byName(externals.extensions),
+  functions: (externals.functions ?? []).toSorted(byKey(functionKey)),
+  tables: (externals.tables ?? []).toSorted(byKey((table) => tableKey(table.identity))),
+});
+
 /**
- * Fails with every mismatch between the externals of `model` and the live catalog: enums (ADR 0028
- * Decision 5), then tables, then functions, then extensions (ADR 0026 Decision 7), each in key or
- * name order. Must run in a transaction set up by `setUpTransaction`.
+ * Every mismatch between `externals` and the live catalog: enums (ADR 0028 Decision 5), then
+ * tables, then functions, then extensions (ADR 0026 Decision 7), each in key or name order. Must
+ * run in a transaction set up by `setUpTransaction`.
  */
+export const externalMismatches = (
+  session: PostgresSession,
+  externals: DatabaseExternals | undefined,
+): Effect.Effect<readonly ExternalMismatch[], PostgresExecutionError> =>
+  Effect.gen(function* () {
+    const { enums, extensions, functions, tables } = inOrder(externals);
+    return [
+      ...(yield* Effect.forEach(enums, (item) => checkEnum(session, item))),
+      ...(yield* Effect.forEach(tables, (table) => checkTable(session, table))),
+      ...(yield* Effect.forEach(functions, (fn) => checkFunction(session, fn))),
+      ...(yield* Effect.forEach(extensions, (extension) => checkExtension(session, extension))),
+    ].flat();
+  });
+
+/** Fails with every mismatch of {@link externalMismatches} for the externals of `model`. */
 export const checkExternals = (
   session: PostgresSession,
   model: DatabaseSchema,
 ): Effect.Effect<void, PostgresExecutionError> =>
   Effect.gen(function* () {
-    const tables = (model.externals?.tables ?? []).toSorted(
-      byKey((table) => tableKey(table.identity)),
-    );
-    const functions = (model.externals?.functions ?? []).toSorted(byKey(functionKey));
-    const enums = (model.externals?.enums ?? []).toSorted(byKey((item) => tableKey(item.identity)));
-    const mismatches = [
-      ...(yield* Effect.forEach(enums, (item) => checkEnum(session, item))),
-      ...(yield* Effect.forEach(tables, (table) => checkTable(session, table))),
-      ...(yield* Effect.forEach(functions, (fn) => checkFunction(session, fn))),
-      ...(yield* Effect.forEach(byName(model.externals?.extensions), (extension) =>
-        checkExtension(session, extension),
-      )),
-    ].flat();
+    const mismatches = yield* externalMismatches(session, model.externals);
     if (mismatches.length) {
+      const list = mismatches.map(({ message }) => message).join("; ");
       return yield* Effect.fail(
         new PostgresExecutionError({
-          message: `External objects do not match their declarations: ${mismatches.join("; ")}`,
+          message: `External objects do not match their declarations: ${list}`,
         }),
       );
     }
   });
+
+/** A migration of a run and what the SQL it runs relies on: without `externals`, everything. */
+export interface ExternalReliance {
+  readonly externals?: DatabaseExternals | undefined;
+  readonly id: number;
+}
+
+const objectsOf = (externals: DatabaseExternals | undefined): readonly ExternalObject[] => {
+  const { enums, extensions, functions, tables } = inOrder(externals);
+  return [
+    ...enums.map(enumObject),
+    ...tables.map(tableObject),
+    ...functions.map(functionObject),
+    ...extensions.map(extensionObject),
+  ];
+};
+
+/** Whether SQL relying on `externals` relies on `part` of the external `key`. */
+const reliesOn = (
+  externals: DatabaseExternals | undefined,
+  key: string,
+  part: ExternalPart = { kind: "object" },
+): boolean => {
+  if (externals === undefined) {
+    return true;
+  }
+  if (part.kind === "object") {
+    return objectsOf(externals).some((item) => item.key === key);
+  }
+  return (externals.tables ?? [])
+    .filter((table) => tableObject(table).key === key)
+    .some((table) =>
+      part.kind === "column"
+        ? table.columns.some((column) => column.name === part.column)
+        : table.constraints.some(
+            (constraint) =>
+              constraint.kind === (part.primary ? "PrimaryKey" : "Unique") &&
+              sameColumns(constraint.properties["columns"] as readonly string[], part.columns),
+          ),
+    );
+};
+
+const migrationList = (ids: readonly number[]): string =>
+  `${ids.length === 1 ? "migration" : "migrations"} ${ids.join(", ")}`;
+
+/**
+ * The report of ADR 0038 Decision 2 for the `mismatches` of the externals `checked`. `migrations`
+ * are those of the run in order: the pending ones of `apply`, or the one that `down` rolls back.
+ */
+export const formatExternalsReport = (
+  direction: "down" | "up",
+  checked: DatabaseExternals | undefined,
+  mismatches: readonly ExternalMismatch[],
+  migrations: readonly ExternalReliance[],
+): string => {
+  const down = direction === "down";
+  const idsRelyingOn = (key: string, part?: ExternalPart) =>
+    migrations.filter(({ externals }) => reliesOn(externals, key, part)).map(({ id }) => id);
+  const needs = mismatches.map(({ external, message, part }) => {
+    const ids = idsRelyingOn(external.key, part);
+    const need = ids.length
+      ? `needed by ${down ? "the down script of " : ""}${migrationList(ids)}`
+      : "declared in the lock; no migration to apply relies on it";
+    return `  ${message}: ${need}`;
+  });
+  const windows = objectsOf(checked).flatMap(({ key, label }) => {
+    const ids = idsRelyingOn(key);
+    const [first] = ids;
+    const last = ids.at(-1);
+    return first === undefined
+      ? []
+      : [`  ${label}: ${first === last ? first : `${first}–${last}`}`];
+  });
+  const header = down
+    ? `External objects are not compatible with the rollback of ${migrationList(migrations.map(({ id }) => id))}; nothing was rolled back:`
+    : "External objects are not compatible with the migrations to apply; nothing was applied:";
+  return [
+    header,
+    ...needs,
+    ...(windows.length
+      ? ["Migrations relying on each external (change one before the first or after the last):"]
+      : []),
+    ...windows,
+  ].join("\n");
+};
+
+/** Fails with the report of {@link formatExternalsReport} when `checked` has a mismatch. */
+const checkReliedExternals = (
+  session: PostgresSession,
+  direction: "down" | "up",
+  checked: DatabaseExternals | undefined,
+  migrations: readonly ExternalReliance[],
+): Effect.Effect<void, PostgresExecutionError> =>
+  Effect.gen(function* () {
+    const mismatches = yield* externalMismatches(session, checked);
+    if (mismatches.length) {
+      return yield* Effect.fail(
+        new PostgresExecutionError({
+          message: formatExternalsReport(direction, checked, mismatches, migrations),
+        }),
+      );
+    }
+  });
+
+/** The preflight of `apply`: the externals of `desired`, attributed to the pending migrations. */
+export const checkPendingExternals = (
+  session: PostgresSession,
+  desired: DatabaseSchema,
+  pending: readonly MigrationSource[],
+): Effect.Effect<void, PostgresExecutionError> =>
+  checkReliedExternals(session, "up", desired.externals, pending);
+
+/** What the down SQL of `migration` relies on, when its source says. */
+export const downExternals = ({ down }: MigrationSource): DatabaseExternals | undefined =>
+  down !== undefined && "sql" in down ? down.externals : undefined;
+
+/**
+ * ADR 0038 Decisions 2 and 3, rollback: checks what the down SQL of `migration` relies on, and
+ * nothing when its source does not say.
+ */
+export const checkDownExternals = (
+  session: PostgresSession,
+  migration: MigrationSource,
+): Effect.Effect<void, PostgresExecutionError> => {
+  const externals = downExternals(migration);
+  return externals === undefined
+    ? Effect.void
+    : checkReliedExternals(session, "down", externals, [{ externals, id: migration.id }]);
+};

@@ -217,6 +217,30 @@ selects or imports a dialect, and dialect packages must not run the core diff or
 logical planner on behalf of callers. The CLI demonstrates the wiring and tests
 its workflow with a separate fixture adapter that has a different AST and plan.
 
+Static replay ([ADR 0036](../../docs/adr/0036-script-semantics.md) Decisions 3 and 5):
+
+- `diffStructures(dialect, a, b)` is `diffDatabases` after the optional
+  `Dialect.normalizeSchema` on both sides (identity when absent); two structures are equal when
+  it reports no change. `generate` keeps raw `diffDatabases`. No dialect has a normal form yet.
+- `DiffDiagnostic.statement` and `.document` locate a failing statement (0-based; `document`
+  indexes the parts given to `combineSchemas`, absent for one document). No dialect sets them yet,
+  and `SchemaDiffError.message` does not include them.
+- `toDatabaseSchema(ast, side, { externals })` seeds the structure with externals declared
+  elsewhere when `Dialect.supportsExternals` is true; other dialects ignore the options
+  ([amendment A2](../../docs/adr/0036-script-semantics.md#amendment-2026-12-03-scr-14-1--externals-in-static-replay)).
+- `changedExternals(before, after)` lists the externals of `after` that are `new` or `changed`
+  (not `schemaValueEqual`), keyed by `tableKey` (enums, tables), `functionKey` or extension name.
+  Removals are not listed.
+
+External uses ([ADR 0038](../../docs/adr/0038-externals-at-up-and-down.md) Decisions 1 and 2):
+
+- `toDatabaseSchema(ast, side, { onExternalUse })` is honored when `Dialect.supportsExternals` is
+  true. Each `ExternalUse` holds the statement (and the document of a combined schema) and the used
+  part of the externals. The result and the diagnostics do not depend on the callback; core only
+  defines the type.
+- `MigrationSource.externals` and `down.externals` are what the up and down SQL rely on. No
+  executor or command reads or sets them yet.
+
 `decodeDatabaseSchema(unknown)` validates JSON-restored/external model shapes and
 serializable semantic values with path-based SchemaModelError failures. Model
 validation is separate from duplicate-identity checking in the diff. Lock versions,
@@ -243,6 +267,16 @@ Executors share the dialect-neutral checks of a migration run:
 
 Error messages and everything that touches the database stay in the executor.
 
+### Execution options
+
+Decided by [ADR 0039](../../docs/adr/0039-migration-lock-wait.md) Decision 5.
+
+- `checkpoint`, `apply` and `rollback` take an optional `ExecutionOptions` as their last parameter.
+- A driver that waits for the migration lock calls `onLockWait` at most once per call, with a
+  message it writes; core and the CLI never read it. Without the callback, the driver writes the
+  message to stderr itself (`Console.error`).
+- Not breaking: older drivers ignore the options at runtime. No driver reports a wait yet. A driver wrapper that spreads all its arguments into a runner with a fixed number of parameters needs a type-only edit to compile against the new contract.
+
 ### Replay
 
 Decided by [ADR 0032](../../docs/adr/0032-postgresql-adopt.md) Decision 1.
@@ -254,6 +288,12 @@ Decided by [ADR 0032](../../docs/adr/0032-postgresql-adopt.md) Decision 1.
   kept in it. It can carry credentials.
 - Not breaking: existing callers and implementers compile unchanged. SQLite, libSQL and D1 ignore
   the options.
+
+### Statement edits
+
+`Dialect.editStatements?(source, edits)` (ADR 0037 Decision 3) skips or retargets statements of one source by their 0-based index and keeps every character outside them. It parses and writes through the dialect's codecs; core never reads SQL text, and the result is not replayed. A refused edit fails with `StatementEditError`: `OutOfRange`, `DuplicateEdit`, `InvalidTarget` or `UnsupportedRetarget`.
+
+`DiffDiagnostic.missing` names the object an `Undeclared<Kind>` failure misses when `table` and `column` do not (for example a foreign key's parent, reported on the referencing table). The dialect sets and reads it, so a `retarget` edit takes the diagnostic as replay reported it. SQLite, D1, libSQL and PostgreSQL implement the member; MySQL, MariaDB and DuckDB do not yet.
 
 ### Extract
 

@@ -120,6 +120,8 @@ A user who wants a bound sets `lock_timeout` in the target. A timeout leaves an 
 
 **The migration lock becomes a session lock, polled outside a transaction.**
 
+**Amended (2026-12-04, SCR-15-1)** by [ADR 0039](0039-migration-lock-wait.md): `apply` and `down` poll without a deadline and say once which database they wait for, so steps 2 and 3 and the deadline under "Interrupted client" apply to `adopt` only. The `lock_timeout` rules for steps are unchanged.
+
 - A run that waits on `pg_advisory_xact_lock` or `pg_advisory_lock` holds a snapshot while it waits. A concurrent build holding the lock then waits for that waiter, and the deadlock detector cancels one of them (P6: the waiter got "deadlock detected"). If the build's own wait started earlier, it could be the one cancelled, leaving an invalid index.
 - A run that polls `pg_try_advisory_lock` never blocks the build (P6).
 - Every run therefore acquires the lock as follows:

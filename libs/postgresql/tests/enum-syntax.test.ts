@@ -124,18 +124,10 @@ test("a typed literal has no user type form", () => {
 /** Each rejected statement with the offset and the expected text of its failure. */
 const rejections: readonly (readonly [string, string, string])[] = [
   [
-    "DROP TYPE s",
-    "DROP",
-    "supported syntax (DROP TYPE is not supported yet: a schema file declares the end state; remove the CREATE TYPE instead)",
+    "ALTER TYPE t SET SCHEMA s",
+    "SET SCHEMA",
+    "supported syntax (ALTER TYPE … SET SCHEMA is not supported yet)",
   ],
-  ...(["RENAME VALUE 'a' TO 'b'", "RENAME TO u", "SET SCHEMA s"] as const).map(
-    (action) =>
-      [
-        `ALTER TYPE t ${action}`,
-        action,
-        `supported syntax (ALTER TYPE … ${action.startsWith("RENAME VALUE") ? "RENAME VALUE" : action.startsWith("RENAME") ? "RENAME TO" : "SET SCHEMA"} is not supported yet: a schema file declares the end state; rename it in CREATE TYPE, and answer the migration's rename question)`,
-      ] as const,
-  ),
   [
     "ALTER TYPE t ADD VALUE IF NOT EXISTS 'a'",
     "IF",

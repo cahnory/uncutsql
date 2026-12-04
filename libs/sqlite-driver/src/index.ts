@@ -505,10 +505,20 @@ export const sqliteExecutor = <C extends SqliteConnection, Ast>(
       close("Close migration replay"),
     );
 
-  const apply: MigrationExecutor<SqliteExecutionError>["apply"] = (...args) =>
-    runMigrations("up", ...args);
-  const rollback: MigrationExecutor<SqliteExecutionError>["apply"] = (...args) =>
-    runMigrations("down", ...args);
+  const apply: MigrationExecutor<SqliteExecutionError>["apply"] = (
+    target,
+    migrations,
+    desired,
+    verifySchema,
+    checkpoint,
+  ) => runMigrations("up", target, migrations, desired, verifySchema, checkpoint);
+  const rollback: MigrationExecutor<SqliteExecutionError>["apply"] = (
+    target,
+    migrations,
+    desired,
+    verifySchema,
+    checkpoint,
+  ) => runMigrations("down", target, migrations, desired, verifySchema, checkpoint);
 
   return {
     adopt,

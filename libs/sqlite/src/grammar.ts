@@ -256,7 +256,11 @@ type GrammarStatements<
   Members extends ColumnConstraintMembers,
   TableMembers extends TableConstraintMembers,
   Option extends string,
-> = readonly Statement<GrammarCreateTableStatement<Self, Members, TableMembers, Option>, Self>[];
+> = readonly Statement<
+  GrammarCreateTableStatement<Self, Members, TableMembers, Option>,
+  Self,
+  ColumnDefinition<ColumnConstraintOf<Members>>
+>[];
 
 /**
  * The codecs of one grammar. Every field is built from the same expression,
@@ -400,7 +404,8 @@ const assemble = <
   });
   // CREATE TABLE AS, INDEX, VIEW and TRIGGER read this grammar's expression,
   // queries and lexical record.
-  const statements = sqliteSchemaStatements({ expression, lexical, queries });
+  const columnDefinition = columnDefinitionRule({ constraint: columnConstraint, lexical });
+  const statements = sqliteSchemaStatements({ columnDefinition, expression, lexical, queries });
   // The hook's result is copied: changing it after assembly changes no grammar.
   const tableOptions: TableOptionWords<Option> = frozen([
     ...tableOptionsOverride(sqliteTableOptions),
@@ -425,7 +430,11 @@ const assemble = <
   // schema is typed through the fixed `Statement`, which `StatementOf` of this
   // record equals (tests/types.typecheck.ts).
   const statementBody: GrammarCodec<
-    Statement<GrammarCreateTableStatement<Self, Members, TableMembers, Option>, Self>,
+    Statement<
+      GrammarCreateTableStatement<Self, Members, TableMembers, Option>,
+      Self,
+      ColumnDefinition<ColumnConstraintOf<Members>>
+    >,
     Members,
     TableMembers
   > = statementBodyRule<StatementMembers>(statementMembers) as never;
@@ -434,7 +443,7 @@ const assemble = <
     ...expressions,
     columnConstraint,
     columnConstraints: members,
-    columnDefinition: columnDefinitionRule({ constraint: columnConstraint, lexical }),
+    columnDefinition,
     createTable: statementDocument(createTableGrammar),
     createTableBodyGrammar,
     createTableGrammar,

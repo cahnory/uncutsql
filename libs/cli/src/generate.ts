@@ -3,8 +3,14 @@ import { join } from "node:path";
 
 import { Effect } from "effect";
 
-import { decodeDatabaseSchema, diffDatabases, prepareMigrationDecisions } from "@uncutsql/core";
-import type { Dialect } from "@uncutsql/core";
+import {
+  changedExternals,
+  decodeDatabaseSchema,
+  diffDatabases,
+  functionLabel,
+  prepareMigrationDecisions,
+} from "@uncutsql/core";
+import type { Dialect, ExternalChange } from "@uncutsql/core";
 
 import {
   baselineFilename,
@@ -238,13 +244,36 @@ export interface GenerationResult {
   readonly migrationPath?: string;
 }
 
-/** Application-owned generation; no database is opened and no SQL is executed. */
-export const generateMigration = <Ast, Plan, E extends Error, R>(
+/** Asked before new or changed externals are written to the lock; `true` confirms them. */
+export type ConfirmExternals<E = never, R = never> = (
+  changes: readonly ExternalChange[],
+) => Effect.Effect<boolean, E, R>;
+
+/** `new table auth.users`, one external per line in messages. */
+export const describeExternalChange = (item: ExternalChange) => {
+  let name: string;
+  if (item.kind === "extension") {
+    name = item.external.name;
+  } else if (item.kind === "function") {
+    name = functionLabel(item.external);
+  } else {
+    const { catalog, name: local, schema } = item.external.identity;
+    name = [catalog, schema, local].filter((part) => part !== undefined).join(".");
+  }
+  return `${item.change} ${item.kind} ${name}`;
+};
+
+/**
+ * Application-owned generation; no database is opened and no SQL is executed. A migration whose
+ * lock gets a new or changed external is written only when `confirmExternals` returns `true`.
+ */
+export const generateMigration = <Ast, Plan, E extends Error, R, E2 = never, R2 = never>(
   dialect: Dialect<Ast, Plan, E, R>,
   ast: Ast,
   directory: string,
   decisions?: unknown,
   managedSchemas?: readonly string[],
+  confirmExternals?: ConfirmExternals<E2, R2>,
 ) =>
   Effect.gen(function* () {
     const after = yield* toDesiredSchema(dialect, ast, managedSchemas);
@@ -282,6 +311,19 @@ export const generateMigration = <Ast, Plan, E extends Error, R>(
           return yield* Effect.fail(
             new GenerationError({
               message: "The dialect returned empty SQL for a nonempty schema diff",
+            }),
+          );
+        }
+        // The lock's externals are confirmed; asked under the writer lock, against this baseline.
+        const externals = changedExternals(baseline.database.externals, after.externals);
+        if (externals.length && !(confirmExternals && (yield* confirmExternals(externals)))) {
+          return yield* Effect.fail(
+            new GenerationError({
+              message: [
+                "New or changed externals need confirmation before they are written to the lock:",
+                ...externals.map((item) => `  ${describeExternalChange(item)}`),
+                "Check that they match the database, then run generate with --confirm-externals.",
+              ].join("\n"),
             }),
           );
         }

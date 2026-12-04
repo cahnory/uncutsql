@@ -1,9 +1,45 @@
+import { Data } from "effect";
 import type { Effect } from "effect";
 
 import type { DiffDiagnostic } from "./diff.ts";
 import type { DatabaseMigration } from "./migration.ts";
-import type { DatabaseSchema } from "./model.ts";
+import type { DatabaseExternals, DatabaseSchema } from "./model.ts";
 import type { SemanticSchemaResolution } from "./semantic.ts";
+
+/** One change of one statement of a source (ADR 0037 Decision 3). */
+export type StatementEdit =
+  | {
+      readonly action: "skip";
+      /** 0-based index of the statement in the source, as `DiffDiagnostic.statement`. */
+      readonly statement: number;
+    }
+  | {
+      readonly action: "retarget";
+      /** The `Undeclared<Kind>` failure of the statement, as `toDatabaseSchema` reported it. */
+      readonly diagnostic: DiffDiagnostic;
+      readonly statement: number;
+      /** The name of an existing object of the same kind and owner, written as the dialect's SQL. */
+      readonly target: string;
+    };
+
+export class StatementEditError extends Data.TaggedError("StatementEditError")<{
+  readonly message: string;
+  readonly reason: "DuplicateEdit" | "InvalidTarget" | "OutOfRange" | "UnsupportedRetarget";
+  /** The index the refused edit gave. */
+  readonly statement: number;
+}> {}
+
+/**
+ * What a statement resolved against externals (ADR 0038 Decision 1), told to the
+ * `onExternalUse` option of `Dialect.toDatabaseSchema`.
+ */
+export interface ExternalUse {
+  /** Index of the document in a combined schema, as in `DiffDiagnostic`. */
+  readonly document?: number;
+  /** The part used: a table with only the used columns and keys, a function, an enum or an extension. */
+  readonly externals: DatabaseExternals;
+  readonly statement: number;
+}
 
 /** Dialect capabilities. The caller owns comparison and logical planning. */
 export interface Dialect<
@@ -16,6 +52,17 @@ export interface Dialect<
 > {
   /** Combine independently parsed schema documents in source order. */
   readonly combineSchemas?: (parts: readonly Ast[]) => Ast;
+  /**
+   * Applies edits to the statements of one source, through the dialect's own parser and codecs,
+   * and returns the source with every character outside the edited statements unchanged.
+   * `skip` removes the statement and its terminator; `retarget` rewrites, in that statement only,
+   * the names that denote the missing object, and writes the statement in its encoded form. The
+   * result is not replayed. Absent when the dialect cannot edit statements yet.
+   */
+  readonly editStatements?: (
+    source: string,
+    edits: readonly StatementEdit[],
+  ) => Effect.Effect<string, E | StatementEditError, R>;
   /** The model of an empty database, used as the migration baseline before the first migration. Defaults to `{ tables: [] }`. */
   readonly emptyDatabaseSchema?: DatabaseSchema;
   readonly encodeMigration: (plan: PhysicalPlan) => Effect.Effect<string, E, R>;
@@ -26,6 +73,12 @@ export interface Dialect<
     after: DatabaseSchema,
   ) => Effect.Effect<PhysicalPlan, E, R>;
   readonly name: string;
+  /**
+   * The normal form used to compare structures (`diffStructures`). It folds only distinctions
+   * the engine does not store: the column or table form of a constraint, an omitted constraint
+   * name versus the name the engine derives, and constraint order. Identity when absent.
+   */
+  readonly normalizeSchema?: (schema: DatabaseSchema) => Effect.Effect<DatabaseSchema, E, R>;
   readonly parse: (source: string) => Effect.Effect<Ast, E, R>;
   /** Derive semantic facts from a structural schema, including decoded snapshots. */
   readonly resolveSemanticSchema?: (
@@ -39,6 +92,18 @@ export interface Dialect<
    */
   readonly supportsDropGuards?: boolean;
   /**
+   * When `true`, `toDatabaseSchema` honors `options.externals`: externals declared elsewhere count
+   * as declared before the first statement, one is hidden while the structure manages it, and
+   * none causes a diagnostic by existing (ADR 0036 amendment A2). When absent or `false`, the
+   * options are ignored.
+   *
+   * `options.onExternalUse` is honored only when this is `true`: it is told what references
+   * resolved against externals, seeded or declared in the document, with that declaration's shape.
+   * It reports on the same conversion, whose result and diagnostics do not depend on it (ADR 0038
+   * Decision 1).
+   */
+  readonly supportsExternals?: boolean;
+  /**
    * When `true`, a project may list the schemas it manages (ADR 0024 Decision 1). When absent or
    * `false`, the caller refuses such a list by name.
    */
@@ -46,5 +111,9 @@ export interface Dialect<
   readonly toDatabaseSchema: (
     ast: Ast,
     side?: DiffDiagnostic["side"],
+    options?: {
+      readonly externals?: DatabaseExternals;
+      readonly onExternalUse?: (use: ExternalUse) => void;
+    },
   ) => Effect.Effect<DatabaseSchema, E, R>;
 }

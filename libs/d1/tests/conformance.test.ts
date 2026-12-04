@@ -6,7 +6,7 @@ import { test } from "node:test";
 
 import { Effect, Result } from "effect";
 
-import { captureIsolation, modelConformance } from "@uncutsql/conformance";
+import { captureIsolation, modelConformance, replayConformance } from "@uncutsql/conformance";
 import {
   encodeMigration,
   fromDatabaseSchema,
@@ -14,7 +14,7 @@ import {
   sqliteLowering,
   sqliteLoweringProfile,
 } from "@uncutsql/sqlite";
-import { schemas } from "@uncutsql/sqlite/conformance";
+import { differences, equivalences, schemas } from "@uncutsql/sqlite/conformance";
 
 import { migrate } from "./workflow.ts";
 import type { Lowering } from "./workflow.ts";
@@ -49,6 +49,15 @@ const isolation = captureIsolation({
 const d1 = await import("../src/index.ts");
 
 modelConformance("D1", { dialect: d1.dialect, fromDatabaseSchema, schemas });
+
+/** Fixtures the static replay cannot read yet, with the slice of ADR 0036 expected to fix each. */
+const notReplayableYet: Readonly<Record<string, string>> = {};
+
+replayConformance(
+  "D1",
+  { dialect: d1.dialect, differences, equivalences, fromDatabaseSchema, schemas },
+  notReplayableYet,
+);
 
 test("D1: building and using the D1 profile leaves SQLite's default scripts byte-identical", () => {
   const d1Scripts = scripts(d1);

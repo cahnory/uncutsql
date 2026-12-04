@@ -17,6 +17,9 @@ test("mysqlGrammar returns a frozen record, distinct on every call", () => {
   assert.ok(Object.isFrozen(first));
   assert.ok(Object.isFrozen(first.lexicon));
   assert.deepEqual(Object.keys(first).sort(), [
+    "alterDatabase",
+    "alterTable",
+    "alterTableAction",
     "castType",
     "columnAttribute",
     "columnAttributes",
@@ -25,10 +28,14 @@ test("mysqlGrammar returns a frozen record, distinct on every call", () => {
     "createIndex",
     "createTable",
     "createView",
+    "dropDatabase",
+    "dropTable",
+    "dropView",
     "expression",
     "identifier",
     "lexicon",
     "query",
+    "renameTable",
     "schema",
     "statement",
     "statements",

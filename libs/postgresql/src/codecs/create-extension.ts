@@ -35,13 +35,25 @@ export interface CreateExtension {
   readonly with?: true;
 }
 
+/** `ALTER EXTENSION name UPDATE TO version` (ADR 0036). */
+export interface AlterExtensionUpdate {
+  readonly _tag: "AlterExtensionUpdate";
+  readonly name: string;
+  /** The name was written in quotes that it does not need. */
+  readonly quoted?: true;
+  readonly version: ExtensionVersion;
+}
+
 const words = {
+  alter: keyword("ALTER"),
   cascade: keyword("CASCADE"),
   create: keyword("CREATE"),
   extension: keyword("EXTENSION"),
   from: keyword("FROM"),
   ifNotExists: phrase("IF NOT EXISTS"),
   schema: keyword("SCHEMA"),
+  to: keyword("TO"),
+  update: keyword("UPDATE"),
   version: keyword("VERSION"),
   with: keyword("WITH"),
 };
@@ -207,6 +219,49 @@ export const createExtensionRule = (names: PostgresNames): Codec<CreateExtension
             ...(value.with === true ? ["WITH"] : []),
             ...(value.versionFirst === true ? [...version, ...schema] : [...schema, ...version]),
           ].join(" ");
+        }),
+    }),
+  );
+
+/** Builds `ALTER EXTENSION … UPDATE TO`; every other action is rejected by name. */
+export const alterExtensionRule = (names: PostgresNames): Codec<AlterExtensionUpdate> =>
+  located(
+    "AlterExtensionUpdate",
+    make<AlterExtensionUpdate>({
+      decode: (cursor) =>
+        Effect.gen(function* () {
+          const state = reader(cursor);
+          if (
+            (yield* take(state, words.alter)) === undefined ||
+            (yield* take(state, words.extension)) === undefined
+          ) {
+            return yield* Effect.fail(parseError(cursor, "ALTER EXTENSION"));
+          }
+          const name = yield* readExtensionName(names, state);
+          const action = yield* tokenStart(state.cursor);
+          if ((yield* take(state, words.update)) === undefined) {
+            return yield* rejectAt(
+              action,
+              "supported syntax (ALTER EXTENSION actions other than UPDATE TO are not supported yet)",
+            );
+          }
+          if ((yield* take(state, words.to)) === undefined) {
+            return yield* rejectAt(
+              action,
+              "supported syntax (ALTER EXTENSION … UPDATE without TO is not supported yet: write the version)",
+            );
+          }
+          const version = yield* readExtensionVersion(names, state);
+          return finish(state, { _tag: "AlterExtensionUpdate" as const, ...name, version });
+        }),
+      encode: (value) =>
+        Effect.gen(function* () {
+          if (value.version === undefined) {
+            return yield* encodeError("An extension update names a version");
+          }
+          const name = yield* encodeExtensionName(names, value);
+          const version = yield* encodeExtensionVersion(names, value.version);
+          return `ALTER EXTENSION ${name} UPDATE TO ${version}`;
         }),
     }),
   );

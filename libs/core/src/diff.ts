@@ -28,12 +28,30 @@ import type {
   TableIdentity,
 } from "./model.ts";
 
+/** A table or other relation by catalog names, or one of its columns. */
+export interface MissingObject {
+  readonly column?: string;
+  readonly table: TableIdentity;
+}
+
 export interface DiffDiagnostic {
   /** Dialect adapters may contribute their own validation codes. */
   readonly code: string;
   readonly column?: string;
+  /**
+   * 0-based index of the failing statement's document in the parts given to
+   * `Dialect.combineSchemas`; absent for one document.
+   */
+  readonly document?: number;
   readonly message: string;
+  /**
+   * The object an `Undeclared<Kind>` diagnostic misses, when `table` and `column` do not name it
+   * (the statement refers to it from another object). Set and read by the dialect.
+   */
+  readonly missing?: MissingObject;
   readonly side: "before" | "after";
+  /** 0-based index of the failing statement in its document. */
+  readonly statement?: number;
   readonly table: TableIdentity;
 }
 export class SchemaDiffError extends Data.TaggedError("SchemaDiffError")<{

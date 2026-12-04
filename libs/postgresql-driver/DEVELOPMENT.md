@@ -38,7 +38,8 @@ from an empty `public` schema; without history, a `public` schema holding object
 `executor.adopt(target, prefix, verifySchema, desired?, options?)` (`src/index.ts`):
 
 1. `checkPrefix` on the prefix, before connecting.
-2. One client on the target, under the migration lock for the whole run.
+2. One client on the target, under the migration lock for the whole run, taken with a deadline (see
+   Locking).
 3. **Precheck**, in a read-only transaction (`checkUntracked`): a relation of any kind named
    `__uncutsql_migrations` or `__uncutsql_progress` in `public` fails with "Database already has
    UncutSQL migration history (__uncutsql_migrations); run apply instead of adopt", or "…an
@@ -316,7 +317,7 @@ when the live fingerprint differs from the history tip.
   entry names after `Database catalog differs from the last applied migration:` (or
   `from migration N:`). The server version sentence starts its own line.
 
-## Locking (ADR 0030 Decision 4)
+## Locking (ADR 0030 Decision 4, amended by ADR 0039)
 
 The migration lock is the session-level advisory lock `8461810105991786860` (the bytes of
 `uncutsql`), handled by `withMigrationLock` (`src/connection.ts`):
@@ -324,9 +325,16 @@ The migration lock is the session-level advisory lock `8461810105991786860` (the
 - after connecting and before any transaction, `SELECT pg_try_advisory_lock(…)` runs as a single
   statement every 100 ms, so that a waiting run holds no snapshot, which would block or deadlock a
   concurrent index build;
-- the deadline is the session's `lock_timeout`, or 5 s when it is `0`; then the run fails with
-  "Another uncutsql run, or a statement of an interrupted run, holds the migration lock; retry when
-  it has finished";
+- `apply` and `down` poll without a deadline and do not read `lock_timeout`. After the first
+  refused attempt they report once, with `current_database()`, through
+  `ExecutionOptions.onLockWait`, or `Console.error` without it: "Waiting for the migration lock of
+  database <database>: another uncutsql run, or a statement of an interrupted run, holds it.";
+- `adopt` passes `"deadline"`: the session's `lock_timeout`, or 5 s when it is `0`; then it fails
+  with "Another uncutsql run, or a statement of an interrupted run, holds the migration lock; retry
+  when it has finished";
+- attempts are uninterruptible, and the sleeps and the report between them interruptible, so an
+  interrupted run never keeps the lock;
+- table-lock waits are separate: `lock_timeout` as in Sessions and, for steps, the target's value;
 - it is held across all transactions of the run and released with `pg_advisory_unlock`; if that
   fails, the end of the session releases it.
 
@@ -334,8 +342,9 @@ The migration lock is the session-level advisory lock `8461810105991786860` (the
 
 - `pg_advisory_xact_lock` is no longer taken. Older drivers still take it on the same key, which
   conflicts with the session lock, so mixed versions stay serialized.
-- A second run waits for the whole first run, not for one transaction, within one deadline, and
-  fails with the message above instead of a server lock timeout.
+- A second run waits for the whole first run, not for one transaction.
+- `apply` and `down` no longer fail on a held migration lock: a target's `lock_timeout` does not
+  bound that wait, and the "retry when it has finished" message is `adopt`'s only (ADR 0039).
 
 ## Invalid indexes (ADR 0030 Decision 6)
 
@@ -528,9 +537,25 @@ All problems are reported in one `PostgresExecutionError`, in extension name ord
 
 ## External objects (ADR 0024 Decision 5)
 
-`checkExternals` (`src/externals.ts`) compares `desired.externals` with the catalog, without
-locks, in every up transaction of `runMigrations`: after history verification and before the
-script, including the final transaction with nothing pending. `down` does not run it.
+`externalMismatches` (`src/externals.ts`) compares externals with the catalog, without locks, and
+returns each mismatch with its external and part (a column, a key, or the whole object). These
+checks use it ([ADR 0038](../../docs/adr/0038-externals-at-up-and-down.md) Decisions 2 and 3):
+
+- **Preflight.** Under the migration lock, before the first migration transaction, a read-only
+  transaction reads the history without creating it. `apply` checks `desired.externals` and
+  attributes each mismatch to the pending sources, a partly applied one included, whose `externals`
+  hold that part; a source without `externals` holds all of them, and a whole-object mismatch goes
+  to any use of the object. `down` checks the tip's `down.externals` and nothing without them. It is
+  skipped when there is nothing to check, and leaves a history that does not match the run to the
+  first migration transaction.
+- **Up transactions.** `checkExternals` on `desired`, on resumption and after history verification,
+  including the final transaction with nothing pending. Another tool may change an external between
+  transactions.
+- **Down transactions.** The rolled-back migration's `down.externals`, after history verification
+  and before the script, and on resumption.
+- `adopt` uses `checkExternals` on the replay option's externals.
+
+Compatibility rules:
 
 - Table: `relkind` `r` or `p`. Each declared column exists with the same `format_type` (modifiers
   and dimensions included); declared `NOT NULL` requires `attnotnull`. A declared primary key
@@ -545,14 +570,18 @@ script, including the final transaction with nothing pending. `down` does not ru
   when that is not `public`.
 - Not checked: privileges and foreign key type compatibility; PostgreSQL fails at the statement.
 
-All mismatches are reported in one `PostgresExecutionError`, tables, then functions, then
-extensions, each in key or name order:
+All mismatches are reported in one `PostgresExecutionError`: enums, tables, functions, then
+extensions, each in key or name order. The preflight and the down transactions use the report of
+ADR 0038 Decision 2 (`formatExternalsReport`); up transactions and `adopt` use
 `External objects do not match their declarations: <mismatch>; <mismatch>`.
 
 ### Breaking changes
 
 - `apply` fails when an external of the lock is missing or incompatible, also with nothing
   pending. This includes external extensions.
+- SCR-13-3: `down` fails when an external of the source's `down.externals` is incompatible.
+- SCR-13-3, changed message: an incompatible external found before `apply` runs anything now reads
+  "External objects are not compatible with the migrations to apply; nothing was applied: …".
 
 ## Sequences (ADR 0022 Decision 6)
 
@@ -736,7 +765,8 @@ acceptance) runs in about 35 s wall time on the embedded PostgreSQL 18.7 cluster
 included. `tests/external-scope.native.test.ts` (the PGA-02 acceptance),
 `tests/extract.native.test.ts`, `tests/references.native.test.ts` (ADR 0031) and
 `tests/replay.native.test.ts` and `tests/adopt.native.test.ts` (ADR 0032) and
-`tests/compact.native.test.ts` (ADR 0033) start their own clusters. `UNCUTSQL_POSTGRES=off` skips
+`tests/compact.native.test.ts` (ADR 0033) and `tests/externals-preflight.native.test.ts`
+(ADR 0038) start their own clusters. `UNCUTSQL_POSTGRES=off` skips
 them all with their reason, and `UNCUTSQL_POSTGRES_URL` selects an external server; any other value, a malformed URL or an embedded server that cannot start fails the
 run. The embedded server has no pgvector: tests that need it skip with "extension vector is not
 available on this server", and run when `UNCUTSQL_POSTGRES_URL` points at a server that has it

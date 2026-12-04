@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 
-import { EncodeError, make, parseError, read } from "@uncutsql/codec";
+import { EncodeError, make, ParseError, parseError, read } from "@uncutsql/codec";
 import type { Codec, Cursor, Read, SourceNode } from "@uncutsql/codec";
 
 import { lowercaseAscii } from "../lexer/characters.ts";
@@ -9,16 +9,16 @@ import { trivia } from "../lexer/trivia.ts";
 import type { AlterSequence } from "./alter-sequence.ts";
 import type { AlterTable } from "./alter-table.ts";
 import type { CommentOn } from "./comment.ts";
-import type { CreateExtension } from "./create-extension.ts";
+import type { AlterExtensionUpdate, CreateExtension } from "./create-extension.ts";
 import type { CreateFunction } from "./create-function.ts";
 import { rejectedCreateForms } from "./create-function.ts";
 import type { CreateIndex } from "./create-index.ts";
 import type { CreateSchema } from "./create-schema.ts";
 import type { CreateSequence } from "./create-sequence.ts";
-import type { CreateTable } from "./create-table/types.ts";
+import type { CreateTable, CreateTemporaryTable } from "./create-table/types.ts";
 import { rejectAlterTrigger } from "./create-trigger.ts";
 import type { CreateTrigger } from "./create-trigger.ts";
-import type { AlterTypeAddValue, CreateEnumType } from "./create-type.ts";
+import type { AlterType, CreateEnumType } from "./create-type.ts";
 import { createViewModifiers } from "./create-view.ts";
 import type { CreateView } from "./create-view.ts";
 import type {
@@ -27,13 +27,50 @@ import type {
   DeclareExternalTable,
   DeclareExternalType,
 } from "./declare-external.ts";
+import type {
+  DropExtension,
+  DropFunction,
+  DropIndex,
+  DropSchema,
+  DropSequence,
+  DropTrigger,
+  DropType,
+  DropView,
+} from "./drop-objects.ts";
+import type { DropTable } from "./drop-table.ts";
+import type { Begin, Commit, Insert, LockTable } from "./session-data.ts";
+
+type ParseErrorFields = ConstructorParameters<typeof ParseError>[0];
+
+/** The parse error of a statement that the grammar does not read (ADR 0036 Decision 1). */
+class UnsupportedStatementError extends ParseError {
+  readonly #fields: ParseErrorFields;
+  readonly #subject: string;
+
+  constructor(fields: ParseErrorFields, subject: string) {
+    super(fields);
+    this.#fields = fields;
+    this.#subject = subject;
+  }
+
+  override get message(): string {
+    return `${this.#subject} at ${this.line}:${this.column} is not supported yet`;
+  }
+
+  override with(fields: Partial<Omit<ParseErrorFields, "source">>): ParseError {
+    return new UnsupportedStatementError({ ...this.#fields, ...fields }, this.#subject);
+  }
+}
 
 /** A schema statement. */
 export type Statement =
+  | AlterExtensionUpdate
   | AlterSequence
   | AlterTable
-  | AlterTypeAddValue
+  | AlterType
+  | Begin
   | CommentOn
+  | Commit
   | CreateEnumType
   | CreateExtension
   | CreateFunction
@@ -41,12 +78,24 @@ export type Statement =
   | CreateSchema
   | CreateSequence
   | CreateTable
+  | CreateTemporaryTable
   | CreateTrigger
   | CreateView
   | DeclareExternalExtension
   | DeclareExternalFunction
   | DeclareExternalTable
-  | DeclareExternalType;
+  | DeclareExternalType
+  | DropExtension
+  | DropFunction
+  | DropIndex
+  | DropSchema
+  | DropSequence
+  | DropTable
+  | DropTrigger
+  | DropType
+  | DropView
+  | Insert
+  | LockTable;
 
 /** A statement kind: the codec of the statements read after its leading words. */
 export interface StatementMember<A extends { readonly _tag: string }> {
@@ -60,12 +109,14 @@ export interface StatementMember<A extends { readonly _tag: string }> {
 
 /** The PostgreSQL statement kinds, under the key word that follows `CREATE`. */
 export interface PostgresqlStatementMembers {
+  /** Under `ALTER_EXTENSION`, the key of the statements read after `ALTER EXTENSION`. */
+  readonly ALTER_EXTENSION: StatementMember<AlterExtensionUpdate>;
   /** Under `ALTER_SEQUENCE`, the key of the statements read after `ALTER SEQUENCE`. */
   readonly ALTER_SEQUENCE: StatementMember<AlterSequence>;
   /** Under `ALTER_TABLE`, the key of the statements read after `ALTER TABLE`. */
   readonly ALTER_TABLE: StatementMember<AlterTable>;
   /** Under `ALTER_TYPE`, the key of the statements read after `ALTER TYPE`. */
-  readonly ALTER_TYPE: StatementMember<AlterTypeAddValue>;
+  readonly ALTER_TYPE: StatementMember<AlterType>;
   /** Under `COMMENT_ON`, the key of the statements that start with `COMMENT`. */
   readonly COMMENT_ON: StatementMember<CommentOn>;
   /** Under `DECLARE_EXTENSION`, the key of the statements read after `DECLARE EXTERNAL EXTENSION`. */
@@ -76,23 +127,69 @@ export interface PostgresqlStatementMembers {
   readonly DECLARE_TABLE: StatementMember<DeclareExternalTable>;
   /** Under `DECLARE_TYPE`, the key of the statements read after `DECLARE EXTERNAL TYPE`. */
   readonly DECLARE_TYPE: StatementMember<DeclareExternalType>;
+  /** Under `DROP_EXTENSION`, the key of the statements read after `DROP EXTENSION`. */
+  readonly DROP_EXTENSION: StatementMember<DropExtension>;
+  /** Under `DROP_FUNCTION`, the key of the statements read after `DROP FUNCTION`. */
+  readonly DROP_FUNCTION: StatementMember<DropFunction>;
+  /** Under `DROP_INDEX`, the key of the statements read after `DROP INDEX`. */
+  readonly DROP_INDEX: StatementMember<DropIndex>;
+  /** Under `DROP_SCHEMA`, the key of the statements read after `DROP SCHEMA`. */
+  readonly DROP_SCHEMA: StatementMember<DropSchema>;
+  /** Under `DROP_SEQUENCE`, the key of the statements read after `DROP SEQUENCE`. */
+  readonly DROP_SEQUENCE: StatementMember<DropSequence>;
+  /** Under `DROP_TABLE`, the key of the statements read after `DROP TABLE`. */
+  readonly DROP_TABLE: StatementMember<DropTable>;
+  /** Under `DROP_TRIGGER`, the key of the statements read after `DROP TRIGGER`. */
+  readonly DROP_TRIGGER: StatementMember<DropTrigger>;
+  readonly DROP_TYPE: StatementMember<DropType>;
+  /** Under `DROP_VIEW`, the key of the statements read after `DROP [MATERIALIZED] VIEW`. */
+  readonly DROP_VIEW: StatementMember<DropView>;
   readonly EXTENSION: StatementMember<CreateExtension>;
   readonly FUNCTION: StatementMember<CreateFunction>;
   readonly INDEX: StatementMember<CreateIndex>;
   readonly SCHEMA: StatementMember<CreateSchema>;
   readonly SEQUENCE: StatementMember<CreateSequence>;
-  readonly TABLE: StatementMember<CreateTable>;
+  /** Under `STATEMENT_<WORD>`, the key of the statements that start with that word. */
+  readonly STATEMENT_BEGIN: StatementMember<Begin>;
+  readonly STATEMENT_COMMIT: StatementMember<Commit>;
+  readonly STATEMENT_INSERT: StatementMember<Insert>;
+  readonly STATEMENT_LOCK: StatementMember<LockTable>;
+  /** `CREATE TABLE` and `CREATE TEMPORARY TABLE`. */
+  readonly TABLE: StatementMember<CreateTable | CreateTemporaryTable>;
   readonly TRIGGER: StatementMember<CreateTrigger>;
   readonly TYPE: StatementMember<CreateEnumType>;
   readonly VIEW: StatementMember<CreateView>;
 }
 
+/** `CREATE [TEMPORARY | TEMP] TABLE`: each form to its codec. */
+const anyTableRule = (
+  createTable: Codec<CreateTable>,
+  temporary: Codec<CreateTemporaryTable>,
+): Codec<CreateTable | CreateTemporaryTable> =>
+  make<CreateTable | CreateTemporaryTable>({
+    decode: (cursor) =>
+      Effect.suspend(() => {
+        const create = word(cursor);
+        return Effect.flatMap(trivia.decode(create?.next ?? cursor), ({ next }) => {
+          const found = word(next)?.word;
+          return (found === "temp" || found === "temporary" ? temporary : createTable).decode(
+            cursor,
+          ) as Effect.Effect<Read<CreateTable | CreateTemporaryTable>, ParseError>;
+        });
+      }),
+    encode: (value) =>
+      value._tag === "CreateTemporaryTable" ? temporary.encode(value) : createTable.encode(value),
+  });
+
 /** Builds the statement kinds of the subset. Keys are tried in record order. */
 export const postgresqlStatementMembers = (codecs: {
+  readonly alterExtension: Codec<AlterExtensionUpdate>;
   readonly alterSequence: Codec<AlterSequence>;
   readonly alterTable: Codec<AlterTable>;
-  readonly alterType: Codec<AlterTypeAddValue>;
+  readonly alterType: Codec<AlterType>;
+  readonly begin: Codec<Begin>;
   readonly commentOn: Codec<CommentOn>;
+  readonly commit: Codec<Commit>;
   readonly createEnumType: Codec<CreateEnumType>;
   readonly createExtension: Codec<CreateExtension>;
   readonly createFunction: Codec<CreateFunction>;
@@ -100,16 +197,41 @@ export const postgresqlStatementMembers = (codecs: {
   readonly createSchema: Codec<CreateSchema>;
   readonly createSequence: Codec<CreateSequence>;
   readonly createTable: Codec<CreateTable>;
+  readonly createTemporaryTable: Codec<CreateTemporaryTable>;
   readonly createTrigger: Codec<CreateTrigger>;
   readonly createView: Codec<CreateView>;
   readonly declareExternalExtension: Codec<DeclareExternalExtension>;
   readonly declareExternalFunction: Codec<DeclareExternalFunction>;
   readonly declareExternalTable: Codec<DeclareExternalTable>;
   readonly declareExternalType: Codec<DeclareExternalType>;
+  readonly dropExtension: Codec<DropExtension>;
+  readonly dropFunction: Codec<DropFunction>;
+  readonly dropIndex: Codec<DropIndex>;
+  readonly dropSchema: Codec<DropSchema>;
+  readonly dropSequence: Codec<DropSequence>;
+  readonly dropTable: Codec<DropTable>;
+  readonly dropTrigger: Codec<DropTrigger>;
+  readonly dropType: Codec<DropType>;
+  readonly dropView: Codec<DropView>;
+  readonly insert: Codec<Insert>;
+  readonly lockTable: Codec<LockTable>;
 }): PostgresqlStatementMembers => ({
-  ALTER_SEQUENCE: { codec: codecs.alterSequence, modifiers: [], tags: { AlterSequence: true } },
+  ALTER_EXTENSION: {
+    codec: codecs.alterExtension,
+    modifiers: [],
+    tags: { AlterExtensionUpdate: true },
+  },
+  ALTER_SEQUENCE: {
+    codec: codecs.alterSequence,
+    modifiers: [],
+    tags: { AlterSequence: true, AlterSequenceOptions: true, AlterSequenceRename: true },
+  },
   ALTER_TABLE: { codec: codecs.alterTable, modifiers: [], tags: { AlterTable: true } },
-  ALTER_TYPE: { codec: codecs.alterType, modifiers: [], tags: { AlterTypeAddValue: true } },
+  ALTER_TYPE: {
+    codec: codecs.alterType,
+    modifiers: [],
+    tags: { AlterTypeAddValue: true, AlterTypeRename: true, AlterTypeRenameValue: true },
+  },
   COMMENT_ON: { codec: codecs.commentOn, modifiers: [], tags: { CommentOn: true } },
   DECLARE_EXTENSION: {
     codec: codecs.declareExternalExtension,
@@ -131,6 +253,15 @@ export const postgresqlStatementMembers = (codecs: {
     modifiers: [],
     tags: { DeclareExternalType: true },
   },
+  DROP_EXTENSION: { codec: codecs.dropExtension, modifiers: [], tags: { DropExtension: true } },
+  DROP_FUNCTION: { codec: codecs.dropFunction, modifiers: [], tags: { DropFunction: true } },
+  DROP_INDEX: { codec: codecs.dropIndex, modifiers: [], tags: { DropIndex: true } },
+  DROP_SCHEMA: { codec: codecs.dropSchema, modifiers: [], tags: { DropSchema: true } },
+  DROP_SEQUENCE: { codec: codecs.dropSequence, modifiers: [], tags: { DropSequence: true } },
+  DROP_TABLE: { codec: codecs.dropTable, modifiers: [], tags: { DropTable: true } },
+  DROP_TRIGGER: { codec: codecs.dropTrigger, modifiers: [], tags: { DropTrigger: true } },
+  DROP_TYPE: { codec: codecs.dropType, modifiers: [], tags: { DropType: true } },
+  DROP_VIEW: { codec: codecs.dropView, modifiers: ["materialized"], tags: { DropView: true } },
   EXTENSION: { codec: codecs.createExtension, modifiers: [], tags: { CreateExtension: true } },
   FUNCTION: {
     codec: codecs.createFunction,
@@ -145,11 +276,15 @@ export const postgresqlStatementMembers = (codecs: {
     modifiers: ["temp", "temporary", "unlogged"],
     tags: { CreateSequence: true },
   },
+  STATEMENT_BEGIN: { codec: codecs.begin, modifiers: [], tags: { Begin: true } },
+  STATEMENT_COMMIT: { codec: codecs.commit, modifiers: [], tags: { Commit: true } },
+  STATEMENT_INSERT: { codec: codecs.insert, modifiers: [], tags: { Insert: true } },
+  STATEMENT_LOCK: { codec: codecs.lockTable, modifiers: [], tags: { LockTable: true } },
   TABLE: {
-    codec: codecs.createTable,
-    // Rejected by the CREATE TABLE codec with a message naming them.
+    codec: anyTableRule(codecs.createTable, codecs.createTemporaryTable),
+    // Those but TEMP and TEMPORARY are rejected by the CREATE TABLE codec, which names them.
     modifiers: ["global", "local", "temp", "temporary", "unlogged"],
-    tags: { CreateTable: true },
+    tags: { CreateTable: true, CreateTemporaryTable: true },
   },
   TRIGGER: {
     codec: codecs.createTrigger,
@@ -199,12 +334,19 @@ const word = (cursor: Cursor): { readonly next: Cursor; readonly word: string } 
 export const statementRule = (members: PostgresqlStatementMembers): Codec<Statement> => {
   const record = members as unknown as Readonly<Record<string, AnyStatementMember>>;
   // `COMMENT_ON` dispatches on `COMMENT`, `ALTER_<WORD>` keys on `ALTER <word>`,
-  // `DECLARE_<WORD>` keys on `DECLARE EXTERNAL <word>` and plain keys on `CREATE <word>`.
+  // `DECLARE_<WORD>` keys on `DECLARE EXTERNAL <word>`, `DROP_<WORD>` keys on `DROP <word>` and
+  // plain keys on `CREATE <word>`.
   const commentKey = "COMMENT_ON";
   const alterPrefix = "ALTER_";
   const declarePrefix = "DECLARE_";
+  const dropPrefix = "DROP_";
+  const leadingPrefix = "STATEMENT_";
   const prefixed = (key: string) =>
-    key === commentKey || key.startsWith(alterPrefix) || key.startsWith(declarePrefix);
+    key === commentKey ||
+    key.startsWith(leadingPrefix) ||
+    key.startsWith(alterPrefix) ||
+    key.startsWith(declarePrefix) ||
+    key.startsWith(dropPrefix);
   const keys = Object.keys(record).filter((key) => !prefixed(key));
   const wordsAfter = (prefix: string) =>
     Object.keys(record)
@@ -215,7 +357,7 @@ export const statementRule = (members: PostgresqlStatementMembers): Codec<Statem
   const writers = new Map<string, AnyStatementMember["codec"]>();
   const modifiers = new Set<string>();
   for (const key of Object.keys(record)) {
-    if (key !== commentKey && !/^(?:ALTER_|DECLARE_)?[A-Z]+$/.test(key)) {
+    if (key !== commentKey && !/^(?:ALTER_|DECLARE_|DROP_|STATEMENT_)?[A-Z]+$/.test(key)) {
       throw new TypeError(`statementRule requires one upper-case word as key, not "${key}"`);
     }
     const member = record[key]!;
@@ -294,24 +436,50 @@ export const statementRule = (members: PostgresqlStatementMembers): Codec<Statem
         if (create?.word === "declare" && declareKeys.length > 0) {
           return yield* declaration(start, create.next);
         }
+        const leading = `${leadingPrefix}${create?.word.toUpperCase()}`;
+        if (Object.hasOwn(record, leading)) {
+          return (yield* record[leading]!.codec.decode(start)) as Read<Statement>;
+        }
         if (create?.word === "comment" && Object.hasOwn(record, commentKey)) {
           return (yield* record[commentKey]!.codec.decode(start)) as Read<Statement>;
         }
         if (create?.word === "drop") {
-          const dropped = word((yield* trivia.decode(create.next)).next)?.word.toUpperCase();
-          if (dropped === "TRIGGER" || dropped === "TYPE") {
-            return yield* Effect.fail(
-              parseError(
-                start,
-                `supported syntax (DROP ${dropped} is not supported yet: a schema file declares the end state; remove the CREATE ${dropped} instead)`,
-                true,
-              ),
-            );
+          const first = word((yield* trivia.decode(create.next)).next);
+          const dropped = first?.word.toUpperCase();
+          // `DROP MATERIALIZED VIEW`: the member keyed by `VIEW` lists the modifier.
+          const second =
+            first === undefined ? undefined : word((yield* trivia.decode(first.next)).next);
+          const modified = `${dropPrefix}${second?.word.toUpperCase()}`;
+          const key =
+            first !== undefined &&
+            Object.hasOwn(record, modified) &&
+            record[modified]!.modifiers.includes(first.word)
+              ? modified
+              : `${dropPrefix}${dropped}`;
+          if (Object.hasOwn(record, key)) {
+            return (yield* record[key]!.codec.decode(start)) as Read<Statement>;
           }
         }
         if (create?.word !== "create") {
+          const expected = alterKeys.length > 0 ? "CREATE or ALTER" : "CREATE";
+          if (create === undefined) {
+            return yield* Effect.fail(parseError(start, expected));
+          }
+          const object =
+            create.word === "drop" ? word((yield* trivia.decode(create.next)).next) : undefined;
+          const subject = [create.word, ...(object === undefined ? [] : [object.word])]
+            .join(" ")
+            .toUpperCase();
           return yield* Effect.fail(
-            parseError(start, alterKeys.length > 0 ? "CREATE or ALTER" : "CREATE"),
+            new UnsupportedStatementError(
+              {
+                committed: true,
+                expected: [expected],
+                offset: start.offset,
+                source: start.source,
+              },
+              `The ${subject} statement`,
+            ),
           );
         }
         let next = (yield* trivia.decode(create.next)).next;

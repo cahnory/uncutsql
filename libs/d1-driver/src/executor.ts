@@ -573,7 +573,8 @@ export const makeExecutor = (open: OpenTarget): MigrationExecutor<D1ExecutionErr
 
   return {
     adopt,
-    apply: (...args) => runMigrations("up", ...args),
+    apply: (target, migrations, desired, verifySchema, checkpoint) =>
+      runMigrations("up", target, migrations, desired, verifySchema, checkpoint),
     checkpoint: (target) =>
       withTransport(open, target, (transport) =>
         Effect.map(readState(transport, false), (state) => ({
@@ -600,7 +601,8 @@ export const makeExecutor = (open: OpenTarget): MigrationExecutor<D1ExecutionErr
           return { omitted: [], parts };
         }),
       ),
-    rollback: (...args) => runMigrations("down", ...args),
+    rollback: (target, migrations, desired, verifySchema, checkpoint) =>
+      runMigrations("down", target, migrations, desired, verifySchema, checkpoint),
   };
 };
 

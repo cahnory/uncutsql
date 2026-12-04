@@ -264,13 +264,11 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
       }
       case "CommentOn": {
         const { target, text } = operation;
-        const set = yield* grammar.commentOn.encode({
+        return yield* grammar.commentOn.encode({
           _tag: "CommentOn",
           target,
-          text: text ?? "x",
+          ...(text === undefined ? {} : { text }),
         });
-        // The codec writes schema files, which refuse `IS NULL`; a placeholder gives the target.
-        return text === undefined ? `${set.slice(0, set.lastIndexOf(" IS "))} IS NULL` : set;
       }
       case "LockTable":
         return `LOCK TABLE ${yield* qualified(operation.table)} IN ACCESS EXCLUSIVE MODE`;

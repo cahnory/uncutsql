@@ -1,8 +1,20 @@
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 
-import { EncodeError, followedBy, make, optional, parseError, read, repeat } from "@uncutsql/codec";
+import {
+  EncodeError,
+  followedBy,
+  make,
+  optional,
+  parseError,
+  ParseError,
+  read,
+  repeat,
+} from "@uncutsql/codec";
 import type { Codec, Cursor, Errors, Read, Requirements, SourceNode, Value } from "@uncutsql/codec";
 
+import { alterTableRule } from "./codecs/alter-table.ts";
+import type { AlterTableStatement } from "./codecs/alter-table.ts";
+import type { ColumnDefinition } from "./codecs/column-definition/column-definition-rule.ts";
 import { createIndexBodyRule } from "./codecs/create-index/create-index-rule.ts";
 import type { CreateIndex } from "./codecs/create-index/create-index-rule.ts";
 import { createTableAsRule } from "./codecs/create-table-as/create-table-as-rule.ts";
@@ -13,43 +25,87 @@ import type { CreateTrigger } from "./codecs/create-trigger/create-trigger-rule.
 import { triggerActionRule } from "./codecs/create-trigger/trigger-action-rule.ts";
 import { createViewBodyRule } from "./codecs/create-view/create-view-rule.ts";
 import type { CreateView } from "./codecs/create-view/create-view-rule.ts";
+import { dataStatementRules } from "./codecs/data-statements.ts";
+import type { DataStatement, Insert, Select, Update } from "./codecs/data-statements.ts";
+import { dropStatementRule } from "./codecs/drop-statement.ts";
+import type { DropStatement } from "./codecs/drop-statement.ts";
 import type { Expression, ExpressionNode } from "./codecs/expression/types.ts";
 import type { SqliteLexical } from "./codecs/lexical.ts";
 import type { ResultColumnContext } from "./codecs/query/result-column.ts";
 import type { Query } from "./codecs/query/types.ts";
+import {
+  beginStatement,
+  commitStatement,
+  pragmaForeignKeysStatement,
+} from "./codecs/session-statements.ts";
+import type {
+  Begin,
+  Commit,
+  PragmaForeignKeys,
+  SessionStatement,
+} from "./codecs/session-statements.ts";
 import type { TableDefinition } from "./codecs/table-definition/table-definition-rule.ts";
-import { uppercaseAscii } from "./lexer/characters.ts";
+import { identifierPart, uppercaseAscii } from "./lexer/characters.ts";
 import { keywordChoice } from "./operators/keyword-choice.ts";
 import { keyword } from "./operators/keyword.ts";
 import { terminator } from "./operators/terminator.ts";
 import { trivia } from "./operators/trivia.ts";
+import { unsupportedStatement } from "./unsupported-statement.ts";
 
 /**
- * Supported schema statements, in source order. `CreateTableBody` is the
- * statement read after `CREATE TABLE`, and `Self` the expression type of the
- * other statements. Extend this union with further DDL.
+ * Supported statements, in source order. `CreateTableBody` is the statement
+ * read after `CREATE TABLE`, `Self` the expression type of the other
+ * statements and `Column` the column definition of ALTER TABLE ADD COLUMN.
+ * Extend this union with further statements.
  */
 export type Statement<
   CreateTableBody = CreateTableStatement,
   Self extends ExpressionNode = Expression,
-> = CreateTableBody | CreateIndex<Self> | CreateView<Self> | CreateTrigger<Self>;
+  Column = ColumnDefinition,
+> =
+  | AlterTableStatement<Column>
+  | CreateTableBody
+  | CreateIndex<Self>
+  | CreateView<Self>
+  | CreateTrigger<Self>
+  | DataStatement<Self>
+  | DropStatement
+  | SessionStatement;
 
 /**
  * The SQLite statements other than CREATE TABLE with explicit columns: CREATE
- * TABLE AS, INDEX, VIEW and TRIGGER, over the expression type `Self`.
+ * TABLE AS, INDEX, VIEW and TRIGGER, over the expression type `Self`, ALTER
+ * TABLE over the column definition `Column`, the DROP statements and the data
+ * statements.
  */
-export interface SqliteSchemaStatements<Self extends ExpressionNode = Expression> {
+export interface SqliteSchemaStatements<
+  Self extends ExpressionNode = Expression,
+  Column = ColumnDefinition,
+  E = never,
+  R = never,
+> {
+  readonly alterTable: Codec<AlterTableStatement<Column>, E, R>;
   readonly createIndexBody: Codec<CreateIndex<Self>>;
   readonly createTableAs: Codec<CreateTableAsDefinition<Self>>;
   readonly createTriggerBody: Codec<CreateTrigger<Self>>;
   readonly createViewBody: Codec<CreateView<Self>>;
+  readonly dropStatement: Codec<DropStatement>;
+  readonly insert: Codec<Insert<Self>>;
+  readonly select: Codec<Select<Self>>;
+  readonly update: Codec<Update<Self>>;
 }
 
 /**
- * The expression, queries and lexical record that
+ * The column definition, expression, queries and lexical record that
  * {@link sqliteSchemaStatements} reads. A grammar is one.
  */
-export interface SqliteStatementSources<Self extends ExpressionNode = Expression> {
+export interface SqliteStatementSources<
+  Self extends ExpressionNode = Expression,
+  Column = ColumnDefinition,
+  E = never,
+  R = never,
+> {
+  readonly columnDefinition: Codec<Column, E, R>;
   readonly expression: Codec<Self>;
   /** The names, table references and CREATE headers of the statements. */
   readonly lexical: SqliteLexical;
@@ -57,11 +113,18 @@ export interface SqliteStatementSources<Self extends ExpressionNode = Expression
 }
 
 /** Builds the SQLite statements over a grammar's expression, queries and lexical record. */
-export const sqliteSchemaStatements = <Self extends ExpressionNode>({
+export const sqliteSchemaStatements = <
+  Self extends ExpressionNode,
+  Column = ColumnDefinition,
+  E = never,
+  R = never,
+>({
+  columnDefinition,
   expression,
   lexical,
   queries,
-}: SqliteStatementSources<Self>): SqliteSchemaStatements<Self> => ({
+}: SqliteStatementSources<Self, Column, E, R>): SqliteSchemaStatements<Self, Column, E, R> => ({
+  alterTable: alterTableRule({ columnDefinition, lexical }),
   createIndexBody: createIndexBodyRule(expression, lexical),
   createTableAs: createTableAsRule(queries.schema),
   createTriggerBody: createTriggerBodyRule(
@@ -70,19 +133,29 @@ export const sqliteSchemaStatements = <Self extends ExpressionNode>({
     lexical,
   ),
   createViewBody: createViewBodyRule(queries.schema, lexical),
+  dropStatement: dropStatementRule(lexical),
+  ...dataStatementRules({ expression, lexical, query: queries.result }),
 });
 
 /** A schema statement: tagged. */
 type AnyStatement = { readonly _tag: string };
 
-/** A statement kind: the statements read after `CREATE`, its modifiers and its key. */
+/**
+ * A statement kind: the statements read after `CREATE`, its modifiers and its key, or, with
+ * `withoutCreate`, the statements whose first word is the key.
+ */
 export interface StatementMember<A extends AnyStatement, E = never, R = never> {
-  /** Reads from CREATE and writes the whole statement. */
+  /** Reads from the first word and writes the whole statement. */
   readonly codec: Codec<A, E, R>;
   /** Words accepted between CREATE and the key. Used for dispatch only. */
   readonly modifiers: readonly string[];
   /** One entry per tag that the codec writes: the encoder's dispatch table. */
   readonly tags: { readonly [Tag in A["_tag"]]: true };
+  /**
+   * The key is the first word of the statement. A statement that the codec does not read up to
+   * its `;` or the end of the input is not supported yet.
+   */
+  readonly withoutCreate?: true;
 }
 
 /**
@@ -97,9 +170,10 @@ interface AnyStatementMember {
   };
   readonly modifiers: readonly string[];
   readonly tags: Readonly<Record<string, true>>;
+  readonly withoutCreate?: true;
 }
 
-/** Statement kinds, each under the keyword that follows `CREATE` and its modifiers. */
+/** Statement kinds, each under its key. */
 export type StatementMembers = Readonly<Record<string, AnyStatementMember>>;
 
 /** The codec of a member record. */
@@ -114,10 +188,19 @@ export type SqliteStatementMembers<
   E = never,
   R = never,
   Self extends ExpressionNode = Expression,
+  Column = ColumnDefinition,
 > = {
+  readonly ALTER: StatementMember<AlterTableStatement<Column>, E, R>;
+  readonly BEGIN: StatementMember<Begin>;
+  readonly COMMIT: StatementMember<Commit>;
+  readonly DROP: StatementMember<DropStatement>;
   readonly INDEX: StatementMember<CreateIndex<Self>>;
+  readonly INSERT: StatementMember<Insert<Self>>;
+  readonly PRAGMA: StatementMember<PragmaForeignKeys>;
+  readonly SELECT: StatementMember<Select<Self>>;
   readonly TABLE: StatementMember<CreateTableBody, E, R>;
   readonly TRIGGER: StatementMember<CreateTrigger<Self>>;
+  readonly UPDATE: StatementMember<Update<Self>>;
   readonly VIEW: StatementMember<CreateView<Self>>;
 };
 
@@ -127,10 +210,11 @@ export interface SqliteStatementRules<
   E = never,
   R = never,
   Self extends ExpressionNode = Expression,
+  Column = ColumnDefinition,
 > {
   /** CREATE TABLE or CREATE TABLE AS, without terminator. */
   readonly createTable: Codec<CreateTableBody, E, R>;
-  readonly statements: SqliteSchemaStatements<Self>;
+  readonly statements: SqliteSchemaStatements<Self, Column, E, R>;
 }
 
 const temporary = ["TEMP", "TEMPORARY"];
@@ -161,6 +245,37 @@ export const sqliteStatements = ({
     modifiers: temporary,
     tags: { CreateTrigger: true },
   },
+
+  BEGIN: { codec: beginStatement, modifiers: [], tags: { Begin: true }, withoutCreate: true },
+
+  COMMIT: { codec: commitStatement, modifiers: [], tags: { Commit: true }, withoutCreate: true },
+
+  PRAGMA: {
+    codec: pragmaForeignKeysStatement,
+    modifiers: [],
+    tags: { PragmaForeignKeys: true },
+    withoutCreate: true,
+  },
+
+  DROP: {
+    codec: statements.dropStatement,
+    modifiers: [],
+    tags: { DropIndex: true, DropTable: true, DropTrigger: true, DropView: true },
+    withoutCreate: true,
+  },
+
+  ALTER: {
+    codec: statements.alterTable,
+    modifiers: [],
+    tags: { AlterTableAddColumn: true, AlterTableRename: true },
+    withoutCreate: true,
+  },
+
+  INSERT: { codec: statements.insert, modifiers: [], tags: { Insert: true }, withoutCreate: true },
+
+  UPDATE: { codec: statements.update, modifiers: [], tags: { Update: true }, withoutCreate: true },
+
+  SELECT: { codec: statements.select, modifiers: [], tags: { Select: true }, withoutCreate: true },
 });
 
 /**
@@ -173,9 +288,10 @@ export const sqliteStatementMembers: <
   E = never,
   R = never,
   Self extends ExpressionNode = Expression,
+  Column = ColumnDefinition,
 >(
-  rules: SqliteStatementRules<CreateTableStatement<Definition, Self>, E, R, Self>,
-) => SqliteStatementMembers<CreateTableStatement<Definition, Self>, E, R, Self> =
+  rules: SqliteStatementRules<CreateTableStatement<Definition, Self>, E, R, Self, Column>,
+) => SqliteStatementMembers<CreateTableStatement<Definition, Self>, E, R, Self, Column> =
   sqliteStatements as never;
 
 /** One or more words. */
@@ -188,6 +304,18 @@ export type StatementCodec<Members extends StatementMembers> = Codec<
   Requirements<MemberCodec<Members>>
 >;
 
+/** The word at `cursor`, or "" when no word starts there. */
+const firstWord = ({ offset, source }: Cursor): string => {
+  if (!/[A-Za-z_]/.test(source[offset] ?? "")) {
+    return "";
+  }
+  let end = offset + 1;
+  while (identifierPart.test(source[end] ?? "")) {
+    end += 1;
+  }
+  return source.slice(offset, end);
+};
+
 /** The untyped implementation of {@link statementBodyRule}. */
 const statementBody = (members: StatementMembers): Codec<AnyStatement, unknown, unknown> => {
   const keys = Object.keys(members);
@@ -196,11 +324,18 @@ const statementBody = (members: StatementMembers): Codec<AnyStatement, unknown, 
   }
   const writers = new Map<string, AnyStatementMember["codec"]>();
   const modifiers = new Set<string>();
+  const created: string[] = [];
+  const bare = new Map<string, AnyStatementMember>();
   for (const key of keys) {
     if (!/^[A-Z_]+$/.test(uppercaseAscii(key))) {
       throw new TypeError(`statementBodyRule requires one word as key, not "${key}"`);
     }
     const member = members[key]!;
+    if (member.withoutCreate) {
+      bare.set(uppercaseAscii(key), member);
+    } else {
+      created.push(key);
+    }
     for (const modifier of member.modifiers) {
       modifiers.add(modifier);
     }
@@ -211,12 +346,41 @@ const statementBody = (members: StatementMembers): Codec<AnyStatement, unknown, 
       writers.set(tag, member.codec);
     }
   }
-  const kind = keywordChoice(keys as unknown as Words);
+  const kind = created.length === 0 ? undefined : keywordChoice(created as unknown as Words);
   const modifier =
     modifiers.size === 0 ? undefined : optional(keywordChoice([...modifiers] as unknown as Words));
+  const firstWords = [...(kind === undefined ? [] : ["CREATE"]), ...bare.keys()];
+  /** A statement of a member without CREATE, which must end where its codec stops. */
+  const bareStatement = (cursor: Cursor, word: string, member: AnyStatementMember) =>
+    Effect.gen(function* () {
+      const result = yield* Effect.result(member.codec.decode(cursor));
+      if (Result.isFailure(result)) {
+        return yield* Effect.fail(
+          result.failure instanceof ParseError
+            ? unsupportedStatement(cursor, word, firstWords)
+            : result.failure,
+        );
+      }
+      const after = (yield* trivia.decode(result.success.next)).next;
+      if (after.offset < after.source.length && after.source[after.offset] !== ";") {
+        return yield* Effect.fail(unsupportedStatement(cursor, word, firstWords));
+      }
+      return result.success;
+    });
   return make<AnyStatement, unknown, unknown>({
     decode: (cursor) =>
       Effect.gen(function* () {
+        const word = uppercaseAscii(firstWord(cursor));
+        const member = bare.get(word);
+        if (member !== undefined) {
+          return yield* bareStatement(cursor, word, member);
+        }
+        if (word !== "" && (word !== "CREATE" || kind === undefined)) {
+          return yield* Effect.fail(unsupportedStatement(cursor, word, firstWords));
+        }
+        if (kind === undefined) {
+          return yield* Effect.fail(parseError(cursor, firstWords));
+        }
         let next = (yield* keyword("CREATE").decode(cursor)).next;
         if (modifier !== undefined) {
           next = (yield* modifier.decode(next)).next;
@@ -235,8 +399,11 @@ const statementBody = (members: StatementMembers): Codec<AnyStatement, unknown, 
 
 /**
  * Builds a schema statement without terminator from a record of statement
- * kinds. It reads `CREATE`, an optional modifier of any member, and a key, then
- * runs the member of that key from `CREATE`, so errors keep their positions.
+ * kinds. A statement that starts with the key of a member `withoutCreate` runs
+ * that member. Otherwise it reads `CREATE`, an optional modifier of any member,
+ * and a key, then runs the member of that key from `CREATE`, so errors keep
+ * their positions. A statement that starts with another word is a parse error
+ * ending with "is not supported yet".
  * Keys are tried in record order. It writes each statement with the member
  * whose `tags` claim its `_tag`, and fails with `EncodeError` when none does.
  * A tag claimed twice, a key that is not one word, or an empty record throws a

@@ -3,7 +3,8 @@ import type { EncodeError, ParseError } from "@uncutsql/codec";
 import type { Dialect, SchemaDiffError } from "@uncutsql/core";
 
 import type { Statement } from "./codecs/schema.ts";
-import { toDatabaseSchema } from "./database.ts";
+import { normalizeSchema, toDatabaseSchema } from "./database.ts";
+import { combineDocuments } from "./documents.ts";
 import { schema } from "./grammar.ts";
 import { encodeMigration } from "./migration/encode.ts";
 import { lowerMigration } from "./migration/lower.ts";
@@ -25,11 +26,13 @@ export const dialect: Dialect<
   MigrationPlan,
   ParseError | EncodeError | SchemaDiffError | MigrationPlanError
 > & { readonly resolveSemanticSchema: typeof resolveSemanticSchema } = {
-  combineSchemas: (parts) => parts.flat(),
+  // The concatenation, which keeps the document boundaries for the diagnostics.
+  combineSchemas: combineDocuments,
   encodeMigration,
   format: schemaDocument.encode,
   lowerMigration,
   name: "mysql",
+  normalizeSchema,
   parse: schemaDocument.decode,
   resolveSemanticSchema,
   supportsDropGuards: true,

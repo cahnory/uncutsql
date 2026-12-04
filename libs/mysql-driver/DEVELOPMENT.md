@@ -35,6 +35,7 @@ merged: a derived profile spreads `mysqlProfile` and replaces fields. Executors 
 | `fingerprint`        | `FingerprintQueries`                                                | MySQL 8.4's four statements                                           |
 | `trivia`             | `MysqlTrivia` (from `@uncutsql/mysql/tokens`)                       | `mysqlTrivia`: `/*!` and `/*+` rejected                               |
 | `guard`              | `MysqlGuardRules`: `{ drop, violationErrno }`                       | `dropCheck` and 3819 (`ER_CHECK_CONSTRAINT_VIOLATED`)                 |
+| `lock`               | `MysqlLockRules`: `{ timeout, withoutTimeLimit(select) }`           | `-1` and the `SET_VAR(max_execution_time = 0)` hint                   |
 
 - **`dialect`.** `name` is the executor's `dialect` and the value that history rows must hold and
   that the executor writes. `canonicalDatabaseSchema` gives the desired model's canonical form
@@ -72,6 +73,11 @@ each field neutrally.
   neutral native test "guard: …" runs MySQL with `dropConstraint` (guards removed) and with another
   errno (the guard failure becomes a stopped statement).
 
+- **`lock`** (ADR 0039). `timeout` is the `GET_LOCK` timeout of the wait for the migration lock;
+  a positive one is issued again while the result is `0`. `withoutTimeLimit` rewrites the wait's
+  `SELECT` so that the server's statement time limit cannot end it. Breaking: a hand-written
+  `MysqlDriverProfile` must provide `lock`.
+
 Not in the profile: the messages that name MySQL.
 
 **Changed messages (DIA-11-13).** The script protocol takes its comment refusals from the trivia
@@ -92,10 +98,31 @@ the reason still names the profile's scheme.
 ## Execution
 
 `apply` and `rollback` open one connection, set up the session and check the version, then hold
-`GET_LOCK('uncutsql:<32 hex>', 5)` for the whole run. The digits start the SHA-256 of the
-connection's database name, lower-cased unless `lower_case_table_names = 0`. If another session
-holds the lock for 5 s, the run fails with "Another uncutsql run, or a statement of an interrupted
-run, holds the migration lock for database d; retry when it has finished".
+the migration lock, `GET_LOCK('uncutsql:<32 hex>', …)`, for the whole run. The digits start the
+SHA-256 of the connection's database name, lower-cased unless `lower_case_table_names = 0`.
+
+### Locking (ADR 0010 "The lock", amended by ADR 0039)
+
+- `GET_LOCK(name, 0)` runs first. On `0` the run reports once, through
+  `ExecutionOptions.onLockWait`, or `Console.error` without it: "Waiting for the migration lock of
+  database <database>: another uncutsql run, or a statement of an interrupted run, holds it." It
+  then waits with the profile's `lock` rules (MySQL: timeout `-1`). A `NULL` result fails with
+  "Acquire the migration lock of database <database>: GET_LOCK is NULL".
+- The wait is interruptible. Interrupting it destroys the connection: ending it would queue
+  `COM_QUIT` behind the pending `GET_LOCK`.
+- Table-lock waits are separate and keep `lock_wait_timeout` (Sessions).
+- Changed message: "Another uncutsql run, or a statement of an interrupted run, holds the
+  migration lock for database d; retry when it has finished" no longer exists.
+
+Probes on MySQL 8.4.13:
+
+| Probe                                                           | Result                                                                                                    |
+| --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `GET_LOCK(name, -1)` on a held lock                             | waits until the release, returns `1`                                                                      |
+| the same under `max_execution_time = 1000`                      | error 3024 after 1 s, with a positive timeout too                                                         |
+| `SELECT /*+ SET_VAR(max_execution_time = 0) */ GET_LOCK(…)`     | waits; the session value is unchanged. The `MAX_EXECUTION_TIME(0)` hint does not lift it                  |
+| waiter's socket closed, or `KILL`ed, then the holder releases   | the waiter's session ends (within 1.5 s) and the lock stays free, also on a release right after the close |
+| client killed while its `ALTER TABLE` waits for a metadata lock | the statement keeps waiting, and its session keeps the migration lock                                     |
 
 Under the lock, each file:
 

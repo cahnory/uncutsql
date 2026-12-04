@@ -1,0 +1,10 @@
+CREATE TABLE `p` (`id` int, `code` char(4) NOT NULL);
+ALTER TABLE `p` ADD PRIMARY KEY (`id`), ADD UNIQUE KEY `pc` (`code`);
+CREATE TABLE `c` (`id` int, `p` int, `code` char(4), `n` int);
+ALTER TABLE `c` ADD INDEX `old` (`n`), ADD CHECK (`n` > 0), ADD FOREIGN KEY (`p`) REFERENCES `p` (`id`);
+ALTER TABLE `c` ADD CONSTRAINT `c_code` FOREIGN KEY (`code`) REFERENCES `p` (`code`) ON DELETE CASCADE;
+ALTER TABLE `c` RENAME INDEX `old` TO `by_n`, ADD KEY `tmp` (`id`), ADD CONSTRAINT `gone` CHECK (`id` > 0);
+ALTER TABLE `c` DROP INDEX `tmp`, DROP CHECK `gone`;
+ALTER TABLE `c` DROP FOREIGN KEY `c_code`;
+ALTER TABLE `c` DROP INDEX `c_code`, ADD PRIMARY KEY (`id`);
+ALTER TABLE `c` DROP PRIMARY KEY, ADD PRIMARY KEY (`id`, `n`);

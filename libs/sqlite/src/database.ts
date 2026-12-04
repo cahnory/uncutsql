@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
 import {
@@ -8,25 +8,51 @@ import {
   externalObjects,
   functionLabel,
   SchemaDiffError,
+  schemaValueEqual,
   validateDatabase,
 } from "@uncutsql/core";
-import type { Constraint, DatabaseSchema, DiffDiagnostic } from "@uncutsql/core";
+import type {
+  Constraint,
+  DatabaseSchema,
+  DatabaseTable,
+  DatabaseTrigger,
+  DatabaseView,
+  DiffDiagnostic,
+  SchemaValue,
+} from "@uncutsql/core";
 
+import { refusedAddColumn } from "./add-column.ts";
+import type { AlterTableAddColumn, AlterTableRename } from "./codecs/alter-table.ts";
 import type { CreateIndex } from "./codecs/create-index.ts";
 import type { CreateTrigger } from "./codecs/create-trigger.ts";
 import type { CreateView } from "./codecs/create-view.ts";
+import type { DataStatement } from "./codecs/data-statements.ts";
+import type { DropStatement } from "./codecs/drop-statement.ts";
 import type { Expression } from "./codecs/expression/types.ts";
 import type { TableDefinition } from "./codecs/table-definition.ts";
 import type { TableOption } from "./codecs/table-options.ts";
 import type { CreateTable, CreateTableStatement } from "./create-table.ts";
+import { resolveDataStatement } from "./data-resolution.ts";
+import type { Catalog, Relation } from "./data-resolution.ts";
+import { statementLocation } from "./documents.ts";
 import { grammar as defaultGrammar } from "./grammar.ts";
 import { indexesFromDatabaseSchema, indexModel } from "./indexes.ts";
 import { codecsOf } from "./profile-codecs.ts";
 import type { ProfileCodecs, SqliteProfileGrammar } from "./profile-codecs.ts";
+import { autoincrement } from "./rebuild.ts";
+import { foreignKeyParents, triggerReferences, viewReferences } from "./references.ts";
+import type { NameReference } from "./references.ts";
+import {
+  renameInIndex,
+  renameInTable,
+  renameInTrigger,
+  renameInView,
+} from "./rename-references.ts";
+import type { TableRename } from "./rename-references.ts";
 import { foldIdentifier, tableIdentity } from "./schema-identity.ts";
 import { semanticValue, syntaxValue } from "./schema-value.ts";
 import type { Statement } from "./schema.ts";
-import { triggerModel, triggersFromDatabaseSchema } from "./triggers.ts";
+import { triggerDefinition, triggerModel, triggersFromDatabaseSchema } from "./triggers.ts";
 import { viewsFromDatabaseSchema } from "./views.ts";
 
 /**
@@ -35,8 +61,35 @@ import { viewsFromDatabaseSchema } from "./views.ts";
  */
 export interface SqliteModelProfile<Option extends string = TableOption> {
   readonly grammar: SqliteProfileGrammar<Option>;
+  /** Rules of the profile's own on the statements that declare or change a table, index or view. */
+  readonly statementRule?: SqliteStatementRule<Option>;
   readonly tableOptions: { readonly [Word in Option]: string };
 }
+
+/**
+ * A table, index or view of the structure, as a statement that would declare it now: with the
+ * columns that ADD COLUMN added and the names that renames rewrote. `schema` is the folded schema
+ * that holds it, written or not.
+ */
+export interface SqliteDeclaration<Option extends string = TableOption> {
+  readonly schema: string;
+  readonly statement: CreateTable<TableDefinition, Option> | CreateIndex | CreateView;
+}
+
+/** A CREATE TABLE, INDEX or VIEW or an ALTER TABLE that SQLite's model applied. */
+export interface SqliteAppliedStatement<Option extends string = TableOption> {
+  /** What the statement declared or changed. */
+  readonly declaration: SqliteDeclaration<Option>;
+  /** Every table, index and view after the statement. */
+  readonly declarations: () => readonly SqliteDeclaration<Option>[];
+  readonly statement: SqliteModelStatement<Option>;
+}
+
+/** The diagnostics of an applied statement; the model reports them at that statement. */
+export type SqliteStatementRule<Option extends string = TableOption> = (
+  applied: SqliteAppliedStatement<Option>,
+  side: DiffDiagnostic["side"],
+) => readonly DiffDiagnostic[];
 
 /** The schema statements of a model whose grammar has the option words `Option`. */
 export type SqliteModelStatement<Option extends string = TableOption> = Statement<
@@ -76,150 +129,1175 @@ const constraint = (value: { readonly _tag: string }): Constraint => ({
   ),
 });
 
+const tableModel = (
+  table: CreateTable,
+  tableOptions: OptionKeys,
+  indexes: readonly CreateIndex[] = [],
+): DatabaseTable => {
+  const identity = tableIdentity(table);
+  return {
+    identity: { catalog: identity.schema, name: identity.name },
+    name: table.name,
+    ...(indexes.length
+      ? {
+          indexes: indexes
+            .map(indexModel)
+            .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)),
+        }
+      : {}),
+    columns: table.columns.map((column) => ({
+      constraints: column.constraints.map(constraint),
+      dataType: column.typeName ?? null,
+      key: foldIdentifier(column.name),
+      name: column.name,
+    })),
+    constraints: table.tableConstraints.map(constraint),
+    options: Object.fromEntries(
+      Object.entries(tableOptions)
+        .filter(([option]) => (table.options as readonly string[] | undefined)?.includes(option))
+        .map(([, key]) => [key, true]),
+    ),
+  };
+};
+
+const viewModel = (view: CreateView): DatabaseView => ({
+  identity: { catalog: tableIdentity(view).schema, name: foldIdentifier(view.name) },
+  name: view.name,
+  ...(view.columns ? { columns: view.columns } : {}),
+  query: semanticValue(view.query),
+});
+
+const temporaryDiagnostics = (
+  statement: CreateTable | CreateView,
+  side: DiffDiagnostic["side"],
+): DiffDiagnostic[] => {
+  const id = tableIdentity(statement);
+  return statement.temporary && id.schema !== "temp"
+    ? [
+        {
+          code: "InvalidTemporarySchema",
+          message: `TEMP declaration ${JSON.stringify([id.schema, id.name])} must use the temp schema`,
+          side,
+          table: { catalog: id.schema, name: id.name },
+        },
+      ]
+    : [];
+};
+
+const sameModel = <Model>(left: Model, right: Model) =>
+  schemaValueEqual(left as SchemaValue, right as SchemaValue);
+
+/** A name as a statement writes it. */
+const written = (schema: string | undefined, name: string) =>
+  schema === undefined ? name : `${schema}.${name}`;
+
+type RelationKind = "an index" | "a table" | "a view";
+type ObjectKind = RelationKind | "a trigger";
+
+/** What each DROP statement removes, and the code for a name that denotes nothing. */
+const drops = {
+  DropIndex: { code: "UndeclaredIndex", kind: "an index", verb: "DROP INDEX" },
+  DropTable: { code: "UndeclaredTable", kind: "a table", verb: "DROP TABLE" },
+  DropTrigger: { code: "UndeclaredTrigger", kind: "a trigger", verb: "DROP TRIGGER" },
+  DropView: { code: "UndeclaredView", kind: "a view", verb: "DROP VIEW" },
+} as const;
+
+/** The kinds each DROP looks a name up among: SQLite finds tables and views together. */
+const lookups: Readonly<Record<ObjectKind, readonly ObjectKind[]>> = {
+  "an index": ["an index"],
+  "a table": ["a table", "a view"],
+  "a trigger": ["a trigger"],
+  "a view": ["a table", "a view"],
+};
+
+/** Replaces the entries of a map, keeping the map. */
+const replace = <Value>(map: Map<string, Value>, entries: ReadonlyMap<string, Value>) => {
+  map.clear();
+  for (const [name, value] of entries) {
+    map.set(name, value);
+  }
+};
+
+/** An object that a failed statement names; without a schema it stands for any schema. */
+interface FailedName {
+  readonly kind: "relation" | "trigger";
+  readonly name: string;
+  readonly schema?: string;
+}
+
+/** An object in the structure, with the statement that declared it and that statement's index. */
+interface Entry<Model, Statement> {
+  readonly at: number;
+  readonly model: Model;
+  readonly statement: Statement;
+}
+
+/** The model of a table is without its indexes, which later statements add. */
+interface TableEntry extends Entry<DatabaseTable, CreateTable> {
+  /** The columns that ADD COLUMN added, by key, with the index of that statement. */
+  readonly added: ReadonlyMap<string, number>;
+  readonly indexes: CreateIndex[];
+}
+
+/**
+ * The structure as statements build it, one at a time in source order (ADR 0036 Decision 3). A
+ * statement applies whole, or returns its diagnostics and changes nothing.
+ */
+const structureBuilder = (
+  tableOptions: OptionKeys,
+  side: DiffDiagnostic["side"],
+  rule: SqliteStatementRule | undefined,
+) => {
+  const tables = new Map<string, TableEntry>();
+  const views = new Map<string, Entry<DatabaseView, CreateView>>();
+  const triggers = new Map<string, Entry<DatabaseTrigger, CreateTrigger>>();
+  /** The tables, views and indexes by the name they take in their schema. */
+  const relationNames = new Map<string, RelationKind>();
+  /** What DROP statements removed from `relationNames`, to resolve references at the end. */
+  const dropped = new Map<string, RelationKind>();
+  const failed: FailedName[] = [];
+  const key = (schema: string, name: string) => JSON.stringify([schema, name]);
+  const parts = (identity: string) => JSON.parse(identity) as [schema: string, name: string];
+  const viewModels = () => Array.from(views.values(), (entry) => entry.model);
+  const triggerModels = () => Array.from(triggers.values(), (entry) => entry.model);
+
+  const isFailed = ({ kind, name, schema }: FailedName) =>
+    failed.some(
+      (item) =>
+        item.kind === kind &&
+        item.name === name &&
+        (item.schema === undefined || schema === undefined || item.schema === schema),
+    );
+  /** The diagnostics to report: none on an object that an earlier failed statement names. */
+  const refuse = (names: readonly FailedName[], diagnostics: readonly DiffDiagnostic[]) => {
+    const silent = names.some(isFailed);
+    failed.push(...names);
+    return silent ? [] : diagnostics;
+  };
+  const taken = (
+    verb: string,
+    target: string,
+    kind: RelationKind,
+    table: DiffDiagnostic["table"],
+  ): DiffDiagnostic => ({
+    code: "RelationNameCollision",
+    message: `${verb} ${target}: the name is taken by ${kind}`,
+    side,
+    table,
+  });
+
+  /**
+   * CREATE … IF NOT EXISTS on a taken name: no effect over an equal object of the same kind,
+   * refused over a different one, which SQLite would silently keep (ADR 0036 Decision 3).
+   */
+  const ifNotExisting = (
+    equal: boolean,
+    verb: string,
+    target: string,
+    existing: ObjectKind,
+    own: FailedName,
+    table: DiffDiagnostic["table"],
+  ): readonly DiffDiagnostic[] =>
+    equal
+      ? []
+      : refuse(
+          [own],
+          [
+            {
+              code: "IgnoredIfNotExists",
+              message: `${verb} IF NOT EXISTS ${target}: differs from the existing ${existing.slice(existing.indexOf(" ") + 1)} and would be skipped`,
+              side,
+              table,
+            },
+          ],
+        );
+
+  const declarations = (): readonly SqliteDeclaration[] => [
+    ...Array.from(tables.values()).flatMap(({ indexes, model, statement }) => {
+      const schema = model.identity.catalog!;
+      return [statement, ...indexes].map((item) => ({ schema, statement: item }));
+    }),
+    ...Array.from(views.values(), ({ model, statement }) => ({
+      schema: model.identity.catalog!,
+      statement,
+    })),
+  ];
+  /** The profile's diagnostics on a statement that applied. */
+  const applied = (
+    statement: Statement,
+    schema: string,
+    declared: SqliteDeclaration["statement"],
+  ): readonly DiffDiagnostic[] =>
+    rule?.({ declaration: { schema, statement: declared }, declarations, statement }, side) ?? [];
+
+  const createTable = (statement: CreateTable, at: number): readonly DiffDiagnostic[] => {
+    const model = tableModel(statement, tableOptions);
+    const id = tableIdentity(statement);
+    const identity = key(id.schema, id.name);
+    const existing = tables.get(identity);
+    const kind = relationNames.get(identity);
+    const temporary = temporaryDiagnostics(statement, side);
+    if (statement.ifNotExists && kind !== undefined && !temporary.length) {
+      return ifNotExisting(
+        existing !== undefined && sameModel(existing.model, model),
+        "CREATE TABLE",
+        written(statement.schema, statement.name),
+        kind,
+        { kind: "relation", name: id.name, schema: id.schema },
+        model.identity,
+      );
+    }
+    const diagnostics = [
+      ...validateDatabase({ tables: existing ? [existing.model, model] : [model] }, side),
+      ...temporary,
+    ];
+    if (kind !== undefined && kind !== "a table") {
+      diagnostics.push(
+        taken("CREATE TABLE", written(statement.schema, statement.name), kind, model.identity),
+      );
+    }
+    if (diagnostics.length) {
+      return refuse([{ kind: "relation", name: id.name, schema: id.schema }], diagnostics);
+    }
+    tables.set(identity, { added: new Map(), at, indexes: [], model, statement });
+    relationNames.set(identity, "a table");
+    return applied(statement, id.schema, statement);
+  };
+
+  const createView = (statement: CreateView, at: number): readonly DiffDiagnostic[] => {
+    const model = viewModel(statement);
+    const id = tableIdentity(statement);
+    const identity = key(id.schema, id.name);
+    const existing = views.get(identity)?.model;
+    const kind = relationNames.get(identity);
+    const temporary = temporaryDiagnostics(statement, side);
+    if (statement.ifNotExists && kind !== undefined && !temporary.length) {
+      return ifNotExisting(
+        existing !== undefined && sameModel(existing, model),
+        "CREATE VIEW",
+        written(statement.schema, statement.name),
+        kind,
+        { kind: "relation", name: id.name, schema: id.schema },
+        model.identity,
+      );
+    }
+    const diagnostics = [
+      ...validateDatabase({ tables: [], views: existing ? [existing, model] : [model] }, side),
+      ...temporary,
+    ];
+    if (kind !== undefined && kind !== "a view") {
+      diagnostics.push(
+        taken("CREATE VIEW", written(statement.schema, statement.name), kind, model.identity),
+      );
+    }
+    if (diagnostics.length) {
+      return refuse([{ kind: "relation", name: id.name, schema: id.schema }], diagnostics);
+    }
+    views.set(identity, { at, model, statement });
+    relationNames.set(identity, "a view");
+    return applied(statement, id.schema, statement);
+  };
+
+  const createIndex = (index: CreateIndex): readonly DiffDiagnostic[] => {
+    const name = foldIdentifier(index.name);
+    const tableName = foldIdentifier(index.table);
+    const schema = index.schema === undefined ? undefined : foldIdentifier(index.schema);
+    const own: FailedName = { kind: "relation", name, ...(schema === undefined ? {} : { schema }) };
+    const named = (entries: Iterable<TableEntry | DatabaseView>) =>
+      [...entries].filter((entry) => {
+        const { identity } = "model" in entry ? entry.model : entry;
+        return identity.name === tableName && (schema === undefined || identity.catalog === schema);
+      });
+    let candidates = named(tables.values()) as TableEntry[];
+    if (schema === undefined) {
+      const preferred =
+        candidates.find((entry) => entry.model.identity.catalog === "temp") ??
+        candidates.find((entry) => entry.model.identity.catalog === "main");
+      if (preferred) {
+        candidates = [preferred];
+      }
+    }
+    const requested = { catalog: index.schema ?? "main", name: index.table };
+    const target = written(index.schema, index.name);
+    if (candidates.length === 0) {
+      const view = named(viewModels()).length > 0;
+      const unresolved: FailedName = {
+        kind: "relation",
+        name: tableName,
+        ...(schema === undefined ? {} : { schema }),
+      };
+      const silent = isFailed(unresolved);
+      const reported = refuse(
+        [own],
+        [
+          {
+            code: view ? "WrongObjectKind" : "UndeclaredTable",
+            message: `CREATE INDEX ${target}: ${
+              view
+                ? `${index.table} is a view, not a table`
+                : `table ${written(index.schema, index.table)} is not declared by an earlier statement`
+            }`,
+            side,
+            table: requested,
+          },
+        ],
+      );
+      failed.push(unresolved);
+      return silent ? [] : reported;
+    }
+    if (candidates.length > 1) {
+      return refuse(
+        [own],
+        [
+          {
+            code: "IndexTableResolution",
+            message: `Index ${index.name} requires an unambiguous declared table; qualify the index schema if needed`,
+            side,
+            table: requested,
+          },
+        ],
+      );
+    }
+    const entry = candidates[0]!;
+    const catalog = entry.model.identity.catalog!;
+    const table = { catalog, name: entry.model.name };
+    const identity = key(catalog, name);
+    const kind = relationNames.get(identity);
+    if (index.ifNotExists && kind !== undefined) {
+      // An index of this name on another table is not among those of the target: it differs.
+      const existing = entry.indexes.find((item) => foldIdentifier(item.name) === name);
+      return ifNotExisting(
+        existing !== undefined && sameModel(indexModel(existing), indexModel(index)),
+        "CREATE INDEX",
+        target,
+        kind,
+        { kind: "relation", name, schema: catalog },
+        table,
+      );
+    }
+    const diagnostics: DiffDiagnostic[] = [
+      ...validateDatabase({ tables: [{ ...entry.model, indexes: [indexModel(index)] }] }, side),
+    ];
+    if (kind === "a view") {
+      diagnostics.push(taken("CREATE INDEX", target, kind, table));
+    } else if (kind !== undefined) {
+      diagnostics.push({
+        code: "DuplicateIndex",
+        message: `Index ${index.name} conflicts with another table or index in its schema`,
+        side,
+        table,
+      });
+    }
+    if (/^sqlite_/i.test(index.name)) {
+      diagnostics.push({
+        code: "ReservedIndexName",
+        message: "Standalone index names cannot use SQLite's reserved sqlite_ prefix",
+        side,
+        table,
+      });
+    }
+    if (diagnostics.length) {
+      return refuse([{ kind: "relation", name, schema: catalog }], diagnostics);
+    }
+    entry.indexes.push(index);
+    relationNames.set(identity, "an index");
+    return applied(index, catalog, index);
+  };
+
+  const relations = (): DatabaseSchema => ({
+    ...(views.size ? { views: viewModels() } : {}),
+    tables: Array.from(tables.values(), ({ indexes, model, statement }) =>
+      indexes.length ? tableModel(statement, tableOptions, indexes) : model,
+    ),
+  });
+
+  const createTrigger = (trigger: CreateTrigger, at: number) =>
+    Effect.gen(function* () {
+      const name = foldIdentifier(trigger.name);
+      const schema = trigger.schema === undefined ? undefined : foldIdentifier(trigger.schema);
+      const targetName = foldIdentifier(trigger.target.name);
+      const targetSchema =
+        trigger.target.schema === undefined ? undefined : foldIdentifier(trigger.target.schema);
+      const own: FailedName = {
+        kind: "trigger",
+        name,
+        ...(schema === undefined ? {} : { schema }),
+      };
+      const current: DatabaseSchema = {
+        tables: Array.from(tables.values(), (entry) => entry.model),
+        views: viewModels(),
+      };
+      const result = yield* Effect.result(triggerModel(trigger, current));
+      if (Result.isFailure(result)) {
+        const declared = [...current.tables, ...current.views!].some(
+          ({ identity }) =>
+            identity.name === targetName &&
+            (targetSchema === undefined || identity.catalog === targetSchema),
+        );
+        const requested = {
+          catalog: trigger.target.schema ?? trigger.schema ?? "main",
+          name: trigger.target.name,
+        };
+        if (declared) {
+          return refuse(
+            [own],
+            [{ code: "InvalidTrigger", message: result.failure.message, side, table: requested }],
+          );
+        }
+        const view = trigger.timing === "INSTEAD OF";
+        const unresolved: FailedName = {
+          kind: "relation",
+          name: targetName,
+          ...(targetSchema === undefined ? {} : { schema: targetSchema }),
+        };
+        const silent = isFailed(unresolved);
+        const reported = refuse(
+          [own],
+          [
+            {
+              code: view ? "UndeclaredView" : "UndeclaredTable",
+              message: `CREATE TRIGGER ${written(trigger.schema, trigger.name)}: ${
+                view ? "view" : "table"
+              } ${written(trigger.target.schema, trigger.target.name)} is not declared by an earlier statement`,
+              side,
+              table: requested,
+            },
+          ],
+        );
+        failed.push(unresolved);
+        return silent ? [] : reported;
+      }
+      const model = result.success;
+      const identity = key(model.identity.catalog, model.identity.name);
+      const existing = triggers.get(identity)?.model;
+      if (trigger.ifNotExists && existing !== undefined) {
+        return ifNotExisting(
+          sameModel(existing, model),
+          "CREATE TRIGGER",
+          written(trigger.schema, trigger.name),
+          "a trigger",
+          { kind: "trigger", name, schema: model.identity.catalog },
+          model.identity,
+        );
+      }
+      const diagnostics = validateDatabase(
+        { ...current, triggers: existing ? [existing, model] : [model] },
+        side,
+      );
+      // `current` holds the target, so only the trigger's own checks can fail.
+      if (diagnostics.length) {
+        return refuse([{ kind: "trigger", name, schema: model.identity.catalog }], diagnostics);
+      }
+      triggers.set(identity, { at, model, statement: trigger });
+      return [];
+    });
+
+  /** Removes a relation from its name space, remembering it for the references to it. */
+  const release = (identity: string) => {
+    dropped.set(identity, relationNames.get(identity)!);
+    relationNames.delete(identity);
+  };
+
+  const remove = (kind: ObjectKind, identity: string) => {
+    const [schema, name] = parts(identity);
+    if (kind === "a trigger") {
+      triggers.delete(identity);
+      return;
+    }
+    if (kind === "an index") {
+      for (const { indexes, model } of tables.values()) {
+        const position = indexes.findIndex((index) => foldIdentifier(index.name) === name);
+        if (model.identity.catalog === schema && position >= 0) {
+          indexes.splice(position, 1);
+        }
+      }
+    } else {
+      for (const index of tables.get(identity)?.indexes ?? []) {
+        release(key(schema, foldIdentifier(index.name)));
+      }
+      tables.delete(identity);
+      views.delete(identity);
+      // SQLite drops the triggers on a table or view with it, `temp` triggers included.
+      for (const [trigger, { model }] of triggers) {
+        if (model.target.catalog === schema && model.target.name === name) {
+          triggers.delete(trigger);
+        }
+      }
+    }
+    release(identity);
+  };
+
+  /**
+   * The schemas among `identities` that SQLite searches for `name`: the written one, otherwise
+   * `temp`, then `main`, then the others.
+   */
+  const search = (identities: Iterable<string>, name: string, schema: string | undefined) => {
+    const found = [...identities]
+      .map(parts)
+      .filter((item) => item[1] === name && (schema === undefined || item[0] === schema))
+      .map((item) => item[0]);
+    const preferred = ["temp", "main"].find((item) => found.includes(item));
+    return preferred === undefined ? found : [preferred];
+  };
+
+  const drop = (statement: DropStatement): readonly DiffDiagnostic[] => {
+    const { code, kind, verb } = drops[statement._tag];
+    const name = foldIdentifier(statement.name);
+    const schema = statement.schema === undefined ? undefined : foldIdentifier(statement.schema);
+    const objects = new Map<string, ObjectKind>(relationNames);
+    const triggerNames = new Map<string, ObjectKind>(
+      Array.from(triggers.keys(), (identity) => [identity, "a trigger"]),
+    );
+    const among = kind === "a trigger" ? triggerNames : objects;
+    const candidates = [...among].filter(([, item]) => lookups[kind].includes(item));
+    const schemas = search(
+      candidates.map(([identity]) => identity),
+      name,
+      schema,
+    );
+    const target = written(statement.schema, statement.name);
+    const fail = (failure: string, reason: string, found = schema) =>
+      refuse(
+        [
+          {
+            kind: kind === "a trigger" ? "trigger" : "relation",
+            name,
+            ...(found === undefined ? {} : { schema: found }),
+          },
+        ],
+        [
+          {
+            code: failure,
+            message: `${verb} ${target}: ${reason}`,
+            side,
+            table: { catalog: found ?? "main", name: statement.name },
+          },
+        ],
+      );
+    const wrong = (actual: ObjectKind, found: string) =>
+      fail("WrongObjectKind", `${statement.name} is ${actual}, not ${kind}`, found);
+    if (schemas.length > 1) {
+      return fail("IncompatibleChange", "the name is in several schemas; qualify it");
+    }
+    const [found] = schemas;
+    if (found !== undefined) {
+      const identity = key(found, name);
+      const actual = among.get(identity)!;
+      if (actual !== kind) {
+        return wrong(actual, found);
+      }
+      remove(kind, identity);
+      return [];
+    }
+    // As in SQLite, IF EXISTS accepts a name that the lookup of this DROP does not find.
+    if (statement.ifExists) {
+      return [];
+    }
+    for (const others of [objects, triggerNames]) {
+      const [other] = search(others.keys(), name, schema);
+      if (other !== undefined) {
+        return wrong(others.get(key(other, name))!, other);
+      }
+    }
+    return fail(code, `${kind.slice(kind.indexOf(" ") + 1)} ${target} is not declared`);
+  };
+
+  /** The table that an ALTER TABLE names, or the diagnostics of a name that denotes none. */
+  const altered = (
+    statement: AlterTableAddColumn | AlterTableRename,
+    verb: string,
+    own: readonly FailedName[],
+  ):
+    | { readonly diagnostics: readonly DiffDiagnostic[] }
+    | { readonly entry: TableEntry; readonly identity: string; readonly schema: string } => {
+    const name = foldIdentifier(statement.name);
+    const schema = statement.schema === undefined ? undefined : foldIdentifier(statement.schema);
+    const source: FailedName = {
+      kind: "relation",
+      name,
+      ...(schema === undefined ? {} : { schema }),
+    };
+    const fail = (code: string, reason: string, found = schema) => {
+      const silent = isFailed(source);
+      const reported = refuse(
+        [source, ...own],
+        [
+          {
+            code,
+            message: `${verb}: ${reason}`,
+            side,
+            table: { catalog: found ?? "main", name: statement.name },
+          },
+        ],
+      );
+      return { diagnostics: silent ? [] : reported };
+    };
+    // SQLite looks the name up among tables and views.
+    const schemas = search(
+      [...relationNames].filter(([, kind]) => kind !== "an index").map(([identity]) => identity),
+      name,
+      schema,
+    );
+    if (schemas.length > 1) {
+      return fail("IncompatibleChange", "the name is in several schemas; qualify it");
+    }
+    const [found] = schemas;
+    if (found !== undefined) {
+      const identity = key(found, name);
+      const entry = tables.get(identity);
+      return entry
+        ? { entry, identity, schema: found }
+        : fail("WrongObjectKind", `${statement.name} is a view, not a table`, found);
+    }
+    const [index] = search(relationNames.keys(), name, schema);
+    return index === undefined
+      ? fail(
+          "UndeclaredTable",
+          `table ${written(statement.schema, statement.name)} is not declared by an earlier statement`,
+        )
+      : fail("WrongObjectKind", `${statement.name} is an index, not a table`, index);
+  };
+
+  const addColumn = (statement: AlterTableAddColumn, at: number): readonly DiffDiagnostic[] => {
+    const { column } = statement;
+    const verb = `ALTER TABLE ${written(statement.schema, statement.name)} ADD COLUMN ${column.name}`;
+    const target = altered(statement, verb, []);
+    if ("diagnostics" in target) {
+      return target.diagnostics;
+    }
+    const { entry, identity, schema } = target;
+    const next: CreateTable = { ...entry.statement, columns: [...entry.statement.columns, column] };
+    const model = tableModel(next, tableOptions);
+    const columnKey = foldIdentifier(column.name);
+    const table = model.identity;
+    const refusal = refusedAddColumn(column);
+    const diagnostics: readonly DiffDiagnostic[] = entry.model.columns.some(
+      (item) => item.key === columnKey,
+    )
+      ? [
+          {
+            code: "DuplicateColumn",
+            column: columnKey,
+            message: `${verb}: the table already has this column`,
+            side,
+            table,
+          },
+        ]
+      : refusal === undefined
+        ? validateDatabase({ tables: [model] }, side)
+        : [
+            {
+              code: "IncompatibleChange",
+              column: columnKey,
+              message: `${verb}: ${refusal}`,
+              side,
+              table,
+            },
+          ];
+    if (diagnostics.length) {
+      return refuse(
+        [{ kind: "relation", name: foldIdentifier(statement.name), schema }],
+        diagnostics,
+      );
+    }
+    tables.set(identity, {
+      ...entry,
+      added: new Map([...entry.added, [columnKey, at]]),
+      model,
+      statement: next,
+    });
+    return applied(statement, schema, next);
+  };
+
+  /** The structure after SQLite's rename of a table, with the references it rewrites (H4). */
+  const renamed = (identity: string, schema: string, to: string) => {
+    const [, from] = parts(identity);
+    const next = key(schema, foldIdentifier(to));
+    const relationsOf = [...relationNames]
+      .filter(([, kind]) => kind !== "an index")
+      .map(([item]) => item);
+    // Unqualified names resolve in the holder's schema; those of `temp`, as SQLite searches.
+    const rename = (holder: string | undefined): TableRename => ({
+      from,
+      schema,
+      to,
+      unqualified:
+        holder === "temp" ? search(relationsOf, from, undefined)[0] === schema : holder === schema,
+    });
+    const nextTables = new Map(
+      Array.from(tables, ([item, entry]) => {
+        const isRenamed = item === identity;
+        if (entry.model.identity.catalog !== schema) {
+          return [item, entry] as const;
+        }
+        const statement = renameInTable(rename(schema), entry.statement, isRenamed);
+        return [
+          isRenamed ? next : item,
+          {
+            ...entry,
+            indexes: isRenamed
+              ? entry.indexes.map((index) => renameInIndex(rename(schema), index))
+              : entry.indexes,
+            model: tableModel(statement, tableOptions),
+            statement,
+          },
+        ] as const;
+      }),
+    );
+    const nextViews = new Map(
+      Array.from(views, ([item, entry]) => {
+        const statement = renameInView(rename(entry.model.identity.catalog), entry.statement);
+        return [item, { ...entry, model: viewModel(statement), statement }] as const;
+      }),
+    );
+    const nextTriggers = new Map(
+      Array.from(triggers, ([item, entry]) => {
+        const { target } = entry.model;
+        const onTable = target.catalog === schema && target.name === from;
+        const statement = renameInTrigger(
+          rename(entry.model.identity.catalog),
+          entry.statement,
+          onTable,
+        );
+        const model: DatabaseTrigger = {
+          ...entry.model,
+          definition: triggerDefinition(statement),
+          target: onTable ? { ...target, name: foldIdentifier(to) } : target,
+        };
+        return [item, { ...entry, model, statement }] as const;
+      }),
+    );
+    const names = new Map(relationNames);
+    names.delete(identity);
+    names.set(next, "a table");
+    return { names, next, tables: nextTables, triggers: nextTriggers, views: nextViews };
+  };
+
+  /**
+   * The first view or trigger of `schema` or `temp` that reads a missing name: SQLite reparses
+   * them all around a table rename, and refuses it (H4).
+   */
+  const broken = (
+    schema: string,
+    names: ReadonlyMap<string, RelationKind>,
+    viewEntries: typeof views,
+    triggerEntries: typeof triggers,
+  ) => {
+    const holders = [
+      ...Array.from(viewEntries.values(), ({ model, statement }) => ({
+        catalog: model.identity.catalog!,
+        holder: `view ${written(statement.schema, statement.name)}`,
+        references: viewReferences(statement),
+      })),
+      ...Array.from(triggerEntries.values(), ({ model, statement }) => ({
+        catalog: model.identity.catalog!,
+        holder: `trigger ${written(statement.schema, statement.name)}`,
+        references: triggerReferences(statement),
+      })),
+    ];
+    for (const { catalog, holder, references } of holders) {
+      if (catalog !== schema && catalog !== "temp") {
+        continue;
+      }
+      const reference = references.find((item) => {
+        const scope = item.schema ?? (catalog === "temp" ? undefined : catalog);
+        // SQLite's own tables and table-valued pragmas are not declared by statements.
+        return (
+          !/^(?:sqlite_|pragma_)/.test(item.name) &&
+          ![...names].some(([identity, kind]) => {
+            const [found, name] = parts(identity);
+            return (
+              name === item.name &&
+              (scope === undefined || found === scope) &&
+              (item.kind === "index") === (kind === "an index")
+            );
+          })
+        );
+      });
+      if (reference) {
+        return { holder, reference };
+      }
+    }
+    return undefined;
+  };
+
+  const renameTable = (statement: AlterTableRename): readonly DiffDiagnostic[] => {
+    const verb = `ALTER TABLE ${written(statement.schema, statement.name)} RENAME TO ${statement.newName}`;
+    const to = foldIdentifier(statement.newName);
+    const requested = statement.schema === undefined ? undefined : foldIdentifier(statement.schema);
+    const own: FailedName = {
+      kind: "relation",
+      name: to,
+      ...(requested === undefined ? {} : { schema: requested }),
+    };
+    const target = altered(statement, verb, [own]);
+    if ("diagnostics" in target) {
+      return target.diagnostics;
+    }
+    const { identity, schema } = target;
+    const source: FailedName = { kind: "relation", name: foldIdentifier(statement.name), schema };
+    const table = { catalog: schema, name: target.entry.model.name };
+    const fail = (code: string, reason: string) =>
+      refuse([source, { ...own, schema }], [{ code, message: `${verb}: ${reason}`, side, table }]);
+    const kind = relationNames.get(key(schema, to));
+    if (kind === "a table") {
+      return fail("DuplicateTable", "the name is taken by a table");
+    }
+    if (kind !== undefined) {
+      return fail("RelationNameCollision", `the name is taken by ${kind}`);
+    }
+    if (to.startsWith("sqlite_")) {
+      return fail("IncompatibleChange", "SQLite reserves names that start with sqlite_");
+    }
+    const after = renamed(identity, schema, statement.newName);
+    const found =
+      broken(schema, relationNames, views, triggers) ??
+      broken(schema, after.names, after.views, after.triggers);
+    if (found) {
+      const { holder, reference } = found;
+      const missing: FailedName = {
+        kind: "relation",
+        name: reference.name,
+        ...(reference.schema === undefined ? {} : { schema: reference.schema }),
+      };
+      const silent = isFailed(missing);
+      const reported = fail(
+        "DependentObject",
+        `${holder} reads ${written(reference.schema, reference.name)}, which SQLite does not find during the rename`,
+      );
+      return silent ? [] : reported;
+    }
+    release(identity);
+    relationNames.set(after.next, "a table");
+    replace(tables, after.tables);
+    replace(views, after.views);
+    replace(triggers, after.triggers);
+    return applied(statement, schema, tables.get(after.next)!.statement);
+  };
+
+  /**
+   * The references of the final structure that name a dropped object and no longer resolve, each
+   * at the statement that holds it (ADR 0036 Decision 3, H1).
+   */
+  const unresolved = (): readonly {
+    readonly at: number;
+    readonly diagnostic: DiffDiagnostic;
+  }[] => {
+    const found: { at: number; diagnostic: DiffDiagnostic }[] = [];
+    if (!dropped.size) {
+      return found;
+    }
+    const check = (
+      at: number,
+      verb: string,
+      holder: NonNullable<DiffDiagnostic["table"]>,
+      references: readonly NameReference[],
+    ) => {
+      const reported = new Set<string>();
+      for (const reference of references) {
+        // Unqualified names resolve in the holder's schema; those of `temp`, in any schema.
+        const scope = reference.schema ?? (holder.catalog === "temp" ? undefined : holder.catalog);
+        const wanted: readonly RelationKind[] =
+          reference.kind === "index"
+            ? ["an index"]
+            : reference.kind === "table"
+              ? ["a table"]
+              : ["a table", "a view"];
+        const named = (entries: ReadonlyMap<string, RelationKind>) =>
+          [...entries].filter(([identity]) => {
+            const [schema, name] = parts(identity);
+            return name === reference.name && (scope === undefined || schema === scope);
+          });
+        const gone = named(dropped).find(([, kind]) =>
+          reference.kind === "index" ? kind === "an index" : kind !== "an index",
+        );
+        const present = named(relationNames);
+        const id = `${reference.kind} ${scope} ${reference.name}`;
+        if (
+          gone === undefined ||
+          present.some(([, kind]) => wanted.includes(kind)) ||
+          reported.has(id) ||
+          isFailed({
+            kind: "relation",
+            name: reference.name,
+            ...(scope === undefined ? {} : { schema: scope }),
+          })
+        ) {
+          continue;
+        }
+        reported.add(id);
+        const target = written(reference.schema, reference.name);
+        const other = present.find(([, kind]) => kind !== "an index")?.[1];
+        const noun = gone[1].slice(gone[1].indexOf(" ") + 1);
+        found.push({
+          at,
+          diagnostic: {
+            code:
+              reference.kind !== "index" && other !== undefined
+                ? "WrongObjectKind"
+                : drops[
+                    gone[1] === "an index"
+                      ? "DropIndex"
+                      : gone[1] === "a view"
+                        ? "DropView"
+                        : "DropTable"
+                  ].code,
+            message: `${verb}: ${reference.kind === "table" ? "foreign-key parent" : noun} ${target} ${
+              reference.kind !== "index" && other !== undefined
+                ? `is ${other} at the end of the script`
+                : "is not declared at the end of the script"
+            }`,
+            side,
+            table: holder,
+          },
+        });
+      }
+    };
+    const parents = (table: CreateTable): readonly NameReference[] =>
+      foreignKeyParents(table).map((parent) => ({ kind: "table", name: foldIdentifier(parent) }));
+    for (const { added, at, model, statement } of tables.values()) {
+      const name = written(statement.schema, statement.name);
+      const declared = statement.columns.filter((item) => !added.has(foldIdentifier(item.name)));
+      check(
+        at,
+        `CREATE TABLE ${name}`,
+        model.identity,
+        parents({ ...statement, columns: declared }),
+      );
+      for (const column of statement.columns) {
+        const addedAt = added.get(foldIdentifier(column.name));
+        if (addedAt !== undefined) {
+          check(
+            addedAt,
+            `ALTER TABLE ${name} ADD COLUMN ${column.name}`,
+            model.identity,
+            parents({ ...statement, columns: [column], tableConstraints: [] }),
+          );
+        }
+      }
+    }
+    for (const { at, model, statement } of views.values()) {
+      check(
+        at,
+        `CREATE VIEW ${written(statement.schema, statement.name)}`,
+        model.identity,
+        viewReferences(statement),
+      );
+    }
+    for (const { at, model, statement } of triggers.values()) {
+      check(
+        at,
+        `CREATE TRIGGER ${written(statement.schema, statement.name)}`,
+        model.identity,
+        triggerReferences(statement),
+      );
+    }
+    return found.sort((a, b) => a.at - b.at);
+  };
+
+  /** SQLite's own relations that data statements may name (ADR 0036 Decision 3). */
+  const systemRelation = (name: string, schema: string | undefined): Relation | undefined => {
+    const system = (columns: readonly string[], rowid: boolean, found = schema): Relation => ({
+      columns,
+      kind: "table",
+      rowid,
+      ...(found === undefined ? {} : { schema: found }),
+    });
+    switch (name) {
+      case "pragma_foreign_key_check": {
+        // `arg` and `schema` are the hidden columns that take its arguments.
+        return system(["table", "rowid", "parent", "fkid", "arg", "schema"], false);
+      }
+      case "sqlite_schema": {
+        // A schema exists when it is main or temp, or has held an object.
+        const known =
+          schema === undefined ||
+          schema === "main" ||
+          schema === "temp" ||
+          [...relationNames.keys(), ...dropped.keys()].some((item) => parts(item)[0] === schema);
+        return known
+          ? system(["type", "name", "tbl_name", "rootpage", "sql"], true, schema ?? "main")
+          : undefined;
+      }
+      case "sqlite_sequence": {
+        const counted = [...tables]
+          .filter(([, entry]) => autoincrement(entry.statement))
+          .map(([identity]) => key(parts(identity)[0], name));
+        const [found] = search(counted, name, schema);
+        return found === undefined ? undefined : system(["name", "seq"], true, found);
+      }
+      default: {
+        return undefined;
+      }
+    }
+  };
+
+  const catalog: Catalog = {
+    hasIndex: (name, schema) => relationNames.get(key(schema, name)) === "an index",
+    relation: (name, schema) => {
+      const [found] = search([...tables.keys(), ...views.keys()], name, schema);
+      if (found === undefined) {
+        return systemRelation(name, schema);
+      }
+      const identity = key(found, name);
+      const view = views.get(identity);
+      if (view) {
+        return { kind: "view", schema: found, view: view.statement };
+      }
+      const { model, statement } = tables.get(identity)!;
+      return {
+        columns: model.columns.map((column) => column.key),
+        kind: "table",
+        rowid: !(statement.options as readonly string[] | undefined)?.includes("WITHOUT ROWID"),
+        schema: found,
+      };
+    },
+  };
+
+  /** A data statement changes nothing: its names must resolve in the structure. */
+  const resolve = (statement: DataStatement): readonly DiffDiagnostic[] => {
+    const { failures, relations: read } = resolveDataStatement(statement, catalog);
+    const affected = read.some((item) => isFailed({ kind: "relation", ...item }));
+    // A column is reported on the written table; for SELECT, on the first relation read.
+    const target: { readonly name: string; readonly schema?: string } =
+      statement._tag === "Select" ? (read[0] ?? { name: "" }) : statement;
+    const reported: DiffDiagnostic[] = [];
+    const missing: FailedName[] = [];
+    for (const { code, column, message, owner, relation } of failures) {
+      const name: FailedName | undefined = relation && { kind: "relation", ...relation };
+      if (name === undefined ? affected : isFailed(name)) {
+        continue;
+      }
+      if (name) {
+        missing.push(name);
+      }
+      const { name: table, schema = "main" } = relation ?? target;
+      reported.push({
+        code,
+        message,
+        side,
+        table: { catalog: schema, name: table },
+        ...(column === undefined ? {} : { column }),
+        // The column belongs to another relation than the one the failure is reported on.
+        ...(column === undefined ||
+        owner === undefined ||
+        (owner.name === foldIdentifier(table) &&
+          foldIdentifier(owner.schema ?? "main") === foldIdentifier(schema))
+          ? {}
+          : { missing: { column, table: { catalog: owner.schema ?? "main", name: owner.name } } }),
+      });
+    }
+    failed.push(...missing);
+    return reported;
+  };
+
+  /** The diagnostics of a statement that cannot apply; `[]` when it applied or has no effect. */
+  const apply = (
+    statement: Statement,
+    at: number,
+  ): Effect.Effect<readonly DiffDiagnostic[], never, never> => {
+    switch (statement._tag) {
+      case "AlterTableAddColumn": {
+        return Effect.sync(() => addColumn(statement, at));
+      }
+      case "AlterTableRename": {
+        return Effect.sync(() => renameTable(statement));
+      }
+      case "CreateTable": {
+        return Effect.sync(() => createTable(statement, at));
+      }
+      case "CreateTableAs": {
+        const catalog = statement.schema ?? (statement.temporary ? "temp" : "main");
+        return Effect.sync(() =>
+          refuse(
+            [{ kind: "relation", ...tableIdentity(statement) }],
+            [
+              {
+                code: "UnsupportedSchemaStatement",
+                message:
+                  "CREATE TABLE AS queries require SQLite evaluation to determine columns and populate data; use an explicit table definition for declarative schema comparison",
+                side,
+                table: { catalog, name: statement.name },
+              },
+            ],
+          ),
+        );
+      }
+      case "CreateIndex": {
+        return Effect.sync(() => createIndex(statement));
+      }
+      case "CreateView": {
+        return Effect.sync(() => createView(statement, at));
+      }
+      case "CreateTrigger": {
+        return createTrigger(statement, at);
+      }
+      case "DropIndex":
+      case "DropTable":
+      case "DropTrigger":
+      case "DropView": {
+        return Effect.sync(() => drop(statement));
+      }
+      case "Insert":
+      case "Select":
+      case "Update": {
+        return Effect.sync(() => resolve(statement));
+      }
+      // Session and transaction statements have no structural effect.
+      case "Begin":
+      case "Commit":
+      case "PragmaForeignKeys": {
+        return Effect.succeed([]);
+      }
+    }
+  };
+
+  const database = (): DatabaseSchema =>
+    triggers.size ? { ...relations(), triggers: triggerModels() } : relations();
+
+  return { apply, database, unresolved };
+};
+
 /** SQLite resolves identifiers, placement and vendor options; core receives normalized keys. */
 const toDatabaseSchemaOf = (
   codecs: ProfileCodecs,
   tableOptions: OptionKeys,
   statements: readonly Statement[],
   side: DiffDiagnostic["side"] = "after",
+  rule?: SqliteStatementRule,
 ): Effect.Effect<DatabaseSchema, SchemaDiffError | EncodeError> =>
   Effect.gen(function* () {
-    const unsupported = statements.filter((statement) => statement._tag === "CreateTableAs");
-    if (unsupported.length) {
-      return yield* Effect.fail(
-        new SchemaDiffError({
-          diagnostics: unsupported.map((statement) => ({
-            code: "UnsupportedSchemaStatement",
-            message:
-              "CREATE TABLE AS queries require SQLite evaluation to determine columns and populate data; use an explicit table definition for declarative schema comparison",
-            side,
-            table: {
-              catalog: statement.schema ?? (statement.temporary ? "temp" : "main"),
-              name: statement.name,
-            },
-          })),
-        }),
-      );
+    const structure = structureBuilder(tableOptions, side, rule);
+    const diagnostics: DiffDiagnostic[] = [];
+    let failures = 0;
+    for (const [index, statement] of statements.entries()) {
+      const found = yield* structure.apply(statement, index);
+      for (const diagnostic of found) {
+        diagnostics.push({ ...diagnostic, ...statementLocation(statements, index) });
+      }
+      failures += found.length;
     }
-    const tables = statements.filter((statement) => statement._tag === "CreateTable");
-    const views = statements.filter((statement) => statement._tag === "CreateView");
-    const indexGroups = new Map<string, CreateIndex[]>();
-    const indexDiagnostics: DiffDiagnostic[] = [];
-    const objectNames = new Set(tables.map((table) => JSON.stringify(tableIdentity(table))));
-    for (const index of statements.filter((statement) => statement._tag === "CreateIndex")) {
-      let candidates = tables.filter(
-        (table) =>
-          foldIdentifier(table.name) === foldIdentifier(index.table) &&
-          (index.schema === undefined ||
-            tableIdentity(table).schema === foldIdentifier(index.schema)),
-      );
-      if (index.schema === undefined) {
-        const preferred =
-          candidates.find((table) => tableIdentity(table).schema === "temp") ??
-          candidates.find((table) => tableIdentity(table).schema === "main");
-        if (preferred) {
-          candidates = [preferred];
-        }
-      }
-      if (candidates.length !== 1) {
-        indexDiagnostics.push({
-          code: "IndexTableResolution",
-          message: `Index ${index.name} requires an unambiguous declared table; qualify the index schema if needed`,
-          side,
-          table: { catalog: index.schema ?? "main", name: index.table },
-        });
-        continue;
-      }
-      const table = candidates[0]!;
-      const objectKey = JSON.stringify({
-        name: foldIdentifier(index.name),
-        schema: tableIdentity(table).schema,
-      });
-      if (objectNames.has(objectKey)) {
-        indexDiagnostics.push({
-          code: "DuplicateIndex",
-          message: `Index ${index.name} conflicts with another table or index in its schema`,
-          side,
-          table: { catalog: tableIdentity(table).schema, name: table.name },
-        });
-      }
-      objectNames.add(objectKey);
-      const key = JSON.stringify(tableIdentity(table));
-      indexGroups.set(key, [...(indexGroups.get(key) ?? []), index]);
-      if (/^sqlite_/i.test(index.name)) {
-        indexDiagnostics.push({
-          code: "ReservedIndexName",
-          message: "Standalone index names cannot use SQLite's reserved sqlite_ prefix",
-          side,
-          table: { catalog: tableIdentity(table).schema, name: table.name },
-        });
-      }
+    for (const { at, diagnostic } of structure.unresolved()) {
+      diagnostics.push({ ...diagnostic, ...statementLocation(statements, at) });
+      failures += 1;
     }
-    const relations: DatabaseSchema = {
-      ...(views.length
-        ? {
-            views: views.map((view) => ({
-              identity: { catalog: tableIdentity(view).schema, name: foldIdentifier(view.name) },
-              name: view.name,
-              ...(view.columns ? { columns: view.columns } : {}),
-              query: semanticValue(view.query),
-            })),
-          }
-        : {}),
-      tables: tables.map((table) => {
-        const identity = tableIdentity(table);
-        return {
-          identity: { catalog: identity.schema, name: identity.name },
-          name: table.name,
-          ...((indexGroups.get(JSON.stringify(identity))?.length ?? 0)
-            ? {
-                indexes: indexGroups
-                  .get(JSON.stringify(identity))!
-                  .map(indexModel)
-                  .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)),
-              }
-            : {}),
-          columns: table.columns.map((column) => ({
-            constraints: column.constraints.map(constraint),
-            dataType: column.typeName ?? null,
-            key: foldIdentifier(column.name),
-            name: column.name,
-          })),
-          constraints: table.tableConstraints.map(constraint),
-          options: Object.fromEntries(
-            Object.entries(tableOptions)
-              .filter(([option]) =>
-                (table.options as readonly string[] | undefined)?.includes(option),
-              )
-              .map(([, key]) => [key, true]),
-          ),
-        };
-      }),
-    };
-    const triggers = yield* Effect.forEach(
-      statements.filter((s) => s._tag === "CreateTrigger"),
-      (trigger) => triggerModel(trigger, relations),
-    );
-    const database = triggers.length ? { ...relations, triggers } : relations;
-    const diagnostics = [...indexDiagnostics, ...validateDatabase(database, side)];
-    for (const table of [...tables, ...views]) {
-      const id = tableIdentity(table);
-      if (table.temporary && id.schema !== "temp") {
-        diagnostics.push({
-          code: "InvalidTemporarySchema",
-          message: `TEMP declaration ${JSON.stringify([id.schema, id.name])} must use the temp schema`,
-          side,
-          table: { catalog: id.schema, name: id.name },
-        });
-      }
-    }
-    if (diagnostics.length) {
+    if (failures) {
       return yield* Effect.fail(new SchemaDiffError({ diagnostics }));
     }
-    yield* Effect.forEach(tables, codecs.createTable.encode, { discard: true });
+    const database = structure.database();
+    yield* Effect.forEach(
+      statements.filter((statement) => statement._tag === "CreateTable"),
+      codecs.createTable.encode,
+      { discard: true },
+    );
     yield* Effect.forEach(
       statements.filter((statement) => statement._tag === "CreateIndex"),
       codecs.createIndex.encode,
+      { discard: true },
+    );
+    yield* Effect.forEach(
+      statements.filter((statement) => statement._tag === "AlterTableAddColumn"),
+      (statement) => codecs.columnDefinition.encode(statement.column),
       { discard: true },
     );
     yield* viewsFromDatabaseSchema(database, codecs.createView);
@@ -428,9 +1506,11 @@ export function sqliteModel<Option extends string>(
 export function sqliteModel(
   profile: {
     readonly grammar?: object;
+    readonly statementRule?: unknown;
     readonly tableOptions?: OptionKeys;
   } = {},
 ): unknown {
+  const rule = profile.statementRule as SqliteStatementRule | undefined;
   // Option words are opaque strings at run time: the grammar is read as the default one's type.
   const grammar = (profile.grammar ?? sqliteModelProfile.grammar) as SqliteProfileGrammar;
   const tableOptions: OptionKeys = {
@@ -448,7 +1528,7 @@ export function sqliteModel(
   const model: SqliteModel<string> = {
     fromDatabaseSchema: (database) => fromDatabaseSchemaOf(codecs, tableOptions, database),
     toDatabaseSchema: (statements, side) =>
-      toDatabaseSchemaOf(codecs, tableOptions, statements as readonly Statement[], side),
+      toDatabaseSchemaOf(codecs, tableOptions, statements as readonly Statement[], side, rule),
   };
   return model;
 }

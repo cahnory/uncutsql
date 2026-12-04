@@ -58,11 +58,14 @@ export type CommentTarget =
       readonly schema?: string;
     };
 
-/** `COMMENT ON target IS string` (ADR 0029 Decision 1). `text` is the decoded comment. */
+/**
+ * `COMMENT ON target IS string | NULL` (ADR 0029 Decision 1, ADR 0036). `text` is the decoded
+ * comment, absent for `IS NULL`, which removes the comment.
+ */
 export interface CommentOn {
   readonly _tag: "CommentOn";
   readonly target: CommentTarget;
-  readonly text: string;
+  readonly text?: string;
 }
 
 /** The codecs COMMENT ON is built from. */
@@ -138,8 +141,8 @@ const rejectedKinds = [
 
 const notYet = (what: string): string => `supported syntax (${what} is not supported yet)`;
 
-const removal = (what: string): string =>
-  `supported syntax (${what} is not supported yet: a schema file declares the end state; remove the COMMENT ON statement instead)`;
+const emptyComment =
+  "supported syntax (IS '' is not supported yet: write IS NULL to remove a comment)";
 
 const missingArguments =
   "supported syntax (COMMENT ON FUNCTION without argument types is not supported yet: write the argument types)";
@@ -351,12 +354,12 @@ export const commentOnRule = ({ names, typeName }: CommentOnRules): Codec<Commen
           yield* need(state, words.is);
           const at = yield* tokenStart(state.cursor);
           // A key word rejects a `$` token, which only the comment string reads.
-          if (at.source[at.offset] !== "$" && (yield* peek(state, words.null))) {
-            return yield* rejectAt(at, removal("IS NULL"));
+          if (at.source[at.offset] !== "$" && (yield* take(state, words.null)) !== undefined) {
+            return finish(state, { _tag: "CommentOn" as const, target });
           }
           const text = yield* need(state, commentString);
           if (text === "") {
-            return yield* rejectAt(at, removal("IS ''"));
+            return yield* rejectAt(at, emptyComment);
           }
           return finish(state, { _tag: "CommentOn" as const, target, text });
         }),
@@ -366,7 +369,7 @@ export const commentOnRule = ({ names, typeName }: CommentOnRules): Codec<Commen
             return yield* encodeError("A comment is not empty");
           }
           const target = yield* encodeTarget(value.target);
-          const text = yield* commentString.encode(value.text);
+          const text = value.text === undefined ? "NULL" : yield* commentString.encode(value.text);
           return `COMMENT ON ${value.target.kind} ${target} IS ${text}`;
         }),
     }),

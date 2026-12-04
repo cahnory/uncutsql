@@ -576,7 +576,7 @@ test(
           }
           assert.deepEqual(contents(), written);
 
-          ok(["generate", "schema"]);
+          ok(["generate", "schema", "--confirm-externals"]);
           // The new database holds only what the schema declares as external.
           await fresh.query(external);
           assert.equal(ok(["apply", target.url(fresh.database!)]).stdout, "Applied 000001.sql.\n");
@@ -635,7 +635,7 @@ test(
             readFileSync(join(cwd, "schema", "3-externals.uncut.sql"), "utf8"),
             /DECLARE EXTERNAL TABLE auth\.users\b/,
           );
-          ok(["generate", "schema"]);
+          ok(["generate", "schema", "--confirm-externals"]);
 
           const refused = run(cwd, ["adopt", copyUrl, "1"]);
           assert.equal(refused.status, 1, refused.stdout);

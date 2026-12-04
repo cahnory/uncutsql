@@ -14,9 +14,10 @@ import {
   captureIsolation,
   grammarConformance,
   modelConformance,
+  replayConformance,
 } from "@uncutsql/conformance";
 import type { RuleCorpus, TextRule } from "@uncutsql/conformance";
-import { schemas } from "@uncutsql/postgresql/conformance";
+import { differences, equivalences, schemas } from "@uncutsql/postgresql/conformance";
 
 import { conditionalFunctions, sqlValueFunctions } from "../src/codecs/expression/types.ts";
 import { typeNames } from "../src/codecs/type-name.ts";
@@ -164,12 +165,127 @@ const parsesButInvalid = new Set([
 const table = `CREATE TABLE IF NOT EXISTS app.t (id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY, a text NOT NULL DEFAULT 'x', CONSTRAINT ck CHECK (a <> ''))`;
 
 const alterType = {
-  accepted: ["ALTER TYPE s.t ADD VALUE 'a'", "alter type t add value 'a' before 'b'"],
-  rejected: ["ALTER TYPE t DROP VALUE 'a'", "ALTER TYPE t RENAME TO u", "CREATE TABLE t ()"],
+  accepted: [
+    "ALTER TYPE s.t ADD VALUE 'a'",
+    "alter type t add value 'a' before 'b'",
+    `ALTER TYPE s.t RENAME TO "U"`,
+    "alter type t rename value 'a' to 'b'",
+  ],
+  rejected: ["ALTER TYPE t DROP VALUE 'a'", "ALTER TYPE t SET SCHEMA s", "CREATE TABLE t ()"],
+};
+const dropType = {
+  accepted: ["DROP TYPE t", `drop type s."T"`],
+  rejected: ["DROP TYPE", "DROP TYPE IF EXISTS t", "DROP TYPE t CASCADE", "DROP VIEW v"],
+};
+const dropSchema = {
+  accepted: ["DROP SCHEMA s", `drop schema "S"`],
+  rejected: ["DROP SCHEMA", "DROP SCHEMA IF EXISTS s", "DROP SCHEMA s CASCADE", "DROP TYPE s"],
+};
+const dropExtension = {
+  accepted: ["DROP EXTENSION citext", `drop extension "uuid-ossp"`],
+  rejected: ["DROP EXTENSION", "DROP EXTENSION IF EXISTS e", "DROP EXTENSION a, b", "DROP TYPE e"],
+};
+const alterExtension = {
+  accepted: ["ALTER EXTENSION citext UPDATE TO '1.8'", `alter extension "uuid-ossp" update to v2`],
+  rejected: ["ALTER EXTENSION e UPDATE", "ALTER EXTENSION e SET SCHEMA s", "ALTER TABLE e"],
+};
+const dropSequence = {
+  accepted: ["DROP SEQUENCE s RESTRICT", `drop sequence a."S", t restrict`],
+  rejected: [
+    "DROP SEQUENCE s",
+    "DROP SEQUENCE s CASCADE",
+    "DROP SEQUENCE IF EXISTS s RESTRICT",
+    "DROP VIEW v",
+  ],
+};
+const dropFunction = {
+  accepted: [
+    "DROP FUNCTION f() RESTRICT",
+    "drop function s.f(int, character varying), g(public.e[]) restrict",
+  ],
+  rejected: [
+    "DROP FUNCTION f()",
+    "DROP FUNCTION f RESTRICT",
+    "DROP FUNCTION f(a int) RESTRICT",
+    "DROP FUNCTION f(IN int) RESTRICT",
+    "DROP FUNCTION IF EXISTS f() RESTRICT",
+    "DROP FUNCTION f() CASCADE",
+    "DROP VIEW v",
+  ],
+};
+const dropIndex = {
+  accepted: ["DROP INDEX i", `drop index concurrently s."I"`],
+  rejected: ["DROP INDEX", "DROP INDEX IF EXISTS i", "DROP INDEX i, j", "DROP VIEW v"],
+};
+const dropTrigger = {
+  accepted: ["DROP TRIGGER x ON t", `drop trigger "X" on s.t`],
+  rejected: ["DROP TRIGGER x", "DROP TRIGGER IF EXISTS x ON t", "DROP TRIGGER x ON t CASCADE"],
+};
+const dropView = {
+  accepted: ["DROP VIEW v", "drop materialized view s.m"],
+  rejected: ["DROP VIEW", "DROP VIEW IF EXISTS v", "DROP VIEW v CASCADE", "DROP INDEX i"],
+};
+const dropTable = {
+  accepted: ["DROP TABLE t", `drop table s.a, "B"`],
+  rejected: [
+    "DROP TABLE",
+    "DROP TABLE IF EXISTS t",
+    "DROP TABLE t CASCADE",
+    "DROP TABLE t RESTRICT",
+    "CREATE TABLE t ()",
+  ],
+};
+const begin = {
+  accepted: ["BEGIN", "begin"],
+  rejected: ["BEGIN WORK", "BEGIN ISOLATION LEVEL SERIALIZABLE", "COMMIT"],
+};
+const commit = {
+  accepted: ["COMMIT", "commit"],
+  rejected: ["COMMIT WORK", "COMMIT AND CHAIN", "BEGIN"],
+};
+const createTemporaryTable = {
+  accepted: [
+    "CREATE TEMPORARY TABLE t (a integer)",
+    `create temp table pg_temp."__g" (a integer check (a = 0)) on commit drop`,
+  ],
+  rejected: [
+    "CREATE TABLE t (a integer)",
+    "CREATE TEMPORARY TABLE IF NOT EXISTS t (a integer)",
+    "CREATE TEMPORARY TABLE t (a integer) ON COMMIT DELETE ROWS",
+    "CREATE TEMPORARY TABLE t AS SELECT 1",
+  ],
+};
+const insert = {
+  accepted: [
+    "INSERT INTO t SELECT 1",
+    `insert into pg_temp."g" (a, b) select 'x', 1 from s.t where c is not null limit 1`,
+  ],
+  rejected: [
+    "INSERT INTO t VALUES (1)",
+    "INSERT INTO t (a) VALUES (1)",
+    "INSERT INTO t DEFAULT VALUES",
+    "INSERT INTO t SELECT 1 RETURNING a",
+    "INSERT INTO t SELECT 1 ON CONFLICT DO NOTHING",
+  ],
+};
+const lockTable = {
+  accepted: ["LOCK TABLE t IN ACCESS EXCLUSIVE MODE", "lock table s.t in access exclusive mode"],
+  rejected: [
+    "LOCK t IN ACCESS EXCLUSIVE MODE",
+    "LOCK TABLE t",
+    "LOCK TABLE ONLY t IN ACCESS EXCLUSIVE MODE",
+    "LOCK TABLE t IN SHARE MODE",
+    "LOCK TABLE a, b IN ACCESS EXCLUSIVE MODE",
+    "LOCK TABLE t IN ACCESS EXCLUSIVE MODE NOWAIT",
+  ],
 };
 const commentOn = {
-  accepted: ["COMMENT ON TABLE s.t IS 'x'", "comment on function f(in a int) is $$x$$"],
-  rejected: ["COMMENT ON TABLE t IS NULL", "COMMENT ON RULE r ON t IS 'x'", "CREATE TABLE t ()"],
+  accepted: [
+    "COMMENT ON TABLE s.t IS 'x'",
+    "COMMENT ON TABLE s.t IS NULL",
+    "comment on function f(in a int) is $$x$$",
+  ],
+  rejected: ["COMMENT ON TABLE t IS ''", "COMMENT ON RULE r ON t IS 'x'", "CREATE TABLE t ()"],
 };
 const createEnumType = {
   accepted: ["CREATE TYPE s.t AS ENUM ('a', 'b')", "create type t as enum ()"],
@@ -181,16 +297,21 @@ const declareExternalType = {
 };
 
 const postgresqlCorpus: RuleCorpus = {
+  alterExtension,
   alterSequence: {
     accepted: [
       "ALTER SEQUENCE s OWNED BY t.c",
       "alter sequence a.s owned by a.t.c",
       'ALTER SEQUENCE "S" OWNED BY "T"."C"',
+      "ALTER SEQUENCE s OWNED BY NONE",
+      'alter sequence a.s rename to "R"',
+      "ALTER SEQUENCE s AS smallint INCREMENT -2 NO MINVALUE MAXVALUE 5 start 1 CACHE 3 NO CYCLE",
     ],
     rejected: [
       "ALTER SEQUENCE s",
       "ALTER SEQUENCE s OWNED BY t",
-      "ALTER SEQUENCE s OWNED BY NONE",
+      "ALTER SEQUENCE s RENAME TO r CYCLE",
+      "ALTER SEQUENCE s CYCLE NO CYCLE",
       "ALTER SEQUENCE s RESTART",
       "ALTER SEQUENCE IF EXISTS s OWNED BY t.c",
       "ALTER SEQUENCE s OWNED BY t.c RESTART",
@@ -205,23 +326,47 @@ const postgresqlCorpus: RuleCorpus = {
       "ALTER TABLE t ADD CHECK (a > 0)",
       "ALTER TABLE ONLY s.t ALTER COLUMN c SET DEFAULT 0",
       "alter table t alter c set default a = b",
+      "ALTER TABLE t ADD COLUMN c int",
+      "alter table only s.t add c text not null default 'x'",
+      "ALTER TABLE t DROP COLUMN c",
+      "ALTER TABLE t DROP c",
+      "ALTER TABLE t RENAME COLUMN a TO b",
+      "ALTER TABLE t RENAME a TO b",
+      "ALTER TABLE s.t RENAME TO u",
+      "ALTER TABLE t DROP CONSTRAINT k",
+      `ALTER TABLE t RENAME CONSTRAINT k TO "K"`,
+      "ALTER TABLE t ALTER c DROP DEFAULT",
+      "ALTER TABLE t ALTER COLUMN c SET NOT NULL",
+      "alter table t alter column c drop not null",
+      "ALTER TABLE t ALTER c DROP IDENTITY",
+      "ALTER TABLE t ALTER c DROP EXPRESSION",
+      "ALTER TABLE t ALTER c SET EXPRESSION AS (a + 1)",
+      `ALTER TABLE t ALTER c TYPE varchar(10) COLLATE "C" USING a::text`,
+      "ALTER TABLE t ALTER c ADD GENERATED BY DEFAULT AS IDENTITY (START WITH 5)",
+      "alter table t alter c set generated always set no minvalue",
     ],
     rejected: [
       "ALTER TABLE t",
       "ALTER TABLE t ADD",
-      "ALTER TABLE t ADD COLUMN c int",
+      "ALTER TABLE t ADD COLUMN IF NOT EXISTS c int",
       "ALTER TABLE IF EXISTS t ADD CHECK (a > 0)",
       "ALTER TABLE t * ADD CHECK (a > 0)",
       "ALTER TABLE t ADD CHECK (a > 0), ADD UNIQUE (a)",
       "ALTER TABLE t ADD UNIQUE USING INDEX i",
       "ALTER TABLE t ADD CHECK (a > 0) NOT VALID",
-      "ALTER TABLE t DROP COLUMN c",
+      "ALTER TABLE t DROP COLUMN IF EXISTS c",
+      "ALTER TABLE t DROP COLUMN c CASCADE",
+      "ALTER TABLE t DROP CONSTRAINT k RESTRICT",
+      "ALTER TABLE t RENAME COLUMN a",
+      "ALTER TABLE t DROP COLUMN a, DROP COLUMN b",
       "ALTER TABLE t ALTER c SET DEFAULT",
-      "ALTER TABLE t ALTER c DROP DEFAULT",
+      "ALTER TABLE t ALTER c SET DATA TYPE text",
+      "ALTER TABLE t ALTER c RESTART",
       "CREATE TABLE t ()",
     ],
   },
   alterType,
+  begin,
   columnConstraint: {
     accepted: [
       "NOT NULL",
@@ -314,6 +459,7 @@ const postgresqlCorpus: RuleCorpus = {
     rejected: ["a", "a integer NOT", "a text STORAGE PLAIN", "select integer", "a serial[]"],
   },
   commentOn,
+  commit,
   createEnumType,
   createExtension: {
     accepted: [
@@ -410,6 +556,7 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE TABLE t (LIKE p)",
     ],
   },
+  createTemporaryTable,
   createTrigger: {
     accepted: [
       "CREATE TRIGGER t BEFORE INSERT ON a FOR EACH ROW EXECUTE FUNCTION f()",
@@ -479,6 +626,15 @@ const postgresqlCorpus: RuleCorpus = {
     accepted: ["1 + 2 * 3", "(a AND b)", "'x'::text"],
     rejected: ["a AND b", "a IS NULL", "1 +", "(SELECT 1)"],
   },
+  dropExtension,
+  dropFunction,
+  dropIndex,
+  dropSchema,
+  dropSequence,
+  dropTable,
+  dropTrigger,
+  dropType,
+  dropView,
   expression: {
     accepted: [
       "a AND b OR NOT c",
@@ -488,6 +644,8 @@ const postgresqlCorpus: RuleCorpus = {
     ],
     rejected: ["a AND", "(SELECT 1", "1 +", "a = ANY (SELECT 1"],
   },
+  insert,
+  lockTable,
   "names.columnId": {
     accepted: ["a", `"Mixed Case"`, "period", "exclude"],
     rejected: ["select", "1a", `""`],
@@ -560,11 +718,12 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE FUNCTION f () RETURNS integer LANGUAGE c AS 'SELECT 1'",
       "CREATE PROCEDURE p () LANGUAGE sql AS 'SELECT 1'",
       "CREATE",
-      "DROP TABLE t",
+      "DROP ROLE s",
       "CREATE UNLOGGED TABLE t ()",
       "CREATE UNIQUE TABLE t ()",
     ],
   },
+  "statements.ALTER_EXTENSION.codec": alterExtension,
   "statements.ALTER_SEQUENCE.codec": {
     accepted: ["ALTER SEQUENCE s OWNED BY t.c", "ALTER SEQUENCE a.s OWNED BY a.t.c"],
     rejected: ["CREATE SEQUENCE s", "ALTER SEQUENCE s RESTART"],
@@ -574,7 +733,7 @@ const postgresqlCorpus: RuleCorpus = {
       "ALTER TABLE ONLY s.t ADD CONSTRAINT k PRIMARY KEY (a)",
       "ALTER TABLE t ADD UNIQUE (a)",
     ],
-    rejected: ["CREATE TABLE t ()", "ALTER TABLE t DROP COLUMN c"],
+    rejected: ["CREATE TABLE t ()", "ALTER TABLE t OWNER TO u"],
   },
   "statements.ALTER_TYPE.codec": alterType,
   "statements.COMMENT_ON.codec": commentOn,
@@ -591,6 +750,15 @@ const postgresqlCorpus: RuleCorpus = {
     rejected: ["CREATE TABLE t ()", "DECLARE EXTERNAL TABLE t"],
   },
   "statements.DECLARE_TYPE.codec": declareExternalType,
+  "statements.DROP_EXTENSION.codec": dropExtension,
+  "statements.DROP_FUNCTION.codec": dropFunction,
+  "statements.DROP_INDEX.codec": dropIndex,
+  "statements.DROP_SCHEMA.codec": dropSchema,
+  "statements.DROP_SEQUENCE.codec": dropSequence,
+  "statements.DROP_TABLE.codec": dropTable,
+  "statements.DROP_TRIGGER.codec": dropTrigger,
+  "statements.DROP_TYPE.codec": dropType,
+  "statements.DROP_VIEW.codec": dropView,
   "statements.EXTENSION.codec": {
     accepted: ["CREATE EXTENSION citext"],
     rejected: ["CREATE TABLE t ()", "CREATE EXTENSION citext CASCADE"],
@@ -614,6 +782,10 @@ const postgresqlCorpus: RuleCorpus = {
     accepted: ["CREATE SEQUENCE s", "CREATE SEQUENCE IF NOT EXISTS app.s AS smallint CYCLE"],
     rejected: ["CREATE TABLE t ()", "CREATE SEQUENCE"],
   },
+  "statements.STATEMENT_BEGIN.codec": begin,
+  "statements.STATEMENT_COMMIT.codec": commit,
+  "statements.STATEMENT_INSERT.codec": insert,
+  "statements.STATEMENT_LOCK.codec": lockTable,
   "statements.TABLE.codec": {
     accepted: [table],
     rejected: ["CREATE SCHEMA s", "CREATE TABLE t (a integer) TABLESPACE x"],
@@ -701,6 +873,15 @@ test("each fixture directory has five files; rejected ones are rejected, out-of-
 // procedures.
 
 modelConformance("PostgreSQL", { dialect, fromDatabaseSchema, schemas });
+
+/** Fixtures the static replay cannot read yet, with the slice of ADR 0036 expected to fix each. */
+const notReplayableYet: Readonly<Record<string, string>> = {};
+
+replayConformance(
+  "PostgreSQL",
+  { dialect, differences, equivalences, fromDatabaseSchema, schemas },
+  notReplayableYet,
+);
 
 // Until PGA-03-7 and PGA-03-8, the shared corpus leaves out the fixtures that declare a sequence.
 test("the schema corpus is every valid fixture without a sequence or serial column", () => {

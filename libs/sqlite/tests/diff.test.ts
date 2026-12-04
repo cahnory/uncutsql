@@ -146,7 +146,7 @@ test("ambiguous identities return structured diagnostics for both schema sides",
   const result = Effect.runSync(
     Effect.result(
       diffSchemas(
-        parse("CREATE TABLE t (a, A); CREATE TABLE main.T (x)"),
+        parse("CREATE TABLE t (a, A); CREATE TABLE u (x); CREATE TABLE main.U (x)"),
         parse("CREATE TEMP TABLE main.bad (x)"),
       ),
     ),

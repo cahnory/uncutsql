@@ -35,7 +35,7 @@ const indexes =
   "CREATE UNIQUE INDEX ix_unique ON t(name COLLATE NOCASE) WHERE active=1; CREATE INDEX ix_expr ON t(lower(name) DESC, id);";
 
 test("index codecs and models preserve ordinary, unique, expression and partial definitions", () => {
-  const ast = Effect.runSync(schema.decode(indexes + table));
+  const ast = Effect.runSync(schema.decode(table + indexes));
   const dbModel = Effect.runSync(toDatabaseSchema(ast));
   assert.equal(dbModel.tables[0]!.indexes!.length, 2);
   const restored = Effect.runSync(decodeDatabaseSchema(JSON.parse(JSON.stringify(dbModel))));

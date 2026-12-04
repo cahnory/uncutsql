@@ -1,0 +1,452 @@
+// The `DROP` statements of every object but tables, as migrations write them (ADR 0036). Indexes,
+// views, triggers, types, schemas and extensions are dropped one at a time, without a drop behavior; sequences and
+// functions in lists that end with `RESTRICT`. `IF EXISTS` and `CASCADE` are committed errors.
+import { Effect } from "effect";
+
+import { located, make, parseError } from "@uncutsql/codec";
+import type { Codec, ParseError } from "@uncutsql/codec";
+
+import { encodeExtensionName, readExtensionName } from "./create-extension.ts";
+import { functionType } from "./create-function.ts";
+import type { FunctionType } from "./create-function.ts";
+import {
+  closeParen,
+  comma,
+  decodeQualifiedName,
+  encodeQualifiedName,
+  finish,
+  need,
+  openParen,
+  peek,
+  phrase,
+  reader,
+  take,
+} from "./create-table/clauses.ts";
+import type { Reader } from "./create-table/clauses.ts";
+import { encodeError, rejectAt } from "./expression/members.ts";
+import { keyword } from "./lexical.ts";
+import type { PostgresNames } from "./lexical.ts";
+import type { TypeName } from "./type-name.ts";
+
+/** `DROP INDEX [CONCURRENTLY] [schema.]name`. */
+export interface DropIndex {
+  readonly _tag: "DropIndex";
+  /** `CONCURRENTLY`, written. */
+  readonly concurrently?: true;
+  readonly name: string;
+  readonly schema?: string;
+}
+
+/** `DROP [MATERIALIZED] VIEW [schema.]name`. */
+export interface DropView {
+  readonly _tag: "DropView";
+  /** `MATERIALIZED`, written. */
+  readonly materialized?: true;
+  readonly name: string;
+  readonly schema?: string;
+}
+
+/** `DROP TRIGGER name ON [schema.]relation`. `schema` and `table` name the relation. */
+export interface DropTrigger {
+  readonly _tag: "DropTrigger";
+  readonly name: string;
+  readonly schema?: string;
+  readonly table: string;
+}
+
+/** `DROP TYPE [schema.]name`. */
+export interface DropType {
+  readonly _tag: "DropType";
+  readonly name: string;
+  readonly schema?: string;
+}
+
+/** `DROP SEQUENCE [schema.]name [, …] RESTRICT`. */
+export interface DropSequence {
+  readonly _tag: "DropSequence";
+  /** At least one sequence, in written order. */
+  readonly sequences: readonly { readonly name: string; readonly schema?: string }[];
+}
+
+/** `[schema.]name(type, …)` of a dropped function: its input argument types. */
+export interface DroppedFunction {
+  readonly arguments: readonly { readonly type: FunctionType }[];
+  readonly name: string;
+  readonly schema?: string;
+}
+
+/** `DROP FUNCTION [schema.]name(types) [, …] RESTRICT`. */
+export interface DropFunction {
+  readonly _tag: "DropFunction";
+  /** At least one function, in written order. */
+  readonly functions: readonly DroppedFunction[];
+}
+
+/** `DROP SCHEMA name`. */
+export interface DropSchema {
+  readonly _tag: "DropSchema";
+  readonly name: string;
+}
+
+/** `DROP EXTENSION name`. */
+export interface DropExtension {
+  readonly _tag: "DropExtension";
+  readonly name: string;
+  /** The name was written in quotes that it does not need. */
+  readonly quoted?: true;
+}
+
+const words = {
+  cascade: keyword("CASCADE"),
+  concurrently: keyword("CONCURRENTLY"),
+  drop: keyword("DROP"),
+  extension: keyword("EXTENSION"),
+  function: keyword("FUNCTION"),
+  ifExists: phrase("IF EXISTS"),
+  in: keyword("IN"),
+  index: keyword("INDEX"),
+  inout: keyword("INOUT"),
+  materialized: keyword("MATERIALIZED"),
+  on: keyword("ON"),
+  out: keyword("OUT"),
+  restrict: keyword("RESTRICT"),
+  schema: keyword("SCHEMA"),
+  sequence: keyword("SEQUENCE"),
+  trigger: keyword("TRIGGER"),
+  type: keyword("TYPE"),
+  variadic: keyword("VARIADIC"),
+  view: keyword("VIEW"),
+};
+
+/** Builds `DROP TYPE`. */
+export const dropTypeRule = (names: PostgresNames): Codec<DropType> =>
+  located(
+    "DropType",
+    make<DropType>({
+      decode: (cursor) =>
+        Effect.gen(function* () {
+          const state = reader(cursor);
+          if (
+            (yield* take(state, words.drop)) === undefined ||
+            (yield* take(state, words.type)) === undefined
+          ) {
+            return yield* Effect.fail(parseError(cursor, "DROP TYPE"));
+          }
+          yield* rejectIfExists(state, "DROP TYPE");
+          const type = yield* decodeQualifiedName(names, state);
+          yield* rejectTail(state, "DROP TYPE");
+          return finish(state, { _tag: "DropType" as const, ...type });
+        }),
+      encode: (value) =>
+        Effect.gen(function* () {
+          const type = yield* encodeQualifiedName(names, target(value.name, value.schema));
+          return `DROP TYPE ${type}`;
+        }),
+    }),
+  );
+
+const notYet = (what: string): string => `supported syntax (${what} is not supported yet)`;
+
+const rejectIfExists = (state: Reader, statement: string): Effect.Effect<void, ParseError> =>
+  Effect.gen(function* () {
+    if (yield* peek(state, words.ifExists)) {
+      return yield* rejectAt(state.cursor, notYet(`${statement} IF EXISTS`));
+    }
+  });
+
+/** Rejects a list of objects and a drop behavior after the dropped one. */
+const rejectTail = (state: Reader, statement: string): Effect.Effect<void, ParseError> =>
+  Effect.gen(function* () {
+    for (const [word, what] of [
+      [comma, `${statement} of several objects`],
+      [words.cascade, `${statement} … CASCADE`],
+      [words.restrict, `${statement} … RESTRICT`],
+    ] as const) {
+      if (yield* peek(state, word)) {
+        return yield* rejectAt(state.cursor, notYet(what));
+      }
+    }
+  });
+
+const target = (name: string, schema: string | undefined) =>
+  schema === undefined ? { name } : { name, schema };
+
+/** Builds `DROP INDEX`. */
+export const dropIndexRule = (names: PostgresNames): Codec<DropIndex> =>
+  located(
+    "DropIndex",
+    make<DropIndex>({
+      decode: (cursor) =>
+        Effect.gen(function* () {
+          const state = reader(cursor);
+          if (
+            (yield* take(state, words.drop)) === undefined ||
+            (yield* take(state, words.index)) === undefined
+          ) {
+            return yield* Effect.fail(parseError(cursor, "DROP INDEX"));
+          }
+          const concurrently = (yield* take(state, words.concurrently)) !== undefined;
+          yield* rejectIfExists(state, "DROP INDEX");
+          const index = yield* decodeQualifiedName(names, state);
+          yield* rejectTail(state, "DROP INDEX");
+          return finish(state, {
+            _tag: "DropIndex" as const,
+            ...(concurrently ? { concurrently: true as const } : {}),
+            ...index,
+          });
+        }),
+      encode: (value) =>
+        Effect.gen(function* () {
+          if (value.concurrently !== undefined && value.concurrently !== true) {
+            return yield* encodeError("An index drop's concurrently flag is true when present");
+          }
+          const index = yield* encodeQualifiedName(names, target(value.name, value.schema));
+          return `DROP INDEX ${value.concurrently === true ? "CONCURRENTLY " : ""}${index}`;
+        }),
+    }),
+  );
+
+/** Builds `DROP [MATERIALIZED] VIEW`. */
+export const dropViewRule = (names: PostgresNames): Codec<DropView> =>
+  located(
+    "DropView",
+    make<DropView>({
+      decode: (cursor) =>
+        Effect.gen(function* () {
+          const state = reader(cursor);
+          if ((yield* take(state, words.drop)) === undefined) {
+            return yield* Effect.fail(parseError(cursor, "DROP VIEW"));
+          }
+          const materialized = (yield* take(state, words.materialized)) !== undefined;
+          if ((yield* take(state, words.view)) === undefined) {
+            return yield* Effect.fail(parseError(cursor, "DROP VIEW"));
+          }
+          const statement = materialized ? "DROP MATERIALIZED VIEW" : "DROP VIEW";
+          yield* rejectIfExists(state, statement);
+          const view = yield* decodeQualifiedName(names, state);
+          yield* rejectTail(state, statement);
+          return finish(state, {
+            _tag: "DropView" as const,
+            ...(materialized ? { materialized: true as const } : {}),
+            ...view,
+          });
+        }),
+      encode: (value) =>
+        Effect.gen(function* () {
+          if (value.materialized !== undefined && value.materialized !== true) {
+            return yield* encodeError("A view drop's materialized flag is true when present");
+          }
+          const view = yield* encodeQualifiedName(names, target(value.name, value.schema));
+          return `DROP ${value.materialized === true ? "MATERIALIZED VIEW" : "VIEW"} ${view}`;
+        }),
+    }),
+  );
+
+/** Builds `DROP TRIGGER … ON`. */
+export const dropTriggerRule = (names: PostgresNames): Codec<DropTrigger> =>
+  located(
+    "DropTrigger",
+    make<DropTrigger>({
+      decode: (cursor) =>
+        Effect.gen(function* () {
+          const state = reader(cursor);
+          if (
+            (yield* take(state, words.drop)) === undefined ||
+            (yield* take(state, words.trigger)) === undefined
+          ) {
+            return yield* Effect.fail(parseError(cursor, "DROP TRIGGER"));
+          }
+          yield* rejectIfExists(state, "DROP TRIGGER");
+          const name = yield* need(state, names.columnId);
+          yield* need(state, words.on);
+          const relation = yield* decodeQualifiedName(names, state);
+          yield* rejectTail(state, "DROP TRIGGER");
+          return finish(state, {
+            _tag: "DropTrigger" as const,
+            name,
+            ...(relation.schema === undefined ? {} : { schema: relation.schema }),
+            table: relation.name,
+          });
+        }),
+      encode: (value) =>
+        Effect.gen(function* () {
+          const name = yield* names.columnId.encode(value.name);
+          const relation = yield* encodeQualifiedName(names, target(value.table, value.schema));
+          return `DROP TRIGGER ${name} ON ${relation}`;
+        }),
+    }),
+  );
+
+/** Reads the `RESTRICT` that ends a drop of a list. */
+const readRestrict = (state: Reader, statement: string): Effect.Effect<void, ParseError> =>
+  Effect.gen(function* () {
+    if (yield* peek(state, words.cascade)) {
+      return yield* rejectAt(state.cursor, notYet(`${statement} … CASCADE`));
+    }
+    if ((yield* take(state, words.restrict)) === undefined) {
+      return yield* rejectAt(state.cursor, notYet(`${statement} without RESTRICT`));
+    }
+  });
+
+/** Builds `DROP SEQUENCE`. */
+export const dropSequenceRule = (names: PostgresNames): Codec<DropSequence> =>
+  located(
+    "DropSequence",
+    make<DropSequence>({
+      decode: (cursor) =>
+        Effect.gen(function* () {
+          const state = reader(cursor);
+          if (
+            (yield* take(state, words.drop)) === undefined ||
+            (yield* take(state, words.sequence)) === undefined
+          ) {
+            return yield* Effect.fail(parseError(cursor, "DROP SEQUENCE"));
+          }
+          yield* rejectIfExists(state, "DROP SEQUENCE");
+          const sequences = [yield* decodeQualifiedName(names, state)];
+          while ((yield* take(state, comma)) !== undefined) {
+            sequences.push(yield* decodeQualifiedName(names, state));
+          }
+          yield* readRestrict(state, "DROP SEQUENCE");
+          return finish(state, { _tag: "DropSequence" as const, sequences });
+        }),
+      encode: (value) =>
+        Effect.gen(function* () {
+          if (!Array.isArray(value.sequences) || value.sequences.length === 0) {
+            return yield* encodeError("A DROP SEQUENCE names at least one sequence");
+          }
+          const written = yield* Effect.forEach(
+            value.sequences as DropSequence["sequences"],
+            (item) => encodeQualifiedName(names, item),
+          );
+          return `DROP SEQUENCE ${written.join(", ")} RESTRICT`;
+        }),
+    }),
+  );
+
+/** Builds `DROP FUNCTION`. Argument names and modes are committed errors. */
+export const dropFunctionRule = (
+  names: PostgresNames,
+  typeName: Codec<TypeName>,
+): Codec<DropFunction> => {
+  const argumentType = functionType(typeName, "argument");
+  const unnamed = notYet("an argument name or mode in DROP FUNCTION");
+  const decodeArgument = (state: Reader) =>
+    Effect.gen(function* () {
+      for (const mode of [words.in, words.inout, words.out, words.variadic]) {
+        if (yield* peek(state, mode)) {
+          return yield* rejectAt(state.cursor, unnamed);
+        }
+      }
+      return { type: yield* need(state, argumentType) };
+    });
+  const decodeFunction = (state: Reader): Effect.Effect<DroppedFunction, ParseError> =>
+    Effect.gen(function* () {
+      const target = yield* decodeQualifiedName(names, state);
+      if ((yield* take(state, openParen)) === undefined) {
+        return yield* rejectAt(state.cursor, notYet("DROP FUNCTION without argument types"));
+      }
+      const types: { readonly type: FunctionType }[] = [];
+      if ((yield* take(state, closeParen)) === undefined) {
+        do {
+          types.push(yield* decodeArgument(state));
+        } while ((yield* take(state, comma)) !== undefined);
+        if ((yield* take(state, closeParen)) === undefined) {
+          return yield* rejectAt(state.cursor, unnamed);
+        }
+      }
+      return { arguments: types, ...target };
+    });
+  const encodeFunction = (value: DroppedFunction) =>
+    Effect.gen(function* () {
+      if (!Array.isArray(value.arguments)) {
+        return yield* encodeError("A dropped function needs an argument list");
+      }
+      const target_ = yield* encodeQualifiedName(names, target(value.name, value.schema));
+      const types = yield* Effect.forEach(value.arguments as DroppedFunction["arguments"], (item) =>
+        argumentType.encode(item.type),
+      );
+      return `${target_}(${types.join(", ")})`;
+    });
+  return located(
+    "DropFunction",
+    make<DropFunction>({
+      decode: (cursor) =>
+        Effect.gen(function* () {
+          const state = reader(cursor);
+          if (
+            (yield* take(state, words.drop)) === undefined ||
+            (yield* take(state, words.function)) === undefined
+          ) {
+            return yield* Effect.fail(parseError(cursor, "DROP FUNCTION"));
+          }
+          yield* rejectIfExists(state, "DROP FUNCTION");
+          const functions = [yield* decodeFunction(state)];
+          while ((yield* take(state, comma)) !== undefined) {
+            functions.push(yield* decodeFunction(state));
+          }
+          yield* readRestrict(state, "DROP FUNCTION");
+          return finish(state, { _tag: "DropFunction" as const, functions });
+        }),
+      encode: (value) =>
+        Effect.gen(function* () {
+          if (!Array.isArray(value.functions) || value.functions.length === 0) {
+            return yield* encodeError("A DROP FUNCTION names at least one function");
+          }
+          const written = yield* Effect.forEach(
+            value.functions as readonly DroppedFunction[],
+            encodeFunction,
+          );
+          return `DROP FUNCTION ${written.join(", ")} RESTRICT`;
+        }),
+    }),
+  );
+};
+
+/** Builds `DROP SCHEMA`. */
+export const dropSchemaRule = (names: PostgresNames): Codec<DropSchema> =>
+  located(
+    "DropSchema",
+    make<DropSchema>({
+      decode: (cursor) =>
+        Effect.gen(function* () {
+          const state = reader(cursor);
+          if (
+            (yield* take(state, words.drop)) === undefined ||
+            (yield* take(state, words.schema)) === undefined
+          ) {
+            return yield* Effect.fail(parseError(cursor, "DROP SCHEMA"));
+          }
+          yield* rejectIfExists(state, "DROP SCHEMA");
+          const name = yield* need(state, names.columnId);
+          yield* rejectTail(state, "DROP SCHEMA");
+          return finish(state, { _tag: "DropSchema" as const, name });
+        }),
+      encode: (value) =>
+        Effect.map(names.columnId.encode(value.name), (name) => `DROP SCHEMA ${name}`),
+    }),
+  );
+
+/** Builds `DROP EXTENSION`. */
+export const dropExtensionRule = (names: PostgresNames): Codec<DropExtension> =>
+  located(
+    "DropExtension",
+    make<DropExtension>({
+      decode: (cursor) =>
+        Effect.gen(function* () {
+          const state = reader(cursor);
+          if (
+            (yield* take(state, words.drop)) === undefined ||
+            (yield* take(state, words.extension)) === undefined
+          ) {
+            return yield* Effect.fail(parseError(cursor, "DROP EXTENSION"));
+          }
+          yield* rejectIfExists(state, "DROP EXTENSION");
+          const name = yield* readExtensionName(names, state);
+          yield* rejectTail(state, "DROP EXTENSION");
+          return finish(state, { _tag: "DropExtension" as const, ...name });
+        }),
+      encode: (value) =>
+        Effect.map(encodeExtensionName(names, value), (name) => `DROP EXTENSION ${name}`),
+    }),
+  );

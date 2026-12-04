@@ -65,8 +65,29 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
   declared labels, in order (a label added by the type's owner fails until you declare it); columns
   need the declared types (modifiers included), `NOT NULL` and keys; functions need the declared
   argument types, result and any declared volatility; extensions need the declared schema and any
-  pinned version. Extra columns and keys are accepted. The check also runs when nothing is pending, but not on `down`.
+  pinned version. Extra columns and keys are accepted. The check also runs when nothing is pending.
   Privileges on external objects are not checked.
+- **Checked before anything runs.** On a mismatch, no migration runs and the history table is not
+  created. The report names the pending migrations that need each part, then the first and last of
+  those relying on each object, so you know before or after which one its owner may change it:
+
+  ```
+  External objects are not compatible with the migrations to apply; nothing was applied:
+    table auth.profiles column email is text, declared character varying(255): needed by migrations 4, 6
+    function auth.uid() is missing: needed by migration 5
+    table auth.audit is missing: declared in the lock; no migration to apply relies on it
+  Migrations relying on each external (change one before the first or after the last):
+    table auth.profiles: 4–6
+    function auth.uid(): 5
+  ```
+
+  Which migration needs what comes from the `externals` of each migration source. A source without
+  them counts as needing every declared external; the `uncutsql` CLI sets them.
+  Externals are checked again in each migration's transaction, in case they change during the run.
+
+- **`down` checks what its SQL needs**, when the source gives `down.externals`: before running and
+  in its transaction, with the same report ("…the rollback of migration 7; nothing was rolled
+  back"). Without them, `down` checks no external.
 - **Start from an empty `public` schema.** Objects in other schemas do not count, but extensions
   installed in `public` do. `apply` refuses a `public` schema that already has tables, views, enum
   types or extensions but no UncutSQL history: [adopt](#adopt-an-existing-database) such a
@@ -85,8 +106,13 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
   `FROM`, is cloned on a partition, or calls a function owned by an extension (such as
   `moddatetime`).
 - **One run at a time.** Concurrent runs on the same database wait for each other through an
-  advisory lock, for your `lock_timeout` or five seconds, then fail: retry when the other run has
-  finished.
+  advisory lock. `apply` and `down` wait until it is released, without a time limit, then
+  continue: a second `apply` finds the first one's migrations applied. A waiting run says once, on
+  stderr: "Waiting for the migration lock of database app: another uncutsql run, or a statement of
+  an interrupted run, holds it." Press Ctrl-C to stop it: nothing is applied while it waits. Your
+  `lock_timeout` does not bound this wait, only the waits for table locks; to bound a run, use your
+  CI job's timeout. `adopt` still waits for your `lock_timeout` or five seconds, then fails: retry
+  when the other run has finished.
 - **Invalid indexes are refused.** An index of a managed schema left invalid by a failed or
   interrupted `CREATE`, `DROP` or `REINDEX INDEX CONCURRENTLY`, or still being built, makes `apply`
   and `down` fail with its name. Drop it with `DROP INDEX CONCURRENTLY`, or rebuild it with
@@ -126,9 +152,10 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
 
 - **Session settings.** Migrations run with `search_path = public`, UTF-8 and, unless you set
   your own, a five-second `lock_timeout`, so a migration waiting on a busy table fails quickly
-  instead of blocking your application. Function bodies are not checked when a migration creates
-  them (`check_function_bodies = off`, as with pg_dump): a body error appears at the function's
-  first call.
+  instead of blocking your application. This does not apply to the wait for another run.
+  Function bodies are not checked when a migration creates them
+  (`check_function_bodies = off`, as with pg_dump): a body error appears at the function's first
+  call.
 - **PostgreSQL 18 only.** Other server versions are refused.
 
 Applied migrations are recorded in `public.__uncutsql_migrations`, and a partly applied one in

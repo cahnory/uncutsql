@@ -1,10 +1,13 @@
 export { skipPostgresTrivia, trivia } from "./tokens.ts";
 export {
+  alterExtension,
   alterSequence,
   alterTable,
   alterType,
+  begin,
   columnDefinition,
   commentOn,
+  commit,
   createEnumType,
   createExtension,
   createFunction,
@@ -12,14 +15,22 @@ export {
   createSchema,
   createSequence,
   createTable,
+  createTemporaryTable,
   createTrigger,
   createView,
   declareExternalExtension,
   declareExternalFunction,
   declareExternalTable,
   declareExternalType,
+  dropExtension,
+  dropFunction,
+  dropSchema,
+  dropSequence,
+  dropType,
   expression,
   grammar,
+  insert,
+  lockTable,
   postgresqlGrammar,
   query,
   schema,
@@ -104,16 +115,57 @@ export type {
   ExtensionTypeModifier,
   ExtensionVolatility,
 } from "./model/extensions/entry.ts";
-export type { AlterSequence } from "./codecs/alter-sequence.ts";
 export type {
+  AlterSequence,
+  AlterSequenceOptions,
+  AlterSequenceOwner,
+  AlterSequenceRename,
+} from "./codecs/alter-sequence.ts";
+export type {
+  AlterIdentityChange,
   AlterTable,
+  AlterTableAddColumn,
   AlterTableAddConstraint,
+  AlterTableAddIdentity,
+  AlterTableColumnAction,
+  AlterTableColumnSwitch,
+  AlterTableColumnType,
+  AlterTableDropColumn,
+  AlterTableDropConstraint,
+  AlterTableRenameColumn,
+  AlterTableRenameConstraint,
+  AlterTableRenameTable,
   AlterTableSetDefault,
+  AlterTableSetExpression,
+  AlterTableSetIdentity,
   AlterTableStatementAction,
 } from "./codecs/alter-table.ts";
-export type { CreateExtension, ExtensionVersion } from "./codecs/create-extension.ts";
+export type {
+  DropExtension,
+  DropFunction,
+  DropIndex,
+  DroppedFunction,
+  DropSchema,
+  DropSequence,
+  DropTrigger,
+  DropType,
+  DropView,
+} from "./codecs/drop-objects.ts";
+export type { DroppedTable, DropTable } from "./codecs/drop-table.ts";
+export type { Begin, Commit, Insert, LockTable } from "./codecs/session-data.ts";
+export type {
+  AlterExtensionUpdate,
+  CreateExtension,
+  ExtensionVersion,
+} from "./codecs/create-extension.ts";
 export type { CommentArgument, CommentOn, CommentTarget } from "./codecs/comment.ts";
-export type { AlterTypeAddValue, CreateEnumType } from "./codecs/create-type.ts";
+export type {
+  AlterType,
+  AlterTypeAddValue,
+  AlterTypeRename,
+  AlterTypeRenameValue,
+  CreateEnumType,
+} from "./codecs/create-type.ts";
 export type {
   CreateFunction,
   FunctionArgument,
@@ -162,6 +214,7 @@ export type {
   ColumnDefinition,
   ConstraintName,
   CreateTable,
+  CreateTemporaryTable,
   DefaultColumnConstraint,
   Deferrability,
   ForeignKeyTableConstraint,

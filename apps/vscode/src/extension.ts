@@ -150,9 +150,9 @@ const locationOf = (entry: IndexEntry, span: SourceSpan) =>
 
 /**
  * Project-wide findings for the entry of `doc`. Keys are compared exactly and
- * never interpreted. A file with a parser error contributes nothing, so while
- * any file fails to parse the whole project is suspended and only a notice is
- * reported (invariant 5).
+ * never interpreted. A file with errors (a syntax error or a statement that cannot
+ * apply) contributes nothing, so while any file has errors the whole project is
+ * suspended and only a notice is reported (invariant 5).
  */
 function projectFindings(doc: vscode.TextDocument, entries: readonly IndexEntry[]) {
   const self = entries.find((entry) => entry.path === doc.uri.fsPath);
@@ -163,12 +163,12 @@ function projectFindings(doc: vscode.TextDocument, entries: readonly IndexEntry[
     (entry) => entry.path !== self.path && entry.analysis.diagnostics.length > 0,
   );
   if (self.analysis.diagnostics.length > 0 || failing) {
-    // A failing file already shows its own parser errors; it is named in the others.
+    // A failing file already shows its own errors; it is named in the others.
     return failing
       ? [
           make(
             new vscode.Range(0, 0, 0, 0),
-            `Project checks are suspended because ${vscode.workspace.asRelativePath(failing.uri, false)} fails to parse`,
+            `Project checks are suspended because ${vscode.workspace.asRelativePath(failing.uri, false)} has errors`,
             vscode.DiagnosticSeverity.Information,
           ),
         ]
@@ -332,7 +332,7 @@ export function activate(context: vscode.ExtensionContext) {
     const rel = (entry: IndexEntry) => vscode.workspace.asRelativePath(entry.uri, false);
     const failing = entries.find((entry) => entry.analysis.diagnostics.length > 0);
     if (failing) {
-      throw new Error(`Cannot rename: ${rel(failing)} fails to parse`);
+      throw new Error(`Cannot rename: ${rel(failing)} has errors`);
     }
     const self = entries.find((entry) => entry.path === doc.uri.fsPath);
     if (!self) {

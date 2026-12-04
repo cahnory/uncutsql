@@ -153,6 +153,12 @@ export const mariadbProfile: MysqlDriverProfile = Object.freeze({
   fingerprint: mariadbFingerprintQueries,
   guard: Object.freeze({ drop: "dropConstraint", violationErrno: 4025 }),
   introspection: mariadbIntrospection,
+  // `GET_LOCK` refuses a negative timeout (NULL, warning 1411), so the wait is one year, issued
+  // again; `max_statement_time` ends it with NULL.
+  lock: Object.freeze({
+    timeout: 31_536_000,
+    withoutTimeLimit: (select: string) => `SET STATEMENT max_statement_time = 0 FOR ${select}`,
+  }),
   passwordVariable,
   session: mariadbSessionSettings,
   systemDatabases: mysqlProfile.systemDatabases,

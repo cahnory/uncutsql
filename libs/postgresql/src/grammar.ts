@@ -7,8 +7,8 @@ import { alterTableRule } from "./codecs/alter-table.ts";
 import type { AlterTable } from "./codecs/alter-table.ts";
 import { commentOnRule } from "./codecs/comment.ts";
 import type { CommentOn } from "./codecs/comment.ts";
-import { createExtensionRule } from "./codecs/create-extension.ts";
-import type { CreateExtension } from "./codecs/create-extension.ts";
+import { alterExtensionRule, createExtensionRule } from "./codecs/create-extension.ts";
+import type { AlterExtensionUpdate, CreateExtension } from "./codecs/create-extension.ts";
 import { createFunctionRule } from "./codecs/create-function.ts";
 import type { CreateFunction } from "./codecs/create-function.ts";
 import { createIndexRule } from "./codecs/create-index.ts";
@@ -22,7 +22,11 @@ import {
   postgresqlColumnConstraintMembers,
 } from "./codecs/create-table/column-constraints.ts";
 import type { PostgresqlColumnConstraintMembers } from "./codecs/create-table/column-constraints.ts";
-import { columnDefinitionRule, createTableRule } from "./codecs/create-table/create-table.ts";
+import {
+  columnDefinitionRule,
+  createTableRule,
+  temporaryTableRule,
+} from "./codecs/create-table/create-table.ts";
 import {
   postgresqlTableConstraintMembers,
   tableConstraintRule,
@@ -32,12 +36,13 @@ import type {
   ColumnConstraint,
   ColumnDefinition,
   CreateTable,
+  CreateTemporaryTable,
   TableConstraint,
 } from "./codecs/create-table/types.ts";
 import { createTriggerRule } from "./codecs/create-trigger.ts";
 import type { CreateTrigger } from "./codecs/create-trigger.ts";
 import { alterTypeRule, createEnumTypeRule } from "./codecs/create-type.ts";
-import type { AlterTypeAddValue, CreateEnumType } from "./codecs/create-type.ts";
+import type { AlterType, CreateEnumType } from "./codecs/create-type.ts";
 import { createViewRule } from "./codecs/create-view.ts";
 import type { CreateView } from "./codecs/create-view.ts";
 import {
@@ -52,6 +57,28 @@ import type {
   DeclareExternalTable,
   DeclareExternalType,
 } from "./codecs/declare-external.ts";
+import {
+  dropExtensionRule,
+  dropFunctionRule,
+  dropIndexRule,
+  dropSchemaRule,
+  dropSequenceRule,
+  dropTriggerRule,
+  dropTypeRule,
+  dropViewRule,
+} from "./codecs/drop-objects.ts";
+import type {
+  DropExtension,
+  DropFunction,
+  DropIndex,
+  DropSchema,
+  DropSequence,
+  DropTrigger,
+  DropType,
+  DropView,
+} from "./codecs/drop-objects.ts";
+import { dropTableRule } from "./codecs/drop-table.ts";
+import type { DropTable } from "./codecs/drop-table.ts";
 import { expressionFamily } from "./codecs/expression/expression-family.ts";
 import type { ExpressionFamily } from "./codecs/expression/expression-family.ts";
 import {
@@ -65,6 +92,8 @@ import { queryRule } from "./codecs/query/query.ts";
 import type { Query } from "./codecs/query/types.ts";
 import { postgresqlStatementMembers, schemaRule, statementRule } from "./codecs/schema.ts";
 import type { PostgresqlStatementMembers, Statement } from "./codecs/schema.ts";
+import { beginRule, commitRule, insertRule, lockTableRule } from "./codecs/session-data.ts";
+import type { Begin, Commit, Insert, LockTable } from "./codecs/session-data.ts";
 import { typeName as typeNameRule } from "./codecs/type-name.ts";
 import type { TypeName } from "./codecs/type-name.ts";
 import { copyLexicon, freezeLexicon, postgresLexicon } from "./lexer/lexicon.ts";
@@ -72,12 +101,15 @@ import type { PostgresLexicon } from "./lexer/lexicon.ts";
 
 /** The codecs of one PostgreSQL grammar. Each `postgresqlGrammar()` call builds its own. */
 export interface PostgresqlGrammar {
-  /** `ALTER SEQUENCE [schema.]name OWNED BY [schema.]table.column`. */
+  /** `ALTER TYPE [schema.]name` with `ADD VALUE`, `RENAME TO` or `RENAME VALUE`. */
+  readonly alterExtension: Codec<AlterExtensionUpdate>;
+  /** `ALTER SEQUENCE [schema.]name` with `OWNED BY`, `RENAME TO` or options. */
   readonly alterSequence: Codec<AlterSequence>;
-  /** `ALTER TABLE [ONLY] [schema.]name ADD [CONSTRAINT name] table_constraint`. */
+  /** `ALTER TABLE [ONLY] [schema.]name action`, with one action. */
   readonly alterTable: Codec<AlterTable>;
-  /** `ALTER TYPE [schema.]name ADD VALUE 'label' [ {BEFORE | AFTER} 'label' ]`. */
-  readonly alterType: Codec<AlterTypeAddValue>;
+  readonly alterType: Codec<AlterType>;
+  /** `BEGIN`. */
+  readonly begin: Codec<Begin>;
   /** One column constraint, with its optional `CONSTRAINT name`. */
   readonly columnConstraint: Codec<ColumnConstraint>;
   /** The column constraint forms, by `_tag`. A frozen record. */
@@ -86,6 +118,8 @@ export interface PostgresqlGrammar {
   readonly columnDefinition: Codec<ColumnDefinition>;
   /** `COMMENT ON target IS string`: the syntax of ADR 0029 Decision 1. */
   readonly commentOn: Codec<CommentOn>;
+  /** `COMMIT`. */
+  readonly commit: Codec<Commit>;
   /** `CREATE TYPE [schema.]name AS ENUM ( [ 'label' [, …] ] )`. */
   readonly createEnumType: Codec<CreateEnumType>;
   /** `CREATE EXTENSION [IF NOT EXISTS] name [WITH] [SCHEMA schema] [VERSION version]`. */
@@ -106,6 +140,8 @@ export interface PostgresqlGrammar {
   readonly createSequence: Codec<CreateSequence>;
   /** `CREATE TABLE [IF NOT EXISTS] [schema.]name ( element [, …] )`. */
   readonly createTable: Codec<CreateTable>;
+  /** `CREATE TEMPORARY | TEMP TABLE … [ON COMMIT DROP]`. */
+  readonly createTemporaryTable: Codec<CreateTemporaryTable>;
   /** `CREATE [OR REPLACE] [CONSTRAINT] TRIGGER name …`: the syntax of ADR 0027 Decision 1. */
   readonly createTrigger: Codec<CreateTrigger>;
   /** `CREATE VIEW [schema.]name [(column [, …])] AS query`. */
@@ -125,10 +161,32 @@ export interface PostgresqlGrammar {
    * PostgreSQL does in `DEFAULT`.
    */
   readonly defaultExpression: Codec<Expression>;
+  /** `DROP EXTENSION name`. */
+  readonly dropExtension: Codec<DropExtension>;
+  /** `DROP FUNCTION [schema.]name(types) [, …] RESTRICT`. */
+  readonly dropFunction: Codec<DropFunction>;
+  /** `DROP INDEX [CONCURRENTLY] [schema.]name`. */
+  readonly dropIndex: Codec<DropIndex>;
+  /** `DROP SCHEMA`. */
+  readonly dropSchema: Codec<DropSchema>;
+  /** `DROP SEQUENCE [schema.]name [, …] RESTRICT`. */
+  readonly dropSequence: Codec<DropSequence>;
+  /** `DROP TABLE [schema.]name [, …]`. */
+  readonly dropTable: Codec<DropTable>;
+  /** `DROP TRIGGER name ON [schema.]relation`. */
+  readonly dropTrigger: Codec<DropTrigger>;
+  /** `DROP TYPE [schema.]name`. */
+  readonly dropType: Codec<DropType>;
+  /** `DROP [MATERIALIZED] VIEW [schema.]name`. */
+  readonly dropView: Codec<DropView>;
   /** The full expression of ADR 0003 Decision 4, subqueries included. */
   readonly expression: Codec<Expression>;
+  /** `INSERT INTO [schema.]name [(columns)] query`. */
+  readonly insert: Codec<Insert>;
   /** A frozen copy of the grammar's key words. */
   readonly lexicon: PostgresLexicon;
+  /** `LOCK TABLE [schema.]name IN ACCESS EXCLUSIVE MODE`. */
+  readonly lockTable: Codec<LockTable>;
   readonly names: PostgresNames;
   /**
    * The query of ADR 0003 Decision 4, used by views: SELECT cores, joins, set operators, then
@@ -203,6 +261,14 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const createSchema = createSchemaRule(names);
   const createSequence = createSequenceRule({ names, typeName: type });
   const createTable = createTableRule({ columnDefinition, names, tableConstraint });
+  const createTemporaryTable = temporaryTableRule(
+    { columnDefinition, names, tableConstraint },
+    createTable,
+  );
+  const begin = beginRule();
+  const commit = commitRule();
+  const insert = insertRule({ names, query });
+  const lockTable = lockTableRule(names);
   const createFunction = createFunctionRule({ defaultExpression, names, typeName: type });
   const createIndex = createIndexRule({
     expression: withoutSubqueries(expression, "index expressions"),
@@ -214,12 +280,27 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     whenExpression: withoutSubqueries(expression, "trigger WHEN conditions"),
   });
   const createView = createViewRule({ names, query });
+  const dropTable = dropTableRule(names);
+  const dropIndex = dropIndexRule(names);
+  const dropTrigger = dropTriggerRule(names);
+  const dropType = dropTypeRule(names);
+  const dropSchema = dropSchemaRule(names);
+  const dropExtension = dropExtensionRule(names);
+  const alterExtension = alterExtensionRule(names);
+  const dropSequence = dropSequenceRule(names);
+  const dropFunction = dropFunctionRule(names, type);
+  const dropView = dropViewRule(names);
   const alterTable = alterTableRule({
+    columnDefinition,
+    generatedExpression: constraintLexical.generatedExpression,
+    identity: columnConstraints.Identity,
     names,
     setDefaultExpression: withoutSubqueries(expression, "DEFAULT expressions"),
     tableConstraint,
+    typeName: type,
+    usingExpression: withoutSubqueries(expression, "USING expressions"),
   });
-  const alterSequence = alterSequenceRule(names);
+  const alterSequence = alterSequenceRule(names, type);
   const createExtension = createExtensionRule(names);
   const declareExternalExtension = declareExternalExtensionRule(names);
   const declareExternalFunction = declareExternalFunctionRule({ names, typeName: type });
@@ -230,10 +311,13 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const commentOn = commentOnRule({ names, typeName: type });
   const statements = Object.freeze(
     postgresqlStatementMembers({
+      alterExtension,
       alterSequence,
       alterTable,
       alterType,
+      begin,
       commentOn,
+      commit,
       createEnumType,
       createExtension,
       createFunction,
@@ -241,23 +325,38 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       createSchema,
       createSequence,
       createTable,
+      createTemporaryTable,
       createTrigger,
       createView,
       declareExternalExtension,
       declareExternalFunction,
       declareExternalTable,
       declareExternalType,
+      dropExtension,
+      dropFunction,
+      dropIndex,
+      dropSchema,
+      dropSequence,
+      dropTable,
+      dropTrigger,
+      dropType,
+      dropView,
+      insert,
+      lockTable,
     }),
   );
   const statement = statementRule(statements);
   return Object.freeze({
+    alterExtension,
     alterSequence,
     alterTable,
     alterType,
+    begin,
     columnConstraint,
     columnConstraints,
     columnDefinition,
     commentOn,
+    commit,
     createEnumType,
     createExtension,
     createFunction,
@@ -265,6 +364,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     createSchema,
     createSequence,
     createTable,
+    createTemporaryTable,
     createTrigger,
     createView,
     declareExternalExtension,
@@ -272,8 +372,19 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     declareExternalTable,
     declareExternalType,
     defaultExpression,
+    dropExtension,
+    dropFunction,
+    dropIndex,
+    dropSchema,
+    dropSequence,
+    dropTable,
+    dropTrigger,
+    dropType,
+    dropView,
     expression,
+    insert,
     lexicon: freezeLexicon(lexicon),
+    lockTable,
     names,
     query,
     schema: schemaRule(statement),
@@ -304,14 +415,59 @@ export const query: Codec<Query> = grammar.query;
 /** A schema document of the default grammar. */
 export const schema: Codec<readonly Statement[]> = grammar.schema;
 
-/** `ALTER SEQUENCE … OWNED BY` of the default grammar. */
+/** `BEGIN` of the default grammar. */
+export const begin: Codec<Begin> = grammar.begin;
+
+/** `COMMIT` of the default grammar. */
+export const commit: Codec<Commit> = grammar.commit;
+
+/** `CREATE TEMPORARY TABLE` of the default grammar. */
+export const createTemporaryTable: Codec<CreateTemporaryTable> = grammar.createTemporaryTable;
+
+/** `INSERT INTO … query` of the default grammar. */
+export const insert: Codec<Insert> = grammar.insert;
+
+/** `LOCK TABLE` of the default grammar. */
+export const lockTable: Codec<LockTable> = grammar.lockTable;
+
+/** `ALTER SEQUENCE` of the default grammar. */
 export const alterSequence: Codec<AlterSequence> = grammar.alterSequence;
 
-/** `ALTER TABLE … ADD CONSTRAINT` of the default grammar. */
+/** `ALTER TABLE` of the default grammar. */
 export const alterTable: Codec<AlterTable> = grammar.alterTable;
 
-/** `ALTER TYPE … ADD VALUE` of the default grammar. */
-export const alterType: Codec<AlterTypeAddValue> = grammar.alterType;
+/** `DROP TABLE` of the default grammar. */
+export const dropTable: Codec<DropTable> = grammar.dropTable;
+
+/** `DROP INDEX` of the default grammar. */
+export const dropIndex: Codec<DropIndex> = grammar.dropIndex;
+
+/** `DROP TRIGGER` of the default grammar. */
+export const dropTrigger: Codec<DropTrigger> = grammar.dropTrigger;
+
+/** `DROP [MATERIALIZED] VIEW` of the default grammar. */
+export const dropView: Codec<DropView> = grammar.dropView;
+
+/** `DROP SEQUENCE` of the default grammar. */
+export const dropSequence: Codec<DropSequence> = grammar.dropSequence;
+
+/** `DROP FUNCTION` of the default grammar. */
+export const dropFunction: Codec<DropFunction> = grammar.dropFunction;
+
+/** `DROP SCHEMA` of the default grammar. */
+export const dropSchema: Codec<DropSchema> = grammar.dropSchema;
+
+/** `DROP EXTENSION` of the default grammar. */
+export const dropExtension: Codec<DropExtension> = grammar.dropExtension;
+
+/** `ALTER EXTENSION … UPDATE TO` of the default grammar. */
+export const alterExtension: Codec<AlterExtensionUpdate> = grammar.alterExtension;
+
+/** `DROP TYPE` of the default grammar. */
+export const dropType: Codec<DropType> = grammar.dropType;
+
+/** `ALTER TYPE` of the default grammar. */
+export const alterType: Codec<AlterType> = grammar.alterType;
 
 /** `COMMENT ON` of the default grammar. */
 export const commentOn: Codec<CommentOn> = grammar.commentOn;

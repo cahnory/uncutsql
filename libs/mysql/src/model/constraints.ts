@@ -149,6 +149,24 @@ export const keyPartColumns = (parts: readonly SchemaValue[]): readonly string[]
       : [],
   );
 
+/** The folded column names an expression reads. */
+export const expressionColumns = (value: unknown): ReadonlySet<string> => {
+  const columns = new Set<string>();
+  const visit = (node: unknown): void => {
+    if (Array.isArray(node)) {
+      node.forEach(visit);
+    } else if (typeof node === "object" && node !== null) {
+      const item = node as Readonly<Record<string, unknown>>;
+      if (item["_tag"] === "ColumnReference" && typeof item["column"] === "string") {
+        columns.add(foldKey(item["column"]));
+      }
+      Object.values(item).forEach(visit);
+    }
+  };
+  visit(value);
+  return columns;
+};
+
 // From the model back to the AST. The shared model is extensible, so asserting an AST is
 // confined to this boundary: `fromDatabaseSchema` encodes, reparses and remaps every result.
 

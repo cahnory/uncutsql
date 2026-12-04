@@ -2,11 +2,11 @@ import { Effect } from "effect";
 
 import { document } from "@uncutsql/codec";
 import type { SourceNode } from "@uncutsql/codec";
-import { nameSpan } from "@uncutsql/core";
 import type {
   LanguageService,
   SchemaAnalysis,
   SchemaCompletion,
+  SchemaCompletionKind,
   SchemaDeclaration,
   SchemaDiagnostic,
   SchemaName,
@@ -18,11 +18,14 @@ import type {
   SourceSpan,
 } from "@uncutsql/core";
 
+import type { AlterTable } from "./codecs/alter-table.ts";
 import type { CommentOn } from "./codecs/comment.ts";
 import { isIndexMethod } from "./codecs/create-index.ts";
 import type { CreateIndex } from "./codecs/create-index.ts";
 import type { CreateTrigger } from "./codecs/create-trigger.ts";
+import type { DropTable } from "./codecs/drop-table.ts";
 import { punctuation } from "./codecs/lexical.ts";
+import type { Statement } from "./codecs/schema.ts";
 import { isUserTypeName } from "./codecs/type-name.ts";
 import { grammar } from "./grammar.ts";
 import { identifierPart } from "./lexer/characters.ts";
@@ -35,6 +38,9 @@ import {
 import { writtenClassExtension } from "./model/extensions/indexes.ts";
 import { defaultNamespace } from "./model/identity.ts";
 import { rewriteReferences } from "./model/views.ts";
+import { declaredNames, scriptDiagnostics } from "./script-diagnostics.ts";
+import { keyOf, lifetimes } from "./script-lifetimes.ts";
+import type { Key, Lifetime, Space, Table, TableName } from "./script-lifetimes.ts";
 import { trivia } from "./tokens.ts";
 
 type MutableSymbol = Omit<SchemaSymbol, "children"> & { children: SchemaSymbol[] };
@@ -74,9 +80,6 @@ const qualifiedDeclarations: ReadonlySet<string> = new Set([
   "DeclareExternalTable",
   "DeclareExternalType",
 ]);
-
-/** Keys hold semantic names (folded when bare, verbatim when quoted), so core compares them exactly. */
-const keyOf = (...parts: string[]) => JSON.stringify(parts);
 
 function* descendants(node: SourceNode, kind: string): Generator<SourceNode> {
   for (const child of node.children) {
@@ -157,30 +160,149 @@ function* elementNodes(node: SourceNode): Generator<SourceNode> {
   }
 }
 
+/** A declaration before its keys are known, with the statements between which its object lives. */
+interface Declared {
+  readonly born: number;
+  /** The statement that ended its object; read once the walk is over. */
+  readonly endedAt: () => number | undefined;
+  readonly fields: Omit<SchemaDeclaration, "key" | "scope">;
+  readonly key: Key;
+  readonly scope?: Key;
+}
+
+/** A reference or occurrence before its key is known. */
+type Use = Omit<SchemaReference, "key"> & { readonly key: Key };
+
+/** A reference or occurrence where ADR 0025 offers completion. */
+interface Site {
+  readonly end: number;
+  readonly expected: SchemaCompletionKind;
+  /** A table written without a qualifier. */
+  readonly qualify: boolean;
+  readonly scope: Key;
+  readonly start: number;
+  readonly statement: number;
+}
+
+const declaration = (item: Declared, key: string): SchemaDeclaration => ({
+  ...item.fields,
+  key,
+  ...(item.scope === undefined ? {} : { scope: item.scope() }),
+});
+
+/** Whether the statement drops or renames, so that a name may have several lifetimes. */
+const changes = (statement: Statement) =>
+  statement._tag.startsWith("Drop") ||
+  statement._tag.endsWith("Rename") ||
+  (statement._tag === "AlterTable" && /^(?:Drop|Rename)/.test(statement.action._tag));
+
 /**
- * `completing` leaves out the references that are not completion sites (ADR 0025 Decision 5): view
- * `FROM` items and sequence owners.
+ * The names of the relations that have no declaration here (views, indexes, sequences and the
+ * indexes of constraints), which a renamed table or type cannot take.
  */
-const analyze = (source: string, completing = false): SchemaAnalysis => {
-  const analysis = {
-    declarations: [] as SchemaDeclaration[],
-    diagnostics: [] as SchemaDiagnostic[],
-    occurrences: [] as SchemaReference[],
-    references: [] as SchemaReference[],
-    symbols: [] as SchemaSymbol[],
-    unresolvedNames: [] as SchemaNameUse[],
+const otherRelations = (statements: readonly Statement[]) =>
+  statements.flatMap((statement) => {
+    const found = (schema: string | undefined, names: readonly (string | undefined)[]) =>
+      names.flatMap((name) =>
+        name === undefined ? [] : [{ name, schema: schema ?? defaultNamespace }],
+      );
+    switch (statement._tag) {
+      case "CreateIndex":
+      case "CreateSequence":
+      case "CreateView": {
+        return found(statement.schema, [statement.name]);
+      }
+      case "AlterSequenceRename": {
+        return found(statement.schema, [statement.target]);
+      }
+      case "CreateTable": {
+        return found(
+          statement.schema,
+          statement.elements.flatMap((element) =>
+            element._tag === "PrimaryKey" || element._tag === "Unique" ? [element.name] : [],
+          ),
+        );
+      }
+      case "AlterTable": {
+        const { action } = statement;
+        return action._tag === "AddConstraint" &&
+          (action.constraint._tag === "PrimaryKey" || action.constraint._tag === "Unique")
+          ? found(statement.schema, [action.constraint.name])
+          : [];
+      }
+      default: {
+        return [];
+      }
+    }
+  });
+
+/**
+ * The analysis of one document, and what completion reads beside it. `completing` leaves out the
+ * references that are not completion sites (ADR 0025 Decision 5): view `FROM` items and sequence
+ * owners. `probe` is an offset in the statement being completed, which applies even though its
+ * placeholder denotes nothing.
+ */
+const walk = (source: string, completing = false, probe?: number) => {
+  const declared: Declared[] = [];
+  const diagnostics: SchemaDiagnostic[] = [];
+  const occurrences: Use[] = [];
+  const references: Use[] = [];
+  const symbols: SchemaSymbol[] = [];
+  const unresolvedNames: SchemaNameUse[] = [];
+  const sites: Site[] = [];
+  /** Declarations that cover no position and only take part in the rename clash check. */
+  const reserved: SchemaDeclaration[] = [];
+  const names = lifetimes(source);
+
+  const result = (parseFailure?: number) => {
+    const resolved = (uses: readonly Use[]): SchemaReference[] =>
+      uses.map((use) => ({ ...use, key: use.key() }));
+    const analysis = trimmed({
+      declarations: [
+        ...declared.map((item): SchemaDeclaration => {
+          const found = declaration(item, item.key());
+          if (item.endedAt() === undefined) {
+            return found;
+          }
+          // Without a kind, an ended lifetime is no candidate for other documents.
+          const { kind: _, ...rest } = found;
+          return rest;
+        }),
+        ...reserved,
+      ],
+      diagnostics,
+      occurrences: resolved(occurrences),
+      references: resolved(references),
+      symbols,
+      unresolvedNames,
+    });
+    return { analysis, declared, parseFailure, sites };
   };
+
   const parsed = Effect.runSync(Effect.result(parser.decodeWithSourceMap(source)));
   if (parsed._tag === "Failure") {
     const { message, offset } = parsed.failure;
-    analysis.diagnostics.push({ end: Math.min(source.length, offset + 1), message, start: offset });
-    return trimmed(analysis);
+    diagnostics.push({ end: Math.min(source.length, offset + 1), message, start: offset });
+    return result(offset);
   }
+  const statements = parsed.success.value as readonly Statement[];
+  const { failed: refused, shown } = scriptDiagnostics(statements);
+  const failed = new Set(refused);
+  for (const [index, found] of shown) {
+    const node = parsed.success.sourceMap[index]!;
+    diagnostics.push(...found.map(({ message }) => ({ ...span(node), message })));
+  }
+  if (probe !== undefined) {
+    failed.delete(
+      parsed.success.sourceMap.findIndex((node) => node.start <= probe && probe < node.end),
+    );
+  }
+  const documentNames = declaredNames(statements);
   const nameOf = (node: SourceNode) =>
     Effect.runSync(grammar.names.columnLabel.decode({ offset: node.start, source })).value;
   const report = (context: SchemaNameContext, nodes: Iterable<SourceNode>) => {
     for (const identifier of nodes) {
-      analysis.unresolvedNames.push({
+      unresolvedNames.push({
         context,
         end: identifier.end,
         nameKey: nameOf(identifier),
@@ -194,16 +316,67 @@ const analyze = (source: string, completing = false): SchemaAnalysis => {
     const name = parts.at(-1)!;
     return { name, schema: parts.length > 1 ? nameOf(parts[0]!) : undefined };
   };
+  /** The namespace and name that a `QualifiedName` node denotes. */
+  const relationOf = (node: SourceNode): readonly [string, string] => {
+    const { name, schema } = qualified(node);
+    return [schema ?? defaultNamespace, nameOf(name)];
+  };
+
+  const site = (
+    node: SourceSpan,
+    statement: number,
+    expected: SchemaCompletionKind,
+    scope: Key,
+    qualify = false,
+  ) => {
+    sites.push({ end: node.end, expected, qualify, scope, start: node.start, statement });
+  };
+  /** A use of a table by its `QualifiedName` node `written`, or by the span `use` around `name`. */
+  const tableUse = (uses: Use[], use: SourceSpan, name: SourceNode, key: Key) => {
+    uses.push({ ...span(use), key, selection: span(name) });
+  };
+  /** References or occurrences of the table that `written` names at `statement`. */
+  const addTarget = (uses: Use[], written: SourceNode, statement: number, completes = true) => {
+    const [namespace, name] = relationOf(written);
+    const found = names.tables.at(keyOf(namespace, name), statement);
+    const key = names.tableKey(found, namespace, name);
+    const token = qualified(written).name;
+    tableUse(uses, written, token, key);
+    if (completes) {
+      site(token, statement, "table", () => keyOf(namespace), written.start === token.start);
+    }
+    return { found, key, name, namespace };
+  };
+  /** The key and completion scope of the columns of `namespace.name` at `statement`. */
+  const columnsOf = (namespace: string, name: string, statement: number) => {
+    const found = names.tables.at(keyOf(namespace, name), statement);
+    return {
+      key: (column: string) => names.columnKey(found, namespace, name, column, statement),
+      scope: found === undefined ? () => keyOf(namespace, name) : names.tableScope(found.table),
+    };
+  };
+  const addColumnUse = (
+    uses: Use[],
+    node: SourceNode,
+    statement: number,
+    [namespace, name]: readonly [string, string],
+    completes = true,
+  ) => {
+    const columns = columnsOf(namespace, name, statement);
+    uses.push({ ...span(node), key: columns.key(nameOf(node)) });
+    if (completes) {
+      site(node, statement, "column", columns.scope);
+    }
+  };
+
   /** The `REFERENCES` target table and columns of the constraints under `node`. */
-  const addReferences = (node: SourceNode) => {
+  const addReferences = (node: SourceNode, statement: number) => {
     for (const clause of descendants(node, "ReferencesClause")) {
-      const reference = clause.children.find((child) => child.kind === "QualifiedName")!;
-      const { name, schema } = qualified(reference);
-      const table = [schema ?? defaultNamespace, nameOf(name)];
-      analysis.references.push({ ...span(reference), key: keyOf(...table), selection: span(name) });
+      const target = clause.children.find((child) => child.kind === "QualifiedName")!;
+      const { name, namespace } = addTarget(references, target, statement);
       for (const list of clause.children.filter((child) => child.kind === "ReferencedColumns")) {
         for (const column of descendants(list, "Identifier")) {
-          analysis.references.push({ ...span(column), key: keyOf(...table, nameOf(column)) });
+          addColumnUse(references, column, statement, [namespace, name]);
         }
       }
     }
@@ -212,9 +385,9 @@ const analyze = (source: string, completing = false): SchemaAnalysis => {
    * The tables the `FROM` items under a `CREATE VIEW` read. An unqualified name that a `WITH` of
    * the view shadows anywhere gives no reference.
    */
-  const addRelations = (node: SourceNode, statement: unknown) => {
+  const addRelations = (node: SourceNode, value: unknown, statement: number) => {
     const shadowed = new Set<unknown>();
-    rewriteReferences(statement, (reference, cte) => {
+    rewriteReferences(value, (reference, cte) => {
       if (cte) {
         shadowed.add(reference["table"]);
       }
@@ -226,8 +399,7 @@ const analyze = (source: string, completing = false): SchemaAnalysis => {
       if (schema === undefined && shadowed.has(nameOf(name))) {
         continue;
       }
-      const key = keyOf(schema ?? defaultNamespace, nameOf(name));
-      analysis.references.push({ ...span(target), key, selection: span(name) });
+      addTarget(references, target, statement, false);
     }
   };
   /** The function calls under `node`, resolved once every declaration is known. */
@@ -237,22 +409,30 @@ const analyze = (source: string, completing = false): SchemaAnalysis => {
     readonly name: SourceNode;
     readonly schema: string | undefined;
     readonly span: SourceNode;
+    readonly statement: number;
   }[] = [];
-  const addCalls = (node: SourceNode) => {
+  const addCalls = (node: SourceNode, statement: number) => {
     for (const call of descendants(node, "FunctionName")) {
       const parts = identifiers(call);
       calls.push({
         name: parts.at(-1)!,
         schema: parts.length > 1 ? nameOf(parts[0]!) : undefined,
         span: call,
+        statement,
       });
     }
   };
   /** A use of an object of `extension`, whether or not the document declares it. */
-  const addExtensionUse = (extension: string, use: SourceNode, name: SourceNode = use) => {
-    analysis.references.push({
+  const addExtensionUse = (
+    uses: Use[],
+    extension: string,
+    statement: number,
+    use: SourceNode,
+    name: SourceNode = use,
+  ) => {
+    uses.push({
       end: use.end,
-      key: extensionKeyOf(extension),
+      key: names.namedKey(names.extensions, extensionKeyOf(extension), statement),
       ...(name === use ? {} : { selection: span(name) }),
       start: use.start,
     });
@@ -261,16 +441,19 @@ const analyze = (source: string, completing = false): SchemaAnalysis => {
     Effect.runSync(grammar.names.columnLabel.decode(cursor));
   /** The uses of user type names, resolved once every declaration is known. */
   const typeUses: {
+    /** The lifetime a `DROP` or rename names, which it may end. */
+    readonly bound?: Key;
     readonly context: "comment" | "type";
     readonly name: SourceNode;
     readonly schema: string | undefined;
     readonly span: SourceSpan;
+    readonly statement: number;
   }[] = [];
   /**
    * The extension and user types under `node`. A `TypeName` node has no children, so its name is
    * re-read. `context` is that of an unresolved user type.
    */
-  const addTypes = (node: SourceNode, context: "comment" | "type") => {
+  const addTypes = (node: SourceNode, context: "comment" | "type", statement: number) => {
     for (const type of descendants(node, "TypeName")) {
       // The node may start in the trivia before the name, and extends over modifiers and arrays.
       const first = readName({ offset: type.start, source });
@@ -281,7 +464,13 @@ const analyze = (source: string, completing = false): SchemaAnalysis => {
       const use = { ...name, start: first.nodes[0]!.start };
       const provided = extensionType(last.value);
       if (provided !== undefined) {
-        addExtensionUse(provided.extension.name, use, use.start === name.start ? use : name);
+        addExtensionUse(
+          references,
+          provided.extension.name,
+          statement,
+          use,
+          use.start === name.start ? use : name,
+        );
         continue;
       }
       // `regclass` and serial spellings are not type names of the codec, so they fail here.
@@ -294,37 +483,40 @@ const analyze = (source: string, completing = false): SchemaAnalysis => {
           name,
           schema: qualifiedName ? first.value : undefined,
           span: use,
+          statement,
         });
       }
     }
   };
   /** The extension access method and operator classes of an index; returns their nodes. */
-  const addIndexUses = (node: SourceNode, statement: CreateIndex): readonly SourceNode[] => {
+  const addIndexUses = (
+    node: SourceNode,
+    value: CreateIndex,
+    statement: number,
+  ): readonly SourceNode[] => {
     const used: SourceNode[] = [];
-    const method = statement.method ?? "btree";
+    const method = value.method ?? "btree";
     const provider = isIndexMethod(method) ? undefined : accessMethodExtension(method)?.name;
     if (provider !== undefined) {
       // The index name and the method are the first two direct identifiers.
       const written = identifiers(node)[1]!;
-      addExtensionUse(provider, written);
+      addExtensionUse(references, provider, statement, written);
       used.push(written);
     }
     // The first `QualifiedName` is the target; the others are the written classes, in term order.
     const classes = node.children.filter((child) => child.kind === "QualifiedName").slice(1);
-    for (const [order, opclass] of statement.terms
-      .flatMap((term) => term.opclass ?? [])
-      .entries()) {
+    for (const [order, opclass] of value.terms.flatMap((term) => term.opclass ?? []).entries()) {
       const extension = writtenClassExtension(method, opclass);
       if (extension !== undefined) {
         const written = classes[order]!;
-        addExtensionUse(extension, written, qualified(written).name);
+        addExtensionUse(references, extension, statement, written, qualified(written).name);
         used.push(written);
       }
     }
     return used;
   };
   /** A `CREATE TRIGGER`: its declaration and symbol, and the names it uses (ADR 0027 Decision 6). */
-  const addTrigger = (outer: SourceNode, statement: CreateTrigger) => {
+  const addTrigger = (outer: SourceNode, value: CreateTrigger, statement: number) => {
     const node = outer.children.find((child) => child.kind === outer.kind) ?? outer;
     // The relation comes first and the executed function last; `WHEN` lies between them.
     const written = node.children.filter((child) => child.kind === "QualifiedName");
@@ -334,10 +526,9 @@ const analyze = (source: string, completing = false): SchemaAnalysis => {
     // after it name transition tables or are arguments.
     const direct = identifiers(node);
     const [nameNode, ...updated] = direct.filter((child) => child.start < target.start);
-    const relation = qualified(target);
-    const table = [relation.schema ?? defaultNamespace, nameOf(relation.name)];
+    const table = relationOf(target);
     const trigger = nameOf(nameNode!);
-    analysis.symbols.push({
+    symbols.push({
       children: [],
       detail: `on ${table.join(".")}`,
       kind: "trigger",
@@ -345,69 +536,82 @@ const analyze = (source: string, completing = false): SchemaAnalysis => {
       range: span(outer),
       selection: span(nameNode!),
     });
-    analysis.declarations.push({
-      key: keyOf("pg_trigger", ...table, trigger),
-      kind: "trigger",
-      nameKey: trigger,
-      scope: keyOf(...table),
-      selection: span(nameNode!),
-      text: textOf(trigger),
+    const holder = names.holder(table[0], table[1], statement);
+    const lifetime = names.declare(holder.triggers, trigger, trigger, statement);
+    declared.push({
+      born: statement,
+      endedAt: () => lifetime.endedAt ?? holder.droppedAt,
+      fields: {
+        kind: "trigger",
+        nameKey: trigger,
+        selection: span(nameNode!),
+        text: textOf(trigger),
+      },
+      key: names.triggerKeyOf(holder, lifetime),
+      scope: names.tableScope(holder),
     });
-    analysis.references.push({
-      ...span(target),
-      key: keyOf(...table),
-      selection: span(relation.name),
-    });
-    const addColumnUse = (column: SourceNode) => {
-      analysis.references.push({ ...span(column), key: keyOf(...table, nameOf(column)) });
+    addTarget(references, target, statement, false);
+    const addUpdated = (column: SourceNode) => {
+      addColumnUse(references, column, statement, table, false);
     };
-    updated.forEach(addColumnUse);
+    updated.forEach(addUpdated);
     const resolved = new Set<SourceNode>([nameNode!, ...updated, target, executed]);
     for (const reference of descendants(node, "ColumnReference")) {
       const [qualifier, column, ...others] = identifiers(reference);
       if (column !== undefined && others.length === 0 && /^(?:old|new)$/.test(nameOf(qualifier!))) {
-        addColumnUse(column);
+        addUpdated(column);
         resolved.add(reference);
       }
     }
     // A transition table name declares a name that only the function body reads. An identifier
     // argument may name a column, as those of `tsvector_update_trigger` do.
     const afterTarget = direct.filter((child) => child.start > target.start);
-    for (const transition of afterTarget.slice(0, statement.referencing?.length ?? 0)) {
+    for (const transition of afterTarget.slice(0, value.referencing?.length ?? 0)) {
       resolved.add(transition);
     }
     report("trigger", identifiersIn(node, resolved));
-    addCalls(node);
+    addCalls(node, statement);
     const { name, schema } = qualified(executed);
-    calls.push({ name, schema, span: executed });
+    calls.push({ name, schema, span: executed, statement });
+  };
+  /** A use of the trigger `name` of the relation `table`. */
+  const addTriggerUse = (
+    uses: Use[],
+    node: SourceNode,
+    statement: number,
+    [namespace, table]: readonly [string, string],
+  ) => {
+    const holder = names.holder(namespace, table, statement);
+    const name = nameOf(node);
+    const found = holder.triggers.at(name, statement);
+    uses.push({
+      ...span(node),
+      key:
+        found === undefined
+          ? () => keyOf("pg_trigger", namespace, table, name)
+          : names.triggerKeyOf(holder, found),
+    });
   };
   /** The keys of the views the document creates. */
   const views = new Set<string>();
   /** The `COMMENT ON COLUMN` columns, sorted into references and occurrences once views are known. */
-  const commentColumns: { readonly column: SourceNode; readonly relation: string[] }[] = [];
+  const commentColumns: {
+    readonly column: SourceNode;
+    readonly relation: readonly [string, string];
+    readonly statement: number;
+  }[] = [];
   /**
    * The names of a `COMMENT ON` target (ADR 0029 Decision 1). Index, constraint, sequence and
    * schema names have no declaration and are not reported.
    */
-  const addComment = (outer: SourceNode, { target }: CommentOn) => {
+  const addComment = (outer: SourceNode, { target }: CommentOn, statement: number) => {
     const node = outer.children.find((child) => child.kind === outer.kind) ?? outer;
     const written = node.children.find((child) => child.kind === "QualifiedName");
-    /** References the relation of `target`; returns its key parts. */
-    const addRelation = (use: SourceSpan, relationName: SourceNode, schema: string | undefined) => {
-      const relation = [schema ?? defaultNamespace, nameOf(relationName)];
-      analysis.references.push({
-        ...span(use),
-        key: keyOf(...relation),
-        selection: span(relationName),
-      });
-      return relation;
-    };
     switch (target.kind) {
       case "TABLE":
       case "VIEW":
       case "MATERIALIZED VIEW": {
-        const { name, schema } = qualified(written!);
-        addRelation(written!, name, schema);
+        addTarget(references, written!, statement, false);
         break;
       }
       case "COLUMN": {
@@ -416,89 +620,383 @@ const analyze = (source: string, completing = false): SchemaAnalysis => {
         const column = parts.at(-1)!;
         const table = parts.at(-2)!;
         const schema = parts.at(-3);
-        const relation = addRelation(
+        const relation = [
+          schema === undefined ? defaultNamespace : nameOf(schema),
+          nameOf(table),
+        ] as const;
+        tableUse(
+          references,
           { end: table.end, start: (schema ?? table).start },
           table,
-          schema === undefined ? undefined : nameOf(schema),
+          names.tableKey(names.tables.at(keyOf(...relation), statement), ...relation),
         );
-        commentColumns.push({ column, relation });
+        commentColumns.push({ column, relation, statement });
         break;
       }
       case "CONSTRAINT":
       case "TRIGGER": {
-        const { name, schema } = qualified(written!);
-        const relation = addRelation(written!, name, schema);
+        const { name, namespace } = addTarget(references, written!, statement, false);
         if (target.kind === "TRIGGER") {
-          const trigger = identifiers(node)[0]!;
-          analysis.references.push({
-            ...span(trigger),
-            key: keyOf("pg_trigger", ...relation, nameOf(trigger)),
-          });
+          addTriggerUse(references, identifiers(node)[0]!, statement, [namespace, name]);
         }
         break;
       }
       case "TYPE": {
         const { name, schema } = qualified(written!);
-        typeUses.push({ context: "comment", name, schema, span: written! });
+        typeUses.push({ context: "comment", name, schema, span: written!, statement });
         break;
       }
       case "FUNCTION": {
         const { name, schema } = qualified(written!);
-        calls.push({ comment: true, name, schema, span: written! });
+        calls.push({ comment: true, name, schema, span: written!, statement });
         break;
       }
       case "EXTENSION":
-        addExtensionUse(target.name, identifiers(node)[0]!);
+        addExtensionUse(references, target.name, statement, identifiers(node)[0]!);
         break;
     }
   };
+
+  const declareTable = (found: TableName, selection: SourceSpan) => {
+    const { born, name, table } = found;
+    const text = textOf(name);
+    declared.push({
+      born,
+      endedAt: () => found.endedAt,
+      fields: {
+        kind: "table",
+        nameKey: name,
+        qualifiedText: `${textOf(table.namespace)}.${text}`,
+        selection,
+        text,
+      },
+      key: names.tableKey(found, table.namespace, name),
+      scope: () => keyOf(table.namespace),
+    });
+  };
+  const declareColumn = (table: Table, statement: number, node: SourceNode) => {
+    const first = identifiers(node)[0]!;
+    const name = nameOf(first);
+    declareColumnName(table, statement, name, span(first));
+    return name;
+  };
+  const declareColumnName = (
+    table: Table,
+    statement: number,
+    name: string,
+    selection: SourceSpan,
+  ) => {
+    const lifetime = names.declare(table.columns, name, name, statement);
+    declared.push({
+      born: statement,
+      endedAt: () => lifetime.endedAt ?? table.droppedAt,
+      fields: { kind: "column", nameKey: name, selection, text: textOf(name) },
+      key: names.columnKeyOf(table, lifetime),
+      scope: names.tableScope(table),
+    });
+  };
+  /** A `type`, `function` or `extension` declaration: a lifetime of `base` in `space`. */
+  const declareNamed = (
+    space: Space<Lifetime>,
+    base: string,
+    statement: number,
+    fields: Declared["fields"],
+    scope?: Key,
+  ) => {
+    const lifetime = names.declare(space, base, base, statement);
+    declared.push({
+      born: statement,
+      endedAt: () => lifetime.endedAt,
+      fields,
+      key: () => base + names.ended(lifetime.endedAt, lifetime.id),
+      ...(scope === undefined ? {} : { scope }),
+    });
+  };
+  /** The constraint expressions that no reference resolves, with the context their AST tag gives. */
+  const reportConstraints = (
+    constraints: readonly {
+      readonly node: SourceNode;
+      readonly value: { readonly _tag: string; readonly name?: string } | undefined;
+    }[],
+  ) => {
+    for (const constraint of constraints) {
+      const context = constraintContexts[constraint.value?._tag ?? ""];
+      if (context !== undefined) {
+        // The constraint label is the first direct identifier, and only a named constraint has one.
+        const label =
+          constraint.value?.name === undefined ? undefined : identifiers(constraint.node)[0];
+        report(
+          context,
+          identifiersIn(constraint.node, new Set(label === undefined ? [] : [label])),
+        );
+      }
+    }
+  };
+  const columnConstraints = (
+    definition: SourceNode,
+    value:
+      | { readonly constraints?: readonly { readonly _tag: string; readonly name?: string }[] }
+      | undefined,
+  ) =>
+    definition.children
+      .filter((child) => child.kind === "ColumnConstraint")
+      .map((child, order) => ({ node: child, value: value?.constraints?.[order] }));
+
+  /** Temporary tables, which no analysis declares; the value is `ON COMMIT DROP`. */
+  const temporaries = new Map<string, boolean>();
+  const temporary = (schema: string | undefined, name: string) =>
+    (schema === undefined || schema === "pg_temp") && temporaries.has(name);
+
+  /** The table that a statement changes: one of the document, else one of another document. */
+  const changed = (namespace: string, name: string) =>
+    names.tables.live(keyOf(namespace, name)) ??
+    (documentNames.relations.has(`${namespace}.${name}`)
+      ? undefined
+      : names.external(namespace, name));
+
+  /** `ALTER TABLE`: an action declares and outlines nothing in the Outline. */
+  const alterTable = (outer: SourceNode, value: AlterTable, statement: number) => {
+    const node = outer.children.find((child) => child.kind === outer.kind) ?? outer;
+    addCalls(node, statement);
+    const target = node.children.find((child) => child.kind === "QualifiedName")!;
+    const { name, namespace } = addTarget(occurrences, target, statement);
+    const table = [namespace, name] as const;
+    const { action } = value;
+    const applies = !failed.has(statement) && !temporary(value.schema, value.table);
+    const direct = identifiers(node);
+    switch (action._tag) {
+      case "RenameTable": {
+        const found = applies ? changed(namespace, name) : undefined;
+        if (found !== undefined && !names.tables.live(keyOf(namespace, action.target))) {
+          declareTable(names.rename(found, action.target, statement), span(direct.at(-1)!));
+        }
+        return;
+      }
+      case "AddColumn": {
+        const found = applies ? changed(namespace, name) : undefined;
+        const definition = node.children.find((child) => child.kind === "ColumnDefinition")!;
+        if (found !== undefined && !found.table.columns.live(action.column.name)) {
+          declareColumn(found.table, statement, definition);
+        }
+        reportConstraints(columnConstraints(definition, action.column));
+        addReferences(node, statement);
+        return;
+      }
+      case "DropColumn":
+      case "RenameColumn": {
+        const column = direct[0]!;
+        addColumnUse(occurrences, column, statement, table, false);
+        const found = applies ? changed(namespace, name) : undefined;
+        if (found === undefined) {
+          return;
+        }
+        const lifetime = found.table.columns.live(nameOf(column));
+        if (action._tag === "RenameColumn" && found.table.columns.live(action.target)) {
+          return;
+        }
+        if (lifetime !== undefined) {
+          names.end(lifetime, statement);
+        }
+        if (action._tag === "RenameColumn") {
+          declareColumnName(found.table, statement, action.target, span(direct[1]!));
+        }
+        return;
+      }
+      case "DropConstraint":
+      case "RenameConstraint": {
+        return;
+      }
+      case "AddConstraint": {
+        const constraint = node.children.find((child) => child.kind === "TableConstraint")!;
+        reportConstraints([{ node: constraint, value: action.constraint }]);
+        for (const list of descendants(constraint, "ConstraintColumns")) {
+          for (const column of identifiers(list)) {
+            addColumnUse(occurrences, column, statement, table);
+          }
+        }
+        addReferences(node, statement);
+        return;
+      }
+      default: {
+        // `ALTER COLUMN column …`: the column is the first direct identifier.
+        const column = direct[0]!;
+        const completes = action._tag === "SetDefault";
+        addColumnUse(occurrences, column, statement, table, completes);
+        const context =
+          action._tag === "SetExpression"
+            ? "generated"
+            : action._tag === "SetDefault" || action._tag === "AlterColumnType"
+              ? "default"
+              : undefined;
+        if (context !== undefined) {
+          report(context, identifiersIn(node, new Set([target, column])));
+        }
+      }
+    }
+  };
+
+  const dropTables = (node: SourceNode, value: DropTable, statement: number) => {
+    const targets = node.children.filter((child) => child.kind === "QualifiedName");
+    for (const [order, item] of value.tables.entries()) {
+      if (temporary(item.schema, item.name)) {
+        if (!failed.has(statement)) {
+          temporaries.delete(item.name);
+        }
+        continue;
+      }
+      const { name, namespace } = addTarget(occurrences, targets[order]!, statement, false);
+      const found = failed.has(statement) ? undefined : changed(namespace, name);
+      if (found !== undefined) {
+        names.drop(found, statement);
+      }
+    }
+  };
+
+  /** The overloads each function name has, so that dropping the last one ends it. */
+  const overloads = new Map<string, number>();
+  const dropFunctions = (node: SourceNode, statement: number) => {
+    for (const written of node.children.filter((child) => child.kind === "QualifiedName")) {
+      const [namespace, name] = relationOf(written);
+      const base = functionKeyOf(namespace, name);
+      tableUse(
+        occurrences,
+        written,
+        qualified(written).name,
+        names.namedKey(names.functions, base, statement),
+      );
+      const found = names.functions.live(base);
+      if (found !== undefined && !failed.has(statement)) {
+        const left = (overloads.get(base) ?? 1) - 1;
+        overloads.set(base, left);
+        if (left <= 0) {
+          names.end(found, statement);
+        }
+      }
+    }
+  };
+
+  /** The statements that declare and outline nothing; returns whether `outer` is one. */
+  const other = (outer: SourceNode, value: Statement, statement: number): boolean => {
+    const node = outer.children.find((child) => child.kind === outer.kind) ?? outer;
+    const applies = !failed.has(statement);
+    switch (value._tag) {
+      case "CreateTemporaryTable": {
+        if (applies) {
+          temporaries.set(value.table.name, value.onCommitDrop === true);
+        }
+        return true;
+      }
+      case "Commit": {
+        for (const [name, onCommitDrop] of temporaries) {
+          if (onCommitDrop) {
+            temporaries.delete(name);
+          }
+        }
+        return true;
+      }
+      case "AlterTable": {
+        alterTable(outer, value, statement);
+        return true;
+      }
+      case "DropTable": {
+        dropTables(node, value, statement);
+        return true;
+      }
+      case "DropView": {
+        if (applies) {
+          const [namespace, name] = relationOf(
+            node.children.find((child) => child.kind === "QualifiedName")!,
+          );
+          names.dropHolder(namespace, name, statement);
+        }
+        return true;
+      }
+      case "DropTrigger": {
+        const target = node.children.find((child) => child.kind === "QualifiedName")!;
+        const { name, namespace } = addTarget(occurrences, target, statement, false);
+        const trigger = identifiers(node)[0]!;
+        addTriggerUse(occurrences, trigger, statement, [namespace, name]);
+        const found = names.holder(namespace, name, statement).triggers.live(nameOf(trigger));
+        if (found !== undefined && applies) {
+          names.end(found, statement);
+        }
+        return true;
+      }
+      case "DropFunction": {
+        dropFunctions(node, statement);
+        return true;
+      }
+      case "AlterExtensionUpdate":
+      case "DropExtension": {
+        addExtensionUse(occurrences, value.name, statement, identifiers(node)[0]!);
+        const found = names.extensions.live(extensionKeyOf(value.name));
+        if (value._tag === "DropExtension" && found !== undefined && applies) {
+          names.end(found, statement);
+        }
+        return true;
+      }
+      case "AlterTypeAddValue":
+      case "AlterTypeRename":
+      case "AlterTypeRenameValue":
+      case "DropType": {
+        // Labels are data.
+        const target = node.children.find((child) => child.kind === "QualifiedName")!;
+        const { name, schema } = qualified(target);
+        const namespace = schema ?? defaultNamespace;
+        const base = typeKeyOf(namespace, nameOf(name));
+        const known = names.types.at(base, statement);
+        typeUses.push({
+          ...(known === undefined ? {} : { bound: names.namedKey(names.types, base, statement) }),
+          context: "type",
+          name,
+          schema,
+          span: target,
+          statement,
+        });
+        const found = names.types.live(base);
+        if (!applies || (value._tag !== "AlterTypeRename" && value._tag !== "DropType")) {
+          return true;
+        }
+        if (found !== undefined) {
+          names.end(found, statement);
+        }
+        if (value._tag === "AlterTypeRename") {
+          const renamed = identifiers(node)[0]!;
+          declareNamed(
+            names.types,
+            typeKeyOf(namespace, value.target),
+            statement,
+            {
+              kind: "type",
+              nameKey: value.target,
+              selection: span(renamed),
+              text: textOf(value.target),
+            },
+            () => keyOf(namespace),
+          );
+        }
+        return true;
+      }
+      default: {
+        return false;
+      }
+    }
+  };
+
   for (const [position, outer] of parsed.success.sourceMap.entries()) {
-    addTypes(outer, outer.kind === "CommentOn" ? "comment" : "type");
+    const statementValue = statements[position]!;
+    addTypes(outer, outer.kind === "CommentOn" ? "comment" : "type", position);
     if (outer.kind === "CommentOn") {
       // The statement declares and outlines nothing. Completion in its targets is not offered.
       if (!completing) {
-        addComment(outer, parsed.success.value[position] as CommentOn);
+        addComment(outer, statementValue as CommentOn, position);
       }
-      continue;
-    }
-    if (outer.kind === "AlterTable") {
-      // An out-of-line action declares and outlines nothing. Its foreign key still references, and
-      // the altered table and columns are occurrences (ADR 0018 Decision 2), so rename edits them.
-      const node = outer.children.find((child) => child.kind === outer.kind) ?? outer;
-      addCalls(node);
-      const target = node.children.find((child) => child.kind === "QualifiedName")!;
-      const { name, schema } = qualified(target);
-      const table = [schema ?? defaultNamespace, nameOf(name)];
-      analysis.occurrences.push({ ...span(target), key: keyOf(...table), selection: span(name) });
-      const statement = parsed.success.value[position] as {
-        readonly action: {
-          readonly constraint?: { readonly _tag: string; readonly name?: string };
-        };
-      };
-      const constraint = node.children.find((child) => child.kind === "TableConstraint");
-      if (constraint === undefined) {
-        // `ALTER COLUMN column SET DEFAULT expression`: the column is the first direct identifier.
-        const column = identifiers(node)[0]!;
-        analysis.occurrences.push({ ...span(column), key: keyOf(...table, nameOf(column)) });
-        report("default", identifiersIn(node, new Set([target, column])));
-      } else {
-        const value = statement.action.constraint;
-        const context = constraintContexts[value?._tag ?? ""];
-        if (context !== undefined) {
-          const label = value?.name === undefined ? undefined : identifiers(constraint)[0];
-          report(context, identifiersIn(constraint, new Set(label === undefined ? [] : [label])));
-        }
-        for (const list of descendants(constraint, "ConstraintColumns")) {
-          for (const column of identifiers(list)) {
-            analysis.occurrences.push({ ...span(column), key: keyOf(...table, nameOf(column)) });
-          }
-        }
-      }
-      addReferences(node);
       continue;
     }
     if (outer.kind === "AlterSequence") {
-      if (completing) {
+      // `OWNED BY NONE`, a rename and options reference no table.
+      const { owner: written } = parsed.success.value[position] as { readonly owner?: unknown };
+      if (completing || typeof written !== "object") {
         continue;
       }
       // The owner table and column are references, as a foreign key's. The statement declares and
@@ -508,29 +1006,27 @@ const analyze = (source: string, completing = false): SchemaAnalysis => {
       const column = owner.at(-1)!;
       const table = owner.at(-2)!;
       const schema = owner.length > 2 ? owner.at(-3) : undefined;
-      const key = [schema === undefined ? defaultNamespace : nameOf(schema), nameOf(table)];
-      analysis.references.push({
-        end: table.end,
-        key: keyOf(...key),
-        selection: span(table),
-        start: (schema ?? table).start,
-      });
-      analysis.references.push({ ...span(column), key: keyOf(...key, nameOf(column)) });
-      continue;
-    }
-    if (outer.kind === "AlterTypeAddValue") {
-      // The statement declares and outlines nothing; its labels are data.
-      const node = outer.children.find((child) => child.kind === outer.kind) ?? outer;
-      const target = node.children.find((child) => child.kind === "QualifiedName")!;
-      const { name, schema } = qualified(target);
-      typeUses.push({ context: "type", name, schema, span: target });
+      const relation = [
+        schema === undefined ? defaultNamespace : nameOf(schema),
+        nameOf(table),
+      ] as const;
+      tableUse(
+        references,
+        { end: table.end, start: (schema ?? table).start },
+        table,
+        names.tableKey(names.tables.at(keyOf(...relation), position), ...relation),
+      );
+      addColumnUse(references, column, position, relation, false);
       continue;
     }
     if (outer.kind === "CreateTrigger") {
       // Completion inside trigger statements is not offered, so none of their names is a site.
       if (!completing) {
-        addTrigger(outer, parsed.success.value[position] as CreateTrigger);
+        addTrigger(outer, statementValue as CreateTrigger, position);
       }
+      continue;
+    }
+    if (other(outer, statementValue, position)) {
       continue;
     }
     const kind = kinds[outer.kind];
@@ -567,11 +1063,10 @@ const analyze = (source: string, completing = false): SchemaAnalysis => {
       selection: span(nameNode),
       ...(detail === undefined ? {} : { detail }),
     };
-    analysis.symbols.push(symbol);
+    symbols.push(symbol);
     if (kind === "extension") {
       // No `nameKey` (the server fixes the name) and no completion `kind`.
-      analysis.declarations.push({
-        key: extensionKeyOf(symbol.name),
+      declareNamed(names.extensions, extensionKeyOf(symbol.name), position, {
         selection: symbol.selection,
       });
       continue;
@@ -579,21 +1074,28 @@ const analyze = (source: string, completing = false): SchemaAnalysis => {
     if (kind === "type") {
       // Labels are data: they declare nothing.
       const namespace = written ?? defaultNamespace;
-      analysis.declarations.push({
-        key: typeKeyOf(namespace, symbol.name),
-        kind: "type",
-        nameKey: symbol.name,
-        scope: keyOf(namespace),
-        selection: symbol.selection,
-        text: textOf(symbol.name),
-      });
+      declareNamed(
+        names.types,
+        typeKeyOf(namespace, symbol.name),
+        position,
+        {
+          kind: "type",
+          nameKey: symbol.name,
+          selection: symbol.selection,
+          text: textOf(symbol.name),
+        },
+        () => keyOf(namespace),
+      );
       continue;
     }
-    addCalls(node);
+    addCalls(node, position);
     if (outer.kind === "CreateFunction" || outer.kind === "DeclareExternalFunction") {
       // Overloads share one key, so a call has every overload as its definition.
-      analysis.declarations.push({
-        key: functionKeyOf(written ?? defaultNamespace, symbol.name),
+      const base = functionKeyOf(written ?? defaultNamespace, symbol.name);
+      if (!failed.has(position)) {
+        overloads.set(base, (names.functions.live(base) ? (overloads.get(base) ?? 0) : 0) + 1);
+      }
+      declareNamed(names.functions, base, position, {
         kind: "function",
         selection: symbol.selection,
         text: textOf(symbol.name),
@@ -603,7 +1105,7 @@ const analyze = (source: string, completing = false): SchemaAnalysis => {
       views.add(keyOf(written ?? defaultNamespace, symbol.name));
       // FROM tables are references; their names stay unresolved too, so rename still refuses them.
       if (!completing) {
-        addRelations(node, parsed.success.value[position]);
+        addRelations(node, parsed.success.value[position], position);
       }
       report("view", identifiersIn(node, new Set([target!])));
       for (const column of identifiers(node)) {
@@ -618,53 +1120,34 @@ const analyze = (source: string, completing = false): SchemaAnalysis => {
     }
     if (outer.kind === "CreateIndex") {
       // The target and bare index columns are occurrences, never references (ADR 0018 Decision 2).
-      const { name, schema } = qualified(target!);
-      const table = [schema ?? defaultNamespace, nameOf(name)];
-      analysis.occurrences.push({ ...span(target!), key: keyOf(...table), selection: span(name) });
+      const { name, namespace } = addTarget(occurrences, target!, position);
       // Everything but the index name, the target and the bare column terms: expressions and WHERE.
       const bare = [...descendants(node, "IndexColumn")];
-      const used = addIndexUses(node, parsed.success.value[position] as CreateIndex);
+      const used = addIndexUses(node, statementValue as CreateIndex, position);
       report("index", identifiersIn(node, new Set([target!, nameNode, ...bare, ...used])));
       for (const term of bare) {
-        const column = identifiers(term)[0]!;
-        analysis.occurrences.push({ ...span(column), key: keyOf(...table, nameOf(column)) });
+        addColumnUse(occurrences, identifiers(term)[0]!, position, [namespace, name]);
       }
     }
     if (outer.kind !== "CreateTable" && outer.kind !== "DeclareExternalTable") {
       continue;
     }
     const namespace = written ?? defaultNamespace;
-    const tableKey = keyOf(namespace, symbol.name);
-    const tableText = textOf(symbol.name);
-    analysis.declarations.push({
-      key: tableKey,
-      kind: "table",
-      nameKey: symbol.name,
-      qualifiedText: `${textOf(namespace)}.${tableText}`,
-      scope: keyOf(namespace),
-      selection: symbol.selection,
-      text: tableText,
-    });
+    const found = names.create(namespace, symbol.name, position);
+    declareTable(found, symbol.selection);
     const addColumn = (column: SourceNode) => {
-      const first = identifiers(column)[0]!;
-      const name = nameOf(first);
-      const selection = span(first);
-      symbol.children.push({ children: [], kind: "column", name, range: span(column), selection });
-      analysis.declarations.push({
-        key: keyOf(namespace, symbol.name, name),
+      const name = declareColumn(found.table, position, column);
+      symbol.children.push({
+        children: [],
         kind: "column",
-        nameKey: name,
-        scope: tableKey,
-        selection,
-        text: textOf(name),
+        name,
+        range: span(column),
+        selection: span(identifiers(column)[0]!),
       });
     };
     const addKeyColumns = (list: SourceNode) => {
       for (const column of identifiers(list)) {
-        analysis.occurrences.push({
-          ...span(column),
-          key: keyOf(namespace, symbol.name, nameOf(column)),
-        });
+        addColumnUse(occurrences, column, position, [namespace, symbol.name]);
       }
     };
     if (outer.kind === "DeclareExternalTable") {
@@ -681,57 +1164,44 @@ const analyze = (source: string, completing = false): SchemaAnalysis => {
       addColumn(column);
     }
     // A constraint's context comes from its AST `_tag`, matched to its node in order.
-    const statement = parsed.success.value[position] as {
+    const created = parsed.success.value[position] as {
       readonly elements: readonly {
         readonly _tag: string;
         readonly constraints?: readonly { readonly _tag: string; readonly name?: string }[];
         readonly name?: string;
       }[];
     };
-    for (const [order, element] of [...elementNodes(node)].entries()) {
-      const value = statement.elements[order];
-      const constraints =
-        element.kind === "TableConstraint"
+    reportConstraints(
+      [...elementNodes(node)].flatMap((element, order) => {
+        const value = created.elements[order];
+        return element.kind === "TableConstraint"
           ? [{ node: element, value }]
-          : element.children
-              .filter((child) => child.kind === "ColumnConstraint")
-              .map((child, index) => ({ node: child, value: value?.constraints?.[index] }));
-      for (const constraint of constraints) {
-        const context = constraintContexts[constraint.value?._tag ?? ""];
-        if (context !== undefined) {
-          // The constraint label is the first direct identifier, and only a named constraint has one.
-          const label =
-            constraint.value?.name === undefined ? undefined : identifiers(constraint.node)[0];
-          report(
-            context,
-            identifiersIn(constraint.node, new Set(label === undefined ? [] : [label])),
-          );
-        }
-      }
-    }
+          : columnConstraints(element, value);
+      }),
+    );
     for (const list of descendants(node, "ConstraintColumns")) {
       addKeyColumns(list);
     }
-    addReferences(node);
+    addReferences(node, position);
   }
   // A view column has no declaration, so it is only a rename site. A relation that no view of the
   // document names is read as a table, which another document may declare.
-  for (const { column, relation } of commentColumns) {
-    const uses = views.has(keyOf(...relation)) ? analysis.occurrences : analysis.references;
-    uses.push({ ...span(column), key: keyOf(...relation, nameOf(column)) });
+  for (const { column, relation, statement } of commentColumns) {
+    const uses = views.has(keyOf(...relation)) ? occurrences : references;
+    addColumnUse(uses, column, statement, relation, false);
   }
   // A call refers to a function the document declares, else to the extension that provides its
   // name. A built-in name never reaches an extension unless qualified (ADR 0026 Decision 3).
-  const declared = new Set(analysis.declarations.map((declaration) => declaration.key));
   for (const call of calls) {
     const called = nameOf(call.name);
     const key = functionKeyOf(call.schema ?? defaultNamespace, called);
-    if (declared.has(key)) {
-      analysis.references.push({
-        ...span(call.span),
-        key,
-        selection: span(call.name),
-      });
+    if (names.functions.at(key, call.statement)) {
+      tableUse(
+        references,
+        call.span,
+        call.name,
+        names.namedKey(names.functions, key, call.statement),
+      );
     } else if (call.comment) {
       report("comment", [call.name]);
     } else if (
@@ -740,23 +1210,42 @@ const analyze = (source: string, completing = false): SchemaAnalysis => {
     ) {
       const providers = extensionFunctions(called).map(({ extension }) => extension.name);
       const provider =
-        providers.find((extension) => declared.has(extensionKeyOf(extension))) ?? providers[0];
+        providers.find((extension) => names.extensions.has(extensionKeyOf(extension))) ??
+        providers[0];
       if (provider !== undefined) {
-        addExtensionUse(provider, call.span, call.name);
+        addExtensionUse(references, provider, call.statement, call.span, call.name);
       }
     }
   }
   // Completion in type positions is not offered, so no type name is a site.
   for (const use of completing ? [] : typeUses) {
-    const key = typeKeyOf(use.schema ?? defaultNamespace, nameOf(use.name));
-    if (declared.has(key)) {
-      analysis.references.push({ ...span(use.span), key, selection: span(use.name) });
+    const base = typeKeyOf(use.schema ?? defaultNamespace, nameOf(use.name));
+    if (use.bound !== undefined || names.types.at(base, use.statement)) {
+      tableUse(
+        references,
+        use.span,
+        use.name,
+        use.bound ?? names.namedKey(names.types, base, use.statement),
+      );
     } else {
       report(use.context, [use.name]);
     }
   }
-  return trimmed(analysis);
+  // In a script that drops or renames, a table rename must not take the name of another relation.
+  if (statements.some(changes)) {
+    for (const [index, { name, schema }] of otherRelations(statements).entries()) {
+      reserved.push({
+        key: keyOf(schema, name) + names.suffix(-index - 1),
+        nameKey: name,
+        scope: keyOf(schema),
+        selection: { end: 0, start: 0 },
+      });
+    }
+  }
+  return result();
 };
+
+const analyze = (source: string): SchemaAnalysis => walk(source).analysis;
 
 /** The server truncates names longer than this many UTF-8 bytes. */
 const maxNameBytes = 63;
@@ -829,7 +1318,97 @@ const boundaries = (source: string, end: number) => {
   return found;
 };
 
-/** Completes the statement with a placeholder name and reads the site `analyze` reports for it. */
+/** The completed statement in its document: `source` offsets of `text` are `original(offset)`. */
+interface Probe {
+  /** Where the probed statement starts in `text`. */
+  readonly boundary: number;
+  /** The `source` offsets of a span of `text` that is in `source`. */
+  readonly original: (span: SourceSpan) => SourceSpan | undefined;
+}
+
+/** The completion that the site at the placeholder of `probe` gives. */
+const completionAt = (
+  walked: ReturnType<typeof walk>,
+  probe: Probe,
+  head: number,
+): Omit<SchemaCompletion, "span"> | undefined => {
+  const start = probe.boundary + head;
+  const found = walked.sites.find(
+    (item) => item.start === start && item.end === start + placeholder.length,
+  );
+  if (found === undefined) {
+    return undefined;
+  }
+  // Every reference resolves at its statement (ADR 0036 Decision 3).
+  const visible = walked.declared.filter((item) => {
+    const end = item.endedAt();
+    return item.born <= found.statement && (end === undefined || end > found.statement);
+  });
+  return {
+    declarations: visible.flatMap((item) => {
+      const selection = probe.original(item.fields.selection);
+      if (selection === undefined) {
+        return [];
+      }
+      // An earlier lifetime shares the candidate of a later one of the same name.
+      const later =
+        item.endedAt() === undefined
+          ? undefined
+          : walked.declared.find(
+              (other) =>
+                other.endedAt() === undefined &&
+                other.fields.kind === item.fields.kind &&
+                other.fields.nameKey === item.fields.nameKey &&
+                other.scope?.() === item.scope?.(),
+            );
+      return [{ ...declaration(item, (later ?? item).key()), selection }];
+    }),
+    expected: found.expected,
+    // A table written without a qualifier may name a table of any schema.
+    ...(found.qualify ? { qualify: true } : {}),
+    scope: found.scope(),
+  };
+};
+
+/**
+ * The completion with the statements around the probed one, which ALTER and DROP make relevant;
+ * `undefined` when they do not parse.
+ */
+const inDocument = (
+  source: string,
+  offset: number,
+  boundary: number,
+  head: string,
+  tail: string,
+) => {
+  const repaired = head + placeholder + tail + (tail.endsWith(";") ? "" : ";");
+  const next = source.indexOf(";", offset);
+  const rest = next === -1 ? source.length : next + 1;
+  for (const after of [source.slice(rest), ""]) {
+    const text = source.slice(0, boundary) + repaired + after;
+    const walked = walk(text, true, boundary + head.length);
+    if (walked.parseFailure !== undefined) {
+      continue;
+    }
+    const resumed = boundary + repaired.length;
+    return completionAt(
+      walked,
+      {
+        boundary,
+        original: ({ end, start }) =>
+          end <= boundary + head.length
+            ? { end, start }
+            : start >= resumed
+              ? { end: end - resumed + rest, start: start - resumed + rest }
+              : undefined,
+      },
+      head.length,
+    );
+  }
+  return undefined;
+};
+
+/** Completes the statement with a placeholder name and reads the site the walk reports for it. */
 const complete = (source: string, offset: number): SchemaCompletion | undefined => {
   if (!Number.isInteger(offset) || offset < 0 || offset > source.length) {
     return undefined;
@@ -842,7 +1421,6 @@ const complete = (source: string, offset: number): SchemaCompletion | undefined 
   const tails = source[previous] === "(" || source[previous] === "," ? listTails : wordTails;
   for (const boundary of boundaries(source, start)) {
     const head = source.slice(boundary, start);
-    const end = head.length + placeholder.length;
     let failedBefore = false;
     for (const tail of tails) {
       // No tail repairs a failure before the placeholder, except that an unfinished
@@ -850,38 +1428,28 @@ const complete = (source: string, offset: number): SchemaCompletion | undefined 
       if (failedBefore && tail !== setDefaultTail) {
         continue;
       }
-      const analysis = analyze(head + placeholder + tail, true);
-      const [failure] = analysis.diagnostics;
-      if (failure !== undefined) {
-        failedBefore ||= failure.start < head.length;
+      const walked = walk(head + placeholder + tail, true, head.length);
+      if (walked.parseFailure !== undefined) {
+        failedBefore ||= walked.parseFailure < head.length;
         continue;
       }
-      const site = [...analysis.references, ...(analysis.occurrences ?? [])].find((reference) => {
-        const named = nameSpan(reference);
-        return named.start === head.length && named.end === end;
-      });
-      if (site === undefined) {
+      const alone = completionAt(
+        walked,
+        {
+          boundary: 0,
+          original: ({ end, start }) =>
+            end <= head.length ? { end: end + boundary, start: start + boundary } : undefined,
+        },
+        head.length,
+      );
+      if (alone === undefined) {
         continue;
       }
-      const parts = JSON.parse(site.key) as string[];
-      // Keys are `[schema, table]` or `[schema, table, column]`.
-      const expected = parts.length === 3 ? "column" : "table";
-      return {
-        declarations: analysis.declarations
-          .filter((declaration) => declaration.selection.end <= head.length)
-          .map((declaration) => ({
-            ...declaration,
-            selection: {
-              end: declaration.selection.end + boundary,
-              start: declaration.selection.start + boundary,
-            },
-          })),
-        expected,
-        // A table written without a qualifier may name a table of any schema.
-        ...(expected === "table" && site.start === head.length ? { qualify: true } : {}),
-        scope: JSON.stringify(parts.slice(0, -1)),
-        span: { end: offset, start },
-      };
+      // Without ALTER or DROP, the analyses of the documents hold all that resolves here.
+      const found = /\b(?:ALTER|DROP)\b/i.test(source)
+        ? (inDocument(source, offset, boundary, head, tail) ?? alone)
+        : alone;
+      return { ...found, span: { end: offset, start } };
     }
   }
   return undefined;

@@ -149,6 +149,25 @@ export type {
   StatementMembers,
   StatementOf,
 } from "./schema.ts";
+export type {
+  AlterTableAddColumn,
+  AlterTableRename,
+  AlterTableStatement,
+} from "./codecs/alter-table.ts";
+export type { DataStatement, Insert, Select, Update } from "./codecs/data-statements.ts";
+export type {
+  DropIndex,
+  DropStatement,
+  DropTable,
+  DropTrigger,
+  DropView,
+} from "./codecs/drop-statement.ts";
+export type {
+  Begin,
+  Commit,
+  PragmaForeignKeys,
+  SessionStatement,
+} from "./codecs/session-statements.ts";
 export {
   encodeMigration,
   lowerMigration,
@@ -176,14 +195,19 @@ export {
   toDatabaseSchema,
 } from "./database.ts";
 export type {
+  SqliteAppliedStatement,
+  SqliteDeclaration,
   SqliteModel,
   SqliteModelObject,
   SqliteModelProfile,
   SqliteModelStatement,
+  SqliteStatementRule,
 } from "./database.ts";
 export type { SqliteProfileGrammar } from "./profile-codecs.ts";
 
 export { dialect } from "./dialect.ts";
+export { sqliteStatementEditor } from "./edit-statements.ts";
+export type { EditableGrammar } from "./edit-statements.ts";
 export { languageService } from "./language-service.ts";
 
 export { queryGrammar, sqlQuery } from "./query.ts";

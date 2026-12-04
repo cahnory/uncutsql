@@ -1,0 +1,12 @@
+CREATE TABLE t (a INTEGER, b INTEGER);
+CREATE INDEX i ON t (a);
+BEGIN;
+SELECT error('drop_if_empty: main.t.b contains data') FROM main.t WHERE b IS NOT NULL LIMIT 1;
+DROP INDEX main.i;
+CREATE TEMPORARY TABLE "__uncutsql_copy_1" AS SELECT a FROM main.t;
+DROP TABLE main.t;
+CREATE TABLE main.t (a BIGINT, CHECK (a > 0));
+INSERT INTO main.t (a) SELECT CAST(a AS BIGINT) FROM temp."__uncutsql_copy_1";
+DROP TABLE temp."__uncutsql_copy_1";
+CREATE INDEX i ON main.t (a);
+COMMIT;

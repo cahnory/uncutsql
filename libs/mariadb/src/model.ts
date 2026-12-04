@@ -2,10 +2,15 @@ import { tableKey } from "@uncutsql/core";
 import type { DatabaseColumn, DatabaseTable } from "@uncutsql/core";
 import { mysqlModel } from "@uncutsql/mysql";
 import type {
+  AddedNameContext,
+  AddedNames,
   ConstraintNameScope,
+  DerivedNameContext,
+  DerivedNames,
   ImpliedIndexType,
   ModelProfile,
   MysqlModel,
+  RenameRule,
   UsableKeyPart,
 } from "@uncutsql/mysql";
 
@@ -133,12 +138,76 @@ export const mariadbImpliedIndexType: ImpliedIndexType = (index, column) => {
   return known && total > maxBtreeKeyBytes ? "HASH" : undefined;
 };
 
+/** P14: `RENAME TABLE` keeps every constraint name. */
+export const mariadbRenameRule: RenameRule = (name) => name;
+
+/** `CONSTRAINT_<n>`: a table-level `CHECK` that declares no name. */
+export const checkName = (n: number): string => `CONSTRAINT_${n}`;
+
+/** A column's `CHECK` takes its name; a table's, the lowest free `CONSTRAINT_<n>`. */
+const derivedCheck = ({ column, taken }: Pick<DerivedNameContext, "column" | "taken">): string => {
+  if (column !== undefined) {
+    return column;
+  }
+  let n = 1;
+  while (taken(checkName(n))) {
+    n += 1;
+  }
+  return checkName(n);
+};
+
+/**
+ * P12 and P13: a column-level `CHECK` is named after its column, a table-level one
+ * `CONSTRAINT_<n>` with the lowest number free in the table. A foreign key takes its
+ * `index_name`, else `1`, `2`, … counting only the table's foreign keys with neither.
+ */
+export const mariadbDerivedNames: DerivedNames = Object.freeze({
+  check: derivedCheck,
+  foreignKey: ({ constraint, previous }: DerivedNameContext) => {
+    const index = constraint.properties["index"];
+    if (typeof index === "string") {
+      return index;
+    }
+    const numbered = previous.filter(
+      (item) =>
+        item.kind === "ForeignKey" &&
+        item.derived &&
+        typeof item.constraint.properties["index"] !== "string",
+    );
+    return String(numbered.length + 1);
+  },
+});
+
+/**
+ * The names `ALTER TABLE` gives (S6-5 probes): checks as in `CREATE TABLE`, the names the
+ * statement drops being free again; a foreign key its `index_name`, else the number after the
+ * highest numeric foreign-key name of the table, those the statement drops included.
+ */
+export const mariadbAddedNames: AddedNames = Object.freeze({
+  check: derivedCheck,
+  foreignKey: ({ constraint, dropped, previous }: AddedNameContext) => {
+    const index = constraint.properties["index"];
+    if (typeof index === "string") {
+      return index;
+    }
+    const names = previous.flatMap((item) => (item.kind === "ForeignKey" ? [item.name] : []));
+    const numbers = [...names, ...dropped].filter((name) => /^[1-9]\d*$/.test(name)).map(Number);
+    return String(Math.max(0, ...numbers) + 1);
+  },
+});
+
 /** MariaDB 12.3.4's model profile. */
 export const mariadbModelProfile: ModelProfile = Object.freeze({
+  addedNames: mariadbAddedNames,
   charsets: mariadbCharsets,
+  columnChecks: "attribute",
   constraintNameScope: mariadbConstraintNameScope,
+  derivedNames: mariadbDerivedNames,
+  dropListOrder: "childrenFirst",
+  foreignKeyReplacement: "accepted",
   impliedIndexType: mariadbImpliedIndexType,
   indexTypes: Object.freeze(["HASH" as const]),
+  renameRule: mariadbRenameRule,
   subsetName: "MariaDB",
   usableKeyPart: mariadbUsableKeyPart,
 });
@@ -150,6 +219,12 @@ const model: MysqlModel = mysqlModel(mariadbModelProfile);
  * table, per-table constraint names and `DESC`-covering key parts.
  */
 export const toDatabaseSchema: MysqlModel["toDatabaseSchema"] = model.toDatabaseSchema;
+
+/**
+ * MariaDB's normal form (ADR 0036 Decision 5): MySQL's, with MariaDB's derived names and
+ * key-part rule.
+ */
+export const normalizeSchema: MysqlModel["normalizeSchema"] = model.normalizeSchema;
 
 /** Writes a model back as MariaDB statements, under the same profile. */
 export const fromDatabaseSchema: MysqlModel["fromDatabaseSchema"] = model.fromDatabaseSchema;

@@ -526,11 +526,23 @@ const assignment = (
   return (statement) => {
     switch (statement._tag) {
       case "CreateSchema":
+      case "DropSchema":
+      // Session statements and temporary tables are never in an extracted schema.
+      case "Begin":
+      case "Commit":
+      case "CreateTemporaryTable":
+      case "Insert":
+      case "LockTable":
         return category("0-schemas");
       case "CreateExtension":
+      case "AlterExtensionUpdate":
+      case "DropExtension":
         return category("1-extensions");
       case "CreateEnumType":
       case "AlterTypeAddValue":
+      case "AlterTypeRename":
+      case "AlterTypeRenameValue":
+      case "DropType":
         return category("2-types");
       case "DeclareExternalExtension":
       case "DeclareExternalFunction":
@@ -546,11 +558,25 @@ const assignment = (
       case "CreateIndex":
       case "AlterTable":
         return table(statement.table, statement.schema);
+      case "DropTable":
+        return table(statement.tables[0]!.name, statement.tables[0]!.schema);
       case "AlterSequence":
-        return table(statement.owner.table, statement.owner.schema);
+        return statement.owner === "NONE"
+          ? category("4-sequences")
+          : table(statement.owner.table, statement.owner.schema);
+      case "AlterSequenceOptions":
+      case "AlterSequenceRename":
+      case "DropSequence":
+        return category("4-sequences");
+      case "DropFunction":
+        return category("5-functions");
       case "CreateView":
+      case "DropView":
         return category("7-views");
+      case "DropIndex":
+        return indexes.get(key(statement.name, statement.schema))!;
       case "CreateTrigger":
+      case "DropTrigger":
         return relation(statement.table, statement.schema);
       case "CommentOn": {
         const target = statement.target;

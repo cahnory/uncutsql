@@ -6,23 +6,35 @@ import type { Codec, Cursor, ParseError } from "@uncutsql/codec";
 import { scanWord } from "../lexer/identifier.ts";
 import { trivia } from "../lexer/trivia.ts";
 import {
+  closeParen,
   comma,
   decodeQualifiedName,
+  decodeSequenceOption,
   encodeQualifiedName,
+  encodeSequenceOption,
   finish,
   need,
+  openParen,
   peek,
   phrase,
   reader,
+  rejectedSequenceOptions,
+  sequenceOptionGroup,
   take,
   unsupported,
 } from "./create-table/clauses.ts";
 import type { Reader } from "./create-table/clauses.ts";
-import type { TableConstraint } from "./create-table/types.ts";
+import type {
+  ColumnDefinition,
+  IdentityColumnConstraint,
+  SequenceOption,
+  TableConstraint,
+} from "./create-table/types.ts";
 import { encodeError, rejectAt } from "./expression/members.ts";
 import type { Expression } from "./expression/types.ts";
 import { keyword, operator } from "./lexical.ts";
 import type { PostgresNames } from "./lexical.ts";
+import type { TypeName } from "./type-name.ts";
 
 /** The one action of an `ALTER TABLE` statement. */
 export interface AlterTableAddConstraint {
@@ -30,20 +42,119 @@ export interface AlterTableAddConstraint {
   readonly constraint: TableConstraint;
 }
 
-/** `ALTER [COLUMN] column SET DEFAULT expression`; `columnKeyword` is present when `COLUMN` was written. */
-export interface AlterTableSetDefault {
-  readonly _tag: "SetDefault";
+/** `ALTER [COLUMN] column`; `columnKeyword` is present when `COLUMN` was written. */
+interface AlterColumn {
   readonly column: string;
   readonly columnKeyword?: true;
+}
+
+/** `ALTER [COLUMN] column SET DEFAULT expression`. */
+export interface AlterTableSetDefault extends AlterColumn {
+  readonly _tag: "SetDefault";
   readonly expression: Expression;
 }
 
+/** `ALTER [COLUMN] column` with `DROP DEFAULT | IDENTITY | EXPRESSION | NOT NULL` or `SET NOT NULL`. */
+export interface AlterTableColumnSwitch extends AlterColumn {
+  readonly _tag: "DropDefault" | "DropExpression" | "DropIdentity" | "DropNotNull" | "SetNotNull";
+}
+
+/** `ALTER [COLUMN] column SET EXPRESSION AS (expression)`. */
+export interface AlterTableSetExpression extends AlterColumn {
+  readonly _tag: "SetExpression";
+  readonly expression: Expression;
+}
+
+/** `ALTER [COLUMN] column TYPE type [COLLATE collation] [USING expression]`. */
+export interface AlterTableColumnType extends AlterColumn {
+  readonly _tag: "AlterColumnType";
+  readonly collation?: string;
+  readonly type: TypeName;
+  readonly using?: Expression;
+}
+
+/** `ALTER [COLUMN] column ADD GENERATED { ALWAYS | BY DEFAULT } AS IDENTITY [(option …)]`. */
+export interface AlterTableAddIdentity extends AlterColumn {
+  readonly _tag: "AddIdentity";
+  readonly generation: IdentityColumnConstraint["generation"];
+  readonly options?: readonly SequenceOption[];
+}
+
+/** One `SET GENERATED …` or `SET <sequence option>` of an identity column. */
+export type AlterIdentityChange =
+  | { readonly _tag: "Generation"; readonly generation: IdentityColumnConstraint["generation"] }
+  | SequenceOption;
+
+/** `ALTER [COLUMN] column SET … [SET …]`, the changes of an identity column in written order. */
+export interface AlterTableSetIdentity extends AlterColumn {
+  readonly _tag: "SetIdentity";
+  readonly changes: readonly AlterIdentityChange[];
+}
+
+/** The `ALTER [COLUMN]` actions. */
+export type AlterTableColumnAction =
+  | AlterTableAddIdentity
+  | AlterTableColumnSwitch
+  | AlterTableColumnType
+  | AlterTableSetDefault
+  | AlterTableSetExpression
+  | AlterTableSetIdentity;
+
+/** `ADD [COLUMN] column_definition`. */
+export interface AlterTableAddColumn {
+  readonly _tag: "AddColumn";
+  readonly column: ColumnDefinition;
+  readonly columnKeyword?: true;
+}
+
+/** `DROP [COLUMN] column`. */
+export interface AlterTableDropColumn {
+  readonly _tag: "DropColumn";
+  readonly column: string;
+  readonly columnKeyword?: true;
+}
+
+/** `RENAME [COLUMN] column TO target`. */
+export interface AlterTableRenameColumn {
+  readonly _tag: "RenameColumn";
+  readonly column: string;
+  readonly columnKeyword?: true;
+  readonly target: string;
+}
+
+/** `DROP CONSTRAINT name`. */
+export interface AlterTableDropConstraint {
+  readonly _tag: "DropConstraint";
+  readonly name: string;
+}
+
+/** `RENAME CONSTRAINT name TO target`. */
+export interface AlterTableRenameConstraint {
+  readonly _tag: "RenameConstraint";
+  readonly name: string;
+  readonly target: string;
+}
+
+/** `RENAME TO target`. */
+export interface AlterTableRenameTable {
+  readonly _tag: "RenameTable";
+  readonly target: string;
+}
+
 /** The `ALTER TABLE` actions the dialect accepts. */
-export type AlterTableStatementAction = AlterTableAddConstraint | AlterTableSetDefault;
+export type AlterTableStatementAction =
+  | AlterTableAddColumn
+  | AlterTableAddConstraint
+  | AlterTableColumnAction
+  | AlterTableDropColumn
+  | AlterTableDropConstraint
+  | AlterTableRenameColumn
+  | AlterTableRenameConstraint
+  | AlterTableRenameTable;
 
 /**
- * `ALTER TABLE [ONLY] [schema.]table ADD [CONSTRAINT name] table_constraint` (ADR 0019 Decision 3).
- * `only` is present exactly when `ONLY` was written, so formatting keeps it. Exactly one action.
+ * `ALTER TABLE [ONLY] [schema.]table action` (ADR 0019 Decision 3, ADR 0036). `only` is present
+ * exactly when `ONLY` was written, so formatting keeps it. Exactly one action.
  */
 export interface AlterTable {
   readonly _tag: "AlterTable";
@@ -55,28 +166,57 @@ export interface AlterTable {
 
 /** The codecs ALTER TABLE is built from. */
 export interface AlterTableRules {
+  /** A column definition, as in `CREATE TABLE`. */
+  readonly columnDefinition: Codec<ColumnDefinition>;
+  /** The expression of `SET EXPRESSION AS`, without subqueries. */
+  readonly generatedExpression: Codec<Expression>;
+  /** `GENERATED { ALWAYS | BY DEFAULT } AS IDENTITY [(option …)]`. */
+  readonly identity: Codec<IdentityColumnConstraint>;
   readonly names: PostgresNames;
   /** The full expression (`a_expr`) of `SET DEFAULT`, without subqueries. */
   readonly setDefaultExpression: Codec<Expression>;
   /** A table constraint with its optional `CONSTRAINT name`. */
   readonly tableConstraint: Codec<TableConstraint>;
+  readonly typeName: Codec<TypeName>;
+  /** The expression of `TYPE … USING`, without subqueries. */
+  readonly usingExpression: Codec<Expression>;
 }
 
 const words = {
   add: keyword("ADD"),
   alter: keyword("ALTER"),
+  always: keyword("ALWAYS"),
+  as: keyword("AS"),
+  byDefault: phrase("BY DEFAULT"),
+  cascade: keyword("CASCADE"),
+  collate: keyword("COLLATE"),
   column: keyword("COLUMN"),
   constraint: keyword("CONSTRAINT"),
   default: keyword("DEFAULT"),
+  drop: keyword("DROP"),
+  expression: keyword("EXPRESSION"),
+  generated: keyword("GENERATED"),
+  identity: keyword("IDENTITY"),
   ifExists: phrase("IF EXISTS"),
+  ifNotExists: phrase("IF NOT EXISTS"),
+  not: keyword("NOT"),
+  null: keyword("NULL"),
   only: keyword("ONLY"),
   primaryKey: phrase("PRIMARY KEY"),
+  rename: keyword("RENAME"),
+  restart: keyword("RESTART"),
+  restrict: keyword("RESTRICT"),
   set: keyword("SET"),
   star: operator("*"),
   table: keyword("TABLE"),
+  to: keyword("TO"),
+  type: keyword("TYPE"),
   unique: keyword("UNIQUE"),
+  using: keyword("USING"),
   usingIndex: phrase("USING INDEX"),
 };
+
+const notYet = (what: string): string => `supported syntax (${what} is not supported yet)`;
 
 /** Words that start a table constraint after `ADD`; the corpus classifier reads the same list. */
 const constraintStarts = ["CHECK", "CONSTRAINT", "EXCLUDE", "FOREIGN", "PRIMARY", "UNIQUE"];
@@ -117,6 +257,53 @@ const alterColumnAction = (rest: readonly string[]): string => {
     return `${first} NOT NULL`;
   }
   return rest.slice(0, 2).filter(isKeyword).join(" ");
+};
+
+/** The words after `SET` that start a change of an identity column. */
+const identityStarts = [
+  "CACHE",
+  "CYCLE",
+  "GENERATED",
+  "INCREMENT",
+  "MAXVALUE",
+  "MINVALUE",
+  "NO",
+  "START",
+];
+
+/** The accepted `ALTER COLUMN` action that the words after the column start, if any. */
+const columnActionTag = ([first, second]: readonly string[]):
+  | AlterTableColumnAction["_tag"]
+  | undefined => {
+  if (first === "TYPE") {
+    return "AlterColumnType";
+  }
+  if (first === "ADD") {
+    return second === "GENERATED" ? "AddIdentity" : undefined;
+  }
+  if (first === "DROP") {
+    return second === "DEFAULT"
+      ? "DropDefault"
+      : second === "NOT"
+        ? "DropNotNull"
+        : second === "IDENTITY"
+          ? "DropIdentity"
+          : second === "EXPRESSION"
+            ? "DropExpression"
+            : undefined;
+  }
+  if (first !== "SET" || second === undefined) {
+    return undefined;
+  }
+  return second === "DEFAULT"
+    ? "SetDefault"
+    : second === "NOT"
+      ? "SetNotNull"
+      : second === "EXPRESSION"
+        ? "SetExpression"
+        : identityStarts.includes(second)
+          ? "SetIdentity"
+          : undefined;
 };
 
 /**
@@ -162,17 +349,226 @@ const rejectAction = (names: PostgresNames, state: Reader): Effect.Effect<never,
     return yield* rejectAt(state.cursor, unsupported(form.trimEnd()));
   });
 
+const actionTags: ReadonlySet<string> = new Set<AlterTableStatementAction["_tag"]>([
+  "AddColumn",
+  "AddConstraint",
+  "AddIdentity",
+  "AlterColumnType",
+  "DropColumn",
+  "DropConstraint",
+  "DropDefault",
+  "DropExpression",
+  "DropIdentity",
+  "DropNotNull",
+  "RenameColumn",
+  "RenameConstraint",
+  "RenameTable",
+  "SetDefault",
+  "SetExpression",
+  "SetIdentity",
+  "SetNotNull",
+]);
+
+const changeGroup = (change: AlterIdentityChange): string =>
+  change._tag === "Generation" ? "generation" : sequenceOptionGroup(change);
+
 /**
- * Builds `ALTER TABLE [ONLY] [schema.]table ADD [CONSTRAINT name] table_constraint`. Every other
- * form is a committed error that names it: `IF EXISTS`, `table *`, a second action, an action other
- * than `ADD <constraint>`, `ADD COLUMN`, `USING INDEX` and `NOT VALID`.
+ * Builds `ALTER TABLE [ONLY] [schema.]table action`, with one action: `ADD [CONSTRAINT name]
+ * table_constraint`, `ADD [COLUMN]`, `DROP [COLUMN]`, `RENAME [COLUMN] … TO`, `DROP CONSTRAINT`,
+ * `RENAME CONSTRAINT … TO`, `RENAME TO` and the `ALTER [COLUMN]` actions of
+ * `AlterTableColumnAction`. Every other form is a committed error that names it.
  */
 export const alterTableRule = ({
+  columnDefinition,
+  generatedExpression,
+  identity,
   names,
   setDefaultExpression,
   tableConstraint,
-}: AlterTableRules): Codec<AlterTable> =>
-  located(
+  typeName,
+  usingExpression,
+}: AlterTableRules): Codec<AlterTable> => {
+  /** One or more `SET GENERATED …` or `SET <option>`, each kind at most once. */
+  const identityChanges = (state: Reader) =>
+    Effect.gen(function* () {
+      const changes: AlterIdentityChange[] = [];
+      const groups = new Set<string>();
+      while ((yield* take(state, words.set)) !== undefined) {
+        const at = state.cursor;
+        let change: AlterIdentityChange | undefined;
+        if ((yield* take(state, words.generated)) !== undefined) {
+          const generation =
+            (yield* take(state, words.always)) !== undefined
+              ? ("ALWAYS" as const)
+              : (yield* need(state, words.byDefault), "BY DEFAULT" as const);
+          change = { _tag: "Generation", generation };
+        } else {
+          change = yield* decodeSequenceOption(state, rejectedSequenceOptions);
+        }
+        if (change === undefined) {
+          return yield* rejectAt(at, "GENERATED or a sequence option");
+        }
+        if (groups.has(changeGroup(change))) {
+          return yield* rejectAt(at, "identity changes without conflicting or redundant options");
+        }
+        groups.add(changeGroup(change));
+        changes.push(change);
+      }
+      if (yield* peek(state, words.restart)) {
+        return yield* rejectAt(state.cursor, notYet("ALTER TABLE … ALTER COLUMN … RESTART"));
+      }
+      return changes;
+    });
+  /** The `ALTER [COLUMN]` action at the reader, whose tag `columnActionTag` gave. */
+  const decodeColumnAction = (state: Reader, tag: AlterTableColumnAction["_tag"]) =>
+    Effect.gen(function* () {
+      yield* take(state, words.alter);
+      const columnKeyword = (yield* take(state, words.column)) !== undefined;
+      const base = {
+        column: yield* need(state, names.columnId),
+        ...(columnKeyword ? { columnKeyword: true as const } : {}),
+      };
+      const rejectIfExists = (form: string) =>
+        Effect.gen(function* () {
+          if (yield* peek(state, words.ifExists)) {
+            return yield* rejectAt(
+              state.cursor,
+              notYet(`ALTER TABLE … ALTER COLUMN … ${form} IF EXISTS`),
+            );
+          }
+        });
+      switch (tag) {
+        case "SetDefault": {
+          yield* need(state, words.set);
+          yield* need(state, words.default);
+          const expression = yield* need(state, setDefaultExpression);
+          return { _tag: tag, ...base, expression };
+        }
+        case "DropDefault":
+          yield* need(state, words.drop);
+          yield* need(state, words.default);
+          return { _tag: tag, ...base };
+        case "DropNotNull":
+        case "SetNotNull":
+          yield* need(state, tag === "SetNotNull" ? words.set : words.drop);
+          yield* need(state, words.not);
+          yield* need(state, words.null);
+          return { _tag: tag, ...base };
+        case "DropIdentity":
+          yield* need(state, words.drop);
+          yield* need(state, words.identity);
+          yield* rejectIfExists("DROP IDENTITY");
+          return { _tag: tag, ...base };
+        case "DropExpression":
+          yield* need(state, words.drop);
+          yield* need(state, words.expression);
+          yield* rejectIfExists("DROP EXPRESSION");
+          return { _tag: tag, ...base };
+        case "SetExpression": {
+          yield* need(state, words.set);
+          yield* need(state, words.expression);
+          yield* need(state, words.as);
+          yield* need(state, openParen);
+          const expression = yield* need(state, generatedExpression);
+          yield* need(state, closeParen);
+          return { _tag: tag, ...base, expression };
+        }
+        case "AlterColumnType": {
+          yield* need(state, words.type);
+          const type = yield* need(state, typeName);
+          const collation =
+            (yield* take(state, words.collate)) === undefined
+              ? undefined
+              : yield* need(state, names.columnId);
+          const using =
+            (yield* take(state, words.using)) === undefined
+              ? undefined
+              : yield* need(state, usingExpression);
+          return {
+            _tag: tag,
+            ...base,
+            type,
+            ...(collation === undefined ? {} : { collation }),
+            ...(using === undefined ? {} : { using }),
+          };
+        }
+        case "AddIdentity": {
+          yield* need(state, words.add);
+          const { generation, options } = yield* need(state, identity);
+          return {
+            _tag: tag,
+            ...base,
+            generation,
+            ...(options === undefined ? {} : { options }),
+          };
+        }
+        case "SetIdentity":
+          return { _tag: tag, ...base, changes: yield* identityChanges(state) };
+      }
+    });
+  const encodeColumnAction = (action: AlterTableColumnAction) =>
+    Effect.gen(function* () {
+      const column = yield* names.columnId.encode(action.column);
+      const head = `ALTER ${action.columnKeyword === true ? "COLUMN " : ""}${column}`;
+      switch (action._tag) {
+        case "SetDefault":
+          return `${head} SET DEFAULT ${yield* setDefaultExpression.encode(action.expression)}`;
+        case "DropDefault":
+          return `${head} DROP DEFAULT`;
+        case "SetNotNull":
+          return `${head} SET NOT NULL`;
+        case "DropNotNull":
+          return `${head} DROP NOT NULL`;
+        case "DropIdentity":
+          return `${head} DROP IDENTITY`;
+        case "DropExpression":
+          return `${head} DROP EXPRESSION`;
+        case "SetExpression":
+          return `${head} SET EXPRESSION AS (${yield* generatedExpression.encode(action.expression)})`;
+        case "AlterColumnType": {
+          const parts = [`${head} TYPE ${yield* typeName.encode(action.type)}`];
+          if (action.collation !== undefined) {
+            parts.push(`COLLATE ${yield* names.columnId.encode(action.collation)}`);
+          }
+          if (action.using !== undefined) {
+            parts.push(`USING ${yield* usingExpression.encode(action.using)}`);
+          }
+          return parts.join(" ");
+        }
+        case "AddIdentity": {
+          const text = yield* identity.encode({
+            _tag: "Identity",
+            generation: action.generation,
+            ...(action.options === undefined ? {} : { options: action.options }),
+          });
+          return `${head} ADD ${text}`;
+        }
+        case "SetIdentity": {
+          if (
+            !Array.isArray(action.changes) ||
+            !action.changes.length ||
+            new Set(action.changes.map(changeGroup)).size !== action.changes.length
+          ) {
+            return yield* encodeError(
+              "SET of an identity column needs changes without conflicting or redundant options",
+            );
+          }
+          const parts = [head];
+          for (const change of action.changes as readonly AlterIdentityChange[]) {
+            if (change._tag !== "Generation") {
+              parts.push(`SET ${yield* encodeSequenceOption(change)}`);
+              continue;
+            }
+            if (change.generation !== "ALWAYS" && change.generation !== "BY DEFAULT") {
+              return yield* encodeError(`Unknown identity generation ${String(change.generation)}`);
+            }
+            parts.push(`SET GENERATED ${change.generation}`);
+          }
+          return parts.join(" ");
+        }
+      }
+    });
+  return located(
     "AlterTable",
     make<AlterTable>({
       decode: (cursor) =>
@@ -193,23 +589,20 @@ export const alterTableRule = ({
           const star = state.cursor;
           const hasStar = (yield* take(state, words.star)) !== undefined;
           const [action, next] = yield* tokensAt(state.cursor, 2);
-          let setDefault: { column: string; columnKeyword: boolean } | undefined;
+          let columnAction: AlterTableColumnAction["_tag"] | undefined;
           if (action === "ALTER") {
             const probe = reader(state.cursor);
             yield* take(probe, words.alter);
-            const columnKeyword = (yield* take(probe, words.column)) !== undefined;
-            const column = (yield* take(probe, names.columnId))?.value;
-            const rest = column === undefined ? [] : yield* tokensAt(probe.cursor, 2);
-            if (column !== undefined && rest[0] === "SET" && rest[1] === "DEFAULT") {
-              setDefault = { column, columnKeyword };
+            yield* take(probe, words.column);
+            if ((yield* take(probe, names.columnId)) !== undefined) {
+              columnAction = columnActionTag(yield* tokensAt(probe.cursor, 2));
             }
           }
           if (
-            setDefault === undefined &&
-            (action !== "ADD" ||
-              next === undefined ||
-              !constraintStarts.includes(next) ||
-              next === "EXCLUDE")
+            columnAction === undefined &&
+            action !== "DROP" &&
+            action !== "RENAME" &&
+            (action !== "ADD" || next === undefined || next === "EXCLUDE")
           ) {
             return yield* rejectAction(names, state);
           }
@@ -219,30 +612,96 @@ export const alterTableRule = ({
           if (hasStar) {
             return yield* rejectAt(star, unsupported("ALTER TABLE … *"));
           }
-          if (setDefault !== undefined) {
-            yield* take(state, words.alter);
-            yield* take(state, words.column);
-            yield* take(state, names.columnId);
-            yield* take(state, words.set);
-            yield* take(state, words.default);
-            const expression = yield* need(state, setDefaultExpression);
-            if (yield* peek(state, comma)) {
-              return yield* rejectAt(state.cursor, unsupported("multiple ALTER TABLE actions"));
+          /** The statement with `parsed`, which must be its only action. */
+          const complete = (parsed: AlterTableStatementAction) =>
+            Effect.gen(function* () {
+              if (yield* peek(state, comma)) {
+                return yield* rejectAt(state.cursor, unsupported("multiple ALTER TABLE actions"));
+              }
+              return finish(state, {
+                _tag: "AlterTable" as const,
+                action: parsed,
+                ...(only ? { only: true as const } : {}),
+                ...(target.schema === undefined ? {} : { schema: target.schema }),
+                table: target.name,
+              });
+            });
+          /** Rejects `RESTRICT` and `CASCADE` after a `DROP` action. */
+          const behavior = (form: string) =>
+            Effect.gen(function* () {
+              for (const [word, name] of [
+                [words.cascade, "CASCADE"],
+                [words.restrict, "RESTRICT"],
+              ] as const) {
+                if (yield* peek(state, word)) {
+                  return yield* rejectAt(state.cursor, notYet(`ALTER TABLE … ${form} … ${name}`));
+                }
+              }
+            });
+          const ifExistsOf = (form: string) =>
+            Effect.gen(function* () {
+              if (yield* peek(state, words.ifExists)) {
+                return yield* rejectAt(state.cursor, notYet(`ALTER TABLE … ${form} IF EXISTS`));
+              }
+            });
+          const columnKeyword = Effect.gen(function* () {
+            return (yield* take(state, words.column)) === undefined
+              ? {}
+              : { columnKeyword: true as const };
+          });
+          if (columnAction !== undefined) {
+            return yield* complete(yield* decodeColumnAction(state, columnAction));
+          }
+          if (action === "DROP") {
+            yield* take(state, words.drop);
+            if (next === "CONSTRAINT") {
+              yield* take(state, words.constraint);
+              yield* ifExistsOf("DROP CONSTRAINT");
+              const name = yield* need(state, names.columnId);
+              yield* behavior("DROP CONSTRAINT");
+              return yield* complete({ _tag: "DropConstraint", name });
             }
-            return finish(state, {
-              _tag: "AlterTable" as const,
-              action: {
-                _tag: "SetDefault" as const,
-                column: setDefault.column,
-                ...(setDefault.columnKeyword ? { columnKeyword: true as const } : {}),
-                expression,
-              },
-              ...(only ? { only: true as const } : {}),
-              ...(target.schema === undefined ? {} : { schema: target.schema }),
-              table: target.name,
+            const keywordWritten = yield* columnKeyword;
+            yield* ifExistsOf("DROP COLUMN");
+            const column = yield* need(state, names.columnId);
+            yield* behavior("DROP COLUMN");
+            return yield* complete({ _tag: "DropColumn", column, ...keywordWritten });
+          }
+          if (action === "RENAME") {
+            yield* take(state, words.rename);
+            if ((yield* take(state, words.to)) !== undefined) {
+              const renamed = yield* need(state, names.columnId);
+              return yield* complete({ _tag: "RenameTable", target: renamed });
+            }
+            if ((yield* take(state, words.constraint)) !== undefined) {
+              const name = yield* need(state, names.columnId);
+              yield* need(state, words.to);
+              const renamed = yield* need(state, names.columnId);
+              return yield* complete({ _tag: "RenameConstraint", name, target: renamed });
+            }
+            const keywordWritten = yield* columnKeyword;
+            const column = yield* need(state, names.columnId);
+            yield* need(state, words.to);
+            const renamed = yield* need(state, names.columnId);
+            return yield* complete({
+              _tag: "RenameColumn",
+              column,
+              ...keywordWritten,
+              target: renamed,
             });
           }
           yield* take(state, words.add);
+          if (!constraintStarts.includes(next!)) {
+            const keywordWritten = yield* columnKeyword;
+            if (yield* peek(state, words.ifNotExists)) {
+              return yield* rejectAt(
+                state.cursor,
+                notYet("ALTER TABLE … ADD COLUMN IF NOT EXISTS"),
+              );
+            }
+            const column = yield* need(state, columnDefinition);
+            return yield* complete({ _tag: "AddColumn", column, ...keywordWritten });
+          }
           // `UNIQUE USING INDEX idx` and `PRIMARY KEY USING INDEX idx` adopt an existing index.
           const probe = reader(state.cursor);
           if ((yield* take(probe, words.constraint)) !== undefined) {
@@ -257,28 +716,13 @@ export const alterTableRule = ({
             }
           }
           const constraint = yield* need(state, tableConstraint);
-          if (yield* peek(state, comma)) {
-            return yield* rejectAt(state.cursor, unsupported("multiple ALTER TABLE actions"));
-          }
-          return finish(state, {
-            _tag: "AlterTable" as const,
-            action: { _tag: "AddConstraint" as const, constraint },
-            ...(only ? { only: true as const } : {}),
-            ...(target.schema === undefined ? {} : { schema: target.schema }),
-            table: target.name,
-          });
+          return yield* complete({ _tag: "AddConstraint", constraint });
         }),
       encode: (value) =>
         Effect.gen(function* () {
           const action = value.action;
-          if (
-            typeof action !== "object" ||
-            action === null ||
-            (action._tag !== "AddConstraint" && action._tag !== "SetDefault")
-          ) {
-            return yield* encodeError(
-              "An ALTER TABLE needs an ADD CONSTRAINT or SET DEFAULT action",
-            );
+          if (typeof action !== "object" || action === null || !actionTags.has(action._tag)) {
+            return yield* encodeError("An ALTER TABLE needs a supported action");
           }
           const target = yield* encodeQualifiedName(
             names,
@@ -287,13 +731,30 @@ export const alterTableRule = ({
               : { name: value.table, schema: value.schema },
           );
           const head = `ALTER TABLE ${value.only === true ? "ONLY " : ""}${target}`;
-          if (action._tag === "SetDefault") {
-            const column = yield* names.columnId.encode(action.column);
-            const text = yield* setDefaultExpression.encode(action.expression);
-            return `${head} ALTER ${action.columnKeyword === true ? "COLUMN " : ""}${column} SET DEFAULT ${text}`;
+          const written = (keywordWritten: true | undefined) =>
+            keywordWritten === true ? "COLUMN " : "";
+          const name = (item: string) => names.columnId.encode(item);
+          switch (action._tag) {
+            case "AddConstraint":
+              return `${head} ADD ${yield* tableConstraint.encode(action.constraint)}`;
+            case "AddColumn": {
+              const column = yield* columnDefinition.encode(action.column);
+              return `${head} ADD ${written(action.columnKeyword)}${column}`;
+            }
+            case "DropColumn":
+              return `${head} DROP ${written(action.columnKeyword)}${yield* name(action.column)}`;
+            case "DropConstraint":
+              return `${head} DROP CONSTRAINT ${yield* name(action.name)}`;
+            case "RenameColumn":
+              return `${head} RENAME ${written(action.columnKeyword)}${yield* name(action.column)} TO ${yield* name(action.target)}`;
+            case "RenameConstraint":
+              return `${head} RENAME CONSTRAINT ${yield* name(action.name)} TO ${yield* name(action.target)}`;
+            case "RenameTable":
+              return `${head} RENAME TO ${yield* name(action.target)}`;
+            default:
+              return `${head} ${yield* encodeColumnAction(action)}`;
           }
-          const constraint = yield* tableConstraint.encode(action.constraint);
-          return `${head} ADD ${constraint}`;
         }),
     }),
   );
+};

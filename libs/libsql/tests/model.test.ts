@@ -5,7 +5,7 @@ import { test } from "node:test";
 
 import { Effect, Result } from "effect";
 
-import { captureIsolation, modelConformance } from "@uncutsql/conformance";
+import { captureIsolation, modelConformance, replayConformance } from "@uncutsql/conformance";
 import type { SchemaFixture } from "@uncutsql/conformance";
 import { diffDatabases, planDatabaseMigration } from "@uncutsql/core";
 import {
@@ -14,7 +14,7 @@ import {
   schema as sqliteSchema,
   toDatabaseSchema,
 } from "@uncutsql/sqlite";
-import { schemas } from "@uncutsql/sqlite/conformance";
+import { differences, equivalences, schemas } from "@uncutsql/sqlite/conformance";
 
 /** libSQL's own valid schemas: RANDOM ROWID, vector columns and vector indexes. */
 const libsqlSchemas: readonly SchemaFixture[] = [
@@ -63,6 +63,21 @@ modelConformance("libSQL", {
   fromDatabaseSchema: libsql.fromDatabaseSchema,
   schemas: [...schemas, ...libsqlSchemas],
 });
+
+/** Fixtures the static replay cannot read yet, with the slice of ADR 0036 expected to fix each. */
+const notReplayableYet: Readonly<Record<string, string>> = {};
+
+replayConformance(
+  "libSQL",
+  {
+    dialect: libsql.dialect,
+    differences,
+    equivalences,
+    fromDatabaseSchema: libsql.fromDatabaseSchema,
+    schemas: [...schemas, ...libsqlSchemas],
+  },
+  notReplayableYet,
+);
 
 test("libSQL: the dialect record", () => {
   const { dialect } = libsql;

@@ -23,27 +23,65 @@ Or select it in an existing configuration:
 
 ## What you can write in a schema
 
-Schema files contain declarations only:
+Schema files contain these statements, applied in the order they are written (several files in
+their combined order):
 
 - **`CREATE TABLE`**, with column types, `PRIMARY KEY` (with `AUTOINCREMENT`), `NOT NULL`,
   `UNIQUE`, `DEFAULT`, `CHECK`, `COLLATE`, `REFERENCES` / `FOREIGN KEY` with their actions and
   deferrability, generated columns (`GENERATED ALWAYS AS (…) VIRTUAL | STORED`), named
   constraints, `ON CONFLICT` clauses, and the `STRICT` and `WITHOUT ROWID` options.
-  `TEMP` tables and `IF NOT EXISTS` are accepted.
+  `TEMP` tables are accepted. `IF NOT EXISTS`, on tables, indexes, views and triggers, has no
+  effect when an equal object already exists (names compared as written); it is refused
+  (`IgnoredIfNotExists`) when the existing object differs or is of another kind.
 - **`CREATE INDEX`**, including `UNIQUE`, expression and partial (`WHERE`) indexes.
 - **`CREATE VIEW`**, with `SELECT` and `VALUES` queries: joins, subqueries, compound queries,
   window functions and `WITH` / recursive CTEs.
 - **`CREATE TRIGGER`** on tables and views, with `SELECT`, `INSERT`, `UPDATE` and `DELETE`
   actions.
+- **`DROP TABLE`**, **`DROP INDEX`**, **`DROP VIEW`** and **`DROP TRIGGER`**, one name each, with
+  an optional schema and `IF EXISTS`. Dropping a table removes its indexes and triggers; dropping
+  a view removes its triggers.
+- **`ALTER TABLE [schema.]t RENAME TO n`**. As in SQLite, other tables' foreign keys, indexes,
+  views and triggers follow the new name. It is refused while a view or trigger of the table's
+  schema, or a `temp` one, reads a table that does not exist at that point, including through
+  `x IN t` on the renamed table.
+- **`ALTER TABLE [schema.]t ADD [COLUMN] <column definition>`**. As in SQLite, the new column
+  cannot be `PRIMARY KEY`, `UNIQUE`, a stored generated column, or `NOT NULL` without a non-NULL
+  default.
+- **`BEGIN`**, **`BEGIN IMMEDIATE`**, **`COMMIT`** and **`PRAGMA foreign_keys=ON | OFF`**. They
+  have no effect on the schema.
+
+The table of a `CREATE INDEX`, the table or view of a `CREATE TRIGGER` and the target of a `DROP`
+or `ALTER TABLE` must be declared by an earlier statement; in a schema directory, which is read in sorted path
+order, that is the same file or an earlier one. A `DROP` of a missing object is an error unless it
+says `IF EXISTS`, and so is a `DROP` of an object of another kind (`DROP TABLE` on a view).
+
+Foreign-key parents and the contents of views and trigger bodies may be declared later. They may
+also name an object that is dropped: it is an error, reported at the statement that holds the
+name, only if nothing of that name is declared at the end.
 
 Expressions cover what defaults, checks, generated columns and views commonly use: arithmetic
 and comparison operators, function calls (including aggregates with `FILTER` and `OVER`),
 `CASE`, `CAST`, `IN`, `BETWEEN`, `LIKE` / `GLOB`, `EXISTS`, JSON `->` / `->>`, `COLLATE` and
 row values.
 
-Any other statement (`ALTER TABLE`, `INSERT`, `PRAGMA`, …) is rejected in a schema file, with
-the file, line and column. `CREATE TABLE … AS SELECT` can be parsed but not used for
-migrations: tables need explicit columns.
+The data statements **`INSERT [OR ROLLBACK] INTO … [(columns)] SELECT …`**,
+**`UPDATE … SET … [WHERE …]`** and **`SELECT …`** are accepted and checked, but have no effect:
+migrations and code generation never run them. Every table and column they name, including those
+of a view they read, must exist at that point (`UndeclaredTable`, `UndeclaredColumn`, or
+`UndeclaredIndex` after `INDEXED BY`). `sqlite_schema`, `temp.sqlite_schema`, `sqlite_sequence`
+(while an `AUTOINCREMENT` table exists) and `pragma_foreign_key_check(…)` exist too. A
+double-quoted name that matches no column is an error, although SQLite would read it as a string.
+Rows, values and types are not checked.
+
+These statements include everything `uncutsql generate` writes for SQLite, table rebuilds and
+drop guards included: a migration's up script, read after the schema it starts from, gives the
+schema it targets.
+
+Other statements (other `ALTER TABLE`, `DROP`, `INSERT` and `UPDATE` forms, `DELETE`, a query
+that starts with `WITH` or `VALUES`, `SAVEPOINT`, `ROLLBACK`, other pragmas, …) are not supported
+yet: they are rejected with the file, line and column. `CREATE TABLE … AS SELECT` can be parsed
+but not used for migrations: tables need explicit columns.
 
 **Writing tips**
 
@@ -87,7 +125,10 @@ back; rows are never skipped or replaced to make it succeed.
 
 The [UncutSQL VS Code extension](../../apps/vscode/README.md) uses this package by default:
 syntax errors in Problems, tables, columns, indexes and views in the Outline, and go to
-definition from `REFERENCES`.
+definition from `REFERENCES`. Statements are read in order: a statement that cannot apply (for
+example a second `DROP TABLE`) is reported in Problems, and completion, go to definition and
+rename follow `ALTER TABLE` and `DROP`. Statements on objects that the file never declares are
+only checked by the CLI.
 
 ## Code generation
 

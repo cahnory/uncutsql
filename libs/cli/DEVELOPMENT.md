@@ -12,8 +12,132 @@ no dependency on a concrete dialect or database driver. Choose plugins through
 and `bin` switch to those built files when packed. `defineConfig` provides typed
 configuration for JavaScript/TypeScript config files.
 
-Unit tests use fixture adapters. SQLite end-to-end tests live in `apps/demo`, whose
-manifest explicitly declares its selected dialect and driver.
+Unit tests use fixture adapters; `tests/verify.test.ts` loads the SQLite and PostgreSQL
+dialects from their source. SQLite end-to-end tests live in `apps/demo`, whose manifest
+explicitly declares its selected dialect and driver.
+
+## Static replay in `verify`
+
+`verifyGenerated(directory, dialect, schema?)` implements
+[ADR 0036](../../docs/adr/0036-script-semantics.md) Decision 7 with amendment A1.
+
+- The lock, file name, hash, chain and tip digest checks run first; the lock's dialect must be
+  `dialect.name`.
+- Each migration file is one document for `dialect.parse`; the documents go through
+  `combineSchemas` and `toDatabaseSchema`. Nothing else is read to compute the structure.
+- `schema` is the parsed schema files. Its externals seed the replay when the dialect has
+  `supportsExternals`.
+- A parse failure becomes `warning` in the result, after the files before it have been
+  replayed. A precondition failure fails with `ApplicationError`, located by the diagnostics'
+  `document` and `statement`.
+- At the tip the replayed model is compared with the lock's `database` with `diffStructures`.
+- A compacted chain is replayed from the baseline file, as its first document. SQLite's static
+  replay does not accept the `INSERT … VALUES` and `DELETE FROM sqlite_sequence` that its
+  compaction writes for rows and `AUTOINCREMENT` tables, so such a baseline only gets the
+  warning.
+
+**Breaking changes:** `verifyGenerated` requires the dialect and returns `{ count, warning? }`
+instead of the count. `uncutsql verify` requires a dialect.
+
+## Migration externals in `apply` and `down`
+
+`applyGenerated(executor, target, directory, direction?, options?)` implements
+[ADR 0038](../../docs/adr/0038-externals-at-up-and-down.md) Decisions 1 and 5.
+
+- `options.dialect` is an effect, run only when the lock has externals; the lock's dialect must be
+  its `name`. `options.onWarning` receives the warning before the driver runs.
+- The chain is replayed from its first file (the baseline when compacted) through the last
+  migration of the run, seeded with the lock's externals. For `down`, the tip's down SQL is one more
+  document. No resulting structure is kept or compared.
+- `MigrationSource.externals` (or `down.externals`) is the union of the uses of that document, one
+  entry per object. `{}` means nothing is relied on.
+- `onExternalUse` reports only on success, so a failing replay is run again up to the file before
+  the first failing one. That file and every later one get every lock external.
+- Nothing is derived without lock externals, with nothing pending, or for a down section without
+  SQL. A dialect without `supportsExternals` gets every lock external, with a warning.
+
+**Breaking changes:** `apply`, `up` and `down` require a dialect when the lock has externals; API
+callers pass `options.dialect`.
+
+## Waiting for the migration lock
+
+[ADR 0039](../../docs/adr/0039-migration-lock-wait.md) Decision 5.
+
+- `applyGenerated` passes one `ExecutionOptions` to `checkpoint` and to the run, and forwards the
+  first message only to `options.onLockWait`. Without `options.onLockWait` the options are empty,
+  so the driver writes to stderr itself.
+- `apply`, `up` and `down` print the message to stderr with how to stop. No `SIGINT` handler is
+  installed.
+- `checkpoint` runs outside the migration directory lock. The lock file and dialect checks run
+  under it before the call, and again after it, since `generate` may have run meanwhile; the
+  migration files are loaded then.
+
+## Rebase
+
+`rebaseGenerated(dialect, ast, directory, onto, managedSchemas?, confirmExternals?, answers?)`
+(`rebase.ts`) implements [ADR 0037](../../docs/adr/0037-rebase.md) Decisions 1 to 5 and 7.
+
+- Both directory writer locks are held from the first read to the end of publication. `--onto`
+  may not be the migrations directory.
+- Chains are compared from the higher of the two compacted baseline IDs; the hash there is
+  `baseline.checkpoint`, which covers the compacted prefix through the parent chain.
+- The target is replayed alone first, then with the branch's own files (`replayDocuments`,
+  shared with `verify`), then once per earlier own migration for its header digest. The target
+  lock's schema is not compared, and a target file that `verify` only warns about (a statement
+  that does not parse, such as in some SQLite baselines) stops rebase.
+- A branch file that does not parse stops the replay there; statement failures before it are
+  reported first. Only the first such file gets a parse decision, since later ones are not reached.
+- When the target is a prefix of the branch, or the branch has no own migration, a failed final
+  check makes no decision; a prefix target makes no parse decision either.
+- Copied files are written from their strictly decoded text, so their bytes do not change.
+  Files already identical in the directory are not rewritten. Without own migrations the target
+  lock's text is written as is.
+- `publish` stages every file and the lock, renames the files, removes other numbered files and
+  renames the lock last.
+- `RebaseResult.lockPath` is absent when the target is a prefix of the branch. `edited` lists the
+  migrations that decisions changed, `kept` the others.
+
+### Rebase decisions
+
+`rebase-decisions.ts` holds the document (`schemas/rebase.schema.json`): its decoder and the rule
+for the answers a merge keeps (same id; a `retarget` only while the code is `Undeclared<Kind>`).
+
+- One decision per failing statement, with its first diagnostic. Statements are answered in chain
+  order and each answer is applied through `editStatements` to the original file before the next
+  replay, so a statement has a decision when it fails with the earlier answers applied. A failure
+  that an earlier answer causes or reveals gets a new decision.
+- `prepareRebaseDecisions(…, previous?)` returns the document, all pending or with the answers of
+  `previous`. Here an answer that the dialect refuses is kept and has no effect.
+- With a decision file or `ask`, a refused answer, a retargeted statement that still fails or a
+  `from` that is not a branch migration stops rebase. Without `editStatements`, the prompt offers
+  only Regenerate.
+- A file is read only with `--decisions`; the default `uncutsql.rebase.json` is where the writer
+  modes write when no path is given.
+- A `regenerate` ends the replay before its migration. Pending decisions of the replaced
+  migrations are not listed; a file that still has decisions for statements no longer reached is
+  refreshed with `--merge-decisions`.
+- The final decision (id `final`, code `FinalCheck`, no `migration` or `statement`) is made once
+  every earlier failure is answered. The parse decision has id `<sha256>/parse`, code
+  `ParseError` and no `statement`.
+- `migration` is written when a `regenerate` has migration questions and nothing before it is
+  pending; a merge keeps its answers with `mergeMigrationDecisions`. So after choosing
+  `regenerate`, `--merge-decisions` adds the questions. `ask` callers also pass `askMigration`.
+- The generated migration comes from `renderMigrationFile`, both sides through `normalizeSchema`,
+  and is replayed once more against the schema sources before publication. When the normal forms
+  do not differ, the replaced migrations are removed and nothing is generated
+  (`RebaseResult.regenerated` has no `to`).
+- H1 (ADR 0037 Decision 5) was false for MySQL and MariaDB: their normal form sorted `CHECK`s and
+  foreign keys before the primary key, an order lowering refused. With the primary key first,
+  lowering accepts the normal forms of every dialect's schema fixtures and equivalence and
+  difference pairs that it accepts raw (SQLite, PostgreSQL, MySQL, MariaDB, DuckDB; D1 and libSQL
+  use SQLite's). The MySQL and MariaDB conformance tests keep the schema fixtures writable.
+- An edited migration's down section or unavailable line is replaced (ADR 0037 Decision 3 item 5),
+  with statement numbers of the original file. Skipping every statement leaves a migration without
+  statements.
+- `writeDecisions` and `decisionDocument` (`decision-file.ts`) take the document's merge function,
+  schema file and closing message (`DecisionFile`).
+
+Tests: `tests/rebase.test.ts`, `tests/schemas.test.ts`.
 
 ## Initialize a project
 
@@ -83,6 +207,21 @@ Run `uncutsql apply app.sqlite migrations` to apply later migrations.
 whatever N is, and `replayDatabase` from `--replay-database <url>`. Absent values are omitted. There
 is no configuration key for the URL: it depends on the environment and can carry credentials, while
 `uncutsql.config.json` is committed. Drivers that replay in memory ignore both.
+
+## Confirmation of externals
+
+[ADR 0036](../../docs/adr/0036-script-semantics.md) amendment A3 to A5.
+
+- `generateMigration(dialect, ast, directory, decisions?, managedSchemas?, confirmExternals?)`
+  calls `confirmExternals` with core's `changedExternals(lock externals, desired externals)`, only
+  when a migration is about to be written. It runs under the writer lock, so the confirmed list is
+  the one written. Without the callback, or when it returns `false`, it fails with
+  `GenerationError` and publishes nothing. Breaking: API callers that add or change externals must
+  pass it.
+- `--interactive` uses one conversation for the decisions and the confirmation, because a second
+  reader on piped stdin would lose buffered answers. End of input declines.
+- `extract` parses the extracted parts with the configured dialect to decide whether to print its
+  note. Any failure there only omits the note.
 
 ## Review migration decisions
 
@@ -260,10 +399,11 @@ from the working directory. Configured paths resolve from the config directory.
 ## JSON schemas
 
 JSON config and decision files support an optional `$schema` property for editor
-completion and validation. The CLI package includes and exports both schemas:
+completion and validation. The CLI package includes and exports these schemas:
 
 - `@uncutsql/cli/schemas/config.schema.json`
 - `@uncutsql/cli/schemas/decisions.schema.json`
+- `@uncutsql/cli/schemas/rebase.schema.json`
 
 For example, in a project's `uncutsql.config.json`:
 

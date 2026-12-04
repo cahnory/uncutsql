@@ -61,11 +61,11 @@ pin move to libSQL's `0.10` line (ADR 0017 Decision 1).
 
 ## Model, lowering and semantics
 
-ADR 0017 Decision 4. `src/model.ts`: `sqliteModel({ grammar, tableOptions })` with SQLite's
-options plus `"RANDOM ROWID": "sqlite:RANDOM ROWID"`; `toDatabaseSchema` runs it, then
-`libsqlDiagnostics` (`src/diagnostics.ts`) over the statements, and fails with a
-`SchemaDiffError` of libSQL's diagnostics. `lowerMigration` and `encodeMigration` are
-`sqliteLowering({ grammar, model })`'s: every script field at SQLite's default (L10).
+ADR 0017 Decision 4. `src/model.ts`: `sqliteModel({ grammar, statementRule, tableOptions })` with
+SQLite's options plus `"RANDOM ROWID": "sqlite:RANDOM ROWID"`, and `libsqlDiagnostics`
+(`src/diagnostics.ts`) as its [statement rule](../sqlite/DEVELOPMENT.md#model-profile).
+`lowerMigration` and `encodeMigration` are `sqliteLowering({ grammar, model })`'s: every script
+field at SQLite's default (L10).
 
 - **Diagnostics** (codes in the README): from the probes (`tests/native/probes.test.ts`, L4, L6,
   L7) and a probe run for DIA-13-5 on the pinned engine: parameter keys and words compare in any
@@ -88,8 +88,27 @@ options plus `"RANDOM ROWID": "sqlite:RANDOM ROWID"`; `toDatabaseSchema` runs it
   keeps SQLite's option type, so a plan's `CreateTable.options` may hold `"RANDOM ROWID"` at run
   time.
 
+## Static replay (ADR 0036, S4-2)
+
+- [x] libSQL's scripts replay through its `parse` and `toDatabaseSchema`; `RANDOM ROWID` and
+      vector types are carried by SQLite's ADD COLUMN, rebuild and rename effects.
+      `notReplayableYet` is empty and no libSQL normal form is needed (H9).
+- [x] libSQL's rules run on each applied statement against the structure at that point: a vector
+      index reads the table as it then is, ADD COLUMN checks the added column, and a dropped
+      vector index reserves no name.
+- [ ] Not checked natively: whether libSQL refuses a table rename to a shadow name (replay does).
+
+Changed diagnostics: libSQL's carry `statement` (and `document`), are reported with SQLite's
+instead of only after SQLite's model succeeds, and `ReservedVectorName` on an object declared
+before its vector index is reported at the `CREATE INDEX`. Breaking change:
+`libsqlDiagnostics` is now a `SqliteStatementRule` (was `(statements, side)`).
+
 ## Testing
 
+- `tests/replay.test.ts`: generated ADD COLUMN, rebuild and rename scripts over `RANDOM ROWID`
+  and vector columns replay to the target model; the rules over `DROP` and `ALTER TABLE`.
+- `tests/native/replay.test.ts`: the replayed structure equals that of the declarations libSQL
+  stores after running the files.
 - `tests/model.test.ts`: `modelConformance("libSQL", …)` over SQLite's `schemas` and the libSQL
   fixtures (`RANDOM ROWID`, vector columns and indexes); the dialect record; `captureIsolation`
   of SQLite's default model and creation scripts, taken before the libSQL model loads.

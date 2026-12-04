@@ -16,18 +16,23 @@ It reads and writes this subset of a DuckDB schema:
   nested types `STRUCT`, `LIST`, `ARRAY` and `MAP`;
 - enforced constraints: `NOT NULL`, `DEFAULT`, `CHECK`, `PRIMARY KEY`, `UNIQUE` and
   `FOREIGN KEY`;
-- **`CREATE INDEX`** and **`CREATE VIEW`**.
+- **`CREATE INDEX`** and **`CREATE VIEW`**;
+- **`ALTER TABLE`**, **`DROP SCHEMA`**, **`DROP TABLE`**, **`DROP VIEW`**, **`DROP INDEX`**,
+  `BEGIN` and `COMMIT`;
+- the statements of a table rebuild and of a drop guard: `CREATE TEMPORARY TABLE … AS SELECT`,
+  `INSERT … SELECT` and `SELECT error(…)`. So every generated migration can be read as a schema
+  file.
 
 **Not supported yet**, and rejected with a message naming the form when the package reads
-schemas: sequences, `CREATE TYPE` (named types), macros, triggers, procedures and temporary
-objects. Comments are not kept, and a DuckDB `#` is not a comment.
+schemas: sequences, `CREATE TYPE` (named types), macros, triggers, procedures and other
+temporary objects. Comments are not kept, and a DuckDB `#` is not a comment.
 
 ## Schema documents
 
 The `schema` codec (and `duckdbGrammar().schema`) reads and writes a schema document: statements
 separated by `;`, with empty statements and an optional final `;`. `statement`, `createSchema`,
-`createTable`, `createIndex` and `createView` read one statement, and `query` reads the query of
-a view.
+`createTable`, `createIndex` and `createView` read one statement (`statement` reads any of the
+statements below), and `query` reads the query of a view.
 
 ```ts
 import { Effect } from "effect";
@@ -63,6 +68,21 @@ Effect.runSync(codec.encode(statements)); // "CREATE TABLE t (\n  id INTEGER PRI
   - `UNION`, `INTERSECT` and `EXCEPT`, each with an optional `ALL`; `INTERSECT` binds tighter;
   - `ORDER BY expr [ASC | DESC] [NULLS FIRST | NULLS LAST]` and `LIMIT n [OFFSET m]`, with
     integer constants.
+- **`DROP SCHEMA name`**, **`DROP TABLE [schema.]name`**, **`DROP VIEW [schema.]name`** and
+  **`DROP INDEX [schema.]name`**, each with an optional `RESTRICT`.
+- **`ALTER TABLE [schema.]name`** with one action: `RENAME TO name`, `ADD COLUMN` with a column
+  definition, `ADD PRIMARY KEY (…)`, `ADD UNIQUE (…)`, `DROP COLUMN c`, `RENAME COLUMN c TO d`
+  or `ALTER COLUMN c` followed by `SET DEFAULT expr`, `DROP DEFAULT`, `SET NOT NULL`,
+  `DROP NOT NULL` or `SET DATA TYPE type`.
+- **`BEGIN`** and **`COMMIT`**, each with an optional `TRANSACTION` or `WORK`. They change
+  nothing in the schema.
+- **`CREATE {TEMPORARY | TEMP} TABLE name AS SELECT item, … FROM [schema.]table`**.
+- **`INSERT INTO [schema.]table (column, …) SELECT item, … FROM [schema.]table`**.
+- **`SELECT error('message') FROM [schema.]table [WHERE column IS NOT NULL] LIMIT 1`**.
+
+An `item` is a column (`c` or `table.c`) or a cast of one, without alias. `INSERT` and
+`SELECT error(…)` are checked (the tables and columns they name, and the number of values) and
+change nothing: no row is read or written.
 
 Formatting writes one statement per line, each followed by `;`, and one column or constraint per
 line. Keywords are in upper case, and comments are not kept. Constraints stay where they were
@@ -76,7 +96,7 @@ expression is put in parentheses unless DuckDB reads it bare (`DEFAULT (NOT TRUE
 - `COLLATE`, `USING COMPRESSION`, a generated column without a type, and `STORED` (which DuckDB
   refuses too);
 - `DEFERRABLE` and `INITIALLY DEFERRED`, which DuckDB refuses too;
-- `OR REPLACE`, `TEMP`/`TEMPORARY` tables, `CREATE TABLE … AS`, names with three parts or a
+- `OR REPLACE`, `TEMP`/`TEMPORARY` tables other than `… AS SELECT`, other `CREATE TABLE … AS`, names with three parts or a
   qualified schema name, `AUTHORIZATION`, and a trailing comma after the last column;
 - on `CREATE INDEX`: `IF NOT EXISTS`, `USING`, `WITH (…)`, `ASC`, `DESC`, `NULLS FIRST`/`LAST`,
   and expression terms without parentheses, such as `lower(b)` (write `(lower(b))`); `WHERE` and
@@ -89,7 +109,14 @@ expression is put in parentheses unless DuckDB reads it bare (`DEFAULT (NOT TRUE
   `NATURAL` and `LATERAL` joins, a comma-separated `FROM` list (write `CROSS JOIN`), parenthesized
   joins and query operands, column aliases after a table alias, samples, `OFFSET` without `LIMIT`,
   and `LIMIT ALL`, percentages or expressions;
-- every other statement, including `CREATE SEQUENCE`.
+- on `DROP`: `IF EXISTS` and `CASCADE`; `BEGIN … READ ONLY` and `READ WRITE`;
+- on `ALTER TABLE`: `IF EXISTS`, `ADD COLUMN IF NOT EXISTS`, `DROP COLUMN` with `IF EXISTS`,
+  `CASCADE` or `RESTRICT`, struct field actions (`ADD COLUMN s.f`), `TYPE` (write
+  `SET DATA TYPE`), `USING`, leaving out `COLUMN`, and every other action;
+- other forms of `INSERT` and `SELECT`, such as `VALUES`, expressions, aliases, `WHERE` or joins
+  in a copy;
+- every other statement, including `CREATE SEQUENCE`, `ALTER VIEW`, `UPDATE`, `DELETE` and
+  `ROLLBACK`: the error ends with "is not supported yet".
 
 DuckDB refuses a foreign key to a table in another schema; the parser does not check it, and the
 model reports it. DuckDB also refuses a `STRUCT`, `LIST`, `ARRAY`, `MAP` or `UNION` column as a
@@ -102,6 +129,34 @@ a column, such as `(p.x)` or `(len(tags))`, is a valid index term.
 `toDatabaseSchema(statements)` maps a parsed document to the UncutSQL schema model, and
 `fromDatabaseSchema(model)` writes a model back as statements.
 
+- **Order.** Statements apply in the order written, several files in the order they are combined.
+  A statement that fails changes nothing, and the error gives the index of the statement (and of
+  its file) in each diagnostic.
+- **Drops.** A dropped object must exist and be of the kind named. `DROP TABLE` also removes the
+  table's indexes, and is refused while a foreign key of another table references it.
+  `DROP SCHEMA` needs an empty schema, and `main` cannot be dropped. As in DuckDB, dropping what
+  a view reads is not refused: the view stays, and a later view cannot read it while it is
+  broken.
+- **Alterations.** `ALTER TABLE` needs a table, existing columns and free new names, and is
+  refused where DuckDB refuses it. Rows are not checked.
+  - A table with an index, or referenced by a foreign key of another table, takes only
+    `SET DEFAULT`, `DROP DEFAULT` and `ADD COLUMN` without `NOT NULL` or `UNIQUE`. After
+    `DROP INDEX` inside a transaction, adding a key, and dropping or retyping some columns, stay
+    refused until `COMMIT`.
+  - `ADD COLUMN` takes no `PRIMARY KEY`, `CHECK`, `REFERENCES` or generation.
+  - `DROP COLUMN` is refused for a column in a key or foreign key, before such a column, read by
+    a generated column or by a `CHECK` that reads other columns, and for the last stored column.
+    A `CHECK` that reads only the dropped column goes with it.
+  - `SET DATA TYPE` is refused for a generated column and for a column in a key, foreign key,
+    `CHECK` or generation, and when a struct keeps none of its fields. `RENAME COLUMN` is
+    refused for foreign-key columns, and otherwise renames the column in constraints and
+    generations.
+  - A generated column takes no `SET DEFAULT`, `DROP DEFAULT`, `SET NOT NULL` or key, and a
+    primary-key column no `DROP NOT NULL`.
+  - Views do not follow a rename. A view cannot be renamed with `ALTER TABLE`.
+- **Temporary tables** exist until their `DROP TABLE` and are never in the model. An unqualified
+  name finds a temporary table first. Copying a view or the same column twice, and `ALTER TABLE`
+  or `CREATE INDEX` on a temporary table, are not supported yet.
 - **Schemas.** The model always holds `main`, the schema of unqualified names. `CREATE SCHEMA`
   of `main`, `temp`, `system`, `pg_catalog` or `information_schema` is an error. A table must
   follow the `CREATE SCHEMA` of its schema.

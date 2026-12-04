@@ -277,6 +277,8 @@ Each migration transaction starts with `BEGIN ISOLATION LEVEL READ COMMITTED` an
 - The lock is released with the transaction, so a crash cannot leave it held.
 - `lock_timeout` bounds the wait.
 
+**Amended (2026-12-04, SCR-15-1)** by [ADR 0039](0039-migration-lock-wait.md): `apply` and `down` wait for the migration lock until it is released. `lock_timeout` bounds table-lock waits only (and `adopt`'s wait for the migration lock).
+
 The lock serializes uncutsql processes, including the creation of the history table. The checkpoint read by the CLI is rechecked under it, as the executor contract requires (`libs/core/src/executor.ts:41-43`). DDL concurrency with applications is left to PostgreSQL's own table locks, bounded by the same timeout. A table lock on the history table alone was rejected, because it cannot serialize the table's creation.
 
 ### Live introspection: catalogs read directly into a canonical model

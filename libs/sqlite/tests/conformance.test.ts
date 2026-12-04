@@ -14,10 +14,11 @@ import {
   coverage,
   grammarConformance,
   modelConformance,
+  replayConformance,
   rulesOf,
 } from "@uncutsql/conformance";
 import type { Enumeration } from "@uncutsql/conformance";
-import { schemas } from "@uncutsql/sqlite/conformance";
+import { differences, equivalences, schemas } from "@uncutsql/sqlite/conformance";
 
 import { columnConstraint } from "../src/codecs/column-constraint.ts";
 import { binaryPrecedence, unaryPrecedence } from "../src/codecs/expression/operators.ts";
@@ -226,6 +227,15 @@ grammarConformance("mini", mini, miniCorpus, enumeration);
 // decodeDatabaseSchema with an empty diff and no procedures.
 
 modelConformance("SQLite", { dialect, fromDatabaseSchema, schemas });
+
+/** Fixtures the static replay cannot read yet, with the slice of ADR 0036 expected to fix each. */
+const notReplayableYet: Readonly<Record<string, string>> = {};
+
+replayConformance(
+  "SQLite",
+  { dialect, differences, equivalences, fromDatabaseSchema, schemas },
+  notReplayableYet,
+);
 
 test("the schema corpus has the valid schema fixtures and the demo's evolution examples", () => {
   const files = schemas.map((fixture) => fixture.file);

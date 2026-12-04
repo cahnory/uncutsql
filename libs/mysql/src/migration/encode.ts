@@ -27,12 +27,11 @@ const relation = (identity: TableIdentity) =>
     return identity.schema === undefined ? table : `${yield* name(identity.schema)}.${table}`;
   });
 
-/** `CHARACTER SET = x COLLATE = y`. */
-const charsetPair = (charset: string, collation: string) =>
-  Effect.gen(function* () {
-    const options = grammar.tableOptions;
-    return `${yield* options.CharacterSet.encode({ _tag: "CharacterSet", charset })} ${yield* options.Collate.encode({ _tag: "Collate", collation })}`;
-  });
+/** The AST name of a relation. */
+const tableName = (identity: TableIdentity) =>
+  identity.schema === undefined
+    ? { name: identity.name }
+    : { database: identity.schema, name: identity.name };
 
 const fail = (message: string) => Effect.fail(new EncodeError({ message }));
 
@@ -43,58 +42,38 @@ const encodeAction = (
 ): Effect.Effect<string, EncodeError> =>
   Effect.gen(function* () {
     switch (action._tag) {
-      case "DropForeignKey":
-        return `DROP FOREIGN KEY ${yield* name(action.name)}`;
       case "DropCheck":
         return rules.dropCheck === "dropConstraint"
           ? `DROP CONSTRAINT ${yield* name(action.name)}`
-          : `DROP CHECK ${yield* name(action.name)}`;
+          : yield* grammar.alterTableAction.encode({ _tag: "DropCheck", name: action.name });
+      // Every other action is written as schema files read it.
+      case "DropForeignKey":
       case "DropIndex":
-        return `DROP INDEX ${yield* name(action.name)}`;
+        return yield* grammar.alterTableAction.encode({ _tag: action._tag, name: action.name });
       case "DropPrimaryKey":
-        return "DROP PRIMARY KEY";
-      case "DropColumn":
-        return `DROP COLUMN ${yield* name(action.column)}`;
-      case "RenameColumn":
-        return `RENAME COLUMN ${yield* name(action.name)} TO ${yield* name(action.target)}`;
       case "RenameIndex":
-        return `RENAME INDEX ${yield* name(action.name)} TO ${yield* name(action.target)}`;
+      case "DropColumn":
       case "AddColumn":
       case "ModifyColumn":
-      case "ChangeColumn": {
-        const position =
-          action.position === undefined
-            ? ""
-            : "first" in action.position
-              ? " FIRST"
-              : ` AFTER ${yield* name(action.position.after)}`;
-        const verb =
-          action._tag === "ChangeColumn"
-            ? `CHANGE COLUMN ${yield* name(action.name)}`
-            : action._tag === "AddColumn"
-              ? "ADD COLUMN"
-              : "MODIFY COLUMN";
-        return `${verb} ${yield* grammar.columnDefinition.encode(action.column)}${position}`;
-      }
+      case "ChangeColumn":
+      case "DropDefault":
+      case "DefaultCharset":
+      case "AddPrimaryKey":
+      case "AddIndex":
+        return yield* grammar.alterTableAction.encode(action);
+      case "RenameColumn":
+        return yield* grammar.alterTableAction.encode({ ...action, _tag: "RenameColumn" });
       case "SetDefault":
         if (action.value._tag !== "Default") {
           return yield* fail(`SetDefault on column ${action.column} needs a DEFAULT attribute`);
         }
-        return `ALTER COLUMN ${yield* name(action.column)} SET ${yield* grammar.columnAttribute.encode(action.value)}`;
-      case "DropDefault":
-        return `ALTER COLUMN ${yield* name(action.column)} DROP DEFAULT`;
-      case "AddPrimaryKey":
-        return `ADD ${yield* grammar.tableElement.encode({ _tag: "PrimaryKey", keyParts: action.keyParts })}`;
-      case "AddIndex":
-        return `ADD ${yield* grammar.tableElement.encode(action.element)}`;
+        return yield* grammar.alterTableAction.encode({ ...action, value: action.value });
       case "AddCheck":
       case "AddForeignKey":
         if (action.element.constraint === undefined) {
           return yield* fail(`${action._tag} needs a constraint name`);
         }
-        return `ADD ${yield* grammar.tableElement.encode(action.element)}`;
-      case "DefaultCharset":
-        return `DEFAULT ${yield* charsetPair(action.charset, action.collation)}`;
+        return yield* grammar.alterTableAction.encode(action);
     }
   });
 
@@ -126,23 +105,40 @@ const encodeStatement = (
           ifNotExists: false,
         });
       case "AlterDatabase":
-        return `ALTER DATABASE ${yield* name(statement.name)} ${yield* charsetPair(statement.charset, statement.collation)}`;
+        return yield* grammar.alterDatabase.encode({
+          _tag: "AlterDatabase",
+          keyword: "DATABASE",
+          name: statement.name,
+          options: [
+            { _tag: "CharacterSet", charset: statement.charset },
+            { _tag: "Collate", collation: statement.collation },
+          ],
+        });
       case "DropDatabase":
-        return `DROP DATABASE ${yield* name(statement.name)}`;
+        return yield* grammar.dropDatabase.encode({
+          _tag: "DropDatabase",
+          keyword: "DATABASE",
+          name: statement.name,
+        });
       case "DropViews":
-        return `DROP VIEW ${(yield* Effect.forEach(statement.views, relation)).join(", ")}`;
+        return yield* grammar.dropView.encode({
+          _tag: "DropView",
+          views: statement.views.map(tableName),
+        });
       case "DropTables":
-        return `DROP TABLE ${(yield* Effect.forEach(statement.tables, relation)).join(", ")}`;
-      case "RenameTables": {
+        return yield* grammar.dropTable.encode({
+          _tag: "DropTable",
+          tables: statement.tables.map(tableName),
+        });
+      case "RenameTables":
         // The target keeps the source's database: an unqualified target would move the table.
-        const pairs = yield* Effect.forEach(statement.pairs, ([table, target]) =>
-          Effect.gen(function* () {
-            const to = yield* relation({ ...table, name: target });
-            return `${yield* relation(table)} TO ${to}`;
-          }),
-        );
-        return `RENAME TABLE ${pairs.join(", ")}`;
-      }
+        return yield* grammar.renameTable.encode({
+          _tag: "RenameTable",
+          renames: statement.pairs.map(([table, target]) => ({
+            from: tableName(table),
+            to: tableName({ ...table, name: target }),
+          })),
+        });
       case "CreateTable": {
         // The elements on one line: `format` lays the same codecs out one element per line.
         const definition = statement.definition;

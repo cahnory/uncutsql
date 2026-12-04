@@ -93,6 +93,7 @@ test("the dialect record has the ADR 0014 Decision 6 members and the ADR 0015 re
     "format",
     "lowerMigration",
     "name",
+    "normalizeSchema",
     "parse",
     "resolveSemanticSchema",
     "supportsDropGuards",

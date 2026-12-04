@@ -59,7 +59,7 @@ const sameSet = (left: readonly string[], right: readonly string[]): boolean =>
  * `PRIMARY KEY` and `REFERENCES` map to the table constraint of the same meaning, in declaration
  * order. Primary-key columns are `NOT NULL`. Foreign keys resolve in the table's own schema
  * (P9): `earlier` finds a table declared by an earlier statement, the table itself included by
- * its own key.
+ * its own key. A foreign key to a missing table that `silent` accepts is left out unreported.
  */
 export const tableModel = (
   statement: CreateTable,
@@ -67,6 +67,7 @@ export const tableModel = (
   label: string,
   earlier: (key: string) => DatabaseTable | undefined,
   report: Report,
+  silent: (key: string) => boolean = () => false,
 ): DatabaseTable => {
   const entries: (Constraint | PendingForeignKey)[] = [];
   const definitions: ColumnDefinition[] = [];
@@ -182,7 +183,7 @@ export const tableModel = (
     options: {},
   };
   const constraints = entries.flatMap((item) =>
-    "kind" in item ? [item] : resolveForeignKey(item, table, label, earlier, report),
+    "kind" in item ? [item] : resolveForeignKey(item, table, label, earlier, report, silent),
   );
   return { ...table, constraints };
 };
@@ -219,6 +220,7 @@ const resolveForeignKey = (
   label: string,
   earlier: (key: string) => DatabaseTable | undefined,
   report: Report,
+  silent: (key: string) => boolean,
 ): readonly Constraint[] => {
   const schema = table.identity.schema!;
   const what = `A foreign key of ${label}`;
@@ -232,6 +234,9 @@ const resolveForeignKey = (
   const key = foldKey(item.table);
   const target = key === table.identity.name ? table : earlier(tableKey({ name: key, schema }));
   if (target === undefined) {
+    if (silent(tableKey({ name: key, schema }))) {
+      return [];
+    }
     report(
       "UnknownTable",
       `${what} refers to table ${item.table}, which no earlier CREATE TABLE declares in its schema`,

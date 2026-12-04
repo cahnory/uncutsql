@@ -96,6 +96,8 @@ export interface EnumScope {
   readonly managed: ReadonlySet<string>;
   /** The schemas the document creates, with the predefined ones. */
   readonly namespaces: ReadonlySet<string>;
+  /** The keys of the types that an earlier statement dropped or renamed away. */
+  readonly removed: Set<string>;
 }
 
 /** The enum scope of a document; `declared` is filled as the statements are read. */
@@ -120,11 +122,14 @@ export const enumScope = (
       all.push(item.identity);
     }
   }
-  return { all, declared, external, managed, namespaces };
+  return { all, declared, external, managed, namespaces, removed: new Set() };
 };
 
 /** Why no enum of that identity can be named here, after `subject`. */
 const undeclared = (identity: TableIdentity, subject: string, scope: EnumScope): string => {
+  if (scope.removed.has(tableKey(identity))) {
+    return `${subject} is not declared: an earlier statement dropped or renamed it`;
+  }
   if (scope.managed.has(tableKey(identity))) {
     return `${subject} is declared later; declare a type before the statements that use it`;
   }
@@ -147,12 +152,16 @@ export const resolveUserTypes = <T>(
   statement: T,
   identity: TableIdentity,
   scope: EnumScope,
+  onExternal?: (item: DatabaseEnum) => void,
 ): { readonly problems: readonly EnumProblem[]; readonly statement: T } => {
   const found = new Map<string, EnumProblem>();
   const check = (type: UserTypeName, column: string | undefined): UserTypeName => {
     const target = relationIdentity(type.schema, type.name);
     const key = tableKey(target);
-    if (!scope.declared.has(key) && !scope.external.has(key)) {
+    const external = scope.declared.has(key) ? undefined : scope.external.get(key);
+    if (external !== undefined) {
+      onExternal?.(external);
+    } else if (!scope.declared.has(key)) {
       const message = undeclared(target, `Type ${label(target)}`, scope);
       found.set(JSON.stringify([message, column ?? null]), {
         code: "UndeclaredType",
@@ -183,6 +192,28 @@ export const resolveUserTypes = <T>(
 };
 
 /**
+ * The managed enum that an `ALTER TYPE` or `DROP TYPE` names, or why there is none. `subject` is
+ * the statement as messages write it, and `remedy` what to do instead on an external type.
+ */
+export const managedEnum = (
+  identity: TableIdentity,
+  subject: string,
+  remedy: string,
+  scope: EnumScope,
+): { readonly enum: DatabaseEnum } | { readonly problem: EnumProblem } => {
+  const key = tableKey(identity);
+  const found = scope.declared.get(key);
+  if (found !== undefined) {
+    return { enum: found };
+  }
+  const message =
+    !scope.managed.has(key) && scope.external.has(key)
+      ? `${subject} targets an external type, which another tool owns; ${remedy}`
+      : undeclared(identity, `${subject}: type ${label(identity)}`, scope);
+  return { problem: { code: "UndeclaredType", identity, message } };
+};
+
+/**
  * `ALTER TYPE … ADD VALUE` folded into the declared type, with the label where PostgreSQL puts it:
  * at the end, or before or after the named one. `enum` is absent when the statement adds nothing.
  */
@@ -191,18 +222,13 @@ export const addEnumValue = (
   scope: EnumScope,
 ): { readonly enum?: DatabaseEnum; readonly problems: readonly EnumProblem[] } => {
   const identity = relationIdentity(statement.schema, statement.name);
-  const key = tableKey(identity);
-  const target = scope.declared.get(key);
   const subject = `ALTER TYPE ${label(identity)}`;
-  const problem = (code: string, message: string) => ({ problems: [{ code, identity, message }] });
-  if (target === undefined) {
-    return problem(
-      "UndeclaredType",
-      !scope.managed.has(key) && scope.external.has(key)
-        ? `${subject} targets an external type, which another tool owns; add the label to its DECLARE EXTERNAL TYPE`
-        : undeclared(identity, `${subject}: type ${label(identity)}`, scope),
-    );
+  const found = managedEnum(identity, subject, "add the label to its DECLARE EXTERNAL TYPE", scope);
+  if ("problem" in found) {
+    return { problems: [found.problem] };
   }
+  const target = found.enum;
+  const problem = (code: string, message: string) => ({ problems: [{ code, identity, message }] });
   const spelling = spellingProblems(
     identity,
     [statement.schema, statement.name],

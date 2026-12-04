@@ -15,6 +15,7 @@ import type {
   DatabaseColumn,
   DatabaseEnum,
   DatabaseExtension,
+  DatabaseExternals,
   DatabaseFunction,
   DatabaseIndex,
   DatabaseNamespace,
@@ -24,21 +25,33 @@ import type {
   DatabaseTrigger,
   DatabaseView,
   DiffDiagnostic,
+  ExternalUse,
+  MissingObject,
   SchemaValue,
   TableIdentity,
 } from "@uncutsql/core";
 
 import type { AlterSequence } from "./codecs/alter-sequence.ts";
-import type { AlterTable } from "./codecs/alter-table.ts";
+import type {
+  AlterTable,
+  AlterTableAddColumn,
+  AlterTableColumnAction,
+} from "./codecs/alter-table.ts";
 import type { CommentOn } from "./codecs/comment.ts";
 import type { CreateExtension } from "./codecs/create-extension.ts";
+import type { AlterExtensionUpdate } from "./codecs/create-extension.ts";
 import type { CreateFunction } from "./codecs/create-function.ts";
 import type { CreateIndex } from "./codecs/create-index.ts";
 import type { CreateSchema } from "./codecs/create-schema.ts";
 import type { CreateSequence, SequenceOwnerName } from "./codecs/create-sequence.ts";
-import type { CreateTable } from "./codecs/create-table/types.ts";
+import type { CreateTable, CreateTemporaryTable } from "./codecs/create-table/types.ts";
 import type { CreateTrigger } from "./codecs/create-trigger.ts";
-import type { AlterTypeAddValue, CreateEnumType } from "./codecs/create-type.ts";
+import type {
+  AlterTypeAddValue,
+  AlterTypeRename,
+  AlterTypeRenameValue,
+  CreateEnumType,
+} from "./codecs/create-type.ts";
 import type { CreateView } from "./codecs/create-view.ts";
 import type {
   DeclareExternalExtension,
@@ -46,12 +59,46 @@ import type {
   DeclareExternalTable,
   DeclareExternalType,
 } from "./codecs/declare-external.ts";
+import type {
+  DropExtension,
+  DropFunction,
+  DropIndex,
+  DropSchema,
+  DropSequence,
+  DropTrigger,
+  DropType,
+  DropView,
+} from "./codecs/drop-objects.ts";
+import type { DropTable } from "./codecs/drop-table.ts";
+import type { Expression } from "./codecs/expression/types.ts";
 import type { Statement } from "./codecs/schema.ts";
+import type { Insert, LockTable } from "./codecs/session-data.ts";
 import { serialSpelling, serialTypes } from "./codecs/type-name.ts";
 import type { TypeName } from "./codecs/type-name.ts";
+import { statementLocation } from "./documents.ts";
 import { schema } from "./grammar.ts";
 import { trivia } from "./lexer/trivia.ts";
 import { serialSequenceName, tableConstraintNames } from "./migration/names.ts";
+import {
+  addedConstraintProblem,
+  alterColumn,
+  dropColumn,
+  dropConstraint,
+  dropFunctions,
+  dropIndex,
+  dropSequences,
+  dropTables,
+  dropTrigger,
+  dropView,
+  missingColumn,
+  missingConstraint,
+  relationKindOf,
+  renameColumn,
+  renameConstraint,
+  renameSequence,
+  renameTable,
+} from "./model/alterations.ts";
+import type { ColumnAlteration, Refusal } from "./model/alterations.ts";
 import {
   applyComments,
   commentStatements,
@@ -81,12 +128,14 @@ import {
   enumModel,
   enumScope,
   enumTypeSyntax,
+  managedEnum,
   modelUserTypes,
   orderEnums,
   resolveUserTypes,
   shadowedTypeName,
 } from "./model/enums.ts";
 import type { EnumProblem } from "./model/enums.ts";
+import { dropExtension, updateExtension } from "./model/extension-changes.ts";
 import {
   extensionModel,
   extensionPositions,
@@ -94,10 +143,12 @@ import {
   extensionStatements,
   orderExtensions,
   requirementProblems,
+  writtenName,
 } from "./model/extensions/declarations.ts";
 import { indexExtensionProblems } from "./model/extensions/indexes.ts";
 import { resolveExtensionTypes } from "./model/extensions/types.ts";
 import type { ExtensionScope } from "./model/extensions/types.ts";
+import { externalUses } from "./model/external-uses.ts";
 import {
   externalFunctionModel,
   externalStatements,
@@ -117,8 +168,11 @@ import {
   reservedNamespaceName,
 } from "./model/identity.ts";
 import { indexModel, methodViolations } from "./model/indexes.ts";
+import { dropNamespace } from "./model/namespace-changes.ts";
 import { namespaceStatement } from "./model/namespaces.ts";
+import { seedExternals } from "./model/seeded-externals.ts";
 import {
+  alteredSequenceModel,
   alterSequenceSyntax,
   nextvalDefault,
   ownedByOf,
@@ -128,7 +182,18 @@ import {
 } from "./model/sequences.ts";
 import { serialColumns } from "./model/serial.ts";
 import { tableStatements } from "./model/tables.ts";
+import {
+  endTransaction,
+  insertRefusals,
+  lockRefusal,
+  temporaryOf,
+  temporarySchema,
+  temporaryTarget,
+} from "./model/temporary-tables.ts";
+import type { Temporaries } from "./model/temporary-tables.ts";
 import { orderTriggers, triggerModel, triggerStatements } from "./model/triggers.ts";
+import { dropType, renameType, renameValue } from "./model/type-changes.ts";
+import type { TypeStructure } from "./model/type-changes.ts";
 import { isMaterialized, queryRelations, viewModel, viewSyntax } from "./model/views.ts";
 
 type Side = DiffDiagnostic["side"];
@@ -302,6 +367,69 @@ const tableModel = (
   };
 };
 
+/** An `ALTER TABLE` action as messages write it, without definitions. */
+const actionText = (action: AlterTable["action"]): string => {
+  switch (action._tag) {
+    case "AddColumn":
+      return `ADD COLUMN ${action.column.name}`;
+    case "AddConstraint": {
+      const { _tag: kind, name } = action.constraint;
+      const words = { Check: "CHECK", ForeignKey: "FOREIGN KEY", PrimaryKey: "PRIMARY KEY" };
+      return name === undefined
+        ? `ADD ${kind === "Unique" ? "UNIQUE" : words[kind]}`
+        : `ADD CONSTRAINT ${name}`;
+    }
+    case "DropColumn":
+      return `DROP COLUMN ${action.column}`;
+    case "DropConstraint":
+      return `DROP CONSTRAINT ${action.name}`;
+    case "RenameColumn":
+      return `RENAME COLUMN ${action.column} TO ${action.target}`;
+    case "RenameConstraint":
+      return `RENAME CONSTRAINT ${action.name} TO ${action.target}`;
+    case "RenameTable":
+      return `RENAME TO ${action.target}`;
+    case "SetDefault":
+      return `ALTER COLUMN ${action.column} SET DEFAULT`;
+    case "DropDefault":
+      return `ALTER COLUMN ${action.column} DROP DEFAULT`;
+    case "SetNotNull":
+      return `ALTER COLUMN ${action.column} SET NOT NULL`;
+    case "DropNotNull":
+      return `ALTER COLUMN ${action.column} DROP NOT NULL`;
+    case "DropIdentity":
+      return `ALTER COLUMN ${action.column} DROP IDENTITY`;
+    case "DropExpression":
+      return `ALTER COLUMN ${action.column} DROP EXPRESSION`;
+    case "SetExpression":
+      return `ALTER COLUMN ${action.column} SET EXPRESSION`;
+    case "AlterColumnType":
+      return `ALTER COLUMN ${action.column} TYPE`;
+    case "AddIdentity":
+      return `ALTER COLUMN ${action.column} ADD GENERATED`;
+    case "SetIdentity":
+      return `ALTER COLUMN ${action.column} SET ${action.changes[0]?._tag === "Generation" ? "GENERATED" : "identity options"}`;
+  }
+};
+
+/** The `ALTER COLUMN` actions that change a column in place; `SET DEFAULT` is read apart. */
+type ColumnChangeAction = Exclude<AlterTableColumnAction, { readonly _tag: "SetDefault" }>;
+
+const columnChangeTags: ReadonlySet<string> = new Set<ColumnChangeAction["_tag"]>([
+  "AddIdentity",
+  "AlterColumnType",
+  "DropDefault",
+  "DropExpression",
+  "DropIdentity",
+  "DropNotNull",
+  "SetExpression",
+  "SetIdentity",
+  "SetNotNull",
+]);
+
+const isColumnChange = (action: AlterTable["action"]): action is ColumnChangeAction =>
+  columnChangeTags.has(action._tag);
+
 /** The object a `COMMENT ON` is reported on. */
 const commentIdentity = ({ target }: CommentOn): TableIdentity => {
   switch (target.kind) {
@@ -324,20 +452,43 @@ const statementIdentity = (statement: Statement): TableIdentity => {
       return commentIdentity(statement);
     case "AlterTable":
     case "CreateTrigger":
+    case "DropTrigger":
       return relationIdentity(statement.schema, statement.table);
+    case "DropTable":
+      return relationIdentity(statement.tables[0]!.schema, statement.tables[0]!.name);
+    case "Begin":
+    case "Commit":
+      // Names no object.
+      return { name: "" };
+    case "CreateTemporaryTable":
+      return relationIdentity(statement.table.schema ?? temporarySchema, statement.table.name);
+    case "DropSequence":
+      return relationIdentity(statement.sequences[0]!.schema, statement.sequences[0]!.name);
+    case "DropFunction":
+      return relationIdentity(statement.functions[0]!.schema, statement.functions[0]!.name);
     case "CreateIndex":
       return relationIdentity(
         relationIdentity(statement.schema, statement.table).schema,
         statement.name,
       );
+    case "AlterExtensionUpdate":
     case "CreateExtension":
     case "CreateSchema":
     case "DeclareExternalExtension":
+    case "DropExtension":
+    case "DropSchema":
       return { name: statement.name };
     default:
       return relationIdentity(statement.schema, statement.name);
   }
 };
+
+/**
+ * Whether two declarations of an object are equal. A type rename leaves casts in their model
+ * form, which a declaration still writes as type names.
+ */
+const sameDeclaration = (left: unknown, right: unknown): boolean =>
+  schemaValueEqual(modelUserTypes(left) as SchemaValue, modelUserTypes(right) as SchemaValue);
 
 /**
  * Maps a PostgreSQL schema document to the shared model (ADR 0003 Decision 5). Identities have no
@@ -347,20 +498,35 @@ const statementIdentity = (statement: Statement): TableIdentity => {
  * Statements are read in order, as PostgreSQL executes them: an object must follow the
  * `CREATE SCHEMA` of its namespace, and `IF NOT EXISTS` on an existing object adds nothing.
  * It fails with a `SchemaDiffError` listing every diagnostic.
+ *
+ * `options.externals` seeds the document with externals declared elsewhere (`seedExternals`).
+ * `options.onExternalUse` is told, on success, what references resolved against externals
+ * (`externalUses`).
  */
 export const toDatabaseSchema = (
   statements: readonly Statement[],
   side: Side = "after",
+  options: {
+    readonly externals?: DatabaseExternals;
+    readonly onExternalUse?: (use: ExternalUse) => void;
+  } = {},
 ): Effect.Effect<DatabaseSchema, SchemaDiffError> =>
   Effect.suspend(() => {
     const diagnostics: DiffDiagnostic[] = [];
-    const report = (table: TableIdentity, code: string, message: string, column?: string) => {
+    const report = (
+      table: TableIdentity,
+      code: string,
+      message: string,
+      column?: string,
+      missing?: MissingObject,
+    ) => {
       diagnostics.push({
         code,
         message,
         side,
         table,
         ...(column === undefined ? {} : { column }),
+        ...(missing === undefined ? {} : { missing }),
       });
     };
     const namespaces = new Map<string, DatabaseNamespace>(
@@ -386,8 +552,6 @@ export const toDatabaseSchema = (
           break;
       }
     }
-    // The serial columns whose default the expansion wrote, by table key and column.
-    const serialOwned = new Set<string>();
     const taken = (key: string) =>
       relations.has(key) || indexes.has(key) || views.has(key) || sequences.has(key);
     const scan = (identity: TableIdentity, place: string, node: unknown, column?: string) => {
@@ -420,16 +584,18 @@ export const toDatabaseSchema = (
     const externalFunctions: DatabaseFunction[] = [];
     // Extension types and functions resolve against the extensions declared before their statement
     // (ADR 0026 Decision 3).
-    const declaredExtensions = extensionPositions(statements);
+    const declaredExtensions = new Map(extensionPositions(statements));
     const extensionScope: ExtensionScope = {
       declared: (name) => declaredExtensions.has(name),
       earlier: (name) =>
         [...extensions, ...externalExtensions].find((extension) => extension.name === name),
+      used: (extension) => uses.extension(extension),
     };
     const callScope: CallScope = {
       declared: declaredFunctions,
       earlier: () => [...functions.values(), ...externalFunctions],
       extensions: extensionScope,
+      used: (fn) => uses.function(fn),
     };
     const calls = <T>(
       identity: TableIdentity,
@@ -487,35 +653,41 @@ export const toDatabaseSchema = (
         },
       };
     };
-    /** The owner a sequence is declared with, or `undefined` after reporting why it is not one. */
+    /**
+     * The owner a sequence is declared with, or `undefined` after reporting why it is not one.
+     * `alter` is the `ALTER SEQUENCE` that sets it, as messages write it.
+     */
     const sequenceOwner = (
       identity: TableIdentity,
       written: SequenceOwnerName,
+      alter?: string,
     ): DatabaseSequence["owner"] => {
       const target = relationIdentity(written.schema, written.table);
       const key = tableKey(target);
       const label = `${target.schema}.${target.name}.${written.column}`;
       const table = relations.get(key);
+      const subject = `${alter === undefined ? "Sequence" : `${alter}: sequence`} ${identity.schema}.${identity.name} is owned by ${label}`;
+      const undeclared = (code: string) => (alter === undefined ? code : "UndeclaredSequenceOwner");
       if (target.schema !== identity.schema) {
         report(
           identity,
           "SequenceOwnerSchema",
-          `Sequence ${identity.schema}.${identity.name} is owned by ${label}, which is in another schema: PostgreSQL requires the same schema`,
+          `${subject}, which is in another schema: PostgreSQL requires the same schema`,
         );
       } else if (table === undefined) {
         const other = views.has(key) ? "a view" : indexes.has(key) ? "an index" : undefined;
         report(
           identity,
-          other === undefined ? "UndeclaredTable" : "SequenceOwnerNotTable",
+          other === undefined ? undeclared("UndeclaredTable") : "SequenceOwnerNotTable",
           other === undefined
-            ? `Sequence ${identity.schema}.${identity.name} is owned by ${label}, whose table no earlier CREATE TABLE declares`
-            : `Sequence ${identity.schema}.${identity.name} is owned by ${label}, but ${target.name} is ${other}, not a table`,
+            ? `${subject}, whose table no earlier CREATE TABLE declares`
+            : `${subject}, but ${target.name} is ${other}, not a table`,
         );
       } else if (!(table.columns ?? []).some((column) => column.name === written.column)) {
         report(
           identity,
-          "UndeclaredColumn",
-          `Sequence ${identity.schema}.${identity.name} is owned by ${label}, but the table does not declare column ${written.column}`,
+          undeclared("UndeclaredColumn"),
+          `${subject}, but the table does not declare column ${written.column}`,
           written.column,
         );
       } else {
@@ -527,6 +699,16 @@ export const toDatabaseSchema = (
       const identity = relationIdentity(statement.schema, statement.name);
       const key = tableKey(identity);
       const label = `${identity.schema}.${identity.name}`;
+      let verb = `ALTER SEQUENCE ${label}`;
+      if (statement._tag === "AlterSequenceRename") {
+        verb += ` RENAME TO ${statement.target}`;
+      } else if (statement._tag === "AlterSequence") {
+        const { owner } = statement;
+        verb +=
+          owner === "NONE"
+            ? " OWNED BY NONE"
+            : ` OWNED BY ${owner.schema === undefined ? "" : `${owner.schema}.`}${owner.table}.${owner.column}`;
+      }
       for (const name of [statement.schema, statement.name]) {
         if (name !== undefined && nameTooLong(name)) {
           report(
@@ -538,23 +720,46 @@ export const toDatabaseSchema = (
       }
       const sequence = sequences.get(key);
       if (sequence === undefined) {
-        const other = relations.has(key)
-          ? "a table"
-          : views.has(key)
-            ? "a view"
-            : indexes.has(key)
-              ? "an index"
-              : undefined;
-        report(
+        const other = relationKindOf(structure, key);
+        refused(
           identity,
-          other === undefined ? "UndeclaredSequence" : "NotASequence",
+          verb,
           other === undefined
-            ? `ALTER SEQUENCE ${label} targets a sequence that no earlier CREATE SEQUENCE declares`
-            : `ALTER SEQUENCE ${label} targets ${other}, not a sequence`,
+            ? {
+                code: "UndeclaredSequence",
+                missing: key,
+                reason: `sequence ${label} is not declared by an earlier statement`,
+              }
+            : { code: "NotASequence", reason: `${label} is ${other}, not a sequence` },
         );
         return;
       }
-      const owner = sequenceOwner(identity, statement.owner);
+      if (statement._tag === "AlterSequenceRename") {
+        const refusal = renameSequence(structure, key, statement.target);
+        if (refusal !== undefined) {
+          refused(identity, verb, refusal);
+        }
+        return;
+      }
+      if (statement._tag === "AlterSequenceOptions") {
+        const { definition, problems } = alteredSequenceModel(
+          sequence.definition as Parameters<typeof alteredSequenceModel>[0],
+          statement,
+        );
+        for (const problem of problems) {
+          report(identity, "InvalidSequenceOptions", `${verb}: ${problem}`);
+        }
+        if (!problems.length) {
+          sequences.set(key, { ...sequence, definition });
+        }
+        return;
+      }
+      if (statement.owner === "NONE") {
+        const { owner: _owner, ...unowned } = sequence;
+        sequences.set(key, unowned);
+        return;
+      }
+      const owner = sequenceOwner(identity, statement.owner, verb);
       if (owner === undefined) {
         return;
       }
@@ -562,12 +767,42 @@ export const toDatabaseSchema = (
         report(
           identity,
           "DuplicateSequenceOwner",
-          `ALTER SEQUENCE ${label} sets an owner, but the sequence is already owned by ${sequence.owner.table.schema}.${sequence.owner.table.name}.${sequence.owner.column}`,
+          `${verb}: the sequence is already owned by ${sequence.owner.table.schema}.${sequence.owner.table.name}.${sequence.owner.column}`,
           statement.owner.column,
         );
         return;
       }
       sequences.set(key, { ...sequence, owner });
+    };
+    const dropSequence = (statement: DropSequence) => {
+      const targets = statement.sequences.map((item) => relationIdentity(item.schema, item.name));
+      const verb = `DROP SEQUENCE ${targets.map((item) => `${item.schema}.${item.name}`).join(", ")}`;
+      const refusal = dropSequences(structure, targets);
+      if (refusal !== undefined) {
+        refused(targets[0]!, verb, refusal);
+      }
+    };
+    const dropFunction = (statement: DropFunction) => {
+      const targets = new Map<string, string>();
+      const identities = statement.functions.map((item) => {
+        const { function: wanted, problems } = functionModel({
+          _tag: "CreateFunction",
+          arguments: item.arguments.map(({ type }) => ({ type: type as TypeName })),
+          name: item.name,
+          options: [],
+          orReplace: false,
+          ...(item.schema === undefined ? {} : { schema: item.schema }),
+        });
+        for (const problem of problems) {
+          report(wanted.identity, problem.code, `DROP FUNCTION: ${problem.message}`);
+        }
+        targets.set(functionKey(wanted), functionLabel(wanted));
+        return wanted.identity;
+      });
+      const refusal = dropFunctions(structure, targets);
+      if (refusal !== undefined) {
+        refused(identities[0]!, `DROP FUNCTION ${[...targets.values()].join(", ")}`, refusal);
+      }
     };
     const createFunction = (original: CreateFunction) => {
       const identity = relationIdentity(original.schema, original.name);
@@ -620,10 +855,7 @@ export const toDatabaseSchema = (
       const existing = functions.get(key);
       if (existing === undefined) {
         functions.set(key, fn);
-      } else if (
-        !statement.orReplace ||
-        !schemaValueEqual(existing as unknown as SchemaValue, fn as unknown as SchemaValue)
-      ) {
+      } else if (!statement.orReplace || !sameDeclaration(existing, fn)) {
         // ADR 0023 Decision 3: only an identical OR REPLACE leaves the function unchanged.
         report(
           identity,
@@ -715,6 +947,40 @@ export const toDatabaseSchema = (
         );
       }
     };
+    const dropSchema = (statement: DropSchema) => {
+      const { name } = statement;
+      const refusal = dropNamespace(
+        { ...structure, extensions, externalEnums, externalExtensions, namespaces },
+        name,
+      );
+      if (refusal !== undefined) {
+        refused({ name }, `DROP SCHEMA ${name}`, refusal);
+      }
+    };
+    /** `ALTER EXTENSION … UPDATE TO` and `DROP EXTENSION`, at the statement `position`. */
+    const changeExtension = (statement: AlterExtensionUpdate | DropExtension, position: number) => {
+      const { name } = statement;
+      const state = { ...structure, extensions, externalExtensions };
+      const verb = `${statement._tag === "DropExtension" ? "DROP" : "ALTER"} EXTENSION ${writtenName(name)}`;
+      const refusal =
+        statement._tag === "DropExtension"
+          ? dropExtension(state, name)
+          : updateExtension(state, name, statement.version.value);
+      if (refusal !== undefined) {
+        refused({ name }, verb, refusal);
+        return;
+      }
+      const createdLater = statements
+        .slice(position + 1)
+        .some(
+          (item) =>
+            (item._tag === "CreateExtension" || item._tag === "DeclareExternalExtension") &&
+            item.name === name,
+        );
+      if (statement._tag === "DropExtension" && !createdLater) {
+        declaredExtensions.delete(name);
+      }
+    };
     const extensionIdentity = ({ name, schema }: DatabaseExtension): TableIdentity => ({
       name,
       schema: schema!,
@@ -763,6 +1029,30 @@ export const toDatabaseSchema = (
         report(fn.identity, problem.code, problem.message);
       }
       externalFunctions.push(fn);
+      seed.shadowFunction(fn);
+    };
+    /** The sequences of the serial columns of a table, which must have free derived names. */
+    const addSerialSequences = (identity: TableIdentity, serials: readonly SerialColumn[]) => {
+      for (const { column, dataType } of serials) {
+        const name = serialSequenceName(identity.name, column);
+        const sequenceIdentity = relationIdentity(identity.schema, name);
+        const sequenceKey = tableKey(sequenceIdentity);
+        if (declaredRelations.has(sequenceKey) || sequences.has(sequenceKey)) {
+          report(
+            identity,
+            "SerialSequenceNameCollision",
+            `Serial column ${column} would own sequence ${identity.schema}.${name}, but that name is also another relation or serial column of the schema; PostgreSQL would pick a name that depends on creation order. Declare the sequence explicitly: CREATE SEQUENCE … OWNED BY ${identity.name}.${column} and DEFAULT nextval('…')`,
+            column,
+          );
+          continue;
+        }
+        sequences.set(sequenceKey, {
+          definition: { dataType },
+          identity: sequenceIdentity,
+          name,
+          owner: { column, table: identity },
+        });
+      }
     };
     const createTable = (statement: CreateTable) => {
       const identity = relationIdentity(statement.schema, statement.name);
@@ -776,6 +1066,7 @@ export const toDatabaseSchema = (
           scan: (place, node, column) => scan(identity, place, node, column),
         },
       );
+      uses.foreignKeys(table);
       if (!namespaces.has(identity.schema!)) {
         report(
           identity,
@@ -787,31 +1078,11 @@ export const toDatabaseSchema = (
       const existing = relations.get(key);
       if (existing === undefined && !indexes.has(key) && !views.has(key) && !sequences.has(key)) {
         relations.set(key, table);
-        for (const { column, dataType } of serials) {
-          const name = serialSequenceName(identity.name, column);
-          const sequenceIdentity = relationIdentity(identity.schema, name);
-          const sequenceKey = tableKey(sequenceIdentity);
-          if (declaredRelations.has(sequenceKey) || sequences.has(sequenceKey)) {
-            report(
-              identity,
-              "SerialSequenceNameCollision",
-              `Serial column ${column} would own sequence ${identity.schema}.${name}, but that name is also another relation or serial column of the schema; PostgreSQL would pick a name that depends on creation order. Declare the sequence explicitly: CREATE SEQUENCE … OWNED BY ${identity.name}.${column} and DEFAULT nextval('…')`,
-              column,
-            );
-            continue;
-          }
-          sequences.set(sequenceKey, {
-            definition: { dataType },
-            identity: sequenceIdentity,
-            name,
-            owner: { column, table: identity },
-          });
-          serialOwned.add(`${key}\0${column}`);
-        }
+        addSerialSequences(identity, serials);
       } else if (
         !statement.ifNotExists ||
         existing === undefined ||
-        !schemaValueEqual(existing as unknown as SchemaValue, table as unknown as SchemaValue)
+        !sameDeclaration(existing, table)
       ) {
         // IF NOT EXISTS has no model meaning: a different definition would be silently skipped.
         report(
@@ -853,6 +1124,8 @@ export const toDatabaseSchema = (
           identity,
           "UndeclaredTable",
           `Index ${identity.schema}.${identity.name} is on table ${target.schema}.${target.name}, which no earlier CREATE TABLE declares`,
+          undefined,
+          { table: target },
         );
         return;
       }
@@ -901,7 +1174,7 @@ export const toDatabaseSchema = (
         !statement.ifNotExists ||
         existing === undefined ||
         existing.table !== owner ||
-        !schemaValueEqual(existing.index as unknown as SchemaValue, index as unknown as SchemaValue)
+        !sameDeclaration(existing.index, index)
       ) {
         // IF NOT EXISTS has no model meaning: a different definition would be silently skipped.
         report(
@@ -941,12 +1214,13 @@ export const toDatabaseSchema = (
         identity,
       );
       scan(identity, "a view", statement);
+      queryRelations(view.query).forEach((relation) => uses.relation(relation));
       if (taken(key)) {
         const existing = views.get(key);
         if (
           statement.ifNotExists !== true ||
           existing === undefined ||
-          !schemaValueEqual(existing as unknown as SchemaValue, view as unknown as SchemaValue)
+          !sameDeclaration(existing, view)
         ) {
           // IF NOT EXISTS has no model meaning: a different definition would be silently skipped.
           report(
@@ -961,11 +1235,326 @@ export const toDatabaseSchema = (
       }
       views.set(key, view);
     };
-    const alterTable = (statement: AlterTable) => {
+    // The missing objects that a failed statement names: nothing more is reported on them
+    // (ADR 0036 Decision 3).
+    const failed = new Set<string>();
+    const refused = (identity: TableIdentity, verb: string, refusal: Refusal) => {
+      if (refusal.missing !== undefined && failed.has(refusal.missing)) {
+        return;
+      }
+      if (refusal.missing !== undefined) {
+        failed.add(refusal.missing);
+      }
+      report(identity, refusal.code, `${verb}: ${refusal.reason}`, refusal.column, refusal.object);
+    };
+    /** The table an `ALTER TABLE` names, after reporting why it names none. */
+    const alteredTable = (target: TableIdentity, verb: string): DatabaseTable | undefined => {
+      const key = tableKey(target);
+      const label = `${target.schema}.${target.name}`;
+      const table = relations.get(key);
+      if (table === undefined) {
+        const other = views.has(key)
+          ? "a view"
+          : indexes.has(key)
+            ? "an index"
+            : sequences.has(key)
+              ? "a sequence"
+              : undefined;
+        if (other !== undefined) {
+          report(
+            target,
+            "AlterTableTargetNotTable",
+            `ALTER TABLE ${label} targets ${other}, not a table`,
+          );
+        } else {
+          refused(target, verb, {
+            code: "UndeclaredTable",
+            missing: key,
+            reason: `table ${label} is not declared by an earlier statement`,
+          });
+        }
+      }
+      return table;
+    };
+    const dropTable = (statement: DropTable) => {
+      const targets = statement.tables.map((item) => relationIdentity(item.schema, item.name));
+      const verb = `DROP TABLE ${targets.map((item) => `${item.schema}.${item.name}`).join(", ")}`;
+      for (const target of targets) {
+        const key = tableKey(target);
+        const label = `${target.schema}.${target.name}`;
+        if (!relations.has(key)) {
+          const other = relationKindOf(structure, key);
+          refused(
+            target,
+            `DROP TABLE ${label}`,
+            other === undefined
+              ? {
+                  code: "UndeclaredTable",
+                  missing: key,
+                  reason: `table ${label} is not declared by an earlier statement`,
+                }
+              : { code: "WrongObjectKind", reason: `${label} is ${other}, not a table` },
+          );
+          return;
+        }
+      }
+      const keys = [...new Set(targets.map(tableKey))];
+      const refusal = dropTables(structure, keys);
+      if (refusal !== undefined) {
+        refused(targets[0]!, verb, refusal);
+        return;
+      }
+      keys.forEach((key) => origin.delete(key));
+    };
+    const dropObject = (statement: DropIndex | DropTrigger | DropView) => {
+      const identity = statementIdentity(statement);
+      const label = `${identity.schema}.${identity.name}`;
+      let refusal: Refusal | undefined;
+      let verb: string;
+      switch (statement._tag) {
+        case "DropIndex":
+          verb = `DROP INDEX ${label}`;
+          refusal = dropIndex(structure, identity);
+          break;
+        case "DropTrigger":
+          verb = `DROP TRIGGER ${statement.name} ON ${label}`;
+          refusal = dropTrigger(structure, identity, statement.name);
+          break;
+        case "DropView":
+          verb = `DROP ${statement.materialized === true ? "MATERIALIZED VIEW" : "VIEW"} ${label}`;
+          refusal = dropView(structure, identity, statement.materialized === true);
+          if (refusal === undefined) {
+            origin.delete(tableKey(identity));
+          }
+          break;
+      }
+      if (refusal !== undefined) {
+        refused(identity, verb, refusal);
+      }
+    };
+    const addColumn = (
+      statement: AlterTable,
+      action: AlterTableAddColumn,
+      verb: string,
+      before: number,
+    ) => {
+      const target = relationIdentity(statement.schema, statement.table);
+      const key = tableKey(target);
+      const name = action.column.name;
+      const apply = () => {
+        const table = alteredTable(target, verb);
+        if (table === undefined) {
+          return;
+        }
+        if (table.columns.some((column) => column.name === name)) {
+          refused(target, verb, {
+            code: "DuplicateColumn",
+            column: name,
+            reason: `table ${target.schema}.${target.name} already has column ${name}`,
+          });
+          return;
+        }
+        const { serials, table: added } = tableModel(
+          {
+            _tag: "CreateTable",
+            elements: [action.column],
+            ifNotExists: false,
+            name: statement.table,
+            ...(statement.schema === undefined ? {} : { schema: statement.schema }),
+          },
+          target,
+          (code, message, column) => report(target, code, message, column),
+          {
+            calls: (position, place, node, column) => calls(target, position, place, node, column),
+            resolveDefault: (model, column) => resolveDefault(target, model, column),
+            scan: (place, node, column) => scan(target, place, node, column),
+          },
+        );
+        uses.foreignKeys(added);
+        const column = added.columns[0]!;
+        const next = { ...table, columns: [...table.columns, column] };
+        const problem = addedConstraintProblem(
+          structure,
+          table,
+          next,
+          column.constraints.map((constraint) => ({ column: name, constraint })),
+        );
+        if (problem !== undefined) {
+          refused(target, verb, problem);
+          return;
+        }
+        // Problems of the type or of an expression are reported above.
+        if (diagnostics.length === before) {
+          relations.set(key, next);
+          addSerialSequences(target, serials);
+        }
+      };
+      apply();
+      if (diagnostics.length > before) {
+        failed.add(missingColumn(key, name));
+      }
+    };
+    /** An `ALTER COLUMN` action other than `SET DEFAULT`. */
+    const alterTableColumn = (
+      statement: AlterTable,
+      action: ColumnChangeAction,
+      verb: string,
+      before: number,
+    ) => {
+      const target = relationIdentity(statement.schema, statement.table);
+      const key = tableKey(target);
+      const name = action.column;
+      const table = alteredTable(target, verb);
+      if (table === undefined) {
+        return;
+      }
+      /** The expression with its calls resolved; it is checked as one in `position`. */
+      const resolve = (position: CallPosition, place: string, expression: Expression) =>
+        calls(target, position, `${place} of column ${name}`, expression, name);
+      let change: ColumnAlteration;
+      switch (action._tag) {
+        case "SetExpression": {
+          const generated = table.columns
+            .find((column) => column.name === name)
+            ?.constraints.find((item) => item.kind === "Generated");
+          const expression = resolve(
+            generated?.properties["storage"] === "VIRTUAL" ? "virtual" : "generated",
+            "the generated expression",
+            action.expression,
+          );
+          scan(target, `the generated expression of column ${name}`, expression, name);
+          change = { _tag: action._tag, expression };
+          break;
+        }
+        case "AlterColumnType": {
+          const dataType = toDataType(action.type);
+          if (Result.isFailure(dataType)) {
+            report(target, "InvalidDataType", `Column ${name}: ${dataType.failure.message}`, name);
+            return;
+          }
+          if (action.collation !== undefined && nameTooLong(action.collation)) {
+            report(
+              target,
+              "NameTooLong",
+              `Name ${JSON.stringify(action.collation)} in table ${target.schema}.${target.name} is longer than ${maxNameBytes} bytes; PostgreSQL would truncate it`,
+              name,
+            );
+          }
+          change = {
+            _tag: action._tag,
+            dataType: dataType.success,
+            ...(action.collation === undefined ? {} : { collation: action.collation }),
+            ...(action.using === undefined
+              ? {}
+              : { using: resolve("default", "the USING expression", action.using) }),
+          };
+          break;
+        }
+        case "AddIdentity":
+          change = {
+            _tag: action._tag,
+            constraint: columnConstraintModel({
+              _tag: "Identity",
+              generation: action.generation,
+              ...(action.options === undefined ? {} : { options: action.options }),
+            }),
+          };
+          break;
+        case "SetIdentity":
+          change = { _tag: action._tag, changes: action.changes };
+          break;
+        default:
+          change = { _tag: action._tag };
+      }
+      // Problems of the type or of an expression are reported above.
+      if (diagnostics.length > before) {
+        return;
+      }
+      const refusal = alterColumn(structure, key, name, change);
+      if (refusal !== undefined) {
+        refused(target, verb, refusal);
+      }
+    };
+    /** The actions that only rewrite the structure as it is. */
+    const rewriteTableAction = (
+      statement: AlterTable,
+      action: Exclude<
+        AlterTable["action"],
+        AlterTableColumnAction | { readonly _tag: "AddColumn" | "AddConstraint" }
+      >,
+      verb: string,
+    ) => {
+      const target = relationIdentity(statement.schema, statement.table);
+      const key = tableKey(target);
+      for (const name of "target" in action ? [action.target] : []) {
+        if (nameTooLong(name)) {
+          report(
+            target,
+            "NameTooLong",
+            `Name ${JSON.stringify(name)} in table ${target.schema}.${target.name} is longer than ${maxNameBytes} bytes; PostgreSQL would truncate it`,
+          );
+        }
+      }
+      const renamedTo =
+        action._tag === "RenameTable"
+          ? tableKey({ ...target, name: action.target })
+          : action._tag === "RenameColumn"
+            ? missingColumn(key, action.target)
+            : action._tag === "RenameConstraint"
+              ? missingConstraint(key, action.target)
+              : undefined;
+      let refusal: Refusal | undefined;
+      const table = alteredTable(target, verb);
+      if (table !== undefined) {
+        switch (action._tag) {
+          case "DropColumn":
+            refusal = dropColumn(structure, key, action.column);
+            break;
+          case "DropConstraint":
+            refusal = dropConstraint(structure, key, action.name);
+            break;
+          case "RenameColumn":
+            refusal = renameColumn(structure, key, action.column, action.target);
+            break;
+          case "RenameConstraint":
+            refusal = renameConstraint(structure, key, action.name, action.target);
+            break;
+          case "RenameTable": {
+            refusal = renameTable(structure, key, action.target);
+            const at = origin.get(key);
+            if (refusal === undefined && at !== undefined) {
+              origin.delete(key);
+              origin.set(renamedTo!, at);
+            }
+            break;
+          }
+        }
+        if (refusal !== undefined) {
+          refused(target, verb, refusal);
+        }
+      }
+      if ((table === undefined || refusal !== undefined) && renamedTo !== undefined) {
+        failed.add(renamedTo);
+      }
+    };
+    const alterTable = (statement: AlterTable, before: number) => {
       const target = relationIdentity(statement.schema, statement.table);
       const key = tableKey(target);
       const label = `${target.schema}.${target.name}`;
       const action = statement.action;
+      const verb = `ALTER TABLE ${label} ${actionText(action)}`;
+      if (action._tag === "AddColumn") {
+        addColumn(statement, action, verb, before);
+        return;
+      }
+      if (isColumnChange(action)) {
+        alterTableColumn(statement, action, verb, before);
+        return;
+      }
+      if (action._tag !== "AddConstraint" && action._tag !== "SetDefault") {
+        rewriteTableAction(statement, action, verb);
+        return;
+      }
       const written =
         action._tag === "AddConstraint" && action.constraint._tag === "Check"
           ? {
@@ -1009,70 +1598,55 @@ export const toDatabaseSchema = (
           );
         }
       }
-      const table = relations.get(key);
+      if (model.kind === "ForeignKey") {
+        uses.foreignKeys({
+          columns: [],
+          constraints: [model],
+          identity: target,
+          name: target.name,
+          options: {},
+        });
+      }
+      const table = alteredTable(target, verb);
       if (table === undefined) {
-        const other = views.has(key) ? "a view" : indexes.has(key) ? "an index" : undefined;
-        report(
-          target,
-          other === undefined ? "UndeclaredTable" : "AlterTableTargetNotTable",
-          other === undefined
-            ? `ALTER TABLE ${label} targets a table that no earlier CREATE TABLE declares`
-            : `ALTER TABLE ${label} targets ${other}, not a table`,
-        );
         return;
       }
       if (action._tag === "SetDefault") {
         const columns = table.columns ?? [];
         const index = columns.findIndex((column) => column.name === action.column);
         if (index < 0) {
-          report(
-            target,
-            "UndeclaredColumn",
-            `ALTER TABLE ${label} sets the default of column ${action.column}, which the table does not declare`,
-            action.column,
-          );
+          refused(target, verb, {
+            code: "UndeclaredColumn",
+            column: action.column,
+            missing: missingColumn(key, action.column),
+            reason: `table ${label} does not declare column ${action.column}`,
+          });
           return;
         }
         const column = columns[index]!;
         const kinds = (column.constraints ?? []).map((item) => item.kind);
-        if (serialOwned.has(`${key}\0${action.column}`)) {
-          report(
-            target,
-            "InvalidSerialColumn",
-            `ALTER TABLE ${label} sets the default of column ${action.column}, which is a serial column: its default is the nextval of its sequence`,
-            action.column,
-          );
-          return;
-        }
-        const reason = kinds.includes("Default")
-          ? "already has a default"
-          : kinds.includes("Identity")
-            ? "is an identity column, which cannot have a default"
-            : kinds.includes("Generated")
-              ? "is a generated column, which cannot have a default"
-              : undefined;
+        const reason = kinds.includes("Identity")
+          ? "is an identity column, which cannot have a default"
+          : kinds.includes("Generated")
+            ? "is a generated column, which cannot have a default"
+            : undefined;
         if (reason !== undefined) {
           report(
             target,
-            reason === "already has a default" ? "DuplicateDefault" : "InvalidColumnDefault",
+            "InvalidColumnDefault",
             `ALTER TABLE ${label} sets the default of column ${action.column}, which ${reason}`,
             action.column,
           );
           return;
         }
+        const resolved = resolveDefault(target, model, action.column);
+        // As in PostgreSQL, a new default replaces the one the column has.
+        const constraints = kinds.includes("Default")
+          ? column.constraints.map((item) => (item.kind === "Default" ? resolved : item))
+          : [...column.constraints, resolved];
         relations.set(key, {
           ...table,
-          columns: columns.map((item, at) =>
-            at === index
-              ? {
-                  ...item,
-                  constraints: [
-                    ...(item.constraints ?? []),
-                    resolveDefault(target, model, action.column),
-                  ],
-                }
-              : item,
-          ),
+          columns: columns.map((item, at) => (at === index ? { ...item, constraints } : item)),
         });
         return;
       }
@@ -1089,21 +1663,19 @@ export const toDatabaseSchema = (
         );
         return;
       }
-      relations.set(key, {
-        ...table,
-        constraints: [...(table.constraints ?? []), model],
-      });
+      const next = { ...table, constraints: [...(table.constraints ?? []), model] };
+      const problem = addedConstraintProblem(structure, table, next, [{ constraint: model }]);
+      if (problem !== undefined) {
+        refused(target, verb, problem);
+        if (typeof name === "string") {
+          failed.add(missingConstraint(key, name));
+        }
+        return;
+      }
+      relations.set(key, next);
     };
     // Triggers by target and name, which together identify one (ADR 0027 Decision 2).
     const triggers = new Map<string, DatabaseTrigger>();
-    // External tables resolve in any order (ADR 0024 Decision 3).
-    const declaredExternalTables = new Set(
-      statements.flatMap((statement) =>
-        statement._tag === "DeclareExternalTable"
-          ? [tableKey(relationIdentity(statement.schema, statement.name))]
-          : [],
-      ),
-    );
     const createTrigger = (statement: CreateTrigger) => {
       const target = relationIdentity(statement.schema, statement.table);
       const key = tableKey(target);
@@ -1126,7 +1698,8 @@ export const toDatabaseSchema = (
             (item._tag === "CreateTable" || item._tag === "CreateView") &&
             tableKey(relationIdentity(item.schema, item.name)) === key,
         );
-        if (declaredExternalTables.has(key)) {
+        // External tables resolve in any order (ADR 0024 Decision 3).
+        if (structure.externalTables.some((item) => tableKey(item.identity) === key)) {
           report(
             target,
             "ExternalTriggerTarget",
@@ -1160,10 +1733,7 @@ export const toDatabaseSchema = (
       const existing = triggers.get(identity);
       if (existing === undefined) {
         triggers.set(identity, trigger);
-      } else if (
-        !statement.orReplace ||
-        !schemaValueEqual(existing as unknown as SchemaValue, trigger as unknown as SchemaValue)
-      ) {
+      } else if (!statement.orReplace || !sameDeclaration(existing, trigger)) {
         // As for functions, only an identical OR REPLACE leaves the trigger unchanged.
         report(
           target,
@@ -1192,7 +1762,9 @@ export const toDatabaseSchema = (
     // Managed enums resolve once declared, external ones in any order (ADR 0028 Decision 3).
     const enums = new Map<string, DatabaseEnum>();
     const externalEnums: DatabaseEnum[] = [];
-    const enumTypes = enumScope(statements, enums);
+    const scope = enumScope(statements, enums);
+    const externalTypes = new Map(scope.external);
+    const enumTypes = { ...scope, external: externalTypes };
     const reportEnum = ({ code, column, identity, message }: EnumProblem) =>
       report(identity, code, message, column);
     const createEnumType = (statement: CreateEnumType) => {
@@ -1220,6 +1792,41 @@ export const toDatabaseSchema = (
         return;
       }
       enums.set(key, item);
+      enumTypes.removed.delete(key);
+    };
+    /** `DROP TYPE`, `ALTER TYPE … RENAME TO` and `RENAME VALUE`. */
+    const changeType = (statement: AlterTypeRename | AlterTypeRenameValue | DropType) => {
+      const identity = relationIdentity(statement.schema, statement.name);
+      const key = tableKey(identity);
+      const name = `${identity.schema}.${identity.name}`;
+      const subject = `${statement._tag === "DropType" ? "DROP" : "ALTER"} TYPE ${name}`;
+      const found = managedEnum(identity, subject, "change its DECLARE EXTERNAL TYPE", enumTypes);
+      if ("problem" in found) {
+        reportEnum(found.problem);
+        return;
+      }
+      if (statement._tag === "AlterTypeRenameValue") {
+        const refusal = renameValue(structure, identity, statement.label, statement.target);
+        if (refusal !== undefined) {
+          const verb = `${subject} RENAME VALUE ${JSON.stringify(statement.label)} TO ${JSON.stringify(statement.target)}`;
+          refused(identity, verb, refusal);
+        }
+        return;
+      }
+      const refusal =
+        statement._tag === "DropType"
+          ? dropType(structure, identity)
+          : renameType(structure, identity, statement.target);
+      if (refusal !== undefined) {
+        const verb =
+          statement._tag === "DropType" ? subject : `${subject} RENAME TO ${statement.target}`;
+        refused(identity, verb, refusal);
+        return;
+      }
+      enumTypes.removed.add(key);
+      if (statement._tag === "AlterTypeRename") {
+        enumTypes.removed.delete(tableKey({ ...identity, name: statement.target }));
+      }
     };
     const alterType = (statement: AlterTypeAddValue) => {
       const { enum: item, problems } = addEnumValue(statement, enumTypes);
@@ -1269,13 +1876,8 @@ export const toDatabaseSchema = (
           unresolved.push({ at: diagnostics.length, statement });
         }
         report(identity, resolution.code, resolution.message, column);
-      } else if (comments.has(resolution.slot)) {
-        report(
-          identity,
-          "DuplicateComment",
-          `COMMENT ON ${statement.target.kind} ${resolution.label}: the object already has a comment; a schema file declares each comment once`,
-          column,
-        );
+      } else if (statement.text === undefined) {
+        comments.delete(resolution.slot);
       } else {
         comments.set(resolution.slot, statement.text);
       }
@@ -1295,7 +1897,135 @@ export const toDatabaseSchema = (
         }
       }
     };
-    for (const written of statements) {
+    // Temporary tables are never part of the resulting structure (ADR 0036 Decision 4).
+    const temporaries: Temporaries = new Map();
+    const createTemporaryTable = (statement: CreateTemporaryTable) => {
+      const definition = statement.table;
+      const identity = relationIdentity(definition.schema ?? temporarySchema, definition.name);
+      const label = `${temporarySchema}.${definition.name}`;
+      if (identity.schema !== temporarySchema) {
+        report(
+          identity,
+          "InvalidTemporaryTable",
+          `Temporary table ${identity.schema}.${identity.name} cannot be in schema ${identity.schema}; PostgreSQL creates it in ${temporarySchema}`,
+        );
+      }
+      const { table } = tableModel(
+        definition,
+        { name: definition.name, schema: temporarySchema },
+        (code, message, column) => report(identity, code, message, column),
+        {
+          calls: (position, place, node, column) => calls(identity, position, place, node, column),
+          resolveDefault: (model, column) => resolveDefault(identity, model, column),
+          scan: (place, node, column) => scan(identity, place, node, column),
+        },
+      );
+      if (foreignKeyReferences(table).length) {
+        report(
+          identity,
+          "UnsupportedTemporaryTable",
+          `Temporary table ${label}: a foreign key of a temporary table is not supported yet`,
+        );
+      }
+      const seen = new Set<string>();
+      for (const { name } of table.columns) {
+        if (seen.has(name)) {
+          report(identity, "DuplicateColumn", `Column ${name} of ${label} is declared twice`, name);
+        }
+        seen.add(name);
+      }
+      if (temporaries.has(definition.name)) {
+        report(identity, "RelationNameCollision", `Temporary table ${label} is declared twice`);
+        return;
+      }
+      temporaries.set(definition.name, { onCommitDrop: statement.onCommitDrop === true, table });
+    };
+    /** `DROP TABLE`, whose names read `pg_temp` first. */
+    const dropAnyTable = (statement: DropTable) => {
+      const temporary = statement.tables.filter(
+        (item) => temporaryOf(temporaries, item.schema, item.name) !== undefined,
+      );
+      const rest = statement.tables.filter((item) => !temporary.includes(item));
+      const reported = diagnostics.length;
+      if (rest.length) {
+        dropTable({ ...statement, tables: rest });
+      }
+      if (diagnostics.length === reported) {
+        temporary.forEach((item) => temporaries.delete(item.name));
+      }
+    };
+    const data = (statement: Insert | LockTable) => {
+      const identity = relationIdentity(statement.schema, statement.name);
+      const verb = `${statement._tag === "Insert" ? "INSERT INTO" : "LOCK TABLE"} ${identity.schema}.${identity.name}`;
+      if (temporaryOf(temporaries, statement.schema, statement.name) === undefined) {
+        uses.relation(identity, statement._tag === "Insert" ? statement.columns : []);
+      }
+      const refusals =
+        statement._tag === "Insert"
+          ? insertRefusals(structure, temporaries, statement, (relation) => uses.relation(relation))
+          : [lockRefusal(structure, temporaries, statement)];
+      for (const refusal of refusals) {
+        if (refusal !== undefined) {
+          refused(identity, verb, refusal);
+        }
+      }
+    };
+    // The statement that declares each table and view, for the checks made on the whole document.
+    const origin = new Map<string, number>();
+    // Every external enum and table of the document, which resolve in any order.
+    const documentEnums = [...externalTypes.values()];
+    const documentTables = statements.flatMap((statement) =>
+      statement._tag === "DeclareExternalTable" ? [externalTableModel(statement).table] : [],
+    );
+    const seed = seedExternals(
+      options.externals,
+      statements,
+      { extensions, namespaces },
+      {
+        enums: [externalEnums, documentEnums],
+        enumTypes: externalTypes,
+        extensions: externalExtensions,
+        functions: externalFunctions,
+        tables: [externalTables, documentTables],
+      },
+    );
+    const structure: TypeStructure = {
+      comments,
+      declaredExternalFunctions: externalFunctions,
+      declaredExternalTables: externalTables,
+      enums,
+      externalEnums: documentEnums,
+      externalTables: documentTables,
+      functions,
+      indexes,
+      relations,
+      sequences,
+      tableIndexes,
+      triggers,
+      views,
+    };
+    const uses = externalUses(
+      statements,
+      {
+        declaredTables: externalTables,
+        extensions: externalExtensions,
+        functions: externalFunctions,
+        managed: (key) => relations.has(key) || views.has(key) || sequences.has(key),
+        tables: () => structure.externalTables,
+      },
+      options.onExternalUse,
+    );
+    /** Locates the diagnostics reported since `from` at the statement `position`. */
+    const locate = (from: number, position: number) => {
+      for (let at = from; at < diagnostics.length; at += 1) {
+        diagnostics[at] = { ...diagnostics[at]!, ...statementLocation(statements, position) };
+      }
+    };
+    for (const [position, written] of statements.entries()) {
+      seed.sync();
+      const before = diagnostics.length;
+      // What a declaration of an external names is not a use of it.
+      uses.at(written._tag.startsWith("DeclareExternal") ? undefined : position);
       // Extension type names take the model form before the statement is read.
       const extended = resolveExtensionTypes(written, extensionScope);
       for (const problem of extended.problems) {
@@ -1310,17 +2040,60 @@ export const toDatabaseSchema = (
         extended.statement,
         statementIdentity(extended.statement),
         enumTypes,
+        uses.enum,
       );
       problems.forEach(reportEnum);
+      const onTemporary = temporaryTarget(temporaries, statement);
+      if (onTemporary !== undefined) {
+        report(
+          { name: onTemporary.name, schema: temporarySchema },
+          "UnsupportedTemporaryTable",
+          `${onTemporary.verb} on temporary table ${temporarySchema}.${onTemporary.name} is not supported yet`,
+        );
+        locate(before, position);
+        continue;
+      }
       switch (statement._tag) {
+        case "Begin":
+          break;
+        case "Commit":
+          endTransaction(temporaries);
+          break;
+        case "CreateTemporaryTable":
+          createTemporaryTable(statement);
+          break;
+        case "Insert":
+        case "LockTable":
+          data(statement);
+          break;
         case "CommentOn":
           // A signature type that does not resolve is reported above.
           if (!extended.problems.length && !problems.length) {
             commentOn(statement);
           }
           break;
+        case "DropFunction":
+          if (!extended.problems.length && !problems.length) {
+            dropFunction(statement);
+          }
+          break;
+        case "DropSequence":
+          dropSequence(statement);
+          break;
+        case "DropSchema":
+          dropSchema(statement);
+          break;
+        case "AlterExtensionUpdate":
+        case "DropExtension":
+          changeExtension(statement, position);
+          break;
         case "AlterTypeAddValue":
           alterType(statement);
+          break;
+        case "AlterTypeRename":
+        case "AlterTypeRenameValue":
+        case "DropType":
+          changeType(statement);
           break;
         case "CreateEnumType":
           createEnumType(statement);
@@ -1329,10 +2102,20 @@ export const toDatabaseSchema = (
           declareExternalType(statement);
           break;
         case "AlterSequence":
+        case "AlterSequenceOptions":
+        case "AlterSequenceRename":
           alterSequence(statement);
           break;
         case "AlterTable":
-          alterTable(statement);
+          alterTable(statement, before);
+          break;
+        case "DropTable":
+          dropAnyTable(statement);
+          break;
+        case "DropIndex":
+        case "DropTrigger":
+        case "DropView":
+          dropObject(statement);
           break;
         case "CreateSchema":
           createSchema(statement);
@@ -1342,6 +2125,7 @@ export const toDatabaseSchema = (
           break;
         case "DeclareExternalExtension":
           externalExtensions.push(declaredExtension(statement));
+          seed.shadowExtension(statement.name);
           break;
         case "CreateFunction":
           createFunction(statement);
@@ -1368,10 +2152,21 @@ export const toDatabaseSchema = (
           declareExternalTable(statement);
           break;
       }
+      if (statement._tag === "CreateTable" || statement._tag === "CreateView") {
+        const key = tableKey(statementIdentity(statement));
+        if (!origin.has(key)) {
+          origin.set(key, position);
+        }
+      }
+      locate(before, position);
     }
+    seed.sync();
     // Requirements resolve against every declared extension, managed or external.
     for (const problem of requirementProblems([...extensions, ...externalExtensions])) {
-      report(extensionIdentity(problem.extension), problem.code, problem.message);
+      // A seeded external causes no diagnostic by existing.
+      if (!seed.isSeeded(problem.extension)) {
+        report(extensionIdentity(problem.extension), problem.code, problem.message);
+      }
     }
     /**
      * Foreign key targets and view relations resolve against the whole document, in any order
@@ -1395,6 +2190,7 @@ export const toDatabaseSchema = (
               "UndeclaredTable",
               `${label} references ${name}, which no CREATE TABLE or DECLARE EXTERNAL TABLE declares`,
               column,
+              { table: target },
             );
             continue;
           }
@@ -1405,6 +2201,7 @@ export const toDatabaseSchema = (
                 "UndeclaredColumn",
                 `${label} references column ${item} of ${name}, which the table does not declare`,
                 column,
+                { column: item, table: target },
               );
             }
           }
@@ -1418,6 +2215,8 @@ export const toDatabaseSchema = (
               view.identity,
               "UndeclaredTable",
               `View ${view.identity.schema}.${view.name} reads ${relation.schema}.${relation.name}, which no CREATE TABLE, CREATE VIEW, CREATE SEQUENCE or DECLARE EXTERNAL TABLE declares`,
+              undefined,
+              { table: relation },
             );
           }
         }
@@ -1426,9 +2225,13 @@ export const toDatabaseSchema = (
     explainUnresolvedComments();
     resolveReferences();
     checkConstraintTriggers();
-    const external = new Set(externalTables.map((table) => tableKey(table.identity)));
+    const external = new Set(
+      externalTables
+        .filter((table) => !seed.isSeeded(table))
+        .map((table) => tableKey(table.identity)),
+    );
     enumCollisions(
-      [...enums.values(), ...externalEnums],
+      [...enums.values(), ...externalEnums.filter((item) => !seed.isSeeded(item))],
       (key) =>
         relations.has(key)
           ? "a table"
@@ -1476,9 +2279,15 @@ export const toDatabaseSchema = (
     diagnostics.push(
       ...validateDatabase(database, side).filter((item) => item.code !== "UndeclaredNamespace"),
     );
-    return diagnostics.length
-      ? Effect.fail(new SchemaDiffError({ diagnostics }))
-      : Effect.succeed(database);
+    const located = diagnostics.map((item) => {
+      const at = item.statement === undefined ? origin.get(tableKey(item.table)) : undefined;
+      return at === undefined ? item : { ...item, ...statementLocation(statements, at) };
+    });
+    if (located.length) {
+      return Effect.fail(new SchemaDiffError({ diagnostics: located }));
+    }
+    uses.report();
+    return Effect.succeed(database);
   });
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));

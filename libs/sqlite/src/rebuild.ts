@@ -155,7 +155,8 @@ export const rebuildCopy = (
     ? columns
     : "No shared writable columns or rowid are available for copying rows";
 };
-const autoincrement = (table: CreateTable) =>
+/** Whether SQLite keeps a `sqlite_sequence` row for the table. */
+export const autoincrement = (table: CreateTable) =>
   table.columns.some((column) =>
     column.constraints.some((item) => item._tag === "PrimaryKey" && item.autoIncrement),
   );

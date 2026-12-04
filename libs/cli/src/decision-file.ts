@@ -9,9 +9,41 @@ import type { MigrationDecisions } from "@uncutsql/core";
 import type { DecisionWriterFlag } from "./config.ts";
 import { InputError } from "./schema-input.ts";
 
-export const decisionDocument = async (document: MigrationDecisions, output?: string) => {
+/** What distinguishes one kind of decision document from another. */
+export interface DecisionFile<D, E extends Error = Error, R = never> {
+  /** Keeps the answers of `previous`, the parsed file, that still apply to `fresh`. */
+  readonly merge: (fresh: D, previous: unknown) => Effect.Effect<D, E, R>;
+  /** The file name of the document's JSON schema in `@uncutsql/cli/schemas`. */
+  readonly schema: string;
+  /** What to tell the user once the file is written. */
+  readonly written: (document: D, path: string, flag: DecisionWriterFlag) => string;
+}
+
+export const migrationDecisionFile = {
+  merge: mergeMigrationDecisions,
+  schema: "decisions.schema.json",
+  written: (document: MigrationDecisions, path: string, flag: DecisionWriterFlag) => {
+    const hint = (parent: string, nested: string) =>
+      ` After choosing ${parent} rename, run --merge-decisions with the same path to review its ${nested}.`;
+    const tableHint = document.decisions.some(
+      (item) => !("enum" in item) && item.column === undefined && item.candidates.length,
+    )
+      ? hint("a table", "columns")
+      : "";
+    const enumHint = document.decisions.some((item) => "enum" in item && item.value === undefined)
+      ? hint("an enum", "values")
+      : "";
+    return `Wrote ${path}. Review pending resolutions.${tableHint}${enumHint} When all choices are complete, rerun without ${flag} (use --decisions with this path if it differs from the configured/default file).\n`;
+  },
+};
+
+export const decisionDocument = async <D extends object>(
+  document: D,
+  schemaFile: string,
+  output?: string,
+) => {
   const directory = await realpath(output === undefined ? process.cwd() : dirname(resolve(output)));
-  const schemaPath = "node_modules/@uncutsql/cli/schemas/decisions.schema.json";
+  const schemaPath = `node_modules/@uncutsql/cli/schemas/${schemaFile}`;
   let root = directory;
   let schema = resolve(process.cwd(), schemaPath);
   // Keep the node_modules path instead of resolving the package's symlink.
@@ -60,10 +92,11 @@ export const readDecisions = (selected: { decisions: string; decisionsRequired: 
     },
   });
 
-export const writeDecisions = (
-  fresh: MigrationDecisions,
+export const writeDecisions = <D extends object, E extends Error, R>(
+  fresh: D,
   path: string,
   flag: DecisionWriterFlag,
+  file: DecisionFile<D, E, R>,
 ) => {
   const io = <A>(operation: () => Promise<A>) =>
     Effect.tryPromise({
@@ -93,11 +126,13 @@ export const writeDecisions = (
               }
             });
             if (previous !== undefined) {
-              document = yield* mergeMigrationDecisions(fresh, previous).pipe(
-                Effect.mapError(
-                  (cause) => new InputError({ message: `${path}: ${cause.message}` }),
-                ),
-              );
+              document = yield* file
+                .merge(fresh, previous)
+                .pipe(
+                  Effect.mapError(
+                    (cause) => new InputError({ message: `${path}: ${cause.message}` }),
+                  ),
+                );
             }
           }
           yield* io(async () => {
@@ -112,7 +147,7 @@ export const writeDecisions = (
                   });
             await handle.chmod(mode ? mode.mode & 0o777 : 0o666 & ~process.umask());
             await handle.writeFile(
-              JSON.stringify(await decisionDocument(document, path), null, 2) + "\n",
+              JSON.stringify(await decisionDocument(document, file.schema, path), null, 2) + "\n",
             );
             if (flag === "--write-decisions") {
               try {
@@ -130,19 +165,7 @@ export const writeDecisions = (
               writer.published = true;
             }
           });
-          const hint = (parent: string, nested: string) =>
-            ` After choosing ${parent} rename, run --merge-decisions with the same path to review its ${nested}.`;
-          const tableHint = document.decisions.some(
-            (item) => !("enum" in item) && item.column === undefined && item.candidates.length,
-          )
-            ? hint("a table", "columns")
-            : "";
-          const enumHint = document.decisions.some(
-            (item) => "enum" in item && item.value === undefined,
-          )
-            ? hint("an enum", "values")
-            : "";
-          return `Wrote ${path}. Review pending resolutions.${tableHint}${enumHint} When all choices are complete, rerun without ${flag} (use --decisions with this path if it differs from the configured/default file).\n`;
+          return file.written(document, path, flag);
         }),
       ),
     ({ handle, published }) =>

@@ -14,6 +14,8 @@ import {
   captureIsolation,
   grammarConformance,
   modelConformance,
+  replayConformance,
+  scriptPairs,
 } from "@uncutsql/conformance";
 import type { RuleCorpus, TextRule } from "@uncutsql/conformance";
 import {
@@ -23,7 +25,7 @@ import {
   schemas,
 } from "@uncutsql/mariadb/conformance";
 import { grammar as mysql } from "@uncutsql/mysql";
-import { schemas as mysqlFixtures } from "@uncutsql/mysql/conformance";
+import { differences, equivalences, schemas as mysqlFixtures } from "@uncutsql/mysql/conformance";
 import { mysqlLexicon, mysqlTrivia } from "@uncutsql/mysql/tokens";
 
 import { namedColumnCheckMessage } from "../src/grammar.ts";
@@ -96,6 +98,34 @@ const table = `CREATE TABLE IF NOT EXISTS app.t (id INT NOT NULL AUTO_INCREMENT 
 const constraintChecks = ["CONSTRAINT c CHECK (a > 0)", "CONSTRAINT CHECK (a)"];
 
 const mariadbCorpus: RuleCorpus = {
+  alterDatabase: {
+    accepted: ["ALTER DATABASE d CHARACTER SET = latin1 COLLATE = latin1_bin"],
+    rejected: ["CREATE DATABASE d", "ALTER DATABASE d", "ALTER DATABASE d READ ONLY 0"],
+  },
+  alterTable: {
+    accepted: ["ALTER TABLE d.t ADD COLUMN a INT FIRST, DROP COLUMN b"],
+    rejected: ["CREATE TABLE t (a INT)", "ALTER TABLE t", "ALTER TABLE t DROP COLUMN a,"],
+  },
+  alterTableAction: {
+    accepted: [
+      "ADD COLUMN a INT AFTER b",
+      "MODIFY COLUMN a BIGINT NOT NULL",
+      "CHANGE COLUMN a b INT FIRST",
+      "DROP COLUMN a",
+      "RENAME COLUMN a TO b",
+      "ALTER COLUMN a SET DEFAULT 1",
+      "ALTER COLUMN a DROP DEFAULT",
+      "DEFAULT CHARACTER SET = ascii COLLATE = ascii_bin",
+      "DROP CONSTRAINT c",
+    ],
+    rejected: [
+      "DROP CONSTRAINT",
+      "DROP CONSTRAINT IF EXISTS c",
+      "ADD a INT",
+      "RENAME COLUMN a b",
+      "ALTER COLUMN a SET DEFAULT NOW()",
+    ],
+  },
   castType: {
     accepted: ["SIGNED", "unsigned integer", "DECIMAL(8, 2)", "CHAR(3)", "DATETIME(6)", "FLOAT"],
     rejected: ["INT", "VARCHAR(3)", "DECIMAL(", "JSON", "REAL", "YEAR", "FLOAT(3)"],
@@ -275,6 +305,26 @@ const mariadbCorpus: RuleCorpus = {
       "CREATE TABLE t (a INT)",
     ],
   },
+  dropDatabase: {
+    accepted: ["DROP DATABASE d"],
+    rejected: ["DROP TABLE t", "DROP DATABASE IF EXISTS d"],
+  },
+  dropTable: {
+    accepted: ["DROP TABLE t", "drop table db.a, `B`"],
+    rejected: [
+      "DROP TABLE",
+      "DROP TABLE t,",
+      "DROP TABLE IF EXISTS t",
+      "DROP TEMPORARY TABLE t",
+      "DROP TABLE t CASCADE",
+      "DROP TABLE a.b.c",
+      "DROP VIEW v",
+    ],
+  },
+  dropView: {
+    accepted: ["DROP VIEW v", "drop view db.a, b"],
+    rejected: ["DROP VIEW", "DROP VIEW IF EXISTS v", "DROP VIEW v RESTRICT", "DROP TABLE t"],
+  },
   expression: {
     accepted: ["a AND b OR NOT c", "a BETWEEN 1 AND 2", "CASE WHEN a THEN 1 END", "json_valid(a)"],
     rejected: ["a AND", "(SELECT 1)", "1 +", "a || b", "CAST(a AS YEAR)"],
@@ -300,6 +350,10 @@ const mariadbCorpus: RuleCorpus = {
       "SELECT a FROM t RETURNING a",
       "SELECT a FROM t /*M! WHERE a > 1 */",
     ],
+  },
+  renameTable: {
+    accepted: ["RENAME TABLE a TO b", "rename table db.a to db.`c`, b TO a"],
+    rejected: ["RENAME TABLE a", "RENAME TABLE a TO", "RENAME TABLE a TO b,", "RENAME USER a TO b"],
   },
   schema: {
     accepted: [
@@ -328,20 +382,44 @@ const mariadbCorpus: RuleCorpus = {
     ],
     rejected: [
       "CREATE",
-      "DROP TABLE t",
+      "TRUNCATE TABLE t",
       "CREATE SEQUENCE s",
       "CREATE OR REPLACE VIEW v AS SELECT a FROM t",
       "CREATE TEMPORARY TABLE t (a INT)",
       "CREATE UNIQUE INDEX u ON t ((a + 1) DESC)",
     ],
   },
+  "statements.ALTER_DATABASE.codec": {
+    accepted: ["ALTER SCHEMA d COLLATE utf8mb4_bin"],
+    rejected: ["ALTER TABLE t DROP COLUMN a"],
+  },
+  "statements.ALTER_TABLE.codec": {
+    accepted: ["ALTER TABLE t DROP COLUMN a"],
+    rejected: ["ALTER SCHEMA d COLLATE utf8mb4_bin"],
+  },
   "statements.DATABASE.codec": {
     accepted: ["CREATE DATABASE d", "CREATE SCHEMA d"],
     rejected: ["CREATE TABLE t (a INT)", "CREATE DATABASE d COMMENT 'x'"],
   },
+  "statements.DROP_DATABASE.codec": {
+    accepted: ["DROP SCHEMA d"],
+    rejected: ["DROP VIEW v"],
+  },
+  "statements.DROP_TABLE.codec": {
+    accepted: ["DROP TABLE t"],
+    rejected: ["DROP VIEW v"],
+  },
+  "statements.DROP_VIEW.codec": {
+    accepted: ["DROP VIEW v"],
+    rejected: ["DROP TABLE t"],
+  },
   "statements.INDEX.codec": {
     accepted: ["CREATE UNIQUE INDEX u ON t (a)"],
     rejected: ["CREATE TABLE t (a INT)", "CREATE INDEX i ON t ((a + 1))"],
+  },
+  "statements.RENAME_TABLE.codec": {
+    accepted: ["RENAME TABLE a TO b"],
+    rejected: ["DROP TABLE t"],
   },
   "statements.TABLE.codec": {
     accepted: [table],
@@ -524,6 +602,38 @@ test("the ./conformance export is development-only", () => {
 // Model checks (ADR 0012 slice 6): format and JSON restoration of every corpus file's model.
 
 modelConformance("MariaDB", { dialect, fromDatabaseSchema, schemas });
+
+/**
+ * Fixtures the static replay cannot read yet, with the slice of ADR 0036 expected to fix each.
+ * MariaDB runs MySQL's equivalence and difference pairs, its own pairs and its schemas.
+ */
+const notReplayableYet: Readonly<Record<string, string>> = {};
+
+replayConformance(
+  "MariaDB",
+  {
+    dialect,
+    differences,
+    equivalences: [
+      ...equivalences,
+      ...scriptPairs(new URL("./fixtures/equivalence/", import.meta.url)),
+    ],
+    fromDatabaseSchema,
+    schemas,
+  },
+  notReplayableYet,
+);
+
+// ADR 0037 H1: `rebase` lowers a regenerated migration between normal-form models.
+test("every schema fixture can be written from its normal form", () => {
+  for (const { file, text } of schemas) {
+    const model = run(Effect.flatMap(dialect.parse(text), (ast) => dialect.toDatabaseSchema(ast)));
+    assert.doesNotThrow(
+      () => run(Effect.flatMap(dialect.normalizeSchema!(model), fromDatabaseSchema)),
+      file,
+    );
+  }
+});
 
 // ---------------------------------------------------------------------------
 // (5) Independence.

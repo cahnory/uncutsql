@@ -190,6 +190,22 @@ native("a database with history or an unfinished migration is refused", async ()
   );
 });
 
+native("adopt fails on its deadline while another session holds the migration lock", async () => {
+  const { migrations } = generate(accounts);
+  await withPlainDatabase(accounts, async (client, url) => {
+    await client.query("SELECT pg_advisory_lock(8461810105991786860)");
+    const held =
+      "Another uncutsql run, or a statement of an interrupted run, holds the migration lock; retry when it has finished";
+    // Without a lock_timeout, the deadline is 5 s.
+    const started = Date.now();
+    assert.equal(await adoptionFailure(url, migrations), held);
+    assert.ok(Date.now() - started >= 5000);
+    const timed = `${url}${url.includes("?") ? "&" : "?"}options=${encodeURIComponent("-c lock_timeout=300ms")}`;
+    assert.equal(await adoptionFailure(timed, migrations), held);
+    assert.equal(await hasHistory(client), false);
+  });
+});
+
 native("every object adopt cannot manage is listed in one message", async () => {
   const { migrations } = generate(accounts);
   await withPlainDatabase(

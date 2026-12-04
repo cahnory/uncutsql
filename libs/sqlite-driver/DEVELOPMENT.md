@@ -23,6 +23,10 @@ up from the empty baseline, tears down with every removal answered `drop`, re-ap
 rolls back the teardown. SQLite needs no server, so no environment variable applies and the checks
 are never skipped.
 
+`tests/replay-native.test.ts` compares static replay of generated files (`Dialect.parse` and
+`toDatabaseSchema`) with the model the driver reads back after replaying them in memory
+(`adopt`), by `diffStructures` ([ADR 0036](../../docs/adr/0036-script-semantics.md)).
+
 ## Profile seam
 
 `sqliteExecutor(profile)` (`src/index.ts`) holds the whole migration protocol: history,

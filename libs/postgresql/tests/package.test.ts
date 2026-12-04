@@ -58,14 +58,17 @@ test("the dialect record has the members of ADR 0004 Decision 6 and the ADR 0005
     await import("@uncutsql/postgresql");
   assert.deepEqual(Object.keys(dialect).toSorted(), [
     "combineSchemas",
+    "editStatements",
     "emptyDatabaseSchema",
     "encodeMigration",
     "format",
     "lowerMigration",
     "name",
+    "normalizeSchema",
     "parse",
     "resolveSemanticSchema",
     "supportsDropGuards",
+    "supportsExternals",
     "supportsManagedSchemas",
     "toDatabaseSchema",
   ]);

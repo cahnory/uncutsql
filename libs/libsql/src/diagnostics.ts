@@ -1,12 +1,15 @@
 // libSQL's model rules (ADR 0017 Decisions 2 and 4): refusals that SQLite's model does not make,
-// as `SchemaDiffError` diagnostics whose message ends with the remedy.
+// as `SchemaDiffError` diagnostics whose message ends with the remedy. Each statement is checked
+// against the structure at that point of the script (ADR 0036 Decision 3).
 import type { DiffDiagnostic, TableIdentity } from "@uncutsql/core";
 import type {
   CreateIndex,
   CreateTable,
   Expression,
   FunctionCall,
+  SqliteDeclaration,
   SqliteModelStatement,
+  SqliteStatementRule,
   TableDefinition,
 } from "@uncutsql/sqlite";
 
@@ -20,9 +23,6 @@ type Table = CreateTable<TableDefinition, LibsqlTableOption>;
 
 /** SQLite folds ASCII letters only. */
 const fold = (name: string) => name.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
-
-const schemaOf = (statement: { readonly schema?: string; readonly temporary?: boolean }) =>
-  fold(statement.schema ?? (statement.temporary ? "temp" : "main"));
 
 /** The function that marks a vector index (`vectorIndex.c`, `VECTOR_INDEX_MARKER_FUNCTION`). */
 const marker = "libsql_vector_idx";
@@ -78,16 +78,15 @@ const parameterList = Object.entries(parameters)
   )
   .join(", ");
 
-const tableIdentity = (table: Table): TableIdentity => ({
-  catalog: schemaOf(table),
-  name: table.name,
-});
-
 /** The rules on `RANDOM ROWID` and on vector columns of one table. */
-const tableDiagnostics = (table: Table, side: DiffDiagnostic["side"]): DiffDiagnostic[] => {
+const tableDiagnostics = (
+  table: Table,
+  schema: string,
+  side: DiffDiagnostic["side"],
+): DiffDiagnostic[] => {
   const diagnostics: DiffDiagnostic[] = [];
   const options: readonly string[] = table.options ?? [];
-  const identity = tableIdentity(table);
+  const identity: TableIdentity = { catalog: schema, name: table.name };
   if (options.includes("RANDOM ROWID")) {
     if (options.includes("WITHOUT ROWID")) {
       diagnostics.push({
@@ -129,26 +128,14 @@ const tableDiagnostics = (table: Table, side: DiffDiagnostic["side"]): DiffDiagn
   return diagnostics;
 };
 
-/** The table an index names: in its schema, else the temp one, then the main one. */
-const indexedTable = (index: CreateIndex, tables: readonly Table[]): Table | undefined => {
-  const candidates = tables.filter(
-    (table) =>
-      fold(table.name) === fold(index.table) &&
-      (index.schema === undefined || schemaOf(table) === fold(index.schema)),
-  );
-  return index.schema === undefined
-    ? (candidates.find((table) => schemaOf(table) === "temp") ??
-        candidates.find((table) => schemaOf(table) === "main"))
-    : candidates[0];
-};
-
-/** The rules of `vectorIndex.c:876-893` for one vector index. */
+/** The rules of `vectorIndex.c:876-893` for one vector index on `table`. */
 const vectorIndexDiagnostics = (
   index: CreateIndex,
-  tables: readonly Table[],
+  table: Table,
+  schema: string,
   side: DiffDiagnostic["side"],
 ): DiffDiagnostic[] => {
-  const identity: TableIdentity = { catalog: fold(index.schema ?? "main"), name: index.table };
+  const identity: TableIdentity = { catalog: schema, name: index.table };
   const refuse = (code: string, message: string): DiffDiagnostic => ({
     code,
     message,
@@ -175,7 +162,6 @@ const vectorIndexDiagnostics = (
     );
   }
   const [first, ...rest] = call.arguments;
-  const table = indexedTable(index, tables);
   if (first?._tag !== "ColumnReference" || first.parts.length !== 1) {
     diagnostics.push(
       refuse(
@@ -183,7 +169,7 @@ const vectorIndexDiagnostics = (
         `The first argument of libsql_vector_idx in index ${index.name} must be a column of table ${index.table}; pass the column name alone, unqualified and without an expression`,
       ),
     );
-  } else if (table !== undefined) {
+  } else {
     const name = first.parts[0];
     const column = table.columns.find((item) => fold(item.name) === fold(name));
     if (column === undefined) {
@@ -216,64 +202,100 @@ const vectorIndexDiagnostics = (
   return diagnostics;
 };
 
-/** The table, view or index names that libSQL keeps for the shadow objects of vector indexes. */
-const reservedDiagnostics = (
-  statements: readonly LibsqlStatement[],
+type Declaration = SqliteDeclaration<LibsqlTableOption>;
+
+/** The names libSQL gives the shadow objects of a vector index, after the index's own. */
+const shadowSuffixes = ["_shadow", "_shadow_idx"];
+const metadataTable = "libsql_vector_meta_shadow";
+
+const reserved = (
+  { schema, statement }: Declaration,
+  owner: string | undefined,
+  side: DiffDiagnostic["side"],
+): DiffDiagnostic => ({
+  code: "ReservedVectorName",
+  message:
+    owner === undefined
+      ? `The name ${statement.name} is reserved by libSQL for the metadata table of vector indexes; rename the object`
+      : `The name ${statement.name} is reserved by libSQL for a shadow object of vector index ${owner}; rename the object or the index`,
+  side,
+  table: {
+    catalog: schema,
+    name: statement._tag === "CreateIndex" ? statement.table : statement.name,
+  },
+});
+
+/** A name that a statement gives to a table, view or index, against the reserved ones. */
+const takenNameDiagnostics = (
+  declaration: Declaration,
+  declarations: () => readonly Declaration[],
   side: DiffDiagnostic["side"],
 ): DiffDiagnostic[] => {
-  const owners = new Map<string, string>();
-  for (const statement of statements) {
-    if (statement._tag === "CreateIndex" && isVectorIndex(statement)) {
-      const schema = schemaOf(statement);
-      for (const suffix of ["_shadow", "_shadow_idx"]) {
-        owners.set(`${schema}.${fold(statement.name)}${suffix}`, statement.name);
-      }
-    }
+  const name = fold(declaration.statement.name);
+  if (name === metadataTable) {
+    return [reserved(declaration, undefined, side)];
   }
-  const diagnostics: DiffDiagnostic[] = [];
-  for (const statement of statements) {
-    if (statement._tag === "CreateTrigger") {
-      continue;
-    }
-    const name = fold(statement.name);
-    const owner = owners.get(`${schemaOf(statement)}.${name}`);
-    if (owner === undefined && name !== "libsql_vector_meta_shadow") {
-      continue;
-    }
-    const table: TableIdentity =
-      statement._tag === "CreateIndex"
-        ? { catalog: schemaOf(statement), name: statement.table }
-        : { catalog: schemaOf(statement), name: statement.name };
-    diagnostics.push({
-      code: "ReservedVectorName",
-      message:
-        owner === undefined
-          ? `The name ${statement.name} is reserved by libSQL for the metadata table of vector indexes; rename the object`
-          : `The name ${statement.name} is reserved by libSQL for a shadow object of vector index ${owner}; rename the object or the index`,
-      side,
-      table,
-    });
+  const suffix = shadowSuffixes.find((item) => name.endsWith(item));
+  if (suffix === undefined) {
+    return [];
   }
-  return diagnostics;
+  const owner = declarations().find(
+    ({ schema, statement }) =>
+      schema === declaration.schema &&
+      statement._tag === "CreateIndex" &&
+      isVectorIndex(statement) &&
+      fold(statement.name) === name.slice(0, -suffix.length),
+  );
+  return owner === undefined ? [] : [reserved(declaration, owner.statement.name, side)];
+};
+
+/** A new vector index against the names its shadow objects need. */
+const shadowDiagnostics = (
+  index: Declaration,
+  declarations: () => readonly Declaration[],
+  side: DiffDiagnostic["side"],
+): DiffDiagnostic[] => {
+  const names = shadowSuffixes.map((suffix) => fold(index.statement.name) + suffix);
+  return declarations()
+    .filter(
+      ({ schema, statement }) => schema === index.schema && names.includes(fold(statement.name)),
+    )
+    .map((declaration) => reserved(declaration, index.statement.name, side));
 };
 
 /**
- * libSQL's model rules over statements that SQLite's model accepted: `RANDOM ROWID` with
+ * libSQL's model rules on a statement that SQLite's model applied: `RANDOM ROWID` with
  * `WITHOUT ROWID` or `AUTOINCREMENT`, vector types in `STRICT` tables, the vector index rules and
  * the reserved shadow names.
  */
-export const libsqlDiagnostics = (
-  statements: readonly LibsqlStatement[],
-  side: DiffDiagnostic["side"],
-): DiffDiagnostic[] => {
-  const tables = statements.filter((statement) => statement._tag === "CreateTable");
+export const libsqlDiagnostics: SqliteStatementRule<LibsqlTableOption> = (
+  { declaration, declarations, statement },
+  side,
+) => {
+  const { schema, statement: declared } = declaration;
+  if (statement._tag === "AlterTableAddColumn") {
+    // The table's other columns were checked by the statements that declared them.
+    return tableDiagnostics(declared as Table, schema, side).filter(
+      (diagnostic) => diagnostic.column === statement.column.name,
+    );
+  }
+  const names = takenNameDiagnostics(declaration, declarations, side);
+  if (statement._tag === "CreateTable") {
+    return [...tableDiagnostics(statement, schema, side), ...names];
+  }
+  if (statement._tag !== "CreateIndex" || !isVectorIndex(statement)) {
+    return names;
+  }
+  // SQLite's model applied the index, so its table is declared in the index's schema.
+  const table = declarations().find(
+    (item) =>
+      item.schema === schema &&
+      item.statement._tag === "CreateTable" &&
+      fold(item.statement.name) === fold(statement.table),
+  )!.statement as Table;
   return [
-    ...tables.flatMap((table) => tableDiagnostics(table, side)),
-    ...statements.flatMap((statement) =>
-      statement._tag === "CreateIndex" && isVectorIndex(statement)
-        ? vectorIndexDiagnostics(statement, tables, side)
-        : [],
-    ),
-    ...reservedDiagnostics(statements, side),
+    ...vectorIndexDiagnostics(statement, table, schema, side),
+    ...names,
+    ...shadowDiagnostics(declaration, declarations, side),
   ];
 };

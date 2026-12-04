@@ -125,10 +125,6 @@ test("serial combined with DEFAULT, NULL, identity or generated has a named diag
   ]) {
     assert.ok(codes(`CREATE TABLE t (id ${column})`).includes("InvalidSerialColumn"), column);
   }
-  assert.deepEqual(
-    codes("CREATE TABLE t (id serial); ALTER TABLE t ALTER COLUMN id SET DEFAULT 1"),
-    ["InvalidSerialColumn"],
-  );
 });
 
 test("a derived name that equals another relation or serial expansion is a collision", () => {

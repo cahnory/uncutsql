@@ -886,14 +886,10 @@ test("ALTER COLUMN SET DEFAULT diagnostics", () => {
     "UndeclaredColumn",
   ]);
   assert.deepEqual(
-    codes("CREATE TABLE t (a integer DEFAULT 0); ALTER TABLE t ALTER a SET DEFAULT 1"),
-    ["DuplicateDefault"],
-  );
-  assert.deepEqual(
-    codes(
-      "CREATE TABLE t (a integer); ALTER TABLE t ALTER a SET DEFAULT 1; ALTER TABLE t ALTER a SET DEFAULT 2",
+    convert(
+      "CREATE TABLE t (a integer DEFAULT 0); ALTER TABLE t ALTER a SET DEFAULT 1; ALTER TABLE t ALTER a SET DEFAULT 2",
     ),
-    ["DuplicateDefault"],
+    convert("CREATE TABLE t (a integer DEFAULT 2)"),
   );
   assert.deepEqual(
     codes(

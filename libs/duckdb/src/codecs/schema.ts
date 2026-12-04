@@ -5,47 +5,160 @@ import type { Codec, Cursor, Read, SourceNode } from "@uncutsql/codec";
 
 import { lowercaseAscii } from "../lexer/characters.ts";
 import { scanWord } from "../lexer/identifier.ts";
+import type { AlterTable } from "./alter-table.ts";
 import type { CreateIndex } from "./create-index.ts";
 import type { CreateSchema } from "./create-schema.ts";
 import type { CreateTable } from "./create-table/types.ts";
 import type { CreateView } from "./create-view.ts";
+import type { CreateTemporaryTable, Guard, Insert } from "./data.ts";
+import type { DropIndex, DropSchema, DropTable, DropView } from "./drop.ts";
+import { attempt } from "./expression/members.ts";
+import type { Begin, Commit } from "./session.ts";
+import { notSupportedYet } from "./unsupported.ts";
 
 /** A schema statement. */
-export type Statement = CreateIndex | CreateSchema | CreateTable | CreateView;
+export type Statement =
+  | AlterTable
+  | Begin
+  | Commit
+  | CreateIndex
+  | CreateSchema
+  | CreateTable
+  | CreateTemporaryTable
+  | CreateView
+  | DropIndex
+  | DropSchema
+  | DropTable
+  | DropView
+  | Guard
+  | Insert;
 
-/** A statement kind: the codec of the statements read after `CREATE` and its keywords. */
+/** A statement kind: the codec of the statements read after a verb and its keywords. */
 export interface StatementMember<A extends { readonly _tag: string }> {
-  /** Reads from `CREATE` and writes the whole statement, without terminator. */
+  /** Reads from the verb and writes the whole statement, without terminator. */
   readonly codec: Codec<A>;
-  /** The words after `CREATE` (and its modifiers) that select this member, in lower case. */
+  /** The words after the verb (and its modifiers) that select this member; none: the verb alone. */
   readonly keywords: readonly string[];
-  /** Words accepted between `CREATE` and the keyword, for dispatch only; the codec judges them. */
+  /** Words accepted between the verb and the keyword, for dispatch only; the codec judges them. */
   readonly modifiers: readonly string[];
   /** One entry per tag the codec writes: the encoder's dispatch table. */
   readonly tags: { readonly [Tag in A["_tag"]]: true };
+  /** The first word of the statement, in lower case; `create` when absent. */
+  readonly verb?: "alter" | "begin" | "commit" | "drop" | "insert" | "select";
 }
 
 /** The DuckDB statement kinds. */
 export interface DuckdbStatementMembers {
+  readonly ALTER_TABLE: StatementMember<AlterTable>;
+  readonly BEGIN: StatementMember<Begin>;
+  readonly COMMIT: StatementMember<Commit>;
+  readonly DROP_INDEX: StatementMember<DropIndex>;
+  readonly DROP_SCHEMA: StatementMember<DropSchema>;
+  readonly DROP_TABLE: StatementMember<DropTable>;
+  readonly DROP_VIEW: StatementMember<DropView>;
   readonly INDEX: StatementMember<CreateIndex>;
+  readonly INSERT: StatementMember<Insert>;
   readonly SCHEMA: StatementMember<CreateSchema>;
-  readonly TABLE: StatementMember<CreateTable>;
+  readonly SELECT: StatementMember<Guard>;
+  readonly TABLE: StatementMember<CreateTable | CreateTemporaryTable>;
   readonly VIEW: StatementMember<CreateView>;
 }
 
+/** `CREATE TEMPORARY TABLE … AS` when it matches, otherwise `CREATE TABLE`. */
+const tableStatement = (
+  temporary: Codec<CreateTemporaryTable>,
+  table: Codec<CreateTable>,
+): Codec<CreateTable | CreateTemporaryTable> =>
+  make<CreateTable | CreateTemporaryTable>({
+    decode: (cursor) =>
+      Effect.flatMap(attempt(temporary, cursor), (found) =>
+        found === undefined
+          ? (table.decode(cursor) as Effect.Effect<Read<CreateTable | CreateTemporaryTable>, never>)
+          : Effect.succeed(found),
+      ),
+    encode: (value) =>
+      value?._tag === "CreateTemporaryTable" ? temporary.encode(value) : table.encode(value),
+  });
+
 /** Builds the statement kinds of the subset. */
 export const duckdbStatementMembers = (codecs: {
+  readonly alterTable: Codec<AlterTable>;
+  readonly begin: Codec<Begin>;
+  readonly commit: Codec<Commit>;
   readonly createIndex: Codec<CreateIndex>;
   readonly createSchema: Codec<CreateSchema>;
   readonly createTable: Codec<CreateTable>;
+  readonly createTemporaryTable: Codec<CreateTemporaryTable>;
   readonly createView: Codec<CreateView>;
+  readonly dropIndex: Codec<DropIndex>;
+  readonly dropSchema: Codec<DropSchema>;
+  readonly dropTable: Codec<DropTable>;
+  readonly dropView: Codec<DropView>;
+  readonly guard: Codec<Guard>;
+  readonly insert: Codec<Insert>;
 }): DuckdbStatementMembers => ({
+  ALTER_TABLE: {
+    codec: codecs.alterTable,
+    keywords: ["table"],
+    modifiers: [],
+    tags: { AlterTable: true },
+    verb: "alter",
+  },
+  BEGIN: {
+    codec: codecs.begin,
+    keywords: [],
+    modifiers: [],
+    tags: { Begin: true },
+    verb: "begin",
+  },
+  COMMIT: {
+    codec: codecs.commit,
+    keywords: [],
+    modifiers: [],
+    tags: { Commit: true },
+    verb: "commit",
+  },
+  DROP_INDEX: {
+    codec: codecs.dropIndex,
+    keywords: ["index"],
+    modifiers: [],
+    tags: { DropIndex: true },
+    verb: "drop",
+  },
+  DROP_SCHEMA: {
+    codec: codecs.dropSchema,
+    keywords: ["schema"],
+    modifiers: [],
+    tags: { DropSchema: true },
+    verb: "drop",
+  },
+  DROP_TABLE: {
+    codec: codecs.dropTable,
+    keywords: ["table"],
+    modifiers: [],
+    tags: { DropTable: true },
+    verb: "drop",
+  },
+  DROP_VIEW: {
+    codec: codecs.dropView,
+    keywords: ["view"],
+    modifiers: [],
+    tags: { DropView: true },
+    verb: "drop",
+  },
   INDEX: {
     codec: codecs.createIndex,
     keywords: ["index"],
     // OR REPLACE is rejected by the codec with a message naming it.
     modifiers: ["or", "replace", "unique"],
     tags: { CreateIndex: true },
+  },
+  INSERT: {
+    codec: codecs.insert,
+    keywords: [],
+    modifiers: [],
+    tags: { Insert: true },
+    verb: "insert",
   },
   SCHEMA: {
     codec: codecs.createSchema,
@@ -54,12 +167,19 @@ export const duckdbStatementMembers = (codecs: {
     modifiers: ["or", "replace"],
     tags: { CreateSchema: true },
   },
+  SELECT: {
+    codec: codecs.guard,
+    keywords: [],
+    modifiers: [],
+    tags: { Guard: true },
+    verb: "select",
+  },
   TABLE: {
-    codec: codecs.createTable,
+    codec: tableStatement(codecs.createTemporaryTable, codecs.createTable),
     keywords: ["table"],
-    // Rejected by the CREATE TABLE codec with a message naming them.
+    // TEMP before … AS is read; the CREATE TABLE codec rejects the other forms by name.
     modifiers: ["or", "replace", "temp", "temporary"],
-    tags: { CreateTable: true },
+    tags: { CreateTable: true, CreateTemporaryTable: true },
   },
   VIEW: {
     codec: codecs.createView,
@@ -79,6 +199,7 @@ interface AnyStatementMember {
   readonly keywords: readonly string[];
   readonly modifiers: readonly string[];
   readonly tags: Readonly<Record<string, true>>;
+  readonly verb?: string;
 }
 
 /** The next bare word at `cursor`, folded, and the cursor after it. */
@@ -92,11 +213,20 @@ const word = (cursor: Cursor): { readonly next: Cursor; readonly word: string } 
       };
 };
 
+/** The members of one verb. */
+interface Verb {
+  bare?: AnyStatementMember["codec"];
+  readonly modifiers: Set<string>;
+  readonly readers: Map<string, AnyStatementMember["codec"]>;
+}
+
 /**
- * Builds one statement, without terminator, from a member record: it reads `CREATE`, the
- * modifiers of any member and a keyword, then runs that keyword's member from `CREATE`, so
- * errors keep their positions. An unknown keyword is a committed error, and a value whose
- * `_tag` no member claims fails to encode. A tag or keyword claimed twice throws a `TypeError`.
+ * Builds one statement, without terminator, from a member record: it reads the verb, the
+ * modifiers of that verb's members and a keyword, then runs that keyword's member from the verb,
+ * so errors keep their positions. A member without keywords is selected by its verb alone. Any
+ * other statement is a committed error saying it is not supported yet, and a value whose
+ * `_tag` no member claims fails to encode. A tag, or a keyword of one verb, claimed twice
+ * throws a `TypeError`.
  */
 export const statementRule = (
   members: DuckdbStatementMembers,
@@ -104,17 +234,25 @@ export const statementRule = (
 ): Codec<Statement> => {
   const record = members as unknown as Readonly<Record<string, AnyStatementMember>>;
   const writers = new Map<string, AnyStatementMember["codec"]>();
-  const readers = new Map<string, AnyStatementMember["codec"]>();
-  const modifiers = new Set<string>();
+  const verbs = new Map<string, Verb>();
   for (const member of Object.values(record)) {
+    const verb = member.verb ?? "create";
+    const entry: Verb = verbs.get(verb) ?? { modifiers: new Set(), readers: new Map() };
+    verbs.set(verb, entry);
     for (const modifier of member.modifiers) {
-      modifiers.add(modifier);
+      entry.modifiers.add(modifier);
+    }
+    if (member.keywords.length === 0) {
+      if (entry.bare !== undefined) {
+        throw new TypeError(`statementRule found ${verb} in two statement members`);
+      }
+      entry.bare = member.codec;
     }
     for (const key of member.keywords) {
-      if (readers.has(key)) {
+      if (entry.readers.has(key)) {
         throw new TypeError(`statementRule found ${key} in two statement members`);
       }
-      readers.set(key, member.codec);
+      entry.readers.set(key, member.codec);
     }
     for (const tag of Object.keys(member.tags)) {
       if (writers.has(tag)) {
@@ -123,27 +261,33 @@ export const statementRule = (
       writers.set(tag, member.codec);
     }
   }
-  const keys = [...readers.keys()].map((key) => key.toUpperCase());
-  const expected = `${keys.length > 1 ? `${keys.slice(0, -1).join(", ")} or ` : ""}${keys.at(-1)} after CREATE (other statements are not supported)`;
   return make<Statement>({
     decode: (cursor) =>
       Effect.gen(function* () {
         const start = (yield* trivia.decode(cursor)).next;
-        const create = word(start);
-        if (create?.word !== "create") {
-          return yield* Effect.fail(
-            parseError(start, "CREATE (other statements are not supported)"),
-          );
+        const first = word(start);
+        if (first === undefined) {
+          return yield* Effect.fail(parseError(start, "a statement"));
         }
-        let next = (yield* trivia.decode(create.next)).next;
-        let found = word(next);
-        while (found !== undefined && modifiers.has(found.word)) {
-          next = (yield* trivia.decode(found.next)).next;
-          found = word(next);
-        }
-        const codec = found === undefined ? undefined : readers.get(found.word);
+        const verb = verbs.get(first.word);
+        let codec = verb?.bare;
+        let found: string | undefined;
         if (codec === undefined) {
-          return yield* Effect.fail(parseError(next, expected, true));
+          let next = (yield* trivia.decode(first.next)).next;
+          let second = word(next);
+          while (second !== undefined && verb?.modifiers.has(second.word)) {
+            next = (yield* trivia.decode(second.next)).next;
+            second = word(next);
+          }
+          found = second?.word;
+          codec = found === undefined ? undefined : verb?.readers.get(found);
+        }
+        if (codec === undefined) {
+          const named = ["alter", "create", "drop"].includes(first.word);
+          const subject = [first.word, ...(named && found !== undefined ? [found] : [])]
+            .join(" ")
+            .toUpperCase();
+          return yield* Effect.fail(notSupportedYet(start, `The ${subject} statement`));
         }
         return (yield* codec.decode(start)) as Read<Statement>;
       }) as Effect.Effect<Read<Statement>, never>,

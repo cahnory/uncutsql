@@ -32,7 +32,7 @@ import type { HistoryState, Session } from "./history.ts";
 import { inspectDatabase } from "./inspect.ts";
 import { checkScript, excerpt, splitScript } from "./script.ts";
 
-/** Options of a run; the executor uses the defaults. */
+/** Options of a run; the executor sets only `open.onLockWait`. */
 export interface RunOptions {
   readonly open?: OpenOptions;
   /** Receives every statement the driver sends, in order. */

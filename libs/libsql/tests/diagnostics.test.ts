@@ -44,6 +44,7 @@ test("RANDOM ROWID with WITHOUT ROWID is refused", () => {
         message:
           "Table t combines RANDOM ROWID with WITHOUT ROWID, but a WITHOUT ROWID table has no rowid to randomize; remove one of the two options",
         side: "before",
+        statement: 0,
         table: { catalog: "main", name: "t" },
       },
     ],

@@ -4,11 +4,13 @@ import type { Dialect, SchemaDiffError } from "@uncutsql/core";
 
 import type { Statement } from "./codecs/schema.ts";
 import { toDatabaseSchema } from "./database.ts";
+import { combineDocuments } from "./documents.ts";
 import { schema } from "./grammar.ts";
 import { encodeMigration } from "./migration/encode.ts";
 import { lowerMigration } from "./migration/lower.ts";
 import type { MigrationPlan, MigrationPlanError } from "./migration/plan.ts";
 import { defaultNamespace, namespaceModel } from "./model/identity.ts";
+import { normalizeSchema } from "./model/normal-form.ts";
 import { resolveSemanticSchema } from "./semantic/schema.ts";
 import { trivia } from "./tokens.ts";
 
@@ -17,7 +19,7 @@ const schemaDocument = document(schema, trivia);
 
 /**
  * The DuckDB dialect record of ADR 0014 Decision 6. Combined documents keep source order, which
- * `CREATE SCHEMA` relies on. `resolveSemanticSchema` is the ADR 0015 resolver, required as in the
+ * replay follows, and their boundaries, which locate diagnostics. `resolveSemanticSchema` is the ADR 0015 resolver, required as in the
  * PostgreSQL record.
  */
 export const dialect: Dialect<
@@ -25,13 +27,14 @@ export const dialect: Dialect<
   MigrationPlan,
   ParseError | EncodeError | SchemaDiffError | MigrationPlanError
 > & { readonly resolveSemanticSchema: typeof resolveSemanticSchema } = {
-  combineSchemas: (parts) => parts.flat(),
+  combineSchemas: combineDocuments,
   // An empty DuckDB database holds only `main`, which is predefined.
   emptyDatabaseSchema: { namespaces: [namespaceModel(defaultNamespace)], tables: [] },
   encodeMigration,
   format: schemaDocument.encode,
   lowerMigration,
   name: "duckdb",
+  normalizeSchema,
   parse: schemaDocument.decode,
   resolveSemanticSchema,
   supportsDropGuards: true,

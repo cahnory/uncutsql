@@ -3,10 +3,11 @@ import { select } from "@clack/prompts";
 import { Effect } from "effect";
 
 import { mergeMigrationDecisions, tableKey } from "@uncutsql/core";
-import type { MigrationDecision, MigrationDecisions } from "@uncutsql/core";
+import type { ExternalChange, MigrationDecision, MigrationDecisions } from "@uncutsql/core";
 
+import { describeExternalChange } from "../generate.ts";
 import { style } from "../terminal.ts";
-import { promptIO, withConversation } from "./conversation.ts";
+import { promptIO } from "./conversation.ts";
 import type { Conversation } from "./conversation.ts";
 
 export const chooseResolution = async (
@@ -87,33 +88,41 @@ const claimKey = (item: MigrationDecision, name: string) => {
     : JSON.stringify(["column", tableKey(item.table), name]);
 };
 
-export const promptDecisions = (fresh: MigrationDecisions, supportsDropGuards: boolean) =>
-  !fresh.decisions.length
-    ? Effect.succeed(fresh)
-    : withConversation("Generation cancelled.", (ui) =>
-        Effect.gen(function* () {
-          const claimed = new Set<string>();
-          let review = fresh;
-          while (review.decisions.some((item) => item.resolution.action === "pending")) {
-            const decisions: MigrationDecision[] = [];
-            for (const item of review.decisions) {
-              if (item.resolution.action !== "pending") {
-                decisions.push(item);
-                continue;
-              }
-              const candidates = item.candidates.filter(
-                (name) => !claimed.has(claimKey(item, name)),
-              );
-              const resolution = yield* promptIO(() =>
-                chooseResolution(item, candidates, supportsDropGuards, ui),
-              );
-              if (resolution.action === "rename") {
-                claimed.add(claimKey(item, resolution.target));
-              }
-              decisions.push({ ...item, resolution });
-            }
-            review = yield* mergeMigrationDecisions(fresh, { ...review, decisions });
-          }
-          return review;
-        }),
-      );
+export const promptDecisions = (
+  fresh: MigrationDecisions,
+  supportsDropGuards: boolean,
+  ui: Conversation,
+) =>
+  Effect.gen(function* () {
+    const claimed = new Set<string>();
+    let review = fresh;
+    while (review.decisions.some((item) => item.resolution.action === "pending")) {
+      const decisions: MigrationDecision[] = [];
+      for (const item of review.decisions) {
+        if (item.resolution.action !== "pending") {
+          decisions.push(item);
+          continue;
+        }
+        const candidates = item.candidates.filter((name) => !claimed.has(claimKey(item, name)));
+        const resolution = yield* promptIO(() =>
+          chooseResolution(item, candidates, supportsDropGuards, ui),
+        );
+        if (resolution.action === "rename") {
+          claimed.add(claimKey(item, resolution.target));
+        }
+        decisions.push({ ...item, resolution });
+      }
+      review = yield* mergeMigrationDecisions(fresh, { ...review, decisions });
+    }
+    return review;
+  });
+
+/** Lists the new or changed externals; declining or ending the input answers no. */
+export const confirmExternals = (changes: readonly ExternalChange[], ui: Conversation) =>
+  promptIO(() => {
+    ui.output.write("\nExternals to write to the lock:\n");
+    for (const item of changes) {
+      ui.output.write(`  ${describeExternalChange(item)}\n`);
+    }
+    return ui.confirm("Do they match the database?", true);
+  });

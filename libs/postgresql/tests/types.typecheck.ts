@@ -18,12 +18,17 @@ import type {
 } from "../src/index.ts";
 import type {
   AllColumns,
+  AlterExtensionUpdate,
   AlterSequence,
   AlterTable,
   AlterTypeAddValue,
+  AlterTypeRename,
+  AlterTypeRenameValue,
+  Begin,
   ColumnConstraint,
   ColumnDefinition,
   CommentOn,
+  Commit,
   CompoundSelect,
   CreateEnumType,
   CreateExtension,
@@ -32,16 +37,28 @@ import type {
   CreateSchema,
   CreateSequence,
   CreateTable,
+  CreateTemporaryTable,
   CreateTrigger,
   CreateView,
   DeclareExternalExtension,
   DeclareExternalFunction,
   DeclareExternalTable,
   DeclareExternalType,
+  DropExtension,
+  DropFunction,
+  DropIndex,
+  DropSchema,
+  DropSequence,
+  DropTable,
+  DropTrigger,
+  DropType,
+  DropView,
   Expression,
   ExpressionColumn,
   FromItem,
+  Insert,
   Join,
+  LockTable,
   PostgresqlColumnConstraintMembers,
   PostgresqlStatementMembers,
   PostgresqlTableConstraintMembers,
@@ -89,6 +106,8 @@ assertType<
     | AlterSequence
     | AlterTable
     | AlterTypeAddValue
+    | AlterTypeRename
+    | AlterTypeRenameValue
     | CommentOn
     | CreateEnumType
     | CreateExtension
@@ -103,6 +122,21 @@ assertType<
     | DeclareExternalFunction
     | DeclareExternalTable
     | DeclareExternalType
+    | AlterExtensionUpdate
+    | DropExtension
+    | DropFunction
+    | DropIndex
+    | DropSchema
+    | DropSequence
+    | DropTable
+    | DropTrigger
+    | DropType
+    | DropView
+    | Begin
+    | Commit
+    | CreateTemporaryTable
+    | Insert
+    | LockTable
   >
 >();
 assertType<Equal<typeof createSequence, Codec<CreateSequence>>>();

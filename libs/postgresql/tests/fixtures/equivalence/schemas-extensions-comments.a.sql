@@ -1,0 +1,14 @@
+CREATE SCHEMA app;
+CREATE SCHEMA gone;
+COMMENT ON SCHEMA gone IS 'temporary';
+DROP SCHEMA gone;
+CREATE EXTENSION citext;
+CREATE EXTENSION hstore SCHEMA app;
+COMMENT ON EXTENSION hstore IS 'unused';
+DROP EXTENSION hstore;
+ALTER EXTENSION citext UPDATE TO '1.8';
+CREATE TABLE app.t (a integer, name citext);
+COMMENT ON TABLE app.t IS 'first';
+COMMENT ON TABLE app.t IS 'second';
+COMMENT ON COLUMN app.t.a IS 'removed';
+COMMENT ON COLUMN app.t.a IS NULL;

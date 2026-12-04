@@ -18,9 +18,13 @@ export type { MysqlTrivia, MysqlTriviaRejection } from "./tokens.ts";
 export { fromDatabaseSchema, mysqlModel, toDatabaseSchema } from "./database.ts";
 export type { MysqlModel } from "./database.ts";
 export { mysqlModelProfile } from "./model/profile.ts";
+export type { AddedNameContext, AddedNames } from "./model/constraint-names.ts";
 export type {
+  ColumnCheckForm,
   ColumnTerm,
   ConstraintNameScope,
+  DropListOrder,
+  ForeignKeyReplacement,
   ImpliedIndexType,
   ModelProfile,
   UsableKeyPart,
@@ -72,7 +76,11 @@ export type {
 export type { CharsetPair } from "./model/charsets.ts";
 export type { CreateDatabase, DatabaseOption } from "./codecs/create-database.ts";
 export type { CreateIndex } from "./codecs/create-index.ts";
+export type { AlterDatabase, DropDatabase } from "./codecs/database-changes.ts";
+export type { AlterTable, AlterTableAction } from "./codecs/alter-table.ts";
 export type { CreateView } from "./codecs/create-view.ts";
+export type { DropTable, DropView, RenameTable, TableRename } from "./codecs/table-changes.ts";
+export type { TableName } from "./codecs/create-table/clauses.ts";
 export type {
   AllColumns,
   CompoundSelect,

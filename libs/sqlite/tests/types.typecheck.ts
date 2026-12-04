@@ -34,6 +34,7 @@ import {
   stringValue,
 } from "../src/index.ts";
 import type {
+  AlterTableStatement,
   CreateIndex,
   CreateTable,
   CreateTableAs,
@@ -41,7 +42,10 @@ import type {
   CreateTableStatement,
   CreateTrigger,
   CreateView,
+  DataStatement,
+  DropStatement,
   IndexTerm,
+  SessionStatement,
   SqliteColumnConstraintMembers,
   SqliteSchemaStatements,
   SqliteStatementMembers,
@@ -521,7 +525,17 @@ type _PublishedTableDefinition = Assert<
 >;
 type _PublishedTableConstraint = Assert<Equal<Value<typeof tableConstraint>, TableConstraint>>;
 type _DefaultStatement = Assert<
-  Equal<Statement, CreateTableStatement | CreateIndex | CreateView | CreateTrigger>
+  Equal<
+    Statement,
+    | CreateTableStatement
+    | CreateIndex
+    | CreateView
+    | CreateTrigger
+    | AlterTableStatement
+    | DataStatement
+    | DropStatement
+    | SessionStatement
+  >
 >;
 g.createTableStatement.encode({
   _tag: "CreateTable",
@@ -651,6 +665,10 @@ type _MiniSchemaStatements = Assert<
     | CreateIndex<MiniExpression>
     | CreateView<MiniExpression>
     | CreateTrigger<MiniExpression>
+    | AlterTableStatement<ColumnDefinition<MiniColumnConstraint>>
+    | DataStatement<MiniExpression>
+    | DropStatement
+    | SessionStatement
   >
 >;
 // The default grammar's statements keep the published SQLite types.
@@ -718,7 +736,10 @@ const miniIndex: CreateIndex<MiniExpression> = {
 const sqliteIndex: CreateIndex = miniIndex;
 // @ts-expect-error The statements over the mini expression are not the SQLite ones.
 const sqliteStatements: SqliteSchemaStatements = sqliteSchemaStatements(mini);
-const miniStatements: SqliteSchemaStatements<MiniExpression> = sqliteSchemaStatements(mini);
+const miniStatements: SqliteSchemaStatements<
+  MiniExpression,
+  ColumnDefinition<MiniColumnConstraint>
+> = sqliteSchemaStatements(mini);
 void sqliteIndex;
 void sqliteStatements;
 void miniStatements;

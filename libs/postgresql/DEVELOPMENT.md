@@ -285,8 +285,8 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       `AlterTableTargetNotTable`, `DuplicateConstraintName`); `fromDatabaseSchema`, migrations and
       the driver are unchanged. Native: `ONLY` and no `ONLY` give equal catalogs on a plain table.
       PGA-03-2 adds the action `SetDefault` (`ALTER [COLUMN] c SET DEFAULT a_expr`), folded into the
-      column as a `Default` constraint (`UndeclaredColumn`, `DuplicateDefault`,
-      `InvalidColumnDefault` for identity and generated columns).
+      column as a `Default` constraint (`UndeclaredColumn`, `InvalidColumnDefault` for identity and
+      generated columns). Since ADR 0036 S5-1 it replaces an existing default.
 - [x] 13. Function syntax (PGA-06-3, ADR 0023 Decisions 2 and 3): `createFunction` reads
       `CREATE [OR REPLACE] FUNCTION [schema.]name (args) [RETURNS type | SETOF type | TABLE (…)] option …`
       into `CreateFunction`, with no model mapping yet. Arguments are `[IN | OUT | INOUT | IN OUT] [name] type
@@ -422,10 +422,9 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       "type X is not supported yet", and a quoted spelling of a supported, serial or extension type
       is rejected too. In an argument list, `character varying`, `bit varying` and
       `time`/`timestamp without …` are one type, not a name and a type. A typed literal
-      (`type 'text'`) has no user type form. Rejected by name: `DROP TYPE`, `ALTER TYPE …` `RENAME
-      VALUE`, `RENAME TO`, `SET SCHEMA`, `OWNER TO`, the attribute actions, `SET (…)` and `ADD VALUE
-      IF NOT EXISTS`; composite, range, base and shell types; `%TYPE`, `%ROWTYPE` and three-part
-      type names. Invalid: `CREATE TYPE IF NOT EXISTS`, `ALTER TYPE … DROP VALUE`. Tests:
+      (`type 'text'`) has no user type form. Rejected by name: `ALTER TYPE …` `SET SCHEMA`,
+      `OWNER TO`, the attribute actions, `SET (…)` and `ADD VALUE IF NOT EXISTS`; composite, range,
+      base and shell types; `%TYPE`, `%ROWTYPE` and three-part type names. Invalid: `CREATE TYPE IF NOT EXISTS`, `ALTER TYPE … DROP VALUE`. Tests:
       `tests/enum-syntax.test.ts`, `tests/type-name.test.ts`.
 - [x] 21. Enum model (PGA-04-4-a, ADR 0028 Decisions 1 and 3): see [Enums](#enums).
 - [x] 22. Enum literals and `enum_ops` (PGA-04-4-b, ADR 0028 Decision 3): see [Enums](#enums).
@@ -436,6 +435,16 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
 - [x] 26. Enum semantic resolution (PGA-04-10, ADR 0028 Decision 6): see [Enums](#enums).
 - [x] 11. Closure: final checks and documentation. `pnpm check` passes, core has no PostgreSQL-specific
       token, and the native suite passes (see Verification).
+
+## Statement edits (ADR 0037, SCR-11-2)
+
+`dialect.editStatements` finds the statement through the document's source map. `skip` removes it and its `;`. `retarget` writes it in encoded form, so comments inside it are lost; the target is one unqualified name, and the schema stays.
+
+- `UndeclaredTable`, `UndeclaredView`: statement targets (`ALTER`, `DROP`, `CREATE INDEX` and `TRIGGER`, `INSERT`, `LOCK`, `COMMENT ON`), foreign-key parents, and query sources with their qualifiers.
+- `UndeclaredColumn`: `ALTER TABLE` column actions and constraint column lists, referenced columns, index terms and `INCLUDE`, trigger `UPDATE OF` and `WHEN`, `INSERT` columns, `COMMENT ON COLUMN`, and column references that the table can hold. Without a catalog, an unqualified reference belongs to the innermost level that has sources.
+- `UndeclaredIndex`: `DROP INDEX`. `UndeclaredTrigger`: `DROP TRIGGER`.
+
+Other kinds (sequences, types, functions, schemas, extensions), targets in another schema, and a failure whose diagnostic carries no column (a missing column of `COMMENT ON`) are not supported yet: they fail with `UnsupportedRetarget`, as does a statement in which nothing is renamed. Failures reported on another object than the missing one set `DiffDiagnostic.missing`.
 
 ## Enums
 
@@ -578,7 +587,7 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
 
 ## Comments
 
-`codecs/comment.ts` reads `COMMENT ON target IS string`
+`codecs/comment.ts` reads `COMMENT ON target IS string | NULL`
 ([ADR 0029, Decision 1](../../docs/adr/0029-postgresql-comments.md#decision-1--syntax)) into
 `CommentOn`, dispatched by the `COMMENT_ON` statement member. The model holds comments, and
 migrations write them ([Migrations](#comment-migrations)). Target names are reported by the
@@ -592,8 +601,9 @@ migrations write them ([Migrations](#comment-migrations)). Target names are repo
 - Strings: `'…'`, `E'…'`, `$$…$$` and `$tag$…$tag$` (`commentString` in `codecs/lexical.ts`),
   decoded to their text and always written as a standard string. Adjacent strings and `U&'…'`
   are rejected by the lexer.
-- Rejected by name ("… is not supported yet", at the offending token): `IS NULL` and `IS ''`
-  ("a schema file declares the end state; remove the COMMENT ON statement instead"), `FUNCTION`
+- `IS NULL` gives a `CommentOn` without `text`.
+- Rejected by name ("… is not supported yet", at the offending token): `IS ''` ("write IS NULL to
+  remove a comment"), `FUNCTION`
   without parentheses ("write the argument types"), `OUT` and `IN OUT` signature arguments,
   `CONSTRAINT … ON DOMAIN`, a database-qualified column, and every other kind (`rejectedKinds`:
   `PROCEDURE`, `ROUTINE`, `AGGREGATE`, `DATABASE`, `ROLE`, `TABLESPACE`, `DOMAIN` and the rest).
@@ -612,17 +622,17 @@ migrations write them ([Migrations](#comment-migrations)). Target names are repo
 - Diagnostics, at the target (`table`, and `column` for `COLUMN`): `UndeclaredTable`,
   `UndeclaredColumn`, `UndeclaredFunction`, `UndeclaredType`, `UndeclaredNamespace`,
   `UndeclaredExtension` and `UndeclaredCommentTarget` (index, sequence, constraint, trigger), with
-  "… is declared later" when a later statement declares the object; `DuplicateComment`;
+  "… is declared later" when a later statement declares the object;
   `ExternalObjectComment` (external object or unmanaged schema); `ExtensionObjectComment` (catalog
   type or function of a declared extension); `InvalidCommentTarget` (kind mismatch, `NOT NULL`
   constraint, constraint trigger as `CONSTRAINT`, derived name shared by several constraints,
   primary key or unique index, identity sequence, built-in type).
+- Statements apply in order: a later text replaces the earlier one, and `IS NULL` removes it.
 - `fromDatabaseSchema` writes each comment after the declaration of its object, `public`'s first;
   a serial sequence's follows its table's comments. A comment on a constraint that has no
   commentable name (`NOT NULL`, `Default`) fails with `EncodeError`.
 - Default comments: `standard public schema` on `public`, and the catalog `comment` on an
-  extension. `COMMENT ON` with that text folds to no comment (it still counts for
-  `DuplicateComment`), and `fromDatabaseSchema` drops it from a model that holds it
+  extension. `COMMENT ON` with that text folds to no comment, and `fromDatabaseSchema` drops it from a model that holds it
   (`withoutDefaultComments`).
 - `canonicalDatabaseSchema` and `physicalConstraints` keep comments.
 - Tests: `tests/comments.test.ts`. The native suite compares `pg_description` after applying the
@@ -705,6 +715,43 @@ argument modes (including `IN`), type modifiers on function types and `record` r
 them. The model is item 16 and the editor support item 17. Fixtures
 `rejected/out-of-scope/external-*.sql` are not PostgreSQL, so the native suite expects the server
 to reject them.
+
+### Seeded externals
+
+`toDatabaseSchema(statements, side, { externals })` (`model/seeded-externals.ts`,
+[ADR 0036 amendment A2](../../docs/adr/0036-script-semantics.md#amendment-2026-12-03-scr-14-1--externals-in-static-replay))
+treats the seed as declared before the first statement, and the resulting `externals` include it.
+
+- Before each statement and at the end, an entry is hidden while its schema is managed; an
+  extension also while a managed extension has its name.
+- A document's `DECLARE EXTERNAL` replaces the seeded entry of the same key.
+- Seeded entries are restored as given after type and value renames. While visible they count as
+  dependents (`DROP TYPE`, `DROP EXTENSION`), like declared externals.
+- Missing extension requirements and type name collisions are not reported on seeded entries.
+- A missing referenced key is `MissingReferencedKey`, checked by `ALTER TABLE … ADD` only, as for
+  managed tables.
+
+### External uses
+
+`options.onExternalUse` (`model/external-uses.ts`,
+[ADR 0038](../../docs/adr/0038-externals-at-up-and-down.md) Decision 1) reports what references
+resolved against externals, seeded or declared by the document, in statement order, once per
+statement and part. It is called only when the conversion succeeds.
+
+| Reference                                                                   | Reported part                                                                 |
+| --------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| Foreign key (`CREATE TABLE`, `ADD COLUMN`, `ADD CONSTRAINT`)                | Table with the referenced columns (the primary key's if implicit) and the key |
+| View `FROM` item; `LOCK TABLE`; `INSERT` query relation                     | Table with no column or constraint                                            |
+| `INSERT` target                                                             | Table with the listed columns                                                 |
+| Call resolved to an external function (defaults, expressions, triggers)     | Function, each candidate overload                                             |
+| Type name resolved to an external enum (columns, arguments, results, casts) | Enum                                                                          |
+| Extension type, function, index method or operator class                    | Extension                                                                     |
+| `CREATE EXTENSION` requiring an external extension                          | Extension                                                                     |
+
+- `DECLARE EXTERNAL` statements report nothing.
+- Not reported: an enum label written without its type name (`SET DEFAULT 'x'` on an existing
+  column, `INSERT` values), calls inside an `INSERT` query (not resolved), and later changes of a
+  column that already references an external.
 
 ## Extract: definitions and parts
 
@@ -960,8 +1007,8 @@ is synchronous and total:
     has no reference.
 
   A reference is emitted whether or not the extension is declared, and does not check the schema
-  or arity: one document cannot tell. `analyze` adds no diagnostic for it, since a diagnostic means
-  a parse failure and suspends project checks. An unresolved use has no definition (VS Code warns
+  or arity: one document cannot tell. `analyze` adds no diagnostic for an extension that the
+  document never declares, since a diagnostic suspends project checks. An unresolved use has no definition (VS Code warns
   "Unresolved reference"), and `toDatabaseSchema` reports its `Undeclared…` diagnostic. Limit: a
   user function that shares a catalog name and is declared in another document is read as the
   extension's. Tests: `tests/extension-language-service.test.ts`;
@@ -1015,8 +1062,8 @@ is synchronous and total:
   `[namespace, table, column]`, with `public` for unqualified names. Each `REFERENCES` target and
   each referenced column is a reference. Names are semantic, so `REFERENCES App.Accounts (ID)`
   reaches `app.accounts (id)`, while `"Accounts"` reaches only a table declared as `"Accounts"`.
-  View names, index targets and query columns are not references, and model diagnostics
-  (undeclared schema, name length) are not reported.
+  View names, index targets and query columns are not references. Diagnostics are described under
+  [Language service inside a script](#language-service-inside-a-script-adr-0036-decision-6).
 - rename sites ([ADR 0018](../../docs/adr/0018-language-service-rename.md), Decisions 2, 3, 6):
   - `occurrences` (never `references`, so hover, Find references and ED-03 are unchanged) hold each
     `PRIMARY KEY`, `UNIQUE` and local `FOREIGN KEY` column (keyed in the declaring table), the
@@ -1063,6 +1110,32 @@ is synchronous and total:
   - A parse failure before the placeholder moves to the next boundary, except that ` SET DEFAULT 0;`
     is still tried: `ALTER TABLE t ALTER column` without `SET DEFAULT` is refused at `ALTER`,
     before the column.
+
+## Language service inside a script (ADR 0036 Decision 6)
+
+- `src/script-diagnostics.ts` runs `toDatabaseSchema` on the document and shows the failed
+  preconditions (by code), at the statement. Model limits (names too long, unsupported
+  constructs) are not shown. An `Undeclared…` failure is hidden unless the document declares what
+  is missing, which is read from the message: every `schema.name` in it must be declared, or it
+  says "declared later" or "is provided by extension x,". Change messages and this file together.
+- `src/script-lifetimes.ts` holds the lifetimes of tables, columns, triggers, types, functions and
+  extensions. A refused `ALTER`, `DROP` or rename changes nothing. A reference names the lifetime
+  running at its statement, else the next one (forward foreign keys, ADR 0024 Decision 3). A
+  function ends when as many `DROP FUNCTION` name it as `CREATE` declared overloads.
+- Ended lifetimes have a key suffix made from a hash of the source, and no completion `kind`.
+  Constraints, indexes, views, sequences, schemas and enum labels have no declaration, so their
+  renames only affect diagnostics.
+- In a document that drops or renames, each view, index, sequence and index-backed constraint
+  name adds a declaration with an empty selection, so that the editor's rename clash check refuses
+  it. The check is not limited to the renamed lifetime.
+- `complete` reparses the whole document when it contains the word `ALTER` or `DROP`. `DROP` and
+  rename names are not completion sites.
+- Temporary tables are tracked only so that `DROP TABLE` of one leaves the table it shadows.
+
+Limits: the extension also offers the declarations of the current document's last analysis, so a
+table or column declared after the site can still be listed. Data statements have no rename sites.
+
+Tests: `tests/language-service-script.test.ts`.
 
 ## Migration script format
 
@@ -1357,6 +1430,163 @@ reported 112 passing tests in 14.4 s (`duration_ms`, including cluster startup).
 The development-only export `@uncutsql/postgresql/conformance` (`tests/conformance/corpus.ts`)
 provides `schemas`, the `tests/fixtures/schema/valid/*.sql` files. Like `./native-testing`, it
 is not published (absent from `publishConfig.exports`; `files` is `dist`).
+
+`tests/conformance.test.ts` also runs `replayConformance` ([ADR 0036](../../docs/adr/0036-script-semantics.md)
+Decision 8) over `schemas`, `equivalences` and `differences`. The pairs are
+`tests/fixtures/{equivalence,difference}/<name>.{a,b}.sql`, whole scripts whose comments mean nothing.
+`notReplayableYet` is empty. `libs/postgresql-driver/tests/replay-static.native.test.ts` compares
+the static replay of each fixture's up file with the model read back after native apply, both
+canonical (`canonicalDatabaseSchema`) because the catalog deparses expressions in its own spelling.
+
+## Static replay: tables and columns (ADR 0036, S5-1)
+
+`model/alterations.ts` applies `DROP TABLE` and the `ALTER TABLE` actions to the structure at the
+statement; `model/column-uses.ts` resolves the column references of expressions and view queries.
+`combineSchemas` keeps document boundaries (`documents.ts`), and diagnostics carry `statement` and
+`document`; whole-document checks are located at the statement that declares the table or view.
+
+**Changed message** (`UndeclaredTable` of `ALTER TABLE`): "ALTER TABLE s.t targets a table that no
+earlier CREATE TABLE declares" is now `ALTER TABLE s.t <action>: table s.t is not declared by an
+earlier statement`. `SET DEFAULT` on an unknown column takes the same form. A statement the grammar
+does not read (`BEGIN`, `DROP VIEW`) now fails with `The <verb> statement at l:c is not supported
+yet` instead of expecting `CREATE or ALTER`. Foreign keys added by `ALTER TABLE` resolve at their
+statement and must reference a key (`MissingReferencedKey`).
+
+**H5, confirmed with a correction** (`libs/postgresql-driver/tests/drop-column.native.test.ts`,
+PostgreSQL 18): `DROP COLUMN` removes every index and constraint that involves the column,
+multi-column ones, expressions, predicates and `INCLUDE` too, not only those using that column
+alone. Views, foreign keys referencing it, generated columns, `UPDATE OF` triggers and other users
+of its owned sequence refuse it. Other columns of a dropped primary key stay `NOT NULL`.
+
+Renames give a constraint an explicit name where the derived one would change. A column rename
+expands a `*` that covers the table, as PostgreSQL stored it.
+
+Known differences from PostgreSQL:
+
+- `DROP COLUMN` of the last column is refused (ADR 0036 Decision 3), though PostgreSQL accepts it.
+  Lowering drops columns before adding them, so a generated migration that replaces every column of
+  a table does not replay. Needs a decision.
+- `ADD COLUMN` leaves a `*` of an earlier view as written, so the replayed view reads the new
+  column and PostgreSQL's does not.
+- A column rename under a `USING` join is refused as not supported yet.
+
+**`ALTER COLUMN` actions** (`alterColumn` in `model/alterations.ts`). `TYPE` without `USING` uses
+`retypableWithoutUsing` (`migration/casts.ts`). `SET <identity option>` changes the resolved
+identity sequence, so values it does not set stay, as in PostgreSQL. Beyond ADR 0036 Decision 3,
+the other refusals of PostgreSQL are applied: `DROP DEFAULT` on identity and generated columns,
+`ADD … AS IDENTITY` on a nullable, defaulted, generated or non-integer column, `DROP EXPRESSION`
+on a virtual column, and `TYPE` on a column that a generated column or a trigger uses.
+
+**Changed behavior** (supersedes ADR 0019 Decision 3 for defaults): generated migrations change a
+default with `SET DEFAULT` alone, so it now replaces an existing one, `serial` defaults included;
+`DuplicateDefault` and the `ALTER TABLE` case of `InvalidSerialColumn` are gone.
+
+## Static replay: indexes, views and triggers (ADR 0036, S5-2)
+
+`codecs/drop-objects.ts` reads `DROP INDEX [CONCURRENTLY]`, `DROP [MATERIALIZED] VIEW` and
+`DROP TRIGGER … ON` of one object; `model/alterations.ts` applies them. `CONCURRENTLY` has no model
+meaning. `DROP INDEX` of a constraint's index, or of the only unique index serving a foreign key,
+is `DependentObject`. `DROP TRIGGER` on an undeclared relation is `UndeclaredTable`.
+
+**Changed message:** "DROP TRIGGER is not supported yet: a schema file declares the end state; …"
+is gone, since schema files accept the statement (supersedes ADR 0027 Decision 1 on this point).
+
+## Static replay: types and enums (ADR 0036, S5-3)
+
+`codecs/create-type.ts` reads `ALTER TYPE … RENAME TO` and `RENAME VALUE` beside `ADD VALUE`, and
+`codecs/drop-objects.ts` reads `DROP TYPE`; `model/type-changes.ts` applies the three. Renames
+convert the structure's casts to their model form and go through `renameEnums`
+(`mapEnumLiterals`), so repeated declarations compare in model form (`sameDeclaration`). Labels
+follow only in `mapEnumLiterals` positions: a bare literal as a function argument default keeps the
+old label and is not reported. Function bodies are text and follow neither rename.
+
+**H8 confirmed:** generated scripts do not use a value added in the same transaction, because
+`newValueDiagnostics` refuses the plan (`NewEnumValueUsed`) for every written literal and `USING`
+retype; static replay does not check it. Not covered: function bodies, which are not read, so a
+generated `LANGUAGE sql` function whose body uses the new label fails when applied.
+
+**Breaking changes:** `alterType` and `grammar.alterType` are `Codec<AlterType>`, a union that adds
+`AlterTypeRename` and `AlterTypeRenameValue`; `Statement` also gains `DropType`, and
+`PostgresqlStatementMembers` gains `DROP_TYPE`.
+
+**Changed messages:** the "a schema file declares the end state" rejections of `DROP TYPE`,
+`ALTER TYPE … RENAME TO` and `RENAME VALUE` are gone (supersedes ADR 0028 Decision 1 on this
+point); `SET SCHEMA` is now only "not supported yet".
+
+## Static replay: sequences and functions (ADR 0036, S5-4)
+
+`codecs/alter-sequence.ts` reads the three `ALTER SEQUENCE` shapes and `codecs/drop-objects.ts`
+`DROP SEQUENCE` and `DROP FUNCTION`; `model/alterations.ts` applies the drops and the rename.
+
+- Options (`alteredSequenceModel`): the values the model omits are made explicit before the change,
+  because PostgreSQL stores them. `AS` moves a bound equal to the old type's extreme.
+- An `ALTER SEQUENCE … OWNED BY` whose table or column is missing is `UndeclaredSequenceOwner`;
+  `SequenceOwnerSchema` and `SequenceOwnerNotTable` are as in `CREATE SEQUENCE`, which keeps
+  `UndeclaredTable` and `UndeclaredColumn`. A second owner stays `DuplicateSequenceOwner`:
+  generated scripts write `OWNED BY NONE` first.
+- `DROP FUNCTION` refuses every dependent of `functionDependents`, more than the trigger, default
+  and check that ADR 0036 names, as PostgreSQL does.
+
+**Breaking changes:** `AlterSequence` (the type of `alterSequence` and `grammar.alterSequence`) is a
+union of `AlterSequenceOwner` (tag `AlterSequence`, whose `owner` can be `"NONE"`),
+`AlterSequenceRename` and `AlterSequenceOptions`; `Statement` also gains `DropSequence` and
+`DropFunction`, and `PostgresqlStatementMembers` gains `DROP_SEQUENCE` and `DROP_FUNCTION`.
+
+**Changed messages and codes:** `ALTER SEQUENCE` failures start with the statement; a missing owner
+table or column changes code as above. `ALTER SEQUENCE … RENAME TO`, options and `OWNED BY NONE`
+are no longer rejected.
+
+## Static replay: schemas, extensions and comments (ADR 0036, S5-5)
+
+`codecs/drop-objects.ts` reads `DROP SCHEMA` and `DROP EXTENSION`, `codecs/create-extension.ts`
+`ALTER EXTENSION … UPDATE TO`; `model/namespace-changes.ts` and `model/extension-changes.ts` apply
+them.
+
+- `DROP SCHEMA`: externals declared so far count as contents, so a drop cannot turn an external of a
+  managed schema (`ExternalInManagedNamespace`) into a valid one. A schema that only externals name
+  is `UndeclaredNamespace`. `public` is `IncompatibleChange`: the model always holds it.
+- An `ALTER` or `DROP EXTENSION` of an external extension is `UndeclaredExtension`, as `DROP TYPE`
+  of an external type is `UndeclaredType`.
+- `DROP EXTENSION` dependents: requiring extensions, types (columns, casts, signatures), calls that
+  resolve to a catalog function and no declared one, index access methods, written operator classes
+  and default classes that only the extension provides. The catalog lists no operators and function
+  bodies are not read, so those uses are not seen.
+- `COMMENT ON` has the one precondition of ADR 0036, an existing target, because migrations write a
+  changed comment over the old one.
+
+**Breaking changes:** `CommentOn.text` is optional; `Statement` gains `AlterExtensionUpdate`,
+`DropExtension` and `DropSchema`, and `PostgresqlStatementMembers` gains `ALTER_EXTENSION`,
+`DROP_EXTENSION` and `DROP_SCHEMA`. The `DuplicateComment` code is gone: a second comment
+replaces the first.
+
+**Changed messages:** `COMMENT ON … IS NULL` is no longer rejected; the rejection of `IS ''` ends
+"write IS NULL to remove a comment".
+
+## Static replay: session, data and normal form (ADR 0036, S5-6)
+
+`codecs/session-data.ts` reads `BEGIN`, `COMMIT`, `LOCK TABLE` and `INSERT … query`,
+`temporaryTableRule` (`codecs/create-table`) reads temporary tables, and `model/temporary-tables.ts`
+holds their lifetimes and the name checks of data statements.
+
+- Temporary tables are kept outside the structure. Unqualified names of `DROP TABLE`, `LOCK TABLE`
+  and `INSERT` search `pg_temp` first. `ALTER TABLE`, `CREATE INDEX`, `CREATE TRIGGER`,
+  `DROP TRIGGER` and `COMMENT ON` on one are `UnsupportedTemporaryTable`, as are their foreign keys.
+  Drops and renames of types, sequences and functions do not see their uses by temporary tables.
+- `COMMIT` drops `ON COMMIT DROP` tables. Without a transaction they last to the end of the script,
+  though PostgreSQL drops them at once.
+- Data statements check relations and columns only. A column of a relation whose columns are not
+  all known is taken as declared. `INSERT` into a view is not supported yet.
+
+**H9, confirmed** (the list of fixtures not replayable yet is empty): `model/normal-form.ts` folds
+column and table forms of `CHECK`, `PRIMARY KEY`, `UNIQUE` and foreign keys into named table
+constraints (`physicalConstraints`, referenced columns resolved), sorted by name; drops `NULL`,
+`COLLATE "default"` and the names of defaults, identities and generations; and writes the implied
+`NOT NULL` of primary key and identity columns, with a name only when it is not the derived one.
+
+**Breaking changes:** `Statement` gains `Begin`, `Commit`, `CreateTemporaryTable`, `Insert` and
+`LockTable`; `PostgresqlStatementMembers` gains the `STATEMENT_*` members, and `TABLE` also writes
+`CreateTemporaryTable`; `dialect` gains `normalizeSchema`. New codes: `InvalidTemporaryTable`,
+`UnsupportedTemporaryTable`, `UnsupportedStatement`.
 
 ## Roadmap
 

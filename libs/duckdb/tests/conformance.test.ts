@@ -14,9 +14,10 @@ import {
   captureIsolation,
   grammarConformance,
   modelConformance,
+  replayConformance,
 } from "@uncutsql/conformance";
 import type { RuleCorpus, TextRule } from "@uncutsql/conformance";
-import { schemas } from "@uncutsql/duckdb/conformance";
+import { differences, equivalences, schemas } from "@uncutsql/duckdb/conformance";
 
 import { ddlMessages } from "../src/codecs/create-table/clauses.ts";
 import { viewMessages } from "../src/codecs/create-view.ts";
@@ -326,21 +327,116 @@ const duckdbCorpus: RuleCorpus = {
       "CREATE VIEW v AS SELECT 1",
       "CREATE MACRO m() AS 1",
       "CREATE SEQUENCE s",
-      "DROP TABLE t",
+      "DROP SEQUENCE s",
       "CREATE TABLE t (a INTEGER);",
     ],
+  },
+  "statements.ALTER_TABLE.codec": {
+    accepted: [
+      'ALTER TABLE t RENAME TO "U"',
+      "ALTER TABLE s.t ADD COLUMN b INTEGER NOT NULL DEFAULT 1",
+      "alter table t add primary key (a, b)",
+      "ALTER TABLE t ADD UNIQUE (a)",
+      "ALTER TABLE t DROP COLUMN a",
+      "ALTER TABLE t RENAME COLUMN a TO b",
+      "ALTER TABLE t ALTER COLUMN a DROP DEFAULT",
+      "ALTER TABLE t ALTER COLUMN a SET DEFAULT 1 + 1",
+      "ALTER TABLE t ALTER COLUMN a SET NOT NULL",
+      "ALTER TABLE t ALTER COLUMN a DROP NOT NULL",
+      "ALTER TABLE t ALTER COLUMN a SET DATA TYPE STRUCT(x INTEGER)[]",
+    ],
+    rejected: [
+      "ALTER TABLE IF EXISTS t RENAME TO u",
+      "ALTER TABLE t RENAME TO s.u",
+      "ALTER TABLE t RENAME a TO b",
+      "ALTER TABLE t ADD b INTEGER",
+      "ALTER TABLE t ADD COLUMN IF NOT EXISTS b INTEGER",
+      "ALTER TABLE t ADD COLUMN s.b INTEGER",
+      "ALTER TABLE t ADD CHECK (a > 0)",
+      "ALTER TABLE t DROP COLUMN IF EXISTS a",
+      "ALTER TABLE t DROP COLUMN a CASCADE",
+      "ALTER TABLE t DROP COLUMN s.a",
+      "ALTER TABLE t ALTER COLUMN a TYPE BIGINT",
+      "ALTER TABLE t ALTER COLUMN a SET DATA TYPE BIGINT USING a",
+      "ALTER TABLE t ADD COLUMN b INTEGER, ADD COLUMN c INTEGER",
+      "ALTER VIEW v RENAME TO w",
+    ],
+  },
+  "statements.BEGIN.codec": {
+    accepted: ["BEGIN", "begin transaction", "BEGIN WORK"],
+    rejected: ["BEGIN TRANSACTION READ ONLY", "COMMIT"],
+  },
+  "statements.COMMIT.codec": {
+    accepted: ["COMMIT", "COMMIT TRANSACTION", "commit work"],
+    rejected: ["ROLLBACK", "BEGIN"],
+  },
+  "statements.DROP_INDEX.codec": {
+    accepted: ["DROP INDEX i", "DROP INDEX s.i RESTRICT"],
+    rejected: ["DROP INDEX IF EXISTS i", "DROP INDEX i CASCADE", "DROP TABLE t"],
+  },
+  "statements.DROP_SCHEMA.codec": {
+    accepted: ["DROP SCHEMA s", "DROP SCHEMA s RESTRICT"],
+    rejected: ["DROP SCHEMA IF EXISTS s", "DROP SCHEMA s CASCADE", "DROP SCHEMA memory.s"],
+  },
+  "statements.DROP_TABLE.codec": {
+    accepted: ["DROP TABLE t", 'DROP TABLE s."T" RESTRICT'],
+    rejected: ["DROP TABLE IF EXISTS t", "DROP TABLE t CASCADE", "DROP TABLE a.b.c", "DROP VIEW v"],
+  },
+  "statements.DROP_VIEW.codec": {
+    accepted: ["DROP VIEW v", "DROP VIEW s.v"],
+    rejected: ["DROP VIEW IF EXISTS v", "DROP VIEW v CASCADE", "DROP TABLE t"],
   },
   "statements.INDEX.codec": {
     accepted: ["CREATE INDEX i ON t (a)", "CREATE UNIQUE INDEX i ON s.t ((a * 2))"],
     rejected: ["CREATE INDEX i ON t (a) WHERE a", "CREATE TABLE t (a INTEGER)"],
   },
+  "statements.INSERT.codec": {
+    accepted: [
+      'INSERT INTO s.t (a, b) SELECT a, CAST(b AS BIGINT) FROM temp."__uncutsql_copy_1"',
+      "insert into t (a) select u.a::VARCHAR from u",
+    ],
+    rejected: [
+      "INSERT INTO t VALUES (1)",
+      "INSERT INTO t SELECT a FROM u",
+      "INSERT OR REPLACE INTO t (a) SELECT a FROM u",
+      "INSERT INTO t (a) SELECT a + 1 FROM u",
+      "INSERT INTO t (a) SELECT a AS b FROM u",
+      "INSERT INTO t (a) SELECT v.a FROM u",
+      "INSERT INTO t (a) SELECT a FROM u WHERE a > 0",
+    ],
+  },
   "statements.SCHEMA.codec": {
     accepted: ["CREATE SCHEMA s", "CREATE SCHEMA IF NOT EXISTS s"],
     rejected: ["CREATE OR REPLACE SCHEMA s", "CREATE TABLE t (a INTEGER)"],
   },
+  "statements.SELECT.codec": {
+    accepted: [
+      "SELECT error('m') FROM s.t LIMIT 1",
+      "select error('it''s') from t where c is not null limit 1",
+    ],
+    rejected: [
+      "SELECT a FROM t",
+      "SELECT error('m') FROM t",
+      "SELECT error('m') FROM t LIMIT 2",
+      "SELECT error('m') FROM t WHERE c IS NULL LIMIT 1",
+    ],
+  },
   "statements.TABLE.codec": {
-    accepted: ["CREATE TABLE t (a INTEGER)", table],
-    rejected: ["CREATE TEMP TABLE t (a INTEGER)", "CREATE SCHEMA s"],
+    accepted: [
+      "CREATE TABLE t (a INTEGER)",
+      table,
+      'CREATE TEMPORARY TABLE "__uncutsql_copy_1" AS SELECT a, CAST(b AS BIGINT) FROM main.t',
+      "create temp table c as select t.a from t",
+    ],
+    rejected: [
+      "CREATE TEMP TABLE t (a INTEGER)",
+      "CREATE TABLE c AS SELECT a FROM t",
+      "CREATE TEMP TABLE c AS SELECT * FROM t",
+      "CREATE TEMP TABLE c AS SELECT lower(a) FROM t",
+      "CREATE TEMP TABLE c AS SELECT TRY_CAST(a AS INTEGER) FROM t",
+      "CREATE TEMP TABLE c AS SELECT a FROM t, u",
+      "CREATE SCHEMA s",
+    ],
   },
   "statements.VIEW.codec": {
     accepted: ["CREATE VIEW v AS SELECT a FROM t", "CREATE VIEW s.v (x) AS SELECT * FROM t"],
@@ -435,6 +531,15 @@ test("every valid fixture formats to a fixed point", () => {
 // Decision 6).
 
 modelConformance("DuckDB", { dialect, fromDatabaseSchema, schemas });
+
+/** Fixtures the static replay cannot read yet, with the slice of ADR 0036 expected to fix each. */
+const notReplayableYet: Readonly<Record<string, string>> = {};
+
+replayConformance(
+  "DuckDB",
+  { dialect, differences, equivalences, fromDatabaseSchema, schemas },
+  notReplayableYet,
+);
 
 // ---------------------------------------------------------------------------
 // Independence.

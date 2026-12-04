@@ -19,6 +19,25 @@ export const extensionOverloads = (
     })
     .map(({ value }) => value);
 
+/** Tells the scope the declared extensions that provide the `accepted` overloads of a call. */
+export const useExtensions = (
+  schema: string,
+  name: string,
+  accepted: readonly ExtensionFunction[],
+  scope: ExtensionScope,
+): void => {
+  for (const { extension, value } of extensionFunctions(name)) {
+    const declared = scope.earlier(extension.name);
+    if (
+      declared !== undefined &&
+      (declared.schema ?? defaultNamespace) === schema &&
+      accepted.includes(value)
+    ) {
+      scope.used?.(declared);
+    }
+  }
+};
+
 /** Whether a call with `count` arguments (`undefined` for `f(*)`) is accepted by `fn`'s arity. */
 export const acceptsExtensionCall = (fn: ExtensionFunction, count: number | undefined): boolean =>
   count !== undefined &&

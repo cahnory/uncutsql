@@ -28,9 +28,14 @@ DuckDB lets only one process open a database file for writing. The driver opens 
 its own instance, never a cached one, and that file lock keeps other processes out for the whole
 run.
 
-- If another process holds the file, the driver retries for up to 5 seconds, then fails with
-  "Another process holds the DuckDB database <path> (DuckDB allows one writing process); retry
-  when it has finished", followed by DuckDB's message, which names the process ID.
+- If another process holds the file, `apply`, `up` and `down` wait until it is released, without
+  a time limit. This is any process that has the file open, an application included, not only
+  another `uncutsql` run.
+- A waiting run says once, on stderr: "Waiting for the DuckDB database <path>: another process
+  holds it (DuckDB allows one writing process):", followed by DuckDB's message, which names the
+  process ID. Press Ctrl-C to stop it: nothing is applied while it waits. To bound a run, use your
+  CI job's timeout.
+- Any other failure to open the file fails at once.
 - Runs on the same file within one process wait for each other.
 - **Limit:** no other code in the driver's process may hold the file open during a run. A second
   DuckDB instance on the same file in one process is an independent database, so it voids the
@@ -79,6 +84,11 @@ const result = await Effect.runPromise(
 );
 const checkpoint = await Effect.runPromise(executor.checkpoint("./app.duckdb"));
 ```
+
+`checkpoint`, `apply` and `rollback` take
+`ExecutionOptions` (from `@uncutsql/core`) as their last argument: `onLockWait` receives the wait
+message instead of stderr, once per call. Interrupting the effect (for example with
+`Effect.timeout`) ends the wait with nothing applied.
 
 `checkScript` and `splitScript` check and split a script without running it, and `parseTarget`
 resolves a target. Failures are `DuckdbExecutionError`s, with `migrationId`, `statementNumber`
