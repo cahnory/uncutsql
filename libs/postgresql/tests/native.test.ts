@@ -60,6 +60,7 @@ import {
   externalCluster,
   nativeServer,
   offReason,
+  orphanedSegments,
   pinnedVersionNum,
   resolveServerConfig,
   serverUnavailable,
@@ -240,6 +241,22 @@ test("configuration: a missing server fails with the underlying error and the re
     },
   );
   assert.match(serverUnavailable(undefined, ["initdb: error"]).message, /initdb: error/);
+});
+
+test("configuration: only unattached segments of this user whose creator exited are orphaned", () => {
+  const listing = [
+    "IPC status from <running system> as of Fri Dec  4 23:23:39 CET 2026",
+    "T     ID     KEY        MODE       OWNER    GROUP NATTCH   CPID   LPID",
+    "Shared Memory:",
+    "m  65536 0x03c6a223 --rw------- postgres   daemon      6    815    815",
+    "m 272498689 0x17735833 --rw------- me    staff      0  40001  40002",
+    "m 310116354 0x1c554bb2 --rw------- me    staff      0  40003  40003",
+    "m 60817412 0x1a9f9fd8 --rw------- me    staff      9  40004  40005",
+    "m 48496645 0x1d1bd752 --rw------- other    staff      0  40006  40006",
+  ].join("\n");
+  // 40003 is a server of a parallel test process, between creating its segment and attaching it.
+  const alive = (pid: number) => pid === 40003;
+  assert.deepEqual(orphanedSegments(listing, "me", alive), ["272498689"]);
 });
 
 // ---------------------------------------------------------------------------

@@ -2,10 +2,12 @@
 // cluster per test process, listening only on a Unix socket in a fresh temporary directory, and a
 // fresh database created from template0 for every check. `src/` never imports this file, `pg` or
 // `embedded-postgres`.
+import { execFile } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { after } from "node:test";
+import { promisify } from "node:util";
 
 import pg from "pg";
 
@@ -91,6 +93,66 @@ const loadEmbedded: EmbeddedLoader = async () => (await import("embedded-postgre
 /** The socket port: with `listen_addresses = ''` it only names the socket file. */
 const socketPort = 5432;
 
+const run = promisify(execFile);
+
+const processAlive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    // EPERM: the process exists but belongs to another user.
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+};
+
+/**
+ * The ids of the System V shared memory segments in `listing` (the output of macOS `ipcs -mop`:
+ * T ID KEY MODE OWNER GROUP NATTCH CPID LPID) that belong to `owner`, have no process attached and
+ * whose creator has exited. A segment still being set up has its creator alive, so a cluster
+ * starting in a parallel test process is never touched.
+ */
+export const orphanedSegments = (
+  listing: string,
+  owner: string,
+  alive: (pid: number) => boolean = processAlive,
+): string[] =>
+  listing.split("\n").flatMap((line) => {
+    const [type, id, , , segmentOwner, , attached, creator] = line.trim().split(/\s+/);
+    return type === "m" &&
+      id !== undefined &&
+      segmentOwner === owner &&
+      attached === "0" &&
+      creator !== undefined &&
+      /^\d+$/.test(creator) &&
+      !alive(Number(creator))
+      ? [id]
+      : [];
+  });
+
+/**
+ * Removes the shared memory segments left by PostgreSQL servers that were killed instead of stopped
+ * (a test process killed on a timeout, for instance). macOS allows 32 segments by default, so a few
+ * leftovers make every later server fail with `shmget: No space left on device`. Best effort: macOS
+ * only (Linux allows thousands), and a failure leaves the start to report its own error.
+ */
+const removeOrphanedSegments = async (): Promise<void> => {
+  if (process.platform !== "darwin") {
+    return;
+  }
+  try {
+    const { stdout } = await run("ipcs", ["-mop"]);
+    const ids = orphanedSegments(stdout, userInfo().username);
+    if (ids.length > 0) {
+      await run(
+        "ipcrm",
+        ids.flatMap((id) => ["-m", id]),
+      );
+    }
+  } catch {
+    // Another process may have removed one first; the start reports any remaining shortage.
+  }
+};
+
 /**
  * Initializes a cluster (UTF-8, `C` locale, trust authentication) in a fresh directory under
  * `os.tmpdir()` and starts it on a Unix socket in that directory only. A failure removes the
@@ -98,6 +160,7 @@ const socketPort = 5432;
  */
 export const startEmbedded = async (load: EmbeddedLoader = loadEmbedded): Promise<Cluster> => {
   const started = performance.now();
+  await removeOrphanedSegments();
   const directory = await mkdtemp(join(tmpdir(), "uncutsql-pg-"));
   const log: string[] = [];
   const record = (message: unknown) => {
