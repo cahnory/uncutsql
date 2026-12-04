@@ -322,19 +322,11 @@ const replayPrefix = (prefix: readonly MigrationSource[]) =>
     Effect.sync(() => new DatabaseSync(":memory:", { enableForeignKeyConstraints: true })),
     (scratch) =>
       Effect.gen(function* () {
+        if (!migrationRun("up", prefix, undefined, digest)) {
+          return yield* fail("Invalid migration IDs, SQL or checksums");
+        }
         const snapshots: { migration: MigrationSource; schema: DatabaseSchema }[] = [];
         for (const migration of prefix) {
-          const previous = snapshots.at(-1);
-          const validPosition =
-            migration.baselineCheckpoint !== undefined
-              ? !previous &&
-                Number.isSafeInteger(migration.id) &&
-                migration.id >= 2 &&
-                /^[a-f0-9]{64}$/.test(migration.baselineCheckpoint)
-              : migration.id === (previous?.migration.id ?? 0) + 1;
-          if (!validPosition || digest(migration.sql) !== migration.sha256) {
-            return yield* fail("Invalid migration IDs, SQL or checksums");
-          }
           const current = scratch.prepare(schemaQuery).all() as Row[];
           const statements = yield* splitScript(
             migration.sql,

@@ -76,6 +76,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [ ] Add the pair checksum to `libs/core` as the ADR decides, export it, and change `MigrationSource` and `migrationRun` (`libs/core/src/executor.ts`) to check it instead of the hash of `sql`.
   - Core exports and tests `hashMigrationPair` using the [ADR checksum contract](../adr/0041-up-down-migration-files.md#checksum-and-execution). Source validation is pending.
 - [ ] Use it in every driver that hashes migrations or records them in its history: SQLite, PostgreSQL, and the experimental MySQL, MariaDB, DuckDB, D1 and libSQL drivers.
+  - [x] SQLite, libSQL and D1 adoption use the same core validation as apply before replaying any prefix SQL.
 - [ ] Update `libs/conformance`: remove `upLine` and build `MigrationSource` values as pairs, so every driver's conformance and native tests exercise the pair checksum, including a changed down file being refused.
   - [x] Conformance sources and header fixtures use separate directional SQL. Pair validation and driver checksum adoption remain open.
 

@@ -452,6 +452,16 @@ test("adopt refuses an invalid prefix before reading the database", async () => 
   assert.equal(checksum.message, "Invalid migration IDs, SQL or checksums");
 });
 
+test("adopt validates the entire prefix before replay", async () => {
+  const first = source(1, "CREATE TABLE t (id INT NOT NULL); INSERT INTO t VALUES (NULL);");
+  const second = { ...source(2, base), sha256: "0".repeat(64) };
+  const adopt = (prefix: readonly MigrationSource[]) =>
+    failure(local.adopt!("d1-test://unused", prefix, adoptVerify));
+
+  assert.match((await adopt([first])).message, /^Replay migration 1:/);
+  assert.equal((await adopt([first, second])).message, "Invalid migration IDs, SQL or checksums");
+});
+
 // ---------------------------------------------------------------------------
 // The exported executor on a d1-local:// target
 

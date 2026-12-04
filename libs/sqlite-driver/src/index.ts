@@ -433,24 +433,14 @@ export const sqliteExecutor = <C extends SqliteConnection, Ast>(
       open("Open migration replay", ":memory:", "write"),
       (scratch) =>
         Effect.gen(function* () {
+          if (!migrationRun("up", prefix, undefined, digest)) {
+            return yield* Effect.fail(
+              new SqliteExecutionError({ message: "Invalid migration IDs, SQL or checksums" }),
+            );
+          }
           const snapshots: { migration: MigrationSource; schema: DatabaseSchema }[] = [];
           for (const migration of prefix) {
             yield* native(`Replay migration ${migration.id}`, () => {
-              const previous = snapshots.at(-1);
-              const validPosition =
-                migration.baselineCheckpoint !== undefined
-                  ? !previous &&
-                    Number.isSafeInteger(migration.id) &&
-                    migration.id >= 2 &&
-                    /^[a-f0-9]{64}$/.test(migration.baselineCheckpoint)
-                  : migration.id === (previous?.migration.id ?? 0) + 1;
-              if (
-                !validPosition ||
-                migration.sql.includes("\0") ||
-                digest(migration.sql) !== migration.sha256
-              ) {
-                throw new Error("Invalid migration ID, SQL or checksum");
-              }
               scratch.exec("PRAGMA foreign_keys=OFF; BEGIN");
               profile.runScriptBody(scratch, migration.sql, historyName);
               if (scratch.get("PRAGMA foreign_key_check")) {
