@@ -1,5 +1,16 @@
 # @uncutsql/d1-driver
 
+## 0.2.2
+
+### Patch Changes
+
+- daae698: Mark the package as experimental in its README. MySQL, MariaDB, DuckDB, Cloudflare D1 and libSQL support is a proof of concept that is not actively developed. UncutSQL focuses on SQLite and PostgreSQL. No code changes.
+- Updated dependencies [daae698]
+- Updated dependencies [a2a0d82]
+  - @uncutsql/d1@0.3.0
+  - @uncutsql/core@0.6.0
+  - @uncutsql/sqlite@0.5.0
+
 ## 0.2.1
 
 ### Patch Changes

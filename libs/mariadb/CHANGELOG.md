@@ -1,5 +1,20 @@
 # @uncutsql/mariadb
 
+## 0.5.0
+
+### Minor Changes
+
+- a2a0d82: Run on Node.js 22.19 or later instead of 24.11. The SQLite, Cloudflare D1 and libSQL drivers still need Node.js 24.11 or later: the SQLite and D1 drivers check migration scripts with `node:sqlite` features that Node.js 22 does not have, and the libSQL driver builds on the SQLite one.
+
+### Patch Changes
+
+- daae698: Mark the package as experimental in its README. MySQL, MariaDB, DuckDB, Cloudflare D1 and libSQL support is a proof of concept that is not actively developed. UncutSQL focuses on SQLite and PostgreSQL. No code changes.
+- Updated dependencies [daae698]
+- Updated dependencies [a2a0d82]
+  - @uncutsql/mysql@0.5.0
+  - @uncutsql/codec@0.2.0
+  - @uncutsql/core@0.6.0
+
 ## 0.4.0
 
 ### Minor Changes
