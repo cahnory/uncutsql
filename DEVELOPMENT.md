@@ -11,8 +11,10 @@ of changes. It also generates typed Kysely interfaces and Effect SQL models from
 
 ## Run
 
-Requires Node **24.11+** and pnpm **12.4.2**. Dependencies are locked; Effect is
-pinned to **4.1.4**. TypeScript runs directly through Node's type stripping.
+Working on the repository requires Node **24.11+**, because the test suite runs
+the drivers built on Node's built-in SQLite, and pnpm **12.4.2**. Published packages
+need only 22.19+, except those drivers (see the README). Dependencies are locked;
+Effect is pinned to **4.1.4**. TypeScript runs directly through Node's type stripping.
 
 ```sh
 pnpm install

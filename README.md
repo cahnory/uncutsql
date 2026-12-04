@@ -111,9 +111,10 @@ is ignored, and you can remove it.
 
 ## Quick start
 
-UncutSQL requires **Node.js 22.19** or later, and **24.11** or later for the SQLite, Cloudflare D1
-and libSQL drivers. The CLI, the dialect (which understands SQL) and the driver (which talks to
-the database) are separate packages. Install the three for SQLite:
+UncutSQL requires **Node.js 22.19** or later, and **24.11** or later for the drivers built on
+Node's built-in SQLite (SQLite, Cloudflare D1 and libSQL). The CLI, the dialect (which
+understands SQL) and the driver (which talks to the database) are separate packages. Install
+the three for SQLite:
 
 ```sh
 npm install --save-dev @uncutsql/cli @uncutsql/sqlite @uncutsql/sqlite-driver
