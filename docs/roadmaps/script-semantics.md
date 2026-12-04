@@ -46,7 +46,7 @@ Terms used in this roadmap:
 | SCR-09 | SCR-04, SCR-05, SCR-06, SCR-07, SCR-14 | Chain verification                  | ✅ Done |
 | SCR-10 | SCR-01                                 | Rebase ADR                          | ✅ Done |
 | SCR-11 | SCR-09, SCR-10                         | `rebase` command                    | ✅ Done |
-| SCR-12 | SCR-08, SCR-11, SCR-13, SCR-15         | Release                             | Pending |
+| SCR-12 | SCR-08, SCR-11, SCR-13, SCR-15         | Release                             | ✅ Done |
 | SCR-13 | SCR-09                                 | Externals at up and down            | ✅ Done |
 | SCR-14 | SCR-05                                 | Externals in static replay (design) | ✅ Done |
 | SCR-15 | —                                      | Waiting for the migration lock      | Pending |
@@ -77,7 +77,7 @@ flowchart TD
     S15[SCR-15 Migration lock wait] --> S12
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class S1,S2,S3,S4,S5,S6,S7,S8,S9,S10,S11,S13,S14 done
+    class S1,S2,S3,S4,S5,S6,S7,S8,S9,S10,S11,S12,S13,S14 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -272,8 +272,10 @@ Slices, files and test scenarios: A6 of the [ADR 0036 amendment](../adr/0036-scr
 
 ### SCR-12 — Release
 
-- [ ] Add changesets for every changed package: the dialects (statements accepted in schema files), `@uncutsql/cli` (`verify` chain check, `rebase`), the language services and the VS Code extension where they changed.
-- [ ] Check that every README lists the newly accepted statements and describes the others as not supported yet.
+- [x] Add changesets for every changed package: the dialects (statements accepted in schema files), `@uncutsql/cli` (`verify` chain check, `rebase`), the language services and the VS Code extension where they changed.
+      Done: added `postgresql-script-statements`, `sqlite-script-statements`, `mysql-script-statements`, `duckdb-script-statements`, `edit-statements`, `rebase-command` and `vscode-script-statements`, and marked breaking CLI and PostgreSQL driver entries `major`. `@uncutsql/conformance` is never versioned, and the other drivers changed only tests and maintainer notes.
+- [x] Check that every README lists the newly accepted statements and describes the others as not supported yet.
+      Done: gaps fixed in the PostgreSQL, MySQL, MariaDB and libSQL READMEs. SCR-15 is still pending and is not covered by these changesets.
 
 **Acceptance:** `pnpm check` passes and the branch is ready for a pull request. Running Prepare release stays with the maintainer ([releasing](../releasing.md)).
 

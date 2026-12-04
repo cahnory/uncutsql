@@ -58,8 +58,8 @@ To apply those migrations, also install
   into foreign keys, views, indexes, triggers, sequences, checks and comments, and constraints keep
   their names. A column or constraint added by `ALTER TABLE` can only reference what is declared
   before it. Every other `ALTER TABLE` action, several actions, `USING INDEX` and `NOT VALID` are
-  rejected with a message naming them. `IF EXISTS`, `IF NOT EXISTS`, `CASCADE` and `RESTRICT` on
-  these statements, and other statements such as `DROP ROLE`, are not supported yet.
+  not supported yet, and rejected with a message naming them. `IF EXISTS`, `IF NOT EXISTS`,
+  `CASCADE` and `RESTRICT` on these statements are not supported yet either.
 - **`DROP SCHEMA schema`**, **`ALTER EXTENSION name UPDATE TO version`** and
   **`DROP EXTENSION name`**, on what an earlier statement creates; external extensions cannot be
   changed. A dropped schema must be empty (`DependentObject`), and `public` cannot be dropped yet.
@@ -134,13 +134,13 @@ To apply those migrations, also install
   them, is the same sequence as none). Values PostgreSQL rejects (another `AS` type, `INCREMENT 0`,
   `MINVALUE` not below `MAXVALUE`, a bound outside the type, `START` outside the bounds,
   `CACHE` below 1) are errors naming the option. `TEMP`, `UNLOGGED`, `SEQUENCE NAME`, `RESTART` and
-  `LOGGED` are rejected. A sequence shares its name space with tables, views and indexes.
+  `LOGGED` are not supported yet. A sequence shares its name space with tables, views and indexes.
 - **`DEFAULT nextval('name')`** (also `nextval('name'::regclass)`, `nextval(CAST('name' AS
   regclass))` and `pg_catalog.nextval(…)`, in `CREATE TABLE` and `ALTER TABLE … SET DEFAULT`)
   when the whole default is the call. The sequence must be declared earlier; all spellings are the
   same default. `regclass` is accepted only as the cast of a string literal. `nextval` inside a
   larger expression, a `CHECK`, an index, a generated column or a view, and `currval`, `lastval`
-  and `setval` anywhere, are rejected.
+  and `setval` anywhere, are not supported yet.
 - **`smallserial`, `serial` and `bigserial`** (also `serial2`, `serial4`, `serial8`) as the type of
   a `CREATE TABLE` column. Each means what PostgreSQL makes of it: a `smallint`, `integer` or
   `bigint` column that is `NOT NULL`, has a `nextval` default, and owns a sequence named
@@ -251,7 +251,8 @@ parameters on indexes, and expression forms
 such as `ANY` / `ALL` after `LIKE` or other non-comparison operators, aggregate `FILTER`, and
 operators other than the arithmetic, comparison, `||`, `->`, `->>`, `#>`, `@>`, `?`, regular
 expression (`~`, `~*`, `!~`, `!~*`) and `LIKE` / `ILIKE` operator (`~~`, `~~*`, `!~~`, `!~~*`)
-ones, which expressions accept.
+ones, which expressions accept. Every other statement not listed above, such as `DROP ROLE`, is
+not supported yet.
 
 Unquoted names are folded to lower case, as PostgreSQL does. Unqualified names belong to
 `public`.

@@ -15,6 +15,14 @@ package `libsql` 0.5.29.
 Everything [@uncutsql/sqlite accepts](../sqlite/README.md#what-you-can-write-in-a-schema), with
 these differences.
 
+SQLite's statements are `CREATE TABLE`, `CREATE INDEX`, `CREATE VIEW` and `CREATE TRIGGER`;
+`DROP` of those four; `ALTER TABLE … RENAME TO` and `ADD [COLUMN]`; and
+`INSERT [OR ROLLBACK] INTO … SELECT`, `UPDATE … SET`, `SELECT`, `BEGIN`, `BEGIN IMMEDIATE`,
+`COMMIT` and `PRAGMA foreign_keys`, which change nothing in the schema. They include every
+statement `uncutsql generate` writes for libSQL: a migration's script, read after the schema it
+starts from, gives the schema it targets, `RANDOM ROWID` and vector columns included. Other
+statements are not supported yet.
+
 **libSQL additions:**
 
 - `RANDOM ROWID` as a table option, in any case, alone or with `STRICT` and `WITHOUT ROWID`
@@ -35,13 +43,6 @@ A name as the message, such as `RAISE(FAIL, "err")`, is accepted: SQLite 3.45.1 
 itself as the message text.
 
 **Not supported yet:** `ALTER TABLE … ALTER COLUMN` and `CREATE FUNCTION … LANGUAGE wasm`.
-
-That is `CREATE TABLE`, `CREATE INDEX`, `CREATE VIEW` and `CREATE TRIGGER`; `DROP` of those four;
-`ALTER TABLE … RENAME TO` and `ADD [COLUMN]`; and `INSERT [OR ROLLBACK] INTO … SELECT`,
-`UPDATE … SET`, `SELECT`, `BEGIN`, `BEGIN IMMEDIATE`, `COMMIT` and `PRAGMA foreign_keys`, which
-change nothing in the schema. They include every statement `uncutsql generate` writes for libSQL:
-a migration's script, read after the schema it starts from, gives the schema it targets,
-`RANDOM ROWID` and vector columns included. Other statements are not supported yet.
 
 ## Schema rules
 

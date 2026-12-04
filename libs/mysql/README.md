@@ -81,7 +81,7 @@ To apply those migrations, also install [@uncutsql/mysql-driver](../mysql-driver
 - **View characteristics**: `CREATE SQL SECURITY DEFINER | INVOKER VIEW …` and `… WITH
   [CASCADED | LOCAL] CHECK OPTION`. They are formatted as written. A change of either one
   drops and recreates the view and the views that read it, and drift detection compares them.
-  `ALGORITHM`, `DEFINER` and `OR REPLACE` are refused. The server sets the definer to the
+  `ALGORITHM`, `DEFINER` and `OR REPLACE` are not supported yet. The server sets the definer to the
   account that runs the migration, so a view with the default `SQL SECURITY DEFINER` runs with
   that account's privileges. MySQL refuses `WITH CHECK OPTION` on a view it cannot update
   (error 1368 at apply).
@@ -96,7 +96,8 @@ trailing spaces of `enum` and `set` members are deleted.
 `COLUMN`, other `ALTER`, `DROP` and `RENAME` statements, data statements, `IF EXISTS` on a `DROP`, `DROP … CASCADE | RESTRICT`,
 renaming a view, `ALTER DATABASE` without a name, the `bit` and spatial types,
 other storage engines, partitions, `FULLTEXT` and `SPATIAL` indexes, temporary tables,
-`CREATE TABLE … LIKE / SELECT`, triggers, procedures, functions and events.
+`CREATE TABLE … LIKE / SELECT`, triggers, procedures, functions and events. Every other statement
+not listed above is not supported yet.
 
 **Rejected on purpose**, because accepting them would change what the schema means:
 

@@ -56,6 +56,9 @@ Statements apply as MariaDB applies them, which differs from MySQL here:
 - `CAST(… AS JSON | REAL | YEAR)` and `CAST(… AS FLOAT(p))`, which MariaDB refuses: write
   `CAST(… AS FLOAT)` or `CAST(… AS DOUBLE)`.
 
+As in MySQL, every other statement or `ALTER TABLE` action, data statements included, is not
+supported yet.
+
 **Rejected because MariaDB refuses them:**
 
 - `NULL`, `NOT NULL` or `PRIMARY KEY` on a generated column (`AS (…) VIRTUAL | STORED`);
@@ -96,7 +99,7 @@ writes a model back as statements. They follow
 - **View characteristics**: `SQL SECURITY INVOKER` and `WITH [CASCADED | LOCAL] CHECK OPTION`
   are kept in the model (`mysql:sqlSecurity`, `mysql:checkOption`), as in MySQL; `SQL SECURITY
   DEFINER` and no check option are the defaults. A change of either one drops and recreates the
-  view and its readers. `ALGORITHM`, `DEFINER` and `OR REPLACE` are refused. MariaDB sets the
+  view and its readers. `ALGORITHM`, `DEFINER` and `OR REPLACE` are not supported yet. MariaDB sets the
   definer to the account that runs the migration, so a view with the default `SQL SECURITY
   DEFINER` runs with that account's privileges.
 
