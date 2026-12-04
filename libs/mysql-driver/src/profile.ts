@@ -42,6 +42,17 @@ export interface MysqlGuardRules {
   readonly violationErrno: number;
 }
 
+/** How a run waits in `GET_LOCK` for a held migration lock (ADR 0039). */
+export interface MysqlLockRules {
+  /**
+   * The wait's `GET_LOCK` timeout in seconds. A negative one waits without a limit; a positive one
+   * is issued again each time it passes.
+   */
+  readonly timeout: number;
+  /** The wait's `SELECT`, rewritten so that the session's statement time limit cannot end it. */
+  readonly withoutTimeLimit: (select: string) => string;
+}
+
 /** The driver profile of ADR 0012 Decision 4. */
 export interface MysqlDriverProfile {
   /** Refuses a `VERSION()` outside the supported line. */
@@ -53,6 +64,7 @@ export interface MysqlDriverProfile {
   readonly guard: MysqlGuardRules;
   /** The introspection statements, `COLUMN_TYPE` parser and `COLUMN_DEFAULT` reader. */
   readonly introspection: MysqlIntrospection;
+  readonly lock: MysqlLockRules;
   /** The environment variable that supplies the password when the target has none. */
   readonly passwordVariable: string;
   readonly session: MysqlSessionSettings;
@@ -72,6 +84,12 @@ export const mysqlProfile: MysqlDriverProfile = Object.freeze({
   // ER_CHECK_CONSTRAINT_VIOLATED.
   guard: Object.freeze({ drop: "dropCheck", violationErrno: 3819 }),
   introspection: mysqlIntrospection,
+  // `max_execution_time` ends a waiting `SELECT GET_LOCK` with error 3024.
+  lock: Object.freeze({
+    timeout: -1,
+    withoutTimeLimit: (select: string) =>
+      select.replace(/^SELECT /, "SELECT /*+ SET_VAR(max_execution_time = 0) */ "),
+  }),
   passwordVariable: mysqlTargetRules.passwordVariable,
   session: mysqlSessionSettings,
   systemDatabases: mysqlTargetRules.systemDatabases,

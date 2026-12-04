@@ -3,11 +3,14 @@
 // starts one server. `UNCUTSQL_MARIADB=off` skips them with their reason; `UNCUTSQL_MARIADB_URL`
 // selects an external server.
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
 
-import { Effect, Result } from "effect";
+import { Console, Effect, Fiber } from "effect";
 
 import { migrationConformance } from "@uncutsql/conformance";
 import type { NativeTargets } from "@uncutsql/conformance";
@@ -43,6 +46,7 @@ import {
   checkNameCase,
   inspectDatabase,
   MysqlExecutionError,
+  mysqlExecutor,
   sessionStatements,
 } from "@uncutsql/mysql-driver";
 import type { MysqlSession } from "@uncutsql/mysql-driver";
@@ -53,6 +57,7 @@ import {
   checkServerVersion,
   mariadbFingerprintQueries,
   mariadbIntrospection,
+  mariadbProfile,
   mariadbSessionSettings,
 } from "../src/profile.ts";
 
@@ -726,57 +731,357 @@ native("GET_LOCK survives DDL and COMMIT in the holding session (P17)", async ()
   });
 });
 
-native("two concurrent applies record each migration once", async () => {
+// ---------------------------------------------------------------------------
+// Waiting for the migration lock (ADR 0039).
+
+const profile = mariadbProfile;
+const timeLimit = { hold: 4500, name: "max_statement_time", value: 3 };
+const driverEntry = "@uncutsql/mariadb-driver";
+
+/** Runs `body` with global settings changed by `set`, restored afterwards. */
+const withGlobals = async <A>(
+  names: readonly string[],
+  set: string,
+  body: () => Promise<A>,
+): Promise<A> => {
+  const saved = await server.withDatabase(async (client) => {
+    const [row] = await rowsOf(
+      client,
+      `SELECT ${names.map((name) => `@@GLOBAL.${name} AS ${name}`).join(", ")}`,
+    );
+    await client.query(set);
+    return row!;
+  });
+  try {
+    return await body();
+  } finally {
+    await server.withDatabase(async (client) => {
+      for (const name of names) {
+        await client.query(`SET GLOBAL ${name} = ?`, [saved[name]]);
+      }
+    });
+  }
+};
+
+const sleep = (millis: number) => new Promise<void>((resolve) => setTimeout(resolve, millis));
+
+const until = async (what: string, condition: () => Promise<boolean>) => {
+  const deadline = performance.now() + 15_000;
+  while (!(await condition())) {
+    assert.ok(performance.now() < deadline, `timed out waiting until ${what}`);
+    await sleep(50);
+  }
+};
+
+const waitingMessage = (database: string) =>
+  `Waiting for the migration lock of database ${database}: another uncutsql run, or a statement of an interrupted run, holds it.`;
+
+/** An `onLockWait` that keeps its messages; `reported` resolves at the first one. */
+const lockWaits = () => {
+  const messages: string[] = [];
+  let report = () => {};
+  const reported = new Promise<void>((resolve) => {
+    report = resolve;
+  });
+  const onLockWait = (message: string) =>
+    Effect.sync(() => {
+      messages.push(message);
+      report();
+    });
+  return { messages, onLockWait, reported };
+};
+
+const lockOf = async (client: Client) => {
+  const [row] = await rowsOf(
+    client,
+    "SELECT DATABASE() AS db, @@GLOBAL.lower_case_table_names AS lctn",
+  );
+  const database = String(row!["db"]);
+  return { database, name: lockNameOf(database, Number(row!["lctn"])) };
+};
+
+/** Takes the migration lock of the client's database in the client's session. */
+const holdLock = async (client: Client) => {
+  const lock = await lockOf(client);
+  const [held] = await rowsOf(client, `SELECT GET_LOCK('${lock.name}', 0) AS held`);
+  assert.equal(Number(held!["held"]), 1);
+  return {
+    ...lock,
+    release: () => client.query(`SELECT RELEASE_LOCK('${lock.name}')`),
+  };
+};
+
+const lockIsFree = async (client: Client, name: string) =>
+  (await rowsOf(client, `SELECT IS_USED_LOCK('${name}') AS owner`))[0]!["owner"] === null;
+
+/** Other sessions of the client's database whose current statement matches `condition`. */
+const sessions = async (client: Client, condition: string) =>
+  Number(
+    (
+      await rowsOf(
+        client,
+        `SELECT COUNT(*) AS n FROM INFORMATION_SCHEMA.PROCESSLIST
+         WHERE DB = DATABASE() AND ID <> CONNECTION_ID() AND ${condition}`,
+      )
+    )[0]!["n"],
+  );
+
+native(
+  "two concurrent applies both succeed, the second finding every migration applied",
+  async () => {
+    const { files, models } = migrationFiles(steps);
+    await withTarget(async (client, target) => {
+      const run = () => apply(target, files, models[3]!);
+      const results = await Promise.all([run(), run()]);
+      assert.deepEqual(results.map((result) => result.appliedIds.length).toSorted(), [0, 3]);
+      assert.deepEqual(
+        results.map((result) => result.lastAppliedId),
+        [3, 3],
+      );
+      assert.deepEqual(
+        (await historyRows(client)).map((row) => row["id"]),
+        [1, 2, 3],
+      );
+    });
+  },
+);
+
+native("a second apply waits for a first one that holds the lock longer than 5 s", async () => {
   const { files, models } = migrationFiles(steps);
   await withTarget(async (client, target) => {
-    // The second run waits at most `lockTimeout` (5 s) for the lock. Under load the first run can
-    // take longer, and the second then fails with the lock message instead of finding everything
-    // applied: either outcome is correct, as long as each migration is recorded once.
-    const outcome = () =>
-      Effect.runPromise(Effect.result(applyMigrations(target, files, models[3]!, verify)));
-    const outcomes = await Promise.all([outcome(), outcome()]);
-    const results = outcomes.filter(Result.isSuccess).map((result) => result.success);
-    for (const result of outcomes.filter(Result.isFailure)) {
-      assert.ok(result.failure instanceof MysqlExecutionError, String(result.failure));
-      assert.match(result.failure.message, /holds the migration lock/);
-    }
-    assert.ok(results.length > 0, "one run takes the lock");
-    assert.deepEqual(
-      results.flatMap((result) => result.appliedIds).toSorted(),
-      files.map((file) => file.id),
+    const { database } = await lockOf(client);
+    let held = () => {};
+    const holding = new Promise<void>((resolve) => {
+      held = resolve;
+    });
+    const first = Effect.runPromise(
+      applyHooked(target, files, models[3]!, async (event) => {
+        if (event.migrationId === 1 && event.point === "before") {
+          held();
+          await sleep(6000);
+        }
+        return false;
+      }),
     );
-    assert.deepEqual(
-      results.map((result) => result.lastAppliedId),
-      results.map(() => 3),
+    await holding;
+    const waits = lockWaits();
+    const started = performance.now();
+    const second = Effect.runPromise(
+      applyMigrations(target, files, models[3]!, verify, undefined, waits),
     );
-    assert.deepEqual(
-      (await historyRows(client)).map((row) => row["id"]),
-      [1, 2, 3],
-    );
+    const results = await Promise.all([first, second]);
+    assert.ok(performance.now() - started >= 5500, "the second run waited more than 5 s");
+    assert.deepEqual(results, [
+      { appliedIds: [1, 2, 3], lastAppliedId: 3 },
+      { appliedIds: [], lastAppliedId: 3 },
+    ]);
+    assert.deepEqual(waits.messages, [waitingMessage(database)]);
   });
 });
 
-native("GET_LOCK times out against a held migration lock", async () => {
+native("a run waits for a held migration lock, reports once and proceeds", async () => {
   const { files, models } = migrationFiles(steps.slice(0, 1));
   await withTarget(async (client, target) => {
-    const [row] = await rowsOf(
-      client,
-      "SELECT DATABASE() AS db, @@GLOBAL.lower_case_table_names AS lctn",
-    );
-    const database = String(row!["db"]);
-    const name = lockNameOf(database, Number(row!["lctn"]));
-    assert.equal((await rowsOf(client, `SELECT GET_LOCK('${name}', 0) AS held`))[0]!["held"], 1);
-    const started = performance.now();
-    assert.equal(
-      (await applyFailure(target, files, models[1]!)).message,
-      `Another uncutsql run, or a statement of an interrupted run, holds the migration lock for database ${database}; retry when it has finished`,
-    );
-    assert.ok(performance.now() - started >= 4500, "GET_LOCK waited about 5 s");
+    const lock = await holdLock(client);
+    assert.match(lock.name, /^uncutsql:[0-9a-f]{32}$/);
+    const waits = lockWaits();
+    let settled = false;
+    const run = Effect.runPromise(
+      applyMigrations(target, files, models[1]!, verify, undefined, waits),
+    ).finally(() => {
+      settled = true;
+    });
+    await waits.reported;
+    await sleep(5500);
+    assert.equal(settled, false);
     assert.equal(await tableExists(client, "__uncutsql_migrations"), false);
-    await client.query(`SELECT RELEASE_LOCK('${name}')`);
-    assert.deepEqual((await apply(target, files, models[1]!)).appliedIds, [1]);
+    await lock.release();
+    assert.deepEqual((await run).appliedIds, [1]);
+    assert.deepEqual(waits.messages, [waitingMessage(lock.database)]);
   });
 });
+
+native("without a callback a wait is written to stderr; a free lock says nothing", async () => {
+  const { files, models } = migrationFiles(steps.slice(0, 1));
+  await withTarget(async (client, target) => {
+    const written: unknown[] = [];
+    const run = () =>
+      Effect.runPromise(
+        Effect.provideService(applyMigrations(target, files, models[1]!, verify), Console.Console, {
+          ...globalThis.console,
+          error: (message: unknown) => void written.push(message),
+        }),
+      );
+    await run();
+    assert.deepEqual(written, []);
+    const lock = await holdLock(client);
+    const waiting = run();
+    await until("the wait is written", async () => written.length > 0);
+    await lock.release();
+    await waiting;
+    assert.deepEqual(written, [waitingMessage(lock.database)]);
+  });
+});
+
+native("a wait whose GET_LOCK timeout passes is issued again; a NULL result fails", async () => {
+  const { files, models } = migrationFiles(steps.slice(0, 1));
+  const run = (lock: Partial<typeof profile.lock>, target: string, waits = lockWaits()) =>
+    mysqlExecutor({ ...profile, lock: { ...profile.lock, ...lock } }).apply(
+      target,
+      files,
+      models[1]!,
+      verify,
+      undefined,
+      waits,
+    );
+  await withTarget(async (client, target) => {
+    const lock = await holdLock(client);
+    const error = await Effect.runPromise(
+      Effect.flip(run({ withoutTimeLimit: () => "SELECT NULL AS acquired" }, target)),
+    );
+    assert.equal(
+      error.message,
+      `Acquire the migration lock of database ${lock.database}: GET_LOCK is NULL`,
+    );
+    const waits = lockWaits();
+    const applied = Effect.runPromise(run({ timeout: 1 }, target, waits));
+    await waits.reported;
+    await sleep(2500);
+    await lock.release();
+    assert.deepEqual((await applied).appliedIds, [1]);
+    assert.equal(waits.messages.length, 1);
+  });
+});
+
+native("a server statement time limit does not end the wait", async () => {
+  const { files, models } = migrationFiles(steps.slice(0, 1));
+  await withGlobals([timeLimit.name], `SET GLOBAL ${timeLimit.name} = ${timeLimit.value}`, () =>
+    withTarget(async (client, target) => {
+      const lock = await holdLock(client);
+      const waits = lockWaits();
+      const run = Effect.runPromise(
+        applyMigrations(target, files, models[1]!, verify, undefined, waits),
+      );
+      await Promise.race([waits.reported, run]);
+      await sleep(timeLimit.hold);
+      await lock.release();
+      assert.deepEqual((await run).appliedIds, [1]);
+    }),
+  );
+});
+
+native("an interrupted waiting run applies nothing and does not keep the lock", async () => {
+  const { files, models } = migrationFiles(steps.slice(0, 1));
+  await withTarget(async (client, target) => {
+    const lock = await holdLock(client);
+    const waits = lockWaits();
+    const fiber = Effect.runFork(
+      applyMigrations(target, files, models[1]!, verify, undefined, waits),
+    );
+    await waits.reported;
+    await until("the run is in GET_LOCK", async () => {
+      return (await sessions(client, "INFO LIKE '%GET_LOCK%'")) === 1;
+    });
+    const started = performance.now();
+    await Effect.runPromise(Fiber.interrupt(fiber));
+    assert.ok(performance.now() - started < 3000, "the interruption did not wait for the lock");
+    await lock.release();
+    await until("the waiter's session ends", async () => {
+      return (await sessions(client, "TRUE")) === 0;
+    });
+    assert.equal(await lockIsFree(client, lock.name), true);
+    assert.equal(await tableExists(client, "__uncutsql_migrations"), false);
+    assert.equal(await tableExists(client, "__uncutsql_progress"), false);
+    assert.equal(await tableExists(client, "t"), false);
+  });
+});
+
+native("a run after an interrupted statement waits for it", async () => {
+  const first = source(1, "CREATE TABLE t (p VARCHAR(100))");
+  // A copying ALTER that hashes 100 kB per row, a few seconds in all. MariaDB ends a metadata lock
+  // wait when its client goes, but not a statement at work.
+  const check = "CHECK (LENGTH(SHA2(REPEAT(p, 1000), 512)) > 0)";
+  const second = source(2, `ALTER TABLE t ADD CONSTRAINT c ${check}`);
+  const altering = "INFO LIKE 'ALTER TABLE t ADD CONSTRAINT%'";
+  // The structural comparison is not what this test checks.
+  const accept = () => Effect.void;
+  await withTarget(async (client, target) => {
+    await apply(target, [first], modelOf("CREATE TABLE t (p VARCHAR(100))"));
+    const { database, name } = await lockOf(client);
+    await client.query("INSERT INTO t SELECT REPEAT('x', 100) FROM seq_1_to_30000");
+    // A run in its own process, killed while its statement runs.
+    const child = spawn(
+      process.execPath,
+      [
+        "--input-type=module",
+        "--eval",
+        `import { Effect } from "effect";
+           import { applyMigrations } from ${JSON.stringify(driverEntry)};
+           const [target, files] = process.argv.slice(1);
+           await Effect.runPromise(
+             applyMigrations(target, JSON.parse(files), { tables: [] }, () => Effect.void),
+           );`,
+        target,
+        JSON.stringify([first, second]),
+      ],
+      {
+        cwd: fileURLToPath(new URL("..", import.meta.url)),
+        stdio: ["ignore", "ignore", "inherit"],
+      },
+    );
+    const exited = once(child, "exit");
+    try {
+      await until("the statement runs", async () => {
+        return (await sessions(client, altering)) === 1;
+      });
+    } finally {
+      child.kill("SIGKILL");
+      await exited;
+    }
+    const waits = lockWaits();
+    let settled = false;
+    const run = Effect.runPromise(
+      applyMigrations(target, [first, second], { tables: [] }, accept, undefined, waits),
+    ).finally(() => {
+      settled = true;
+    });
+    await waits.reported;
+    assert.equal(settled, false);
+    assert.equal(await sessions(client, altering), 1);
+    assert.equal(await lockIsFree(client, name), false);
+    // The statement took effect: the run only completes the migration, without running it again.
+    assert.deepEqual(await run, { appliedIds: [2], lastAppliedId: 2 });
+    assert.deepEqual(waits.messages, [waitingMessage(database)]);
+    assert.equal(await progressRow(client), undefined);
+  });
+});
+
+native(
+  "a table-lock wait still fails after 5 s, or after a configured lock_wait_timeout",
+  async () => {
+    const first = source(1, "CREATE TABLE t (a INT)");
+    const second = source(2, "ALTER TABLE t ADD COLUMN b INT");
+    const desired = modelOf("CREATE TABLE t (a INT, b INT)");
+    const blocked = async (client: Client, target: string, seconds: number) => {
+      await client.query("START TRANSACTION");
+      await client.query("SELECT * FROM t");
+      const started = performance.now();
+      const error = await applyFailure(target, [first, second], desired);
+      const elapsed = performance.now() - started;
+      assert.match(error.message, /^Migration 2 stopped at statement 1 of 1 .*Lock wait timeout/);
+      assert.ok(elapsed >= seconds * 1000 - 500 && elapsed < seconds * 1000 + 15_000, `${elapsed}`);
+      await client.query("COMMIT");
+    };
+    await withTarget(async (client, target) => {
+      await apply(target, [first], modelOf("CREATE TABLE t (a INT)"));
+      await blocked(client, target, 5);
+      await withGlobals(["lock_wait_timeout"], "SET GLOBAL lock_wait_timeout = 8", () =>
+        blocked(client, target, 8),
+      );
+      assert.deepEqual((await apply(target, [first, second], desired)).appliedIds, [2]);
+    });
+  },
+);
 
 // ---------------------------------------------------------------------------
 // Partial failure and resumption (slice 10, part 2): ADR 0010's partial-failure tests 1–9 through

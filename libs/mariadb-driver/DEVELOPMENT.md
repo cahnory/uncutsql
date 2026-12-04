@@ -41,6 +41,7 @@ The entry point exports `executor` (`apply`, `checkpoint`, `rollback`, `dialect:
 | `introspection`      | see below                                                                                                                              | 10, 26–28 |
 | `fingerprint`        | see below                                                                                                                              | 26–29     |
 | `trivia`             | `mariadbTrivia` from `@uncutsql/mariadb/tokens` (`/*M!` refused)                                                                       | 2         |
+| `lock`               | wait timeout `31536000`, issued again while `0`; `SET STATEMENT max_statement_time = 0 FOR` (below)                                    | ADR 0039  |
 
 **Introspection.**
 
@@ -61,15 +62,30 @@ which a migrated check reports differently from a created one. There is no `expr
 ## Execution and history
 
 Execution is MySQL's executor unchanged: the same history and progress tables, the session-level
-`GET_LOCK` (`uncutsql:` and 32 hex digits, 41 characters; P17: it survives DDL and `COMMIT`), a
-5 s lock wait, and statement-by-statement files with a progress row. The profile changes only:
+`GET_LOCK` (`uncutsql:` and 32 hex digits, 41 characters; P17: it survives DDL and `COMMIT`), the
+unbounded wait for it (below), a 5 s table-lock wait, and statement-by-statement files with a progress row. The profile changes only:
 
 - history rows are written with `dialect = 'mariadb'`, and a row with any other `dialect`
   (`mysql` included) makes the history "not a matching prefix", so a MySQL history is refused;
 - `server_version` holds MariaDB's `VERSION()` (`12.3.4-MariaDB`);
 - the snapshot and fingerprint are MariaDB's introspection and fingerprint (above).
 
-No profile field was added for execution.
+### Waiting for the migration lock (ADR 0039)
+
+The behavior and message are MySQL's (`@uncutsql/mysql-driver`'s DEVELOPMENT.md, "Locking"); the
+profile's `lock` rules differ. Probes on MariaDB 12.3.4:
+
+| Probe                                                           | Result                                                                                                    |
+| --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `GET_LOCK(name, -1)` on a held lock                             | refused: `NULL` at once, warning 1411 "Incorrect timeout value: '-1'"                                     |
+| `GET_LOCK` under `max_statement_time = 1`                       | `NULL` after 1 s                                                                                          |
+| `SET STATEMENT max_statement_time = 0 FOR SELECT GET_LOCK(…)`   | waits and returns `1`; the session value is unchanged                                                     |
+| waiter's socket closed, or `KILL`ed, then the holder releases   | the waiter's session ends (within 1.5 s) and the lock stays free, also on a release right after the close |
+| `KILL QUERY` of a waiter                                        | `NULL`, which fails the run                                                                               |
+| client killed while its `ALTER TABLE` waits for a metadata lock | the server ends the statement within about 1 s, which frees the lock                                      |
+| client killed while its copying `ALTER TABLE` runs              | the statement runs to its end, and its session keeps the migration lock                                   |
+
+So a negative timeout is not supported, and the wait is one year, issued again.
 
 ## Partial failure and resumption
 
@@ -110,8 +126,8 @@ matches; the driver folds nothing.
 ## Testing
 
 `pnpm --filter @uncutsql/mariadb-driver check`. The first native run builds the pinned server
-(see `@uncutsql/mariadb`'s DEVELOPMENT.md); with it cached, the native file takes about 52 s
-(5 s of it the lock-timeout test).
+(see `@uncutsql/mariadb`'s DEVELOPMENT.md); with it cached, the native file takes about 100 s
+(much of it the migration and table lock waits).
 
 - `tests/target.test.ts`: target parsing, refusals, `UNCUTSQL_MARIADB_PASSWORD` and redaction.
 - `tests/profile.test.ts`: the profile's values, version check, session statements, `COLUMN_TYPE`
@@ -125,5 +141,6 @@ matches; the driver folds nothing.
   fingerprint stability, and execution: `migrationConformance` over the 14 corpus fixtures, apply
   with checkpoint resumption and a no-op re-apply, `dialect = 'mariadb'` history and refusal of
   other dialects, rollback to the empty database, structural and fingerprint drift, `GET_LOCK`
-  across DDL and `COMMIT` (P17), two concurrent applies, the lock timeout, and partial-failure
-  tests 1–9.
+  across DDL and `COMMIT` (P17), the migration lock (concurrent applies, waits longer than 5 s, a
+  statement time limit, interruption, a killed run), table-lock waits, and partial-failure tests
+  1–9.
