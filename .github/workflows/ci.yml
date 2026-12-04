@@ -80,3 +80,56 @@ jobs:
 
       - name: Build
         run: pnpm build
+
+  # The packages that accept an older Node.js than the workspace's own (engines.node) are checked
+  # on the lowest one: their runtime tests, then their packed tarballs installed in a new project
+  # (scripts/check-node-compat.ts, which fails when this version is not the lowest engines.node).
+  node-compat:
+    name: Node.js compatibility
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22.19.0
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Install the native test servers' system libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libaio1t64 libnuma1
+          sudo ln -sf /usr/lib/x86_64-linux-gnu/libaio.so.1t64 /usr/lib/x86_64-linux-gnu/libaio.so.1
+
+      - name: Look for an earlier passing check
+        id: earlier
+        uses: ./.github/actions/earlier-check
+        with:
+          command: node scripts/check-node-compat.ts
+          force: ${{ inputs.force-check == true }}
+
+      - name: Cache the native test servers
+        if: steps.earlier.outputs.skip != 'true'
+        uses: actions/cache@v6
+        with:
+          path: |
+            /tmp/uncutsql-mysql
+            /tmp/uncutsql-mariadb
+          key: native-servers-${{ runner.os }}-${{ hashFiles('libs/mysql/tests/native/download.ts', 'libs/mysql/tests/native/server.ts', 'libs/mariadb/tests/native/server.ts') }}
+
+      - name: Check the packages that accept this Node.js
+        if: steps.earlier.outputs.skip != 'true'
+        run: node scripts/check-node-compat.ts
+
+      - name: Record the passing check
+        if: steps.earlier.outputs.key != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.earlier.outputs.key }}
+          path: ${{ steps.earlier.outputs.path }}
+          retention-days: 30

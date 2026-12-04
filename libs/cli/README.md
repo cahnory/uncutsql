@@ -22,7 +22,8 @@ read and write SQL) and, to run migrations, a **driver** package (how to reach t
 
 ## Install
 
-Node.js 24.11 or later is required.
+Node.js 22.19 or later is required. The SQLite, Cloudflare D1 and libSQL drivers need Node.js 24.11
+or later.
 
 ```sh
 # SQLite

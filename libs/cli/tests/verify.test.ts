@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -203,6 +204,15 @@ test("postgresql: verify seeds replay with the externals of the schema files", (
   }
 });
 
+/**
+ * The SQLite driver checks scripts through `DatabaseSync.setAuthorizer`, which Node.js has since 24.10:
+ * on the older versions the CLI supports, the tests that need the driver are skipped.
+ */
+const withSqliteDriver =
+  typeof DatabaseSync.prototype.setAuthorizer === "function"
+    ? {}
+    : { skip: "the SQLite driver needs Node.js 24.10 or later" };
+
 /** A SQLite chain of three migrations, ready for `compact` with the real driver. */
 const compactable = (first: string) => {
   const b = "CREATE TABLE b (id integer);";
@@ -216,7 +226,7 @@ const compactable = (first: string) => {
   return f;
 };
 
-test("sqlite: verify replays a chain from a compacted baseline", () => {
+test("sqlite: verify replays a chain from a compacted baseline", withSqliteDriver, () => {
   const f = compactable("CREATE TABLE a (id integer);");
   try {
     // Up to the middle of the chain, then up to its tip.
@@ -236,7 +246,7 @@ test("sqlite: verify replays a chain from a compacted baseline", () => {
   }
 });
 
-test("sqlite: verify warns on a baseline statement not supported yet", () => {
+test("sqlite: verify warns on a baseline statement not supported yet", withSqliteDriver, () => {
   // With AUTOINCREMENT the baseline restores `sqlite_sequence`, starting with a DELETE.
   const f = compactable("CREATE TABLE a (id integer PRIMARY KEY AUTOINCREMENT);");
   try {

@@ -5,7 +5,9 @@ This page is the entry point for working on UncutSQL itself. For using it, start
 
 ## Set up the workspace
 
-Requires Node.js **24.11+** and pnpm **12.4.2** (pinned in `packageManager`).
+Requires Node.js **24.11+** and pnpm **12.4.2** (pinned in `packageManager`). Published packages
+may accept an older Node.js (their `engines.node`); CI checks them on the lowest one with
+`node scripts/check-node-compat.ts`, which takes each package's range from its `package.json`.
 
 ```sh
 pnpm install

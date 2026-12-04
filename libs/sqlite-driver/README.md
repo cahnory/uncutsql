@@ -18,8 +18,9 @@ npm install --save-dev @uncutsql/cli @uncutsql/sqlite @uncutsql/sqlite-driver
 }
 ```
 
-Requires Node.js 24.11 or later. The SQLite version is the one bundled with your Node.js
-version.
+Requires Node.js 24.11 or later, unlike the CLI and the dialect (22.19): the driver checks
+migration scripts with `node:sqlite` features that Node.js 22 does not have. The SQLite version is
+the one bundled with your Node.js version.
 
 ## Usage
 
