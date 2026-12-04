@@ -39,6 +39,26 @@ explicitly declares its selected dialect and driver.
 **Breaking changes:** `verifyGenerated` requires the dialect and returns `{ count, warning? }`
 instead of the count. `uncutsql verify` requires a dialect.
 
+## Migration externals in `apply` and `down`
+
+`applyGenerated(executor, target, directory, direction?, options?)` implements
+[ADR 0038](../../docs/adr/0038-externals-at-up-and-down.md) Decisions 1 and 5.
+
+- `options.dialect` is an effect, run only when the lock has externals; the lock's dialect must be
+  its `name`. `options.onWarning` receives the warning before the driver runs.
+- The chain is replayed from its first file (the baseline when compacted) through the last
+  migration of the run, seeded with the lock's externals. For `down`, the tip's down SQL is one more
+  document. No resulting structure is kept or compared.
+- `MigrationSource.externals` (or `down.externals`) is the union of the uses of that document, one
+  entry per object. `{}` means nothing is relied on.
+- `onExternalUse` reports only on success, so a failing replay is run again up to the file before
+  the first failing one. That file and every later one get every lock external.
+- Nothing is derived without lock externals, with nothing pending, or for a down section without
+  SQL. A dialect without `supportsExternals` gets every lock external, with a warning.
+
+**Breaking changes:** `apply`, `up` and `down` require a dialect when the lock has externals; API
+callers pass `options.dialect`.
+
 ## Rebase
 
 `rebaseGenerated(dialect, ast, directory, onto, managedSchemas?, confirmExternals?, answers?)`

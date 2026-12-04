@@ -3,11 +3,19 @@ import { join } from "node:path";
 import { Data, Effect, Result } from "effect";
 
 import { ParseError } from "@uncutsql/codec";
-import { diffDatabases, diffStructures, SchemaDiffError } from "@uncutsql/core";
+import {
+  diffDatabases,
+  diffStructures,
+  functionKey,
+  SchemaDiffError,
+  tableKey,
+} from "@uncutsql/core";
 import type {
   DatabaseDiff,
+  DatabaseExternals,
   DatabaseSchema,
   Dialect,
+  ExternalUse,
   MigrationCheckpoint,
   MigrationExecutor,
   MigrationSource,
@@ -33,6 +41,8 @@ export const loadRange = (
   lock: SchemaLock,
   checkpoint: MigrationCheckpoint,
   mode: "up" | "down" | "verify",
+  /** The last migration to load, unless rolling back; the lock's tip when absent. */
+  through = lock.lastMigrationId,
 ) =>
   Effect.tryPromise({
     catch: (cause) =>
@@ -58,7 +68,7 @@ export const loadRange = (
         }
       }
       let first = down ? Math.max(1, checkpoint.id) : checkpoint.id + 1;
-      const last = down ? checkpoint.id : lock.lastMigrationId;
+      const last = down ? checkpoint.id : through;
       let parent = checkpoint.sha256;
       if (baseline && !down && checkpoint.id === 0) {
         const file = await readCompactedBaseline(directory, lock);
@@ -168,12 +178,13 @@ const preconditionMessage = (files: readonly ReplayFile[], error: Error, directo
 
 /**
  * The structure of parsed documents applied in order, by the dialect alone. `externals` seeds the
- * replay (ADR 0036 amendment A2).
+ * replay (ADR 0036 amendment A2); `onExternalUse` is told what resolves against externals.
  */
 export const replayDocuments = <Ast, Plan, E extends Error, R>(
   dialect: Dialect<Ast, Plan, E, R>,
   parts: readonly Ast[],
   externals: DatabaseSchema["externals"],
+  onExternalUse?: (use: ExternalUse) => void,
 ) =>
   Effect.gen(function* () {
     if (parts.length > 1 && !dialect.combineSchemas) {
@@ -186,8 +197,30 @@ export const replayDocuments = <Ast, Plan, E extends Error, R>(
     return yield* dialect.toDatabaseSchema(
       parts.length > 1 ? dialect.combineSchemas!([...parts]) : parts[0]!,
       "after",
-      externals && { externals },
+      (externals || onExternalUse) && {
+        ...(externals && { externals }),
+        ...(onExternalUse && { onExternalUse }),
+      },
     );
+  });
+
+/** Parses each file as one document, stopping at the first that does not parse. */
+const parseDocuments = <Ast, Plan, E extends Error, R>(
+  dialect: Dialect<Ast, Plan, E, R>,
+  files: readonly ReplayFile[],
+) =>
+  Effect.gen(function* () {
+    const parts: Ast[] = [];
+    for (const { path, sql } of files) {
+      const parsed = yield* Effect.result(dialect.parse(sql));
+      if (Result.isFailure(parsed)) {
+        const error = parsed.failure;
+        const location = error instanceof ParseError ? `${path}:${error.line}` : path;
+        return { parts, unparsed: `${location}: ${error.message}` };
+      }
+      parts.push(parsed.success);
+    }
+    return { parts, unparsed: undefined };
   });
 
 /**
@@ -213,16 +246,7 @@ const replayChain = <Ast, Plan, E extends Error, R>(
               ),
             )).externals
         : undefined;
-    const parts: Ast[] = [];
-    let unparsed: { readonly error: E; readonly path: string } | undefined;
-    for (const { path, sql } of files) {
-      const parsed = yield* Effect.result(dialect.parse(sql));
-      if (Result.isFailure(parsed)) {
-        unparsed = { error: parsed.failure, path };
-        break;
-      }
-      parts.push(parsed.success);
-    }
+    const { parts, unparsed } = yield* parseDocuments(dialect, files);
     let replayed: DatabaseSchema | undefined;
     if (parts.length) {
       replayed = yield* replayDocuments(dialect, parts, externals).pipe(
@@ -234,12 +258,10 @@ const replayChain = <Ast, Plan, E extends Error, R>(
       );
     }
     if (unparsed) {
-      const { error, path } = unparsed;
-      const location = error instanceof ParseError ? `${path}:${error.line}` : path;
       const checked = parts.length
         ? `The structure is checked up to ${files[parts.length - 1]!.path} only`
         : "No migration structure is checked";
-      return `${location}: ${error.message}\n${checked}; the later migrations and the lock's schema are not compared.`;
+      return `${unparsed}\n${checked}; the later migrations and the lock's schema are not compared.`;
     }
     const diff = yield* diffStructures(dialect, lock.database, replayed!).pipe(
       Effect.mapError((error) => new ApplicationError({ message: error.message })),
@@ -273,13 +295,7 @@ export const verifyGenerated = <Ast, Plan, E extends Error, R>(
       const warning = yield* replayChain(
         directory,
         lock,
-        files.map(({ baselineCheckpoint, id, sql }) => ({
-          path: join(
-            directory,
-            baselineCheckpoint === undefined ? migrationFilename(id) : baselineFilename(id),
-          ),
-          sql,
-        })),
+        files.map((file) => replayFile(directory, file)),
         dialect,
         schema,
       );
@@ -287,12 +303,197 @@ export const verifyGenerated = <Ast, Plan, E extends Error, R>(
     }),
   );
 
+const replayFile = (
+  directory: string,
+  { baselineCheckpoint, id, sql }: MigrationSource,
+): ReplayFile => ({
+  path: join(
+    directory,
+    baselineCheckpoint === undefined ? migrationFilename(id) : baselineFilename(id),
+  ),
+  sql,
+});
+
+const hasExternals = (externals: DatabaseExternals | undefined): externals is DatabaseExternals =>
+  Object.values(externals ?? {}).some((list: readonly unknown[]) => list.length > 0);
+
+/** Items of one identity, in the order they first appear. */
+const distinct = <T>(
+  items: readonly T[],
+  key: (item: T) => string,
+  merge: (first: T, next: T) => T = (first) => first,
+): T[] => {
+  const found = new Map<string, T>();
+  for (const item of items) {
+    const first = found.get(key(item));
+    found.set(key(item), first === undefined ? item : merge(first, item));
+  }
+  return [...found.values()];
+};
+
+/** The union of the parts used: one entry per object, with every used column and key of a table. */
+const unionExternals = (parts: readonly DatabaseExternals[]): DatabaseExternals => {
+  const enums = distinct(
+    parts.flatMap((part) => part.enums ?? []),
+    (item) => tableKey(item.identity),
+  );
+  const extensions = distinct(
+    parts.flatMap((part) => part.extensions ?? []),
+    (item) => item.name,
+  );
+  const functions = distinct(
+    parts.flatMap((part) => part.functions ?? []),
+    functionKey,
+  );
+  const tables = distinct(
+    parts.flatMap((part) => part.tables ?? []),
+    (table) => tableKey(table.identity),
+    (first, next) => ({
+      ...first,
+      columns: distinct([...first.columns, ...next.columns], (column) => column.name),
+      constraints: distinct([...first.constraints, ...next.constraints], (constraint) =>
+        JSON.stringify([constraint.kind, constraint.properties["columns"]]),
+      ),
+    }),
+  );
+  return {
+    ...(enums.length && { enums }),
+    ...(extensions.length && { extensions }),
+    ...(functions.length && { functions }),
+    ...(tables.length && { tables }),
+  };
+};
+
+/**
+ * ADR 0038 Decision 1: what each file's statements resolve against, in a replay seeded with the
+ * lock's externals. `externals` covers the files that replay, which are a prefix of `files`;
+ * `reason` says why the next one does not. No structure is kept or compared.
+ */
+const deriveExternals = <Ast, Plan, E extends Error, R>(
+  directory: string,
+  lock: SchemaLock,
+  files: readonly ReplayFile[],
+  dialect: Dialect<Ast, Plan, E, R>,
+) =>
+  Effect.gen(function* () {
+    if (!dialect.supportsExternals) {
+      return {
+        externals: [],
+        reason: `Dialect ${dialect.name} does not report the externals that migrations use`,
+      };
+    }
+    const parsed = yield* parseDocuments(dialect, files);
+    let { parts } = parsed;
+    let reason = parsed.unparsed;
+    // Uses are told only on success, so a failure shortens the replay to the files before it.
+    while (parts.length) {
+      const uses: ExternalUse[] = [];
+      const result = yield* Effect.result(
+        replayDocuments(dialect, parts, lock.database.externals, (use) => uses.push(use)),
+      );
+      if (Result.isSuccess(result)) {
+        const externals = parts.map((_part, index) =>
+          unionExternals(
+            uses.filter((use) => (use.document ?? 0) === index).map((use) => use.externals),
+          ),
+        );
+        return { externals, reason };
+      }
+      const error = result.failure;
+      if (error instanceof ApplicationError) {
+        return yield* Effect.fail(error);
+      }
+      const located =
+        error instanceof SchemaDiffError
+          ? error.diagnostics.flatMap(({ document, statement }) => {
+              const index = document ?? (parts.length === 1 ? 0 : undefined);
+              return statement === undefined || index === undefined ? [] : [index];
+            })
+          : [];
+      const failing = located.length ? Math.min(...located) : parts.length - 1;
+      reason = located.length
+        ? preconditionMessage(files, error, directory)
+        : `${files[failing]!.path}: ${error.message}`;
+      parts = parts.slice(0, failing);
+    }
+    return { externals: [], reason };
+  });
+
+/**
+ * Sets what each source of the run relies on (ADR 0038 Decision 2). `chain` runs from the first
+ * file through the last of the run. A file that does not replay, and every later one, relies on
+ * every external of the lock.
+ */
+const withExternals = <Ast, Plan, E extends Error, R>(
+  directory: string,
+  lock: SchemaLock,
+  chain: readonly MigrationSource[],
+  migrations: readonly MigrationSource[],
+  direction: "up" | "down",
+  dialect: Dialect<Ast, Plan, E, R>,
+) =>
+  Effect.gen(function* () {
+    const all = lock.database.externals!;
+    const files = chain.map((file) => replayFile(directory, file));
+    if (direction === "up") {
+      const { externals, reason } = yield* deriveExternals(directory, lock, files, dialect);
+      const indexOf = ({ id }: MigrationSource) => chain.findIndex((file) => file.id === id);
+      const unknown = migrations.find((migration) => externals[indexOf(migration)] === undefined);
+      return {
+        migrations: migrations.map((migration) => ({
+          ...migration,
+          externals: externals[indexOf(migration)] ?? all,
+        })),
+        warning:
+          unknown &&
+          `${reason}\nMigration ${unknown.id} and the later ones to apply are checked against every external of the lock.`,
+      };
+    }
+    // A rollback runs the tip's down script only.
+    const tip = migrations[0]!;
+    const { down } = tip;
+    if (down === undefined || !("sql" in down)) {
+      return { migrations, warning: undefined };
+    }
+    const script = { path: `${files.at(-1)!.path} down script`, sql: down.sql };
+    const { externals, reason } = yield* deriveExternals(
+      directory,
+      lock,
+      [...files, script],
+      dialect,
+    );
+    const derived = externals[files.length];
+    return {
+      migrations: [{ ...tip, down: { ...down, externals: derived ?? all } }],
+      warning:
+        derived === undefined
+          ? `${reason}\nThe down script of migration ${tip.id} is checked against every external of the lock.`
+          : undefined,
+    };
+  });
+
+export interface ApplyOptions<Ast, Plan, E extends Error, R, LoadError> {
+  /** The project's dialect, loaded only when the lock has externals, which require it. */
+  readonly dialect?: Effect.Effect<Dialect<Ast, Plan, E, R>, LoadError, R>;
+  /** Told why migrations are checked against every external. Logged when absent. */
+  readonly onWarning?: (warning: string) => Effect.Effect<void>;
+}
+
 /** File loading and core verification belong to the consumer, not the execution driver. */
-export const applyGenerated = <E extends Error, R>(
+export const applyGenerated = <
+  E extends Error,
+  R,
+  Ast = never,
+  Plan = never,
+  DialectError extends Error = never,
+  DialectServices = never,
+  LoadError = never,
+>(
   executor: MigrationExecutor<E, R>,
   target: string,
   directory: string,
   direction: "up" | "down" = "up",
+  options: ApplyOptions<Ast, Plan, DialectError, DialectServices, LoadError> = {},
 ) =>
   Effect.gen(function* () {
     const execute = direction === "down" ? executor.rollback : executor.apply;
@@ -305,10 +506,44 @@ export const applyGenerated = <E extends Error, R>(
       directory,
       false,
       Effect.gen(function* () {
-        const baseline = yield* readMigrationLock(directory, executor.dialect);
+        const lock = yield* readMigrationLock(directory, executor.dialect);
+        let dialect: Dialect<Ast, Plan, DialectError, DialectServices> | undefined;
+        if (hasExternals(lock.database.externals)) {
+          if (!options.dialect) {
+            return yield* Effect.fail(
+              new ApplicationError({
+                message: "The lock declares external objects: select a dialect",
+              }),
+            );
+          }
+          dialect = yield* options.dialect;
+          yield* readMigrationLock(directory, dialect.name);
+        }
         const checkpoint = yield* executor.checkpoint(target);
-        const migrations = yield* loadRange(directory, baseline, checkpoint, direction);
-        return { checkpoint, database: baseline.database, migrations };
+        const migrations = yield* loadRange(directory, lock, checkpoint, direction);
+        const loaded = { checkpoint, database: lock.database, migrations };
+        if (!dialect || !migrations.length) {
+          return loaded;
+        }
+        const chain = yield* loadRange(
+          directory,
+          lock,
+          { id: 0, sha256: null },
+          "verify",
+          migrations.at(-1)!.id,
+        );
+        const derived = yield* withExternals(
+          directory,
+          lock,
+          chain,
+          migrations,
+          direction,
+          dialect,
+        );
+        if (derived.warning !== undefined) {
+          yield* (options.onWarning ?? Effect.logWarning)(derived.warning);
+        }
+        return { ...loaded, migrations: derived.migrations };
       }),
     );
     const result = yield* execute.bind(executor)(

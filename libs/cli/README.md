@@ -247,6 +247,27 @@ The answers are stored inside the generated migration, so the decision file is n
 needed once the migration is written. A decision file that no longer matches the schema or
 the last migration is refused rather than applied.
 
+## External objects at `apply` and `down`
+
+When `uncutsql.lock.json` declares external objects, `apply`/`up` and `down` need a dialect
+(`--dialect` or configuration). From the SQL of the migrations, they find the externals, columns,
+keys and functions that each pending migration, or the down script being run, relies on. The
+[PostgreSQL driver](../postgresql-driver/README.md) checks them against the database before
+anything runs. If one is incompatible, nothing is applied or rolled back, and the report names the
+migrations that need it:
+
+```text
+External objects are not compatible with the migrations to apply; nothing was applied:
+  table auth.profiles column email is text, declared character varying(255): needed by migrations 4, 6
+Migrations relying on each external (change one before the first or after the last):
+  table auth.profiles: 4–6
+```
+
+A migration with a statement that is not supported yet, that UncutSQL cannot read, or that cannot
+apply (for example a use of an external that the lock no longer declares) gives a warning with the
+file and the reason. That migration and the later ones are then treated as needing every external
+of the lock; so is a down script after such a file, or one with such a statement.
+
 ## Roll back a migration
 
 ```sh

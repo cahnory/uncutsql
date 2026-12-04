@@ -82,12 +82,12 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
   ```
 
   Which migration needs what comes from the `externals` of each migration source. A source without
-  them counts as needing every declared external; the `uncutsql` CLI does not set them yet.
+  them counts as needing every declared external; the `uncutsql` CLI sets them.
   Externals are checked again in each migration's transaction, in case they change during the run.
 
 - **`down` checks what its SQL needs**, when the source gives `down.externals`: before running and
   in its transaction, with the same report ("…the rollback of migration 7; nothing was rolled
-  back"). Without them, as with the `uncutsql` CLI for now, `down` checks no external.
+  back"). Without them, `down` checks no external.
 - **Start from an empty `public` schema.** Objects in other schemas do not count, but extensions
   installed in `public` do. `apply` refuses a `public` schema that already has tables, views, enum
   types or extensions but no UncutSQL history: [adopt](#adopt-an-existing-database) such a

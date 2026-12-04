@@ -33,23 +33,23 @@ Terms used in this roadmap:
 
 ## Milestones
 
-| ID     | Depends on                             | Deliverable                         | Status         |
-| ------ | -------------------------------------- | ----------------------------------- | -------------- |
-| SCR-01 | —                                      | Script semantics ADR                | ✅ Done        |
-| SCR-02 | SCR-01                                 | Static replay conformance checks    | ✅ Done        |
-| SCR-03 | SCR-02                                 | SQLite                              | ✅ Done        |
-| SCR-04 | SCR-03                                 | D1 and libSQL                       | ✅ Done        |
-| SCR-05 | SCR-02                                 | PostgreSQL                          | ✅ Done        |
-| SCR-06 | SCR-02                                 | MySQL and MariaDB                   | ✅ Done        |
-| SCR-07 | SCR-02                                 | DuckDB                              | ✅ Done        |
-| SCR-08 | SCR-03, SCR-05                         | Language services                   | ✅ Done        |
-| SCR-09 | SCR-04, SCR-05, SCR-06, SCR-07, SCR-14 | Chain verification                  | ✅ Done        |
-| SCR-10 | SCR-01                                 | Rebase ADR                          | ✅ Done        |
-| SCR-11 | SCR-09, SCR-10                         | `rebase` command                    | ✅ Done        |
-| SCR-12 | SCR-08, SCR-11, SCR-13, SCR-15         | Release                             | Pending        |
-| SCR-13 | SCR-09                                 | Externals at up and down            | 🟡 In progress |
-| SCR-14 | SCR-05                                 | Externals in static replay (design) | ✅ Done        |
-| SCR-15 | —                                      | Waiting for the migration lock      | Pending        |
+| ID     | Depends on                             | Deliverable                         | Status  |
+| ------ | -------------------------------------- | ----------------------------------- | ------- |
+| SCR-01 | —                                      | Script semantics ADR                | ✅ Done |
+| SCR-02 | SCR-01                                 | Static replay conformance checks    | ✅ Done |
+| SCR-03 | SCR-02                                 | SQLite                              | ✅ Done |
+| SCR-04 | SCR-03                                 | D1 and libSQL                       | ✅ Done |
+| SCR-05 | SCR-02                                 | PostgreSQL                          | ✅ Done |
+| SCR-06 | SCR-02                                 | MySQL and MariaDB                   | ✅ Done |
+| SCR-07 | SCR-02                                 | DuckDB                              | ✅ Done |
+| SCR-08 | SCR-03, SCR-05                         | Language services                   | ✅ Done |
+| SCR-09 | SCR-04, SCR-05, SCR-06, SCR-07, SCR-14 | Chain verification                  | ✅ Done |
+| SCR-10 | SCR-01                                 | Rebase ADR                          | ✅ Done |
+| SCR-11 | SCR-09, SCR-10                         | `rebase` command                    | ✅ Done |
+| SCR-12 | SCR-08, SCR-11, SCR-13, SCR-15         | Release                             | Pending |
+| SCR-13 | SCR-09                                 | Externals at up and down            | ✅ Done |
+| SCR-14 | SCR-05                                 | Externals in static replay (design) | ✅ Done |
+| SCR-15 | —                                      | Waiting for the migration lock      | Pending |
 
 ```mermaid
 flowchart TD
@@ -77,8 +77,7 @@ flowchart TD
     S15[SCR-15 Migration lock wait] --> S12
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class S1,S2,S3,S4,S5,S6,S7,S8,S9,S10,S11,S14 done
-    class S13 active
+    class S1,S2,S3,S4,S5,S6,S7,S8,S9,S10,S11,S13,S14 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -294,9 +293,10 @@ Externals are owned by another tool and change on its schedule, not with the cha
   - Done: recorded in [ADR 0038](../adr/0038-externals-at-up-and-down.md) Decisions 1–3; the dialect reports external uses through a `toDatabaseSchema` option, seeded with the lock's externals.
 - [x] Decide, in the same ADR: whether history rows record a fingerprint of the live declared parts of each external when a migration is applied, and report "changed since migration N was applied" on later runs; how rows written before this change are read; and the implementation slices.
   - Done: no fingerprint, and rows keep their format ([ADR 0038](../adr/0038-externals-at-up-and-down.md) Decision 4); slices SCR-13-2 to SCR-13-4 (Decision 6) also touch `libs/core` and `libs/postgresql`.
-- [ ] Implement it in `libs/postgresql-driver` and `libs/cli` as the ADR decides, and document it in `libs/cli/README.md`.
+- [x] Implement it in `libs/postgresql-driver` and `libs/cli` as the ADR decides, and document it in `libs/cli/README.md`.
   - SCR-13-2: dialect report of external uses and source fields ([notes](../../libs/postgresql/DEVELOPMENT.md#external-uses)).
   - SCR-13-3: PostgreSQL driver preflight, down check and attributed report ([notes](../../libs/postgresql-driver/DEVELOPMENT.md#external-objects-adr-0024-decision-5)).
+  - SCR-13-4: CLI derivation of migration and down externals ([notes](../../libs/cli/DEVELOPMENT.md#migration-externals-in-apply-and-down)).
 
 **Acceptance:** `pnpm check` passes. Native PostgreSQL tests cover: an up range where a middle migration needs an external column that the live database lacks (nothing applied, the report names the migration); a rollback whose down script recreates a foreign key to an external whose key column changed type (nothing rolled back); and a compatible range that applies.
 

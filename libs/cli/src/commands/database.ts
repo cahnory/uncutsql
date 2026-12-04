@@ -13,6 +13,7 @@ import { loadDriver } from "../plugins.ts";
 import { confirmCompaction } from "../prompts/compact.ts";
 import { reportCommand } from "../prompts/conversation.ts";
 import { InputError, loadConfiguredDialect } from "../schema-input.ts";
+import { style } from "../terminal.ts";
 import { outputDirectory, root } from "./shared.ts";
 
 const databaseTarget = Argument.String("database-target").pipe(
@@ -45,7 +46,7 @@ const migrationContext = (outputDirectory: string | undefined) =>
       return yield* new UsageError({ message: "Expected a migration directory." });
     }
     const driver = yield* loadDriver(config.driver);
-    return { directory, driver };
+    return { config, directory, driver };
   });
 
 const executionInputs = { databaseTarget, outputDirectory };
@@ -53,8 +54,11 @@ const execute =
   (direction: "up" | "down") =>
   ({ databaseTarget, outputDirectory }: Command.Command.Config.Infer<typeof executionInputs>) =>
     Effect.gen(function* () {
-      const { directory, driver } = yield* migrationContext(outputDirectory);
-      const result = yield* applyGenerated(driver, databaseTarget, directory, direction);
+      const { config, directory, driver } = yield* migrationContext(outputDirectory);
+      const result = yield* applyGenerated(driver, databaseTarget, directory, direction, {
+        dialect: loadConfiguredDialect(config),
+        onWarning: (warning) => Console.error(`${style("bold", "Warning:")} ${warning}`),
+      });
       if (direction === "down") {
         return yield* Console.log(
           result.rolledBackId === undefined
