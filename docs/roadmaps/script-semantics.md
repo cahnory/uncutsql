@@ -283,20 +283,14 @@ Slices, files and test scenarios: A6 of the [ADR 0036 amendment](../adr/0036-scr
 
 ### SCR-13 — Externals at up and down
 
-Externals are owned by another tool and change on its schedule, not with the chain. This milestone makes `apply` and rollback check, before running anything, that every external each migration in the range relies on is compatible at that moment, and say which migration needs what.
+`apply` and rollback check, before running anything, that the externals each migration in the range relies on are compatible, naming the migration that needs each.
 
 - [x] Record an ADR (next free number) amending [ADR 0024](../adr/0024-postgresql-managed-scope-and-external-objects.md) Decision 5. Decided, to be recorded:
-  - what a migration relies on is derived from its SQL by static replay (the externals and the columns, keys and functions its statements reference), never stored in the migration file;
-  - a preflight runs before the first transaction of `apply` and of a rollback: for every migration in the range (up script or down script), it checks those externals against the live database with Decision 5's compatibility rules, and reports each incompatible one with the migration that needs it, the declared shape and the live shape. Nothing runs when one fails;
-  - the per-transaction check of Decision 5 also runs in down transactions;
-  - the report says, for each external, the window of migrations that rely on it, so the user knows before or after which migration the owning tool may change it.
-  - Done: recorded in [ADR 0038](../adr/0038-externals-at-up-and-down.md) Decisions 1–3; the dialect reports external uses through a `toDatabaseSchema` option, seeded with the lock's externals.
+  - Done: [ADR 0038](../adr/0038-externals-at-up-and-down.md) Decisions 1–3 (uses derived from SQL by static replay, preflight before up and down ranges, down transactions checked, per-external migration window in the report).
 - [x] Decide, in the same ADR: whether history rows record a fingerprint of the live declared parts of each external when a migration is applied, and report "changed since migration N was applied" on later runs; how rows written before this change are read; and the implementation slices.
-  - Done: no fingerprint, and rows keep their format ([ADR 0038](../adr/0038-externals-at-up-and-down.md) Decision 4); slices SCR-13-2 to SCR-13-4 (Decision 6) also touch `libs/core` and `libs/postgresql`.
+  - Done: no fingerprint, history rows unchanged ([ADR 0038](../adr/0038-externals-at-up-and-down.md) Decision 4); slices in Decision 6.
 - [x] Implement it in `libs/postgresql-driver` and `libs/cli` as the ADR decides, and document it in `libs/cli/README.md`.
-  - SCR-13-2: dialect report of external uses and source fields ([notes](../../libs/postgresql/DEVELOPMENT.md#external-uses)).
-  - SCR-13-3: PostgreSQL driver preflight, down check and attributed report ([notes](../../libs/postgresql-driver/DEVELOPMENT.md#external-objects-adr-0024-decision-5)).
-  - SCR-13-4: CLI derivation of migration and down externals ([notes](../../libs/cli/DEVELOPMENT.md#migration-externals-in-apply-and-down)).
+  - Done: SCR-13-2 dialect external uses ([notes](../../libs/postgresql/DEVELOPMENT.md#external-uses)); SCR-13-3 driver preflight and down check ([notes](../../libs/postgresql-driver/DEVELOPMENT.md#external-objects-adr-0024-decision-5)); SCR-13-4 CLI derivation ([notes](../../libs/cli/DEVELOPMENT.md#migration-externals-in-apply-and-down)).
 
 **Acceptance:** `pnpm check` passes. Native PostgreSQL tests cover: an up range where a middle migration needs an external column that the live database lacks (nothing applied, the report names the migration); a rollback whose down script recreates a foreign key to an external whose key column changed type (nothing rolled back); and a compatible range that applies.
 
