@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { existsSync, globSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { Effect } from "effect";
+import { Effect, Fiber } from "effect";
 import type pg from "pg";
 
 import { migrationConformance } from "@uncutsql/conformance";
@@ -2418,7 +2418,7 @@ native("two concurrent applies record each migration once", async () => {
   });
 });
 
-native("lock_timeout expires against a held table lock", async () => {
+native("table-lock waits expire after 5 s, or after the target's lock_timeout", async () => {
   const { files, models } = migrationFiles(steps.slice(0, 1).concat(steps[2]!));
   await server.withDatabase(async (client) => {
     const target = await urlOf(client);
@@ -2428,6 +2428,10 @@ native("lock_timeout expires against a held table lock", async () => {
     await client.query("BEGIN");
     await client.query("LOCK TABLE t IN SHARE MODE");
     try {
+      const started = Date.now();
+      const unset = await applyFailure(target, files, models[2]!);
+      assert.match(unset.message, /^Execute migration 2, statement \d+ .*lock timeout/);
+      assert.ok(Date.now() - started >= 5000);
       const error = await applyFailure(timed, files, models[2]!);
       assert.match(error.message, /^Execute migration 2, statement \d+ .*lock timeout/);
       assert.equal(error.migrationId, 2);
@@ -2485,33 +2489,147 @@ const withSession = async (target: string, use: (client: pg.Client) => Promise<v
   }
 };
 
-const lockHeld =
-  "Another uncutsql run, or a statement of an interrupted run, holds the migration lock; retry when it has finished";
+const migrationLock = "8461810105991786860";
 
-native("a run fails on its deadline while another session holds the migration lock", async () => {
+const lockWait = (database: string) =>
+  `Waiting for the migration lock of database ${database}: another uncutsql run, or a statement of an interrupted run, holds it.`;
+
+const deferred = () => {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+};
+
+const pause = (millis: number) => new Promise((resolve) => setTimeout(resolve, millis));
+
+/** Collects the reports of a run; `reported` resolves at the first one. */
+const lockWaits = () => {
+  const messages: string[] = [];
+  const first = deferred();
+  const onLockWait = (message: string) =>
+    Effect.sync(() => {
+      messages.push(message);
+      first.resolve();
+    });
+  return { messages, options: { onLockWait }, reported: first.promise };
+};
+
+/**
+ * Holds the migration lock, taken by `acquire`, for longer than 5 s while `start` runs, and
+ * releases it with `release`. Returns the run, which must still be waiting and have reported once.
+ */
+const behindMigrationLock = async <A>(
+  client: pg.Client,
+  [acquire, release]: readonly [readonly string[], string],
+  start: (options: ReturnType<typeof lockWaits>["options"]) => Promise<A>,
+): Promise<A> => {
+  const waits = lockWaits();
+  let settled = false;
+  for (const statement of acquire) {
+    await client.query(statement);
+  }
+  const running = start(waits.options).finally(() => {
+    settled = true;
+  });
+  try {
+    await Promise.race([waits.reported, running]);
+    await pause(5500);
+    assert.equal(settled, false);
+  } finally {
+    await client.query(release);
+  }
+  const result = await running;
+  assert.deepEqual(waits.messages, [lockWait(client.database!)]);
+  return result;
+};
+
+const sessionLock = [
+  [`SELECT pg_advisory_lock(${migrationLock})`],
+  `SELECT pg_advisory_unlock(${migrationLock})`,
+] as const;
+
+// An older driver takes the transaction lock on the same key.
+const transactionLock = [
+  ["BEGIN", `SELECT pg_advisory_xact_lock(${migrationLock})`],
+  "ROLLBACK",
+] as const;
+
+native("apply and down wait beyond lock_timeout for the migration lock", async () => {
+  const { files, models } = migrationFiles(steps.slice(0, 1));
+  await server.withDatabase(async (client) => {
+    const target = withLockTimeout(await urlOf(client), "300ms");
+    const applied = await behindMigrationLock(client, sessionLock, (options) =>
+      Effect.runPromise(applyMigrations(target, files, models[1]!, verify, undefined, options)),
+    );
+    assert.deepEqual(applied, { appliedIds: [1], lastAppliedId: 1 });
+    const tip = { id: 1, sha256: files[0]!.sha256 };
+    const rolledBack = await behindMigrationLock(client, sessionLock, (options) =>
+      Effect.runPromise(rollbackMigration(target, files, models[0]!, verify, tip, options)),
+    );
+    assert.equal(rolledBack.rolledBackId, 1);
+  });
+});
+
+native("a run waits behind pg_advisory_xact_lock on the migration lock key", async () => {
   const { files, models } = migrationFiles(steps.slice(0, 1));
   await server.withDatabase(async (client) => {
     const target = await urlOf(client);
-    await client.query("SELECT pg_advisory_lock(8461810105991786860)");
-    // Without a lock_timeout, the deadline is 5 s.
-    const started = Date.now();
-    assert.equal((await applyFailure(target, files, models[1]!)).message, lockHeld);
-    assert.ok(Date.now() - started >= 5000);
-    assert.equal(await tableExists(client, '"__uncutsql_migrations"'), false);
-    // A run waiting for the lock proceeds once it is released.
-    const waiting = apply(withLockTimeout(target, "20s"), files, models[1]!);
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    await client.query("SELECT pg_advisory_unlock(8461810105991786860)");
-    assert.deepEqual(await waiting, { appliedIds: [1], lastAppliedId: 1 });
-    // An older driver takes the transaction lock on the same key.
-    await client.query("BEGIN");
+    const applied = await behindMigrationLock(client, transactionLock, (options) =>
+      Effect.runPromise(applyMigrations(target, files, models[1]!, verify, undefined, options)),
+    );
+    assert.deepEqual(applied, { appliedIds: [1], lastAppliedId: 1 });
+  });
+});
+
+native("a second apply waits out a first one that holds the lock longer than 5 s", async () => {
+  const { files, models } = migrationFiles([steps[0]!, steps[2]!]);
+  await server.withDatabase(async (client) => {
+    const target = await urlOf(client);
+    await apply(target, files.slice(0, 1), models[1]!);
+    const waits = lockWaits();
+    const runs = await whileHeld(target, "LOCK TABLE t IN SHARE MODE", async () => {
+      const first = apply(withLockTimeout(target, "30s"), files, models[2]!);
+      await waitingBackend(client, "ALTER TABLE");
+      const second = Effect.runPromise(
+        applyMigrations(target, files, models[2]!, verify, undefined, waits.options),
+      );
+      await Promise.race([waits.reported, second]);
+      await pause(6000);
+      return { both: Promise.all([first, second]) };
+    });
+    assert.deepEqual(await runs.both, [
+      { appliedIds: [2], lastAppliedId: 2 },
+      { appliedIds: [], lastAppliedId: 2 },
+    ]);
+    assert.deepEqual(waits.messages, [lockWait(client.database!)]);
+  });
+});
+
+native("an interrupted run waiting for the migration lock applies nothing", async () => {
+  const { files, models } = migrationFiles(steps.slice(0, 1));
+  await server.withDatabase(async (client) => {
+    const target = await urlOf(client);
+    const waits = lockWaits();
+    await client.query(sessionLock[0][0]!);
     try {
-      await client.query("SELECT pg_advisory_xact_lock(8461810105991786860)");
-      const error = await applyFailure(withLockTimeout(target, "300ms"), files, models[1]!);
-      assert.equal(error.message, lockHeld);
+      const fiber = Effect.runFork(
+        applyMigrations(target, files, models[1]!, verify, undefined, waits.options),
+      );
+      await waits.reported;
+      await Effect.runPromise(Fiber.interrupt(fiber));
     } finally {
-      await client.query("ROLLBACK");
+      await client.query(sessionLock[1]);
     }
+    await pause(500);
+    assert.equal(await tableExists(client, '"__uncutsql_migrations"'), false);
+    assert.equal(await tableExists(client, "t"), false);
+    const { rows } = await client.query(
+      `SELECT count(*)::integer AS held FROM pg_locks WHERE locktype = 'advisory'
+        AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`,
+    );
+    assert.equal(rows[0]?.held, 0);
   });
 });
 
@@ -2880,26 +2998,26 @@ native("concurrent steps: rollback, and partial runs refused in the other direct
   });
 });
 
-native(
-  "concurrent build: a second apply fails on its lock deadline, the build completes",
-  async () => {
-    await withOrders([ordersTable, ordersIndexed], async (client, target, { files, models }) => {
-      const { applying } = await whileHeld(target, heldWrite, async () => {
-        const pending = apply(target, files, models[2]!);
-        await waitingBackend(client, "CREATE INDEX CONCURRENTLY");
-        const started = Date.now();
-        const error = await applyFailure(withLockTimeout(target, "500ms"), files, models[2]!);
-        assert.equal(error.message, lockHeld);
-        assert.ok(Date.now() - started >= 500);
-        // Still waiting: the failed run did not cancel the build.
-        await waitingBackend(client, "CREATE INDEX CONCURRENTLY");
-        return { applying: pending };
-      });
-      assert.deepEqual(await applying, { appliedIds: [2], lastAppliedId: 2 });
-      assert.equal(await indexValid(client, "orders_created_idx"), true);
+native("concurrent build: a second apply waits for the first and succeeds", async () => {
+  await withOrders([ordersTable, ordersIndexed], async (client, target, { files, models }) => {
+    const waits = lockWaits();
+    const runs = await whileHeld(target, heldWrite, async () => {
+      const first = apply(target, files, models[2]!);
+      await waitingBackend(client, "CREATE INDEX CONCURRENTLY");
+      const second = Effect.runPromise(
+        applyMigrations(target, files, models[2]!, verify, undefined, waits.options),
+      );
+      await Promise.race([waits.reported, second]);
+      return { both: Promise.all([first, second]) };
     });
-  },
-);
+    assert.deepEqual(await runs.both, [
+      { appliedIds: [2], lastAppliedId: 2 },
+      { appliedIds: [], lastAppliedId: 2 },
+    ]);
+    assert.deepEqual(waits.messages, [lockWait(client.database!)]);
+    assert.equal(await indexValid(client, "orders_created_idx"), true);
+  });
+});
 
 native("concurrent opt-in: fallbacks in the transaction and a toggle-only migration", async () => {
   const plain = `${ordersTable}; CREATE INDEX orders_created_idx ON orders (created_at)`;

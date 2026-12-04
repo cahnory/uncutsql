@@ -1,6 +1,8 @@
 // Target parsing, session setup and redaction (ADR 0004, Connection configuration).
-import { Effect } from "effect";
+import { Console, Effect } from "effect";
 import pg from "pg";
+
+import type { ExecutionOptions } from "@uncutsql/core";
 
 import { describeCause, PostgresExecutionError } from "./error.ts";
 
@@ -258,20 +260,48 @@ const lockKey = "8461810105991786860";
 const lockPollMillis = 100;
 const defaultLockMillis = 5000;
 
+/**
+ * How a run waits for the migration lock: until it is released, reporting the wait (ADR 0039), or
+ * `"deadline"`, until the session's `lock_timeout`, or 5 s without one (`adopt`).
+ */
+export type MigrationLockWait = ExecutionOptions | "deadline";
+
+const lockDeadline = (session: PostgresSession): Effect.Effect<number, PostgresExecutionError> =>
+  Effect.map(
+    // `pg_settings` gives the timeout in milliseconds, unlike `SHOW`.
+    queryValue(
+      session,
+      "SELECT setting FROM pg_settings WHERE name = 'lock_timeout'",
+      "setting",
+      "Read lock_timeout",
+    ),
+    (timeout) => Date.now() + (Number(timeout) || defaultLockMillis),
+  );
+
+const reportLockWait = (
+  session: PostgresSession,
+  { onLockWait = Console.error }: ExecutionOptions,
+): Effect.Effect<void, PostgresExecutionError> =>
+  Effect.flatMap(
+    queryValue(session, "SELECT current_database() AS database", "database", "Read the database"),
+    (database) =>
+      onLockWait(
+        `Waiting for the migration lock of database ${database}: another uncutsql run, or a statement of an interrupted run, holds it.`,
+      ),
+  );
+
+/**
+ * Polls for the migration lock. It runs uninterruptibly except where `restore` is applied, so that
+ * an interruption never separates a successful attempt from the release of the lock.
+ */
 const acquireMigrationLock = (
   session: PostgresSession,
+  wait: MigrationLockWait,
+  restore: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>,
 ): Effect.Effect<void, PostgresExecutionError> =>
   Effect.gen(function* () {
-    // `pg_settings` gives the timeout in milliseconds, unlike `SHOW`.
-    const timeout = Number(
-      yield* queryValue(
-        session,
-        "SELECT setting FROM pg_settings WHERE name = 'lock_timeout'",
-        "setting",
-        "Read lock_timeout",
-      ),
-    );
-    const deadline = Date.now() + (timeout || defaultLockMillis);
+    const deadline = wait === "deadline" ? yield* restore(lockDeadline(session)) : undefined;
+    let reported = false;
     while (true) {
       const acquired = yield* queryValue(
         session,
@@ -282,32 +312,39 @@ const acquireMigrationLock = (
       if (acquired === "true") {
         return;
       }
-      if (Date.now() >= deadline) {
+      if (deadline !== undefined && Date.now() >= deadline) {
         return yield* Effect.fail(
           failure(
             "Another uncutsql run, or a statement of an interrupted run, holds the migration lock; retry when it has finished",
           ),
         );
       }
-      yield* Effect.sleep(lockPollMillis);
+      if (wait !== "deadline" && !reported) {
+        reported = true;
+        yield* restore(reportLockWait(session, wait));
+      }
+      yield* restore(Effect.sleep(lockPollMillis));
     }
   });
 
 /**
- * Runs `use` under the session-level migration lock (ADR 0030 Decision 4). The lock is polled
- * outside any transaction, because a session waiting for it would hold a snapshot that a concurrent
- * index build waits for. If releasing it fails, the end of the session releases it.
+ * Runs `use` under the session-level migration lock (ADR 0030 Decision 4, ADR 0039). The lock is
+ * polled outside any transaction, because a session waiting for it would hold a snapshot that a
+ * concurrent index build waits for. If releasing it fails, the end of the session releases it.
  */
 export const withMigrationLock = <A, E, R>(
   session: PostgresSession,
   use: Effect.Effect<A, E, R>,
+  wait: MigrationLockWait = {},
 ): Effect.Effect<A, E | PostgresExecutionError, R> =>
-  Effect.flatMap(acquireMigrationLock(session), () =>
-    Effect.ensuring(
-      use,
-      Effect.promise(async () => {
-        await session.query(`SELECT pg_advisory_unlock(${lockKey})`).catch(() => undefined);
-      }),
+  Effect.uninterruptibleMask((restore) =>
+    Effect.flatMap(acquireMigrationLock(session, wait, restore), () =>
+      Effect.ensuring(
+        restore(use),
+        Effect.promise(async () => {
+          await session.query(`SELECT pg_advisory_unlock(${lockKey})`).catch(() => undefined);
+        }),
+      ),
     ),
   );
 

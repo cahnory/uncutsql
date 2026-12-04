@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { Effect } from "effect";
+import { Console, Effect, Fiber } from "effect";
 
 import {
   checkServerVersion,
@@ -143,29 +143,103 @@ test("steps set the script settings for the session, without lock_timeout", asyn
   ]);
 });
 
-test("the migration lock is polled until acquired and released, also on failure", async () => {
+const poll = "SELECT pg_try_advisory_lock(8461810105991786860) AS acquired";
+const unlock = "SELECT pg_advisory_unlock(8461810105991786860)";
+const databaseName = "SELECT current_database() AS database";
+const waiting =
+  "Waiting for the migration lock of database shop: another uncutsql run, or a statement of an interrupted run, holds it.";
+
+const deferred = () => {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+};
+
+/** A session whose lock is refused `refusals` times. */
+const lockSession = (refusals: number, onPoll?: () => Promise<void>) => {
   const queries: string[] = [];
-  let refusals = 2;
   const session: PostgresSession = {
     query: async (sql) => {
       queries.push(sql);
       if (sql.includes("pg_settings")) {
-        return { rows: [{ setting: "0" }] };
+        return { rows: [{ setting: "1" }] };
       }
-      return { rows: [{ acquired: refusals-- <= 0 }] };
+      if (sql === databaseName) {
+        return { rows: [{ database: "shop" }] };
+      }
+      if (sql === poll) {
+        await onPoll?.();
+        return { rows: [{ acquired: refusals-- <= 0 }] };
+      }
+      return { rows: [] };
     },
   };
+  return { queries, session };
+};
+
+test("the migration lock is polled until acquired and released, also on failure", async () => {
+  const { queries, session } = lockSession(2);
+  const reports: string[] = [];
   const error = await Effect.runPromise(
-    Effect.flip(withMigrationLock(session, Effect.fail("failed" as const))),
+    Effect.flip(
+      withMigrationLock(session, Effect.fail("failed" as const), {
+        onLockWait: (message) => Effect.sync(() => void reports.push(message)),
+      }),
+    ),
   );
   assert.equal(error, "failed");
-  const poll = "SELECT pg_try_advisory_lock(8461810105991786860) AS acquired";
-  assert.deepEqual(queries.slice(1), [
-    poll,
-    poll,
-    poll,
-    "SELECT pg_advisory_unlock(8461810105991786860)",
-  ]);
+  assert.deepEqual(queries, [poll, databaseName, poll, poll, unlock]);
+  assert.deepEqual(reports, [waiting]);
+});
+
+test("without a callback a wait is written to stderr, and an immediate lock says nothing", async () => {
+  const written: unknown[] = [];
+  const run = (refusals: number) =>
+    Effect.runPromise(
+      Effect.provideService(
+        withMigrationLock(lockSession(refusals).session, Effect.void),
+        Console.Console,
+        { ...globalThis.console, error: (message: unknown) => void written.push(message) },
+      ),
+    );
+  await run(0);
+  assert.deepEqual(written, []);
+  await run(1);
+  assert.deepEqual(written, [waiting]);
+});
+
+test("a deadline wait fails once the lock_timeout has passed, without a report", async () => {
+  const { queries, session } = lockSession(Number.POSITIVE_INFINITY);
+  const error = await Effect.runPromise(
+    Effect.flip(withMigrationLock(session, Effect.void, "deadline")),
+  );
+  assert.match(error.message, /holds the migration lock; retry when it has finished$/);
+  assert.equal(queries.includes(databaseName), false);
+  assert.equal(queries.includes(unlock), false);
+});
+
+test("a lock acquired by an attempt that is interrupted is released, and use does not run", async () => {
+  const started = deferred();
+  const answer = deferred();
+  const { queries, session } = lockSession(0, () => {
+    started.resolve();
+    return answer.promise;
+  });
+  let used = false;
+  const fiber = Effect.runFork(
+    withMigrationLock(
+      session,
+      Effect.sync(() => void (used = true)),
+    ),
+  );
+  await started.promise;
+  const interrupted = Effect.runPromise(Fiber.interrupt(fiber));
+  answer.resolve();
+  await interrupted;
+  assert.equal(used, false);
+  assert.deepEqual(queries, [poll, unlock]);
 });
 
 test("only PostgreSQL 18 servers are accepted", async () => {
