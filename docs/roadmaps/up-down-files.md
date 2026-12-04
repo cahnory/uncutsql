@@ -35,7 +35,7 @@ Terms used in this roadmap:
 
 | ID     | Depends on     | Deliverable                       | Status   |
 | ------ | -------------- | --------------------------------- | -------- |
-| UDF-01 | —              | Up and down files ADR             | ⬜ To do |
+| UDF-01 | —              | Up and down files ADR             | ✅ Done  |
 | UDF-02 | UDF-01         | Pair checksum in core and drivers | ⬜ To do |
 | UDF-03 | UDF-02         | `generate`, `apply`, `verify`     | ⬜ To do |
 | UDF-04 | UDF-03         | `rebase` and `compact`            | ⬜ To do |
@@ -52,14 +52,15 @@ flowchart TD
     U5 --> U6[UDF-06 Release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
+    class U1 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
 
 ### UDF-01 — Up and down files ADR
 
-- [ ] Record an inventory in the ADR: every writer and reader of the migration file format, with file and line. At least: `renderMigrationFile` (`libs/cli/src/workflow.ts`), `migrationFilename`, `baselineFilename`, `hashMigration`, `readMigrationFile`, `readCompactedBaseline`, `readDownMigration` (`lock.ts`), `migrationFiles`, `validateMigrationFiles`, `publish` (`generate.ts`), `loadRange` (`apply.ts`), `editedBody` and the rebase publication (`rebase.ts`), the CLI `compact` (`libs/cli/src/compact.ts`), every driver's `compact` and history digest, `migrationRun` and `MigrationSource` (`libs/core/src/executor.ts`), the conformance `upLine` and `source` (`libs/conformance/src/migration.ts`), `init`, and the committed example migrations under `apps/demo/examples/`.
-- [ ] Record an ADR (0041 unless taken: check `origin/main` and every `roadmap/*` branch first) that decides:
+- [x] Record an inventory in the ADR: every writer and reader of the migration file format, with file and line. At least: `renderMigrationFile` (`libs/cli/src/workflow.ts`), `migrationFilename`, `baselineFilename`, `hashMigration`, `readMigrationFile`, `readCompactedBaseline`, `readDownMigration` (`lock.ts`), `migrationFiles`, `validateMigrationFiles`, `publish` (`generate.ts`), `loadRange` (`apply.ts`), `editedBody` and the rebase publication (`rebase.ts`), the CLI `compact` (`libs/cli/src/compact.ts`), every driver's `compact` and history digest, `migrationRun` and `MigrationSource` (`libs/core/src/executor.ts`), the conformance `upLine` and `source` (`libs/conformance/src/migration.ts`), `init`, and the committed example migrations under `apps/demo/examples/`.
+- [x] Record an ADR (0041 unless taken: check `origin/main` and every `roadmap/*` branch first) that decides:
   - **Names.** `NNNNNN.up.sql`, `NNNNNN.down.sql`, `baseline-NNNNNN.up.sql`, `baseline-NNNNNN.down.sql`. The listing rule: which names are migrations, which are reserved for drafts (`NNNNNN-draft.up.sql`, `NNNNNN-draft.down.sql`) and how they are treated until drafts exist, and what happens to any other name.
   - **Contents.** The up file: chain header, optional decisions comment, up SQL. The down file: the dialect's down SQL as encoded, or the single `-- uncutsql-down unavailable: <reason>` line. Whether the down file has a header of its own (for example a format marker) or none, given invariant 3 already ties it to its up file.
   - **Pair checksum.** Its exact construction (for example a SHA-256 over a fixed prefix, the up file's SHA-256 and the down file's SHA-256), the core function that computes it, and how `MigrationSource` carries it. Today `migrationRun` checks `sha256(migration.sql) === migration.sha256` and each driver hashes `sql` itself; decide what replaces both, including for a down that is unavailable (the down file's bytes still count).
@@ -67,6 +68,8 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
   - **Superseded parts.** The format parts of ADR 0007 Decision 4 and ADR 0037 (file sections, item 5 of the rebase decisions), and the down-section wording of ADR 0038. Each gets an amendment note pointing to the new ADR; their other decisions stand.
   - **Language services.** What the editor and `check` do with a `.down.sql` file opened alone (it only makes sense against the schema after its up file). Decide the minimum for this roadmap (for example no false diagnostics), and leave a full down-file context to later work.
   - Implementation slices for UDF-02 to UDF-04.
+
+[ADR 0041](../adr/0041-up-down-migration-files.md) accepted.
 
 **Acceptance:** the ADR is accepted, it decides every item above, and the inventory covers every reader and writer found by searching for `uncutsql-down`, `uncutsql-up`, `migrationFilename`, `baselineFilename` and `hashMigration` in `libs/` and `apps/`.
 
