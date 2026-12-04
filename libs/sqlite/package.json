@@ -47,7 +47,7 @@
   "scripts": {
     "build": "tsdown",
     "check": "pnpm check:types && pnpm check:test",
-    "check:test": "node --test --test-reporter=../../scripts/test-reporter.ts tests/*.test.ts",
+    "check:test": "node --js-explicit-resource-management --test --test-reporter=../../scripts/test-reporter.ts tests/*.test.ts",
     "check:types": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
@@ -60,6 +60,6 @@
     "tsdown": "^0.23.2"
   },
   "engines": {
-    "node": ">=24.11.0"
+    "node": ">=22.19.0"
   }
 }
