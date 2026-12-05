@@ -47,14 +47,14 @@ flowchart TD
 
 ### TCG-01 — ADR 0042 with native probes
 
-Status (2026-12-05): [ADR 0042](../adr/0042-type-change-guards.md) accepted.
+Status (2026-12-05): done — [ADR 0042](../adr/0042-type-change-guards.md) accepted; it holds the inventory, probes P1, P2…, per-pair classifications, decisions and SQL forms.
 
 - [x] Inventory of every type-change path: SQLite rebuild planning and copy, PostgreSQL `AlterColumnType` lowering, the `TypeConversion` and `UnsupportedTypeChange` diagnostics, the enum `USING` conversion, the decision system, drop guards in both dialects, driver allowlists.
 - [x] Native probes, recorded as P1, P2… in the ADR, on the supported engines (SQLite as bundled; PostgreSQL 18):
-  - [x] SQLite: results of `CAST` and of column affinity for each pair of declared types, STRICT and non-STRICT, on well-formed, badly formed, padded, real-valued and blob inputs;
-  - [x] SQLite: a **convertibility predicate** per target affinity, telling "converts, possibly with loss" (`'0012'`) from "can't convert" (`'12abc'`), or the probe facts for TCG-01-1-g;
-  - [x] PostgreSQL: classification, convertibility and loss predicates for each cast pair `generate` accepts;
-  - [x] the guard forms: the SQL that counts lossy and failing values and aborts, in both dialects.
+  - [x] SQLite: `CAST` and affinity results per declared type pair, STRICT and non-STRICT;
+  - [x] SQLite: convertibility predicate per target affinity (TCG-01-1-g);
+  - [x] PostgreSQL: classification, convertibility and loss predicates per accepted cast pair;
+  - [x] guard SQL forms (count lossy/failing values and abort) in both dialects.
 - [x] Decisions below written into the ADR, with the probe facts that support them, and each undecided point settled.
 
 **Acceptance:** `docs/adr/0042-type-change-guards.md` exists, is marked Accepted, cites its probes, lists for every supported type pair of both dialects its classification (lossless, may lose, may fail) and its convertibility predicate or the reason there is none, and specifies the question texts, the decision JSON shapes, the guard SQL and the fallback SQL.
@@ -63,15 +63,7 @@ Status (2026-12-05): [ADR 0042](../adr/0042-type-change-guards.md) accepted.
 
 **Design:**
 
-- Decided: a lossy conversion asks a question with two answers, **accept loss** or **guard** (the migration aborts if any value would lose information).
-- Decided: a possibly failing conversion asks a separate question with two answers, **accept failure** (a guard aborts the migration before conversion) or **fallback** (failing values are replaced by a literal the user gives). User decision (2026-12-05): SQLite uses static constraint names for both guards, identifying the table, column, target type and failed check. Only PostgreSQL includes the count, if its guard form can carry it.
-- Decided: the fallback is a literal. It must fit the target column (type, `NOT NULL`, length, and `CHECK` where it can be evaluated), checked at `generate`. Its decision shape is extensible, `{ "fallback": { "literal": … } }`, so a later data-migration feature can add an expression form.
-- Decided: the loss check on a generated conversion is **type and round trip**: the converted value has the target type, and converting it back gives the original (`'0012'` → `12` → `'12'` is a loss).
-- Decided: in SQLite, the guard runs **before the copy**, on the old table, and the generated copy converts with an **explicit `CAST`** (plus the fallback `CASE` when answered), never through column affinity, so the guard predicts the copy exactly. The abort uses the existing scratch guard table.
-- Decided: a conversion with both possibilities asks both questions; a conversion with only one asks only that one.
-- Undecided: the PostgreSQL guard form (reusing the drop guard mechanism or not) and its placement relative to `ALTER COLUMN … TYPE`.
-- Undecided: whether the enum `USING` conversion (which fails on a value that isn't a label) becomes a "may fail" conversion with these questions.
-- Undecided: for a type pair with no reliable convertibility predicate, the exact behavior (only "accept failure" offered, or the change refused).
+- Outcome, recorded in the ADR: lossy conversions ask **accept loss** or **guard**; possibly failing ones ask **accept failure** or **fallback** (a literal fitting the target column, checked at `generate`, shape `{ "fallback": { "literal": … } }`); both questions when both apply; loss check is type and round trip; SQLite guards run before the copy, which uses an explicit `CAST`, with static constraint names; PostgreSQL guard form, enum `USING` handling and pairs without a predicate are settled in the ADR.
 
 ### TCG-02 — Core questions and answers
 
