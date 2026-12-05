@@ -57,14 +57,23 @@ jobs:
           command: pnpm check
           force: ${{ inputs.force-check == true }}
 
+      # A pull request reads its own cache and main's, never another pull request's. So on main, a
+      # skipped check still caches the servers when they are not cached yet: only looked up when
+      # cached, downloaded otherwise, and saved at the end of the job.
       - name: Cache the native test servers
-        if: steps.earlier.outputs.skip != 'true'
+        id: native-servers
+        if: steps.earlier.outputs.skip != 'true' || github.ref == 'refs/heads/main'
         uses: actions/cache@v6
         with:
           path: |
             ~/.cache/uncutsql-mysql
             ~/.cache/uncutsql-mariadb
           key: native-servers-${{ runner.os }}-${{ hashFiles('libs/mysql/tests/native/download.ts', 'libs/mysql/tests/native/server.ts', 'libs/mariadb/tests/native/server.ts') }}
+          lookup-only: ${{ steps.earlier.outputs.skip == 'true' }}
+
+      - name: Download the native test servers for later runs
+        if: steps.earlier.outputs.skip == 'true' && steps.native-servers.outputs.cache-hit == 'false'
+        run: node scripts/fetch-native-servers.ts
 
       - name: Check (format, lint, tests, types)
         if: steps.earlier.outputs.skip != 'true'
