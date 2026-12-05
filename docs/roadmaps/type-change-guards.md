@@ -28,13 +28,13 @@ Terms:
 
 ## Milestones
 
-| ID     | Depends on     | Deliverable                    | Status  |
-| ------ | -------------- | ------------------------------ | ------- |
-| TCG-01 | —              | ADR 0042 with native probes    | Pending |
-| TCG-02 | TCG-01         | Core questions and answers     | Pending |
-| TCG-03 | TCG-02         | SQLite guards and fallback     | Pending |
-| TCG-04 | TCG-02         | PostgreSQL guards and fallback | Pending |
-| TCG-05 | TCG-03, TCG-04 | Documentation and release      | Pending |
+| ID     | Depends on     | Deliverable                    | Status         |
+| ------ | -------------- | ------------------------------ | -------------- |
+| TCG-01 | —              | ADR 0042 with native probes    | 🟡 In progress |
+| TCG-02 | TCG-01         | Core questions and answers     | Pending        |
+| TCG-03 | TCG-02         | SQLite guards and fallback     | Pending        |
+| TCG-04 | TCG-02         | PostgreSQL guards and fallback | Pending        |
+| TCG-05 | TCG-03, TCG-04 | Documentation and release      | Pending        |
 
 ```mermaid
 flowchart TD
@@ -46,6 +46,8 @@ flowchart TD
 ```
 
 ### TCG-01 — ADR 0042 with native probes
+
+Status note (2026-12-05): exact round-trip decision recorded in [ADR 0042](../adr/0042-type-change-guards.md) (Proposed).
 
 - [ ] Inventory of every type-change path: SQLite rebuild planning and copy, PostgreSQL `AlterColumnType` lowering, the `TypeConversion` and `UnsupportedTypeChange` diagnostics, the enum `USING` conversion, the decision system, drop guards in both dialects, driver allowlists.
 - [ ] Native probes, recorded as P1, P2… in the ADR, on the supported engines (SQLite as bundled; PostgreSQL 18):
