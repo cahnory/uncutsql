@@ -62,8 +62,8 @@ jobs:
         uses: actions/cache@v6
         with:
           path: |
-            /tmp/uncutsql-mysql
-            /tmp/uncutsql-mariadb
+            ~/.cache/uncutsql-mysql
+            ~/.cache/uncutsql-mariadb
           key: native-servers-${{ runner.os }}-${{ hashFiles('libs/mysql/tests/native/download.ts', 'libs/mysql/tests/native/server.ts', 'libs/mariadb/tests/native/server.ts') }}
 
       - name: Check (format, lint, tests, types)
@@ -118,8 +118,8 @@ jobs:
         uses: actions/cache@v6
         with:
           path: |
-            /tmp/uncutsql-mysql
-            /tmp/uncutsql-mariadb
+            ~/.cache/uncutsql-mysql
+            ~/.cache/uncutsql-mariadb
           key: native-servers-${{ runner.os }}-${{ hashFiles('libs/mysql/tests/native/download.ts', 'libs/mysql/tests/native/server.ts', 'libs/mariadb/tests/native/server.ts') }}
 
       - name: Check the packages that accept this Node.js

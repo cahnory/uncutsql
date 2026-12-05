@@ -7,11 +7,12 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createWriteStream, existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, rename, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
+
+import envPaths from "env-paths";
 
 /** The directories of the build step of a source archive. */
 export interface SourceBuildPaths {
@@ -62,7 +63,11 @@ export interface Distribution {
   readonly archiveBaseUrl: string;
   /** The pinned archive of each `${process.platform}-${process.arch}`. */
   readonly archives: Readonly<Record<string, PinnedArchive>>;
-  /** The cache root under `os.tmpdir()`, also the prefix of every server directory. */
+  /**
+   * The cache root, in the user cache directory (`~/Library/Caches`, `$XDG_CACHE_HOME` or
+   * `~/.cache`, `%LOCALAPPDATA%`), also the prefix of every server directory. Not `os.tmpdir()`:
+   * macOS deletes old files there, which leaves a partial server tree.
+   */
   readonly cacheName: string;
   /** The variable that disables the native tests with `off`, and the one that selects an external server. */
   readonly env: { readonly off: string; readonly url: string };
@@ -159,7 +164,7 @@ export interface Downloader {
 
 export const downloader = (distribution: Distribution): Downloader => {
   const { name, remedy, serverBinary, version } = distribution;
-  const cacheRoot = (): string => join(tmpdir(), distribution.cacheName);
+  const cacheRoot = (): string => envPaths(distribution.cacheName, { suffix: "" }).cache;
   const cacheDirectory = (platform: string = currentPlatform(), root = cacheRoot()): string =>
     join(root, `${version}-${platform}`);
   const failure = (message: string, cause?: unknown): Error =>

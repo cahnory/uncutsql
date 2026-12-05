@@ -48,6 +48,7 @@
   },
   "devDependencies": {
     "@uncutsql/conformance": "workspace:*",
+    "env-paths": "4.0.0",
     "mysql2": "3.24.6",
     "tsdown": "^0.23.2"
   },

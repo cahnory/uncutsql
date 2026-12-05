@@ -668,8 +668,8 @@ Names are bare or in backticks, never in `"`. The script has no transaction cont
 
 - Unset: an embedded server. The first run downloads the official MySQL 8.4.13.1 archive over HTTPS
   from `cdn.mysql.com` (about 165 MB), verifies its pinned SHA-256 and extracts it into
-  `$TMPDIR/uncutsql-mysql/8.4.13.1-darwin-arm64` (`os.tmpdir()`). Later runs reuse that tree without
-  network access. Each run starts the server on a Unix socket in a fresh temporary data directory,
+  `~/Library/Caches/uncutsql-mysql/8.4.13.1-darwin-arm64` (the user cache directory, `~/.cache` on
+  Linux). Later runs reuse that tree without network access. Each run starts the server on a Unix socket in a fresh temporary data directory,
   with no TCP listener and no X plugin, and deletes the directory when it stops.
 - `UNCUTSQL_MYSQL_URL=mysql://user[:password]@host[:port]`: an external MySQL 8.4.13.1 server. It
   must be dedicated to tests, because fixtures create and drop databases.
