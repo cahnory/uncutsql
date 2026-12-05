@@ -76,7 +76,12 @@ export const generate = Command.make("generate", inputs, (input) =>
     const ast = yield* readSchemaWith(dialect, path, process.stdin);
     if (review.mode === "write") {
       const fresh = yield* prepareGeneratedDecisions(dialect, ast, directory, managedSchemas);
-      const message = yield* writeDecisions(fresh, review.path, review.flag, migrationDecisionFile);
+      const message = yield* writeDecisions(
+        fresh,
+        review.path,
+        review.flag,
+        migrationDecisionFile(dialect.typeChange),
+      );
       return yield* Console.log(message.trimEnd());
     }
     const write = <E, R>(reviewed: unknown, confirm?: ConfirmExternals<E, R>) =>
@@ -104,6 +109,7 @@ export const generate = Command.make("generate", inputs, (input) =>
                 yield* prepareGeneratedDecisions(dialect, ast, directory, managedSchemas),
                 dialect.supportsDropGuards === true,
                 ui,
+                dialect.typeChange,
               );
               return yield* write(reviewed, (changes) => confirmExternals(changes, ui));
             }),

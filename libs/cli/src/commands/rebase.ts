@@ -157,7 +157,7 @@ export const rebase = Command.make("rebase", inputs, (input) =>
               ask: (failure) =>
                 promptRebaseDecision(failure, dialect.editStatements !== undefined, ui),
               askMigration: (fresh) =>
-                promptDecisions(fresh, dialect.supportsDropGuards === true, ui),
+                promptDecisions(fresh, dialect.supportsDropGuards === true, ui, dialect.typeChange),
             }),
           )
         : file === undefined

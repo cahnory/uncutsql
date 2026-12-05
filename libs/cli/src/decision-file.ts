@@ -4,7 +4,7 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { Effect } from "effect";
 
 import { mergeMigrationDecisions } from "@uncutsql/core";
-import type { MigrationDecisions } from "@uncutsql/core";
+import type { MigrationDecisions, TypeChangeSupport } from "@uncutsql/core";
 
 import type { DecisionWriterFlag } from "./config.ts";
 import { InputError } from "./schema-input.ts";
@@ -19,14 +19,19 @@ export interface DecisionFile<D, E extends Error = Error, R = never> {
   readonly written: (document: D, path: string, flag: DecisionWriterFlag) => string;
 }
 
-export const migrationDecisionFile = {
-  merge: mergeMigrationDecisions,
+export const migrationDecisionFile = (typeChange?: TypeChangeSupport) => ({
+  merge: (fresh: MigrationDecisions, previous: unknown) =>
+    mergeMigrationDecisions(fresh, previous, typeChange),
   schema: "decisions.schema.json",
   written: (document: MigrationDecisions, path: string, flag: DecisionWriterFlag) => {
     const hint = (parent: string, nested: string) =>
       ` After choosing ${parent} rename, run --merge-decisions with the same path to review its ${nested}.`;
     const tableHint = document.decisions.some(
-      (item) => !("enum" in item) && item.column === undefined && item.candidates!.length,
+      (item) =>
+        !("enum" in item) &&
+        !("kind" in item) &&
+        item.column === undefined &&
+        item.candidates.length,
     )
       ? hint("a table", "columns")
       : "";
@@ -35,7 +40,7 @@ export const migrationDecisionFile = {
       : "";
     return `Wrote ${path}. Review pending resolutions.${tableHint}${enumHint} When all choices are complete, rerun without ${flag} (use --decisions with this path if it differs from the configured/default file).\n`;
   },
-};
+});
 
 export const decisionDocument = async <D extends object>(
   document: D,

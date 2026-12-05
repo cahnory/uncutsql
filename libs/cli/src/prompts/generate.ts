@@ -1,14 +1,15 @@
-import type { Option } from "@clack/prompts";
-import { select } from "@clack/prompts";
-import { Effect } from "effect";
+import { select, text } from "@clack/prompts";
+import { Effect, Schema } from "effect";
 
-import { mergeMigrationDecisions, tableKey } from "@uncutsql/core";
+import { mergeMigrationDecisions, tableKey, validateTypeChangeFallback } from "@uncutsql/core";
 import type {
   EnumMigrationDecision,
   ExternalChange,
   MigrationDecision,
   MigrationDecisions,
   TableMigrationDecision,
+  TypeChangeDecision,
+  TypeChangeSupport,
 } from "@uncutsql/core";
 
 import { describeExternalChange } from "../generate.ts";
@@ -17,14 +18,108 @@ import { promptIO } from "./conversation.ts";
 import type { Conversation } from "./conversation.ts";
 
 type RemovalDecision = TableMigrationDecision | EnumMigrationDecision;
+const isJson = Schema.is(Schema.Json);
 
-export const chooseResolution = async (
+const selectResolution = async <A>(
+  question: string,
+  choices: readonly { label: string; value: A }[],
+  preselectFirst: boolean,
+  ui: Conversation,
+): Promise<A> => {
+  if (!ui.line) {
+    const cancel = choices.length;
+    const selected = ui.answer(
+      await select({
+        initialValue: preselectFirst ? 0 : cancel,
+        message: question,
+        options: [
+          ...choices.map(({ label }, value) => ({ label, value })),
+          { label: "Cancel generation", value: cancel },
+        ],
+        output: ui.output,
+      }),
+    );
+    if (selected === cancel) {
+      throw new Error("Generation cancelled.");
+    }
+    return choices[selected]!.value;
+  }
+  ui.output.write(`\n${question}\n`);
+  choices.forEach(({ label }, index) => ui.output.write(`  ${index + 1}) ${label}\n`));
+  while (true) {
+    const answer = ui.answer(await ui.line(`Choose 1-${choices.length} (q to cancel): `));
+    if (answer.toLowerCase() === "q") {
+      throw new Error("Generation cancelled.");
+    }
+    const choice = /^\d+$/.test(answer) ? choices[Number(answer) - 1] : undefined;
+    if (choice) {
+      return choice.value;
+    }
+    ui.output.write("Enter one of the listed numbers.\n");
+  }
+};
+
+const chooseTypeChangeResolution = async (
+  item: TypeChangeDecision,
+  review: MigrationDecisions,
+  typeChange: TypeChangeSupport,
+  ui: Conversation,
+): Promise<TypeChangeDecision["resolution"]> => {
+  if (item.kind === "type_change_loss") {
+    const action = await selectResolution<"guard" | "accept_loss">(
+      item.question,
+      [
+        { label: "Guard: abort if any value would lose information", value: "guard" },
+        { label: "Accept the loss", value: "accept_loss" },
+      ],
+      true,
+      ui,
+    );
+    return { action };
+  }
+  const action = await selectResolution<"accept_failure" | "fallback">(
+    item.question,
+    [
+      { label: "Accept failure: abort if any value cannot convert", value: "accept_failure" },
+      { label: "Replace values that cannot convert with a literal", value: "fallback" },
+    ],
+    true,
+    ui,
+  );
+  if (action === "accept_failure") {
+    return { action };
+  }
+  while (true) {
+    const message = "Fallback literal as JSON";
+    const input = ui.answer(
+      ui.line ? await ui.line(`${message}: `) : await text({ message, output: ui.output }),
+    );
+    let literal: unknown;
+    try {
+      literal = JSON.parse(input);
+    } catch (error) {
+      ui.output.write(`Invalid JSON: ${error instanceof Error ? error.message : String(error)}\n`);
+      continue;
+    }
+    if (!isJson(literal)) {
+      ui.output.write("Invalid JSON literal. Numbers must be finite.\n");
+      continue;
+    }
+    const reason = validateTypeChangeFallback(review, item, literal, typeChange);
+    if (reason === undefined) {
+      return { fallback: { literal } };
+    }
+    ui.output.write(`${reason}\n`);
+  }
+};
+
+const chooseRemovalResolution = async (
   item: RemovalDecision,
   candidates: readonly string[],
   supportsDropGuards: boolean,
   ui: Conversation,
 ) => {
-  const choices: Option<RemovalDecision["resolution"]>[] = [];
+  const choices: { label: string; value: RemovalDecision["resolution"] }[] = [];
   // Enums hold no rows, so there is nothing to guard.
   const guarded = supportsDropGuards && !("enum" in item);
   if ("enum" in item) {
@@ -54,38 +149,11 @@ export const chooseResolution = async (
     });
   }
 
-  if (!ui.line) {
-    const cancel = { action: "cancel" } as const;
-    const selected = ui.answer(
-      await select<RemovalDecision["resolution"] | typeof cancel>({
-        initialValue: guarded ? choices[0]!.value : cancel,
-        message: item.question,
-        options: [...choices, { label: "Cancel generation", value: cancel }],
-        output: ui.output,
-      }),
-    );
-    if (selected.action === "cancel") {
-      throw new Error("Generation cancelled.");
-    }
-    return selected;
-  }
-  ui.output.write(`\n${item.question}\n`);
-  choices.forEach(({ label }, index) => ui.output.write(`  ${index + 1}) ${label}\n`));
-  while (true) {
-    const answer = ui.answer(await ui.line(`Choose 1-${choices.length} (q to cancel): `));
-    if (answer.toLowerCase() === "q") {
-      throw new Error("Generation cancelled.");
-    }
-    const choice = /^\d+$/.test(answer) ? choices[Number(answer) - 1] : undefined;
-    if (choice) {
-      return choice.value;
-    }
-    ui.output.write("Enter one of the listed numbers.\n");
-  }
+  return selectResolution(item.question, choices, guarded, ui);
 };
 
 // Two sources of one kind and scope cannot take the same name.
-const claimKey = (item: MigrationDecision, name: string) => {
+const claimKey = (item: RemovalDecision, name: string) => {
   if ("enum" in item) {
     return item.value === undefined
       ? JSON.stringify(["enum", tableKey({ ...item.enum, name })])
@@ -96,32 +164,51 @@ const claimKey = (item: MigrationDecision, name: string) => {
     : JSON.stringify(["column", tableKey(item.table), name]);
 };
 
+export const chooseResolution = async (
+  item: MigrationDecision,
+  review: MigrationDecisions,
+  claimed: Set<string>,
+  supportsDropGuards: boolean,
+  ui: Conversation,
+  typeChange?: TypeChangeSupport,
+): Promise<MigrationDecision> => {
+  if ("kind" in item) {
+    if (!typeChange) {
+      throw new Error("Type-change decisions require dialect type-change support.");
+    }
+    const resolution = await chooseTypeChangeResolution(item, review, typeChange, ui);
+    return { ...item, resolution };
+  }
+  const candidates = item.candidates.filter((name) => !claimed.has(claimKey(item, name)));
+  const resolution = await chooseRemovalResolution(item, candidates, supportsDropGuards, ui);
+  if (resolution.action === "rename") {
+    claimed.add(claimKey(item, resolution.target));
+  }
+  return { ...item, resolution };
+};
+
 export const promptDecisions = (
   fresh: MigrationDecisions,
   supportsDropGuards: boolean,
   ui: Conversation,
+  typeChange?: TypeChangeSupport,
 ) =>
   Effect.gen(function* () {
     const claimed = new Set<string>();
     let review = fresh;
     while (review.decisions.some((item) => item.resolution.action === "pending")) {
       const decisions: MigrationDecision[] = [];
-      // This prompt currently prepares and merges decisions without a type-change hook.
-      for (const item of review.decisions as readonly RemovalDecision[]) {
+      for (const item of review.decisions) {
         if (item.resolution.action !== "pending") {
           decisions.push(item);
           continue;
         }
-        const candidates = item.candidates.filter((name) => !claimed.has(claimKey(item, name)));
-        const resolution = yield* promptIO(() =>
-          chooseResolution(item, candidates, supportsDropGuards, ui),
+        const answered = yield* promptIO(() =>
+          chooseResolution(item, review, claimed, supportsDropGuards, ui, typeChange),
         );
-        if (resolution.action === "rename") {
-          claimed.add(claimKey(item, resolution.target));
-        }
-        decisions.push({ ...item, resolution });
+        decisions.push(answered);
       }
-      review = yield* mergeMigrationDecisions(fresh, { ...review, decisions });
+      review = yield* mergeMigrationDecisions(fresh, { ...review, decisions }, typeChange);
     }
     return review;
   });

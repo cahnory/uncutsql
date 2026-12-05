@@ -178,6 +178,42 @@ test("decisions schema validates enum and value questions", () => {
   assert.equal(validate(answered({ action: "drop" }, { column: "a" })), false);
 });
 
+test("decisions schema enforces type-change kind and resolution pairs", () => {
+  const validate = compile("decisions");
+  const item = { column: "c", id: "change", question: "Convert t.c?", table: { name: "t" } };
+  const document = (kind: string, resolution: unknown, extra: object = {}) => ({
+    after: { tables: [] },
+    before: { tables: [] },
+    decisions: [{ ...item, kind, resolution, ...extra }],
+    version: 1,
+  });
+  const loss = "type_change_loss";
+  const failure = "type_change_failure";
+  for (const [kind, resolution, valid] of [
+    [loss, { action: "pending" }, true],
+    [loss, { action: "guard" }, true],
+    [loss, { action: "accept_loss" }, true],
+    [failure, { action: "pending" }, true],
+    [failure, { action: "accept_failure" }, true],
+    ...[null, true, 7, "unknown", [7], { key: "value" }].map(
+      (literal) => [failure, { fallback: { literal } }, true] as const,
+    ),
+    [loss, { action: "accept_failure" }, false],
+    [loss, { fallback: { literal: null } }, false],
+    [failure, { action: "guard" }, false],
+    [failure, { action: "accept_loss" }, false],
+    [failure, { action: "drop" }, false],
+    [failure, { fallback: {} }, false],
+    [failure, { fallback: { extra: true, literal: 7 } }, false],
+    [failure, { action: "accept_failure", fallback: { literal: 7 } }, false],
+    ["unknown", { action: "pending" }, false],
+  ] as const) {
+    assert.equal(validate(document(kind, resolution)), valid, JSON.stringify(validate.errors));
+  }
+  assert.equal(validate(document(loss, { action: "guard" }, { candidates: [] })), false);
+  assert.equal(validate(document(loss, { action: "guard" }, { column: undefined })), false);
+});
+
 test("action completion offers column choices before a target exists and offers table renames when targets exist", async () => {
   const { getLanguageService } = await import("vscode-json-languageservice");
   const { TextDocument } = await import("vscode-languageserver-textdocument");

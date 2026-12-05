@@ -1,8 +1,18 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import {
+  cpSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import { Effect, Result } from "effect";
 
@@ -91,6 +101,7 @@ const scriptedConversation = (answers: string[]) => {
     confirm: async () => false,
     line: async (message: string) => {
       transcript.push(message);
+      assert.ok(answers.length, `Unexpected prompt: ${message}`);
       return answers.shift();
     },
     output: {
@@ -111,9 +122,14 @@ const pendingDrop: MigrationDecision = {
   table: { catalog: "app", name: "foo", schema: "public" },
 };
 
+const answerRemoval = async (item: MigrationDecision, guarded: boolean, ui: Conversation) => {
+  const review = { after: emptyModel, before: emptyModel, decisions: [item], version: 1 as const };
+  return (await chooseResolution(item, review, new Set(), guarded, ui)).resolution;
+};
+
 test("the interactive prompt offers drop_if_empty first only when the dialect sets the flag", async () => {
   const supported = scriptedConversation(["1"]);
-  assert.deepEqual(await chooseResolution(pendingDrop, ["bar"], true, supported.ui), {
+  assert.deepEqual(await answerRemoval(pendingDrop, true, supported.ui), {
     action: "drop_if_empty",
   });
   assert.match(supported.transcript(), /Choose 1-3 /);
@@ -121,7 +137,7 @@ test("the interactive prompt offers drop_if_empty first only when the dialect se
   assert.match(supported.transcript(), /2\) .*Drop and discard/);
 
   const unsupported = scriptedConversation(["1"]);
-  assert.deepEqual(await chooseResolution(pendingDrop, ["bar"], false, unsupported.ui), {
+  assert.deepEqual(await answerRemoval(pendingDrop, false, unsupported.ui), {
     action: "drop",
   });
   assert.match(unsupported.transcript(), /Choose 1-2 /);
@@ -142,7 +158,7 @@ test("the interactive prompt offers an enum or value only drop and rename", asyn
     [{ ...type, value: "a" }, /1\) .*Remove the value/],
   ] as const) {
     const { transcript, ui } = scriptedConversation(["2"]);
-    assert.deepEqual(await chooseResolution(item, item.candidates, true, ui), {
+    assert.deepEqual(await answerRemoval(item, true, ui), {
       action: "rename",
       target: "state",
     });
@@ -186,14 +202,14 @@ test("an enum rename is reviewed through a decision file and generated with its 
     };
 
     const written = await Effect.runPromise(
-      writeDecisions(fresh, path, "--write-decisions", migrationDecisionFile),
+      writeDecisions(fresh, path, "--write-decisions", migrationDecisionFile(dialect.typeChange)),
     );
     assert.match(written, /After choosing an enum rename, .* review its values/);
     assert.doesNotMatch(written, /table rename/);
     renamePending("state");
     await assert.rejects(generate(), /Enum rename requires value decisions/);
     await Effect.runPromise(
-      writeDecisions(fresh, path, "--merge-decisions", migrationDecisionFile),
+      writeDecisions(fresh, path, "--merge-decisions", migrationDecisionFile(dialect.typeChange)),
     );
     renamePending("b");
     const result = await generate();
@@ -201,5 +217,109 @@ test("an enum rename is reviewed through a decision file and generated with its 
     assert.match(sql, /"_tag":"RenameEnum"/);
     assert.match(sql, /"values":\[\{"after":"b","before":"a"\}\]/);
     assert.match(sql, /-- uncutsql-decisions: .*"value":"a"/);
+  });
+});
+
+test("type-change answers survive decision files, generation and rebase", async () => {
+  await withDirectory(async (directory) => {
+    const put = (name: string, value: string) => writeFileSync(join(directory, name), value);
+    const read = (name: string) => readFileSync(join(directory, name), "utf8");
+    const sqlite = new URL("../../sqlite/src/index.ts", import.meta.url).href;
+    put(
+      "dialect.mjs",
+      `import { dialect } from ${JSON.stringify(sqlite)};
+      export default { ...dialect, typeChange: {
+        classify: ({ after }) => String(after.column.dataType).toUpperCase() === "TEXT" ? "both" : undefined,
+        displayTypes: ({ before, after }) => ({ source: before.column.dataType, target: after.column.dataType }),
+        validateFallback: (_, literal) => typeof literal === "string" ? undefined : "Expected a string literal.",
+      } };`,
+    );
+    put("uncutsql.config.json", JSON.stringify({ dialect: "./dialect.mjs", schema: "schema.sql" }));
+    const run = (args: string[], input?: string) =>
+      spawnSync(
+        process.execPath,
+        [fileURLToPath(new URL("../src/index.ts", import.meta.url)), ...args],
+        {
+          cwd: directory,
+          encoding: "utf8",
+          input,
+        },
+      );
+    const succeeds = (...args: string[]) => {
+      const result = run(args);
+      assert.equal(result.status, 0, result.stderr);
+    };
+    const generate = ["generate", "schema.sql", "migrations"];
+    const original = "CREATE TABLE t (a INTEGER, b INTEGER);";
+    const changed = "CREATE TABLE t (a TEXT, b TEXT);";
+    const extra = "CREATE TABLE extra (id INTEGER);";
+    put("schema.sql", original);
+    succeeds(...generate);
+    cpSync(join(directory, "migrations"), join(directory, "target"), { recursive: true });
+    cpSync(join(directory, "migrations"), join(directory, "interactive"), { recursive: true });
+    put("schema.sql", changed);
+    succeeds(...generate, "--write-decisions", "choices.json");
+    const priorFiles = readdirSync(join(directory, "migrations"));
+    const priorLock = read("migrations/uncutsql.lock.json");
+    const pending = run([...generate, "--decisions", "choices.json"]);
+    assert.equal(pending.status, 1, pending.stderr);
+    assert.match(pending.stderr, /Unresolved decision: .*cannot convert/);
+    assert.deepEqual(readdirSync(join(directory, "migrations")), priorFiles);
+    assert.equal(read("migrations/uncutsql.lock.json"), priorLock);
+
+    const { $schema, ...document } = JSON.parse(read("choices.json"));
+    assert.ok($schema);
+    const answers = {
+      a: {
+        type_change_failure: { action: "accept_failure" },
+        type_change_loss: { action: "guard" },
+      },
+      b: {
+        type_change_failure: { fallback: { literal: "unknown\u2028text" } },
+        type_change_loss: { action: "accept_loss" },
+      },
+    };
+    assert.equal(document.decisions.length, 4);
+    for (const item of document.decisions) {
+      item.resolution =
+        answers[item.column as keyof typeof answers][item.kind as keyof typeof answers.a];
+    }
+    put("choices.json", JSON.stringify(document));
+    succeeds(...generate, "--merge-decisions", "choices.json");
+    assert.deepEqual(JSON.parse(read("choices.json")).decisions, document.decisions);
+    succeeds(...generate, "--decisions", "choices.json");
+    const line = (file: string) => {
+      const prefix = "-- uncutsql-decisions: ";
+      const match = read(file)
+        .split("\n")
+        .find((entry) => entry.startsWith(prefix));
+      assert.ok(match);
+      return match.slice(prefix.length);
+    };
+    const metadata = line("migrations/000002.up.sql");
+    assert.deepEqual(JSON.parse(metadata), document);
+
+    const interactive = run(
+      ["generate", "schema.sql", "interactive", "--interactive"],
+      '2\ninvalid\n7\n"unknown"\n1\n1\n2\n',
+    );
+    assert.equal(interactive.status, 0, interactive.stderr);
+    assert.match(interactive.stderr, /1\) Guard: abort if any value would lose information/);
+    assert.match(interactive.stderr, /1\) Accept failure: abort if any value cannot convert/);
+    assert.match(interactive.stderr, /Invalid JSON:/);
+    assert.match(interactive.stderr, /Expected a string literal\./);
+    assert.equal(interactive.stderr.match(/Fallback literal as JSON/g)?.length, 3);
+    assert.ok(
+      JSON.parse(line("interactive/000002.up.sql")).decisions.some(
+        (item: MigrationDecision) =>
+          "fallback" in item.resolution && item.resolution.fallback.literal === "unknown",
+      ),
+    );
+
+    put("schema.sql", `${original}\n${extra}`);
+    succeeds("generate", "schema.sql", "target");
+    put("schema.sql", `${changed}\n${extra}`);
+    succeeds("rebase", "--onto", "target");
+    assert.equal(line("migrations/000003.up.sql"), metadata);
   });
 });
