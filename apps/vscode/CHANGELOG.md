@@ -1,5 +1,11 @@
 # uncutsql-vscode
 
+## 0.6.0
+
+### Minor Changes
+
+- 0ef83f8: Migrations are now `NNNNNN.up.sql` / `NNNNNN.down.sql` pairs. The extension skips `*.down.sql` files for schema analysis, even when one is configured as the schema file.
+
 ## 0.5.0
 
 ### Minor Changes

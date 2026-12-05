@@ -1,5 +1,12 @@
 # @uncutsql/mysql
 
+## 0.6.1
+
+### Patch Changes
+
+- Updated dependencies [e6cb9c6]
+  - @uncutsql/core@0.8.0
+
 ## 0.6.0
 
 ### Minor Changes
