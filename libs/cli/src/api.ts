@@ -8,7 +8,7 @@ export { adoptGenerated, applyGenerated, verifyGenerated } from "./apply.ts";
 export type { ApplyOptions } from "./apply.ts";
 export { rebaseGenerated } from "./rebase.ts";
 export type { RebaseResult } from "./rebase.ts";
-export { hashMigration } from "./lock.ts";
+export { hashMigrationPair } from "@uncutsql/core";
 export { compareSchemas, renderMigration } from "./workflow.ts";
 export { defineConfig } from "./config.ts";
 export type { UncutConfig } from "./config.ts";

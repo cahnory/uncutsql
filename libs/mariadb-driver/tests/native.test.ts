@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 
 import { Console, Effect, Fiber } from "effect";
 
-import { migrationConformance } from "@uncutsql/conformance";
+import { migrationConformance, migrationSource } from "@uncutsql/conformance";
 import type { NativeTargets } from "@uncutsql/conformance";
 import {
   diffDatabases,
@@ -419,15 +419,11 @@ const migrationFiles = (steps: readonly string[]) => {
     const up = upMigration(before, after);
     const sql = encode(up, before, after);
     const downPlan = planDownMigration(up);
-    return {
-      down:
-        typeof downPlan === "string"
-          ? { reason: downPlan }
-          : { sql: encode(downPlan, after, before) },
+    return migrationSource({
+      down: typeof downPlan === "string" ? { reason: downPlan } : encode(downPlan, after, before),
       id: index + 1,
-      sha256: createHash("sha256").update(sql, "utf8").digest("hex"),
-      sql,
-    };
+      up: sql,
+    });
   });
   return { files, models };
 };
@@ -1092,11 +1088,8 @@ native(
 // Partial failure and resumption (slice 10, part 2): ADR 0010's partial-failure tests 1–9 through
 // MySQL's test hook.
 
-const source = (id: number, sql: string): MigrationSource => ({
-  id,
-  sha256: createHash("sha256").update(sql, "utf8").digest("hex"),
-  sql,
-});
+const source = (id: number, sql: string): MigrationSource =>
+  migrationSource({ down: { reason: "Fixture has no rollback SQL." }, id, up: sql });
 
 /** The executor's effect with `hook` as the test hook. */
 const applyHooked = (
@@ -1319,10 +1312,11 @@ native(
 
     // A down that re-adds a UNIQUE key over duplicates stops at its second statement.
     const one = source(1, "CREATE TABLE t (a INT, UNIQUE KEY a (a))");
-    const two = {
-      ...source(2, "ALTER TABLE t DROP INDEX a;\nCREATE TABLE u (b INT)"),
-      down: { sql: "DROP TABLE u;\nALTER TABLE t ADD UNIQUE KEY a (a)" },
-    };
+    const two = migrationSource({
+      down: "DROP TABLE u;\nALTER TABLE t ADD UNIQUE KEY a (a)",
+      id: 2,
+      up: "ALTER TABLE t DROP INDEX a;\nCREATE TABLE u (b INT)",
+    });
     const oneModel = modelOf("CREATE TABLE t (a INT, UNIQUE KEY a (a))");
     const twoModel = modelOf("CREATE TABLE t (a INT); CREATE TABLE u (b INT)");
     await withTarget(async (client, target) => {

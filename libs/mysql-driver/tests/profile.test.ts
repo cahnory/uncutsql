@@ -5,6 +5,7 @@ import { test } from "node:test";
 
 import { Effect } from "effect";
 
+import { migrationSource } from "@uncutsql/conformance";
 import { executor, mysqlExecutor, mysqlProfile, parseTarget } from "@uncutsql/mysql-driver";
 import type {
   FingerprintQueries,
@@ -155,17 +156,21 @@ test("dialect: history rows must carry the profile's dialect name, which the exe
   await flip(readHistory(exampleRow.session, false));
 
   const written = fakeSession(() => []);
+  const migration = migrationSource({ down: "SELECT 2;", id: 1, up: "SELECT 1;" });
   await run(
     finishMigration(
       written.session,
       "up",
-      { id: 1, sha256: "b".repeat(64), sql: "" },
+      migration,
       { fingerprint: {}, snapshot: { namespaces: [], tables: [] } },
       "1.0.0",
       "examplesql",
     ),
   );
-  assert.match(written.statements.join("\n"), /'b{64}',\s+'examplesql', 1,/);
+  assert.match(
+    written.statements.join("\n"),
+    new RegExp(`'${migration.sha256}',\\s+'examplesql', 1,`),
+  );
 
   const derived = mysqlExecutor({
     ...mysqlProfile,

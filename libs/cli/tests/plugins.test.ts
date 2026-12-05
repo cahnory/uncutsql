@@ -55,6 +55,57 @@ test("CLI loads configured dialects without loading the configured driver", () =
   }
 });
 
+test("CLI check skips readable standalone down files and still checks schemas and stdin", (t) => {
+  const f = fixture();
+  t.after(f.close);
+  const config = (schema: string) =>
+    f.put(
+      "uncutsql.config.json",
+      JSON.stringify({
+        dialect: fileURLToPath(new URL("../../sqlite/src/index.ts", import.meta.url)),
+        schema,
+      }),
+    );
+  const down = "ALTER TABLE t DROP COLUMN c;\n";
+  f.put("undo.down.sql", down);
+  f.put("schema.sql", down);
+  config("schema.sql");
+  const invalid = f.run(["check"]);
+  assert.equal(invalid.status, 1);
+  assert.match(invalid.stderr, /schema\.sql:1:/);
+
+  const assertSkipped = (result: ReturnType<typeof f.run>) => {
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(
+      result.stdout,
+      "Skipped standalone down SQL. Use uncutsql verify to check the migration pair.\n",
+    );
+    assert.equal(result.stderr, "");
+  };
+  assertSkipped(f.run(["check", "undo.down.sql"]));
+  config("undo.down.sql");
+  assertSkipped(f.run(["check"]));
+
+  const missing = f.run(["check", "missing.down.sql"]);
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /missing\.down\.sql.*ENOENT/);
+
+  mkdirSync(join(f.cwd, "schema.down.sql"));
+  f.put("schema.down.sql/undo.down.sql", down);
+  f.put("schema.down.sql/table.uncut.sql", "CREATE TABLE t (c TEXT);");
+  const directory = f.run(["check", "schema.down.sql"]);
+  assert.equal(directory.status, 0, directory.stderr);
+  assert.equal(directory.stdout, "Valid supported SQL syntax.\n");
+  f.put("schema.down.sql/table.uncut.sql", down);
+  const invalidPart = f.run(["check", "schema.down.sql"]);
+  assert.equal(invalidPart.status, 1);
+  assert.match(invalidPart.stderr, /table\.uncut\.sql:1:/);
+
+  const stdin = f.run(["check", "-"], down);
+  assert.equal(stdin.status, 1);
+  assert.match(stdin.stderr, /<stdin>:1:/);
+});
+
 test("CLI flags override config and explicit config resolves relative module paths from its directory", () => {
   const f = fixture();
   try {
@@ -326,7 +377,7 @@ test("apply does not load the dialect and verifies the driver's identity against
       JSON.stringify({
         database: { tables: [] },
         dialect: "fixture",
-        formatVersion: 2,
+        formatVersion: 3,
         lastMigrationId: 1,
         lastMigrationSha256: "a".repeat(64),
       }),
@@ -393,14 +444,19 @@ test("init confirms before writing and reuses existing project files on rerun", 
     assert.equal(first.status, 0, first.stderr);
     const config = readFileSync(join(f.cwd, "uncutsql.config.json"), "utf8");
     f.put("db/schema/schema.uncut.sql", "original schema");
-    f.put("db/migrations/000001.sql", "migration history");
+    f.put("db/migrations/000001.up.sql", "migration history");
+    f.put("db/migrations/000001.down.sql", "rollback history");
     const again = f.run(["init"], "\ny\n");
     assert.equal(again.status, 0, again.stderr);
     assert.equal(readFileSync(join(f.cwd, "uncutsql.config.json"), "utf8"), config);
     assert.equal(f.run(["format"]).stdout, "fixture:original schema\n");
     assert.equal(
-      readFileSync(join(f.cwd, "db/migrations/000001.sql"), "utf8"),
+      readFileSync(join(f.cwd, "db/migrations/000001.up.sql"), "utf8"),
       "migration history",
+    );
+    assert.equal(
+      readFileSync(join(f.cwd, "db/migrations/000001.down.sql"), "utf8"),
+      "rollback history",
     );
   } finally {
     f.close();

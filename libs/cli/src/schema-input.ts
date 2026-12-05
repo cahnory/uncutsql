@@ -1,4 +1,5 @@
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
+import { basename } from "node:path";
 import type { Readable } from "node:stream";
 
 import { Data, Effect } from "effect";
@@ -43,26 +44,45 @@ export const toDesiredSchema = <Ast, Plan, E extends Error, R>(
     return diagnostics.length ? Effect.fail(new SchemaDiffError({ diagnostics })) : Effect.void;
   });
 
+const readSource = (filename: string, stdin?: Readable) =>
+  Effect.tryPromise({
+    catch: (cause) =>
+      new InputError({
+        message: `${filename === "-" ? "<stdin>" : filename}: ${cause instanceof Error ? cause.message : String(cause)}`,
+      }),
+    try: async () => {
+      if (!stdin) {
+        return await readFile(filename, "utf8");
+      }
+      stdin.setEncoding("utf8");
+      let input = "";
+      for await (const chunk of stdin) {
+        input += chunk;
+      }
+      return input;
+    },
+  });
+
+export const skipStandaloneDown = (path: string) =>
+  Effect.gen(function* () {
+    if (!basename(path).endsWith(".down.sql")) {
+      return false;
+    }
+    const info = yield* Effect.tryPromise({
+      catch: (cause) => new InputError({ message: `${path}: ${String(cause)}` }),
+      try: () => stat(path),
+    });
+    if (info.isDirectory()) {
+      return false;
+    }
+    yield* readSource(path);
+    return true;
+  });
+
 const readFileWith = (dialect: Dialect<unknown, unknown>, filename: string, stdin: Readable) =>
   Effect.gen(function* () {
     const label = filename === "-" ? "<stdin>" : filename;
-    const source = yield* Effect.tryPromise({
-      catch: (cause) =>
-        new InputError({
-          message: `${label}: ${cause instanceof Error ? cause.message : String(cause)}`,
-        }),
-      try: async () => {
-        if (filename !== "-") {
-          return await readFile(filename, "utf8");
-        }
-        stdin.setEncoding("utf8");
-        let input = "";
-        for await (const chunk of stdin) {
-          input += chunk;
-        }
-        return input;
-      },
-    });
+    const source = yield* readSource(filename, filename === "-" ? stdin : undefined);
     return yield* dialect.parse(source).pipe(
       Effect.mapError((error) => {
         if (!(error instanceof ParseError)) {

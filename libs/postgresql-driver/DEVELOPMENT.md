@@ -192,10 +192,10 @@ history table.
 
 Messages mask the password of the URL in use.
 
-**Replay.** `replay(session, prefix, externals, use?, run?)` checks the prefix before any query
-(`checkPrefix`: apply's run validation, then `parseScript` on every script), then runs it in one
-`READ COMMITTED` transaction with the settings of migration transactions, always rolled back. A
-root baseline may be the first entry.
+**Replay.** `replay(session, prefix, externals, use?, run?)` calls `checkPrefix` before any query.
+This applies run validation and parses every script. A root baseline may be the first entry.
+`replayScripts` runs the parsed scripts in a `READ COMMITTED` transaction with the migration
+transaction settings and rolls it back.
 
 - **Stand-ins.** Before migration 1, in the same transaction, `replay` creates one object per
   declaration of `externals`, in this order: schemas (not `public`, `pg_catalog` or
@@ -233,12 +233,11 @@ therefore report differences that are not schema changes.
 no temporary database. `checkPrefix` runs before connecting. `src/compact.ts` reads, writes and
 compares baselines on the replay session.
 
-1. **First replay** of the prefix, with stand-ins for `options.externals`. After the last
+1. **First replay** of the checked prefix, with stand-ins for `options.externals`. After the last
    migration's snapshot, in the tip's scope, `readData`, then `renderBaseline`. `readData` comes
    first because rendering changes `search_path`, on which row text depends.
-2. **Restore check**, on the same database after the rollback: a second replay of the root baseline
-   `[{ id: N, baselineCheckpoint: <migration N's sha256>, sha256, sql }]` through the same path,
-   also rolled back.
+2. **Restore check.** Parse the rendered baseline and pass the script and tip ID to
+   `replayScripts` on the same database in a second rolled-back transaction.
 3. `restoreDifferences` compares both tips. Any line fails with "Restored baseline differs from the
    replayed prefix:" and the lines indented by two spaces; otherwise the text is returned.
 
@@ -271,9 +270,9 @@ written as the first migration of that model (`firstMigration`). No row, externa
   `is_called` false and `last_value` other than its start gets `ALTER SEQUENCE s.n RESTART WITH v`,
   or `ALTER TABLE s.t ALTER COLUMN c RESTART WITH v` for an identity column. They are the last
   statements before `COMMIT`.
-- **Text.** `-- uncutsql-down unavailable: Compacted baseline.`, the script with the lowering's
-  warning comments, a final newline. No chain header. A tip without objects gives an empty
-  transaction.
+- **Text.** The baseline up SQL only: the script with the lowering's warning comments and a final
+  newline. No chain header and no down record; the CLI writes both. A tip without objects gives an
+  empty transaction.
 
 **Data.** `readData(session, scope)` returns, ordered by name: per table that no extension owns,
 the row count and the MD5 of the rows' text forms in `C` order; per sequence, `last_value` and
@@ -288,6 +287,7 @@ out. Row text depends on session settings, so compare reads made under the same 
 
 - PGA-13-3: `uncutsql compact` with PostgreSQL no longer fails with "Driver does not support
   compaction". It requires `--replay-database` and writes a baseline.
+- UDF-04: `executor.compact` returns the baseline up SQL without a down record.
 
 ## Object differences (ADR 0032 Decision 4)
 

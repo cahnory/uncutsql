@@ -10,6 +10,9 @@ import {
 } from "@uncutsql/core";
 import type { DatabaseDiff, DatabaseSchema, Dialect, DiffDiagnostic } from "@uncutsql/core";
 
+import { schemaDigest } from "./lock.ts";
+import { unavailableDown } from "./migration-pair.ts";
+
 export interface Comparison {
   readonly after: DatabaseSchema;
   readonly before: DatabaseSchema;
@@ -87,20 +90,20 @@ const renderUp = <Ast, Plan, E extends Error, R>(
     return { procedures, sql: metadata + sql };
   });
 
-// Keep the complete pair under the existing file checksum. SQL clients execute only up.
 export const renderMigrationFile = <Ast, Plan, E extends Error, R>(
   dialect: Dialect<Ast, Plan, E, R>,
   comparison: Comparison,
+  parent: string,
   decisions?: unknown,
 ) =>
   Effect.gen(function* () {
     const up = yield* renderUp(dialect, comparison, decisions);
     if (!up.sql.trim()) {
-      return up.sql;
+      return { down: unavailableDown("Empty migration."), up: up.sql };
     }
     const down = planDownMigration(up.procedures);
-    const unavailable = (reason: string) =>
-      `-- uncutsql-down unavailable: ${reason.replace(/[\r\n]+/g, " ")}\n${up.sql}`;
+    const sql = `-- uncutsql-chain v1 ${parent} ${schemaDigest(comparison.after)}\n${up.sql}${up.sql.endsWith("\n") ? "" : "\n"}`;
+    const unavailable = (reason: string) => ({ down: unavailableDown(reason), up: sql });
     if (typeof down === "string") {
       return unavailable(down);
     }
@@ -119,9 +122,5 @@ export const renderMigrationFile = <Ast, Plan, E extends Error, R>(
     if (!result.success.trim()) {
       return unavailable("The dialect returned empty down SQL.");
     }
-    const commented = result.success
-      .split("\n")
-      .map((line) => `-- | ${line}`)
-      .join("\n");
-    return `-- uncutsql-down v1\n${commented}\n-- uncutsql-up\n${up.sql}`;
+    return { down: result.success, up: sql };
   });

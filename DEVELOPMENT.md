@@ -256,31 +256,33 @@ pnpm cli generate schema.sql db/migrations
 ```
 
 `generate` reads the desired schema (a file or `-` for stdin), compares it to the
-recorded baseline, and writes the next numbered SQL file and `uncutsql.lock.json`.
-The default output directory is `migrations`. A missing lock and empty migration
-history mean an empty database baseline, so the first generation creates all
-specified tables. Generation never connects to a database or applies SQL.
-Commit numbered SQL files and the lock together.
+recorded baseline, and writes the next numbered migration pair (`NNNNNN.up.sql` and
+`NNNNNN.down.sql`) and `uncutsql.lock.json`. The default output directory is
+`migrations`. A missing lock and empty migration history mean an empty database
+baseline, so the first generation creates all specified tables. Generation never
+connects to a database or applies SQL. Commit the pair files and the lock together.
 
-The lock stores version 2, the selected dialect name, the shared database model,
-`lastMigrationId`, and the latest migration's SHA-256 hash. The stored model is
-shape-validated before comparison. IDs start at 1 (`000001.sql`) and advance only
-when a migration is published. Equivalent schemas print `No schema changes.` and
-do not rewrite the lock or create a migration. The command may create an empty
-output directory on an initial no-op.
+The lock stores version 3, the selected dialect name, the shared database model,
+`lastMigrationId`, and the latest migration's pair checksum. The stored model is
+shape-validated before comparison. IDs start at 1 (`000001.up.sql` and
+`000001.down.sql`) and advance only when a migration is published. Equivalent
+schemas print `No schema changes.` and do not rewrite the lock or create a
+migration. The command may create an empty output directory on an initial no-op.
 
-Publication stages and syncs both files, publishes complete SQL without replacing
-an existing file, then atomically replaces the lock as its commit point. A writer
-lock serializes runs. Failures before commit leave the old baseline in place and
+Publication stages and syncs both files in the `.uncutsql-publication` staging
+directory, publishes complete pairs without replacing an existing file, then
+atomically replaces the lock as its commit point ([ADR 0041](docs/adr/0041-up-down-migration-files.md#publication-and-interruption)).
+A writer lock serializes runs. Failures before commit leave the old baseline in place and
 remove output owned by that attempt; foreign files are never overwritten. A
 post-commit cleanup failure explicitly reports that the files were published.
 The output filesystem must support hard links, atomic rename and directory sync.
 
-Corrupt/unsupported locks, a different dialect, missing or extra numbered files,
-and a modified latest migration cause an error rather than resetting the baseline.
-All numbered files after the compacted baseline (or from 1 for an uncompacted history) through the locked ID must remain present. The latest
-SQL checksum and schema digest are verified during generation. Interrupted runs can leave a writer lock, staging files or an uncommitted
-SQL file. Reconcile those files with the recorded baseline before retrying; remove
+Corrupt/unsupported locks, a different dialect, missing or extra numbered files
+(a missing up or down file of a pair is an error too), and a modified latest
+migration cause an error rather than resetting the baseline.
+All numbered pairs after the compacted baseline (or from 1 for an uncompacted history) through the locked ID must remain present. The latest
+pair checksum and schema digest are verified during generation. Interrupted runs can leave a writer lock, staging files or an uncommitted
+pair. Reconcile those files with the recorded baseline before retrying; remove
 the writer lock only after confirming no command is using the migration directory. Automatic recovery
 is not implemented. Database application and its history are separate, as described
 below.
@@ -288,8 +290,10 @@ below.
 ## Compact the first N migrations
 
 Run `uncutsql compact 800 [migration-directory]` to replace migrations 1 through
-800 with `baseline-000800.sql`. The SQLite driver replays the prefix in memory
-and writes the resulting schema and seed rows into one SQL migration. The CLI
+800 with the pair `baseline-000800.up.sql` and `baseline-000800.down.sql`. The
+down file holds `-- uncutsql-down unavailable: Compacted baseline.`. The SQLite
+driver replays the prefix in memory and writes the resulting schema and seed rows
+into the up file. The CLI
 asks for confirmation before deleting the superseded files. Use `--yes` to
 confirm in a script. Commit the baseline, updated lock, and deletions together.
 
@@ -311,9 +315,9 @@ pnpm demo:cli --config examples/evolution/uncutsql.config.json apply .local/evol
 pnpm cli apply app.sqlite db/migrations
 ```
 
-Each generated SQL file records its parent's SHA-256 digest (or `root` for the
+Each generated up file records its parent's SHA-256 digest (or `root` for the
 first migration) and the digest of its resulting schema snapshot. The lock records
-the digest of the entire latest file, including those links and both SQL directions.
+the pair checksum of the latest migration, which covers both files.
 
 `apply` reads the database checkpoint and opens only the pending numbered files.
 It checks every pending link and the lock tip before executing the first script.
@@ -332,17 +336,17 @@ pnpm demo:cli down .local/app.sqlite .local/migrations
 pnpm demo:cli up .local/app.sqlite .local/migrations
 ```
 
-New numbered SQL files include the down script as line comments above the
-executable up script. The file checksum covers both directions. A rollback
-verifies the previous schema snapshot and removes the latest history row in
+Each migration is a pair, `NNNNNN.up.sql` and `NNNNNN.down.sql`, with one pair
+checksum over both files ([ADR 0041](docs/adr/0041-up-down-migration-files.md)).
+The down file holds the dialect's down SQL, or one `-- uncutsql-down unavailable: <reason>`
+line when the dialect cannot render the reverse plan or the migration is irreversible.
+A rollback verifies the previous schema snapshot and removes the latest history row in
 the same transaction. Reviewed renames preserve their data in both directions.
 Rolling back an added table requires it to be empty. Rolling back an added
 column requires every value to be NULL. A failed guard leaves the migration
-applied. Forward table or column removals and column type changes are marked
-irreversible. When a dialect cannot render the reverse plan, the file records
-the reason.
+applied. Forward table or column removals and column type changes are irreversible.
 
-Each SQL file and its history row commit in the **same transaction**. A failed file
+Each up file and its history row commit in the **same transaction**. A failed file
 is rolled back and remains pending; earlier successful files remain committed.
 After fixing the underlying data problem, rerun `apply` to resume. The driver
 restores foreign-key enforcement and closes the connection on success or failure.

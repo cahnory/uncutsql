@@ -1,5 +1,5 @@
 import { stat } from "node:fs/promises";
-import { dirname, isAbsolute, relative, sep } from "node:path";
+import { basename, dirname, isAbsolute, relative, sep } from "node:path";
 
 import { Effect } from "effect";
 import * as vscode from "vscode";
@@ -79,6 +79,9 @@ function serviceFor(selection: { readonly directory: string; readonly specifier:
 
 async function projectFor(doc: vscode.TextDocument): Promise<Project | undefined> {
   const path = doc.uri.fsPath;
+  if (basename(path).endsWith(".down.sql")) {
+    return undefined;
+  }
   const fallback = path.endsWith(".uncut.sql") ? path : undefined;
   const root = vscode.workspace.getWorkspaceFolder(doc.uri)?.uri.fsPath;
   const loose = fallback ? { path: fallback, service: defaultService } : undefined;

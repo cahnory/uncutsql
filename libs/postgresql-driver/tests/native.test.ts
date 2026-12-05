@@ -3,14 +3,13 @@
 // acceptance is in `external-scope.native.test.ts`. `UNCUTSQL_POSTGRES=off` skips them with
 // their reason; `UNCUTSQL_POSTGRES_URL` selects an external server.
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { existsSync, globSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { Effect, Fiber } from "effect";
 import type pg from "pg";
 
-import { migrationConformance } from "@uncutsql/conformance";
+import { migrationConformance, migrationSource } from "@uncutsql/conformance";
 import type { NativeTargets } from "@uncutsql/conformance";
 import {
   diffDatabases,
@@ -1241,10 +1240,11 @@ native("a schema created by one migration and dropped by a later one stays in sc
   ]);
   assert.match(files[2]!.sql, /DROP SCHEMA tmp/);
   // A removal has no generated down script: this one restores the previous schema.
-  files[2] = {
-    ...files[2]!,
-    down: { sql: "BEGIN;\nCREATE SCHEMA tmp;\nCREATE TABLE tmp.u (b text);\nCOMMIT;\n" },
-  };
+  files[2] = migrationSource({
+    down: "BEGIN;\nCREATE SCHEMA tmp;\nCREATE TABLE tmp.u (b text);\nCOMMIT;\n",
+    id: 3,
+    up: files[2]!.sql,
+  });
   await server.withDatabase(async (client) => {
     await client.query(unmanaged);
     const target = await urlOf(client);
@@ -1331,15 +1331,11 @@ const migrationFiles = (steps: readonly (string | Step)[]) => {
     const up = upMigration(before, after, typeof step === "string" ? undefined : step.action);
     const sql = encode(up, before, after);
     const downPlan = planDownMigration(up);
-    return {
-      down:
-        typeof downPlan === "string"
-          ? { reason: downPlan }
-          : { sql: encode(downPlan, after, before) },
+    return migrationSource({
+      down: typeof downPlan === "string" ? { reason: downPlan } : encode(downPlan, after, before),
       id: index + 1,
-      sha256: createHash("sha256").update(sql, "utf8").digest("hex"),
-      sql,
-    };
+      up: sql,
+    });
   });
   return { files, models };
 };
@@ -2948,7 +2944,7 @@ native("concurrent drop: an interrupted drop completes from the invalid state", 
 native("concurrent steps: rollback, and partial runs refused in the other direction", async () => {
   await withOrders([ordersTable, ordersIndexed], async (client, target, { files, models }) => {
     const down = files[1]!.down;
-    assert.ok(down !== undefined && "sql" in down);
+    assert.ok("sql" in down);
     assert.deepEqual(stepsOf(down.sql), ["DROP INDEX CONCURRENTLY public.orders_created_idx"]);
     const tip = { id: 2, sha256: files[1]!.sha256 };
     const previous = { id: 1, sha256: files[0]!.sha256 };
@@ -3057,11 +3053,10 @@ native("concurrent build: a partial index on a label added by the same migration
   const labelled = `CREATE TYPE status AS ENUM ('new', 'paid', 'shipped');
     CREATE TABLE orders (id integer PRIMARY KEY, status status);
     CREATE INDEX CONCURRENTLY orders_shipped_idx ON orders (id) WHERE status = 'shipped'`;
-  // Up files only: the down plan would remove the label, which PostgreSQL cannot do.
   const models = ["", typed, labelled].map(modelOf);
   const files = [1, 2].map((id): MigrationSource => {
     const sql = encode(upMigration(models[id - 1]!, models[id]!), models[id - 1]!, models[id]!);
-    return { id, sha256: createHash("sha256").update(sql, "utf8").digest("hex"), sql };
+    return migrationSource({ down: { reason: "Fixture has no rollback SQL." }, id, up: sql });
   });
   assert.match(
     files[1]!.sql,
@@ -3310,12 +3305,11 @@ native("enums: a later migration adds a value before another one", async () => {
   const next = modelOf(first.replace("('closed')", "('open', 'closed')"));
   const sql = encode(upMigration(models[1]!, next), models[1]!, next);
   // PostgreSQL cannot remove a value, so the file has no down SQL.
-  const added: MigrationSource = {
+  const added = migrationSource({
     down: { reason: "enum values cannot be removed" },
     id: 2,
-    sha256: createHash("sha256").update(sql, "utf8").digest("hex"),
-    sql,
-  };
+    up: sql,
+  });
   await server.withDatabase(async (client) => {
     const target = await urlOf(client);
     assert.deepEqual(await apply(target, [...files, added], next), {

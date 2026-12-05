@@ -2,12 +2,12 @@
 // The sources carry what their SQL relies on, as the dialect reports it. The environment variables
 // of `native.test.ts` apply.
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { test } from "node:test";
 
 import { Effect } from "effect";
 import type pg from "pg";
 
+import { migrationSource } from "@uncutsql/conformance";
 import { diffDatabases, planDatabaseMigration, planDownMigration } from "@uncutsql/core";
 import type {
   DatabaseExternals,
@@ -64,19 +64,17 @@ const reliedOn = (
  */
 const chain = (declarations: string, schemas: readonly string[]) => {
   const models = ["", ...schemas].map((text) => modelOf(`${declarations}\n${text}`));
-  const bare = models.slice(1).map((after, index) => {
+  const steps = models.slice(1).map((after, index) => {
     const before = models[index]!;
     const up = planDatabaseMigration(Effect.runSync(diffDatabases(before, after)));
     const sql = encode(up, before, after);
     const down = planDownMigration(up);
     assert.ok(typeof down !== "string", String(down));
-    return {
-      down: { sql: encode(down, after, before) },
-      id: index + 1,
-      sha256: createHash("sha256").update(sql, "utf8").digest("hex"),
-      sql,
-    };
+    return { down: encode(down, after, before), sql };
   });
+  const bare = steps.map((step, index) =>
+    migrationSource({ down: step.down, id: index + 1, up: step.sql }),
+  );
   const desired = models.at(-1)!;
   const lock = desired.externals!;
   const ups = reliedOn(
@@ -85,12 +83,12 @@ const chain = (declarations: string, schemas: readonly string[]) => {
   );
   const files: readonly MigrationSource[] = bare.map((file, index) => {
     const downs = reliedOn(
-      [...bare.slice(0, index + 1).map((item) => item.sql), file.down.sql],
+      [...bare.slice(0, index + 1).map((item) => item.sql), steps[index]!.down],
       lock,
     );
     return {
       ...file,
-      down: { externals: downs.at(-1)!, sql: file.down.sql },
+      down: { externals: downs.at(-1)!, sql: steps[index]!.down },
       externals: ups[index]!,
     };
   });

@@ -1,4 +1,4 @@
-import { link, mkdir, open, readdir, readFile, rename, unlink } from "node:fs/promises";
+import { mkdir, open, readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { Effect } from "effect";
@@ -8,23 +8,23 @@ import {
   decodeDatabaseSchema,
   diffDatabases,
   functionLabel,
+  hashMigrationPair,
   prepareMigrationDecisions,
 } from "@uncutsql/core";
 import type { Dialect, ExternalChange } from "@uncutsql/core";
 
-import {
-  baselineFilename,
-  decodeLock,
-  GenerationError,
-  hashMigration,
-  migrationFilename,
-  readCompactedBaseline,
-  readMigrationFile,
-  schemaDigest,
-} from "./lock.ts";
+import { decodeLock, GenerationError, readCompactedBaseline, readMigrationFile } from "./lock.ts";
 import type { SchemaLock } from "./lock.ts";
+import { listMigrationPairs, pairNames } from "./migration-pair.ts";
+import {
+  checkPublicationStage,
+  publishMigrationPairs,
+  removeIfPresent as remove,
+} from "./publication.ts";
 import { toDesiredSchema } from "./schema-input.ts";
 import { renderMigrationFile } from "./workflow.ts";
+
+export { writeNew } from "./publication.ts";
 
 const lockName = "uncutsql.lock.json";
 const writerName = ".uncutsql-generation.lock";
@@ -36,15 +36,6 @@ const io = <A>(label: string, operation: () => Promise<A>) =>
     catch: (cause) => new GenerationError({ message: `${label}: ${message(cause)}` }),
     try: operation,
   });
-const remove = async (path: string) => {
-  try {
-    await unlink(path);
-  } catch (cause) {
-    if (!hasCode(cause, "ENOENT")) {
-      throw cause;
-    }
-  }
-};
 const readOptional = async (path: string) => {
   try {
     return await readFile(path, "utf8");
@@ -55,86 +46,31 @@ const readOptional = async (path: string) => {
     throw cause;
   }
 };
-export const syncDirectory = async (directory: string) => {
-  const handle = await open(directory, "r");
-  try {
-    await handle.sync();
-  } finally {
-    await handle.close();
-  }
-};
-export const writeNew = async (path: string, contents: string) => {
-  const handle = await open(path, "wx");
-  try {
-    await handle.writeFile(contents, "utf8");
-    await handle.sync();
-    await handle.close();
-  } catch (cause) {
-    try {
-      await handle.close();
-    } catch {
-      /* Preserve the write failure. */
-    }
-    try {
-      await remove(path);
-    } catch (cleanup) {
-      throw new Error(`${message(cause)}; cleanup failed: ${message(cleanup)}`);
-    }
-    throw cause;
-  }
-};
-
-const migrationFiles = (directory: string) =>
-  Effect.gen(function* () {
-    return (yield* io(directory, async () => {
-      try {
-        return await readdir(directory);
-      } catch (cause) {
-        if (hasCode(cause, "ENOENT")) {
-          return [];
-        }
-        throw cause;
-      }
-    }))
-      .filter((name) => /^(?:baseline-)?\d+\.sql$/.test(name))
-      .sort(
-        (left, right) =>
-          Number(left.replace("baseline-", "").slice(0, -4)) -
-          Number(right.replace("baseline-", "").slice(0, -4)),
-      );
-  });
 
 export const readMigrationLock = (directory: string, dialect?: string) => {
   const path = join(directory, lockName);
-  return io(path, () => readFile(path, "utf8")).pipe(
-    Effect.flatMap((source) => decodeLock(source, dialect)),
-  );
+  return io(path, async () => {
+    try {
+      return await readFile(path, "utf8");
+    } catch (cause) {
+      if (hasCode(cause, "ENOENT")) {
+        await listMigrationPairs(directory);
+      }
+      throw cause;
+    }
+  }).pipe(Effect.flatMap((source) => decodeLock(source, dialect)));
 };
 
-const validateMigrationFiles = (directory: string, files: string[], lock: SchemaLock) =>
-  Effect.gen(function* () {
-    const first = lock.baseline?.id ?? 0;
-    if (
-      files.length !== lock.lastMigrationId - first + (lock.baseline ? 1 : 0) ||
-      files.some(
-        (name, index) =>
-          name !==
-          (lock.baseline && index === 0
-            ? baselineFilename(first)
-            : migrationFilename(lock.baseline ? first + index : index + 1)),
-      )
-    ) {
-      return yield* Effect.fail(
-        new GenerationError({
-          message: `${directory}: numbered migration history does not match the lock; resolve missing or interrupted output before generating`,
-        }),
-      );
+export const checkMigrationFiles = (directory: string, lock?: SchemaLock) =>
+  io(directory, async () => {
+    try {
+      await listMigrationPairs(directory, lock);
+    } catch (cause) {
+      if (lock || !hasCode(cause, "ENOENT")) {
+        throw cause;
+      }
     }
   });
-export const checkMigrationFiles = (directory: string, lock: SchemaLock) =>
-  migrationFiles(directory).pipe(
-    Effect.flatMap((files) => validateMigrationFiles(directory, files, lock)),
-  );
 
 /** The dialect fields that the baseline needs; `emptyDatabaseSchema` is optional. */
 export interface BaselineDialect {
@@ -145,16 +81,10 @@ export interface BaselineDialect {
 export const readBaseline = (directory: string, dialect: BaselineDialect) =>
   Effect.gen(function* () {
     const path = join(directory, lockName);
+    yield* io(directory, () => checkPublicationStage(directory, { writerLockHeld: false }));
     const source = yield* io(path, () => readOptional(path));
-    const files = yield* migrationFiles(directory);
     if (source === undefined) {
-      if (files.length) {
-        return yield* Effect.fail(
-          new GenerationError({
-            message: `${directory}: numbered migrations exist without a lock; restore the matching baseline before generating`,
-          }),
-        );
-      }
+      yield* checkMigrationFiles(directory);
       const database =
         dialect.emptyDatabaseSchema === undefined
           ? { tables: [] }
@@ -171,73 +101,16 @@ export const readBaseline = (directory: string, dialect: BaselineDialect) =>
     const lock = yield* decodeLock(source, dialect.name).pipe(
       Effect.mapError((error) => new GenerationError({ message: `${path}: ${error.message}` })),
     );
-    yield* validateMigrationFiles(directory, files, lock);
+    yield* checkMigrationFiles(directory, lock);
     if (lock.baseline) {
       yield* io(directory, () => readCompactedBaseline(directory, lock));
       if (lock.baseline.id === lock.lastMigrationId) {
         return lock;
       }
     }
-    const latest = join(directory, migrationFilename(lock.lastMigrationId));
-    yield* io(latest, () => readMigrationFile(latest, lock));
+    yield* io(directory, () => readMigrationFile(directory, pairNames(lock.lastMigrationId), lock));
     return lock;
   });
-
-const publish = async (directory: string, sql: string, lock: SchemaLock) => {
-  const filename = migrationFilename(lock.lastMigrationId);
-  const migrationPath = join(directory, filename);
-  const stageSql = join(directory, `.${filename}.tmp`);
-  const stageLock = join(directory, `.${lockName}.tmp`);
-  let ownSql = false;
-  let ownLock = false;
-  let publishedSql = false;
-  let committed = false;
-  let failure: unknown;
-  try {
-    await writeNew(stageLock, `${JSON.stringify(lock, null, 2)}\n`);
-    ownLock = true;
-    await writeNew(stageSql, sql);
-    ownSql = true;
-    // A hard link publishes complete SQL atomically without replacing an existing file.
-    await link(stageSql, migrationPath);
-    publishedSql = true;
-    await syncDirectory(directory);
-    // This rename is the commit point, after the migration is present and synced.
-    await rename(stageLock, join(directory, lockName));
-    ownLock = false;
-    committed = true;
-  } catch (cause) {
-    failure = cause;
-  }
-  const cleanup: unknown[] = [];
-  for (const path of [
-    ...(!committed && publishedSql ? [migrationPath] : []),
-    ...(ownSql ? [stageSql] : []),
-    ...(ownLock ? [stageLock] : []),
-  ]) {
-    try {
-      await remove(path);
-    } catch (cause) {
-      cleanup.push(cause);
-    }
-  }
-  try {
-    await syncDirectory(directory);
-  } catch (cause) {
-    cleanup.push(cause);
-  }
-  if (failure !== undefined || cleanup.length) {
-    throw new Error(
-      [
-        committed
-          ? "Migration and lock were published, but cleanup failed"
-          : "Generation was not committed",
-        ...(failure === undefined ? [] : [message(failure)]),
-        ...cleanup.map(message),
-      ].join(": "),
-    );
-  }
-};
 
 export interface GenerationResult {
   readonly lockPath?: string;
@@ -302,12 +175,13 @@ export const generateMigration = <Ast, Plan, E extends Error, R, E2 = never, R2 
             before: baseline.database,
             diff,
           },
+          baseline.lastMigrationSha256 ?? "root",
           decisions,
         );
         if (!diff.changes.length) {
           return {} satisfies GenerationResult;
         }
-        if (!rendered.trim()) {
+        if (!rendered.up.trim()) {
           return yield* Effect.fail(
             new GenerationError({
               message: "The dialect returned empty SQL for a nonempty schema diff",
@@ -327,21 +201,27 @@ export const generateMigration = <Ast, Plan, E extends Error, R, E2 = never, R2 
             }),
           );
         }
-        const parent = baseline.lastMigrationSha256 ?? "root";
-        const sql = `-- uncutsql-chain v1 ${parent} ${schemaDigest(after)}\n${rendered}${rendered.endsWith("\n") ? "" : "\n"}`;
         const lock: SchemaLock = {
           ...("baseline" in baseline && { baseline: baseline.baseline }),
           database: after,
           dialect: dialect.name,
-          formatVersion: 2,
+          formatVersion: 3,
           lastMigrationId: id,
-          lastMigrationSha256: hashMigration(sql),
+          lastMigrationSha256: hashMigrationPair(rendered.up, rendered.down),
         };
         // Complete publication/cleanup before releasing the writer lock on interruption.
-        yield* Effect.uninterruptible(io(directory, () => publish(directory, sql, lock)));
+        yield* Effect.uninterruptible(
+          io(directory, () =>
+            publishMigrationPairs(directory, {
+              lock: JSON.stringify(lock, null, 2) + "\n",
+              mode: "generate",
+              pair: { id, ...rendered },
+            }),
+          ),
+        );
         return {
           lockPath: join(directory, lockName),
-          migrationPath: join(directory, migrationFilename(id)),
+          migrationPath: join(directory, pairNames(id).up),
         } satisfies GenerationResult;
       }),
     );
@@ -363,6 +243,7 @@ export const withMigrationDirectoryLock = <A, E, R>(
         return await open(writerPath, "wx");
       } catch (cause) {
         if (hasCode(cause, "EEXIST")) {
+          await checkPublicationStage(directory, { writerLockHeld: false });
           throw new Error(
             "Another command is reading or generating migrations, or was interrupted. Inspect the output and remove this writer lock only when no command is using the directory.",
           );
@@ -370,7 +251,10 @@ export const withMigrationDirectoryLock = <A, E, R>(
         throw cause;
       }
     }),
-    () => use,
+    () =>
+      io(directory, () => checkPublicationStage(directory, { writerLockHeld: true })).pipe(
+        Effect.andThen(use),
+      ),
     (handle) =>
       io(writerPath, async () => {
         try {

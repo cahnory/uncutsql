@@ -1,7 +1,6 @@
 // The execution loop of ADR 0014 Decision 7 ("Execution loop and executor operations"): the
 // PostgreSQL loop, with DuckDB's file lock and the in-process queue in place of the advisory lock.
 // Internal: the entry point wraps these with the executor's signatures.
-import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 
 import { Effect } from "effect";
@@ -51,8 +50,6 @@ interface Step {
 const step = (value: Step): Step => value;
 
 const reservedPrefix = "__uncutsql_";
-
-const digest = (sql: string) => createHash("sha256").update(sql, "utf8").digest("hex");
 
 const fail = (message: string) => Effect.fail(new DuckdbExecutionError({ message }));
 
@@ -203,7 +200,7 @@ export const runMigrations = <V extends Error, RV>(
       );
     }
     const down = direction === "down";
-    const run = migrationRun(direction, migrations, start, digest);
+    const run = migrationRun(direction, migrations, start);
     if (!run) {
       return yield* fail("Invalid migration IDs, SQL or checksums");
     }
@@ -273,9 +270,9 @@ export const runMigrations = <V extends Error, RV>(
                 currentId = next.id;
                 let sql = next.sql;
                 if (down) {
-                  if (!next.down || !("sql" in next.down)) {
+                  if (!("sql" in next.down)) {
                     return yield* fail(
-                      `Cannot roll back migration ${next.id}. ${next.down?.reason ?? "No down SQL is available."}`,
+                      `Cannot roll back migration ${next.id}. ${next.down.reason}`,
                     );
                   }
                   sql = next.down.sql;

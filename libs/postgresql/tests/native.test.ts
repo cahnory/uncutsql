@@ -58,8 +58,10 @@ import { extractTests } from "./native/extract.ts";
 import { migrationTests } from "./native/migrations.ts";
 import {
   externalCluster,
+  leftoverAction,
   nativeServer,
   offReason,
+  orphanedSegments,
   pinnedVersionNum,
   resolveServerConfig,
   serverUnavailable,
@@ -240,6 +242,40 @@ test("configuration: a missing server fails with the underlying error and the re
     },
   );
   assert.match(serverUnavailable(undefined, ["initdb: error"]).message, /initdb: error/);
+});
+
+test("configuration: only unattached segments of this user whose creator exited are orphaned", () => {
+  const listing = [
+    "IPC status from <running system> as of Fri Dec  4 23:23:39 CET 2026",
+    "T     ID     KEY        MODE       OWNER    GROUP NATTCH   CPID   LPID",
+    "Shared Memory:",
+    "m  65536 0x03c6a223 --rw------- postgres   daemon      6    815    815",
+    "m 272498689 0x17735833 --rw------- me    staff      0  40001  40002",
+    "m 310116354 0x1c554bb2 --rw------- me    staff      0  40003  40003",
+    "m 60817412 0x1a9f9fd8 --rw------- me    staff      9  40004  40005",
+    "m 48496645 0x1d1bd752 --rw------- other    staff      0  40006  40006",
+  ].join("\n");
+  // 40003 is a server of a parallel test process, between creating its segment and attaching it.
+  const alive = (pid: number) => pid === 40003;
+  assert.deepEqual(orphanedSegments(listing, "me", alive), ["272498689"]);
+});
+
+test("configuration: leftover clusters are stopped or removed only when their test process is gone", () => {
+  const data = "/tmp/uncutsql-pg-abc/data";
+  const minute = 60 * 1000;
+  const postgres = (parent: number) => ({ command: `postgres -D ${data} -p 5432`, parent });
+  // In use by a live test process, or still initializing: kept.
+  assert.equal(leftoverAction(data, 4000, minute, postgres(3999)), "keep");
+  assert.equal(leftoverAction(data, undefined, minute, undefined), "keep");
+  // Its test process died and pid 1 adopted the server: stopped.
+  assert.equal(leftoverAction(data, 4000, minute, postgres(1)), "stop");
+  // The server is gone, or its pid now runs another program: removed, never stopped.
+  assert.equal(leftoverAction(data, 4000, minute, undefined), "remove");
+  assert.equal(
+    leftoverAction(data, 4000, minute, { command: "/usr/sbin/cfprefsd agent", parent: 1 }),
+    "remove",
+  );
+  assert.equal(leftoverAction(data, undefined, 2 * 60 * minute, undefined), "remove");
 });
 
 // ---------------------------------------------------------------------------

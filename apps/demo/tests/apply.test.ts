@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 
 import { Effect } from "effect";
 
-import { applyGenerated, hashMigration } from "@uncutsql/cli";
+import { applyGenerated, hashMigrationPair } from "@uncutsql/cli";
 import { generateMigration } from "@uncutsql/cli";
 import type { DatabaseSchema, MigrationExecutor } from "@uncutsql/core";
 import type { Dialect } from "@uncutsql/core";
@@ -67,7 +67,7 @@ test("CLI applies generated migrations and stores application history separately
     );
     const first = run(cwd, ["apply", "app.sqlite"]);
     assert.equal(first.status, 0, first.stderr);
-    assert.equal(first.stdout, "Applied 000001.sql.\n");
+    assert.equal(first.stdout, "Applied 000001.up.sql.\n");
     exec(database, "INSERT INTO t VALUES (7, 'Ada')");
     assert.equal(
       run(
@@ -81,9 +81,18 @@ test("CLI applies generated migrations and stores application history separately
     const before = readFileSync(lockPath, "utf8");
     const second = run(cwd, ["apply", "app.sqlite"]);
     assert.equal(second.status, 0, second.stderr);
-    assert.equal(second.stdout, "Applied 000002.sql.\n");
+    assert.equal(second.stdout, "Applied 000002.up.sql.\n");
     assert.deepEqual(rows(database, "SELECT * FROM t"), [{ email: null, id: 7, name: "Ada" }]);
-    assert.equal(rows(database, "SELECT count(*) AS n FROM __uncutsql_migrations")[0]!.n, 2);
+    assert.deepEqual(rows(database, "SELECT id, sha256 FROM __uncutsql_migrations ORDER BY id"), [
+      {
+        id: 1,
+        sha256: hashMigrationPair(
+          readFileSync(join(cwd, "migrations", "000001.up.sql")),
+          readFileSync(join(cwd, "migrations", "000001.down.sql")),
+        ),
+      },
+      { id: 2, sha256: JSON.parse(before).lastMigrationSha256 },
+    ]);
     const noop = run(cwd, ["apply", "app.sqlite"]);
     assert.equal(noop.status, 0, noop.stderr);
     assert.equal(noop.stdout, "Database is up to date.\n");
@@ -122,19 +131,23 @@ test("verify checks applied files while apply reads pending files and checks liv
     assert.equal(run(cwd, ["generate", "-"], "CREATE TABLE t (a)").status, 0);
     assert.equal(run(cwd, ["apply", "app.sqlite"]).status, 0);
     assert.equal(run(cwd, ["generate", "-"], "CREATE TABLE t (a, b)").status, 0);
-    const first = join(cwd, "migrations", "000001.sql");
+    const first = join(cwd, "migrations", "000001.up.sql");
     const original = readFileSync(first, "utf8");
     writeFileSync(first, `${original}\n-- edited`);
     const edited = run(cwd, ["verify"]);
     assert.equal(edited.status, 1);
-    assert.match(edited.stderr, /000002.sql: parent hash/);
+    assert.match(edited.stderr, /000002.up.sql: parent hash/);
     const fresh = run(cwd, ["apply", "fresh.sqlite"]);
     assert.equal(fresh.status, 1);
     assert.equal(existsSync(join(cwd, "fresh.sqlite")), false);
     rmSync(first);
+    assert.match(
+      run(cwd, ["apply", "app.sqlite"]).stderr,
+      /Missing migration half: .*000001\.up\.sql/,
+    );
+    writeFileSync(first, original);
     const incremental = run(cwd, ["apply", "app.sqlite"]);
     assert.equal(incremental.status, 0, incremental.stderr);
-    writeFileSync(first, original);
     assert.equal(run(cwd, ["verify"]).status, 0);
     exec(join(cwd, "app.sqlite"), "ALTER TABLE t ADD COLUMN unexpected TEXT");
     const drift = run(cwd, ["apply", "app.sqlite"]);
@@ -154,13 +167,16 @@ test("apply checks a database checkpoint even when there are no pending files", 
   try {
     assert.equal(run(cwd, ["generate", "-"], "CREATE TABLE t (a)").status, 0);
     assert.equal(run(cwd, ["apply", "db"]).status, 0);
-    const path = join(cwd, "migrations", "000001.sql");
+    const path = join(cwd, "migrations", "000001.up.sql");
     const lockPath = join(cwd, "migrations", "uncutsql.lock.json");
     const lock = JSON.parse(readFileSync(lockPath, "utf8"));
     writeFileSync(lockPath, JSON.stringify({ ...lock, database: { tables: [] } }));
     assert.match(run(cwd, ["verify"]).stderr, /schema snapshot/);
+    const up = readFileSync(path);
     rmSync(path);
     writeFileSync(lockPath, JSON.stringify(lock));
+    assert.match(run(cwd, ["apply", "db"]).stderr, /Missing migration half/);
+    writeFileSync(path, up);
     const noop = run(cwd, ["apply", "db"]);
     assert.equal(noop.status, 0, noop.stderr);
     assert.match(noop.stdout, /up to date/);
@@ -186,7 +202,7 @@ test("CLI validates history and usage before opening a target database", () => {
     assert.equal(missing.status, 1);
     assert.equal(existsSync(join(cwd, "new.sqlite")), false);
     assert.equal(run(cwd, ["generate", "-", "out"], "CREATE TABLE t (id)").status, 0);
-    writeFileSync(join(cwd, "out", "000001.sql"), "edited");
+    writeFileSync(join(cwd, "out", "000001.up.sql"), "edited");
     const changed = run(cwd, ["apply", "new.sqlite", "out"]);
     assert.equal(changed.status, 1);
     assert.match(changed.stderr, /migration hash/);
@@ -311,13 +327,13 @@ test("down guards data, restores one applied snapshot and allows reapplication",
       { id: 2 },
     ]);
     exec(database, "UPDATE t SET email=NULL");
-    assert.match(command(down), /Rolled back 000002.sql/);
+    assert.match(command(down), /Rolled back 000002.down.sql/);
     assert.deepEqual(rows(database, "SELECT * FROM t"), [{ id: 4 }]);
     assert.match(run(cwd, down).stderr, /contains data/);
     exec(database, "DELETE FROM t");
-    assert.match(command(down), /Rolled back 000001.sql/);
+    assert.match(command(down), /Rolled back 000001.down.sql/);
     assert.equal(command(down), "No applied migrations.\n");
-    assert.match(command(["up", database]), /Applied 000001.sql, 000002.sql, 000003.sql/);
+    assert.match(command(["up", database]), /Applied 000001.up.sql, 000002.up.sql, 000003.up.sql/);
   } finally {
     rmSync(cwd, { recursive: true });
   }
@@ -327,7 +343,7 @@ test("unlinked migrations are rejected and irreversible migrations retain their 
   const cwd = directory();
   const db = join(cwd, "db.sqlite");
   try {
-    const path = join(cwd, "migrations", "000001.sql");
+    const path = join(cwd, "migrations", "000001.up.sql");
     const lock = join(cwd, "migrations", "uncutsql.lock.json");
     const oldSql = "BEGIN;\nCREATE TABLE t (id INTEGER);\nCOMMIT;\n";
     assert.equal(run(cwd, ["generate", "-"], "CREATE TABLE t (id INTEGER)").status, 0);
@@ -338,7 +354,10 @@ test("unlinked migrations are rejected and irreversible migrations retain their 
       lock,
       JSON.stringify({
         ...JSON.parse(readFileSync(lock, "utf8")),
-        lastMigrationSha256: hashMigration(oldSql),
+        lastMigrationSha256: hashMigrationPair(
+          oldSql,
+          readFileSync(join(cwd, "migrations", "000001.down.sql")),
+        ),
       }),
     );
     const up = run(cwd, ["up", db]);
@@ -378,21 +397,21 @@ test("compact confirms deletion, preserves checkpoints and supports later compac
     ok(["apply", "existing"]);
     exec(join(cwd, "existing"), "INSERT INTO t VALUES(1,2)");
     ok(["generate", "-"], "CREATE TABLE t(a,b,c)");
-    const suffix = readFileSync(join(migrations, "000003.sql"));
+    const suffix = readFileSync(join(migrations, "000003.up.sql"));
     for (const input of ["n\n", "\n", ""]) {
       const preview = ok(["compact", "2"], input);
       assert.match(preview.stdout, /cancelled/);
-      assert.match(preview.stderr, /Delete +migrations[/\\]000001.sql/);
-      assert.match(preview.stderr, /Delete +migrations[/\\]000002.sql/);
-      assert.match(preview.stderr, /Create +migrations[/\\]baseline-000002.sql/);
-      assert.doesNotMatch(preview.stderr, /000003.sql/);
-      assert.ok(existsSync(join(migrations, "000001.sql")));
+      assert.match(preview.stderr, /Delete +migrations[/\\]000001.up.sql/);
+      assert.match(preview.stderr, /Delete +migrations[/\\]000002.up.sql/);
+      assert.match(preview.stderr, /Create +migrations[/\\]baseline-000002.up.sql/);
+      assert.doesNotMatch(preview.stderr, /000003.up.sql/);
+      assert.ok(existsSync(join(migrations, "000001.up.sql")));
     }
     ok(["compact", "2"], "yes\n");
-    for (const file of ["000001.sql", "000002.sql"]) {
+    for (const file of ["000001.up.sql", "000001.down.sql", "000002.up.sql", "000002.down.sql"]) {
       assert.ok(!existsSync(join(migrations, file)));
     }
-    assert.deepEqual(readFileSync(join(migrations, "000003.sql")), suffix);
+    assert.deepEqual(readFileSync(join(migrations, "000003.up.sql")), suffix);
     ok(["verify"]);
     assert.match(run(cwd, ["up", "behind"]).stderr, /pre-compaction/);
     ok(["up", "existing"]);
@@ -406,10 +425,10 @@ test("compact confirms deletion, preserves checkpoints and supports later compac
     assert.match(run(cwd, ["down", "fresh"]).stderr, /compacted baseline/);
     ok(["up", "fresh"]);
     const preview = ok(["compact", "3"], "n\n");
-    assert.match(preview.stderr, /Delete +migrations[/\\]baseline-000002.sql/);
-    assert.doesNotMatch(preview.stderr, /Delete +migrations[/\\]000002.sql/);
+    assert.match(preview.stderr, /Delete +migrations[/\\]baseline-000002.up.sql/);
+    assert.doesNotMatch(preview.stderr, /Delete +migrations[/\\]000002.up.sql/);
     ok(["compact", "3", "--yes"]);
-    assert.ok(!existsSync(join(migrations, "baseline-000002.sql")));
+    assert.ok(!existsSync(join(migrations, "baseline-000002.up.sql")));
     ok(["up", "fresh2"]);
     ok(["generate", "-"], "CREATE TABLE t(a,b,c,d)");
     ok(["verify"]);

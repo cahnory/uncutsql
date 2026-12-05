@@ -57,14 +57,14 @@ test(
         (await rows("SELECT id FROM `__uncutsql_migrations` ORDER BY id")).map((row) => row["id"]);
       try {
         ok(["generate", "-"], table(""));
-        assert.equal(ok(["apply", target]), "Applied 000001.sql.\n");
+        assert.equal(ok(["apply", target]), "Applied 000001.up.sql.\n");
         await client.query("INSERT INTO t VALUES (7, 'Ada')");
 
         ok(["generate", "-"], table(" UNIQUE, email VARCHAR(100)"));
         const lockPath = join(cwd, "migrations", "uncutsql.lock.json");
         const lock = readFileSync(lockPath, "utf8");
         assert.equal(JSON.parse(lock).dialect, "mariadb");
-        assert.equal(ok(["apply", target]), "Applied 000002.sql.\n");
+        assert.equal(ok(["apply", target]), "Applied 000002.up.sql.\n");
         assert.deepEqual(await rows("SELECT * FROM t"), [{ email: null, id: 7, name: "Ada" }]);
         assert.deepEqual(await history(), [1, 2]);
         assert.equal(ok(["apply", target]), "Database is up to date.\n");
@@ -78,13 +78,13 @@ test(
         assert.match(drift.stderr, /last applied snapshot/);
         assert.deepEqual(await history(), [1, 2]);
         await client.query("ALTER TABLE t DROP COLUMN unexpected");
-        assert.equal(ok(["apply", target]), "Applied 000003.sql.\n");
+        assert.equal(ok(["apply", target]), "Applied 000003.up.sql.\n");
         assert.deepEqual(await history(), [1, 2, 3]);
 
-        assert.match(ok(["down", target]), /Rolled back 000003.sql/);
+        assert.match(ok(["down", target]), /Rolled back 000003.down.sql/);
         assert.deepEqual(await history(), [1, 2]);
         assert.deepEqual(await rows("SELECT * FROM t"), [{ email: null, id: 7, name: "Ada" }]);
-        assert.match(ok(["up", target]), /Applied 000003.sql/);
+        assert.match(ok(["up", target]), /Applied 000003.up.sql/);
 
         // Partial failure: a new table, then a UNIQUE key over seeded duplicates. MariaDB commits
         // each DDL statement, so apply stops at the key and resumes there once the data is fixed.
@@ -104,7 +104,7 @@ test(
         assert.match(stopped.stderr, /Fix the cause, then run apply again to resume/);
         assert.deepEqual(await history(), [1, 2, 3]);
         await client.query("UPDATE t SET email = 'y' WHERE id = 9");
-        assert.equal(ok(["apply", target]), "Applied 000004.sql.\n");
+        assert.equal(ok(["apply", target]), "Applied 000004.up.sql.\n");
         assert.deepEqual(await history(), [1, 2, 3, 4]);
         assert.equal(ok(["apply", target]), "Database is up to date.\n");
 

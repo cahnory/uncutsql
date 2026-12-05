@@ -3,6 +3,8 @@ import { test } from "node:test";
 
 import { Effect } from "effect";
 
+import { migrationSource } from "@uncutsql/conformance";
+
 import { catalogFingerprint } from "../src/catalog.ts";
 import type { PostgresSession } from "../src/connection.ts";
 import { emptyFingerprint, emptySchema, readHistory, recordMigration } from "../src/history.ts";
@@ -76,7 +78,12 @@ test("a history row takes the baseline checkpoint and the given server version",
       return { rows: [] };
     },
   };
-  const migration = { baselineCheckpoint: "b".repeat(64), id: 3, sha256: "a".repeat(64), sql: "" };
+  const migration = migrationSource({
+    baselineCheckpoint: "b".repeat(64),
+    down: { reason: "Compacted baseline." },
+    id: 3,
+    up: "SELECT 1;",
+  });
   await Effect.runPromise(
     recordMigration(session, migration, emptySchema, emptyFingerprint, 180099),
   );

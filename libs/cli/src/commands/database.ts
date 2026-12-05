@@ -8,7 +8,7 @@ import { adoptGenerated, applyGenerated } from "../apply.ts";
 import { compactGenerated } from "../compact.ts";
 import { resolveConfig, UsageError } from "../config.ts";
 import { writeExtractedSchema } from "../extract.ts";
-import { baselineFilename, migrationFilename } from "../lock.ts";
+import { baselinePairNames, pairNames } from "../migration-pair.ts";
 import { loadDriver } from "../plugins.ts";
 import { confirmCompaction } from "../prompts/compact.ts";
 import { reportCommand } from "../prompts/conversation.ts";
@@ -65,11 +65,11 @@ const execute =
         return yield* Console.log(
           result.rolledBackId === undefined
             ? "No applied migrations."
-            : `Rolled back ${migrationFilename(result.rolledBackId)}.`,
+            : `Rolled back ${pairNames(result.rolledBackId).down}.`,
         );
       }
       const files = result.appliedIds.map((id) =>
-        id === result.baselineId ? baselineFilename(id) : migrationFilename(id),
+        id === result.baselineId ? baselinePairNames(id).up : pairNames(id).up,
       );
       yield* Console.log(files.length ? `Applied ${files.join(", ")}.` : "Database is up to date.");
     });

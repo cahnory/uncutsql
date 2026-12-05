@@ -1,12 +1,12 @@
 // The REST transport of d1:// targets (ADR 0016 Decision 4) against a recorded fake fetch: request
 // shape, the executor end to end, error mapping with remedies, and the token kept out of messages.
 import assert from "node:assert/strict";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 
 import { Effect } from "effect";
 
-import { migrationConformance } from "@uncutsql/conformance";
+import { migrationConformance, migrationSource } from "@uncutsql/conformance";
 import { diffDatabases, planDatabaseMigration } from "@uncutsql/core";
 import type { DatabaseSchema, MigrationSource } from "@uncutsql/core";
 import { dialect } from "@uncutsql/d1";
@@ -222,13 +222,18 @@ migrationConformance("D1 over the REST transport", {
 const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect);
 const model = (sql: string) =>
   Effect.flatMap(dialect.parse(sql), (statements) => dialect.toDatabaseSchema(statements));
-const source = async (id: number, before: string, after: string): Promise<MigrationSource> => {
+const source = async (
+  id: number,
+  before: string,
+  after: string,
+  down: string,
+): Promise<MigrationSource> => {
   const previous = await run(model(before));
   const next = await run(model(after));
   const plan = planDatabaseMigration(await run(diffDatabases(previous, next)));
   const lowered = await run(dialect.lowerMigration(plan, previous, next));
-  const sql = `-- uncutsql-up\n${await run(dialect.encodeMigration(lowered))}`;
-  return { id, sha256: createHash("sha256").update(sql, "utf8").digest("hex"), sql };
+  const up = `-- uncutsql-chain v1 root ${"a".repeat(64)}\n${await run(dialect.encodeMigration(lowered))}`;
+  return migrationSource({ down, id, up });
 };
 const verify = (actual: DatabaseSchema, expected: DatabaseSchema) =>
   Effect.flatMap(diffDatabases(expected, actual), (diff) =>
@@ -237,7 +242,7 @@ const verify = (actual: DatabaseSchema, expected: DatabaseSchema) =>
 
 test("the executor applies, checkpoints and extracts a d1:// target through the REST API", async () => {
   const schema = "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT NOT NULL);";
-  const first = await source(1, "", schema);
+  const first = await source(1, "", schema, "DROP TABLE t;");
   const desired = await run(model(schema));
   const where = `d1://account/${randomUUID()}`;
   assert.deepEqual(await run(remote.apply(where, [first], desired, verify)), {
@@ -257,7 +262,7 @@ test("the executor applies, checkpoints and extracts a d1:// target through the 
 });
 
 test("a migration refused by D1 over REST names the migration, D1's message and a remedy", async () => {
-  const first = await source(1, "", "CREATE TABLE t (id INTEGER PRIMARY KEY);");
+  const first = await source(1, "", "CREATE TABLE t (id INTEGER PRIMARY KEY);", "DROP TABLE t;");
   const refusing: RemoteFetch = async (url, init) =>
     /apply_guard/.test(init.body)
       ? respond(400, {

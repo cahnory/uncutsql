@@ -39,7 +39,9 @@ test("splits at semicolons outside strings, identifiers and comments", () => {
   assert.deepEqual(split("DO 1 --;\nDO 2"), ["DO 1 --", "DO 2"]);
   assert.deepEqual(split("DO 1--x;DO 2"), ["DO 1--x", "DO 2"]);
   // The CLI's header lines are trivia, and empty statements are skipped.
-  assert.deepEqual(split("-- uncutsql-up\n;;CREATE DATABASE a;\n"), ["CREATE DATABASE a"]);
+  const up = `-- uncutsql-chain v1 root ${"a".repeat(64)}\n;;CREATE DATABASE a;\n`;
+  assert.deepEqual(split(up), ["CREATE DATABASE a"]);
+  assert.deepEqual(split("DROP DATABASE a;"), ["DROP DATABASE a"]);
 });
 
 test("refuses double quotes, version comments, optimizer hints and unterminated tokens", () => {

@@ -42,7 +42,7 @@ test("CLI requires reviewable decisions, persists them, and applies renamed data
     const unresolved = run(cwd, ["generate", "-"], after);
     assert.equal(unresolved.status, 1);
     assert.match(unresolved.stderr, /Unresolved migration decisions/);
-    assert.equal(existsSync(join(cwd, "migrations", "000002.sql")), false);
+    assert.equal(existsSync(join(cwd, "migrations", "000002.up.sql")), false);
     const prepared = run(cwd, ["generate", "-", "--write-decisions"], after);
     assert.equal(prepared.status, 0, prepared.stderr);
     const pending = JSON.parse(readFileSync(decisions, "utf8")) as MigrationDecisions & {
@@ -68,7 +68,7 @@ test("CLI requires reviewable decisions, persists them, and applies renamed data
     );
     const generated = run(cwd, ["generate", "-"], after);
     assert.equal(generated.status, 0, generated.stderr);
-    const sql = readFileSync(join(cwd, "migrations", "000002.sql"), "utf8");
+    const sql = readFileSync(join(cwd, "migrations", "000002.up.sql"), "utf8");
     assert.match(sql, /uncutsql-decisions:/);
     assert.match(sql, /"action":"rename"/);
     const applied = run(cwd, ["apply", dbPath]);
@@ -329,7 +329,7 @@ test("merge refreshes a changed review and rewrite resets its answers", () => {
       },
     );
     assert.deepEqual(review.decisions.find((item) => item.column === "a")!.candidates, ["x", "z"]);
-    assert.equal(existsSync(join(cwd, "migrations/000002.sql")), false);
+    assert.equal(existsSync(join(cwd, "migrations/000002.up.sql")), false);
     assert.match(generate(next, "--decisions", "review.json").stderr, /Unresolved decision/);
     const reset = generate(next, "--rewrite-decisions=review.json");
     assert.equal(reset.status, 0, reset.stderr);
@@ -446,11 +446,11 @@ test("interactive generation reviews table and column choices in memory", () => 
       const cancelled = run(cwd, args, input);
       assert.equal(cancelled.status, 1, cancelled.stderr);
       assert.match(cancelled.stderr, /cancelled/);
-      assert.equal(existsSync(join(cwd, "migrations/000002.sql")), false);
+      assert.equal(existsSync(join(cwd, "migrations/000002.up.sql")), false);
     }
     const reviewed = run(cwd, args, "invalid\n3\n3\n1\n");
     assert.equal(reviewed.status, 0, reviewed.stderr);
-    const sql = readFileSync(join(cwd, "migrations/000002.sql"), "utf8");
+    const sql = readFileSync(join(cwd, "migrations/000002.up.sql"), "utf8");
     assert.match(sql, /"action":"rename","target":"members"/);
     assert.match(sql, /"action":"rename","target":"name"/);
     assert.match(sql, /"action":"drop_if_empty"/);

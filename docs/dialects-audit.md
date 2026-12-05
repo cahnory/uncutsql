@@ -350,8 +350,8 @@ This section maps how a dialect connects to core, the CLI, drivers, code generat
 
 Other fixed conventions that do not depend on the dialect:
 
-- The schema file suffix `.uncut.sql` (`schemaFiles`, `libs/cli/src/schema-files.ts:10`; `schema-input.ts:59`; `extract.ts:14`; `init.ts:44`; `codegen-output.ts:213`). Migration files are named `NNNNNN.sql` (`migrationFilename`, `lock.ts:21`).
-- The CLI wraps dialect output in `--` line comments. These are `-- uncutsql-decisions:` (`workflow.ts:85`), `-- uncutsql-down v1`, `-- | ` and `-- uncutsql-up` (`workflow.ts:103-126`). `lock.ts:153-161` parses them back. This assumes every target accepts `--` line comments.
+- The schema file suffix `.uncut.sql` (`schemaFiles`, `libs/cli/src/schema-files.ts:10`; `schema-input.ts:59`; `extract.ts:14`; `init.ts:44`; `codegen-output.ts:213`). Migration files were named `NNNNNN.sql` (`migrationFilename`, `lock.ts:21`); they are now `NNNNNN.up.sql` and `NNNNNN.down.sql` ([ADR 0041](adr/0041-up-down-migration-files.md)).
+- The CLI wraps dialect output in `--` line comments: `-- uncutsql-chain v1` and `-- uncutsql-decisions:` at the top of the up file, and the one-line `-- uncutsql-down unavailable: <reason>` down file (`unavailableDown`, `libs/cli/src/migration-pair.ts`). Since [ADR 0041](adr/0041-up-down-migration-files.md) the down SQL is a separate file with no CLI comments. This assumes every target accepts `--` line comments.
 
 ### 3. The `libs/sqlite-driver` boundary
 

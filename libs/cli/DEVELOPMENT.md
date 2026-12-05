@@ -16,6 +16,15 @@ Unit tests use fixture adapters; `tests/verify.test.ts` loads the SQLite and Pos
 dialects from their source. SQLite end-to-end tests live in `apps/demo`, whose manifest
 explicitly declares its selected dialect and driver.
 
+## Staged migration publication
+
+`publishMigrationPairs` expects the caller to hold the destination writer lock.
+Call `checkPublicationStage` before reading the lock or listing migrations. A retained
+stage requires manual recovery. See [ADR 0041](../../docs/adr/0041-up-down-migration-files.md#publication-and-interruption).
+`generate` calls `publishMigrationPairs`; `rebase` and `compact` call
+`publishMigrationPairsOrReport`, which adds the recovery instructions to a failure that keeps the
+stage. Tests: `tests/publication.test.ts`, `tests/compact.test.ts`, `tests/rebase.test.ts`.
+
 ## Static replay in `verify`
 
 `verifyGenerated(directory, dialect, schema?)` implements
@@ -53,8 +62,7 @@ instead of the count. `uncutsql verify` requires a dialect.
   entry per object. `{}` means nothing is relied on.
 - `onExternalUse` reports only on success, so a failing replay is run again up to the file before
   the first failing one. That file and every later one get every lock external.
-- Nothing is derived without lock externals, with nothing pending, or for a down section without
-  SQL. A dialect without `supportsExternals` gets every lock external, with a warning.
+- Nothing is derived without lock externals, with nothing pending, or for an unavailable down file. A dialect without `supportsExternals` gets every lock external, with a warning.
 
 **Breaking changes:** `apply`, `up` and `down` require a dialect when the lock has externals; API
 callers pass `options.dialect`.
@@ -90,10 +98,9 @@ callers pass `options.dialect`.
 - When the target is a prefix of the branch, or the branch has no own migration, a failed final
   check makes no decision; a prefix target makes no parse decision either.
 - Copied files are written from their strictly decoded text, so their bytes do not change.
-  Files already identical in the directory are not rewritten. Without own migrations the target
-  lock's text is written as is.
-- `publish` stages every file and the lock, renames the files, removes other numbered files and
-  renames the lock last.
+  Pairs already identical in the directory are not rewritten; a pair with one changed file is
+  published whole. Without own migrations the target lock's text is written as is.
+- Publication is the `rebase` mode of [staged publication](#staged-migration-publication).
 - `RebaseResult.lockPath` is absent when the target is a prefix of the branch. `edited` lists the
   migrations that decisions changed, `kept` the others.
 
@@ -131,7 +138,7 @@ for the answers a merge keeps (same id; a `retarget` only while the code is `Und
   lowering accepts the normal forms of every dialect's schema fixtures and equivalence and
   difference pairs that it accepts raw (SQLite, PostgreSQL, MySQL, MariaDB, DuckDB; D1 and libSQL
   use SQLite's). The MySQL and MariaDB conformance tests keep the schema fixtures writable.
-- An edited migration's down section or unavailable line is replaced (ADR 0037 Decision 3 item 5),
+- An edited migration's down file records why rollback is unavailable (ADR 0037 Decision 3 item 5),
   with statement numbers of the original file. Skipping every statement leaves a migration without
   statements.
 - `writeDecisions` and `decisionDocument` (`decision-file.ts`) take the document's merge function,
@@ -430,22 +437,14 @@ The generated `uncutsql.lock.json` is managed by the CLI and has no editor schem
 
 ## Migration file headers
 
-The CLI writes header lines at the top of each migration file and reads them back. Every line
-starts with `-- ` (two hyphens and a space). The CLI is the only writer and reader, except that
-the SQLite driver's compaction header is also read back by the CLI.
+Each migration has a numbered `.up.sql` and `.down.sql` file. Compacted pairs use the
+`baseline-` prefix. The up file begins with `-- uncutsql-chain v1 <parent> <schema-sha256>`,
+followed by the optional `-- uncutsql-decisions: <JSON>` line and the encoded up SQL.
+The down file contains the dialect's exact output or one `-- uncutsql-down unavailable: <reason>` line ending in LF.
 
-- `-- uncutsql-chain v1 <parent> <schema-sha256>`: the chain header. `<parent>` is `root` or the
-  checksum of the previous migration; `<schema-sha256>` is the digest of the resulting schema.
-- `-- uncutsql-decisions: <JSON>`: the validated decision answers, on one line.
-- `-- uncutsql-down unavailable: <reason>`: the migration has no down body. The reason is on one
-  line, and the up SQL follows.
-- `-- uncutsql-down v1`: starts the down body. Each of its lines is prefixed with `-- | `.
-- `-- uncutsql-up`: ends the down body; the up SQL follows.
-- `-- | <line>`: one line of the down body.
-
-**Engine requirement.** The executed `MigrationSource.sql` includes these lines. The target engine
-must treat `--` to the end of the line as a comment, and its driver must skip them. The required
-space after `--` is what MySQL and MariaDB need for this comment style.
+Lock format 3 records the core pair digest in `lastMigrationSha256`. The same digest links the
+next up header and the database history. A baseline records its own pair digest in `baseline.sha256`
+and retains the original tip's pair digest in `baseline.checkpoint`.
 
 ## Roadmap
 

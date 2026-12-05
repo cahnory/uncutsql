@@ -242,7 +242,7 @@ test("rebase decisions schema agrees with the decoder", () => {
   const document = (code: string, resolution: object) => ({
     $schema: "./rebase.schema.json",
     decisions: [
-      { code, id: "abc/1", message: "m", migration: "000002.sql", resolution, statement: 1 },
+      { code, id: "abc/1", message: "m", migration: "000002.up.sql", resolution, statement: 1 },
     ],
     onto: "def",
     version: 1,
@@ -255,7 +255,7 @@ test("rebase decisions schema agrees with the decoder", () => {
     ["UndeclaredColumn", { action: "skip", target: "y" }, false],
     ["UndeclaredColumn", { action: "regenerate" }, true],
     ["DuplicateTable", { action: "regenerate" }, true],
-    ["UndeclaredColumn", { action: "regenerate", from: "000002.sql" }, false],
+    ["UndeclaredColumn", { action: "regenerate", from: "000002.up.sql" }, false],
   ] as const) {
     const value = document(code, resolution);
     assert.equal(validate(value), valid, JSON.stringify(resolution));
@@ -267,7 +267,7 @@ test("rebase decisions schema agrees with the decoder", () => {
   }
   assert.equal(validate(document("DuplicateTable", { action: "retarget", target: "y" })), false);
 
-  const from = "000002.sql";
+  const from = "000002.up.sql";
   const parse = { code: "ParseError", id: "abc/parse", message: "m", migration: from };
   const final = { code: "FinalCheck", id: "final", message: "m" };
   for (const [decision, resolution, valid] of [

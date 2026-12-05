@@ -2,11 +2,11 @@
 // for generated migration files equals the model the driver reads back after running them on an
 // in-memory database. `adopt` replays a prefix in `:memory:` and hands its tip to `verifySchema`.
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { test } from "node:test";
 
 import { Effect } from "effect";
 
+import { migrationSource } from "@uncutsql/conformance";
 import {
   diffStructures,
   planDatabaseMigration,
@@ -42,11 +42,19 @@ const generate = (before: DatabaseSchema, after: DatabaseSchema, answer: Answer 
   });
 
 const sources = (scripts: readonly string[]): MigrationSource[] =>
-  scripts.map((sql, index) => ({
-    id: index + 1,
-    sha256: createHash("sha256").update(sql, "utf8").digest("hex"),
-    sql,
-  }));
+  scripts.map((up, index) =>
+    migrationSource({ down: { reason: "fixture has no rollback SQL" }, id: index + 1, up }),
+  );
+
+test("adopt validates the entire prefix before replay", async () => {
+  const [first, second] = sources(["INSERT INTO missing VALUES (1);", "CREATE TABLE t (id INT);"]);
+  const adopt = (prefix: readonly MigrationSource[]) =>
+    Effect.runPromise(Effect.flip(executor.adopt!("unused", prefix, () => Effect.void)));
+
+  assert.match((await adopt([first!])).message, /^Replay migration 1:/);
+  const error = await adopt([first!, { ...second!, sha256: "0".repeat(64) }]);
+  assert.equal(error.message, "Invalid migration IDs, SQL or checksums");
+});
 
 /** The model the driver reads back after running the files in memory. */
 const native = (scripts: readonly string[]) =>

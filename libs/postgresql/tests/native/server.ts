@@ -1,11 +1,13 @@
-// Native PostgreSQL server for tests only (ADR 0003, Decision 6). One embedded PostgreSQL 18.7
-// cluster per test process, listening only on a Unix socket in a fresh temporary directory, and a
-// fresh database created from template0 for every check. `src/` never imports this file, `pg` or
-// `embedded-postgres`.
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+// Native PostgreSQL server for tests only (ADR 0003, Decision 6, as amended). One embedded
+// PostgreSQL 18.7 cluster per test process, or per test run with `globalSetup`, listening only on a
+// Unix socket in a fresh temporary directory, and a fresh database created from template0 for every
+// check. `src/` never imports this file, `pg` or `embedded-postgres`.
+import { execFile } from "node:child_process";
+import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
+import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { after } from "node:test";
+import { promisify } from "node:util";
 
 import pg from "pg";
 
@@ -91,6 +93,143 @@ const loadEmbedded: EmbeddedLoader = async () => (await import("embedded-postgre
 /** The socket port: with `listen_addresses = ''` it only names the socket file. */
 const socketPort = 5432;
 
+const run = promisify(execFile);
+
+const processAlive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    // EPERM: the process exists but belongs to another user.
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+};
+
+/**
+ * The ids of the System V shared memory segments in `listing` (the output of macOS `ipcs -mop`:
+ * T ID KEY MODE OWNER GROUP NATTCH CPID LPID) that belong to `owner`, have no process attached and
+ * whose creator has exited. A segment still being set up has its creator alive, so a cluster
+ * starting in a parallel test process is never touched.
+ */
+export const orphanedSegments = (
+  listing: string,
+  owner: string,
+  alive: (pid: number) => boolean = processAlive,
+): string[] =>
+  listing.split("\n").flatMap((line) => {
+    const [type, id, , , segmentOwner, , attached, creator] = line.trim().split(/\s+/);
+    return type === "m" &&
+      id !== undefined &&
+      segmentOwner === owner &&
+      attached === "0" &&
+      creator !== undefined &&
+      /^\d+$/.test(creator) &&
+      !alive(Number(creator))
+      ? [id]
+      : [];
+  });
+
+/**
+ * Removes the shared memory segments left by PostgreSQL servers that were killed instead of stopped
+ * (a test process killed on a timeout, for instance). macOS allows 32 segments by default, so a few
+ * leftovers make every later server fail with `shmget: No space left on device`. Best effort: macOS
+ * only (Linux allows thousands), and a failure leaves the start to report its own error.
+ */
+const removeOrphanedSegments = async (): Promise<void> => {
+  if (process.platform !== "darwin") {
+    return;
+  }
+  try {
+    const { stdout } = await run("ipcs", ["-mop"]);
+    const ids = orphanedSegments(stdout, userInfo().username);
+    if (ids.length > 0) {
+      await run(
+        "ipcrm",
+        ids.flatMap((id) => ["-m", id]),
+      );
+    }
+  } catch {
+    // Another process may have removed one first; the start reports any remaining shortage.
+  }
+};
+
+/** The prefix of the cluster directories under `os.tmpdir()`. */
+const directoryPrefix = "uncutsql-pg-";
+
+/** How long a directory without a running server may be initializing before it counts as left over. */
+const initializingMs = 60 * 60 * 1000;
+
+/** A process as `ps` shows it. */
+export interface ProcessInfo {
+  readonly command: string;
+  readonly parent: number;
+}
+
+/**
+ * What to do with a cluster directory found under `os.tmpdir()`, from the pid in its
+ * `postmaster.pid` (undefined when there is none) and that process (undefined when it has exited):
+ * `stop` a server whose test process died (it was adopted by pid 1), `remove` a directory whose server
+ * is gone, or `keep` one in use or still initializing. A pid now used by another program counts as
+ * gone, so only a server of this directory is ever stopped.
+ */
+export const leftoverAction = (
+  dataDirectory: string,
+  pid: number | undefined,
+  ageMs: number,
+  server: ProcessInfo | undefined,
+): "keep" | "remove" | "stop" => {
+  if (pid === undefined) {
+    return ageMs > initializingMs ? "remove" : "keep";
+  }
+  if (server === undefined || !server.command.includes(dataDirectory)) {
+    return "remove";
+  }
+  return server.parent === 1 ? "stop" : "keep";
+};
+
+const processInfo = async (pid: number): Promise<ProcessInfo | undefined> => {
+  try {
+    const { stdout } = await run("ps", ["-o", "ppid=,command=", "-p", String(pid)]);
+    const match = /^\s*(\d+)\s+(.*)$/s.exec(stdout.trimEnd());
+    return match ? { command: match[2]!, parent: Number(match[1]) } : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * Cleans up after test processes that were killed before stopping their cluster: stops their
+ * servers that still run (a fast shutdown, which frees their shared memory), and removes the
+ * directories whose server is gone. Best effort, like `removeOrphanedSegments`.
+ */
+const removeLeftoverClusters = async (): Promise<void> => {
+  if (process.platform === "win32") {
+    return;
+  }
+  const entries = await readdir(tmpdir()).catch(() => []);
+  for (const entry of entries.filter((name) => name.startsWith(directoryPrefix))) {
+    const directory = join(tmpdir(), entry);
+    const dataDirectory = join(directory, "data");
+    try {
+      const pidLine = await readFile(join(dataDirectory, "postmaster.pid"), "utf8").then(
+        (text) => text.split("\n")[0]!.trim(),
+        () => undefined,
+      );
+      const pid = pidLine !== undefined && /^\d+$/.test(pidLine) ? Number(pidLine) : undefined;
+      const ageMs = Date.now() - (await stat(directory)).mtimeMs;
+      const server = pid === undefined ? undefined : await processInfo(pid);
+      const action = leftoverAction(dataDirectory, pid, ageMs, server);
+      if (action === "stop") {
+        process.kill(pid!, "SIGINT");
+      } else if (action === "remove") {
+        await rm(directory, { force: true, recursive: true });
+      }
+    } catch {
+      // Removed or stopped by a parallel test process meanwhile.
+    }
+  }
+};
+
 /**
  * Initializes a cluster (UTF-8, `C` locale, trust authentication) in a fresh directory under
  * `os.tmpdir()` and starts it on a Unix socket in that directory only. A failure removes the
@@ -98,7 +237,9 @@ const socketPort = 5432;
  */
 export const startEmbedded = async (load: EmbeddedLoader = loadEmbedded): Promise<Cluster> => {
   const started = performance.now();
-  const directory = await mkdtemp(join(tmpdir(), "uncutsql-pg-"));
+  await removeLeftoverClusters();
+  await removeOrphanedSegments();
+  const directory = await mkdtemp(join(tmpdir(), directoryPrefix));
   const log: string[] = [];
   const record = (message: unknown) => {
     log.push(...String(message).trimEnd().split("\n"));
@@ -161,6 +302,29 @@ export const externalCluster = (url: string): Cluster => {
     stop: async () => {},
     url: databaseUrl,
   };
+};
+
+let shared: Cluster | undefined;
+
+/**
+ * `--test-global-setup` of a package whose test files use the native server: starts one embedded
+ * cluster for the whole test run and hands it to every test process as `UNCUTSQL_POSTGRES_URL`,
+ * so the number of servers does not grow with the number of test files run in parallel. Each check
+ * still gets its own database. Does nothing when the tests are off or use an external server. A
+ * server that cannot start fails the run here, before any test, with `serverUnavailable`.
+ */
+export const globalSetup = async (): Promise<void> => {
+  if (resolveServerConfig(process.env).kind !== "embedded") {
+    return;
+  }
+  shared = await startEmbedded();
+  process.env["UNCUTSQL_POSTGRES_URL"] = shared.url(shared.adminDatabase);
+};
+
+/** Stops the cluster of `globalSetup`, once every test process has ended. */
+export const globalTeardown = async (): Promise<void> => {
+  await shared?.stop();
+  shared = undefined;
 };
 
 /** The native server of a test file. */

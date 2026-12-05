@@ -67,7 +67,7 @@ test(
         );
       try {
         ok(["generate", "-"], "CREATE TABLE t (id integer PRIMARY KEY, name text);");
-        assert.equal(ok(["apply", url]), "Applied 000001.sql.\n");
+        assert.equal(ok(["apply", url]), "Applied 000001.up.sql.\n");
         await client.query("INSERT INTO t VALUES (7, 'Ada')");
 
         ok(
@@ -77,7 +77,7 @@ test(
         const lockPath = join(cwd, "migrations", "uncutsql.lock.json");
         const lock = readFileSync(lockPath, "utf8");
         assert.equal(JSON.parse(lock).dialect, "postgresql");
-        assert.equal(ok(["apply", url]), "Applied 000002.sql.\n");
+        assert.equal(ok(["apply", url]), "Applied 000002.up.sql.\n");
         assert.deepEqual(await rows("SELECT * FROM t"), [{ email: null, id: 7, name: "Ada" }]);
         assert.deepEqual(await history(), [1, 2]);
         assert.equal(ok(["apply", url]), "Database is up to date.\n");
@@ -94,13 +94,13 @@ test(
         assert.match(drift.stderr, /last applied snapshot/);
         assert.deepEqual(await history(), [1, 2]);
         await client.query("ALTER TABLE t DROP COLUMN unexpected");
-        assert.equal(ok(["apply", url]), "Applied 000003.sql.\n");
+        assert.equal(ok(["apply", url]), "Applied 000003.up.sql.\n");
         assert.deepEqual(await history(), [1, 2, 3]);
 
-        assert.match(ok(["down", url]), /Rolled back 000003.sql/);
+        assert.match(ok(["down", url]), /Rolled back 000003.down.sql/);
         assert.deepEqual(await history(), [1, 2]);
         assert.deepEqual(await rows("SELECT * FROM t"), [{ email: null, id: 7, name: "Ada" }]);
-        assert.match(ok(["up", url]), /Applied 000003.sql/);
+        assert.match(ok(["up", url]), /Applied 000003.up.sql/);
 
         for (const [args, message] of [
           [
@@ -118,6 +118,18 @@ test(
         }
         assert.match(ok(["extract", url, "-"]), /^CREATE TABLE public\.t \(/);
         assert.deepEqual(await history(), [1, 2, 3]);
+        ok(
+          ["generate", "-"],
+          "CREATE TABLE t (id integer PRIMARY KEY, name text UNIQUE, email text, age bigint);",
+        );
+        const down = readFileSync(join(cwd, "migrations", "000004.down.sql"), "utf8");
+        const reason = /^-- uncutsql-down unavailable: (.+)\n$/.exec(down)?.[1];
+        assert.ok(reason, down);
+        ok(["apply", url]);
+        const refused = run(cwd, ["down", url]);
+        assert.equal(refused.status, 1);
+        assert.ok(refused.stderr.includes(reason), refused.stderr);
+        assert.deepEqual(await history(), [1, 2, 3, 4]);
       } finally {
         rmSync(cwd, { recursive: true });
       }
@@ -158,7 +170,7 @@ test(
           { recursive: true },
         );
         ok(["generate", "schema"]);
-        assert.equal(ok(["apply", url]), "Applied 000001.sql.\n");
+        assert.equal(ok(["apply", url]), "Applied 000001.up.sql.\n");
 
         await client.query("INSERT INTO tickets (subject) VALUES ('Broken')");
         const inserted = (await row("SELECT updated_at::text AS at FROM tickets")).at;
@@ -178,12 +190,12 @@ test(
         assert.match(changed, /numeric\(20, 0\)[\s\S]*clock_timestamp\(\)/);
         writeFileSync(tickets, changed);
         ok(["generate", "schema"]);
-        const script = readFileSync(join(cwd, "migrations", "000002.sql"), "utf8");
+        const script = readFileSync(join(cwd, "migrations", "000002.up.sql"), "utf8");
         assert.match(script, /CREATE OR REPLACE FUNCTION/);
         assert.doesNotMatch(script, /DROP TRIGGER/);
 
         const before = await fileNode();
-        assert.equal(ok(["apply", url]), "Applied 000002.sql.\n");
+        assert.equal(ok(["apply", url]), "Applied 000002.up.sql.\n");
         assert.notEqual(await fileNode(), before);
         // The rewritten table and the replaced function were written by the same transaction.
         const { same } = await row(`SELECT c.xmin::text = p.xmin::text AS same
@@ -264,7 +276,7 @@ test(
         };
 
         ok(["generate", "schema"]);
-        assert.equal(ok(["apply", url]), "Applied 000001.sql.\n");
+        assert.equal(ok(["apply", url]), "Applied 000001.up.sql.\n");
         await insert("pro");
 
         declare(["free", "pro", "team"], "team");
@@ -274,10 +286,10 @@ test(
 
         declare(["trial", "free", "pro", "team"], "free");
         ok(["generate", "schema"]);
-        const script = readFileSync(join(cwd, "migrations", "000002.sql"), "utf8");
+        const script = readFileSync(join(cwd, "migrations", "000002.up.sql"), "utf8");
         assert.equal(script.match(/\bADD VALUE\b/g)?.length, 2, script);
         assert.doesNotMatch(script, /\bTABLE\b/);
-        assert.equal(ok(["apply", url]), "Applied 000002.sql.\n");
+        assert.equal(ok(["apply", url]), "Applied 000002.up.sql.\n");
         for (const plan of ["team", "free", "trial"]) {
           await insert(plan);
         }
@@ -292,7 +304,7 @@ test(
         // The labels are committed, so the default may now use one.
         declare(["trial", "free", "pro", "team"], "team");
         ok(["generate", "schema"]);
-        assert.equal(ok(["apply", url]), "Applied 000003.sql.\n");
+        assert.equal(ok(["apply", url]), "Applied 000003.up.sql.\n");
         await client.query("INSERT INTO accounts (email) VALUES ('default@example.org')");
         assert.equal(
           (await client.query("SELECT plan FROM accounts WHERE email = 'default@example.org'"))
@@ -357,7 +369,7 @@ test(
         };
 
         ok(["generate", "schema"]);
-        assert.equal(ok(["apply", url]), "Applied 000001.sql.\n");
+        assert.equal(ok(["apply", url]), "Applied 000001.up.sql.\n");
         assert.deepEqual(await comments(), {
           plan: "Billing plan: 'free' until upgraded.",
           table: "Customer accounts.",
@@ -365,16 +377,16 @@ test(
 
         edit("'Billing plan: ''free'' until upgraded.'", "'Billing plan of the account.'");
         ok(["generate", "schema"]);
-        assert.deepEqual(body("000002.sql"), [
+        assert.deepEqual(body("000002.up.sql"), [
           "COMMENT ON COLUMN public.accounts.plan IS 'Billing plan of the account.';",
         ]);
-        assert.equal(ok(["apply", url]), "Applied 000002.sql.\n");
+        assert.equal(ok(["apply", url]), "Applied 000002.up.sql.\n");
         assert.equal((await comments()).plan, "Billing plan of the account.");
 
         edit("COMMENT ON TABLE accounts IS 'Customer accounts.';\n\n", "");
         ok(["generate", "schema"]);
-        assert.deepEqual(body("000003.sql"), ["COMMENT ON TABLE public.accounts IS NULL;"]);
-        assert.equal(ok(["apply", url]), "Applied 000003.sql.\n");
+        assert.deepEqual(body("000003.up.sql"), ["COMMENT ON TABLE public.accounts IS NULL;"]);
+        assert.equal(ok(["apply", url]), "Applied 000003.up.sql.\n");
         assert.equal((await comments()).table, null);
 
         await client.query("COMMENT ON COLUMN accounts.plan IS 'Edited by hand.'");
@@ -438,11 +450,11 @@ test(
       const progressTable = async () =>
         (await rows(`SELECT to_regclass('public."__uncutsql_progress"') AS name`))[0].name;
       const progress = () => rows('SELECT id, steps_done FROM public."__uncutsql_progress"');
-      const migration = join(cwd, "migrations", "000002.sql");
+      const migration = join(cwd, "migrations", "000002.up.sql");
       const lockPath = join(cwd, "migrations", "uncutsql.lock.json");
       try {
         ok(["generate", "-"], "CREATE TABLE t (id integer PRIMARY KEY, code text);");
-        assert.equal(ok(["apply", url]), "Applied 000001.sql.\n");
+        assert.equal(ok(["apply", url]), "Applied 000001.up.sql.\n");
         await client.query("INSERT INTO t VALUES (1, 'a'), (2, 'a')");
         const lock = readFileSync(lockPath, "utf8");
 
@@ -465,6 +477,7 @@ test(
         assert.equal(await progressTable(), null);
         // Discard the unapplied migration.
         rmSync(migration);
+        rmSync(join(cwd, "migrations", "000002.down.sql"));
         writeFileSync(lockPath, lock);
 
         ok(
@@ -497,7 +510,7 @@ test(
         assert.deepEqual(await history(), [1]);
         assert.deepEqual(await progress(), [{ id: 2, steps_done: 0 }]);
 
-        assert.equal(ok(["apply", timed]), "Applied 000002.sql.\n");
+        assert.equal(ok(["apply", timed]), "Applied 000002.up.sql.\n");
         assert.deepEqual(await valid(), [{ valid: true }]);
         assert.deepEqual(await history(), [1, 2]);
         assert.equal(await progressTable(), "__uncutsql_progress");
@@ -579,7 +592,10 @@ test(
           ok(["generate", "schema", "--confirm-externals"]);
           // The new database holds only what the schema declares as external.
           await fresh.query(external);
-          assert.equal(ok(["apply", target.url(fresh.database!)]).stdout, "Applied 000001.sql.\n");
+          assert.equal(
+            ok(["apply", target.url(fresh.database!)]).stdout,
+            "Applied 000001.up.sql.\n",
+          );
         } finally {
           rmSync(cwd, { recursive: true });
         }
@@ -663,7 +679,7 @@ test(
           assert.notEqual(changed, original);
           writeFileSync(notes, changed);
           ok(["generate", "schema"]);
-          assert.equal(ok(["apply", url]), "Applied 000002.sql.\n");
+          assert.equal(ok(["apply", url]), "Applied 000002.up.sql.\n");
           assert.equal(ok(["apply", url]), "Database is up to date.\n");
           assert.deepEqual(await history(), [1, 2]);
           assert.deepEqual((await client.query("SELECT body, title FROM public.notes")).rows, [
@@ -717,19 +733,27 @@ test(
             for (const schema of [first, second, third]) {
               ok(["generate", "-"], schema);
             }
-            assert.equal(ok(["apply", url]), "Applied 000001.sql, 000002.sql, 000003.sql.\n");
+            assert.equal(
+              ok(["apply", url]),
+              "Applied 000001.up.sql, 000002.up.sql, 000003.up.sql.\n",
+            );
             const lockPath = join(cwd, "migrations", "uncutsql.lock.json");
             const lock = readFileSync(lockPath, "utf8");
 
             ok(["compact", "2", "--yes", "--replay-database", target.url(replay.database!)]);
             assert.deepEqual(migrations(), [
-              "000003.sql",
-              "baseline-000002.sql",
+              "000003.down.sql",
+              "000003.up.sql",
+              "baseline-000002.down.sql",
+              "baseline-000002.up.sql",
               "uncutsql.lock.json",
             ]);
             assert.notEqual(readFileSync(lockPath, "utf8"), lock);
 
-            assert.equal(ok(["apply", freshUrl]), "Applied baseline-000002.sql, 000003.sql.\n");
+            assert.equal(
+              ok(["apply", freshUrl]),
+              "Applied baseline-000002.up.sql, 000003.up.sql.\n",
+            );
             assert.equal(ok(["apply", url]), "Database is up to date.\n");
             assert.deepEqual(await history(client), [1, 2, 3]);
             assert.deepEqual(await history(fresh), [2, 3]);
@@ -738,7 +762,7 @@ test(
             assert.ok(original.length > 0);
             assert.deepEqual(extracted(freshUrl, "rebuilt"), original);
 
-            assert.match(ok(["down", freshUrl]), /Rolled back 000003\.sql/);
+            assert.match(ok(["down", freshUrl]), /Rolled back 000003\.down\.sql/);
             const refused = run(cwd, ["down", freshUrl]);
             assert.equal(refused.status, 1, refused.stdout);
             assert.match(refused.stderr, /Cannot roll back past compacted baseline 2\./);

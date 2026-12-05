@@ -23,7 +23,6 @@ import { describeDifferences } from "./differences.ts";
 import { PostgresExecutionError } from "./error.ts";
 import {
   describeServerError,
-  digest,
   executeScript,
   executeUp,
   fail,
@@ -60,7 +59,8 @@ import { inspectRefusals, readInvalidIndexes } from "./inspect.ts";
 import { omissionOfRefusal } from "./omissions.ts";
 import { differsMessage, exemptIndexes, resumption } from "./progress.ts";
 import type { ObjectName, ProgressState } from "./progress.ts";
-import { checkPrefix, redacted, replay, withReplayDatabase } from "./replay.ts";
+import { checkPrefix, redacted, replay, replayScripts, withReplayDatabase } from "./replay.ts";
+import type { ReplayScript } from "./replay.ts";
 import { excerpt, parseScript } from "./script.ts";
 import type { Script, ScriptStep } from "./script.ts";
 
@@ -216,7 +216,7 @@ const describeProgress = (progress: Progress, migrations: readonly MigrationSour
     const sql =
       progress.direction === "up"
         ? file?.sql
-        : file?.down && "sql" in file.down
+        : file && "sql" in file.down
           ? file.down.sql
           : undefined;
     const script = sql === undefined ? undefined : yield* Effect.option(parseScript(sql));
@@ -355,7 +355,7 @@ const runMigrations = <V extends Error, RV>(
       );
     }
     const down = direction === "down";
-    const run = migrationRun(direction, migrations, start, digest);
+    const run = migrationRun(direction, migrations, start);
     if (!run) {
       return yield* fail("Invalid migration IDs, SQL or checksums");
     }
@@ -382,10 +382,8 @@ const runMigrations = <V extends Error, RV>(
         if (!down) {
           return yield* parseScript(next.sql);
         }
-        if (!next.down || !("sql" in next.down)) {
-          return yield* fail(
-            `Cannot roll back migration ${next.id}. ${next.down?.reason ?? "No down SQL is available."}`,
-          );
+        if (!("sql" in next.down)) {
+          return yield* fail(`Cannot roll back migration ${next.id}. ${next.down.reason}`);
         }
         return yield* parseScript(next.down.sql);
       });
@@ -879,16 +877,16 @@ const compact: NonNullable<MigrationExecutor<PostgresExecutionError>["compact"]>
   Effect.gen(function* () {
     const scripts = yield* checkPrefix(migrations);
     return yield* withReplayDatabase(undefined, options, (session) => {
-      /** Replays `prefix` and reads its tip, and what `read` returns, before the rollback. */
+      /** Reads the tip and calls `read` before rolling back the replay. */
       const replayTip = <A>(
-        prefix: readonly MigrationSource[],
+        scripts: readonly ReplayScript[],
         read: (scope: readonly string[]) => Effect.Effect<A, PostgresExecutionError>,
       ) =>
         Effect.gen(function* () {
           let result: { readonly state: ReplayedState; readonly value: A } | undefined;
-          yield* replay(
+          yield* replayScripts(
             session,
-            prefix,
+            scripts,
             options.externals,
             (snapshots) =>
               Effect.gen(function* () {
@@ -903,16 +901,18 @@ const compact: NonNullable<MigrationExecutor<PostgresExecutionError>["compact"]>
           return result!;
         });
       return Effect.gen(function* () {
-        const original = yield* replayTip(migrations, (scope) =>
+        const original = yield* replayTip(scripts, (scope) =>
           renderBaseline(session, scope, scripts),
         );
         const sql = original.value;
         // `checkPrefix` refused an empty prefix.
-        const { id, sha256 } = migrations.at(-1)!;
-        const restored = yield* replayTip(
-          [{ baselineCheckpoint: sha256, id, sha256: digest(sql), sql }],
-          () => Effect.void,
+        const { id } = scripts.at(-1)!.migration;
+        const script = yield* parseScript(sql).pipe(
+          Effect.mapError(
+            (error) => new PostgresExecutionError({ message: error.message, migrationId: id }),
+          ),
         );
+        const restored = yield* replayTip([{ migration: { id }, script }], () => Effect.void);
         const lines = yield* restoreDifferences(original.state, restored.state);
         if (lines.length) {
           return yield* fail(

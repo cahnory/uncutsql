@@ -196,7 +196,7 @@
         "from": {
           "type": "string",
           "pattern": "\\S",
-          "description": "The original file name of a branch migration. Required only for regenerate."
+          "description": "The up file name (for example 000006.up.sql) of a branch migration, as rebase lists it. Required only for regenerate."
         }
       },
       "required": ["action"],

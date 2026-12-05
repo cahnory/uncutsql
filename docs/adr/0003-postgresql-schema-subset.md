@@ -342,6 +342,8 @@ export type NamespaceChange =
 - `node --test` runs each file in its own process, so all native checks live in **one file, `tests/native.test.ts`**, to start one cluster per run. Startup is expected to take a few seconds. The slice records the measured time.
 - The first test asserts `current_setting('server_version_num') = '180007'`. Upgrading means changing the pin and this constant together.
 
+**Amended (2026-12-05).** A package whose native checks span several test files (`libs/postgresql-driver`, `apps/demo`) starts one cluster for the whole run in `node --test --test-global-setup=tests/global-setup.ts`, which hands it to every test process as `UNCUTSQL_POSTGRES_URL`. Each check still runs in its own database, named after its process, so the files still run in parallel, and the number of servers no longer grows with them. A server that cannot start fails the run in the global setup, before any test. Every cluster start first stops the servers of test processes that were killed, removes their directories, and on macOS removes their unattached System V shared memory segments, of which macOS allows 32.
+
 **When the server is unavailable, tests fail; they never skip silently.** The server is a pinned dev dependency, so a missing binary or a failed `initdb` is a broken install, and the native test fails with the underlying error and the remedy (`pnpm install`, build allowlist). Two explicit environment switches exist:
 
 - `UNCUTSQL_POSTGRES_URL=postgres://…` uses an external server instead of the embedded one, for example a future CI service container running `postgres:18.7`. The version assertion still applies, so a mismatched server fails.

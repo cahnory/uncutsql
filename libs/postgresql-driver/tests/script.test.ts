@@ -69,14 +69,10 @@ test("splitting numbers statements and skips empty ones", () => {
 });
 
 test("scriptBody skips the CLI header lines and returns only the body statements", () => {
-  // The shape `renderMigrationFile` writes, with the warning line the encoder places before BEGIN.
-  const down = wrap("DROP TABLE public.t");
+  const down = wrap("DROP TABLE public.t;");
   const file = [
     `-- uncutsql-chain v1 root ${"a".repeat(64)}`,
     '-- uncutsql-decisions: {"decisions":[]}',
-    "-- uncutsql-down v1",
-    ...down.split("\n").map((line) => `-- | ${line}`),
-    "-- uncutsql-up",
     "-- WARNING: Dropping public.t loses its rows.",
     wrap("CREATE TABLE public.t (id integer);", "CREATE INDEX t_id ON public.t (id);"),
   ].join("\n");
@@ -84,6 +80,7 @@ test("scriptBody skips the CLI header lines and returns only the body statements
     body(file).map(({ sql }) => sql),
     ["CREATE TABLE public.t (id integer)", "CREATE INDEX t_id ON public.t (id)"],
   );
+  assert.deepEqual(body(down), [{ number: 2, sql: "DROP TABLE public.t" }]);
 });
 
 test("unterminated tokens are errors", () => {

@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 
 import { Effect, Result } from "effect";
 
+import { migrationSource } from "@uncutsql/conformance";
 import { diffDatabases, planDatabaseMigration } from "@uncutsql/core";
 import type { DatabaseSchema, MigrationSource } from "@uncutsql/core";
 import { encodeMigration, lowerMigration, schema, toDatabaseSchema } from "@uncutsql/sqlite";
@@ -18,7 +19,8 @@ import { compactSqlite } from "../src/compact.ts";
 import { applyMigrations, rollbackMigration, SqliteExecutionError } from "../src/index.ts";
 
 const hash = (sql: string) => createHash("sha256").update(sql).digest("hex");
-const source = (id: number, sql: string): MigrationSource => ({ id, sha256: hash(sql), sql });
+const source = (id: number, sql: string): MigrationSource =>
+  migrationSource({ down: { reason: "Fixture has no rollback SQL." }, id, up: sql });
 const model = (sql: string) => Effect.runSync(Effect.flatMap(schema.decode(sql), toDatabaseSchema));
 const verify = (actual: DatabaseSchema, expected: DatabaseSchema, stage: "applied" | "desired") =>
   Effect.gen(function* () {
@@ -67,18 +69,14 @@ const exec = (path: string, sql: string) => {
 };
 
 test("executor applies and rolls back a migration file carrying the CLI header lines", async () => {
-  // The shape `renderMigrationFile` writes: chain, decisions, the commented down body and up.
   const up = "BEGIN;\nCREATE TABLE t (id INTEGER PRIMARY KEY);\nCOMMIT;";
   const down = "BEGIN;\nDROP TABLE t;\nCOMMIT;";
   const file = [
     `-- uncutsql-chain v1 root ${hash("root")}`,
     '-- uncutsql-decisions: {"decisions":[]}',
-    "-- uncutsql-down v1",
-    ...down.split("\n").map((line) => `-- | ${line}`),
-    "-- uncutsql-up",
     up,
   ].join("\n");
-  const migration: MigrationSource = { down: { sql: down }, id: 1, sha256: hash(file), sql: file };
+  const migration = migrationSource({ down, id: 1, up: file });
   const empty = { tables: [] };
   const target = fixture();
   try {
@@ -496,6 +494,57 @@ test("live schema inspection matches legacy quoted declarations to canonical nam
     assert.deepEqual(resumed.appliedIds, []);
   } finally {
     target.close();
+  }
+});
+
+test("SQLite compaction validates the full prefix before replaying SQL", () => {
+  const prefix = [
+    source(1, "BEGIN; INSERT INTO missing_table VALUES (1); COMMIT;"),
+    { ...source(2, "BEGIN; CREATE TABLE t(id INTEGER); COMMIT;"), sha256: "0".repeat(64) },
+  ];
+
+  assert.throws(() => compactSqlite(prefix, "__uncutsql_migrations"), {
+    message: "Invalid migration IDs, SQL or checksums",
+  });
+});
+
+test("a fresh database from the SQLite baseline equals one from the full history", async () => {
+  const { desired, migrations } = generate([
+    "CREATE TABLE a (id integer PRIMARY KEY AUTOINCREMENT, label text);",
+    "CREATE TABLE a (id integer PRIMARY KEY AUTOINCREMENT, label text); CREATE INDEX a_label ON a (label);",
+  ]);
+  const seeded = [
+    ...migrations,
+    source(
+      3,
+      "BEGIN; INSERT INTO a VALUES (7, 'kept'), (9, 'gone'); DELETE FROM a WHERE id=9; COMMIT;",
+    ),
+  ];
+  const up = compactSqlite(seeded, "__uncutsql_migrations");
+  assert.doesNotMatch(up, /uncutsql-down unavailable/);
+  const baseline = migrationSource({
+    baselineCheckpoint: seeded[2]!.sha256,
+    down: { reason: "Compacted baseline." },
+    id: 3,
+    up,
+  });
+  const full = fixture();
+  const fresh = fixture();
+  try {
+    await Effect.runPromise(applyMigrations(full.path, seeded, desired, verify));
+    await Effect.runPromise(applyMigrations(fresh.path, [baseline], desired, verify));
+    for (const query of [
+      "SELECT type, name, tbl_name, sql FROM sqlite_schema WHERE tbl_name <> '__uncutsql_migrations' ORDER BY type, name",
+      "SELECT * FROM a ORDER BY id",
+      "SELECT * FROM sqlite_sequence ORDER BY name",
+    ]) {
+      assert.deepEqual(read(fresh.path, query), read(full.path, query), query);
+    }
+    const tip = "SELECT id, sha256 FROM __uncutsql_migrations ORDER BY id DESC LIMIT 1";
+    assert.deepEqual(read(fresh.path, tip), read(full.path, tip));
+  } finally {
+    full.close();
+    fresh.close();
   }
 });
 

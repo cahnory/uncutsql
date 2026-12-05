@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { Effect } from "effect";
 import type pg from "pg";
 
+import { migrationSource } from "@uncutsql/conformance";
 import type {
   DatabaseSchema,
   MigrationCheckpoint,
@@ -30,11 +31,8 @@ const native = (name: string, body: () => Promise<void>): void => {
   test(name, { skip: server.skip }, body);
 };
 
-const source = (id: number, sql: string): MigrationSource => ({
-  id,
-  sha256: createHash("sha256").update(sql, "utf8").digest("hex"),
-  sql,
-});
+const source = (id: number, sql: string): MigrationSource =>
+  migrationSource({ down: { reason: "Fixture has no rollback SQL." }, id, up: sql });
 
 const script = (id: number, ...statements: readonly string[]) =>
   source(id, ["BEGIN", ...statements, "COMMIT"].map((statement) => `${statement};\n`).join(""));
@@ -123,7 +121,7 @@ native("test 1: the baseline of a committed prefix reproduces it", () =>
     await apply(client, prefix);
     const text = await render(client, prefix);
 
-    assert.ok(text.startsWith("-- uncutsql-down unavailable: Compacted baseline.\n"));
+    assert.doesNotMatch(text, /uncutsql-down unavailable/);
     assert.ok(text.endsWith("COMMIT;\n"));
     await Effect.runPromise(parseScript(text));
     assert.doesNotMatch(text, /CONCURRENTLY/);
@@ -265,10 +263,42 @@ const compact = (migrations: readonly MigrationSource[], options?: ReplayOptions
 const compactFailure = async (migrations: readonly MigrationSource[], options?: ReplayOptions) =>
   (await Effect.runPromise(Effect.flip(executor.compact!(migrations, options)))).message;
 
+test("compact checks IDs, checksums and scripts before opening the replay database", async () => {
+  const options = { replayDatabase: "invalid URL" };
+  const first = script(1, "CREATE TABLE public.t (id integer)");
+  for (const migration of [
+    { ...first, id: 2 },
+    { ...first, sql: first.sql + "\n" },
+  ]) {
+    assert.equal(
+      await compactFailure([migration], options),
+      "Invalid migration IDs, SQL or checksums",
+    );
+  }
+  assert.match(
+    await compactFailure([first, source(2, "CREATE TABLE public.u (id integer);")], options),
+    /^Invalid migration script: /,
+  );
+});
+
+native("compact restores the baseline of a one-migration prefix", () =>
+  withReplayUrl(async (replayDatabase) => {
+    const text = await compact([script(1, "CREATE TABLE public.t (id integer)")], {
+      replayDatabase,
+    });
+    assert.match(text, /^CREATE TABLE public\.t /m);
+  }),
+);
+
 /** The baseline file of `migrations` as the CLI loads it. */
 const baselineOf = (migrations: readonly MigrationSource[], sql: string): MigrationSource => {
   const { id, sha256 } = migrations.at(-1)!;
-  return { ...source(id, sql), baselineCheckpoint: sha256 };
+  return migrationSource({
+    baselineCheckpoint: sha256,
+    down: { reason: "Compacted baseline." },
+    id,
+    up: sql,
+  });
 };
 
 const run = async (
@@ -328,10 +358,11 @@ const grown = [
     "ALTER TABLE app.renamed RENAME CONSTRAINT old_n_not_null TO renamed_n_not_null",
   ),
   source(3, "BEGIN;\nCOMMIT;\nCREATE INDEX CONCURRENTLY a_title ON app.a (title);\n"),
-  {
-    ...script(4, "CREATE TABLE app.c (id integer PRIMARY KEY)"),
-    down: { sql: "BEGIN;\nDROP TABLE app.c;\nCOMMIT;\n" },
-  },
+  migrationSource({
+    down: "BEGIN;\nDROP TABLE app.c;\nCOMMIT;\n",
+    id: 4,
+    up: "BEGIN;\nCREATE TABLE app.c (id integer PRIMARY KEY);\nCOMMIT;\n",
+  }),
 ];
 
 native("test 3: a baseline replaces its migrations, for new and existing databases", () =>
@@ -339,7 +370,7 @@ native("test 3: a baseline replaces its migrations, for new and existing databas
     const prefix = grown.slice(0, 3);
     const fourth = grown[3]!;
     const text = await compact(prefix, { replayDatabase });
-    assert.ok(text.startsWith("-- uncutsql-down unavailable: Compacted baseline.\n"));
+    assert.doesNotMatch(text, /uncutsql-down unavailable/);
     assert.ok(text.endsWith("COMMIT;\n"));
     const baseline = baselineOf(prefix, text);
     const third = { id: 3, sha256: prefix[2]!.sha256 };
@@ -362,20 +393,23 @@ native("test 3: a baseline replaces its migrations, for new and existing databas
             appliedIds: [],
             lastAppliedId: 4,
           });
-          // A down script that leaves the table does not give the state of row 3.
-          await assert.rejects(
-            run(
-              rollbackMigration,
-              client,
-              [{ ...fourth, down: { sql: "BEGIN;\nCOMMIT;\n" } }],
-              last,
-            ),
-            /unexpected table app\.c/,
-          );
           assert.equal((await run(rollbackMigration, client, [fourth], last)).rolledBackId, 4);
           assert.deepEqual(await stateOf(client), atThree);
           assert.deepEqual(await checkpointOf(client), third);
         }
+
+        // A down script that leaves the table does not give the state of row 3.
+        await server.withDatabase(async (client) => {
+          const ineffective = migrationSource({ down: "BEGIN;\nCOMMIT;\n", id: 4, up: fourth.sql });
+          await run(applyMigrations, client, [baseline, ineffective]);
+          const tip = { id: 4, sha256: ineffective.sha256 };
+          await assert.rejects(
+            run(rollbackMigration, client, [ineffective], tip),
+            /unexpected table app\.c/,
+          );
+          assert.deepEqual(await stateOf(client), atFour);
+          assert.deepEqual(await checkpointOf(client), tip);
+        });
 
         // A second compaction replays the first baseline.
         const again = [baseline, fourth];

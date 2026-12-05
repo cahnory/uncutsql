@@ -109,7 +109,7 @@ test("generate --interactive asks to confirm externals", (t) => {
   // One reader takes the decision answer, then the confirmation (2 discards the data).
   const both = f.succeed(`${changedUsers}\n${posts}`, ["--interactive"], "2\ny\n");
   assert.match(both.stderr, /changed table auth\.users/);
-  assert.equal(f.history().filter(([name]) => name!.endsWith(".sql")).length, 3);
+  assert.equal(f.history().filter(([name]) => name!.endsWith(".up.sql")).length, 3);
 });
 
 test("decision-file writing modes ask nothing and write no lock", (t) => {

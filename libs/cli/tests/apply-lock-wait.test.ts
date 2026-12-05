@@ -10,10 +10,10 @@ import { fileURLToPath } from "node:url";
 import { Effect, Result } from "effect";
 
 import type { ExecutionOptions, MigrationCheckpoint, MigrationExecutor } from "@uncutsql/core";
+import { hashMigrationPair } from "@uncutsql/core";
 
 import { applyGenerated } from "../src/apply.ts";
 import type { ApplyOptions } from "../src/apply.ts";
-import { hashMigration } from "../src/lock.ts";
 
 const cli = fileURLToPath(new URL("../src/index.ts", import.meta.url));
 // The CLI does not depend on the dialects, so this one is loaded from its source.
@@ -115,7 +115,10 @@ for (const direction of ["up", "down"] as const) {
 
 const tipOf = (directory: string): MigrationCheckpoint => ({
   id: 1,
-  sha256: hashMigration(readFileSync(join(directory, "000001.sql"), "utf8")),
+  sha256: hashMigrationPair(
+    readFileSync(join(directory, "000001.up.sql")),
+    readFileSync(join(directory, "000001.down.sql")),
+  ),
 });
 
 test("without onLockWait the driver gets no callback", async (t) => {
@@ -181,7 +184,7 @@ for (const command of ["apply", "up"]) {
     const result = run(command, "target");
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stderr, `first wait\n${stop}\n`);
-    assert.equal(result.stdout, "Applied 000001.sql.\n");
+    assert.equal(result.stdout, "Applied 000001.up.sql.\n");
   });
 }
 
@@ -194,7 +197,7 @@ test("down prints a wait of the run alone", (t) => {
   const result = run("down", "target");
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stderr, `run wait\n${stop}\n`);
-  assert.equal(result.stdout, "Rolled back 000001.sql.\n");
+  assert.equal(result.stdout, "Rolled back 000001.down.sql.\n");
 });
 
 test("a run without a wait prints nothing extra", (t) => {
@@ -203,7 +206,7 @@ test("a run without a wait prints nothing extra", (t) => {
   const result = run("apply", "target");
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stderr, "");
-  assert.equal(result.stdout, "Applied 000001.sql.\n");
+  assert.equal(result.stdout, "Applied 000001.up.sql.\n");
 });
 
 const forever = `yield* Effect.sleep("1 hour");`;

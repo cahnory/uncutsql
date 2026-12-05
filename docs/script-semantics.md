@@ -11,13 +11,14 @@ Classes follow ADR 0036 Decision 1: **S** structural, **D** data, **T** session 
 
 These are comments, not statements. Static replay never reads them (roadmap invariant 2).
 
-| Line                                                                        | Written by                                                                                    |
-| --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `-- uncutsql-chain v1 <parent sha256 or root> <schema digest>` (first line) | `libs/cli/src/generate.ts:289`; the digest is `schemaDigest` (`libs/cli/src/lock.ts:110-117`) |
-| `-- uncutsql-down v1`, the commented down script, `-- uncutsql-up`          | `renderMigrationFile`, `libs/cli/src/workflow.ts:126`                                         |
-| `-- uncutsql-down unavailable: <reason>`                                    | `libs/cli/src/workflow.ts:103`                                                                |
-| `-- uncutsql-decisions: <json>`                                             | `renderUp`, `libs/cli/src/workflow.ts:84-86`                                                  |
-| `-- WARNING: <message>`                                                     | each dialect's `encodeMigration` (cited below)                                                |
+| Line                                                                                         | Written by                                                                                    |
+| -------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `-- uncutsql-chain v1 <parent sha256 or root> <schema digest>` (first line)                  | `libs/cli/src/generate.ts:289`; the digest is `schemaDigest` (`libs/cli/src/lock.ts:110-117`) |
+| `-- uncutsql-down unavailable: <reason>`, the only line of a down file that cannot be undone | `unavailableDown`, `libs/cli/src/migration-pair.ts`                                           |
+| `-- uncutsql-decisions: <json>`                                                              | `renderUp`, `libs/cli/src/workflow.ts:84-86`                                                  |
+| `-- WARNING: <message>`                                                                      | each dialect's `encodeMigration` (cited below)                                                |
+
+The down SQL is not commented: it is the whole of `NNNNNN.down.sql` ([ADR 0041](adr/0041-up-down-migration-files.md)).
 
 ## Drivers
 

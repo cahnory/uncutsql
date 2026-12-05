@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +7,7 @@ import { test } from "node:test";
 
 import { Effect, Result } from "effect";
 
+import { migrationSource } from "@uncutsql/conformance";
 import { diffDatabases } from "@uncutsql/core";
 import type { DatabaseSchema, MigrationSource } from "@uncutsql/core";
 import { dialect, schema, toDatabaseSchema } from "@uncutsql/sqlite";
@@ -25,7 +25,6 @@ import type { SqliteConnection, SqliteProfile } from "../src/index.ts";
 // A test-local profile: node:sqlite behind the minimal connection only (no authorizer, no
 // sourceSQL), a statement splitter over SQLite trivia and a renamed dialect record.
 
-const hash = (sql: string) => createHash("sha256").update(sql).digest("hex");
 const model = (sql: string) => Effect.runSync(Effect.flatMap(schema.decode(sql), toDatabaseSchema));
 const verify = (actual: DatabaseSchema, expected: DatabaseSchema, stage: "applied" | "desired") =>
   Effect.gen(function* () {
@@ -115,10 +114,8 @@ const neutralProfile: SqliteProfile<SqliteConnection, readonly Statement[]> = {
 
 const script = (body: string) =>
   `-- header\nPRAGMA foreign_keys=OFF;\nBEGIN;\n${body}\nCOMMIT;\nPRAGMA foreign_keys=ON;\n`;
-const migration = (id: number, up: string, down: string): MigrationSource => {
-  const sql = script(up);
-  return { down: { sql: script(down) }, id, sha256: hash(sql), sql };
-};
+const migration = (id: number, up: string, down: string): MigrationSource =>
+  migrationSource({ down: script(down), id, up: script(up) });
 
 test("sqliteExecutor runs apply, checkpoint and rollback through a test-local profile", async () => {
   const directory = mkdtempSync(join(tmpdir(), "uncutsql-profile-"));
@@ -190,7 +187,7 @@ test("a profile script runner's refusal fails the migration and rolls it back", 
       Effect.result(
         sqliteExecutor(neutralProfile).apply(
           target,
-          [{ id: 1, sha256: hash(sql), sql }],
+          [migrationSource({ down: { reason: "Fixture has no rollback SQL." }, id: 1, up: sql })],
           model("CREATE TABLE a (id INTEGER PRIMARY KEY)"),
           verify,
         ),

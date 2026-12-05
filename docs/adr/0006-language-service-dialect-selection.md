@@ -189,6 +189,7 @@ Without these nodes, a `FOREIGN KEY` constraint has only sibling identifiers (Co
 - The PostgreSQL fixture lives under `apps/vscode/tests/` rather than `apps/demo/examples/`. The baseline script parses every `apps/demo/examples/**/*.sql` file with SQLite (`docs/dialects-baseline.md:32`), and the fixture must not depend on the DIA-06 demo.
 - **Stand-in packages.** Bare specifiers must resolve from the temporary directory, and the test must not rely on type stripping in the extension host (Decision 2). `run.ts` therefore bundles `libs/sqlite/src/index.ts` and `libs/postgresql/src/index.ts` with tsdown (already an `apps/vscode` dev dependency) into self-contained ESM files. It writes them as `node_modules/@uncutsql/{sqlite,postgresql}/` at the root of the temporary directory, each with a minimal `package.json`. The entries are build inputs, not imports, so `apps/vscode` gains no dialect dependency.
 - `check:editor` is not part of `pnpm check`. Every slice that changes the extension runs it explicitly. If no VS Code executable is available (`code` or `VSCODE_CLI`), the slice reports `blocked` rather than `done`.
+  - **Amended (2026-12-05).** Where VS Code cannot start, because there is no executable or because the slice runs in a sandbox that cannot launch applications, the slice says so in its summary instead of reporting `blocked`. The check must then pass before the change is committed, run where VS Code can start; the roadmap runner's validation does this whenever `apps/vscode` changes.
 
 **Latency.**
 

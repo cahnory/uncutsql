@@ -2,8 +2,8 @@ export { coexistence, snapshotOutputs } from "./coexistence.ts";
 export type { CoexistingDialect, Outputs } from "./coexistence.ts";
 export { grammarConformance } from "./grammar.ts";
 export { assertIndependent, captureIsolation } from "./isolation.ts";
-export { migrationConformance } from "./migration.ts";
-export type { MigrationUnderTest, NativeTargets } from "./migration.ts";
+export { migrationConformance, migrationSource } from "./migration.ts";
+export type { MigrationSourceInput, MigrationUnderTest, NativeTargets } from "./migration.ts";
 export { modelConformance } from "./model.ts";
 export type { DialectUnderTest, SchemaFixture } from "./model.ts";
 export {

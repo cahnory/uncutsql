@@ -70,8 +70,8 @@ test("a down plan that needs guards is recorded as unavailable without the diale
     compareSchemas(adapter, { model: { tables: [] } }, { model: model("foo") }),
   );
   assert.equal(
-    Effect.runSync(renderMigrationFile(adapter, comparison)),
-    "-- uncutsql-down unavailable: Dialect fixture cannot guard destructive drops.\nCreateTable",
+    Effect.runSync(renderMigrationFile(adapter, comparison, "root")).down,
+    "-- uncutsql-down unavailable: Dialect fixture cannot guard destructive drops.\n",
   );
 });
 

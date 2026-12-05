@@ -29,9 +29,16 @@ type _ExternalUseCallback = Assert<
   >
 >;
 type _SourceExternals = Assert<Equal<MigrationSource["externals"], DatabaseExternals | undefined>>;
+type _SourceDown = Assert<
+  Equal<
+    MigrationSource["down"],
+    | { readonly externals?: DatabaseExternals; readonly sql: string }
+    | { readonly reason: string; readonly text: string }
+  >
+>;
 type _DownExternals = Assert<
   Equal<
-    Extract<NonNullable<MigrationSource["down"]>, { readonly sql: string }>["externals"],
+    Extract<MigrationSource["down"], { readonly sql: string }>["externals"],
     DatabaseExternals | undefined
   >
 >;

@@ -1,5 +1,7 @@
+import { migrationRun } from "@uncutsql/core";
 import type { MigrationSource } from "@uncutsql/core";
 
+import { invalidMigrationMessage } from "./migration-validation.ts";
 import { nodeSqliteProfile, openConnection } from "./profile.ts";
 import type { SqliteConnection, SqliteProfile } from "./profile.ts";
 
@@ -41,11 +43,7 @@ const dump = <C extends SqliteConnection, Ast>(
   profile: SqliteProfile<C, Ast>,
   historyName: string,
 ) => {
-  const lines = [
-    "-- uncutsql-down unavailable: Compacted baseline.",
-    "PRAGMA foreign_keys=OFF;",
-    "BEGIN;",
-  ];
+  const lines = ["PRAGMA foreign_keys=OFF;", "BEGIN;"];
   const objects = db
     .all("SELECT type, name, sql FROM main.sqlite_schema WHERE sql IS NOT NULL ORDER BY rowid")
     .map((obj) => ({ name: String(obj.name), sql: String(obj.sql), type: String(obj.type) }));
@@ -78,12 +76,15 @@ const dump = <C extends SqliteConnection, Ast>(
   return [...lines, "COMMIT;", "PRAGMA foreign_keys=ON;", ""].join("\n");
 };
 
-/** Replay a prefix in memory through `profile` and dump it as one baseline script. */
+/** Replay a prefix in memory through `profile` and dump it as one baseline up script. */
 export const compactWithProfile = <C extends SqliteConnection, Ast>(
   profile: SqliteProfile<C, Ast>,
   migrations: readonly MigrationSource[],
   historyName: string,
 ) => {
+  if (!migrationRun("up", migrations, undefined)) {
+    throw new Error(invalidMigrationMessage);
+  }
   const db = openConnection(profile, ":memory:", "write");
   let restored: C | undefined;
   try {

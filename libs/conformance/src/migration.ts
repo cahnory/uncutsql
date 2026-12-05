@@ -1,16 +1,17 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { test } from "node:test";
 
 import { Effect } from "effect";
 
 import {
   diffDatabases,
+  hashMigrationPair,
   planDatabaseMigration,
   prepareMigrationDecisions,
   resolveMigrationDecisions,
 } from "@uncutsql/core";
 import type {
+  DatabaseExternals,
   DatabaseMigration,
   DatabaseSchema,
   MigrationExecutor,
@@ -43,12 +44,34 @@ export type Register = (
   body: () => Promise<void>,
 ) => void;
 
-/** The line the CLI writes before the up script of a migration file (ADR 0007 Decision 4). */
-export const upLine = "-- uncutsql-up";
-
 const noRollback = "executor has no rollback";
 
-const sha256 = (sql: string): string => createHash("sha256").update(sql, "utf8").digest("hex");
+/** A test migration with up SQL and either down SQL or a reason rollback is unavailable. */
+export interface MigrationSourceInput {
+  readonly baselineCheckpoint?: string;
+  readonly down: string | { readonly reason: string };
+  readonly downExternals?: DatabaseExternals;
+  readonly externals?: DatabaseExternals;
+  readonly id: number;
+  readonly up: string;
+}
+
+/** Builds a checksummed migration pair for a driver test. */
+export const migrationSource = (input: MigrationSourceInput): MigrationSource => {
+  const { baselineCheckpoint, down, downExternals, externals, id, up } = input;
+  const sourceDown: MigrationSource["down"] =
+    typeof down === "string"
+      ? { sql: down, ...(downExternals === undefined ? {} : { externals: downExternals }) }
+      : { reason: down.reason, text: `-- uncutsql-down unavailable: ${down.reason}\n` };
+  return {
+    ...(baselineCheckpoint === undefined ? {} : { baselineCheckpoint }),
+    down: sourceDown,
+    ...(externals === undefined ? {} : { externals }),
+    id,
+    sha256: hashMigrationPair(up, "sql" in sourceDown ? sourceDown.sql : sourceDown.text),
+    sql: up,
+  };
+};
 
 /** Fails with the stage and the changed objects when the live model differs from `expected`. */
 const verifyWith =
@@ -76,11 +99,8 @@ const script = <Ast, Plan>(
     subject.dialect.encodeMigration(plan),
   );
 
-/** A migration file: the CLI's up line, then the script; hashed whole, as the CLI hashes it. */
-const source = (id: number, up: string, down?: string): MigrationSource => {
-  const sql = `${upLine}\n${up}`;
-  return { ...(down === undefined ? {} : { down: { sql: down } }), id, sha256: sha256(sql), sql };
-};
+const source = (id: number, sql: string, down: string): MigrationSource =>
+  migrationSource({ down, id, up: sql });
 
 /** Files 1 (baseline → fixture) and 2 (fixture → baseline, every removal answered `drop`). */
 export const migrationFiles = <Ast, Plan>(
@@ -115,7 +135,7 @@ export const migrationFiles = <Ast, Plan>(
     const resolved = yield* resolveMigrationDecisions(model, baseline, answers);
     const teardown = yield* script(subject, planDatabaseMigration(resolved.diff), model, baseline);
     // Rolling back the teardown recreates the fixture: the same transition as file 1.
-    return { baseline, files: [source(1, up), source(2, teardown, up)], model };
+    return { baseline, files: [source(1, up, teardown), source(2, teardown, up)], model };
   });
 
 const run = <A>(effect: Effect.Effect<A, Error>): Promise<A> => Effect.runPromise(effect);
@@ -136,11 +156,28 @@ export const checkMigrations = async <Ast, Plan, E extends Error>(
     stages.length = 0;
   };
 
+  assert.ok("sql" in first.down);
+  const altered = { ...first, down: { ...first.down, sql: first.down.sql + "\n" } };
+  await assert.rejects(
+    run(executor.apply(target, [altered], model, verify)),
+    `${fixture.file}: apply accepted an altered down script`,
+  );
+  assert.deepEqual(await run(executor.checkpoint(target)), { id: 0, sha256: null });
+  assert.deepEqual(stages, []);
+
   const up = await run(executor.apply(target, [first], model, verify));
   assert.deepEqual(up.appliedIds, [1], `${fixture.file}: up applied`);
   verified("up");
   const checkpoint = await run(executor.checkpoint(target));
   assert.deepEqual(checkpoint, { id: 1, sha256: first.sha256 }, `${fixture.file}: checkpoint 1`);
+  if (executor.rollback) {
+    await assert.rejects(
+      run(executor.rollback(target, [altered], baseline, verify, checkpoint)),
+      `${fixture.file}: rollback accepted an altered down script`,
+    );
+    assert.deepEqual(await run(executor.checkpoint(target)), checkpoint);
+    assert.deepEqual(stages, []);
+  }
 
   const down = await run(executor.apply(target, [second], baseline, verify, checkpoint));
   assert.deepEqual(down.appliedIds, [2], `${fixture.file}: teardown applied`);

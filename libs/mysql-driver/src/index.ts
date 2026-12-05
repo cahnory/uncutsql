@@ -2,7 +2,6 @@
 // PostgreSQL driver's loop with Decision 7's differences: a session-level GET_LOCK held for the
 // whole run, and each file run statement by statement with a progress row. `adopt`, `compact` and
 // `extract` are not exported. This entry point exposes no mysql2 type.
-import { createHash } from "node:crypto";
 
 import { Effect } from "effect";
 
@@ -87,8 +86,6 @@ export { checkScript, splitScript } from "./script.ts";
 export type { ScriptGuard, ScriptStatement } from "./script.ts";
 
 const reservedPrefix = "__uncutsql_";
-
-const digest = (sql: string) => createHash("sha256").update(sql, "utf8").digest("hex");
 
 const fail = (message: string) => Effect.fail(new MysqlExecutionError({ message }));
 
@@ -242,7 +239,7 @@ const runMigrations = <V extends Error, RV>(
       );
     }
     const down = direction === "down";
-    const run = migrationRun(direction, migrations, start, digest);
+    const run = migrationRun(direction, migrations, start);
     if (!run) {
       return yield* fail("Invalid migration IDs, SQL or checksums");
     }
@@ -383,10 +380,8 @@ const runMigrations = <V extends Error, RV>(
             currentId = next.id;
             let sql = next.sql;
             if (down) {
-              if (!next.down || !("sql" in next.down)) {
-                return yield* fail(
-                  `Cannot roll back migration ${next.id}. ${next.down?.reason ?? "No down SQL is available."}`,
-                );
+              if (!("sql" in next.down)) {
+                return yield* fail(`Cannot roll back migration ${next.id}. ${next.down.reason}`);
               }
               sql = next.down.sql;
             }

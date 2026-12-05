@@ -2,11 +2,11 @@
 // `toDatabaseSchema` gives for the generated up file equals the model the driver reads back after
 // applying it. The environment variables of `native.test.ts` apply.
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { test } from "node:test";
 
 import { Effect } from "effect";
 
+import { migrationSource } from "@uncutsql/conformance";
 import { diffDatabases, diffStructures, planDatabaseMigration } from "@uncutsql/core";
 import type { MigrationSource } from "@uncutsql/core";
 import {
@@ -32,11 +32,11 @@ const upFile = (text: string) =>
     const target = yield* model(text);
     const plan = planDatabaseMigration(yield* diffDatabases(empty, target));
     const sql = yield* Effect.flatMap(lowerMigration(plan, empty, target), encodeMigration);
-    const source: MigrationSource = {
+    const source: MigrationSource = migrationSource({
+      down: { reason: "Fixture has no rollback SQL." },
       id: 1,
-      sha256: createHash("sha256").update(sql, "utf8").digest("hex"),
-      sql,
-    };
+      up: sql,
+    });
     return { source, target };
   });
 
