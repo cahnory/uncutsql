@@ -508,6 +508,46 @@ test("SQLite compaction validates the full prefix before replaying SQL", () => {
   });
 });
 
+test("a fresh database from the SQLite baseline equals one from the full history", async () => {
+  const { desired, migrations } = generate([
+    "CREATE TABLE a (id integer PRIMARY KEY AUTOINCREMENT, label text);",
+    "CREATE TABLE a (id integer PRIMARY KEY AUTOINCREMENT, label text); CREATE INDEX a_label ON a (label);",
+  ]);
+  const seeded = [
+    ...migrations,
+    source(
+      3,
+      "BEGIN; INSERT INTO a VALUES (7, 'kept'), (9, 'gone'); DELETE FROM a WHERE id=9; COMMIT;",
+    ),
+  ];
+  const up = compactSqlite(seeded, "__uncutsql_migrations");
+  assert.doesNotMatch(up, /uncutsql-down unavailable/);
+  const baseline = migrationSource({
+    baselineCheckpoint: seeded[2]!.sha256,
+    down: { reason: "Compacted baseline." },
+    id: 3,
+    up,
+  });
+  const full = fixture();
+  const fresh = fixture();
+  try {
+    await Effect.runPromise(applyMigrations(full.path, seeded, desired, verify));
+    await Effect.runPromise(applyMigrations(fresh.path, [baseline], desired, verify));
+    for (const query of [
+      "SELECT type, name, tbl_name, sql FROM sqlite_schema WHERE tbl_name <> '__uncutsql_migrations' ORDER BY type, name",
+      "SELECT * FROM a ORDER BY id",
+      "SELECT * FROM sqlite_sequence ORDER BY name",
+    ]) {
+      assert.deepEqual(read(fresh.path, query), read(full.path, query), query);
+    }
+    const tip = "SELECT id, sha256 FROM __uncutsql_migrations ORDER BY id DESC LIMIT 1";
+    assert.deepEqual(read(fresh.path, tip), read(full.path, tip));
+  } finally {
+    full.close();
+    fresh.close();
+  }
+});
+
 test("SQLite baseline preserves seeded values, row IDs, triggers and the autoincrement sequence", () => {
   const prefix = [
     source(

@@ -1,11 +1,19 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { Effect } from "effect";
 
@@ -574,6 +582,87 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
     );
   });
 }
+
+for (const dialect of ["sqlite", "postgresql"] as const) {
+  for (const [verb, resolution] of [
+    ["skipped", { action: "skip" }],
+    ["retargeted", { action: "retarget", target: "y" }],
+  ] as const) {
+    test(`${dialect}: a ${verb} rebase keeps the other migration's down file byte for byte`, (t) => {
+      const f = renamedColumn(t, dialect);
+      f.branch();
+      f.generate("migrations", [f.before, b, c]);
+      // Bytes that a rewrite through lines would change.
+      const kept = Buffer.concat([
+        readFileSync(f.path("migrations", "000003.down.sql")),
+        Buffer.from("-- kept \r\n\n"),
+      ]);
+      writeFileSync(f.path("migrations", "000003.down.sql"), kept);
+      writeFileSync(
+        f.path("migrations", "uncutsql.lock.json"),
+        JSON.stringify({
+          ...f.lock("migrations"),
+          lastMigrationSha256: hashMigrationPair(
+            f.read("migrations", "000003.up.sql"),
+            kept.toString("utf8"),
+          ),
+        }),
+      );
+      f.writeSchema(f.renamed, b, c);
+      f.write("--write-decisions");
+      f.answer(resolution);
+      f.rebased(f.apply(), verb);
+      assert.deepEqual(readFileSync(f.path("migrations", "000004.down.sql")), kept);
+    });
+  }
+}
+
+test("an interrupted rebase replacement keeps the stage, and readers report it", (t) => {
+  const f = project(t, "sqlite");
+  f.generate("migrations", [a]);
+  f.fork();
+  f.generate("target", [a, b]);
+  f.generate("migrations", [a, c]);
+  f.writeSchema(a, b, c);
+  // Fails the rename of the first replaced down file, after its up file is in place.
+  writeFileSync(
+    f.path("interrupt.mjs"),
+    `import fs from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+const rename = fs.rename;
+fs.rename = async (source, target) => {
+  if (target.endsWith("000002.down.sql")) throw new Error("Injected rename failure");
+  return rename(source, target);
+};
+syncBuiltinESMExports();
+`,
+  );
+  const lock = f.read("migrations", "uncutsql.lock.json");
+  const interrupted = spawnSync(
+    process.execPath,
+    [
+      "--import",
+      pathToFileURL(f.path("interrupt.mjs")).href,
+      fileURLToPath(new URL("../src/index.ts", import.meta.url)),
+      "rebase",
+      "--onto",
+      "target",
+    ],
+    { cwd: f.path(), encoding: "utf8" },
+  );
+  assert.equal(interrupted.status, 1, interrupted.stdout);
+  assert.match(
+    interrupted.stderr,
+    /Injected rename failure\. Interrupted migration publication \(.*\.uncutsql-publication\)/,
+  );
+  assert.equal(f.read("migrations", "uncutsql.lock.json"), lock);
+  assert.equal(f.read("migrations", "000002.up.sql"), f.read("target", "000002.up.sql"));
+  assert.ok(existsSync(f.path("migrations", ".uncutsql-publication", "000002.down.sql")));
+  for (const result of [f.run("verify"), f.run("generate"), f.rebase()]) {
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /Interrupted migration publication \(.*\.uncutsql-publication\)/);
+  }
+});
 
 test("rebase refuses skip and retarget for a dialect without editStatements", (t) => {
   const f = renamedColumn(t, "sqlite");

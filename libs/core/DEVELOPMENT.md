@@ -297,6 +297,13 @@ Decided by [ADR 0032](../../docs/adr/0032-postgresql-adopt.md) Decision 1.
 - Not breaking: existing callers and implementers compile unchanged. SQLite, libSQL and D1 ignore
   the options.
 
+### Compact result
+
+- `compact` returns the baseline up SQL only, without a chain header or down record. The caller
+  writes the down file ([ADR 0041](../../docs/adr/0041-up-down-migration-files.md)).
+- Breaking: a driver no longer puts `-- uncutsql-down unavailable: Compacted baseline.` in the
+  result.
+
 ### Statement edits
 
 `Dialect.editStatements?(source, edits)` (ADR 0037 Decision 3) skips or retargets statements of one source by their 0-based index and keeps every character outside them. It parses and writes through the dialect's codecs; core never reads SQL text, and the result is not replayed. A refused edit fails with `StatementEditError`: `OutOfRange`, `DuplicateEdit`, `InvalidTarget` or `UnsupportedRetarget`.

@@ -121,7 +121,7 @@ native("test 1: the baseline of a committed prefix reproduces it", () =>
     await apply(client, prefix);
     const text = await render(client, prefix);
 
-    assert.ok(text.startsWith("-- uncutsql-down unavailable: Compacted baseline.\n"));
+    assert.doesNotMatch(text, /uncutsql-down unavailable/);
     assert.ok(text.endsWith("COMMIT;\n"));
     await Effect.runPromise(parseScript(text));
     assert.doesNotMatch(text, /CONCURRENTLY/);
@@ -293,7 +293,12 @@ native("compact restores the baseline of a one-migration prefix", () =>
 /** The baseline file of `migrations` as the CLI loads it. */
 const baselineOf = (migrations: readonly MigrationSource[], sql: string): MigrationSource => {
   const { id, sha256 } = migrations.at(-1)!;
-  return { ...source(id, sql), baselineCheckpoint: sha256 };
+  return migrationSource({
+    baselineCheckpoint: sha256,
+    down: { reason: "Compacted baseline." },
+    id,
+    up: sql,
+  });
 };
 
 const run = async (
@@ -365,7 +370,7 @@ native("test 3: a baseline replaces its migrations, for new and existing databas
     const prefix = grown.slice(0, 3);
     const fourth = grown[3]!;
     const text = await compact(prefix, { replayDatabase });
-    assert.ok(text.startsWith("-- uncutsql-down unavailable: Compacted baseline.\n"));
+    assert.doesNotMatch(text, /uncutsql-down unavailable/);
     assert.ok(text.endsWith("COMMIT;\n"));
     const baseline = baselineOf(prefix, text);
     const third = { id: 3, sha256: prefix[2]!.sha256 };

@@ -24,7 +24,7 @@ import {
 import { toDesiredSchema } from "./schema-input.ts";
 import { renderMigrationFile } from "./workflow.ts";
 
-export { syncDirectory, writeNew } from "./publication.ts";
+export { writeNew } from "./publication.ts";
 
 const lockName = "uncutsql.lock.json";
 const writerName = ".uncutsql-generation.lock";

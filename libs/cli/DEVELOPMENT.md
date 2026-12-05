@@ -21,6 +21,9 @@ explicitly declares its selected dialect and driver.
 `publishMigrationPairs` expects the caller to hold the destination writer lock.
 Call `checkPublicationStage` before reading the lock or listing migrations. A retained
 stage requires manual recovery. See [ADR 0041](../../docs/adr/0041-up-down-migration-files.md#publication-and-interruption).
+`generate` calls `publishMigrationPairs`; `rebase` and `compact` call
+`publishMigrationPairsOrReport`, which adds the recovery instructions to a failure that keeps the
+stage. Tests: `tests/publication.test.ts`, `tests/compact.test.ts`, `tests/rebase.test.ts`.
 
 ## Static replay in `verify`
 
@@ -95,10 +98,9 @@ callers pass `options.dialect`.
 - When the target is a prefix of the branch, or the branch has no own migration, a failed final
   check makes no decision; a prefix target makes no parse decision either.
 - Copied files are written from their strictly decoded text, so their bytes do not change.
-  Files already identical in the directory are not rewritten. Without own migrations the target
-  lock's text is written as is.
-- `publish` stages every file and the lock, renames the files, removes other numbered files and
-  renames the lock last.
+  Pairs already identical in the directory are not rewritten; a pair with one changed file is
+  published whole. Without own migrations the target lock's text is written as is.
+- Publication is the `rebase` mode of [staged publication](#staged-migration-publication).
 - `RebaseResult.lockPath` is absent when the target is a prefix of the branch. `edited` lists the
   migrations that decisions changed, `kept` the others.
 

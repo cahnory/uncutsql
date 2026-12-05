@@ -29,8 +29,6 @@ import {
 import { pinnedExtensions, splitScript } from "./script.ts";
 import type { Script } from "./script.ts";
 
-const downMarker = "-- uncutsql-down unavailable: Compacted baseline.";
-
 const quoteIdent = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
 const qualified = (schema: string, name: string) => `${quoteIdent(schema)}.${quoteIdent(name)}`;
@@ -190,7 +188,7 @@ export const renderBaseline = (
     const encoded = yield* firstMigration(unpin(yield* partsModel(parts), pinned));
     // An empty schema plans nothing.
     const script = yield* beforeCommit(encoded || "BEGIN;\nCOMMIT;", restartStatements(positions));
-    return `${downMarker}\n${script}\n`;
+    return `${script}\n`;
   });
 
 export interface TableData {

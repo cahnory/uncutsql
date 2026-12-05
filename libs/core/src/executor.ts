@@ -126,7 +126,11 @@ export interface ExecutorCapabilities<E extends Error = Error, R = never> {
     target: string,
     options?: ExecutionOptions,
   ) => Effect.Effect<MigrationCheckpoint, E, R>;
-  /** Replay a verified prefix on an empty database and render its state as one SQL migration. */
+  /**
+   * Replay a verified prefix on an empty database and render its state as one SQL migration.
+   * Returns the baseline up SQL only, without a chain header or down record; the caller writes
+   * the down file.
+   */
   readonly compact?: (
     migrations: readonly MigrationSource[],
     options?: ReplayOptions,

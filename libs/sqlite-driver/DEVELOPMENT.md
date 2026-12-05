@@ -51,6 +51,10 @@ without `sourceSQL`, and a renamed dialect record.
 
 Observable change: `extract` now opens with the 5 s busy timeout like the other read paths.
 
+`compact` returns the baseline up SQL only, starting at `PRAGMA foreign_keys=OFF;`; the CLI writes
+the chain header and the down file. This applies to libSQL too. Breaking: the result no longer
+holds a down record.
+
 ## Supported engine
 
 The engine is the SQLite library bundled with Node's `node:sqlite`. The package's `engines` field

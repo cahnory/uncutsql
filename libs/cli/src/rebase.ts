@@ -1,4 +1,4 @@
-import { readFile, realpath, rename, unlink } from "node:fs/promises";
+import { readFile, realpath } from "node:fs/promises";
 import { join } from "node:path";
 
 import { Effect, Result } from "effect";
@@ -30,14 +30,13 @@ import {
   checkMigrationFiles,
   describeExternalChange,
   readMigrationLock,
-  syncDirectory,
   withMigrationDirectoryLock,
-  writeNew,
 } from "./generate.ts";
 import type { ConfirmExternals } from "./generate.ts";
 import { schemaDigest } from "./lock.ts";
 import type { SchemaLock } from "./lock.ts";
 import { baselinePairNames, pairNames, unavailableDown } from "./migration-pair.ts";
+import { publishMigrationPairsOrReport } from "./publication.ts";
 import {
   decisionSubject,
   decodeRebaseDecisions,
@@ -58,8 +57,8 @@ const io = <A>(label: string, operation: () => Promise<A>) =>
   });
 
 interface ChainFile {
+  readonly baseline: boolean;
   readonly down: string;
-  readonly downName: string;
   readonly id: number;
   readonly name: string;
   readonly sha256: string;
@@ -87,12 +86,12 @@ const readChain = (directory: string, dialect: string) =>
     return {
       directory,
       files: loaded.map(({ baselineCheckpoint, down, id, sha256, sql }: MigrationSource) => {
-        const names = baselineCheckpoint === undefined ? pairNames(id) : baselinePairNames(id);
+        const baseline = baselineCheckpoint !== undefined;
         return {
+          baseline,
           down: "sql" in down ? down.sql : down.text,
-          downName: names.down,
           id,
-          name: names.up,
+          name: (baseline ? baselinePairNames(id) : pairNames(id)).up,
           sha256,
           sql,
         };
@@ -483,53 +482,6 @@ const unconfirmedExternals = (
   );
 };
 
-interface Output {
-  readonly contents: string;
-  readonly name: string;
-}
-
-/**
- * Publishes as `generate` does: stage, rename into place, remove the numbered files that are not
- * in the result, and rename the lock last.
- */
-const publish = async (
-  directory: string,
-  writes: readonly Output[],
-  removals: readonly string[],
-) => {
-  const staged: { path: string; target: string }[] = [];
-  let changed = false;
-  try {
-    for (const { contents, name } of writes) {
-      const path = join(directory, `.${name}.tmp`);
-      await writeNew(path, contents);
-      staged.push({ path, target: join(directory, name) });
-    }
-    // The lock is staged last in `writes`, so it is renamed after every other change.
-    const lock = staged.pop()!;
-    for (const { path, target } of staged) {
-      await rename(path, target);
-      changed = true;
-    }
-    for (const name of removals) {
-      await unlink(join(directory, name));
-      changed = true;
-    }
-    await syncDirectory(directory);
-    await rename(lock.path, lock.target);
-    await syncDirectory(directory);
-  } catch (cause) {
-    // Renamed files no longer have their staging path.
-    await Promise.allSettled(staged.map(({ path }) => unlink(path)));
-    await Promise.allSettled([unlink(join(directory, `.${lockName}.tmp`))]);
-    throw new Error(
-      changed
-        ? `Rebase was interrupted and the files may not match the lock; restore the directory from version control and rerun: ${message(cause)}`
-        : `Rebase was not committed: ${message(cause)}`,
-    );
-  }
-};
-
 /** Reads both chains under their directory writer locks and hands them to `use`. */
 const withChains = <Ast, Plan, E extends Error, R, A, E2, R2>(
   dialect: Dialect<Ast, Plan, E, R>,
@@ -863,17 +815,7 @@ export const rebaseGenerated = <
             const digest = schemaDigest(index === sources.length - 1 ? after : structures![index]!);
             const contents = `-- uncutsql-chain v1 ${parent} ${digest}\n${body}`;
             parent = hashMigrationPair(contents, down);
-            const names = pairNames(id);
-            return {
-              contents,
-              down,
-              downName: names.down,
-              from,
-              id,
-              name: names.up,
-              retargeted,
-              skipped,
-            };
+            return { contents, down, from, id, name: pairNames(id).up, retargeted, skipped };
           });
           const last = numbered.at(-1);
 
@@ -896,33 +838,33 @@ export const rebaseGenerated = <
             lastMigrationId: last.id,
             lastMigrationSha256: parent,
           };
-          const members = (file: ChainFile) => [
-            { contents: file.sql, name: file.name },
-            { contents: file.down, name: file.downName },
+          const present = new Map(branch.files.map((file) => [file.name, file]));
+          const differs = ({ down, name, sql }: Pick<ChainFile, "down" | "name" | "sql">) => {
+            const file = present.get(name);
+            return file?.sql !== sql || file.down !== down;
+          };
+          const result = [
+            ...target.files,
+            ...numbered.map(({ contents, down, id, name }) => ({
+              baseline: false,
+              down,
+              id,
+              name,
+              sql: contents,
+            })),
           ];
-          const result: readonly Output[] = [
-            ...target.files.flatMap(members),
-            ...numbered.flatMap((file) => [file, { contents: file.down, name: file.downName }]),
-          ];
-          const present = new Map(
-            branch.files.flatMap(members).map((file) => [file.name, file.contents]),
-          );
-          const writes = result.filter(({ contents, name }) => present.get(name) !== contents);
           const names = new Set(result.map(({ name }) => name));
           // Complete publication before releasing the writer locks on interruption.
           yield* Effect.uninterruptible(
             io(directory, () =>
-              publish(
-                directory,
-                [
-                  ...writes,
-                  {
-                    contents: lock ? `${JSON.stringify(lock, null, 2)}\n` : target.lockSource,
-                    name: lockName,
-                  },
-                ],
-                [...present.keys()].filter((name) => !names.has(name)),
-              ),
+              publishMigrationPairsOrReport(directory, {
+                lock: lock ? `${JSON.stringify(lock, null, 2)}\n` : target.lockSource,
+                mode: "rebase",
+                pairs: result
+                  .filter(differs)
+                  .map(({ baseline, down, id, sql }) => ({ baseline, down, id, up: sql })),
+                remove: branch.files.filter((file) => !names.has(file.name)),
+              }),
             ),
           );
           // The migrations that come from a branch migration, as opposed to the generated one.
@@ -932,11 +874,7 @@ export const rebaseGenerated = <
           const changed = ({ retargeted, skipped }: (typeof carried)[number]) =>
             retargeted.length + skipped.length > 0;
           return {
-            copied: target.files
-              .filter((file) =>
-                members(file).some(({ contents, name }) => present.get(name) !== contents),
-              )
-              .map((f) => f.name),
+            copied: target.files.filter(differs).map((file) => file.name),
             edited: carried.filter(changed).map(({ from, name, retargeted, skipped }) => ({
               from,
               retargeted,

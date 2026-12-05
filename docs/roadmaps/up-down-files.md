@@ -33,14 +33,14 @@ Terms used in this roadmap:
 
 ## Milestones
 
-| ID     | Depends on     | Deliverable                       | Status         |
-| ------ | -------------- | --------------------------------- | -------------- |
-| UDF-01 | —              | Up and down files ADR             | ✅ Done        |
-| UDF-02 | UDF-01         | Pair checksum in core and drivers | ✅ Done        |
-| UDF-03 | UDF-02         | `generate`, `apply`, `verify`     | ✅ Done        |
-| UDF-04 | UDF-03         | `rebase` and `compact`            | 🟨 In progress |
-| UDF-05 | UDF-03, UDF-04 | Documentation and examples        | ⬜ To do       |
-| UDF-06 | UDF-05         | Release                           | ⬜ To do       |
+| ID     | Depends on     | Deliverable                       | Status   |
+| ------ | -------------- | --------------------------------- | -------- |
+| UDF-01 | —              | Up and down files ADR             | ✅ Done  |
+| UDF-02 | UDF-01         | Pair checksum in core and drivers | ✅ Done  |
+| UDF-03 | UDF-02         | `generate`, `apply`, `verify`     | ✅ Done  |
+| UDF-04 | UDF-03         | `rebase` and `compact`            | ✅ Done  |
+| UDF-05 | UDF-03, UDF-04 | Documentation and examples        | ⬜ To do |
+| UDF-06 | UDF-05         | Release                           | ⬜ To do |
 
 ```mermaid
 flowchart TD
@@ -52,7 +52,7 @@ flowchart TD
     U5 --> U6[UDF-06 Release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class U1,U2,U3 done
+    class U1,U2,U3,U4 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -102,11 +102,10 @@ The CLI uses the [ADR pair checksum](../adr/0041-up-down-migration-files.md#chec
 
 ### UDF-04 — `rebase` and `compact`
 
-- [ ] `rebase` writes the down file of an edited migration as `-- uncutsql-down unavailable: rebase edited statements <n>, … of the up SQL.` instead of rewriting a section (`editedBody`), carries both files of a kept migration unchanged, and recomputes the pair checksums of the moved chain.
-  - Rebase reads and writes pairs. Staged publication order and dedicated tests remain.
-- [ ] `compact` writes `baseline-NNNNNN.up.sql` and `baseline-NNNNNN.down.sql`, and removes both files of every compacted migration. The driver `compact` contract returns the baseline up SQL only: the SQLite and PostgreSQL drivers stop writing `-- uncutsql-down unavailable: Compacted baseline.` (`libs/sqlite-driver/src/compact.ts`, `libs/postgresql-driver/src/compact.ts`), and the CLI writes that line as the down file. Experimental drivers that implement `compact` follow.
-  - Compact reads and writes pairs. The driver contract, staged publication order and dedicated tests remain.
-- [ ] Rebase and compact publications are interrupted-safe for pairs, as the ADR decides.
+- [x] `rebase` writes the down file of an edited migration as `-- uncutsql-down unavailable: rebase edited statements <n>, … of the up SQL.` instead of rewriting a section (`editedBody`), carries both files of a kept migration unchanged, and recomputes the pair checksums of the moved chain.
+- [x] `compact` writes `baseline-NNNNNN.up.sql` and `baseline-NNNNNN.down.sql`, and removes both files of every compacted migration. The driver `compact` contract returns the baseline up SQL only: the SQLite and PostgreSQL drivers stop writing `-- uncutsql-down unavailable: Compacted baseline.` (`libs/sqlite-driver/src/compact.ts`, `libs/postgresql-driver/src/compact.ts`), and the CLI writes that line as the down file. Experimental drivers that implement `compact` follow.
+- [x] Rebase and compact publications are interrupted-safe for pairs, as the ADR decides.
+  - Both use [staged publication](../../libs/cli/DEVELOPMENT.md#staged-migration-publication).
 
 **Acceptance:** `pnpm check` passes. The existing rebase and compact tests pass on pairs. New tests: rebase with `skip` or `retarget` leaves a kept migration's down file byte-identical and an edited one's down file with the marker; compact leaves exactly one baseline pair, and a fresh database from the baseline equals one from the full history.
 

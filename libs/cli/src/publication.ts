@@ -103,6 +103,20 @@ const fileSystem = {
 const namesFor = ({ baseline, id }: Pair) => (baseline ? baselinePairNames(id) : pairNames(id));
 const byId = (a: Pair, b: Pair) => a.id - b.id;
 
+/** `publishMigrationPairs`, with the recovery instructions in a failure that keeps the stage. */
+export async function publishMigrationPairsOrReport(directory: string, plan: PublicationPlan) {
+  try {
+    await publishMigrationPairs(directory, plan);
+  } catch (cause) {
+    try {
+      await checkPublicationStage(directory, { writerLockHeld: true });
+    } catch (kept) {
+      throw new Error(`${message(cause)}. ${message(kept)}`);
+    }
+    throw cause;
+  }
+}
+
 /** Publishes a snapshot while the caller holds the destination writer lock. */
 export async function publishMigrationPairs(
   directory: string,

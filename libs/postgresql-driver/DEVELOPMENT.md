@@ -270,9 +270,9 @@ written as the first migration of that model (`firstMigration`). No row, externa
   `is_called` false and `last_value` other than its start gets `ALTER SEQUENCE s.n RESTART WITH v`,
   or `ALTER TABLE s.t ALTER COLUMN c RESTART WITH v` for an identity column. They are the last
   statements before `COMMIT`.
-- **Text.** `-- uncutsql-down unavailable: Compacted baseline.`, the script with the lowering's
-  warning comments, a final newline. No chain header. A tip without objects gives an empty
-  transaction.
+- **Text.** The baseline up SQL only: the script with the lowering's warning comments and a final
+  newline. No chain header and no down record; the CLI writes both. A tip without objects gives an
+  empty transaction.
 
 **Data.** `readData(session, scope)` returns, ordered by name: per table that no extension owns,
 the row count and the MD5 of the rows' text forms in `C` order; per sequence, `last_value` and
@@ -287,6 +287,7 @@ out. Row text depends on session settings, so compare reads made under the same 
 
 - PGA-13-3: `uncutsql compact` with PostgreSQL no longer fails with "Driver does not support
   compaction". It requires `--replay-database` and writes a baseline.
+- UDF-04: `executor.compact` returns the baseline up SQL without a down record.
 
 ## Object differences (ADR 0032 Decision 4)
 
