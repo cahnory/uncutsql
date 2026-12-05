@@ -559,19 +559,22 @@ swap boundary without adding runtime plugin discovery or another SQL parser.
 The CLI owns versioned lock metadata and persistence in lock.ts/generate.ts. Core
 only adds decodeDatabaseSchema for validating external shared models: recognized
 shape fields, serializable semantic values, finite numbers and cycle rejection.
-Dialect selection, files, IDs and SQL checksums never enter core or SQLite.
+Dialect selection, files and IDs never enter core or SQLite. Core owns only the
+migration pair checksum (`hashMigrationPair`): the CLI writes it, and `migrationRun`
+checks it before a driver executes a run.
 
 `generate desired.sql [directory]` converts the target through the chosen adapter,
 acquires an exclusive writer file, reads and validates the lock, compares shared
 models with core, then runs the same consumer-owned lowering/rendering workflow.
 A missing lock is an empty baseline only if no numbered migrations exist. The
-lock records formatVersion=2, dialect, lastMigrationId, lastMigrationSha256 and
-database. History filenames must be contiguous and canonical from 000001.sql;
-the most recent SQL bytes must match the saved checksum. No-op comparison leaves
+lock records formatVersion=3, dialect, lastMigrationId, lastMigrationSha256 and
+database. History pairs must be contiguous and canonical from 000001.up.sql and
+000001.down.sql; the pair checksum of the most recent pair must match the saved
+checksum. No-op comparison leaves
 the saved baseline and IDs untouched. Empty SQL for a nonempty diff is rejected.
 
-The publisher writes and syncs exclusive staging files, hard-links staged SQL to
-its final name without replacement, syncs the directory, then renames the staged
+The publisher writes and syncs exclusive staging files, hard-links each staged SQL
+file to its final name without replacement, syncs the directory, then renames the staged
 lock over the old lock. That rename commits the baseline only after complete SQL
 is published. Pre-commit failures remove only owned staging/final SQL files;
 existing files are never overwritten. Post-commit cleanup failures report the
