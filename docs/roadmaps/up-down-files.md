@@ -105,7 +105,7 @@ The CLI uses the [ADR pair checksum](../adr/0041-up-down-migration-files.md#chec
 - [x] `rebase` writes the down file of an edited migration as `-- uncutsql-down unavailable: rebase edited statements <n>, … of the up SQL.` instead of rewriting a section (`editedBody`), carries both files of a kept migration unchanged, and recomputes the pair checksums of the moved chain.
 - [x] `compact` writes `baseline-NNNNNN.up.sql` and `baseline-NNNNNN.down.sql`, and removes both files of every compacted migration. The driver `compact` contract returns the baseline up SQL only: the SQLite and PostgreSQL drivers stop writing `-- uncutsql-down unavailable: Compacted baseline.` (`libs/sqlite-driver/src/compact.ts`, `libs/postgresql-driver/src/compact.ts`), and the CLI writes that line as the down file. Experimental drivers that implement `compact` follow.
 - [x] Rebase and compact publications are interrupted-safe for pairs, as the ADR decides.
-  - Both use [staged publication](../../libs/cli/DEVELOPMENT.md#staged-migration-publication).
+  - Via [staged publication](../../libs/cli/DEVELOPMENT.md#staged-migration-publication).
 
 **Acceptance:** `pnpm check` passes. The existing rebase and compact tests pass on pairs. New tests: rebase with `skip` or `retarget` leaves a kept migration's down file byte-identical and an edited one's down file with the marker; compact leaves exactly one baseline pair, and a fresh database from the baseline equals one from the full history.
 
