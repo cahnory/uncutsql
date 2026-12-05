@@ -17,7 +17,7 @@ CREATE TABLE users (
 ```
 
 ```sh
-npx uncutsql generate        # writes migrations/000001.sql
+npx uncutsql generate        # writes migrations/000001.up.sql and 000001.down.sql
 npx uncutsql apply app.sqlite
 ```
 
@@ -129,7 +129,7 @@ Write your first table in `schema.uncut.sql`, then:
 ```sh
 npx uncutsql check              # validate the syntax
 npx uncutsql diff               # see what changed since the last migration
-npx uncutsql generate           # write migrations/000001.sql and the schema lock
+npx uncutsql generate           # write the 000001.up.sql/000001.down.sql pair and the schema lock
 npx uncutsql apply app.sqlite   # apply pending migrations to the database
 ```
 
@@ -144,7 +144,7 @@ directories, renames and removals, rollbacks and CI usage.
 
 ```mermaid
 flowchart LR
-  Schema["schema.uncut.sql<br/>(desired state)"] -->|uncutsql generate| Migrations["migrations/000001.sql …<br/>+ uncutsql.lock.json"]
+  Schema["schema.uncut.sql<br/>(desired state)"] -->|uncutsql generate| Migrations["migrations/000001.up.sql, 000001.down.sql …<br/>+ uncutsql.lock.json"]
   Migrations -->|uncutsql apply| Database[("Database<br/>+ __uncutsql_migrations")]
   Schema -->|uncutsql codegen| Code["Kysely types<br/>Effect SQL models"]
 ```

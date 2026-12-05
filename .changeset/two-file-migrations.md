@@ -14,8 +14,8 @@ Migrations are now two files: `NNNNNN.up.sql` holds the up SQL and `NNNNNN.down.
 
 Each migration has one checksum over both of its files, so editing a down file is detected like editing an up file. The lock file is `formatVersion` 3, and the migration chain header and the database history store the pair checksum. Single-file migrations are no longer read.
 
-`@uncutsql/core`: `MigrationSource.down` is required, and `migrationRun` no longer takes a digest function. It exports the pair checksum.
+`@uncutsql/core`: `MigrationSource.down` is required: `{ sql }` for executable down SQL, or `{ reason, text }`, where `text` is the complete unavailable down file. `migrationRun` no longer takes a digest function. It exports the pair checksum, `hashMigrationPair(up, down)`.
 
 Drivers: `compact` returns the baseline up SQL only, and the CLI writes the baseline down file.
 
-`@uncutsql/cli`: `check` skips standalone `.down.sql` files.
+`@uncutsql/cli`: `check` skips standalone `.down.sql` files. `hashMigration` is removed; use `hashMigrationPair(up, down)`, re-exported from `@uncutsql/core`.
