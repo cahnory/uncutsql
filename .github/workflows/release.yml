@@ -58,7 +58,6 @@ jobs:
           command: pnpm check
 
       - name: Cache the native test servers
-        id: native-servers
         if: steps.earlier.outputs.skip != 'true'
         uses: actions/cache@v6
         with:
@@ -69,13 +68,7 @@ jobs:
 
       - name: Check (format, lint, tests, types)
         if: steps.earlier.outputs.skip != 'true'
-        env:
-          NATIVE_SERVERS_CACHED: ${{ steps.native-servers.outputs.cache-hit }}
-        run: |
-          if [ "$NATIVE_SERVERS_CACHED" != "true" ]; then
-            echo "::notice::No cached native test servers: downloading the pinned MySQL and MariaDB archives adds a few minutes to this run."
-          fi
-          pnpm check
+        run: pnpm check
 
       - name: Record the passing check
         if: steps.earlier.outputs.key != ''
