@@ -643,6 +643,21 @@ Reason: invariants 1 to 3 and the roadmap's terms concern information stored in 
 
 Rejected: a pre-copy guard comparing the old generated value with the recomputed one, for the reasons above. Refusing such retypes at generate, because that is a new refusal, which only the user may decide.
 
+### A fallback literal fits only a column the conversion can write
+
+Choice:
+
+1. A fallback literal fits the target column only when the generated conversion can put it into that column: the SQLite copy `CASE` into a writable destination column, or the PostgreSQL `USING CASE … END` of `ALTER COLUMN … TYPE`. When the engine forbids, for that column, the SQL that would carry the literal, no literal fits the column. `generate` rejects a fallback answer for it through the existing check that a fallback literal fits the target column (roadmap, Decided), and "accept failure" is the only answer it accepts to that column's failure question.
+2. A PostgreSQL STORED generated column is such a column. PostgreSQL converts its old stored value under `ALTER COLUMN … TYPE`, so point 4 of the decision "Generated destination columns are recomputed, not converted" makes it a conversion. Its pair is classified as for an ordinary column. It asks the questions its classification calls for, and its loss and failure guards run on the old stored values before the ALTER, as for any column. Only the fallback cannot be carried: PostgreSQL rejects `USING` on a generated column (SQLSTATE 42611) and rejects writing a value into it.
+3. A PostgreSQL VIRTUAL generated column is recomputed, so point 1 of the same decision applies: no classification, no question, no guard.
+4. The rule covers every later probe of this family without a new decision. Whenever a probe shows that an engine forbids the fallback's SQL form for some kind of column, a fallback answer for that kind of column does not fit.
+
+Facts (2026-12-05, PostgreSQL 18.7, native probes recorded in this ADR): retyping a STORED generated column converted its old stored value, and retyping a VIRTUAL generated column recomputed it. Narrowing a STORED generated column whose stored value did not fit raised SQLSTATE 22003. The same ALTER with a `USING` clause raised SQLSTATE 42611, because PostgreSQL forbids `USING` on generated columns.
+
+Reason: the roadmap decides that the fallback is a literal that must fit the target column, checked at generate. A literal that the migration cannot write into the column does not fit it. Invariant 3 (no invented values) holds: the accept-failure guard aborts before any failing value is converted. The rule uses the two existing question kinds, the four existing answers and the existing fit check. It adds no refusal of a type change at generate and no new kind of failure at apply. It leaves the existing generated-column lowering of both dialects unchanged (point 5 of "Generated destination columns are recomputed, not converted"). The cost: a STORED generated column whose old values may fail to convert can be retyped only when no value fails, or after the user changes its base columns or its expression.
+
+Rejected: a different PostgreSQL lowering for STORED generated retypes (for example recomputing the column through `SET EXPRESSION` so that no fallback is needed), because it changes the generated-column behavior that point 5 of "Generated destination columns are recomputed, not converted" keeps, and it changes the SQL users see. Refusing these retypes at generate, because that is a new refusal, which only the user may decide.
+
 ## SQLite specification
 
 ### Classification and copy

@@ -52,6 +52,7 @@ Status note (2026-12-05): decision "Non-STRICT source columns hold any storage c
 Status note (2026-12-05): decision "STRICT typing counts only where every engine of the shared SQLite paths enforces it" recorded in ADR 0042 (a VIRTUAL generated column of a STRICT table holds any storage class).
 Status note (2026-12-05): decision "Conversions that read the session or cannot be reversed" recorded in ADR 0042 (session-dependent or NULL-producing values fail; without a faithful reverse every value is lossy).
 Status note (2026-12-05): decision "Generated destination columns are recomputed, not converted" recorded in ADR 0042 (a column that stays generated asks nothing; the base columns it reads carry the guards).
+Status note (2026-12-05): decision "A fallback literal fits only a column the conversion can write" recorded in ADR 0042 (a PostgreSQL STORED generated retype is a conversion; its failure question accepts only "accept failure").
 SQLite probes and specification recorded in [ADR 0042](../adr/0042-type-change-guards.md).
 
 - [ ] Inventory of every type-change path: SQLite rebuild planning and copy, PostgreSQL `AlterColumnType` lowering, the `TypeConversion` and `UnsupportedTypeChange` diagnostics, the enum `USING` conversion, the decision system, drop guards in both dialects, driver allowlists.
