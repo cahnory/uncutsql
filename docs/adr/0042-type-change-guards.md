@@ -627,13 +627,29 @@ P19 shows that a missing target label aborts the cast through text. Ask the fail
 
 Refuse the change at generate when failure is possible and a reliable convertibility predicate is unavailable. The accept-failure guard and fallback both need that predicate. P6 shows that a SQLite BLOB can pass the SQL byte round trip and fail native TEXT readback, and P8 shows that valid UTF-8 can truncate at NUL. Refuse any SQLite TEXT target whose source domain includes BLOB until the shared paths have a reliable readback predicate. Apply the same rule to PostgreSQL pairs.
 
+### Generated destination columns are recomputed, not converted
+
+Choice:
+
+1. A type change converts only the values that the migration copies or casts from the old column into the new one. When the destination column is generated (STORED or VIRTUAL) and the engine computes its value from the generation expression over the new row during the migration, no old value of that column reaches the new one. The value the engine stores or returns is the expression's result under the new declared type, as on every later insert or update. Changing the declared type of such a column changes its generation, like changing its expression. It is not a conversion: it has no classification, asks neither question, adds no guard and offers no fallback.
+2. The data such a column derives from lives in the base columns it reads. The migration copies or retypes those columns under their own classification, predicates and guards, so the row's information is protected where it is stored.
+3. A generated source copied into a writable destination is a conversion. Its old value is copied with the explicit `CAST` and classified as the SQLite specification states (a STRICT generated source counts as holding every storage class).
+4. The rule applies to both dialects and to every later probe of this family without a new decision. When a probe shows that the engine recomputes a generated destination, this rule applies. When a probe shows that the engine converts the old stored value of a generated column instead, that column is a conversion and the normal classification, guards and fallback apply.
+5. Existing behavior around generated columns does not change. The SQLite rebuild still refuses to copy an ordinary column into a generated one (`rebuildColumns`, libs/sqlite/src/rebuild.ts). PostgreSQL still refuses the generated enum retype, a column becoming generated, a STORED/VIRTUAL switch and the type change of a column that a generated column reads (`UnsupportedTypeChange`, `UnsupportedGeneratedChange`, `GeneratedDependency` in libs/postgresql/src/migration/lower.ts). An engine that rejects a recomputed value (a STRICT SQLite table) aborts the migration, as it does today for any change of a generated column.
+
+Fact (2026-12-05, bundled SQLite 3.54.1): `v REAL GENERATED ALWAYS AS (raw) STORED` was retyped to NUMERIC. Two rows had the same old value `9007199254740992` (REAL) because `raw` held `9007199254740992` and `9007199254740993`. The rebuilt values were `9007199254740992` and `9007199254740993`. The explicit `CAST` of the old value and the exact round-trip check passed for both rows, so the old value cannot predict the recomputed one. The rebuild copies only writable destination columns (`rebuildColumns`), never a generated one.
+
+Reason: invariants 1 to 3 and the roadmap's terms concern information stored in the database. A recomputed value is a function of base columns that the migration copies under their own guards. Recomputing it under the new type loses no stored information (in the probe the new value is closer to `raw` than the old one). The engine computes it from the user's new declaration rather than by converting an old value, so the migration invents nothing. Invariant 4 (questions only when they apply) then rules out asking. Guarding the old derived value against the recomputed one would compare two derivations, flag changes that lose nothing, require modeling column affinity, which the Decided explicit-`CAST` copy avoids, and need a failure answer whose fallback literal cannot be written into a generated column.
+
+Rejected: a pre-copy guard comparing the old generated value with the recomputed one, for the reasons above. Refusing such retypes at generate, because that is a new refusal, which only the user may decide.
+
 ## SQLite specification
 
 ### Classification and copy
 
 Use the destination affinity for the conversion CAST: INTEGER, REAL, NUMERIC, TEXT or BLOB. A declaration with no type uses BLOB affinity. Non-STRICT ANY uses NUMERIC affinity. The explicit CAST for STRICT ANY is `CAST(v AS ANY)`, which uses NUMERIC parsing (P3). STRICT ANY stores that result without NUMERIC affinity normalization.
 
-The source rows below are exhaustive. The single-class rows allow NULL as well as the indicated class. Use those rows for enforced STRICT typed sources. Ordinary typed STRICT columns passed the enforcement probe (P7). The all-classes row covers every ordinary non-STRICT declaration, STRICT ANY, STRICT VIRTUAL and STRICT STORED generated sources, and any further STRICT column kind that a shared engine fails to enforce. For a STRICT generated source, these rows apply when its old value is copied to a writable destination.
+The source rows below are exhaustive. The single-class rows allow NULL as well as the indicated class. Use those rows for enforced STRICT typed sources. Ordinary typed STRICT columns passed the enforcement probe (P7). The all-classes row covers every ordinary non-STRICT declaration, STRICT ANY, STRICT VIRTUAL and STRICT STORED generated sources, and any further STRICT column kind that a shared engine fails to enforce. For a STRICT generated source, these rows apply when its old value is copied to a writable destination. A generated destination receives no copied value and is not classified (decision "Generated destination columns are recomputed, not converted").
 
 | Source storage   | INTEGER  | REAL     | NUMERIC  | TEXT     | BLOB     | STRICT ANY |
 | ---------------- | -------- | -------- | -------- | -------- | -------- | ---------- |
