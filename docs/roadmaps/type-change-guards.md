@@ -54,12 +54,13 @@ Status note (2026-12-05): decision "Conversions that read the session or cannot 
 Status note (2026-12-05): decision "Generated destination columns are recomputed, not converted" recorded in ADR 0042 (a column that stays generated asks nothing; the base columns it reads carry the guards).
 Status note (2026-12-05): decision "A fallback literal fits only a column the conversion can write" recorded in ADR 0042 (a PostgreSQL STORED generated retype is a conversion; its failure question accepts only "accept failure").
 SQLite probes and specification recorded in [ADR 0042](../adr/0042-type-change-guards.md).
+PostgreSQL probes and specification recorded in [ADR 0042](../adr/0042-type-change-guards.md).
 
 - [ ] Inventory of every type-change path: SQLite rebuild planning and copy, PostgreSQL `AlterColumnType` lowering, the `TypeConversion` and `UnsupportedTypeChange` diagnostics, the enum `USING` conversion, the decision system, drop guards in both dialects, driver allowlists.
 - [ ] Native probes, recorded as P1, P2… in the ADR, on the supported engines (SQLite as bundled; PostgreSQL 18):
   - [x] SQLite: results of `CAST` and of column affinity for each pair of declared types, STRICT and non-STRICT, on well-formed, badly formed, padded, real-valued and blob inputs;
   - [x] SQLite: a **convertibility predicate** per target affinity, telling "converts, possibly with loss" (`'0012'`) from "can't convert" (`'12abc'`), or the probe facts for TCG-01-1-g;
-  - PostgreSQL: for each cast pair `generate` accepts, whether it can lose (per `lossless()`), whether it can fail, and a convertibility predicate where one can be written (PostgreSQL has no `try_cast`);
+  - [x] PostgreSQL: classification, convertibility and loss predicates for each cast pair `generate` accepts;
   - the guard forms: the SQL that counts lossy and failing values and aborts, in both dialects.
 - [ ] Decisions below written into the ADR, with the probe facts that support them, and each undecided point settled.
 
