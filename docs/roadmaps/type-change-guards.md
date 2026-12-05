@@ -50,6 +50,7 @@ flowchart TD
 Status note (2026-12-05): exact round-trip decision recorded in [ADR 0042](../adr/0042-type-change-guards.md) (Proposed).
 Status note (2026-12-05): decision "Non-STRICT source columns hold any storage class" recorded in ADR 0042 (non-STRICT INTEGER → REAL is "both").
 Status note (2026-12-05): decision "STRICT typing counts only where every engine of the shared SQLite paths enforces it" recorded in ADR 0042 (a VIRTUAL generated column of a STRICT table holds any storage class).
+Status note (2026-12-05): decision "Conversions that read the session or cannot be reversed" recorded in ADR 0042 (session-dependent or NULL-producing values fail; without a faithful reverse every value is lossy).
 SQLite probes and specification recorded in [ADR 0042](../adr/0042-type-change-guards.md).
 
 - [ ] Inventory of every type-change path: SQLite rebuild planning and copy, PostgreSQL `AlterColumnType` lowering, the `TypeConversion` and `UnsupportedTypeChange` diagnostics, the enum `USING` conversion, the decision system, drop guards in both dialects, driver allowlists.

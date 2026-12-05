@@ -6,7 +6,7 @@
 
 SQLite pairs writable columns and preserves rowids in `libs/sqlite/src/rebuild.ts`. Ordinary rebuilds and D1 closure copies share the same copy steps. The drop guard and rebuild preflight in `libs/sqlite/src/migration.ts` provide the scratch-table and zero-violation CHECK patterns. The profile chooses `INSERT OR ROLLBACK` or `INSERT`. The shipped SQLite script runner authorizes the transaction body in `libs/sqlite-driver/src/script.ts`, and static replay tracks each statement's structural effect ([ADR 0036](./0036-script-semantics.md)).
 
-Remaining inventory to be completed by TCG-01.
+PostgreSQL inventories assignment casts and type modifiers in `libs/postgresql/src/migration/casts.ts`. The `AlterColumnType` lowering in `libs/postgresql/src/migration/lower.ts` selects enum `USING` casts ([ADR 0028](./0028-postgresql-enums.md)) and emits `TypeConversion` warnings or `UnsupportedTypeChange` refusals. Core's decision system is in `libs/core/src/decisions.ts`. PostgreSQL encodes drop guards in `libs/postgresql/src/migration/encode.ts`; the driver authorizes their statement forms in `libs/postgresql-driver/src/script.ts` ([ADR 0004](./0004-postgresql-migrations-and-driver.md), decision 4).
 
 ## Native probes
 
@@ -374,6 +374,184 @@ COMMIT;
 
 The runner reports `CHECK constraint failed: type_change_failure: t.c has values that cannot convert to REAL` and the transaction ends. Run `DELETE FROM t WHERE typeof(c) = 'text'` through the connector, then run the guard again in a fresh driver-owned transaction and commit. The runner succeeds. After either run, `SELECT name FROM sqlite_schema WHERE name = 'guard'` returns no rows. After success, `SELECT sqlite_version() AS version, typeof(c) AS storage, quote(c) AS value FROM t` returns `3.54.1`, `integer`, and `12`.
 
+### P16. PostgreSQL integer bounds and numeric rounding
+
+PostgreSQL 18.7 (180007), 2026-12-05, run by the operator outside the agent sandbox.
+
+```sql
+SELECT v::text AS source, (v::double precision)::text AS converted,
+       (v::double precision = v)::text AS mixed_equality
+FROM (VALUES ('-9223372036854775808'::bigint), ('9223372036854775807'::bigint)) AS t(v)
+ORDER BY v;
+
+SELECT v::text AS source, round(v)::text AS rounded,
+       CASE WHEN round(v) BETWEEN -2147483648 AND 2147483647
+            THEN v::integer::text END AS converted
+FROM unnest(ARRAY[-2147483648.5, -2147483648.4, 1.5, 2147483647.4, 2147483647.5]) AS t(v)
+ORDER BY v;
+```
+
+The first query returned:
+
+| source               | converted              | mixed_equality |
+| -------------------- | ---------------------- | -------------- |
+| -9223372036854775808 | -9.223372036854776e+18 | true           |
+| 9223372036854775807  | 9.223372036854776e+18  | true           |
+
+Mixed `bigint`/double equality cannot establish exact preservation at the upper bound.
+
+The second query returned:
+
+| source        | rounded     | converted   |
+| ------------- | ----------- | ----------- |
+| -2147483648.5 | -2147483649 | NULL        |
+| -2147483648.4 | -2147483648 | -2147483648 |
+| 1.5           | 2           | 2           |
+| 2147483647.4  | 2147483647  | 2147483647  |
+| 2147483647.5  | 2147483648  | NULL        |
+
+### P17. PostgreSQL string narrowing, integer input and fallback
+
+PostgreSQL 18.7 (180007), 2026-12-05, run by the operator outside the agent sandbox.
+
+```sql
+CREATE TABLE probe(v varchar(5));
+INSERT INTO probe VALUES ('abc'), ('0012');
+ALTER TABLE probe ALTER COLUMN v TYPE varchar(2);
+SELECT v::varchar(2)::text AS converted FROM probe ORDER BY v COLLATE "C";
+SELECT v::text AS source, pg_input_is_valid(v, 'integer')::text AS convertible
+FROM probe ORDER BY v COLLATE "C";
+ALTER TABLE probe ALTER COLUMN v TYPE integer
+USING CASE WHEN pg_input_is_valid(v, 'integer') THEN v::integer ELSE 7 END;
+SELECT v::text AS converted FROM probe ORDER BY v;
+```
+
+The first ALTER failed with SQLSTATE `22001`. The SELECTs returned `00`, `ab`; then `(0012, true)`, `(abc, false)`; then `7`, `12`. The explicit bounded string cast truncates. Text-to-integer is a probe of validation and fallback SQL. The current assignment cast list does not include that pair.
+
+### P18. PostgreSQL timestamp conversions depend on TimeZone
+
+PostgreSQL 18.7 (180007), 2026-12-05, run by the operator outside the agent sandbox.
+
+```sql
+SELECT set_config('TimeZone', $1, false), set_config('DateStyle', 'ISO, YMD', false);
+SELECT '2024-03-10 07:30:00+00'::timestamptz::timestamp::text AS wall,
+       ('2024-03-10 02:30:00'::timestamp::timestamptz AT TIME ZONE 'UTC')::text AS instant;
+```
+
+With `$1 = 'UTC'`, the second query returned `(2024-03-10 07:30:00, 2024-03-10 02:30:00)`. With `$1 = 'America/New_York'`, it returned `(2024-03-10 03:30:00, 2024-03-10 07:30:00)`. The nonexistent local time `02:30` maps to the instant that reads back as `03:30` in New York.
+
+### P19. PostgreSQL enum failure and counted scratch check
+
+PostgreSQL 18.7 (180007), 2026-12-05, run by the operator outside the agent sandbox.
+
+```sql
+CREATE TYPE label AS ENUM ('ready');
+CREATE TABLE probe(v text);
+INSERT INTO probe VALUES ('invalid');
+ALTER TABLE probe ALTER COLUMN v TYPE label USING v::text::label;
+INSERT INTO probe VALUES ('ready'), ('0012');
+SELECT count(*) FILTER (WHERE NOT pg_input_is_valid(v, 'integer'))::text AS failures,
+       count(*) FILTER (WHERE CASE WHEN pg_input_is_valid(v, 'integer')
+                                   THEN v::integer::text COLLATE "C" <> v END)::text AS losses
+FROM probe;
+BEGIN;
+LOCK TABLE public.probe IN ACCESS EXCLUSIVE MODE;
+CREATE TEMPORARY TABLE "__uncutsql_drop_guard" (
+  reason text NOT NULL, violation integer NOT NULL CHECK (violation = 0)
+) ON COMMIT DROP;
+INSERT INTO pg_temp."__uncutsql_drop_guard" (reason, violation)
+SELECT 'type_change_failure: public.probe.v', count(*) FROM public.probe
+WHERE NOT pg_input_is_valid(v, 'integer');
+ROLLBACK;
+```
+
+The ALTER failed with SQLSTATE `22P02` and message `invalid input value for enum label: "invalid"`. The count query returned `(2, 1)`. The guard INSERT failed with SQLSTATE `23514` and DETAIL `Failing row contains (type_change_failure: public.probe.v, 2).`.
+
+### P20. PostgreSQL temporal casts that add an offset or discard a date
+
+PostgreSQL 18.7 (180007), 2026-12-05, run by the operator outside the agent sandbox with the native cast matrix probe.
+
+```sql
+SET DateStyle TO 'ISO, YMD'; SET IntervalStyle TO postgres; SET TimeZone TO 'America/New_York';
+SELECT v::text AS source, CAST(v AS time with time zone)::text AS converted FROM (SELECT CAST($1 AS time without time zone) AS v) AS s;
+SELECT v::text AS source, CAST(v AS time without time zone)::text AS converted FROM (SELECT CAST($1 AS timestamp without time zone) AS v) AS s;
+SELECT CAST(CAST(v AS time without time zone) AS timestamp without time zone)::text AS reversed FROM (SELECT CAST($1 AS timestamp without time zone) AS v) AS s;
+SELECT v::text AS source, CAST(v AS time with time zone)::text AS converted FROM (SELECT CAST($1 AS timestamp with time zone) AS v) AS s;
+SELECT CAST(CAST(v AS time with time zone) AS timestamp with time zone)::text AS reversed FROM (SELECT CAST($1 AS timestamp with time zone) AS v) AS s;
+SELECT v::text AS source, CAST(v AS time without time zone)::text AS converted FROM (SELECT CAST($1 AS timestamp with time zone) AS v) AS s;
+SELECT CAST(CAST(v AS time without time zone) AS timestamp with time zone)::text AS reversed FROM (SELECT CAST($1 AS timestamp with time zone) AS v) AS s;
+```
+
+In the first SELECT, `00:00:00` and `24:00:00` became `00:00:00-05` and `24:00:00-05`. The source has no offset.
+
+In the second SELECT, `4713-01-01 00:00:00 BC` and `294276-12-31 23:59:59.999999` became `00:00:00` and `23:59:59.999999`. In the fourth SELECT, `4713-01-01 00:00:00+00 BC` and `294276-12-31 23:59:59.999999+00` became `19:03:58-04:56:02` and `18:59:59.999999-05`. In the sixth SELECT, the same inputs became `19:03:58` and `18:59:59.999999`. All three forward casts turned both infinities into SQL NULL. All three reverse casts failed with SQLSTATE `42846`.
+
+These pairs are in the current assignment cast list. The first leaves the offset to PostgreSQL, which conflicts with the no-invented-values invariant. For the other pairs the result contains no date to compare with the original, and rebuilding a timestamp would require supplying a date. The cast specification is pending a decision on refusing these pairs or explicitly revising the conversion rules for them.
+
+### P21. PostgreSQL guard with the count in the reason
+
+PostgreSQL 18.7 (180007), 2026-12-05, run by the operator outside the agent sandbox with the native cast matrix probe.
+
+```sql
+CREATE TABLE probe(v text);
+INSERT INTO probe VALUES ('abc'), ('12xyz'), ('0012');
+BEGIN;
+LOCK TABLE public.probe IN ACCESS EXCLUSIVE MODE;
+CREATE TEMPORARY TABLE "__uncutsql_drop_guard" (
+  reason text NOT NULL, violation integer NOT NULL CHECK (violation = 0)
+) ON COMMIT DROP;
+INSERT INTO pg_temp."__uncutsql_drop_guard" (reason, violation)
+SELECT 'type_change_failure: public.probe.v count=' || count(*), 1
+FROM public.probe
+WHERE v IS NOT NULL AND NOT pg_input_is_valid(v, 'integer')
+HAVING count(*) > 0;
+DROP TABLE pg_temp."__uncutsql_drop_guard";
+ROLLBACK;
+```
+
+The INSERT failed with SQLSTATE `23514`, message `new row for relation "__uncutsql_drop_guard" violates check constraint "__uncutsql_drop_guard_violation_check"` and DETAIL `Failing row contains (type_change_failure: public.probe.v count=2, 1).`.
+
+### P22. PostgreSQL float-to-numeric casts round at both bigint bounds
+
+PostgreSQL 18.7 (180007), 2026-12-05, run by the operator outside the agent sandbox with the native cast matrix probe.
+
+```sql
+SELECT v::numeric::text AS source,
+       (v::double precision)::numeric::text AS through_double,
+       (v::real)::numeric::text AS through_real,
+       (v::numeric = (v::double precision)::numeric)::text AS double_numeric_equal,
+       (v::numeric = (v::real)::numeric)::text AS real_numeric_equal
+FROM (SELECT $1::bigint AS v) AS s;
+```
+
+For `-9223372036854775808` and `9223372036854775807`, the double path returned `-9223372036854780000` and `9223372036854780000`. The real path returned `-9223370000000000000` and `9223370000000000000`. Both equality results were `false` at each bound, including the exactly representable lower bound.
+
+The probe also ran this query, with `double precision` replaced by `real` in the inner cast for the real path:
+
+```sql
+WITH converted AS (
+  SELECT $1::numeric AS source, ($1::numeric::double precision)::double precision AS v
+), bits AS (
+  SELECT source, v, ('x' || encode(float8send(abs(v)), 'hex'))::bit(64)::bigint AS b
+  FROM converted
+), parts AS (
+  SELECT source, v,
+         (b & 4503599627370495) + CASE WHEN b >> 52 = 0 THEN 0 ELSE 4503599627370496 END AS significand,
+         greatest(b >> 52, 1) - 1075 AS exponent
+  FROM bits
+), exact AS (
+  SELECT source, v, CASE WHEN v < 0 THEN -1 ELSE 1 END * significand *
+         CASE WHEN exponent >= 0 THEN power(2::numeric, exponent)
+              ELSE power(5::numeric, -exponent) * ('1e' || exponent)::numeric END AS decoded
+  FROM parts
+)
+SELECT source::text, v::text AS converted, decoded::text,
+       (source = decoded)::text AS exact_equal
+FROM exact;
+```
+
+In both paths the decoded numeric values at the signed bounds were `-9223372036854775808.0000000000000` and `9223372036854775808.0000000000000`, with equality results `true` and `false`. Both paths also reported `false` for `0.1` and `true` for `0.5`.
+
 ## Decisions
 
 ### Exact round trip when the reverse conversion is not faithful
@@ -388,7 +566,7 @@ Reason: invariant 1 (no silent coercion) and the Decided definition of round tri
 
 Rejected: refusing INTEGER → REAL at generate. That would be a new refusal, which only the user may decide.
 
-If a pair has neither a faithful round trip nor an exact comparison, TCG-01 stops and reports the probe facts instead of choosing a predicate.
+A pair with neither a faithful round trip nor an exact comparison follows the decision "Conversions that read the session or cannot be reversed".
 
 ### Non-STRICT source columns hold any storage class
 
@@ -411,6 +589,43 @@ Fact (2026-12-05, probe P5): in a STRICT table whose INTEGER VIRTUAL generated c
 Reason: invariant 3 (no invented values) and the decision "Non-STRICT source columns hold any storage class" require the classification to cover every storage class the source can actually hold. If the pair stayed "may lose" only, "accept loss" would let libSQL turn `'abc'` into `0.0`. Classifying the pair "both" uses the two existing question kinds and the Decided rule that a conversion with both possibilities asks both questions. It adds no question kind, no answer, no refusal at generate and no new kind of failure at apply. On bundled SQLite, the failure guard for such a column counts zero failing values. The cost is one extra question when a STRICT generated column becomes a regular column of another type.
 
 Rejected: keeping "may lose", because accepting loss would invent values on libSQL. Refusing the change at generate, because that is a new refusal, which only the user may decide. A libSQL-only classification through the libSQL dialect profile, because libSQL is an experimental dialect that this roadmap changes only through the shared SQLite paths.
+
+### Conversions that read the session or cannot be reversed
+
+Choice:
+
+1. A converted value must depend on the source value alone. When the engine's cast also uses anything else, such as a session setting (PostgreSQL `TimeZone`) or the current date or time, the part it takes from there is invented. Every non-NULL source value whose converted value depends on it counts as failing. The convertibility predicate excludes it, so "accept failure" aborts before the conversion and "fallback" replaces it with the literal. A source value whose converted value does not depend on it is convertible: NULL, and an infinity that converts to the same infinity whatever the session. A non-NULL source value that the cast turns into NULL is also invented and counts as failing.
+2. Round trip needs a reverse conversion that depends on the converted value alone. Sometimes the target type has no cast back to the source type, or the reverse cast itself reads the session, and no exact comparison of the converted value with the original exists. Then nothing proves that a value survived, so every convertible non-NULL value counts as lossy, and its loss predicate is true. Where an exact comparison exists, the decision "Exact round trip when the reverse conversion is not faithful" applies instead.
+3. These rules apply to every type pair of both dialects. A later probe that finds a cast reading the session, a cast that turns a non-NULL value into NULL, or a missing or session-dependent reverse applies them without a new decision.
+
+Effect on the pairs probed so far:
+
+- PostgreSQL `time → timetz` supplies the offset from the session, so every non-NULL value fails. The pair is "may fail".
+- PostgreSQL `timestamp → time` turns ±infinity into NULL, so those values fail. It discards the date and `time` has no cast back to `timestamp`, so every finite value is lossy. The pair is "both".
+- The same rule governs every PostgreSQL cast that reads `TimeZone`. Among the pairs that `generate` accepts, these are `timestamp ↔ timestamptz`, `date → timestamptz`, `timestamptz → date`, `timestamptz → time` and `timestamptz → timetz`. Every finite non-NULL value fails, and the PostgreSQL specification classifies each pair by applying rules 1 and 2.
+
+Facts: the PostgreSQL probes recorded in this ADR (P20), on PostgreSQL 18.7 (2026-12-05), show the following. Casting `time` to `timetz` supplies the session's offset. Casting `timestamp` to `time` discards the date and turns infinities into NULL, and no cast leads back.
+
+Reason: Invariant 1 (no silent coercion) rules out relying on the session to supply part of a value. Invariant 3 (no invented values) and the decision "Non-STRICT source columns hold any storage class" count a value that the cast would invent as failing, never as lossy, and invariant 2 says accepting loss never covers such a value. The Decided loss check is type and round trip, with converting back giving the original. Without a reverse that depends on its input alone, the original cannot be shown to come back, so the conservative reading counts the value as lost. Both rules only add guards. They use the two existing question kinds and the four existing answers. They add no refusal at generate and no new kind of failure at apply. The cost: a column that holds finite values can no longer be retyped through a cast that reads `TimeZone` without either aborting ("accept failure") or replacing those values ("fallback").
+
+Rejected:
+
+- Authorizing the session offset, because it contradicts invariant 3. Only the user may change an invariant.
+- Refusing these pairs at generate, because that is a new refusal, which only the user may decide.
+- Pinning a time zone in the generated SQL, because UncutSQL would then choose a value.
+- Treating session dependence as loss, because "accept loss" would then let the engine invent the offset.
+
+### PostgreSQL uses the existing scratch guard mechanism
+
+P19 verifies that an INSERT into the drop guard's scratch table reports its failing row in PostgreSQL's DETAIL. Reuse its lock, scratch table and CHECK, and keep the count in the reason text so the integer violation field never has to store a bigint count. Run the type-change checks in the migration transaction under the existing ACCESS EXCLUSIVE lock, immediately before the corresponding ALTER COLUMN TYPE and while the source column still has its original type. Drop the scratch table before the ALTER. The lock remains held until transaction end.
+
+### A PostgreSQL enum USING conversion may fail
+
+P19 shows that a missing target label aborts the cast through text. Ask the failure question for a text-like or enum source when its full set of possible spellings has not been proven to belong to the target enum. Test label membership using the same text representation as the conversion and exact string equality. For arrays, test every non-NULL element and apply a fallback to the column value. An enum whose labels are all present in the target needs no failure question. Any loss check is a separate decision.
+
+### Refuse pairs without a reliable convertibility predicate
+
+Refuse the change at generate when failure is possible and a reliable convertibility predicate is unavailable. The accept-failure guard and fallback both need that predicate. P6 shows that a SQLite BLOB can pass the SQL byte round trip and fail native TEXT readback, and P8 shows that valid UTF-8 can truncate at NUL. Refuse any SQLite TEXT target whose source domain includes BLOB until the shared paths have a reliable readback predicate. Apply the same rule to PostgreSQL pairs.
 
 ## SQLite specification
 
@@ -439,7 +654,7 @@ For INTEGER, REAL, NUMERIC and STRICT ANY, dispatch by `typeof(v)`. NULL, INTEGE
 - INTEGER uses the whole-spelling predicate in P14, following P4. Both `'0012'` and `' 12'` convert. `'1e2'`, `'1.5'`, `'abc'` and `'12abc'` fail. Apply the same rule to the byte spelling from BLOB.
 - REAL, NUMERIC and STRICT ANY also require `CAST(v AS NUMERIC) = CAST(v AS TEXT)` as in P10. The comparison uses numeric affinity for the entire spelling. Keep this spelling test separate from the copy CAST. In particular `'1e2'` converts to REAL and its spelling loss is tested separately.
 - BLOB has no failure check. Its explicit CAST produces a BLOB for every non-NULL input.
-- TEXT has no failure check for INTEGER, REAL or TEXT source values. For BLOB require the same bytes after casting and readback through every shared path (user decision, 2026-12-05). P6 rules out using the SQL byte round trip alone. P8 rules out UTF-8 validity alone. Until an exact byte-level predicate covers the database encoding and the shared drivers' readback, there is no reliable shared predicate for the BLOB branch of any TEXT target. TCG-01-1-g settles the available behavior for those pairs in both dialects.
+- TEXT has no failure check for INTEGER, REAL or TEXT source values. For BLOB require the same bytes after casting and readback through every shared path (user decision, 2026-12-05). P6 rules out using the SQL byte round trip alone. P8 rules out UTF-8 validity alone. Until an exact byte-level predicate covers the database encoding and the shared drivers' readback, there is no reliable shared predicate for the BLOB branch of any TEXT target. The generate refusal above applies to these pairs.
 
 ### Loss
 
@@ -486,3 +701,48 @@ Here `convertible` stands for the per-row predicate and `7` for the validated li
 The SQLite driver authorizer in `libs/sqlite-driver/src/script.ts` accepts this guard without an allowlist change (P15). The create and drop cancel during static replay (ADR 0036). The implementing slice must verify the generated statements through replay and each runner. The SQLite and libSQL profiles use `INSERT OR ROLLBACK`. D1 uses its existing plain `INSERT` form and transactional batch. The D1 application path is a hypothesis for that slice to verify.
 
 Predicates and the copy use named columns, so the SQL also applies to WITHOUT ROWID tables. The ordinary rowid copy mapping still runs where applicable. Existing rebuild rules determine writable columns and preserve keys and generated target expressions. Both D1 and libSQL use the same classification and predicate rules.
+
+## PostgreSQL specification
+
+Replace the non-enum `TypeConversion` warning with the loss question for a possibly lossy pair and the failure question for a possibly failing pair. Ask both when both apply. Keep the existing `UnsupportedTypeChange` refusal for unsupported pairs. The successful conversion uses an explicit `USING` expression.
+
+### Cast evidence
+
+- For bounded `varchar` narrowing, P17 distinguishes assignment failure from explicit truncation. With the explicit cast, compare the non-NULL source and result as text under `COLLATE "C"` to detect loss.
+- For `numeric` to `integer`, P16 tests `round(v) BETWEEN -2147483648 AND 2147483647` as a candidate convertibility predicate. Compare `(v::integer)::numeric` with `v` on convertible values to detect loss. The matrix probe covers the actual out-of-range casts, the other widths and the special values.
+- For `bigint` to `double precision`, P16 rules out mixed-type equality and P22 rules out converting to `numeric` with the built-in float cast. The matrix probe also tests decoding the floating-point significand and exponent into `numeric`.
+- For timestamp conversions, P18 requires the predicate and conversion to account for the same time zone. The matrix probe checks the finite bounds and both infinities.
+
+### Guard and fallback
+
+Example failure check for `public.probe.v`, inside the up transaction:
+
+```sql
+LOCK TABLE public.probe IN ACCESS EXCLUSIVE MODE;
+CREATE TEMPORARY TABLE "__uncutsql_drop_guard" (
+  reason text NOT NULL, violation integer NOT NULL CHECK (violation = 0)
+) ON COMMIT DROP;
+INSERT INTO pg_temp."__uncutsql_drop_guard" (reason, violation)
+SELECT 'type_change_failure: public.probe.v count=' || count(*), 1
+FROM public.probe
+WHERE v IS NOT NULL AND NOT pg_input_is_valid(v, 'integer')
+HAVING count(*) > 0;
+DROP TABLE pg_temp."__uncutsql_drop_guard";
+```
+
+For a loss guard use `type_change_loss` and count only convertible non-NULL values for which the loss predicate is true. Put the loss predicate inside a CASE branch gated by convertibility before evaluating any cast that can fail. The failure guard above emits SQLSTATE `23514` with the message and DETAIL in P21.
+
+No driver allowlist change is required. In `libs/postgresql-driver/src/script.ts`, `guardIndex` covers the scratch-table CREATE, INSERT and DROP prefixes. The INSERT exception covers `SELECT` with the aggregate and `HAVING` shown here. The existing statement rules cover `LOCK TABLE` and `ALTER TABLE`. Replay creates and drops the scratch table as for drop guards (ADR 0036).
+
+P17 verifies the fallback form. The production expression must also preserve source NULLs:
+
+```sql
+ALTER TABLE public.probe ALTER COLUMN v TYPE integer
+USING CASE
+  WHEN v IS NULL THEN NULL
+  WHEN pg_input_is_valid(v, 'integer') THEN v::integer
+  ELSE 7::integer
+END;
+```
+
+The ELSE branch contains the target-typed literal validated at generate. An accepted loss and a fallback for failed conversion apply to different sets of values.
