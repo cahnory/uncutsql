@@ -181,7 +181,7 @@ test("configured multipart schemas use config-relative paths and retain part dia
     put("ignored.sql", "invalid");
     const generated = invoke("generate");
     assert.equal(generated.status, 0, generated.stderr);
-    assert.match(readFileSync(join(cwd, "project/history/000001.sql"), "utf8"), /CREATE INDEX/);
+    assert.match(readFileSync(join(cwd, "project/history/000001.up.sql"), "utf8"), /CREATE INDEX/);
     assert.deepEqual(JSON.parse(invoke("diff").stdout), { changes: [] });
     put("nested/t.uncut.sql", "CREATE TABLE t (id, name TEXT)");
     assert.match(invoke("diff").stdout, /ColumnAdded/);
@@ -233,7 +233,7 @@ test("project diff uses the lock, discovers config, and never generates output",
       /ColumnAdded/,
     );
     assert.equal(readFileSync(join(cwd, "history/uncutsql.lock.json"), "utf8"), lock);
-    writeFileSync(join(cwd, "history/000001.sql"), "tampered");
+    writeFileSync(join(cwd, "history/000001.up.sql"), "tampered");
     assert.match(run(["diff"], "", cwd).stderr, /migration hash/);
   } finally {
     rmSync(cwd, { force: true, recursive: true });

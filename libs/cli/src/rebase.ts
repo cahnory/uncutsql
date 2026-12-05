@@ -23,6 +23,7 @@ import type {
   MigrationSource,
   StatementEdit,
 } from "@uncutsql/core";
+import { hashMigrationPair } from "@uncutsql/core";
 
 import { ApplicationError, describeChanges, loadRange, replayDocuments } from "./apply.ts";
 import {
@@ -34,8 +35,9 @@ import {
   writeNew,
 } from "./generate.ts";
 import type { ConfirmExternals } from "./generate.ts";
-import { baselineFilename, hashMigration, migrationFilename, schemaDigest } from "./lock.ts";
+import { schemaDigest } from "./lock.ts";
 import type { SchemaLock } from "./lock.ts";
+import { baselinePairNames, pairNames, unavailableDown } from "./migration-pair.ts";
 import {
   decisionSubject,
   decodeRebaseDecisions,
@@ -56,6 +58,8 @@ const io = <A>(label: string, operation: () => Promise<A>) =>
   });
 
 interface ChainFile {
+  readonly down: string;
+  readonly downName: string;
   readonly id: number;
   readonly name: string;
   readonly sha256: string;
@@ -82,12 +86,17 @@ const readChain = (directory: string, dialect: string) =>
     const lockPath = join(directory, lockName);
     return {
       directory,
-      files: loaded.map(({ baselineCheckpoint, id, sha256, sql }: MigrationSource) => ({
-        id,
-        name: baselineCheckpoint === undefined ? migrationFilename(id) : baselineFilename(id),
-        sha256,
-        sql,
-      })),
+      files: loaded.map(({ baselineCheckpoint, down, id, sha256, sql }: MigrationSource) => {
+        const names = baselineCheckpoint === undefined ? pairNames(id) : baselinePairNames(id);
+        return {
+          down: "sql" in down ? down.sql : down.text,
+          downName: names.down,
+          id,
+          name: names.up,
+          sha256,
+          sql,
+        };
+      }),
       lock,
       lockSource: yield* io(lockPath, () => readFile(lockPath, "utf8")),
     } satisfies Chain;
@@ -521,20 +530,6 @@ const publish = async (
   }
 };
 
-/** An edited migration cannot keep a down section rendered for its original statements. */
-const editedBody = (body: string, statements: readonly number[]) => {
-  const lines = body.split("\n");
-  const start = lines[0]!.startsWith("-- uncutsql-down unavailable: ")
-    ? 1
-    : lines[0] === "-- uncutsql-down v1"
-      ? lines.indexOf("-- uncutsql-up") + 1
-      : 0;
-  return [
-    `-- uncutsql-down unavailable: rebase edited statements ${statements.join(", ")} of the up SQL.`,
-    ...lines.slice(start),
-  ].join("\n");
-};
-
 /** Reads both chains under their directory writer locks and hands them to `use`. */
 const withChains = <Ast, Plan, E extends Error, R, A, E2, R2>(
   dialect: Dialect<Ast, Plan, E, R>,
@@ -782,7 +777,7 @@ export const rebaseGenerated = <
           }
           const { parts, rebased: files, regenerate, structures, tip } = replayed;
 
-          let generated: string | undefined;
+          let generated: { down: string; up: string } | undefined;
           if (regenerate !== undefined) {
             const sides = yield* regeneration(dialect, tip!, after);
             if (sides.diff.changes.length) {
@@ -791,7 +786,12 @@ export const rebaseGenerated = <
                 const fresh = yield* prepareMigrationDecisions(sides.before, sides.after);
                 supplied = fresh.decisions.length ? yield* answers.askMigration(fresh) : undefined;
               }
-              const rendered = yield* renderMigrationFile(dialect, sides, supplied).pipe(
+              const rendered = yield* renderMigrationFile(
+                dialect,
+                sides,
+                target.lock.lastMigrationSha256,
+                supplied,
+              ).pipe(
                 Effect.mapError((error) =>
                   answers && "path" in answers && error instanceof MigrationDecisionError
                     ? new ApplicationError({
@@ -800,14 +800,14 @@ export const rebaseGenerated = <
                     : error,
                 ),
               );
-              if (!rendered.trim()) {
+              if (!rendered.up.trim()) {
                 return yield* fail("The dialect returned empty SQL for a nonempty schema diff");
               }
-              generated = rendered.endsWith("\n") ? rendered : `${rendered}\n`;
+              generated = rendered;
               // The chain must still replay statically to the schema sources.
               const replay = yield* replayDocuments(
                 dialect,
-                [...parts!, yield* dialect.parse(generated)],
+                [...parts!, yield* dialect.parse(generated.up)],
                 dialect.supportsExternals ? after.externals : undefined,
               );
               const left = yield* diffStructures(dialect, replay, after);
@@ -831,7 +831,12 @@ export const rebaseGenerated = <
                   .map((edit) => edit.statement + 1)
                   .sort((a, b) => a - b);
               return {
-                body: edits.length ? editedBody(body, numbers()) : body,
+                body,
+                down: edits.length
+                  ? unavailableDown(
+                      `rebase edited statements ${numbers().join(", ")} of the up SQL.`,
+                    )
+                  : file.down,
                 from: file.name as string | undefined,
                 retargeted: numbers("retarget"),
                 skipped: numbers("skip"),
@@ -839,20 +844,38 @@ export const rebaseGenerated = <
             }),
             ...(generated === undefined
               ? []
-              : [{ body: generated, from: undefined, retargeted: [], skipped: [] }]),
+              : [
+                  {
+                    body: generated.up.slice(generated.up.indexOf("\n") + 1),
+                    down: generated.down,
+                    from: undefined,
+                    retargeted: [],
+                    skipped: [],
+                  },
+                ]),
           ];
+          if (!Number.isSafeInteger(target.lock.lastMigrationId + sources.length)) {
+            return yield* fail("Migration ID range exhausted");
+          }
           let parent = target.lock.lastMigrationSha256;
-          const numbered = sources.map(({ body, from, retargeted, skipped }, index) => {
+          const numbered = sources.map(({ body, down, from, retargeted, skipped }, index) => {
             const id = target.lock.lastMigrationId + index + 1;
             const digest = schemaDigest(index === sources.length - 1 ? after : structures![index]!);
             const contents = `-- uncutsql-chain v1 ${parent} ${digest}\n${body}`;
-            parent = hashMigration(contents);
-            return { contents, from, id, name: migrationFilename(id), retargeted, skipped };
+            parent = hashMigrationPair(contents, down);
+            const names = pairNames(id);
+            return {
+              contents,
+              down,
+              downName: names.down,
+              from,
+              id,
+              name: names.up,
+              retargeted,
+              skipped,
+            };
           });
           const last = numbered.at(-1);
-          if (last && !Number.isSafeInteger(last.id)) {
-            return yield* fail("Migration ID range exhausted");
-          }
 
           const externals = last ? unconfirmedExternals(branch.lock, target.lock, after) : [];
           if (externals.length && !(confirmExternals && (yield* confirmExternals(externals)))) {
@@ -869,15 +892,21 @@ export const rebaseGenerated = <
             ...(target.lock.baseline && { baseline: target.lock.baseline }),
             database: after,
             dialect: dialect.name,
-            formatVersion: 2,
+            formatVersion: 3,
             lastMigrationId: last.id,
             lastMigrationSha256: parent,
           };
-          const result: readonly Output[] = [
-            ...target.files.map(({ name, sql }) => ({ contents: sql, name })),
-            ...numbered,
+          const members = (file: ChainFile) => [
+            { contents: file.sql, name: file.name },
+            { contents: file.down, name: file.downName },
           ];
-          const present = new Map(branch.files.map((file) => [file.name, file.sql]));
+          const result: readonly Output[] = [
+            ...target.files.flatMap(members),
+            ...numbered.flatMap((file) => [file, { contents: file.down, name: file.downName }]),
+          ];
+          const present = new Map(
+            branch.files.flatMap(members).map((file) => [file.name, file.contents]),
+          );
           const writes = result.filter(({ contents, name }) => present.get(name) !== contents);
           const names = new Set(result.map(({ name }) => name));
           // Complete publication before releasing the writer locks on interruption.
@@ -904,7 +933,9 @@ export const rebaseGenerated = <
             retargeted.length + skipped.length > 0;
           return {
             copied: target.files
-              .filter(({ name, sql }) => present.get(name) !== sql)
+              .filter((file) =>
+                members(file).some(({ contents, name }) => present.get(name) !== contents),
+              )
               .map((f) => f.name),
             edited: carried.filter(changed).map(({ from, name, retargeted, skipped }) => ({
               from,

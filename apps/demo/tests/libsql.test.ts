@@ -92,7 +92,7 @@ test(
         JSON.parse(readFileSync(join(cwd, "migrations/uncutsql.lock.json"), "utf8")).dialect,
         "libsql",
       );
-      assert.equal(ok(["apply", app]), "Applied 000001.sql.\n");
+      assert.equal(ok(["apply", app]), "Applied 000001.up.sql.\n");
       await rows("INSERT INTO parent VALUES (1, 'a'), (2, 'b')");
       await rows(
         "INSERT INTO item VALUES (1, 1, vector32('[1, 0, 0]')), (2, 2, vector32('[0, 1, 0]')), (3, 1, NULL)",
@@ -100,23 +100,23 @@ test(
       const seeded = await data();
 
       ok(["generate", "-"], rebuilt);
-      const second = readFileSync(join(cwd, "migrations/000002.sql"), "utf8");
+      const second = readFileSync(join(cwd, "migrations/000002.up.sql"), "utf8");
       assert.match(second, /__uncutsql_rebuild/);
       assert.match(second, /RANDOM ROWID/);
-      assert.equal(ok(["apply", app]), "Applied 000002.sql.\n");
+      assert.equal(ok(["apply", app]), "Applied 000002.up.sql.\n");
       assert.deepEqual(await data(), seeded);
       assert.equal(await nearest(), 1);
       assert.equal(ok(["apply", app]), "Database is up to date.\n");
 
       ok(["generate", "-"], grown);
-      assert.equal(ok(["apply", app]), "Applied 000003.sql.\n");
+      assert.equal(ok(["apply", app]), "Applied 000003.up.sql.\n");
       assert.deepEqual(await history(), [1, 2, 3]);
-      assert.match(ok(["down", app]), /Rolled back 000003.sql/);
-      assert.match(ok(["down", app]), /Rolled back 000002.sql/);
+      assert.match(ok(["down", app]), /Rolled back 000003.down.sql/);
+      assert.match(ok(["down", app]), /Rolled back 000002.down.sql/);
       assert.deepEqual(await history(), [1]);
       assert.deepEqual(await data(), seeded);
       assert.equal(await nearest(), 1);
-      assert.match(ok(["up", app]), /Applied 000002.sql/);
+      assert.match(ok(["up", app]), /Applied 000002.up.sql/);
       assert.deepEqual(await history(), [1, 2, 3]);
       assert.deepEqual(await data(), seeded);
       // The rebuilt foreign key still cascades.

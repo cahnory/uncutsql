@@ -90,28 +90,28 @@ test(
         JSON.parse(readFileSync(join(cwd, "migrations/uncutsql.lock.json"), "utf8")).dialect,
         "d1",
       );
-      assert.equal(ok(["apply", app]), "Applied 000001.sql.\n");
+      assert.equal(ok(["apply", app]), "Applied 000001.up.sql.\n");
       await rows("INSERT INTO parent VALUES (1, 'a'), (2, 'b')");
       await rows("INSERT INTO child VALUES (1, 1, 'x'), (2, 2, 'y'), (3, 1, 'z')");
       const seeded = await data();
 
       ok(["generate", "-"], rebuilt);
-      const second = readFileSync(join(cwd, "migrations/000002.sql"), "utf8");
+      const second = readFileSync(join(cwd, "migrations/000002.up.sql"), "utf8");
       assert.match(second, /__uncutsql_rebuild/);
       assert.doesNotMatch(second, /\b(BEGIN|COMMIT)\b|foreign_keys\s*=\s*OFF/i);
-      assert.equal(ok(["apply", app]), "Applied 000002.sql.\n");
+      assert.equal(ok(["apply", app]), "Applied 000002.up.sql.\n");
       assert.deepEqual(await data(), seeded);
       assert.deepEqual(await rows("SELECT * FROM pragma_foreign_key_check(NULL, 'main')"), []);
       assert.equal(ok(["apply", app]), "Database is up to date.\n");
 
       ok(["generate", "-"], grown);
-      assert.equal(ok(["apply", app]), "Applied 000003.sql.\n");
+      assert.equal(ok(["apply", app]), "Applied 000003.up.sql.\n");
       assert.deepEqual(await history(), [1, 2, 3]);
-      assert.match(ok(["down", app]), /Rolled back 000003.sql/);
-      assert.match(ok(["down", app]), /Rolled back 000002.sql/);
+      assert.match(ok(["down", app]), /Rolled back 000003.down.sql/);
+      assert.match(ok(["down", app]), /Rolled back 000002.down.sql/);
       assert.deepEqual(await history(), [1]);
       assert.deepEqual(await data(), seeded);
-      assert.match(ok(["up", app]), /Applied 000002.sql/);
+      assert.match(ok(["up", app]), /Applied 000002.up.sql/);
       assert.deepEqual(await history(), [1, 2, 3]);
       assert.deepEqual(await data(), seeded);
       // The rebuilt foreign key still cascades.
@@ -130,7 +130,7 @@ test(
       ok(["adopt", legacy, "1"]);
       assert.deepEqual(await history("legacy"), [1]);
       assert.match(run(cwd, ["adopt", legacy, "1"]).stderr, /already contains/);
-      assert.equal(ok(["apply", legacy]), "Applied 000002.sql, 000003.sql.\n");
+      assert.equal(ok(["apply", legacy]), "Applied 000002.up.sql, 000003.up.sql.\n");
 
       const compact = run(cwd, ["compact", "2", "--yes"]);
       assert.equal(compact.status, 1);

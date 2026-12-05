@@ -71,7 +71,7 @@ test(
       );
     try {
       ok(["generate", "-"], "CREATE TABLE t (id INTEGER PRIMARY KEY, name VARCHAR);");
-      assert.equal(ok(["apply", target]), "Applied 000001.sql.\n");
+      assert.equal(ok(["apply", target]), "Applied 000001.up.sql.\n");
       await rows("INSERT INTO t VALUES (7, 'Ada')");
 
       // A CHECK cannot be added in place: the seeded table is rebuilt through a temporary copy.
@@ -83,10 +83,10 @@ test(
       const lock = readFileSync(lockPath, "utf8");
       assert.equal(JSON.parse(lock).dialect, "duckdb");
       assert.match(
-        readFileSync(join(cwd, "migrations", "000002.sql"), "utf8"),
+        readFileSync(join(cwd, "migrations", "000002.up.sql"), "utf8"),
         /Rebuilding table main\.t copies every row/,
       );
-      assert.equal(ok(["apply", target]), "Applied 000002.sql.\n");
+      assert.equal(ok(["apply", target]), "Applied 000002.up.sql.\n");
       assert.deepEqual(await rows("SELECT * FROM t"), [{ email: null, id: 7, name: "Ada" }]);
       assert.deepEqual(await history(), [1, 2]);
       assert.equal(ok(["apply", target]), "Database is up to date.\n");
@@ -103,13 +103,13 @@ test(
       assert.match(drift.stderr, /last applied snapshot/);
       assert.deepEqual(await history(), [1, 2]);
       await rows("ALTER TABLE t DROP COLUMN unexpected");
-      assert.equal(ok(["apply", target]), "Applied 000003.sql.\n");
+      assert.equal(ok(["apply", target]), "Applied 000003.up.sql.\n");
       assert.deepEqual(await history(), [1, 2, 3]);
 
-      assert.match(ok(["down", target]), /Rolled back 000003.sql/);
+      assert.match(ok(["down", target]), /Rolled back 000003.down.sql/);
       assert.deepEqual(await history(), [1, 2]);
       assert.deepEqual(await rows("SELECT * FROM t"), [{ email: null, id: 7, name: "Ada" }]);
-      assert.match(ok(["up", target]), /Applied 000003.sql/);
+      assert.match(ok(["up", target]), /Applied 000003.up.sql/);
 
       for (const [args, message] of [
         [["adopt", target, "1"], /Driver does not support adoption/],

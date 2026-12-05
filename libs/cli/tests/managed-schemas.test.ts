@@ -89,7 +89,7 @@ for (const [managedSchemas, message] of [
       assert.equal(run.status, 1, args.join(" "));
       assert.ok(run.stderr.includes(message), run.stderr);
     }
-    assert.ok(!existsSync(join(f.cwd, "migrations", "000001.sql")));
+    assert.ok(!existsSync(join(f.cwd, "migrations", "000001.up.sql")));
     assert.ok(!existsSync(join(f.cwd, "uncutsql.decisions.json")));
     const result = await f.codegen();
     assert.ok(Result.isFailure(result));
@@ -104,7 +104,7 @@ for (const managedSchemas of [undefined, ["public", "app"]]) {
     f.configure(managedSchemas);
     const run = f.invoke("generate");
     assert.equal(run.status, 0, run.stderr);
-    assert.ok(existsSync(join(f.cwd, "migrations", "000001.sql")));
+    assert.ok(existsSync(join(f.cwd, "migrations", "000001.up.sql")));
     assert.ok(Result.isSuccess(await f.codegen()));
   });
 }

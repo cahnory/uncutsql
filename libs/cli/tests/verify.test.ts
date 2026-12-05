@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -10,9 +10,11 @@ import { fileURLToPath } from "node:url";
 import { Effect } from "effect";
 
 import type { DatabaseSchema, MigrationExecutor } from "@uncutsql/core";
+import { hashMigrationPair } from "@uncutsql/core";
 
+import { applyGenerated } from "../src/apply.ts";
 import { compactGenerated } from "../src/compact.ts";
-import { hashMigration, schemaDigest } from "../src/lock.ts";
+import { schemaDigest } from "../src/lock.ts";
 
 // The CLI does not depend on the dialects, so they are loaded from their source.
 const dialects = {
@@ -44,7 +46,7 @@ const project = (dialect: keyof typeof dialects, ...schemas: string[]) => {
     const result = run("generate", "--confirm-externals");
     assert.equal(result.status, 0, result.stderr);
   }
-  const migration = (id: number) => path(`migrations/00000${id}.sql`);
+  const migration = (id: number, half = "up") => path(`migrations/00000${id}.${half}.sql`);
   const lockPath = path("migrations/uncutsql.lock.json");
   /** Edits migrations or the lock's schema, then recomputes every hash so the chain holds. */
   const rewrite = (edits: Record<number, (sql: string) => string>, database?: DatabaseSchema) => {
@@ -59,7 +61,7 @@ const project = (dialect: keyof typeof dialects, ...schemas: string[]) => {
           `${start}${parent} ${id === schemas.length ? schemaDigest(lock.database) : digest}`,
       );
       writeFileSync(migration(id), sql);
-      parent = hashMigration(sql);
+      parent = hashMigrationPair(sql, readFileSync(migration(id, "down")));
     }
     writeFileSync(lockPath, JSON.stringify({ ...lock, lastMigrationSha256: parent }));
   };
@@ -90,6 +92,45 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
       "CREATE TABLE a (id integer, name text); CREATE TABLE b (id integer);",
     );
 
+  test(`${dialect}: commands validate both files and detect interrupted generation`, async (t) => {
+    const f = project(dialect, "CREATE TABLE a (id integer);");
+    t.after(f.close);
+    const directory = f.path("migrations");
+    const executor: MigrationExecutor = {
+      apply: () => Effect.die("Invalid migration reached the executor"),
+      checkpoint: () => Effect.succeed({ id: 0, sha256: null }),
+      dialect,
+      rollback: () => Effect.die("Invalid migration reached the executor"),
+    };
+    const apply = (direction: "up" | "down") =>
+      Effect.runPromise(applyGenerated(executor, "target", directory, direction));
+
+    for (const name of ["000002-draft.up.sql", "000002-draft.down.sql", "notes.sql"]) {
+      writeFileSync(join(directory, name), "draft");
+    }
+    assert.equal(f.run("verify").status, 0);
+    const down = f.migration(1, "down");
+    const original = readFileSync(down);
+    writeFileSync(down, "-- edited\n" + original);
+    assert.match(f.run("verify").stderr, /migration hash/);
+    await assert.rejects(apply("up"), /migration hash/);
+
+    rmSync(down);
+    await assert.rejects(apply("down"), /Missing migration half: .*000001\.down\.sql/);
+    writeFileSync(down, original);
+    writeFileSync(f.migration(2), "uncommitted");
+    await assert.rejects(apply("down"), /Orphan migration half: .*000002\.up\.sql/);
+
+    mkdirSync(join(directory, ".uncutsql-publication"));
+    for (const half of ["up", "down"]) {
+      writeFileSync(f.migration(2, half), "uncommitted");
+      assert.match(
+        f.run("generate").stderr,
+        /Interrupted migration publication.*\.uncutsql-publication/,
+      );
+    }
+  });
+
   test(`${dialect}: verify replays a valid chain`, () => {
     const f = chain();
     try {
@@ -109,7 +150,7 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
       writeFileSync(f.migration(2), append("CREATE TABLE c (id integer);")(original));
       const edited = f.run("verify");
       assert.equal(edited.status, 1);
-      assert.match(edited.stderr, /000003\.sql: parent hash/);
+      assert.match(edited.stderr, /000003\.up\.sql: parent hash/);
 
       // With the hashes recomputed, only the replay can see the edit.
       f.rewrite({});
@@ -121,7 +162,7 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
       f.rewrite({ 2: replaceBody("CREATE TABLE b (id integer);\nDROP TABLE missing;") });
       const precondition = f.run("verify");
       assert.equal(precondition.status, 1);
-      assert.match(precondition.stderr, /000002\.sql: statement 2: .*missing/);
+      assert.match(precondition.stderr, /000002\.up\.sql: statement 2: .*missing/);
       assert.equal(precondition.stdout, "");
     } finally {
       f.close();
@@ -155,15 +196,15 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
       const line = lineOf(readFileSync(f.migration(2), "utf8"), statement);
       assert.match(
         result.stderr,
-        new RegExp(`Warning: migrations/000002\\.sql:${line}: .*not supported yet`),
+        new RegExp(`Warning: migrations/000002\\.up\\.sql:${line}: .*not supported yet`),
       );
-      assert.match(result.stderr, /checked up to migrations\/000001\.sql only/);
+      assert.match(result.stderr, /checked up to migrations\/000001\.up\.sql only/);
 
       // Preconditions are still checked before the file that does not parse.
       f.rewrite({ 1: replaceBody("CREATE TABLE a (id integer);\nDROP TABLE missing;") });
       const earlier = f.run("verify");
       assert.equal(earlier.status, 1);
-      assert.match(earlier.stderr, /000001\.sql: statement 2: /);
+      assert.match(earlier.stderr, /000001\.up\.sql: statement 2: /);
 
       f.rewrite({ 1: append(statement) });
       assert.match(f.run("verify").stderr, /No migration structure is checked/);
@@ -190,7 +231,7 @@ test("postgresql: verify seeds replay with the externals of the schema files", (
       f.writeSchema(schema);
       const result = f.run("verify");
       assert.equal(result.status, 1, schema);
-      assert.match(result.stderr, /000002\.sql: statement \d+: .*auth\.users/);
+      assert.match(result.stderr, /000002\.up\.sql: statement \d+: .*auth\.users/);
     }
 
     // Without the `schema` setting the seed is empty.
@@ -198,7 +239,7 @@ test("postgresql: verify seeds replay with the externals of the schema files", (
     f.configure({ dialect: dialects.postgresql });
     const unseeded = f.run("verify");
     assert.equal(unseeded.status, 1);
-    assert.match(unseeded.stderr, /000002\.sql: statement \d+: .*auth\.users/);
+    assert.match(unseeded.stderr, /000002\.up\.sql: statement \d+: .*auth\.users/);
   } finally {
     f.close();
   }
@@ -254,7 +295,7 @@ test("sqlite: verify warns on a baseline statement not supported yet", withSqlit
     assert.equal(compacted.status, 0, compacted.stderr);
     const result = f.run("verify");
     assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stderr, /migrations\/baseline-000002\.sql:\d+: .*not supported yet/);
+    assert.match(result.stderr, /migrations\/baseline-000002\.up\.sql:\d+: .*not supported yet/);
   } finally {
     f.close();
   }
@@ -279,7 +320,7 @@ test("postgresql: verify replays a compacted baseline and needs only the externa
     f.writeSchema(schema);
     const needed = f.run("verify");
     assert.equal(needed.status, 1);
-    assert.match(needed.stderr, /000001\.sql: statement \d+: .*auth\.session/);
+    assert.match(needed.stderr, /000001\.up\.sql: statement \d+: .*auth\.session/);
 
     const rendered = readFileSync(fresh.migration(1), "utf8");
     await Effect.runPromise(
@@ -302,7 +343,7 @@ test("postgresql: verify replays a compacted baseline and needs only the externa
     f.writeSchema(`${a}\n${b}`);
     const removed = f.run("verify");
     assert.equal(removed.status, 1);
-    assert.match(removed.stderr, /baseline-000002\.sql: statement \d+: .*auth\.users/);
+    assert.match(removed.stderr, /baseline-000002\.up\.sql: statement \d+: .*auth\.users/);
   } finally {
     f.close();
     fresh.close();

@@ -23,13 +23,9 @@ import type {
 } from "@uncutsql/core";
 
 import { checkMigrationFiles, readMigrationLock, withMigrationDirectoryLock } from "./generate.ts";
-import {
-  baselineFilename,
-  migrationFilename,
-  readCompactedBaseline,
-  readMigrationFile,
-} from "./lock.ts";
+import { readCompactedBaseline, readMigrationFile } from "./lock.ts";
 import type { SchemaLock } from "./lock.ts";
+import { baselinePairNames, pairNames } from "./migration-pair.ts";
 import { replayOptions } from "./replay.ts";
 
 export class ApplicationError extends Data.TaggedError("ApplicationError")<{
@@ -84,14 +80,18 @@ export const loadRange = (
         first = baseline.id + 1;
       }
       for (let id = first; id <= last; id++) {
-        const path = join(directory, migrationFilename(id));
+        const path = join(directory, pairNames(id).up);
         const {
           down: migrationDown,
           parent: recordedParent,
           schemaHash,
           sha256,
           sql,
-        } = await readMigrationFile(path, id === lock.lastMigrationId ? lock : undefined);
+        } = await readMigrationFile(
+          directory,
+          pairNames(id),
+          id === lock.lastMigrationId ? lock : undefined,
+        );
         if (down && sha256 !== checkpoint.sha256) {
           throw new Error(`${path}: migration hash does not match the recorded digest`);
         }
@@ -310,7 +310,7 @@ const replayFile = (
 ): ReplayFile => ({
   path: join(
     directory,
-    baselineCheckpoint === undefined ? migrationFilename(id) : baselineFilename(id),
+    baselineCheckpoint === undefined ? pairNames(id).up : baselinePairNames(id).up,
   ),
   sql,
 });
@@ -456,7 +456,7 @@ const withExternals = <Ast, Plan, E extends Error, R>(
     if (!("sql" in down)) {
       return { migrations, warning: undefined };
     }
-    const script = { path: `${files.at(-1)!.path} down script`, sql: down.sql };
+    const script = { path: join(directory, pairNames(tip.id).down), sql: down.sql };
     const { externals, reason } = yield* deriveExternals(
       directory,
       lock,
@@ -526,6 +526,7 @@ export const applyGenerated = <
     const readProject = (known?: Dialect<Ast, Plan, DialectError, DialectServices>) =>
       Effect.gen(function* () {
         const lock = yield* readMigrationLock(directory, executor.dialect);
+        yield* checkMigrationFiles(directory, lock);
         if (!hasExternals(lock.database.externals)) {
           return { dialect: undefined, lock };
         }

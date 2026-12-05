@@ -3870,7 +3870,7 @@
     }
   },
   "dialect": "postgresql",
-  "formatVersion": 2,
+  "formatVersion": 3,
   "lastMigrationId": 2,
-  "lastMigrationSha256": "f42096fa2c3a096e3b23fd2d96f20bde2258471417dc8abb7004803611957f70"
+  "lastMigrationSha256": "2b9e59d505264872d371264fced55991b0362c1fdb519d9037e4e141fc903717"
 }

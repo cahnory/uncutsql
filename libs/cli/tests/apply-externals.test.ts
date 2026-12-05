@@ -16,10 +16,10 @@ import type {
   MigrationExecutor,
   MigrationSource,
 } from "@uncutsql/core";
+import { hashMigrationPair } from "@uncutsql/core";
 
 import { applyGenerated } from "../src/apply.ts";
 import { compactGenerated } from "../src/compact.ts";
-import { hashMigration } from "../src/lock.ts";
 
 const cli = fileURLToPath(new URL("../src/index.ts", import.meta.url));
 // The CLI does not depend on the dialects, so this one is loaded from its source.
@@ -51,7 +51,7 @@ const project = (t: TestContext, ...schemas: string[]) => {
     assert.equal(result.status, 0, result.stderr);
   }
   const directory = path("migrations");
-  const migration = (id: number) => join(directory, `00000${id}.sql`);
+  const migration = (id: number, half = "up") => join(directory, `00000${id}.${half}.sql`);
   const lockPath = join(directory, "uncutsql.lock.json");
   const lock = () =>
     JSON.parse(readFileSync(lockPath, "utf8")) as { database: { externals: DatabaseExternals } };
@@ -65,13 +65,15 @@ const project = (t: TestContext, ...schemas: string[]) => {
       }
       sql = sql.replace(/^(-- uncutsql-chain v1 )\S+/, `$1${parent}`);
       writeFileSync(migration(current), sql);
-      parent = hashMigration(sql);
+      parent = hashMigrationPair(sql, readFileSync(migration(current, "down")));
     }
     writeFileSync(lockPath, JSON.stringify({ ...lock(), lastMigrationSha256: parent }));
   };
   const at = (id: number): MigrationCheckpoint => ({
     id,
-    sha256: id ? hashMigration(readFileSync(migration(id), "utf8")) : null,
+    sha256: id
+      ? hashMigrationPair(readFileSync(migration(id)), readFileSync(migration(id, "down")))
+      : null,
   });
   /** Runs `applyGenerated` with an executor that records the sources it receives. */
   const record = async (direction: "up" | "down", checkpoint: MigrationCheckpoint) => {
@@ -187,8 +189,8 @@ test("apply derives externals from a compacted baseline", async (t) => {
 });
 
 for (const [name, statement, reason] of [
-  ["a statement not supported yet", "FROBNICATE;", /000002\.sql:\d+: .*not supported yet/],
-  ["a failed precondition", "DROP TABLE missing;", /000002\.sql: statement \d+: .*missing/],
+  ["a statement not supported yet", "FROBNICATE;", /000002\.up\.sql:\d+: .*not supported yet/],
+  ["a failed precondition", "DROP TABLE missing;", /000002\.up\.sql: statement \d+: .*missing/],
 ] as const) {
   test(`${name}: that migration and the later ones rely on every external`, async (t) => {
     const f = project(t, declared, `${declared}\n${posts}`, `${declared}\n${posts}\n${logs}`);
@@ -256,7 +258,10 @@ test("apply and down need a dialect only when the lock has externals", (t) => {
       assert.match(readFileSync(sources, "utf8"), /"externals"/);
 
       f.append(1, "FROBNICATE;");
-      assert.match(f.run("apply", "target").stderr, /Warning: .*000001\.sql:\d+: .*not supported/);
+      assert.match(
+        f.run("apply", "target").stderr,
+        /Warning: .*000001\.up\.sql:\d+: .*not supported/,
+      );
     }
   }
 });

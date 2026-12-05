@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { Effect } from "effect";
 
 import type { MigrationExecutor } from "@uncutsql/core";
+import { hashMigrationPair } from "@uncutsql/core";
 
 import { loadRange } from "./apply.ts";
 import {
@@ -13,8 +14,9 @@ import {
   withMigrationDirectoryLock,
   writeNew,
 } from "./generate.ts";
-import { baselineFilename, GenerationError, hashMigration, migrationFilename } from "./lock.ts";
+import { GenerationError } from "./lock.ts";
 import type { SchemaLock } from "./lock.ts";
+import { baselinePairNames, pairNames, unavailableDown } from "./migration-pair.ts";
 import { replayOptions } from "./replay.ts";
 
 export interface CompactionPreview {
@@ -36,14 +38,18 @@ const publish = async (
   { baselinePath, id, lockPath, removed }: CompactionPreview,
   lock: SchemaLock,
   sql: string,
+  down: string,
 ) => {
   const stage = await mkdtemp(join(directory, ".compact-"));
-  let published = false;
+  const published: string[] = [];
   let committed = false;
   try {
     await writeNew(join(stage, "lock"), JSON.stringify(lock, null, 2) + "\n");
     await writeNew(baselinePath, sql);
-    published = true;
+    published.push(baselinePath);
+    const downPath = join(directory, baselinePairNames(id).down);
+    await writeNew(downPath, down);
+    published.push(downPath);
     await syncDirectory(directory);
     await rename(join(stage, "lock"), lockPath);
     committed = true;
@@ -58,8 +64,8 @@ const publish = async (
         `Baseline published. Remove remaining superseded migration files through ${id}: ${error}`,
       );
     }
-    if (published) {
-      await unlink(baselinePath);
+    for (const path of published) {
+      await unlink(path);
     }
     throw error;
   } finally {
@@ -99,13 +105,12 @@ export const compactGenerated = (
       yield* checkMigrationFiles(directory, lock);
       const sources = yield* loadRange(directory, lock, { id: 0, sha256: null }, "up");
       const prefix = sources.filter((file) => file.id <= id);
-      const removed = prefix.map((file) =>
-        join(
-          directory,
-          file.id === lock.baseline?.id ? baselineFilename(file.id) : migrationFilename(file.id),
-        ),
-      );
-      const baselinePath = join(directory, baselineFilename(id));
+      const removed = prefix.flatMap((file) => {
+        const names =
+          file.id === lock.baseline?.id ? baselinePairNames(file.id) : pairNames(file.id);
+        return [join(directory, names.up), join(directory, names.down)];
+      });
+      const baselinePath = join(directory, baselinePairNames(id).up);
       const lockPath = join(directory, "uncutsql.lock.json");
       const preview = { baselinePath, id, lockPath, removed };
       if (!(yield* confirm(preview))) {
@@ -114,9 +119,10 @@ export const compactGenerated = (
       const tip = prefix[prefix.length - 1]!;
       const rendered = yield* executor.compact(prefix, replayOptions(lock, replayDatabase));
       const sql = `-- uncutsql-chain v1 root ${tip.schemaHash}\n${rendered}`;
-      const baseline = { checkpoint: tip.sha256, id, sha256: hashMigration(sql) };
+      const down = unavailableDown("Compacted baseline.");
+      const baseline = { checkpoint: tip.sha256, id, sha256: hashMigrationPair(sql, down) };
       yield* Effect.uninterruptible(
-        io(() => publish(directory, preview, { ...lock, baseline }, sql)),
+        io(() => publish(directory, preview, { ...lock, baseline }, sql, down)),
       );
       return true;
     }),

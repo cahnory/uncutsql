@@ -377,7 +377,7 @@ test("apply does not load the dialect and verifies the driver's identity against
       JSON.stringify({
         database: { tables: [] },
         dialect: "fixture",
-        formatVersion: 2,
+        formatVersion: 3,
         lastMigrationId: 1,
         lastMigrationSha256: "a".repeat(64),
       }),
@@ -444,14 +444,19 @@ test("init confirms before writing and reuses existing project files on rerun", 
     assert.equal(first.status, 0, first.stderr);
     const config = readFileSync(join(f.cwd, "uncutsql.config.json"), "utf8");
     f.put("db/schema/schema.uncut.sql", "original schema");
-    f.put("db/migrations/000001.sql", "migration history");
+    f.put("db/migrations/000001.up.sql", "migration history");
+    f.put("db/migrations/000001.down.sql", "rollback history");
     const again = f.run(["init"], "\ny\n");
     assert.equal(again.status, 0, again.stderr);
     assert.equal(readFileSync(join(f.cwd, "uncutsql.config.json"), "utf8"), config);
     assert.equal(f.run(["format"]).stdout, "fixture:original schema\n");
     assert.equal(
-      readFileSync(join(f.cwd, "db/migrations/000001.sql"), "utf8"),
+      readFileSync(join(f.cwd, "db/migrations/000001.up.sql"), "utf8"),
       "migration history",
+    );
+    assert.equal(
+      readFileSync(join(f.cwd, "db/migrations/000001.down.sql"), "utf8"),
+      "rollback history",
     );
   } finally {
     f.close();

@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { Data, Effect } from "effect";
 
-import { decodeDatabaseSchema, hashMigrationPair, validateDatabase } from "@uncutsql/core";
-import type { DatabaseSchema, MigrationSource } from "@uncutsql/core";
+import { decodeDatabaseSchema, validateDatabase } from "@uncutsql/core";
+import type { DatabaseSchema } from "@uncutsql/core";
+
+import { baselinePairNames, parseDown, readMigrationPair } from "./migration-pair.ts";
 
 export class GenerationError extends Data.TaggedError("GenerationError")<{
   readonly message: string;
@@ -14,17 +15,10 @@ export interface SchemaLock {
   readonly baseline?: { readonly checkpoint: string; readonly id: number; readonly sha256: string };
   readonly database: DatabaseSchema;
   readonly dialect: string;
-  readonly formatVersion: 2;
+  readonly formatVersion: 3;
   readonly lastMigrationId: number;
   readonly lastMigrationSha256: string;
 }
-export const migrationFilename = (id: number) => `${String(id).padStart(6, "0")}.sql`;
-export const baselineFilename = (id: number) => `baseline-${migrationFilename(id)}`;
-export const hashMigration = (sql: string) => hashSource(sql, readDownMigration(sql));
-
-const hashSource = (sql: string, down: MigrationSource["down"]) =>
-  hashMigrationPair(sql, "sql" in down ? down.sql : down.text);
-
 /** The consumer owns lock metadata; core validates the embedded database model. */
 export const decodeLock = (
   source: string,
@@ -51,7 +45,7 @@ export const decodeLock = (
             "database",
           ].includes(key),
       ) ||
-      item.formatVersion !== 2 ||
+      item.formatVersion !== 3 ||
       typeof item.dialect !== "string" ||
       typeof item.lastMigrationId !== "number" ||
       !Number.isSafeInteger(item.lastMigrationId) ||
@@ -61,7 +55,7 @@ export const decodeLock = (
     ) {
       return yield* Effect.fail(
         new GenerationError({
-          message: "Unsupported or malformed lock format (expected version 2)",
+          message: "Unsupported or malformed lock format (expected version 3)",
         }),
       );
     }
@@ -103,7 +97,7 @@ export const decodeLock = (
       ...(baseline && { baseline }),
       database,
       dialect: item.dialect,
-      formatVersion: 2,
+      formatVersion: 3,
       lastMigrationId: item.lastMigrationId,
       lastMigrationSha256: item.lastMigrationSha256,
     };
@@ -124,11 +118,17 @@ export const schemaDigest = (database: DatabaseSchema) =>
     .digest("hex");
 
 /** Hash the exact generated UTF-8 text, rejecting malformed byte sequences. */
-export const readMigrationFile = async (filename: string, tip?: SchemaLock) => {
-  const bytes = await readFile(filename);
-  const sql = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-  const down = readDownMigration(sql);
-  const sha256 = hashSource(sql, down);
+export const readMigrationFile = async (
+  directory: string,
+  names: { down: string; up: string },
+  tip?: SchemaLock,
+) => {
+  const filename = join(directory, names.up);
+  const {
+    down: text,
+    sha256,
+    up: sql,
+  } = await readMigrationPair({ downPath: join(directory, names.down), upPath: filename });
   if (tip && sha256 !== tip.lastMigrationSha256) {
     throw new Error(`${filename}: content does not match the lock's migration hash`);
   }
@@ -139,41 +139,20 @@ export const readMigrationFile = async (filename: string, tip?: SchemaLock) => {
   if (tip && match[2] !== schemaDigest(tip.database)) {
     throw new Error(`${filename}: schema snapshot does not match the migration lock`);
   }
-  return { down, parent: match[1], schemaHash: match[2]!, sha256, sql };
+  return { down: parseDown(text), parent: match[1], schemaHash: match[2]!, sha256, sql };
 };
 
 export const readCompactedBaseline = async (directory: string, lock: SchemaLock) => {
   const baseline = lock.baseline!;
-  const path = join(directory, baselineFilename(baseline.id));
+  const names = baselinePairNames(baseline.id);
+  const path = join(directory, names.up);
   const tip =
     baseline.id === lock.lastMigrationId
       ? { ...lock, lastMigrationSha256: baseline.sha256 }
       : undefined;
-  const file = await readMigrationFile(path, tip);
+  const file = await readMigrationFile(directory, names, tip);
   if (file.sha256 !== baseline.sha256 || file.parent !== "root") {
     throw new Error(`${path}: invalid baseline checksum or parent`);
   }
   return file;
-};
-
-export const readDownMigration = (source: string): MigrationSource["down"] => {
-  const [header, ...lines] = source.slice(source.indexOf("\n") + 1).split("\n");
-  const unavailable = "-- uncutsql-down unavailable: ";
-  if (header?.startsWith(unavailable)) {
-    return { reason: header.slice(unavailable.length), text: header + "\n" };
-  }
-  if (header !== "-- uncutsql-down v1") {
-    const reason = "This migration has no recorded down SQL.";
-    return { reason, text: unavailable + reason + "\n" };
-  }
-  const end = lines.indexOf("-- uncutsql-up");
-  const body = lines.slice(0, end);
-  if (end < 1 || body.some((line) => !line.startsWith("-- | "))) {
-    throw new Error("Malformed down migration");
-  }
-  const sql = body.map((line) => line.slice(5)).join("\n");
-  if (!sql.trim()) {
-    throw new Error("Empty down migration");
-  }
-  return { sql };
 };

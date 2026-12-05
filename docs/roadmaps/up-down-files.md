@@ -37,8 +37,8 @@ Terms used in this roadmap:
 | ------ | -------------- | --------------------------------- | -------------- |
 | UDF-01 | —              | Up and down files ADR             | ✅ Done        |
 | UDF-02 | UDF-01         | Pair checksum in core and drivers | ✅ Done        |
-| UDF-03 | UDF-02         | `generate`, `apply`, `verify`     | 🟨 In progress |
-| UDF-04 | UDF-03         | `rebase` and `compact`            | ⬜ To do       |
+| UDF-03 | UDF-02         | `generate`, `apply`, `verify`     | ✅ Done        |
+| UDF-04 | UDF-03         | `rebase` and `compact`            | 🟨 In progress |
 | UDF-05 | UDF-03, UDF-04 | Documentation and examples        | ⬜ To do       |
 | UDF-06 | UDF-05         | Release                           | ⬜ To do       |
 
@@ -52,8 +52,7 @@ flowchart TD
     U5 --> U6[UDF-06 Release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class U1,U2 done
-    class U3 active
+    class U1,U2,U3 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -89,10 +88,11 @@ The CLI uses the [ADR pair checksum](../adr/0041-up-down-migration-files.md#chec
 
 - [x] Skip standalone `.down.sql` files in `check` and the VS Code extension. The CLI checks readability and points to `verify`.
 - [x] Add staged pair publication and the interruption check. Failure-injection tests cover rollback and stage retention. See the [CLI development notes](../../libs/cli/DEVELOPMENT.md#staged-migration-publication).
-- [ ] `generate` renders and publishes the pair (`renderMigrationFile`, `publish`), with the down file as plain SQL, and writes the lock with `formatVersion: 3` and the pair checksum as `lastMigrationSha256`. The next chain header's parent is the pair checksum.
-- [ ] Listing and validation (`migrationFiles`, `validateMigrationFiles`, `readBaseline`) follow the ADR's naming rule: a missing half, an orphan half and an interrupted publication each have their own message.
-- [ ] Reading (`readMigrationFile`, `readCompactedBaseline`, `loadRange`) reads both files, checks the pair checksum, and reads the down script from the down file. `readDownMigration`'s envelope parsing is removed.
-- [ ] `apply`, `rollback`, `verify`, `adopt`, `diff` and `status` work on pairs. `verify` checks both files' presence and the pair checksum; it keeps not replaying the down script.
+- [x] Generate publishes the pair and writes its checksum to the version 3 lock and the next chain header.
+- [x] Listing distinguishes missing halves, orphan halves and interrupted publication.
+- [x] Migration and baseline readers check the pair digest and parse the down file.
+- [x] Apply, rollback, verify, adopt, diff and status use pairs.
+  - Verify checks both files and replays only up. See the [CLI format notes](../../libs/cli/DEVELOPMENT.md#migration-file-headers).
 
 **Acceptance:** `pnpm check` passes. CLI tests cover, for SQLite and PostgreSQL: generate then apply then rollback with the pair; a refused down (unavailable marker) refusing rollback with its reason; an edited down file failing `verify` and `apply`; a missing half, an orphan half and an interrupted publication.
 
@@ -103,7 +103,9 @@ The CLI uses the [ADR pair checksum](../adr/0041-up-down-migration-files.md#chec
 ### UDF-04 — `rebase` and `compact`
 
 - [ ] `rebase` writes the down file of an edited migration as `-- uncutsql-down unavailable: rebase edited statements <n>, … of the up SQL.` instead of rewriting a section (`editedBody`), carries both files of a kept migration unchanged, and recomputes the pair checksums of the moved chain.
+  - Rebase reads and writes pairs. Staged publication order and dedicated tests remain.
 - [ ] `compact` writes `baseline-NNNNNN.up.sql` and `baseline-NNNNNN.down.sql`, and removes both files of every compacted migration. The driver `compact` contract returns the baseline up SQL only: the SQLite and PostgreSQL drivers stop writing `-- uncutsql-down unavailable: Compacted baseline.` (`libs/sqlite-driver/src/compact.ts`, `libs/postgresql-driver/src/compact.ts`), and the CLI writes that line as the down file. Experimental drivers that implement `compact` follow.
+  - Compact reads and writes pairs. The driver contract, staged publication order and dedicated tests remain.
 - [ ] Rebase and compact publications are interrupted-safe for pairs, as the ADR decides.
 
 **Acceptance:** `pnpm check` passes. The existing rebase and compact tests pass on pairs. New tests: rebase with `skip` or `retarget` leaves a kept migration's down file byte-identical and an edited one's down file with the marker; compact leaves exactly one baseline pair, and a fresh database from the baseline equals one from the full history.

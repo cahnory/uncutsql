@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 import { Effect, Result } from "effect";
 
 import { generateMigration } from "@uncutsql/cli";
-import { hashMigration } from "@uncutsql/cli";
+import { hashMigrationPair } from "@uncutsql/cli";
 import type { DatabaseSchema, Dialect } from "@uncutsql/core";
 
 const cli = fileURLToPath(import.meta.resolve("@uncutsql/cli/bin"));
@@ -65,23 +65,29 @@ test("CLI generates from a missing baseline, advances IDs and leaves no-op outpu
     writeFileSync(source, "CREATE TABLE t (id INTEGER PRIMARY KEY)");
     const first = run(directory, "", ["generate", "schema.sql"]);
     assert.equal(first.status, 0, first.stderr);
-    assert.match(first.stdout, /Generated migrations\/000001.sql/);
-    const firstSql = readFileSync(join(directory, "migrations", "000001.sql"), "utf8");
+    assert.match(first.stdout, /Generated migrations\/000001.up.sql/);
+    const firstSql = readFileSync(join(directory, "migrations", "000001.up.sql"), "utf8");
     const firstLock = readLock(directory);
-    assert.equal(firstLock.formatVersion, 2);
+    assert.equal(firstLock.formatVersion, 3);
     assert.equal(firstLock.dialect, "sqlite");
     assert.equal(firstLock.lastMigrationId, 1);
-    assert.equal(firstLock.lastMigrationSha256, hashMigration(firstSql));
+    assert.equal(
+      firstLock.lastMigrationSha256,
+      hashMigrationPair(firstSql, readFileSync(join(directory, "migrations", "000001.down.sql"))),
+    );
     assert.equal(firstLock.database.tables[0].name, "t");
     const second = run(directory, "CREATE TABLE t (id INTEGER PRIMARY KEY, email TEXT)");
     assert.equal(second.status, 0, second.stderr);
-    const secondSql = readFileSync(join(directory, "migrations", "000002.sql"), "utf8");
+    const secondSql = readFileSync(join(directory, "migrations", "000002.up.sql"), "utf8");
     assert.match(secondSql, /ADD COLUMN "email" TEXT/);
     const secondLock = readLock(directory);
     assert.equal(secondLock.lastMigrationId, 2);
-    assert.equal(secondLock.lastMigrationSha256, hashMigration(secondSql));
+    assert.equal(
+      secondLock.lastMigrationSha256,
+      hashMigrationPair(secondSql, readFileSync(join(directory, "migrations", "000002.down.sql"))),
+    );
     assert.ok(secondSql.startsWith(`-- uncutsql-chain v1 ${firstLock.lastMigrationSha256} `));
-    assert.equal(readFileSync(join(directory, "migrations", "000001.sql"), "utf8"), firstSql);
+    assert.equal(readFileSync(join(directory, "migrations", "000001.up.sql"), "utf8"), firstSql);
     const database = new DatabaseSync(":memory:");
     try {
       database.exec(firstSql);
@@ -99,8 +105,10 @@ test("CLI generates from a missing baseline, advances IDs and leaves no-op outpu
     assert.equal(readFileSync(lockFile(directory), "utf8"), bytes);
     assert.equal(statSync(lockFile(directory)).mtimeMs, 1000);
     assert.deepEqual(readdirSync(join(directory, "migrations")).sort(), [
-      "000001.sql",
-      "000002.sql",
+      "000001.down.sql",
+      "000001.up.sql",
+      "000002.down.sql",
+      "000002.up.sql",
       "uncutsql.lock.json",
     ]);
     assert.equal(readFileSync(source, "utf8"), "CREATE TABLE t (id INTEGER PRIMARY KEY)");
@@ -125,7 +133,7 @@ test("CLI rejects corrupt, incompatible and malformed-model locks without rewrit
       assert.equal(result.status, 1);
       assert.equal(result.stdout, "");
       assert.equal(readFileSync(lockFile(directory), "utf8"), contents);
-      assert.equal(existsSync(join(directory, "migrations", "000002.sql")), false);
+      assert.equal(existsSync(join(directory, "migrations", "000002.up.sql")), false);
       assert.equal(existsSync(join(directory, "migrations", ".uncutsql-generation.lock")), false);
     }
   } finally {
@@ -138,15 +146,15 @@ test("missing baselines, edited SQL and interrupted output are detected", () => 
   try {
     const output = join(directory, "migrations");
     mkdirSync(output);
-    writeFileSync(join(output, "000001.sql"), "existing migration");
-    assert.match(run(directory, "CREATE TABLE t (id)").stderr, /without a lock/);
-    rmSync(join(output, "000001.sql"));
+    writeFileSync(join(output, "000001.up.sql"), "existing migration");
+    assert.match(run(directory, "CREATE TABLE t (id)").stderr, /Orphan migration half/);
+    rmSync(join(output, "000001.up.sql"));
     assert.equal(run(directory, "CREATE TABLE t (id)").status, 0);
     const bytes = readFileSync(lockFile(directory), "utf8");
-    writeFileSync(join(output, "000001.sql"), "edited");
+    writeFileSync(join(output, "000001.up.sql"), "edited");
     assert.match(run(directory, "CREATE TABLE t (id)").stderr, /migration hash/);
-    writeFileSync(join(output, "000002.sql"), "orphan");
-    assert.match(run(directory, "CREATE TABLE t (id)").stderr, /history does not match/);
+    writeFileSync(join(output, "000002.up.sql"), "orphan");
+    assert.match(run(directory, "CREATE TABLE t (id)").stderr, /Orphan migration half/);
     assert.equal(readFileSync(lockFile(directory), "utf8"), bytes);
   } finally {
     rmSync(directory, { recursive: true });
@@ -164,7 +172,8 @@ test("planning failures leave the previous migration and baseline unchanged", ()
     assert.match(result.stderr, /Cannot preserve rowids/);
     assert.equal(readFileSync(lockFile(directory), "utf8"), bytes);
     assert.deepEqual(readdirSync(join(directory, "migrations")).sort(), [
-      "000001.sql",
+      "000001.down.sql",
+      "000001.up.sql",
       "uncutsql.lock.json",
     ]);
   } finally {
@@ -199,7 +208,11 @@ test("concurrent generation is excluded until publication and cleanup finish", a
     assert.match(second.failure.message, /Another command/);
     resume();
     await first;
-    assert.deepEqual(readdirSync(directory).sort(), ["000001.sql", "uncutsql.lock.json"]);
+    assert.deepEqual(readdirSync(directory).sort(), [
+      "000001.down.sql",
+      "000001.up.sql",
+      "uncutsql.lock.json",
+    ]);
   } finally {
     resume();
     await first.catch(() => {});
@@ -211,7 +224,7 @@ test("publication never overwrites a migration created by another writer", async
   const directory = createDirectory();
   const dialect = adapter(() =>
     Effect.sync(() => {
-      writeFileSync(join(directory, "000001.sql"), "foreign output");
+      writeFileSync(join(directory, "000001.up.sql"), "foreign output");
       return "CREATE THING;";
     }),
   );
@@ -220,9 +233,9 @@ test("publication never overwrites a migration created by another writer", async
       Effect.result(generateMigration(dialect, { database: model }, directory)),
     );
     assert.ok(Result.isFailure(result));
-    assert.equal(readFileSync(join(directory, "000001.sql"), "utf8"), "foreign output");
+    assert.equal(readFileSync(join(directory, "000001.up.sql"), "utf8"), "foreign output");
     assert.equal(existsSync(join(directory, "uncutsql.lock.json")), false);
-    assert.deepEqual(readdirSync(directory), ["000001.sql"]);
+    assert.deepEqual(readdirSync(directory), ["000001.up.sql"]);
   } finally {
     rmSync(directory, { recursive: true });
   }
@@ -248,11 +261,15 @@ test("failed lock replacement removes the newly published SQL before returning",
       Effect.result(generateMigration(dialect, { database: after }, directory)),
     );
     assert.ok(Result.isFailure(result));
-    assert.equal(existsSync(join(directory, "000002.sql")), false);
+    assert.equal(existsSync(join(directory, "000002.up.sql")), false);
     assert.equal(readFileSync(join(directory, "baseline.backup"), "utf8"), bytes);
     rmdirSync(join(directory, "uncutsql.lock.json"));
     renameSync(join(directory, "baseline.backup"), join(directory, "uncutsql.lock.json"));
-    assert.deepEqual(readdirSync(directory).sort(), ["000001.sql", "uncutsql.lock.json"]);
+    assert.deepEqual(readdirSync(directory).sort(), [
+      "000001.down.sql",
+      "000001.up.sql",
+      "uncutsql.lock.json",
+    ]);
   } finally {
     rmSync(directory, { recursive: true });
   }

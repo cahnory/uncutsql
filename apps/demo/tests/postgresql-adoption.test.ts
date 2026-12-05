@@ -117,10 +117,9 @@ test(
             assert.deepEqual(tree(schema), before);
 
             ok(["generate", "schema"]);
-            assert.equal(
-              read(cwd, "migrations", "000001.sql"),
-              committed("migrations", "000001.sql"),
-            );
+            for (const file of ["000001.up.sql", "000001.down.sql"]) {
+              assert.equal(read(cwd, "migrations", file), committed("migrations", file), file);
+            }
 
             assert.equal(
               ok(["adopt", url, "1"]).stdout,
@@ -134,11 +133,11 @@ test(
               writeFileSync(join(schema, file), committed("schema", file));
             }
             ok(["generate", "schema", "--confirm-externals"]);
-            for (const file of ["000002.sql", "uncutsql.lock.json"]) {
+            for (const file of ["000002.down.sql", "000002.up.sql", "uncutsql.lock.json"]) {
               assert.equal(read(cwd, "migrations", file), committed("migrations", file), file);
             }
 
-            assert.equal(ok(["apply", url]).stdout, "Applied 000002.sql.\n");
+            assert.equal(ok(["apply", url]).stdout, "Applied 000002.up.sql.\n");
             assert.equal(ok(["apply", url]).stdout, "Database is up to date.\n");
             assert.deepEqual(await history(), [1, 2]);
             assert.deepEqual(
@@ -151,7 +150,7 @@ test(
             ok(["codegen", "--check"]);
 
             ok(["compact", "2", "--yes", "--replay-database", target.url(replay.database!)]);
-            assert.equal(ok(["apply", freshUrl]).stdout, "Applied baseline-000002.sql.\n");
+            assert.equal(ok(["apply", freshUrl]).stdout, "Applied baseline-000002.up.sql.\n");
             assert.equal(ok(["extract", freshUrl, "rebuilt"]).stderr, "");
             assert.deepEqual(tree(join(cwd, "rebuilt")), tree(join(example, "schema")));
 

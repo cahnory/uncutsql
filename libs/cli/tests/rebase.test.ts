@@ -10,9 +10,10 @@ import { fileURLToPath } from "node:url";
 import { Effect } from "effect";
 
 import type { DatabaseSchema, MigrationExecutor } from "@uncutsql/core";
+import { hashMigrationPair } from "@uncutsql/core";
 
 import { compactGenerated } from "../src/compact.ts";
-import { hashMigration, schemaDigest } from "../src/lock.ts";
+import { schemaDigest } from "../src/lock.ts";
 
 // The CLI does not depend on the dialects, so they are loaded from their source.
 const dialects = {
@@ -115,27 +116,40 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
     assert.equal(result.status, 0, result.stderr);
     assert.equal(
       result.stdout,
-      "Copied 000002.sql from target\nKept 000002.sql as 000003.sql\nKept 000003.sql as 000004.sql\nUpdated migrations/uncutsql.lock.json\n",
+      "Copied 000002.up.sql from target\nKept 000002.up.sql as 000003.up.sql\nKept 000003.up.sql as 000004.up.sql\nUpdated migrations/uncutsql.lock.json\n",
     );
     const rebased = f.snapshot("migrations");
     assert.deepEqual(Object.keys(rebased), [
-      "000001.sql",
-      "000002.sql",
-      "000003.sql",
-      "000004.sql",
+      "000001.down.sql",
+      "000001.up.sql",
+      "000002.down.sql",
+      "000002.up.sql",
+      "000003.down.sql",
+      "000003.up.sql",
+      "000004.down.sql",
+      "000004.up.sql",
       "uncutsql.lock.json",
     ]);
-    assert.equal(rebased["000001.sql"], target["000001.sql"]);
-    assert.equal(rebased["000002.sql"], target["000002.sql"]);
-    assert.equal(body(rebased["000003.sql"]!), body(branch["000002.sql"]!));
-    assert.equal(body(rebased["000004.sql"]!), body(branch["000003.sql"]!));
+    assert.equal(rebased["000001.up.sql"], target["000001.up.sql"]);
+    assert.equal(rebased["000002.up.sql"], target["000002.up.sql"]);
+    assert.equal(body(rebased["000003.up.sql"]!), body(branch["000002.up.sql"]!));
+    assert.equal(body(rebased["000004.up.sql"]!), body(branch["000003.up.sql"]!));
     const lock = f.lock("migrations");
-    assert.equal(header(rebased["000003.sql"]!)[0], hashMigration(rebased["000002.sql"]!));
-    assert.equal(header(rebased["000004.sql"]!)[0], hashMigration(rebased["000003.sql"]!));
-    assert.equal(header(rebased["000004.sql"]!)[1], schemaDigest(lock.database));
-    assert.notEqual(header(rebased["000003.sql"]!)[1], header(rebased["000004.sql"]!)[1]);
+    assert.equal(
+      header(rebased["000003.up.sql"]!)[0],
+      hashMigrationPair(rebased["000002.up.sql"]!, rebased["000002.down.sql"]!),
+    );
+    assert.equal(
+      header(rebased["000004.up.sql"]!)[0],
+      hashMigrationPair(rebased["000003.up.sql"]!, rebased["000003.down.sql"]!),
+    );
+    assert.equal(header(rebased["000004.up.sql"]!)[1], schemaDigest(lock.database));
+    assert.notEqual(header(rebased["000003.up.sql"]!)[1], header(rebased["000004.up.sql"]!)[1]);
     assert.equal(lock.lastMigrationId, 4);
-    assert.equal(lock.lastMigrationSha256, hashMigration(rebased["000004.sql"]!));
+    assert.equal(
+      lock.lastMigrationSha256,
+      hashMigrationPair(rebased["000004.up.sql"]!, rebased["000004.down.sql"]!),
+    );
     assert.deepEqual(f.snapshot("target"), target);
 
     const verify = f.run("verify");
@@ -161,7 +175,7 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
     assert.equal(result.status, 0, result.stderr);
     assert.equal(
       result.stdout,
-      "Copied 000002.sql–000003.sql from target\nUpdated migrations/uncutsql.lock.json\n",
+      "Copied 000002.up.sql–000003.up.sql from target\nUpdated migrations/uncutsql.lock.json\n",
     );
     assert.deepEqual(f.snapshot("migrations"), f.snapshot("target"));
   });
@@ -182,8 +196,8 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
     f.generate("target", [a, b, c]);
     f.generate("migrations", [a, b], [a, b, c]);
     f.refuses(
-      /migrations\/000002\.sql statement \d+: .*\bb\b/,
-      /migrations\/000003\.sql statement \d+: .*\bc\b/,
+      /migrations\/000002\.up\.sql statement \d+: .*\bb\b/,
+      /migrations\/000003\.up\.sql statement \d+: .*\bc\b/,
     );
   });
 
@@ -203,14 +217,17 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
     f.generate("migrations", [a]);
     f.fork();
     f.generate("target", [a, b]);
-    const sql = `${f.read("target", "000002.sql")}DROP TABLE missing;\n`;
-    writeFileSync(f.path("target", "000002.sql"), sql);
+    const sql = `${f.read("target", "000002.up.sql")}DROP TABLE missing;\n`;
+    writeFileSync(f.path("target", "000002.up.sql"), sql);
     writeFileSync(
       f.path("target", "uncutsql.lock.json"),
-      JSON.stringify({ ...f.lock("target"), lastMigrationSha256: hashMigration(sql) }),
+      JSON.stringify({
+        ...f.lock("target"),
+        lastMigrationSha256: hashMigrationPair(sql, f.read("target", "000002.down.sql")),
+      }),
     );
     f.writeSchema(a, b);
-    f.refuses(/target\/000002\.sql statement \d+: .*missing/);
+    f.refuses(/target\/000002\.up\.sql statement \d+: .*missing/);
   });
 }
 
@@ -234,12 +251,18 @@ const renamedColumn = (t: TestContext, dialect: keyof typeof dialects) => {
   const append = (statement: string, ...schemas: string[]) => {
     f.generate("migrations", schemas);
     const lock = f.lock("migrations");
-    const name = `${String(lock.lastMigrationId).padStart(6, "0")}.sql`;
+    const name = `${String(lock.lastMigrationId).padStart(6, "0")}.up.sql`;
     const sql = `${f.read("migrations", name)}\n${statement}\n`;
     writeFileSync(f.path("migrations", name), sql);
     writeFileSync(
       f.path("migrations", "uncutsql.lock.json"),
-      JSON.stringify({ ...lock, lastMigrationSha256: hashMigration(sql) }),
+      JSON.stringify({
+        ...lock,
+        lastMigrationSha256: hashMigrationPair(
+          sql,
+          f.read("migrations", name.replace(".up.", ".down.")),
+        ),
+      }),
     );
   };
   /** The branch adds a table and writes into x; with a cascade it renames a missing table, then drops it. */
@@ -270,16 +293,15 @@ const renamedColumn = (t: TestContext, dialect: keyof typeof dialects) => {
   /** The rebased branch migration, checked against the lock and the schema sources. */
   const rebased = (result: ReturnType<typeof f.run>, verb: "retargeted" | "skipped") => {
     assert.equal(result.status, 0, result.stderr);
-    const summary = /Edited 000002\.sql as 000003\.sql: (\w+) statement (\d+)\n/.exec(
+    const summary = /Edited 000002\.up\.sql as 000003\.up\.sql: (\w+) statement (\d+)\n/.exec(
       result.stdout,
     );
     assert.equal(summary?.[1], verb, result.stdout);
-    const sql = f.read("migrations", "000003.sql");
+    const sql = f.read("migrations", "000003.up.sql");
     assert.equal(
-      sql.split("\n")[1],
-      `-- uncutsql-down unavailable: rebase edited statements ${summary![2]} of the up SQL.`,
+      f.read("migrations", "000003.down.sql"),
+      `-- uncutsql-down unavailable: rebase edited statements ${summary![2]} of the up SQL.\n`,
     );
-    assert.doesNotMatch(sql, /uncutsql-down v1|uncutsql-up|^-- \| /m);
     const verify = f.run("verify");
     assert.equal(verify.status, 0, verify.stderr);
     assert.equal(f.run("generate").stdout, "No schema changes.\n");
@@ -305,19 +327,22 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
     const f = renamedColumn(t, dialect);
     f.branch();
     f.writeSchema(f.renamed, b);
-    f.refuses(/migrations\/000002\.sql statement \d+: .*\bx\b/, /--write-decisions/);
+    f.refuses(/migrations\/000002\.up\.sql statement \d+: .*\bx\b/, /--write-decisions/);
     f.write("--write-decisions");
     const document = f.decisions();
     assert.equal(document.version, 1);
     assert.equal(document.onto, f.lock("target").lastMigrationSha256);
     assert.equal(document.decisions.length, 1);
     const [decision] = document.decisions;
-    const sha256 = hashMigration(f.read("migrations", "000002.sql"));
+    const sha256 = hashMigrationPair(
+      f.read("migrations", "000002.up.sql"),
+      f.read("migrations", "000002.down.sql"),
+    );
     assert.equal(decision.id, `${sha256}/${decision.statement}`);
-    assert.equal(decision.migration, "000002.sql");
+    assert.equal(decision.migration, "000002.up.sql");
     assert.equal(decision.code, "UndeclaredColumn");
     assert.deepEqual(decision.resolution, { action: "pending" });
-    f.stops(/000002\.sql statement \d+: the decision is pending/, /--merge-decisions/);
+    f.stops(/000002\.up\.sql statement \d+: the decision is pending/, /--merge-decisions/);
     assert.match(f.rebase("--write-decisions").stderr, /already exists/);
   });
 
@@ -327,7 +352,7 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
     f.writeSchema(f.renamed, b);
     f.write("--write-decisions");
     f.answer({ action: "retarget", target: "missing" });
-    f.stops(/000002\.sql statement \d+: .*missing/, /retargeted statement still fails/);
+    f.stops(/000002\.up\.sql statement \d+: .*missing/, /retargeted statement still fails/);
     f.answer({ action: "retarget", target: "y" });
     f.write("--merge-decisions");
     assert.deepEqual(f.resolutions(), [{ action: "retarget", target: "y" }]);
@@ -384,20 +409,29 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
     assert.equal(result.status, 0, result.stderr);
     assert.equal(
       result.stdout,
-      "Copied 000002.sql from target\nRegenerated 000002.sql–000003.sql as 000003.sql\nUpdated migrations/uncutsql.lock.json\n",
+      "Copied 000002.up.sql from target\nRegenerated 000002.up.sql–000003.up.sql as 000003.up.sql\nUpdated migrations/uncutsql.lock.json\n",
     );
     assert.deepEqual(Object.keys(f.snapshot("migrations")), [
-      "000001.sql",
-      "000002.sql",
-      "000003.sql",
+      "000001.down.sql",
+      "000001.up.sql",
+      "000002.down.sql",
+      "000002.up.sql",
+      "000003.down.sql",
+      "000003.up.sql",
       "uncutsql.lock.json",
     ]);
-    const sql = f.read("migrations", "000003.sql");
+    const sql = f.read("migrations", "000003.up.sql");
     assert.match(sql, /^-- uncutsql-decisions: /m);
-    assert.match(sql, /^-- uncutsql-down/m);
+    assert.ok(f.read("migrations", "000003.down.sql").trim());
     // The handwritten statement on x is gone.
     assert.doesNotMatch(sql.replaceAll(/^--.*$/gm, ""), /\bx\b/);
-    assert.equal(header(sql)[0], hashMigration(f.read("migrations", "000002.sql")));
+    assert.equal(
+      header(sql)[0],
+      hashMigrationPair(
+        f.read("migrations", "000002.up.sql"),
+        f.read("migrations", "000002.down.sql"),
+      ),
+    );
     assert.equal(header(sql)[1], schemaDigest(f.lock("migrations").database));
     const verify = f.run("verify");
     assert.equal(verify.status, 0, verify.stderr);
@@ -412,7 +446,7 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
     // Regenerate, then the first resolution of the dropped column.
     const result = f.interact("3\n1\n");
     assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /Regenerated 000002\.sql as 000003\.sql/);
+    assert.match(result.stdout, /Regenerated 000002\.up\.sql as 000003\.up\.sql/);
     assert.equal(f.run("verify").status, 0);
   });
 
@@ -441,18 +475,18 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
       writeFileSync(f.path("uncutsql.rebase.json"), JSON.stringify(document));
     };
     f.refusesWith(apply, /final check: the decision is pending/);
-    answer("000009.sql");
-    f.refusesWith(apply, /000009\.sql is not a migration of this branch/);
-    answer("000003.sql");
+    answer("000009.up.sql");
+    f.refusesWith(apply, /000009\.up\.sql is not a migration of this branch/);
+    answer("000003.up.sql");
     const branch = f.snapshot("migrations");
     const result = apply();
     assert.equal(result.status, 0, result.stderr);
     assert.equal(
       result.stdout,
-      "Copied 000002.sql from target\nKept 000002.sql as 000003.sql\nRegenerated 000003.sql as 000004.sql\nUpdated migrations/uncutsql.lock.json\n",
+      "Copied 000002.up.sql from target\nKept 000002.up.sql as 000003.up.sql\nRegenerated 000003.up.sql as 000004.up.sql\nUpdated migrations/uncutsql.lock.json\n",
     );
-    assert.equal(body(f.read("migrations", "000003.sql")), body(branch["000002.sql"]!));
-    const sql = f.read("migrations", "000004.sql");
+    assert.equal(body(f.read("migrations", "000003.up.sql")), body(branch["000002.up.sql"]!));
+    const sql = f.read("migrations", "000004.up.sql");
     assert.match(sql, /CREATE TABLE [\w".]*\bd\b/);
     assert.match(sql, /CREATE TABLE [\w".]*\be\b/);
     const verify = f.run("verify");
@@ -466,23 +500,29 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
     f.fork();
     f.generate("target", [a, b]);
     f.generate("migrations", [a, c]);
-    const sql = `${f.read("migrations", "000002.sql")}NOT SQL;\n`;
-    writeFileSync(f.path("migrations", "000002.sql"), sql);
+    const sql = `${f.read("migrations", "000002.up.sql")}NOT SQL;\n`;
+    writeFileSync(f.path("migrations", "000002.up.sql"), sql);
     writeFileSync(
       f.path("migrations", "uncutsql.lock.json"),
-      JSON.stringify({ ...f.lock("migrations"), lastMigrationSha256: hashMigration(sql) }),
+      JSON.stringify({
+        ...f.lock("migrations"),
+        lastMigrationSha256: hashMigrationPair(sql, f.read("migrations", "000002.down.sql")),
+      }),
     );
     f.writeSchema(a, b, c);
-    f.refuses(/migrations\/000002\.sql:\d+: /, /--write-decisions/);
+    f.refuses(/migrations\/000002\.up\.sql:\d+: /, /--write-decisions/);
     assert.equal(f.rebase("--write-decisions").status, 0);
     const document = JSON.parse(f.read(".", "uncutsql.rebase.json"));
-    assert.equal(document.decisions[0].id, `${hashMigration(sql)}/parse`);
+    assert.equal(
+      document.decisions[0].id,
+      `${hashMigrationPair(sql, f.read("migrations", "000002.down.sql"))}/parse`,
+    );
     assert.equal(document.decisions[0].statement, undefined);
     document.decisions[0].resolution = { action: "regenerate" };
     writeFileSync(f.path("uncutsql.rebase.json"), JSON.stringify(document));
     const result = f.rebase("--decisions", "uncutsql.rebase.json");
     assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /Regenerated 000002\.sql as 000003\.sql/);
+    assert.match(result.stdout, /Regenerated 000002\.up\.sql as 000003\.up\.sql/);
     assert.equal(f.run("verify").status, 0);
   });
 
@@ -494,12 +534,12 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
     f.write("--write-decisions");
     const migrations = () =>
       f.decisions().decisions.map((item: { migration: string }) => item.migration);
-    assert.deepEqual(migrations(), ["000002.sql"]);
+    assert.deepEqual(migrations(), ["000002.up.sql"]);
     // Skipping the rename leaves the drop without its table: a failure that appears only then.
     f.answer({ action: "skip" });
-    f.stops(/000003\.sql statement \d+: no decision/, /--merge-decisions/);
+    f.stops(/000003\.up\.sql statement \d+: no decision/, /--merge-decisions/);
     f.write("--merge-decisions");
-    assert.deepEqual(migrations(), ["000002.sql", "000003.sql"]);
+    assert.deepEqual(migrations(), ["000002.up.sql", "000003.up.sql"]);
     assert.deepEqual(f.resolutions(), [{ action: "skip" }, { action: "pending" }]);
     f.answer({ action: "skip" }, { action: "skip" });
     f.write("--merge-decisions");
@@ -510,7 +550,7 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
       { action: "pending" },
     ]);
     f.answer({ action: "retarget", target: "b" });
-    f.stops(/000003\.sql statement \d+: the decision no longer applies/, /--merge-decisions/);
+    f.stops(/000003\.up\.sql statement \d+: the decision no longer applies/, /--merge-decisions/);
     f.write("--merge-decisions");
     assert.deepEqual(f.resolutions(), [{ action: "retarget", target: "b" }]);
 
@@ -518,7 +558,7 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
     const save = (value: object) =>
       writeFileSync(f.path("uncutsql.rebase.json"), JSON.stringify(value));
     save({ ...complete, decisions: [] });
-    f.stops(/000002\.sql statement \d+: no decision/, /--merge-decisions/);
+    f.stops(/000002\.up\.sql statement \d+: no decision/, /--merge-decisions/);
     save({ ...complete, onto: "old" });
     f.stops(/another tip of target/, /--merge-decisions/);
     f.write("--rewrite-decisions");
@@ -530,7 +570,7 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
     assert.equal(result.status, 0, result.stderr);
     assert.match(
       result.stdout,
-      /Edited 000002\.sql as 000003\.sql: retargeted statement \d+\nKept 000003\.sql as 000004\.sql/,
+      /Edited 000002\.up\.sql as 000003\.up\.sql: retargeted statement \d+\nKept 000003\.up\.sql as 000004\.up\.sql/,
     );
   });
 }
@@ -553,7 +593,7 @@ test("rebase refuses skip and retarget for a dialect without editStatements", (t
   // Regenerate is the only choice, and works without editStatements.
   const result = f.interact("1\n");
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /Regenerated 000002\.sql as 000003\.sql/);
+  assert.match(result.stdout, /Regenerated 000002\.up\.sql as 000003\.up\.sql/);
 });
 
 const compact = (directory: string, id: number) =>
@@ -580,11 +620,14 @@ test("postgresql: rebase matches a branch forked before the target was compacted
 
   const result = f.rebase();
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /^Copied baseline-000002\.sql–000003\.sql from target\n/);
+  assert.match(result.stdout, /^Copied baseline-000002\.up\.sql–000003\.up\.sql from target\n/);
   assert.deepEqual(Object.keys(f.snapshot("migrations")), [
-    "000003.sql",
-    "000004.sql",
-    "baseline-000002.sql",
+    "000003.down.sql",
+    "000003.up.sql",
+    "000004.down.sql",
+    "000004.up.sql",
+    "baseline-000002.down.sql",
+    "baseline-000002.up.sql",
     "uncutsql.lock.json",
   ]);
   assert.equal(f.lock("migrations").baseline?.id, 2);
