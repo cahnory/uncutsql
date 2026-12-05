@@ -39,7 +39,7 @@ Terms used in this roadmap:
 | UDF-02 | UDF-01         | Pair checksum in core and drivers | ✅ Done  |
 | UDF-03 | UDF-02         | `generate`, `apply`, `verify`     | ✅ Done  |
 | UDF-04 | UDF-03         | `rebase` and `compact`            | ✅ Done  |
-| UDF-05 | UDF-03, UDF-04 | Documentation and examples        | ⬜ To do |
+| UDF-05 | UDF-03, UDF-04 | Documentation and examples        | ✅ Done  |
 | UDF-06 | UDF-05         | Release                           | ⬜ To do |
 
 ```mermaid
@@ -52,7 +52,7 @@ flowchart TD
     U5 --> U6[UDF-06 Release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class U1,U2,U3,U4 done
+    class U1,U2,U3,U4,U5 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -115,9 +115,11 @@ The CLI uses the [ADR pair checksum](../adr/0041-up-down-migration-files.md#chec
 
 ### UDF-05 — Documentation and examples
 
-- [ ] `libs/cli/README.md`: "Migration files and the lock", "Roll back a migration", "Rebase decisions" (the down file of an edited migration), "Compact old migrations", and any other mention of the down section. Explain that the down file can be read and reviewed, and still must not be edited once generated.
-- [ ] Regenerate the committed example migrations (`apps/demo/examples/postgresql-adoption/migrations/` and any other found by the UDF-01 inventory) and update the demo README if it names files.
-- [ ] Add the amendment notes to ADRs 0007, 0037 and 0038 decided in UDF-01, and update `docs/script-semantics.md` and `DEVELOPMENT.md` files that describe the embedded down section.
+Status: done. The docs and ADR amendments are written; the examples were converted in UDF-03-4 and the demo tests pass on them.
+
+- [x] `libs/cli/README.md`: "Migration files and the lock", "Roll back a migration", "Rebase decisions" (the down file of an edited migration), "Compact old migrations", and any other mention of the down section. Explain that the down file can be read and reviewed, and still must not be edited once generated.
+- [x] Regenerate the committed example migrations (`apps/demo/examples/postgresql-adoption/migrations/` and any other found by the UDF-01 inventory) and update the demo README if it names files.
+- [x] Add the amendment notes to ADRs 0007, 0037 and 0038 decided in UDF-01, and update `docs/script-semantics.md` and `DEVELOPMENT.md` files that describe the embedded down section.
 
 **Acceptance:** searching `libs/`, `apps/` and `docs/` for `uncutsql-down v1`, `-- | ` and `uncutsql-up` finds only ADRs' historical context and amendment notes. The demo examples run with the new files.
 

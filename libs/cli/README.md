@@ -182,7 +182,7 @@ each driver's README for details and how to pass passwords.
 
 1. Edit the schema files.
 2. `uncutsql diff` to see the changes UncutSQL detects.
-3. `uncutsql generate` to write the next migration, for example `migrations/000002.sql`.
+3. `uncutsql generate` to write the next migration, for example `migrations/000002.up.sql` and `migrations/000002.down.sql`.
 4. Read the generated SQL. Warnings about data loss appear as `-- WARNING:` comments at the top.
 5. `uncutsql apply <database>` on each database.
 6. Commit the schema, the new migration and `uncutsql.lock.json` together.
@@ -303,14 +303,16 @@ uncutsql down app.sqlite
 uncutsql down postgresql://app@db.example.com/app
 ```
 
-`down` undoes the most recently applied migration using the down script stored in its file.
-Run it again to go back further.
+`down` undoes the most recently applied migration using the down file of its pair,
+`NNNNNN.down.sql`. Run it again to go back further. The down file can be read and reviewed, but
+do not edit it once generated: it is part of the pair's checksum, so `apply`, `down` and `verify`
+report a changed down file as they report a changed up file.
 
 - A renamed table or column is renamed back, with its data.
 - Rolling back an added table requires that table to be empty, and an added column requires
   every value to be NULL. Otherwise nothing changes.
 - A migration that dropped a table or a column, or changed a column type, cannot be rolled back.
-  Its file says so.
+  Its down file holds `-- uncutsql-down unavailable: <reason>`, and `down` stops with that reason.
 
 ## Rebase migrations
 
@@ -366,11 +368,12 @@ and lists the differences in its message. Its answer is one of:
 | `{ "action": "pending" }`                          | Unanswered. Rebase stops.                                                                                |
 | `{ "action": "regenerate", "from": "000006.sql" }` | Replace the branch migration named by `from`, and the ones after it, with one generated from the schema. |
 
-`from` is the original file name of the first branch migration to replace.
+`from` is the up file name, as rebase lists it (for example `000006.up.sql`), of the first branch
+migration to replace.
 
-After `skip` or `retarget`, the migration's down section is replaced by
+After `skip` or `retarget`, the migration's down file is replaced by
 `-- uncutsql-down unavailable: rebase edited statements <n, …> of the up SQL.` That migration can
-no longer be rolled back.
+no longer be rolled back. A kept migration keeps its down file byte for byte.
 
 ### Git recipe
 
@@ -537,7 +540,7 @@ not extracted.
 **3. Adopt.**
 
 ```sh
-uncutsql generate                      # writes migrations/000001.sql
+uncutsql generate                      # writes the 000001 pair in migrations/
 uncutsql adopt "$DATABASE_URL" 1       # records it without running it
 uncutsql apply "$DATABASE_URL"         # Database is up to date.
 ```
@@ -564,7 +567,7 @@ existing ones.
 **5. Migrate.**
 
 ```sh
-uncutsql generate --confirm-externals  # writes migrations/000002.sql
+uncutsql generate --confirm-externals  # writes the 000002 pair in migrations/
 uncutsql apply "$DATABASE_URL"
 ```
 
@@ -590,9 +593,10 @@ uncutsql compact 800                                                          # 
 uncutsql compact 800 --replay-database postgresql://app@db.example.com/scratch # PostgreSQL
 ```
 
-Replaces migrations 1 to 800 with a single `baseline-000800.sql`. The CLI asks for
-confirmation before deleting files; `--yes` confirms in a script. Commit the baseline, the
-lock and the deletions together.
+Replaces migrations 1 to 800 with the pair `baseline-000800.up.sql` and `baseline-000800.down.sql`.
+Its down file holds `-- uncutsql-down unavailable: Compacted baseline.`, so the baseline cannot be
+rolled back. The CLI asks for confirmation before deleting files; `--yes` confirms in a script.
+Commit the baseline pair, the lock and the deletions together.
 
 PostgreSQL requires `--replay-database <url>`: an empty database on a PostgreSQL 18 server. The
 [PostgreSQL driver](../postgresql-driver/README.md#compact-old-migrations) lists the privileges it
@@ -681,15 +685,24 @@ lock.
 
 `generate` writes into the migrations directory:
 
-- `000001.sql`, `000002.sql`, …: one plain SQL file per change. Leading `-- uncutsql-…` comments
-  hold the link to the previous migration, the resulting schema digest, your recorded decisions
-  and the down script. Leave them in place.
+- `000001.up.sql` and `000001.down.sql`, `000002.up.sql` and `000002.down.sql`, …: one pair of
+  plain SQL files per change. The up file holds the change; its leading `-- uncutsql-…` comments
+  hold the link to the previous migration, the resulting schema digest and your recorded
+  decisions. Leave them in place. The down file holds the SQL that undoes the change, or one
+  `-- uncutsql-down unavailable: <reason>` line when it cannot be undone.
+- `baseline-NNNNNN.up.sql` and `baseline-NNNNNN.down.sql`: the pair that
+  [compaction](#compact-old-migrations) writes.
 - `uncutsql.lock.json`: the schema as of the latest migration. `generate` and `diff` compare
   your schema with it. It is managed by the CLI.
 
-Do not edit a migration once it has been generated: its digest is part of the chain and the
-change will be reported. To change a migration that has not been applied anywhere yet, revert
-the files and the lock, adjust the schema and generate again.
+Each pair has one checksum covering both files. The lock, the next migration's header and the
+database history record that checksum. A missing file, or a file without its partner, is an
+error.
+
+You can read and review the down file as you do the up file, but do not edit either file of a
+migration once it has been generated: its digest is part of the chain and the change will be
+reported. To change a migration that has not been applied anywhere yet, revert the files and the
+lock, adjust the schema and generate again.
 
 The database keeps its own history in a `__uncutsql_migrations` table. Do not use that name
 or other `__uncutsql_` names in your schema.

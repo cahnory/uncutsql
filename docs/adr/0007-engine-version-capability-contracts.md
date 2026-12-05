@@ -84,6 +84,7 @@ The three reads use `=== true`, `!== true` and a falsy test. These agree for a b
   - DIA-12 verifies that the D1 execution path accepts these lines, as part of its restriction check.
 - **No `Dialect.lineComment` member.** It would have no consumer with a different value.
 - **Documentation.** DIA-07-2 documents the header lines and their engine requirement in `libs/cli/README.md`. DIA-07-3 adds driver tests that run a script carrying the full header set.
+- **Amendment (UDF-05, [ADR 0041](0041-up-down-migration-files.md#amendments-for-udf-05)).** “The CLI writes and reads the chain and optional decisions comments in the up file and the unavailable reason in the down file. Every CLI metadata line begins with `-- `. Drivers skip up metadata as SQL comments, and compact returns baseline up SQL. The CLI writes the baseline down marker.” This supersedes the driver exception and the description of which lines appear in executed SQL. The dialect transaction-envelope convention stands.
 
 **Transaction envelope: a convention of each dialect family.**
 

@@ -110,7 +110,7 @@ pnpm demo:cli --config examples/evolution/uncutsql.config.json generate examples
 pnpm demo:cli --config examples/evolution/uncutsql.config.json apply .local/evolution/app.sqlite
 ```
 
-Inspect `.local/evolution/migrations/*.sql` and `uncutsql.lock.json` beside them
+Inspect `.local/evolution/migrations/*.up.sql`, `*.down.sql` and `uncutsql.lock.json` beside them
 to see generated SQL and the recorded baseline. The database tracks applied
 history separately. To start over, delete `apps/demo/.local/evolution`.
 
