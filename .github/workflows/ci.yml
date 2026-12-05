@@ -67,14 +67,15 @@ jobs:
             ~/.cache/uncutsql-mariadb
           key: native-servers-${{ runner.os }}-${{ hashFiles('libs/mysql/tests/native/download.ts', 'libs/mysql/tests/native/server.ts', 'libs/mariadb/tests/native/server.ts') }}
 
-      - name: Announce the download of the native test servers
-        if: steps.earlier.outputs.skip != 'true' && steps.native-servers.outputs.cache-hit != 'true'
-        run: |
-          echo "::notice::No cached native test servers: downloading the pinned MySQL and MariaDB archives adds a few minutes to this run."
-
       - name: Check (format, lint, tests, types)
         if: steps.earlier.outputs.skip != 'true'
-        run: pnpm check
+        env:
+          NATIVE_SERVERS_CACHED: ${{ steps.native-servers.outputs.cache-hit }}
+        run: |
+          if [ "$NATIVE_SERVERS_CACHED" != "true" ]; then
+            echo "::notice::No cached native test servers: downloading the pinned MySQL and MariaDB archives adds a few minutes to this run."
+          fi
+          pnpm check
 
       - name: Record the passing check
         if: steps.earlier.outputs.key != ''
@@ -129,14 +130,15 @@ jobs:
             ~/.cache/uncutsql-mariadb
           key: native-servers-${{ runner.os }}-${{ hashFiles('libs/mysql/tests/native/download.ts', 'libs/mysql/tests/native/server.ts', 'libs/mariadb/tests/native/server.ts') }}
 
-      - name: Announce the download of the native test servers
-        if: steps.earlier.outputs.skip != 'true' && steps.native-servers.outputs.cache-hit != 'true'
-        run: |
-          echo "::notice::No cached native test servers: downloading the pinned MySQL and MariaDB archives adds a few minutes to this run."
-
       - name: Check the packages that accept this Node.js
         if: steps.earlier.outputs.skip != 'true'
-        run: node scripts/check-node-compat.ts
+        env:
+          NATIVE_SERVERS_CACHED: ${{ steps.native-servers.outputs.cache-hit }}
+        run: |
+          if [ "$NATIVE_SERVERS_CACHED" != "true" ]; then
+            echo "::notice::No cached native test servers: downloading the pinned MySQL and MariaDB archives adds a few minutes to this run."
+          fi
+          node scripts/check-node-compat.ts
 
       - name: Record the passing check
         if: steps.earlier.outputs.key != ''
