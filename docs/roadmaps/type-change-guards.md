@@ -50,11 +50,12 @@ flowchart TD
 Status note (2026-12-05): exact round-trip decision recorded in [ADR 0042](../adr/0042-type-change-guards.md) (Proposed).
 Status note (2026-12-05): decision "Non-STRICT source columns hold any storage class" recorded in ADR 0042 (non-STRICT INTEGER → REAL is "both").
 Status note (2026-12-05): decision "STRICT typing counts only where every engine of the shared SQLite paths enforces it" recorded in ADR 0042 (a VIRTUAL generated column of a STRICT table holds any storage class).
+SQLite probes and specification recorded in [ADR 0042](../adr/0042-type-change-guards.md).
 
 - [ ] Inventory of every type-change path: SQLite rebuild planning and copy, PostgreSQL `AlterColumnType` lowering, the `TypeConversion` and `UnsupportedTypeChange` diagnostics, the enum `USING` conversion, the decision system, drop guards in both dialects, driver allowlists.
 - [ ] Native probes, recorded as P1, P2… in the ADR, on the supported engines (SQLite as bundled; PostgreSQL 18):
-  - SQLite: results of `CAST` and of column affinity for each pair of declared types, STRICT and non-STRICT, on well-formed, badly formed, padded, real-valued and blob inputs;
-  - SQLite: a **convertibility predicate** per target affinity, telling "converts, possibly with loss" (`'0012'`) from "can't convert" (`'12abc'`);
+  - [x] SQLite: results of `CAST` and of column affinity for each pair of declared types, STRICT and non-STRICT, on well-formed, badly formed, padded, real-valued and blob inputs;
+  - [x] SQLite: a **convertibility predicate** per target affinity, telling "converts, possibly with loss" (`'0012'`) from "can't convert" (`'12abc'`), or the probe facts for TCG-01-1-g;
   - PostgreSQL: for each cast pair `generate` accepts, whether it can lose (per `lossless()`), whether it can fail, and a convertibility predicate where one can be written (PostgreSQL has no `try_cast`);
   - the guard forms: the SQL that counts lossy and failing values and aborts, in both dialects.
 - [ ] Decisions below written into the ADR, with the probe facts that support them, and each undecided point settled.
@@ -66,7 +67,7 @@ Status note (2026-12-05): decision "STRICT typing counts only where every engine
 **Design:**
 
 - Decided: a lossy conversion asks a question with two answers, **accept loss** or **guard** (the migration aborts if any value would lose information).
-- Decided: a possibly failing conversion asks a separate question with two answers, **accept failure** (a guard aborts the migration before the conversion, with a message naming the column and the number of failing values) or **fallback** (failing values are replaced by a literal the user gives).
+- Decided: a possibly failing conversion asks a separate question with two answers, **accept failure** (a guard aborts the migration before conversion) or **fallback** (failing values are replaced by a literal the user gives). User decision (2026-12-05): SQLite uses static constraint names for both guards, identifying the table, column, target type and failed check. Only PostgreSQL includes the count, if its guard form can carry it.
 - Decided: the fallback is a literal. It must fit the target column (type, `NOT NULL`, length, and `CHECK` where it can be evaluated), checked at `generate`. Its decision shape is extensible, `{ "fallback": { "literal": … } }`, so a later data-migration feature can add an expression form.
 - Decided: the loss check on a generated conversion is **type and round trip**: the converted value has the target type, and converting it back gives the original (`'0012'` → `12` → `'12'` is a loss).
 - Decided: in SQLite, the guard runs **before the copy**, on the old table, and the generated copy converts with an **explicit `CAST`** (plus the fallback `CASE` when answered), never through column affinity, so the guard predicts the copy exactly. The abort uses the existing scratch guard table.

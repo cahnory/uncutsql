@@ -53,6 +53,511 @@ const value = (database: LibsqlDatabase, sql: string): unknown =>
 const schemaRows = (database: LibsqlDatabase): unknown[] =>
   rows(database, "SELECT type, name, tbl_name FROM sqlite_schema ORDER BY type, name");
 
+// ADR 0042, P3. Check storage before and after the explicit CAST for each declaration pair.
+const copyDeclarations = [
+  { classes: "iittiirrbniiii", strict: "", type: "INTEGER" },
+  { classes: "rrttrrrrbnrrrr", strict: "", type: "REAL" },
+  { classes: "iittiirrbniiii", strict: "", type: "NUMERIC" },
+  { classes: "ttttttttbntttt", strict: "", type: "TEXT" },
+  { classes: "itttttrrbniitt", strict: "", type: "BLOB" },
+  { classes: "ii--ii---niiii", strict: " STRICT", type: "INTEGER" },
+  { classes: "rr--rrrr-nrrrr", strict: " STRICT", type: "REAL" },
+  { classes: "tttttttt-ntttt", strict: " STRICT", type: "TEXT" },
+  { classes: "--------bn----", strict: " STRICT", type: "BLOB" },
+  { classes: "itttttrrbniitt", strict: " STRICT", type: "ANY" },
+];
+const copyInputs = [
+  "12",
+  "'12'",
+  "'12abc'",
+  "'abc'",
+  "' 12'",
+  "'0012'",
+  "1.5",
+  "1e20",
+  "x'3132'",
+  "NULL",
+  "-9223372036854775808",
+  "9223372036854775807",
+  "'1e2'",
+  "'0.5e2'",
+];
+
+const checkAffinityCopies = (
+  exec: (sql: string) => void,
+  query: (sql: string) => readonly Record<string, unknown>[],
+) => {
+  let changedClasses = 0;
+  for (const source of copyDeclarations) {
+    exec(`CREATE TABLE old(v ${source.type})${source.strict}`);
+    for (const [index, input] of copyInputs.entries()) {
+      const insert = () => exec(`INSERT INTO old(v) VALUES (${input})`);
+      if (source.classes[index] === "-") {
+        assert.throws(insert, /cannot store/);
+        continue;
+      }
+      insert();
+      const [stored] = query(
+        "SELECT typeof(v) AS storage FROM old WHERE rowid = last_insert_rowid()",
+      );
+      assert.equal(String(stored?.storage)[0], source.classes[index], input);
+    }
+
+    for (const target of copyDeclarations) {
+      exec(`CREATE TABLE dest(v ${target.type})${target.strict}`);
+      exec(`INSERT INTO dest(rowid,v) SELECT rowid,CAST(v AS ${target.type}) FROM old`);
+      const copies = query(`
+        SELECT typeof(o.v) AS source, quote(o.v) AS original,
+               typeof(CAST(o.v AS ${target.type})) AS cast_class,
+               quote(CAST(o.v AS ${target.type})) AS cast_value,
+               typeof(d.v) AS stored_class, quote(d.v) AS stored_value
+        FROM old AS o JOIN dest AS d ON o.rowid = d.rowid ORDER BY o.rowid
+      `);
+      assert.equal(copies.length, source.classes.replaceAll("-", "").length);
+      if (target.type === "ANY") {
+        assert.deepEqual(
+          copies
+            .filter(({ source }) => source === "text" || source === "blob")
+            .map(({ original, stored_value }) => [original, stored_value])
+            .filter(([original]) => original === "'abc'" || original === "'12abc'"),
+          source.classes.includes("t")
+            ? [
+                ["'12abc'", "12"],
+                ["'abc'", "0"],
+              ]
+            : [],
+        );
+      }
+      changedClasses += copies.filter(
+        ({ cast_class, stored_class }) => cast_class !== stored_class,
+      ).length;
+      exec("DROP TABLE dest");
+    }
+    exec("DROP TABLE old");
+  }
+  assert.equal(changedClasses, 12);
+};
+
+test("P3: bundled SQLite source affinity and explicit CAST copy matrix", () => {
+  const database = new DatabaseSync(":memory:");
+  try {
+    checkAffinityCopies(
+      (sql) => database.exec(sql),
+      (sql) => database.prepare(sql).all(),
+    );
+  } finally {
+    database.close();
+  }
+});
+
+native("P3: pinned libSQL source affinity and explicit CAST copy matrix", () =>
+  engine.withMemory((database) => {
+    checkAffinityCopies(
+      (sql) => database.exec(sql),
+      (sql) => database.prepare(sql).all() as Record<string, unknown>[],
+    );
+  }),
+);
+
+// ADR 0042, P6. Fetch the quoted bytes as hex because fetching the TEXT itself aborts libSQL.
+const copyBlobAsText = `
+  CREATE TABLE old(v BLOB) STRICT;
+  INSERT INTO old VALUES (x'FF');
+  CREATE TABLE dest(v TEXT) STRICT;
+  INSERT INTO dest SELECT CAST(v AS TEXT) FROM old;
+`;
+const inspectBlobAsText = `
+  SELECT typeof(o.v) AS source_type, quote(o.v) AS source,
+         typeof(d.v) AS stored_type, hex(quote(d.v)) AS quoted_bytes,
+         CAST(d.v AS BLOB) = o.v AS round_trip
+  FROM old AS o CROSS JOIN dest AS d
+`;
+const blobAsTextResult = {
+  quoted_bytes: "27FF27",
+  round_trip: 1,
+  source: "X'FF'",
+  source_type: "blob",
+  stored_type: "text",
+};
+
+test("P6: SQLite preserves invalid UTF-8 bytes in the SQL round trip", () => {
+  const database = new DatabaseSync(":memory:");
+  try {
+    database.exec(copyBlobAsText);
+    assert.deepEqual({ ...database.prepare(inspectBlobAsText).get() }, blobAsTextResult);
+    assert.equal(database.prepare("SELECT v FROM dest").get()?.v, "\uFFFD");
+  } finally {
+    database.close();
+  }
+});
+
+native("P6: libSQL preserves invalid UTF-8 bytes in the SQL round trip", () =>
+  engine.withMemory((database) => {
+    database.exec(copyBlobAsText);
+    assert.deepEqual(rows(database, inspectBlobAsText), [blobAsTextResult]);
+  }),
+);
+
+// ADR 0042, P7. Exercise inserts separately so a rejected value leaves the accepted rows intact.
+const strictKinds = [
+  { definition: "v INTEGER", name: "ordinary" },
+  { definition: "a ANY, v INTEGER GENERATED ALWAYS AS (a) VIRTUAL", name: "virtual" },
+  { definition: "a ANY, v INTEGER GENERATED ALWAYS AS (a) STORED", name: "stored" },
+] as const;
+const strictValues = ["NULL", "12", "1.5", "'abc'", "x'3132'"];
+const inspectStrictValues = "SELECT typeof(v) AS storage, quote(v) AS quoted FROM t ORDER BY rowid";
+const enforcedValues = [
+  { quoted: "NULL", storage: "null" },
+  { quoted: "12", storage: "integer" },
+];
+const unenforcedValues = [
+  ...enforcedValues,
+  { quoted: "1.5", storage: "real" },
+  { quoted: "'abc'", storage: "text" },
+  { quoted: "X'3132'", storage: "blob" },
+];
+
+test("P7: bundled SQLite enforces STRICT INTEGER for every column kind", () => {
+  const database = new DatabaseSync(":memory:");
+  try {
+    for (const { definition } of strictKinds) {
+      database.exec(`CREATE TABLE t(${definition}) STRICT`);
+      for (const [index, input] of strictValues.entries()) {
+        const insert = () => database.exec(`INSERT INTO t VALUES (${input})`);
+        if (index < enforcedValues.length) {
+          insert();
+        } else {
+          assert.throws(insert, /cannot store (REAL|TEXT|BLOB) value in INTEGER column t.v/);
+        }
+      }
+      assert.deepEqual(
+        database
+          .prepare(inspectStrictValues)
+          .all()
+          .map((row) => ({ ...row })),
+        enforcedValues,
+      );
+      database.exec("DROP TABLE t");
+    }
+  } finally {
+    database.close();
+  }
+});
+
+native("P7: pinned libSQL enforces STRICT INTEGER for ordinary columns", () =>
+  engine.withMemory((database) => {
+    for (const { definition, name } of strictKinds) {
+      database.exec(`CREATE TABLE t(${definition}) STRICT`);
+      for (const [index, input] of strictValues.entries()) {
+        const result = run(database, `INSERT INTO t VALUES (${input})`);
+        if (name !== "ordinary" || index < enforcedValues.length) {
+          assert.equal(result, "ok");
+        } else {
+          assert.match(result, /cannot store (REAL|TEXT|BLOB) value in INTEGER column t.v/);
+        }
+      }
+      assert.deepEqual(
+        rows(database, inspectStrictValues),
+        name === "ordinary" ? enforcedValues : unenforcedValues,
+      );
+      database.exec("DROP TABLE t");
+    }
+  }),
+);
+
+// ADR 0042, P8. Valid UTF-8 is insufficient for both drivers to return the same TEXT.
+const embeddedNul = `SELECT typeof(v) AS storage, hex(quote(v)) AS quoted,
+  hex(CAST(v AS BLOB)) AS bytes, v FROM (SELECT CAST(x'610062' AS TEXT) AS v)`;
+
+test("P8: bundled SQLite returns TEXT containing an embedded NUL", () => {
+  const database = new DatabaseSync(":memory:");
+  try {
+    assert.deepEqual(
+      { ...database.prepare(embeddedNul).get() },
+      {
+        bytes: "610062",
+        quoted: "276127",
+        storage: "text",
+        v: "a\0b",
+      },
+    );
+  } finally {
+    database.close();
+  }
+});
+
+native("P8: pinned libSQL truncates TEXT containing an embedded NUL", () =>
+  engine.withMemory((database) => {
+    assert.deepEqual(rows(database, embeddedNul), [
+      { bytes: "610062", quoted: "276127", storage: "text", v: "a" },
+    ]);
+  }),
+);
+
+// ADR 0042, P9. The loss check needs the cross-class comparison even after a passing round trip.
+const exactIntegerBounds = `
+  SELECT typeof(v) AS storage, quote(v) AS original,
+         typeof(CAST(v AS REAL)) AS converted,
+         CAST(CAST(v AS REAL) AS INTEGER) = v AS round_trip,
+         CAST(v AS REAL) = v AS exact
+  FROM (SELECT -9223372036854775808 AS v UNION ALL SELECT 9223372036854775807)
+  ORDER BY v
+`;
+const boundsResults = [
+  {
+    converted: "real",
+    exact: 1,
+    original: "-9223372036854775808",
+    round_trip: 1,
+    storage: "integer",
+  },
+  {
+    converted: "real",
+    exact: 0,
+    original: "9223372036854775807",
+    round_trip: 1,
+    storage: "integer",
+  },
+];
+
+test("P9: bundled SQLite detects the upper INTEGER bound's precision loss", () => {
+  const database = new DatabaseSync(":memory:");
+  try {
+    assert.deepEqual(
+      database
+        .prepare(exactIntegerBounds)
+        .all()
+        .map((row) => ({ ...row })),
+      boundsResults,
+    );
+  } finally {
+    database.close();
+  }
+});
+
+native("P9: pinned libSQL detects the upper INTEGER bound's precision loss", () =>
+  engine.withMemory((database) => {
+    assert.deepEqual(rows(database, exactIntegerBounds), boundsResults);
+  }),
+);
+
+// ADR 0042, P10. Affinity checks a whole numeric spelling, subject to the NUL exclusion.
+const numericInputs = `
+  WITH inputs(v) AS (VALUES ('0012'), (' 12'), ('1e2'), ('12abc'), ('abc'),
+                           ('12' || char(0) || '34'), (x'3132'), (x'FF'), (NULL), (1.5))
+  SELECT typeof(v) AS storage, quote(v) AS original,
+         CASE typeof(v)
+           WHEN 'text' THEN instr(v, char(0)) = 0 AND CAST(v AS NUMERIC) = CAST(v AS TEXT)
+           WHEN 'blob' THEN instr(CAST(v AS TEXT), char(0)) = 0 AND CAST(v AS NUMERIC) = CAST(v AS TEXT)
+           ELSE 1
+         END AS convertible
+  FROM inputs
+`;
+const numericInputResults = [
+  { convertible: 1, original: "'0012'", storage: "text" },
+  { convertible: 1, original: "' 12'", storage: "text" },
+  { convertible: 1, original: "'1e2'", storage: "text" },
+  { convertible: 0, original: "'12abc'", storage: "text" },
+  { convertible: 0, original: "'abc'", storage: "text" },
+  { convertible: 0, original: "'12'", storage: "text" },
+  { convertible: 1, original: "X'3132'", storage: "blob" },
+  { convertible: 0, original: "X'FF'", storage: "blob" },
+  { convertible: 1, original: "NULL", storage: "null" },
+  { convertible: 1, original: "1.5", storage: "real" },
+];
+
+test("P10: bundled SQLite detects incomplete numeric inputs", () => {
+  const database = new DatabaseSync(":memory:");
+  try {
+    assert.deepEqual(
+      database
+        .prepare(numericInputs)
+        .all()
+        .map((row) => ({ ...row })),
+      numericInputResults,
+    );
+  } finally {
+    database.close();
+  }
+});
+
+native("P10: pinned libSQL detects incomplete numeric inputs", () =>
+  engine.withMemory((database) => {
+    assert.deepEqual(rows(database, numericInputs), numericInputResults);
+  }),
+);
+
+// ADR 0042, P14. INTEGER accepts padding but cannot use the decimal or exponent suffix.
+const integerSpellings = `
+  WITH inputs(v) AS (VALUES ('0012'), (' 12'), ('1e2'), ('1.5'), ('12abc'), ('abc'),
+                           ('12' || char(0) || '34'), (x'3132'), (x'316532'),
+                           ('-9223372036854775808'), ('9223372036854775807')),
+  spellings AS (SELECT v, CAST(v AS TEXT) AS s FROM inputs),
+  trimmed AS (SELECT *, trim(s, char(9,10,11,12,13,32)) AS t FROM spellings),
+  digits AS (SELECT *, CASE WHEN substr(t,1,1) IN ('+','-') THEN substr(t,2) ELSE t END AS d
+             FROM trimmed)
+  SELECT typeof(v) AS storage, quote(v) AS original, quote(CAST(v AS INTEGER)) AS converted,
+         instr(s, char(0)) = 0 AND
+         (typeof(v) <> 'blob' OR CAST(s AS BLOB) = +v) AND
+         d <> '' AND d NOT GLOB '*[^0-9]*' AS convertible
+  FROM digits
+`;
+const integerSpellingResults = [
+  { converted: "12", convertible: 1, original: "'0012'", storage: "text" },
+  { converted: "12", convertible: 1, original: "' 12'", storage: "text" },
+  { converted: "1", convertible: 0, original: "'1e2'", storage: "text" },
+  { converted: "1", convertible: 0, original: "'1.5'", storage: "text" },
+  { converted: "12", convertible: 0, original: "'12abc'", storage: "text" },
+  { converted: "0", convertible: 0, original: "'abc'", storage: "text" },
+  { converted: "12", convertible: 0, original: "'12'", storage: "text" },
+  { converted: "12", convertible: 1, original: "X'3132'", storage: "blob" },
+  { converted: "1", convertible: 0, original: "X'316532'", storage: "blob" },
+  {
+    converted: "-9223372036854775808",
+    convertible: 1,
+    original: "'-9223372036854775808'",
+    storage: "text",
+  },
+  {
+    converted: "9223372036854775807",
+    convertible: 1,
+    original: "'9223372036854775807'",
+    storage: "text",
+  },
+];
+
+test("P14: bundled SQLite checks the entire INTEGER spelling", () => {
+  const database = new DatabaseSync(":memory:");
+  try {
+    assert.deepEqual(
+      database
+        .prepare(integerSpellings)
+        .all()
+        .map((row) => ({ ...row })),
+      integerSpellingResults,
+    );
+  } finally {
+    database.close();
+  }
+});
+
+native("P14: pinned libSQL checks the entire INTEGER spelling", () =>
+  engine.withMemory((database) => {
+    assert.deepEqual(rows(database, integerSpellings), integerSpellingResults);
+  }),
+);
+
+// ADR 0042, P11. Run the failure guard before the copy, then test the literal fallback.
+const unsafeRealCopy = `
+  CREATE TABLE t(c INTEGER);
+  INSERT INTO t VALUES ('abc'), ('12abc'), (9223372036854775807), (-9223372036854775808);
+`;
+const installRealGuard = `
+  BEGIN;
+  CREATE TABLE guard (violations INTEGER
+    CONSTRAINT "type_change_failure: t.c has values that cannot convert to REAL"
+    CHECK (violations = 0));
+`;
+const runRealGuard = `
+  INSERT OR ROLLBACK INTO guard
+  SELECT count(*) FROM t WHERE typeof(c) = 'text' AND
+    (instr(c, char(0)) <> 0 OR CAST(c AS NUMERIC) <> CAST(c AS TEXT));
+`;
+const fallbackRealCopy = `
+  CREATE TABLE replacement(c REAL) STRICT;
+  INSERT OR ROLLBACK INTO replacement
+  SELECT CASE WHEN typeof(c) = 'text' AND
+    (instr(c, char(0)) <> 0 OR CAST(c AS NUMERIC) <> CAST(c AS TEXT))
+    THEN 7.0 ELSE CAST(c AS REAL) END
+  FROM t;
+`;
+const inspectFallback =
+  "SELECT typeof(c) AS storage, quote(c) AS quoted FROM replacement ORDER BY rowid";
+const guardError =
+  /CHECK constraint failed: type_change_failure: t\.c has values that cannot convert to REAL/;
+const installLossGuard = `
+  BEGIN;
+  CREATE TABLE guard (violations INTEGER
+    CONSTRAINT "type_change_loss: t.c would lose information converting to REAL"
+    CHECK (violations = 0));
+`;
+const runLossGuard = `
+  INSERT OR ROLLBACK INTO guard
+  SELECT count(*) FROM t WHERE typeof(c) = 'integer' AND CAST(c AS REAL) <> +c;
+`;
+const lossError =
+  /CHECK constraint failed: type_change_loss: t\.c would lose information converting to REAL/;
+
+test("P11: bundled SQLite rolls back the guard and accepts a literal fallback", () => {
+  const database = new DatabaseSync(":memory:");
+  try {
+    database.exec(unsafeRealCopy + installRealGuard);
+    assert.throws(() => database.exec(runRealGuard), guardError);
+    assert.equal(database.isTransaction, false);
+    assert.equal(
+      database.prepare("SELECT name FROM sqlite_schema WHERE name = 'guard'").get(),
+      undefined,
+    );
+    database.exec(installLossGuard);
+    assert.throws(() => database.exec(runLossGuard), lossError);
+    database.exec(fallbackRealCopy);
+    assert.deepEqual(
+      database
+        .prepare(inspectFallback)
+        .all()
+        .slice(0, 2)
+        .map((row) => ({ ...row })),
+      [
+        { quoted: "7.0", storage: "real" },
+        { quoted: "7.0", storage: "real" },
+      ],
+    );
+  } finally {
+    database.close();
+  }
+});
+
+native("P11: pinned libSQL rolls back the guard and accepts a literal fallback", () =>
+  engine.withMemory((database) => {
+    database.exec(unsafeRealCopy + installRealGuard);
+    assert.match(run(database, runRealGuard), guardError);
+    assert.equal(database.inTransaction, false);
+    assert.deepEqual(rows(database, "SELECT name FROM sqlite_schema WHERE name = 'guard'"), []);
+    database.exec(installLossGuard);
+    assert.match(run(database, runLossGuard), lossError);
+    database.exec(fallbackRealCopy);
+    assert.deepEqual(rows(database, inspectFallback).slice(0, 2), [
+      { quoted: "7.0", storage: "real" },
+      { quoted: "7.0", storage: "real" },
+    ]);
+  }),
+);
+
+native("P5: pinned libSQL flags both virtual INTEGER values before converting to REAL", () =>
+  engine.withMemory((database) => {
+    database.exec(`
+      CREATE TABLE old(a ANY, v INTEGER GENERATED ALWAYS AS (a) VIRTUAL) STRICT;
+      INSERT INTO old(a) VALUES ('abc'), ('12abc');
+      CREATE TABLE dest(a ANY, v REAL) STRICT;
+      INSERT INTO dest(rowid,a,v) SELECT rowid,a,CAST(v AS REAL) FROM old;
+    `);
+    assert.deepEqual(
+      rows(
+        database,
+        `
+        SELECT typeof(o.v) AS storage, quote(o.v) AS original, quote(d.v) AS copied,
+               NOT (CAST(o.v AS NUMERIC) = CAST(o.v AS TEXT)) AS fails
+        FROM old o JOIN dest d ON o.rowid = d.rowid ORDER BY o.rowid
+      `,
+      ),
+      [
+        { copied: "0.0", fails: 1, original: "'abc'", storage: "text" },
+        { copied: "12.0", fails: 1, original: "'12abc'", storage: "text" },
+      ],
+    );
+  }),
+);
+
 // ---------------------------------------------------------------------------
 // The harness.
 
