@@ -28,7 +28,7 @@ const plan = (beforeSql: string, afterSql: string, rename: boolean) => {
   return Effect.runSync(lowerMigration(planDatabaseMigration(resolved.diff), before, after));
 };
 test("confirmed renames preserve data alongside type and constraint changes", () => {
-  for (const suffix of ["", " WITHOUT ROWID"]) {
+  for (const suffix of [" STRICT", " STRICT, WITHOUT ROWID"]) {
     const before = `CREATE TABLE t(old INTEGER PRIMARY KEY, value TEXT)${suffix}`;
     const after = `CREATE TABLE t(new TEXT PRIMARY KEY NOT NULL, value TEXT)${suffix}`;
     const migration = plan(before, after, true);

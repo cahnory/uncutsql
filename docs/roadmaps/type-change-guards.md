@@ -28,13 +28,13 @@ Terms:
 
 ## Milestones
 
-| ID     | Depends on     | Deliverable                    | Status  |
-| ------ | -------------- | ------------------------------ | ------- |
-| TCG-01 | —              | ADR 0042 with native probes    | ✅ Done |
-| TCG-02 | TCG-01         | Core questions and answers     | ✅ Done |
-| TCG-03 | TCG-02         | SQLite guards and fallback     | Pending |
-| TCG-04 | TCG-02         | PostgreSQL guards and fallback | Pending |
-| TCG-05 | TCG-03, TCG-04 | Documentation and release      | Pending |
+| ID     | Depends on     | Deliverable                    | Status         |
+| ------ | -------------- | ------------------------------ | -------------- |
+| TCG-01 | —              | ADR 0042 with native probes    | ✅ Done        |
+| TCG-02 | TCG-01         | Core questions and answers     | ✅ Done        |
+| TCG-03 | TCG-02         | SQLite guards and fallback     | 🟡 In progress |
+| TCG-04 | TCG-02         | PostgreSQL guards and fallback | Pending        |
+| TCG-05 | TCG-03, TCG-04 | Documentation and release      | Pending        |
 
 ```mermaid
 flowchart TD
@@ -81,7 +81,8 @@ Done 2026-12-05; question flow recorded in ADR 0042. See the [core contract](../
 
 ### TCG-03 — SQLite guards and fallback
 
-- [ ] The SQLite dialect classifies each declared type change per ADR 0042.
+- [x] The SQLite dialect classifies each declared type change per ADR 0042.
+      SQLite, D1 and libSQL share [classification and fallback validation](../../libs/sqlite/DEVELOPMENT.md#type-change-review). Lowering refuses BLOB-domain conversions to TEXT.
 - [ ] Rebuild copies convert retyped columns with an explicit `CAST`, and with the fallback `CASE` when answered.
 - [ ] Guards before the copy, through the scratch guard table: failing values (unless a fallback is answered), and lossy values (unless loss is accepted).
 - [ ] STRICT and non-STRICT tables, `WITHOUT ROWID` tables, D1 and libSQL through the shared SQLite paths.

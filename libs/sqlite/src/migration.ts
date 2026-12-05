@@ -27,6 +27,7 @@ import { encodeRebuild, qualifiedTable, rebuildCopy, rebuildSteps, sqlString } f
 import type { RebuildTableOperation } from "./rebuild.ts";
 import type { TableIdentity } from "./schema-identity.ts";
 import { foldIdentifier, tableIdentity, tableKey } from "./schema-identity.ts";
+import { typeChange, unsupportedTypeChange } from "./type-change.ts";
 import { planViewOperations } from "./views.ts";
 
 export type MigrationOperation =
@@ -72,7 +73,8 @@ export interface MigrationDiagnostic {
     | "UnsupportedComment"
     | "UnsupportedEnum"
     | "UnsupportedExtension"
-    | "UnsupportedExternal";
+    | "UnsupportedExternal"
+    | "UnsupportedTypeChange";
   readonly column?: string;
   readonly message: string;
   readonly table: TableIdentity;
@@ -496,6 +498,34 @@ const lowerMigrationOf = (
       );
     const changes = yield* resolveProcedures(procedures, before, after);
     const diagnostics: MigrationDiagnostic[] = [];
+    for (const step of procedures.procedures) {
+      if (step._tag !== "AlterTable" && step._tag !== "RenameTable") {
+        continue;
+      }
+      for (const column of step.changes) {
+        if (
+          (column._tag !== "ColumnChanged" && column._tag !== "ColumnRenamed") ||
+          !column.fields.includes("dataType")
+        ) {
+          continue;
+        }
+        const change = {
+          after: { column: column.after, schema: next, table: step.after },
+          before: { column: column.before, schema: previous, table: step.before },
+        };
+        const reason = unsupportedTypeChange(change);
+        if (reason) {
+          const { source, target } = typeChange.displayTypes(change);
+          const { catalog = "main", name } = step.after.identity;
+          diagnostics.push({
+            code: "UnsupportedTypeChange",
+            column: column.after.name,
+            message: `Cannot change column ${JSON.stringify(column.after.name)} from ${source} to ${target}. ${reason}`,
+            table: { name, schema: catalog },
+          });
+        }
+      }
+    }
     const drops = changes.filter((change) => change._tag === "DropTable");
     const dropped = new Set(drops.map((change) => tableKey(change.table)));
     const renamed = new Map<string, string>();

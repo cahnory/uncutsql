@@ -214,7 +214,7 @@ for (const [label, from, to] of rebuilds) {
 
 test("a two-table cycle is refused with ForeignKeyCycle before reaching D1", async () => {
   const before =
-    "CREATE TABLE a (id INTEGER PRIMARY KEY, b_id INTEGER REFERENCES b(id)); CREATE TABLE b (id INTEGER PRIMARY KEY, a_id INTEGER REFERENCES a(id))";
+    "CREATE TABLE a (id INTEGER PRIMARY KEY, b_id INTEGER REFERENCES b(id)) STRICT; CREATE TABLE b (id INTEGER PRIMARY KEY, a_id INTEGER REFERENCES a(id)) STRICT";
   const error = await failure(scriptEffect(before, before.replace("b_id INTEGER", "b_id TEXT")));
   const diagnostics = (error as { diagnostics?: readonly { code: string }[] }).diagnostics ?? [];
   assert.ok(

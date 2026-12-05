@@ -141,7 +141,7 @@ test("temporary and attached schema tables can be created explicitly", () => {
 });
 
 for (const [name, after] of [
-  ["column editing", "CREATE TABLE t (a TEXT)"],
+  ["column editing", "CREATE TABLE t (a REAL)"],
   ["column removal", "CREATE TABLE t (b)"],
   ["column insertion", "CREATE TABLE t (b, a INTEGER)"],
   ["constraints", "CREATE TABLE t (a INTEGER, CHECK(a > 0))"],

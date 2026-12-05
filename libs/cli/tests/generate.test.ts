@@ -225,15 +225,7 @@ test("type-change answers survive decision files, generation and rebase", async 
     const put = (name: string, value: string) => writeFileSync(join(directory, name), value);
     const read = (name: string) => readFileSync(join(directory, name), "utf8");
     const sqlite = new URL("../../sqlite/src/index.ts", import.meta.url).href;
-    put(
-      "dialect.mjs",
-      `import { dialect } from ${JSON.stringify(sqlite)};
-      export default { ...dialect, typeChange: {
-        classify: ({ after }) => String(after.column.dataType).toUpperCase() === "TEXT" ? "both" : undefined,
-        displayTypes: ({ before, after }) => ({ source: before.column.dataType, target: after.column.dataType }),
-        validateFallback: (_, literal) => typeof literal === "string" ? undefined : "Expected a string literal.",
-      } };`,
-    );
+    put("dialect.mjs", `export { dialect as default } from ${JSON.stringify(sqlite)};`);
     put("uncutsql.config.json", JSON.stringify({ dialect: "./dialect.mjs", schema: "schema.sql" }));
     const run = (args: string[], input?: string) =>
       spawnSync(
@@ -251,7 +243,7 @@ test("type-change answers survive decision files, generation and rebase", async 
     };
     const generate = ["generate", "schema.sql", "migrations"];
     const original = "CREATE TABLE t (a INTEGER, b INTEGER);";
-    const changed = "CREATE TABLE t (a TEXT, b TEXT);";
+    const changed = "CREATE TABLE t (a ANY, b ANY) STRICT;";
     const extra = "CREATE TABLE extra (id INTEGER);";
     put("schema.sql", original);
     succeeds(...generate);
@@ -301,13 +293,13 @@ test("type-change answers survive decision files, generation and rebase", async 
 
     const interactive = run(
       ["generate", "schema.sql", "interactive", "--interactive"],
-      '2\ninvalid\n7\n"unknown"\n1\n1\n2\n',
+      '2\ninvalid\ntrue\n"unknown"\n1\n1\n2\n',
     );
     assert.equal(interactive.status, 0, interactive.stderr);
     assert.match(interactive.stderr, /1\) Guard: abort if any value would lose information/);
     assert.match(interactive.stderr, /1\) Accept failure: abort if any value cannot convert/);
     assert.match(interactive.stderr, /Invalid JSON:/);
-    assert.match(interactive.stderr, /Expected a string literal\./);
+    assert.match(interactive.stderr, /The fallback literal does not fit the target type ANY/);
     assert.equal(interactive.stderr.match(/Fallback literal as JSON/g)?.length, 3);
     assert.ok(
       JSON.parse(line("interactive/000002.up.sql")).decisions.some(

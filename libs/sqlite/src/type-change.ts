@@ -1,0 +1,496 @@
+import { schemaValueEqual } from "@uncutsql/core";
+import type {
+  DatabaseColumn,
+  SchemaValue,
+  TypeChange,
+  TypeChangeClassification,
+  TypeChangeLiteral,
+  TypeChangeSupport,
+} from "@uncutsql/core";
+
+import type { Expression } from "./codecs/expression.ts";
+import { foldIdentifier } from "./schema-identity.ts";
+import { syntaxValue } from "./schema-value.ts";
+import { columnAffinity, resolveColumnType } from "./semantic-column-type.ts";
+import { resolveTableColumns } from "./semantic-columns.ts";
+import { resolveTableKeys } from "./semantic-keys.ts";
+
+type Side = TypeChange["before"];
+type Affinity = ReturnType<typeof columnAffinity> | "any";
+type Storage = "integer" | "real" | "text" | "binary";
+type Source = Storage | "all";
+
+const generated = (column: DatabaseColumn) =>
+  column.constraints.some(({ kind }) => kind === "Generated");
+const strict = ({ table }: Side) => table.options["sqlite:STRICT"] === true;
+const strictType = ({ column, table }: Side): Storage | "any" | undefined => {
+  const { declared, enforcement } = resolveColumnType(column, table.options);
+  if (declared.status !== "known" || enforcement.status !== "known") {
+    return undefined;
+  }
+  switch (declared.value?.kind) {
+    case "integer":
+    case "real":
+    case "text":
+    case "binary":
+      return declared.value.kind;
+    case undefined:
+      return "any";
+    default:
+      return undefined;
+  }
+};
+const declaration = ({ column }: Side) =>
+  typeof column.dataType === "string" ? column.dataType : null;
+
+const affinity = (side: Side): Affinity =>
+  strict(side) && strictType(side) === "any" ? "any" : columnAffinity(declaration(side));
+
+const sourceDomain = (side: Side): Source => {
+  if (!strict(side) || generated(side.column)) {
+    return "all";
+  }
+  const type = strictType(side);
+  return type === undefined || type === "any" ? "all" : type;
+};
+
+const converts = ({ after, before }: TypeChange) =>
+  !generated(after.column) && !schemaValueEqual(before.column.dataType, after.column.dataType);
+
+export const unsupportedTypeChange = (change: TypeChange): string | undefined => {
+  if (!converts(change) || affinity(change.after) !== "text") {
+    return undefined;
+  }
+  const source = sourceDomain(change.before);
+  return source === "all" || source === "binary"
+    ? "No reliable convertibility predicate for BLOB values converted to TEXT (ADR 0042)."
+    : undefined;
+};
+
+const classifications = {
+  all: {
+    any: "both",
+    blob: "may_lose",
+    integer: "both",
+    numeric: "both",
+    real: "both",
+    text: "both",
+  },
+  binary: {
+    any: "both",
+    blob: "lossless",
+    integer: "both",
+    numeric: "both",
+    real: "both",
+    text: "may_fail",
+  },
+  integer: {
+    any: "lossless",
+    blob: "lossless",
+    integer: "lossless",
+    numeric: "lossless",
+    real: "may_lose",
+    text: "lossless",
+  },
+  real: {
+    any: "lossless",
+    blob: "may_lose",
+    integer: "may_lose",
+    numeric: "lossless",
+    real: "lossless",
+    text: "may_lose",
+  },
+  text: {
+    any: "both",
+    blob: "lossless",
+    integer: "both",
+    numeric: "both",
+    real: "both",
+    text: "lossless",
+  },
+} as const satisfies Record<Source, Record<Affinity, TypeChangeClassification>>;
+
+const displayTypes: TypeChangeSupport["displayTypes"] = ({ after, before }) => ({
+  source: declaration(before) ?? "no type",
+  target: declaration(after) ?? "no type",
+});
+
+type Numeric = number | bigint;
+type CheckValue = Numeric | string | Uint8Array | null;
+type Truth = 0 | 1 | null;
+type Operand = { readonly column?: true; readonly value: CheckValue };
+
+const minInteger = -(2n ** 63n);
+const maxInteger = 2n ** 63n - 1n;
+const inIntegerRange = (value: bigint) => value >= minInteger && value <= maxInteger;
+const isNumeric = (value: CheckValue): value is Numeric =>
+  typeof value === "number" || typeof value === "bigint";
+const decimalPrefix = /^[\t\n\v\f\r ]*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?/;
+
+const decimal = (spelling: string): Numeric => {
+  if (/^[+-]?\d+$/.test(spelling)) {
+    const integer = BigInt(spelling);
+    if (inIntegerRange(integer)) {
+      return integer;
+    }
+  }
+  return Number(spelling);
+};
+
+const numericAffinity = (value: NonNullable<CheckValue>): NonNullable<CheckValue> => {
+  if (typeof value !== "string") {
+    return value;
+  }
+  const prefix = decimalPrefix.exec(value)?.[0];
+  return prefix !== undefined && /^[\t\n\v\f\r ]*$/.test(value.slice(prefix.length))
+    ? decimal(prefix.trim())
+    : value;
+};
+
+const textTruth = (value: string): Truth =>
+  Number(decimalPrefix.exec(value)?.[0] ?? 0) === 0 ? 0 : 1;
+const truth = (value: CheckValue): Truth | undefined => {
+  if (value === null) {
+    return null;
+  }
+  if (isNumeric(value)) {
+    return value === 0 || value === 0n ? 0 : 1;
+  }
+  if (typeof value === "string") {
+    return textTruth(value);
+  }
+  // SQLite coerces a BLOB to a number through text in the database encoding.
+  const [utf8, le, be] = ["utf-8", "utf-16le", "utf-16be"].map((encoding) =>
+    textTruth(new TextDecoder(encoding, { ignoreBOM: true }).decode(value)),
+  );
+  return utf8 === le && utf8 === be ? utf8 : undefined;
+};
+const not = (value: Truth): Truth => (value === null ? null : value === 0 ? 1 : 0);
+const and = (left: Truth, right: Truth): Truth =>
+  left === 0 || right === 0 ? 0 : left === null || right === null ? null : 1;
+const or = (left: Truth, right: Truth): Truth =>
+  left === 1 || right === 1 ? 1 : left === null || right === null ? null : 0;
+const order = (left: Numeric, right: Numeric) => (left < right ? -1 : left > right ? 1 : 0);
+const bytesOrder = (left: Uint8Array, right: Uint8Array) => {
+  const length = Math.min(left.length, right.length);
+  for (let index = 0; index < length; index++) {
+    const comparison = order(left[index]!, right[index]!);
+    if (comparison) {
+      return comparison;
+    }
+  }
+  return order(left.length, right.length);
+};
+const storageOrder = (value: NonNullable<CheckValue>) =>
+  isNumeric(value) ? 0 : typeof value === "string" ? 1 : 2;
+const wellFormed = (value: string) => !/[\uD800-\uDFFF]/u.test(value);
+
+const comparisons = {
+  "!=": (value: number) => value !== 0,
+  "<": (value: number) => value < 0,
+  "<=": (value: number) => value <= 0,
+  "=": (value: number) => value === 0,
+  ">": (value: number) => value > 0,
+  ">=": (value: number) => value >= 0,
+  IS: (value: number) => value === 0,
+  "IS NOT": (value: number) => value !== 0,
+};
+type Comparison = keyof typeof comparisons;
+
+const textOrder = (left: string, right: string, collation: string, equality: boolean) => {
+  if (!wellFormed(left) || !wellFormed(right)) {
+    return undefined;
+  }
+  if (collation === "nocase") {
+    if (left.includes("\0") || right.includes("\0")) {
+      return undefined;
+    }
+    return textOrder(foldIdentifier(left), foldIdentifier(right), "binary", equality);
+  }
+  if (collation === "rtrim") {
+    return textOrder(
+      left.replace(/ +(?![\s\S])/, ""),
+      right.replace(/ +(?![\s\S])/, ""),
+      "binary",
+      equality,
+    );
+  }
+  if (collation !== "binary") {
+    return undefined;
+  }
+  if (left === right || equality) {
+    return left === right ? 0 : 1;
+  }
+  const encoder = new TextEncoder();
+  const utf8 = bytesOrder(encoder.encode(left), encoder.encode(right));
+  // BINARY ordering depends on database encoding. It is reproducible only when
+  // the byte order agrees for UTF-8, UTF-16LE and UTF-16BE.
+  for (let index = 0; index < Math.min(left.length, right.length); index++) {
+    const l = left.charCodeAt(index);
+    const r = right.charCodeAt(index);
+    if (l !== r) {
+      const littleEndian = order(l & 255, r & 255) || order(l >> 8, r >> 8);
+      return utf8 === littleEndian && utf8 === order(l, r) ? utf8 : undefined;
+    }
+  }
+  return utf8;
+};
+
+const comparisonOrder = (
+  left: NonNullable<CheckValue>,
+  right: NonNullable<CheckValue>,
+  collation: string,
+  equality: boolean,
+) => {
+  if (isNumeric(left) && isNumeric(right)) {
+    return order(left, right);
+  }
+  if (typeof left === "string" && typeof right === "string") {
+    return textOrder(left, right, collation, equality);
+  }
+  if (left instanceof Uint8Array && right instanceof Uint8Array) {
+    return bytesOrder(left, right);
+  }
+  return order(storageOrder(left), storageOrder(right));
+};
+
+const sqlNumber = (spelling: string, negative = false): Operand | undefined => {
+  const clean = spelling.replaceAll("_", "");
+  if (/^0x/i.test(clean)) {
+    const integer = BigInt.asIntN(64, BigInt(clean));
+    if (negative && integer === minInteger) {
+      return undefined;
+    }
+    return { value: negative ? -integer : integer };
+  }
+  return { value: decimal(negative ? `-${clean}` : clean) };
+};
+
+/** Evaluates only CHECK expressions whose SQLite result can be reproduced locally. */
+const checkEvaluator = (target: Side, targetAffinity: Affinity, literal: CheckValue) => {
+  const column: Operand = { column: true, value: literal };
+  const collation = target.column.constraints.findLast(({ kind }) => kind === "Collate")?.properties
+    .collation;
+  const targetCollation = typeof collation === "string" ? foldIdentifier(collation) : "binary";
+  const compare = (operator: Comparison, left: Operand, right: Operand): Truth | undefined => {
+    let a = left.value;
+    let b = right.value;
+    if (a === null || b === null) {
+      if (operator === "IS" || operator === "IS NOT") {
+        return (a === b) === (operator === "IS") ? 1 : 0;
+      }
+      return null;
+    }
+    if (targetAffinity === "integer" || targetAffinity === "real" || targetAffinity === "numeric") {
+      if (left.column && !right.column) {
+        b = numericAffinity(b);
+      } else if (right.column && !left.column) {
+        a = numericAffinity(a);
+      }
+    }
+    const result = comparisonOrder(
+      a,
+      b,
+      left.column || right.column ? targetCollation : "binary",
+      operator === "=" || operator === "!=" || operator === "IS" || operator === "IS NOT",
+    );
+    return result === undefined ? undefined : comparisons[operator](result) ? 1 : 0;
+  };
+  const reference = (parts: readonly string[]): Operand | undefined => {
+    const [key, table, schema] = parts.map(foldIdentifier).reverse();
+    return key === target.column.key &&
+      (table === undefined || table === target.table.identity.name) &&
+      (schema === undefined || schema === target.table.identity.catalog)
+      ? column
+      : undefined;
+  };
+  const constant = (expression: Expression): Operand | undefined => {
+    switch (expression._tag) {
+      case "NullLiteral":
+        return { value: null };
+      case "StringLiteral":
+        return { value: expression.value };
+      case "NumericLiteral":
+        return sqlNumber(expression.value);
+      case "BlobLiteral":
+        return {
+          value: Uint8Array.from(expression.value.match(/../g) ?? [], (byte) => parseInt(byte, 16)),
+        };
+      case "KeywordLiteral": {
+        if (expression.value !== "TRUE" && expression.value !== "FALSE") {
+          return undefined;
+        }
+        const key = foldIdentifier(expression.value);
+        return target.table.columns.some((item) => item.key === key)
+          ? reference([key])
+          : { value: expression.value === "TRUE" ? 1n : 0n };
+      }
+      case "UnaryExpression":
+        if (
+          (expression.operator === "-" || expression.operator === "+") &&
+          expression.operand._tag === "NumericLiteral"
+        ) {
+          return sqlNumber(expression.operand.value, expression.operator === "-");
+        }
+        return undefined;
+      default:
+        return undefined;
+    }
+  };
+  const evaluate = (expression: Expression): Operand | undefined => {
+    switch (expression._tag) {
+      case "ColumnReference":
+        return reference(expression.parts);
+      case "UnaryExpression": {
+        if (expression.operator !== "NOT") {
+          return constant(expression);
+        }
+        const operand = evaluate(expression.operand);
+        const value = operand && truth(operand.value);
+        return value === undefined ? undefined : { value: not(value) };
+      }
+      case "NullTestExpression": {
+        const operand = evaluate(expression.operand);
+        return (
+          operand && {
+            value: (operand.value === null) === (expression.operator === "ISNULL") ? 1 : 0,
+          }
+        );
+      }
+      case "BinaryExpression": {
+        const { operator } = expression;
+        const left = evaluate(expression.left);
+        const right = evaluate(expression.right);
+        if (!left || !right) {
+          return undefined;
+        }
+        if (operator === "AND" || operator === "OR") {
+          const a = truth(left.value);
+          const b = truth(right.value);
+          return a === undefined || b === undefined
+            ? undefined
+            : { value: (operator === "AND" ? and : or)(a, b) };
+        }
+        if (!Object.hasOwn(comparisons, operator)) {
+          return undefined;
+        }
+        if (
+          (operator === "IS" || operator === "IS NOT") &&
+          expression.right._tag === "KeywordLiteral" &&
+          !right.column
+        ) {
+          const value = truth(left.value);
+          return value === undefined
+            ? undefined
+            : { value: (value === truth(right.value)) === (operator === "IS") ? 1 : 0 };
+        }
+        const result = compare(operator as Comparison, left, right);
+        return result === undefined ? undefined : { value: result };
+      }
+      case "BetweenExpression": {
+        const value = evaluate(expression.operand);
+        const lower = evaluate(expression.lower);
+        const upper = evaluate(expression.upper);
+        if (!value || !lower || !upper) {
+          return undefined;
+        }
+        const low = compare(">=", value, lower);
+        const high = compare("<=", value, upper);
+        if (low === undefined || high === undefined) {
+          return undefined;
+        }
+        const result = and(low, high);
+        return { value: expression.operator === "BETWEEN" ? result : not(result) };
+      }
+      case "InExpression": {
+        const value = evaluate(expression.operand);
+        if (!value) {
+          return undefined;
+        }
+        let result: Truth = 0;
+        for (const expressionItem of expression.values) {
+          const item = constant(expressionItem);
+          if (!item || item.column) {
+            return undefined;
+          }
+          const equal = compare("=", value, item);
+          if (equal === undefined) {
+            return undefined;
+          }
+          result = or(result, equal);
+        }
+        return { value: expression.operator === "IN" ? result : not(result) };
+      }
+      default:
+        return constant(expression);
+    }
+  };
+  return (value: SchemaValue) => {
+    const result = evaluate(syntaxValue(value) as Expression);
+    return result && truth(result.value) === 0;
+  };
+};
+
+const validateFallback = (
+  { after }: TypeChange,
+  literal: TypeChangeLiteral,
+): string | undefined => {
+  if (generated(after.column)) {
+    return "A fallback cannot be written to a generated column.";
+  }
+  const targetAffinity = affinity(after);
+  const target = declaration(after) ?? "no type";
+  if (strict(after) && strictType(after) === undefined) {
+    return `The target declaration ${target} is invalid in a STRICT table.`;
+  }
+  let value: CheckValue;
+  if (literal === null) {
+    const keys = resolveTableKeys({ tables: [after.table] }).tables[0]!.keys;
+    const column = resolveTableColumns(after.table, keys).find(
+      ({ identity }) => identity.key === after.column.key,
+    );
+    if (column?.readNullable.status !== "known" || !column.readNullable.value) {
+      return "A null fallback requires a nullable target column.";
+    }
+    value = null;
+  } else if (
+    targetAffinity === "integer" &&
+    typeof literal === "number" &&
+    Number.isSafeInteger(literal)
+  ) {
+    value = BigInt(literal);
+  } else if (
+    (targetAffinity === "real" || targetAffinity === "numeric" || targetAffinity === "any") &&
+    typeof literal === "number" &&
+    Number.isFinite(literal)
+  ) {
+    value = literal;
+  } else if (targetAffinity === "any" && typeof literal === "string" && wellFormed(literal)) {
+    value = literal;
+  } else {
+    return `The fallback literal does not fit the target type ${target}.`;
+  }
+  const fails = checkEvaluator(after, targetAffinity, value);
+  const constraints = [
+    ...after.table.constraints,
+    ...after.table.columns.flatMap(({ constraints }) => constraints),
+  ];
+  if (
+    constraints.some(
+      ({ kind, properties }) =>
+        kind === "Check" && properties.expression !== undefined && fails(properties.expression),
+    )
+  ) {
+    return "The fallback literal violates a CHECK constraint.";
+  }
+  return undefined;
+};
+
+export const typeChange: TypeChangeSupport = {
+  classify: (change) =>
+    converts(change) && !unsupportedTypeChange(change)
+      ? classifications[sourceDomain(change.before)][affinity(change.after)]
+      : undefined,
+  displayTypes,
+  validateFallback,
+};

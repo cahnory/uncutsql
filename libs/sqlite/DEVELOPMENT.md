@@ -356,6 +356,15 @@ includes diagnostics for invalid STRICT column types and unresolved foreign
 keys. Views are reported as unsupported relations with their declared column
 names when available.
 
+### Type-change review
+
+SQLite, D1 and libSQL share the [ADR 0042 classification matrix](../../docs/adr/0042-type-change-guards.md#classification-and-copy).
+Only ordinary typed STRICT source columns use a single storage class plus NULL.
+Every other source uses all storage classes. Generated destinations skip review.
+Lowering reports `UnsupportedTypeChange` for TEXT-affinity targets whose source may
+hold BLOBs. Fallback validation checks destination affinity, STRICT typing,
+nullability and reproducible CHECK constraints.
+
 ## Verification
 
 Tests combine fixtures from the previous implementation, parse/encode round trips,
