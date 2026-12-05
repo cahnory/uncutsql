@@ -5,7 +5,7 @@ export type RebaseResolution =
   | { readonly action: "pending" }
   | { readonly action: "skip" }
   | { readonly action: "retarget"; readonly target: string }
-  /** `from`, a branch migration's original file name, answers the final decision only. */
+  /** `from`, a branch migration's up file name, answers the final decision only. */
   | { readonly action: "regenerate"; readonly from?: string };
 
 export interface RebaseDecision {
@@ -13,7 +13,7 @@ export interface RebaseDecision {
   /** `<branch file sha256>/<statement>`, `<branch file sha256>/parse` or `final`. */
   readonly id: string;
   readonly message: string;
-  /** The branch migration's original file name; absent on the final decision. */
+  /** The branch migration's up file name; absent on the final decision. */
   readonly migration?: string;
   readonly resolution: RebaseResolution;
   /** 1-based, counted in the branch's original file; only on a statement decision. */

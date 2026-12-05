@@ -363,10 +363,10 @@ A branch migration that does not parse gets a decision with an id `<sha256>/pars
 When the replayed chain differs from the schema sources, rebase records a decision with id `final`
 and lists the differences in its message. Its answer is one of:
 
-| Answer                                             | Effect                                                                                                   |
-| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `{ "action": "pending" }`                          | Unanswered. Rebase stops.                                                                                |
-| `{ "action": "regenerate", "from": "000006.sql" }` | Replace the branch migration named by `from`, and the ones after it, with one generated from the schema. |
+| Answer                                                | Effect                                                                                                   |
+| ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `{ "action": "pending" }`                             | Unanswered. Rebase stops.                                                                                |
+| `{ "action": "regenerate", "from": "000006.up.sql" }` | Replace the branch migration named by `from`, and the ones after it, with one generated from the schema. |
 
 `from` is the up file name, as rebase lists it (for example `000006.up.sql`), of the first branch
 migration to replace.
