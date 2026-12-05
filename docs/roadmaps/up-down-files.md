@@ -33,14 +33,14 @@ Terms used in this roadmap:
 
 ## Milestones
 
-| ID     | Depends on     | Deliverable                       | Status   |
-| ------ | -------------- | --------------------------------- | -------- |
-| UDF-01 | —              | Up and down files ADR             | ✅ Done  |
-| UDF-02 | UDF-01         | Pair checksum in core and drivers | ✅ Done  |
-| UDF-03 | UDF-02         | `generate`, `apply`, `verify`     | ✅ Done  |
-| UDF-04 | UDF-03         | `rebase` and `compact`            | ✅ Done  |
-| UDF-05 | UDF-03, UDF-04 | Documentation and examples        | ✅ Done  |
-| UDF-06 | UDF-05         | Release                           | ⬜ To do |
+| ID     | Depends on     | Deliverable                       | Status  |
+| ------ | -------------- | --------------------------------- | ------- |
+| UDF-01 | —              | Up and down files ADR             | ✅ Done |
+| UDF-02 | UDF-01         | Pair checksum in core and drivers | ✅ Done |
+| UDF-03 | UDF-02         | `generate`, `apply`, `verify`     | ✅ Done |
+| UDF-04 | UDF-03         | `rebase` and `compact`            | ✅ Done |
+| UDF-05 | UDF-03, UDF-04 | Documentation and examples        | ✅ Done |
+| UDF-06 | UDF-05         | Release                           | ✅ Done |
 
 ```mermaid
 flowchart TD
@@ -52,7 +52,7 @@ flowchart TD
     U5 --> U6[UDF-06 Release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class U1,U2,U3,U4,U5 done
+    class U1,U2,U3,U4,U5,U6 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -127,8 +127,9 @@ Status: done. The docs and ADR amendments are written; the examples were convert
 
 ### UDF-06 — Release
 
-- [ ] Changesets ([releasing](../releasing.md)) for `@uncutsql/cli`, `@uncutsql/core`, `@uncutsql/conformance` and every driver whose contract changed. They describe the two-file format, with no upgrade path.
-- [ ] Close the project: every milestone status in this roadmap is done.
+- [x] Changesets ([releasing](../releasing.md)) for `@uncutsql/cli`, `@uncutsql/core` and every driver whose contract changed. They describe the two-file format, with no upgrade path.
+  - Status: `.changeset/two-file-migrations.md`, major bumps (0.x releases turn them into minor). `@uncutsql/conformance` is private and in the changeset `ignore` list, so it has no changeset.
+- [x] Close the project: every milestone status in this roadmap is done.
 
 **Acceptance:** `pnpm check` passes, the changesets are in the branch, and the PR description describes the two-file format.
 
