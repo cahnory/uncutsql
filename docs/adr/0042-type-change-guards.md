@@ -984,6 +984,18 @@ Reason: the roadmap decides that the fallback is a literal that must fit the tar
 
 Rejected: a different PostgreSQL lowering for STORED generated retypes (for example recomputing the column through `SET EXPRESSION` so that no fallback is needed), because it changes the generated-column behavior that point 5 of "Generated destination columns are recomputed, not converted" keeps, and it changes the SQL users see. Refusing these retypes at generate, because that is a new refusal, which only the user may decide.
 
+### Type-change guards neither add nor remove supported pairs
+
+Choice:
+
+1. This ADR changes how `generate` and the migration treat the type changes `generate` already accepts. It adds no supported type pair. It removes none, except through the refusals this ADR records (decision "Refuse pairs without a reliable convertibility predicate"). In PostgreSQL the supported pairs are the assignment casts listed in `libs/postgresql/src/migration/casts.ts`, the enum `USING` paths of `libs/postgresql/src/migration/lower.ts` and the pgvector same-base modifier changes. Every other pair keeps `UnsupportedTypeChange`.
+2. PostgreSQL `text → integer` has no cast in `pg_cast` (P27, last statement: no rows), and `generate` refuses it today (the `unsupported-type-change` migration fixture). It stays refused. The SQL in P17 only illustrates the guard and fallback forms. The TCG-04 acceptance item for `text → integer` is met by a test showing that `generate` still reports `UnsupportedTypeChange` for it and writes no migration. The native tests of each classification and answer use accepted pairs. They cover `numeric → integer`, `varchar(n)` narrowing and `timestamptz → timestamp`. They cover a failing text source, with the accept-failure guard and the fallback, through `text → enum` with a label missing from the target.
+3. The rule covers every similar case without a new decision. When a roadmap acceptance item, a probe or a test names a pair that `generate` refuses, the refusal is kept and tested as a refusal. A probe's SQL for such a pair only illustrates syntax. Supporting a new pair is a scope change that only the user may decide.
+
+Reason: the roadmap's goal describes PostgreSQL retyping a column when `pg_cast` has an assignment cast. TCG-04 classifies each castable type change. Accepting `text → integer` would mean `generate` produces a migration with an I/O-conversion `USING` for a pair it refuses today. That is new behavior users see, which the roadmap's scope does not describe. Keeping the refusal adds no question, no answer, no refusal at generate and no new failure at apply.
+
+Rejected: supporting `text → integer`, and with it the other text-to-type I/O conversions. That adds supported pairs, which only the user may decide. P17 shows that `pg_input_is_valid(v, 'integer')` would give a reliable convertibility predicate if the user later adds that scope.
+
 ## SQLite specification
 
 ### Classification and copy

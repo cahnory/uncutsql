@@ -53,6 +53,7 @@ Status note (2026-12-05): decision "STRICT typing counts only where every engine
 Status note (2026-12-05): decision "Conversions that read the session or cannot be reversed" recorded in ADR 0042 (session-dependent or NULL-producing values fail; without a faithful reverse every value is lossy).
 Status note (2026-12-05): decision "Generated destination columns are recomputed, not converted" recorded in ADR 0042 (a column that stays generated asks nothing; the base columns it reads carry the guards).
 Status note (2026-12-05): decision "A fallback literal fits only a column the conversion can write" recorded in ADR 0042 (a PostgreSQL STORED generated retype is a conversion; its failure question accepts only "accept failure").
+Status note (2026-12-05): decision "Type-change guards neither add nor remove supported pairs" recorded in ADR 0042 (text → integer stays refused; TCG-04 tests the refusal).
 SQLite probes and specification recorded in [ADR 0042](../adr/0042-type-change-guards.md).
 PostgreSQL probes and specification recorded in [ADR 0042](../adr/0042-type-change-guards.md).
 
