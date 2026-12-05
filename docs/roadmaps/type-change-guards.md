@@ -28,13 +28,13 @@ Terms:
 
 ## Milestones
 
-| ID     | Depends on     | Deliverable                    | Status         |
-| ------ | -------------- | ------------------------------ | -------------- |
-| TCG-01 | —              | ADR 0042 with native probes    | 🟡 In progress |
-| TCG-02 | TCG-01         | Core questions and answers     | Pending        |
-| TCG-03 | TCG-02         | SQLite guards and fallback     | Pending        |
-| TCG-04 | TCG-02         | PostgreSQL guards and fallback | Pending        |
-| TCG-05 | TCG-03, TCG-04 | Documentation and release      | Pending        |
+| ID     | Depends on     | Deliverable                    | Status  |
+| ------ | -------------- | ------------------------------ | ------- |
+| TCG-01 | —              | ADR 0042 with native probes    | ✅ Done |
+| TCG-02 | TCG-01         | Core questions and answers     | Pending |
+| TCG-03 | TCG-02         | SQLite guards and fallback     | Pending |
+| TCG-04 | TCG-02         | PostgreSQL guards and fallback | Pending |
+| TCG-05 | TCG-03, TCG-04 | Documentation and release      | Pending |
 
 ```mermaid
 flowchart TD
@@ -47,23 +47,15 @@ flowchart TD
 
 ### TCG-01 — ADR 0042 with native probes
 
-Status note (2026-12-05): exact round-trip decision recorded in [ADR 0042](../adr/0042-type-change-guards.md) (Proposed).
-Status note (2026-12-05): decision "Non-STRICT source columns hold any storage class" recorded in ADR 0042 (non-STRICT INTEGER → REAL is "both").
-Status note (2026-12-05): decision "STRICT typing counts only where every engine of the shared SQLite paths enforces it" recorded in ADR 0042 (a VIRTUAL generated column of a STRICT table holds any storage class).
-Status note (2026-12-05): decision "Conversions that read the session or cannot be reversed" recorded in ADR 0042 (session-dependent or NULL-producing values fail; without a faithful reverse every value is lossy).
-Status note (2026-12-05): decision "Generated destination columns are recomputed, not converted" recorded in ADR 0042 (a column that stays generated asks nothing; the base columns it reads carry the guards).
-Status note (2026-12-05): decision "A fallback literal fits only a column the conversion can write" recorded in ADR 0042 (a PostgreSQL STORED generated retype is a conversion; its failure question accepts only "accept failure").
-Status note (2026-12-05): decision "Type-change guards neither add nor remove supported pairs" recorded in ADR 0042 (text → integer stays refused; TCG-04 tests the refusal).
-SQLite probes and specification recorded in [ADR 0042](../adr/0042-type-change-guards.md).
-PostgreSQL probes and specification recorded in [ADR 0042](../adr/0042-type-change-guards.md).
+Status (2026-12-05): [ADR 0042](../adr/0042-type-change-guards.md) accepted.
 
-- [ ] Inventory of every type-change path: SQLite rebuild planning and copy, PostgreSQL `AlterColumnType` lowering, the `TypeConversion` and `UnsupportedTypeChange` diagnostics, the enum `USING` conversion, the decision system, drop guards in both dialects, driver allowlists.
-- [ ] Native probes, recorded as P1, P2… in the ADR, on the supported engines (SQLite as bundled; PostgreSQL 18):
+- [x] Inventory of every type-change path: SQLite rebuild planning and copy, PostgreSQL `AlterColumnType` lowering, the `TypeConversion` and `UnsupportedTypeChange` diagnostics, the enum `USING` conversion, the decision system, drop guards in both dialects, driver allowlists.
+- [x] Native probes, recorded as P1, P2… in the ADR, on the supported engines (SQLite as bundled; PostgreSQL 18):
   - [x] SQLite: results of `CAST` and of column affinity for each pair of declared types, STRICT and non-STRICT, on well-formed, badly formed, padded, real-valued and blob inputs;
   - [x] SQLite: a **convertibility predicate** per target affinity, telling "converts, possibly with loss" (`'0012'`) from "can't convert" (`'12abc'`), or the probe facts for TCG-01-1-g;
   - [x] PostgreSQL: classification, convertibility and loss predicates for each cast pair `generate` accepts;
-  - the guard forms: the SQL that counts lossy and failing values and aborts, in both dialects.
-- [ ] Decisions below written into the ADR, with the probe facts that support them, and each undecided point settled.
+  - [x] the guard forms: the SQL that counts lossy and failing values and aborts, in both dialects.
+- [x] Decisions below written into the ADR, with the probe facts that support them, and each undecided point settled.
 
 **Acceptance:** `docs/adr/0042-type-change-guards.md` exists, is marked Accepted, cites its probes, lists for every supported type pair of both dialects its classification (lossless, may lose, may fail) and its convertibility predicate or the reason there is none, and specifies the question texts, the decision JSON shapes, the guard SQL and the fallback SQL.
 

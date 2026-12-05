@@ -1,12 +1,25 @@
 # ADR 0042 — Type change guards
 
-**Proposed (2026-12-05).** Column type changes that may lose or fail on data become explicit decisions guarded at apply time. The [type change guards roadmap](../roadmaps/type-change-guards.md) tracks implementation.
+**Accepted (2026-12-05).** Column type changes that may lose or fail on data become explicit decisions guarded at apply time. The [type change guards roadmap](../roadmaps/type-change-guards.md) tracks implementation.
 
 ## Inventory
 
-SQLite pairs writable columns and preserves rowids in `libs/sqlite/src/rebuild.ts`. Ordinary rebuilds and D1 closure copies share the same copy steps. The drop guard and rebuild preflight in `libs/sqlite/src/migration.ts` provide the scratch-table and zero-violation CHECK patterns. The profile chooses `INSERT OR ROLLBACK` or `INSERT`. The shipped SQLite script runner authorizes the transaction body in `libs/sqlite-driver/src/script.ts`, and static replay tracks each statement's structural effect ([ADR 0036](./0036-script-semantics.md)).
+Paths and line numbers refer to the branch before implementation.
 
-PostgreSQL inventories assignment casts and type modifiers in `libs/postgresql/src/migration/casts.ts`. The `AlterColumnType` lowering in `libs/postgresql/src/migration/lower.ts` selects enum `USING` casts ([ADR 0028](./0028-postgresql-enums.md)) and emits `TypeConversion` warnings or `UnsupportedTypeChange` refusals. Core's decision system is in `libs/core/src/decisions.ts`. PostgreSQL encodes drop guards in `libs/postgresql/src/migration/encode.ts`; the driver authorizes their statement forms in `libs/postgresql-driver/src/script.ts` ([ADR 0004](./0004-postgresql-migrations-and-driver.md), decision 4).
+- **SQLite rebuild planning and copy.** `rebuildCopy` resolves renames and retains accessible rowids (`libs/sqlite/src/rebuild.ts:96`, `:137`). The writable-column selection referred to as `rebuildColumns` below is the loop inside `rebuildCopy` at `libs/sqlite/src/rebuild.ts:123`. `rebuildSteps` emits the row copy at `libs/sqlite/src/rebuild.ts:211`. The ordinary rebuild and the D1 closure use those same copy steps (`libs/sqlite/src/migration.ts:895`, `:903`, `:943`).
+- **SQLite drop guards.** Lowering allocates the profile's scratch table (`libs/sqlite/src/migration.ts:856`). `CheckDrop` creates its named zero-violation CHECK, inserts using the profile's verb, and drops the scratch table (`libs/sqlite/src/migration.ts:913`).
+- **PostgreSQL type changes.** The `pg_cast` data, assignment and modifier support, and `lossless()` are in `libs/postgresql/src/migration/casts.ts:15`, `:91`, and `:158`. Lowering emits `AlterColumnType` at `libs/postgresql/src/migration/lower.ts:1586`, reports `UnsupportedTypeChange` at `:1523`, and warns with `TypeConversion` at `:1609` and `:1616`.
+- **PostgreSQL enum conversion.** `enumRetype` chooses the conversion path (`libs/postgresql/src/migration/casts.ts:119`). The text or text-array `USING` cast is built in `libs/postgresql/src/migration/lower.ts:1560` and rendered in `libs/postgresql/src/migration/encode.ts:145`. See [ADR 0028, Decision 4](./0028-postgresql-enums.md#decision-4--migrations).
+- **PostgreSQL drop guards.** Lowering plans checks and locks (`libs/postgresql/src/migration/lower.ts:2412`). Encoding emits the lock and violation row (`libs/postgresql/src/migration/encode.ts:273`), and brackets consecutive checks with scratch-table creation and removal (`libs/postgresql/src/migration/encode.ts:295`, `:319`).
+- **Decisions.** Core defines the question and its `drop`, `drop_if_empty`, and `rename` answers, prepares questions, and reviews answers (`libs/core/src/decisions.ts:25`, `:167`, `:175`, `:433`). The CLI prompts from those questions (`libs/cli/src/prompts/generate.ts:13`, `:91`), reads and writes the decision file (`libs/cli/src/decision-file.ts:75`, `:95`), and writes the resolved `-- uncutsql-decisions:` line (`libs/cli/src/workflow.ts:87`). The `Dialect` interface supplies the lowering and encoding boundary (`libs/core/src/dialect.ts:45`, `:68`, `:75`).
+- **Driver allowlists.** SQLite's transaction-body authorizer is at `libs/sqlite-driver/src/script.ts:20`. PostgreSQL recognizes the scratch-table exception at `libs/postgresql-driver/src/script.ts:161` and applies the statement allowlist at `:437`.
+- **Static replay.** `replayDocuments` folds parsed migrations through the dialect model (`libs/cli/src/apply.ts:184`). SQLite handles create, drop and copy separately (`libs/sqlite/src/database.ts:1206`, `:1236`, `:1241`). PostgreSQL applies inserts and table alterations, drops and creates as individual statements (`libs/postgresql/src/database.ts:2065`, `:2109`, `:2112`, `:2136`). Scratch creation and removal cancel structurally. See [ADR 0036, Decision 4](./0036-script-semantics.md#decision-4--multi-statement-patterns).
+
+Implementation files for the next slices:
+
+- **TCG-02:** `libs/core/src/{decisions,dialect,diff,migration,index}.ts`, CLI decision entry points in `libs/cli/src/{decision-file,generate,rebase,workflow}.ts`, `libs/cli/src/{commands/comparison,prompts/generate}.ts`, and `libs/cli/schemas/decisions.schema.json`.
+- **TCG-03:** `libs/sqlite/src/{dialect,migration,rebuild}.ts` and the shared hook wiring in `libs/libsql/src/dialect.ts`. D1 inherits SQLite's dialect capabilities.
+- **TCG-04:** `libs/postgresql/src/dialect.ts` and `libs/postgresql/src/migration/{casts,lower,encode}.ts`. Driver allowlist coverage belongs in the driver tests for both dialects.
 
 ## Native probes
 
@@ -880,6 +893,17 @@ Results in statement order.
 
 ## Decisions
 
+### Roadmap decisions
+
+- A possibly lossy conversion asks one loss question. **Accept loss** permits loss on convertible values, and **guard** aborts if any convertible value would lose information (P1, P4, P11, P16).
+- A possibly failing conversion asks one failure question. **Accept failure** runs a guard that aborts before conversion. **Fallback** substitutes the supplied literal for failing values. SQLite uses static constraint names identifying the table, column, target type and check. PostgreSQL includes the count in the guard reason (P11, P15, P17, P19, P21).
+- `generate` validates that a fallback literal fits the target type, `NOT NULL`, length and any `CHECK` that can be evaluated. The answer has the extensible shape `{ "fallback": { "literal": … } }`. P11 and P17 exercise the literal branch, P23 shows native modifier enforcement, and P28 shows why the engine must allow the conversion to write the literal.
+- The loss test checks the target type and exact round trip. A reverse cast that can recover the original by clamping or rounding follows the exact comparison rule below (P1, P9, P22, P25). The round trip also detects lost spelling, as in `'0012'` → `12` → `'12'` (P4).
+- SQLite checks the old table through the scratch guard before copying. The copy converts with an explicit `CAST` and the fallback `CASE` when selected. The conversion and guard use the same explicit result, including NUMERIC storage normalization (P2, P11, P15).
+- A conversion with both possibilities asks both questions. A conversion with one possibility asks only its question. A lossless, always-convertible change asks neither and adds no guard. P3 and P4 show how the same declared pair can require different questions as the source domain changes. P23 records the range of PostgreSQL cases.
+
+The remaining roadmap items are settled below. PostgreSQL uses its existing scratch guard under lock immediately before `ALTER COLUMN … TYPE` (P19, P21). The enum `USING` path may fail when target label membership is unproven (P19, P27). Pairs that may fail and lack a reliable convertibility predicate are refused at generate (P6, P8).
+
 ### Exact round trip when the reverse conversion is not faithful
 
 The loss check on a generated conversion is type and round trip (roadmap, Decided). Round trip means the original value is recovered exactly. A reverse conversion that saturates, clamps or rounds back onto the original value does not prove that the value survived.
@@ -995,6 +1019,29 @@ Choice:
 Reason: the roadmap's goal describes PostgreSQL retyping a column when `pg_cast` has an assignment cast. TCG-04 classifies each castable type change. Accepting `text → integer` would mean `generate` produces a migration with an I/O-conversion `USING` for a pair it refuses today. That is new behavior users see, which the roadmap's scope does not describe. Keeping the refusal adds no question, no answer, no refusal at generate and no new failure at apply.
 
 Rejected: supporting `text → integer`, and with it the other text-to-type I/O conversions. That adds supported pairs, which only the user may decide. P17 shows that `pg_input_is_valid(v, 'integer')` would give a reliable convertibility predicate if the user later adds that scope.
+
+## Shared specification
+
+Use the qualified column name and the dialect's displayed source and target types in both questions. The text is the same in the prompt and the decision document.
+
+| Kind                  | Question                                                                                                                       |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `type_change_loss`    | How should the migration handle values that would lose information when converting {column} from {sourceType} to {targetType}? |
+| `type_change_failure` | How should the migration handle values that cannot convert when changing {column} from {sourceType} to {targetType}?           |
+
+The decision file retains `{ "version": 1, "before": …, "after": …, "decisions": […] }`, with `$schema` added by the file writer. Each new decision has `id`, `table`, `column`, `kind`, `question` and `resolution`. The two kinds use distinct IDs for the same paired column. The generated `-- uncutsql-decisions:` line carries the same resolved envelope as single-line JSON without `$schema`. Both use these `resolution` values:
+
+| Question                | Resolution JSON                                                                                         |
+| ----------------------- | ------------------------------------------------------------------------------------------------------- |
+| Existing drop or rename | `{ "action": "drop" }`, `{ "action": "drop_if_empty" }`, `{ "action": "rename", "target": "new_name" }` |
+| Conversion loss         | `{ "action": "accept_loss" }` or `{ "action": "guard" }`                                                |
+| Conversion failure      | `{ "action": "accept_failure" }` or `{ "fallback": { "literal": 7 } }`                                  |
+
+The existing removal subjects, rename candidates and eligibility rules remain as defined in `decisions.ts`. For a column whose fallback SQL the engine forbids, **accept failure** is the only valid answer to the failure question. Each unanswered item in the decision file has `{ "action": "pending" }`. Like existing decisions, a missing or pending required answer fails resolution with `MigrationDecisionError` and the pending review document, before lowering or writing a migration. The prompt requires an explicit answer from the user.
+
+Add the optional `Dialect.typeChange` field in `libs/core/src/dialect.ts` with type `TypeChangeSupport`. Its `classify` operation takes a `TypeChange` (the paired source and target `DatabaseColumn` values and their table and schema context) and classifies supported value conversions as `TypeChangeClassification`: `lossless`, `may_lose`, `may_fail`, or `both`. Apply the dialect's existing support rules and the refusals in this ADR before asking questions. A recomputed generated destination has no conversion to classify. `validateFallback` takes the same `TypeChange` and a `TypeChangeLiteral`, carried as a JSON `SchemaValue`. It verifies during `generate` that the literal can be written and satisfies target type, `NOT NULL`, length and any `CHECK` evaluable for that literal. When the engine forbids the literal-bearing conversion SQL for the destination, every fallback fails validation.
+
+Core owns the `TypeChangeDecision` questions and answers and passes the resolved answers on the logical migration. The dialect owns classification, literal validation, cast semantics, guard SQL and fallback SQL. Core never interprets SQL text. Guards are hashed with the generated SQL, accepted by the driver allowlists and replayed as ordinary statements. They leave no change in the resulting structure.
 
 ## SQLite specification
 
@@ -1191,3 +1238,10 @@ END;
 ```
 
 The ELSE branch contains the target-typed literal validated at generate. An accepted loss and a fallback for failed conversion apply to different sets of values.
+
+## Implementation slices
+
+1. **TCG-02, core and decision I/O.** Use the core and CLI files in the inventory for classification and fallback hooks, decision preparation and review, the logical migration, the prompt, the JSON schema and the migration line. Extend `libs/core/tests/decisions.test.ts` and `libs/core/tests/enum-decisions.test.ts` for all classifications, invalid fallback, pending answers, and the existing drop and rename flows. Extend `libs/cli/tests/generate.test.ts` to round-trip all four answers through the decision file and migration line and check that pending answers prevent publication.
+2. **TCG-03, SQLite.** Implement the shared classification, fallback validation, pre-copy guards and explicit copy expressions in the SQLite files in the inventory. Extend `libs/sqlite/tests/migration.test.ts` and `libs/sqlite/tests/script-replay.test.ts` for STRICT, non-STRICT, STRICT ANY, generated sources copied to writable targets, recomputed generated destinations and `WITHOUT ROWID` tables. Use `libs/sqlite-driver/tests/replay-native.test.ts` for native generated migrations covering every classification and answer. Assert the static constraint names, rollback with no copied rows on failure, exact results for accepted loss and fallback, and no question or guard for lossless changes. Compare static replay of each generated migration with the target structure. Exercise the same paths in `libs/d1/tests/replay.test.ts` and `libs/libsql/tests/native/replay.test.ts`. Confirm D1's transactional batch and the shared NUMERIC normalization and exact comparisons described above.
+3. **TCG-04, PostgreSQL.** Use the dialect, casts, lowering and encoder files in the inventory. Extend `libs/postgresql/tests/migration.test.ts`, `libs/postgresql/tests/enum-migrations.test.ts` and `libs/postgresql/tests/native/migrations.ts`. On PostgreSQL 18, generate and apply migrations on accepted pairs for every classification and answer. Cover `numeric → integer`, `varchar(n)` narrowing, `timestamptz → timestamp`, and `text → enum` with a missing target label under both accept failure and fallback. Assert that `text → integer` still reports `UnsupportedTypeChange` and writes no migration. Check guard placement before the ALTER, counts, rollback, fallback results and the STORED generated column restriction. Cover the existing allowlist in `libs/postgresql-driver/tests/script.test.ts` and compare each generated migration's static replay with the target structure using `libs/postgresql-driver/tests/replay-static.native.test.ts`. Check the pgvector dimension predicate and its signatures for all three base types on PostgreSQL 18 with pgvector installed. Skip extension-dependent tests with “extension vector is not available on this server” when unavailable (P29).
+4. **TCG-05, documentation and release.** Update the decisions section of `libs/cli/README.md` with both questions, all four answers, literal validation and one example per dialect. Record maintainer contracts and test coverage in the affected packages' `DEVELOPMENT.md` files. Add entries in `.changeset/` for the changed packages and verify that the examples reflect generated behavior and the changesets describe the user-visible change.
