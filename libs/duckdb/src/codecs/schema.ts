@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 
-import { EncodeError, make, parseError, read } from "@uncutsql/codec";
+import { attempt, EncodeError, make, parseError, read } from "@uncutsql/codec";
 import type { Codec, Cursor, Read, SourceNode } from "@uncutsql/codec";
 
 import { lowercaseAscii } from "../lexer/characters.ts";
@@ -12,7 +12,6 @@ import type { CreateTable } from "./create-table/types.ts";
 import type { CreateView } from "./create-view.ts";
 import type { CreateTemporaryTable, Guard, Insert } from "./data.ts";
 import type { DropIndex, DropSchema, DropTable, DropView } from "./drop.ts";
-import { attempt } from "./expression/members.ts";
 import type { Begin, Commit } from "./session.ts";
 import { notSupportedYet } from "./unsupported.ts";
 

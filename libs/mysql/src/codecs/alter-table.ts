@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 
-import { located, make, parseError } from "@uncutsql/codec";
+import { encodeError, located, make, parseError } from "@uncutsql/codec";
 import type { Codec, EncodeError, ParseError } from "@uncutsql/codec";
 
 import {
@@ -28,7 +28,6 @@ import type {
   TableElement,
   UniqueElement,
 } from "./create-table/types.ts";
-import { encodeError } from "./expression/members.ts";
 import type { MysqlNames } from "./lexical.ts";
 import type { MysqlSyntax } from "./syntax.ts";
 import { notSupportedYet, refuseUnread } from "./unsupported.ts";

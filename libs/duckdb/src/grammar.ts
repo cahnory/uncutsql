@@ -1,5 +1,5 @@
-import { lazy } from "@uncutsql/codec";
-import type { Codec } from "@uncutsql/codec";
+import { lazy, tokenPositions } from "@uncutsql/codec";
+import type { Codec, ExpressionFamily } from "@uncutsql/codec";
 
 import { alterTableRule } from "./codecs/alter-table.ts";
 import { createIndexRule } from "./codecs/create-index.ts";
@@ -31,8 +31,6 @@ import { createTemporaryTableRule, guardRule, insertRule } from "./codecs/data.t
 import { dropIndexRule, dropSchemaRule, dropTableRule, dropViewRule } from "./codecs/drop.ts";
 import { duckdbExpressionMembers, rejectedSubqueries } from "./codecs/expression/duckdb-members.ts";
 import { expressionFamily } from "./codecs/expression/expression-family.ts";
-import type { ExpressionFamily } from "./codecs/expression/expression-family.ts";
-import { tokenPositions } from "./codecs/expression/members.ts";
 import type { Expression } from "./codecs/expression/types.ts";
 import { duckdbNames } from "./codecs/lexical.ts";
 import type { DuckdbNames } from "./codecs/lexical.ts";

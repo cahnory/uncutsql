@@ -5,3 +5,29 @@ export { document } from "./document.ts";
 export type { Parsed } from "./document.ts";
 export { memoizeByPrecedence } from "./memo.ts";
 export { observe } from "./observe.ts";
+export { absurd, attempt, built, encodeError, expect } from "./steps.ts";
+export {
+  infix,
+  precedenceClimbing,
+  rejectedInfix,
+  rejectedOperator,
+  tokenPositions,
+} from "./expression.ts";
+export type {
+  ExpressionContext,
+  ExpressionDecoder,
+  ExpressionFamily,
+  ExpressionForm,
+  ExpressionLevels,
+  ExpressionMember,
+  ExpressionMembers,
+  ExpressionNode,
+  ExpressionRules,
+  InfixContinuation,
+  InfixMember,
+  InfixShape,
+  InfixStep,
+  SubqueryMembers,
+  TaggedExpressionMembers,
+  TokenPositions,
+} from "./expression.ts";

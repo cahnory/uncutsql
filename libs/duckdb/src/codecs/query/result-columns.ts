@@ -1,11 +1,10 @@
 import { Effect } from "effect";
 
-import { located, make, parseError } from "@uncutsql/codec";
+import { encodeError, located, make, parseError } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
 import { anyOf, finish, need, reader, take } from "../create-table/clauses.ts";
 import type { DdlSyntax, RejectedForm } from "../create-table/clauses.ts";
-import { encodeError } from "../expression/members.ts";
 import { unsupportedMessages } from "../expression/syntax.ts";
 import type { Expression } from "../expression/types.ts";
 import { keyword, operator } from "../lexical.ts";

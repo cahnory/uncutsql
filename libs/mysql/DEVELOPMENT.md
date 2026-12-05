@@ -244,7 +244,8 @@ How the trivia reaches every token:
   queries, and as a parameter elsewhere. `expressionFamily`, `statementRule` and `schemaRule`
   take the trivia codec.
 - No codec under `src/codecs` is built at module level from tokens. The token-free helpers stay
-  in `create-table/clauses.ts` and `expression/members.ts`.
+  in `create-table/clauses.ts` and `@uncutsql/codec`, which also holds the expression engine
+  (`precedenceClimbing`) that `expression/expression-family.ts` binds to MySQL's levels.
 
 The `./tokens` exports keep their names, types and behavior as MySQL's default instances
 (`trivia`, `skipMysqlTrivia`, `lexeme`, `keyword`, …). The entry point adds `mysqlTrivia`,

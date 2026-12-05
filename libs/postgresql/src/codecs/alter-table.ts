@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 
-import { located, make, parseError } from "@uncutsql/codec";
+import { encodeError, located, make, parseError } from "@uncutsql/codec";
 import type { Codec, Cursor, ParseError } from "@uncutsql/codec";
 
 import { scanWord } from "../lexer/identifier.ts";
@@ -30,7 +30,7 @@ import type {
   SequenceOption,
   TableConstraint,
 } from "./create-table/types.ts";
-import { encodeError, rejectAt } from "./expression/members.ts";
+import { rejectAt } from "./expression/members.ts";
 import type { Expression } from "./expression/types.ts";
 import { keyword, operator } from "./lexical.ts";
 import type { PostgresNames } from "./lexical.ts";

@@ -1,14 +1,29 @@
 import { Effect } from "effect";
 
-import { located, make, parseError, read } from "@uncutsql/codec";
-import type { Codec, Cursor, SourceNode } from "@uncutsql/codec";
+import {
+  absurd,
+  attempt,
+  built,
+  encodeError,
+  expect,
+  located,
+  make,
+  parseError,
+  read,
+} from "@uncutsql/codec";
+import type {
+  Codec,
+  Cursor,
+  ExpressionContext,
+  ExpressionForm,
+  ExpressionMember,
+  SourceNode,
+} from "@uncutsql/codec";
 
 import { lowercaseAscii, uppercaseAscii } from "../../lexer/characters.ts";
 import { nameToken, quotedIdentifier } from "../../lexer/identifier.ts";
 import type { DuckdbLexicon } from "../../lexer/lexicon.ts";
 import { lexeme, numberValue, stringValue } from "../lexical.ts";
-import { absurd, attempt, built, encodeError, expect } from "./members.ts";
-import type { ExpressionContext, ExpressionForm, ExpressionMember } from "./members.ts";
 import { precedence } from "./precedence.ts";
 import {
   decodeExpressions,

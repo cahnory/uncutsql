@@ -1,17 +1,18 @@
 import { Effect } from "effect";
 
-import { parseError } from "@uncutsql/codec";
-import type { Codec, Cursor, ParseError } from "@uncutsql/codec";
-
-import { numberValue, stringValue } from "../lexical.ts";
-import { absurd, attempt, rejectedInfix } from "./members.ts";
+import { absurd, attempt, parseError, rejectedInfix } from "@uncutsql/codec";
 import type {
+  Codec,
+  Cursor,
   ExpressionContext,
   ExpressionForm,
   ExpressionMembers,
+  ParseError,
   SubqueryMembers,
   TokenPositions,
-} from "./members.ts";
+} from "@uncutsql/codec";
+
+import { numberValue, stringValue } from "../lexical.ts";
 import { duckdbOperatorMembers } from "./operators.ts";
 import type { DuckdbOperatorMembers } from "./operators.ts";
 import { precedence } from "./precedence.ts";

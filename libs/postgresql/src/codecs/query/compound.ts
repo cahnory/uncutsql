@@ -1,5 +1,6 @@
 import { Effect } from "effect";
 
+import { encodeError } from "@uncutsql/codec";
 import type { Codec, EncodeError, ParseError } from "@uncutsql/codec";
 
 import {
@@ -16,7 +17,7 @@ import {
   unsupported,
 } from "../create-table/clauses.ts";
 import type { Reader } from "../create-table/clauses.ts";
-import { encodeError, rejectAt } from "../expression/members.ts";
+import { rejectAt } from "../expression/members.ts";
 import { keyword } from "../lexical.ts";
 import type { PostgresNames } from "../lexical.ts";
 import { rowCount } from "./order-limit.ts";

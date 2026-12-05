@@ -1,9 +1,8 @@
 import { Effect } from "effect";
 
-import { located, make, parseError } from "@uncutsql/codec";
+import { attempt, encodeError, located, make, parseError } from "@uncutsql/codec";
 import type { Codec, EncodeError, ParseError } from "@uncutsql/codec";
 
-import { attempt, encodeError } from "../expression/members.ts";
 import type { MysqlSyntax } from "../syntax.ts";
 import {
   anyOf,

@@ -1,5 +1,5 @@
 import { lazy } from "@uncutsql/codec";
-import type { Codec } from "@uncutsql/codec";
+import type { Codec, ExpressionFamily } from "@uncutsql/codec";
 
 import { alterTableActionRule, alterTableRule } from "./codecs/alter-table.ts";
 import type { AlterTable, AlterTableAction } from "./codecs/alter-table.ts";
@@ -48,7 +48,6 @@ import type { AlterDatabase, DropDatabase } from "./codecs/database-changes.ts";
 import { castTypeRule, copyCastTypes, mysqlCastTypes } from "./codecs/expression/cast-type.ts";
 import type { CastType, MysqlCastTypes } from "./codecs/expression/cast-type.ts";
 import { expressionFamily } from "./codecs/expression/expression-family.ts";
-import type { ExpressionFamily } from "./codecs/expression/expression-family.ts";
 import { mysqlExpressionMembers, rejectedSubqueries } from "./codecs/expression/mysql-members.ts";
 import type { Expression } from "./codecs/expression/types.ts";
 import { mysqlNames, mysqlTokens } from "./codecs/lexical.ts";

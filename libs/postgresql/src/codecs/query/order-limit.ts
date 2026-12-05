@@ -1,10 +1,10 @@
 import { Effect } from "effect";
 
-import { located, make } from "@uncutsql/codec";
+import { encodeError, located, make } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
 import { finish, peek, phrase, reader, take, unsupported } from "../create-table/clauses.ts";
-import { encodeError, rejectAt } from "../expression/members.ts";
+import { rejectAt } from "../expression/members.ts";
 import type { Expression } from "../expression/types.ts";
 import { keyword, numberValue } from "../lexical.ts";
 import type { OrderTerm } from "./types.ts";

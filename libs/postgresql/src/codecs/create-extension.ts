@@ -1,11 +1,11 @@
 import { Effect } from "effect";
 
-import { located, make, parseError } from "@uncutsql/codec";
+import { encodeError, located, make, parseError } from "@uncutsql/codec";
 import type { Codec, EncodeError, ParseError } from "@uncutsql/codec";
 
 import { dot, finish, need, phrase, reader, take } from "./create-table/clauses.ts";
 import type { Reader } from "./create-table/clauses.ts";
-import { encodeError, rejectAt, tokenStart } from "./expression/members.ts";
+import { rejectAt, tokenStart } from "./expression/members.ts";
 import { keyword, stringValue } from "./lexical.ts";
 import type { PostgresNames } from "./lexical.ts";
 

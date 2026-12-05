@@ -1,13 +1,12 @@
 import { Effect } from "effect";
 
-import { EncodeError, make, parseError, read } from "@uncutsql/codec";
+import { attempt, EncodeError, encodeError, make, parseError, read } from "@uncutsql/codec";
 import type { Codec, Cursor, ParseError, Read } from "@uncutsql/codec";
 
 import { identifierCharacter } from "../lexer/characters.ts";
 import { mysqlTrivia } from "../lexer/trivia.ts";
 import { finish, need, nonEmpty, peek, reader, sequence, take } from "./create-table/clauses.ts";
 import type { Reader, RejectedForm, TableName } from "./create-table/clauses.ts";
-import { attempt, encodeError } from "./expression/members.ts";
 import { mysqlTokens } from "./lexical.ts";
 import type { MysqlNames, MysqlTokens } from "./lexical.ts";
 

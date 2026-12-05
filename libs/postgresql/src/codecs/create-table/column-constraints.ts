@@ -1,9 +1,8 @@
 import { Effect } from "effect";
 
-import { located, make, parseError, taggedUnion } from "@uncutsql/codec";
+import { encodeError, expect, located, make, parseError, taggedUnion } from "@uncutsql/codec";
 import type { Codec, Cursor, EncodeError, ParseError, Read } from "@uncutsql/codec";
 
-import { encodeError, expect } from "../expression/members.ts";
 import type { Expression } from "../expression/types.ts";
 import { keyword } from "../lexical.ts";
 import type { PostgresNames } from "../lexical.ts";

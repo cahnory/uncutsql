@@ -1,6 +1,6 @@
-import { Effect, Result } from "effect";
+import { Effect } from "effect";
 
-import { EncodeError, located, make, parseError, read } from "@uncutsql/codec";
+import { attempt, EncodeError, expect, located, make, parseError, read } from "@uncutsql/codec";
 import type { Codec, Cursor, ParseError, Read } from "@uncutsql/codec";
 
 import { defaultSyntax } from "./syntax.ts";
@@ -239,23 +239,6 @@ export const floatScaleMessage = (name: string): string =>
 export const yearWidthMessage = "year(4) display width is deprecated: write YEAR";
 export const sizedLobMessage = (name: string): string =>
   `${name}(n) picks a type by size: write TINY${name.toUpperCase()}, ${name.toUpperCase()}, MEDIUM${name.toUpperCase()} or LONG${name.toUpperCase()}`;
-
-/** Runs `codec`; an uncommitted failure gives `undefined`, a committed one propagates. */
-const attempt = <A>(
-  codec: Codec<A>,
-  cursor: Cursor,
-): Effect.Effect<Read<A> | undefined, ParseError> =>
-  Effect.flatMap(Effect.result(codec.decode(cursor)), (result) =>
-    Result.isSuccess(result)
-      ? Effect.succeed(result.success)
-      : result.failure.committed
-        ? Effect.fail(result.failure)
-        : Effect.succeed(undefined),
-  );
-
-/** `codec` that must match: a failure is committed. */
-const expect = <A>(codec: Codec<A>, cursor: Cursor): Effect.Effect<Read<A>, ParseError> =>
-  Effect.mapError(codec.decode(cursor), (error) => error.with({ committed: true }));
 
 interface Collation {
   readonly charset?: string;
