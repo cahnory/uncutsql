@@ -115,7 +115,7 @@ The CLI uses the [ADR pair checksum](../adr/0041-up-down-migration-files.md#chec
 
 ### UDF-05 — Documentation and examples
 
-Status: done. The docs and ADR amendments are written; the examples were converted in UDF-03-4 and the demo tests pass on them.
+Status: done. Docs and ADR amendments written; examples converted in UDF-03-4, demo tests pass on them.
 
 - [x] `libs/cli/README.md`: "Migration files and the lock", "Roll back a migration", "Rebase decisions" (the down file of an edited migration), "Compact old migrations", and any other mention of the down section. Explain that the down file can be read and reviewed, and still must not be edited once generated.
 - [x] Regenerate the committed example migrations (`apps/demo/examples/postgresql-adoption/migrations/` and any other found by the UDF-01 inventory) and update the demo README if it names files.
