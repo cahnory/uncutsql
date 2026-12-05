@@ -128,7 +128,7 @@ Status: done. Docs and ADR amendments written; examples converted in UDF-03-4, d
 ### UDF-06 — Release
 
 - [x] Changesets ([releasing](../releasing.md)) for `@uncutsql/cli`, `@uncutsql/core` and every driver whose contract changed. They describe the two-file format, with no upgrade path.
-  - Status: `.changeset/two-file-migrations.md`, major bumps (0.x releases turn them into minor). `@uncutsql/conformance` is private and in the changeset `ignore` list, so it has no changeset. `.changeset/vscode-skip-down-files.md` gives `uncutsql-vscode` a minor bump for skipping `.down.sql` files, as [releasing](../releasing.md) requires for extension-visible changes.
+  - Done: `.changeset/two-file-migrations.md` (major bumps) and `.changeset/vscode-skip-down-files.md` (minor for `uncutsql-vscode`); private `@uncutsql/conformance` is ignored and needs none.
 - [x] Close the project: every milestone status in this roadmap is done.
 
 **Acceptance:** `pnpm check` passes, the changesets are in the branch, and the PR description describes the two-file format.
