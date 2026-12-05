@@ -26,7 +26,7 @@ export const migrationDecisionFile = {
     const hint = (parent: string, nested: string) =>
       ` After choosing ${parent} rename, run --merge-decisions with the same path to review its ${nested}.`;
     const tableHint = document.decisions.some(
-      (item) => !("enum" in item) && item.column === undefined && item.candidates.length,
+      (item) => !("enum" in item) && item.column === undefined && item.candidates!.length,
     )
       ? hint("a table", "columns")
       : "";

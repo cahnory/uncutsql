@@ -1,4 +1,10 @@
-import type { DatabaseDiff, DropGuard, EnumValueRename, TableAlteration } from "./diff.ts";
+import type {
+  DatabaseDiff,
+  DropGuard,
+  EnumValueRename,
+  TableAlteration,
+  TypeChangeAnswer,
+} from "./diff.ts";
 import { tableKey } from "./model.ts";
 import type {
   CommentTarget,
@@ -81,11 +87,13 @@ export type MigrationProcedure =
 export interface DatabaseMigration {
   readonly dropGuards?: readonly DropGuard[];
   readonly procedures: readonly MigrationProcedure[];
+  readonly typeChanges?: readonly TypeChangeAnswer[];
 }
 
 /** Low-level logical lowering of caller-approved intent. Resolve migration decisions first in user-facing workflows. */
 export const planDatabaseMigration = (diff: DatabaseDiff): DatabaseMigration => ({
   ...(diff.dropGuards ? { dropGuards: diff.dropGuards } : {}),
+  ...(diff.typeChanges ? { typeChanges: diff.typeChanges } : {}),
   procedures: diff.changes.map((change): MigrationProcedure => {
     switch (change._tag) {
       case "NamespaceAdded":

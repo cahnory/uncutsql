@@ -187,6 +187,16 @@ export interface DropGuard {
   readonly column?: string;
   readonly table: TableIdentity;
 }
+export interface TypeChangeAnswer {
+  readonly classification: "may_lose" | "may_fail" | "both";
+  /** Source column name. */
+  readonly column: string;
+  readonly failure?:
+    | { readonly action: "accept_failure" }
+    | { readonly fallback: { readonly literal: SchemaValue } };
+  readonly loss?: "accept_loss" | "guard";
+  readonly table: TableIdentity;
+}
 export interface DatabaseDiff {
   readonly changes: readonly (
     | NamespaceChange
@@ -200,6 +210,7 @@ export interface DatabaseDiff {
     | CommentChange
   )[];
   readonly dropGuards?: readonly DropGuard[];
+  readonly typeChanges?: readonly TypeChangeAnswer[];
 }
 
 export const validateDatabase = (

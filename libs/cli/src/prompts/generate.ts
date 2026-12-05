@@ -3,20 +3,28 @@ import { select } from "@clack/prompts";
 import { Effect } from "effect";
 
 import { mergeMigrationDecisions, tableKey } from "@uncutsql/core";
-import type { ExternalChange, MigrationDecision, MigrationDecisions } from "@uncutsql/core";
+import type {
+  EnumMigrationDecision,
+  ExternalChange,
+  MigrationDecision,
+  MigrationDecisions,
+  TableMigrationDecision,
+} from "@uncutsql/core";
 
 import { describeExternalChange } from "../generate.ts";
 import { style } from "../terminal.ts";
 import { promptIO } from "./conversation.ts";
 import type { Conversation } from "./conversation.ts";
 
+type RemovalDecision = TableMigrationDecision | EnumMigrationDecision;
+
 export const chooseResolution = async (
-  item: MigrationDecision,
+  item: RemovalDecision,
   candidates: readonly string[],
   supportsDropGuards: boolean,
   ui: Conversation,
 ) => {
-  const choices: Option<MigrationDecision["resolution"]>[] = [];
+  const choices: Option<RemovalDecision["resolution"]>[] = [];
   // Enums hold no rows, so there is nothing to guard.
   const guarded = supportsDropGuards && !("enum" in item);
   if ("enum" in item) {
@@ -49,7 +57,7 @@ export const chooseResolution = async (
   if (!ui.line) {
     const cancel = { action: "cancel" } as const;
     const selected = ui.answer(
-      await select<MigrationDecision["resolution"] | typeof cancel>({
+      await select<RemovalDecision["resolution"] | typeof cancel>({
         initialValue: guarded ? choices[0]!.value : cancel,
         message: item.question,
         options: [...choices, { label: "Cancel generation", value: cancel }],
@@ -98,7 +106,8 @@ export const promptDecisions = (
     let review = fresh;
     while (review.decisions.some((item) => item.resolution.action === "pending")) {
       const decisions: MigrationDecision[] = [];
-      for (const item of review.decisions) {
+      // This prompt currently prepares and merges decisions without a type-change hook.
+      for (const item of review.decisions as readonly RemovalDecision[]) {
         if (item.resolution.action !== "pending") {
           decisions.push(item);
           continue;

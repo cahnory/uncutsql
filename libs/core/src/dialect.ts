@@ -3,7 +3,13 @@ import type { Effect } from "effect";
 
 import type { DiffDiagnostic } from "./diff.ts";
 import type { DatabaseMigration } from "./migration.ts";
-import type { DatabaseExternals, DatabaseSchema } from "./model.ts";
+import type {
+  DatabaseColumn,
+  DatabaseExternals,
+  DatabaseSchema,
+  DatabaseTable,
+  SchemaValue,
+} from "./model.ts";
 import type { SemanticSchemaResolution } from "./semantic.ts";
 
 /** One change of one statement of a source (ADR 0037 Decision 3). */
@@ -39,6 +45,29 @@ export interface ExternalUse {
   /** The part used: a table with only the used columns and keys, a function, an enum or an extension. */
   readonly externals: DatabaseExternals;
   readonly statement: number;
+}
+
+export type TypeChangeClassification = "lossless" | "may_lose" | "may_fail" | "both";
+export type TypeChangeLiteral = SchemaValue;
+
+interface TypeChangeSide {
+  readonly column: DatabaseColumn;
+  readonly schema: DatabaseSchema;
+  readonly table: DatabaseTable;
+}
+
+export interface TypeChange {
+  readonly after: TypeChangeSide;
+  readonly before: TypeChangeSide;
+}
+
+/** Pure, synchronous operations that describe the dialect's value conversion. */
+export interface TypeChangeSupport {
+  /** Returns undefined when there is no conversion to classify. */
+  readonly classify: (change: TypeChange) => TypeChangeClassification | undefined;
+  readonly displayTypes: (change: TypeChange) => { source: string; target: string };
+  /** Returns undefined when the literal fits, or the reason it is refused. */
+  readonly validateFallback: (change: TypeChange, literal: TypeChangeLiteral) => string | undefined;
 }
 
 /** Dialect capabilities. The caller owns comparison and logical planning. */
@@ -121,4 +150,6 @@ export interface Dialect<
       readonly onExternalUse?: (use: ExternalUse) => void;
     },
   ) => Effect.Effect<DatabaseSchema, E, R>;
+  /** Classifies type changes and validates fallback literals for migration decisions. */
+  readonly typeChange?: TypeChangeSupport;
 }

@@ -67,11 +67,13 @@ Status (2026-12-05): done — [ADR 0042](../adr/0042-type-change-guards.md) acce
 
 ### TCG-02 — Core questions and answers
 
-- [ ] Two question kinds for a retyped column in `libs/core/src/decisions.ts`: conversion loss (answers accept loss, guard) and conversion failure (answers accept failure, fallback with a literal), per ADR 0042.
-- [ ] A dialect hook through which the dialect classifies a type change (lossless, may lose, may fail, both) and validates a fallback literal against the target column. Core asks only the questions the classification calls for.
+- [x] Two question kinds for a retyped column in `libs/core/src/decisions.ts`: conversion loss (answers accept loss, guard) and conversion failure (answers accept failure, fallback with a literal), per ADR 0042.
+- [x] A dialect hook through which the dialect classifies a type change (lossless, may lose, may fail, both) and validates a fallback literal against the target column. Core asks only the questions the classification calls for.
 - [ ] Prompt, decision file and the `-- uncutsql-decisions:` line carry the new questions and answers; a pending one stops `generate` like today's pending decisions.
 
 Decision recorded (2026-12-05): core question flow for retyped columns, in ADR 0042.
+
+TCG-02-2 complete. The [core contract](../../libs/core/DEVELOPMENT.md#migration-decisions) covers rename-dependent questions, fallback validation and resolved migration answers.
 
 **Acceptance:** core tests cover each classification asking exactly its questions, each answer recorded and read back from the decision file and the migration line, a fallback literal refused when it doesn't fit, and unchanged behavior for drop and rename questions.
 
