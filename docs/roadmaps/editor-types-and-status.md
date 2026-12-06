@@ -27,9 +27,9 @@ It covers SQLite (with D1 through the shared SQLite paths) and PostgreSQL, and t
 | ID     | Owner                      | Depends on             | Deliverable                      | Relative effort | Status  |
 | ------ | -------------------------- | ---------------------- | -------------------------------- | --------------- | ------- |
 | ETS-01 | Docs                       | —                      | ADRs 0043 and 0044 accepted      | Low             | ✅ Done |
-| ETS-02 | Core / CLI                 | ETS-01                 | Mapping pipeline in core         | Medium          | ⬜ Todo |
+| ETS-02 | Core / CLI                 | ETS-01                 | Mapping pipeline in core         | Medium          | ✅ Done |
 | ETS-03 | Core / SQLite / PostgreSQL | ETS-01                 | Parse result in the analysis     | Low–medium      | ✅ Done |
-| ETS-04 | Core / SQLite / PostgreSQL | ETS-01                 | Declaration subjects             | Medium          | ⬜ Todo |
+| ETS-04 | Core / SQLite / PostgreSQL | ETS-01                 | Declaration subjects             | Medium          | ✅ Done |
 | ETS-05 | Core / TypeScript          | ETS-01                 | Mapper descriptions              | Medium          | ✅ Done |
 | ETS-06 | VS Code                    | ETS-02, ETS-03         | Mapping in the editor            | Medium          | ✅ Done |
 | ETS-07 | VS Code                    | ETS-04, ETS-05, ETS-06 | Mapper hovers and problems       | Medium          | ✅ Done |
