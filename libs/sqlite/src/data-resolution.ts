@@ -1,3 +1,5 @@
+import { isRecord } from "@uncutsql/core/utils";
+
 import type { CreateView } from "./codecs/create-view.ts";
 // Name resolution of data statements (ADR 0036 Decision 3): every relation and column they name
 // must resolve in the structure at the statement. Rows, values and types are not checked. The
@@ -77,10 +79,6 @@ interface Environment {
   readonly views: ReadonlySet<CreateView>;
 }
 
-type Node = Readonly<Record<string, unknown>>;
-
-const isNode = (value: unknown): value is Node => typeof value === "object" && value !== null;
-
 const rowidNames: ReadonlySet<string> = new Set(["rowid", "_rowid_", "oid"]);
 
 const written = (schema: string | undefined, name: string) =>
@@ -103,7 +101,7 @@ const columnName = (column: Extract<ResultColumn, { _tag: "ExpressionColumn" }>)
     return foldIdentifier(column.implicitBooleanSource);
   }
   let expression: unknown = column.expression;
-  while (isNode(expression)) {
+  while (isRecord(expression)) {
     if (expression["_tag"] === "ColumnReference") {
       return foldIdentifier((expression["parts"] as readonly string[]).at(-1)!);
     }
@@ -234,7 +232,7 @@ const resolver = (catalog: Catalog) => {
       }
       return;
     }
-    if (!isNode(value)) {
+    if (!isRecord(value)) {
       return;
     }
     switch (value["_tag"]) {

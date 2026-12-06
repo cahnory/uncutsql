@@ -4,6 +4,8 @@ import { pathToFileURL } from "node:url";
 
 import { Data, Effect } from "effect";
 
+import { compareCodePoints } from "@uncutsql/core/utils";
+
 interface MapperConfig {
   readonly options?: unknown;
   readonly plugin: string;
@@ -195,7 +197,7 @@ export async function discoverInitConfigs(cwd: string) {
     entries.filter((entry) => entry.isFile() || entry.isSymbolicLink()).map((entry) => entry.name),
   );
   const found = configNames.filter((name) => files.has(name));
-  for (const name of [...files].sort()) {
+  for (const name of [...files].sort(compareCodePoints)) {
     if (!name.endsWith(".json") || configNames.includes(name)) {
       continue;
     }

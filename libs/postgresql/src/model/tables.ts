@@ -3,6 +3,7 @@ import { Effect, Result } from "effect";
 import { EncodeError } from "@uncutsql/codec";
 import { tableKey } from "@uncutsql/core";
 import type { DatabaseColumn, DatabaseTable } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
 import type {
   ColumnConstraint,
@@ -20,9 +21,6 @@ import { serialColumnKey } from "./serial.ts";
 import type { SerialColumns } from "./serial.ts";
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** The column definition of a column model, with its `COLLATE` clause and constraints. */
 export const columnSyntax = (

@@ -13,8 +13,8 @@ import {
   transform,
 } from "@uncutsql/codec";
 import type { Codec, Cursor, EncodeError, ParseError, Read, SourceNode } from "@uncutsql/codec";
+import { lowercaseAscii, uppercaseAscii } from "@uncutsql/core/utils";
 
-import { lowercaseAscii, uppercaseAscii } from "../../lexer/characters.ts";
 import { scanWord } from "../../lexer/identifier.ts";
 import {
   keyword,

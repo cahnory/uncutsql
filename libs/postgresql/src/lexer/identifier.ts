@@ -2,8 +2,9 @@ import { Effect } from "effect";
 
 import { EncodeError, make, parseError, read } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
+import { lowercaseAscii } from "@uncutsql/core/utils";
 
-import { identifierPart, identifierStart, lowercaseAscii } from "./characters.ts";
+import { identifierPart, identifierStart } from "./characters.ts";
 import { opensEscapeString } from "./strings.ts";
 
 /** The offset after the unquoted word at `offset`, or `undefined` if no word starts there. */

@@ -4,6 +4,7 @@ import { Data, Effect, Result } from "effect";
 
 import { ParseError } from "@uncutsql/codec";
 import {
+  describeChange,
   diffDatabases,
   diffStructures,
   functionKey,
@@ -117,34 +118,7 @@ export const loadRange = (
     },
   });
 
-export const describeChanges = (diff: DatabaseDiff) =>
-  diff.changes
-    .map((change) => {
-      const identity =
-        "table" in change
-          ? change.table
-          : "target" in change
-            ? change.target
-            : "view" in change
-              ? change.view.identity
-              : "trigger" in change
-                ? change.trigger.identity
-                : "namespace" in change
-                  ? change.namespace.identity
-                  : "sequence" in change
-                    ? change.sequence.identity
-                    : "function" in change
-                      ? change.function.identity
-                      : "enum" in change
-                        ? change.enum.identity
-                        : "extension" in change
-                          ? { name: change.extension.name }
-                          : "identity" in change.after
-                            ? change.after.identity
-                            : { name: change.after.name };
-      return `${change._tag} ${JSON.stringify(identity)}`;
-    })
-    .join(", ");
+export const describeChanges = (diff: DatabaseDiff) => diff.changes.map(describeChange).join(", ");
 
 /** Exported for tests; not part of the public API. */
 export const verifySchema = (actual: DatabaseSchema, expected: DatabaseSchema, label: string) =>

@@ -1,6 +1,7 @@
 // The names of one statement that denote a missing object, renamed (ADR 0037 Decision 3). Like
 // `rename-references.ts`, the walk reads shapes, so the forms of a derived grammar are covered.
 import type { DiffDiagnostic } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
 import { renameInExpression, renameInTable, renameInTrigger } from "./rename-references.ts";
 import { renameInIndex, renameInView } from "./rename-references.ts";
@@ -9,8 +10,6 @@ import { foldIdentifier } from "./schema-identity.ts";
 import type { Statement } from "./schema-rule.ts";
 
 type Node = Readonly<Record<string, unknown>>;
-
-const isNode = (value: unknown): value is Node => typeof value === "object" && value !== null;
 
 const same = (name: unknown, folded: string): boolean =>
   typeof name === "string" && foldIdentifier(name) === folded;
@@ -72,13 +71,13 @@ const renameHints = (value: unknown, missing: string, to: string): unknown => {
   if (Array.isArray(value)) {
     return value.map((item) => renameHints(item, missing, to));
   }
-  if (!isNode(value)) {
+  if (!isRecord(value)) {
     return value;
   }
   return Object.fromEntries(
     Object.entries(value).map(([key, item]) => [
       key,
-      key === "indexHint" && isNode(item) && same(item["name"], missing)
+      key === "indexHint" && isRecord(item) && same(item["name"], missing)
         ? { ...item, name: to }
         : renameHints(item, missing, to),
     ]),
@@ -110,7 +109,7 @@ const sources = (
   if (Array.isArray(from)) {
     return from.flatMap((item) => sources(rename, item, ctes));
   }
-  if (!isNode(from)) {
+  if (!isRecord(from)) {
     return [];
   }
   if (Array.isArray(from["joins"])) {
@@ -121,7 +120,7 @@ const sources = (
   }
   const alias = typeof from["alias"] === "string" ? foldIdentifier(from["alias"]) : undefined;
   const table = from["table"];
-  if (isNode(table) && typeof table["name"] === "string") {
+  if (isRecord(table) && typeof table["name"] === "string") {
     const name = foldIdentifier(table["name"]);
     const isTarget =
       from["arguments"] === undefined &&
@@ -162,7 +161,7 @@ const walkColumns = (
   if (Array.isArray(value)) {
     return value.map((item) => walkColumns(rename, item, levels, outerCtes));
   }
-  if (!isNode(value)) {
+  if (!isRecord(value)) {
     return value;
   }
   const clause = value["with"] as { readonly expressions: readonly { name: string }[] } | undefined;

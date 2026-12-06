@@ -1,4 +1,5 @@
 import type { DatabaseIndex, DatabaseTable, SchemaValue } from "@uncutsql/core";
+import { isRecord, stringList } from "@uncutsql/core/utils";
 
 import type { CreateIndex } from "../codecs/create-index.ts";
 import type { IndexType, IndexUsing, KeyPart } from "../codecs/create-table/types.ts";
@@ -57,9 +58,6 @@ export interface LiveKey {
 
 /** MySQL rejects `PRIMARY` as the name of any other index. */
 const primary = "primary";
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /**
  * The leading usable terms of a key part list, folded: columns that `usable` accepts (MySQL's
@@ -255,9 +253,6 @@ export const withIndex = (
   }
   return { live: remaining, table: { ...table, indexes: [...existing, index] } };
 };
-
-const stringList = (value: SchemaValue | undefined): readonly string[] =>
-  Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 
 /**
  * The indexes InnoDB needs for the foreign keys of a table, from the model alone (ADR 0010,

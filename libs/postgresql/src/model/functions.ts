@@ -3,6 +3,7 @@ import { Effect, Result } from "effect";
 import { EncodeError } from "@uncutsql/codec";
 import { functionKey } from "@uncutsql/core";
 import type { DatabaseFunction, SchemaValue } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
 import type {
   CreateFunction,
@@ -37,9 +38,6 @@ export interface FunctionModel {
   readonly function: DatabaseFunction;
   readonly problems: readonly FunctionProblem[];
 }
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const specialTypes: readonly string[] = ["record", "trigger", "void"];
 

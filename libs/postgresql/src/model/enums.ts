@@ -10,6 +10,7 @@ import type {
   DatabaseSchema,
   TableIdentity,
 } from "@uncutsql/core";
+import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
 
 import type { AlterTypeAddValue, CreateEnumType } from "../codecs/create-type.ts";
 import type { DeclareExternalType } from "../codecs/declare-external.ts";
@@ -33,11 +34,6 @@ export interface EnumProblem {
   readonly identity: TableIdentity;
   readonly message: string;
 }
-
-type Record_ = Readonly<Record<string, unknown>>;
-
-const isRecord = (value: unknown): value is Record_ =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const label = ({ name, schema }: TableIdentity): string => `${schema}.${name}`;
 
@@ -365,11 +361,9 @@ const declaration = (
 
 /** Enums in canonical order, by key. */
 export const orderEnums = (enums: readonly DatabaseEnum[]): readonly DatabaseEnum[] =>
-  enums.toSorted((left, right) => {
-    const a = tableKey(left.identity);
-    const b = tableKey(right.identity);
-    return a < b ? -1 : a > b ? 1 : 0;
-  });
+  enums.toSorted((left, right) =>
+    compareCodePoints(tableKey(left.identity), tableKey(right.identity)),
+  );
 
 /** The `CREATE TYPE` statements of a model, including a JSON-restored one, ordered by key. */
 export const createEnumStatements = (

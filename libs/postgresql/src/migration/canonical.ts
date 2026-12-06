@@ -16,6 +16,7 @@ import type {
   SchemaValue,
   TableIdentity,
 } from "@uncutsql/core";
+import { compareCodePoints, isRecord, stringList } from "@uncutsql/core/utils";
 
 import { collateKind } from "../model/constraints.ts";
 import { renameEnums } from "../model/enum-renames.ts";
@@ -50,12 +51,6 @@ import type { MigrationDiagnostic } from "./plan.ts";
 
 type Properties = { [key: string]: SchemaValue };
 
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-const stringList = (value: unknown): readonly string[] =>
-  Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
-
 const pick = (properties: Readonly<Properties>, keys: readonly string[]): Properties =>
   Object.fromEntries(
     keys.flatMap((key) => (properties[key] === undefined ? [] : [[key, properties[key]]])),
@@ -64,12 +59,9 @@ const pick = (properties: Readonly<Properties>, keys: readonly string[]): Proper
 const deferrabilityKeys = ["deferrable", "initially"];
 const actionKeys = ["match", "onDelete", "onUpdate"];
 
-const byCodePoint = (left: string, right: string): number =>
-  left < right ? -1 : left > right ? 1 : 0;
-
 const byIdentity = (left: TableIdentity, right: TableIdentity): number =>
-  byCodePoint(left.schema ?? defaultNamespace, right.schema ?? defaultNamespace) ||
-  byCodePoint(left.name, right.name);
+  compareCodePoints(left.schema ?? defaultNamespace, right.schema ?? defaultNamespace) ||
+  compareCodePoints(left.name, right.name);
 
 const constraintName = (item: Constraint): string => String(item.properties["name"]);
 
@@ -147,109 +139,76 @@ const physicalSet = (
       },
     };
   };
-  const set: Constraint[] = [];
-  const withComment = (item: Constraint, at: number) => {
-    if (set.length > at) {
-      set[at] = { ...set[at]!, ...commentOf(item) };
-    }
-  };
-  for (const column of table.columns ?? []) {
-    for (const item of column.constraints ?? []) {
-      const properties = item.properties;
-      const at = set.length;
-      switch (item.kind) {
-        case "Check":
-          set.push({
-            kind: "Check",
-            properties: {
-              ...own(item, () => checkName(name, properties["expression"])),
-              expression: properties["expression"]!,
-            },
-          });
-          break;
-        case "PrimaryKey":
-          set.push({
-            kind: "PrimaryKey",
-            properties: {
-              ...own(item, () => primaryKeyName(name)),
-              columns: [column.name],
-              ...pick(properties, deferrabilityKeys),
-            },
-          });
-          break;
-        case "Unique":
-          set.push({
-            kind: "Unique",
-            properties: {
-              ...own(item, () => uniqueName(name, [column.name])),
-              columns: [column.name],
-              ...pick(properties, ["nulls", ...deferrabilityKeys]),
-            },
-          });
-          break;
-        case "References":
-          set.push(
-            foreignKey(
-              item,
-              [column.name],
-              typeof properties["column"] === "string" ? [properties["column"]] : undefined,
-              column.name,
-            ),
-          );
-          break;
-      }
-      withComment(item, at);
-    }
-  }
-  for (const item of table.constraints ?? []) {
+  /** A `Check`, `PrimaryKey` or `Unique` constraint over `columns`, named when it has no name. */
+  const keyConstraint = (item: Constraint, columns: readonly string[]): Constraint | undefined => {
     const properties = item.properties;
-    const columns = stringList(properties["columns"]);
-    const at = set.length;
     switch (item.kind) {
       case "Check":
-        set.push({
+        return {
           kind: "Check",
           properties: {
             ...own(item, () => checkName(name, properties["expression"])),
             expression: properties["expression"]!,
           },
-        });
-        break;
+        };
       case "PrimaryKey":
-        set.push({
+        return {
           kind: "PrimaryKey",
           properties: {
             ...own(item, () => primaryKeyName(name)),
             columns: [...columns],
             ...pick(properties, deferrabilityKeys),
           },
-        });
-        break;
+        };
       case "Unique":
-        set.push({
+        return {
           kind: "Unique",
           properties: {
             ...own(item, () => uniqueName(name, columns)),
             columns: [...columns],
             ...pick(properties, ["nulls", ...deferrabilityKeys]),
           },
-        });
-        break;
-      case "ForeignKey":
-        set.push(
-          foreignKey(
-            item,
-            columns,
-            properties["referencedColumns"] === undefined
-              ? undefined
-              : stringList(properties["referencedColumns"]),
-          ),
-        );
-        break;
+        };
+      default:
+        return undefined;
     }
-    withComment(item, at);
+  };
+  const set: Constraint[] = [];
+  /** Adds the physical form of `item`, with its comment; other constraints are not physical. */
+  const add = (item: Constraint, physical: Constraint | undefined) => {
+    if (physical !== undefined) {
+      set.push({ ...physical, ...commentOf(item) });
+    }
+  };
+  for (const column of table.columns ?? []) {
+    for (const item of column.constraints ?? []) {
+      const referenced = item.properties["column"];
+      add(
+        item,
+        item.kind === "References"
+          ? foreignKey(
+              item,
+              [column.name],
+              typeof referenced === "string" ? [referenced] : undefined,
+              column.name,
+            )
+          : keyConstraint(item, [column.name]),
+      );
+    }
   }
-  return set.toSorted((left, right) => byCodePoint(constraintName(left), constraintName(right)));
+  for (const item of table.constraints ?? []) {
+    const columns = stringList(item.properties["columns"]);
+    const referenced = item.properties["referencedColumns"];
+    add(
+      item,
+      item.kind === "ForeignKey"
+        ? foreignKey(item, columns, referenced === undefined ? undefined : stringList(referenced))
+        : keyConstraint(item, columns),
+    );
+  }
+  return set.toSorted((left, right) =>
+    compareCodePoints(constraintName(left), constraintName(right)),
+  );
 };
 
 // ---------------------------------------------------------------------------
@@ -677,7 +636,7 @@ const canonicalTable = (
   const keyColumns = new Set(primaryKeyColumns(table) ?? []);
   const indexes = (table.indexes ?? [])
     .map(canonicalIndex)
-    .toSorted((left, right) => byCodePoint(left.name, right.name));
+    .toSorted((left, right) => compareCodePoints(left.name, right.name));
   return {
     ...commentOf(table),
     columns: (table.columns ?? []).map((column) => canonicalColumn(column, keyColumns)),
@@ -827,7 +786,7 @@ export const canonicalDatabaseSchema = (
       .map(canonicalView)
       .toSorted((left, right) => byIdentity(left.identity, right.identity));
     const namespaces: DatabaseNamespace[] = model.namespaces.toSorted((left, right) =>
-      byCodePoint(left.name, right.name),
+      compareCodePoints(left.name, right.name),
     );
     const sequences = (yield* Effect.forEach(model.sequences ?? [], (sequence) =>
       Effect.gen(function* () {
@@ -855,12 +814,12 @@ export const canonicalDatabaseSchema = (
     yield* Effect.forEach(model.functions ?? [], (fn) => functionSyntax(fn, declared));
     const functions = (model.functions ?? [])
       .map(canonicalFunction)
-      .toSorted((left, right) => byCodePoint(functionKey(left), functionKey(right)));
+      .toSorted((left, right) => compareCodePoints(functionKey(left), functionKey(right)));
     // Checks the shape of every trigger before it is read.
     yield* triggerStatements(model);
     const triggers = (model.triggers ?? [])
       .map(canonicalTrigger)
-      .toSorted((left, right) => byCodePoint(triggerKey(left), triggerKey(right)));
+      .toSorted((left, right) => compareCodePoints(triggerKey(left), triggerKey(right)));
     const extensions = orderExtensions(model.extensions ?? []);
     return {
       namespaces,

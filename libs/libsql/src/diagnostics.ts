@@ -2,6 +2,7 @@
 // as `SchemaDiffError` diagnostics whose message ends with the remedy. Each statement is checked
 // against the structure at that point of the script (ADR 0036 Decision 3).
 import type { DiffDiagnostic, TableIdentity } from "@uncutsql/core";
+import { lowercaseAscii } from "@uncutsql/core/utils";
 import type {
   CreateIndex,
   CreateTable,
@@ -21,14 +22,11 @@ export type LibsqlStatement = SqliteModelStatement<LibsqlTableOption>;
 
 type Table = CreateTable<TableDefinition, LibsqlTableOption>;
 
-/** SQLite folds ASCII letters only. */
-const fold = (name: string) => name.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
-
 /** The function that marks a vector index (`vectorIndex.c`, `VECTOR_INDEX_MARKER_FUNCTION`). */
 const marker = "libsql_vector_idx";
 
 const isMarker = (expression: Expression): expression is FunctionCall =>
-  expression._tag === "FunctionCall" && fold(expression.name) === marker;
+  expression._tag === "FunctionCall" && lowercaseAscii(expression.name) === marker;
 
 /** The marker call of a key part, directly or under COLLATE. */
 const markerOf = (expression: Expression): FunctionCall | undefined =>
@@ -63,13 +61,13 @@ const validParameter = (text: string): boolean => {
   if (separator < 0) {
     return false;
   }
-  const allowed = parameters[fold(text.slice(0, separator))];
+  const allowed = parameters[lowercaseAscii(text.slice(0, separator))];
   const value = text.slice(separator + 1);
   return allowed === undefined
     ? false
     : allowed instanceof RegExp
       ? allowed.test(value)
-      : allowed.includes(fold(value));
+      : allowed.includes(lowercaseAscii(value));
 };
 
 const parameterList = Object.entries(parameters)
@@ -171,7 +169,7 @@ const vectorIndexDiagnostics = (
     );
   } else {
     const name = first.parts[0];
-    const column = table.columns.find((item) => fold(item.name) === fold(name));
+    const column = table.columns.find((item) => lowercaseAscii(item.name) === lowercaseAscii(name));
     if (column === undefined) {
       diagnostics.push(
         refuse(
@@ -231,7 +229,7 @@ const takenNameDiagnostics = (
   declarations: () => readonly Declaration[],
   side: DiffDiagnostic["side"],
 ): DiffDiagnostic[] => {
-  const name = fold(declaration.statement.name);
+  const name = lowercaseAscii(declaration.statement.name);
   if (name === metadataTable) {
     return [reserved(declaration, undefined, side)];
   }
@@ -244,7 +242,7 @@ const takenNameDiagnostics = (
       schema === declaration.schema &&
       statement._tag === "CreateIndex" &&
       isVectorIndex(statement) &&
-      fold(statement.name) === name.slice(0, -suffix.length),
+      lowercaseAscii(statement.name) === name.slice(0, -suffix.length),
   );
   return owner === undefined ? [] : [reserved(declaration, owner.statement.name, side)];
 };
@@ -255,10 +253,11 @@ const shadowDiagnostics = (
   declarations: () => readonly Declaration[],
   side: DiffDiagnostic["side"],
 ): DiffDiagnostic[] => {
-  const names = shadowSuffixes.map((suffix) => fold(index.statement.name) + suffix);
+  const names = shadowSuffixes.map((suffix) => lowercaseAscii(index.statement.name) + suffix);
   return declarations()
     .filter(
-      ({ schema, statement }) => schema === index.schema && names.includes(fold(statement.name)),
+      ({ schema, statement }) =>
+        schema === index.schema && names.includes(lowercaseAscii(statement.name)),
     )
     .map((declaration) => reserved(declaration, index.statement.name, side));
 };
@@ -291,7 +290,7 @@ export const libsqlDiagnostics: SqliteStatementRule<LibsqlTableOption> = (
     (item) =>
       item.schema === schema &&
       item.statement._tag === "CreateTable" &&
-      fold(item.statement.name) === fold(statement.table),
+      lowercaseAscii(item.statement.name) === lowercaseAscii(statement.table),
   )!.statement as Table;
   return [
     ...vectorIndexDiagnostics(statement, table, schema, side),

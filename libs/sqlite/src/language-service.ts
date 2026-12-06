@@ -16,6 +16,7 @@ import type {
   SchemaSymbolKind,
   SourceSpan,
 } from "@uncutsql/core";
+import { uppercaseAscii } from "@uncutsql/core/utils";
 
 import type { AlterTableStatement } from "./codecs/alter-table.ts";
 import type { ColumnDefinition } from "./codecs/column-definition.ts";
@@ -23,7 +24,7 @@ import type { DataStatement } from "./codecs/data-statements.ts";
 import type { DropStatement } from "./codecs/drop-statement.ts";
 import type { SessionStatement } from "./codecs/session-statements.ts";
 import { grammar } from "./grammar.ts";
-import { identifierPart, uppercaseAscii } from "./lexer/characters.ts";
+import { identifierPart } from "./lexer/characters.ts";
 import { foldIdentifier, tableIdentity } from "./schema-identity.ts";
 import { schema } from "./schema.ts";
 import type { Statement } from "./schema.ts";

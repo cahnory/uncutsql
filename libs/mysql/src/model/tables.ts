@@ -9,6 +9,7 @@ import type {
   SchemaValue,
   TableIdentity,
 } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
 import type {
   ColumnAttribute,
@@ -306,9 +307,6 @@ export const tableModel = (
 // From the model back to the AST.
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** The canonical pair of a model's charset options under `charsets`, or a refusal. */
 export const optionsPair = (

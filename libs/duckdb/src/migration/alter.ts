@@ -9,6 +9,7 @@ import type {
   SchemaValue,
   TableIdentity,
 } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
 import type { CreateIndex } from "../codecs/create-index.ts";
 import type { Expression } from "../codecs/expression/types.ts";
@@ -81,9 +82,6 @@ export interface TableAlteration {
 export type TableOutcome =
   | TableAlteration
   | { readonly _tag: "Refused"; readonly diagnostics: readonly MigrationDiagnostic[] };
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** What `SET DATA TYPE` does to the values of a column whose type changes (fact 5). */
 interface TypeChangeFindings {

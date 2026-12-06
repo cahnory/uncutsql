@@ -12,6 +12,7 @@ import type {
   SchemaValue,
   TableIdentity,
 } from "@uncutsql/core";
+import { compareCodePoints, lowercaseAscii } from "@uncutsql/core/utils";
 import type { CharsetDefaults, CharsetPair } from "@uncutsql/mysql";
 
 import type { MysqlSession } from "./connection.ts";
@@ -39,20 +40,14 @@ const text = (value: unknown): string => {
 const nullableText = (value: unknown): string | undefined =>
   value === null || value === undefined ? undefined : text(value);
 
-const byCodePoint = (left: string, right: string): number =>
-  left < right ? -1 : left > right ? 1 : 0;
-
 /** The order of `canonicalDatabaseSchema`: the connection's database first, then database, name. */
 const byIdentity = (left: TableIdentity, right: TableIdentity): number =>
   (left.schema === undefined ? 0 : 1) - (right.schema === undefined ? 0 : 1) ||
-  byCodePoint(left.schema ?? "", right.schema ?? "") ||
-  byCodePoint(left.name, right.name);
+  compareCodePoints(left.schema ?? "", right.schema ?? "") ||
+  compareCodePoints(left.name, right.name);
 
 const byName = <T extends { readonly name: string }>(left: T, right: T): number =>
-  byCodePoint(left.name, right.name);
-
-/** The model key of a column or index name (ADR 0009 Decision 3). */
-const foldKey = (name: string): string => name.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+  compareCodePoints(left.name, right.name);
 
 const unsupported = (kind: string, name: string) =>
   new MysqlExecutionError({ message: `Unsupported live schema object ${kind} ${name}` });
@@ -386,7 +381,7 @@ const liveColumn = (
   if (/\bauto_increment\b/i.test(extra)) {
     constraints.push({ kind: "AutoIncrement", properties: {} });
   }
-  return Effect.succeed({ constraints, dataType, key: foldKey(name), name });
+  return Effect.succeed({ constraints, dataType, key: lowercaseAscii(name), name });
 };
 
 const tableKey = (db: unknown, name: unknown): string => JSON.stringify([text(db), text(name)]);
@@ -535,7 +530,7 @@ export const inspectDatabase = (
         table.constraints.push({ kind: "PrimaryKey", properties: { name, parts: terms } });
       } else {
         table.indexes.push({
-          key: foldKey(name),
+          key: lowercaseAscii(name),
           name,
           ...(indexType === "BTREE" ? {} : { options: { "mysql:using": indexType } }),
           terms,
@@ -605,7 +600,7 @@ export const inspectDatabase = (
       .map((table) => ({
         columns: table.columns,
         constraints: table.constraints.toSorted((left, right) =>
-          byCodePoint(String(left.properties["name"]), String(right.properties["name"])),
+          compareCodePoints(String(left.properties["name"]), String(right.properties["name"])),
         ),
         identity: table.identity,
         ...(table.indexes.length ? { indexes: table.indexes.toSorted(byName) } : {}),

@@ -1,3 +1,5 @@
+import { lowercaseAscii } from "@uncutsql/core/utils";
+
 /*
  * Name comparison rules of ADR 0009 Decision 3. The model keeps the declared spelling of
  * databases, tables and views; column, index and constraint keys fold ASCII letters to lower
@@ -5,8 +7,7 @@
  */
 
 /** The model key of a column, index or constraint name: ASCII letters folded to lower case. */
-export const foldKey = (name: string): string =>
-  name.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+export const foldKey = (name: string): string => lowercaseAscii(name);
 
 /**
  * The comparison key of a database, table or view name under `lower_case_table_names` 1 or 2.

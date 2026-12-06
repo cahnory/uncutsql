@@ -11,6 +11,7 @@ import {
   repeat,
 } from "@uncutsql/codec";
 import type { Codec, Cursor, Errors, Read, Requirements, SourceNode, Value } from "@uncutsql/codec";
+import { uppercaseAscii } from "@uncutsql/core/utils";
 
 import { alterTableRule } from "./codecs/alter-table.ts";
 import type { AlterTableStatement } from "./codecs/alter-table.ts";
@@ -45,7 +46,7 @@ import type {
   SessionStatement,
 } from "./codecs/session-statements.ts";
 import type { TableDefinition } from "./codecs/table-definition/table-definition-rule.ts";
-import { identifierPart, uppercaseAscii } from "./lexer/characters.ts";
+import { identifierPart } from "./lexer/characters.ts";
 import { keywordChoice } from "./operators/keyword-choice.ts";
 import { keyword } from "./operators/keyword.ts";
 import { terminator } from "./operators/terminator.ts";

@@ -21,6 +21,7 @@ import type {
   SchemaDiffError,
   TableIdentity,
 } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
 import type {
   CheckElement,
@@ -161,9 +162,6 @@ const foreignKeyDiagnostics = (
 };
 
 const charsetKeys: ReadonlySet<string> = new Set([charsetOption, collationOption]);
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** The option keys of a model value other than the charset keys. */
 const unknownOptions = (options: unknown): readonly string[] =>

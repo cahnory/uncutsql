@@ -12,6 +12,7 @@ import type {
   SemanticWritePolicy,
   TableIdentity,
 } from "@uncutsql/core";
+import { compareCodePoints } from "@uncutsql/core/utils";
 
 import type { ResolvedTypeScriptProfile } from "./profile.ts";
 import { typeScriptApplicationContract } from "./schema.ts";
@@ -22,7 +23,6 @@ import type {
   TypeScriptRelation,
   TypeScriptValueType,
 } from "./schema.ts";
-import { compare } from "./value-types.ts";
 
 type Operation = Parameters<ResolvedTypeScriptProfile["resolveValueType"]>[1];
 type ResolveValue = (kind?: SemanticValueDomain["kind"]) => TypeScriptNonNullValueType | undefined;
@@ -210,7 +210,7 @@ const mapNonNullMembers = (
     kindValue: resolve,
     unsupported: [],
   };
-  const kinds = [...new Set(domains.map(({ kind }) => kind))].sort();
+  const kinds = [...new Set(domains.map(({ kind }) => kind))].sort(compareCodePoints);
   for (const kind of kinds) {
     for (const domain of domains.filter((candidate) => candidate.kind === kind)) {
       const mapped = mapDomain(domain, "", mapping);
@@ -302,7 +302,7 @@ const mapColumn = (
     operationNotes.set(
       operation,
       [...sources]
-        .sort(([a, levelA], [b, levelB]) => levelA - levelB || compare(a, b))
+        .sort(([a, levelA], [b, levelB]) => levelA - levelB || compareCodePoints(a, b))
         .map(([note]) => note)
         .join(", "),
     );

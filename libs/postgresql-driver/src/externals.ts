@@ -13,6 +13,7 @@ import type {
   DatabaseTable,
   MigrationSource,
 } from "@uncutsql/core";
+import { compareCodePoints } from "@uncutsql/core/utils";
 import type { DataType } from "@uncutsql/postgresql";
 
 import type { PostgresSession } from "./connection.ts";
@@ -71,7 +72,8 @@ const liveText = (
 };
 
 const sameColumns = (left: readonly string[], right: readonly string[]): boolean =>
-  JSON.stringify(left.toSorted()) === JSON.stringify(right.toSorted());
+  JSON.stringify(left.toSorted(compareCodePoints)) ===
+  JSON.stringify(right.toSorted(compareCodePoints));
 
 interface LiveColumn {
   readonly dimensions: number;

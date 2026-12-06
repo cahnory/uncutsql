@@ -2,7 +2,9 @@
 // and the dependents of the units they drop.
 import { Effect } from "effect";
 
+import { sortExtractOmissions } from "@uncutsql/core";
 import type { DatabaseSchema, ExtractOmission } from "@uncutsql/core";
+import { compareCodePoints } from "@uncutsql/core/utils";
 
 import type { PostgresSession } from "./connection.ts";
 import type { PostgresExecutionError } from "./error.ts";
@@ -14,24 +16,6 @@ export interface UnitDependency {
   readonly dependent: string;
   readonly referenced: string;
 }
-
-const categoryOrder = { dependent: 2, unmanaged: 1, unsupported: 0 } as const;
-
-const byCodePoint = (left: string, right: string): number => {
-  const a = Array.from(left, (character) => character.codePointAt(0)!);
-  const b = Array.from(right, (character) => character.codePointAt(0)!);
-  const index = a.findIndex((point, position) => point !== b[position]);
-  return index < 0 ? a.length - b.length : b[index] === undefined ? 1 : a[index]! - b[index]!;
-};
-
-/** By category (unsupported, unmanaged, dependent), then by name in code-point order. */
-export const sortOmissions = (omitted: readonly ExtractOmission[]): readonly ExtractOmission[] =>
-  omitted.toSorted(
-    (left, right) =>
-      categoryOrder[left.category] - categoryOrder[right.category] ||
-      byCodePoint(left.name, right.name) ||
-      byCodePoint(left.kind, right.kind),
-  );
 
 export const omissionOfRefusal = ({ category, kind, name, suffix }: Refusal): ExtractOmission => ({
   category,
@@ -60,7 +44,8 @@ export const dependentUnits = (
     items: readonly A[],
   ) =>
     items.toSorted(
-      (left, right) => byCodePoint(left.name, right.name) || byCodePoint(left.kind, right.kind),
+      (left, right) =>
+        compareCodePoints(left.name, right.name) || compareCodePoints(left.kind, right.kind),
     );
   const dropped = new Set(refusals.flatMap(({ unit }) => (unit === undefined ? [] : [unit])));
   const found = new Map<string, ExtractOmission>();
@@ -209,7 +194,7 @@ export const omitDependents = (
     const dependents = dependentUnits(inspection.refusals, inspection.units, dependencies);
     return {
       model: omitUnits(inspection, new Set(dependents.keys())),
-      omitted: sortOmissions([
+      omitted: sortExtractOmissions([
         ...inspection.refusals.map(omissionOfRefusal),
         ...dependents.values(),
       ]),

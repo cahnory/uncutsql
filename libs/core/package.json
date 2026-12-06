@@ -16,6 +16,7 @@
   "types": "./dist/index.d.cts",
   "exports": {
     ".": "./src/index.ts",
+    "./utils": "./src/utils.ts",
     "./package.json": "./package.json"
   },
   "publishConfig": {
@@ -23,6 +24,10 @@
       ".": {
         "import": "./dist/index.js",
         "require": "./dist/index.cjs"
+      },
+      "./utils": {
+        "import": "./dist/utils.js",
+        "require": "./dist/utils.cjs"
       },
       "./package.json": "./package.json"
     },

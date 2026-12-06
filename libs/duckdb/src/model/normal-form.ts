@@ -4,6 +4,7 @@
 import { Effect } from "effect";
 
 import type { Constraint, DatabaseSchema, SchemaValue } from "@uncutsql/core";
+import { compareCodePoints } from "@uncutsql/core/utils";
 
 /** A text of a value that does not depend on the order of its object fields. */
 const text = (value: SchemaValue): string => {
@@ -15,18 +16,15 @@ const text = (value: SchemaValue): string => {
   }
   const record = value as Readonly<Record<string, SchemaValue>>;
   return `{${Object.keys(record)
-    .toSorted()
+    .toSorted(compareCodePoints)
     .map((key) => `${JSON.stringify(key)}:${text(record[key]!)}`)
     .join(",")}}`;
 };
 
 const sortKey = (item: Constraint): string => `${item.kind}${text(item.properties)}`;
 
-const byConstraint = (left: Constraint, right: Constraint): number => {
-  const a = sortKey(left);
-  const b = sortKey(right);
-  return a < b ? -1 : a > b ? 1 : 0;
-};
+const byConstraint = (left: Constraint, right: Constraint): number =>
+  compareCodePoints(sortKey(left), sortKey(right));
 
 /** Sorts the constraints of each table. Everything else the engine stores is kept. */
 export const normalizeSchema = (model: DatabaseSchema): Effect.Effect<DatabaseSchema> =>

@@ -26,6 +26,7 @@ import type {
 } from "./diff.ts";
 import { schemaValueEqual, tableKey } from "./model.ts";
 import type { DatabaseSchema, SchemaValue, TableIdentity } from "./model.ts";
+import { isRecord } from "./values.ts";
 
 interface DecisionQuestion {
   /** Added names, column keys or enum labels, not guesses: none is selected automatically. */
@@ -79,8 +80,6 @@ export class MigrationDecisionError extends Data.TaggedError("MigrationDecisionE
   readonly pending: MigrationDecisions;
 }> {}
 const equal = (a: unknown, b: unknown) => schemaValueEqual(a as SchemaValue, b as SchemaValue);
-const record = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === "object" && !Array.isArray(value);
 const isJson = Schema.is(Schema.Json);
 const idFor = (table: TableIdentity, column?: string) =>
   JSON.stringify([tableKey(table), column ?? null]);
@@ -379,7 +378,7 @@ const readAnswers = (
     const answers = new Map<string, MigrationDecision>();
     const targets = new Set<string>();
     for (const input of inputs) {
-      if (!record(input) || typeof input.id !== "string") {
+      if (!isRecord(input) || typeof input.id !== "string") {
         return yield* fail("Each decision needs its original id.");
       }
       const question = expected.get(input.id);
@@ -402,14 +401,14 @@ const readAnswers = (
       const resolution = input.resolution;
       if (
         allowPending &&
-        record(resolution) &&
+        isRecord(resolution) &&
         resolution.action === "pending" &&
         Object.keys(resolution).length === 1
       ) {
         answers.set(input.id, question);
         continue;
       }
-      if (!record(resolution) || resolution.action === "pending") {
+      if (!isRecord(resolution) || resolution.action === "pending") {
         return yield* fail(`Unresolved decision: ${question.question}`);
       }
       if ("kind" in question) {
@@ -427,7 +426,7 @@ const readAnswers = (
         if (
           question.kind === "type_change_failure" &&
           Object.keys(resolution).length === 1 &&
-          record(fallback) &&
+          isRecord(fallback) &&
           Object.keys(fallback).length === 1 &&
           isJson(fallback.literal)
         ) {
@@ -544,7 +543,7 @@ const pairColumns = (diff: DatabaseDiff, resolutionFor: (id: string) => unknown)
         continue;
       }
       const resolution = resolutionFor(columnId(change, item.column.key));
-      if (!record(resolution) || resolution.action !== "rename") {
+      if (!isRecord(resolution) || resolution.action !== "rename") {
         continue;
       }
       const target = change.changes.find(
@@ -655,7 +654,7 @@ const readEnumAnswers = (
   const expected = new Set(enums.map((item) => item.id));
   const supplied = inputs.filter(
     (input): input is { id: string } =>
-      record(input) && typeof input.id === "string" && expected.has(input.id),
+      isRecord(input) && typeof input.id === "string" && expected.has(input.id),
   );
   const ids = new Set(supplied.map((input) => input.id));
   return readAnswers(
@@ -678,7 +677,7 @@ const reviewAnswers = (
   Effect.gen(function* () {
     const rootIds = new Set(pending.decisions.map((item) => item.id));
     const roots = inputs.filter(
-      (input) => record(input) && typeof input.id === "string" && rootIds.has(input.id),
+      (input) => isRecord(input) && typeof input.id === "string" && rootIds.has(input.id),
     );
     const rootAnswers = yield* readAnswers(pending, roots, merging);
     const expanded = expandRenames(diff, rootAnswers);
@@ -686,7 +685,7 @@ const reviewAnswers = (
     // these choices and rejects conflicting pairings before the paired diff is returned.
     const resolutions = new Map(
       inputs.flatMap((input) =>
-        record(input) && typeof input.id === "string"
+        isRecord(input) && typeof input.id === "string"
           ? [[input.id, input.resolution] as const]
           : [],
       ),
@@ -712,7 +711,7 @@ const reviewAnswers = (
     const current = inputs.filter(
       (input) =>
         !merging ||
-        !record(input) ||
+        !isRecord(input) ||
         typeof input.id !== "string" ||
         expected.has(input.id) ||
         !(
@@ -720,7 +719,7 @@ const reviewAnswers = (
           (typeChange && issuedForTypeChangePairing(pending, input, deferred, typeChange))
         ),
     );
-    const ids = new Set(current.flatMap((input) => (record(input) ? [input.id] : [])));
+    const ids = new Set(current.flatMap((input) => (isRecord(input) ? [input.id] : [])));
     const missing = nested.filter((item) => !ids.has(item.id));
     if (!merging && missing.length) {
       const required = missing.some((item) => "enum" in item)
@@ -826,7 +825,7 @@ export function mergeMigrationDecisions(
   typeChange?: TypeChangeSupport,
 ): Effect.Effect<MigrationDecisions, MigrationDecisionError | SchemaDiffError | SchemaModelError> {
   return Effect.gen(function* () {
-    if (!record(previous) || previous.version !== 1 || !Array.isArray(previous.decisions)) {
+    if (!isRecord(previous) || previous.version !== 1 || !Array.isArray(previous.decisions)) {
       return yield* Effect.fail(
         new MigrationDecisionError({
           message: "Expected a version 1 migration decision document.",
@@ -950,7 +949,7 @@ export const resolveMigrationDecisions = (
       }
       return { decisions: pending, diff };
     }
-    if (!record(supplied) || supplied.version !== 1 || !Array.isArray(supplied.decisions)) {
+    if (!isRecord(supplied) || supplied.version !== 1 || !Array.isArray(supplied.decisions)) {
       return yield* fail("Expected a version 1 migration decision document.");
     }
     if (!equal(supplied.before, before) || !equal(supplied.after, after)) {

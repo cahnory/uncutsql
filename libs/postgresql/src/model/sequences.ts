@@ -2,6 +2,7 @@ import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
 import type { DatabaseSequence, SchemaValue } from "@uncutsql/core";
+import { isRecord, lowercaseAscii } from "@uncutsql/core/utils";
 
 import type { AlterSequenceOptions, AlterSequenceOwner } from "../codecs/alter-sequence.ts";
 import type {
@@ -12,7 +13,6 @@ import type {
 import type { SequenceOption } from "../codecs/create-table/types.ts";
 import type { Expression } from "../codecs/expression/types.ts";
 import { isUserTypeName, regclassName } from "../codecs/type-name.ts";
-import { lowercaseAscii } from "../lexer/characters.ts";
 import { defaultNamespace } from "./identity.ts";
 
 /*
@@ -355,9 +355,6 @@ export type NextvalDefault =
       readonly kind: "sequence";
       readonly sequence: { readonly name: string; readonly schema: string };
     };
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** The sequence functions, in `public` or `pg_catalog` terms. */
 const sequenceFunctions: readonly string[] = ["nextval", "currval", "lastval", "setval"];

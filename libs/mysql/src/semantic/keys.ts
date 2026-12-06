@@ -9,6 +9,7 @@ import type {
   SemanticKey,
   TableIdentity,
 } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
 import { relationIdentity } from "../model/identity.ts";
 
@@ -42,9 +43,6 @@ export interface TableKeysResolution {
   /** One entry per structural table, in the model's order. */
   readonly tables: readonly ResolvedTableKeys[];
 }
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const names = (value: SchemaValue | undefined): readonly string[] | undefined =>
   Array.isArray(value) && value.length > 0 && value.every((item) => typeof item === "string")

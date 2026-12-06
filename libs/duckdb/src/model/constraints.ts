@@ -2,6 +2,7 @@ import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
 import type { Constraint, SchemaValue } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
 import type { ColumnAttribute, TableConstraint } from "../codecs/create-table/types.ts";
 import type { Expression } from "../codecs/expression/types.ts";
@@ -100,9 +101,6 @@ export const foreignKeyModel = (
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
 
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
 /** The properties each kind holds, exactly. Anything else is refused rather than dropped. */
 const columnKinds: Readonly<Record<string, readonly string[]>> = {
   Default: ["expression"],
@@ -148,7 +146,8 @@ const checkedProperties = (
   return Effect.succeed({ kind, properties });
 };
 
-const stringList = (value: SchemaValue | undefined): readonly string[] | undefined =>
+/** The strings of a list that has at least one item and only strings, or `undefined`. */
+const nonEmptyStringList = (value: SchemaValue | undefined): readonly string[] | undefined =>
   Array.isArray(value) && value.length > 0 && value.every((item) => typeof item === "string")
     ? (value as readonly string[])
     : undefined;
@@ -213,7 +212,7 @@ export const tableConstraintSyntax = (
       owner: string,
     ) =>
       Effect.gen(function* () {
-        const keys = stringList(value);
+        const keys = nonEmptyStringList(value);
         if (keys === undefined) {
           return yield* refuse(`${kind} constraint of ${owner} has malformed column keys`);
         }

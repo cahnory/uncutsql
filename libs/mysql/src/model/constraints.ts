@@ -2,6 +2,7 @@ import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
 import type { Constraint, DatabaseIndex, SchemaValue } from "@uncutsql/core";
+import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
 
 import type {
   CheckElement,
@@ -171,9 +172,6 @@ export const expressionColumns = (value: unknown): ReadonlySet<string> => {
 // confined to this boundary: `fromDatabaseSchema` encodes, reparses and remaps every result.
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
-
-const isRecord = (item: unknown): item is Readonly<Record<string, unknown>> =>
-  typeof item === "object" && item !== null && !Array.isArray(item);
 
 const isNow = (item: unknown): item is number =>
   typeof item === "number" && Number.isSafeInteger(item) && item >= 0 && item <= 6;
@@ -378,7 +376,7 @@ export const indexSyntax = (
       if (!isRecord(options)) {
         return yield* refuse(`${label} has malformed options`);
       }
-      for (const option of Object.keys(options).sort()) {
+      for (const option of Object.keys(options).sort(compareCodePoints)) {
         if (option === usingOption && indexTypes.length > 0) {
           const type = options[option];
           if (!indexTypes.includes(type as IndexType)) {

@@ -21,6 +21,7 @@ import type {
   SchemaValue,
   TableIdentity,
 } from "@uncutsql/core";
+import { compareCodePoints } from "@uncutsql/core/utils";
 
 import type { AlterTable } from "./codecs/alter-table.ts";
 import type { CreateDatabase } from "./codecs/create-database.ts";
@@ -911,7 +912,7 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
     (schema.views ?? [])
       // ADR 0020: an absent view options map and `{}` are the same value.
       .map(({ options, ...view }) => [tableKey(view.identity), view] as const)
-      .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)) as unknown as SchemaValue;
+      .toSorted(([a], [b]) => compareCodePoints(a, b)) as unknown as SchemaValue;
   return (
     schemaValueEqual(
       (model.namespaces ?? []) as unknown as SchemaValue,

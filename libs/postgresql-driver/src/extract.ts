@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 
 import { Effect } from "effect";
 
-import { functionKey, tableKey, triggerKey } from "@uncutsql/core";
+import { functionKey, sortExtractOmissions, tableKey, triggerKey } from "@uncutsql/core";
 import type {
   DatabaseExternals,
   DatabaseFunction,
@@ -14,6 +14,7 @@ import type {
   ExtractOptions,
   ExtractResult,
 } from "@uncutsql/core";
+import { compareCodePoints } from "@uncutsql/core/utils";
 import {
   canonicalDatabaseSchema,
   dialect,
@@ -34,7 +35,7 @@ import {
   userNamespace,
 } from "./inspect.ts";
 import type { ExtractInspection, Refusal } from "./inspect.ts";
-import { omitDependents, omitUnits, sortOmissions } from "./omissions.ts";
+import { omitDependents, omitUnits } from "./omissions.ts";
 import { inspectExternalReferences } from "./references.ts";
 
 const defaultScope = ["public"];
@@ -198,7 +199,7 @@ export const checkReadBack = (
       const entries = [...new Set([...wanted.keys(), ...actual.keys()])]
         .filter((key) => !isDeepStrictEqual(actual.get(key)?.object, wanted.get(key)?.object))
         .map((key) => (wanted.get(key) ?? actual.get(key))!.label)
-        .toSorted();
+        .toSorted(compareCodePoints);
       return entries.length ? fail(differs(entries.join(", "))) : Effect.void;
     }),
   );
@@ -248,5 +249,9 @@ export const extractSchema = (
       ),
     );
     yield* checkReadBack(parts, expected, external.externals);
-    return { notes, omitted: sortOmissions([...managed.omitted, ...external.omitted]), parts };
+    return {
+      notes,
+      omitted: sortExtractOmissions([...managed.omitted, ...external.omitted]),
+      parts,
+    };
   });

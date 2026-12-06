@@ -17,6 +17,7 @@ import type {
   SchemaDiffError,
   SchemaValue,
 } from "@uncutsql/core";
+import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
 
 import { withoutSubqueries } from "./codecs/expression/postgresql-members.ts";
 import type { Expression } from "./codecs/expression/types.ts";
@@ -97,9 +98,6 @@ export interface RestoredDefinitions {
 type Properties = { [key: string]: SchemaValue };
 
 const value = (item: unknown): SchemaValue => item as SchemaValue;
-
-const isRecord = (item: unknown): item is Readonly<Record<string, unknown>> =>
-  typeof item === "object" && item !== null && !Array.isArray(item);
 
 const unsupportedSyntax = /^Expected supported syntax \((.*)\) at \d+:\d+, found /s;
 
@@ -470,20 +468,13 @@ type Category =
   | "5-functions"
   | "7-views";
 
-const byCodePoint = (left: string, right: string): number => {
-  const a = Array.from(left, (character) => character.codePointAt(0)!);
-  const b = Array.from(right, (character) => character.codePointAt(0)!);
-  const index = a.findIndex((point, position) => point !== b[position]);
-  return index < 0 ? a.length - b.length : b[index] === undefined ? 1 : a[index]! - b[index]!;
-};
-
 const byPath = (left: readonly string[], right: readonly string[]): number => {
   const index = left.findIndex((segment, position) => segment !== right[position]);
   return index < 0
     ? left.length - right.length
     : right[index] === undefined
       ? 1
-      : byCodePoint(left[index]!, right[index]!);
+      : compareCodePoints(left[index]!, right[index]!);
 };
 
 const schemaDocument = document(schema, trivia);

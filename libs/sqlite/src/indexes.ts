@@ -2,6 +2,7 @@ import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
 import type { DatabaseIndex, DatabaseSchema } from "@uncutsql/core";
+import { compareCodePoints } from "@uncutsql/core/utils";
 
 import { createIndex } from "./codecs/create-index.ts";
 import type { CreateIndex } from "./codecs/create-index.ts";
@@ -40,7 +41,7 @@ export const indexesFromDatabaseSchema = (
         ) {
           return yield* Effect.fail(new EncodeError({ message: "Invalid SQLite index identity" }));
         }
-        const [option] = Object.keys(index.options ?? {}).sort();
+        const [option] = Object.keys(index.options ?? {}).sort(compareCodePoints);
         if (option !== undefined) {
           return yield* Effect.fail(
             new EncodeError({

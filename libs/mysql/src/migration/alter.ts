@@ -11,6 +11,7 @@ import type {
   TableAlteration,
   TableIdentity,
 } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
 import type {
   ColumnAttribute,
@@ -46,9 +47,6 @@ import type { LoweringRules } from "./profile.ts";
  */
 
 type Properties = { readonly [key: string]: SchemaValue };
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 // ---------------------------------------------------------------------------
 // One ALTER TABLE per table and phase.

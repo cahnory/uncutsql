@@ -2,8 +2,9 @@ import { Effect } from "effect";
 
 import { located, make, parseError, read } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
+import { lowercaseAscii, uppercaseAscii } from "@uncutsql/core/utils";
 
-import { identifierPart, lowercaseAscii, uppercaseAscii } from "../lexer/characters.ts";
+import { identifierPart } from "../lexer/characters.ts";
 import { nameToken } from "../lexer/identifier.ts";
 import { copyLexicon, postgresLexicon, quotedOnEncode } from "../lexer/lexicon.ts";
 import type { PostgresLexicon } from "../lexer/lexicon.ts";

@@ -4,6 +4,7 @@ import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
 import type { DatabaseExtension, DatabaseSchema } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
 import type { CreateExtension } from "../../codecs/create-extension.ts";
 import type { DeclareExternalExtension } from "../../codecs/declare-external.ts";
@@ -122,9 +123,6 @@ export const orderExtensions = (
 };
 
 // From the model back to the AST.
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const isExtensionList = (value: unknown): boolean =>
   value === undefined ||

@@ -2,8 +2,9 @@ import { Effect } from "effect";
 
 import { located, make, parseError, read } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
+import { lowercaseAscii, uppercaseAscii } from "@uncutsql/core/utils";
 
-import { isWordCharacter, lowercaseAscii, uppercaseAscii } from "../lexer/characters.ts";
+import { isWordCharacter } from "../lexer/characters.ts";
 import { nameToken, unquotedNameProblem } from "../lexer/identifier.ts";
 import { copyLexicon, duckdbLexicon, quotedOnEncode } from "../lexer/lexicon.ts";
 import type { DuckdbLexicon } from "../lexer/lexicon.ts";

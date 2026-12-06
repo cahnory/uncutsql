@@ -2,6 +2,7 @@ import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
 import type { DatabaseNamespace } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
 import type { CreateDatabase, DatabaseOption } from "../codecs/create-database.ts";
 import { mysqlCharsetRules } from "./charsets.ts";
@@ -9,9 +10,6 @@ import type { CharsetRules } from "./charsets.ts";
 import { optionsPair } from "./tables.ts";
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /**
  * The `CREATE DATABASE` of a namespace, with both `CHARACTER SET` and `COLLATE` when the model

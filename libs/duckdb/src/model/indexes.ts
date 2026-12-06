@@ -2,6 +2,7 @@ import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
 import type { DatabaseIndex, DatabaseTable, SchemaValue } from "@uncutsql/core";
+import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
 
 import type { CreateIndex, IndexTerm } from "../codecs/create-index.ts";
 import { expressionModel } from "./constraints.ts";
@@ -48,9 +49,6 @@ export const termColumns = (index: DatabaseIndex): readonly string[] =>
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
 
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
 const hasExactly = (value: Readonly<Record<string, unknown>>, key: string): boolean =>
   Object.keys(value).length === 1 && Object.hasOwn(value, key);
 
@@ -90,7 +88,7 @@ export const indexSyntax = (
         if (!isRecord(options)) {
           return yield* refuse(`Index ${name} of ${label} has malformed options`);
         }
-        const [option] = Object.keys(options).sort();
+        const [option] = Object.keys(options).sort(compareCodePoints);
         if (option !== undefined) {
           return yield* refuse(
             `Index ${name} of ${label} has option ${option}, which DuckDB cannot write`,

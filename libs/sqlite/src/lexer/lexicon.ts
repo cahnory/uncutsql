@@ -1,4 +1,5 @@
-import { uppercaseAscii } from "./characters.ts";
+import { uppercaseAscii } from "@uncutsql/core/utils";
+
 import { frozen } from "./frozen.ts";
 import { contextualNameKeywords, keywords } from "./keywords.ts";
 

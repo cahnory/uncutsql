@@ -10,6 +10,7 @@ import type {
   SchemaValue,
   TableIdentity,
 } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
 import type {
   CreateTrigger,
@@ -31,9 +32,6 @@ import { defaultNamespace, maxNameBytes, nameTooLong, relationIdentity } from ".
  */
 
 type Record_ = Readonly<Record<string, unknown>>;
-
-const isRecord = (value: unknown): value is Record_ =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const eventOrder = ["insert", "delete", "update", "truncate"] as const;
 

@@ -2,6 +2,7 @@ import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
 import type { DatabaseIndex, SchemaValue } from "@uncutsql/core";
+import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
 
 import { indexMethods, isIndexMethod } from "../codecs/create-index.ts";
 import type { CreateIndex, IndexMethod, IndexTerm } from "../codecs/create-index.ts";
@@ -197,9 +198,6 @@ export const indexModel = (statement: CreateIndex, columnTypes: ColumnTypes): Da
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
 
-const isRecord = (item: unknown): item is Readonly<Record<string, unknown>> =>
-  typeof item === "object" && item !== null && !Array.isArray(item);
-
 const termKeys = new Set(["collation", "expression", "nulls", "opclass", "opclassSchema", "order"]);
 
 /** Whether a model class (`opclass`, `opclassSchema`) is one an index of `method` can hold. */
@@ -287,7 +285,7 @@ export const indexSyntax = (
         .filter(
           (key) => key !== methodOption && key !== includeOption && key !== concurrentlyOption,
         )
-        .sort();
+        .sort(compareCodePoints);
       if (option !== undefined) {
         return yield* refuse(
           `Index ${index.name} of ${schema}.${table} has option ${option}, which PostgreSQL cannot write`,

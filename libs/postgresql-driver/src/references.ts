@@ -2,7 +2,7 @@
 // scope that the kept managed units reference, read from the catalog.
 import { Effect } from "effect";
 
-import { functionKey, tableKey } from "@uncutsql/core";
+import { functionKey, sortExtractOmissions, tableKey } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseColumn,
@@ -33,13 +33,7 @@ import {
   unitAddress,
 } from "./inspect.ts";
 import type { Refusal } from "./inspect.ts";
-import {
-  dependentUnits,
-  omissionOfRefusal,
-  readDependencies,
-  sortOmissions,
-  unitAddresses,
-} from "./omissions.ts";
+import { dependentUnits, omissionOfRefusal, readDependencies, unitAddresses } from "./omissions.ts";
 import type { UnitDependency } from "./omissions.ts";
 
 export interface ExternalReferences {
@@ -660,7 +654,7 @@ export const inspectExternalReferences = (
     const kept = new Set([...catalog.units.keys()].filter((unit) => !dependents.has(unit)));
     return {
       externals: declarations(catalog, resolved, kept),
-      omitted: sortOmissions([
+      omitted: sortExtractOmissions([
         ...[...refusals.values()].map(omissionOfRefusal),
         ...dependents.values(),
       ]),

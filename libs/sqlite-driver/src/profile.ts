@@ -3,6 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { Effect } from "effect";
 
 import type { DatabaseSchema } from "@uncutsql/core";
+import { lowercaseAscii } from "@uncutsql/core/utils";
 import { dialect as sqliteDialect } from "@uncutsql/sqlite";
 import type { Statement } from "@uncutsql/sqlite";
 
@@ -79,8 +80,7 @@ export const openConnection = <C extends SqliteConnection, Ast>(
 /** `sqlite_*` objects and the history table. */
 export const sqliteInternalObjects: SqliteProfile["internalObjects"] = (object, { historyName }) =>
   object.name.startsWith("sqlite_") ||
-  (object.type === "table" &&
-    object.name.replace(/[A-Z]/g, (letter) => letter.toLowerCase()) === historyName);
+  (object.type === "table" && lowercaseAscii(object.name) === historyName);
 
 export interface NodeSqliteConnection extends SqliteConnection {
   readonly database: DatabaseSync;

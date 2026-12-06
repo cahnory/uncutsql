@@ -1,6 +1,7 @@
 // The extension types of ADR 0026 Decision 3 in a statement: their resolution against the declared
 // extensions, and the model form of their names.
 import type { DatabaseExtension } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
 import { isBuiltinTypeName, isUserTypeName } from "../../codecs/type-name.ts";
 import { defaultNamespace } from "../identity.ts";
@@ -23,9 +24,6 @@ export interface ExtensionTypeProblem {
 }
 
 type Record_ = Readonly<Record<string, unknown>>;
-
-const isRecord = (value: unknown): value is Record_ =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** `name` as a statement writes it, for messages. */
 const written = (name: string): string =>

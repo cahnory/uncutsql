@@ -3,6 +3,8 @@ export * from "./diff.ts";
 export * from "./migration.ts";
 export { hashMigrationPair } from "./migration-checksum.ts";
 export { StatementEditError } from "./dialect.ts";
+export { statementEditor } from "./statement-edits.ts";
+export type { StatementEditing } from "./statement-edits.ts";
 export type {
   Dialect,
   ExternalUse,
@@ -29,7 +31,13 @@ export type {
   MigrationSource,
   ReplayOptions,
 } from "./executor.ts";
-export { continuesRun, formatExtractOmissions, migrationRun, nextMigration } from "./executor.ts";
+export {
+  continuesRun,
+  formatExtractOmissions,
+  migrationRun,
+  nextMigration,
+  sortExtractOmissions,
+} from "./executor.ts";
 
 export * from "./decisions.ts";
 export * from "./language-service.ts";

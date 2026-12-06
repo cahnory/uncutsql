@@ -3,6 +3,7 @@ import { Effect } from "effect";
 import { EncodeError } from "@uncutsql/codec";
 import { tableKey } from "@uncutsql/core";
 import type { DatabaseView, SchemaValue, TableIdentity } from "@uncutsql/core";
+import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
 
 import type { CreateView } from "../codecs/create-view.ts";
 import type { Expression } from "../codecs/expression/types.ts";
@@ -163,9 +164,6 @@ export const viewModel = (statement: CreateView, identity: TableIdentity): Datab
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
 
-const isRecord = (item: unknown): item is Readonly<Record<string, unknown>> =>
-  typeof item === "object" && item !== null && !Array.isArray(item);
-
 const viewKeys = new Set(["columns", "identity", "name", "options", "query"]);
 
 /**
@@ -198,7 +196,7 @@ export const viewSyntax = (
       if (!isRecord(options)) {
         return yield* refuse(`${label} has malformed options`);
       }
-      const [option] = Object.keys(options).sort();
+      const [option] = Object.keys(options).sort(compareCodePoints);
       if (option !== undefined) {
         // ADR 0020 Decision 6: an option DuckDB cannot write is refused, never dropped.
         return yield* refuse(`${label} has option ${option}, which DuckDB cannot write`);

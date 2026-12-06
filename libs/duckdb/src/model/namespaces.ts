@@ -2,15 +2,13 @@ import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
 import type { DatabaseNamespace } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
 import type { CreateSchema } from "../codecs/create-schema.ts";
 import { defaultNamespace, predefinedOption } from "./identity.ts";
 import { foldKey } from "./names.ts";
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /**
  * The `CREATE SCHEMA` statement of a namespace, or none for `main`. A catalog, an identity that

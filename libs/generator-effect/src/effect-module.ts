@@ -2,6 +2,7 @@ import ts from "typescript";
 
 import { CodegenError } from "@uncutsql/core";
 import type { CodegenDiagnostic } from "@uncutsql/core";
+import { compareCodePoints } from "@uncutsql/core/utils";
 import { addJsDocComment } from "@uncutsql/typescript";
 import type {
   TypeScriptApplicationSchema,
@@ -16,7 +17,6 @@ const { factory } = ts;
 /** Quote a value for a diagnostic message. */
 const quote = (text: string) =>
   JSON.stringify(text).replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029");
-const compare = (left: string, right: string) => (left < right ? -1 : left > right ? 1 : 0);
 type Operation = "select" | "insert" | "update";
 
 const fail = (code: string, message: string, subjects: CodegenDiagnostic["subjects"]): never => {
@@ -187,7 +187,7 @@ export function renderEffectModule(schema: TypeScriptApplicationSchema): string 
     return alias;
   };
   const definitions = new Map<string, { alias: string; value: TypeScriptValueType }>();
-  for (const type of [...schema.namedTypes].sort((a, b) => compare(a.id, b.id))) {
+  for (const type of [...schema.namedTypes].sort((a, b) => compareCodePoints(a.id, b.id))) {
     if (definitions.has(type.id)) {
       fail("effect-duplicate-type", `Duplicate named type ${quote(type.id)}.`, []);
     }
@@ -289,7 +289,7 @@ export function renderEffectModule(schema: TypeScriptApplicationSchema): string 
   const keys = new Set<string>();
   const tables = schema.relations
     .filter((table) => table.status === "mapped")
-    .sort((a, b) => compare(a.propertyName, b.propertyName));
+    .sort((a, b) => compareCodePoints(a.propertyName, b.propertyName));
   for (const table of tables) {
     if (keys.has(table.propertyName)) {
       fail("effect-duplicate-table", `Duplicate table property ${quote(table.propertyName)}.`, [
@@ -297,7 +297,9 @@ export function renderEffectModule(schema: TypeScriptApplicationSchema): string 
       ]);
     }
     keys.add(table.propertyName);
-    const columns = [...table.columns].sort((a, b) => compare(a.propertyName, b.propertyName));
+    const columns = [...table.columns].sort((a, b) =>
+      compareCodePoints(a.propertyName, b.propertyName),
+    );
     const names = new Set<string>();
     for (const column of columns) {
       if (names.has(column.propertyName)) {

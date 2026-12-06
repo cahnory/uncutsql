@@ -11,6 +11,7 @@ import type {
   SemanticKey,
   SemanticValueDomain,
 } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
 import { fromDataType, toDataType } from "../model/data-type.ts";
 import type { DataType } from "../model/data-type.ts";
@@ -91,9 +92,6 @@ const nonNullValueFunctions: readonly string[] = [
 ];
 
 type Node = { readonly _tag: string; readonly [key: string]: unknown };
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const node = (value: unknown): Node | undefined =>
   isRecord(value) && typeof value["_tag"] === "string" ? (value as Node) : undefined;

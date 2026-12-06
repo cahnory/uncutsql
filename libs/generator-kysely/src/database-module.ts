@@ -2,7 +2,8 @@ import ts from "typescript";
 
 import { CodegenError } from "@uncutsql/core";
 import type { CodegenDiagnostic } from "@uncutsql/core";
-import { addJsDocComment, allocateAlias, compare, quote } from "@uncutsql/typescript";
+import { compareCodePoints } from "@uncutsql/core/utils";
+import { addJsDocComment, allocateAlias, quote } from "@uncutsql/typescript";
 import type { TypeScriptApplicationSchema } from "@uncutsql/typescript";
 
 import { renderColumnTypes } from "./column-types.ts";
@@ -22,7 +23,7 @@ const invalidKey = (
   });
 
 const byProperty = (a: { propertyName: string }, b: { propertyName: string }) =>
-  compare(a.propertyName, b.propertyName);
+  compareCodePoints(a.propertyName, b.propertyName);
 
 /** Render the mapped tables of one application schema into a type-only module. */
 export const renderDatabaseModule = (schema: TypeScriptApplicationSchema): string => {

@@ -1,5 +1,6 @@
 import { tableKey } from "@uncutsql/core";
 import type { Constraint, DatabaseSchema, DatabaseTable, TableIdentity } from "@uncutsql/core";
+import { isRecord, stringList } from "@uncutsql/core/utils";
 
 import { collateKind } from "../model/constraints.ts";
 import { defaultNamespace, maxNameBytes } from "../model/identity.ts";
@@ -96,9 +97,6 @@ export const identitySequenceName = (table: string, column: string): string =>
 /** The sequence a serial column owns (ADR 0022 Decision 3): named as an identity column's. */
 export const serialSequenceName = identitySequenceName;
 
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
 /** The distinct column names an expression reads, in first-read order. */
 export const expressionColumns = (expression: unknown): readonly string[] => {
   const columns = new Set<string>();
@@ -132,9 +130,6 @@ export interface ResolvedConstraintName {
   readonly kind: ConstraintNameKind;
   readonly name: string;
 }
-
-const stringList = (value: unknown): readonly string[] =>
-  Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 
 const ownName = (item: Constraint): string | undefined => {
   const name = item.properties["name"];

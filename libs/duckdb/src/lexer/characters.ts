@@ -27,11 +27,3 @@ export const isNonAscii = (char: string | undefined): boolean =>
  */
 export const isWordCharacter = (char: string | undefined): boolean =>
   isBareIdentifierPart(char) || char === "$" || isNonAscii(char);
-
-/** Folds ASCII letters to lower case and leaves every other character unchanged. */
-export const lowercaseAscii = (text: string): string =>
-  text.replace(/[A-Z]/g, (char) => char.toLowerCase());
-
-/** Folds ASCII letters to upper case and leaves every other character unchanged. */
-export const uppercaseAscii = (text: string): string =>
-  text.replace(/[a-z]/g, (char) => char.toUpperCase());

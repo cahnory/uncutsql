@@ -1,3 +1,5 @@
+import { isRecord } from "@uncutsql/core/utils";
+
 // The references that SQLite's table rename rewrites (ADR 0036, H4). Like `references.ts`, the
 // walk reads shapes more than tags, so the expression forms of a derived grammar are covered.
 import type { CreateIndex } from "./codecs/create-index.ts";
@@ -29,8 +31,6 @@ interface Scope {
 
 const empty: Scope = { bindings: new Map(), ctes: new Set() };
 
-const isNode = (value: unknown): value is Node => typeof value === "object" && value !== null;
-
 const isName = (rename: TableRename, name: unknown): boolean =>
   typeof name === "string" && foldIdentifier(name) === rename.from;
 
@@ -58,7 +58,7 @@ const bind = (
     }
     return;
   }
-  if (!isNode(from)) {
+  if (!isRecord(from)) {
     return;
   }
   const joins = from["joins"];
@@ -74,7 +74,7 @@ const bind = (
   const table = from["table"];
   if (typeof alias === "string") {
     bindings.set(foldIdentifier(alias), false);
-  } else if (isNode(table) && typeof table["name"] === "string") {
+  } else if (isRecord(table) && typeof table["name"] === "string") {
     bindings.set(
       foldIdentifier(table["name"]),
       from["arguments"] === undefined && isTable(rename, table, ctes),
@@ -107,7 +107,7 @@ const walk = (rename: TableRename, value: unknown, outer: Scope): unknown => {
   if (Array.isArray(value)) {
     return value.map((item) => walk(rename, item, outer));
   }
-  if (!isNode(value)) {
+  if (!isRecord(value)) {
     return value;
   }
   let scope = outer;
@@ -146,7 +146,7 @@ const walk = (rename: TableRename, value: unknown, outer: Scope): unknown => {
     result[key] = walk(rename, item, inner);
   }
   const table = value["table"];
-  if (isNode(table) && value["arguments"] === undefined && isTable(rename, table, scope.ctes)) {
+  if (isRecord(table) && value["arguments"] === undefined && isTable(rename, table, scope.ctes)) {
     result["table"] = { ...table, name: rename.to };
   }
   if (value["_tag"] === "TableStarColumn" && isName(rename, table)) {

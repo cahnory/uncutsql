@@ -12,6 +12,7 @@ import type {
   DatabaseTable,
   SchemaValue,
 } from "@uncutsql/core";
+import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
 
 import type { CreateFunction } from "../codecs/create-function.ts";
 import type {
@@ -40,9 +41,6 @@ export interface ExternalProblem {
   readonly column?: string;
   readonly message: string;
 }
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const longNames = (
   label: string,
@@ -284,9 +282,6 @@ const functionDeclaration = (
     };
   });
 
-const byCodePoint = (left: string, right: string): number =>
-  left < right ? -1 : left > right ? 1 : 0;
-
 /**
  * The externals in canonical order: enums, tables, then functions, each by key and with keys
  * ordered.
@@ -300,10 +295,10 @@ export const orderExternals = (
 } => ({
   enums: orderEnums(externals?.enums ?? []),
   functions: (externals?.functions ?? []).toSorted((left, right) =>
-    byCodePoint(functionKey(left), functionKey(right)),
+    compareCodePoints(functionKey(left), functionKey(right)),
   ),
   tables: (externals?.tables ?? [])
-    .toSorted((left, right) => byCodePoint(tableKey(left.identity), tableKey(right.identity)))
+    .toSorted((left, right) => compareCodePoints(tableKey(left.identity), tableKey(right.identity)))
     .map((table) =>
       Array.isArray(table.constraints)
         ? { ...table, constraints: primaryKeyFirst(table.constraints) }

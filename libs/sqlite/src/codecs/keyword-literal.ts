@@ -2,8 +2,9 @@ import { Effect } from "effect";
 
 import { EncodeError, located, make, parseError, read } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
+import { uppercaseAscii } from "@uncutsql/core/utils";
 
-import { identifierPart, uppercaseAscii } from "../lexer/characters.ts";
+import { identifierPart } from "../lexer/characters.ts";
 import { lexeme } from "../operators/lexeme.ts";
 
 const values = ["CURRENT_TIME", "CURRENT_DATE", "CURRENT_TIMESTAMP", "TRUE", "FALSE"] as const;

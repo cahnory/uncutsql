@@ -1,3 +1,5 @@
+import { isRecord } from "@uncutsql/core/utils";
+
 import type { CreateTrigger } from "./codecs/create-trigger.ts";
 import type { CreateView } from "./codecs/create-view.ts";
 import type { CreateTable } from "./create-table.ts";
@@ -12,10 +14,6 @@ export interface NameReference {
   /** Folded; absent when the statement does not qualify the name. */
   readonly schema?: string;
 }
-
-type Node = Readonly<Record<string, unknown>>;
-
-const isNode = (value: unknown): value is Node => typeof value === "object" && value !== null;
 
 const reference = (kind: NameReference["kind"], name: string, schema?: unknown): NameReference => ({
   kind,
@@ -35,7 +33,7 @@ const walk = (value: unknown, local: ReadonlySet<string>, found: NameReference[]
     }
     return;
   }
-  if (!isNode(value)) {
+  if (!isRecord(value)) {
     return;
   }
   const clause = value["with"] as { readonly expressions: readonly { name: string }[] } | undefined;
@@ -43,12 +41,12 @@ const walk = (value: unknown, local: ReadonlySet<string>, found: NameReference[]
     ? new Set([...local, ...clause.expressions.map((item) => foldIdentifier(item.name))])
     : local;
   const target = value["table"];
-  if (isNode(target) && typeof target["name"] === "string" && value["arguments"] === undefined) {
+  if (isRecord(target) && typeof target["name"] === "string" && value["arguments"] === undefined) {
     const schema = target["schema"];
     if (schema !== undefined || !names.has(foldIdentifier(target["name"]))) {
       found.push(reference("relation", target["name"], schema));
       const hint = value["indexHint"];
-      if (isNode(hint) && typeof hint["name"] === "string") {
+      if (isRecord(hint) && typeof hint["name"] === "string") {
         found.push(reference("index", hint["name"], schema));
       }
     }

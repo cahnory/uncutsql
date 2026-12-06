@@ -9,6 +9,7 @@ import type {
   SchemaValue,
   TableIdentity,
 } from "@uncutsql/core";
+import { compareCodePoints } from "@uncutsql/core/utils";
 
 import type { CommentTarget } from "../codecs/comment.ts";
 import { defaultComment, functionComments } from "../model/comments.ts";
@@ -339,7 +340,7 @@ export const commentOperations = (phase: CommentPhase): readonly MigrationOperat
       ...Object.keys(previousViews.get(key)?.columnComments ?? {}),
     ]);
     for (const column of [...columns]
-      .sort()
+      .sort(compareCodePoints)
       .sort((left, right) => position(left) - position(right))) {
       writeView(
         slot("viewColumn", key, column),

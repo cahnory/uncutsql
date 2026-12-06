@@ -1,5 +1,6 @@
 import { schemaValueEqual, tableKey } from "@uncutsql/core";
 import type { DatabaseSchema, SchemaValue } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
 import type { SerialSpelling } from "../codecs/type-name.ts";
 import { serialSequenceName } from "../migration/names.ts";
@@ -25,9 +26,6 @@ export interface SerialColumns {
   /** The keys of the sequences a serial column owns: no `CREATE SEQUENCE` is written for them. */
   readonly sequences: ReadonlySet<string>;
 }
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** The columns of `model` whose model is exactly a serial expansion. */
 export const serialColumns = (model: DatabaseSchema): SerialColumns => {

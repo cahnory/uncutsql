@@ -22,6 +22,7 @@ import type {
   TableAlteration,
   TableIdentity,
 } from "@uncutsql/core";
+import { compareCodePoints, stringList } from "@uncutsql/core/utils";
 
 import type { IdentityColumnConstraint, SequenceOption } from "../codecs/create-table/types.ts";
 import type { Expression } from "../codecs/expression/types.ts";
@@ -850,9 +851,6 @@ const procedureDiagnostics = (procedure: MigrationProcedure): readonly Migration
 // ---------------------------------------------------------------------------
 // Surviving tables (ADR 0004 Decision 1, `RenameTable` and `AlterTable`).
 
-const stringList = (value: unknown): readonly string[] =>
-  Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
-
 const findKind = (column: DatabaseColumn, kind: string): Constraint | undefined =>
   (column.constraints ?? []).find((item) => item.kind === kind);
 
@@ -1282,7 +1280,7 @@ export const lowerMigration = (
     /** Primary and unique keys dropped from surviving tables, by after table and column set. */
     const droppedUniqueKeys = new Set<string>();
     const keyOf = (table: string, columns: readonly string[]) =>
-      JSON.stringify([table, columns.toSorted()]);
+      JSON.stringify([table, columns.toSorted(compareCodePoints)]);
     const keptForeignKeys: {
       /** The name after derived-name renames, which keys its `RenameConstraint`. */
       readonly current: string;

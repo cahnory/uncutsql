@@ -1,6 +1,7 @@
 // `ALTER EXTENSION … UPDATE TO` and `DROP EXTENSION` (ADR 0036 slice S5-5), and what uses an
 // extension: its types, functions, index access methods and operator classes (ADR 0026).
 import type { DatabaseExtension, DatabaseIndex, DatabaseTable } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
 import type { Expression } from "../codecs/expression/types.ts";
 import type { Refusal } from "./alterations.ts";
@@ -24,9 +25,6 @@ export interface ExtensionStructure extends TypeStructure {
 }
 
 type Node = Readonly<Record<string, unknown>>;
-
-const isNode = (value: unknown): value is Node =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** Why `name` is not a managed extension. */
 const notManaged = (state: ExtensionStructure, name: string): Refusal | undefined => {
@@ -71,7 +69,7 @@ interface Provision {
 
 /** Whether `value`, a model type or the type name of a cast, is a type of the extension. */
 const isTypeOf = ({ entry, schema }: Provision, value: unknown): boolean =>
-  isNode(value) &&
+  isRecord(value) &&
   value["kind"] !== "enum" &&
   value["userDefined"] !== true &&
   (value["schema"] ?? defaultNamespace) === schema &&
@@ -100,7 +98,7 @@ const occurs = (state: ExtensionStructure, provision: Provision, value: unknown)
   if (Array.isArray(value)) {
     return value.some((item) => occurs(state, provision, item));
   }
-  if (!isNode(value)) {
+  if (!isRecord(value)) {
     return false;
   }
   if (value["_tag"] === "FunctionCall" && isCallOf(state, provision, value)) {

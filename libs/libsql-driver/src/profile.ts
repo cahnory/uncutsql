@@ -2,6 +2,7 @@ import { statSync } from "node:fs";
 
 import Database from "libsql";
 
+import { lowercaseAscii } from "@uncutsql/core/utils";
 import { dialect } from "@uncutsql/libsql";
 import type { LibsqlStatement } from "@uncutsql/libsql";
 import { sqliteInternalObjects } from "@uncutsql/sqlite-driver";
@@ -40,8 +41,7 @@ export const libsqlInternalObjects: SqliteProfile["internalObjects"] = (object, 
   if (sqliteInternalObjects(object, context)) {
     return true;
   }
-  const fold = (name: string) => name.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
-  const name = fold(object.name);
+  const name = lowercaseAscii(object.name);
   if (object.type === "table" && name === "libsql_vector_meta_shadow") {
     return true;
   }
@@ -56,7 +56,7 @@ export const libsqlInternalObjects: SqliteProfile["internalObjects"] = (object, 
     context.objects.some(
       (candidate) =>
         candidate.type === "index" &&
-        fold(candidate.name) === owner &&
+        lowercaseAscii(candidate.name) === owner &&
         /\blibsql_vector_idx\b["`\]]?\s*\(/i.test(
           String((candidate as { sql?: unknown }).sql ?? ""),
         ),

@@ -5,8 +5,7 @@ import type {
   SemanticFact,
   SemanticValueDomain,
 } from "@uncutsql/core";
-
-import { uppercaseAscii } from "./lexer/characters.ts";
+import { uppercaseAscii } from "@uncutsql/core/utils";
 
 const known = <T>(value: T): SemanticFact<T> => ({ status: "known", value });
 const unknown = { status: "unknown" } as const;

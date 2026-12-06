@@ -3,6 +3,7 @@
 // scanning and the status mapping are pure; `validateEntry` needs a running server.
 import pg from "pg";
 
+import { compareCodePoints } from "@uncutsql/core/utils";
 import type { Cluster } from "@uncutsql/postgresql/native-testing";
 
 import { extractCheck, extractStage } from "./extract-stage.ts";
@@ -139,7 +140,7 @@ export const statementExtension = (statement: string): string | undefined => {
   return tokens[index]?.text;
 };
 
-const unique = (items: readonly string[]) => [...new Set(items)].sort();
+const unique = (items: readonly string[]) => [...new Set(items)].sort(compareCodePoints);
 
 /** The SQL statements and the count of skipped psql meta-commands of an entry, in file order. */
 export const entryStatements = (

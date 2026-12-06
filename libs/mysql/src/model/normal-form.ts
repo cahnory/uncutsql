@@ -2,12 +2,11 @@
 import { Effect } from "effect";
 
 import type { Constraint, DatabaseSchema, DatabaseTable } from "@uncutsql/core";
+import { compareCodePoints } from "@uncutsql/core/utils";
 
 import { constraintNames } from "./constraint-names.ts";
 import { supportIndexes } from "./indexes.ts";
 import type { ModelRules } from "./profile.ts";
-
-const byText = (left: string, right: string): number => (left < right ? -1 : left > right ? 1 : 0);
 
 // The primary key stays first, where a model read from SQL holds it: lowering refuses a model
 // that it cannot read back as given.
@@ -32,7 +31,7 @@ const normalTable = (rules: ModelRules, table: DatabaseTable): DatabaseTable => 
     constraints: [
       ...table.constraints.filter((item) => item.kind !== "Check" && item.kind !== "ForeignKey"),
       ...named,
-    ].toSorted((left, right) => byText(sortKey(left), sortKey(right))),
+    ].toSorted((left, right) => compareCodePoints(sortKey(left), sortKey(right))),
     ...(indexes.length ? { indexes } : {}),
   };
 };

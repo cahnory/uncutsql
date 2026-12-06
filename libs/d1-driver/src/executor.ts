@@ -19,6 +19,7 @@ import type {
   MigrationExecutor,
   MigrationSource,
 } from "@uncutsql/core";
+import { lowercaseAscii } from "@uncutsql/core/utils";
 import { schema, toDatabaseSchema } from "@uncutsql/sqlite";
 
 import { D1ExecutionError, describeCause } from "./error.ts";
@@ -65,7 +66,7 @@ interface LiveState {
 }
 
 const sameName = (name: unknown, expected: string) =>
-  typeof name === "string" && name.replace(/[A-Z]/g, (c) => c.toLowerCase()) === expected;
+  typeof name === "string" && lowercaseAscii(name) === expected;
 
 /** Decodes `sqlite_schema` rows into the model, with SQLite's grammar. */
 const decodeObjects = (objects: readonly Row[]) =>
@@ -579,7 +580,7 @@ export const makeExecutor = (open: OpenTarget): MigrationExecutor<D1ExecutionErr
           const groups = new Map<string, { name: string; statements: string[] }>();
           for (const object of state.objects) {
             const owner = String(object.tbl_name);
-            const key = owner.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+            const key = lowercaseAscii(owner);
             const group = groups.get(key) ?? { name: owner, statements: [] };
             group.statements.push(`${String(object.sql)};\n`);
             groups.set(key, group);
