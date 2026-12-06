@@ -1,5 +1,25 @@
 # @uncutsql/d1
 
+## 0.5.0
+
+### Minor Changes
+
+- d98b448: The language service's `analyze` returns the parse result as `ast`, so the editor parses each document once, and declared tables and columns carry a `subject`. Mapper hovers in the VS Code extension use both. Without them, the editor keeps its existing features and shows no mapper hovers.
+- b1de51e: **Breaking:** Apply reviewed type-change guards and fallback literals when rebuilding tables. Retyping a column that can hold BLOB values to TEXT affinity is refused.
+
+  Lowering reports `UnresolvedTypeChange` when a retype is missing a required answer. It reports `UnsupportedTypeChange` for a retype to TEXT affinity from a column that can hold BLOB values, including columns of non-STRICT tables.
+
+### Patch Changes
+
+- Updated dependencies [150aefd]
+- Updated dependencies [d98b448]
+- Updated dependencies [d98b448]
+- Updated dependencies [b1de51e]
+- Updated dependencies [b1de51e]
+  - @uncutsql/codec@0.3.0
+  - @uncutsql/core@0.9.0
+  - @uncutsql/sqlite@0.6.0
+
 ## 0.4.1
 
 ### Patch Changes

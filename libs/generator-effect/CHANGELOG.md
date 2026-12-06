@@ -1,5 +1,15 @@
 # @uncutsql/generator-effect
 
+## 0.3.3
+
+### Patch Changes
+
+- Updated dependencies [d98b448]
+- Updated dependencies [d98b448]
+- Updated dependencies [b1de51e]
+  - @uncutsql/core@0.9.0
+  - @uncutsql/typescript@0.4.0
+
 ## 0.3.2
 
 ### Patch Changes

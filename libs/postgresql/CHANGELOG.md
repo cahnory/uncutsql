@@ -1,5 +1,22 @@
 # @uncutsql/postgresql
 
+## 0.6.0
+
+### Minor Changes
+
+- d98b448: The language service's `analyze` returns the parse result as `ast`, so the editor parses each document once, and declared tables and columns carry a `subject`. Mapper hovers in the VS Code extension use both. Without them, the editor keeps its existing features and shows no mapper hovers.
+- b1de51e: **Breaking:** Replace type conversion warnings with reviewed loss and failure decisions. Generated migrations can guard against rounding and other conversion losses, and use validated fallback literals for failed conversions where PostgreSQL allows them.
+
+  The `TypeConversion` warning is no longer emitted for non-enum casts. Lowering reports `UnresolvedTypeChange` for a type change without its loss or failure answers: pass `dialect.typeChange` to `resolveMigrationDecisions`.
+
+### Patch Changes
+
+- Updated dependencies [150aefd]
+- Updated dependencies [d98b448]
+- Updated dependencies [b1de51e]
+  - @uncutsql/codec@0.3.0
+  - @uncutsql/core@0.9.0
+
 ## 0.5.2
 
 ### Patch Changes
