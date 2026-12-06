@@ -222,6 +222,10 @@ one line when all permitted operations use the same sources. See
 
 ## Breaking changes
 
+**Mapper descriptions (ETS-05, [ADR 0043](../../docs/adr/0043-mapper-types-in-the-editor.md) Decision 1).**
+`ResolvedTypeScriptProfile` gains the required `resolveValueType(identity, operation, kind?)`, which returns the representation and its source. `TypeScriptColumn` gains the optional `notes`. The application contract stays at version 2.
+`renderValueTypes` and `RenderedValueTypes` are now exported by @uncutsql/typescript and no longer by @uncutsql/generator-kysely.
+
 **Comments (PGA-09-8, [ADR 0029](../../docs/adr/0029-postgresql-comments.md) Decision 5).**
 `ResolvedTypeScriptProfile` gains the required `comments`.
 
