@@ -1037,6 +1037,30 @@ Reason: Invariant 1 requires guards on every retyped column, including one paire
 
 Rejected: asking type-change questions on the unpaired removed and added columns before the rename answer, because no conversion exists until the pairing is answered. Reporting refusals from `classify` in core, because support rules belong to the dialect and its lowering already reports them.
 
+### A conversion reads the values the column holds when it runs
+
+Choice:
+
+1. A type change is classified, guarded and given a fallback for the values that the source column holds when the conversion runs, after every earlier step of the same migration. The values declared by the source snapshot do not count. The target is the target type as it exists at that moment. This rule covers every later probe of this family without a new decision: whenever an earlier step of the migration changes what the source column can hold or what the target accepts, the changed domain is used by the classification, the loss proofs over finite domains, the convertibility and loss predicates, and the fallback fit.
+2. PostgreSQL renames enum types and labels (`RENAME TO`, `RENAME VALUE`, phase 2d) before any `ALTER COLUMN … TYPE`. The source domain of an enum source, or of an enum array element, is therefore its before labels mapped through the accepted label renames of that enum. The target enum's labels are those of the target schema. A `USING` retype still refuses labels added in the same transaction (`NewEnumValueUsed`), unchanged.
+3. Renames come only from answers. Core passes the accepted enum and label renames to the dialect with each type change, in the optional field `TypeChange.enumRenames`. That field holds the `EnumRenames` that `diffEnums` already reads, and an absent field means no rename. `classify` and `validateFallback` read it wherever it changes the source or target domain. SQLite has no enums and ignores it.
+4. The classification then depends on those answers. So when a migration has an enum or label question that offers a rename candidate, all its type-change questions are nested questions of the enum questions. This is the mechanism decided for column and table renames in "Core question flow for retyped columns", point 1:
+   - Core computes them only once every enum and label question is answered.
+   - `mergeMigrationDecisions` adds them.
+   - The interactive prompt asks them in a following round.
+   - A decision file without them fails resolution with `MigrationDecisionError` asking to rerun with `--merge-decisions`.
+   - Changing an enum or label answer recomputes them. A carried answer keeps its decision ID and stays only while its question still exists. A carried fallback is revalidated (point 5).
+
+   Core treats data types as opaque, so it defers every type-change question of such a migration, not only those of enum columns. A migration without such an enum question keeps today's flow.
+
+5. Guard and fallback SQL already run on the stored values immediately before the ALTER, after the renames. Their row predicates need no change. Only the static proofs read the mapped domains: the classification, the losslessness proof over a label set and the fallback fit.
+
+Facts (2026-12-06, PostgreSQL 18.7, TCG-04-3 implementation probe): label `a` of the source enum was renamed to `too_long` in the same migration. The cast of the column to an enum whose only label is `a` then failed with SQLSTATE `22P02`, and the cast to `varchar(1)` truncated the value to `t`. Core had classified both conversions from the original label `a` as lossless, so neither asked a question or added a guard.
+
+Reason: invariant 1 (every retyped column is guarded) and the PostgreSQL specification's rule "Classify and guard the operation the migration actually performs" require the domain at conversion time. Classifying the snapshot let a failing conversion and a lossy one through without a question. The rule reuses the nested-question mechanism, the two question kinds and the four answers. It adds no refusal at generate and no new failure at apply. It leaves the rename decisions unchanged, and a rename and a retype still work in a single migration.
+
+Rejected: requiring the label rename and the retype in separate migrations, because that is a new refusal at generate, which only the user may decide. Letting the dialect guess renames from the snapshots, because the pairing of removed and added labels is the user's answer. Making core read column types so that it defers only enum columns, because core treats dialect types as opaque.
+
 ## Shared specification
 
 Use the qualified column name and the dialect's displayed source and target types in both questions. The text is the same in the prompt and the decision document.

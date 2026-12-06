@@ -104,6 +104,8 @@ Done 2026-12-05; question flow recorded in ADR 0042. See the [core contract](../
 - [x] The driver allowlist accepts the generated guard statements.
       Integer width changes and integer conversions to and from numeric have guard and fallback coverage on PostgreSQL 18 and in static replay. See the [PostgreSQL development notes](../../libs/postgresql/DEVELOPMENT.md#type-change-guards).
 
+Decision 2026-12-06: a conversion reads the values the column holds when it runs; type-change questions follow enum rename answers ([ADR 0042](../adr/0042-type-change-guards.md#a-conversion-reads-the-values-the-column-holds-when-it-runs)).
+
 **Acceptance:** native tests on PostgreSQL 18 apply generated migrations for each classification and answer, as in TCG-03 (including `numeric → integer`, `varchar(n)` narrowing, `text → integer`, `timestamptz → timestamp`). Static replay of every generated migration gives the target structure.
 
 **Depends on:** TCG-02
