@@ -1,5 +1,4 @@
 import { readFile } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -131,16 +130,23 @@ export async function installationFor(directory: string): Promise<UncutSQL> {
   return bundled;
 }
 
-/** The `@uncutsql/cli` package directory and version the workspace installs for `directory`. */
+/**
+ * The `@uncutsql/cli` package directory and version the workspace installs for `directory`. The
+ * directory is the first `node_modules/@uncutsql/cli` found walking up, as Node looks it up, but
+ * not resolved to its real path: under pnpm that path names one version and disappears on upgrade,
+ * while `node_modules/@uncutsql/cli` stays, as `typescript.tsdk` points at `node_modules/typescript/lib`.
+ */
 async function workspaceInstall(directory: string) {
-  try {
-    const manifest = createRequire(join(directory, "noop.js")).resolve(
-      "@uncutsql/cli/package.json",
-    );
-    const { version } = JSON.parse(await readFile(manifest, "utf8"));
-    return { directory: dirname(manifest), version: String(version) };
-  } catch {
-    return undefined;
+  for (let current = resolve(directory); ; current = dirname(current)) {
+    const packageDirectory = join(current, "node_modules", "@uncutsql", "cli");
+    try {
+      const manifest = await readFile(join(packageDirectory, "package.json"), "utf8");
+      return { directory: packageDirectory, version: String(JSON.parse(manifest).version) };
+    } catch {
+      if (dirname(current) === current) {
+        return undefined;
+      }
+    }
   }
 }
 

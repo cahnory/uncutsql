@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -125,6 +125,21 @@ try {
     });
     await standIn(join(directory, name), "@uncutsql/cli", cliEntry, version);
   }
+  // pnpm's layout for workspace-cli: node_modules/@uncutsql/cli links into node_modules/.pnpm, so
+  // Select Version must store the linked path, not the versioned real path.
+  const modules = join(directory, "workspace-cli", "node_modules");
+  const linked = join(modules, "@uncutsql", "cli");
+  const store = join(
+    modules,
+    ".pnpm",
+    `@uncutsql+cli@${cliVersion}`,
+    "node_modules",
+    "@uncutsql",
+    "cli",
+  );
+  await mkdir(dirname(store), { recursive: true });
+  await rename(linked, store);
+  await symlink(store, linked, "dir");
   const workspace = join(directory, "uncutsql.code-workspace");
   await writeFile(
     workspace,

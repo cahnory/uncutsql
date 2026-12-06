@@ -1679,6 +1679,11 @@ async function versionItem(workspaceRoot) {
     "Timed out waiting for the workspace Version item",
   );
   assert.equal(items.version.severity, "information");
+  assert.equal(
+    settingOf("workspace-cli").inspect("sdk").workspaceFolderValue,
+    "node_modules/@uncutsql/cli",
+    "the linked path, not pnpm's versioned real path",
+  );
   await waitFor(
     () => api.status().dialect.text,
     (text) => text === `sqlite ${sqliteVersion}`,
