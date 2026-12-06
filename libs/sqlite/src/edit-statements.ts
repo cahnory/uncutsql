@@ -3,8 +3,7 @@
 import { Effect } from "effect";
 
 import type { Codec, EncodeError, Parsed, ParseError } from "@uncutsql/codec";
-import { StatementEditError } from "@uncutsql/core";
-import type { StatementEdit } from "@uncutsql/core";
+import { statementEditor } from "@uncutsql/core";
 
 import { skipSqliteTrivia } from "./operators/trivia.ts";
 import { retargetStatement } from "./retarget.ts";
@@ -30,60 +29,25 @@ export const sqliteStatementEditor = (grammar: EditableGrammar) => {
   >;
   const { nameIdentifier } = grammar.lexical.names;
 
-  return (
-    source: string,
-    edits: readonly StatementEdit[],
-  ): Effect.Effect<string, EncodeError | ParseError | StatementEditError> =>
-    Effect.gen(function* () {
-      const { sourceMap } = yield* grammar.schema.decodeWithSourceMap(source);
-      const seen = new Set<number>();
-      for (const { statement: index } of edits) {
-        const refuse = (reason: StatementEditError["reason"], message: string) =>
-          Effect.fail(new StatementEditError({ message, reason, statement: index }));
-        if (!Number.isInteger(index) || index < 0 || index >= sourceMap.length) {
-          return yield* refuse(
-            "OutOfRange",
-            `There is no statement at index ${index}: the source has ${sourceMap.length}`,
-          );
-        }
-        if (seen.has(index)) {
-          return yield* refuse("DuplicateEdit", `Statement ${index + 1} is edited twice`);
-        }
-        seen.add(index);
-      }
-      let result = source;
-      // From the end, so that the offsets of the earlier statements stay valid.
-      for (const edit of edits.toSorted((a, b) => b.statement - a.statement)) {
-        const { start } = sourceMap[edit.statement]!;
-        const read = yield* statement.decode({ offset: start, source });
-        let end = read.next.offset;
-        if (edit.action === "skip") {
-          const next = skipSqliteTrivia(source, end);
-          end = source[next] === ";" ? next + 1 : end;
-          result = result.slice(0, start) + result.slice(end);
-          continue;
-        }
-        const refuse = (reason: StatementEditError["reason"], message: string) =>
-          Effect.fail(new StatementEditError({ message, reason, statement: edit.statement }));
-        const target = yield* Effect.option(
-          nameIdentifier.decode({ offset: 0, source: edit.target }),
-        );
-        if (target._tag === "None" || target.value.next.offset !== edit.target.length) {
-          return yield* refuse(
-            "InvalidTarget",
-            `${JSON.stringify(edit.target)} is not one unqualified SQLite name`,
-          );
-        }
-        const next = retargetStatement(read.value, edit.diagnostic, target.value.value);
-        if (next === undefined || JSON.stringify(next) === JSON.stringify(read.value)) {
-          return yield* refuse(
-            "UnsupportedRetarget",
-            `Retargeting statement ${edit.statement + 1} for ${edit.diagnostic.code} is not supported yet`,
-          );
-        }
-        const text = yield* statement.encode(next);
-        result = result.slice(0, start) + text + result.slice(end);
-      }
-      return result;
-    });
+  return statementEditor({
+    dialect: "SQLite",
+    encode: statement.encode,
+    name: (text) =>
+      Effect.map(Effect.option(nameIdentifier.decode({ offset: 0, source: text })), (read) =>
+        read._tag === "Some" && read.value.next.offset === text.length
+          ? read.value.value
+          : undefined,
+      ),
+    read: (source, start) =>
+      Effect.map(statement.decode({ offset: start, source }), (read) => ({
+        end: read.next.offset,
+        value: read.value,
+      })),
+    retarget: retargetStatement,
+    skipTrivia: skipSqliteTrivia,
+    starts: (source) =>
+      Effect.map(grammar.schema.decodeWithSourceMap(source), ({ sourceMap }) =>
+        sourceMap.map(({ start }) => start),
+      ),
+  });
 };
