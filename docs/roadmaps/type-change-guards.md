@@ -114,6 +114,8 @@ Decision 2026-12-06: extension dimension predicates read the value in its own ty
 
 Decision 2026-12-06: a fallback fits only where the conversion's SQL accepts its convertibility predicate; pgvector array dimension changes are guarded, with accept failure as their only failure answer ([ADR 0042](../adr/0042-type-change-guards.md#a-fallback-needs-a-predicate-the-conversions-sql-accepts)).
 
+Decision 2026-12-06: an extension send format the catalog leaves out is read through `array_send` of a one-element array; sparsevec dimensions use it ([ADR 0042](../adr/0042-type-change-guards.md#an-extension-send-format-is-read-through-array_send)).
+
 - [x] Core defers type-change questions until enum answers are complete (TCG-04-3-b).
       [Classification and fallback validation receive the accepted renames](../../libs/core/DEVELOPMENT.md#migration-decisions).
 

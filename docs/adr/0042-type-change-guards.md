@@ -1069,7 +1069,7 @@ Choice:
 2. For pgvector, the convertibility predicate of "Add or change the dimension modifier to `n`" is therefore:
    - `vector`: `vector_dims(v) = n`;
    - `halfvec`: `vector_dims(v) = n`, through the `halfvec` overload;
-   - `sparsevec`: the dimension decoded as a signed big-endian 32-bit integer from the first four bytes of `sparsevec_send(v)` equals `n`.
+   - `sparsevec`: the dimension decoded as a signed big-endian 32-bit integer from the first four bytes of `sparsevec_send(v)` equals `n`. It reads these bytes through "An extension send format is read through array_send".
 
    NULL is convertible. Every non-NULL value with another dimension fails, and the failure guard counts it before the ALTER.
 
@@ -1103,7 +1103,7 @@ Choice:
 
 3. pgvector arrays (`vector[]`, `halfvec[]`, `sparsevec[]`) of the same declared rank:
    - Equal modifiers, and removing the dimension modifier, are lossless, as for a scalar.
-   - Adding or changing the dimension modifier to `n` may fail, as for a scalar. The failure guard counts a row when any non-NULL element fails the scalar predicate of "Extension types: dimension predicates and fallback literals": `vector_dims(element) = n` for `vector` and `halfvec`, and the dimension decoded from the first four bytes of `sparsevec_send(element)` for `sparsevec`. The element is reached through `unnest` and is never cast to another vector type.
+   - Adding or changing the dimension modifier to `n` may fail, as for a scalar. The failure guard counts a row when any non-NULL element fails the scalar predicate of "Extension types: dimension predicates and fallback literals": `vector_dims(element) = n` for `vector` and `halfvec`, and the dimension decoded from the first four bytes of `sparsevec_send(element)` (through "An extension send format is read through array_send") for `sparsevec`. The element is reached through `unnest` and is never cast to another vector type.
    - No fallback fits these pairs. The dimension of an element has no subquery-free form that is exact over the domain:
      - The extension decision rejects parsing the text output.
      - A regular expression over the `array_send` payload would have to consume elements of up to 64,000 bytes field by field. The repetition counts that needs go far beyond PostgreSQL's regular-expression bound of 255, and the dialect cannot prove that PostgreSQL compiles the automaton that nesting them would need.
@@ -1119,6 +1119,25 @@ Rejected:
 - Refusing pgvector array dimension changes at generate, because that is a new refusal, which only the user may decide.
 - A fallback predicate over the text output, which the extension decision rejects.
 - A lowering that computes convertibility in a separate step before the ALTER, because it changes the `USING CASE … END` fallback form that the roadmap describes.
+
+### An extension send format is read through array_send
+
+Choice:
+
+1. Point 1 of "Extension types: dimension predicates and fallback literals" may decode a field from an extension type's binary send function. When the dialect's extension catalog does not list that send function (ADR 0026 leaves type input and output functions out), the predicate still reads the same send format. It goes through the built-in `array_send` applied to a one-element array of the value, `array_send(ARRAY[v])`. PostgreSQL's array binary format writes, for a one-dimensional array without NULLs: the number of dimensions, the has-NULL flag, the element type OID, the dimension length and the lower bound (five 32-bit integers, 20 bytes), then the element's byte length (4 bytes), then the element's send output. The element's send output therefore starts at zero-based byte offset 24 (`get_byte(…, 24)`, or `substr(…, 25)` in 1-based form).
+2. For pgvector `sparsevec`, the convertibility predicate of "Add or change the dimension modifier to `n`" is: the signed big-endian 32-bit integer at zero-based bytes 24 to 27 of `array_send(ARRAY[v])` equals `n`. Decode it byte by byte with `get_byte`, the most significant byte signed, as the interval narrowing predicate decodes `interval_send`. The predicate is evaluated only on a non-NULL value. NULL stays convertible through the CASE or the guard's `IS NOT NULL` test, so the array never carries a NULL and the offset is fixed. The same predicate applies to each non-NULL element of a `sparsevec[]` in the `unnest` failure guard. `sparsevec` arrays still accept no fallback.
+3. The form is subquery-free and uses only built-in functions, so it is valid in the guard's `INSERT … SELECT` and in the `USING CASE … END` of the scalar fallback. It never casts the value to another type.
+4. The rule covers the whole family without a new decision. Any extension type whose send function the catalog leaves out is read the same way, at the same offset. The extension catalog of ADR 0026 is unchanged.
+
+Facts (2026-12-06, TCG-04-4-c-b implementation): static replay reported `UndeclaredFunction` for `sparsevec_send` because ADR 0026 leaves type input and output functions out of the extension catalog. `array_send` is a built-in function (`libs/postgresql/src/model/builtin-functions.ts`) and `binaryArrayFits` in `libs/postgresql/src/migration/type-change.ts` already uses it. For a one-dimensional array, `array_send` calls the element type's send function and writes its output after the 20-byte header and the 4-byte element length. `sparsevec_send` writes the dimension first, as a 32-bit integer (pgvector 0.8.2 `src/sparsevec.c`). The implementation checks the offset natively on PostgreSQL 18 with a built-in type, because the pinned server has no pgvector (P29).
+
+Reason: invariant 1 (every retyped column is guarded) and invariant 3 (no invented values) need the exact predicate already decided. The predicate reads the same bytes through a function replay already resolves. The rule adds no question kind, no answer, no refusal at generate and no new failure at apply. It changes nothing users can write in their schema.
+
+Rejected:
+
+- Admitting `sparsevec_send` to the extension catalog: it contradicts ADR 0026, which leaves type input and output functions out, and it would make the function callable from user SQL.
+- Resolving `sparsevec_send` only during migration replay: it adds a second resolution path that an edited migration could reach.
+- Parsing the `/d` suffix of the text output, or casting to a dense type: both are already rejected by "Extension types: dimension predicates and fallback literals".
 
 ## Shared specification
 
