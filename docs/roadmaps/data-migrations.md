@@ -1,0 +1,359 @@
+# Data migrations roadmap
+
+## Goal and scope
+
+UncutSQL migrates structure. The only data it moves itself is the row copy of a SQLite table rebuild and the conversions of [ADR 0042](../adr/0042-type-change-guards.md). Users need data transforms tied to a schema change (split or join columns, fill a new `NOT NULL` column from existing data, remap a removed enum value, custom conversions) and free-standing data changes (seeds, backfills, cleanups). Today none of them can be written into a migration: the lock pins every byte of a migration after `generate`, `generate` writes nothing without a structural change, and the PostgreSQL driver refuses DML.
+
+This roadmap delivers the **draft, edit, finalize** model:
+
+- **Drafts and finalize ([ADR 0045](../adr/0045-migration-drafts-and-finalize.md)):** `generate` writes `draft.up.sql` / `draft.down.sql` when authored SQL is needed (or on `--draft`), the author edits them, and `finalize` checks the result and turns it into `NNNNNN.up.sql` / `NNNNNN.down.sql` plus the lock. `apply` and `verify` refuse to run past a draft unless `--ignore-draft`.
+- **Data statements ([ADR 0046](../adr/0046-data-statements-in-migrations.md)):** parser and driver coverage of the DML authors write, statement-keyed questions for data the author's statements destroy, down analysis, and data in `compact` and `adopt`.
+- **The "migrate" answer ([ADR 0047](../adr/0047-migrate-answer-and-expand-fill-contract.md)):** a third answer next to accept loss and guard, producing an expand / fill / contract draft where the old column is the stash.
+- **The data flow model ([ADR 0048](../adr/0048-data-flow-model.md)):** what data statements do to values and rows, derived from the SQL and stored nowhere, which replaces the interim checks.
+- **Fit guards and cost preview ([ADR 0049](../adr/0049-fit-guards-and-cost-preview.md)):** every authored write fits its column, proven or guarded, with guards written into the files at finalize.
+- **Rebase of data migrations ([ADR 0050](../adr/0050-rebase-of-data-migrations.md)):** authored flows are carried, plumbing is regenerated, and changed outcomes are asked about.
+
+It is delivered in three phases, each ending with a release: **A** drafts and data-only migrations, **B** the "migrate" answer, **C** the data flow model, fit guards and rebase. Phase A and B releases ship with documented limitations that phase C removes.
+
+It covers SQLite (with D1 and libSQL through the shared SQLite paths) and PostgreSQL. The experimental dialects get drafts for structural edits and refuse authored data statements.
+
+Terms:
+
+- **Draft:** the pair `draft.up.sql` + `draft.down.sql` in the migrations directory, plus its finalize answers in `draft.decisions.json`.
+- **Data statement:** an `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE` or query ([ADR 0036](../adr/0036-script-semantics.md#decision-1--statement-classes)).
+- **Plumbing / authored:** a data flow the schema change and its answers explain (identity copy, rename, the conversion the diff calls for, a guard), or one they do not (fills, filters, remappings).
+- **Fit:** a written value is a valid value of its column, produced without engine garbage. **Lossless:** the old value can be recovered from the new one.
+
+## Architectural invariants
+
+1. **SQL is the source of truth.** Migrations are understood by replaying their SQL. The only comment lines that carry information are the chain header, the decisions lines (up and down) and the unavailable-down record. No markers, no side files describing a migration.
+2. **One SQL language.** Data statements are ordinary statements of the data class, parsed by the dialect and name-checked. A finalized migration holds no statement its dialect does not parse.
+3. **No guessing.** Removals, renames and destructive writes are answered by the user or proven by the tool. Rebase proposes no answers.
+4. **Fit, not intent.** No migration relies on the engine's silent coercion; every write is proven to fit, guarded, or asked about. A `-- WARNING:` comment is not protection. UncutSQL never judges what values mean.
+5. **Finalize is the only gate.** `generate`'s direct path and `finalize` share one validation and guard derivation. No other command ships a draft, and `apply` / `verify` never skip one silently.
+6. **Executed is hashed.** Everything finalize writes (answers, guards) is written before hashing. Nothing is derived at apply.
+7. **Sound over precise.** Anything not modeled is `Opaque` and treated as touching everything: more questions, never fewer checks.
+8. **Core never interprets SQL text** ([dialects invariants](dialects.md#architectural-invariants)). Dialects produce read/write sets, statement keys and data flows; core checks them.
+9. **Dialect priorities.** SQLite and PostgreSQL are the targets. The experimental drivers are adapted only so their tests keep passing.
+10. **No backward compatibility.** New formats and behaviors replace the old ones outright (no detection, conversion or upgrade notes).
+11. **Traps are tests.** Each trap listed in the ADRs is a regression test in the milestone that makes it reachable.
+12. **Limitations are stated where the feature is documented.** Every release before phase C says that authored writes are not fit-checked and that rebase stops on shared tables.
+
+## Milestones
+
+| ID     | Owner                      | Depends on             | Deliverable                                       | Relative effort | Status   |
+| ------ | -------------------------- | ---------------------- | ------------------------------------------------- | --------------- | -------- |
+| DMG-01 | Docs                       | —                      | ADRs 0045–0050 accepted                           | Low             | ⬜ To do |
+| DMG-02 | Core / CLI                 | DMG-01                 | Drafts, `finalize`, `discard`, `--ignore-draft`   | Medium–high     | ⬜ To do |
+| DMG-03 | SQLite / PostgreSQL        | DMG-01                 | Data statement parsing, resolution and allowlists | High            | ⬜ To do |
+| DMG-04 | CLI                        | DMG-02, DMG-03         | Disjoint-tables path for rebase and stale drafts  | Medium          | ⬜ To do |
+| DMG-05 | Core / CLI / dialects      | DMG-02, DMG-03         | Statement keys and author-loss questions          | High            | ⬜ To do |
+| DMG-06 | CLI / VS Code              | DMG-02                 | Down analysis                                     | Medium          | ⬜ To do |
+| DMG-07 | Drivers / CLI              | DMG-03                 | Data in `compact` and `adopt`                     | Medium          | ⬜ To do |
+| DMG-08 | All                        | DMG-04 … DMG-07        | Phase A documentation and release                 | Low             | ⬜ To do |
+| DMG-09 | Core / CLI                 | DMG-05                 | "Migrate" answer and structural loss check        | Medium          | ⬜ To do |
+| DMG-10 | PostgreSQL                 | DMG-09                 | PostgreSQL expand, fill, contract                 | High            | ⬜ To do |
+| DMG-11 | SQLite                     | DMG-09                 | SQLite expand, fill, contract                     | Medium–high     | ⬜ To do |
+| DMG-12 | All                        | DMG-08, DMG-10, DMG-11 | Phase B documentation and release                 | Low             | ⬜ To do |
+| DMG-13 | Core / SQLite / PostgreSQL | DMG-05                 | Data flow vocabulary and classification           | High            | ⬜ To do |
+| DMG-14 | Core                       | DMG-13, DMG-09         | Composition, correspondence and migrate-carried   | High            | ⬜ To do |
+| DMG-15 | Core / SQLite / PostgreSQL | DMG-14                 | Same-row fills and the overwrite check            | Medium–high     | ⬜ To do |
+| DMG-16 | Core / SQLite / PostgreSQL | DMG-14                 | Value domains and fit guards                      | High            | ⬜ To do |
+| DMG-17 | Core / CLI                 | DMG-14                 | Cost preview                                      | Medium          | ⬜ To do |
+| DMG-18 | Core / SQLite / PostgreSQL | DMG-13                 | Trigger and foreign-key side writes               | Medium          | ⬜ To do |
+| DMG-19 | CLI / Core                 | DMG-15, DMG-16, DMG-18 | Rebase of data migrations                         | High            | ⬜ To do |
+| DMG-20 | All                        | DMG-12, DMG-17, DMG-19 | Phase C documentation and release                 | Low             | ⬜ To do |
+
+```mermaid
+flowchart TD
+    M1[DMG-01 ADRs] --> M2[DMG-02 Drafts and finalize]
+    M1 --> M3[DMG-03 DML parsing]
+    M2 --> M4[DMG-04 Disjoint-tables path]
+    M3 --> M4
+    M2 --> M5[DMG-05 Author-loss questions]
+    M3 --> M5
+    M2 --> M6[DMG-06 Down analysis]
+    M3 --> M7[DMG-07 compact and adopt]
+    M4 --> M8[DMG-08 Phase A release]
+    M5 --> M8
+    M6 --> M8
+    M7 --> M8
+    M5 --> M9[DMG-09 Migrate answer]
+    M9 --> M10[DMG-10 PostgreSQL expand/fill/contract]
+    M9 --> M11[DMG-11 SQLite expand/fill/contract]
+    M8 --> M12[DMG-12 Phase B release]
+    M10 --> M12
+    M11 --> M12
+    M5 --> M13[DMG-13 Flow vocabulary and classification]
+    M13 --> M14[DMG-14 Composition and correspondence]
+    M9 --> M14
+    M14 --> M15[DMG-15 Overwrite check]
+    M14 --> M16[DMG-16 Fit guards]
+    M14 --> M17[DMG-17 Cost preview]
+    M13 --> M18[DMG-18 Side writes]
+    M15 --> M19[DMG-19 Rebase]
+    M16 --> M19
+    M18 --> M19
+    M12 --> M20[DMG-20 Phase C release]
+    M17 --> M20
+    M19 --> M20
+    classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
+    classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
+```
+
+Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
+
+## Phase A — Drafts and data-only migrations
+
+### DMG-01 — ADRs 0045–0050 accepted
+
+- [ ] Review ADRs 0045 to 0050 with the maintainer, settle any point the review reopens, and mark each **Accepted** with the date.
+- [ ] Refresh every path and line number the ADRs cite against the branch head, since `main` moves between writing and accepting.
+- [ ] Confirm that no other branch allocated ADR numbers 0045–0050 (check `origin/main` and every `roadmap/*` branch); renumber here if one did.
+
+**Acceptance:** the six ADRs are Accepted, cite existing paths, and link to each other and to this roadmap.
+
+**Depends on:** —
+
+**Design:** this roadmap's Goal and scope and invariants.
+
+### DMG-02 — Drafts, `finalize`, `discard`, `--ignore-draft`
+
+- [ ] `generate --draft` writes the draft pair, an empty one (chain header, transaction envelope) when the structure did not change; `generate` refuses to overwrite an existing draft ([ADR 0045 Decisions 2, 6](../adr/0045-migration-drafts-and-finalize.md#decision-2--commands)).
+- [ ] `finalize`: well-formed and current, single metadata lines, validation of the draft's schema decisions line, strict replay of up from the parent and of down back to the parent, refusal of statements that cannot run in the transaction, assignment of `tip + 1`, staged publication and removal of the draft ([ADR 0045 Decision 4](../adr/0045-migration-drafts-and-finalize.md#decision-4--finalize-checks-in-this-roadmaps-first-slice)).
+- [ ] The direct `generate` path runs the same validation function as `finalize`.
+- [ ] `discard` removes the draft pair and `draft.decisions.json` under the writer lock.
+- [ ] `apply` and `verify` fail on a draft unless `--ignore-draft`; `rollback`, `rebase`, `compact` and `adopt` ignore it.
+- [ ] Amend [ADR 0041](../adr/0041-up-down-migration-files.md#names-and-contents): reserved draft names are `draft.up.sql` / `draft.down.sql`; down may start with one decisions line. `parseDown`, readers and the pair checksum accept it.
+
+**Acceptance:** `pnpm verify` passes. CLI tests, for SQLite and PostgreSQL: a hand-tuned structural draft finalized and applied; an empty draft with no data statement finalized; a stale draft refused; a draft with an unparsed statement refused (where `verify` would only warn); a draft whose up does not reach the header's schema refused; two decisions lines refused, naming both; `apply` and `verify` refusing a draft and passing with `--ignore-draft` without running it; `generate` refusing to overwrite; an interrupted finalize leaving a recoverable state.
+
+**Depends on:** DMG-01
+
+**Design:** [ADR 0045](../adr/0045-migration-drafts-and-finalize.md).
+
+### DMG-03 — Data statement parsing, resolution and allowlists
+
+- [ ] SQLite: `DELETE`, `INSERT … VALUES` / `DEFAULT VALUES`, `UPDATE … FROM`, `INSERT … ON CONFLICT` ([ADR 0046 Decision 1](../adr/0046-data-statements-in-migrations.md#decision-1--parser-coverage)), with name checks and the language service.
+- [ ] PostgreSQL: `UPDATE [… FROM]`, `DELETE [… USING]`, `INSERT … VALUES` / `DEFAULT VALUES`, `INSERT … ON CONFLICT`, `TRUNCATE`, with data-statement name resolution equivalent to SQLite's `resolveDataStatement`. `DO` blocks refused with the ADR's message.
+- [ ] Both dialects expose per-statement read and write sets (tables and columns), "every table" when unresolved.
+- [ ] PostgreSQL driver allowlist accepts the parsed forms inside the transaction; a native SQLite test confirms the authorizer lets DML through (D1 and libSQL included).
+- [ ] Experimental dialects refuse authored data statements at finalize ([ADR 0046 Decision 2](../adr/0046-data-statements-in-migrations.md#decision-2--driver-allowlists-and-dialects)).
+- [ ] Update `docs/script-semantics.md` with the new forms.
+
+**Acceptance:** `pnpm verify` passes. Each new form parses, round-trips through its codec, reports undeclared tables and columns at the right statement, and runs through the native driver test of its dialect. Read/write sets are tested on joins, subqueries and an unresolved statement.
+
+**Depends on:** DMG-01
+
+**Design:** [ADR 0046](../adr/0046-data-statements-in-migrations.md), [ADR 0036](../adr/0036-script-semantics.md).
+
+### DMG-04 — Disjoint-tables path for rebase and stale drafts
+
+- [ ] Rebase keeps a migration holding data statements byte for byte when the target touched none of its tables since the fork; otherwise it stops, naming the shared tables ([ADR 0045 Decision 7](../adr/0045-migration-drafts-and-finalize.md#decision-7--stale-drafts-and-the-disjoint-tables-path)).
+- [ ] `regenerate` over a migration holding data statements is refused, naming them.
+- [ ] `finalize` re-parents a stale draft under the same condition, then runs every check.
+- [ ] Unresolved statements count as touching every table, on either side.
+
+**Acceptance:** `pnpm verify` passes. Tests: disjoint tables kept and re-chained; a shared table stops rebase and finalize with its name; an unresolved statement on either side stops them; `regenerate` refused; a stale draft re-parented and finalized.
+
+**Depends on:** DMG-02, DMG-03
+
+**Design:** [ADR 0045](../adr/0045-migration-drafts-and-finalize.md).
+
+### DMG-05 — Statement keys and author-loss questions
+
+- [ ] Statement key: dialect canonical print hash plus occurrence; confirm every supported statement prints canonically, fixing codecs that do not ([ADR 0046 Decision 3](../adr/0046-data-statements-in-migrations.md#decision-3--statement-identity)).
+- [ ] `DELETE`, `TRUNCATE` and overwriting `UPDATE` / `ON CONFLICT DO UPDATE` ask, with the first-write exemption for columns created in the migration ([ADR 0046 Decision 4](../adr/0046-data-statements-in-migrations.md#decision-4--loss-caused-by-the-authors-statements)).
+- [ ] `draft.decisions.json` with its `kind` and version, one answer per line sorted by key; `finalize --interactive`, `--decisions`, `--write-decisions`, `--merge-decisions`, `--rewrite-decisions` ([ADR 0045 Decision 5](../adr/0045-migration-drafts-and-finalize.md#decision-5--answering-finalizes-questions)). Answers recorded on the up and down decisions lines before hashing.
+- [ ] Concrete question wording naming the statement, column and row condition.
+- [ ] Assemble the data-migration corpus (seeds, backfills, cleanups, fills; both dialects), measure the questions per migration, and record the cap in ADR 0046.
+
+**Acceptance:** `pnpm verify` passes. Tests: whitespace, comments and moving a statement keep its answer; an edit re-asks; two identical statements get distinct keys; a second write to an expand-created column asks; each decision file refuses the other kind; two branches answering different statements merge without conflict. The corpus is under its cap.
+
+**Depends on:** DMG-02, DMG-03
+
+**Design:** [ADR 0046](../adr/0046-data-statements-in-migrations.md).
+
+### DMG-06 — Down analysis
+
+- [ ] `check` and the editor analyze a `.down.sql` file against the schema after its up (`NNNNNN.up.sql` or `draft.up.sql`), with completion; baseline downs and unavailable records are skipped ([ADR 0046 Decision 6](../adr/0046-data-statements-in-migrations.md#decision-6--down-analysis)).
+- [ ] Amend [ADR 0041, Standalone down files](../adr/0041-up-down-migration-files.md#standalone-down-files).
+
+**Acceptance:** `pnpm verify` and the extension-host test pass. Tests: a down that references a column added by its up has no diagnostic; a down that references an undeclared column has one; a draft down is analyzed against the draft up; a down whose up does not replay keeps the skip message with the reason.
+
+**Depends on:** DMG-02
+
+**Design:** [ADR 0046](../adr/0046-data-statements-in-migrations.md).
+
+### DMG-07 — Data in `compact` and `adopt`
+
+- [ ] PostgreSQL `compact` writes the rows its replay leaves; settle the row form, literal fidelity, generated and identity columns, foreign-key order and trigger suppression with native probes, as an amendment to [ADR 0033 Decision 2](../adr/0033-postgresql-compact.md#decision-2--data).
+- [ ] `adopt` requires `--confirm-data` when the adopted range holds data statements, listing those migrations.
+
+**Acceptance:** `pnpm verify` passes. Native tests: a PostgreSQL history with seed rows compacts, and a database from the baseline equals one from the full history, rows included; SQLite's existing behavior is covered for the same history; `adopt` refuses without the flag and adopts with it.
+
+**Depends on:** DMG-03
+
+**Design:** [ADR 0046 Decision 7](../adr/0046-data-statements-in-migrations.md#decision-7--compact-adopt-and-schema-files).
+
+### DMG-08 — Phase A documentation and release
+
+- [ ] `libs/cli/README.md`: drafts, `finalize`, `discard`, `--ignore-draft`, the finalize decision file, data-only migrations, down editing. State the limitations: authored writes are not fit-checked yet; rebase and stale drafts stop on shared tables.
+- [ ] `DEVELOPMENT.md` files for the new contracts (statement keys, read/write sets).
+- [ ] Changesets ([releasing](../releasing.md)) for every package whose contract or behavior changed.
+
+**Acceptance:** `pnpm verify` passes, the changesets are in the branch, and the README describes the limitations next to the feature.
+
+**Depends on:** DMG-04, DMG-05, DMG-06, DMG-07
+
+## Phase B — The "migrate" answer
+
+### DMG-09 — "Migrate" answer and structural loss check
+
+- [ ] `{ "action": "migrate" }` on the drop questions (tables, columns) and the type-change questions (one answer covers loss and failure, and suppresses ADR 0042's guards for that column) in `libs/core/src/decisions.ts`, the prompt, the decision file schema and the decisions line ([ADR 0047 Decision 1](../adr/0047-migrate-answer-and-expand-fill-contract.md#decision-1--three-answers)).
+- [ ] At least one `migrate` makes `generate` write a draft and name what to fill.
+- [ ] Interim structural loss check in finalize: every destructive structural statement matches an answer or its old data is read in an assignment before it is destroyed ([ADR 0047 Decision 5](../adr/0047-migrate-answer-and-expand-fill-contract.md#decision-5--interim-structural-loss-check)), in up and down.
+
+**Acceptance:** `pnpm verify` passes. Tests: an empty fill is refused; a fill that only reads the column in a `WHERE` is refused; an assignment from the column passes; the prompt states the presence-check promise.
+
+**Depends on:** DMG-05
+
+**Design:** [ADR 0047](../adr/0047-migrate-answer-and-expand-fill-contract.md).
+
+### DMG-10 — PostgreSQL expand, fill, contract
+
+- [ ] Draft layout by phase, with relaxed columns, the fill comment and the classification table of [ADR 0047 Decision 2](../adr/0047-migrate-answer-and-expand-fill-contract.md#decision-2--draft-layout); an impossible order is a `generate` error.
+- [ ] Temporary names `__uncutsql_old_<name>` on the old side for columns, tables and enum types; collision and 63-byte errors.
+- [ ] Enum type rebuild; the enum value removal question with `migrate`, replacing `UnsupportedEnumValueRemoval` when answered.
+- [ ] Native probes for defaults on generated columns, primary-key changes and foreign keys to changed columns, added to the classification table as an ADR 0047 amendment.
+- [ ] Mirror down.
+
+**Acceptance:** `pnpm verify` passes. Native tests: a split with a filled `NOT NULL` column; an unfilled `NOT NULL` column rolling back at `SET NOT NULL`; a type change with an authored conversion; an enum value removal with a remapping fill; a table without a primary key; a temporary-name collision refused; an `ADD VALUE` followed by a backfill refused at finalize with the type-rebuild message.
+
+**Depends on:** DMG-09
+
+**Design:** [ADR 0047](../adr/0047-migrate-answer-and-expand-fill-contract.md).
+
+### DMG-11 — SQLite expand, fill, contract
+
+- [ ] Expand with `RENAME COLUMN` and relaxed `ADD COLUMN`; contract as the single rebuild, whose copy carries filled columns and leaves temporary ones out ([ADR 0047 Decision 4](../adr/0047-migrate-answer-and-expand-fill-contract.md#decision-4--dialects)).
+- [ ] Mirror down.
+
+**Acceptance:** `pnpm verify` passes. Native tests on bundled SQLite and libSQL: a split, a `NOT NULL` fill, an authored type conversion in STRICT and non-STRICT tables, exactly one rebuild per table.
+
+**Depends on:** DMG-09
+
+**Design:** [ADR 0047](../adr/0047-migrate-answer-and-expand-fill-contract.md).
+
+### DMG-12 — Phase B documentation and release
+
+- [ ] `libs/cli/README.md`: the `migrate` answer, the expand / fill / contract draft, temporary names, column reuse as an authored plan, the presence-check limitation and the absence of fit checks on authored writes.
+- [ ] Changesets.
+
+**Acceptance:** `pnpm verify` passes and the changesets are in the branch.
+
+**Depends on:** DMG-08, DMG-10, DMG-11
+
+## Phase C — Data flow model, fit and rebase
+
+### DMG-13 — Data flow vocabulary and classification
+
+- [ ] Core vocabulary ([ADR 0048 Decision 2](../adr/0048-data-flow-model.md#decision-2--vocabulary)) and the optional `Dialect.toDataFlow`.
+- [ ] SQLite and PostgreSQL lowering of the shapes `generate` writes: rebuild copies, drop and type-change guards, `USING`.
+- [ ] Minimal per-statement correspondence (identity, rename, the diff's conversion), classification, superficial normalization, and the same-relation overlap rule.
+- [ ] Findings through `DiffDiagnostic`.
+
+**Acceptance:** `pnpm verify` passes. Every migration the generator writes in the test suites classifies as plumbing only. Property tests: a superficial mutation of plumbing keeps its classification; a semantic one (a filter, swapped columns, `CAST(x AS INTEGER)` versus `x` under affinity) makes it authored.
+
+**Depends on:** DMG-05
+
+**Design:** [ADR 0048](../adr/0048-data-flow-model.md).
+
+### DMG-14 — Composition, correspondence and migrate-carried
+
+- [ ] Net flow by composition ([ADR 0048 Decision 4](../adr/0048-data-flow-model.md#decision-4--composition)), the full correspondence (Decision 5), and down over the post-up schema (Decision 8).
+- [ ] Correspondence, migrate-carried and row-loss checks replace the interim structural loss check of ADR 0047 Decision 5.
+- [ ] `adopt --confirm-data` lists only migrations with authored flows.
+
+**Acceptance:** `pnpm verify` passes. Tests: column reuse and expand / fill / contract with equivalent expressions give the same net flow; a fill that writes a removed column into nothing that survives is refused; an authored filter on a copy asks the row-loss question.
+
+**Depends on:** DMG-13, DMG-09
+
+**Design:** [ADR 0048](../adr/0048-data-flow-model.md).
+
+### DMG-15 — Same-row fills and the overwrite check
+
+- [ ] Same-row fills and `UPDATE … FROM` (`filtered`, `may multiply` when the source may match twice) in both dialects.
+- [ ] Overwrite check on content, with syntactic recognition of `WHERE col IS NULL` and `col = <default literal>`, replacing ADR 0046's first-write approximation.
+- [ ] Re-measure the corpus question count against the cap.
+
+**Acceptance:** `pnpm verify` passes. Tests: a `WHERE col IS NULL` fill asks nothing; a second write destroying the fill asks; an `UPDATE … FROM` with a possibly duplicating source asks. The corpus is under its cap and below the DMG-05 measurement.
+
+**Depends on:** DMG-14
+
+**Design:** [ADR 0048 Decision 7](../adr/0048-data-flow-model.md#decision-7--the-checks-it-enables).
+
+### DMG-16 — Value domains and fit guards
+
+- [ ] Extend `SemanticValueDomain` with text length bounds and three-state NULL; "fits into" in core; dialect implicit conversions and cast failure behavior.
+- [ ] Fit guards right after authored writes, lossless guards only for plumbing conversions, never-fits refused; guards written before hashing and re-derived on re-finalize ([ADR 0049](../adr/0049-fit-guards-and-cost-preview.md)).
+- [ ] Abort form for guards folded into a generated copy, settled by native probe.
+- [ ] General implications for the overwrite check; settle D5 (collations) as an ADR 0048 amendment.
+- [ ] Differential tests on both engines with the false-positive cases of ADR 0049 Decision 6.
+
+**Acceptance:** `pnpm verify` passes. Native tests: `'12abc'` written to a non-STRICT `INTEGER` column aborts; a fill writing only integers asks nothing and adds no guard; a `varchar(50)` fill from `varchar(255)` is guarded; ADR 0042's generated guards are unchanged and get no second guard; a folded guard aborts rather than filtering.
+
+**Depends on:** DMG-14
+
+**Design:** [ADR 0049](../adr/0049-fit-guards-and-cost-preview.md), [ADR 0048](../adr/0048-data-flow-model.md).
+
+### DMG-17 — Cost preview
+
+- [ ] Preview shapes from the net flow and the plan: rewrites, rows possibly updated, validation scans, index rebuilds, locks until commit, firing triggers ([ADR 0049 Decision 7](../adr/0049-fit-guards-and-cost-preview.md#decision-7--cost-preview)), in `finalize` and the direct `generate` path.
+
+**Acceptance:** `pnpm verify` passes. Snapshot tests of the preview for a PostgreSQL expand / fill / contract (lock held through the fill, trigger firing) and a SQLite rebuild.
+
+**Depends on:** DMG-14
+
+**Design:** [ADR 0049](../adr/0049-fit-guards-and-cost-preview.md).
+
+### DMG-18 — Trigger and foreign-key side writes
+
+- [ ] Settle D2 as an ADR 0048 amendment; at least, statements carry `Opaque` side writes on the tables their triggers and foreign-key actions write.
+
+**Acceptance:** `pnpm verify` passes. Tests: a fill on a table with an audit trigger reports the side write; an `ON UPDATE CASCADE` reports the child table.
+
+**Depends on:** DMG-13
+
+**Design:** [ADR 0048](../adr/0048-data-flow-model.md).
+
+### DMG-19 — Rebase of data migrations
+
+- [ ] Classification-based rebase, the overlap question, the analysis and overlap passes, and the new decision kinds in `uncutsql.rebase.json` ([ADR 0050](../adr/0050-rebase-of-data-migrations.md)).
+- [ ] `regenerate` carries authored flows; stale drafts use the same mechanism. Amend [ADR 0037 Decision 5](../adr/0037-rebase.md#decision-5--regenerate).
+- [ ] Remove the disjoint-tables path and its documented limitation.
+
+**Acceptance:** `pnpm verify` passes, including the acceptance test of [ADR 0050 Decision 7](../adr/0050-rebase-of-data-migrations.md#decision-7--acceptance-test) and its variants.
+
+**Depends on:** DMG-15, DMG-16, DMG-18
+
+**Design:** [ADR 0050](../adr/0050-rebase-of-data-migrations.md).
+
+### DMG-20 — Phase C documentation and release
+
+- [ ] `libs/cli/README.md`: fit guards, the cost preview, rebase of data migrations; remove the phase A and B limitations.
+- [ ] Changesets.
+- [ ] Close the project: every milestone status in this roadmap is done.
+
+**Acceptance:** `pnpm verify` passes, the changesets are in the branch, and no README still states a limitation this phase removed.
+
+**Depends on:** DMG-12, DMG-17, DMG-19
+
+## Later, out of scope
+
+- **Value mappings:** `generate` prefilling conversions as same-row mappings that may be lowered to `USING` or into the SQLite rebuild `SELECT` (an authored `UPDATE` is never lowered: `USING` fires no `UPDATE` trigger).
+- **Big tables:** batched, resumable, idempotent data steps after the transaction, building on [ADR 0030](../adr/0030-postgresql-non-transactional-steps.md). Batching breaks the net flow's "once, in order, in one transaction" assumption, so idempotency is a condition of the analysis.
+- **Zero downtime:** expand and contract at different times with temporary names on the new side.
+- **Data statements on experimental dialects**, `MERGE`, CTEs, joins beyond `may multiply`, deep normalization.
+- **A CI tool** stricter than `verify` (rejecting drafts and decision files on `main`, checking that schema files match the lock), and reporting a leftover `uncutsql.decisions.json`.
+- **A meaning for data statements in schema files** (seeds).
