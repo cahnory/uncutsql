@@ -1,11 +1,10 @@
 import { Effect } from "effect";
 
-import { located, make, parseError, read } from "@uncutsql/codec";
+import { attempt, encodeError, expect, located, make, parseError, read } from "@uncutsql/codec";
 import type { Codec, Cursor, ParseError, Read } from "@uncutsql/codec";
 
 import { defaultSyntax } from "../syntax.ts";
 import type { MysqlSyntax } from "../syntax.ts";
-import { attempt, encodeError, expect } from "./members.ts";
 
 /** The cast types of ADR 0009 Decision 4 (`cast-functions.html`), distinct from column types. */
 export const castTypeNames = Object.freeze([

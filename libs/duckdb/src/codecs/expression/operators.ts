@@ -1,11 +1,19 @@
 import { Effect } from "effect";
 
-import { alternatives, make, read, transform } from "@uncutsql/codec";
-import type { Codec } from "@uncutsql/codec";
+import {
+  alternatives,
+  attempt,
+  built,
+  encodeError,
+  expect,
+  infix,
+  make,
+  read,
+  transform,
+} from "@uncutsql/codec";
+import type { Codec, ExpressionContext, ExpressionMember, InfixMember } from "@uncutsql/codec";
 
 import { operator, operatorOf } from "../lexical.ts";
-import { attempt, built, encodeError, expect, infix } from "./members.ts";
-import type { ExpressionContext, ExpressionMember, InfixMember } from "./members.ts";
 import { binaryPrecedence, logicalPrecedence, precedence } from "./precedence.ts";
 import type { BinaryOperator, LogicalOperator } from "./precedence.ts";
 import {

@@ -1,9 +1,8 @@
 import { Effect } from "effect";
 
-import { located, make, parseError } from "@uncutsql/codec";
+import { encodeError, located, make, parseError } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
-import { encodeError } from "../expression/members.ts";
 import { keyword } from "../lexical.ts";
 import type { PostgresNames } from "../lexical.ts";
 import { serialSpelling, serialTypeName } from "../type-name.ts";

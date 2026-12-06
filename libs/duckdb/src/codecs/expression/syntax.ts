@@ -1,14 +1,20 @@
 import { Effect } from "effect";
 
-import { make, parseError, read, transform } from "@uncutsql/codec";
-import type { Codec, Cursor, EncodeError, ParseError, Read, SourceNode } from "@uncutsql/codec";
+import { attempt, encodeError, expect, make, parseError, read, transform } from "@uncutsql/codec";
+import type {
+  Codec,
+  Cursor,
+  EncodeError,
+  ParseError,
+  Read,
+  SourceNode,
+  TokenPositions,
+} from "@uncutsql/codec";
 
 import type { DuckdbLexicon } from "../../lexer/lexicon.ts";
 import type { DuckdbNames } from "../lexical.ts";
 import { keyword, lexeme, operator, punctuation } from "../lexical.ts";
 import type { TypeName } from "../type-name.ts";
-import { attempt, encodeError, expect } from "./members.ts";
-import type { TokenPositions } from "./members.ts";
 import { keywordFunctions, typedLiteralTypes } from "./types.ts";
 import type { Expression } from "./types.ts";
 

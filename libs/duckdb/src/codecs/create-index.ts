@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 
-import { located, make, parseError } from "@uncutsql/codec";
+import { encodeError, located, make, parseError } from "@uncutsql/codec";
 import type { Codec, ParseError } from "@uncutsql/codec";
 
 import {
@@ -15,7 +15,6 @@ import {
   take,
 } from "./create-table/clauses.ts";
 import type { DdlSyntax, Reader, RejectedForm } from "./create-table/clauses.ts";
-import { encodeError } from "./expression/members.ts";
 import type { Expression } from "./expression/types.ts";
 import { keyword } from "./lexical.ts";
 import type { DuckdbNames } from "./lexical.ts";

@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 
-import { located, make, parseError } from "@uncutsql/codec";
+import { encodeError, located, make, parseError } from "@uncutsql/codec";
 import type { Codec, EncodeError, ParseError } from "@uncutsql/codec";
 
 import { encodeExtensionName, readExtensionName } from "./create-extension.ts";
@@ -21,7 +21,7 @@ import {
   take,
 } from "./create-table/clauses.ts";
 import type { QualifiedName, Reader } from "./create-table/clauses.ts";
-import { encodeError, rejectAt, tokenStart } from "./expression/members.ts";
+import { rejectAt, tokenStart } from "./expression/members.ts";
 import { commentString, keyword } from "./lexical.ts";
 import type { PostgresNames } from "./lexical.ts";
 import type { TypeName } from "./type-name.ts";

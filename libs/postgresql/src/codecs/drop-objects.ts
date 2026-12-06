@@ -3,7 +3,7 @@
 // functions in lists that end with `RESTRICT`. `IF EXISTS` and `CASCADE` are committed errors.
 import { Effect } from "effect";
 
-import { located, make, parseError } from "@uncutsql/codec";
+import { encodeError, located, make, parseError } from "@uncutsql/codec";
 import type { Codec, ParseError } from "@uncutsql/codec";
 
 import { encodeExtensionName, readExtensionName } from "./create-extension.ts";
@@ -23,7 +23,7 @@ import {
   take,
 } from "./create-table/clauses.ts";
 import type { Reader } from "./create-table/clauses.ts";
-import { encodeError, rejectAt } from "./expression/members.ts";
+import { rejectAt } from "./expression/members.ts";
 import { keyword } from "./lexical.ts";
 import type { PostgresNames } from "./lexical.ts";
 import type { TypeName } from "./type-name.ts";

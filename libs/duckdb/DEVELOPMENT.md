@@ -171,8 +171,9 @@ and the TypeScript packages.
   typed literals receive the type codec as a parameter; types never contain expressions. The
   subquery members come from `rejectedSubqueries` (`EXISTS (`, `SELECT`, `WITH`, `FROM`,
   `TABLE`, `VALUES (`, `PIVOT`, `UNPIVOT`), tried before every other primary form.
-- **Family** (`src/codecs/expression/expression-family.ts`). Precedence climbing over a frozen
-  member record keyed by node tag, with one codec per level through `memoizeByPrecedence`.
+- **Family** (`src/codecs/expression/expression-family.ts`). `@uncutsql/codec`'s
+  `precedenceClimbing` bound to DuckDB's levels: precedence climbing over a frozen member record
+  keyed by node tag, with one codec per level through `memoizeByPrecedence`.
   Every operand codec is requested while the record is built. A member's `admitted` level keeps
   a prefix form out of tighter positions: `NOT` starts an operand only where the position admits
   level 7 (`a = NOT b`, never `a || NOT b`).

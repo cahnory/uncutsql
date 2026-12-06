@@ -1,6 +1,17 @@
 import { Effect, Result } from "effect";
 
-import { alternatives, make, parseError, read, transform } from "@uncutsql/codec";
+import {
+  absurd,
+  alternatives,
+  attempt,
+  built,
+  encodeError,
+  expect,
+  make,
+  parseError,
+  read,
+  transform,
+} from "@uncutsql/codec";
 import type { Codec, Cursor, EncodeError, ParseError, Read, SourceNode } from "@uncutsql/codec";
 
 import { lowercaseAscii, uppercaseAscii } from "../../lexer/characters.ts";
@@ -17,17 +28,7 @@ import type { PostgresNames } from "../lexical.ts";
 import type { Query } from "../query/types.ts";
 import { castTarget, isRegclass, isUserTypeName } from "../type-name.ts";
 import type { TypeName } from "../type-name.ts";
-import {
-  absurd,
-  attempt,
-  built,
-  encodeError,
-  expect,
-  infix,
-  rejectAt,
-  rejectedInfix,
-  tokenStart,
-} from "./members.ts";
+import { infix, rejectAt, rejectedInfix, tokenStart } from "./members.ts";
 import type {
   ExpressionContext,
   ExpressionForm,

@@ -1,12 +1,11 @@
 import { Effect } from "effect";
 
-import { located, make, parseError } from "@uncutsql/codec";
+import { encodeError, located, make, parseError } from "@uncutsql/codec";
 import type { Codec, Cursor, ParseError } from "@uncutsql/codec";
 
 import { lowercaseAscii } from "../lexer/characters.ts";
 import { finish, need, phrase, reader, take } from "./create-table/clauses.ts";
 import type { DdlSyntax, QualifiedName, Reader } from "./create-table/clauses.ts";
-import { encodeError } from "./expression/members.ts";
 import type { Expression } from "./expression/types.ts";
 import { keyword, numberValue, punctuation, stringValue } from "./lexical.ts";
 import type { DuckdbNames } from "./lexical.ts";

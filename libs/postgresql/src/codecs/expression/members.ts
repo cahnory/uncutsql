@@ -1,7 +1,7 @@
-import { Effect, Result } from "effect";
+import { Effect } from "effect";
 
-import { EncodeError, parseError, read } from "@uncutsql/codec";
-import type { Codec, Cursor, ParseError, Read, SourceNode } from "@uncutsql/codec";
+import { attempt, parseError } from "@uncutsql/codec";
+import type { Codec, Cursor, EncodeError, ParseError, Read } from "@uncutsql/codec";
 
 import { trivia } from "../../lexer/trivia.ts";
 import type { ExpressionNode } from "./types.ts";
@@ -84,29 +84,6 @@ export interface ExpressionContext<Self> {
   readonly expression: Codec<Self>;
 }
 
-/** Writes nothing: the encoder of a form that has no node of its own. */
-export const absurd = (value: never): never => value;
-
-export const encodeError = (message: string): Effect.Effect<never, EncodeError> =>
-  Effect.fail(new EncodeError({ message }));
-
-/** Runs `codec`; an uncommitted failure gives `undefined`, a committed one propagates. */
-export const attempt = <A>(
-  codec: Codec<A>,
-  cursor: Cursor,
-): Effect.Effect<Read<A> | undefined, ParseError> =>
-  Effect.flatMap(Effect.result(codec.decode(cursor)), (result) =>
-    Result.isSuccess(result)
-      ? Effect.succeed(result.success)
-      : result.failure.committed
-        ? Effect.fail(result.failure)
-        : Effect.succeed(undefined),
-  );
-
-/** `codec`, which must match: a failure is committed. */
-export const expect = <A>(codec: Codec<A>, cursor: Cursor): Effect.Effect<Read<A>, ParseError> =>
-  Effect.mapError(codec.decode(cursor), (error) => error.with({ committed: true }));
-
 /** The cursor of the next token, after trivia. */
 export const tokenStart = (cursor: Cursor): Effect.Effect<Cursor, ParseError> =>
   Effect.map(trivia.decode(cursor), (result) => result.next);
@@ -114,15 +91,6 @@ export const tokenStart = (cursor: Cursor): Effect.Effect<Cursor, ParseError> =>
 /** A committed error at the next token. */
 export const rejectAt = (cursor: Cursor, expected: string): Effect.Effect<never, ParseError> =>
   Effect.flatMap(tokenStart(cursor), (at) => Effect.fail(parseError(at, expected, true)));
-
-/** A read of `value` with one source node spanning `start` to `next`. */
-export const built = <A>(
-  kind: string,
-  value: A,
-  start: Cursor,
-  next: Cursor,
-  children: readonly SourceNode[],
-): Read<A> => read(value, next, [{ children, end: next.offset, kind, start: start.offset }]);
 
 /**
  * Builds an infix continuation from its operator codec. `binding` gives the operator's

@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 
-import { located, make, parseError } from "@uncutsql/codec";
+import { encodeError, located, make, parseError } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
 import { encodeTableName, finish, need, outOfScope, reader, take } from "./create-table/clauses.ts";
@@ -8,7 +8,6 @@ import type { RejectedForm } from "./create-table/clauses.ts";
 import { indexForms, mysqlIndexTypes } from "./create-table/table-elements.ts";
 import type { MysqlIndexTypes } from "./create-table/table-elements.ts";
 import type { IndexUsing, KeyPart } from "./create-table/types.ts";
-import { encodeError } from "./expression/members.ts";
 import type { MysqlNames } from "./lexical.ts";
 import type { MysqlSyntax } from "./syntax.ts";
 

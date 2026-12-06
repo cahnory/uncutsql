@@ -1,6 +1,6 @@
-import { Effect, Result } from "effect";
+import { Effect } from "effect";
 
-import { EncodeError, located, make, parseError, read } from "@uncutsql/codec";
+import { attempt, EncodeError, expect, located, make, parseError, read } from "@uncutsql/codec";
 import type { Codec, Cursor, ParseError, Read } from "@uncutsql/codec";
 
 import { lowercaseAscii, uppercaseAscii } from "../lexer/characters.ts";
@@ -238,23 +238,6 @@ const varyingKeyword = keyword("VARYING");
 const withKeyword = keyword("WITH");
 const withoutKeyword = keyword("WITHOUT");
 const zoneKeyword = keyword("ZONE");
-
-/** Runs `codec`; an uncommitted failure gives `undefined`, a committed one propagates. */
-const attempt = <A>(
-  codec: Codec<A>,
-  cursor: Cursor,
-): Effect.Effect<Read<A> | undefined, ParseError> =>
-  Effect.flatMap(Effect.result(codec.decode(cursor)), (result) =>
-    Result.isSuccess(result)
-      ? Effect.succeed(result.success)
-      : result.failure.committed
-        ? Effect.fail(result.failure)
-        : Effect.succeed(undefined),
-  );
-
-/** `codec` that must match: a failure is committed. */
-const expect = <A>(codec: Codec<A>, cursor: Cursor): Effect.Effect<Read<A>, ParseError> =>
-  Effect.mapError(codec.decode(cursor), (error) => error.with({ committed: true }));
 
 /** The cursor at the next token, after trivia. */
 const tokenStart = (cursor: Cursor): Effect.Effect<Cursor, ParseError> =>

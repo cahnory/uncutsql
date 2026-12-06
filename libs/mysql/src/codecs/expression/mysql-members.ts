@@ -1,7 +1,34 @@
 import { Effect } from "effect";
 
-import { alternatives, located, make, parseError, read, transform } from "@uncutsql/codec";
-import type { Codec, Cursor, EncodeError, ParseError, Read, SourceNode } from "@uncutsql/codec";
+import {
+  absurd,
+  alternatives,
+  attempt,
+  built,
+  encodeError,
+  expect,
+  infix,
+  located,
+  make,
+  parseError,
+  read,
+  rejectedOperator,
+  transform,
+} from "@uncutsql/codec";
+import type {
+  Codec,
+  Cursor,
+  EncodeError,
+  ExpressionContext,
+  ExpressionForm,
+  ExpressionMember,
+  ExpressionMembers,
+  InfixMember,
+  ParseError,
+  Read,
+  SourceNode,
+  SubqueryMembers,
+} from "@uncutsql/codec";
 
 import { identifierCharacter } from "../../lexer/characters.ts";
 import { nameToken } from "../../lexer/identifier.ts";
@@ -9,15 +36,6 @@ import type { MysqlLexicon } from "../../lexer/lexicon.ts";
 import type { MysqlNames } from "../lexical.ts";
 import type { MysqlSyntax } from "../syntax.ts";
 import type { CastType } from "./cast-type.ts";
-import { absurd, attempt, built, encodeError, expect, infix, rejectedInfix } from "./members.ts";
-import type {
-  ExpressionContext,
-  ExpressionForm,
-  ExpressionMember,
-  ExpressionMembers,
-  InfixMember,
-  SubqueryMembers,
-} from "./members.ts";
 import { binaryPrecedence, logicalPrecedence, precedence } from "./precedence.ts";
 import type { BinaryOperator, LogicalOperator } from "./precedence.ts";
 import { fspKeywordFunctions, keywordFunctions, typedLiteralTypes } from "./types.ts";
@@ -1207,7 +1225,7 @@ export const mysqlExpressionMembers = (
   );
 
   const rejection = (operatorCodec: Codec<void>, expected: string): ExpressionForm<Expression> => ({
-    continuation: rejectedInfix(syntax, operatorCodec, expected),
+    continuation: rejectedOperator(syntax, operatorCodec, expected),
     decode: undefined,
     encode: absurd,
     precedence: precedence.primary,

@@ -1,10 +1,10 @@
 import { Effect } from "effect";
 
-import { make, parseError, read } from "@uncutsql/codec";
+import { attempt, encodeError, expect, make, parseError, read } from "@uncutsql/codec";
 import type { Codec, Cursor, EncodeError, ParseError, Read, SourceNode } from "@uncutsql/codec";
 
 import { trivia } from "../../lexer/trivia.ts";
-import { attempt, encodeError, expect, rejectAt } from "../expression/members.ts";
+import { rejectAt } from "../expression/members.ts";
 import { keyword, numberValue, operator, punctuation } from "../lexical.ts";
 import type { PostgresNames } from "../lexical.ts";
 import type { Deferrability, ReferenceClause, ReferentialAction, SequenceOption } from "./types.ts";

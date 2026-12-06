@@ -2,7 +2,7 @@
 // the written forms are read; their variants are committed "not supported yet" errors.
 import { Effect } from "effect";
 
-import { located, make, parseError } from "@uncutsql/codec";
+import { encodeError, located, make, parseError } from "@uncutsql/codec";
 import type { Codec, ParseError } from "@uncutsql/codec";
 
 import {
@@ -18,7 +18,7 @@ import {
   take,
 } from "./create-table/clauses.ts";
 import type { Reader } from "./create-table/clauses.ts";
-import { encodeError, rejectAt } from "./expression/members.ts";
+import { rejectAt } from "./expression/members.ts";
 import { keyword } from "./lexical.ts";
 import type { PostgresNames } from "./lexical.ts";
 import type { Query } from "./query/types.ts";
