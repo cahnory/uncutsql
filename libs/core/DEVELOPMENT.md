@@ -460,6 +460,11 @@ failure. Core treats it as opaque. Each module that exports both a dialect and a
 service tests deep equality and absence on failure against its corpus.
 See [ADR 0043, Decision 3a](../../docs/adr/0043-mapper-types-in-the-editor.md#decision-3a--the-analysis-carries-the-dialects-parse-result).
 
+`SchemaDeclaration.subject` optionally gives a table or column's end-of-document identity from
+`toDatabaseSchema`. Dropped, renamed-away and unconverted declarations omit it. Services that
+omit `subject` still support existing editor features and contribute no mapper hovers.
+See [ADR 0043, Decision 2](../../docs/adr/0043-mapper-types-in-the-editor.md#decision-2--declarations-carry-their-semantic-identity).
+
 ### Completion contract
 
 Decided by [ADR 0025](../../docs/adr/0025-language-service-completion.md).

@@ -1,3 +1,5 @@
+import type { SemanticSubject } from "./semantic.ts";
+
 /** Zero-based UTF-16 offsets into the analyzed text; `end` is exclusive. */
 export interface SourceSpan {
   readonly end: number;
@@ -41,6 +43,12 @@ export interface SchemaDeclaration {
   /** Opaque key of the scope in which the name is unique: a namespace for a table, the table key for a column. */
   readonly scope?: string;
   readonly selection: SourceSpan;
+  /**
+   * Set by the language service on table and column declarations that reach the end of the document.
+   * It equals the identity `toDatabaseSchema` gives the object. Absent for dropped, renamed-away or
+   * unconverted objects, and when the service omits subjects (only mapper hovers are unavailable).
+   */
+  readonly subject?: SemanticSubject;
   /** SQL text that denotes the name alone, quoted when the dialect requires it. */
   readonly text?: string;
 }

@@ -75,6 +75,7 @@ export type {
   SemanticRelation,
   SemanticSchemaResolution,
   SemanticStructField,
+  SemanticSubject,
   SemanticValueDomain,
   SemanticWritePolicy,
 } from "./semantic.ts";

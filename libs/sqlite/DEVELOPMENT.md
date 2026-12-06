@@ -117,6 +117,10 @@ context restrictions, including prohibiting subqueries.
 - Ended lifetimes have a key suffix made from a hash of the source, so documents do not collide,
   and no completion `kind`. `ALTER` and `DROP` names are occurrences, not references, and not
   completion sites.
+- Surviving table and column declarations carry the model's normalized `subject`. After `RENAME TO`,
+  the target declaration and surviving columns use the new table name. A column added to an external
+  table uses the table's normalized written identity. Valid TEMP tables use the `temp` catalog.
+  Ended lifetimes, CTAS tables and their columns, and refused creates have no subject.
 - In a document with `DROP` or `RENAME`, each view and index adds a declaration with an empty
   selection, so that the editor's rename clash check refuses its name. The check is not limited
   to the renamed lifetime.

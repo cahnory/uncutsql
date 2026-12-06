@@ -8,6 +8,75 @@ import { languageService as subpathService } from "../src/language-service.ts";
 
 const { analyze } = languageService;
 
+test("subjects use SQLite's normalization for quoted and unquoted names", () => {
+  const { declarations } = analyze('CREATE TABLE MAIN."Ä User" ("É Mail" TEXT, UserID INTEGER);');
+  const table = { catalog: "main", name: "Ä user" };
+  assert.deepEqual(
+    declarations.map(({ subject }) => subject),
+    [{ table }, { column: { key: "É mail", table } }, { column: { key: "userid", table } }],
+  );
+});
+
+test("subjects follow drops and table renames", () => {
+  const { declarations } = analyze(`
+    CREATE TABLE Gone (Id INTEGER);
+    DROP TABLE Gone;
+    CREATE TABLE Old (Id INTEGER);
+    ALTER TABLE Old ADD COLUMN Label TEXT;
+    ALTER TABLE Old RENAME TO Kept;
+  `);
+  const table = { catalog: "main", name: "kept" };
+  assert.deepEqual(
+    declarations.map(({ subject }) => subject),
+    [
+      undefined,
+      undefined,
+      undefined,
+      { column: { key: "id", table } },
+      { column: { key: "label", table } },
+      { table },
+    ],
+  );
+});
+
+test("CTAS and columns added to it have no subjects", () => {
+  const { declarations } = analyze(`
+    CREATE TABLE Standalone AS SELECT 1 AS Id;
+    CREATE TABLE Derived AS SELECT 1 AS Id;
+    ALTER TABLE Derived ADD COLUMN Label TEXT;
+    ALTER TABLE Derived RENAME TO Renamed;
+  `);
+  assert.deepEqual(
+    declarations.map(({ kind, subject }) => [kind, subject]),
+    [
+      ["table", undefined],
+      [undefined, undefined],
+      ["column", undefined],
+      ["table", undefined],
+    ],
+  );
+});
+
+test("subjects include accepted TEMP tables and omit refused TEMP declarations", () => {
+  const { declarations } = analyze(`
+    CREATE TEMP TABLE Current (Id INTEGER);
+    CREATE TEMP TABLE main.Refused (Id INTEGER);
+  `);
+  const table = { catalog: "temp", name: "current" };
+  assert.deepEqual(
+    declarations.map(({ subject }) => subject),
+    [{ table }, { column: { key: "id", table } }, undefined, undefined],
+  );
+});
+
+test("columns added to an external table use its written identity", () => {
+  const { declarations } = analyze('ALTER TABLE AUX."User Data" ADD COLUMN UserID INTEGER;');
+  assert.deepEqual(
+    declarations.map(({ subject }) => subject),
+    [{ column: { key: "userid", table: { catalog: "aux", name: "user data" } } }],
+  );
+});
+
 test("is exported from the package entry and the language-service subpath", () => {
   assert.equal(languageService, subpathService);
 });

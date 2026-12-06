@@ -101,11 +101,13 @@ Conformance also covers no AST on parse failure and an AST kept alongside diagno
 
 ### ETS-04 — Declaration subjects
 
-- [ ] `SchemaDeclaration.subject` in core.
+- [x] `SchemaDeclaration.subject` in core.
 - [ ] The SQLite and PostgreSQL language services set it on every table and column declaration, with the identity `toDatabaseSchema` produces (normalized names, default namespace).
 - [ ] A test per dialect: for every corpus document, each declaration's `subject` names a table or column of the converted schema, and every converted table and column has a declaration.
 
 Decision (ETS-04-1-a): only declarations that reach the final schema carry a `subject`, with their end-of-document identity; dropped, renamed-away and unconverted objects have none ([ADR 0043, Decision 2](../adr/0043-mapper-types-in-the-editor.md#decision-2--declarations-carry-their-semantic-identity)).
+
+SQLite sets subjects and verifies them against its schema corpus. See the [SQLite language service notes](../../libs/sqlite/DEVELOPMENT.md#language-service-inside-a-script-adr-0036-decision-6).
 
 **Acceptance:** the identity test passes for SQLite and PostgreSQL, including quoted and case-folded names and non-default PostgreSQL schemas.
 
