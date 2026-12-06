@@ -152,11 +152,11 @@ Status: ✅ Done. Contract version 2 carries column notes, and demo generation s
 - [x] References resolve to their declarations' subjects, so a column in a `REFERENCES` clause shows the referenced column's types.
 - [x] The `uncutsql.hover.mappers` setting, the extension's first contributed setting, filters and orders profiles.
 
-  Status: `src/hover.ts` and `mapping.describe`; host tests cover the SQLite demo and PostgreSQL fixture.
+  Status: done in `src/hover.ts` and `mapping.describe`.
 
 - [x] Mapper diagnostics placed on the matching declaration, or the configuration file, prefixed with the profile name.
 
-  Status: `publishProblems` in `src/extension.ts` fills a separate `uncutsql-mapper` collection; the PostgreSQL host test covers declaration and configuration-file placement.
+  Status: done in `publishProblems` (`src/extension.ts`), using a separate `uncutsql-mapper` collection.
 
 **Acceptance:** extension-host tests on the SQLite demo (two TypeScript profiles, `application` and `plain`) and the PostgreSQL fixture cover column, table and reference hovers, merging, the setting, a stale mapping, and an override diagnostic shown as a problem.
 
