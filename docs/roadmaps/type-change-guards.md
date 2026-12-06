@@ -28,13 +28,13 @@ Terms:
 
 ## Milestones
 
-| ID     | Depends on     | Deliverable                    | Status         |
-| ------ | -------------- | ------------------------------ | -------------- |
-| TCG-01 | —              | ADR 0042 with native probes    | ✅ Done        |
-| TCG-02 | TCG-01         | Core questions and answers     | ✅ Done        |
-| TCG-03 | TCG-02         | SQLite guards and fallback     | 🟡 In progress |
-| TCG-04 | TCG-02         | PostgreSQL guards and fallback | Pending        |
-| TCG-05 | TCG-03, TCG-04 | Documentation and release      | Pending        |
+| ID     | Depends on     | Deliverable                    | Status  |
+| ------ | -------------- | ------------------------------ | ------- |
+| TCG-01 | —              | ADR 0042 with native probes    | ✅ Done |
+| TCG-02 | TCG-01         | Core questions and answers     | ✅ Done |
+| TCG-03 | TCG-02         | SQLite guards and fallback     | ✅ Done |
+| TCG-04 | TCG-02         | PostgreSQL guards and fallback | Pending |
+| TCG-05 | TCG-03, TCG-04 | Documentation and release      | Pending |
 
 ```mermaid
 flowchart TD
@@ -85,8 +85,9 @@ Done 2026-12-05; question flow recorded in ADR 0042. See the [core contract](../
       SQLite, D1 and libSQL share [classification and fallback validation](../../libs/sqlite/DEVELOPMENT.md#type-change-review). Lowering refuses BLOB-domain conversions to TEXT.
 - [x] Rebuild copies convert retyped columns with an explicit `CAST`, and with the fallback `CASE` when answered.
       SQLite, D1 and libSQL share [NUMERIC normalization and pre-copy failure checks](../../libs/sqlite/DEVELOPMENT.md#type-change-review).
-- [ ] Guards before the copy, through the scratch guard table: failing values (unless a fallback is answered), and lossy values (unless loss is accepted).
-- [ ] STRICT and non-STRICT tables, `WITHOUT ROWID` tables, D1 and libSQL through the shared SQLite paths.
+- [x] Guards before the copy, through the scratch guard table: failing values (unless a fallback is answered), and lossy values (unless loss is accepted).
+- [x] STRICT and non-STRICT tables, `WITHOUT ROWID` tables, D1 and libSQL through the shared SQLite paths.
+      [Native replay tests](../../libs/sqlite/DEVELOPMENT.md#type-change-review) cover guard ordering, rollback and exact decimal comparison on SQLite and libSQL, plus D1 batch SQL on SQLite.
 
 **Acceptance:** native tests on real SQLite apply generated migrations for each classification and answer: a guarded lossy or failing value aborts before any write with the ADR's message, an accepted loss converts, a fallback replaces exactly the failing values, a lossless change asks nothing and adds no guard. Static replay of every generated migration gives the target structure.
 

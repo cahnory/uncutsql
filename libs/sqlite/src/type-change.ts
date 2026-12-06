@@ -154,6 +154,110 @@ export const convertible = (
   return `CASE typeof(${value}) ${branches.join(" ")} ELSE 1 END`;
 };
 
+// Compare a validated decimal spelling with the exact value of an INTEGER or REAL.
+// The recursive terms scale the REAL to an integer, then multiply its decimal digits
+// in 15-digit chunks. A chunk times five plus carry fits in a SQLite INTEGER.
+const exactDecimal = (numeric: string, spelling: string) => `(
+  WITH RECURSIVE
+  inputs(n, spelling) AS (
+    SELECT ${numeric}, lower(trim(${spelling}, char(9, 10, 11, 12, 13, 32)))
+  ),
+  unsigned(n, negative, body) AS (
+    SELECT n, substr(spelling, 1, 1) = '-',
+      CASE WHEN substr(spelling, 1, 1) IN ('+', '-') THEN substr(spelling, 2) ELSE spelling END
+    FROM inputs
+  ),
+  exponent(n, negative, body, marker) AS (
+    SELECT n, negative, body, instr(body, 'e') FROM unsigned
+  ),
+  mantissa(n, negative, whole, power) AS (
+    SELECT n, negative,
+      CASE WHEN marker = 0 THEN body ELSE substr(body, 1, marker - 1) END,
+      CASE WHEN marker = 0 THEN 0 ELSE CAST(substr(body, marker + 1) AS INTEGER) END
+    FROM exponent
+  ),
+  spelled(n, negative, digits, scale) AS (
+    SELECT n, negative, ltrim(replace(whole, '.', ''), '0'),
+      CASE WHEN instr(whole, '.') = 0 THEN 0 ELSE length(whole) - instr(whole, '.') END - power
+    FROM mantissa
+  ),
+  binary(magnitude, power) AS (
+    SELECT abs(n), 0 FROM spelled
+      WHERE typeof(n) = 'real' AND +n <> 0 AND +n < 1e999 AND +n > -1e999
+    UNION ALL
+    SELECT magnitude * 0.5, power + 1 FROM binary WHERE magnitude >= 9007199254740992.0
+    UNION ALL
+    SELECT magnitude * 2.0, power - 1 FROM binary
+      WHERE magnitude < 9007199254740992.0 AND +magnitude <> CAST(magnitude AS INTEGER)
+  ),
+  significand(digits, power) AS (
+    SELECT CAST(CAST(magnitude AS INTEGER) AS TEXT), power FROM binary
+      WHERE magnitude < 9007199254740992.0 AND +magnitude = CAST(magnitude AS INTEGER)
+    UNION ALL
+    SELECT ltrim(CAST(n AS TEXT), '-'), 0 FROM spelled WHERE typeof(n) = 'integer'
+  ),
+  product(digits, factor, remaining, scale, offset, carry, tail) AS (
+    SELECT digits, CASE WHEN power < 0 THEN 5 ELSE 2 END, abs(power), max(0, -power),
+      length(digits), 0, '' FROM significand
+    UNION ALL
+    SELECT digits, factor, remaining, scale, max(0, offset - 15),
+      (factor * CAST(substr(digits, max(1, offset - 14), min(15, offset)) AS INTEGER) + carry) / 1000000000000000,
+      printf('%015lld', (factor * CAST(substr(digits, max(1, offset - 14), min(15, offset)) AS INTEGER) + carry) % 1000000000000000) || tail
+    FROM product WHERE remaining > 0 AND offset > 0
+    UNION ALL
+    SELECT ltrim(CAST(carry AS TEXT) || tail, '0'), factor, remaining - 1, scale,
+      length(ltrim(CAST(carry AS TEXT) || tail, '0')), 0, ''
+    FROM product WHERE remaining > 0 AND offset = 0
+  )
+  SELECT CASE WHEN digits = '' THEN +n = 0
+    ELSE negative = (+n < 0) AND EXISTS (
+      SELECT 1 FROM product AS exact WHERE remaining = 0
+        AND CAST(rtrim(spelled.digits, '0') AS BLOB) = CAST(rtrim(exact.digits, '0') AS BLOB)
+        AND spelled.scale - (length(spelled.digits) - length(rtrim(spelled.digits, '0')))
+          = exact.scale - (length(exact.digits) - length(rtrim(exact.digits, '0')))
+    ) END
+  FROM spelled
+)`;
+
+export const lossy = (
+  value: string,
+  cast: string,
+  { source, target }: ReturnType<typeof conversionDomain>,
+) => {
+  const numeric = target !== "text" && target !== "blob";
+  const classes = target === "numeric" || target === "any" ? "'integer', 'real'" : `'${target}'`;
+  // Every comparison uses the uncoerced values or the spelling's bytes.
+  const same = `+${cast} = +${value}`;
+  const integer = `CAST(${cast} AS INTEGER) = +${value}`;
+  const real = `CAST(${cast} AS REAL) = +${value}`;
+  const spelling = `CAST(${cast} AS TEXT)`;
+  const bytes = `CAST(${spelling} AS BLOB) = CAST(${value} AS BLOB)`;
+  const exact = (check: string, number: string, decimal: string) =>
+    `CASE WHEN ${check} THEN ${exactDecimal(number, decimal)} ELSE 0 END`;
+  const tests = {
+    binary: numeric
+      ? exact(`CAST(${cast} AS BLOB) = +${value}`, cast, `CAST(${value} AS TEXT)`)
+      : undefined,
+    integer: target === "real" ? `${integer} AND ${same}` : undefined,
+    real:
+      target === "integer"
+        ? `${real} AND ${same}`
+        : numeric
+          ? undefined
+          : exact(real, value, spelling),
+    text: numeric ? exact(bytes, cast, value) : undefined,
+  } satisfies Record<Storage, string | undefined>;
+  const branches = Object.entries(tests).flatMap(([storage, test]) =>
+    test && (source === "all" || source === storage)
+      ? [`WHEN '${storage === "binary" ? "blob" : storage}' THEN NOT (${test})`]
+      : [],
+  );
+  const wrongClass = `typeof(${cast}) NOT IN (${classes})`;
+  return branches.length
+    ? `CASE WHEN ${wrongClass} THEN 1 ELSE CASE typeof(${value}) ${branches.join(" ")} ELSE 0 END END`
+    : wrongClass;
+};
+
 type Numeric = number | bigint;
 type CheckValue = Numeric | string | Uint8Array | null;
 type Truth = 0 | 1 | null;

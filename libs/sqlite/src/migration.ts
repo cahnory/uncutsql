@@ -589,26 +589,40 @@ const lowerMigrationOf = (
         }
         const answer = answers.get(
           JSON.stringify([databaseTableKey(step.before.identity), column.before.name]),
-        )?.failure;
+        );
         const conversion = { ...conversionDomain(change), targetColumn: column.after.key };
-        if (answer && "action" in answer) {
-          const label = [catalog, schema, name, column.after.name]
-            .filter((part) => part !== undefined)
-            .join(".");
-          const { target } = typeChange.displayTypes(change);
-          columns.push({
-            ...conversion,
-            failure: {
-              constraint: `type_change_failure: ${label} has values that cannot convert to ${target}`,
-              scratch: {
-                name: allocate(profile.scratchSchema, "__uncutsql_type_change_guard"),
-                schema: profile.scratchSchema,
-              },
-            },
-          });
-        } else {
-          columns.push(answer ? { ...conversion, failure: answer.fallback } : conversion);
-        }
+        const label = [catalog, schema, name, column.after.name]
+          .filter((part) => part !== undefined)
+          .join(".");
+        const { target } = typeChange.displayTypes(change);
+        const guard = (constraint: string) => ({
+          constraint,
+          scratch: {
+            name: allocate(profile.scratchSchema, "__uncutsql_type_change_guard"),
+            schema: profile.scratchSchema,
+          },
+        });
+        const failure = answer?.failure;
+        columns.push({
+          ...conversion,
+          ...(failure
+            ? {
+                failure:
+                  "action" in failure
+                    ? guard(
+                        `type_change_failure: ${label} has values that cannot convert to ${target}`,
+                      )
+                    : failure.fallback,
+              }
+            : {}),
+          ...(answer?.loss === "guard"
+            ? {
+                loss: guard(
+                  `type_change_loss: ${label} would lose information converting to ${target}`,
+                ),
+              }
+            : {}),
+        });
       }
       if (columns.length) {
         conversions.set(tableKey(table), columns);

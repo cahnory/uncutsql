@@ -10,13 +10,14 @@ import { defaultCodecs } from "./profile-codecs.ts";
 import type { ProfileCodecs } from "./profile-codecs.ts";
 import type { TableIdentity } from "./schema-identity.ts";
 import { foldIdentifier } from "./schema-identity.ts";
-import { conversionCast, convertible } from "./type-change.ts";
+import { conversionCast, convertible, lossy } from "./type-change.ts";
 import type { conversionDomain } from "./type-change.ts";
 
+type TypeChangeGuard = { readonly constraint: string; readonly scratch: TableIdentity };
+
 export type RebuildConversion = ReturnType<typeof conversionDomain> & {
-  readonly failure?:
-    | { readonly constraint: string; readonly scratch: TableIdentity }
-    | { readonly literal: TypeChangeLiteral };
+  readonly failure?: TypeChangeGuard | { readonly literal: TypeChangeLiteral };
+  readonly loss?: TypeChangeGuard;
   readonly targetColumn: string;
 };
 
@@ -234,6 +235,17 @@ export const rebuildSteps = (
       operation.conversions?.map((conversion) => [conversion.targetColumn, conversion]),
     );
     const checks: string[] = [];
+    const lossChecks: string[] = [];
+    const guard = ({ constraint, scratch }: TypeChangeGuard, predicate: string) =>
+      Effect.gen(function* () {
+        const name = yield* qualifiedTable(scratch, codecs);
+        const label = yield* identifier.encode(constraint);
+        return [
+          `CREATE TABLE ${name} (violations INTEGER CONSTRAINT ${label} CHECK (violations = 0));`,
+          `${abortStatement} INTO ${name} SELECT count(*) FROM ${table} WHERE ${predicate};`,
+          `DROP TABLE ${name};`,
+        ];
+      });
     const sources = yield* Effect.forEach(copy, (column) =>
       Effect.gen(function* () {
         const value = yield* identifier.encode(column.source);
@@ -242,21 +254,26 @@ export const rebuildSteps = (
           return value;
         }
         const cast = conversionCast(value, conversion.target);
-        const failure = conversion.failure;
-        if (!failure) {
+        const { failure, loss } = conversion;
+        if (!failure && !loss) {
           return cast;
         }
         const predicate = convertible(value, conversion);
-        if ("literal" in failure) {
+        if (failure && "constraint" in failure) {
+          checks.push(...(yield* guard(failure, `NOT (${predicate})`)));
+        }
+        if (loss) {
+          const differs = lossy(value, cast, conversion);
+          lossChecks.push(
+            ...(yield* guard(
+              loss,
+              `CASE WHEN ${value} IS NOT NULL AND (${predicate}) THEN ${differs} ELSE 0 END`,
+            )),
+          );
+        }
+        if (failure && "literal" in failure) {
           return `CASE WHEN ${predicate} THEN ${cast} ELSE ${yield* fallbackSql(failure.literal)} END`;
         }
-        const scratch = yield* qualifiedTable(failure.scratch, codecs);
-        const constraint = yield* identifier.encode(failure.constraint);
-        checks.push(
-          `CREATE TABLE ${scratch} (violations INTEGER CONSTRAINT ${constraint} CHECK (violations = 0));`,
-          `${abortStatement} INTO ${scratch} SELECT count(*) FROM ${table} WHERE NOT (${predicate});`,
-          `DROP TABLE ${scratch};`,
-        );
         return cast;
       }),
     );
@@ -277,7 +294,7 @@ export const rebuildSteps = (
       );
     }
     return {
-      checks,
+      checks: [...checks, ...lossChecks],
       copy: statements,
       drop: `DROP TABLE ${table};`,
       rename: `ALTER TABLE ${replacement} RENAME TO ${yield* identifier.encode(operation.after.name)};`,

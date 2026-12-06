@@ -51,7 +51,7 @@ test("a retyped rename checks and casts its mapped source column", () => {
           "kind" in decision && decision.kind === "type_change_failure"
             ? { action: "accept_failure" }
             : "kind" in decision && decision.kind === "type_change_loss"
-              ? { action: "accept_loss" }
+              ? { action: "guard" }
               : decision.resolution,
       }));
       const { diff } = yield* resolveMigrationDecisions(
@@ -76,7 +76,12 @@ test("a retyped rename checks and casts its mapped source column", () => {
   assert.doesNotMatch(migration, /WHEN 'blob'/);
   assert.match(
     migration,
-    /DROP TABLE "temp"\."__uncutsql_type_change_guard";[^]*SELECT "rowid", CAST\("old" AS INTEGER\) FROM "main"\."t";/,
+    /DROP TABLE "temp"\."__uncutsql_type_change_guard";\s*CREATE TABLE "temp"\."__uncutsql_type_change_guard_1" \(violations INTEGER CONSTRAINT "type_change_loss: main\.t\.new would lose information converting to INTEGER"/,
+  );
+  assert.match(migration, /WHERE CASE WHEN "old" IS NOT NULL AND/);
+  assert.match(
+    migration,
+    /DROP TABLE "temp"\."__uncutsql_type_change_guard_1";[^]*SELECT "rowid", CAST\("old" AS INTEGER\) FROM "main"\."t";/,
   );
 });
 

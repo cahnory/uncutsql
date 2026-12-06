@@ -23,6 +23,8 @@ const empty: DatabaseSchema = { tables: [] };
 
 type Answer = "drop" | "drop_if_empty" | { readonly renameTo: string };
 
+type LossAnswer = "accept_loss" | "guard";
+
 const model = (sql: string) => Effect.flatMap(dialect.parse(sql), dialect.toDatabaseSchema);
 
 /** The script of the migration between two models, every decision answered the same way. */
@@ -31,6 +33,7 @@ const generate = (
   after: DatabaseSchema,
   answer: Answer = "drop",
   fallback?: TypeChangeLiteral,
+  loss: LossAnswer = "accept_loss",
 ) =>
   Effect.gen(function* () {
     const pending = yield* prepareMigrationDecisions(before, after, dialect.typeChange);
@@ -38,7 +41,7 @@ const generate = (
       ...decision,
       resolution:
         "kind" in decision && decision.kind === "type_change_loss"
-          ? { action: "accept_loss" }
+          ? { action: loss }
           : "kind" in decision && decision.kind === "type_change_failure"
             ? fallback === undefined
               ? { action: "accept_failure" }
@@ -121,32 +124,136 @@ const applyTypeChange = (
   connection.exec("COMMIT;");
 };
 
-test("SQLite type change guard aborts before copying and preserves the old rows", () => {
-  const source = "CREATE TABLE t (v TEXT) STRICT;";
+test("SQLite failure guards run first and fallbacks still check convertible values for loss", () => {
+  const source = "CREATE TABLE t (v ANY) STRICT;";
   const target = "CREATE TABLE t (v INTEGER) STRICT;";
+  const previous = Effect.runSync(model(source));
   const after = Effect.runSync(model(target));
-  const script = Effect.runSync(generate(Effect.runSync(model(source)), after));
-  Effect.runSync(assertSame(after, Effect.runSync(replay([source, script])), "static replay"));
+  const guards = Effect.runSync(generate(previous, after, "drop", undefined, "guard"));
+  const fallback = Effect.runSync(generate(previous, after, "drop", 7, "guard"));
+  const accepted = Effect.runSync(generate(previous, after));
+  for (const script of [guards, fallback, accepted]) {
+    Effect.runSync(assertSame(after, Effect.runSync(replay([source, script])), "static replay"));
+  }
+  assert.doesNotMatch(fallback, /type_change_failure/);
   const connection = nodeSqliteProfile.connector(":memory:", "write");
   try {
     connection.exec(`${source} INSERT INTO t VALUES ('0012'), ('abc');`);
     const before = connection.all("SELECT rowid, v FROM t ORDER BY rowid");
     const structure = connection.all("SELECT sql FROM sqlite_schema");
-    assert.throws(() => applyTypeChange(connection, script), {
+    assert.throws(() => applyTypeChange(connection, guards), {
       message:
         "CHECK constraint failed: type_change_failure: main.t.v has values that cannot convert to INTEGER",
+    });
+    assert.throws(() => applyTypeChange(connection, fallback), {
+      message:
+        "CHECK constraint failed: type_change_loss: main.t.v would lose information converting to INTEGER",
     });
     assert.equal(connection.inTransaction(), false);
     assert.deepEqual(connection.all("SELECT rowid, v FROM t ORDER BY rowid"), before);
     assert.deepEqual(connection.all("SELECT sql FROM sqlite_schema"), structure);
     assert.deepEqual(connection.all("SELECT name FROM temp.sqlite_schema"), []);
-    connection.exec("DELETE FROM t WHERE v = 'abc';");
-    applyTypeChange(connection, script);
-    assert.equal(connection.get("SELECT v FROM t")?.["v"], 12);
+    assert.throws(
+      () => applyTypeChange(connection, accepted),
+      /CHECK constraint failed: type_change_failure:/,
+    );
+    connection.exec("UPDATE t SET v = '12' WHERE v = '0012';");
+    applyTypeChange(connection, fallback);
+    assert.deepEqual(
+      connection.all("SELECT v FROM t ORDER BY rowid").map(({ v }) => v),
+      [12, 7],
+    );
   } finally {
     connection.close();
   }
 });
+
+const realBounds = [
+  "-1.7976931348623157e308",
+  "1.7976931348623157e308",
+  "-1e999",
+  "1e999",
+  "4.9406564584124654e-324",
+  "0.1",
+];
+
+const lossCases = [
+  { exact: "-9223372036854775808", from: "INTEGER", lossy: ["9223372036854775807"], to: "REAL" },
+  {
+    exact: "'-9223372036854775808'",
+    from: "TEXT",
+    lossy: ["'0012'", "'9223372036854775808'"],
+    to: "INTEGER",
+  },
+  {
+    exact: "'0.5'",
+    from: "TEXT COLLATE NOCASE",
+    lossy: ["'1e2'", "'0.1'", "'1.0E+20'"],
+    moreExact: ["'0.0'", "'1.0e+20'"],
+    to: "REAL",
+  },
+  { exact: "x'302E35'", from: "BLOB", lossy: ["x'302E31'", "x'316532'"], to: "REAL" },
+  {
+    exact: "1.5",
+    from: "REAL",
+    lossy: realBounds,
+    moreExact: ["-1.52587890625e-05", "1e20", "-0.0"],
+    to: "TEXT",
+  },
+  { exact: "1.5", from: "REAL", lossy: ["0.1"], to: "BLOB" },
+  { exact: "-9223372036854775808.0", from: "REAL", lossy: ["1.5", ...realBounds], to: "INTEGER" },
+];
+
+for (const { exact, from, lossy, moreExact = [], to } of lossCases) {
+  test(`SQLite ${from} to ${to} checks exact loss`, (test) => {
+    const connection = nodeSqliteProfile.connector(":memory:", "write");
+    test.after(() => connection.close());
+    const source = `CREATE TABLE t (id INTEGER PRIMARY KEY, v ${from}) WITHOUT ROWID, STRICT;`;
+    const target = `CREATE TABLE t (id INTEGER PRIMARY KEY, v ${to}) WITHOUT ROWID, STRICT;`;
+    const previous = Effect.runSync(model(source));
+    const after = Effect.runSync(model(target));
+    const query = (sql: string) => connection.all(sql);
+    const exec = (sql: string) => connection.exec(sql);
+    const apply = (script: string) => applyTypeChange(connection, script);
+    const scriptFor = (loss: LossAnswer) =>
+      Effect.runSync(generate(previous, after, "drop", undefined, loss));
+    const guarded = scriptFor("guard");
+    const accepted = scriptFor("accept_loss");
+    for (const script of [guarded, accepted]) {
+      Effect.runSync(assertSame(after, Effect.runSync(replay([source, script])), "static replay"));
+    }
+    assert.doesNotMatch(accepted, /type_change_loss:/);
+
+    exec(`${source} INSERT INTO t VALUES (1,${exact}), (2,NULL);`);
+    const schema = query("SELECT sql FROM sqlite_schema");
+    for (const input of lossy) {
+      exec(`DELETE FROM t WHERE id=3; INSERT INTO t VALUES (3,${input});`);
+      const rows = query("SELECT id, quote(v) AS v FROM t ORDER BY id");
+      assert.throws(
+        () => apply(guarded),
+        {
+          message: `CHECK constraint failed: type_change_loss: main.t.v would lose information converting to ${to}`,
+        },
+        input,
+      );
+      assert.deepEqual(query("SELECT sql FROM sqlite_schema"), schema);
+      assert.deepEqual(query("SELECT id, quote(v) AS v FROM t ORDER BY id"), rows);
+      assert.deepEqual(query("SELECT name FROM temp.sqlite_schema"), []);
+    }
+
+    // Accept the last lossy value, and check its result against the explicit cast.
+    const expected = query(`SELECT id, quote(CAST(v AS ${to})) AS v FROM t ORDER BY id`);
+    apply(accepted);
+    assert.deepEqual(query("SELECT id, quote(v) AS v FROM t ORDER BY id"), expected);
+
+    exec(`DROP TABLE t; ${source} INSERT INTO t VALUES (1,${exact}), (2,NULL);`);
+    for (const [index, input] of moreExact.entries()) {
+      exec(`INSERT INTO t VALUES (${index + 3},${input});`);
+    }
+    apply(guarded);
+    assert.equal(query("SELECT id FROM t").length, 2 + moreExact.length);
+  });
+}
 
 for (const { expected, fallback, insert, name, source, target } of [
   {

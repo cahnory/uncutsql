@@ -17,7 +17,7 @@ import { dialect, languageService, schema, toDatabaseSchema } from "../src/index
 const parse = (sql: string) => Effect.runSync(dialect.parse(sql));
 const model = (sql: string) => Effect.runSync(toDatabaseSchema(parse(sql)));
 
-test("static replay cancels the type change guard and ignores the fallback copy", () => {
+test("static replay cancels the failure and loss guards and ignores the fallback copy", () => {
   const source = "CREATE TABLE t (guarded TEXT, replaced TEXT) STRICT;";
   const before = model(source);
   const after = model("CREATE TABLE t (guarded INTEGER, replaced ANY) STRICT;");
@@ -28,7 +28,7 @@ test("static replay cancels the type change guard and ignores the fallback copy"
         ...decision,
         resolution:
           "kind" in decision && decision.kind === "type_change_loss"
-            ? { action: "accept_loss" }
+            ? { action: "guard" }
             : "column" in decision && decision.column === "replaced"
               ? { fallback: { literal: "it's missing" } }
               : { action: "accept_failure" },
@@ -43,6 +43,7 @@ test("static replay cancels the type change guard and ignores the fallback copy"
         yield* dialect.lowerMigration(planDatabaseMigration(diff), before, after),
       );
       assert.match(script, /THEN CAST\("replaced" AS ANY\) ELSE 'it''s missing' END/);
+      assert.match(script, /type_change_loss: main\.t\.replaced/);
       const replayed = yield* toDatabaseSchema(
         dialect.combineSchemas!([parse(source), parse(script)]),
       );

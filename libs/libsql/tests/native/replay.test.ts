@@ -18,9 +18,16 @@ import { nativeEngine } from "./engine.ts";
 
 const engine = nativeEngine();
 
+type LossAnswer = "accept_loss" | "guard";
+
 const model = (sql: string) => Effect.flatMap(dialect.parse(sql), dialect.toDatabaseSchema);
 
-const generate = (before: string, after: string, fallback?: TypeChangeLiteral) =>
+const generate = (
+  before: string,
+  after: string,
+  fallback?: TypeChangeLiteral,
+  loss: LossAnswer = "accept_loss",
+) =>
   Effect.runSync(
     Effect.gen(function* () {
       const previous = yield* model(before);
@@ -30,7 +37,7 @@ const generate = (before: string, after: string, fallback?: TypeChangeLiteral) =
         ...decision,
         resolution:
           "kind" in decision && decision.kind === "type_change_loss"
-            ? { action: "accept_loss" }
+            ? { action: loss }
             : "kind" in decision &&
                 decision.kind === "type_change_failure" &&
                 fallback !== undefined
@@ -63,29 +70,45 @@ const assertReplay = (files: readonly string[], target: string) =>
     }),
   );
 
-test("libSQL failure guard rolls back before the INTEGER copy", { skip: engine.skip }, () =>
-  engine.withMemory((database) => {
-    const source = "CREATE TABLE t (v TEXT) STRICT;";
-    const target = "CREATE TABLE t (v INTEGER) STRICT;";
-    const script = generate(source, target);
-    assertReplay([source, script], target);
-    assert.match(script, /INSERT OR ROLLBACK INTO "temp"\."__uncutsql_type_change_guard"/);
-    database.exec(`${source} INSERT INTO t VALUES ('0012'), ('abc');`);
-    const structure = database.prepare("SELECT sql FROM sqlite_schema").all();
-    assert.throws(() => database.exec(script), {
-      message:
-        "CHECK constraint failed: type_change_failure: main.t.v has values that cannot convert to INTEGER",
-    });
-    assert.deepEqual(database.prepare("SELECT v FROM t ORDER BY rowid").all(), [
-      { v: "0012" },
-      { v: "abc" },
-    ]);
-    assert.deepEqual(database.prepare("SELECT sql FROM sqlite_schema").all(), structure);
-    assert.deepEqual(database.prepare("SELECT name FROM temp.sqlite_schema").all(), []);
-    database.exec("DELETE FROM t WHERE v='abc';");
-    database.exec(script);
-    assert.deepEqual(database.prepare("SELECT v FROM t").all(), [{ v: 12 }]);
-  }),
+test(
+  "libSQL failure guards run first and fallbacks still check convertible values for loss",
+  { skip: engine.skip },
+  () =>
+    engine.withMemory((database) => {
+      const source = "CREATE TABLE t (v ANY) STRICT;";
+      const target = "CREATE TABLE t (v INTEGER) STRICT;";
+      const guards = generate(source, target, undefined, "guard");
+      const fallback = generate(source, target, 7, "guard");
+      const accepted = generate(source, target);
+      for (const script of [guards, fallback, accepted]) {
+        assertReplay([source, script], target);
+      }
+      assert.match(guards, /INSERT OR ROLLBACK INTO "temp"\."__uncutsql_type_change_guard"/);
+      assert.doesNotMatch(fallback, /type_change_failure/);
+      database.exec(`${source} INSERT INTO t VALUES ('0012'), ('abc');`);
+      const structure = database.prepare("SELECT sql FROM sqlite_schema").all();
+      assert.throws(() => database.exec(guards), {
+        message:
+          "CHECK constraint failed: type_change_failure: main.t.v has values that cannot convert to INTEGER",
+      });
+      assert.throws(() => database.exec(fallback), {
+        message:
+          "CHECK constraint failed: type_change_loss: main.t.v would lose information converting to INTEGER",
+      });
+      assert.deepEqual(database.prepare("SELECT v FROM t ORDER BY rowid").all(), [
+        { v: "0012" },
+        { v: "abc" },
+      ]);
+      assert.deepEqual(database.prepare("SELECT sql FROM sqlite_schema").all(), structure);
+      assert.deepEqual(database.prepare("SELECT name FROM temp.sqlite_schema").all(), []);
+      assert.throws(() => database.exec(accepted), /CHECK constraint failed: type_change_failure:/);
+      database.exec("UPDATE t SET v = '12' WHERE v = '0012';");
+      database.exec(fallback);
+      assert.deepEqual(database.prepare("SELECT v FROM t ORDER BY rowid").all(), [
+        { v: 12 },
+        { v: 7 },
+      ]);
+    }),
 );
 
 test(
@@ -133,6 +156,89 @@ test(
       );
     }),
 );
+
+const realBounds = [
+  "-1.7976931348623157e308",
+  "1.7976931348623157e308",
+  "-1e999",
+  "1e999",
+  "4.9406564584124654e-324",
+  "0.1",
+];
+
+const lossCases = [
+  { exact: "-9223372036854775808", from: "INTEGER", lossy: ["9223372036854775807"], to: "REAL" },
+  {
+    exact: "'-9223372036854775808'",
+    from: "TEXT",
+    lossy: ["'0012'", "'9223372036854775808'"],
+    to: "INTEGER",
+  },
+  {
+    exact: "'0.5'",
+    from: "TEXT COLLATE NOCASE",
+    lossy: ["'1e2'", "'0.1'", "'1.0E+20'"],
+    moreExact: ["'0.0'", "'1.0e+20'"],
+    to: "REAL",
+  },
+  { exact: "x'302E35'", from: "BLOB", lossy: ["x'302E31'", "x'316532'"], to: "REAL" },
+  {
+    exact: "1.5",
+    from: "REAL",
+    lossy: realBounds,
+    moreExact: ["-1.52587890625e-05", "1e20", "-0.0"],
+    to: "TEXT",
+  },
+  { exact: "1.5", from: "REAL", lossy: ["0.1"], to: "BLOB" },
+  { exact: "-9223372036854775808.0", from: "REAL", lossy: ["1.5", ...realBounds], to: "INTEGER" },
+];
+
+for (const { exact, from, lossy, moreExact = [], to } of lossCases) {
+  test(`libSQL ${from} to ${to} checks exact loss`, { skip: engine.skip }, () =>
+    engine.withMemory((database) => {
+      const source = `CREATE TABLE t (id INTEGER PRIMARY KEY, v ${from}) WITHOUT ROWID, STRICT;`;
+      const target = `CREATE TABLE t (id INTEGER PRIMARY KEY, v ${to}) WITHOUT ROWID, STRICT;`;
+      const scriptFor = (loss: LossAnswer) => generate(source, target, undefined, loss);
+      const query = (sql: string) => database.prepare(sql).all();
+      const exec = (sql: string) => database.exec(sql);
+      const guarded = scriptFor("guard");
+      const accepted = scriptFor("accept_loss");
+      for (const script of [guarded, accepted]) {
+        assertReplay([source, script], target);
+      }
+      assert.doesNotMatch(accepted, /type_change_loss:/);
+
+      exec(`${source} INSERT INTO t VALUES (1,${exact}), (2,NULL);`);
+      const schema = query("SELECT sql FROM sqlite_schema");
+      for (const input of lossy) {
+        exec(`DELETE FROM t WHERE id=3; INSERT INTO t VALUES (3,${input});`);
+        const rows = query("SELECT id, quote(v) AS v FROM t ORDER BY id");
+        assert.throws(
+          () => exec(guarded),
+          {
+            message: `CHECK constraint failed: type_change_loss: main.t.v would lose information converting to ${to}`,
+          },
+          input,
+        );
+        assert.deepEqual(query("SELECT sql FROM sqlite_schema"), schema);
+        assert.deepEqual(query("SELECT id, quote(v) AS v FROM t ORDER BY id"), rows);
+        assert.deepEqual(query("SELECT name FROM temp.sqlite_schema"), []);
+      }
+
+      // Accept the last lossy value, and check its result against the explicit cast.
+      const expected = query(`SELECT id, quote(CAST(v AS ${to})) AS v FROM t ORDER BY id`);
+      exec(accepted);
+      assert.deepEqual(query("SELECT id, quote(v) AS v FROM t ORDER BY id"), expected);
+
+      exec(`DROP TABLE t; ${source} INSERT INTO t VALUES (1,${exact}), (2,NULL);`);
+      for (const [index, input] of moreExact.entries()) {
+        exec(`INSERT INTO t VALUES (${index + 3},${input});`);
+      }
+      exec(guarded);
+      assert.equal(query("SELECT id FROM t").length, 2 + moreExact.length);
+    }),
+  );
+}
 
 const table = (type: string) =>
   `CREATE TABLE t (id INTEGER PRIMARY KEY, label ${type}, e F32_BLOB(3)) RANDOM ROWID;

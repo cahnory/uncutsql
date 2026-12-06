@@ -373,6 +373,20 @@ column and type. D1 runs the check inside the closure's transactional batch.
 A fallback uses `CASE` to substitute the validated literal for failed conversions. NULL
 passes through, and values that convert with loss still use the cast.
 
+A loss guard runs before the copy, after the failure guard for the same conversion. Its
+`type_change_loss` CHECK counts convertible non-NULL values with a wrong destination
+storage class or a failed round trip. Numeric comparisons bypass affinity, and spelling
+comparisons use BLOB bytes. INTEGER to REAL also compares the cast directly with the
+original INTEGER to catch saturation at the upper bound.
+
+The exact decimal comparison uses recursive SQL shared by all three paths. It scales a
+finite REAL by powers of two to obtain an integer significand, then multiplies decimal digits
+in 15-digit chunks by two for positive binary exponents or by five for negative exponents.
+For negative exponents the power of five also gives the decimal scale. The comparison
+normalizes both spellings to sign, significant digits and scale, with a separate zero case.
+Native replay tests cover the P12 bounds on bundled SQLite and libSQL and exercise D1's
+transactional batch SQL on bundled SQLite.
+
 ## Verification
 
 Tests combine fixtures from the previous implementation, parse/encode round trips,
