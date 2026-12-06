@@ -8,8 +8,8 @@ const canonicalBrand = <S extends Schema.Constraint, const Id extends string>(ba
 
 const sqlField = <S extends Schema.Top, I extends Schema.Top, U extends Schema.Top>(select: S, insert: I, update: U) => Model.Field({ select, insert, update, json: select, jsonCreate: insert, jsonUpdate: update });
 
-const AccountsId = canonicalBrand(Schema.Number, "[\"column\",null,null,\"main\",\"accounts\",\"id\"]");
-type AccountsId = typeof AccountsId.Type;
+export const AccountsId = canonicalBrand(Schema.Number, "[\"column\",null,null,\"main\",\"accounts\",\"id\"]");
+export type AccountsId = typeof AccountsId.Type;
 
 export class Accounts extends Model.Class<Accounts>("accounts")({
     ["address"]: sqlField(Schema.Union([Schema.Struct({
@@ -35,8 +35,8 @@ export class Accounts extends Model.Class<Accounts>("accounts")({
 }) {
 }
 
-const OrdersId = canonicalBrand(Schema.Number, "[\"column\",null,null,\"main\",\"orders\",\"id\"]");
-type OrdersId = typeof OrdersId.Type;
+export const OrdersId = canonicalBrand(Schema.Number, "[\"column\",null,null,\"main\",\"orders\",\"id\"]");
+export type OrdersId = typeof OrdersId.Type;
 
 export class Orders extends Model.Class<Orders>("orders")({
     ["customer_id"]: sqlField(AccountsId, AccountsId, Schema.optionalKey(AccountsId)),
@@ -59,7 +59,7 @@ export class Orders extends Model.Class<Orders>("orders")({
 }) {
 }
 
-const tables = {
+export const tables = {
     ["accounts"]: Accounts,
     ["orders"]: Orders
 } as const;
