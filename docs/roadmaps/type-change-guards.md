@@ -112,6 +112,8 @@ Decision 2026-12-06: a conversion reads the values the column holds when it runs
 
 Decision 2026-12-06: extension dimension predicates read the value in its own type; pgvector fallback literals use canonical text forms ([ADR 0042](../adr/0042-type-change-guards.md#extension-types-dimension-predicates-and-fallback-literals)).
 
+Decision 2026-12-06: a fallback fits only where the conversion's SQL accepts its convertibility predicate; pgvector array dimension changes are guarded, with accept failure as their only failure answer ([ADR 0042](../adr/0042-type-change-guards.md#a-fallback-needs-a-predicate-the-conversions-sql-accepts)).
+
 - [x] Core defers type-change questions until enum answers are complete (TCG-04-3-b).
       [Classification and fallback validation receive the accepted renames](../../libs/core/DEVELOPMENT.md#migration-decisions).
 

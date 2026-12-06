@@ -1088,6 +1088,38 @@ Reason: invariant 1 (every retyped column is guarded) and invariant 3 (no invent
 
 Rejected: casting `sparsevec` to `vector` or `halfvec` to call `vector_dims`, because it fails above 16,000 dimensions. Parsing the `/d` suffix of the text output, because it depends on output formatting where the send format is fixed. Accepting a JSON array literal for a vector target, because point 8 reserves JSON arrays for SQL array targets.
 
+### A fallback needs a predicate the conversion's SQL accepts
+
+Choice:
+
+1. A fallback literal fits the target column only when the dialect has a convertibility predicate that the engine accepts inside the SQL that carries the literal: the SQLite copy `CASE`, or the PostgreSQL `USING CASE … END` of `ALTER COLUMN … TYPE`. Sometimes the only reliable predicate for a pair uses SQL that this context forbids. The failure question is then still asked, and the failure guard still evaluates that predicate before the conversion, where the SQL is allowed. But no fallback literal fits, `null` included. `generate` rejects a fallback answer through the existing check that a fallback literal fits the target column, and "accept failure" is the only answer it accepts to that failure question. This applies point 4 of "A fallback literal fits only a column the conversion can write": the engine forbids the fallback's SQL form for that pair.
+2. PostgreSQL rejects subqueries and set-returning functions in an `ALTER COLUMN … TYPE … USING` transform. For an array pair of the same declared rank, the failure guard applies the scalar predicate to every non-NULL element through `unnest` in a subquery, which the guard's `INSERT … SELECT` accepts. The fallback needs a subquery-free form of the same element predicate that is exact over the whole element domain, such as:
+   - comparisons with `ALL` over the array;
+   - `array_replace`;
+   - typed array input through `pg_input_is_valid`;
+   - a regular expression of bounded size over the `array_send` payload.
+
+   Where the dialect has such a form, the fallback fits as before. This is the case for the existing numeric, floating-point, temporal, interval and enum array paths.
+
+3. pgvector arrays (`vector[]`, `halfvec[]`, `sparsevec[]`) of the same declared rank:
+   - Equal modifiers, and removing the dimension modifier, are lossless, as for a scalar.
+   - Adding or changing the dimension modifier to `n` may fail, as for a scalar. The failure guard counts a row when any non-NULL element fails the scalar predicate of "Extension types: dimension predicates and fallback literals": `vector_dims(element) = n` for `vector` and `halfvec`, and the dimension decoded from the first four bytes of `sparsevec_send(element)` for `sparsevec`. The element is reached through `unnest` and is never cast to another vector type.
+   - No fallback fits these pairs. The dimension of an element has no subquery-free form that is exact over the domain:
+     - The extension decision rejects parsing the text output.
+     - A regular expression over the `array_send` payload would have to consume elements of up to 64,000 bytes field by field. The repetition counts that needs go far beyond PostgreSQL's regular-expression bound of 255, and the dialect cannot prove that PostgreSQL compiles the automaton that nesting them would need.
+   - The pairs stay supported. `generate` refuses none of them.
+4. The rule covers every later probe of this family without a new decision. Whenever a probe or an implementation shows that a pair's only reliable convertibility predicate cannot appear in the SQL that carries the fallback, the pair keeps its failure question and guard and no fallback fits. A later subquery-free predicate that is exact over the whole domain may replace it without a new decision, and the fallback then fits.
+
+Facts (2026-12-06, TCG-04-4-c implementation): `generate` accepts `vector(2)[] → vector(3)[]` and the equivalent `halfvec` and `sparsevec` changes. PostgreSQL 18.7 rejected an element-wise subquery inside `ALTER … USING` with SQLSTATE `0A000`. The existing array predicates in `libs/postgresql/src/migration/type-change.ts` avoid subqueries in `USING`: `binaryArrayFits` over `array_send`, `ALL` comparisons, and `enumArrayFits` through typed array input. The pinned server has no pgvector (P29).
+
+Reason: invariant 1 (every retyped column is guarded) holds through the failure guard. Invariant 3 (no invented values) holds because no fallback is written without an exact predicate. The rule keeps the decision "Type-change guards neither add nor remove supported pairs". It uses the two existing question kinds, the four existing answers and the existing fit check. It adds no refusal of a type change at generate and no new kind of failure at apply. It prefers the guard to a conversion the dialect cannot check.
+
+Rejected:
+
+- Refusing pgvector array dimension changes at generate, because that is a new refusal, which only the user may decide.
+- A fallback predicate over the text output, which the extension decision rejects.
+- A lowering that computes convertibility in a separate step before the ALTER, because it changes the `USING CASE … END` fallback form that the roadmap describes.
+
 ## Shared specification
 
 Use the qualified column name and the dialect's displayed source and target types in both questions. The text is the same in the prompt and the decision document.
