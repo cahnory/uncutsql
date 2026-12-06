@@ -14,6 +14,7 @@ import type {
 
 import type { Expression } from "../codecs/expression/types.ts";
 import { typeName } from "../codecs/type-name.ts";
+import { quotedIdentifier } from "../lexer/identifier.ts";
 import { encodeStandardString } from "../lexer/strings.ts";
 import { isEnumDataType, dataTypeLabel as typeLabel } from "../model/data-type.ts";
 import type { DataType, EnumDataType } from "../model/data-type.ts";
@@ -41,6 +42,8 @@ interface Conversion {
   readonly assignment: boolean;
   readonly classification: TypeChangeClassification;
   readonly convertible?: Predicate;
+  /** The guard's predicate requires SQL that is forbidden in ALTER TYPE USING. */
+  readonly fallback?: false;
   readonly loss?: Predicate;
 }
 
@@ -220,13 +223,45 @@ const intervalMin = -(2n ** 63n);
 const intervalMax = 2n ** 63n - 1n;
 const intervalHalfStep = (precision: number) => 10n ** BigInt(6 - precision) / 2n;
 const intervalBytes = (value: string) => `interval_send(${value})`;
-const intervalMicros = (value: string) => {
-  const contributions = Array.from({ length: 8 }, (_, index) => {
-    const byte = `get_byte(${intervalBytes(value)}, ${index})`;
+const signedBigEndian = (bytes: string, length: number, offset = 0) => {
+  const contributions = Array.from({ length }, (_, index) => {
+    const byte = `get_byte(${bytes}, ${offset + index})`;
     const signed = index === 0 ? `((${byte} + 128) % 256 - 128)` : byte;
-    return `${signed}::bigint * ${256n ** BigInt(7 - index)}`;
+    return `${signed}::bigint * ${256n ** BigInt(length - 1 - index)}`;
   });
   return `(${contributions.join(" + ")})`;
+};
+const intervalMicros = (value: string) => signedBigEndian(intervalBytes(value), 8);
+
+const isPgvector = (type: DataType) =>
+  type.schema !== undefined &&
+  !isEnumDataType(type) &&
+  ["vector", "halfvec", "sparsevec"].includes(type.name);
+
+const vectorConversion = (source: DataType, target: DataType, assignment: boolean): Conversion => {
+  const dimension = target.modifiers?.[0];
+  if (dimension === undefined || dimension === source.modifiers?.[0]) {
+    return { assignment, classification: "lossless" };
+  }
+  const schema = Effect.runSync(quotedIdentifier.encode(target.schema!));
+  const fits: Predicate = (value) => {
+    if (target.name === "sparsevec") {
+      // The one-element array header and element length occupy 24 bytes.
+      const stored = signedBigEndian(`array_send(ARRAY[${value}])`, 4, 24);
+      return `CASE WHEN ${value} IS NOT NULL THEN ${stored} = ${dimension} ELSE TRUE END`;
+    }
+    return `${schema}.vector_dims(${value}) = ${dimension}`;
+  };
+  if (target.dimensions) {
+    const invalid = anyElement((element) => `NOT (${fits(element)})`);
+    return {
+      assignment,
+      classification: "may_fail",
+      convertible: (value) => `NOT (${invalid(value)})`,
+      fallback: false,
+    };
+  }
+  return { assignment, classification: "may_fail", convertible: fits };
 };
 
 /** Match fixed-width, unsigned hex words up to (or from) the supplied endpoint. */
@@ -397,10 +432,17 @@ export const typeConversion = ({
     schemaValueEqual(currentSource, target) ||
     (isEnumDataType(source) || isEnumDataType(target)
       ? enumConversion === undefined || assignment
-      : !castable(source, target) || involvesExtensionType(source, target)) ||
+      : !castable(source, target) ||
+        (involvesExtensionType(source, target) && !isPgvector(target))) ||
     generatedReaders(before.table, before.column.name).length !== 0
   ) {
     return undefined;
+  }
+  if (generation(after.column)?.properties.storage === "VIRTUAL") {
+    return { assignment: true, classification: "lossless" };
+  }
+  if (isPgvector(target)) {
+    return vectorConversion(source, target, assignment);
   }
   const dimensions = target.dimensions ?? 0;
   const sourceLimits = limitsOf(source);
@@ -516,9 +558,6 @@ export const typeConversion = ({
   } else {
     return undefined;
   }
-  if (generation(after.column)?.properties.storage === "VIRTUAL") {
-    return { assignment: true, classification: "lossless" };
-  }
   if (loss) {
     const loses = loss;
     const fits = scalarFits;
@@ -574,7 +613,7 @@ export const typeChangeAction = (
   const fallback =
     answer?.failure && "fallback" in answer.failure ? answer.failure.fallback : undefined;
   const using = (column: string, type: string, cast = `${column}::${type}`) =>
-    fallback && convertible
+    fallback && convertible && conversion.fallback !== false
       ? `CASE WHEN ${column} IS NULL THEN NULL WHEN ${convertible(column)} THEN ${cast} ELSE ${literalSql(fallback.literal)}::${type} END`
       : cast;
   return { guards, label, ...(assignment ? {} : { using }) };
@@ -622,6 +661,87 @@ const binaryDecimal = (value: number): Decimal => {
     : { digits: signed * 5n ** BigInt(-shift), scale: -shift };
 };
 
+const exactlyBinary = (parsed: Decimal, value: number): boolean =>
+  !Object.is(value, -0) && decimalOrder(parsed, binaryDecimal(value)) === 0;
+
+/** Binary16 has an 11-bit significand and subnormals on the 2^-24 grid. */
+const fitsHalf = (value: number): boolean => {
+  const magnitude = Math.abs(value);
+  const step = 2 ** (Math.max(-14, Math.floor(Math.log2(magnitude))) - 10);
+  return magnitude <= 65_504 && Number.isInteger(magnitude / step);
+};
+
+const jsonNumber = /^(-?)(0|[1-9][0-9]*)(?:\.([0-9]+))?(?:[eE]([+-]?[0-9]+))?$/u;
+
+const fitsVectorElement = (spelling: string, half: boolean, nonzero: boolean): boolean => {
+  const match = jsonNumber.exec(spelling);
+  if (!match) {
+    return false;
+  }
+  const [, sign, whole, fraction = "", exponent = "0"] = match;
+  const significant = `${whole}${fraction}`.replace(/^0+/u, "");
+  if (significant === "") {
+    return !nonzero && sign !== "-";
+  }
+  const digits = significant.replace(/0+$/u, "");
+  const scale = Number(exponent) - fraction.length + significant.length - digits.length;
+  const value = Number(spelling);
+  if (
+    !Number.isFinite(value) ||
+    value === 0 ||
+    !(half ? fitsHalf(value) : Math.fround(value) === value)
+  ) {
+    return false;
+  }
+  // An exact binary32 decimal has at most 149 fractional places. Normalize before
+  // parsing so redundant zeros and compensating exponents do not affect exactness.
+  const parsed = scale < -149 ? undefined : decimal(`${sign}${digits}e${scale}`);
+  return parsed !== undefined && exactlyBinary(parsed, value);
+};
+
+const fitsVector = (type: DataType, literal: TypeChangeLiteral): boolean => {
+  if (typeof literal !== "string" || /\s/u.test(literal)) {
+    return false;
+  }
+  const dimension = type.modifiers?.[0];
+  if (type.name !== "sparsevec") {
+    if (!literal.startsWith("[") || !literal.endsWith("]")) {
+      return false;
+    }
+    const elements = literal.slice(1, -1).split(",");
+    return (
+      elements.length <= 16_000 &&
+      (dimension === undefined || elements.length === dimension) &&
+      elements.every((value) => fitsVectorElement(value, type.name === "halfvec", false))
+    );
+  }
+  const sparse = /^\{([^}]*)\}\/([1-9][0-9]*)$/u.exec(literal);
+  if (!sparse) {
+    return false;
+  }
+  const size = Number(sparse[2]);
+  if (size > 1_000_000_000 || (dimension !== undefined && size !== dimension)) {
+    return false;
+  }
+  const entries = sparse[1] === "" ? [] : sparse[1]!.split(",");
+  let previous = 0;
+  return (
+    entries.length <= 16_000 &&
+    entries.every((entry) => {
+      const pair = /^([1-9][0-9]*):(.+)$/u.exec(entry);
+      if (!pair) {
+        return false;
+      }
+      const index = Number(pair[1]);
+      if (index <= previous || index > size || !fitsVectorElement(pair[2]!, false, true)) {
+        return false;
+      }
+      previous = index;
+      return true;
+    })
+  );
+};
+
 const fitsNumber = (type: DataType, value: TypeChangeLiteral): boolean => {
   if (
     typeof value !== "number" ||
@@ -636,9 +756,8 @@ const fitsNumber = (type: DataType, value: TypeChangeLiteral): boolean => {
   }
   if (isFloat(type)) {
     return (
-      !Object.is(value, -0) &&
       (type.name !== "real" || Math.fround(value) === value) &&
-      decimalOrder(decimal(String(value))!, binaryDecimal(value)) === 0
+      exactlyBinary(decimal(String(value))!, value)
     );
   }
   if (!type.modifiers) {
@@ -847,6 +966,9 @@ const fitsLiteral = (
   literal: TypeChangeLiteral,
   labels: readonly string[] | undefined,
 ): boolean => {
+  if (isPgvector(type)) {
+    return fitsVector(type, literal);
+  }
   if (isTemporal(type)) {
     return typeof literal === "string" && temporalValue(type, literal) !== undefined;
   }
@@ -1254,9 +1376,14 @@ const validateFallback = (change: TypeChange, literal: TypeChangeLiteral): strin
   }
   const type = typeOf(after.column);
   const target = typeLabel(type);
+  const vector = isPgvector(type);
+  if (vector && type.dimensions && typeConversion(change)?.fallback === false) {
+    return `A fallback cannot be checked inside the conversion to ${target}.`;
+  }
   const labels = isEnumDataType(type) ? enumLabels(after.schema, type) : undefined;
   if (
     !isEnumDataType(type) &&
+    !vector &&
     (type.schema !== undefined ||
       (!limitsOf(type) &&
         !isFloat(type) &&

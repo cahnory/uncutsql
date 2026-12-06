@@ -1183,6 +1183,18 @@ validation.
 and static replay, including numeric boundaries, STORED text narrowing, JSONB normalization
 retypes after enum label renames, temporal infinities and interval rounding bounds.
 
+The pgvector dimension guards use `vector_dims` for `vector` and `halfvec`. For a non-NULL
+`sparsevec` value `v`, `get_byte` decodes the signed big-endian dimension from zero-based bytes
+24–27 of `array_send(ARRAY[v])`. The same predicate works in the scalar fallback's `USING CASE`
+and the same-rank array guard, which checks non-NULL elements through `unnest`. Array fallbacks
+are refused because PostgreSQL forbids subqueries in `ALTER TYPE USING`. Scalar fallbacks use
+dense `[e1,…,ek]` or sparse `{i:e,…}/d` strings with exact binary32 elements, or binary16 for
+`halfvec`.
+
+Static replay matches the target for pgvector guards and scalar fallbacks. On PostgreSQL 18.7,
+`tests/native/migrations.ts` confirmed that `substr(array_send(ARRAY[v]), 25)` equals `int4send(v)`.
+The pgvector migration tests skipped with `extension vector is not available on this server`.
+
 ## Migration script format
 
 `encodeMigration` writes a script that `@uncutsql/postgresql-driver` executes and that a second

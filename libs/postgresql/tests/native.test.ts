@@ -1863,6 +1863,7 @@ migrationTests(
       setup: setupOf(file),
       text: source(file),
     })),
+  (client) => availableExtension(client, "vector"),
 );
 
 // The dialect side of `extract` (ADR 0031 Decisions 5 and 6): H1 and H2.

@@ -29,9 +29,10 @@ import {
   typeName,
 } from "../src/index.ts";
 import type { MigrationDiagnosticCode, MigrationPlan } from "../src/index.ts";
-import { castable, lossless } from "../src/migration/casts.ts";
+import { castable, casts, lossless } from "../src/migration/casts.ts";
 import { viewReferences } from "../src/migration/lower.ts";
-import { caseModel, caseResolutions, modelOf, upMigration } from "./workflow.ts";
+import { typeConversion } from "../src/migration/type-change.ts";
+import { caseModel, caseResolutions, modelOf, script, upMigration } from "./workflow.ts";
 import type { Resolutions } from "./workflow.ts";
 
 const unsupported = new URL("./fixtures/migrations/unsupported/", import.meta.url);
@@ -692,11 +693,6 @@ test("classification follows numeric modifiers, ranks and generated dependencies
   ] as const) {
     assert.deepEqual(classify(source, target), questions, `${source} to ${target}`);
     assert.deepEqual(classify(`${source}[][]`, `${target}[][]`), questions);
-    assert.ok(
-      !planOf(`CREATE TABLE t (v ${source})`, `CREATE TABLE t (v ${target})`).warnings.some(
-        (warning) => warning.code === "TypeConversion",
-      ),
-    );
   }
   const generated = (type: string) =>
     modelOf(`CREATE TABLE t (v ${type}, g bigint GENERATED ALWAYS AS (v) STORED)`);
@@ -707,6 +703,211 @@ test("classification follows numeric modifiers, ranks and generated dependencies
     [],
   );
 });
+
+const retypeChange = (before: DatabaseSchema, after: DatabaseSchema) => ({
+  after: { column: after.tables[0]!.columns[0]!, schema: after, table: after.tables[0]! },
+  before: { column: before.tables[0]!.columns[0]!, schema: before, table: before.tables[0]! },
+});
+
+test("every supported assignment cast and enum USING pair is classified", () => {
+  const enums = "CREATE TYPE e AS ENUM ('a'); CREATE TYPE other AS ENUM ('b');";
+  for (const [source, target] of [
+    ...casts,
+    ...["e", "text", "character varying", "character"].map((source) => [source, "other"] as const),
+    ...["text", "character varying", "character"].map((target) => ["e", target] as const),
+  ]) {
+    const spelling = target.replace(
+      /^(time|timestamp) (with|without) time zone$/u,
+      "$1(2) $2 time zone",
+    );
+    const modified = source === target ? (spelling === target ? `${target}(2)` : spelling) : target;
+    for (const rank of ["", "[][]"]) {
+      const before = `${enums} CREATE TABLE t (v ${source}${rank});`;
+      const after = `${enums} CREATE TABLE t (v ${modified}${rank});`;
+      assert.ok(
+        typeConversion(retypeChange(modelOf(before), modelOf(after))),
+        `${source} to ${modified}${rank}`,
+      );
+      assert.deepEqual(
+        planOf(before, after).warnings.map(({ code }) => code),
+        modified === "other" ? ["TypeConversion"] : [],
+      );
+    }
+  }
+});
+
+test("text to integer produces no migration SQL", () => {
+  const before = modelOf("CREATE TABLE t (v text);");
+  const after = modelOf("CREATE TABLE t (v integer);");
+  const result = Effect.runSync(Effect.result(script(upMigration(before, after), before, after)));
+  assert.ok(Result.isFailure(result));
+  assert.ok(result.failure instanceof MigrationPlanError);
+  assert.deepEqual(
+    result.failure.diagnostics.map(({ code }) => code),
+    ["UnsupportedTypeChange"],
+  );
+});
+
+for (const [base, fallback, invalid] of [
+  [
+    "vector",
+    "[1,-0.5,16777216]",
+    [
+      "[1,2]",
+      "[1, 2,3]",
+      "[-0e2,2,3]",
+      "[0.1,2,3]",
+      "[1.00000000000000001,2,3]",
+      "[1e400,2,3]",
+      "[01,2,3]",
+    ],
+  ],
+  [
+    "halfvec",
+    "[1,-0.5,5.9604644775390625e-8]",
+    ["[1,2]", "[1,2,3]\n", "[-0,2,3]", "[1.00048828125,2,3]", "[65536,2,3]"],
+  ],
+  [
+    "sparsevec",
+    "{1:-0.5,3:16777216}/3",
+    [
+      "{1:1}/2",
+      "{1: 1}/3",
+      "{1:-0}/3",
+      "{2:1,1:1}/3",
+      "{1:1,1:2}/3",
+      "{1:0}/3",
+      "{01:1}/3",
+      "{4:1}/3",
+      "{1:0.1}/3",
+    ],
+  ],
+] as const) {
+  test(`${base} modifier changes guard dimensions and validate fallbacks`, () => {
+    const table = (type: string) =>
+      `CREATE SCHEMA vectors; CREATE EXTENSION vector WITH SCHEMA vectors; CREATE TABLE t (v ${type});`;
+    const type = `vectors.${base}`;
+    for (const rank of ["[][]", ""]) {
+      const afterSql = table(`${type}(3)${rank}`);
+      const after = modelOf(afterSql);
+      const removedSql = table(`${type}${rank}`);
+      const removed = modelOf(removedSql);
+      assert.equal(typeConversion(retypeChange(after, after)), undefined);
+      assert.equal(typeConversion(retypeChange(after, removed))?.classification, "lossless");
+      const removal = sqlOf(afterSql, removedSql);
+      assert.doesNotMatch(removal, /type_change_failure|type_change_loss/);
+      assert.deepEqual(
+        Effect.runSync(diffStructures(dialect, removed, modelOf(`${afterSql}\n${removal}`)))
+          .changes,
+        [],
+      );
+      for (const from of [type, `${type}(2)`]) {
+        const beforeSql = table(`${from}${rank}`);
+        const before = modelOf(beforeSql);
+        const pending = Effect.runSync(
+          prepareMigrationDecisions(before, after, dialect.typeChange),
+        );
+        assert.deepEqual(
+          pending.decisions.map((item) => "kind" in item && item.kind),
+          ["type_change_failure"],
+        );
+        const resolve = (literal?: TypeChangeLiteral) =>
+          resolveMigrationDecisions(
+            before,
+            after,
+            {
+              ...pending,
+              decisions: pending.decisions.map((item) => ({
+                ...item,
+                resolution:
+                  literal === undefined
+                    ? { action: "accept_failure" as const }
+                    : { fallback: { literal } },
+              })),
+            },
+            dialect.typeChange,
+          );
+        const generate = (literal?: TypeChangeLiteral) => {
+          const { diff } = Effect.runSync(resolve(literal));
+          const plan = Effect.runSync(lowerMigration(planDatabaseMigration(diff), before, after));
+          assert.deepEqual(plan.warnings, []);
+          return Effect.runSync(encodeMigration(plan));
+        };
+        const assertReplay = (sql: string) => {
+          assert.deepEqual(
+            Effect.runSync(diffStructures(dialect, after, modelOf(`${beforeSql}\n${sql}`))).changes,
+            [],
+          );
+        };
+        const value = rank ? "element" : "v";
+        const bytes = `array_send(ARRAY[${value}])`;
+        const predicate =
+          base === "sparsevec"
+            ? `CASE WHEN ${value} IS NOT NULL THEN (((get_byte(${bytes}, 24) + 128) % 256 - 128)::bigint * 16777216 + get_byte(${bytes}, 25)::bigint * 65536 + get_byte(${bytes}, 26)::bigint * 256 + get_byte(${bytes}, 27)::bigint * 1) = 3 ELSE TRUE END`
+            : `"vectors".vector_dims(${value}) = 3`;
+        const guarded = generate();
+        assert.ok(guarded.includes("type_change_failure: public.t.v count="), guarded);
+        assert.ok(guarded.includes(predicate), guarded);
+        const alter = statements(guarded).find((line) => line.startsWith("ALTER TABLE"))!;
+        assert.doesNotMatch(alter, /SELECT|unnest|CASE/);
+        assertReplay(guarded);
+        if (rank) {
+          assert.ok(guarded.includes("SELECT unnest(v) AS element"));
+          assert.ok(guarded.includes("WHERE element IS NOT NULL AND (NOT ("));
+          for (const literal of [null, [], [fallback], fallback, 0, true] as const) {
+            const result = Effect.runSync(Effect.result(resolve(literal)));
+            assert.ok(Result.isFailure(result));
+            assert.match(
+              result.failure.message,
+              /A fallback cannot be checked inside the conversion to vectors\./,
+            );
+          }
+        } else {
+          const sql = generate(fallback);
+          assert.ok(
+            sql.includes(
+              `CASE WHEN v IS NULL THEN NULL WHEN ${predicate} THEN v::${type}(3) ELSE '${fallback}'::${type}(3) END`,
+            ),
+            sql,
+          );
+          const alter = statements(sql).find((line) => line.startsWith("ALTER TABLE"))!;
+          assert.doesNotMatch(alter, /SELECT|unnest/);
+          const nullFallback = generate(null);
+          assert.match(nullFallback, /ELSE NULL::vectors\./);
+          for (const literal of [...invalid, true, 1, [1, 2, 3]]) {
+            const result = Effect.runSync(Effect.result(resolve(literal)));
+            assert.ok(Result.isFailure(result), JSON.stringify(literal));
+            assert.match(
+              result.failure.message,
+              /The fallback literal does not fit the target type/,
+            );
+          }
+          if (base === "sparsevec") {
+            const zeroFallback = generate("{}/3");
+            assert.match(zeroFallback, /ELSE '\{\}\/3'::vectors\.sparsevec/);
+            assertReplay(zeroFallback);
+          }
+          assertReplay(sql);
+          assertReplay(nullFallback);
+        }
+      }
+    }
+    for (const [source, target] of [
+      [type, `${type}(3)[]`],
+      [type, "text"],
+    ] as const) {
+      const before = modelOf(table(source));
+      const after = modelOf(table(target));
+      const result = lower(upMigration(before, after), before, after);
+      assert.ok(Result.isFailure(result));
+      assert.ok(result.failure instanceof MigrationPlanError);
+      assert.deepEqual(
+        result.failure.diagnostics.map(({ code }) => code),
+        ["UnsupportedTypeChange"],
+      );
+    }
+  });
+}
 
 test("temporal type changes classify, generate guards and replay for scalars and arrays", () => {
   const failure = "type_change_failure";

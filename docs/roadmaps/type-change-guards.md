@@ -28,13 +28,13 @@ Terms:
 
 ## Milestones
 
-| ID     | Depends on     | Deliverable                    | Status         |
-| ------ | -------------- | ------------------------------ | -------------- |
-| TCG-01 | —              | ADR 0042 with native probes    | ✅ Done        |
-| TCG-02 | TCG-01         | Core questions and answers     | ✅ Done        |
-| TCG-03 | TCG-02         | SQLite guards and fallback     | ✅ Done        |
-| TCG-04 | TCG-02         | PostgreSQL guards and fallback | 🟡 In progress |
-| TCG-05 | TCG-03, TCG-04 | Documentation and release      | Pending        |
+| ID     | Depends on     | Deliverable                    | Status  |
+| ------ | -------------- | ------------------------------ | ------- |
+| TCG-01 | —              | ADR 0042 with native probes    | ✅ Done |
+| TCG-02 | TCG-01         | Core questions and answers     | ✅ Done |
+| TCG-03 | TCG-02         | SQLite guards and fallback     | ✅ Done |
+| TCG-04 | TCG-02         | PostgreSQL guards and fallback | ✅ Done |
+| TCG-05 | TCG-03, TCG-04 | Documentation and release      | Pending |
 
 ```mermaid
 flowchart TD
@@ -97,14 +97,14 @@ Done 2026-12-05; question flow recorded in ADR 0042. See the [core contract](../
 
 ### TCG-04 — PostgreSQL guards and fallback
 
-- [ ] The PostgreSQL dialect classifies each castable type change per ADR 0042, replacing the `TypeConversion` warning for non-enum casts.
+- [x] The PostgreSQL dialect classifies each castable type change per ADR 0042, replacing the `TypeConversion` warning for non-enum casts.
   - [x] Floating-point and numeric modifier pairs (TCG-04-2).
         [PostgreSQL regression tests](../../libs/postgresql/DEVELOPMENT.md#type-change-guards) cover classification, guards, fallbacks and static replay.
   - [x] Text, boolean, JSON and enum pairs (TCG-04-3-c).
         [PostgreSQL regression tests](../../libs/postgresql/DEVELOPMENT.md#type-change-guards) cover guarded casts, fallbacks and enum label renames.
   - [x] Date, time, timestamp and interval pairs (TCG-04-4-b).
         [PostgreSQL regression tests](../../libs/postgresql/DEVELOPMENT.md#type-change-guards) cover temporal guards, exact fallbacks and replay.
-- [ ] Guards per ADR 0042 for lossy and failing values; the fallback through `USING CASE … END`.
+- [x] Guards per ADR 0042 for lossy and failing values; the fallback through `USING CASE … END`.
 - [x] The driver allowlist accepts the generated guard statements.
       Integer width changes and integer conversions to and from numeric have guard and fallback coverage on PostgreSQL 18 and in static replay. See the [PostgreSQL development notes](../../libs/postgresql/DEVELOPMENT.md#type-change-guards).
 
@@ -115,6 +115,8 @@ Decision 2026-12-06: extension dimension predicates read the value in its own ty
 Decision 2026-12-06: a fallback fits only where the conversion's SQL accepts its convertibility predicate; pgvector array dimension changes are guarded, with accept failure as their only failure answer ([ADR 0042](../adr/0042-type-change-guards.md#a-fallback-needs-a-predicate-the-conversions-sql-accepts)).
 
 Decision 2026-12-06: an extension send format the catalog leaves out is read through `array_send` of a one-element array; sparsevec dimensions use it ([ADR 0042](../adr/0042-type-change-guards.md#an-extension-send-format-is-read-through-array_send)).
+
+Status 2026-12-06: Static replay covers pgvector guards and scalar fallbacks, including sparsevec. Native pgvector tests skip where the extension is unavailable. [PostgreSQL development notes](../../libs/postgresql/DEVELOPMENT.md#type-change-guards)
 
 - [x] Core defers type-change questions until enum answers are complete (TCG-04-3-b).
       [Classification and fallback validation receive the accepted renames](../../libs/core/DEVELOPMENT.md#migration-decisions).

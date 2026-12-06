@@ -55,7 +55,7 @@ import {
   sameDefinition,
   sameIndexDefinition,
 } from "./canonical.ts";
-import { castable, enumRetype, involvesExtensionType, lossless } from "./casts.ts";
+import { castable, enumRetype, involvesExtensionType } from "./casts.ts";
 import { commentOperations, constraintSlot, indexSlot, splitIndexComments } from "./comments.ts";
 import { indexSteps, inTransaction, optedIn } from "./concurrent.ts";
 import type { AddedForeignKey, IndexCreate, IndexDrop } from "./concurrent.ts";
@@ -1643,13 +1643,6 @@ export const lowerMigration = (
               code: "TypeConversion",
               column: name,
               message: `Changing ${label(newId)}.${name} from ${typeLabel(beforeType)} to ${typeLabel(afterType)} converts its values through text${hasFallback ? " and" : `: the migration fails if a row holds a value that is not a label of ${afterType.schema}.${afterType.name}, and`} the table and its indexes are rewritten under an ACCESS EXCLUSIVE lock.`,
-              table: newId,
-            });
-          } else if (typeChanged && !guardedConversion && !lossless(beforeType, afterType)) {
-            alterationWarnings.push({
-              code: "TypeConversion",
-              column: name,
-              message: `Changing ${label(newId)}.${name} from ${typeLabel(beforeType)} to ${typeLabel(afterType)} may round, truncate or reject existing values.`,
               table: newId,
             });
           }

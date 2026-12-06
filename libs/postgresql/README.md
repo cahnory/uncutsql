@@ -377,10 +377,17 @@ CREATE TABLE documents (
   `vector(768)` are different types.
 - Code generation sees these columns as opaque, with the warning `postgresql.type.opaque` naming
   the type (`public.citext`). Map them with a per-column override in the mapper profile.
-- A dimension change of one type (`vector(1536)` to `vector(768)`) is a column type change, with a
-  `TypeConversion` warning. A change between an extension type and another type, such as `text` to
-  `citext`, is not supported yet (`UnsupportedTypeChange`): add a new column and copy the data
-  yourself.
+- Adding or changing a pgvector dimension modifier asks how to handle values that do not fit.
+  For scalar columns, you can accept failure or supply a fallback. A fallback can be `null` or a
+  JSON string in canonical pgvector form, for example `"[1,2,3]"` for `vector(3)` or `halfvec(3)`
+  and `"{2:1}/3"` for `sparsevec(3)`. Use no spaces, match the target dimension, and use finite
+  JSON numbers exactly representable by the target type. Negative zero is refused. Sparse
+  indices must be strictly increasing in `1..d`, with no leading zeros, and listed values must
+  be nonzero. Use `"{}/3"` for a zero sparse vector of dimension 3. For array columns,
+  **Accept failure** is the only answer. The guard checks every non-NULL element before changing
+  the column type.
+- Changing between an extension type and another type, such as `text` to `citext`, raises
+  `UnsupportedTypeChange`. Add a new column and copy the data yourself.
 - `tsvector`, other quoted or qualified type names, and the types of other extensions stay
   rejected.
 

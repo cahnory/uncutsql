@@ -71,6 +71,7 @@ export const migrationTests = (
     readonly setup: string;
     readonly text: string;
   }[],
+  hasVector: (client: Client) => Promise<boolean>,
 ): void => {
   const emptyModel = modelOf("");
   /** The catalog after `sql`, then the migration script `migration`. */
@@ -136,6 +137,55 @@ export const migrationTests = (
     await assert.rejects(migrate(client, sql), { code: "23514", detail: new RegExp(reason) });
     await client.query("ROLLBACK");
   };
+
+  native("array_send places a one-element array's send payload at byte offset 24", () =>
+    server.withDatabase(async (client) => {
+      const { rows } = await client.query<{ matches: boolean }>(
+        `SELECT substr(array_send(ARRAY[v]), 25) = int4send(v) AS matches
+         FROM (VALUES (123456789), (-123456789)) AS sample(v)`,
+      );
+      assert.deepEqual(rows, [{ matches: true }, { matches: true }]);
+    }),
+  );
+
+  for (const [type, source, replacement] of [
+    ["vector", "'[1,2]'", "[1,2,3]"],
+    ["halfvec", "'[1,2]'", "[1,2,3]"],
+    ["sparsevec", "'{2:1}/2'", "{2:1}/3"],
+    ["vector[]", "ARRAY[NULL, '[1,2]'::vector(2), '[1,2]'::vector(2)]", undefined],
+    ["sparsevec[]", "ARRAY[NULL, '{2:1}/2'::sparsevec(2), '{2:1}/2'::sparsevec(2)]", undefined],
+  ] as const) {
+    for (const fallback of replacement === undefined ? [false] : [false, true]) {
+      native(
+        `pgvector modifier change for ${type} with ${fallback ? "fallback" : "accept_failure"}`,
+        (t) =>
+          server.withDatabase(async (client) => {
+            if (!(await hasVector(client))) {
+              t.skip("extension vector is not available on this server");
+              return;
+            }
+            const table = (dimension: number) =>
+              `CREATE EXTENSION vector; CREATE TABLE items (id integer PRIMARY KEY, v ${type.replace(/^\w+/, (base) => `${base}(${dimension})`)});`;
+            const before = table(2);
+            const after = table(3);
+            const sql = await Effect.runPromise(
+              guardedRetype(before, after, "guard", fallback ? replacement : undefined),
+            );
+            await execute(client, `${before} INSERT INTO items VALUES (1, ${source}), (2, NULL)`);
+            if (!fallback) {
+              await expectGuard(client, sql, "type_change_failure: public\\.items\\.v count=1");
+              await execute(client, "DELETE FROM items WHERE id = 1");
+            }
+            await migrate(client, sql);
+            assert.deepEqual(
+              (await client.query("SELECT v::text FROM items ORDER BY id")).rows.map(({ v }) => v),
+              fallback ? [replacement, null] : [null],
+            );
+            assert.deepEqual(await catalogSnapshot(client), await snapshotOf(after));
+          }),
+      );
+    }
+  }
 
   for (const [source, target, values, loss, fallback, reason, expected] of [
     [

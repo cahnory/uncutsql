@@ -152,8 +152,7 @@ const lengthOf = (type: DataType): number | undefined => type.modifiers?.[0];
 const precisionOf = (type: DataType): number => type.modifiers?.[0] ?? 6;
 
 /**
- * Whether a castable change keeps every value exactly. Anything not known to be lossless is
- * narrowing and gets a `TypeConversion` warning (conservative).
+ * Conservative widening rules. Migration guards classify casts in `type-change.ts`.
  */
 export const lossless = (before: DataType, after: DataType): boolean => {
   if (isEnumDataType(before) && textLike(after)) {
@@ -164,7 +163,8 @@ export const lossless = (before: DataType, after: DataType): boolean => {
     // An extension type's modifier (pgvector's dimension count) rejects values of another one.
     return (
       sameBase(before, after) &&
-      JSON.stringify(before.modifiers ?? []) === JSON.stringify(after.modifiers ?? [])
+      (after.modifiers === undefined ||
+        JSON.stringify(before.modifiers ?? []) === JSON.stringify(after.modifiers))
     );
   }
   if (before.name === after.name) {
