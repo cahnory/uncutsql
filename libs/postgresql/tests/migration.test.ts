@@ -518,14 +518,11 @@ test("retyping a key drops its foreign keys in phase 5 and adds them back in pha
   ]);
 });
 
-test("only unclassified narrowing warns, and collation removal writes COLLATE default", () => {
+test("classified narrowing removes the warning, and collation removal writes COLLATE default", () => {
   const before = 'CREATE TABLE t (a bigint, b varchar(10), c numeric(10, 2), d text COLLATE "C")';
   const after = "CREATE TABLE t (a integer, b varchar(5), c numeric(12, 2), d text)";
   const plan = planOf(before, after);
-  assert.deepEqual(
-    plan.warnings.map((item) => [item.code, item.column]),
-    [["TypeConversion", "b"]],
-  );
+  assert.deepEqual(plan.warnings, []);
   assert.match(
     Effect.runSync(encodeMigration(plan)),
     /ALTER COLUMN d TYPE TEXT COLLATE "default";/,
@@ -757,7 +754,95 @@ test("numeric fallback validation preserves typmods and evaluates CHECK with NUL
   assert.match(validate("real CHECK (v IN (16777217))", 16777216)!, /CHECK/);
   assert.equal(validate("double precision CHECK (v IN (1.25, NULL))", 1.5), undefined);
   assert.match(validate("double precision CHECK (v BETWEEN 0.1 AND 1.25)", 1.5)!, /CHECK/);
-  assert.match(validate("text", "a")!, /not supported/);
+});
+
+test("text, boolean and JSON classifications distinguish explicit casts from assignment", () => {
+  const failure = "type_change_failure";
+  const loss = "type_change_loss";
+  for (const [source, target, explicit, stored] of [
+    ["boolean", "text", [], []],
+    ["boolean", "varchar(5)", [], []],
+    ["boolean", "varchar(4)", [], [failure]],
+    ["boolean", "char", [], [failure]],
+    ["char(4)", "text", [], []],
+    ["varchar(4)", "text", [], []],
+    ["char(4)", "varchar", [], []],
+    ["char(4)", "varchar(2)", [loss], [failure]],
+    ["char(4)", "char(2)", [loss], [failure]],
+    ["char(2)", "char(4)", [], []],
+    ["text", "varchar", [], []],
+    ["text", "varchar(2)", [loss], [failure, loss]],
+    ["varchar(4)", "varchar(2)", [loss], [failure, loss]],
+    ["varchar(2)", "varchar(4)", [], []],
+    ["text", "char", [loss], [failure, loss]],
+    ["varchar(2)", "char(4)", [loss], [loss]],
+    ["varchar(4)", "char(2)", [loss], [failure, loss]],
+    ["json", "jsonb", [failure, loss], [failure, loss]],
+    ["jsonb", "json", [], []],
+  ] as const) {
+    for (const suffix of ["", "[][]"]) {
+      for (const generated of [false, true]) {
+        const table = (type: string) =>
+          generated
+            ? `CREATE TABLE t (v ${type}${suffix} GENERATED ALWAYS AS (NULL) STORED)`
+            : `CREATE TABLE t (v ${type}${suffix})`;
+        const review = Effect.runSync(
+          prepareMigrationDecisions(
+            modelOf(table(source)),
+            modelOf(table(target)),
+            dialect.typeChange,
+          ),
+        );
+        assert.deepEqual(
+          review.decisions.map((item) => "kind" in item && item.kind),
+          generated ? stored : explicit,
+          `${source}${suffix} to ${target}${suffix}${generated ? " STORED" : ""}`,
+        );
+        assert.deepEqual(planOf(table(source), table(target)).warnings, []);
+      }
+    }
+  }
+});
+
+test("text, boolean and JSON fallbacks must fit the target and its evaluable checks", () => {
+  const before = modelOf("CREATE TABLE t (v json)");
+  for (const [target, literal, error] of [
+    ["varchar(1)", "🐘", undefined],
+    ["varchar(1)", "🐘 ", /does not fit/],
+    ["char(4)", "a ", /does not fit/],
+    ["char(4) CHECK (v <> 'a ')", "a", /CHECK/],
+    ["text CHECK (v NOT IN ('a', NULL))", "b", undefined],
+    ["text CHECK (v NOT IN ('a', NULL))", "a", /CHECK/],
+    ["text COLLATE \"C\" CHECK (v > 'a')", "a", /CHECK/],
+    ["text CHECK (v > 'a')", "a", undefined],
+    ["boolean CHECK (v = 't')", false, /CHECK/],
+    ["boolean", "true", /does not fit/],
+    ["json", '{"a": 2}', undefined],
+    ["json", "not JSON", /does not fit/],
+    ["json", '"\\u0000"', undefined],
+    ["jsonb", '"\\u0000"', /does not fit/],
+    ["jsonb", '"\\ud800"', /does not fit/],
+    ["jsonb", '{"a": 1e1000000, "a": 1}', /does not fit/],
+    ["jsonb", '{"a": 1e-16384}', /does not fit/],
+    ["jsonb", "0e1073741823", undefined],
+    ["jsonb", "0e1073741824", /does not fit/],
+    ["jsonb[]", ['{"a": 2}', null], undefined],
+    ["jsonb[]", ['{"a": 2}', false], /does not fit/],
+  ] as const) {
+    const after = modelOf(`CREATE TABLE t (v ${target})`);
+    const reason = dialect.typeChange.validateFallback(
+      {
+        after: { column: after.tables[0]!.columns[0]!, schema: after, table: after.tables[0]! },
+        before: { column: before.tables[0]!.columns[0]!, schema: before, table: before.tables[0]! },
+      },
+      literal,
+    );
+    if (error) {
+      assert.match(reason!, error, target);
+    } else {
+      assert.equal(reason, undefined, target);
+    }
+  }
 });
 
 test("an index equal modulo column renames is kept", () => {

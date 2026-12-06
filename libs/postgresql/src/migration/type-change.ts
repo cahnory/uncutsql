@@ -1,7 +1,10 @@
+import { Effect } from "effect";
+
 import { schemaValueEqual } from "@uncutsql/core";
 import type {
   DatabaseColumn,
   DatabaseMigration,
+  DatabaseSchema,
   DatabaseTable,
   TypeChange,
   TypeChangeClassification,
@@ -10,12 +13,13 @@ import type {
 } from "@uncutsql/core";
 
 import type { Expression } from "../codecs/expression/types.ts";
-import { dataTypeLabel as typeLabel } from "../model/data-type.ts";
-import type { DataType } from "../model/data-type.ts";
+import { encodeStandardString } from "../lexer/strings.ts";
+import { isEnumDataType, dataTypeLabel as typeLabel } from "../model/data-type.ts";
+import type { DataType, EnumDataType } from "../model/data-type.ts";
 import { canonicalDecimal } from "../model/functions.ts";
 import { integerLimits } from "../model/sequences.ts";
-import { castable, involvesExtensionType } from "./casts.ts";
-import { expressionColumns, primaryKeyColumns } from "./names.ts";
+import { castable, enumRetype, involvesExtensionType } from "./casts.ts";
+import { expressionColumns, primaryKeyColumns, resolvedTableKey } from "./names.ts";
 
 const typeOf = (column: DatabaseColumn): DataType => column.dataType as unknown as DataType;
 const constraint = (column: DatabaseColumn, kind: string) =>
@@ -90,6 +94,89 @@ const inputFits =
 
 const scalarType = (type: DataType): DataType => ({ ...type, dimensions: 0 });
 
+const stringSql = (value: string): string => Effect.runSync(encodeStandardString(value));
+const textLike = (type: DataType) =>
+  type.schema === undefined && ["text", "character varying", "character"].includes(type.name);
+const lengthOf = (type: DataType) => type.modifiers?.[0] ?? Infinity;
+const textLength = (value: string) => [...value].length;
+const trimSpaces = (value: string) => value.replace(/ +$/u, "");
+const spelling = (value: string) => `${value}::text COLLATE "C"`;
+
+const enumLabels = (schema: DatabaseSchema, type: DataType): readonly string[] | undefined => {
+  const key = resolvedTableKey(type);
+  return [...(schema.enums ?? []), ...(schema.externals?.enums ?? [])].find(
+    (item) => resolvedTableKey(item.identity) === key,
+  )?.values;
+};
+
+const enumArrayFits = (type: EnumDataType): Predicate => {
+  const quoted = (name: string) => `"${name.replaceAll('"', '""')}"`;
+  const target = stringSql(`${quoted(type.schema)}.${quoted(type.name)}[]`);
+  // USING cannot unnest. Array input tests the same exact label spellings as the cast,
+  // including quoted elements, NULLs and nondefault bounds.
+  return (value) => `pg_input_is_valid(${value}::text[]::text COLLATE "C", ${target})`;
+};
+
+const textConversion = (
+  source: DataType,
+  target: DataType,
+  assignment: boolean,
+  dimensions: number,
+  sourceLabels: readonly string[] | undefined,
+  targetLabels: readonly string[] | undefined,
+): Pick<Conversion, "convertible" | "loss"> & { readonly scalarFits?: Predicate } => {
+  const targetLength = lengthOf(target);
+  const perElement = (fits: Predicate): Predicate =>
+    dimensions === 0
+      ? fits
+      : (value) => `NOT (${anyElement((element) => `NOT (${fits(element)})`)(value)})`;
+  const changesSpelling: Predicate = (value) =>
+    `${spelling(value)} <> ${spelling(`(${value}::${typeLabel(scalarType(target))})`)}`;
+  if (isEnumDataType(target)) {
+    if (sourceLabels && sourceLabels.every((label) => targetLabels?.includes(label))) {
+      return {};
+    }
+    const labels = targetLabels?.map(stringSql).join(", ");
+    const fits: Predicate = labels ? (value) => `${spelling(value)} IN (${labels})` : () => "FALSE";
+    return { convertible: dimensions === 0 ? fits : enumArrayFits(target) };
+  }
+  if (isEnumDataType(source)) {
+    const fits = sourceLabels?.every(
+      (label) =>
+        textLength(label) <= targetLength &&
+        (target.name !== "character" || trimSpaces(label) === label),
+    );
+    return fits ? {} : { loss: changesSpelling };
+  }
+  if (source.name === "json" && target.name === "jsonb") {
+    return {
+      convertible: inputFits(target),
+      loss: (value) => `${spelling(value)} <> ${spelling(`${value}::jsonb::json`)}`,
+      scalarFits: inputFits(scalarType(target)),
+    };
+  }
+  if (source.name === "boolean") {
+    if (assignment && targetLength < 5) {
+      return {
+        convertible: perElement((value) => `char_length(${value}::text) <= ${targetLength}`),
+      };
+    }
+    return {};
+  }
+  const canExceedBound = targetLength < lengthOf(source);
+  const scalarFits: Predicate | undefined =
+    assignment && canExceedBound
+      ? (value) => `char_length(rtrim(${value}::text, ' ')) <= ${targetLength}`
+      : undefined;
+  const loses =
+    (canExceedBound && (!assignment || source.name !== "character")) ||
+    (target.name === "character" && source.name !== "character");
+  return {
+    ...(scalarFits && { convertible: perElement(scalarFits), scalarFits }),
+    ...(loses && { loss: changesSpelling }),
+  };
+};
+
 const fitsReal: Predicate = (value) =>
   `${value} = 0 OR ${value} IN ('NaN'::float8, 'Infinity'::float8, '-Infinity'::float8)
     OR (abs(${value}) > 7.006492321624085e-46::float8 AND abs(${value}) < 3.4028235677973366e38::float8)`;
@@ -140,22 +227,28 @@ const numericTypmodFails = (source: DataType, target: DataType): boolean => {
   return rounded >= 10n ** BigInt(p);
 };
 
-export const typeConversion = (
-  before: DatabaseColumn,
-  after: DatabaseColumn,
-  table: DatabaseTable,
-): Conversion | undefined => {
-  const source = typeOf(before);
-  const target = typeOf(after);
+export const typeConversion = ({
+  after,
+  before,
+  enumRenames,
+}: TypeChange): Conversion | undefined => {
+  const source = typeOf(before.column);
+  const target = typeOf(after.column);
+  const key = resolvedTableKey(source);
+  const renamedType = isEnumDataType(source) && enumRenames?.enums.get(key);
+  const currentSource = renamedType ? { ...source, ...renamedType } : source;
+  const enumConversion = enumRetype(source, target);
+  const assignment =
+    generation(before.column) !== undefined || generation(after.column) !== undefined;
   if (
-    schemaValueEqual(before.dataType, after.dataType) ||
-    !castable(source, target) ||
-    involvesExtensionType(source, target) ||
-    generatedReaders(table, before.name).length !== 0
+    schemaValueEqual(currentSource, target) ||
+    (isEnumDataType(source) || isEnumDataType(target)
+      ? enumConversion === undefined || assignment
+      : !castable(source, target) || involvesExtensionType(source, target)) ||
+    generatedReaders(before.table, before.column.name).length !== 0
   ) {
     return undefined;
   }
-  const assignment = generation(before) !== undefined || generation(after) !== undefined;
   const dimensions = target.dimensions ?? 0;
   const sourceLimits = limitsOf(source);
   const targetLimits = limitsOf(target);
@@ -249,10 +342,25 @@ export const typeConversion = (
     }
   } else if (source.name === "real" && target.name === "double precision") {
     // Widening preserves the entire real domain, including signed zero and special values.
+  } else if (source.name === "jsonb" && target.name === "json") {
+    // The JSON spelling represents the same JSONB value.
+  } else if (enumConversion || textLike(target) || textLike(source) || source.name === "json") {
+    const labelRenames = enumRenames?.values.get(key);
+    const sourceLabels = isEnumDataType(source)
+      ? enumLabels(before.schema, source)?.map((label) => labelRenames?.get(label) ?? label)
+      : undefined;
+    ({ convertible, loss, scalarFits } = textConversion(
+      source,
+      target,
+      assignment,
+      dimensions,
+      sourceLabels,
+      isEnumDataType(target) ? enumLabels(after.schema, target) : undefined,
+    ));
   } else {
     return undefined;
   }
-  if (generation(after)?.properties.storage === "VIRTUAL") {
+  if (generation(after.column)?.properties.storage === "VIRTUAL") {
     return { assignment: true, classification: "lossless" };
   }
   if (loss) {
@@ -285,7 +393,7 @@ export interface TypeChangeGuard {
 export interface TypeChangeAction {
   readonly guards: readonly TypeChangeGuard[];
   readonly label: string;
-  readonly using?: (column: string, type: string) => string;
+  readonly using?: (column: string, type: string, cast?: string) => string;
 }
 
 export const typeChangeAction = (
@@ -309,10 +417,10 @@ export const typeChangeAction = (
   }
   const fallback =
     answer?.failure && "fallback" in answer.failure ? answer.failure.fallback : undefined;
-  const using = (column: string, type: string) =>
+  const using = (column: string, type: string, cast = `${column}::${type}`) =>
     fallback && convertible
-      ? `CASE WHEN ${column} IS NULL THEN NULL WHEN ${convertible(column)} THEN ${column}::${type} ELSE ${literalSql(fallback.literal)}::${type} END`
-      : `${column}::${type}`;
+      ? `CASE WHEN ${column} IS NULL THEN NULL WHEN ${convertible(column)} THEN ${cast} ELSE ${literalSql(fallback.literal)}::${type} END`
+      : cast;
   return { guards, label, ...(assignment ? {} : { using }) };
 };
 
@@ -321,7 +429,13 @@ const literalSql = (literal: TypeChangeLiteral): string =>
     ? `ARRAY[${literal.map(literalSql).join(", ")}]`
     : typeof literal === "number"
       ? `(${literal})`
-      : "NULL";
+      : typeof literal === "string"
+        ? stringSql(literal)
+        : typeof literal === "boolean"
+          ? literal
+            ? "TRUE"
+            : "FALSE"
+          : "NULL";
 
 interface Decimal {
   readonly digits: bigint;
@@ -386,19 +500,85 @@ const fitsNumber = (type: DataType, value: TypeChangeLiteral): boolean => {
 /** PostgreSQL's runtime array rank limit, independent of the declared rank. */
 const maxArrayDimensions = 6;
 
+// In Unicode mode a surrogate pair is a single code point outside this range.
+const loneSurrogate = /[\uD800-\uDFFF]/u;
+
+const fitsJson = (value: string, binary: boolean): boolean => {
+  try {
+    JSON.parse(value);
+  } catch {
+    return false;
+  }
+  if (!binary) {
+    return true;
+  }
+  // JSONB decodes escapes and reads each number as PostgreSQL numeric. Check the original
+  // tokens so JS rounding and duplicate object keys cannot hide an invalid value.
+  const tokens = /"(?:[^"\\]|\\[^])*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/gu;
+  for (const [token] of value.matchAll(tokens)) {
+    if (token.startsWith('"')) {
+      const decoded = JSON.parse(token) as string;
+      if (decoded.includes("\0") || loneSurrogate.test(decoded)) {
+        return false;
+      }
+    } else {
+      const [mantissa, exponent = "0"] = token.toLowerCase().split("e");
+      const [whole, fraction = ""] = mantissa!.replace(/^-/, "").split(".");
+      const shift = Number(exponent);
+      const significand = (whole! + fraction).replace(/^0+/u, "");
+      if (
+        !Number.isSafeInteger(shift) ||
+        Math.abs(shift) > 1_073_741_823 ||
+        fraction.length - shift > 16_383 ||
+        (significand.length !== 0 && significand.length - fraction.length + shift > 131_072)
+      ) {
+        return false;
+      }
+    }
+  }
+  return true;
+};
+
+const fitsLiteral = (
+  type: DataType,
+  literal: TypeChangeLiteral,
+  labels: readonly string[] | undefined,
+): boolean => {
+  if (type.name === "boolean" && type.schema === undefined) {
+    return typeof literal === "boolean";
+  }
+  if (isEnumDataType(type) || textLike(type) || type.name === "json" || type.name === "jsonb") {
+    if (typeof literal !== "string" || literal.includes("\0") || loneSurrogate.test(literal)) {
+      return false;
+    }
+    if (isEnumDataType(type)) {
+      return labels?.includes(literal) === true;
+    }
+    if (textLike(type)) {
+      return (
+        textLength(literal) <= lengthOf(type) &&
+        (type.name !== "character" || trimSpaces(literal) === literal)
+      );
+    }
+    return fitsJson(literal, type.name === "jsonb");
+  }
+  return fitsNumber(type, literal);
+};
+
 /** PostgreSQL arrays must be rectangular. A zero-length array has no stored dimensions. */
 const arrayShape = (
   type: DataType,
   literal: TypeChangeLiteral,
   dimensions: number,
+  labels: readonly string[] | undefined,
 ): string | undefined => {
   if (dimensions === 0) {
-    return literal === null || fitsNumber(type, literal) ? "" : undefined;
+    return literal === null || fitsLiteral(type, literal, labels) ? "" : undefined;
   }
   if (!Array.isArray(literal)) {
     return undefined;
   }
-  const children = literal.map((element) => arrayShape(type, element, dimensions - 1));
+  const children = literal.map((element) => arrayShape(type, element, dimensions - 1, labels));
   return children.some((child) => child === undefined || child === "0/" || child !== children[0])
     ? undefined
     : `${literal.length}/${children[0] ?? ""}`;
@@ -409,7 +589,12 @@ interface NumericArray {
   readonly elements: readonly (Decimal | null)[];
 }
 
-type CheckValue = Decimal | NumericArray | number | boolean | null;
+interface CheckString {
+  readonly ordered: boolean;
+  readonly value: string;
+}
+
+type CheckValue = Decimal | NumericArray | CheckString | number | boolean | null;
 type Truth = boolean | null | undefined;
 
 const decimalOrder = (left: Decimal, right: Decimal): number => {
@@ -471,7 +656,12 @@ const numericArray = (children: readonly (CheckValue | undefined)[]): NumericArr
   const elements: (Decimal | null)[] = [];
   const dimensions = children.length ? [children.length] : [];
   for (const child of children) {
-    if (child === undefined || typeof child === "boolean" || typeof child === "number") {
+    if (
+      child === undefined ||
+      typeof child === "boolean" ||
+      typeof child === "number" ||
+      (child !== null && "value" in child)
+    ) {
       return undefined;
     }
     if (child !== null && "elements" in child) {
@@ -527,6 +717,11 @@ const compare = (
       order = decimalOrder(left, right);
     } else if ("elements" in left && "elements" in right) {
       order = arrayOrder(left, right);
+    } else if ("value" in left && "value" in right) {
+      if (operator !== "=" && operator !== "<>" && !(left.ordered && right.ordered)) {
+        return undefined;
+      }
+      order = left.value < right.value ? -1 : Number(left.value !== right.value);
     } else {
       return undefined;
     }
@@ -568,9 +763,29 @@ const check = (
   target: TypeChange["after"],
   literal: TypeChangeLiteral,
   expression: Expression,
+  labels: readonly string[] | undefined,
 ): Truth => {
   const targetType = typeOf(target.column);
   const floatColumn = !targetType.dimensions && isFloat(targetType);
+  const collation = constraint(target.column, "Collate")?.properties["collation"];
+  const binaryCollation = collation === "C" || collation === "POSIX";
+  const textOperand = (value: string): CheckValue | undefined => {
+    if (labels !== undefined) {
+      const index = labels.indexOf(value);
+      return index < 0 ? undefined : { digits: BigInt(index), scale: 0 };
+    }
+    if (
+      textLike(targetType) &&
+      (collation === undefined || collation === "default" || binaryCollation)
+    ) {
+      return {
+        // C sorts by server bytes. The schema does not record the server encoding.
+        ordered: binaryCollation && /^\p{ASCII}*$/u.test(value),
+        value: targetType.name === "character" ? trimSpaces(value) : value,
+      };
+    }
+    return undefined;
+  };
   const fallbackValue = (value: TypeChangeLiteral): CheckValue | undefined =>
     Array.isArray(value)
       ? numericArray(value.map(fallbackValue))
@@ -578,9 +793,11 @@ const check = (
         ? floatColumn
           ? value
           : decimal(String(value))
-        : value === null
-          ? null
-          : undefined;
+        : typeof value === "string"
+          ? textOperand(value)
+          : typeof value === "boolean" || value === null
+            ? value
+            : undefined;
   const column = fallbackValue(literal);
   const matches = (node: Expression): boolean =>
     node._tag === "ColumnReference" &&
@@ -602,6 +819,18 @@ const check = (
       case "StringLiteral": {
         if (!columnComparison || targetType.dimensions) {
           return undefined;
+        }
+        if (labels !== undefined || textLike(targetType)) {
+          return textOperand(node.value);
+        }
+        if (targetType.name === "boolean" && targetType.schema === undefined) {
+          const value = node.value.trim().toLowerCase();
+          if (/^(?:t(?:r(?:u(?:e)?)?)?|y(?:e(?:s)?)?|on|1)$/u.test(value)) {
+            return true;
+          }
+          return /^(?:f(?:a(?:l(?:s(?:e)?)?)?)?|n(?:o)?|of(?:f)?|0)$/u.test(value)
+            ? false
+            : undefined;
         }
         const spelling = node.value.trim();
         if (floatColumn) {
@@ -698,7 +927,15 @@ const validateFallback = (change: TypeChange, literal: TypeChangeLiteral): strin
   }
   const type = typeOf(after.column);
   const target = typeLabel(type);
-  if (type.schema !== undefined || (!limitsOf(type) && type.name !== "numeric" && !isFloat(type))) {
+  const labels = isEnumDataType(type) ? enumLabels(after.schema, type) : undefined;
+  if (
+    !isEnumDataType(type) &&
+    (type.schema !== undefined ||
+      (!limitsOf(type) &&
+        !isFloat(type) &&
+        !textLike(type) &&
+        !["numeric", "boolean", "json", "jsonb"].includes(type.name)))
+  ) {
     return `Fallback literals are not supported for the target type ${target}.`;
   }
   if (literal === null) {
@@ -713,7 +950,7 @@ const validateFallback = (change: TypeChange, literal: TypeChangeLiteral): strin
     (Array.isArray(literal) &&
       literal.length !== 0 &&
       (type.dimensions ?? 0) > maxArrayDimensions) ||
-    arrayShape(type, literal, type.dimensions ?? 0) === undefined
+    arrayShape(type, literal, type.dimensions ?? 0, labels) === undefined
   ) {
     return `The fallback literal does not fit the target type ${target}.`;
   }
@@ -726,7 +963,8 @@ const validateFallback = (change: TypeChange, literal: TypeChangeLiteral): strin
       (item) =>
         item.kind === "Check" &&
         item.properties.expression !== undefined &&
-        check(after, literal, item.properties.expression as unknown as Expression) === false,
+        check(after, literal, item.properties.expression as unknown as Expression, labels) ===
+          false,
     )
   ) {
     return "The fallback literal violates a CHECK constraint.";
@@ -735,8 +973,7 @@ const validateFallback = (change: TypeChange, literal: TypeChangeLiteral): strin
 };
 
 export const typeChange: TypeChangeSupport = {
-  classify: ({ after, before }) =>
-    typeConversion(before.column, after.column, before.table)?.classification,
+  classify: (change) => typeConversion(change)?.classification,
   displayTypes: ({ after, before }) => ({
     source: typeLabel(typeOf(before.column)),
     target: typeLabel(typeOf(after.column)),

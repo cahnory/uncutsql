@@ -495,8 +495,9 @@ Other kinds (sequences, types, functions, schemas, extensions), targets in anoth
   defaults. Function bodies are not read.
 - **Retyping** (`enumRetype`, `migration/casts.ts`), with an unchanged dimension count. Enum or
   `text`/`character varying`/`character` to an enum: `AlterColumnType` with `using`
-  (`c::TEXT::e`, `c::TEXT[]::e[]`) and one `TypeConversion` warning for labels, rewrite and lock.
-  Enum to text-like: no `USING`; a length limit gets the narrowing warning. Both directions drop
+  (`c::TEXT::e`, `c::TEXT[]::e[]`) and one `TypeConversion` warning about the rewrite and lock.
+  Enum to text-like uses an explicit cast. Both directions use [type-change guards](#type-change-guards)
+  and drop
   the default in phase 6a and set it in phase 9, drop in phases 4 and 6 and recreate in 11 and 12
   the CHECK constraints that read the column and the indexes whose predicate or expression terms
   read it (PostgreSQL rebuilds plain column terms), and join `retyped` for views, triggers and
@@ -1139,8 +1140,8 @@ Tests: `tests/language-service-script.test.ts`.
 
 ## Type-change guards
 
-The `typeChange` hook classifies casts among integers, floats and `numeric`, including
-same-rank arrays. It shares lowering's assignment-cast and generated-dependency checks.
+The `typeChange` hook classifies numeric, text, boolean, JSON and enum pairs, including
+same-rank arrays. It shares lowering's cast support and generated-dependency checks.
 Numeric modifier proofs use the admitted decimal grid and its rounded endpoints.
 Float comparisons with integers or `numeric` decode `float8send` into an exact decimal and
 check the sign of zero where the target cannot preserve it. Float-to-numeric typmods apply
@@ -1155,9 +1156,18 @@ against the old type. The fallback `USING CASE` preserves NULLs and casts conver
 keeping the native array shape. STORED columns use assignment and require a guard for possible
 conversion failures. VIRTUAL destinations recompute.
 
-`tests/migration.test.ts` covers numeric pair classification and fallback validation.
+Text loss checks compare the source and converted spellings under `COLLATE "C"`. STORED
+text assignment checks length after stripping trailing ASCII spaces. JSONB input validation
+gates the JSON round-trip comparison. Enum classification uses before labels after accepted
+renames and the target schema's labels. Lowering reads the same source domain from its renamed
+model. Enum array convertibility uses native array input to check every label inside
+`USING CASE`, where PostgreSQL prohibits subqueries and `unnest`.
+
+`tests/migration.test.ts` and `tests/enum-migrations.test.ts` cover classification and fallback
+validation.
 `tests/native/migrations.ts` checks loss and failure counts, rollback, fallback results
-and static replay, including the float narrowing endpoints and bigint precision limits.
+and static replay, including numeric boundaries, STORED text narrowing, JSONB normalization
+and retypes after enum label renames.
 
 ## Migration script format
 

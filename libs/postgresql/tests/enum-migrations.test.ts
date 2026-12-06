@@ -5,9 +5,10 @@ import { test } from "node:test";
 
 import { Effect, Result } from "effect";
 
+import { mergeMigrationDecisions, prepareMigrationDecisions } from "@uncutsql/core";
 import type { DatabaseMigration, DatabaseSchema, MigrationDecision } from "@uncutsql/core";
 
-import { canonicalDatabaseSchema, MigrationPlanError } from "../src/index.ts";
+import { canonicalDatabaseSchema, dialect, MigrationPlanError } from "../src/index.ts";
 import { downMigration, modelOf, script, upMigration } from "./workflow.ts";
 import type { Resolutions } from "./workflow.ts";
 
@@ -56,6 +57,100 @@ const drop: MigrationDecision["resolution"] = { action: "drop" };
 
 const status = (...labels: readonly string[]) =>
   `CREATE TYPE status AS ENUM (${labels.map((label) => `'${label}'`).join(", ")});`;
+
+test("enum type-change questions use the exact label domain after accepted renames", () => {
+  const failure = "type_change_failure";
+  const loss = "type_change_loss";
+  for (const [source, oldLabel, newLabel, target, questions] of [
+    ["text", "a", "a", "destination", [failure]],
+    ["varchar(1)", "a", "a", "destination", [failure]],
+    ["char", "a", "a", "destination", [failure]],
+    ["status", "a", "a", "destination", []],
+    ["status", "a", "A", "destination", [failure]],
+    ["status", "a", "a ", "destination", [failure]],
+    ["status", "A", "a", "destination", []],
+    ["status", "a", "too_long", "varchar(1)", [loss]],
+    ["status", "a", "é", "varchar(1)", []],
+    ["status", "a", "a ", "char(2)", [loss]],
+    ["status", "a", "a ", "varchar(2)", []],
+    ["status", "a", "a ", "text", []],
+  ] as const) {
+    for (const dimensions of ["", "[][]"]) {
+      const document = (label: string, type: string) =>
+        modelOf(
+          `${status(label)} CREATE TYPE destination AS ENUM ('a'); CREATE TABLE t (v ${type}${dimensions});`,
+        );
+      const before = document(oldLabel, source);
+      const after = document(newLabel, target);
+      const fresh = Effect.runSync(prepareMigrationDecisions(before, after, dialect.typeChange));
+      const review =
+        oldLabel === newLabel
+          ? fresh
+          : Effect.runSync(
+              mergeMigrationDecisions(
+                fresh,
+                {
+                  ...fresh,
+                  decisions: fresh.decisions.map((item) => ({
+                    ...item,
+                    resolution: rename(newLabel),
+                  })),
+                },
+                dialect.typeChange,
+              ),
+            );
+      assert.deepEqual(
+        review.decisions.flatMap((item) =>
+          "kind" in item && item.kind.startsWith("type_change_") ? [item.kind] : [],
+        ),
+        questions,
+        `${source}${dimensions} (${JSON.stringify(newLabel)}) to ${target}${dimensions}`,
+      );
+    }
+  }
+});
+
+test("enum fallback validates exact target labels, shape and enum CHECK ordering", () => {
+  const before = modelOf("CREATE TABLE t (v text)");
+  for (const [type, literal, error] of [
+    ["status", "x ", undefined],
+    ["status", "x", /does not fit/],
+    ["status", "X ", /does not fit/],
+    ["status CHECK (v > 'x ')", "a", undefined],
+    ["status CHECK (v > 'a')", "x ", /CHECK/],
+    [
+      "status[][]",
+      [
+        ["x ", null],
+        ["a", "a"],
+      ],
+      undefined,
+    ],
+    [
+      "status[][]",
+      [
+        ["x", null],
+        ["a", "a"],
+      ],
+      /does not fit/,
+    ],
+    ["status[][]", [["x "], ["a", "a"]], /does not fit/],
+  ] as const) {
+    const after = modelOf(`${status("x ", "a")} CREATE TABLE t (v ${type})`);
+    const reason = dialect.typeChange.validateFallback(
+      {
+        after: { column: after.tables[0]!.columns[0]!, schema: after, table: after.tables[0]! },
+        before: { column: before.tables[0]!.columns[0]!, schema: before, table: before.tables[0]! },
+      },
+      literal,
+    );
+    if (error) {
+      assert.match(reason!, error);
+    } else {
+      assert.equal(reason, undefined);
+    }
+  }
+});
 
 const wayForward =
   "PostgreSQL cannot remove or reorder the values of public.status. Declare the wanted values under a new type name: the migration creates it, converts the columns through text (rows holding a removed value make it fail), and drops public.status. A later migration can rename the new type back.";

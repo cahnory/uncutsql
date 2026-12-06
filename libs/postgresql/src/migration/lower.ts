@@ -1515,15 +1515,18 @@ export const lowerMigration = (
         const afterType = pair.after.dataType as unknown as DataType;
         const typeChanged = !schemaValueEqual(pair.renamed.dataType, pair.after.dataType);
         const guardedConversion = typeChanged
-          ? typeConversion(pair.renamed, pair.after, renamed)
+          ? typeConversion({
+              after: { column: pair.after, schema: after, table: afterTable },
+              before: { column: pair.renamed, schema: before, table: renamed },
+            })
           : undefined;
+        const hasFallback = answer?.failure !== undefined && "fallback" in answer.failure;
         const dropNotNullForFallback =
           guardedConversion !== undefined &&
           !guardedConversion.assignment &&
           wasNotNull &&
           !isNotNull &&
-          answer?.failure !== undefined &&
-          "fallback" in answer.failure &&
+          hasFallback &&
           answer.failure.fallback.literal === null;
         const collation = collationOf(pair.after);
         const collationChanged = collationOf(pair.renamed) !== collation;
@@ -1639,7 +1642,7 @@ export const lowerMigration = (
             alterationWarnings.push({
               code: "TypeConversion",
               column: name,
-              message: `Changing ${label(newId)}.${name} from ${typeLabel(beforeType)} to ${typeLabel(afterType)} converts its values through text: the migration fails if a row holds a value that is not a label of ${afterType.schema}.${afterType.name}, and the table and its indexes are rewritten under an ACCESS EXCLUSIVE lock.`,
+              message: `Changing ${label(newId)}.${name} from ${typeLabel(beforeType)} to ${typeLabel(afterType)} converts its values through text${hasFallback ? " and" : `: the migration fails if a row holds a value that is not a label of ${afterType.schema}.${afterType.name}, and`} the table and its indexes are rewritten under an ACCESS EXCLUSIVE lock.`,
               table: newId,
             });
           } else if (typeChanged && !guardedConversion && !lossless(beforeType, afterType)) {

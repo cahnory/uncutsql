@@ -10,6 +10,7 @@ import { Effect } from "effect";
 
 import {
   diffStructures,
+  mergeMigrationDecisions,
   planDatabaseMigration,
   prepareMigrationDecisions,
   resolveMigrationDecisions,
@@ -80,16 +81,32 @@ export const migrationTests = (
       return catalogSnapshot(client);
     });
 
-  const numericRetype = (
+  const guardedRetype = (
     beforeSql: string,
     afterSql: string,
     loss: "guard" | "accept_loss" = "guard",
     fallback?: TypeChangeLiteral,
+    rename?: string,
   ) =>
     Effect.gen(function* () {
       const before = modelOf(beforeSql);
       const after = modelOf(afterSql);
-      const review = yield* prepareMigrationDecisions(before, after, dialect.typeChange);
+      const fresh = yield* prepareMigrationDecisions(before, after, dialect.typeChange);
+      const review =
+        rename === undefined
+          ? fresh
+          : yield* mergeMigrationDecisions(
+              fresh,
+              {
+                ...fresh,
+                decisions: fresh.decisions.map((item) =>
+                  "enum" in item
+                    ? { ...item, resolution: { action: "rename", target: rename } }
+                    : item,
+                ),
+              },
+              dialect.typeChange,
+            );
       const { diff } = yield* resolveMigrationDecisions(
         before,
         after,
@@ -100,9 +117,11 @@ export const migrationTests = (
             resolution:
               "kind" in item && item.kind === "type_change_loss"
                 ? { action: loss }
-                : fallback === undefined
-                  ? { action: "accept_failure" as const }
-                  : { fallback: { literal: fallback } },
+                : "kind" in item && item.kind === "type_change_failure"
+                  ? fallback === undefined
+                    ? { action: "accept_failure" as const }
+                    : { fallback: { literal: fallback } }
+                  : item.resolution,
           })),
         },
         dialect.typeChange,
@@ -388,7 +407,7 @@ export const migrationTests = (
           `CREATE TABLE numeric_retype (id integer GENERATED ALWAYS AS IDENTITY, v ${type})`;
         const before = table(source);
         const after = table(target);
-        const sql = await Effect.runPromise(numericRetype(before, after, loss, fallback));
+        const sql = await Effect.runPromise(guardedRetype(before, after, loss, fallback));
         await execute(client, `${before}; INSERT INTO numeric_retype (v) VALUES ${values}`);
         if (reason) {
           const [kind, count] = reason;
@@ -415,7 +434,7 @@ export const migrationTests = (
     server.withDatabase(async (client) => {
       const before = "CREATE TABLE t (v bigint NOT NULL)";
       const after = "CREATE TABLE t (v integer)";
-      const sql = await Effect.runPromise(numericRetype(before, after, "guard", null));
+      const sql = await Effect.runPromise(guardedRetype(before, after, "guard", null));
       await execute(client, `${before}; INSERT INTO t (v) VALUES (2147483648), (1)`);
       await migrate(client, sql);
       assert.deepEqual((await client.query("SELECT v FROM t ORDER BY v")).rows, [
@@ -432,10 +451,10 @@ export const migrationTests = (
       const before = table("bigint");
       const after = table("integer");
       await assert.rejects(
-        Effect.runPromise(numericRetype(before, after, "guard", 7)),
+        Effect.runPromise(guardedRetype(before, after, "guard", 7)),
         /fallback cannot be written/,
       );
-      const sql = await Effect.runPromise(numericRetype(before, after));
+      const sql = await Effect.runPromise(guardedRetype(before, after));
       await execute(client, `${before}; INSERT INTO t (raw) VALUES (2147483648)`);
       await expectGuard(client, sql, "type_change_failure: public\\.t\\.v count=1");
       assert.deepEqual((await client.query("SELECT v::text FROM t")).rows, [{ v: "2147483648" }]);
@@ -451,11 +470,83 @@ export const migrationTests = (
         `CREATE TABLE t (raw bigint, v ${type} GENERATED ALWAYS AS (raw) VIRTUAL)`;
       const before = table("bigint");
       const after = table("integer");
-      const sql = await Effect.runPromise(numericRetype(before, after));
+      const sql = await Effect.runPromise(guardedRetype(before, after));
       assert.doesNotMatch(sql, /guard|USING|-- WARNING:/);
       await execute(client, `${before}; INSERT INTO t (raw) VALUES (7)`);
       await migrate(client, sql);
       assert.deepEqual((await client.query("SELECT v::text FROM t")).rows, [{ v: "7" }]);
+      assert.deepEqual(await catalogSnapshot(client), await snapshotOf(after));
+    }),
+  );
+
+  native("varchar narrowing guards explicit truncation and accept_loss permits it", () =>
+    server.withDatabase(async (client) => {
+      const before = "CREATE TABLE t (v varchar(255))";
+      const after = "CREATE TABLE t (v varchar(50))";
+      const guard = await Effect.runPromise(guardedRetype(before, after));
+      const accept = await Effect.runPromise(guardedRetype(before, after, "accept_loss"));
+      await execute(client, `${before}; INSERT INTO t VALUES (repeat('é', 51)), ('fit')`);
+      await expectGuard(client, guard, "type_change_loss: public\\.t\\.v count=1");
+      assert.deepEqual(await catalogSnapshot(client), await snapshotOf(before));
+      await migrate(client, accept);
+      assert.deepEqual((await client.query('SELECT v FROM t ORDER BY v COLLATE "C"')).rows, [
+        { v: "fit" },
+        { v: "é".repeat(50) },
+      ]);
+      assert.deepEqual(await catalogSnapshot(client), await snapshotOf(after));
+    }),
+  );
+
+  native("STORED varchar narrowing guards assignment and forbids fallback", () =>
+    server.withDatabase(async (client) => {
+      const table = (length: number) =>
+        `CREATE TABLE t (raw text, v varchar(${length}) GENERATED ALWAYS AS (raw) STORED)`;
+      const before = table(5);
+      const after = table(2);
+      await assert.rejects(
+        Effect.runPromise(guardedRetype(before, after, "guard", "ok")),
+        /fallback cannot be written/,
+      );
+      const guarded = await Effect.runPromise(guardedRetype(before, after));
+      await execute(client, `${before}; INSERT INTO t (raw) VALUES ('abc'), ('ab ')`);
+      await expectGuard(client, guarded, "type_change_failure: public\\.t\\.v count=1");
+      await client.query("DELETE FROM t WHERE raw = 'abc'");
+      await expectGuard(client, guarded, "type_change_loss: public\\.t\\.v count=1");
+      const accept = await Effect.runPromise(guardedRetype(before, after, "accept_loss"));
+      assert.doesNotMatch(accept, /USING/);
+      await migrate(client, accept);
+      assert.deepEqual((await client.query("SELECT raw, v FROM t")).rows, [
+        { raw: "ab ", v: "ab" },
+      ]);
+      assert.deepEqual(await catalogSnapshot(client), await snapshotOf(after));
+    }),
+  );
+
+  native("json to jsonb guards failure and loss separately", () =>
+    server.withDatabase(async (client) => {
+      const before = "CREATE TABLE t (id integer PRIMARY KEY, v json)";
+      const after = "CREATE TABLE t (id integer PRIMARY KEY, v jsonb)";
+      const guard = await Effect.runPromise(guardedRetype(before, after));
+      const accept = await Effect.runPromise(
+        guardedRetype(before, after, "accept_loss", '{"ok": true}'),
+      );
+      await execute(
+        client,
+        `${before}; INSERT INTO t VALUES
+        (1, '{"a": 1, "a": 2}'), (2, '{ "a": 2 }'), (3, '1e1000000'), (4, '{"a": 2}')`,
+      );
+      await expectGuard(client, guard, "type_change_failure: public\\.t\\.v count=1");
+      const lossGuard = await Effect.runPromise(
+        guardedRetype(before, after, "guard", '{"ok": true}'),
+      );
+      await expectGuard(client, lossGuard, "type_change_loss: public\\.t\\.v count=2");
+      await migrate(client, accept);
+      assert.deepEqual((await client.query("SELECT v::text FROM t ORDER BY id")).rows, [
+        { v: '{"a": 2}' },
+        { v: '{"a": 2}' },
+        { v: '{"ok": true}' },
+        { v: '{"a": 2}' },
+      ]);
       assert.deepEqual(await catalogSnapshot(client), await snapshotOf(after));
     }),
   );
@@ -994,20 +1085,100 @@ export const migrationTests = (
     });
   });
 
-  native("a row that is not a label rolls the retype back", async () => {
-    const beforeSql = `CREATE TYPE s AS ENUM ('a', 'b'); ${retypeTable("text")}`;
-    const before = modelOf(beforeSql);
-    const after = modelOf(`CREATE TYPE s AS ENUM ('a', 'b'); ${retypeTable("s")}`);
-    const sql = Effect.runSync(script(upMigration(before, after), before, after));
-    const original = await snapshotOf(beforeSql);
-    await server.withDatabase(async (client) => {
-      await execute(client, `${beforeSql}; INSERT INTO t VALUES (1, 'z')`);
-      await assert.rejects(migrate(client, sql), /invalid input value for enum s: "z"/);
-      await client.query("ROLLBACK");
-      assert.deepEqual(await catalogSnapshot(client), original);
-      assert.deepEqual((await client.query("SELECT c FROM t")).rows, [{ c: "z" }]);
-    });
-  });
+  native("text to enum guards missing labels and fallback replaces exactly those rows", () =>
+    server.withDatabase(async (client) => {
+      const table = (type: string) =>
+        `CREATE TYPE s AS ENUM ('a', 'it''s'); CREATE TABLE t (id integer PRIMARY KEY, v ${type})`;
+      const before = table("text");
+      const after = table("s");
+      const guard = await Effect.runPromise(guardedRetype(before, after));
+      const fallback = await Effect.runPromise(guardedRetype(before, after, "guard", "it's"));
+      assert.match(fallback, /THEN v::TEXT::public\.s ELSE 'it''s'::public\.s/);
+      assert.match(fallback, /rewritten under an ACCESS EXCLUSIVE lock/);
+      assert.doesNotMatch(fallback, /the migration fails/);
+      await execute(
+        client,
+        `${before}; INSERT INTO t VALUES (1, 'a'), (2, 'a '), (3, 'A'), (4, NULL)`,
+      );
+      await expectGuard(client, guard, "type_change_failure: public\\.t\\.v count=2");
+      assert.deepEqual(await catalogSnapshot(client), await snapshotOf(before));
+      await migrate(client, fallback);
+      assert.deepEqual((await client.query("SELECT v::text FROM t ORDER BY id")).rows, [
+        { v: "a" },
+        { v: "it's" },
+        { v: "it's" },
+        { v: null },
+      ]);
+      assert.deepEqual(await catalogSnapshot(client), await snapshotOf(after));
+    }),
+  );
+
+  native(
+    "enum array fallback replaces the whole value and preserves fitting bounds and NULLs",
+    () =>
+      server.withDatabase(async (client) => {
+        const table = (type: string) =>
+          `CREATE TYPE s AS ENUM ('a', 'x '); CREATE TABLE t (id integer PRIMARY KEY, v ${type}[][])`;
+        const before = table("character(3)");
+        const after = table("s");
+        const guard = await Effect.runPromise(guardedRetype(before, after));
+        const fallback = await Effect.runPromise(
+          guardedRetype(before, after, "guard", [["x ", null]]),
+        );
+        await execute(
+          client,
+          `${before}; INSERT INTO t VALUES
+        (1, '[0:1][4:5]={{a,NULL},{a,a}}'), (2, '{{a,x},{x,a}}'), (3, NULL), (4, '{}')`,
+        );
+        await expectGuard(client, guard, "type_change_failure: public\\.t\\.v count=1");
+        await migrate(client, fallback);
+        assert.deepEqual((await client.query("SELECT v::text FROM t ORDER BY id")).rows, [
+          { v: "[0:1][4:5]={{a,NULL},{a,a}}" },
+          { v: '{{"x ",NULL}}' },
+          { v: null },
+          { v: "{}" },
+        ]);
+        assert.deepEqual(await catalogSnapshot(client), await snapshotOf(after));
+      }),
+  );
+
+  native("enum to enum with all source labels converts without a guard", () =>
+    server.withDatabase(async (client) => {
+      const table = (type: string) =>
+        `CREATE TYPE source AS ENUM ('a', 'x '); CREATE TYPE target AS ENUM ('x ', 'a', 'b');
+          CREATE TABLE t (v ${type})`;
+      const before = table("source");
+      const after = table("target");
+      const sql = await Effect.runPromise(guardedRetype(before, after));
+      assert.doesNotMatch(sql, /type_change_|__uncutsql_drop_guard/);
+      await execute(client, `${before}; INSERT INTO t VALUES ('x ')`);
+      await migrate(client, sql);
+      assert.deepEqual((await client.query("SELECT v::text FROM t")).rows, [{ v: "x " }]);
+      assert.deepEqual(await catalogSnapshot(client), await snapshotOf(after));
+    }),
+  );
+
+  for (const [target, risk] of [
+    ["target", "failure"],
+    ["varchar(1)", "loss"],
+  ] as const) {
+    native(`enum rename before retype to ${target} is guarded using the renamed label`, () =>
+      server.withDatabase(async (client) => {
+        const table = (label: string, type: string) =>
+          `CREATE TYPE source AS ENUM ('${label}'); CREATE TYPE target AS ENUM ('a'); CREATE TABLE t (v ${type})`;
+        const before = table("a", "source");
+        const after = table("too_long", target);
+        const sql = await Effect.runPromise(
+          guardedRetype(before, after, "guard", undefined, "too_long"),
+        );
+        assert.ok(sql.indexOf("RENAME VALUE") < sql.indexOf(`type_change_${risk}`));
+        await execute(client, `${before}; INSERT INTO t VALUES ('a')`);
+        await expectGuard(client, sql, `type_change_${risk}: public\\.t\\.v count=1`);
+        assert.deepEqual((await client.query("SELECT v::text FROM t")).rows, [{ v: "a" }]);
+        assert.deepEqual(await catalogSnapshot(client), await snapshotOf(before));
+      }),
+    );
+  }
 
   native("a value is removed through a new type, which is then renamed back", async () => {
     const document = (type: string, labels: string) =>

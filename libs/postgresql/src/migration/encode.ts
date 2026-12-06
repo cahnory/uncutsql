@@ -146,10 +146,9 @@ const encodeAction = (action: AlterTableAction): Effect.Effect<string, EncodeErr
         const type = yield* grammar.typeName.encode(action.type);
         const collation =
           action.collation === undefined ? "" : ` COLLATE ${yield* name(action.collation)}`;
-        const using =
-          action.using === undefined
-            ? action.typeChange?.using?.(column, type)
-            : yield* grammar.expression.encode(action.using);
+        const cast =
+          action.using === undefined ? undefined : yield* grammar.expression.encode(action.using);
+        const using = action.typeChange?.using?.(column, type, cast) ?? cast;
         return `ALTER COLUMN ${column} TYPE ${type}${collation}${using === undefined ? "" : ` USING ${using}`}`;
       }
       case "SetDefault":
