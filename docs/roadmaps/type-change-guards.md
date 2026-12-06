@@ -83,7 +83,8 @@ Done 2026-12-05; question flow recorded in ADR 0042. See the [core contract](../
 
 - [x] The SQLite dialect classifies each declared type change per ADR 0042.
       SQLite, D1 and libSQL share [classification and fallback validation](../../libs/sqlite/DEVELOPMENT.md#type-change-review). Lowering refuses BLOB-domain conversions to TEXT.
-- [ ] Rebuild copies convert retyped columns with an explicit `CAST`, and with the fallback `CASE` when answered.
+- [x] Rebuild copies convert retyped columns with an explicit `CAST`, and with the fallback `CASE` when answered.
+      SQLite, D1 and libSQL share [NUMERIC normalization and pre-copy failure checks](../../libs/sqlite/DEVELOPMENT.md#type-change-review).
 - [ ] Guards before the copy, through the scratch guard table: failing values (unless a fallback is answered), and lossy values (unless loss is accepted).
 - [ ] STRICT and non-STRICT tables, `WITHOUT ROWID` tables, D1 and libSQL through the shared SQLite paths.
 

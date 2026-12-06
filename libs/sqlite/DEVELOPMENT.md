@@ -365,6 +365,14 @@ Lowering reports `UnsupportedTypeChange` for TEXT-affinity targets whose source 
 hold BLOBs. Fallback validation checks destination affinity, STRICT typing,
 nullability and reproducible CHECK constraints.
 
+Rebuilds cast retyped writable columns to the destination affinity and use `CAST(value AS ANY)`
+for STRICT ANY. NUMERIC copies explicitly normalize integral REAL results per ADR 0042 P2.
+An `accept_failure` answer counts unconvertible values from the mapped old column in a
+scratch table before copying. The named CHECK reports `type_change_failure` with the target
+column and type. D1 runs the check inside the closure's transactional batch.
+A fallback uses `CASE` to substitute the validated literal for failed conversions. NULL
+passes through, and values that convert with loss still use the cast.
+
 ## Verification
 
 Tests combine fixtures from the previous implementation, parse/encode round trips,

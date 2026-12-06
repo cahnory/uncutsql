@@ -4,7 +4,14 @@ import { test } from "node:test";
 
 import { Effect, Result } from "effect";
 
-import { encodeMigration, MigrationPlanError, schema } from "../src/index.ts";
+import {
+  mergeMigrationDecisions,
+  planDatabaseMigration,
+  prepareMigrationDecisions,
+  resolveMigrationDecisions,
+} from "@uncutsql/core";
+
+import { dialect, encodeMigration, MigrationPlanError, schema } from "../src/index.ts";
 import type { MigrationPlan } from "../src/index.ts";
 import { diffSchemas, planMigration } from "./workflow.ts";
 
@@ -22,6 +29,56 @@ const currentSchema = (database: DatabaseSync) =>
       .map((row) => row.sql)
       .join(";\n"),
   );
+
+test("a retyped rename checks and casts its mapped source column", () => {
+  const migration = Effect.runSync(
+    Effect.gen(function* () {
+      const before = yield* dialect.toDatabaseSchema(parse("CREATE TABLE t (old TEXT) STRICT"));
+      const after = yield* dialect.toDatabaseSchema(parse("CREATE TABLE t (new INTEGER) STRICT"));
+      const pending = yield* prepareMigrationDecisions(before, after, dialect.typeChange);
+      const renamed = pending.decisions.map((decision) => ({
+        ...decision,
+        resolution: { action: "rename", target: "new" },
+      }));
+      const review = yield* mergeMigrationDecisions(
+        pending,
+        { ...pending, decisions: renamed },
+        dialect.typeChange,
+      );
+      const decisions = review.decisions.map((decision) => ({
+        ...decision,
+        resolution:
+          "kind" in decision && decision.kind === "type_change_failure"
+            ? { action: "accept_failure" }
+            : "kind" in decision && decision.kind === "type_change_loss"
+              ? { action: "accept_loss" }
+              : decision.resolution,
+      }));
+      const { diff } = yield* resolveMigrationDecisions(
+        before,
+        after,
+        { ...pending, decisions },
+        dialect.typeChange,
+      );
+      return yield* dialect.encodeMigration(
+        yield* dialect.lowerMigration(planDatabaseMigration(diff), before, after),
+      );
+    }),
+  );
+  assert.match(
+    migration,
+    /CONSTRAINT "type_change_failure: main\.t\.new has values that cannot convert to INTEGER" CHECK \(violations = 0\)/,
+  );
+  assert.match(
+    migration,
+    /INSERT OR ROLLBACK INTO "temp"\."__uncutsql_type_change_guard" SELECT count\(\*\) FROM "main"\."t" WHERE NOT \(CASE typeof\("old"\) WHEN 'text'/,
+  );
+  assert.doesNotMatch(migration, /WHEN 'blob'/);
+  assert.match(
+    migration,
+    /DROP TABLE "temp"\."__uncutsql_type_change_guard";[^]*SELECT "rowid", CAST\("old" AS INTEGER\) FROM "main"\."t";/,
+  );
+});
 
 test("migration creates tables with explicit placement and removes creation guards", () => {
   const after =

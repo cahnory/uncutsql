@@ -3,6 +3,7 @@ import { Data, Effect } from "effect";
 import { EncodeError } from "@uncutsql/codec";
 import {
   commentObjects,
+  tableKey as databaseTableKey,
   enumObjects,
   extensionObjects,
   externalObjects,
@@ -24,10 +25,10 @@ import { resolveProcedures } from "./procedures.ts";
 import { codecsOf, defaultCodecs } from "./profile-codecs.ts";
 import type { ProfileCodecs, SqliteProfileGrammar } from "./profile-codecs.ts";
 import { encodeRebuild, qualifiedTable, rebuildCopy, rebuildSteps, sqlString } from "./rebuild.ts";
-import type { RebuildTableOperation } from "./rebuild.ts";
+import type { RebuildConversion, RebuildTableOperation } from "./rebuild.ts";
 import type { TableIdentity } from "./schema-identity.ts";
 import { foldIdentifier, tableIdentity, tableKey } from "./schema-identity.ts";
-import { typeChange, unsupportedTypeChange } from "./type-change.ts";
+import { conversionDomain, typeChange, unsupportedTypeChange } from "./type-change.ts";
 import { planViewOperations } from "./views.ts";
 
 export type MigrationOperation =
@@ -498,34 +499,6 @@ const lowerMigrationOf = (
       );
     const changes = yield* resolveProcedures(procedures, before, after);
     const diagnostics: MigrationDiagnostic[] = [];
-    for (const step of procedures.procedures) {
-      if (step._tag !== "AlterTable" && step._tag !== "RenameTable") {
-        continue;
-      }
-      for (const column of step.changes) {
-        if (
-          (column._tag !== "ColumnChanged" && column._tag !== "ColumnRenamed") ||
-          !column.fields.includes("dataType")
-        ) {
-          continue;
-        }
-        const change = {
-          after: { column: column.after, schema: next, table: step.after },
-          before: { column: column.before, schema: previous, table: step.before },
-        };
-        const reason = unsupportedTypeChange(change);
-        if (reason) {
-          const { source, target } = typeChange.displayTypes(change);
-          const { catalog = "main", name } = step.after.identity;
-          diagnostics.push({
-            code: "UnsupportedTypeChange",
-            column: column.after.name,
-            message: `Cannot change column ${JSON.stringify(column.after.name)} from ${source} to ${target}. ${reason}`,
-            table: { name, schema: catalog },
-          });
-        }
-      }
-    }
     const drops = changes.filter((change) => change._tag === "DropTable");
     const dropped = new Set(drops.map((change) => tableKey(change.table)));
     const renamed = new Map<string, string>();
@@ -575,6 +548,72 @@ const lowerMigrationOf = (
       reserved.add(tableKey({ name, schema }));
       return name;
     };
+    const answers = new Map(
+      procedures.typeChanges?.map((answer) => [
+        JSON.stringify([databaseTableKey(answer.table), answer.column]),
+        answer,
+      ]),
+    );
+    const conversions = new Map<string, RebuildConversion[]>();
+    for (const step of procedures.procedures) {
+      if (step._tag !== "AlterTable" && step._tag !== "RenameTable") {
+        continue;
+      }
+      const { catalog, name, schema } = step.after.identity;
+      const table = { name, schema: catalog ?? "main" };
+      const columns: RebuildConversion[] = [];
+      for (const column of step.changes) {
+        if (
+          (column._tag !== "ColumnChanged" && column._tag !== "ColumnRenamed") ||
+          !column.fields.includes("dataType")
+        ) {
+          continue;
+        }
+        const change = {
+          after: { column: column.after, schema: next, table: step.after },
+          before: { column: column.before, schema: previous, table: step.before },
+        };
+        const reason = unsupportedTypeChange(change);
+        if (reason) {
+          const { source, target } = typeChange.displayTypes(change);
+          diagnostics.push({
+            code: "UnsupportedTypeChange",
+            column: column.after.name,
+            message: `Cannot change column ${JSON.stringify(column.after.name)} from ${source} to ${target}. ${reason}`,
+            table,
+          });
+          continue;
+        }
+        if (!typeChange.classify(change)) {
+          continue;
+        }
+        const answer = answers.get(
+          JSON.stringify([databaseTableKey(step.before.identity), column.before.name]),
+        )?.failure;
+        const conversion = { ...conversionDomain(change), targetColumn: column.after.key };
+        if (answer && "action" in answer) {
+          const label = [catalog, schema, name, column.after.name]
+            .filter((part) => part !== undefined)
+            .join(".");
+          const { target } = typeChange.displayTypes(change);
+          columns.push({
+            ...conversion,
+            failure: {
+              constraint: `type_change_failure: ${label} has values that cannot convert to ${target}`,
+              scratch: {
+                name: allocate(profile.scratchSchema, "__uncutsql_type_change_guard"),
+                schema: profile.scratchSchema,
+              },
+            },
+          });
+        } else {
+          columns.push(answer ? { ...conversion, failure: answer.fallback } : conversion);
+        }
+      }
+      if (columns.length) {
+        conversions.set(tableKey(table), columns);
+      }
+    }
     // Drop children before parents. Cyclic and self-referential drops need a later strategy.
     const pending = [...drops];
     while (pending.length) {
@@ -682,10 +721,12 @@ const lowerMigrationOf = (
             diagnostics.push({ code: "UnsupportedRowCopy", message: copy, table: change.table });
             continue;
           }
+          const columnConversions = conversions.get(tableKey(change.table));
           operations.push({
             _tag: "RebuildTable",
             after: change.after,
             before: change.before,
+            ...(columnConversions ? { conversions: columnConversions } : {}),
             indexesBefore: indexesFor(beforeIndexes, tableIdentity(change.before)),
             table: change.table,
             temporaryName: allocate(change.table.schema, "__uncutsql_rebuild"),
@@ -933,6 +974,7 @@ const encodeMigrationOf = (
       ? yield* Effect.forEach(rebuilds, (operation) => rebuildSteps(operation, abort, codecs))
       : [];
     const closureScript = [
+      ...closureSteps.flatMap((steps) => steps.checks),
       ...closureSteps.flatMap((steps) => steps.copy),
       ...closureSteps.map((steps) => steps.drop).reverse(),
       ...closureSteps.map((steps) => steps.rename),

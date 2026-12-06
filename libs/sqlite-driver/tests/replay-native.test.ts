@@ -13,11 +13,11 @@ import {
   prepareMigrationDecisions,
   resolveMigrationDecisions,
 } from "@uncutsql/core";
-import type { DatabaseSchema, MigrationSource } from "@uncutsql/core";
+import type { DatabaseSchema, MigrationSource, TypeChangeLiteral } from "@uncutsql/core";
 import { dialect } from "@uncutsql/sqlite";
 import { schemas } from "@uncutsql/sqlite/conformance";
 
-import { executor } from "../src/index.ts";
+import { executor, nodeSqliteProfile } from "../src/index.ts";
 
 const empty: DatabaseSchema = { tables: [] };
 
@@ -26,17 +26,33 @@ type Answer = "drop" | "drop_if_empty" | { readonly renameTo: string };
 const model = (sql: string) => Effect.flatMap(dialect.parse(sql), dialect.toDatabaseSchema);
 
 /** The script of the migration between two models, every decision answered the same way. */
-const generate = (before: DatabaseSchema, after: DatabaseSchema, answer: Answer = "drop") =>
+const generate = (
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+  answer: Answer = "drop",
+  fallback?: TypeChangeLiteral,
+) =>
   Effect.gen(function* () {
-    const pending = yield* prepareMigrationDecisions(before, after);
+    const pending = yield* prepareMigrationDecisions(before, after, dialect.typeChange);
     const decisions = pending.decisions.map((decision) => ({
       ...decision,
       resolution:
-        typeof answer === "string"
-          ? { action: answer }
-          : { action: "rename" as const, target: answer.renameTo },
+        "kind" in decision && decision.kind === "type_change_loss"
+          ? { action: "accept_loss" }
+          : "kind" in decision && decision.kind === "type_change_failure"
+            ? fallback === undefined
+              ? { action: "accept_failure" }
+              : { fallback: { literal: fallback } }
+            : typeof answer === "string"
+              ? { action: answer }
+              : { action: "rename" as const, target: answer.renameTo },
     }));
-    const { diff } = yield* resolveMigrationDecisions(before, after, { ...pending, decisions });
+    const { diff } = yield* resolveMigrationDecisions(
+      before,
+      after,
+      { ...pending, decisions },
+      dialect.typeChange,
+    );
     const plan = yield* dialect.lowerMigration(planDatabaseMigration(diff), before, after);
     return yield* dialect.encodeMigration(plan);
   });
@@ -95,6 +111,125 @@ const check = (scripts: readonly string[], target: DatabaseSchema) =>
     yield* assertSame(natively, statically, "static against native");
     yield* assertSame(target, statically, "static against the target model");
   });
+
+const applyTypeChange = (
+  connection: ReturnType<typeof nodeSqliteProfile.connector>,
+  script: string,
+) => {
+  connection.exec("PRAGMA foreign_keys=OFF; BEGIN;");
+  nodeSqliteProfile.runScriptBody(connection, script, "uncutsql_history");
+  connection.exec("COMMIT;");
+};
+
+test("SQLite type change guard aborts before copying and preserves the old rows", () => {
+  const source = "CREATE TABLE t (v TEXT) STRICT;";
+  const target = "CREATE TABLE t (v INTEGER) STRICT;";
+  const after = Effect.runSync(model(target));
+  const script = Effect.runSync(generate(Effect.runSync(model(source)), after));
+  Effect.runSync(assertSame(after, Effect.runSync(replay([source, script])), "static replay"));
+  const connection = nodeSqliteProfile.connector(":memory:", "write");
+  try {
+    connection.exec(`${source} INSERT INTO t VALUES ('0012'), ('abc');`);
+    const before = connection.all("SELECT rowid, v FROM t ORDER BY rowid");
+    const structure = connection.all("SELECT sql FROM sqlite_schema");
+    assert.throws(() => applyTypeChange(connection, script), {
+      message:
+        "CHECK constraint failed: type_change_failure: main.t.v has values that cannot convert to INTEGER",
+    });
+    assert.equal(connection.inTransaction(), false);
+    assert.deepEqual(connection.all("SELECT rowid, v FROM t ORDER BY rowid"), before);
+    assert.deepEqual(connection.all("SELECT sql FROM sqlite_schema"), structure);
+    assert.deepEqual(connection.all("SELECT name FROM temp.sqlite_schema"), []);
+    connection.exec("DELETE FROM t WHERE v = 'abc';");
+    applyTypeChange(connection, script);
+    assert.equal(connection.get("SELECT v FROM t")?.["v"], 12);
+  } finally {
+    connection.close();
+  }
+});
+
+for (const { expected, fallback, insert, name, source, target } of [
+  {
+    expected: [7, 7, 7, 7, 12, 12, 12, null, 7, 7, 13, 3],
+    fallback: 7,
+    insert: `INSERT INTO t VALUES (1,'abc'), (2,'12abc'), (3,'1e2'), (4,x'FF'),
+      (5,'0012'), (6,' 12'), (7,x'3132'), (8,NULL), (9,'12' || char(0) || '34'), (10,'1.5'),
+      (11,13), (12,3.75);`,
+    name: "INTEGER fallback from all storage classes in WITHOUT ROWID",
+    source: "CREATE TABLE t (id INTEGER PRIMARY KEY, v) WITHOUT ROWID;",
+    target: "CREATE TABLE t (id INTEGER PRIMARY KEY, v INTEGER) WITHOUT ROWID, STRICT;",
+  },
+  {
+    expected: [4503599627370496, 100, 7, null],
+    fallback: 7,
+    insert: "INSERT INTO t VALUES (1,'4503599627370496.0'), (2,'1e2'), (3,'12abc'), (4,NULL);",
+    name: "NUMERIC fallback normalizes integral REAL results",
+    source: "CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT) STRICT;",
+    target: "CREATE TABLE t (id INTEGER PRIMARY KEY, v NUMERIC);",
+  },
+  {
+    expected: [4503599627370496, 100, "it's missing", null],
+    fallback: "it's missing",
+    insert: "INSERT INTO t VALUES (1,'4503599627370496.0'), (2,'1e2'), (3,'abc'), (4,NULL);",
+    name: "STRICT ANY keeps the CAST result and the string fallback",
+    source: "CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT) STRICT;",
+    target: "CREATE TABLE t (id INTEGER PRIMARY KEY, v ANY) STRICT;",
+  },
+  {
+    expected: [100, null, null],
+    fallback: null,
+    insert: "INSERT INTO t (id,input) VALUES (1,'1e2'), (2,NULL), (3,'abc');",
+    name: "writable REAL destination reads the old STRICT generated value",
+    source: "CREATE TABLE t (id INTEGER PRIMARY KEY, input ANY, v TEXT AS (input) VIRTUAL) STRICT;",
+    target: "CREATE TABLE t (id INTEGER PRIMARY KEY, input ANY, v REAL) STRICT;",
+  },
+  {
+    expected: [12, null],
+    fallback: undefined,
+    insert: "INSERT INTO t VALUES (1,12), (2,NULL);",
+    name: "lossless STRICT INT to INTEGER asks nothing and emits no guard",
+    source: "CREATE TABLE t (id INTEGER PRIMARY KEY, v INT) STRICT;",
+    target: "CREATE TABLE t (id INTEGER PRIMARY KEY, v INTEGER) STRICT;",
+  },
+]) {
+  test(`SQLite ${name}`, () => {
+    const before = Effect.runSync(model(source));
+    const after = Effect.runSync(model(target));
+    const script = Effect.runSync(generate(before, after, "drop", fallback));
+    assert.doesNotMatch(script, /type_change_failure/);
+    if (fallback === undefined) {
+      assert.deepEqual(
+        Effect.runSync(prepareMigrationDecisions(before, after, dialect.typeChange)).decisions,
+        [],
+      );
+      assert.match(script, /CAST\("v" AS INTEGER\)/);
+      assert.doesNotMatch(script, /CASE WHEN/);
+    } else {
+      assert.match(script, /CASE WHEN CASE typeof\("v"\)/);
+    }
+    if (target.includes("NUMERIC")) {
+      assert.match(script, /THEN CAST\(CAST\("v" AS NUMERIC\) AS INTEGER\)/);
+    }
+    Effect.runSync(assertSame(after, Effect.runSync(replay([source, script])), "static replay"));
+    const connection = nodeSqliteProfile.connector(":memory:", "write");
+    try {
+      connection.exec(`${source} ${insert}`);
+      applyTypeChange(connection, script);
+      assert.deepEqual(
+        connection.all("SELECT v FROM t ORDER BY id").map((row) => row["v"]),
+        expected,
+      );
+      if (target.includes("NUMERIC") || target.includes("v ANY")) {
+        assert.equal(
+          connection.get("SELECT typeof(v) AS storage FROM t WHERE id = 1")?.["storage"],
+          target.includes("NUMERIC") ? "integer" : "real",
+        );
+      }
+    } finally {
+      connection.close();
+    }
+  });
+}
 
 for (const fixture of schemas) {
   test(`${fixture.file}: static replay equals native replay`, () =>

@@ -115,6 +115,45 @@ const displayTypes: TypeChangeSupport["displayTypes"] = ({ after, before }) => (
   target: declaration(after) ?? "no type",
 });
 
+export const conversionDomain = ({ after, before }: TypeChange) => ({
+  source: sourceDomain(before),
+  target: affinity(after),
+});
+
+export const conversionCast = (value: string, target: Affinity) => {
+  const cast = `CAST(${value} AS ${target.toUpperCase()})`;
+  if (target !== "numeric") {
+    return cast;
+  }
+  // Match NUMERIC affinity's stored representation (ADR 0042, P2).
+  const integer = `CAST(${cast} AS INTEGER)`;
+  return `CASE WHEN typeof(${cast}) = 'real' AND +${cast} > -9223372036854775808 AND +${cast} < 9223372036854775807 AND ${integer} = +${cast} THEN ${integer} ELSE ${cast} END`;
+};
+
+export const convertible = (
+  value: string,
+  { source, target }: ReturnType<typeof conversionDomain>,
+) => {
+  if (target === "blob" || target === "text" || source === "integer" || source === "real") {
+    return "1";
+  }
+  const text = `CAST(${value} AS TEXT)`;
+  let spelling = `CAST(${value} AS NUMERIC) = ${text}`;
+  if (target === "integer") {
+    const trimmed = `trim(${text}, char(9, 10, 11, 12, 13, 32))`;
+    const digits = `(CASE WHEN substr(${trimmed}, 1, 1) IN ('+', '-') THEN substr(${trimmed}, 2) ELSE ${trimmed} END)`;
+    spelling = `${digits} <> '' AND ${digits} NOT GLOB '*[^0-9]*'`;
+  }
+  const complete = `instr(${text}, char(0)) = 0 AND ${spelling}`;
+  const branches = [
+    ...(source !== "binary" ? [`WHEN 'text' THEN ${complete}`] : []),
+    ...(source !== "text"
+      ? [`WHEN 'blob' THEN CAST(${text} AS BLOB) = +${value} AND ${complete}`]
+      : []),
+  ];
+  return `CASE typeof(${value}) ${branches.join(" ")} ELSE 1 END`;
+};
+
 type Numeric = number | bigint;
 type CheckValue = Numeric | string | Uint8Array | null;
 type Truth = 0 | 1 | null;

@@ -13,7 +13,7 @@ import {
   prepareMigrationDecisions,
   resolveMigrationDecisions,
 } from "@uncutsql/core";
-import type { DatabaseSchema } from "@uncutsql/core";
+import type { DatabaseSchema, TypeChangeLiteral } from "@uncutsql/core";
 
 import { dialect } from "../src/index.ts";
 
@@ -24,17 +24,33 @@ type Answer = "drop" | "drop_if_empty" | { readonly renameTo: string };
 const model = (sql: string) => Effect.flatMap(dialect.parse(sql), dialect.toDatabaseSchema);
 
 /** The D1 script of the migration between two models, every decision answered the same way. */
-const generate = (before: DatabaseSchema, after: DatabaseSchema, answer: Answer = "drop") =>
+const generate = (
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+  answer: Answer = "drop",
+  fallback?: TypeChangeLiteral,
+) =>
   Effect.gen(function* () {
-    const pending = yield* prepareMigrationDecisions(before, after);
+    const pending = yield* prepareMigrationDecisions(before, after, dialect.typeChange);
     const decisions = pending.decisions.map((decision) => ({
       ...decision,
       resolution:
-        typeof answer === "string"
-          ? { action: answer }
-          : { action: "rename" as const, target: answer.renameTo },
+        "kind" in decision && decision.kind === "type_change_loss"
+          ? { action: "accept_loss" }
+          : "kind" in decision && decision.kind === "type_change_failure"
+            ? fallback === undefined
+              ? { action: "accept_failure" }
+              : { fallback: { literal: fallback } }
+            : typeof answer === "string"
+              ? { action: answer }
+              : { action: "rename" as const, target: answer.renameTo },
     }));
-    const { diff } = yield* resolveMigrationDecisions(before, after, { ...pending, decisions });
+    const { diff } = yield* resolveMigrationDecisions(
+      before,
+      after,
+      { ...pending, decisions },
+      dialect.typeChange,
+    );
     const plan = yield* dialect.lowerMigration(planDatabaseMigration(diff), before, after);
     return yield* dialect.encodeMigration(plan);
   });
@@ -45,13 +61,24 @@ const replay = (scripts: readonly string[]) =>
     dialect.toDatabaseSchema(dialect.combineSchemas!(documents)),
   );
 
+const batch = (database: DatabaseSync, script: string) => {
+  try {
+    database.exec(`BEGIN;\n${script}\nCOMMIT;`);
+  } catch (error) {
+    if (database.isTransaction) {
+      database.exec("ROLLBACK;");
+    }
+    throw error;
+  }
+};
+
 /** The structure of the declarations SQLite stores after running each script as one batch. */
 const native = (scripts: readonly string[]) => {
   const database = new DatabaseSync(":memory:");
   try {
     database.exec("PRAGMA foreign_keys=ON");
     for (const script of scripts) {
-      database.exec(`BEGIN;\n${script}\nCOMMIT;`);
+      batch(database, script);
     }
     assert.deepEqual(database.prepare("PRAGMA foreign_key_check").all(), []);
     const stored = database
@@ -81,6 +108,103 @@ const family = (type: string) => `CREATE TABLE parent (id INTEGER PRIMARY KEY, l
 const node = (type: string) =>
   `CREATE TABLE node (id INTEGER PRIMARY KEY AUTOINCREMENT, up REFERENCES node (id), label ${type});
   CREATE TABLE leaf (node_id REFERENCES node (id), CHECK (node_id > 0));`;
+
+test("D1 checks a referenced table before its closure copy and rolls back a failed batch", async (test) => {
+  const source = family("TEXT");
+  const target = family("INTEGER");
+  const script = await Effect.runPromise(
+    Effect.gen(function* () {
+      const after = yield* model(target);
+      const script = yield* generate(yield* model(source), after);
+      yield* assertSame(after, yield* replay([source, script]), "static replay");
+      return script;
+    }),
+  );
+  assert.match(
+    script,
+    /INSERT INTO "main"\."__uncutsql_type_change_guard" SELECT count\(\*\) FROM "main"\."parent"[^]*CREATE TABLE "main"\."__uncutsql_rebuild/,
+  );
+  assert.doesNotMatch(script, /INSERT OR ROLLBACK/);
+  const database = new DatabaseSync(":memory:");
+  test.after(() => database.close());
+  database.exec(`PRAGMA foreign_keys=ON; ${source}
+    INSERT INTO parent VALUES (1,'0012'), (2,'abc'); INSERT INTO child VALUES (1,1);`);
+  const structure = database.prepare("SELECT sql FROM sqlite_schema ORDER BY name").all();
+  assert.throws(() => batch(database, script), {
+    message:
+      "CHECK constraint failed: type_change_failure: main.parent.label has values that cannot convert to INTEGER",
+  });
+  assert.deepEqual(
+    database.prepare("SELECT sql FROM sqlite_schema ORDER BY name").all(),
+    structure,
+  );
+  assert.deepEqual(
+    database
+      .prepare("SELECT label FROM parent ORDER BY id")
+      .all()
+      .map(({ label }) => label),
+    ["0012", "abc"],
+  );
+  database.exec("DELETE FROM parent WHERE id=2;");
+  batch(database, script);
+  assert.equal(database.prepare("SELECT label FROM parent").get()?.["label"], 12);
+  assert.equal(database.prepare("SELECT parent_id FROM child").get()?.["parent_id"], 1);
+  assert.deepEqual(database.prepare("PRAGMA foreign_key_check").all(), []);
+});
+
+test("D1 copies fallbacks and normalizes NUMERIC in a rebuild batch", async (test) => {
+  const source = `CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT, whole TEXT) WITHOUT ROWID;
+    CREATE TABLE s (id INTEGER PRIMARY KEY, input ANY, v TEXT AS (input) VIRTUAL, kept INT) STRICT;`;
+  const target = `CREATE TABLE t (id INTEGER PRIMARY KEY, v NUMERIC, whole INTEGER) WITHOUT ROWID;
+    CREATE TABLE s (id INTEGER PRIMARY KEY, input ANY, v ANY, kept INTEGER) STRICT;`;
+  const script = await Effect.runPromise(
+    Effect.gen(function* () {
+      const before = yield* model(source);
+      const after = yield* model(target);
+      const pending = yield* prepareMigrationDecisions(before, after, dialect.typeChange);
+      assert.equal(pending.decisions.length, 6);
+      const script = yield* generate(before, after, "drop", 7);
+      yield* assertSame(after, yield* replay([source, script]), "static replay");
+      return script;
+    }),
+  );
+  assert.match(script, /THEN CAST\(CAST\("v" AS NUMERIC\) AS INTEGER\)/);
+  assert.match(script, /THEN CAST\("v" AS ANY\) ELSE 7 END, CAST\("kept" AS INTEGER\)/);
+  assert.doesNotMatch(script, /type_change_failure/);
+  const database = new DatabaseSync(":memory:");
+  test.after(() => database.close());
+  database.exec(`PRAGMA foreign_keys=ON; ${source}
+    INSERT INTO t VALUES (1,'4503599627370496.0','0012'), (2,'1e2','1e2'), (3,'12abc',' 12'),
+      (4,x'FF',x'FF'), (5,NULL,NULL), (6,NULL,'abc'), (7,NULL,'12abc'), (8,NULL,x'3132');
+    INSERT INTO s (id,input,kept) VALUES (1,'4503599627370496.0',12), (2,'abc',13);`);
+  batch(database, script);
+  assert.deepEqual(
+    database
+      .prepare("SELECT typeof(v) AS storage, v, whole FROM t ORDER BY id")
+      .all()
+      .map(({ storage, v, whole }) => [storage, v, whole]),
+    [
+      ["integer", 4503599627370496, 12],
+      ["integer", 100, 7],
+      ["integer", 7, 12],
+      ["integer", 7, 7],
+      ["null", null, null],
+      ["null", null, 7],
+      ["null", null, 7],
+      ["null", null, 12],
+    ],
+  );
+  assert.deepEqual(
+    database
+      .prepare("SELECT typeof(v) AS storage, v, kept FROM s ORDER BY id")
+      .all()
+      .map(({ kept, storage, v }) => [storage, v, kept]),
+    [
+      ["real", 4503599627370496, 12],
+      ["integer", 7, 13],
+    ],
+  );
+});
 
 const closureOrder = /CREATE TABLE "main"\."__uncutsql_rebuild[^]*DROP TABLE[^]*RENAME TO/;
 const transitions: Readonly<

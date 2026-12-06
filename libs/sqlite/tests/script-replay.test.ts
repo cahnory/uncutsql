@@ -4,12 +4,52 @@ import { test } from "node:test";
 import { Effect } from "effect";
 
 import { ParseError } from "@uncutsql/codec";
+import {
+  diffStructures,
+  planDatabaseMigration,
+  prepareMigrationDecisions,
+  resolveMigrationDecisions,
+} from "@uncutsql/core";
 import type { DiffDiagnostic, SchemaDiffError } from "@uncutsql/core";
 
 import { dialect, languageService, schema, toDatabaseSchema } from "../src/index.ts";
 
 const parse = (sql: string) => Effect.runSync(dialect.parse(sql));
 const model = (sql: string) => Effect.runSync(toDatabaseSchema(parse(sql)));
+
+test("static replay cancels the type change guard and ignores the fallback copy", () => {
+  const source = "CREATE TABLE t (guarded TEXT, replaced TEXT) STRICT;";
+  const before = model(source);
+  const after = model("CREATE TABLE t (guarded INTEGER, replaced ANY) STRICT;");
+  Effect.runSync(
+    Effect.gen(function* () {
+      const pending = yield* prepareMigrationDecisions(before, after, dialect.typeChange);
+      const decisions = pending.decisions.map((decision) => ({
+        ...decision,
+        resolution:
+          "kind" in decision && decision.kind === "type_change_loss"
+            ? { action: "accept_loss" }
+            : "column" in decision && decision.column === "replaced"
+              ? { fallback: { literal: "it's missing" } }
+              : { action: "accept_failure" },
+      }));
+      const { diff } = yield* resolveMigrationDecisions(
+        before,
+        after,
+        { ...pending, decisions },
+        dialect.typeChange,
+      );
+      const script = yield* dialect.encodeMigration(
+        yield* dialect.lowerMigration(planDatabaseMigration(diff), before, after),
+      );
+      assert.match(script, /THEN CAST\("replaced" AS ANY\) ELSE 'it''s missing' END/);
+      const replayed = yield* toDatabaseSchema(
+        dialect.combineSchemas!([parse(source), parse(script)]),
+      );
+      assert.deepEqual((yield* diffStructures(dialect, after, replayed)).changes, []);
+    }),
+  );
+});
 
 const diagnosticsOf = (...documents: string[]): readonly DiffDiagnostic[] => {
   const ast = dialect.combineSchemas!(documents.map(parse));

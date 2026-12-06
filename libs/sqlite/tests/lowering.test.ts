@@ -13,7 +13,7 @@ import type { SqliteLoweringProfile } from "../src/index.ts";
 import { loweringOf } from "../src/migration.ts";
 import { scenarios, script, scripts } from "./lowering-corpus.ts";
 
-// Scripts written by the lowering before profiles existed.
+// Expected scripts for the default lowering profile.
 const recorded: Record<string, string> = JSON.parse(
   readFileSync(new URL("fixtures/migration/default-scripts.json", import.meta.url), "utf8"),
 );
