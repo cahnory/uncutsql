@@ -12,8 +12,7 @@ import { parseArgs } from "node:util";
 import { dialect as postgresql } from "../../libs/postgresql/src/index.ts";
 import type { Statement as PostgresqlStatement } from "../../libs/postgresql/src/index.ts";
 import { languageService as postgresqlService } from "../../libs/postgresql/src/language-service.ts";
-// The workspace root does not depend on `effect`; reuse the exact copy the SQLite package resolves.
-import { Effect } from "../../libs/sqlite/node_modules/effect/dist/index.js";
+import { Effect } from "effect";
 import { schema, toDatabaseSchema } from "../../libs/sqlite/src/index.ts";
 import type { Statement } from "../../libs/sqlite/src/index.ts";
 import { languageService } from "../../libs/sqlite/src/language-service.ts";
