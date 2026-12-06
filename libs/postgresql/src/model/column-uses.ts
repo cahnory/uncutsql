@@ -2,6 +2,8 @@
 // carries into them and `DROP COLUMN` finds what depends on a column (ADR 0036 Decision 3).
 import { tableKey } from "@uncutsql/core";
 
+import { hasUsing, mapChildren } from "./query-nodes.ts";
+
 /** A change of one relation: its new name, or one of its columns. */
 export interface RelationChange {
   /** The column to rename. To only find its uses, give any `to` and ignore the node. */
@@ -39,18 +41,6 @@ type Record_ = Readonly<Record<string, unknown>>;
 const isRecord = (value: unknown): value is Record_ =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-const mapChildren = (value: unknown, map: (item: unknown, key?: string) => unknown): unknown => {
-  if (Array.isArray(value)) {
-    const items = value.map((item) => map(item));
-    return items.some((item, at) => item !== value[at]) ? items : value;
-  }
-  if (!isRecord(value)) {
-    return value;
-  }
-  const entries = Object.entries(value).map(([key, item]) => [key, map(item, key)] as const);
-  return entries.some(([key, item]) => item !== value[key]) ? Object.fromEntries(entries) : value;
-};
-
 interface Scope {
   readonly ctes: ReadonlyMap<string, readonly string[] | undefined>;
   /** Innermost first. */
@@ -79,11 +69,6 @@ const fromEntries = (item: unknown, scope: Scope, columnsOf: ColumnsOf): readonl
         },
   ];
 };
-
-const hasUsing = (item: unknown): boolean =>
-  isRecord(item) &&
-  item["_tag"] === "Join" &&
-  (item["using"] !== undefined || hasUsing(item["left"]) || hasUsing(item["right"]));
 
 /** The column an unlabelled result column is named after: a column reference or a cast of one. */
 const namingColumn = (expression: unknown): string | undefined => {
