@@ -649,6 +649,57 @@ test("classification follows numeric modifiers, ranks and generated dependencies
   ]);
   assert.deepEqual(classify("bigint[]", "integer[][]"), []);
   assert.deepEqual(classify("text", "integer"), []);
+  const failure = "type_change_failure";
+  const loss = "type_change_loss";
+  for (const [source, target, questions] of [
+    ["smallint", "real", []],
+    ["integer", "real", [loss]],
+    ["integer", "double precision", []],
+    ["bigint", "real", [loss]],
+    ["bigint", "double precision", [loss]],
+    ["numeric", "real", [failure, loss]],
+    ["numeric(7,0)", "real", []],
+    ["numeric(8,0)", "real", [loss]],
+    ["numeric(1,45)", "real", [loss]],
+    ["numeric(1,46)", "real", [failure, loss]],
+    ["numeric(38,0)", "real", [loss]],
+    ["numeric(39,0)", "real", [failure, loss]],
+    ["numeric", "double precision", [failure, loss]],
+    ["numeric(15,0)", "double precision", []],
+    ["numeric(16,0)", "double precision", [loss]],
+    ["numeric(1,323)", "double precision", [loss]],
+    ["numeric(1,324)", "double precision", [failure, loss]],
+    ["numeric(308,0)", "double precision", [loss]],
+    ["numeric(309,0)", "double precision", [failure, loss]],
+    ["real", "double precision", []],
+    ["double precision", "real", [failure, loss]],
+    ["real", "smallint", [failure, loss]],
+    ["real", "integer", [failure, loss]],
+    ["real", "bigint", [failure, loss]],
+    ["double precision", "smallint", [failure, loss]],
+    ["double precision", "integer", [failure, loss]],
+    ["double precision", "bigint", [failure, loss]],
+    ["real", "numeric", [loss]],
+    ["real", "numeric(5,1)", [failure, loss]],
+    ["double precision", "numeric", [loss]],
+    ["double precision", "numeric(5,1)", [failure, loss]],
+    ["numeric(10,2)", "numeric", []],
+    ["numeric(10,2)", "numeric(12,3)", []],
+    ["numeric(10,2)", "numeric(10,3)", [failure]],
+    ["numeric(10,2)", "numeric(10,1)", [loss]],
+    ["numeric(10,2)", "numeric(9,1)", [failure, loss]],
+    ["numeric(10,2)", "numeric(5,1)", [failure, loss]],
+    ["numeric(2,4)", "numeric(1,1)", [loss]],
+    ["numeric", "numeric(5,1)", [failure, loss]],
+  ] as const) {
+    assert.deepEqual(classify(source, target), questions, `${source} to ${target}`);
+    assert.deepEqual(classify(`${source}[][]`, `${target}[][]`), questions);
+    assert.ok(
+      !planOf(`CREATE TABLE t (v ${source})`, `CREATE TABLE t (v ${target})`).warnings.some(
+        (warning) => warning.code === "TypeConversion",
+      ),
+    );
+  }
   const generated = (type: string) =>
     modelOf(`CREATE TABLE t (v ${type}, g bigint GENERATED ALWAYS AS (v) STORED)`);
   assert.deepEqual(
@@ -695,6 +746,17 @@ test("numeric fallback validation preserves typmods and evaluates CHECK with NUL
   assert.match(validate("integer[][]", [[1], [2, 3]])!, /does not fit/);
   assert.match(validate("integer[] CHECK (v <> ARRAY[1])", [1])!, /CHECK/);
   assert.match(validate("integer CHECK (v > '7')", 6)!, /CHECK/);
+  assert.equal(validate("real", 1.25), undefined);
+  assert.equal(validate("double precision", 16777217), undefined);
+  assert.match(validate("real", 16777217)!, /does not fit/);
+  assert.match(validate("double precision", 0.1)!, /does not fit/);
+  assert.match(validate("real", -0)!, /does not fit/);
+  assert.match(validate("real CHECK (v > '16777217')", 16777216)!, /CHECK/);
+  assert.equal(validate("real CHECK (v < 16777217)", 16777216), undefined);
+  assert.equal(validate("real CHECK (v IN (0, 16777217))", 16777216), undefined);
+  assert.match(validate("real CHECK (v IN (16777217))", 16777216)!, /CHECK/);
+  assert.equal(validate("double precision CHECK (v IN (1.25, NULL))", 1.5), undefined);
+  assert.match(validate("double precision CHECK (v BETWEEN 0.1 AND 1.25)", 1.5)!, /CHECK/);
   assert.match(validate("text", "a")!, /not supported/);
 });
 

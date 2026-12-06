@@ -98,6 +98,8 @@ Done 2026-12-05; question flow recorded in ADR 0042. See the [core contract](../
 ### TCG-04 — PostgreSQL guards and fallback
 
 - [ ] The PostgreSQL dialect classifies each castable type change per ADR 0042, replacing the `TypeConversion` warning for non-enum casts.
+  - [x] Floating-point and numeric modifier pairs (TCG-04-2).
+        [PostgreSQL regression tests](../../libs/postgresql/DEVELOPMENT.md#type-change-guards) cover classification, guards, fallbacks and static replay.
 - [ ] Guards per ADR 0042 for lossy and failing values; the fallback through `USING CASE … END`.
 - [x] The driver allowlist accepts the generated guard statements.
       Integer width changes and integer conversions to and from numeric have guard and fallback coverage on PostgreSQL 18 and in static replay. See the [PostgreSQL development notes](../../libs/postgresql/DEVELOPMENT.md#type-change-guards).

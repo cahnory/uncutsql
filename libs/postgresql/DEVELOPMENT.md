@@ -1139,18 +1139,25 @@ Tests: `tests/language-service-script.test.ts`.
 
 ## Type-change guards
 
-The `typeChange` hook classifies integer width changes and integer conversions to and from
-`numeric`, including same-rank arrays. It shares lowering's assignment-cast and
-generated-dependency checks. Classification of floats, `numeric` modifier changes, text, enums,
-temporal types and extension modifiers is pending. [ADR 0042](../../docs/adr/0042-type-change-guards.md)
+The `typeChange` hook classifies casts among integers, floats and `numeric`, including
+same-rank arrays. It shares lowering's assignment-cast and generated-dependency checks.
+Numeric modifier proofs use the admitted decimal grid and its rounded endpoints.
+Float comparisons with integers or `numeric` decode `float8send` into an exact decimal and
+check the sign of zero where the target cannot preserve it. Float-to-numeric typmods apply
+to the native intermediate `numeric` produced by the cast. [ADR 0042](../../docs/adr/0042-type-change-guards.md)
 
 Lowering attaches answers to the source column and emits guards immediately before the retype
 under an ACCESS EXCLUSIVE lock. The scratch table reports the failure count first and the loss
-count second. Array failure checks use element bounds with `ALL`. The array loss check unnests
-the array in a CTE and counts a row if any convertible element has a fraction. Both checks run
+count second. Array failure checks use element bounds with `ALL`, input validation, or
+the binary array payload for the disjoint double-to-real ranges. Loss checks unnest arrays in
+a CTE and count a row once if any convertible element loses information. Both checks run
 against the old type. The fallback `USING CASE` preserves NULLs and casts convertible values,
 keeping the native array shape. STORED columns use assignment and require a guard for possible
 conversion failures. VIRTUAL destinations recompute.
+
+`tests/migration.test.ts` covers numeric pair classification and fallback validation.
+`tests/native/migrations.ts` checks loss and failure counts, rollback, fallback results
+and static replay, including the float narrowing endpoints and bigint precision limits.
 
 ## Migration script format
 
