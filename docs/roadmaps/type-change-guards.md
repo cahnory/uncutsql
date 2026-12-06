@@ -121,6 +121,7 @@ Decisions 2026-12-06 (ADR 0042): a conversion reads the values the column holds 
 
 - [x] User documentation of the new questions and answers (`libs/cli/README.md`, decisions section), with one example per dialect.
 - [x] Changesets for the changed packages.
+- [x] Document the decision API and SQLite diagnostics in the release notes.
 
 Outcome: [CLI guide](../../libs/cli/README.md#column-type-changes) with SQLite and PostgreSQL examples; changesets for all six packages.
 
