@@ -1061,6 +1061,33 @@ Reason: invariant 1 (every retyped column is guarded) and the PostgreSQL specifi
 
 Rejected: requiring the label rename and the retype in separate migrations, because that is a new refusal at generate, which only the user may decide. Letting the dialect guess renames from the snapshots, because the pairing of removed and added labels is the user's answer. Making core read column types so that it defers only enum columns, because core treats dialect types as opaque.
 
+### Extension types: dimension predicates and fallback literals
+
+Choice:
+
+1. A convertibility or loss predicate on an extension type reads the value in its own base type. It uses a function that the extension defines for that exact base type. When there is none, it decodes the field from the base type's binary send function, as the interval narrowing predicate decodes `interval_send`. It never casts the value to another type to reach a function, because such a cast can fail on, or narrow, the domain the predicate must cover. When neither form exists, the decision "Refuse pairs without a reliable convertibility predicate" applies.
+2. For pgvector, the convertibility predicate of "Add or change the dimension modifier to `n`" is therefore:
+   - `vector`: `vector_dims(v) = n`;
+   - `halfvec`: `vector_dims(v) = n`, through the `halfvec` overload;
+   - `sparsevec`: the dimension decoded as a signed big-endian 32-bit integer from the first four bytes of `sparsevec_send(v)` equals `n`.
+
+   NULL is convertible. Every non-NULL value with another dimension fails, and the failure guard counts it before the ALTER.
+
+3. A fallback literal for a pgvector target is a JSON string holding the type's text input. Under point 8 of "Core question flow for retyped columns", a spelling outside the canonical forms the dialect checks does not fit. It fits only in these forms:
+   - `vector` and `halfvec`: `[e1,…,ek]` with no spaces, `k ≥ 1`, `k` at most 16,000 and equal to the target's dimension modifier when present;
+   - `sparsevec`: `{i1:e1,…,im:em}/d` with no spaces, `d ≥ 1`, `d` at most 1,000,000,000 and equal to the target's dimension modifier when present, indices strictly increasing integers in `1..d` written without sign or leading zeros, `m` at most 16,000, and every `ei` non-zero (`{}/d` is the zero vector);
+   - each element spelled as a JSON number, finite, not negative zero, and exactly representable in the element type: IEEE 754 binary32 for `vector` and `sparsevec`, IEEE 754 binary16 for `halfvec`.
+
+   Any other string, and any non-string literal other than `null`, does not fit.
+
+4. The rule covers every later probe of this family without a new decision. Another extension type, or another pgvector version, uses the same order: a function on its own type, then its own send format, then refusal. Its fallback literal fits only in a canonical text form whose every element the dialect proves exact.
+
+Facts (2026-12-06, pgvector 0.8.2 source, TCG-04-4 implementation): `sql/vector.sql` defines `vector_dims` for `vector` and `halfvec` only. The casts from `sparsevec` to `vector` and to `halfvec` are assignment-only. Both dense types cap the dimension at 16,000 while `sparsevec` allows up to 1,000,000,000 (`src/sparsevec.h`), so a cast-based predicate would raise on a valid sparse value. `sparsevec_send` (`src/sparsevec.c`) writes the dimension first as a 32-bit integer. pgvector documents at most 16,000 non-zero elements for `sparsevec`. The pinned PostgreSQL 18.7 server has no pgvector (P29), so native tests of these predicates skip with the reason "extension vector is not available on this server".
+
+Reason: invariant 1 (every retyped column is guarded) and invariant 3 (no invented values) need a predicate that is exact over the whole source domain. A predicate that casts `sparsevec` to a dense type would abort the guard itself on valid values above 16,000 dimensions, a failure at apply that the roadmap does not describe. The send format is the type's own fixed binary contract, and ADR 0042 already decodes `interval_send` the same way. Point 8 of "Core question flow for retyped columns" refuses any literal the dialect cannot prove the engine stores unchanged. The forms above are those the dialect can check exactly, element by element. The rule adds no question kind, no answer, no refusal of a type change at generate and no new kind of failure at apply.
+
+Rejected: casting `sparsevec` to `vector` or `halfvec` to call `vector_dims`, because it fails above 16,000 dimensions. Parsing the `/d` suffix of the text output, because it depends on output formatting where the send format is fixed. Accepting a JSON array literal for a vector target, because point 8 reserves JSON arrays for SQL array targets.
+
 ## Shared specification
 
 Use the qualified column name and the dialect's displayed source and target types in both questions. The text is the same in the prompt and the decision document.
@@ -1238,11 +1265,11 @@ A STORED generated retype uses the assignment rules above. Its guards run before
 
 The pinned server does not provide pgvector (P29). The following same-base pgvector rules are hypotheses for TCG-04 to check on PostgreSQL 18 with pgvector installed, per [ADR 0026](./0026-postgresql-extensions.md), Decision 9. On a server without it, native tests that require pgvector skip with the reason “extension vector is not available on this server”.
 
-| Pair for `vector`, `halfvec` or `sparsevec` | Classification | Convertibility                                                                                                                                | Loss                        |
-| ------------------------------------------- | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
-| Equal modifiers                             | Lossless       | Always                                                                                                                                        | None                        |
-| Remove the dimension modifier               | Lossless       | Always                                                                                                                                        | None                        |
-| Add or change the dimension modifier to `n` | May fail       | The stored dimension equals `n`, using a `vector_dims(v)`-based predicate whose signature and behavior TCG-04 must verify for each base type. | None for convertible values |
+| Pair for `vector`, `halfvec` or `sparsevec` | Classification | Convertibility                                                                                                                            | Loss                        |
+| ------------------------------------------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
+| Equal modifiers                             | Lossless       | Always                                                                                                                                    | None                        |
+| Remove the dimension modifier               | Lossless       | Always                                                                                                                                    | None                        |
+| Add or change the dimension modifier to `n` | May fail       | The stored dimension equals `n`, read per base type as the decision "Extension types: dimension predicates and fallback literals" states. | None for convertible values |
 
 Use the failure guard for a dimension count change. Every non-NULL value with a different dimension count fails under this hypothesis. Other extension-type changes retain `UnsupportedTypeChange`.
 
