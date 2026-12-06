@@ -1,20 +1,23 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { typeScriptApplicationContract } from "@uncutsql/typescript";
+import ts from "typescript";
+
+import { renderValueTypes, typeScriptApplicationContract } from "@uncutsql/typescript";
 import type {
   TypeScriptApplicationSchema,
   TypeScriptNamedType,
   TypeScriptValueType,
 } from "@uncutsql/typescript";
 
-import { renderValueTypes } from "../src/index.ts";
-import { printNode } from "../src/print.ts";
+const printer = ts.createPrinter({ newLine: ts.NewLineKind.LineFeed });
+const file = ts.createSourceFile("module.ts", "", ts.ScriptTarget.Latest, false, ts.ScriptKind.TS);
+const printNode = (node: ts.Node): string => printer.printNode(ts.EmitHint.Unspecified, node, file);
 
 const print = ({ imports, namedTypes, values }: ReturnType<typeof renderValueTypes>) => ({
   imports: imports.map(printNode),
@@ -62,6 +65,70 @@ const external = (moduleSpecifier: string, exportName: string): TypeScriptValueT
   reference: { exportName, moduleSpecifier },
 });
 
+const string = { kind: "primitive", name: "string" } as const;
+const number = { kind: "primitive", name: "number" } as const;
+const nullValue = { kind: "null" } as const;
+const token = {
+  kind: "external",
+  reference: { exportName: "Token", moduleSpecifier: "./opaque.mjs" },
+} as const;
+const array = (element: TypeScriptValueType) => ({ element, kind: "array" }) as const;
+const object = (...entries: [string, TypeScriptValueType][]) =>
+  ({ kind: "object", properties: entries.map(([name, value]) => ({ name, value })) }) as const;
+const nullable = (value: Exclude<TypeScriptValueType, { readonly kind: "union" }>) =>
+  ({ kind: "union", members: [value, nullValue] }) as const;
+
+// Fresh objects, so sameValue cannot rely on reference equality.
+const entries = () =>
+  array(nullable(object(["key", string], ["value", nullable(array(nullable(number)))])));
+
+test("renders readonly arrays and single-line object literals with quoted keys", () => {
+  const { imports, namedTypes, values } = renderValueTypes(
+    [{ id: "pair", name: "Pair", value: object(["first", number], ["second", string]) }],
+    [
+      array(string),
+      array(nullable(string)),
+      array(array(number)),
+      nullable(array(number)),
+      object(["a b", string], ["__proto__", nullable(number)], ['q"', array(token)]),
+      object(),
+      array({ id: "pair", kind: "named" }),
+      object(["id", { base: array(string), identity: "tags", kind: "brand" }]),
+      entries(),
+    ],
+  );
+  assert.deepEqual(imports.map(printNode), [
+    'import type { Token } from "./opaque.mjs";',
+    'import type { Brand } from "@uncutsql/typescript";',
+  ]);
+  assert.deepEqual(namedTypes.map(printNode), [
+    'export type Pair = { readonly "first": number; readonly "second": string; };',
+  ]);
+  assert.deepEqual(values.map(printNode), [
+    "readonly string[]",
+    "readonly (string | null)[]",
+    "readonly (readonly number[])[]",
+    "readonly number[] | null",
+    '{ readonly "a b": string; readonly "__proto__": number | null; readonly "q\\"": readonly Token[]; }',
+    "{}",
+    "readonly Pair[]",
+    '{ readonly "id": Brand<readonly string[], "tags">; }',
+    'readonly ({ readonly "key": string; readonly "value": readonly (number | null)[] | null; } | null)[]',
+  ]);
+});
+
+test("prints allowed values as a union of string literals", () => {
+  const plans = {
+    kind: "union",
+    members: [
+      { kind: "literal", value: "free" },
+      { kind: "literal", value: "pro" },
+    ],
+  } as const;
+  const { values } = renderValueTypes([], [plans, array(plans)]);
+  assert.deepEqual(values.map(printNode), ['"free" | "pro"', 'readonly ("free" | "pro")[]']);
+});
+
 test("renders unbranded mapped values and literal spellings", () => {
   const result = renderSchema(
     mappedSchema(
@@ -77,7 +144,7 @@ test("renders unbranded mapped values and literal spellings", () => {
         {
           kind: "union",
           members: [
-            { kind: "literal", value: 'a"\\\n\r\u2028\u2029\ud800' },
+            { kind: "literal", value: 'a"\\\n\r  \ud800' },
             { kind: "literal", value: -1e-7 },
             { kind: "literal", value: -9007199254740993n },
             { kind: "literal", value: false },
@@ -116,7 +183,7 @@ test("allocates stable aliases across collisions and escapes import metadata", (
     external("./a.mjs", "Row_key"),
     external("./b.mjs", "Row_key"),
     external("./a.mjs", "Row_key"),
-    external('./quote"\\\n\u2028.mjs', 'name"\\\n'),
+    external('./quote"\\\n .mjs', 'name"\\\n'),
     external("./a.mjs", "default"),
     external("./a.mjs", "Date"),
   ];
@@ -155,15 +222,20 @@ test("reports invalid named references and numeric literals", () => {
 });
 
 test("strictly compiles independent outputs with shared brands, distinct brands and opaque imports", (t) => {
-  const directory = mkdtempSync(join(tmpdir(), "uncutsql-kysely-types-"));
+  const directory = mkdtempSync(join(tmpdir(), "uncutsql-typescript-types-"));
   t.after(() => rmSync(directory, { force: true, recursive: true }));
+  // The package cannot resolve itself, so the consumer gets a private node_modules that links
+  // the package and its typescript dependency.
+  const packageRoot = fileURLToPath(new URL("..", import.meta.url));
+  mkdirSync(join(directory, "node_modules", "@uncutsql"), { recursive: true });
   symlinkSync(
-    fileURLToPath(new URL("../node_modules", import.meta.url)),
-    join(directory, "node_modules"),
+    join(packageRoot, "node_modules", "typescript"),
+    join(directory, "node_modules", "typescript"),
     "dir",
   );
+  symlinkSync(packageRoot, join(directory, "node_modules", "@uncutsql", "typescript"), "dir");
 
-  const identity = '["explicit","sample","quoted\\"\\\\key"]\u2029';
+  const identity = '["explicit","sample","quoted\\"\\\\key"] ';
   const branded = {
     base: {
       kind: "union",

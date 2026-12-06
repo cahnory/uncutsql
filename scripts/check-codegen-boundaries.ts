@@ -79,9 +79,15 @@ for (const [owner, allowed] of Object.entries(boundaries)) {
       const tree = ts.createSourceFile(path, text, ts.ScriptTarget.Latest);
       const contractExports = new Set([
         "addJsDocComment",
+        "allocateAlias",
+        "compare",
         "decodeTypeScriptApplicationSchema",
         "makeTypeScriptFileGenerator",
+        "quote",
+        "renderValueTypes",
+        "typeImport",
         "typeScriptApplicationContract",
+        "union",
       ]);
       for (const statement of tree.statements) {
         if (

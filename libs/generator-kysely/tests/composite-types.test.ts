@@ -12,7 +12,7 @@ import { decodeGeneratorPlugin } from "@uncutsql/core";
 import { typeScriptApplicationContract } from "@uncutsql/typescript";
 import type { TypeScriptColumn, TypeScriptValueType } from "@uncutsql/typescript";
 
-import { generator, renderColumnTypes, renderValueTypes } from "../src/index.ts";
+import { generator, renderColumnTypes } from "../src/index.ts";
 import { printNode } from "../src/print.ts";
 
 const string = { kind: "primitive", name: "string" } as const;
@@ -31,53 +31,6 @@ const nullable = (value: Exclude<TypeScriptValueType, { readonly kind: "union" }
 // Fresh objects, so sameValue cannot rely on reference equality.
 const entries = () =>
   array(nullable(object(["key", string], ["value", nullable(array(nullable(number)))])));
-
-test("renders readonly arrays and single-line object literals with quoted keys", () => {
-  const { imports, namedTypes, values } = renderValueTypes(
-    [{ id: "pair", name: "Pair", value: object(["first", number], ["second", string]) }],
-    [
-      array(string),
-      array(nullable(string)),
-      array(array(number)),
-      nullable(array(number)),
-      object(["a b", string], ["__proto__", nullable(number)], ['q"', array(token)]),
-      object(),
-      array({ id: "pair", kind: "named" }),
-      object(["id", { base: array(string), identity: "tags", kind: "brand" }]),
-      entries(),
-    ],
-  );
-  assert.deepEqual(imports.map(printNode), [
-    'import type { Token } from "./opaque.mjs";',
-    'import type { Brand } from "@uncutsql/typescript";',
-  ]);
-  assert.deepEqual(namedTypes.map(printNode), [
-    'export type Pair = { readonly "first": number; readonly "second": string; };',
-  ]);
-  assert.deepEqual(values.map(printNode), [
-    "readonly string[]",
-    "readonly (string | null)[]",
-    "readonly (readonly number[])[]",
-    "readonly number[] | null",
-    '{ readonly "a b": string; readonly "__proto__": number | null; readonly "q\\"": readonly Token[]; }',
-    "{}",
-    "readonly Pair[]",
-    '{ readonly "id": Brand<readonly string[], "tags">; }',
-    'readonly ({ readonly "key": string; readonly "value": readonly (number | null)[] | null; } | null)[]',
-  ]);
-});
-
-test("prints allowed values as a union of string literals", () => {
-  const plans = {
-    kind: "union",
-    members: [
-      { kind: "literal", value: "free" },
-      { kind: "literal", value: "pro" },
-    ],
-  } as const;
-  const { values } = renderValueTypes([], [plans, array(plans)]);
-  assert.deepEqual(values.map(printNode), ['"free" | "pro"', 'readonly ("free" | "pro")[]']);
-});
 
 const forbidden = { allowed: false } as const;
 const required = (value: TypeScriptValueType) =>

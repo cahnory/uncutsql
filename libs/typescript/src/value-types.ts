@@ -1,11 +1,12 @@
 import ts from "typescript";
 
 import { CodegenError } from "@uncutsql/core";
+
 import type {
   TypeScriptImportReference,
   TypeScriptNamedType,
   TypeScriptValueType,
-} from "@uncutsql/typescript";
+} from "./schema.ts";
 
 const { factory } = ts;
 

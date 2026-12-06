@@ -196,6 +196,15 @@ pnpm --filter @uncutsql/typescript check
 pnpm --filter @uncutsql/typescript build
 ```
 
+## Type rendering
+
+`renderValueTypes` prints mapped values as TypeScript compiler API nodes: type-only
+imports, exported named type aliases and type nodes in input order, with reserved
+names set aside. Generators and mapper `describe` functions share it, so a hover
+and a generated module write the same type. Its helpers (`allocateAlias`,
+`compare`, `quote`, `typeImport`, `union`) are exported for generators that print
+the same modules. The renderer uses the `typescript` runtime dependency.
+
 ## Breaking changes
 
 **Comments (PGA-09-8, [ADR 0029](../../docs/adr/0029-postgresql-comments.md) Decision 5).**

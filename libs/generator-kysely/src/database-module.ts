@@ -2,12 +2,11 @@ import ts from "typescript";
 
 import { CodegenError } from "@uncutsql/core";
 import type { CodegenDiagnostic } from "@uncutsql/core";
-import { addJsDocComment } from "@uncutsql/typescript";
+import { addJsDocComment, allocateAlias, compare, quote } from "@uncutsql/typescript";
 import type { TypeScriptApplicationSchema } from "@uncutsql/typescript";
 
 import { renderColumnTypes } from "./column-types.ts";
 import { printModule } from "./print.ts";
-import { allocateAlias, compare, quote } from "./value-types.ts";
 
 const { factory } = ts;
 
