@@ -34,7 +34,7 @@ It covers SQLite (with D1 through the shared SQLite paths) and PostgreSQL, and t
 | ETS-06 | VS Code                    | ETS-02, ETS-03         | Mapping in the editor            | Medium          | ✅ Done |
 | ETS-07 | VS Code                    | ETS-04, ETS-05, ETS-06 | Mapper hovers and problems       | Medium          | ✅ Done |
 | ETS-08 | VS Code / CLI              | ETS-01                 | Project and dialect status items | Low–medium      | ✅ Done |
-| ETS-09 | VS Code                    | ETS-06, ETS-08         | Mappers status item              | Low             | ⬜ Todo |
+| ETS-09 | VS Code                    | ETS-06, ETS-08         | Mappers status item              | Low             | ✅ Done |
 | ETS-10 | VS Code / CLI              | ETS-08                 | Workspace UncutSQL version       | Medium          | ⬜ Todo |
 | ETS-11 | All                        | ETS-07, ETS-09, ETS-10 | Documentation and release        | Low             | ⬜ Todo |
 
@@ -181,7 +181,9 @@ Status: ✅ Done. Contract version 2 carries column notes, and demo generation s
 
 ### ETS-09 — Mappers status item
 
-- [ ] Mappers item: profile count, one line per profile with plugin and version; opens the configuration at its `mappers` key.
+- [x] Mappers item: profile count, one line per profile with plugin and version; opens the configuration at its `mappers` key.
+
+  Done: `apps/vscode/src/status.ts`; tested by `mappersItem` in `tests/host.cjs`.
 
 **Acceptance:** extension-host test on the SQLite demo lists both profiles with their versions.
 

@@ -436,6 +436,7 @@ async function checks(workspaceRoot) {
   await mappingFolder();
   await brokenMapperFolder();
   await statusItems(workspaceRoot);
+  await mappersItem(workspaceRoot);
   await hasOutline("loose");
   await hasOutline("relative");
   await inactive();
@@ -1595,4 +1596,51 @@ async function statusItems(workspaceRoot) {
     (selector) => vscode.languages.match(selector, tables) > 0,
     "Timed out waiting for the single schema file to match",
   );
+}
+
+/** The Mappers item: profile count, plugin versions, and the configuration opened at `mappers`. */
+async function mappersItem(workspaceRoot) {
+  const typescriptVersion = await standInVersion(workspaceRoot, "@uncutsql/typescript");
+  const codegen = folder("codegen");
+  const { items } = await statusOf(
+    vscode.Uri.joinPath(codegen, "schema/accounts.uncut.sql"),
+    (found) => found.mappers.text === "2 mappers",
+    "Timed out waiting for the Mappers item of codegen",
+  );
+  assert.equal(items.mappers.severity, "information");
+  assert.equal(
+    items.mappers.detail,
+    `application: @uncutsql/typescript ${typescriptVersion}\n` +
+      `plain: @uncutsql/typescript ${typescriptVersion}`,
+  );
+  // The item opens the configuration with the selection on its `mappers` key.
+  assert.equal(items.mappers.command.command, "vscode.open");
+  const config = vscode.Uri.joinPath(codegen, "uncutsql.config.json");
+  const text = new TextDecoder().decode(await vscode.workspace.fs.readFile(config));
+  await vscode.commands.executeCommand(
+    items.mappers.command.command,
+    ...items.mappers.command.arguments,
+  );
+  assert.equal(vscode.window.activeTextEditor.document.uri.fsPath, config.fsPath);
+  assert.equal(
+    vscode.window.activeTextEditor.selection.start.line,
+    text.slice(0, text.indexOf('"mappers"')).split("\n").length - 1,
+  );
+
+  // A local mapper file shows its relative path; the profile count is singular for one.
+  const broken = await statusOf(
+    vscode.Uri.joinPath(folder("broken-mapper"), "users.uncut.sql"),
+    (found) => found.mappers.text === "1 mapper",
+    "Timed out waiting for the Mappers item of broken-mapper",
+  );
+  assert.equal(broken.items.mappers.detail, "broken: mapper.mjs");
+
+  // Without a configuration: no mappers and no command.
+  const loose = await statusOf(
+    vscode.Uri.joinPath(folder("loose"), "users.uncut.sql"),
+    (found) => found.mappers.text === "0 mappers",
+    "Timed out waiting for the Mappers item of loose",
+  );
+  assert.equal(loose.items.mappers.detail, "");
+  assert.equal(loose.items.mappers.command, undefined);
 }

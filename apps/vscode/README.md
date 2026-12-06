@@ -130,6 +130,7 @@ Next to the `SQL` language mode, schema documents show two status items: your `*
 
 - **UncutSQL** shows the configuration's path, or `No configuration: SQLite defaults`. Select it to open the configuration. It shows an error when the configuration cannot be read.
 - **Dialect** shows the dialect's name and installed version, such as `postgresql 0.9.0`, or its relative path for a local dialect file. It adds `experimental` when the dialect is experimental, and select it to open the package's `package.json`. When the dialect fails to load, it shows an error with the configured name and the reason.
+- **Mappers** shows the number of mapper profiles, such as `2 mappers`. Its detail lists one line per profile with the package and version, such as `application: @uncutsql/typescript 0.7.0`, or the relative path of a local mapper file. Select it to open the configuration at its `mappers` key.
 
 ## Troubleshooting
 

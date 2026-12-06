@@ -36,17 +36,22 @@ interface ItemSnapshot {
 
 const uncutSelector = { language: "sql", pattern: "**/*.uncut.sql", scheme: "file" };
 
+/** The first `"mappers"` (JSON) or `mappers:` (JS/TS configuration) key of a configuration. */
+const MAPPERS_KEY = /"mappers"|\bmappers\s*:/;
+
 /**
- * The Project and Dialect language status items. They match schema documents only: `*.uncut.sql`
- * files and each known configuration's single-file `schema`; down files never match.
+ * The Project, Dialect and Mappers language status items. They match schema documents only:
+ * `*.uncut.sql` files and each known configuration's single-file `schema`; down files never match.
  */
 export function createStatus(
   inspect: (doc: vscode.TextDocument) => Promise<Inspection | undefined>,
 ) {
   const project = vscode.languages.createLanguageStatusItem("uncutsql.project", [uncutSelector]);
   const dialect = vscode.languages.createLanguageStatusItem("uncutsql.dialect", [uncutSelector]);
+  const mappers = vscode.languages.createLanguageStatusItem("uncutsql.mappers", [uncutSelector]);
   project.name = "UncutSQL project";
   dialect.name = "UncutSQL dialect";
+  mappers.name = "UncutSQL mappers";
   const files = new Set<string>();
   let request = 0;
 
@@ -57,6 +62,7 @@ export function createStatus(
     ];
     project.selector = selector;
     dialect.selector = selector;
+    mappers.selector = selector;
   };
 
   /** Records a configuration found for a document: its single-file schema becomes a match. */
@@ -136,6 +142,50 @@ export function createStatus(
     dialect.detail = loaded.experimental === true ? "experimental" : "";
   }
 
+  /** `<profile>: <package> <version>`, `<profile>: <path>`, or `<profile>: <specifier>` on failure. */
+  async function showMappers(found: Inspection) {
+    const profiles = "config" in found && found.config ? Object.entries(found.config.mappers) : [];
+    // Everything is read before anything is assigned, so the item never shows a half-updated state.
+    const detail = await Promise.all(
+      profiles.map(async ([name, profile]) => {
+        const where = await Effect.runPromise(
+          pluginPackage(profile.plugin).pipe(Effect.catch(() => Effect.succeed(undefined))),
+        );
+        if (where && "path" in where) {
+          return `${name}: ${where.path}`;
+        }
+        return where
+          ? `${name}: ${where.name} ${where.version}`
+          : `${name}: ${profile.plugin.specifier}`;
+      }),
+    ).then((lines) => lines.join("\n"));
+    const source = "config" in found ? found.config?.source?.path : undefined;
+    const command = source ? await openMappers(source) : undefined;
+    mappers.severity = vscode.LanguageStatusSeverity.Information;
+    mappers.text = profiles.length === 1 ? "1 mapper" : `${profiles.length} mappers`;
+    mappers.detail = detail;
+    mappers.command = command;
+  }
+
+  /** Opens the configuration with the selection on its `mappers` key, or at the top without one. */
+  async function openMappers(path: string): Promise<vscode.Command> {
+    const uri = vscode.Uri.file(path);
+    const doc = await vscode.workspace.openTextDocument(uri);
+    const match = MAPPERS_KEY.exec(doc.getText());
+    if (!match) {
+      return open(path);
+    }
+    const range = new vscode.Range(
+      doc.positionAt(match.index),
+      doc.positionAt(match.index + match[0].length),
+    );
+    return {
+      arguments: [uri, { selection: range }],
+      command: "vscode.open",
+      title: "Open configuration",
+    };
+  }
+
   /** Shows the project of `doc`; a newer call supersedes an older one still loading. */
   async function show(doc: vscode.TextDocument | undefined) {
     if (!doc || doc.uri.scheme !== "file" || basename(doc.uri.fsPath).endsWith(".down.sql")) {
@@ -149,6 +199,7 @@ export function createStatus(
       }
       showProject(found);
       await showDialect(found);
+      await showMappers(found);
     } catch (error) {
       console.error(error);
     }
@@ -169,6 +220,7 @@ export function createStatus(
     dispose() {
       project.dispose();
       dialect.dispose();
+      mappers.dispose();
     },
     known,
     /** Forgets the known configurations; they are found again as documents are inspected. */
@@ -177,6 +229,10 @@ export function createStatus(
       setSelector();
     },
     show,
-    snapshot: () => ({ dialect: snapshot(dialect), project: snapshot(project) }),
+    snapshot: () => ({
+      dialect: snapshot(dialect),
+      mappers: snapshot(mappers),
+      project: snapshot(project),
+    }),
   };
 }
