@@ -1,5 +1,16 @@
 # @uncutsql/postgresql-driver
 
+## 0.6.1
+
+### Patch Changes
+
+- Updated dependencies [d98b448]
+- Updated dependencies [d98b448]
+- Updated dependencies [b1de51e]
+- Updated dependencies [b1de51e]
+  - @uncutsql/core@0.9.0
+  - @uncutsql/postgresql@0.6.0
+
 ## 0.6.0
 
 ### Minor Changes

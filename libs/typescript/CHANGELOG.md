@@ -1,5 +1,19 @@
 # @uncutsql/typescript
 
+## 0.4.0
+
+### Minor Changes
+
+- d98b448: **Breaking:** Mappers describe their output for the editor: `describe` renders the select, insert and update types of a column, or the row type of a table, so a hover shows the type the mapper gives. `TypeScriptColumn.notes` lists the sources of a column's non-null representation, and `renderValueTypes` is exported so that generators and `describe` print the same types.
+
+  **Breaking.** `ResolvedTypeScriptProfile` gains the required `resolveValueType`, which returns a representation with its source.
+
+### Patch Changes
+
+- Updated dependencies [d98b448]
+- Updated dependencies [b1de51e]
+  - @uncutsql/core@0.9.0
+
 ## 0.3.2
 
 ### Patch Changes

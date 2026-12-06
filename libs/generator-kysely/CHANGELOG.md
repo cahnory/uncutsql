@@ -1,5 +1,19 @@
 # @uncutsql/generator-kysely
 
+## 0.4.0
+
+### Minor Changes
+
+- d98b448: **Breaking:** **Breaking.** `renderValueTypes` is no longer exported. Import it from `@uncutsql/typescript`, which is where the renderer lives.
+
+### Patch Changes
+
+- Updated dependencies [d98b448]
+- Updated dependencies [d98b448]
+- Updated dependencies [b1de51e]
+  - @uncutsql/core@0.9.0
+  - @uncutsql/typescript@0.4.0
+
 ## 0.3.2
 
 ### Patch Changes

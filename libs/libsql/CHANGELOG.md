@@ -1,5 +1,24 @@
 # @uncutsql/libsql
 
+## 0.5.0
+
+### Minor Changes
+
+- b1de51e: **Breaking:** Apply reviewed type-change guards and fallback literals when rebuilding tables. Retyping a column that can hold BLOB values to TEXT affinity is refused.
+
+  Lowering reports `UnresolvedTypeChange` when a retype is missing a required answer. It reports `UnsupportedTypeChange` for a retype to TEXT affinity from a column that can hold BLOB values, including columns of non-STRICT tables.
+
+### Patch Changes
+
+- Updated dependencies [150aefd]
+- Updated dependencies [d98b448]
+- Updated dependencies [d98b448]
+- Updated dependencies [b1de51e]
+- Updated dependencies [b1de51e]
+  - @uncutsql/codec@0.3.0
+  - @uncutsql/core@0.9.0
+  - @uncutsql/sqlite@0.6.0
+
 ## 0.4.1
 
 ### Patch Changes

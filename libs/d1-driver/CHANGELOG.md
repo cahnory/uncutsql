@@ -1,5 +1,17 @@
 # @uncutsql/d1-driver
 
+## 0.4.1
+
+### Patch Changes
+
+- Updated dependencies [d98b448]
+- Updated dependencies [d98b448]
+- Updated dependencies [b1de51e]
+- Updated dependencies [b1de51e]
+  - @uncutsql/core@0.9.0
+  - @uncutsql/sqlite@0.6.0
+  - @uncutsql/d1@0.5.0
+
 ## 0.4.0
 
 ### Minor Changes
