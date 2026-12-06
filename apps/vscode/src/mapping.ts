@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+
 import { Effect } from "effect";
 
 import {
@@ -7,7 +9,13 @@ import {
   resolveConfiguredSchema,
 } from "@uncutsql/cli";
 import type { LoadedDialectModule, resolveConfig } from "@uncutsql/cli";
-import type { DynamicMapperPlugin, LanguageService } from "@uncutsql/core";
+import type {
+  DynamicMapperPlugin,
+  LanguageService,
+  MappedProfile,
+  MapperSubjectDescription,
+  SemanticSubject,
+} from "@uncutsql/core";
 
 import type { IndexEntry } from "./index.ts";
 
@@ -22,6 +30,18 @@ interface MappingSummary {
   readonly version: number;
 }
 
+/** A mapping with its mapped schemas; only `describe` uses them, and only through the mapper. */
+interface Snapshot extends MappingSummary {
+  readonly mapped: readonly MappedProfile[];
+}
+
+/** What one or more profiles make of a subject; profiles with identical descriptions are merged. */
+export interface ProfileDescription {
+  readonly description: MapperSubjectDescription;
+  readonly profiles: readonly string[];
+  readonly stale: boolean;
+}
+
 interface MappingProject {
   readonly config: ResolvedConfig;
   readonly path: string;
@@ -32,9 +52,9 @@ interface State {
   /** Resolves when the scheduled computation, and any rescheduled one, has finished. */
   done: { promise: Promise<void>; resolve: () => void } | undefined;
   /** The last successful mapping. */
-  last: MappingSummary | undefined;
+  last: Snapshot | undefined;
   project: MappingProject;
-  result: MappingSummary | undefined;
+  result: Snapshot | undefined;
   timer: ReturnType<typeof setTimeout> | undefined;
 }
 
@@ -136,6 +156,7 @@ export function createMapping(options: {
         }),
       );
       state.last = {
+        mapped,
         profiles: mapped.map((entry) => ({ name: entry.name, ok: !("error" in entry.result) })),
         stale: false,
         version: (state.last?.version ?? 0) + 1,
@@ -202,6 +223,48 @@ export function createMapping(options: {
       states.clear();
       mappers.clear();
     },
+    /**
+     * What each requested profile (all when `only` is absent, else those listed, in that order)
+     * makes of a subject, merged when identical. A profile that failed to map, has no `describe`,
+     * describes nothing or throws gets no entry.
+     */
+    async describe(
+      project: MappingProject,
+      subject: SemanticSubject,
+      only?: readonly string[],
+    ): Promise<ProfileDescription[]> {
+      const found = await this.summary(project);
+      if (!found) {
+        return [];
+      }
+      const byName = new Map(found.mapped.map((entry) => [entry.name, entry]));
+      const names = only ?? found.mapped.map((entry) => entry.name);
+      const sections: { description: MapperSubjectDescription; profiles: string[] }[] = [];
+      for (const name of new Set(names)) {
+        const entry = byName.get(name);
+        if (!entry || "error" in entry.result || !entry.mapper.describe) {
+          continue;
+        }
+        let description: MapperSubjectDescription | undefined;
+        try {
+          description = entry.mapper.describe(entry.result.schema, subject);
+        } catch {
+          continue;
+        }
+        if (!description) {
+          continue;
+        }
+        const same = sections.find((section) =>
+          isDeepStrictEqual(section.description, description),
+        );
+        if (same) {
+          same.profiles.push(name);
+        } else {
+          sections.push({ description, profiles: [name] });
+        }
+      }
+      return sections.map((section) => ({ ...section, stale: found.stale }));
+    },
     dispose() {
       this.clear();
     },
@@ -212,7 +275,7 @@ export function createMapping(options: {
       }
     },
     /** The current mapping of a project, after pending debounces. */
-    async summary(project: MappingProject): Promise<MappingSummary | undefined> {
+    async summary(project: MappingProject): Promise<Snapshot | undefined> {
       track(project);
       const state = states.get(keyOf(project))!;
       while (state.done) {

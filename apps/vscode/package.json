@@ -42,6 +42,20 @@
     "effect": "4.1.4",
     "tsdown": "^0.23.2"
   },
+  "contributes": {
+    "configuration": {
+      "title": "UncutSQL",
+      "properties": {
+        "uncutsql.hover.mappers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "markdownDescription": "Mapper profiles (the keys under `mappers` in the UncutSQL configuration) whose types hovers show, in this order. When unset, every profile is shown in configuration order."
+        }
+      }
+    }
+  },
   "activationEvents": [
     "onLanguage:sql"
   ],

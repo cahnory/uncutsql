@@ -147,10 +147,13 @@ Status: ✅ Done. Contract version 2 carries column notes, and demo generation s
 
 ### ETS-07 — Mapper hovers and problems
 
-- [ ] Column hovers append one section per describing profile, in configuration order; identical descriptions merged under their profile names.
-- [ ] Table hovers show each profile's row type, or the reason the relation is not mapped.
-- [ ] References resolve to their declarations' subjects, so a column in a `REFERENCES` clause shows the referenced column's types.
-- [ ] The `uncutsql.hover.mappers` setting, the extension's first contributed setting, filters and orders profiles.
+- [x] Column hovers append one section per describing profile, in configuration order; identical descriptions merged under their profile names.
+- [x] Table hovers show each profile's row type, or the reason the relation is not mapped.
+- [x] References resolve to their declarations' subjects, so a column in a `REFERENCES` clause shows the referenced column's types.
+- [x] The `uncutsql.hover.mappers` setting, the extension's first contributed setting, filters and orders profiles.
+
+  Status: `src/hover.ts` and `mapping.describe`; host tests cover the SQLite demo and PostgreSQL fixture.
+
 - [ ] Mapper diagnostics placed on the matching declaration, or the configuration file, prefixed with the profile name.
 
 **Acceptance:** extension-host tests on the SQLite demo (two TypeScript profiles, `application` and `plain`) and the PostgreSQL fixture cover column, table and reference hovers, merging, the setting, a stale mapping, and an override diagnostic shown as a problem.

@@ -13,7 +13,11 @@ Language support for [UncutSQL](https://github.com/cahnory/uncutsql) schema file
   declaration, even in another schema file.
 - **Hover**: over a `REFERENCES` target, the declaration it resolves to, with its file, line and
   source line. Over a table or column declaration, how many foreign key references in the project
-  point to it. An unresolved reference shows no hover.
+  point to it. An unresolved reference shows no hover. When the configuration has `mappers`,
+  hovers on tables, columns and `REFERENCES` targets also show, per mapper profile, the types the
+  mapper gives them (a table shows its row type), marked `(stale)` while the schema has errors.
+  Profiles that describe the same types are shown once. The `uncutsql.hover.mappers` setting (user
+  or workspace) lists the profile names to show and their order; unset shows all.
 - **Find references** (Shift+F12): on a table or column declaration, or on a reference to it, lists
   every foreign key reference to it in the project, and the declaration when the request includes
   it. Only foreign key clauses are indexed: uses in indexes, constraints, views and triggers are not

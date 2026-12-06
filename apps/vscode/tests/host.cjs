@@ -141,6 +141,34 @@ async function sqliteHovers(root, posts) {
   assert.deepEqual(await hoverAt(tags, nowhere), []);
 }
 
+/** Mapper sections on the PostgreSQL fixture, in the non-default schema `app`. */
+async function postgresqlMapperHovers(root, app) {
+  // The fixture's unresolved reference makes the schema unmappable: resolve it in the buffer meanwhile.
+  const tags = await vscode.workspace.openTextDocument(
+    vscode.Uri.joinPath(root, "schema/tags.uncut.sql"),
+  );
+  const unresolved = tags.getText().indexOf("nowhere");
+  await replaceText(tags, unresolved, unresolved + "nowhere".length, "tags");
+  try {
+    await postgresqlMapperSections(app);
+  } finally {
+    await replaceText(tags, unresolved, unresolved + "tags".length, "nowhere");
+  }
+}
+
+async function postgresqlMapperSections(app) {
+  const text = app.getText();
+  const column = text.indexOf("ID integer");
+  const columnText = await hoverShowing(app, column, [
+    "foreign key reference",
+    "application (typescript)",
+    "select:",
+  ]);
+  assert.ok(columnText.includes("insert:") && columnText.includes("update:"), columnText);
+  const table = text.indexOf("app.Accounts") + "app.".length;
+  await hoverShowing(app, table, ["application (typescript)", "row:"]);
+}
+
 async function postgresqlHovers(root, app, pub) {
   const tags = await vscode.workspace.openTextDocument(
     vscode.Uri.joinPath(root, "schema/tags.uncut.sql"),
@@ -358,6 +386,106 @@ async function mappingOf(uri) {
   return api.mapping(uri);
 }
 
+/** The hover text at `offset` once it contains every part; fails with the last text otherwise. */
+async function hoverShowing(doc, offset, parts) {
+  let text = "";
+  try {
+    await waitFor(
+      async () => {
+        const hovers = await hoverAt(doc, offset);
+        text = hovers.map(hoverText).join("\n");
+        return parts.every((part) => text.includes(part));
+      },
+      Boolean,
+      `Timed out waiting for hover at ${offset} in ${doc.uri.fsPath} to show ${parts.join(" | ")}`,
+    );
+  } catch (error) {
+    error.message += `; last hover: ${JSON.stringify(text)}`;
+    throw error;
+  }
+  return text;
+}
+
+/** Mapper sections of hovers on the SQLite codegen demo (profiles `application` and `plain`). */
+async function mapperHovers() {
+  const accounts = await vscode.workspace.openTextDocument(
+    vscode.Uri.joinPath(folder("codegen"), "schema/accounts.uncut.sql"),
+  );
+  const orders = await vscode.workspace.openTextDocument(
+    vscode.Uri.joinPath(folder("codegen"), "schema/orders.uncut.sql"),
+  );
+  const section = (text, header) => {
+    const start = text.indexOf(header);
+    assert.ok(start >= 0, `missing section ${header} in ${text}`);
+    const end = text.indexOf("---", start);
+    return text.slice(start, end < 0 ? undefined : end);
+  };
+  // Both profiles describe the key, differently (a brand against a plain number).
+  const id = accounts.getText().indexOf("id INTEGER");
+  const idText = await hoverShowing(accounts, id, [
+    "foreign key reference",
+    "application (typescript)",
+    "plain (typescript)",
+  ]);
+  assert.ok(
+    idText.indexOf("foreign key reference") < idText.indexOf("application (typescript)"),
+    "the current content comes first",
+  );
+  assert.ok(
+    idText.indexOf("application (typescript)") < idText.indexOf("plain (typescript)"),
+    "configuration order",
+  );
+  assert.ok(section(idText, "plain (typescript)").includes("select: number"), idText);
+  assert.ok(!section(idText, "application (typescript)").includes("select: number"), idText);
+  // The same description for both profiles is one section.
+  const email = accounts.getText().indexOf("email TEXT");
+  const emailText = await hoverShowing(accounts, email, ["application, plain (typescript)"]);
+  assert.ok(emailText.includes("select: string"), emailText);
+  assert.equal(emailText.split("(typescript)").length - 1, 1, emailText);
+  // A table shows each profile's row type.
+  const table = accounts.getText().indexOf("accounts");
+  const tableText = await hoverShowing(accounts, table, [
+    "application (typescript)",
+    "plain (typescript)",
+    "row:",
+  ]);
+  assert.ok(!tableText.includes("application, plain"), tableText);
+  // A column in a REFERENCES clause shows the referenced column's types.
+  const reference = orders.getText().indexOf("accounts(id)") + "accounts(".length;
+  const referenceText = await hoverShowing(orders, reference, [
+    "application (typescript)",
+    "plain (typescript)",
+  ]);
+  assert.ok(section(referenceText, "plain (typescript)").includes("select: number"), referenceText);
+  // A table in a REFERENCES clause shows the referenced table's row types.
+  const referenced = orders.getText().indexOf("accounts(id)");
+  await hoverShowing(orders, referenced, ["application (typescript)", "row:"]);
+
+  // `uncutsql.hover.mappers` filters and orders the profiles, and is read at hover time.
+  const setting = vscode.workspace.getConfiguration("uncutsql");
+  try {
+    await setting.update("hover.mappers", ["plain"], vscode.ConfigurationTarget.Workspace);
+    const only = await hoverShowing(accounts, id, ["plain (typescript)"]);
+    assert.ok(!only.includes("application"), only);
+    await setting.update(
+      "hover.mappers",
+      ["plain", "application"],
+      vscode.ConfigurationTarget.Workspace,
+    );
+    const reordered = await hoverShowing(accounts, id, [
+      "plain (typescript)",
+      "application (typescript)",
+    ]);
+    assert.ok(
+      reordered.indexOf("plain (typescript)") < reordered.indexOf("application (typescript)"),
+      reordered,
+    );
+  } finally {
+    await setting.update("hover.mappers", undefined, vscode.ConfigurationTarget.Workspace);
+  }
+  await hoverShowing(accounts, id, ["application (typescript)", "plain (typescript)"]);
+}
+
 /** Editing an unsaved buffer remaps; an error keeps the previous mapping, stale; fixing clears it. */
 async function mappingFolder() {
   const uri = vscode.Uri.joinPath(folder("codegen"), "schema/accounts.uncut.sql");
@@ -371,6 +499,7 @@ async function mappingFolder() {
   assert.deepEqual(names(first), ["application", "plain"]);
   assert.ok(first.profiles.every((profile) => profile.ok));
   assert.equal(first.stale, false);
+  await mapperHovers();
 
   const original = doc.getText();
   const column = "  note TEXT,\n";
@@ -393,6 +522,13 @@ async function mappingFolder() {
   );
   assert.equal(stale.version, edited.version);
   assert.deepEqual(names(stale), ["application", "plain"]);
+  const orders = await vscode.workspace.openTextDocument(
+    vscode.Uri.joinPath(folder("codegen"), "schema/orders.uncut.sql"),
+  );
+  const staleText = await hoverShowing(orders, orders.getText().indexOf("id INTEGER"), [
+    "application (typescript) (stale)",
+  ]);
+  assert.ok(staleText.includes("plain (typescript) (stale)"), staleText);
 
   await replaceText(doc, at, at + "note (".length, "note TEXT");
   const fixed = await waitFor(
@@ -988,6 +1124,7 @@ async function postgresqlFolder() {
   await navigate(app, "public.users", pub, "Users");
   await navigate(app, "id)", pub, "ID");
   await postgresqlHovers(root, app, pub);
+  await postgresqlMapperHovers(root, app);
   await postgresqlReferences(root);
   const tags = await vscode.workspace.openTextDocument(
     vscode.Uri.joinPath(root, "schema/tags.uncut.sql"),

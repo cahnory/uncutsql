@@ -20,12 +20,14 @@ import type {
   SchemaAnalysis,
   SchemaSymbol,
   SchemaSymbolKind,
+  SemanticSubject,
   SourceSpan,
 } from "@uncutsql/core";
 // The bundled default for files without a configured dialect. No code compares
 // a configured specifier with it: a configured dialect is always loaded.
 import { languageService as defaultService } from "@uncutsql/sqlite/language-service";
 
+import { appendDescriptions } from "./hover.ts";
 import { createIndex } from "./index.ts";
 import type { IndexEntry } from "./index.ts";
 import { createMapping } from "./mapping.ts";
@@ -54,6 +56,15 @@ function warnOnce(key: string, message: string) {
     warned.add(key);
     void vscode.window.showWarningMessage(message);
   }
+}
+
+/**
+ * The `uncutsql.hover.mappers` the user set, read at hover time. VS Code gives an unset array
+ * setting the default `[]`, which `get` cannot tell from a user's `[]`; only a set value counts.
+ */
+function hoverMappers(): string[] | undefined {
+  const found = vscode.workspace.getConfiguration("uncutsql").inspect<string[]>("hover.mappers");
+  return found?.workspaceValue ?? found?.globalValue;
 }
 
 // One load per configuration and specifier gives both the language service and the
@@ -561,9 +572,18 @@ export function activate(context: vscode.ExtensionContext) {
         const { path, service } = project;
         const parsed = analysis(doc, service);
         const reference = referenceAt(parsed, doc.offsetAt(position));
+        // Mapper sections for a subject; nothing when the project has no mapping.
+        const describe = async (subject: SemanticSubject | undefined) =>
+          subject && project.config
+            ? mapping.describe({ ...project, config: project.config }, subject, hoverMappers())
+            : [];
         if (reference) {
           const targets: { line: number; relative: string; text: string }[] = [];
+          let subject: SemanticSubject | undefined;
           for (const entry of await index.entries(path, service, token)) {
+            subject ??= entry.analysis.declarations.find(
+              (declaration) => declaration.key === reference.key && declaration.subject,
+            )?.subject;
             for (const span of definitions(reference, entry.analysis)) {
               const line = entry.positionAt(span.start).line;
               targets.push({
@@ -584,7 +604,10 @@ export function activate(context: vscode.ExtensionContext) {
             markdown.appendText(`${target.relative}:${target.line}`);
             markdown.appendCodeblock(target.text, "sql");
           });
-          return new vscode.Hover(markdown, range(doc, reference));
+          appendDescriptions(markdown, await describe(subject));
+          return token.isCancellationRequested
+            ? undefined
+            : new vscode.Hover(markdown, range(doc, reference));
         }
         const declaration = declarationAt(parsed, doc.offsetAt(position));
         if (!declaration) {
@@ -599,10 +622,13 @@ export function activate(context: vscode.ExtensionContext) {
         if (token.isCancellationRequested) {
           return undefined;
         }
-        return new vscode.Hover(
+        const markdown = new vscode.MarkdownString(
           `${count} foreign key reference${count === 1 ? "" : "s"}`,
-          range(doc, declaration.selection),
         );
+        appendDescriptions(markdown, await describe(declaration.subject));
+        return token.isCancellationRequested
+          ? undefined
+          : new vscode.Hover(markdown, range(doc, declaration.selection));
       },
     }),
     vscode.languages.registerRenameProvider(selector, {
@@ -653,7 +679,13 @@ export function activate(context: vscode.ExtensionContext) {
         return undefined;
       }
       const summary = await mapping.summary({ ...project, config: project.config });
-      return summary && { ...summary, profiles: [...summary.profiles] };
+      return (
+        summary && {
+          profiles: [...summary.profiles],
+          stale: summary.stale,
+          version: summary.version,
+        }
+      );
     },
   };
 }
