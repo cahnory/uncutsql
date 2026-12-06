@@ -99,24 +99,13 @@ Done 2026-12-05; question flow recorded in ADR 0042. See the [core contract](../
 
 - [x] The PostgreSQL dialect classifies each castable type change per ADR 0042, replacing the `TypeConversion` warning for non-enum casts.
   - [x] Floating-point and numeric modifier pairs (TCG-04-2).
-        [PostgreSQL regression tests](../../libs/postgresql/DEVELOPMENT.md#type-change-guards) cover classification, guards, fallbacks and static replay.
   - [x] Text, boolean, JSON and enum pairs (TCG-04-3-c).
-        [PostgreSQL regression tests](../../libs/postgresql/DEVELOPMENT.md#type-change-guards) cover guarded casts, fallbacks and enum label renames.
   - [x] Date, time, timestamp and interval pairs (TCG-04-4-b).
-        [PostgreSQL regression tests](../../libs/postgresql/DEVELOPMENT.md#type-change-guards) cover temporal guards, exact fallbacks and replay.
 - [x] Guards per ADR 0042 for lossy and failing values; the fallback through `USING CASE … END`.
 - [x] The driver allowlist accepts the generated guard statements.
-      Integer width changes and integer conversions to and from numeric have guard and fallback coverage on PostgreSQL 18 and in static replay. See the [PostgreSQL development notes](../../libs/postgresql/DEVELOPMENT.md#type-change-guards).
+      Integer, numeric, text, boolean, JSON, enum, temporal and pgvector changes have guard and fallback coverage on PostgreSQL 18 and in static replay; native pgvector tests skip where the extension is unavailable ([PostgreSQL development notes](../../libs/postgresql/DEVELOPMENT.md#type-change-guards)).
 
-Decision 2026-12-06: a conversion reads the values the column holds when it runs; type-change questions follow enum rename answers ([ADR 0042](../adr/0042-type-change-guards.md#a-conversion-reads-the-values-the-column-holds-when-it-runs)).
-
-Decision 2026-12-06: extension dimension predicates read the value in its own type; pgvector fallback literals use canonical text forms ([ADR 0042](../adr/0042-type-change-guards.md#extension-types-dimension-predicates-and-fallback-literals)).
-
-Decision 2026-12-06: a fallback fits only where the conversion's SQL accepts its convertibility predicate; pgvector array dimension changes are guarded, with accept failure as their only failure answer ([ADR 0042](../adr/0042-type-change-guards.md#a-fallback-needs-a-predicate-the-conversions-sql-accepts)).
-
-Decision 2026-12-06: an extension send format the catalog leaves out is read through `array_send` of a one-element array; sparsevec dimensions use it ([ADR 0042](../adr/0042-type-change-guards.md#an-extension-send-format-is-read-through-array_send)).
-
-Status 2026-12-06: Static replay covers pgvector guards and scalar fallbacks, including sparsevec. Native pgvector tests skip where the extension is unavailable. [PostgreSQL development notes](../../libs/postgresql/DEVELOPMENT.md#type-change-guards)
+Decisions 2026-12-06 (ADR 0042): a conversion reads the values the column holds when it runs, so type-change questions follow enum rename answers ([ADR 0042](../adr/0042-type-change-guards.md#a-conversion-reads-the-values-the-column-holds-when-it-runs)); extension dimension predicates read the value in its own type and pgvector fallback literals use canonical text forms ([ADR 0042](../adr/0042-type-change-guards.md#extension-types-dimension-predicates-and-fallback-literals)); a fallback fits only where the conversion's SQL accepts its predicate, so pgvector array dimension changes only accept failure ([ADR 0042](../adr/0042-type-change-guards.md#a-fallback-needs-a-predicate-the-conversions-sql-accepts)); a send format the catalog leaves out, such as sparsevec's, is read through `array_send` ([ADR 0042](../adr/0042-type-change-guards.md#an-extension-send-format-is-read-through-array_send)).
 
 - [x] Core defers type-change questions until enum answers are complete (TCG-04-3-b).
       [Classification and fallback validation receive the accepted renames](../../libs/core/DEVELOPMENT.md#migration-decisions).
