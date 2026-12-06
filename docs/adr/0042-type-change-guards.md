@@ -199,6 +199,8 @@ DROP TABLE t;
 
 The accepted rows quote as `NULL`, `12`, `1.5`, `'abc'` and `X'3132'` in that order. Rejected inserts report `cannot store REAL value in INTEGER column t.v`, with TEXT or BLOB for those inputs.
 
+Bundled SQLite 3.50.4 (Node.js 22.19 and 24.11, the lowest Node.js the drivers accept), 2026-12-06: the same rows as pinned libSQL. The shared classification already counts STRICT generated sources as holding every storage class, so it holds on that engine too.
+
 ### P8. Valid UTF-8 can truncate at a NUL
 
 Bundled SQLite 3.54.1 and libSQL 0.5.29 (SQLite 3.45.1), 2026-12-05, UTF-8 databases.
@@ -209,7 +211,7 @@ SELECT typeof(v) AS storage, hex(quote(v)) AS quoted,
 FROM (SELECT CAST(x'610062' AS TEXT) AS v);
 ```
 
-Both SQL engines report `text`, `276127` and `610062`. The bundled driver returns three characters, `a`, U+0000 and `b`. The pinned driver returns `a`.
+Both SQL engines report `text`, `276127` and `610062`. The bundled driver returns three characters, `a`, U+0000 and `b`. The pinned driver returns `a`. The bundled driver of Node.js 22.19 and 24.11 (SQLite 3.50.4), probed 2026-12-06, also returns `a`; the refusal of BLOB sources to TEXT targets covers it.
 
 ### P9. Integer bounds on both engines
 

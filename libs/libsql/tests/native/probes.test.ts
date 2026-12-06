@@ -198,6 +198,22 @@ native("P6: libSQL preserves invalid UTF-8 bytes in the SQL round trip", () =>
   }),
 );
 
+// ADR 0042, P7 and P8 were probed on SQLite 3.54.1 (Node.js 24.22). The drivers also accept
+// Node.js 24.11, whose node:sqlite bundles SQLite 3.50.4 and behaves like pinned libSQL: STRICT
+// is not enforced on generated columns, and TEXT reads back truncated at a NUL. The shared
+// classification already covers both behaviors (ADR 0042, "STRICT typing counts only where every
+// engine of the shared SQLite paths enforces it", and the BLOB to TEXT refusal).
+const bundledSqlite = process.versions.sqlite!;
+/** Whether node:sqlite bundles the SQLite that ADR 0042 probed (3.54.1) or a later one. */
+const probedBundle = ((version: number[]) => {
+  for (const [index, minimum] of [3, 54, 1].entries()) {
+    if (version[index] !== minimum) {
+      return version[index]! > minimum;
+    }
+  }
+  return true;
+})(bundledSqlite.split(".").map(Number));
+
 // ADR 0042, P7. Exercise inserts separately so a rejected value leaves the accepted rows intact.
 const strictKinds = [
   { definition: "v INTEGER", name: "ordinary" },
@@ -217,14 +233,17 @@ const unenforcedValues = [
   { quoted: "X'3132'", storage: "blob" },
 ];
 
-test("P7: bundled SQLite enforces STRICT INTEGER for every column kind", () => {
+test(`P7: bundled SQLite ${bundledSqlite} enforces STRICT INTEGER for ${
+  probedBundle ? "every column kind" : "ordinary columns"
+}`, () => {
   const database = new DatabaseSync(":memory:");
   try {
-    for (const { definition } of strictKinds) {
+    for (const { definition, name } of strictKinds) {
+      const enforced = name === "ordinary" || probedBundle;
       database.exec(`CREATE TABLE t(${definition}) STRICT`);
       for (const [index, input] of strictValues.entries()) {
         const insert = () => database.exec(`INSERT INTO t VALUES (${input})`);
-        if (index < enforcedValues.length) {
+        if (!enforced || index < enforcedValues.length) {
           insert();
         } else {
           assert.throws(insert, /cannot store (REAL|TEXT|BLOB) value in INTEGER column t.v/);
@@ -235,7 +254,7 @@ test("P7: bundled SQLite enforces STRICT INTEGER for every column kind", () => {
           .prepare(inspectStrictValues)
           .all()
           .map((row) => ({ ...row })),
-        enforcedValues,
+        enforced ? enforcedValues : unenforcedValues,
       );
       database.exec("DROP TABLE t");
     }
@@ -269,7 +288,9 @@ native("P7: pinned libSQL enforces STRICT INTEGER for ordinary columns", () =>
 const embeddedNul = `SELECT typeof(v) AS storage, hex(quote(v)) AS quoted,
   hex(CAST(v AS BLOB)) AS bytes, v FROM (SELECT CAST(x'610062' AS TEXT) AS v)`;
 
-test("P8: bundled SQLite returns TEXT containing an embedded NUL", () => {
+test(`P8: bundled SQLite ${bundledSqlite} ${
+  probedBundle ? "returns" : "truncates"
+} TEXT containing an embedded NUL`, () => {
   const database = new DatabaseSync(":memory:");
   try {
     assert.deepEqual(
@@ -278,7 +299,7 @@ test("P8: bundled SQLite returns TEXT containing an embedded NUL", () => {
         bytes: "610062",
         quoted: "276127",
         storage: "text",
-        v: "a\0b",
+        v: probedBundle ? "a\0b" : "a",
       },
     );
   } finally {
