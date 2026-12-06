@@ -2,13 +2,9 @@ import { Effect } from "effect";
 
 import { EncodeError, make, parseError, read } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
+import { lowercaseAscii } from "@uncutsql/core/utils";
 
-import {
-  isBareIdentifierPart,
-  isBareIdentifierStart,
-  isNonAscii,
-  lowercaseAscii,
-} from "./characters.ts";
+import { isBareIdentifierPart, isBareIdentifierStart, isNonAscii } from "./characters.ts";
 
 const nonAsciiNameMessage = "quote names with non-ASCII characters";
 const dollarNameMessage = "quote names containing $";

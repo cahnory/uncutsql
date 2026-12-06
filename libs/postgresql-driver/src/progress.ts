@@ -1,7 +1,7 @@
 // The resumption rule of ADR 0030 Decision 5: a pure comparison of the state recorded at the
 // commit of a migration's transaction with the live state, given the indexes its steps name.
 import type { DatabaseSchema } from "@uncutsql/core";
-import { stableJson } from "@uncutsql/core/utils";
+import { compareCodePoints, stableJson } from "@uncutsql/core/utils";
 
 import type { CatalogFingerprint } from "./catalog.ts";
 
@@ -184,7 +184,7 @@ export const resumption = (
     ).map((entry) => `catalog ${entry}`),
   ];
   if (entries.length) {
-    return { entries: [...new Set(entries)].toSorted(), kind: "differs" };
+    return { entries: [...new Set(entries)].toSorted(compareCodePoints), kind: "differs" };
   }
   const next = steps[done];
   if (next === undefined) {

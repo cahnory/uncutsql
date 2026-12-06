@@ -5,7 +5,7 @@
 import type { DuckDBConnection } from "@duckdb/node-api";
 import { Effect } from "effect";
 
-import { compareCodeUnits } from "@uncutsql/core/utils";
+import { compareCodePoints } from "@uncutsql/core/utils";
 
 import { describeCause, DuckdbExecutionError } from "./error.ts";
 
@@ -70,7 +70,7 @@ export const catalogFingerprint = (
         key,
         found
           .map((row) => [JSON.stringify(row), row] as const)
-          .toSorted(([left], [right]) => compareCodeUnits(left, right))
+          .toSorted(([left], [right]) => compareCodePoints(left, right))
           .map(([, row]) => row),
       ]);
     }

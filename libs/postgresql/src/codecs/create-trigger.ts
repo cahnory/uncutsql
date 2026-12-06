@@ -2,8 +2,8 @@ import { Effect, Result } from "effect";
 
 import { encodeError, located, make, parseError } from "@uncutsql/codec";
 import type { Codec, Cursor, EncodeError, ParseError, SourceNode } from "@uncutsql/codec";
+import { lowercaseAscii } from "@uncutsql/core/utils";
 
-import { lowercaseAscii } from "../lexer/characters.ts";
 import { quotedIdentifier, scanWord } from "../lexer/identifier.ts";
 import { trivia } from "../lexer/trivia.ts";
 import {

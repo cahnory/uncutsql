@@ -2,7 +2,7 @@ import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
 import type { DatabaseIndex, DatabaseTable, SchemaValue } from "@uncutsql/core";
-import { isRecord } from "@uncutsql/core/utils";
+import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
 
 import type { CreateIndex, IndexTerm } from "../codecs/create-index.ts";
 import { expressionModel } from "./constraints.ts";
@@ -88,7 +88,7 @@ export const indexSyntax = (
         if (!isRecord(options)) {
           return yield* refuse(`Index ${name} of ${label} has malformed options`);
         }
-        const [option] = Object.keys(options).sort();
+        const [option] = Object.keys(options).sort(compareCodePoints);
         if (option !== undefined) {
           return yield* refuse(
             `Index ${name} of ${label} has option ${option}, which DuckDB cannot write`,

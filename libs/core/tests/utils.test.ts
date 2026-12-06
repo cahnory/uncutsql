@@ -3,7 +3,6 @@ import { test } from "node:test";
 
 import {
   compareCodePoints,
-  compareCodeUnits,
   escapeRegExp,
   isRecord,
   redactUrlMessage,
@@ -51,15 +50,18 @@ test("stringList keeps the strings of an array and gives none for anything else"
   assert.deepEqual(stringList(undefined), []);
 });
 
-test("compareCodeUnits and compareCodePoints differ only past U+FFFF against U+E000–U+FFFF", () => {
-  const astral = "\u{1F600}";
-  const high = "\uFF01";
-  assert.equal(compareCodeUnits(astral, high) < 0, true);
-  assert.equal(compareCodePoints(astral, high) > 0, true);
-  for (const compare of [compareCodeUnits, compareCodePoints]) {
-    assert.deepEqual(["b", "a", "ab", "B"].toSorted(compare), ["B", "a", "ab", "b"]);
-    assert.equal(compare("same", "same"), 0);
-  }
+test("compareCodePoints orders strings by Unicode code points, as UTF-8 bytes sort", () => {
+  const words = ["b", "a", "ab", "B", "", "\u{1F600}", "\uFF01", "\uE000", "\u00E9", "\u{10000}"];
+  const bytes = (text: string) => [...new TextEncoder().encode(text)];
+  const byBytes = (left: string, right: string) => {
+    const [a, b] = [bytes(left), bytes(right)];
+    const index = a.findIndex((byte, position) => byte !== b[position]);
+    return index < 0 ? a.length - b.length : b[index] === undefined ? 1 : a[index]! - b[index]!;
+  };
+  assert.deepEqual(words.toSorted(compareCodePoints), words.toSorted(byBytes));
+  // Past U+FFFF sorts after U+E000–U+FFFF, unlike the default UTF-16 order.
+  assert.equal(compareCodePoints("\u{1F600}", "\uFF01") > 0, true);
+  assert.equal(compareCodePoints("same", "same"), 0);
 });
 
 test("escapeRegExp makes every metacharacter literal", () => {

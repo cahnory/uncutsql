@@ -207,7 +207,7 @@ imports, exported named type aliases and type nodes in input order, with reserve
 names set aside. Generators and mapper `describe` functions share it, so a hover
 and a generated module write the same type. Its helpers (`allocateAlias`,
 `quote`, `typeImport`, `union`) are exported for generators that print the same
-modules; they order names with `compareCodeUnits` from `@uncutsql/core/utils`. The renderer uses the `typescript` runtime dependency.
+modules; they order names with `compareCodePoints` from `@uncutsql/core/utils`. The renderer uses the `typescript` runtime dependency.
 
 `mapper.describe` looks up semantic identities in the mapped schema and renders
 column select, insert and update types or a table's select row type. It includes

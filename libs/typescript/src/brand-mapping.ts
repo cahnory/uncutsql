@@ -2,6 +2,7 @@ import { Effect, Equal } from "effect";
 
 import { CodegenError, tableKey } from "@uncutsql/core";
 import type { ColumnIdentity, SemanticDatabaseSchema } from "@uncutsql/core";
+import { compareCodePoints } from "@uncutsql/core/utils";
 
 import { createTypeScriptBrandIdentity } from "./brand.ts";
 import type { ResolvedTypeScriptProfile } from "./profile.ts";
@@ -239,7 +240,7 @@ export const applyTypeScriptBrands = (
       }
     }
 
-    for (const key of [...resolved.keys()].sort()) {
+    for (const key of [...resolved.keys()].sort(compareCodePoints)) {
       const [id, name] = resolved.get(key)!;
       const { column } = nodes.get(key)!;
       const select = baseOf(column.select);
@@ -306,7 +307,9 @@ export const applyTypeScriptBrands = (
     }
     return {
       ...schema,
-      namedTypes: [...definitions.keys()].sort().map((key) => definitions.get(key)!),
+      namedTypes: [...definitions.keys()]
+        .sort(compareCodePoints)
+        .map((key) => definitions.get(key)!),
       relations: schema.relations.map((relation) =>
         relation.status === "mapped"
           ? {

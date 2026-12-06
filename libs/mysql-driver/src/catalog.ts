@@ -3,7 +3,7 @@
 // native catalog snapshot (`libs/mysql/tests/native/catalog.ts`), copied as runtime code (ADR 0008).
 import { Effect } from "effect";
 
-import { compareCodeUnits } from "@uncutsql/core/utils";
+import { compareCodePoints } from "@uncutsql/core/utils";
 
 import type { MysqlSession } from "./connection.ts";
 import type { MysqlExecutionError } from "./error.ts";
@@ -122,7 +122,9 @@ export const catalogFingerprint = (
         }
       }
     }
-    return Object.fromEntries(entries.toSorted(([left], [right]) => compareCodeUnits(left, right)));
+    return Object.fromEntries(
+      entries.toSorted(([left], [right]) => compareCodePoints(left, right)),
+    );
   });
 
 /** The entries that differ between two fingerprints (added, removed or changed), sorted. */
@@ -132,4 +134,4 @@ export const fingerprintDifferences = (
 ): readonly string[] =>
   [...new Set([...Object.keys(left), ...Object.keys(right)])]
     .filter((entry) => left[entry] !== right[entry])
-    .toSorted();
+    .toSorted(compareCodePoints);

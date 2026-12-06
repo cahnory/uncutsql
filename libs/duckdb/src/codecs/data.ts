@@ -2,8 +2,8 @@ import { Effect } from "effect";
 
 import { encodeError, located, make, parseError } from "@uncutsql/codec";
 import type { Codec, Cursor, ParseError } from "@uncutsql/codec";
+import { lowercaseAscii } from "@uncutsql/core/utils";
 
-import { lowercaseAscii } from "../lexer/characters.ts";
 import { finish, need, phrase, reader, take } from "./create-table/clauses.ts";
 import type { DdlSyntax, QualifiedName, Reader } from "./create-table/clauses.ts";
 import type { Expression } from "./expression/types.ts";

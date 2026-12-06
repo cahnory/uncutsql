@@ -2,7 +2,7 @@ import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
 import type { DatabaseView, SchemaValue, TableIdentity } from "@uncutsql/core";
-import { isRecord } from "@uncutsql/core/utils";
+import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
 
 import type { CreateView } from "../codecs/create-view.ts";
 import type { Query } from "../codecs/query/types.ts";
@@ -155,7 +155,7 @@ export const viewSyntax = (
       if (!isRecord(options)) {
         return yield* refuse(`${label} has malformed options`);
       }
-      for (const option of Object.keys(options).sort()) {
+      for (const option of Object.keys(options).sort(compareCodePoints)) {
         if (option !== materializedOption) {
           // Invariant 2: an option PostgreSQL cannot write is refused, never dropped.
           return yield* refuse(`${label} has option ${option}, which PostgreSQL cannot write`);

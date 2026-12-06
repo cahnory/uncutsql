@@ -10,7 +10,7 @@ import type {
   DatabaseSchema,
   TableIdentity,
 } from "@uncutsql/core";
-import { compareCodeUnits, isRecord } from "@uncutsql/core/utils";
+import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
 
 import type { AlterTypeAddValue, CreateEnumType } from "../codecs/create-type.ts";
 import type { DeclareExternalType } from "../codecs/declare-external.ts";
@@ -362,7 +362,7 @@ const declaration = (
 /** Enums in canonical order, by key. */
 export const orderEnums = (enums: readonly DatabaseEnum[]): readonly DatabaseEnum[] =>
   enums.toSorted((left, right) =>
-    compareCodeUnits(tableKey(left.identity), tableKey(right.identity)),
+    compareCodePoints(tableKey(left.identity), tableKey(right.identity)),
   );
 
 /** The `CREATE TYPE` statements of a model, including a JSON-restored one, ordered by key. */

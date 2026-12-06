@@ -1,4 +1,5 @@
-import { lowercaseAscii } from "./characters.ts";
+import { lowercaseAscii } from "@uncutsql/core/utils";
+
 import {
   columnNameKeywords,
   reservedKeywords,

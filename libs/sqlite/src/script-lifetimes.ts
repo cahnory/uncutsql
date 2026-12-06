@@ -1,7 +1,8 @@
+import { uppercaseAscii } from "@uncutsql/core/utils";
+
 // Names inside one document (ADR 0036 Decision 6). An object's lifetime runs from the statement
 // that names it to the DROP or rename that ends it. Keys are read after the whole document is
 // walked: only then is it known which lifetime reaches the end and so keeps the plain key.
-import { uppercaseAscii } from "./lexer/characters.ts";
 
 /** SQLite compares identifiers with ASCII-only case folding, so keys fold the same way. */
 export const keyOf = (...parts: string[]) => JSON.stringify(parts.map(uppercaseAscii));

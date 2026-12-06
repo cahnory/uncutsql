@@ -15,6 +15,7 @@ import type {
   DatabaseView,
   TableIdentity,
 } from "@uncutsql/core";
+import { compareCodePoints } from "@uncutsql/core/utils";
 
 import type { CommentOn, CommentTarget } from "../codecs/comment.ts";
 import { isCatalogTypeName, typeNames } from "../codecs/type-name.ts";
@@ -543,7 +544,7 @@ export const viewComments = (view: DatabaseView): readonly CommentOn[] => {
     return at < 0 ? output.length : at;
   };
   const columns = Object.keys(comments)
-    .sort()
+    .sort(compareCodePoints)
     .sort((left, right) => position(left) - position(right));
   return [
     ...commentStatements(view.comment, () => ({

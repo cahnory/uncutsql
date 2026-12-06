@@ -11,7 +11,7 @@ import type {
   SchemaValue,
   TableIdentity,
 } from "@uncutsql/core";
-import { compareCodeUnits, isRecord } from "@uncutsql/core/utils";
+import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
 
 import { charsetTypes } from "../codecs/type-name.ts";
 import type { TypeNameKey } from "../codecs/type-name.ts";
@@ -33,11 +33,11 @@ type Properties = { [key: string]: SchemaValue };
 /** Sorts unqualified relations (the connection's database) first, then by database and name. */
 const byIdentity = (left: TableIdentity, right: TableIdentity): number =>
   (left.schema === undefined ? 0 : 1) - (right.schema === undefined ? 0 : 1) ||
-  compareCodeUnits(left.schema ?? "", right.schema ?? "") ||
-  compareCodeUnits(left.name, right.name);
+  compareCodePoints(left.schema ?? "", right.schema ?? "") ||
+  compareCodePoints(left.name, right.name);
 
 const byName = <T extends { readonly name: string }>(left: T, right: T): number =>
-  compareCodeUnits(left.name, right.name);
+  compareCodePoints(left.name, right.name);
 
 // ---------------------------------------------------------------------------
 // Physical constraint set.
@@ -91,7 +91,7 @@ export const physicalTableOf = (rules: LoweringRules, table: DatabaseTable): Phy
   }
   return {
     constraints: constraints.toSorted((left, right) =>
-      compareCodeUnits(String(left.properties["name"]), String(right.properties["name"])),
+      compareCodePoints(String(left.properties["name"]), String(right.properties["name"])),
     ),
     indexes: [
       ...(table.indexes ?? []),

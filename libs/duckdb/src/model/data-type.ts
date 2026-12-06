@@ -1,12 +1,11 @@
 import { Effect, Result } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
-import { isRecord } from "@uncutsql/core/utils";
+import { compareCodePoints, isRecord, lowercaseAscii } from "@uncutsql/core/utils";
 
 import { primitiveTypeNames, typeNameProblem } from "../codecs/type-name.ts";
 import type { PrimitiveTypeName, TypeField, TypeName } from "../codecs/type-name.ts";
 import { typeName } from "../grammar.ts";
-import { lowercaseAscii } from "../lexer/characters.ts";
 
 /** A struct field or union member of the model: `key` is the ASCII-folded `name`. */
 export type DuckdbDataTypeField = {
@@ -72,7 +71,7 @@ const shapes: Readonly<Record<string, readonly string[]>> = {
 };
 
 const sameKeys = (value: Readonly<Record<string, unknown>>, keys: readonly string[]): boolean => {
-  const own = Object.keys(value).sort();
+  const own = Object.keys(value).sort(compareCodePoints);
   return own.length === keys.length && own.every((key, index) => key === keys[index]);
 };
 

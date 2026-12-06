@@ -7,6 +7,7 @@ import { Effect } from "effect";
 
 import { diffStructures } from "@uncutsql/core";
 import type { DatabaseSchema } from "@uncutsql/core";
+import { compareCodePoints } from "@uncutsql/core/utils";
 
 import { migrationFiles } from "./migration.ts";
 import type { Register } from "./migration.ts";
@@ -55,7 +56,7 @@ export const scriptPairs = (directoryUrl: URL): readonly ScriptPair[] => {
   }
   const read = (file: string) => readFileSync(join(directory, file), "utf8");
   return [...names]
-    .toSorted()
+    .toSorted(compareCodePoints)
     .map((name) => ({ a: read(`${name}.a.sql`), b: read(`${name}.b.sql`), name }));
 };
 

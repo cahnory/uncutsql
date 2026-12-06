@@ -14,6 +14,7 @@ import type {
   ExtractOptions,
   ExtractResult,
 } from "@uncutsql/core";
+import { compareCodePoints } from "@uncutsql/core/utils";
 import {
   canonicalDatabaseSchema,
   dialect,
@@ -198,7 +199,7 @@ export const checkReadBack = (
       const entries = [...new Set([...wanted.keys(), ...actual.keys()])]
         .filter((key) => !isDeepStrictEqual(actual.get(key)?.object, wanted.get(key)?.object))
         .map((key) => (wanted.get(key) ?? actual.get(key))!.label)
-        .toSorted();
+        .toSorted(compareCodePoints);
       return entries.length ? fail(differs(entries.join(", "))) : Effect.void;
     }),
   );

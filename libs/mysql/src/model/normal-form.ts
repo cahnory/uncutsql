@@ -2,7 +2,7 @@
 import { Effect } from "effect";
 
 import type { Constraint, DatabaseSchema, DatabaseTable } from "@uncutsql/core";
-import { compareCodeUnits } from "@uncutsql/core/utils";
+import { compareCodePoints } from "@uncutsql/core/utils";
 
 import { constraintNames } from "./constraint-names.ts";
 import { supportIndexes } from "./indexes.ts";
@@ -31,7 +31,7 @@ const normalTable = (rules: ModelRules, table: DatabaseTable): DatabaseTable => 
     constraints: [
       ...table.constraints.filter((item) => item.kind !== "Check" && item.kind !== "ForeignKey"),
       ...named,
-    ].toSorted((left, right) => compareCodeUnits(sortKey(left), sortKey(right))),
+    ].toSorted((left, right) => compareCodePoints(sortKey(left), sortKey(right))),
     ...(indexes.length ? { indexes } : {}),
   };
 };

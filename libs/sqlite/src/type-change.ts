@@ -331,16 +331,17 @@ const and = (left: Truth, right: Truth): Truth =>
   left === 0 || right === 0 ? 0 : left === null || right === null ? null : 1;
 const or = (left: Truth, right: Truth): Truth =>
   left === 1 || right === 1 ? 1 : left === null || right === null ? null : 0;
-const order = (left: Numeric, right: Numeric) => (left < right ? -1 : left > right ? 1 : 0);
+const compareNumeric = (left: Numeric, right: Numeric) =>
+  left < right ? -1 : left > right ? 1 : 0;
 const bytesOrder = (left: Uint8Array, right: Uint8Array) => {
   const length = Math.min(left.length, right.length);
   for (let index = 0; index < length; index++) {
-    const comparison = order(left[index]!, right[index]!);
+    const comparison = compareNumeric(left[index]!, right[index]!);
     if (comparison) {
       return comparison;
     }
   }
-  return order(left.length, right.length);
+  return compareNumeric(left.length, right.length);
 };
 const storageOrder = (value: NonNullable<CheckValue>) =>
   isNumeric(value) ? 0 : typeof value === "string" ? 1 : 2;
@@ -390,8 +391,8 @@ const textOrder = (left: string, right: string, collation: string, equality: boo
     const l = left.charCodeAt(index);
     const r = right.charCodeAt(index);
     if (l !== r) {
-      const littleEndian = order(l & 255, r & 255) || order(l >> 8, r >> 8);
-      return utf8 === littleEndian && utf8 === order(l, r) ? utf8 : undefined;
+      const littleEndian = compareNumeric(l & 255, r & 255) || compareNumeric(l >> 8, r >> 8);
+      return utf8 === littleEndian && utf8 === compareNumeric(l, r) ? utf8 : undefined;
     }
   }
   return utf8;
@@ -404,7 +405,7 @@ const comparisonOrder = (
   equality: boolean,
 ) => {
   if (isNumeric(left) && isNumeric(right)) {
-    return order(left, right);
+    return compareNumeric(left, right);
   }
   if (typeof left === "string" && typeof right === "string") {
     return textOrder(left, right, collation, equality);
@@ -412,7 +413,7 @@ const comparisonOrder = (
   if (left instanceof Uint8Array && right instanceof Uint8Array) {
     return bytesOrder(left, right);
   }
-  return order(storageOrder(left), storageOrder(right));
+  return compareNumeric(storageOrder(left), storageOrder(right));
 };
 
 const sqlNumber = (spelling: string, negative = false): Operand | undefined => {

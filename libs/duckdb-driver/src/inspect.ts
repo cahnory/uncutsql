@@ -7,16 +7,13 @@ import { Effect } from "effect";
 
 import { tableKey } from "@uncutsql/core";
 import type { Constraint, DatabaseIndex, DatabaseSchema, DatabaseTable } from "@uncutsql/core";
-import { compareCodeUnits } from "@uncutsql/core/utils";
+import { compareCodePoints, lowercaseAscii } from "@uncutsql/core/utils";
 import { liveDataType } from "@uncutsql/duckdb";
 
 import { current, notHistory, readRows } from "./catalog.ts";
 import { DuckdbExecutionError } from "./error.ts";
 
 type Row = Readonly<Record<string, unknown>>;
-
-/** DuckDB's key of a name: ASCII letters folded to lower case (ADR 0013 Decision 1). */
-const foldKey = (name: string): string => name.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
 
 const unsupported = (kind: string, name: string, detail?: string) =>
   new DuckdbExecutionError({
@@ -56,7 +53,11 @@ const listItems = (text: string): readonly string[] => {
 const indexTerm = (item: string): DatabaseIndex["terms"][number] =>
   item.startsWith("(")
     ? { expression: null }
-    : { column: foldKey(item.startsWith('"') ? item.slice(1, -1).replaceAll('""', '"') : item) };
+    : {
+        column: lowercaseAscii(
+          item.startsWith('"') ? item.slice(1, -1).replaceAll('""', '"') : item,
+        ),
+      };
 
 const constraintKinds: Readonly<Record<string, string>> = {
   CHECK: "Check",
@@ -66,7 +67,7 @@ const constraintKinds: Readonly<Record<string, string>> = {
 };
 
 const names = (value: unknown): readonly string[] =>
-  Array.isArray(value) ? value.map((item) => foldKey(String(item))) : [];
+  Array.isArray(value) ? value.map((item) => lowercaseAscii(String(item))) : [];
 
 /**
  * Fails on the first live object outside the model: a sequence, a user type, a macro, or a column
@@ -113,14 +114,14 @@ export const inspectDatabase = (
       { identity: { name: "main" }, name: "main", options: { "duckdb:predefined": true } },
       ...schemas.map((row) => {
         const name = String(row["schema_name"]);
-        return { identity: { name: foldKey(name) }, name, options: {} };
+        return { identity: { name: lowercaseAscii(name) }, name, options: {} };
       }),
-    ].toSorted((left, right) => compareCodeUnits(left.identity.name, right.identity.name));
+    ].toSorted((left, right) => compareCodePoints(left.identity.name, right.identity.name));
 
     const keyOf = (row: Row) =>
       tableKey({
-        name: foldKey(String(row["table_name"])),
-        schema: foldKey(String(row["schema_name"])),
+        name: lowercaseAscii(String(row["table_name"])),
+        schema: lowercaseAscii(String(row["schema_name"])),
       });
     const tables = new Map<string, DatabaseTable>();
     const update = (row: Row, change: (table: DatabaseTable) => DatabaseTable) => {
@@ -140,7 +141,10 @@ export const inspectDatabase = (
       tables.set(keyOf(row), {
         columns: [],
         constraints: [],
-        identity: { name: foldKey(name), schema: foldKey(String(row["schema_name"])) },
+        identity: {
+          name: lowercaseAscii(name),
+          schema: lowercaseAscii(String(row["schema_name"])),
+        },
         name,
         options: {},
       });
@@ -173,7 +177,7 @@ export const inspectDatabase = (
       ].map((kind) => ({ kind, properties: {} }));
       update(row, (table) => ({
         ...table,
-        columns: [...table.columns, { constraints, dataType, key: foldKey(name), name }],
+        columns: [...table.columns, { constraints, dataType, key: lowercaseAscii(name), name }],
       }));
     }
 
@@ -192,13 +196,13 @@ export const inspectDatabase = (
       const properties: Constraint["properties"] =
         kind === "Check"
           ? // A CHECK lists a column once per read.
-            { columns: [...new Set(columns)].toSorted(compareCodeUnits) }
+            { columns: [...new Set(columns)].toSorted(compareCodePoints) }
           : kind === "ForeignKey"
             ? {
                 columns,
                 referencedColumns: names(row["referenced_column_names"]),
-                schema: foldKey(String(row["schema_name"])),
-                table: foldKey(String(row["referenced_table"])),
+                schema: lowercaseAscii(String(row["schema_name"])),
+                table: lowercaseAscii(String(row["referenced_table"])),
               }
             : { columns };
       update(row, (table) => ({
@@ -218,7 +222,7 @@ export const inspectDatabase = (
         indexes: [
           ...(table.indexes ?? []),
           {
-            key: foldKey(name),
+            key: lowercaseAscii(name),
             name,
             terms: listItems(String(row["expressions"])).map(indexTerm),
             unique: row["is_unique"] === true,
@@ -235,13 +239,16 @@ export const inspectDatabase = (
       .map((row) => {
         const name = String(row["view_name"]);
         return {
-          identity: { name: foldKey(name), schema: foldKey(String(row["schema_name"])) },
+          identity: {
+            name: lowercaseAscii(name),
+            schema: lowercaseAscii(String(row["schema_name"])),
+          },
           name,
           query: null,
         };
       })
       .toSorted((left, right) =>
-        compareCodeUnits(tableKey(left.identity), tableKey(right.identity)),
+        compareCodePoints(tableKey(left.identity), tableKey(right.identity)),
       );
 
     return {
@@ -251,18 +258,18 @@ export const inspectDatabase = (
           ...table,
           constraints: table.constraints
             .map((item) => [JSON.stringify([item.kind, item.properties]), item] as const)
-            .toSorted(([left], [right]) => compareCodeUnits(left, right))
+            .toSorted(([left], [right]) => compareCodePoints(left, right))
             .map(([, item]) => item),
           ...(table.indexes === undefined
             ? {}
             : {
                 indexes: table.indexes.toSorted((left, right) =>
-                  compareCodeUnits(left.key, right.key),
+                  compareCodePoints(left.key, right.key),
                 ),
               }),
         }))
         .toSorted((left, right) =>
-          compareCodeUnits(tableKey(left.identity), tableKey(right.identity)),
+          compareCodePoints(tableKey(left.identity), tableKey(right.identity)),
         ),
       ...(views.length ? { views } : {}),
     };

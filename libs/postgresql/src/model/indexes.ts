@@ -2,7 +2,7 @@ import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
 import type { DatabaseIndex, SchemaValue } from "@uncutsql/core";
-import { isRecord } from "@uncutsql/core/utils";
+import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
 
 import { indexMethods, isIndexMethod } from "../codecs/create-index.ts";
 import type { CreateIndex, IndexMethod, IndexTerm } from "../codecs/create-index.ts";
@@ -285,7 +285,7 @@ export const indexSyntax = (
         .filter(
           (key) => key !== methodOption && key !== includeOption && key !== concurrentlyOption,
         )
-        .sort();
+        .sort(compareCodePoints);
       if (option !== undefined) {
         return yield* refuse(
           `Index ${index.name} of ${schema}.${table} has option ${option}, which PostgreSQL cannot write`,

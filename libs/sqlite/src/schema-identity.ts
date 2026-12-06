@@ -1,3 +1,5 @@
+import { lowercaseAscii } from "@uncutsql/core/utils";
+
 import type { CreateTable } from "./create-table.ts";
 export interface TableIdentity {
   readonly name: string;
@@ -5,8 +7,7 @@ export interface TableIdentity {
 }
 
 // SQLite folds ASCII identifiers. Unicode lowercasing would conflate distinct names.
-export const foldIdentifier = (name: string) =>
-  name.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+export const foldIdentifier = (name: string) => lowercaseAscii(name);
 export const tableIdentity = (
   table: Pick<CreateTable, "name" | "schema" | "temporary">,
 ): TableIdentity => ({

@@ -3,6 +3,7 @@ import { Effect } from "effect";
 import { EncodeError } from "@uncutsql/codec";
 import { schemaValueEqual, tableKey } from "@uncutsql/core";
 import type { DatabaseMigration, DatabaseSchema } from "@uncutsql/core";
+import { compareCodePoints } from "@uncutsql/core/utils";
 
 import { createView } from "./codecs/create-view.ts";
 import type { CreateView } from "./codecs/create-view.ts";
@@ -43,7 +44,7 @@ export const viewsFromDatabaseSchema = (
         if (options !== undefined) {
           const [option] =
             typeof options === "object" && options !== null && !Array.isArray(options)
-              ? Object.keys(options).sort()
+              ? Object.keys(options).sort(compareCodePoints)
               : ["(malformed)"];
           if (option !== undefined) {
             // ADR 0020 Decision 6: an option SQLite cannot write is refused, never dropped.

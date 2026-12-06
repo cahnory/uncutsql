@@ -16,7 +16,7 @@ import type {
   SchemaValue,
   TableIdentity,
 } from "@uncutsql/core";
-import { compareCodeUnits, isRecord, stringList } from "@uncutsql/core/utils";
+import { compareCodePoints, isRecord, stringList } from "@uncutsql/core/utils";
 
 import { collateKind } from "../model/constraints.ts";
 import { renameEnums } from "../model/enum-renames.ts";
@@ -60,8 +60,8 @@ const deferrabilityKeys = ["deferrable", "initially"];
 const actionKeys = ["match", "onDelete", "onUpdate"];
 
 const byIdentity = (left: TableIdentity, right: TableIdentity): number =>
-  compareCodeUnits(left.schema ?? defaultNamespace, right.schema ?? defaultNamespace) ||
-  compareCodeUnits(left.name, right.name);
+  compareCodePoints(left.schema ?? defaultNamespace, right.schema ?? defaultNamespace) ||
+  compareCodePoints(left.name, right.name);
 
 const constraintName = (item: Constraint): string => String(item.properties["name"]);
 
@@ -207,7 +207,7 @@ const physicalSet = (
     );
   }
   return set.toSorted((left, right) =>
-    compareCodeUnits(constraintName(left), constraintName(right)),
+    compareCodePoints(constraintName(left), constraintName(right)),
   );
 };
 
@@ -636,7 +636,7 @@ const canonicalTable = (
   const keyColumns = new Set(primaryKeyColumns(table) ?? []);
   const indexes = (table.indexes ?? [])
     .map(canonicalIndex)
-    .toSorted((left, right) => compareCodeUnits(left.name, right.name));
+    .toSorted((left, right) => compareCodePoints(left.name, right.name));
   return {
     ...commentOf(table),
     columns: (table.columns ?? []).map((column) => canonicalColumn(column, keyColumns)),
@@ -786,7 +786,7 @@ export const canonicalDatabaseSchema = (
       .map(canonicalView)
       .toSorted((left, right) => byIdentity(left.identity, right.identity));
     const namespaces: DatabaseNamespace[] = model.namespaces.toSorted((left, right) =>
-      compareCodeUnits(left.name, right.name),
+      compareCodePoints(left.name, right.name),
     );
     const sequences = (yield* Effect.forEach(model.sequences ?? [], (sequence) =>
       Effect.gen(function* () {
@@ -814,12 +814,12 @@ export const canonicalDatabaseSchema = (
     yield* Effect.forEach(model.functions ?? [], (fn) => functionSyntax(fn, declared));
     const functions = (model.functions ?? [])
       .map(canonicalFunction)
-      .toSorted((left, right) => compareCodeUnits(functionKey(left), functionKey(right)));
+      .toSorted((left, right) => compareCodePoints(functionKey(left), functionKey(right)));
     // Checks the shape of every trigger before it is read.
     yield* triggerStatements(model);
     const triggers = (model.triggers ?? [])
       .map(canonicalTrigger)
-      .toSorted((left, right) => compareCodeUnits(triggerKey(left), triggerKey(right)));
+      .toSorted((left, right) => compareCodePoints(triggerKey(left), triggerKey(right)));
     const extensions = orderExtensions(model.extensions ?? []);
     return {
       namespaces,

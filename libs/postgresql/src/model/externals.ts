@@ -12,7 +12,7 @@ import type {
   DatabaseTable,
   SchemaValue,
 } from "@uncutsql/core";
-import { compareCodeUnits, isRecord } from "@uncutsql/core/utils";
+import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
 
 import type { CreateFunction } from "../codecs/create-function.ts";
 import type {
@@ -295,10 +295,10 @@ export const orderExternals = (
 } => ({
   enums: orderEnums(externals?.enums ?? []),
   functions: (externals?.functions ?? []).toSorted((left, right) =>
-    compareCodeUnits(functionKey(left), functionKey(right)),
+    compareCodePoints(functionKey(left), functionKey(right)),
   ),
   tables: (externals?.tables ?? [])
-    .toSorted((left, right) => compareCodeUnits(tableKey(left.identity), tableKey(right.identity)))
+    .toSorted((left, right) => compareCodePoints(tableKey(left.identity), tableKey(right.identity)))
     .map((table) =>
       Array.isArray(table.constraints)
         ? { ...table, constraints: primaryKeyFirst(table.constraints) }

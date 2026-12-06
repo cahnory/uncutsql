@@ -2,7 +2,7 @@ import ts from "typescript";
 
 import { CodegenError } from "@uncutsql/core";
 import type { CodegenDiagnostic } from "@uncutsql/core";
-import { compareCodeUnits } from "@uncutsql/core/utils";
+import { compareCodePoints } from "@uncutsql/core/utils";
 import { addJsDocComment } from "@uncutsql/typescript";
 import type {
   TypeScriptApplicationSchema,
@@ -187,7 +187,7 @@ export function renderEffectModule(schema: TypeScriptApplicationSchema): string 
     return alias;
   };
   const definitions = new Map<string, { alias: string; value: TypeScriptValueType }>();
-  for (const type of [...schema.namedTypes].sort((a, b) => compareCodeUnits(a.id, b.id))) {
+  for (const type of [...schema.namedTypes].sort((a, b) => compareCodePoints(a.id, b.id))) {
     if (definitions.has(type.id)) {
       fail("effect-duplicate-type", `Duplicate named type ${quote(type.id)}.`, []);
     }
@@ -289,7 +289,7 @@ export function renderEffectModule(schema: TypeScriptApplicationSchema): string 
   const keys = new Set<string>();
   const tables = schema.relations
     .filter((table) => table.status === "mapped")
-    .sort((a, b) => compareCodeUnits(a.propertyName, b.propertyName));
+    .sort((a, b) => compareCodePoints(a.propertyName, b.propertyName));
   for (const table of tables) {
     if (keys.has(table.propertyName)) {
       fail("effect-duplicate-table", `Duplicate table property ${quote(table.propertyName)}.`, [
@@ -298,7 +298,7 @@ export function renderEffectModule(schema: TypeScriptApplicationSchema): string 
     }
     keys.add(table.propertyName);
     const columns = [...table.columns].sort((a, b) =>
-      compareCodeUnits(a.propertyName, b.propertyName),
+      compareCodePoints(a.propertyName, b.propertyName),
     );
     const names = new Set<string>();
     for (const column of columns) {

@@ -11,6 +11,7 @@ import type {
   MigrationExecutor,
   MigrationSource,
 } from "@uncutsql/core";
+import { lowercaseAscii } from "@uncutsql/core/utils";
 
 import { compactWithProfile } from "./compact.ts";
 import { invalidMigrationMessage } from "./migration-validation.ts";
@@ -406,7 +407,7 @@ export const sqliteExecutor = <C extends SqliteConnection, Ast>(
           const groups = new Map<string, { name: string; statements: string[] }>();
           for (const object of yield* listObjects(db, "main")) {
             const owner = String(object.tbl_name);
-            const key = owner.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+            const key = lowercaseAscii(owner);
             const group = groups.get(key) ?? { name: owner, statements: [] };
             group.statements.push(String(object.sql) + ";\n");
             groups.set(key, group);

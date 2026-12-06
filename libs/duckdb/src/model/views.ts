@@ -3,7 +3,7 @@ import { Effect } from "effect";
 import { EncodeError } from "@uncutsql/codec";
 import { tableKey } from "@uncutsql/core";
 import type { DatabaseView, SchemaValue, TableIdentity } from "@uncutsql/core";
-import { isRecord } from "@uncutsql/core/utils";
+import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
 
 import type { CreateView } from "../codecs/create-view.ts";
 import type { Expression } from "../codecs/expression/types.ts";
@@ -196,7 +196,7 @@ export const viewSyntax = (
       if (!isRecord(options)) {
         return yield* refuse(`${label} has malformed options`);
       }
-      const [option] = Object.keys(options).sort();
+      const [option] = Object.keys(options).sort(compareCodePoints);
       if (option !== undefined) {
         // ADR 0020 Decision 6: an option DuckDB cannot write is refused, never dropped.
         return yield* refuse(`${label} has option ${option}, which DuckDB cannot write`);

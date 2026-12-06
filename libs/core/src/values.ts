@@ -8,22 +8,24 @@ export const isRecord = (value: unknown): value is Readonly<Record<string, unkno
 export const stringList = (value: unknown): readonly string[] =>
   Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 
-/**
- * Orders strings by UTF-16 code units, as `<` and the default `sort` do: independent of the host
- * locale.
- */
-export const compareCodeUnits = (left: string, right: string): number =>
-  left < right ? -1 : left > right ? 1 : 0;
+/** A UTF-16 code unit mapped so that surrogates, which encode code points past U+FFFF, sort last. */
+const codePointRank = (unit: number): number =>
+  unit >= 0xe000 ? unit - 0x800 : unit >= 0xd800 ? unit + 0x2000 : unit;
 
 /**
- * Orders strings by Unicode code points. It differs from {@link compareCodeUnits} only when a
- * character beyond U+FFFF meets one in U+E000–U+FFFF.
+ * Orders strings by Unicode code points, as UTF-8 bytes sort: independent of the host locale. The
+ * one order of the project's sorted output.
  */
 export const compareCodePoints = (left: string, right: string): number => {
-  const a = Array.from(left, (character) => character.codePointAt(0)!);
-  const b = Array.from(right, (character) => character.codePointAt(0)!);
-  const index = a.findIndex((point, position) => point !== b[position]);
-  return index < 0 ? a.length - b.length : b[index] === undefined ? 1 : a[index]! - b[index]!;
+  const length = Math.min(left.length, right.length);
+  for (let index = 0; index < length; index++) {
+    const a = left.charCodeAt(index);
+    const b = right.charCodeAt(index);
+    if (a !== b) {
+      return codePointRank(a) - codePointRank(b);
+    }
+  }
+  return left.length - right.length;
 };
 
 /** `value` with every regular expression metacharacter escaped. */
@@ -34,7 +36,15 @@ export const stableJson = (value: unknown): string =>
   JSON.stringify(value, (_key, member: unknown) =>
     isRecord(member)
       ? Object.fromEntries(
-          Object.entries(member).toSorted(([left], [right]) => compareCodeUnits(left, right)),
+          Object.entries(member).toSorted(([left], [right]) => compareCodePoints(left, right)),
         )
       : member,
   );
+
+/** `text` with ASCII letters folded to lower case and every other character unchanged. */
+export const lowercaseAscii = (text: string): string =>
+  text.replace(/[A-Z]+/g, (letters) => letters.toLowerCase());
+
+/** `text` with ASCII letters folded to upper case and every other character unchanged. */
+export const uppercaseAscii = (text: string): string =>
+  text.replace(/[a-z]+/g, (letters) => letters.toUpperCase());

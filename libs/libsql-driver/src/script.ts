@@ -1,3 +1,4 @@
+import { lowercaseAscii } from "@uncutsql/core/utils";
 // The libSQL script runner (ADR 0017 Decision 5). `prepare` reads only the first statement of its
 // text and libSQL exposes no `sourceSQL` (L11), so the script is split here, following the states
 // of SQLite's `sqlite3_complete` (complete.c) over `@uncutsql/sqlite/tokens` trivia: a trigger body
@@ -132,9 +133,6 @@ export const splitScript = (sql: string): readonly ScriptStatement[] => {
   return statements;
 };
 
-/** ASCII case folding, as SQLite compares names. */
-const fold = (name: string) => name.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
-
 const words = (tokens: readonly ScriptToken[]) =>
   tokens.map((token) => (token.kind === "word" ? token.value.toUpperCase() : undefined));
 
@@ -186,7 +184,7 @@ export const classify = (statement: ScriptStatement): Classified => {
             ? `${rest[1].value}${rest[2]?.value ?? ""}`
             : unquote(rest[1])
           : undefined;
-      return { kind: "pragma", name: fold(name?.value ?? ""), value };
+      return { kind: "pragma", name: lowercaseAscii(name?.value ?? ""), value };
     }
     default:
       return { kind: "other" };
@@ -248,7 +246,8 @@ export const runScriptBody = (connection: SqliteConnection, sql: string, history
     } else if (
       statement.tokens.some(
         (token) =>
-          (token.kind === "word" || token.kind === "name") && fold(token.value) === historyName,
+          (token.kind === "word" || token.kind === "name") &&
+          lowercaseAscii(token.value) === historyName,
       )
     ) {
       throw new Error("Migration SQL cannot access the applied-history table");

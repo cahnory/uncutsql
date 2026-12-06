@@ -19,8 +19,8 @@ import type {
   ExpressionMember,
   SourceNode,
 } from "@uncutsql/codec";
+import { lowercaseAscii, uppercaseAscii } from "@uncutsql/core/utils";
 
-import { lowercaseAscii, uppercaseAscii } from "../../lexer/characters.ts";
 import { nameToken, quotedIdentifier } from "../../lexer/identifier.ts";
 import type { DuckdbLexicon } from "../../lexer/lexicon.ts";
 import { lexeme, numberValue, stringValue } from "../lexical.ts";

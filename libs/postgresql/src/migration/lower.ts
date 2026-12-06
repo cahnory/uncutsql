@@ -22,7 +22,7 @@ import type {
   TableAlteration,
   TableIdentity,
 } from "@uncutsql/core";
-import { stringList } from "@uncutsql/core/utils";
+import { compareCodePoints, stringList } from "@uncutsql/core/utils";
 
 import type { IdentityColumnConstraint, SequenceOption } from "../codecs/create-table/types.ts";
 import type { Expression } from "../codecs/expression/types.ts";
@@ -1280,7 +1280,7 @@ export const lowerMigration = (
     /** Primary and unique keys dropped from surviving tables, by after table and column set. */
     const droppedUniqueKeys = new Set<string>();
     const keyOf = (table: string, columns: readonly string[]) =>
-      JSON.stringify([table, columns.toSorted()]);
+      JSON.stringify([table, columns.toSorted(compareCodePoints)]);
     const keptForeignKeys: {
       /** The name after derived-name renames, which keys its `RenameConstraint`. */
       readonly current: string;

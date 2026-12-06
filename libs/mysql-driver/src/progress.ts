@@ -1,7 +1,7 @@
 // The progress rule of ADR 0010 Decision 3 ("Resumption"): a pure comparison of the state recorded
 // at `statements_done = c` with the live state, given the relations that statement `c + 1` names.
 import type { Constraint, DatabaseSchema } from "@uncutsql/core";
-import { stableJson } from "@uncutsql/core/utils";
+import { compareCodePoints, stableJson } from "@uncutsql/core/utils";
 
 import { defaultDatabase, fingerprintDifferences } from "./catalog.ts";
 import type { CatalogFingerprint } from "./catalog.ts";
@@ -127,7 +127,9 @@ export const resumption = (
   return entries.length === 0
     ? { kind: "statement" }
     : {
-        entries: [...new Set(entries.map((difference) => difference.entry))].toSorted(),
+        entries: [...new Set(entries.map((difference) => difference.entry))].toSorted(
+          compareCodePoints,
+        ),
         kind: "differs",
       };
 };

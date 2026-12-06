@@ -2,8 +2,8 @@ import { Effect } from "effect";
 
 import { attempt, EncodeError, make, parseError, read } from "@uncutsql/codec";
 import type { Codec, Cursor, Read, SourceNode } from "@uncutsql/codec";
+import { lowercaseAscii } from "@uncutsql/core/utils";
 
-import { lowercaseAscii } from "../lexer/characters.ts";
 import { scanWord } from "../lexer/identifier.ts";
 import type { AlterTable } from "./alter-table.ts";
 import type { CreateIndex } from "./create-index.ts";

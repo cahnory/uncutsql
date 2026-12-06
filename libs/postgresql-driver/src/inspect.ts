@@ -18,7 +18,7 @@ import type {
   DatabaseView,
   SchemaValue,
 } from "@uncutsql/core";
-import { compareCodeUnits } from "@uncutsql/core/utils";
+import { compareCodePoints, lowercaseAscii } from "@uncutsql/core/utils";
 import {
   accessMethodExtension,
   extensionOperatorClass,
@@ -1244,11 +1244,7 @@ const searchPath = (value: string): readonly string[] | undefined => {
     if (match === null) {
       return undefined;
     }
-    names.push(
-      match[1] === undefined
-        ? match[2]!.replace(/[A-Z]/g, (letter) => letter.toLowerCase())
-        : match[1].replaceAll('""', '"'),
-    );
+    names.push(match[1] === undefined ? lowercaseAscii(match[2]!) : match[1].replaceAll('""', '"'));
     if (match[3] === "") {
       return names;
     }
@@ -1757,7 +1753,7 @@ const buildModel = (
 ): DatabaseSchema => {
   refuseInvalidIndexes(rows.invalidIndexes, options.exemptInvalidIndexes ?? [], collection);
   const functions = refuseUnsupported(rows, collection).toSorted((left, right) =>
-    compareCodeUnits(functionKey(left), functionKey(right)),
+    compareCodePoints(functionKey(left), functionKey(right)),
   );
   const sequences = rows.sequences.flatMap((row) => {
     const model = attempt(collection, row, () => withComment(sequenceModel)(row));
@@ -1792,8 +1788,8 @@ const buildModel = (
     attempt(collection, undefined, () => refuseComment(row));
   }
   const byIdentity = (left: Row, right: Row) =>
-    compareCodeUnits(text(left["schema"]), text(right["schema"])) ||
-    compareCodeUnits(text(left["name"]), text(right["name"]));
+    compareCodePoints(text(left["schema"]), text(right["schema"])) ||
+    compareCodePoints(text(left["name"]), text(right["name"]));
   const relations = rows.relations.toSorted(byIdentity);
   const tables = relations
     .filter((row) => row["kind"] === "r" && !isOmitted(collection, row))
@@ -1801,13 +1797,13 @@ const buildModel = (
       const key = tableKey(row, "name");
       const name = text(row["name"]);
       const tableIndexes = (indexes.get(key) ?? []).toSorted((left, right) =>
-        compareCodeUnits(left.name, right.name),
+        compareCodePoints(left.name, right.name),
       );
       const table: DatabaseTable = {
         ...commentOf(row),
         columns: columns.get(key) ?? [],
         constraints: (constraints.get(key) ?? []).toSorted((left, right) =>
-          compareCodeUnits(text(left.properties["name"]), text(right.properties["name"])),
+          compareCodePoints(text(left.properties["name"]), text(right.properties["name"])),
         ),
         identity: { name, schema: text(row["schema"]) },
         ...(tableIndexes.length ? { indexes: tableIndexes } : {}),
@@ -1838,12 +1834,12 @@ const buildModel = (
       return unitOf(collection, row, kind, view, row["schema"], row["name"]);
     });
   const namespaces = rows.namespaces
-    .toSorted((left, right) => compareCodeUnits(text(left["name"]), text(right["name"])))
+    .toSorted((left, right) => compareCodePoints(text(left["name"]), text(right["name"])))
     .map(withComment((row) => namespaceModel(text(row["name"]))));
   sequences.sort(
     (left, right) =>
-      compareCodeUnits(left.identity.schema!, right.identity.schema!) ||
-      compareCodeUnits(left.name, right.name),
+      compareCodePoints(left.identity.schema!, right.identity.schema!) ||
+      compareCodePoints(left.name, right.name),
   );
   const triggers = rows.triggers
     .filter((row) => !isOmitted(collection, row))
@@ -1851,7 +1847,7 @@ const buildModel = (
       const model = withComment(triggerModel)(row);
       return unitOf(collection, row, "trigger", model, row["schema"], row["table"], row["name"]);
     })
-    .toSorted((left, right) => compareCodeUnits(triggerKey(left), triggerKey(right)));
+    .toSorted((left, right) => compareCodePoints(triggerKey(left), triggerKey(right)));
   const extensions = rows.extensions
     .map((row) => ({
       ...commentOf(row),
@@ -1859,10 +1855,10 @@ const buildModel = (
       schema: text(row["schema"]),
       version: text(row["version"]),
     }))
-    .toSorted((left, right) => compareCodeUnits(left.name, right.name));
+    .toSorted((left, right) => compareCodePoints(left.name, right.name));
   const enums = rows.enums
     .filter((row) => !isOmitted(collection, row))
-    .toSorted((left, right) => compareCodeUnits(tableKey(left, "name"), tableKey(right, "name")))
+    .toSorted((left, right) => compareCodePoints(tableKey(left, "name"), tableKey(right, "name")))
     .map((row) => {
       const model: DatabaseEnum = {
         ...commentOf(row),

@@ -12,10 +12,3 @@ export const identifierPart = /^[A-Za-z0-9_$\u0080-￿]$/;
 
 export const isDigit = (char: string | undefined): boolean =>
   char !== undefined && char >= "0" && char <= "9";
-
-/** Folds ASCII letters only, like PostgreSQL's `downcase_identifier` under UTF-8. */
-export const lowercaseAscii = (text: string): string =>
-  text.replace(/[A-Z]+/g, (letters) => letters.toLowerCase());
-
-export const uppercaseAscii = (text: string): string =>
-  text.replace(/[a-z]+/g, (letters) => letters.toUpperCase());

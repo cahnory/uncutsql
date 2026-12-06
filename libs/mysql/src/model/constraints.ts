@@ -2,7 +2,7 @@ import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
 import type { Constraint, DatabaseIndex, SchemaValue } from "@uncutsql/core";
-import { isRecord } from "@uncutsql/core/utils";
+import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
 
 import type {
   CheckElement,
@@ -376,7 +376,7 @@ export const indexSyntax = (
       if (!isRecord(options)) {
         return yield* refuse(`${label} has malformed options`);
       }
-      for (const option of Object.keys(options).sort()) {
+      for (const option of Object.keys(options).sort(compareCodePoints)) {
         if (option === usingOption && indexTypes.length > 0) {
           const type = options[option];
           if (!indexTypes.includes(type as IndexType)) {

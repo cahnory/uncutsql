@@ -12,7 +12,7 @@ import type {
   DatabaseView,
   SchemaValue,
 } from "@uncutsql/core";
-import { compareCodeUnits, isRecord } from "@uncutsql/core/utils";
+import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
 
 import { fromDatabaseSchema } from "../database.ts";
 import { typeName } from "../grammar.ts";
@@ -68,7 +68,7 @@ const readColumns = (expression: SchemaValue, table: DatabaseTable): readonly st
     }
   };
   visit(expression);
-  return [...found].toSorted(compareCodeUnits);
+  return [...found].toSorted(compareCodePoints);
 };
 
 /** `NotNull`, then `Default` and `Generated` reduced to their presence. */
@@ -110,7 +110,7 @@ const canonicalConstraints = (table: DatabaseTable): readonly Constraint[] =>
       }
     })
     .map((item) => [JSON.stringify([item.kind, item.properties]), item] as const)
-    .toSorted(([left], [right]) => compareCodeUnits(left, right))
+    .toSorted(([left], [right]) => compareCodePoints(left, right))
     .map(([, item]) => item);
 
 /** An index with each term reduced to its column or `{ expression: null }`. */
@@ -129,7 +129,7 @@ const canonicalIndex = (index: DatabaseIndex): DatabaseIndex => ({
 const canonicalTable = (table: DatabaseTable): DatabaseTable => {
   const indexes = (table.indexes ?? [])
     .map(canonicalIndex)
-    .toSorted((left, right) => compareCodeUnits(left.key, right.key));
+    .toSorted((left, right) => compareCodePoints(left.key, right.key));
   return {
     columns: table.columns.map(canonicalColumn),
     constraints: canonicalConstraints(table),
@@ -203,17 +203,17 @@ export const canonicalDatabaseSchema = (
       return yield* Effect.fail(new MigrationPlanError({ diagnostics }));
     }
     const namespaces = (model.namespaces ?? []).toSorted((left, right) =>
-      compareCodeUnits(left.identity.name, right.identity.name),
+      compareCodePoints(left.identity.name, right.identity.name),
     );
     const tables = model.tables
       .map(canonicalTable)
       .toSorted((left, right) =>
-        compareCodeUnits(tableKey(left.identity), tableKey(right.identity)),
+        compareCodePoints(tableKey(left.identity), tableKey(right.identity)),
       );
     const views = (model.views ?? [])
       .map(canonicalView)
       .toSorted((left, right) =>
-        compareCodeUnits(tableKey(left.identity), tableKey(right.identity)),
+        compareCodePoints(tableKey(left.identity), tableKey(right.identity)),
       );
     return { namespaces, tables, ...(views.length ? { views } : {}) };
   });

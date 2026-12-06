@@ -2,8 +2,8 @@ import { Effect } from "effect";
 
 import { attempt, EncodeError, expect, located, make, parseError, read } from "@uncutsql/codec";
 import type { Codec, Cursor, ParseError, Read } from "@uncutsql/codec";
+import { lowercaseAscii, uppercaseAscii } from "@uncutsql/core/utils";
 
-import { lowercaseAscii, uppercaseAscii } from "../lexer/characters.ts";
 import { nameToken, scanWord } from "../lexer/identifier.ts";
 import type { DuckdbLexicon } from "../lexer/lexicon.ts";
 import { trivia } from "../lexer/trivia.ts";

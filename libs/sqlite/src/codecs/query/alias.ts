@@ -2,8 +2,8 @@ import { Effect } from "effect";
 
 import { alternatives, make, parseError, prefixed } from "@uncutsql/codec";
 import type { Codec, Read } from "@uncutsql/codec";
+import { uppercaseAscii } from "@uncutsql/core/utils";
 
-import { uppercaseAscii } from "../../lexer/characters.ts";
 import { frozen } from "../../lexer/frozen.ts";
 import { copyLexicon } from "../../lexer/lexicon.ts";
 import type { SqliteLexicon } from "../../lexer/lexicon.ts";

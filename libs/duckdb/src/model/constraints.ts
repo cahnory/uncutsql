@@ -146,7 +146,8 @@ const checkedProperties = (
   return Effect.succeed({ kind, properties });
 };
 
-const stringList = (value: SchemaValue | undefined): readonly string[] | undefined =>
+/** The strings of a list that has at least one item and only strings, or `undefined`. */
+const nonEmptyStringList = (value: SchemaValue | undefined): readonly string[] | undefined =>
   Array.isArray(value) && value.length > 0 && value.every((item) => typeof item === "string")
     ? (value as readonly string[])
     : undefined;
@@ -211,7 +212,7 @@ export const tableConstraintSyntax = (
       owner: string,
     ) =>
       Effect.gen(function* () {
-        const keys = stringList(value);
+        const keys = nonEmptyStringList(value);
         if (keys === undefined) {
           return yield* refuse(`${kind} constraint of ${owner} has malformed column keys`);
         }

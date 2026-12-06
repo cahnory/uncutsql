@@ -2,7 +2,7 @@ import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
 import type { DatabaseSequence, SchemaValue } from "@uncutsql/core";
-import { isRecord } from "@uncutsql/core/utils";
+import { isRecord, lowercaseAscii } from "@uncutsql/core/utils";
 
 import type { AlterSequenceOptions, AlterSequenceOwner } from "../codecs/alter-sequence.ts";
 import type {
@@ -13,7 +13,6 @@ import type {
 import type { SequenceOption } from "../codecs/create-table/types.ts";
 import type { Expression } from "../codecs/expression/types.ts";
 import { isUserTypeName, regclassName } from "../codecs/type-name.ts";
-import { lowercaseAscii } from "../lexer/characters.ts";
 import { defaultNamespace } from "./identity.ts";
 
 /*

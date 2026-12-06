@@ -2,8 +2,9 @@ import { Effect } from "effect";
 
 import { make, parseError, read } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
+import { uppercaseAscii } from "@uncutsql/core/utils";
 
-import { identifierPart, uppercaseAscii } from "../lexer/characters.ts";
+import { identifierPart } from "../lexer/characters.ts";
 import { lexeme } from "./lexeme.ts";
 
 export const keyword = (text: string): Codec<void> => {

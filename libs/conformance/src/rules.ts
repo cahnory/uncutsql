@@ -4,6 +4,7 @@ import type { Effect } from "effect";
 
 import { document } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
+import { compareCodePoints } from "@uncutsql/core/utils";
 
 /** A rule read from a whole source string. */
 export interface TextRule {
@@ -30,24 +31,27 @@ export interface Enumeration {
 
 type Fields = Readonly<Record<string, unknown>>;
 
-/** Whether `value` is a non-null object; arrays included. */
-export const isRecord = (value: unknown): value is Fields =>
+/**
+ * Whether `value` is a non-null object, arrays included: frozen `data` fields may be lists, and
+ * both are walked by their entries.
+ */
+export const isObject = (value: unknown): value is Fields =>
   typeof value === "object" && value !== null;
 /** Whether `value` has the `decode` and `encode` methods of a codec. */
 export const hasCodecMethods = (value: Fields): boolean =>
   typeof value.decode === "function" && typeof value.encode === "function";
 /** A whole-source codec, as built by `document`. */
 const isDocument = (value: unknown): value is TextRule =>
-  isRecord(value) && hasCodecMethods(value) && typeof value.decodeWithSourceMap === "function";
+  isObject(value) && hasCodecMethods(value) && typeof value.decodeWithSourceMap === "function";
 /** A codec read at a cursor. Every grammar codec fails with errors only and requires nothing. */
 const isCodec = (value: unknown): value is Codec<unknown, unknown> =>
-  isRecord(value) && hasCodecMethods(value) && !("decodeWithSourceMap" in value);
+  isObject(value) && hasCodecMethods(value) && !("decodeWithSourceMap" in value);
 
-const assertFrozenRecord: (value: unknown, name: string) => asserts value is Fields = (
+const assertFrozenObject: (value: unknown, name: string) => asserts value is Fields = (
   value,
   name,
 ) => {
-  assert.ok(isRecord(value) && Object.isFrozen(value), `${name} is a frozen record`);
+  assert.ok(isObject(value) && Object.isFrozen(value), `${name} is a frozen record or list`);
 };
 
 /**
@@ -74,32 +78,32 @@ export const rulesOf = (
       if (isCodec(value)) {
         rules.set(name, textRule(value));
       } else {
-        assert.ok(isRecord(value), `${name} is neither a codec, a factory nor a record`);
-        assertFrozenRecord(value, name);
+        assert.ok(isObject(value), `${name} is neither a codec, a factory nor a record`);
+        assertFrozenObject(value, name);
         addNested(name, value);
       }
     }
   };
   for (const [name, value] of Object.entries(assembly)) {
     if (enumeration.data.includes(name)) {
-      assertFrozenRecord(value, name);
+      assertFrozenObject(value, name);
     } else if (enumeration.nested?.includes(name)) {
-      assertFrozenRecord(value, name);
+      assertFrozenObject(value, name);
       addNested(name, value);
     } else if (typeof value === "function") {
       continue;
     } else if (name === "statements") {
-      assertFrozenRecord(value, name);
+      assertFrozenObject(value, name);
       for (const [key, member] of Object.entries(value)) {
-        assert.ok(isRecord(member) && isCodec(member["codec"]), `${name}.${key} has a codec`);
+        assert.ok(isObject(member) && isCodec(member["codec"]), `${name}.${key} has a codec`);
         rules.set(`${name}.${key}.codec`, textRule(member["codec"]));
       }
     } else if (isDocument(value)) {
       rules.set(name, value);
     } else if (isCodec(value)) {
       rules.set(name, textRule(value));
-    } else if (isRecord(value)) {
-      assertFrozenRecord(value, name);
+    } else if (isObject(value)) {
+      assertFrozenObject(value, name);
       for (const [member, codec] of Object.entries(value)) {
         assert.ok(isCodec(codec), `${name}.${member} is not a codec`);
         rules.set(`${name}.${member}`, textRule(codec));
@@ -119,9 +123,9 @@ export const coverage = (
 ): { readonly missing: readonly string[]; readonly unknown: readonly string[] } => {
   const rules = [...rulesOf(assembly, enumeration).keys()];
   return {
-    missing: rules.filter((rule) => !Object.hasOwn(corpus, rule)).toSorted(),
+    missing: rules.filter((rule) => !Object.hasOwn(corpus, rule)).toSorted(compareCodePoints),
     unknown: Object.keys(corpus)
       .filter((rule) => !rules.includes(rule))
-      .toSorted(),
+      .toSorted(compareCodePoints),
   };
 };

@@ -8,6 +8,7 @@ import type {
   SchemaDiffError,
   TableIdentity,
 } from "@uncutsql/core";
+import { lowercaseAscii } from "@uncutsql/core/utils";
 import { sqliteLowering } from "@uncutsql/sqlite";
 import type {
   MigrationOperation,
@@ -53,16 +54,13 @@ export const lowerMigration = (
       : Effect.succeed(plan);
   });
 
-/** SQLite folds ASCII letters only. */
-const fold = (name: string) => name.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
-
 /** The table an operation concerns, as SQLite's model names it: the plan's schema is its catalog. */
 const tableOf = (operation: MigrationOperation): TableIdentity => {
   const { name, schema } =
     operation._tag === "CreateTable"
       ? {
-          name: fold(operation.definition.name),
-          schema: fold(
+          name: lowercaseAscii(operation.definition.name),
+          schema: lowercaseAscii(
             operation.definition.schema ?? (operation.definition.temporary ? "temp" : "main"),
           ),
         }

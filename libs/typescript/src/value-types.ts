@@ -1,7 +1,7 @@
 import ts from "typescript";
 
 import { CodegenError } from "@uncutsql/core";
-import { compareCodeUnits } from "@uncutsql/core/utils";
+import { compareCodePoints } from "@uncutsql/core/utils";
 
 import type {
   TypeScriptImportReference,
@@ -154,7 +154,7 @@ export const renderValueTypes = (
 ): RenderedValueTypes => {
   const used = new Set(["Date", "Uint8Array", ...reservedNames]);
   const definitions = new Map<string, { alias: string; value: TypeScriptValueType }>();
-  for (const { id, name, value } of [...namedTypes].sort((a, b) => compareCodeUnits(a.id, b.id))) {
+  for (const { id, name, value } of [...namedTypes].sort((a, b) => compareCodePoints(a.id, b.id))) {
     if (definitions.has(id)) {
       throw new CodegenError({
         code: "duplicate-typescript-type",
@@ -174,7 +174,7 @@ export const renderValueTypes = (
 
   const importAliases = new Map<string, string>();
   const imports = [...references]
-    .sort(([a], [b]) => compareCodeUnits(a, b))
+    .sort(([a], [b]) => compareCodePoints(a, b))
     .map(([key, { exportName, moduleSpecifier }]) => {
       const alias = allocateAlias(exportName, used);
       importAliases.set(key, alias);

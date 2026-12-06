@@ -344,6 +344,7 @@ test("operators/ imports nothing from codecs/", () => {
         assert.ok(
           specifier === "effect" ||
             specifier === "@uncutsql/codec" ||
+            specifier === "@uncutsql/core/utils" ||
             specifier.startsWith("../lexer/") ||
             /^\.\/[^/]+$/.test(specifier),
           `${file} imports ${specifier}`,
