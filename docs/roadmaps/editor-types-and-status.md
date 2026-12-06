@@ -91,7 +91,7 @@ Outcome: libSQL (no language service) is outside editor mapping and the `ast` co
 - [x] The SQLite and PostgreSQL language services return the statements they already decode.
 - [x] A conformance test: for every corpus document, `analyze(source).ast` deep-equals the success of the same module's `dialect.parse(source)`, for SQLite, D1 and PostgreSQL.
 
-Conformance also covers AST absence on parse failure and retention when a parsed statement produces a diagnostic. See the [language service contract](../../libs/core/DEVELOPMENT.md#language-service-contract).
+Conformance also covers no AST on parse failure and an AST kept alongside diagnostics; see the [language service contract](../../libs/core/DEVELOPMENT.md#language-service-contract).
 
 **Acceptance:** the conformance test passes for every listed dialect; the extension-host test is unchanged.
 
