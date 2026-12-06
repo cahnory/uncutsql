@@ -11,6 +11,7 @@ import {
   diffEnums,
   diffSequences,
   diffTriggers,
+  pairedColumns,
   sequenceRenames,
 } from "./diff.ts";
 import type {
@@ -98,18 +99,29 @@ const qualifiedName = (identity: TableIdentity) =>
 const quoted = (value: string) => `'${JSON.stringify(value).slice(1, -1)}'`;
 const isTypeChangeKind = (kind: unknown): kind is TypeChangeDecision["kind"] =>
   kind === "type_change_loss" || kind === "type_change_failure";
-const typeChangeId = (kind: TypeChangeDecision["kind"], { after, before }: TypeChange) =>
-  JSON.stringify([
+// The ID names the conversion as well as the columns: an answer about one conversion is not
+// carried to another one of the same column.
+const typeChangeId = (
+  kind: TypeChangeDecision["kind"],
+  change: TypeChange,
+  support: TypeChangeSupport,
+) => {
+  const { source, target } = support.displayTypes(change);
+  return JSON.stringify([
     kind,
-    tableKey(before.table.identity),
-    tableKey(after.table.identity),
-    before.column.key,
-    after.column.key,
+    tableKey(change.before.table.identity),
+    tableKey(change.after.table.identity),
+    change.before.column.key,
+    change.after.column.key,
+    source,
+    target,
   ]);
+};
 const typeChangePair = (
   document: Pick<MigrationDecisions, "before" | "after">,
   id: string,
   kind: unknown,
+  support: TypeChangeSupport,
   renames?: EnumRenames,
 ): TypeChange | undefined => {
   if (!isTypeChangeKind(kind)) {
@@ -121,7 +133,7 @@ const typeChangePair = (
   } catch {
     return undefined;
   }
-  if (!Array.isArray(parts) || parts.length !== 5 || parts[0] !== kind) {
+  if (!Array.isArray(parts) || parts.length !== 7 || parts[0] !== kind) {
     return undefined;
   }
   const [, source, target, sourceColumn, targetColumn] = parts;
@@ -132,7 +144,7 @@ const typeChangePair = (
   };
   const before = side(document.before, source, sourceColumn);
   const after = side(document.after, target, targetColumn);
-  if (before && after && id === typeChangeId(kind, { after, before })) {
+  if (before && after && id === typeChangeId(kind, { after, before }, support)) {
     return { after, before, ...(renames ? { enumRenames: renames } : {}) };
   }
   return undefined;
@@ -145,7 +157,7 @@ const validateFallback = (
   typeChange: TypeChangeSupport,
   renames?: EnumRenames,
 ): string | undefined => {
-  const pair = typeChangePair(document, decision.id, decision.kind, renames);
+  const pair = typeChangePair(document, decision.id, decision.kind, typeChange, renames);
   return pair
     ? typeChange.validateFallback(pair, literal)
     : "The type-change decision does not identify a column pair in the snapshots.";
@@ -172,13 +184,10 @@ const typeChangeReviews = (
     if (!("changes" in table)) {
       continue;
     }
-    for (const column of table.changes) {
+    for (const column of pairedColumns(table.before, table.after, table.changes)) {
       if (
-        (column._tag !== "ColumnChanged" && column._tag !== "ColumnRenamed") ||
-        !column.fields.includes("dataType") ||
-        (scope !== "all" &&
-          (scope === "nested") !==
-            (table._tag === "TableRenamed" || column._tag === "ColumnRenamed"))
+        scope !== "all" &&
+        (scope === "nested") !== (table._tag === "TableRenamed" || column.renamed)
       ) {
         continue;
       }
@@ -195,7 +204,7 @@ const typeChangeReviews = (
       const label = `${qualifiedName(table.after.identity)}.${column.after.name}`;
       const question = (kind: TypeChangeDecision["kind"], text: string): TypeChangeDecision => ({
         column: column.before.key,
-        id: typeChangeId(kind, change),
+        id: typeChangeId(kind, change, support),
         kind,
         question: text,
         resolution: { action: "pending" },
@@ -574,13 +583,17 @@ const issuedForTypeChangePairing = (
   pending: MigrationDecisions,
   input: Record<string, unknown>,
   deferred: boolean,
+  typeChange: TypeChangeSupport,
 ) => {
-  const pair = typeof input.id === "string" && typeChangePair(pending, input.id, input.kind);
+  const pair =
+    typeof input.id === "string" && typeChangePair(pending, input.id, input.kind, typeChange);
   if (
     !pair ||
     !equal(input.table, pair.before.table.identity) ||
     input.column !== pair.before.column.key ||
-    equal(pair.before.column.dataType, pair.after.column.dataType)
+    // An unchanged declaration converts only when the dialect says so (SQLite STRICT).
+    (equal(pair.before.column.dataType, pair.after.column.dataType) &&
+      typeChange.classify(pair) === undefined)
   ) {
     return false;
   }
@@ -704,7 +717,7 @@ const reviewAnswers = (
         expected.has(input.id) ||
         !(
           issuedForPairing(pending, input) ||
-          (typeChange && issuedForTypeChangePairing(pending, input, deferred))
+          (typeChange && issuedForTypeChangePairing(pending, input, deferred, typeChange))
         ),
     );
     const ids = new Set(current.flatMap((input) => (record(input) ? [input.id] : [])));

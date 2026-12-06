@@ -8,6 +8,7 @@ import {
   extensionObjects,
   externalObjects,
   functionLabel,
+  pairedColumns,
 } from "@uncutsql/core";
 import type { DatabaseMigration, DatabaseSchema, SchemaDiffError } from "@uncutsql/core";
 
@@ -563,13 +564,7 @@ const lowerMigrationOf = (
       const { catalog, name, schema } = step.after.identity;
       const table = { name, schema: catalog ?? "main" };
       const columns: RebuildConversion[] = [];
-      for (const column of step.changes) {
-        if (
-          (column._tag !== "ColumnChanged" && column._tag !== "ColumnRenamed") ||
-          !column.fields.includes("dataType")
-        ) {
-          continue;
-        }
+      for (const column of pairedColumns(step.before, step.after, step.changes)) {
         const change = {
           after: { column: column.after, schema: next, table: step.after },
           before: { column: column.before, schema: previous, table: step.before },

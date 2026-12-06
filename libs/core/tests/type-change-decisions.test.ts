@@ -95,7 +95,7 @@ test("classifications issue only their required questions in failure then loss o
       prepare(model(type)).decisions,
       kinds.map((kind) => ({
         column: "value",
-        id: JSON.stringify([kind, table, table, "value", "value"]),
+        id: JSON.stringify([kind, table, table, "value", "value", "[source]", `[${type}]`]),
         kind,
         question:
           kind === "type_change_failure"
@@ -161,6 +161,30 @@ test("fallbacks go through the dialect and merge resets a carried fallback that 
   assert.deepEqual(merge(fresh, document(7)), fresh);
 });
 
+test("merge carries an answer only to the same conversion", () => {
+  const answer = (document: MigrationDecisions) => ({
+    ...document,
+    decisions: document.decisions
+      .filter(isTypeChange)
+      .map((question) => ({ ...question, resolution: { action: "accept_loss" as const } })),
+  });
+  const previous = answer(prepare(model("may_lose")));
+  assert.deepEqual(merge(prepare(model("may_lose")), previous), previous);
+  // Another target type is another conversion: accepting one loss does not accept the other.
+  const retargeted = model("may_lose");
+  const fresh = prepare({
+    tables: [
+      {
+        ...retargeted.tables[0]!,
+        columns: [{ ...retargeted.tables[0]!.columns[0]!, dataType: "both" }],
+      },
+    ],
+  });
+  const merged = merge(fresh, previous);
+  assert.deepEqual(merged, fresh);
+  assert.ok(merged.decisions.every(({ resolution }) => resolution.action === "pending"));
+});
+
 test("crossed answers, extra keys and non-JSON literals are refused", () => {
   for (const [type, resolutions] of [
     [
@@ -221,7 +245,10 @@ test("column rename adds questions on merge and changing its target withdraws th
   const [first, second] = merged.decisions.filter(isTypeChange);
   assert.ok(first && second);
   const table = tableKey(identity);
-  assert.equal(first.id, JSON.stringify(["type_change_failure", table, table, "value", "next"]));
+  assert.equal(
+    first.id,
+    JSON.stringify(["type_change_failure", table, table, "value", "next", "[source]", "[both]"]),
+  );
   assert.equal(first.question, failureQuestion("db.app.items.NEXT", "both"));
   const answered = [
     { ...first, resolution: { fallback: { literal: 7 } } },

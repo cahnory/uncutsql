@@ -564,7 +564,17 @@ export const typeConversion = ({
     const safeLoss: Predicate = fits
       ? (value) => `CASE WHEN ${fits(value)} THEN ${loses(value)} ELSE FALSE END`
       : loses;
-    loss = dimensions === 0 ? safeLoss : anyElement(safeLoss);
+    if (dimensions === 0) {
+      loss = safeLoss;
+    } else {
+      // A fallback replaces a whole array when any element fails, so only a convertible array
+      // can lose information (ADR 0042, "Guard and fallback").
+      const elements = anyElement(safeLoss);
+      const whole = convertible;
+      loss = whole
+        ? (value) => `CASE WHEN ${whole(value)} THEN ${elements(value)} ELSE FALSE END`
+        : elements;
+    }
   }
   return {
     assignment,
@@ -1428,7 +1438,11 @@ const validateFallback = (change: TypeChange, literal: TypeChangeLiteral): strin
 };
 
 export const typeChange: TypeChangeSupport = {
-  classify: (change) => typeConversion(change)?.classification,
+  // An unchanged declared type never converts stored values in PostgreSQL.
+  classify: (change) =>
+    schemaValueEqual(change.before.column.dataType, change.after.column.dataType)
+      ? undefined
+      : typeConversion(change)?.classification,
   displayTypes: ({ after, before }) => ({
     source: typeLabel(typeOf(before.column)),
     target: typeLabel(typeOf(after.column)),

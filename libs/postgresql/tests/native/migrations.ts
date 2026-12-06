@@ -416,8 +416,18 @@ export const migrationTests = (
       "('{1.5,1.4,NaN}'), ('{NaN,2147483648}'), (NULL)",
       "guard",
       [7],
+      undefined,
+      // The fallback replaces both arrays whole, so no element is rounded.
+      ["{7}", "{7}", null],
+    ],
+    [
+      "numeric[]",
+      "integer[]",
+      "('{1.5,1.4,NaN}'), ('{1.5,2}'), (NULL)",
+      "guard",
+      [7],
       ["loss", 1],
-      ["{1.5,1.4,NaN}", "{NaN,2147483648}", null],
+      ["{1.5,1.4,NaN}", "{1.5,2}", null],
     ],
     [
       "numeric[]",

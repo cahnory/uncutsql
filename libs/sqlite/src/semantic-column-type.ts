@@ -47,7 +47,7 @@ const typeNames = (name: string) => {
 };
 
 // SQLite strips an unquoted trailing GENERATED ALWAYS from the type span.
-const normalizedDeclaration = (dataType: string | null) =>
+export const normalizedDeclaration = (dataType: string | null) =>
   uppercaseAscii(dataType ?? "").replace(/(?:^|[\t\n\f\r ]+)GENERATED[\t\n\f\r ]+ALWAYS$/, "");
 
 export const isIntegerDeclaration = (dataType: DatabaseColumn["dataType"]): boolean =>

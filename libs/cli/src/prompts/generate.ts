@@ -13,6 +13,7 @@ import type {
 } from "@uncutsql/core";
 
 import { describeExternalChange } from "../generate.ts";
+import { parseExactJson } from "../json.ts";
 import { style } from "../terminal.ts";
 import { promptIO } from "./conversation.ts";
 import type { Conversation } from "./conversation.ts";
@@ -96,7 +97,7 @@ const chooseTypeChangeResolution = async (
     );
     let literal: unknown;
     try {
-      literal = JSON.parse(input);
+      literal = parseExactJson(input);
     } catch (error) {
       ui.output.write(`Invalid JSON: ${error instanceof Error ? error.message : String(error)}\n`);
       continue;

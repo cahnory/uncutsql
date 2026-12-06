@@ -7,6 +7,7 @@ import { mergeMigrationDecisions } from "@uncutsql/core";
 import type { MigrationDecisions, TypeChangeSupport } from "@uncutsql/core";
 
 import type { DecisionWriterFlag } from "./config.ts";
+import { parseExactJson } from "./json.ts";
 import { InputError } from "./schema-input.ts";
 
 /** What distinguishes one kind of decision document from another. */
@@ -93,7 +94,7 @@ export const readDecisions = (selected: { decisions: string; decisionsRequired: 
         }
         throw cause;
       }
-      return JSON.parse(source);
+      return parseExactJson(source);
     },
   });
 
@@ -122,7 +123,7 @@ export const writeDecisions = <D extends object, E extends Error, R>(
           if (flag === "--merge-decisions") {
             const previous = yield* io(async () => {
               try {
-                return JSON.parse(await readFile(path, "utf8")) as unknown;
+                return parseExactJson(await readFile(path, "utf8"));
               } catch (cause) {
                 if (hasCode(cause, "ENOENT")) {
                   return undefined;

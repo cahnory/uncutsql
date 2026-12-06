@@ -43,11 +43,13 @@ test("type-change questions follow the storage-domain and destination-affinity m
     { counts: [both, both, both, none, none, both], source: "TEXT", strict: true },
     { counts: [both, both, both, none, none, both], source: "BLOB", strict: true },
     { counts: [both, both, both, none, loss, both], source: '"ANY"', strict: true },
-    ...["INTEGER", "REAL", "TEXT", "BLOB", "NUMERIC", "any"].map((source) => ({
+    ...["INTEGER", "REAL", "TEXT", "BLOB", "NUMERIC"].map((source) => ({
       counts: [both, both, both, none, loss, both],
       source,
       strict: false,
     })),
+    // The same declaration under STRICT stores values as given: no conversion.
+    { counts: [both, both, both, none, loss, none], source: "any", strict: false },
   ];
   for (const { counts, source, strict } of rows) {
     for (const [index, [target, mode]] of destinations.entries()) {
@@ -82,6 +84,65 @@ test("classification distinguishes STRICT ANY, generated columns and WITHOUT ROW
     loss,
   );
   assert.deepEqual(questions(table("INT", "WITHOUT ROWID"), table("REAL", "WITHOUT ROWID")), both);
+});
+
+const answered = (before: string, after: string) => {
+  const pending = review(before, after);
+  const decisions = pending.decisions.map((decision) => ({
+    ...decision,
+    resolution: {
+      action:
+        "kind" in decision && decision.kind === "type_change_loss" ? "guard" : "accept_failure",
+    },
+  }));
+  const { diff } = Effect.runSync(
+    resolveMigrationDecisions(
+      pending.before,
+      pending.after,
+      { ...pending, decisions },
+      dialect.typeChange,
+    ),
+  );
+  return Effect.runSync(
+    Effect.flatMap(
+      dialect.lowerMigration(planDatabaseMigration(diff), pending.before, pending.after),
+      dialect.encodeMigration,
+    ),
+  );
+};
+
+test("declarations that differ only in letter case do not convert", () => {
+  for (const [source, target, options] of [
+    ["text", "TEXT", ""],
+    ["int", "INT", ""],
+    ["Real", "REAL", "STRICT"],
+    ["any", "ANY", "STRICT"],
+  ] as const) {
+    assert.deepEqual(questions(table(source, options), table(target, options)), none);
+    assert.doesNotMatch(
+      answered(table(source, options), table(target, options)),
+      /CAST|__uncutsql_type_change_guard/,
+    );
+  }
+});
+
+test("dropping STRICT converts an ANY column to NUMERIC affinity", () => {
+  const before = table("ANY", "STRICT");
+  assert.deepEqual(questions(before, table("ANY")), both);
+  assert.ok(
+    review(before, table("ANY")).decisions.every(({ question }) =>
+      /from ANY in a STRICT table to ANY in an ordinary table/.test(question),
+    ),
+  );
+  const sql = answered(before, table("ANY"));
+  assert.match(sql, /type_change_failure: main\.t\.v/);
+  assert.match(sql, /type_change_loss: main\.t\.v/);
+  assert.match(sql, /CAST\("v" AS NUMERIC\)/);
+  // Copying into STRICT ANY stores values as given, so adding STRICT converts nothing.
+  assert.deepEqual(questions(table("ANY"), before), none);
+  assert.doesNotMatch(answered(table("ANY"), before), /CAST|__uncutsql_type_change_guard/);
+  // A typed column keeps its affinity either way.
+  assert.deepEqual(questions(table("INT", "STRICT"), table("INT")), none);
 });
 
 test("lowering refuses a type change with missing decisions", () => {

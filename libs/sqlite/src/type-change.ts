@@ -1,4 +1,3 @@
-import { schemaValueEqual } from "@uncutsql/core";
 import type {
   DatabaseColumn,
   SchemaValue,
@@ -11,7 +10,11 @@ import type {
 import type { Expression } from "./codecs/expression.ts";
 import { foldIdentifier } from "./schema-identity.ts";
 import { syntaxValue } from "./schema-value.ts";
-import { columnAffinity, resolveColumnType } from "./semantic-column-type.ts";
+import {
+  columnAffinity,
+  normalizedDeclaration,
+  resolveColumnType,
+} from "./semantic-column-type.ts";
 import { resolveTableColumns } from "./semantic-columns.ts";
 import { resolveTableKeys } from "./semantic-keys.ts";
 
@@ -54,8 +57,17 @@ const sourceDomain = (side: Side): Source => {
   return type === undefined || type === "any" ? "all" : type;
 };
 
-const converts = ({ after, before }: TypeChange) =>
-  !generated(after.column) && !schemaValueEqual(before.column.dataType, after.column.dataType);
+// Declarations are case-insensitive. Under the same declaration, a copy still converts when the
+// destination applies an affinity the source did not: STRICT ANY stores values as given, while the
+// same declaration in an ordinary table has NUMERIC affinity. Copying into STRICT ANY changes
+// nothing, so that direction does not convert.
+const sameDeclaration = ({ after, before }: TypeChange) =>
+  normalizedDeclaration(declaration(before)) === normalizedDeclaration(declaration(after));
+
+const converts = (change: TypeChange) =>
+  !generated(change.after.column) &&
+  (!sameDeclaration(change) ||
+    (affinity(change.after) !== "any" && affinity(change.before) !== affinity(change.after)));
 
 export const unsupportedTypeChange = (change: TypeChange): string | undefined => {
   if (!converts(change) || affinity(change.after) !== "text") {
@@ -110,10 +122,16 @@ const classifications = {
   },
 } as const satisfies Record<Source, Record<Affinity, TypeChangeClassification>>;
 
-const displayTypes: TypeChangeSupport["displayTypes"] = ({ after, before }) => ({
-  source: declaration(before) ?? "no type",
-  target: declaration(after) ?? "no type",
-});
+const displayTypes: TypeChangeSupport["displayTypes"] = (change) => {
+  const mode = (side: Side) =>
+    sameDeclaration(change) && strict(change.before) !== strict(change.after)
+      ? ` in ${strict(side) ? "a STRICT" : "an ordinary"} table`
+      : "";
+  return {
+    source: `${declaration(change.before) ?? "no type"}${mode(change.before)}`,
+    target: `${declaration(change.after) ?? "no type"}${mode(change.after)}`,
+  };
+};
 
 export const conversionDomain = ({ after, before }: TypeChange) => ({
   source: sourceDomain(before),
