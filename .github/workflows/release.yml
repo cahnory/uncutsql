@@ -62,6 +62,7 @@ jobs:
         run: pnpm check
 
       - name: Cache the native test servers
+        id: native-servers
         if: steps.earlier.outputs.skip != 'true'
         uses: actions/cache@v6
         with:
@@ -69,6 +70,10 @@ jobs:
             ~/.cache/uncutsql-mysql
             ~/.cache/uncutsql-mariadb
           key: native-servers-${{ runner.os }}-${{ hashFiles('libs/mysql/tests/native/download.ts', 'libs/mysql/tests/native/server.ts', 'libs/mariadb/tests/native/server.ts') }}
+
+      - name: Download the native test servers
+        if: steps.native-servers.outcome == 'success' && steps.native-servers.outputs.cache-hit != 'true'
+        run: node scripts/fetch-native-servers.ts
 
       - name: Test
         if: steps.earlier.outputs.skip != 'true'
