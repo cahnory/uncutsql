@@ -126,6 +126,8 @@ Decision (ETS-04-1-a): only declarations reaching the final schema carry a `subj
 
 **Design:** [ADR 0043, Decision 1](../adr/0043-mapper-types-in-the-editor.md#decision-1--mappers-describe-their-own-output).
 
+**Decision:** the renderer moves from generator-kysely to @uncutsql/typescript, and notes travel in TypeScriptColumn.notes ([ADR 0043, Decision 1](../adr/0043-mapper-types-in-the-editor.md#decision-1--mappers-describe-their-own-output)).
+
 ### ETS-06 — Mapping in the editor
 
 - [ ] The extension loads the configuration's dialect and every configured mapper, with the experimental opt-in of ADR 0040; a failed load is reported once and disables mapping for that configuration.
