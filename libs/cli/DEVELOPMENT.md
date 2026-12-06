@@ -389,6 +389,14 @@ then `resolveConfiguredSchema` with the configured `managedSchemas`. Codegen use
 the same steps. Use `loadMapper` with each profile's resolved plugin selection
 before calling `mapProfiles`.
 
+**The API is the extension's contract.** `src/api.ts` is the only surface the VS Code
+extension uses (ADR 0044, Decision 4). It re-exports the core functions the extension
+calls (`completionCandidates`, `declarationAt`, `definitions`, `referenceAt`,
+`referencesTo`, `renameSiteAt`, `renameSpans`) and `runPromise`, this package's own
+`Effect.runPromise`, so an installation's Effects run on its effect runtime. A function
+the extension starts to call is re-exported here, and a removed or changed export breaks
+the extension's supported range.
+
 ## Diff the edited schema against its lock
 
 `uncutsql diff` compares the configured schema with the saved database model in

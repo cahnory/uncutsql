@@ -1,26 +1,15 @@
 import { isDeepStrictEqual } from "node:util";
 
-import { Effect } from "effect";
-
-import {
-  combineSchemaParts,
-  loadMapper,
-  mapProfiles,
-  resolveConfiguredSchema,
-} from "@uncutsql/cli";
-import type { LoadedDialectModule, resolveConfig } from "@uncutsql/cli";
+import type { LoadedDialectModule, MappedProfile, ResolvedConfig } from "@uncutsql/cli";
 import type {
   DynamicMapperPlugin,
   LanguageService,
-  MappedProfile,
   MapperSubjectDescription,
   SemanticSubject,
 } from "@uncutsql/core";
 
 import type { IndexEntry } from "./index.ts";
-
-/** A configuration as the CLI resolves it. */
-export type ResolvedConfig = Effect.Success<ReturnType<typeof resolveConfig>>;
+import type { UncutSQL } from "./uncutsql.ts";
 
 /** What the extension knows about a mapping; a mapper's output is never read. */
 interface MappingSummary {
@@ -85,6 +74,8 @@ export interface ProfileDescription {
 
 interface MappingProject {
   readonly config: ResolvedConfig;
+  /** The UncutSQL installation that serves the project. */
+  readonly installation: UncutSQL;
   readonly path: string;
   readonly service: LanguageService;
 }
@@ -124,20 +115,16 @@ export function createMapping(options: {
   // Mapper loads, keyed like language services by configuration directory and specifier.
   const mappers = new Map<string, Promise<DynamicMapperPlugin | undefined>>();
 
-  function mapperFor(selection: { directory: string; specifier: string }) {
+  function mapperFor(installation: UncutSQL, selection: { directory: string; specifier: string }) {
     const key = selection.directory + "\0" + selection.specifier;
     let mapper = mappers.get(key);
     if (!mapper) {
-      mapper = Effect.runPromise(
-        loadMapper(selection as Parameters<typeof loadMapper>[0]).pipe(
-          Effect.catch((error) =>
-            Effect.sync(() => {
-              options.warnOnce(key + "\0mapper", error.message);
-              return undefined;
-            }),
-          ),
-        ),
-      );
+      mapper = installation
+        .runPromise(installation.loadMapper(selection as Parameters<UncutSQL["loadMapper"]>[0]))
+        .catch((error: { message: string }) => {
+          options.warnOnce(key + "\0mapper", error.message);
+          return undefined;
+        });
       mappers.set(key, mapper);
     }
     return mapper;
@@ -173,7 +160,7 @@ export function createMapping(options: {
     }
     const plugins: { mapper: DynamicMapperPlugin; name: string; options: unknown }[] = [];
     for (const [name, profile] of profiles) {
-      const mapper = await mapperFor(profile.plugin);
+      const mapper = await mapperFor(project.installation, profile.plugin);
       if (!mapper) {
         state.result = undefined;
         return;
@@ -190,24 +177,20 @@ export function createMapping(options: {
     }
     const { dialect } = loaded;
     try {
-      const mapped = await Effect.runPromise(
-        Effect.gen(function* () {
-          const parts: unknown[] = [];
-          for (const entry of entries) {
-            // Only a service that never sets `ast` falls back to the dialect's parser.
-            parts.push(
-              entry.analysis.ast ?? (yield* dialect.parse(entry.textBetween(0, Infinity))),
-            );
-          }
-          const ast = yield* combineSchemaParts(dialect, parts);
-          const semantic = yield* resolveConfiguredSchema(
-            dialect,
-            ast,
-            config.config.managedSchemas,
-          );
-          return yield* mapProfiles(semantic.schema, plugins);
-        }),
+      const { installation } = project;
+      const run = installation.runPromise;
+      const parts: unknown[] = [];
+      for (const entry of entries) {
+        // Only a service that never sets `ast` falls back to the dialect's parser.
+        parts.push(
+          entry.analysis.ast ?? (await run(dialect.parse(entry.textBetween(0, Infinity)))),
+        );
+      }
+      const ast = await run(installation.combineSchemaParts(dialect, parts));
+      const semantic = await run(
+        installation.resolveConfiguredSchema(dialect, ast, config.config.managedSchemas),
       );
+      const mapped = await run(installation.mapProfiles(semantic.schema, plugins));
       state.last = {
         mapped,
         problems: problemsOf(mapped),

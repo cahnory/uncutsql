@@ -2,20 +2,9 @@ import { stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, relative, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
-import { Effect } from "effect";
 import * as vscode from "vscode";
 
-import { loadDialectModule, resolveConfig } from "@uncutsql/cli";
-import type { LoadedDialectModule } from "@uncutsql/cli";
-import {
-  completionCandidates,
-  declarationAt,
-  definitions,
-  referenceAt,
-  referencesTo,
-  renameSiteAt,
-  renameSpans,
-} from "@uncutsql/core";
+import type { LoadedDialectModule, ResolvedConfig } from "@uncutsql/cli";
 import type {
   LanguageService,
   SchemaAnalysis,
@@ -32,9 +21,11 @@ import { appendDescriptions } from "./hover.ts";
 import { createIndex } from "./index.ts";
 import type { IndexEntry } from "./index.ts";
 import { createMapping } from "./mapping.ts";
-import type { MapperProblem, ResolvedConfig } from "./mapping.ts";
+import type { MapperProblem } from "./mapping.ts";
 import { createStatus } from "./status.ts";
 import type { Inspection } from "./status.ts";
+import { installationFor } from "./uncutsql.ts";
+import type { UncutSQL } from "./uncutsql.ts";
 
 const selector: vscode.DocumentSelector = { language: "sql", scheme: "file" };
 const matches = (doc: vscode.TextDocument) => vscode.languages.match(selector, doc) > 0;
@@ -44,6 +35,8 @@ const range = (doc: vscode.TextDocument, span: SourceSpan) =>
 interface Project {
   /** The resolved configuration that owns the schema, when there is one. */
   readonly config?: ResolvedConfig;
+  /** The UncutSQL installation that serves the project. */
+  readonly installation: UncutSQL;
   readonly path: string;
   readonly service: LanguageService;
 }
@@ -76,36 +69,33 @@ function hoverMappers(): string[] | undefined {
 
 // One load per configuration and specifier gives both the language service and the
 // dialect, so an AST always goes to the dialect of the module that parsed it.
-function moduleFor(settings: Parameters<typeof loadDialectModule>[0]) {
+function moduleFor(installation: UncutSQL, settings: Parameters<UncutSQL["loadDialectModule"]>[0]) {
   const selection = settings.dialect;
   const key = selection.directory + "\0" + selection.specifier;
   let loaded = modules.get(key);
   if (!loaded) {
-    loaded = Effect.runPromise(
-      loadDialectModule(settings).pipe(
-        Effect.tap((found) =>
-          Effect.sync(() => {
-            if (!found.languageService) {
-              warnOnce(key, `${selection.specifier} provides no UncutSQL language service`);
-            }
-          }),
-        ),
-        Effect.catch((error) =>
-          Effect.sync(() => {
-            failures.set(key, error.message);
-            warnOnce(key, error.message);
-            return undefined;
-          }),
-        ),
-      ),
+    loaded = installation.runPromise(installation.loadDialectModule(settings)).then(
+      (found) => {
+        if (!found.languageService) {
+          warnOnce(key, `${selection.specifier} provides no UncutSQL language service`);
+        }
+        return found;
+      },
+      (error: { message: string }) => {
+        failures.set(key, error.message);
+        warnOnce(key, error.message);
+        return undefined;
+      },
     );
     modules.set(key, loaded);
   }
   return loaded;
 }
 
-const serviceFor = async (settings: Parameters<typeof loadDialectModule>[0]) =>
-  (await moduleFor(settings))?.languageService;
+const serviceFor = async (
+  installation: UncutSQL,
+  settings: Parameters<UncutSQL["loadDialectModule"]>[0],
+) => (await moduleFor(installation, settings))?.languageService;
 
 async function projectFor(doc: vscode.TextDocument): Promise<Project | undefined> {
   const path = doc.uri.fsPath;
@@ -113,7 +103,13 @@ async function projectFor(doc: vscode.TextDocument): Promise<Project | undefined
     return undefined;
   }
   const fallback = path.endsWith(".uncut.sql") ? path : undefined;
-  const loose = fallback ? { path: fallback, service: defaultService } : undefined;
+  const loose = fallback
+    ? {
+        installation: installationFor(dirname(path)),
+        path: fallback,
+        service: defaultService,
+      }
+    : undefined;
   const config = await findConfig(doc);
   if (!config) {
     return loose;
@@ -133,10 +129,11 @@ async function projectFor(doc: vscode.TextDocument): Promise<Project | undefined
   if (!schema) {
     return undefined;
   }
+  const installation = installationFor(config.directory);
   const service = config.dialect
-    ? await serviceFor({ config: config.config, dialect: config.dialect })
+    ? await serviceFor(installation, { config: config.config, dialect: config.dialect })
     : defaultService;
-  return service && { config, path: schema, service };
+  return service && { config, installation, path: schema, service };
 }
 
 /** The nearest configuration above the document inside its workspace folder, if any. */
@@ -146,7 +143,8 @@ async function findConfig(doc: vscode.TextDocument): Promise<ResolvedConfig | un
     return undefined;
   }
   for (let directory = dirname(doc.uri.fsPath); ; directory = dirname(directory)) {
-    const config = await Effect.runPromise(resolveConfig({}, directory));
+    const installation = installationFor(directory);
+    const config = await installation.runPromise(installation.resolveConfig({}, directory));
     if (config.configured) {
       await status?.known(config);
       return config;
@@ -165,7 +163,7 @@ async function inspect(doc: vscode.TextDocument): Promise<Inspection> {
       return { config, failure: undefined, module: undefined };
     }
     const settings = { config: config.config, dialect: config.dialect };
-    const module = await moduleFor(settings);
+    const module = await moduleFor(installationFor(config.directory), settings);
     const key = config.dialect.directory + "\0" + config.dialect.specifier;
     return { config, failure: failures.get(key), module };
   } catch (error) {
@@ -325,12 +323,12 @@ export function activate(context: vscode.ExtensionContext) {
     const span = range(doc, completion.span);
     const sources = [
       { declarations: completion.declarations ?? [], uri: doc.uri },
-      ...(await index.completionSources(path, service, token)),
+      ...(await index.completionSources(path, project, token)),
     ];
     if (token.isCancellationRequested) {
       return undefined;
     }
-    return completionCandidates(completion, sources).map((candidate) => {
+    return project.installation.completionCandidates(completion, sources).map((candidate) => {
       const item = new vscode.CompletionItem(
         {
           description: vscode.workspace.asRelativePath(sources[candidate.source]!.uri, false),
@@ -391,7 +389,7 @@ export function activate(context: vscode.ExtensionContext) {
     if (!service.name) {
       throw new Error("This dialect does not support rename");
     }
-    const entries = await index.entries(path, service, token);
+    const entries = await index.entries(path, project, token);
     const rel = (entry: IndexEntry) => vscode.workspace.asRelativePath(entry.uri, false);
     const failing = entries.find((entry) => entry.analysis.diagnostics.length > 0);
     if (failing) {
@@ -401,7 +399,7 @@ export function activate(context: vscode.ExtensionContext) {
     if (!self) {
       throw new Error("This file is not part of the project schema");
     }
-    const site = renameSiteAt(self.analysis, doc.offsetAt(position));
+    const site = project.installation.renameSiteAt(self.analysis, doc.offsetAt(position));
     if (!site) {
       throw new Error("Only a table or column name can be renamed");
     }
@@ -465,7 +463,7 @@ export function activate(context: vscode.ExtensionContext) {
         }
       }
       for (const entry of entries) {
-        for (const found of renameSpans(site.key, entry.analysis)) {
+        for (const found of project.installation.renameSpans(site.key, entry.analysis)) {
           edit.replace(
             entry.uri,
             new vscode.Range(entry.positionAt(found.start), entry.positionAt(found.end)),
@@ -501,7 +499,7 @@ export function activate(context: vscode.ExtensionContext) {
       );
       let entries: IndexEntry[] = [];
       try {
-        entries = await index.entries(project.path, project.service);
+        entries = await index.entries(project.path, project);
       } catch (error) {
         console.error(error);
       }
@@ -525,9 +523,12 @@ export function activate(context: vscode.ExtensionContext) {
   };
   const index = createIndex(analysis, lastGood);
   const mapping = createMapping({
-    entries: (project) => index.entries(project.path, project.service),
+    entries: (project) => index.entries(project.path, project),
     moduleFor: (project) =>
-      moduleFor({ config: project.config.config, dialect: project.config.dialect! }),
+      moduleFor(project.installation, {
+        config: project.config.config,
+        dialect: project.config.dialect!,
+      }),
     publish: (project, problems) => void publishProblems(project, problems),
     warnOnce,
   });
@@ -561,7 +562,7 @@ export function activate(context: vscode.ExtensionContext) {
     try {
       const files = new Map<string, vscode.Diagnostic[]>();
       if (problems?.length) {
-        const entries = await index.entries(project.path, project.service);
+        const entries = await index.entries(project.path, project);
         for (const problem of problems) {
           const subject = problem.subject;
           let target: { range: vscode.Range; uri: vscode.Uri } | undefined;
@@ -679,13 +680,16 @@ export function activate(context: vscode.ExtensionContext) {
           return;
         }
         const { path, service } = project;
-        const reference = referenceAt(analysis(doc, service), doc.offsetAt(position));
+        const reference = project.installation.referenceAt(
+          analysis(doc, service),
+          doc.offsetAt(position),
+        );
         if (!reference) {
           return;
         }
         const locations: vscode.Location[] = [];
-        for (const entry of await index.entries(path, service, token)) {
-          for (const span of definitions(reference, entry.analysis)) {
+        for (const entry of await index.entries(path, project, token)) {
+          for (const span of project.installation.definitions(reference, entry.analysis)) {
             locations.push(
               new vscode.Location(
                 entry.uri,
@@ -705,7 +709,7 @@ export function activate(context: vscode.ExtensionContext) {
         }
         const { path, service } = project;
         const parsed = analysis(doc, service);
-        const reference = referenceAt(parsed, doc.offsetAt(position));
+        const reference = project.installation.referenceAt(parsed, doc.offsetAt(position));
         // Mapper sections for a subject; nothing when the project has no mapping.
         const describe = async (subject: SemanticSubject | undefined) =>
           subject && project.config
@@ -714,11 +718,11 @@ export function activate(context: vscode.ExtensionContext) {
         if (reference) {
           const targets: { line: number; relative: string; text: string }[] = [];
           let subject: SemanticSubject | undefined;
-          for (const entry of await index.entries(path, service, token)) {
+          for (const entry of await index.entries(path, project, token)) {
             subject ??= entry.analysis.declarations.find(
               (declaration) => declaration.key === reference.key && declaration.subject,
             )?.subject;
-            for (const span of definitions(reference, entry.analysis)) {
+            for (const span of project.installation.definitions(reference, entry.analysis)) {
               const line = entry.positionAt(span.start).line;
               targets.push({
                 line: line + 1,
@@ -743,12 +747,12 @@ export function activate(context: vscode.ExtensionContext) {
             ? undefined
             : new vscode.Hover(markdown, range(doc, reference));
         }
-        const declaration = declarationAt(parsed, doc.offsetAt(position));
+        const declaration = project.installation.declarationAt(parsed, doc.offsetAt(position));
         if (!declaration) {
           return;
         }
         let count = 0;
-        for (const entry of await index.entries(path, service, token)) {
+        for (const entry of await index.entries(path, project, token)) {
           count += entry.analysis.references.filter(
             (other) => other.key === declaration.key,
           ).length;
@@ -784,13 +788,19 @@ export function activate(context: vscode.ExtensionContext) {
         const { path, service } = project;
         const parsed = analysis(doc, service);
         const offset = doc.offsetAt(position);
-        const found = referenceAt(parsed, offset) ?? declarationAt(parsed, offset);
+        const found =
+          project.installation.referenceAt(parsed, offset) ??
+          project.installation.declarationAt(parsed, offset);
         if (!found) {
           return;
         }
         const locations: vscode.Location[] = [];
-        for (const entry of await index.entries(path, service, token)) {
-          for (const span of referencesTo(found.key, entry.analysis, context.includeDeclaration)) {
+        for (const entry of await index.entries(path, project, token)) {
+          for (const span of project.installation.referencesTo(
+            found.key,
+            entry.analysis,
+            context.includeDeclaration,
+          )) {
             locations.push(
               new vscode.Location(
                 entry.uri,

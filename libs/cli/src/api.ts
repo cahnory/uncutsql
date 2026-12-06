@@ -1,3 +1,7 @@
+import { Effect } from "effect";
+
+import type { resolveConfig as resolveConfigEffect } from "./config.ts";
+
 export {
   compareGeneratedSchema,
   generateMigration,
@@ -26,3 +30,18 @@ export type {
   CodegenWorkflowResult,
   GeneratedOutput,
 } from "./codegen.ts";
+// The extension's contract with an UncutSQL installation (ADR 0044, Decision 4): everything it
+// calls comes from this module, so cli, core and effect versions never mix.
+export {
+  completionCandidates,
+  declarationAt,
+  definitions,
+  referenceAt,
+  referencesTo,
+  renameSiteAt,
+  renameSpans,
+} from "@uncutsql/core";
+/** The CLI's own `Effect.runPromise`: Effects of an installation run on its effect runtime. */
+export const runPromise = Effect.runPromise;
+/** A configuration as `resolveConfig` resolves it. */
+export type ResolvedConfig = Effect.Success<ReturnType<typeof resolveConfigEffect>>;

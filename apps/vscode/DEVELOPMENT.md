@@ -66,6 +66,17 @@ Per [ADR 0025](../../docs/adr/0025-language-service-completion.md) Decisions 7 a
 - **Problems.** After each computation `mapping` calls `publish` with the problems of a current mapping, or `undefined` when the project is not mapped (then they are cleared); a stale mapping does not call it, so the last problems stay. A problem is a profile's diagnostic (`diagnostics` of a success, `error.diagnostics` of a failure, or one error with `error.message` when a failure has none); only `message`, `severity` and the first subject are read. `publishProblems` in `src/extension.ts` places it on the first declaration, in any project file, whose `subject` deep-equals the first subject (`{ kind: "column", identity }` is `{ column: identity }`, `{ kind: "relation", identity }` is `{ table: identity }`), else at 0:0 of `config.source.path`. The message is `[<profile>] <message>`, the source `UncutSQL`. They live in their own `uncutsql-mapper` collection, rebuilt from the per-project results, so parser and project diagnostics are never touched; a configuration change clears them until the next mapping.
 - **Test hook.** `activate` returns `{ mapping(uri) }`, for the extension-host tests only. It waits for pending debounces and returns `{ profiles: { name, ok }[], stale, version }` (`version` counts successful mappings) or `undefined` when there is no mapping.
 
+## UncutSQL installation
+
+`src/uncutsql.ts` defines `UncutSQL` (the `@uncutsql/cli` module type), `bundled` (the copy
+bundled with the extension) and `installationFor(directory)`, which returns the installation of a
+configuration directory (always `bundled` for now, ADR 0044, Decision 4). Every runtime UncutSQL
+call goes through the project's `installation`, and its Effects run with `installation.runPromise`;
+the extension composes no Effect pipeline. `src/` imports `@uncutsql/core` and `effect` for types
+only: core functions come from the CLI's re-exports, and `scripts/check-codegen-boundaries.ts`
+(`pnpm check:lint`) fails on any other import. The bundled `@uncutsql/sqlite/language-service`
+default is the one exception.
+
 ## Status items
 
 `src/status.ts` owns the `uncutsql.project`, `uncutsql.dialect` and `uncutsql.mappers` language status items (ADR 0044, Decisions 1 to 3). The Mappers item counts the resolved configuration's `mappers`, lists each profile's `pluginPackage` (or the specifier when it fails), and opens the configuration at the first `"mappers"` or `mappers:` text (`openMappers`; without one, at the top). The selector is `**/*.uncut.sql` plus one absolute pattern per known configuration whose `schema` is a single file not named `*.uncut.sql` or `*.down.sql`; `findConfig` in `src/extension.ts` records each configuration it finds (`known`) and a configuration change resets them. Texts follow the active editor (`show`, also called from `refreshAll`), using `inspect`, which resolves the configuration and the cached `moduleFor` load; import failures are kept in `failures` for the item's detail. The dialect version comes from the CLI's `pluginPackage`; without a configured dialect the item shows the bundled `dialect.name` and the `@uncutsql/sqlite` version imported from its `package.json` at build time (this bundles the SQLite dialect, about 100 kB). The one-time warning messages are unchanged.

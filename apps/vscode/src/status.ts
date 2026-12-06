@@ -1,16 +1,14 @@
 import { stat } from "node:fs/promises";
 import { basename } from "node:path";
 
-import { Effect } from "effect";
 import * as vscode from "vscode";
 
-import { pluginPackage } from "@uncutsql/cli";
-import type { LoadedDialectModule } from "@uncutsql/cli";
+import type { LoadedDialectModule, ResolvedConfig } from "@uncutsql/cli";
 import { dialect as bundledDialect } from "@uncutsql/sqlite";
 // Read at build time: the bundled dialect's version is the one the extension ships.
 import bundledPackage from "@uncutsql/sqlite/package.json" with { type: "json" };
 
-import type { ResolvedConfig } from "./mapping.ts";
+import { installationFor } from "./uncutsql.ts";
 
 /** What the extension knows about the project of a schema document (ADR 0044, Decision 3). */
 export type Inspection =
@@ -124,9 +122,10 @@ export function createStatus(
       dialect.severity = vscode.LanguageStatusSeverity.Error;
       return;
     }
-    const where = await Effect.runPromise(
-      pluginPackage(selection).pipe(Effect.catch(() => Effect.succeed(undefined))),
-    );
+    const installation = installationFor(found.config!.directory);
+    const where = await installation
+      .runPromise(installation.pluginPackage(selection))
+      .catch(() => undefined);
     if (where && "path" in where) {
       dialect.text = `${loaded.name} ${where.path}`;
     } else if (where) {
@@ -145,12 +144,15 @@ export function createStatus(
   /** `<profile>: <package> <version>`, `<profile>: <path>`, or `<profile>: <specifier>` on failure. */
   async function showMappers(found: Inspection) {
     const profiles = "config" in found && found.config ? Object.entries(found.config.mappers) : [];
+    const installation = installationFor(
+      "config" in found && found.config ? found.config.directory : "",
+    );
     // Everything is read before anything is assigned, so the item never shows a half-updated state.
     const detail = await Promise.all(
       profiles.map(async ([name, profile]) => {
-        const where = await Effect.runPromise(
-          pluginPackage(profile.plugin).pipe(Effect.catch(() => Effect.succeed(undefined))),
-        );
+        const where = await installation
+          .runPromise(installation.pluginPackage(profile.plugin))
+          .catch(() => undefined);
         if (where && "path" in where) {
           return `${name}: ${where.path}`;
         }

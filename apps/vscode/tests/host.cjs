@@ -1100,7 +1100,7 @@ async function projectChecks({ broken, column, duplicate, unresolved }) {
   await replaceText(broken, eof, eof + "CREATE TABLE".length, "");
   await waitForMessages(unresolved.doc.uri, Information, relative, 0);
   await waitForMessages(unresolved.doc.uri, Warning, unresolved.name, 1);
-  assert.deepEqual(severityOf(broken.uri, Err), []);
+  await waitForMessages(broken.uri, Err, "", 0);
 }
 
 /** Appends an incomplete statement, expects one diagnostic at EOF, then removes it. */

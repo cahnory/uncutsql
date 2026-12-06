@@ -193,7 +193,8 @@ Status: ✅ Done. Contract version 2 carries column notes, and demo generation s
 
 ### ETS-10 — Workspace UncutSQL version
 
-- [ ] The extension calls UncutSQL only through `@uncutsql/cli`'s public API; runtime imports from `@uncutsql/core` in `apps/vscode/src` go through CLI re-exports.
+- [x] The extension calls UncutSQL only through `@uncutsql/cli`'s public API; runtime imports from `@uncutsql/core` in `apps/vscode/src` go through CLI re-exports.
+      Done: each project carries an `installation` (`src/uncutsql.ts`), the CLI re-exports the core helpers and `runPromise`, `check:lint` enforces the import rule; see [apps/vscode/DEVELOPMENT.md](../../apps/vscode/DEVELOPMENT.md#uncutsql-installation).
 - [ ] The extension declares its supported `@uncutsql/cli` version range.
 - [ ] Read the `uncutsql.sdk` workspace setting once accepted. Run _UncutSQL: Select Version_ from the Version item and prompt once when the workspace installs another version.
 - [ ] Installations cached by resolved path; an out-of-range version refused with both versions named, falling back to the bundled copy.

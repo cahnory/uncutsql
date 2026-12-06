@@ -321,9 +321,6 @@ importers:
       '@uncutsql/sqlite':
         specifier: workspace:*
         version: link:../../libs/sqlite
-      effect:
-        specifier: 4.1.4
-        version: 4.1.4
       tsdown:
         specifier: ^0.23.2
         version: 0.23.7(typescript@5.9.3)
