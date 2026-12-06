@@ -185,7 +185,7 @@ flowchart TD
 - [ ] Core and CLI development notes: the moved pipeline, `ast`, `subject`, `describe`.
 - [ ] Changesets for the changed packages and the extension changelog.
 
-**Acceptance:** documentation covers every user-visible feature; `pnpm check` passes; changesets name each user-visible change.
+**Acceptance:** documentation covers every user-visible feature; `pnpm verify` passes; changesets name each user-visible change.
 
 **Depends on:** ETS-07, ETS-09, ETS-10
 
@@ -194,7 +194,7 @@ flowchart TD
 - ETS-01 comes first and alone: no implementation before both ADRs are accepted.
 - ETS-02 to ETS-05 and ETS-08 are independent once ETS-01 is done.
 - ETS-10 changes how the extension imports UncutSQL; land it after ETS-07 if both are in flight, to avoid rebasing the hover work onto new imports.
-- Every task leaves `pnpm check` green.
+- Every task leaves `pnpm verify` green.
 
 ## Out of scope
 
