@@ -171,7 +171,7 @@ Status: ✅ Done. Contract version 2 carries column notes, and demo generation s
 - [x] Dialect item: name, version, `experimental` marker or load error with error severity; opens the plugin's `package.json`.
 - [x] Package version resolution shared with the CLI's loader; a local file plugin shows its relative path.
 
-  Status: done in `apps/vscode/src/status.ts` and the CLI's `pluginPackage`; covered by `statusItems` in `tests/host.cjs`.
+  Done: `apps/vscode/src/status.ts` and the CLI's `pluginPackage`; tested by `statusItems` in `tests/host.cjs`.
 
 **Acceptance:** extension-host tests show the items on a schema document and not on a down file or an unrelated SQL file; versions match the installed packages; a failing dialect shows an error-severity item; the Project item's command opens the configuration.
 
