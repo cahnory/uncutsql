@@ -183,7 +183,7 @@ Status: ✅ Done. Contract version 2 carries column notes, and demo generation s
 
 - [x] Mappers item: profile count, one line per profile with plugin and version; opens the configuration at its `mappers` key.
 
-  Done: `apps/vscode/src/status.ts`; tested by `mappersItem` in `tests/host.cjs`.
+  In `apps/vscode/src/status.ts`; test `mappersItem` (`tests/host.cjs`).
 
 **Acceptance:** extension-host test on the SQLite demo lists both profiles with their versions.
 
