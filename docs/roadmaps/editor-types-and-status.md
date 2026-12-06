@@ -9,7 +9,7 @@ This roadmap delivers [ADR 0043](../adr/0043-mapper-types-in-the-editor.md) and 
 - **Mapper types in the editor (ADR 0043):** the codegen pipeline moves from the CLI to core and starts from a semantic schema; language services return their parse result and each declaration's semantic identity; mappers describe their own output; the extension hovers one section per mapper profile and reports mapper diagnostics as problems.
 - **Project status (ADR 0044):** language status items for the configuration, the dialect and the mappers, with their versions; a setting and a command to run the workspace's own UncutSQL installation instead of the bundled one.
 
-It covers SQLite (with D1 and libSQL through the shared SQLite paths) and PostgreSQL, and the `@uncutsql/typescript` mapper.
+It covers SQLite (with D1 through the shared SQLite paths) and PostgreSQL, and the `@uncutsql/typescript` mapper. libSQL has no language service and stays out of editor mapping ([ADR 0043, Decision 3a](../adr/0043-mapper-types-in-the-editor.md#decision-3a--the-analysis-carries-the-dialects-parse-result)).
 
 ## Architectural invariants
 
@@ -65,6 +65,8 @@ flowchart TD
 - [ ] Confirm that D1's dialect parses with the same codec as the SQLite language service it re-exports (`libs/d1/src/index.ts`), or record in ADR 0043 how D1 gets a matching `ast`.
 - [ ] Mark both ADRs Accepted.
 
+Decision recorded: libSQL, which has no language service, is outside editor mapping and the `ast` conformance test (ADR 0043, Decision 3a).
+
 **Acceptance:** both ADRs are marked Accepted, cite current code, and record the two checks above.
 
 **Depends on:** —
@@ -85,7 +87,7 @@ flowchart TD
 
 - [ ] `SchemaAnalysis<Ast>` and `LanguageService<Ast>` with an optional `ast` in `libs/core/src/language-service.ts`.
 - [ ] The SQLite and PostgreSQL language services return the statements they already decode.
-- [ ] A conformance test: for every corpus document, `analyze(source).ast` deep-equals the success of the same module's `dialect.parse(source)`, for SQLite, D1, libSQL and PostgreSQL.
+- [ ] A conformance test: for every corpus document, `analyze(source).ast` deep-equals the success of the same module's `dialect.parse(source)`, for SQLite, D1 and PostgreSQL.
 
 **Acceptance:** the conformance test passes for every listed dialect; the extension-host test is unchanged.
 
