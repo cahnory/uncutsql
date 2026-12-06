@@ -18,6 +18,11 @@ Language support for [UncutSQL](https://github.com/cahnory/uncutsql) schema file
   mapper gives them (a table shows its row type), marked `(stale)` while the schema has errors.
   Profiles that describe the same types are shown once. The `uncutsql.hover.mappers` setting (user
   or workspace) lists the profile names to show and their order; unset shows all.
+- **Mapper problems**: when the configuration has `mappers`, the diagnostics of each profile (for
+  example a type override on a column that cannot be written) appear in the Problems panel while
+  you edit the schema, prefixed with the profile name, such as `[application] …`. They sit on the
+  table or column they concern, or at the start of the configuration file when they concern
+  neither. While the schema has errors, the last mapper problems stay.
 - **Find references** (Shift+F12): on a table or column declaration, or on a reference to it, lists
   every foreign key reference to it in the project, and the declaration when the request includes
   it. Only foreign key clauses are indexed: uses in indexes, constraints, views and triggers are not

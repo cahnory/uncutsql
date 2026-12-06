@@ -30,9 +30,50 @@ interface MappingSummary {
   readonly version: number;
 }
 
+/** A mapper diagnostic, read from the diagnostics envelope alone (ADR 0043, Decision 5). */
+export interface MapperProblem {
+  readonly message: string;
+  readonly profile: string;
+  readonly severity: "error" | "warning";
+  /** The declaration subject the diagnostic's first subject denotes; absent when it has none. */
+  readonly subject: SemanticSubject | undefined;
+}
+
 /** A mapping with its mapped schemas; only `describe` uses them, and only through the mapper. */
 interface Snapshot extends MappingSummary {
   readonly mapped: readonly MappedProfile[];
+  readonly problems: readonly MapperProblem[];
+}
+
+/** Every profile's diagnostics; a failure without diagnostics is one error with its message. */
+function problemsOf(mapped: readonly MappedProfile[]): MapperProblem[] {
+  return mapped.flatMap(({ name, result }) => {
+    const diagnostics =
+      "error" in result
+        ? result.error.diagnostics?.length
+          ? result.error.diagnostics
+          : [
+              {
+                message: result.error.message,
+                severity: "error" as const,
+                subjects: [],
+              },
+            ]
+        : result.diagnostics;
+    return diagnostics.map(({ message, severity, subjects }) => {
+      const first = subjects[0];
+      return {
+        message,
+        profile: name,
+        severity,
+        subject: first
+          ? first.kind === "column"
+            ? { column: first.identity }
+            : { table: first.identity }
+          : undefined,
+      };
+    });
+  });
 }
 
 /** What one or more profiles make of a subject; profiles with identical descriptions are merged. */
@@ -72,6 +113,11 @@ export function createMapping(options: {
   entries: (project: MappingProject) => Promise<readonly IndexEntry[]>;
   /** The dialect module of a configuration; undefined when it failed to load (already reported). */
   moduleFor: (project: MappingProject) => Promise<Loaded>;
+  /**
+   * Called after each computation with the problems of a current mapping, or `undefined` when the
+   * project is not mapped. Not called while the mapping is stale: the last problems stay.
+   */
+  publish: (project: MappingProject, problems: readonly MapperProblem[] | undefined) => void;
   warnOnce: (key: string, message: string) => void;
 }) {
   const states = new Map<string, State>();
@@ -98,6 +144,13 @@ export function createMapping(options: {
   }
 
   async function compute(state: State) {
+    await run(state);
+    if (!state.result?.stale) {
+      options.publish(state.project, state.result?.problems);
+    }
+  }
+
+  async function run(state: State) {
     const { project } = state;
     const { config } = project;
     const profiles = Object.entries(config.mappers);
@@ -157,6 +210,7 @@ export function createMapping(options: {
       );
       state.last = {
         mapped,
+        problems: problemsOf(mapped),
         profiles: mapped.map((entry) => ({ name: entry.name, ok: !("error" in entry.result) })),
         stale: false,
         version: (state.last?.version ?? 0) + 1,

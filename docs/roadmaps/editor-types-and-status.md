@@ -32,7 +32,7 @@ It covers SQLite (with D1 through the shared SQLite paths) and PostgreSQL, and t
 | ETS-04 | Core / SQLite / PostgreSQL | ETS-01                 | Declaration subjects             | Medium          | ⬜ Todo |
 | ETS-05 | Core / TypeScript          | ETS-01                 | Mapper descriptions              | Medium          | ✅ Done |
 | ETS-06 | VS Code                    | ETS-02, ETS-03         | Mapping in the editor            | Medium          | ✅ Done |
-| ETS-07 | VS Code                    | ETS-04, ETS-05, ETS-06 | Mapper hovers and problems       | Medium          | ⬜ Todo |
+| ETS-07 | VS Code                    | ETS-04, ETS-05, ETS-06 | Mapper hovers and problems       | Medium          | ✅ Done |
 | ETS-08 | VS Code / CLI              | ETS-01                 | Project and dialect status items | Low–medium      | ⬜ Todo |
 | ETS-09 | VS Code                    | ETS-06, ETS-08         | Mappers status item              | Low             | ⬜ Todo |
 | ETS-10 | VS Code / CLI              | ETS-08                 | Workspace UncutSQL version       | Medium          | ⬜ Todo |
@@ -154,7 +154,9 @@ Status: ✅ Done. Contract version 2 carries column notes, and demo generation s
 
   Status: `src/hover.ts` and `mapping.describe`; host tests cover the SQLite demo and PostgreSQL fixture.
 
-- [ ] Mapper diagnostics placed on the matching declaration, or the configuration file, prefixed with the profile name.
+- [x] Mapper diagnostics placed on the matching declaration, or the configuration file, prefixed with the profile name.
+
+  Status: `publishProblems` in `src/extension.ts` fills a separate `uncutsql-mapper` collection; the PostgreSQL host test covers declaration and configuration-file placement.
 
 **Acceptance:** extension-host tests on the SQLite demo (two TypeScript profiles, `application` and `plain`) and the PostgreSQL fixture cover column, table and reference hovers, merging, the setting, a stale mapping, and an override diagnostic shown as a problem.
 

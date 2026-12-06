@@ -1,5 +1,6 @@
 import { stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, relative, sep } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 import { Effect } from "effect";
 import * as vscode from "vscode";
@@ -31,7 +32,7 @@ import { appendDescriptions } from "./hover.ts";
 import { createIndex } from "./index.ts";
 import type { IndexEntry } from "./index.ts";
 import { createMapping } from "./mapping.ts";
-import type { ResolvedConfig } from "./mapping.ts";
+import type { MapperProblem, ResolvedConfig } from "./mapping.ts";
 
 const selector: vscode.DocumentSelector = { language: "sql", scheme: "file" };
 const matches = (doc: vscode.TextDocument) => vscode.languages.match(selector, doc) > 0;
@@ -488,11 +489,98 @@ export function activate(context: vscode.ExtensionContext) {
     entries: (project) => index.entries(project.path, project.service),
     moduleFor: (project) =>
       moduleFor({ config: project.config.config, dialect: project.config.dialect! }),
+    publish: (project, problems) => void publishProblems(project, problems),
     warnOnce,
   });
+  /**
+   * Mapper problems live in their own collection, so parser and project diagnostics are untouched.
+   * Each is placed on the declaration of its first subject in any project file, else at the start
+   * of the configuration file.
+   */
+  const mapperDiagnostics = vscode.languages.createDiagnosticCollection("uncutsql-mapper");
+  const published = new Map<string, Map<string, vscode.Diagnostic[]>>();
+  const publishing = new Map<string, object>();
+  function showProblems() {
+    const all = new Map<string, vscode.Diagnostic[]>();
+    for (const files of published.values()) {
+      for (const [uri, found] of files) {
+        all.set(uri, [...(all.get(uri) ?? []), ...found]);
+      }
+    }
+    mapperDiagnostics.clear();
+    for (const [uri, found] of all) {
+      mapperDiagnostics.set(vscode.Uri.parse(uri), found);
+    }
+  }
+  async function publishProblems(
+    project: Parameters<Parameters<typeof createMapping>[0]["publish"]>[0],
+    problems: readonly MapperProblem[] | undefined,
+  ) {
+    const key = project.config.directory;
+    const request = {};
+    publishing.set(key, request);
+    try {
+      const files = new Map<string, vscode.Diagnostic[]>();
+      if (problems?.length) {
+        const entries = await index.entries(project.path, project.service);
+        for (const problem of problems) {
+          const subject = problem.subject;
+          let target: { range: vscode.Range; uri: vscode.Uri } | undefined;
+          for (const entry of entries) {
+            const declaration =
+              subject &&
+              entry.analysis.declarations.find(
+                (candidate) => candidate.subject && isDeepStrictEqual(candidate.subject, subject),
+              );
+            if (declaration) {
+              target = {
+                range: new vscode.Range(
+                  entry.positionAt(declaration.selection.start),
+                  entry.positionAt(declaration.selection.end),
+                ),
+                uri: entry.uri,
+              };
+              break;
+            }
+          }
+          const source = project.config.source?.path;
+          if (!target && source) {
+            target = { range: new vscode.Range(0, 0, 0, 0), uri: vscode.Uri.file(source) };
+          }
+          if (!target) {
+            continue;
+          }
+          const diagnostic = make(
+            target.range,
+            `[${problem.profile}] ${problem.message}`,
+            problem.severity === "error"
+              ? vscode.DiagnosticSeverity.Error
+              : vscode.DiagnosticSeverity.Warning,
+          );
+          const list = files.get(target.uri.toString()) ?? [];
+          list.push(diagnostic);
+          files.set(target.uri.toString(), list);
+        }
+      }
+      if (publishing.get(key) !== request) {
+        return;
+      }
+      if (files.size === 0) {
+        published.delete(key);
+      } else {
+        published.set(key, files);
+      }
+      showProblems();
+    } catch (error) {
+      console.error(error);
+    }
+  }
   const reload = () => {
     modules.clear();
     mapping.clear();
+    published.clear();
+    publishing.clear();
+    mapperDiagnostics.clear();
     index.clear();
   };
   const configs = vscode.workspace.createFileSystemWatcher(
@@ -501,6 +589,7 @@ export function activate(context: vscode.ExtensionContext) {
   const sources = vscode.workspace.createFileSystemWatcher("**/*.uncut.sql");
   context.subscriptions.push(
     diagnostics,
+    mapperDiagnostics,
     index,
     mapping,
     // Every project change (edit, watcher event, config reload) refreshes all open files

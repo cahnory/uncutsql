@@ -151,9 +151,75 @@ async function postgresqlMapperHovers(root, app) {
   await replaceText(tags, unresolved, unresolved + "nowhere".length, "tags");
   try {
     await postgresqlMapperSections(app);
+    await postgresqlMapperProblems(root, app);
   } finally {
     await replaceText(tags, unresolved, unresolved + "tags".length, "nowhere");
   }
+}
+
+/** Mapper diagnostics of the `strict` profile become problems, prefixed with the profile name. */
+async function postgresqlMapperProblems(root, app) {
+  const mapperProblems = (uri) =>
+    vscode.languages
+      .getDiagnostics(uri)
+      .filter((d) => d.source === "UncutSQL" && d.message.startsWith("[strict] "));
+  const configUri = vscode.Uri.joinPath(root, "uncutsql.config.json");
+  // The fixture's view is unsupported by the mapper: a subject-less problem on the configuration.
+  const unsupported = (d) => d.message.includes("is unsupported");
+  await waitFor(
+    () => mapperProblems(configUri).filter(unsupported).length,
+    (count) => count === 1,
+    "Timed out waiting for the unsupported view problem on the configuration file",
+  );
+  const own = (uri) => mapperProblems(uri).filter((d) => !unsupported(d));
+  // Nothing is wrong yet: the override targets an ordinary column.
+  assert.deepEqual(own(app.uri), []);
+  assert.deepEqual(own(configUri), []);
+
+  // A generated column prohibits inserts: the override on it is a problem on its declaration.
+  const users = app.getText().indexOf("app.users (");
+  const type = app.getText().indexOf("integer", users);
+  const generated = " GENERATED ALWAYS AS (1) STORED";
+  await replaceText(app, type + "integer".length, type + "integer".length, generated);
+  const found = await waitFor(
+    () => own(app.uri),
+    (list) => list.length > 0,
+    "Timed out waiting for the override problem",
+  );
+  assert.equal(found.length, 1);
+  assert.equal(found[0].severity, vscode.DiagnosticSeverity.Error);
+  assert.ok(found[0].message.includes("prohibited write"), found[0].message);
+  const id = app.getText().indexOf("id", users + "app.users (".length);
+  assert.ok(found[0].range.contains(app.positionAt(id)), "on the column's declaration");
+  assert.deepEqual(own(configUri), []);
+
+  // Without its table the selector matches nothing: the problem has no declaration and lands
+  // at the start of the configuration file.
+  const table = app.getText().indexOf("users", users - 1);
+  await replaceText(app, table, table + "users".length, "members");
+  const onConfig = await waitFor(
+    () => own(configUri),
+    (list) => list.length > 0,
+    "Timed out waiting for the problem on the configuration file",
+  );
+  assert.ok(onConfig[0].message.includes("matches no resolved column"), onConfig[0].message);
+  assert.ok(onConfig[0].range.start.isEqual(new vscode.Position(0, 0)));
+  assert.deepEqual(own(app.uri), []);
+
+  // Parser and project diagnostics are untouched by the mapper collection.
+  assert.deepEqual(
+    vscode.languages
+      .getDiagnostics(app.uri)
+      .filter((d) => d.source === "UncutSQL" && !d.message.startsWith("[")),
+    [],
+  );
+  await replaceText(app, table, table + "members".length, "users");
+  await replaceText(app, type + "integer".length, type + "integer".length + generated.length, "");
+  await waitFor(
+    () => own(configUri).length + own(app.uri).length,
+    (count) => count === 0,
+    "Timed out waiting for the mapper problems to clear",
+  );
 }
 
 async function postgresqlMapperSections(app) {
@@ -161,12 +227,12 @@ async function postgresqlMapperSections(app) {
   const column = text.indexOf("ID integer");
   const columnText = await hoverShowing(app, column, [
     "foreign key reference",
-    "application (typescript)",
+    "application, strict (typescript)",
     "select:",
   ]);
   assert.ok(columnText.includes("insert:") && columnText.includes("update:"), columnText);
   const table = text.indexOf("app.Accounts") + "app.".length;
-  await hoverShowing(app, table, ["application (typescript)", "row:"]);
+  await hoverShowing(app, table, ["application, strict (typescript)", "row:"]);
 }
 
 async function postgresqlHovers(root, app, pub) {
