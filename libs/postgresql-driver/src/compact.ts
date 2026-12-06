@@ -4,9 +4,13 @@ import { isDeepStrictEqual } from "node:util";
 
 import { Effect } from "effect";
 
-import { diffDatabases, formatExtractOmissions, planDatabaseMigration } from "@uncutsql/core";
+import {
+  describeChange,
+  diffDatabases,
+  formatExtractOmissions,
+  planDatabaseMigration,
+} from "@uncutsql/core";
 import type {
-  DatabaseDiff,
   DatabaseSchema,
   ExtractedPart,
   ExtractOmission,
@@ -284,29 +288,6 @@ export interface ReplayedState {
   readonly model: DatabaseSchema;
 }
 
-const changeIdentity = (change: DatabaseDiff["changes"][number]) =>
-  "table" in change
-    ? change.table
-    : "target" in change
-      ? change.target
-      : "view" in change
-        ? change.view.identity
-        : "trigger" in change
-          ? change.trigger.identity
-          : "namespace" in change
-            ? change.namespace.identity
-            : "sequence" in change
-              ? change.sequence.identity
-              : "function" in change
-                ? change.function.identity
-                : "enum" in change
-                  ? change.enum.identity
-                  : "extension" in change
-                    ? { name: change.extension.name }
-                    : "identity" in change.after
-                      ? change.after.identity
-                      : { name: change.after.name };
-
 /**
  * The fingerprint's object lines, or else core's model diff; a difference neither can name is still
  * listed.
@@ -326,7 +307,7 @@ const schemaDifferences = (expected: ReplayedState, actual: ReplayedState) =>
       ),
     );
     if (changes.length) {
-      return changes.map((change) => `${change._tag} ${JSON.stringify(changeIdentity(change))}`);
+      return changes.map(describeChange);
     }
     const entries = (Object.keys(actual.fingerprint) as (keyof CatalogFingerprint)[])
       .filter((key) => !isDeepStrictEqual(actual.fingerprint[key], expected.fingerprint[key]))
