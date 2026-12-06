@@ -1,16 +1,96 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { Effect } from "effect";
+
 import { completionCandidates, definitions, referenceAt } from "@uncutsql/core";
 import type { SchemaAnalysis, SchemaSymbol, SourceSpan } from "@uncutsql/core";
 
-import { languageService } from "../src/index.ts";
+import { dialect, languageService } from "../src/index.ts";
 import { languageService as subpathService } from "../src/language-service.ts";
 
 const { analyze } = languageService;
 
 const text = (source: string, span: SourceSpan | undefined) =>
   span === undefined ? undefined : source.slice(span.start, span.end);
+
+test("subjects use PostgreSQL's folded and quoted names in their schemas", () => {
+  const { declarations } = analyze(
+    'CREATE SCHEMA "Reporting"; CREATE TABLE Items (ItemID int); ' +
+      'CREATE TABLE "Reporting"."Items" ("ItemID" int);',
+  );
+  const publicItems = { name: "items", schema: "public" };
+  const reportingItems = { name: "Items", schema: "Reporting" };
+  assert.deepStrictEqual(
+    declarations.map(({ subject }) => subject),
+    [
+      { table: publicItems },
+      { column: { key: "itemid", table: publicItems } },
+      { table: reportingItems },
+      { column: { key: "ItemID", table: reportingItems } },
+    ],
+  );
+});
+
+test("subjects follow surviving table and column names through drops and renames", () => {
+  const { declarations } = analyze(
+    "CREATE TABLE a (kept int, old int, removed int); " +
+      "ALTER TABLE a RENAME COLUMN old TO renamed; ALTER TABLE a DROP COLUMN removed; " +
+      "ALTER TABLE a RENAME TO b; CREATE TABLE a (unused int); DROP TABLE a; " +
+      "CREATE TABLE a (current_id int);",
+  );
+  const table = { name: "b", schema: "public" };
+  const recreated = { name: "a", schema: "public" };
+  assert.deepStrictEqual(
+    declarations.map(({ subject }) => subject),
+    [
+      undefined,
+      { column: { key: "kept", table } },
+      undefined,
+      undefined,
+      { column: { key: "renamed", table } },
+      { table },
+      undefined,
+      undefined,
+      { table: recreated },
+      { column: { key: "current_id", table: recreated } },
+    ],
+  );
+});
+
+test("subjects cover columns added to a table declared in another document", () => {
+  const definition = 'CREATE SCHEMA "Reporting"; CREATE TABLE "Reporting".Items (id int);';
+  const addition = 'ALTER TABLE "Reporting".Items ADD COLUMN ItemID int;';
+  const statements = dialect.combineSchemas!([
+    Effect.runSync(dialect.parse(definition)),
+    Effect.runSync(dialect.parse(addition)),
+  ]);
+  const { tables } = Effect.runSync(dialect.toDatabaseSchema(statements, "after"));
+  const table = tables[0]!;
+  const added = table.columns[1]!;
+  assert.equal(added.key, "itemid");
+  assert.deepStrictEqual(
+    analyze(addition).declarations.map(({ subject }) => subject),
+    [{ column: { key: added.key, table: table.identity } }],
+  );
+});
+
+test("external and refused table declarations have no subjects", () => {
+  for (const source of [
+    "DECLARE EXTERNAL TABLE vendors (id int);",
+    `CREATE TABLE "${"x".repeat(64)}" (id int);`,
+  ]) {
+    const { declarations } = analyze(source);
+    assert.deepStrictEqual(
+      declarations.map(({ kind }) => kind),
+      ["table", "column"],
+    );
+    assert.ok(
+      declarations.every((item) => !Object.hasOwn(item, "subject")),
+      source,
+    );
+  }
+});
 
 /** The declaration texts that the reference starting at `token` navigates to. */
 const navigate = (

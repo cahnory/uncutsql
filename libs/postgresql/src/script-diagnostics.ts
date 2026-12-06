@@ -127,6 +127,8 @@ const external = (statements: readonly Statement[]) => {
 export interface ScriptDiagnostics {
   /** The statements that did not apply. */
   readonly failed: ReadonlySet<number>;
+  /** Whether conversion failed for a reason other than a dependency in another document. */
+  readonly hasLocalFailure: boolean;
   /** The diagnostics to show, by statement index. */
   readonly shown: ReadonlyMap<number, readonly DiffDiagnostic[]>;
 }
@@ -136,20 +138,21 @@ export const scriptDiagnostics = (statements: readonly Statement[]): ScriptDiagn
   const shown = new Map<number, DiffDiagnostic[]>();
   const result = Effect.runSync(Effect.result(toDatabaseSchema(statements)));
   if (result._tag === "Success") {
-    return { failed, shown };
+    return { failed, hasLocalFailure: false, shown };
   }
   const isExternal = external(statements);
+  let hasLocalFailure = false;
   for (const diagnostic of result.failure.diagnostics) {
     const index = diagnostic.statement;
-    if (
-      index === undefined ||
-      !preconditions.test(diagnostic.code) ||
-      isExternal(statements[index]!, diagnostic)
-    ) {
+    if (index !== undefined && isExternal(statements[index]!, diagnostic)) {
+      continue;
+    }
+    hasLocalFailure = true;
+    if (index === undefined || !preconditions.test(diagnostic.code)) {
       continue;
     }
     failed.add(index);
     shown.set(index, [...(shown.get(index) ?? []), diagnostic]);
   }
-  return { failed, shown };
+  return { failed, hasLocalFailure, shown };
 };

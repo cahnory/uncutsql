@@ -15,6 +15,7 @@ import type {
   SchemaReference,
   SchemaSymbol,
   SchemaSymbolKind,
+  SemanticSubject,
   SourceSpan,
 } from "@uncutsql/core";
 
@@ -36,7 +37,7 @@ import {
   extensionType,
 } from "./model/extensions/catalog.ts";
 import { writtenClassExtension } from "./model/extensions/indexes.ts";
-import { defaultNamespace } from "./model/identity.ts";
+import { defaultNamespace, relationIdentity } from "./model/identity.ts";
 import { rewriteReferences } from "./model/views.ts";
 import { declaredNames, scriptDiagnostics } from "./script-diagnostics.ts";
 import { keyOf, lifetimes } from "./script-lifetimes.ts";
@@ -170,6 +171,8 @@ interface Declared {
   readonly fields: Omit<SchemaDeclaration, "key" | "scope">;
   readonly key: Key;
   readonly scope?: Key;
+  /** The identity of a managed object, once its final name is known. */
+  readonly subject?: () => SemanticSubject;
 }
 
 /** A reference or occurrence before its key is known. */
@@ -261,7 +264,7 @@ const walk = (
   const reserved: SchemaDeclaration[] = [];
   const names = lifetimes(source);
 
-  const result = (parseFailure?: number) => {
+  const result = (includeSubjects: boolean, parseFailure?: number) => {
     const resolved = (uses: readonly Use[]): SchemaReference[] =>
       uses.map((use) => ({ ...use, key: use.key() }));
     const analysis = trimmed({
@@ -269,7 +272,8 @@ const walk = (
         ...declared.map((item): SchemaDeclaration => {
           const found = declaration(item, item.key());
           if (item.endedAt() === undefined) {
-            return found;
+            const subject = includeSubjects ? item.subject?.() : undefined;
+            return subject === undefined ? found : { ...found, subject };
           }
           // Without a kind, an ended lifetime is no candidate for other documents.
           const { kind: _, ...rest } = found;
@@ -289,10 +293,10 @@ const walk = (
   if (parsed._tag === "Failure") {
     const { message, offset } = parsed.failure;
     diagnostics.push({ end: Math.min(source.length, offset + 1), message, start: offset });
-    return result(offset);
+    return result(false, offset);
   }
   const statements = parsed.success.value;
-  const { failed: refused, shown } = scriptDiagnostics(statements);
+  const { failed: refused, hasLocalFailure, shown } = scriptDiagnostics(statements);
   const failed = new Set(refused);
   for (const [index, found] of shown) {
     const node = parsed.success.sourceMap[index]!;
@@ -663,7 +667,7 @@ const walk = (
     }
   };
 
-  const declareTable = (found: TableName, selection: SourceSpan) => {
+  const declareTable = (found: TableName, selection: SourceSpan, managed = true) => {
     const { born, name, table } = found;
     const text = textOf(name);
     declared.push({
@@ -678,12 +682,13 @@ const walk = (
       },
       key: names.tableKey(found, table.namespace, name),
       scope: () => keyOf(table.namespace),
+      ...(managed ? { subject: () => ({ table: relationIdentity(table.namespace, name) }) } : {}),
     });
   };
-  const declareColumn = (table: Table, statement: number, node: SourceNode) => {
+  const declareColumn = (table: Table, statement: number, node: SourceNode, managed = true) => {
     const first = identifiers(node)[0]!;
     const name = nameOf(first);
-    declareColumnName(table, statement, name, span(first));
+    declareColumnName(table, statement, name, span(first), managed);
     return name;
   };
   const declareColumnName = (
@@ -691,6 +696,7 @@ const walk = (
     statement: number,
     name: string,
     selection: SourceSpan,
+    managed = true,
   ) => {
     const lifetime = names.declare(table.columns, name, name, statement);
     declared.push({
@@ -699,6 +705,13 @@ const walk = (
       fields: { kind: "column", nameKey: name, selection, text: textOf(name) },
       key: names.columnKeyOf(table, lifetime),
       scope: names.tableScope(table),
+      ...(managed
+        ? {
+            subject: () => ({
+              column: { key: name, table: relationIdentity(table.namespace, table.name) },
+            }),
+          }
+        : {}),
     });
   };
   /** A `type`, `function` or `extension` declaration: a lifetime of `base` in `space`. */
@@ -1140,9 +1153,10 @@ const walk = (
     }
     const namespace = written ?? defaultNamespace;
     const found = names.create(namespace, symbol.name, position);
-    declareTable(found, symbol.selection);
+    const managed = outer.kind === "CreateTable";
+    declareTable(found, symbol.selection, managed);
     const addColumn = (column: SourceNode) => {
-      const name = declareColumn(found.table, position, column);
+      const name = declareColumn(found.table, position, column, managed);
       symbol.children.push({
         children: [],
         kind: "column",
@@ -1248,7 +1262,7 @@ const walk = (
       });
     }
   }
-  return result();
+  return result(!completing && !hasLocalFailure);
 };
 
 /** The server truncates names longer than this many UTF-8 bytes. */

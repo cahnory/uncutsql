@@ -1128,6 +1128,11 @@ is synchronous and total:
 - Ended lifetimes have a key suffix made from a hash of the source, and no completion `kind`.
   Constraints, indexes, views, sequences, schemas and enum labels have no declaration, so their
   renames only affect diagnostics.
+- Surviving managed table and column declarations carry the final `toDatabaseSchema` identity as
+  their `subject` ([ADR 0043, Decision 2](../../docs/adr/0043-mapper-types-in-the-editor.md#decision-2--declarations-carry-their-semantic-identity)).
+  Subjects use the same normalized names as navigation keys. Local conversion failures suppress
+  subjects. Missing dependencies that can resolve in another document allow subjects, including
+  for columns added by `ALTER TABLE`.
 - In a document that drops or renames, each view, index, sequence and index-backed constraint
   name adds a declaration with an empty selection, so that the editor's rename clash check refuses
   it. The check is not limited to the renamed lifetime.
@@ -1138,7 +1143,8 @@ is synchronous and total:
 Limits: the extension also offers the declarations of the current document's last analysis, so a
 table or column declared after the site can still be listed. Data statements have no rename sites.
 
-Tests: `tests/language-service-script.test.ts`.
+Tests are in `tests/language-service-script.test.ts`, `tests/language-service.test.ts` and
+`tests/conformance.test.ts`.
 
 ## Type-change guards
 
