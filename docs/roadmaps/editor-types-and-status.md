@@ -210,11 +210,11 @@ Status: ✅ Done. Contract version 2 carries column notes, and demo generation s
 ### ETS-11 — Documentation and release
 
 - [x] Extension README: mapper hovers, the `uncutsql.hover.mappers` and `uncutsql.sdk` settings, the status items, the version command.
-      Done: already covered in `apps/vscode/README.md`; no change.
+      Done: already covered in `apps/vscode/README.md`.
 - [x] Core and CLI development notes: the moved pipeline, `ast`, `subject`, `describe`.
-      Done: core and CLI notes, with the CLI's breaking change; dialect and mapper notes already covered.
+      Done: core and CLI notes, including the CLI's breaking change.
 - [x] Changesets for the changed packages and the extension changelog.
-      Done: `.changeset/editor-*.md` for core, CLI, sqlite, postgresql, d1, typescript, generator-kysely and the extension.
+      Done: `.changeset/editor-*.md` for each changed package and the extension.
 
 **Acceptance:** documentation covers every user-visible feature; `pnpm verify` passes; changesets name each user-visible change.
 
