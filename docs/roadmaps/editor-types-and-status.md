@@ -120,7 +120,7 @@ Decision (ETS-04-1-a): only declarations reaching the final schema carry a `subj
 - [x] `MapperSubjectDescription` and the optional `MapperPlugin.describe` in core; the dynamic plugin decoder accepts and checks it.
 - [x] `@uncutsql/typescript` implements it, reusing the type rendering its generators share: column `select`, `insert` and `update`; table row type; definitions for brands and named types; notes naming the precedence level that decided the type.
 
-Status: ✅ Done. Contract version 2 carries column notes, and demo generation still matches the checked-in output. See [Type rendering](../../libs/typescript/DEVELOPMENT.md#type-rendering).
+Status: ✅ Done — contract version 2 carries column notes; see [Type rendering](../../libs/typescript/DEVELOPMENT.md#type-rendering).
 
 **Acceptance:** TypeScript mapper tests cover a plain column, a branded key, a nullable FK, a computed column, a runtime-profile type, a `byKind` type and a qualified override, each with its expected texts and notes; an unsupported relation is described by its reason.
 
