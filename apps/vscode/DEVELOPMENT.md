@@ -68,18 +68,21 @@ Per [ADR 0025](../../docs/adr/0025-language-service-completion.md) Decisions 7 a
 
 ## UncutSQL installation
 
-`src/uncutsql.ts` defines `UncutSQL` (the `@uncutsql/cli` module type), `bundled` (the copy
-bundled with the extension) and `installationFor(directory)`, which returns the installation of a
-configuration directory (always `bundled` for now, ADR 0044, Decision 4). Every runtime UncutSQL
+`src/uncutsql.ts` defines `UncutSQL` (the `@uncutsql/cli` module type) and `installationFor(directory)`, which returns the installation of a
+configuration directory, asynchronously (ADR 0044, Decision 4). Every runtime UncutSQL
 call goes through the project's `installation`, and its Effects run with `installation.runPromise`;
 the extension composes no Effect pipeline. `src/` imports `@uncutsql/core` and `effect` for types
 only: core functions come from the CLI's re-exports, and `scripts/check-codegen-boundaries.ts`
 (`pnpm check:lint`) fails on any other import. The bundled `@uncutsql/sqlite/language-service`
 default is the one exception.
 
+### Workspace version
+
+`supportedRange` is the caret range of the bundled `@uncutsql/cli` version, read from its `package.json` at build time; `inSupportedRange` implements it without a dependency (same major, same minor for 0.x, not lower, no prerelease). `installationFor` serves the bundled copy unless `uncutsql.sdk` (workspace-folder or workspace value) equals the value recorded for that folder in `workspaceState` (`uncutsql.acceptedSdk`, written by Select Version and the prompt). The package directory is resolved against the folder, its `package.json` read, and `exports["."]` imported with `pathToFileURL`. Loads are cached by resolved directory, so folders sharing a directory share the installation. An out-of-range version or a failing import shows one warning naming both versions (or the error), is remembered per directory, and the bundled copy is used. A change of `uncutsql.sdk` runs the same reset as a configuration change. `uncutsql.selectVersion` (optional argument `"bundled" | "workspace"`) resolves the workspace version with `createRequire` from the active schema's configuration directory; the prompt (`uncutsql.sdkPrompted` flag) fires from `inspect`. **Test hook.** `refusals()` lists the warnings shown.
+
 ## Status items
 
-`src/status.ts` owns the `uncutsql.project`, `uncutsql.dialect` and `uncutsql.mappers` language status items (ADR 0044, Decisions 1 to 3). The Mappers item counts the resolved configuration's `mappers`, lists each profile's `pluginPackage` (or the specifier when it fails), and opens the configuration at the first `"mappers"` or `mappers:` text (`openMappers`; without one, at the top). The selector is `**/*.uncut.sql` plus one absolute pattern per known configuration whose `schema` is a single file not named `*.uncut.sql` or `*.down.sql`; `findConfig` in `src/extension.ts` records each configuration it finds (`known`) and a configuration change resets them. Texts follow the active editor (`show`, also called from `refreshAll`), using `inspect`, which resolves the configuration and the cached `moduleFor` load; import failures are kept in `failures` for the item's detail. The dialect version comes from the CLI's `pluginPackage`; without a configured dialect the item shows the bundled `dialect.name` and the `@uncutsql/sqlite` version imported from its `package.json` at build time (this bundles the SQLite dialect, about 100 kB). The one-time warning messages are unchanged.
+`src/status.ts` owns the `uncutsql.project`, `uncutsql.dialect`, `uncutsql.mappers` and `uncutsql.version` language status items (ADR 0044, Decisions 1 to 4). The Version item shows `bundled <version>` or `workspace <version>`, a warning when the bundled copy is in use and the workspace installs another version, and runs `uncutsql.selectVersion`. The Mappers item counts the resolved configuration's `mappers`, lists each profile's `pluginPackage` (or the specifier when it fails), and opens the configuration at the first `"mappers"` or `mappers:` text (`openMappers`; without one, at the top). The selector is `**/*.uncut.sql` plus one absolute pattern per known configuration whose `schema` is a single file not named `*.uncut.sql` or `*.down.sql`; `findConfig` in `src/extension.ts` records each configuration it finds (`known`) and a configuration change resets them. Texts follow the active editor (`show`, also called from `refreshAll`), using `inspect`, which resolves the configuration and the cached `moduleFor` load; import failures are kept in `failures` for the item's detail. The dialect version comes from the CLI's `pluginPackage`; without a configured dialect the item shows the bundled `dialect.name` and the `@uncutsql/sqlite` version imported from its `package.json` at build time (this bundles the SQLite dialect, about 100 kB). The one-time warning messages are unchanged.
 
 **Test hook.** `activate` also returns `status()`, the items' `{ text, detail, severity, command, selector }`.
 

@@ -126,11 +126,20 @@ that selects another dialect.
 
 ## Status items
 
-Next to the `SQL` language mode, schema documents show two status items: your `*.uncut.sql` files and a configuration's single `schema` file. Down files and other SQL files show none.
+Next to the `SQL` language mode, schema documents show these status items: your `*.uncut.sql` files and a configuration's single `schema` file. Down files and other SQL files show none.
 
 - **UncutSQL** shows the configuration's path, or `No configuration: SQLite defaults`. Select it to open the configuration. It shows an error when the configuration cannot be read.
 - **Dialect** shows the dialect's name and installed version, such as `postgresql 0.9.0`, or its relative path for a local dialect file. It adds `experimental` when the dialect is experimental, and select it to open the package's `package.json`. When the dialect fails to load, it shows an error with the configured name and the reason.
 - **Mappers** shows the number of mapper profiles, such as `2 mappers`. Its detail lists one line per profile with the package and version, such as `application: @uncutsql/typescript 0.7.0`, or the relative path of a local mapper file. Select it to open the configuration at its `mappers` key.
+- **Version** shows `bundled 0.8.0` or `workspace 0.8.0`: the `@uncutsql/cli` the extension uses. It shows a warning when the bundled copy is in use and the workspace installs another version. Select it to run **UncutSQL: Select Version**.
+
+## Workspace version
+
+By default the extension uses the UncutSQL it bundles. **UncutSQL: Select Version** offers the bundled version and the `@uncutsql/cli` your project installs, with their version numbers. Choosing the workspace version writes the `uncutsql.sdk` setting (the path of the `@uncutsql/cli` package directory, relative to the workspace folder) to the folder's settings; choosing the bundled version removes it. When the project installs another version, the extension offers the switch once per workspace.
+
+The workspace version runs code from your project, so `uncutsql.sdk` is used only after you choose it with the command or the prompt: a value copied from elsewhere is ignored until then.
+
+The extension supports `@uncutsql/cli` from the bundled version up to the end of its caret range (same major, and for `0.x` the same minor). Another version is refused with a warning naming both versions, and the bundled copy is used.
 
 ## Troubleshooting
 

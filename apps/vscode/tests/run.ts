@@ -10,7 +10,7 @@ import { build } from "tsdown";
 // node_modules, so bare specifiers resolve from the temporary workspace
 // without relying on type stripping in the extension host. The entry is a
 // build input, not an import: apps/vscode gains no dialect dependency.
-async function standIn(root: string, name: string, entry: string) {
+async function standIn(root: string, name: string, entry: string, version?: string) {
   const outDir = join(root, "node_modules", name);
   await build({
     config: false,
@@ -24,12 +24,17 @@ async function standIn(root: string, name: string, entry: string) {
     platform: "node",
   });
   // The version comes from the source package, so the Dialect item shows a known one.
-  const { version } = JSON.parse(
+  const source = JSON.parse(
     await readFile(join(dirname(resolve(entry)), "../package.json"), "utf8"),
   );
   await writeFile(
     join(outDir, "package.json"),
-    JSON.stringify({ exports: { ".": "./index.js" }, name, type: "module", version }),
+    JSON.stringify({
+      exports: { ".": "./index.js", "./package.json": "./package.json" },
+      name,
+      type: "module",
+      version: version ?? source.version,
+    }),
   );
 }
 
@@ -106,6 +111,20 @@ try {
     "tables.sql": table,
     "uncutsql.config.json": JSON.stringify({ schema: "tables.sql" }),
   });
+  // Workspace @uncutsql/cli installations: one in the supported range (the bundled version), one outside it.
+  const cliEntry = "../../libs/cli/src/api.ts";
+  const cliVersion = JSON.parse(await readFile("../../libs/cli/package.json", "utf8")).version;
+  const outOfRange = `${Number(cliVersion.split(".")[0]) + 1}.0.0`;
+  for (const [name, version] of [
+    ["workspace-cli", cliVersion],
+    ["outdated-cli", outOfRange],
+  ]) {
+    await folder(name, {
+      "uncutsql.config.json": JSON.stringify({ dialect: "@uncutsql/sqlite" }),
+      "users.uncut.sql": table,
+    });
+    await standIn(join(directory, name), "@uncutsql/cli", cliEntry, version);
+  }
   const workspace = join(directory, "uncutsql.code-workspace");
   await writeFile(
     workspace,
@@ -122,6 +141,8 @@ try {
         "no-service",
         "standalone-down",
         "single-file",
+        "workspace-cli",
+        "outdated-cli",
       ].map((path) => ({ path })),
     }),
   );
@@ -168,7 +189,8 @@ try {
   console.log(
     "VS Code verified navigation, hover, Outline, project diagnostics, rename and completion in the sqlite," +
       " postgresql, loose, relative and no-service folders, and script semantics in the sqlite-script and" +
-      " postgresql-script folders, and the mapping of the codegen and broken-mapper folders.",
+      " postgresql-script folders, and the mapping of the codegen and broken-mapper folders, and the Version item with the workspace" +
+      " installations of the workspace-cli and outdated-cli folders.",
   );
   console.log(`Dynamic load of the @uncutsql/sqlite stand-in: ${report.loadMs.toFixed(1)} ms.`);
 } finally {

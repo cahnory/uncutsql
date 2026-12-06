@@ -24,7 +24,13 @@ import { createMapping } from "./mapping.ts";
 import type { MapperProblem } from "./mapping.ts";
 import { createStatus } from "./status.ts";
 import type { Inspection } from "./status.ts";
-import { installationFor } from "./uncutsql.ts";
+import {
+  configure,
+  installationFor,
+  offerWorkspaceVersion,
+  selectVersion,
+  shownRefusals,
+} from "./uncutsql.ts";
 import type { UncutSQL } from "./uncutsql.ts";
 
 const selector: vscode.DocumentSelector = { language: "sql", scheme: "file" };
@@ -105,7 +111,7 @@ async function projectFor(doc: vscode.TextDocument): Promise<Project | undefined
   const fallback = path.endsWith(".uncut.sql") ? path : undefined;
   const loose = fallback
     ? {
-        installation: installationFor(dirname(path)),
+        installation: await installationFor(dirname(path)),
         path: fallback,
         service: defaultService,
       }
@@ -129,7 +135,7 @@ async function projectFor(doc: vscode.TextDocument): Promise<Project | undefined
   if (!schema) {
     return undefined;
   }
-  const installation = installationFor(config.directory);
+  const installation = await installationFor(config.directory);
   const service = config.dialect
     ? await serviceFor(installation, { config: config.config, dialect: config.dialect })
     : defaultService;
@@ -143,7 +149,7 @@ async function findConfig(doc: vscode.TextDocument): Promise<ResolvedConfig | un
     return undefined;
   }
   for (let directory = dirname(doc.uri.fsPath); ; directory = dirname(directory)) {
-    const installation = installationFor(directory);
+    const installation = await installationFor(directory);
     const config = await installation.runPromise(installation.resolveConfig({}, directory));
     if (config.configured) {
       await status?.known(config);
@@ -159,11 +165,14 @@ async function findConfig(doc: vscode.TextDocument): Promise<ResolvedConfig | un
 async function inspect(doc: vscode.TextDocument): Promise<Inspection> {
   try {
     const config = await findConfig(doc);
+    if (config) {
+      void offerWorkspaceVersion(config.directory);
+    }
     if (!config?.dialect) {
       return { config, failure: undefined, module: undefined };
     }
     const settings = { config: config.config, dialect: config.dialect };
-    const module = await moduleFor(installationFor(config.directory), settings);
+    const module = await moduleFor(await installationFor(config.directory), settings);
     const key = config.dialect.directory + "\0" + config.dialect.specifier;
     return { config, failure: failures.get(key), module };
   } catch (error) {
@@ -626,6 +635,7 @@ export function activate(context: vscode.ExtensionContext) {
     mapperDiagnostics.clear();
     index.clear();
   };
+  configure(context, reload);
   const configs = vscode.workspace.createFileSystemWatcher(
     "**/{package.json,.uncutsqlrc.json,uncutsql.config.*}",
   );
@@ -635,6 +645,20 @@ export function activate(context: vscode.ExtensionContext) {
     items,
     { dispose: () => (status = undefined) },
     vscode.window.onDidChangeActiveTextEditor(showStatus),
+    vscode.workspace.onDidChangeConfiguration((event) => {
+      if (event.affectsConfiguration("uncutsql.sdk")) {
+        reload();
+        refreshAll();
+      }
+    }),
+    vscode.commands.registerCommand(
+      "uncutsql.selectVersion",
+      async (choice?: "bundled" | "workspace") => {
+        const doc = vscode.window.activeTextEditor?.document;
+        const config = doc && matches(doc) ? await findConfig(doc) : undefined;
+        await selectVersion(config?.directory ?? (doc && dirname(doc.uri.fsPath)), choice);
+      },
+    ),
     mapperDiagnostics,
     index,
     mapping,
@@ -831,6 +855,8 @@ export function activate(context: vscode.ExtensionContext) {
         }
       );
     },
+    /** The refusal messages of out-of-range or failing workspace installations. */
+    refusals: shownRefusals,
     /** The Project and Dialect items as the user would see them, with their selectors. */
     status: () => items.snapshot(),
   };

@@ -1,5 +1,5 @@
 import { stat } from "node:fs/promises";
-import { basename } from "node:path";
+import { basename, dirname } from "node:path";
 
 import * as vscode from "vscode";
 
@@ -8,7 +8,7 @@ import { dialect as bundledDialect } from "@uncutsql/sqlite";
 // Read at build time: the bundled dialect's version is the one the extension ships.
 import bundledPackage from "@uncutsql/sqlite/package.json" with { type: "json" };
 
-import { installationFor } from "./uncutsql.ts";
+import { installationFor, versionOf } from "./uncutsql.ts";
 
 /** What the extension knows about the project of a schema document (ADR 0044, Decision 3). */
 export type Inspection =
@@ -28,7 +28,7 @@ interface ItemSnapshot {
     | undefined;
   readonly detail: string | undefined;
   readonly selector: readonly { language: string; pattern: string; scheme: string }[];
-  readonly severity: "error" | "information";
+  readonly severity: "error" | "information" | "warning";
   readonly text: string;
 }
 
@@ -47,9 +47,11 @@ export function createStatus(
   const project = vscode.languages.createLanguageStatusItem("uncutsql.project", [uncutSelector]);
   const dialect = vscode.languages.createLanguageStatusItem("uncutsql.dialect", [uncutSelector]);
   const mappers = vscode.languages.createLanguageStatusItem("uncutsql.mappers", [uncutSelector]);
+  const version = vscode.languages.createLanguageStatusItem("uncutsql.version", [uncutSelector]);
   project.name = "UncutSQL project";
   dialect.name = "UncutSQL dialect";
   mappers.name = "UncutSQL mappers";
+  version.name = "UncutSQL version";
   const files = new Set<string>();
   let request = 0;
 
@@ -61,6 +63,7 @@ export function createStatus(
     project.selector = selector;
     dialect.selector = selector;
     mappers.selector = selector;
+    version.selector = selector;
   };
 
   /** Records a configuration found for a document: its single-file schema becomes a match. */
@@ -122,7 +125,7 @@ export function createStatus(
       dialect.severity = vscode.LanguageStatusSeverity.Error;
       return;
     }
-    const installation = installationFor(found.config!.directory);
+    const installation = await installationFor(found.config!.directory);
     const where = await installation
       .runPromise(installation.pluginPackage(selection))
       .catch(() => undefined);
@@ -144,7 +147,7 @@ export function createStatus(
   /** `<profile>: <package> <version>`, `<profile>: <path>`, or `<profile>: <specifier>` on failure. */
   async function showMappers(found: Inspection) {
     const profiles = "config" in found && found.config ? Object.entries(found.config.mappers) : [];
-    const installation = installationFor(
+    const installation = await installationFor(
       "config" in found && found.config ? found.config.directory : "",
     );
     // Everything is read before anything is assigned, so the item never shows a half-updated state.
@@ -167,6 +170,21 @@ export function createStatus(
     mappers.text = profiles.length === 1 ? "1 mapper" : `${profiles.length} mappers`;
     mappers.detail = detail;
     mappers.command = command;
+  }
+
+  /** `bundled <version>` or `workspace <version>`; a warning when the workspace installs another version. */
+  async function showVersion(found: Inspection, doc: vscode.TextDocument) {
+    const directory =
+      "config" in found && found.config ? found.config.directory : dirname(doc.uri.fsPath);
+    const info = await versionOf(directory);
+    version.text = `${info.kind} ${info.version}`;
+    version.severity = info.mismatch
+      ? vscode.LanguageStatusSeverity.Warning
+      : vscode.LanguageStatusSeverity.Information;
+    version.detail = info.mismatch
+      ? `The workspace installs @uncutsql/cli ${info.mismatch}; the bundled copy is in use`
+      : "";
+    version.command = { command: "uncutsql.selectVersion", title: "Select Version" };
   }
 
   /** Opens the configuration with the selection on its `mappers` key, or at the top without one. */
@@ -202,6 +220,7 @@ export function createStatus(
       showProject(found);
       await showDialect(found);
       await showMappers(found);
+      await showVersion(found, doc);
     } catch (error) {
       console.error(error);
     }
@@ -214,7 +233,12 @@ export function createStatus(
     },
     detail: item.detail,
     selector: item.selector as ItemSnapshot["selector"],
-    severity: item.severity === vscode.LanguageStatusSeverity.Error ? "error" : "information",
+    severity:
+      item.severity === vscode.LanguageStatusSeverity.Error
+        ? "error"
+        : item.severity === vscode.LanguageStatusSeverity.Warning
+          ? "warning"
+          : "information",
     text: item.text,
   });
 
@@ -223,6 +247,7 @@ export function createStatus(
       project.dispose();
       dialect.dispose();
       mappers.dispose();
+      version.dispose();
     },
     known,
     /** Forgets the known configurations; they are found again as documents are inspected. */
@@ -235,6 +260,7 @@ export function createStatus(
       dialect: snapshot(dialect),
       mappers: snapshot(mappers),
       project: snapshot(project),
+      version: snapshot(version),
     }),
   };
 }

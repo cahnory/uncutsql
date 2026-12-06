@@ -437,6 +437,7 @@ async function checks(workspaceRoot) {
   await brokenMapperFolder();
   await statusItems(workspaceRoot);
   await mappersItem(workspaceRoot);
+  await versionItem(workspaceRoot);
   await hasOutline("loose");
   await hasOutline("relative");
   await inactive();
@@ -1643,4 +1644,85 @@ async function mappersItem(workspaceRoot) {
   );
   assert.equal(loose.items.mappers.detail, "");
   assert.equal(loose.items.mappers.command, undefined);
+}
+
+/** The Version item and the Select Version command, with an in-range and an out-of-range workspace cli. */
+async function versionItem(workspaceRoot) {
+  const api = await vscode.extensions.getExtension("uncutsql.uncutsql-vscode").activate();
+  const sqliteVersion = await standInVersion(workspaceRoot, "@uncutsql/sqlite");
+  const settingOf = (name) => vscode.workspace.getConfiguration("uncutsql", folder(name));
+  const setSdk = (name, value) =>
+    settingOf(name).update("sdk", value, vscode.ConfigurationTarget.WorkspaceFolder);
+
+  const good = vscode.Uri.joinPath(folder("workspace-cli"), "users.uncut.sql");
+  const version = await standInVersion(folder("workspace-cli"), "@uncutsql/cli");
+  const bundled = await statusOf(
+    good,
+    (found) => found.version.text.startsWith("bundled "),
+    "Timed out waiting for the Version item of workspace-cli",
+  );
+  const bundledText = bundled.items.version.text;
+  assert.equal(bundled.items.version.severity, "information", "same version: no warning");
+  assert.equal(bundled.items.version.command.command, "uncutsql.selectVersion");
+
+  // A setting that was never accepted is not honored.
+  await setSdk("workspace-cli", "node_modules/@uncutsql/cli");
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  assert.equal(api.status().version.text, bundledText);
+  assert.deepEqual(api.refusals(), []);
+
+  // Choosing the workspace version accepts it; features keep working through it.
+  await vscode.commands.executeCommand("uncutsql.selectVersion", "workspace");
+  const { items } = await statusOf(
+    good,
+    (found) => found.version.text === `workspace ${version}`,
+    "Timed out waiting for the workspace Version item",
+  );
+  assert.equal(items.version.severity, "information");
+  await waitFor(
+    () => api.status().dialect.text,
+    (text) => text === `sqlite ${sqliteVersion}`,
+    "Timed out waiting for the Dialect item through the workspace installation",
+  );
+  const outline = await symbols(good);
+  assert.ok(
+    outline.some((symbol) => symbol.name === "users"),
+    "Outline through the workspace installation",
+  );
+
+  // Back to the bundled copy: the setting is removed.
+  await vscode.commands.executeCommand("uncutsql.selectVersion", "bundled");
+  await waitFor(
+    () => api.status().version.text,
+    (text) => text === bundledText,
+    "Timed out waiting for the bundled Version item",
+  );
+  assert.equal(settingOf("workspace-cli").inspect("sdk").workspaceFolderValue, undefined);
+
+  // An out-of-range installation is refused with both versions named; the bundled copy serves.
+  const old = vscode.Uri.joinPath(folder("outdated-cli"), "users.uncut.sql");
+  const outdatedVersion = await standInVersion(folder("outdated-cli"), "@uncutsql/cli");
+  const outdated = await statusOf(
+    old,
+    (found) => found.version.severity === "warning",
+    "Timed out waiting for the mismatch warning of outdated-cli",
+  );
+  assert.equal(outdated.items.version.text, bundledText);
+  assert.ok(outdated.items.version.detail.includes(outdatedVersion));
+  await vscode.commands.executeCommand("uncutsql.selectVersion", "workspace");
+  const refusals = await waitFor(
+    () => api.refusals(),
+    (found) => found.length > 0,
+    "Timed out waiting for the refusal of the out-of-range installation",
+  );
+  assert.equal(refusals.length, 1);
+  assert.ok(refusals[0].includes(outdatedVersion), refusals[0]);
+  assert.ok(refusals[0].includes(version), refusals[0]);
+  assert.equal(api.status().version.text, bundledText);
+  const fallback = await symbols(old);
+  assert.ok(
+    fallback.some((symbol) => symbol.name === "users"),
+    "Outline through the bundled copy",
+  );
+  await vscode.commands.executeCommand("uncutsql.selectVersion", "bundled");
 }

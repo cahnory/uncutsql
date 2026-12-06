@@ -35,7 +35,7 @@ It covers SQLite (with D1 through the shared SQLite paths) and PostgreSQL, and t
 | ETS-07 | VS Code                    | ETS-04, ETS-05, ETS-06 | Mapper hovers and problems       | Medium          | ✅ Done |
 | ETS-08 | VS Code / CLI              | ETS-01                 | Project and dialect status items | Low–medium      | ✅ Done |
 | ETS-09 | VS Code                    | ETS-06, ETS-08         | Mappers status item              | Low             | ✅ Done |
-| ETS-10 | VS Code / CLI              | ETS-08                 | Workspace UncutSQL version       | Medium          | ⬜ Todo |
+| ETS-10 | VS Code / CLI              | ETS-08                 | Workspace UncutSQL version       | Medium          | ✅ Done |
 | ETS-11 | All                        | ETS-07, ETS-09, ETS-10 | Documentation and release        | Low             | ⬜ Todo |
 
 ```mermaid
@@ -195,10 +195,11 @@ Status: ✅ Done. Contract version 2 carries column notes, and demo generation s
 
 - [x] The extension calls UncutSQL only through `@uncutsql/cli`'s public API; runtime imports from `@uncutsql/core` in `apps/vscode/src` go through CLI re-exports.
       Done: each project carries an `installation` (`src/uncutsql.ts`), the CLI re-exports the core helpers and `runPromise`, `check:lint` enforces the import rule; see [apps/vscode/DEVELOPMENT.md](../../apps/vscode/DEVELOPMENT.md#uncutsql-installation).
-- [ ] The extension declares its supported `@uncutsql/cli` version range.
-- [ ] Read the `uncutsql.sdk` workspace setting once accepted. Run _UncutSQL: Select Version_ from the Version item and prompt once when the workspace installs another version.
-- [ ] Installations cached by resolved path; an out-of-range version refused with both versions named, falling back to the bundled copy.
-- [ ] The Version item shows `bundled` or `workspace` with the version, and the mismatch warning when the bundled copy is in use.
+- [x] The extension declares its supported `@uncutsql/cli` version range.
+      Done: `supportedRange` in `src/uncutsql.ts`, the bundled version's caret range.
+- [x] Read the `uncutsql.sdk` workspace setting once accepted. Run _UncutSQL: Select Version_ from the Version item and prompt once when the workspace installs another version.
+- [x] Installations cached by resolved path; an out-of-range version refused with both versions named, falling back to the bundled copy.
+- [x] The Version item shows `bundled` or `workspace` with the version, and the mismatch warning when the bundled copy is in use.
 
 **Acceptance:** extension-host tests cover the Version item's command, text and mismatch warning when switching between the bundled and workspace installations, and refusal of an out-of-range installation.
 
