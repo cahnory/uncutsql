@@ -520,10 +520,8 @@ test("describes a branded primary key, nullable foreign key and table row", () =
     })),
   } satisfies SemanticDatabaseSchema;
   const options = { runtime: "bigint" } as const;
-  const definitions = [
-    'import type { Brand } from "@uncutsql/typescript";',
-    'export type AccountID = Brand<bigint, "[\\"column\\",null,null,null,\\"account\\",\\"id\\"]">;',
-  ];
+  // Hovers name the brand as a reader would and print no Brand import or `export`.
+  const definitions = ['type AccountID = Brand<bigint, "account.id">;'];
   assert.deepEqual(
     describeColumn(input, { key: "id", table: { name: "account" } }, options),
     columnDescription("AccountID", "AccountID | undefined", "AccountID", definitions, [

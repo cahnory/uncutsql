@@ -142,6 +142,66 @@ const printer = ts.createPrinter({ newLine: ts.NewLineKind.LineFeed });
 const sourceFile = ts.createSourceFile("hover.ts", "", ts.ScriptTarget.Latest);
 const print = (node: ts.Node) => printer.printNode(ts.EmitHint.Unspecified, node, sourceFile);
 
+/**
+ * A brand identity as a reader names it: `public.accounts.id` for a column brand, the key for an
+ * explicit one, after `<namespace>:` when there is one. Hovers show it instead of the encoded
+ * identity, which only generated code needs to compare (ADR 0043, Decision 1).
+ */
+const readableBrandIdentity = (identity: string): string => {
+  let parts: unknown;
+  try {
+    parts = JSON.parse(identity);
+  } catch {
+    return identity;
+  }
+  if (!Array.isArray(parts) || (parts[0] !== "column" && parts[0] !== "explicit")) {
+    return identity;
+  }
+  const [, namespace, ...path] = parts as [string, string | null, ...(string | number | null)[]];
+  const name = path.filter((part) => part !== null).join(".");
+  return namespace === null ? name : `${namespace}:${name}`;
+};
+
+/** The value with every brand identity made readable, for a hover. */
+const readableBrands = <Value extends TypeScriptValueType>(value: Value): Value => {
+  // Only brand nodes change; every other node keeps its kind, so the result has the input's type.
+  const rewrite = (value: TypeScriptValueType): unknown => {
+    switch (value.kind) {
+      case "array":
+        return { ...value, element: rewrite(value.element) };
+      case "brand":
+        return {
+          ...value,
+          base: rewrite(value.base),
+          identity: readableBrandIdentity(value.identity),
+        };
+      case "object":
+        return {
+          ...value,
+          properties: value.properties.map((property) => ({
+            ...property,
+            value: rewrite(property.value),
+          })),
+        };
+      case "union":
+        return { ...value, members: value.members.map(rewrite) };
+      default:
+        return value;
+    }
+  };
+  return rewrite(value) as Value;
+};
+
+/** A declaration for a hover, which is not a module: no `export`. */
+const hoverDeclaration = (declaration: ts.TypeAliasDeclaration) =>
+  factory.updateTypeAliasDeclaration(
+    declaration,
+    undefined,
+    declaration.name,
+    declaration.typeParameters,
+    declaration.type,
+  );
+
 const renderDescriptionValues = (
   schema: TypeScriptApplicationSchema,
   values: readonly TypeScriptValueType[],
@@ -174,11 +234,22 @@ const renderDescriptionValues = (
   };
   values.forEach(visit);
   const rendered = renderValueTypes(
-    schema.namedTypes.filter(({ id }) => used.has(id)),
-    values,
+    schema.namedTypes
+      .filter(({ id }) => used.has(id))
+      .map((named) => ({ ...named, value: readableBrands(named.value) })),
+    values.map(readableBrands),
   );
   return {
-    definitions: [...rendered.imports, ...rendered.namedTypes].map(print),
+    // The Brand helper's import says nothing a reader needs; a configured type's import says where it comes from.
+    definitions: [
+      ...rendered.imports
+        .filter(
+          ({ moduleSpecifier }) =>
+            !ts.isStringLiteral(moduleSpecifier) || moduleSpecifier.text !== "@uncutsql/typescript",
+        )
+        .map(print),
+      ...rendered.namedTypes.map((declaration) => print(hoverDeclaration(declaration))),
+    ],
     values: rendered.values,
   };
 };

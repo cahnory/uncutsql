@@ -7,7 +7,7 @@ const escapeMarkdown = (text: string) => text.replace(/[\\`*_{}[\]()#+\-.!<>|~&]
 
 /**
  * Appends one section per description to a hover: a separator, a header naming the
- * profiles and the language, the labelled types and definitions in a code block, then
+ * profiles and the language, the labelled types then the definitions in a code block, then
  * the notes. The extension never reads a mapper's output; it only lays out what the
  * mapper described (ADR 0043, Decision 4).
  */
@@ -21,9 +21,13 @@ export function appendDescriptions(
       escapeMarkdown(`${profiles.join(", ")} (${description.language})${stale ? " (stale)" : ""}`),
     );
     markdown.appendMarkdown("**");
+    const types = description.types.map(({ label, text }) => `${label}: ${text}`);
+    const definitions = description.definitions ?? [];
+    // A blank line between the labelled types and the declarations they use.
     const lines = [
-      ...description.types.map(({ label, text }) => `${label}: ${text}`),
-      ...(description.definitions ?? []),
+      ...types,
+      ...(types.length > 0 && definitions.length > 0 ? [""] : []),
+      ...definitions,
     ];
     if (lines.length > 0) {
       markdown.appendMarkdown("\n");

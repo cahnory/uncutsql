@@ -506,6 +506,14 @@ async function mapperHovers() {
   );
   assert.ok(section(idText, "plain (typescript)").includes("select: number"), idText);
   assert.ok(!section(idText, "application (typescript)").includes("select: number"), idText);
+  // The brand reads as the column it names, after a blank line, with no import or export.
+  const application = section(idText, "application (typescript)");
+  assert.match(
+    application,
+    /update: [^\n]*\n\ntype \w+ = Brand<number, "main\.accounts\.id">;/,
+    idText,
+  );
+  assert.ok(!/\b(import|export)\b/.test(application), idText);
   // The same description for both profiles is one section.
   const email = accounts.getText().indexOf("email TEXT");
   const emailText = await hoverShowing(accounts, email, ["application, plain (typescript)"]);
