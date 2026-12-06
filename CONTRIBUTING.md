@@ -11,23 +11,24 @@ may accept an older Node.js (their `engines.node`); CI checks them on the lowest
 
 ```sh
 pnpm install
-pnpm check        # format, lint, tests and type checks, in parallel
+pnpm verify       # pnpm check, then pnpm test
 ```
 
 No build step is needed for development: workspace packages export their TypeScript sources,
 which Node runs directly. `pnpm build` builds every library with tsdown (ESM, CommonJS and
 declarations in each `dist/`), in dependency order.
 
-| Command                                | Purpose                                                        |
-| -------------------------------------- | -------------------------------------------------------------- |
-| `pnpm check`                           | Everything CI runs.                                            |
-| `pnpm test`                            | Runtime tests of every package.                                |
-| `pnpm check:types`                     | Workspace type checks, including compile-only inference tests. |
-| `pnpm --filter @uncutsql/sqlite check` | Check one package.                                             |
-| `pnpm fix:lint && pnpm fix:format`     | Apply lint fixes, then format.                                 |
-| `pnpm cli --help`                      | Run the CLI from source, in the current directory.             |
-| `pnpm demo:cli …`                      | Run the CLI from `apps/demo`, with its configuration.          |
-| `pnpm build`                           | Build the publishable packages.                                |
+| Command                                 | Purpose                                                        |
+| --------------------------------------- | -------------------------------------------------------------- |
+| `pnpm verify`                           | Everything CI runs: `pnpm check`, then `pnpm test`.            |
+| `pnpm check`                            | Static checks: dead code, format, lint and types, in parallel. |
+| `pnpm test`                             | Runtime tests of every package, native ones included.          |
+| `pnpm check:types`                      | Workspace type checks, including compile-only inference tests. |
+| `pnpm --filter @uncutsql/sqlite verify` | Type-check and test one package.                               |
+| `pnpm fix`                              | Drop unused exports, then apply lint fixes and format.         |
+| `pnpm cli --help`                       | Run the CLI from source, in the current directory.             |
+| `pnpm demo:cli …`                       | Run the CLI from `apps/demo`, with its configuration.          |
+| `pnpm build`                            | Build the publishable packages.                                |
 
 ### Native database tests
 

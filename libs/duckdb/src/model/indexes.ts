@@ -19,7 +19,7 @@ import { foldKey } from "./names.ts";
  * The model of a term: `{ column }` with the folded name, or `{ expression }` with its semantic
  * value. `(name)` is a column term, since DuckDB stores it as the bare column.
  */
-export const termModel = (term: IndexTerm): SchemaValue => {
+const termModel = (term: IndexTerm): SchemaValue => {
   if ("column" in term) {
     return { column: foldKey(term.column) };
   }

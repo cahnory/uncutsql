@@ -61,7 +61,7 @@ const columns: readonly (readonly [string, string])[] = [
 ];
 
 /** The canonical model of an empty database: `main` only. */
-export const emptySchema: DatabaseSchema = {
+const emptySchema: DatabaseSchema = {
   namespaces: [
     { identity: { name: "main" }, name: "main", options: { "duckdb:predefined": true } },
   ],
@@ -69,7 +69,7 @@ export const emptySchema: DatabaseSchema = {
 };
 
 /** The catalog fingerprint of an empty database. */
-export const emptyFingerprint: CatalogFingerprint = {
+const emptyFingerprint: CatalogFingerprint = {
   columns: [],
   constraints: [],
   indexes: [],

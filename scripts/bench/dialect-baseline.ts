@@ -8,12 +8,12 @@ import { relative, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { parseArgs } from "node:util";
 
+import { Effect } from "effect";
+
 // libs/postgresql resolves the same `effect` copy as libs/sqlite.
 import { dialect as postgresql } from "../../libs/postgresql/src/index.ts";
 import type { Statement as PostgresqlStatement } from "../../libs/postgresql/src/index.ts";
 import { languageService as postgresqlService } from "../../libs/postgresql/src/language-service.ts";
-// The workspace root does not depend on `effect`; reuse the exact copy the SQLite package resolves.
-import { Effect } from "../../libs/sqlite/node_modules/effect/dist/index.js";
 import { schema, toDatabaseSchema } from "../../libs/sqlite/src/index.ts";
 import type { Statement } from "../../libs/sqlite/src/index.ts";
 import { languageService } from "../../libs/sqlite/src/language-service.ts";

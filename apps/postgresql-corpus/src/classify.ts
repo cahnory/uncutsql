@@ -38,7 +38,7 @@ export const unsupportedForm = (message: string): string | undefined => {
  * Significant tokens of a statement: words upper-cased, quoted identifiers as `"…"`, strings
  * as `'…'`, dollar-quoted bodies as `$…$`, and other characters one by one. Comments are skipped.
  */
-export const tokens = (text: string): string[] => {
+const tokens = (text: string): string[] => {
   const result: string[] = [];
   const pattern =
     /\s+|--[^\n]*|\/\*[\s\S]*?\*\/|[Ee]?'(?:[^']|'')*'?|"(?:[^"]|"")*"?|(\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$)[\s\S]*?(?:\1|$)|[A-Za-z_][A-Za-z0-9_$]*|\d+(?:\.\d+)?|./g;

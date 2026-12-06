@@ -6,8 +6,8 @@ import { keywordChoice } from "../../operators/keyword-choice.ts";
 import type { InfixForm } from "./members.ts";
 import type { ExpressionAt, NullTestExpression } from "./types.ts";
 
-export const nullTestPrecedence = 40;
-export const nullTestOperator = transform(keywordChoice(["ISNULL", "NOTNULL", "NOT NULL"]), {
+const nullTestPrecedence = 40;
+const nullTestOperator = transform(keywordChoice(["ISNULL", "NOTNULL", "NOT NULL"]), {
   decode: (value): NullTestExpression["operator"] => (value === "NOT NULL" ? "NOTNULL" : value),
   encode: (value: NullTestExpression["operator"]) => value,
 });

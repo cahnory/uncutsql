@@ -13,7 +13,7 @@ import type { InfixForm } from "./members.ts";
 import type { ExpressionAt, InExpression, InQueryExpression, InTableExpression } from "./types.ts";
 
 export const inPrecedence = 40;
-export const inOperator = keywordChoice(["NOT IN", "IN"]);
+const inOperator = keywordChoice(["NOT IN", "IN"]);
 
 /**
  * IN over a value list, a subquery, or a table or table-valued function. The

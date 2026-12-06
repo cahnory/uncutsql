@@ -20,16 +20,16 @@ export interface TriggerRules<Self extends ExpressionNode = Expression> {
 }
 
 /** The conflict resolution of an INSERT or UPDATE trigger action. */
-export type TriggerConflict = "ROLLBACK" | "ABORT" | "FAIL" | "IGNORE" | "REPLACE";
+type TriggerConflict = "ROLLBACK" | "ABORT" | "FAIL" | "IGNORE" | "REPLACE";
 
 /** A SELECT statement of a trigger body. */
-export interface TriggerSelect<Self extends ExpressionNode = Expression> {
+interface TriggerSelect<Self extends ExpressionNode = Expression> {
   readonly _tag: "TriggerSelect";
   readonly value: Query<Self>;
 }
 
 /** An INSERT statement of a trigger body. */
-export interface TriggerInsert<Self extends ExpressionNode = Expression> {
+interface TriggerInsert<Self extends ExpressionNode = Expression> {
   readonly _tag: "TriggerInsert";
   readonly value: {
     readonly columns: readonly string[] | undefined;
@@ -40,7 +40,7 @@ export interface TriggerInsert<Self extends ExpressionNode = Expression> {
 }
 
 /** An UPDATE statement of a trigger body. */
-export interface TriggerUpdate<Self extends ExpressionNode = Expression> {
+interface TriggerUpdate<Self extends ExpressionNode = Expression> {
   readonly _tag: "TriggerUpdate";
   readonly value: {
     readonly assignments: readonly { readonly column: string; readonly value: Self }[];
@@ -51,7 +51,7 @@ export interface TriggerUpdate<Self extends ExpressionNode = Expression> {
 }
 
 /** A DELETE statement of a trigger body. */
-export interface TriggerDelete<Self extends ExpressionNode = Expression> {
+interface TriggerDelete<Self extends ExpressionNode = Expression> {
   readonly _tag: "TriggerDelete";
   readonly value: {
     readonly table: string;

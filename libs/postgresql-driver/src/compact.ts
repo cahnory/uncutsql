@@ -191,21 +191,21 @@ export const renderBaseline = (
     return `${script}\n`;
   });
 
-export interface TableData {
+interface TableData {
   /** The digest of the rows' text forms in `C` order; null for an empty table. */
   readonly digest: string | null;
   readonly name: string;
   readonly rows: string;
 }
 
-export interface SequenceData {
+interface SequenceData {
   readonly isCalled: boolean;
   readonly lastValue: string;
   /** `schema.table.column` for an identity sequence, whose own name follows the table's history. */
   readonly name: string;
 }
 
-export interface MaterializedViewData {
+interface MaterializedViewData {
   readonly name: string;
   readonly populated: boolean;
 }

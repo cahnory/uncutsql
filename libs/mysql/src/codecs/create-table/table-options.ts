@@ -35,7 +35,7 @@ const optionValue =
     });
 
 /** `[DEFAULT] {CHARACTER SET | CHARSET} [=] charset`. Shared with CREATE DATABASE. */
-export const characterSetOption = (syntax: MysqlSyntax): Codec<CharacterSetOption> => {
+const characterSetOption = (syntax: MysqlSyntax): Codec<CharacterSetOption> => {
   const { keyword, optionName, phrase } = syntax;
   return member(
     "CHARACTER SET",
@@ -52,7 +52,7 @@ export const characterSetOption = (syntax: MysqlSyntax): Codec<CharacterSetOptio
 };
 
 /** `[DEFAULT] COLLATE [=] collation`. Shared with CREATE DATABASE. */
-export const collateOption = (syntax: MysqlSyntax): Codec<CollateOption> => {
+const collateOption = (syntax: MysqlSyntax): Codec<CollateOption> => {
   const { keyword, optionName, phrase } = syntax;
   return member(
     "COLLATE",

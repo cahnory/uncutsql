@@ -19,7 +19,7 @@ import { relationIdentity, relationLabel } from "./identity.ts";
  */
 
 /** The view option keys this family writes (ADR 0021 Decision 4). */
-export const viewOptionKeys = Object.freeze({
+const viewOptionKeys = Object.freeze({
   checkOption: "mysql:checkOption",
   sqlSecurity: "mysql:sqlSecurity",
 });

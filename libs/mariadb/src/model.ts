@@ -25,7 +25,7 @@ import { mariadbCharsets } from "./charsets.ts";
  * The names a table's `CHECK` and `FOREIGN KEY` constraints claim. A foreign key's name is its
  * constraint name, else its `index_name` (P13), so two `FOREIGN KEY fx` collide.
  */
-export const constraintNames = (table: DatabaseTable): readonly string[] =>
+const constraintNames = (table: DatabaseTable): readonly string[] =>
   [...table.constraints, ...table.columns.flatMap((column) => column.constraints)].flatMap(
     (item) => {
       const name =
@@ -49,7 +49,7 @@ export const mariadbConstraintNameScope: ConstraintNameScope = Object.freeze({
 export const mariadbUsableKeyPart: UsableKeyPart = (term) => term.length === undefined;
 
 /** InnoDB's longest BTREE key, in bytes; a longer unique key is stored as HASH. */
-export const maxBtreeKeyBytes = 3072;
+const maxBtreeKeyBytes = 3072;
 
 /** The most bytes a character takes in each charset of the subset. */
 const charsetBytes: Readonly<Record<string, number>> = Object.freeze({
@@ -118,7 +118,7 @@ const partBytes = (
  * × the charset's most bytes, binary lengths, integer sizes) exceed 3072. A key whose bytes cannot
  * be told (an unresolved charset, a decimal or temporal part) is implied only by the first rule.
  */
-export const mariadbImpliedIndexType: ImpliedIndexType = (index, column) => {
+const mariadbImpliedIndexType: ImpliedIndexType = (index, column) => {
   if (!index.unique) {
     return undefined;
   }
@@ -142,7 +142,7 @@ export const mariadbImpliedIndexType: ImpliedIndexType = (index, column) => {
 export const mariadbRenameRule: RenameRule = (name) => name;
 
 /** `CONSTRAINT_<n>`: a table-level `CHECK` that declares no name. */
-export const checkName = (n: number): string => `CONSTRAINT_${n}`;
+const checkName = (n: number): string => `CONSTRAINT_${n}`;
 
 /** A column's `CHECK` takes its name; a table's, the lowest free `CONSTRAINT_<n>`. */
 const derivedCheck = ({ column, taken }: Pick<DerivedNameContext, "column" | "taken">): string => {
@@ -183,7 +183,7 @@ export const mariadbDerivedNames: DerivedNames = Object.freeze({
  * statement drops being free again; a foreign key its `index_name`, else the number after the
  * highest numeric foreign-key name of the table, those the statement drops included.
  */
-export const mariadbAddedNames: AddedNames = Object.freeze({
+const mariadbAddedNames: AddedNames = Object.freeze({
   check: derivedCheck,
   foreignKey: ({ constraint, dropped, previous }: AddedNameContext) => {
     const index = constraint.properties["index"];

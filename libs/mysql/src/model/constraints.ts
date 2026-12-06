@@ -80,7 +80,7 @@ export const sortColumnConstraints = (items: readonly Constraint[]): readonly Co
   items.toSorted((a, b) => columnOrder.indexOf(a.kind) - columnOrder.indexOf(b.kind));
 
 /** The model of a key part: `{ column, length?, order? }` or `{ expression, order? }`. */
-export const keyPartModel = (part: KeyPart): SchemaValue => {
+const keyPartModel = (part: KeyPart): SchemaValue => {
   const order = part.order === "DESC" ? { order: "DESC" } : {};
   return "column" in part
     ? {
@@ -257,10 +257,7 @@ export const columnAttributeSyntax = (
 };
 
 /** The AST of a key part model. */
-export const keyPartSyntax = (
-  label: string,
-  part: SchemaValue,
-): Effect.Effect<KeyPart, EncodeError> => {
+const keyPartSyntax = (label: string, part: SchemaValue): Effect.Effect<KeyPart, EncodeError> => {
   if (
     !isRecord(part) ||
     (part["order"] !== undefined && part["order"] !== "DESC") ||

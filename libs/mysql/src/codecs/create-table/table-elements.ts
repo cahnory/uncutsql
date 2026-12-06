@@ -72,12 +72,12 @@ export type IndexTypeRule =
 export type MysqlIndexTypes = Readonly<Record<IndexType, IndexTypeRule>>;
 
 /** MySQL's `USING HASH`: InnoDB builds a BTREE and keeps no type (ADR 0021 Decision 2). */
-export const hashIndexMessage = unsupported(
+const hashIndexMessage = unsupported(
   "USING HASH (InnoDB in MySQL builds a BTREE index and does not keep the type)",
 );
 
 /** A primary key is not a model index, so it has no index type to keep (ADR 0021 Decision 2). */
-export const hashPrimaryKeyMessage = unsupported(
+const hashPrimaryKeyMessage = unsupported(
   "PRIMARY KEY … USING HASH (the primary key has no index type in the model)",
 );
 

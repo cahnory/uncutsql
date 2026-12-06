@@ -30,8 +30,9 @@
   },
   "scripts": {
     "build": "tsdown",
-    "check": "pnpm check:types && pnpm check:test",
-    "check:test": "node --test --test-reporter=../../scripts/test-reporter.ts tests/*.test.ts tests/native/*.test.ts tests/remote/*.test.ts",
+    "check": "pnpm check:types",
+    "verify": "pnpm check && pnpm test",
+    "test": "node --test --test-reporter=../../scripts/test-reporter.ts tests/*.test.ts tests/native/*.test.ts tests/remote/*.test.ts",
     "check:remote": "node --test --test-reporter=../../scripts/test-reporter.ts tests/remote/*.test.ts",
     "check:types": "tsc --noEmit -p tsconfig.json"
   },

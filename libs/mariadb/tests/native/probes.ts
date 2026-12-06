@@ -38,7 +38,7 @@ const text = (value: unknown): string =>
  * The outcome of one statement: the first column of its first row as text, `ok` for a statement
  * without rows, `no rows`, or `error <code>`.
  */
-export const outcome = async (client: Connection, sql: string): Promise<string> => {
+const outcome = async (client: Connection, sql: string): Promise<string> => {
   try {
     const [result] = await client.query(sql);
     if (!Array.isArray(result)) {
@@ -174,10 +174,10 @@ const count = async (client: Connection, sql: string): Promise<string> =>
 // P2. The session settings of Decision 1, read back.
 
 /** ADR 0010 Decision 7's `sql_mode`, which the MariaDB session sets too. */
-export const subsetSqlMode =
+const subsetSqlMode =
   "ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION";
 
-export const sessionStatements: readonly string[] = [
+const sessionStatements: readonly string[] = [
   `SET SESSION sql_mode = '${subsetSqlMode}'`,
   "SET NAMES utf8mb4 COLLATE utf8mb4_uca1400_ai_ci",
   "SET SESSION foreign_key_checks = 1",
@@ -492,7 +492,7 @@ export const setOperationProbe = async (client: Connection) => {
 // ---------------------------------------------------------------------------
 // P9. Charsets and collations.
 
-export const subsetCharsets: readonly string[] = ["ascii", "latin1", "utf8mb3", "utf8mb4"];
+const subsetCharsets: readonly string[] = ["ascii", "latin1", "utf8mb3", "utf8mb4"];
 
 export const charsetProbe = async (client: Connection) => {
   const list = subsetCharsets.map((name) => `'${name}'`).join(", ");
@@ -657,7 +657,7 @@ export const expectedInlineReferences = {
 // ---------------------------------------------------------------------------
 // P11. Generated columns: NOT NULL, DEFAULT, PERSISTENT and the storage conversions.
 
-export const generatedDefinitions: readonly string[] = [
+const generatedDefinitions: readonly string[] = [
   "CREATE TABLE probe (x INT, v INT AS (x + 1) VIRTUAL NOT NULL)",
   "CREATE TABLE probe (x INT, v INT AS (x + 1) STORED NOT NULL)",
   "CREATE TABLE probe (x INT, v INT AS (x + 1) VIRTUAL DEFAULT 1)",
@@ -673,7 +673,7 @@ export const generatedDefinitions: readonly string[] = [
 ];
 
 /** `from → to` storage conversions of a column of a nonempty table. */
-export const generatedConversions: Readonly<Record<string, readonly [string, string]>> = {
+const generatedConversions: Readonly<Record<string, readonly [string, string]>> = {
   "plain → STORED": ["v INT", "v INT AS (x + 1) STORED"],
   "plain → VIRTUAL": ["v INT", "v INT AS (x + 1) VIRTUAL"],
   "STORED → plain": ["v INT AS (x + 1) STORED", "v INT"],
@@ -1029,7 +1029,7 @@ export const foreignKeyRefusalCases: Readonly<Record<string, string>> = {
 };
 
 /** ADR 0010 fact 5's form dependence: the same model through `CREATE INDEX` or inside. */
-export const formDependentCases: readonly [string, string] = [
+const formDependentCases: readonly [string, string] = [
   `CREATE TABLE p (id INT PRIMARY KEY, k INT, UNIQUE KEY pk2 (id, k));
   CREATE TABLE c (a INT, b INT, c INT, d INT, FOREIGN KEY (a, b) REFERENCES p (id, k),
     FOREIGN KEY (a, c) REFERENCES p (id, k));
@@ -1462,7 +1462,7 @@ export const expectedAtomicity = {
 // P17. GET_LOCK across DDL, and the name length.
 
 /** The driver's lock name: `uncutsql:` and 32 hex digits. */
-export const lockName41 = `uncutsql:${"0123456789abcdef".repeat(2)}`;
+const lockName41 = `uncutsql:${"0123456789abcdef".repeat(2)}`;
 
 export const lockProbe = async (client: Connection) => {
   const name64 = "l".repeat(64);

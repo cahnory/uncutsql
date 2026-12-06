@@ -8,8 +8,8 @@ import type { InfixForm } from "./members.ts";
 import { binaryPrecedence } from "./operators.ts";
 import type { BetweenExpression, ExpressionAt } from "./types.ts";
 
-export const betweenPrecedence = 40;
-export const betweenOperator = keywordChoice(["NOT BETWEEN", "BETWEEN"]);
+const betweenPrecedence = 40;
+const betweenOperator = keywordChoice(["NOT BETWEEN", "BETWEEN"]);
 const committedAnd = commit(keyword("AND"));
 
 export const betweenExpression = <Self>(

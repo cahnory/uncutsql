@@ -8,7 +8,7 @@
 - `pnpm corpus:postgresql --check` exits with status 1 when the committed report differs from the regenerated one.
 - `pnpm corpus:postgresql --native` loads every entry into native PostgreSQL, extracts those that load, records the results in the manifest `native` and `extract` fields, then writes the report. See [Native mode](#native-mode). It cannot be combined with `--check`.
 - `--corpus <dir>` and `--output <file>` override the corpus directory and report path (used by tests).
-- `pnpm --filter @uncutsql/postgresql-corpus check:test` runs the tests, which include the `--check` comparison against the committed report. Regenerate and commit the report whenever the corpus, the harness or the dialect changes what it accepts.
+- `pnpm --filter @uncutsql/postgresql-corpus test` runs the tests, which include the `--check` comparison against the committed report. Regenerate and commit the report whenever the corpus, the harness or the dialect changes what it accepts.
 
 ## Layout
 

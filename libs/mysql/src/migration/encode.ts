@@ -5,7 +5,7 @@ import type { TableIdentity } from "@uncutsql/core";
 
 import { familyGrammar as grammar } from "../grammar.ts";
 import type { AlterAction, MigrationPlan, PlannedStatement } from "./plan.ts";
-import { mysqlLoweringRules, mysqlScriptHeader } from "./profile.ts";
+import { mysqlLoweringRules } from "./profile.ts";
 import type { LoweringRules } from "./profile.ts";
 
 /*
@@ -14,9 +14,6 @@ import type { LoweringRules } from "./profile.ts";
  * codecs, so names are bare or in backticks, and the script never holds transaction control,
  * `SET`, `USE`, `LOCK`, `DELIMITER`, version comments or hints.
  */
-
-/** The first line of every nonempty MySQL script; a lowering profile gives its own. */
-export const scriptHeader = mysqlScriptHeader;
 
 const name = (value: string) => grammar.identifier.encode(value);
 

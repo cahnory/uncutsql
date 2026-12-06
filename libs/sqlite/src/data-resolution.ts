@@ -31,7 +31,7 @@ export interface Catalog {
 }
 
 /** A name that did not resolve. */
-export interface ResolutionFailure {
+interface ResolutionFailure {
   readonly code: "UndeclaredColumn" | "UndeclaredIndex" | "UndeclaredTable";
   readonly column?: string;
   readonly message: string;

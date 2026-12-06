@@ -1320,7 +1320,7 @@ const catalogText = (connection: DuckDBConnection): Promise<string> =>
        (SELECT string_agg(sql, ' ' ORDER BY sql) FROM duckdb_indexes()))`,
   );
 
-export const rollbackSetup: readonly string[] = [
+const rollbackSetup: readonly string[] = [
   "CREATE SCHEMA old",
   "CREATE TABLE old.t (x INTEGER)",
   "CREATE TABLE pre (a INTEGER, b INTEGER NOT NULL, c INTEGER DEFAULT 1, d INTEGER, s STRUCT(x INTEGER))",
@@ -1400,7 +1400,7 @@ export const abortedTransactionCases: readonly Case[] = [
 // Files and child processes (P24, P27, P29, P30).
 
 /** Runs `body` with a fresh temporary directory, removed afterward. */
-export const withDirectory = async <A>(body: (directory: string) => Promise<A>): Promise<A> => {
+const withDirectory = async <A>(body: (directory: string) => Promise<A>): Promise<A> => {
   // The real path: DuckDB reports some paths resolved (`/private/var/…` on macOS).
   const directory = realpathSync(mkdtempSync(join(tmpdir(), "uncutsql-duckdb-")));
   try {
@@ -1847,7 +1847,7 @@ const disabled = (target: string): string =>
   `error Permission Error: Cannot access ${target} - file system operations are disabled by configuration`;
 
 /** Statements on a file database opened with `enable_external_access = false`. */
-export const restrictedCases: readonly Case[] = [
+const restrictedCases: readonly Case[] = [
   ["CREATE TABLE t (x INTEGER)", "ok"],
   ["INSERT INTO t VALUES (1)", "1"],
   ["CREATE TEMPORARY TABLE tt AS SELECT * FROM t", "1"],
@@ -1864,7 +1864,7 @@ export const restrictedCases: readonly Case[] = [
 ];
 
 /** The history table of ADR 0014, which needs no extension load. */
-export const historyTable = `CREATE TABLE main."__uncutsql_migrations" (
+const historyTable = `CREATE TABLE main."__uncutsql_migrations" (
   id INTEGER PRIMARY KEY CHECK (id > 0),
   sha256 VARCHAR NOT NULL,
   dialect VARCHAR NOT NULL,

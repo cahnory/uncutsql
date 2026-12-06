@@ -80,7 +80,7 @@ const bareIdentifier = (excluded: ReadonlySet<string>): Codec<string> =>
   });
 
 /** Whether `name` reads back as itself when written bare: plain ASCII and not a keyword of any category. */
-export const writesBare = (name: string, keywords: ReadonlySet<string>): boolean =>
+const writesBare = (name: string, keywords: ReadonlySet<string>): boolean =>
   bareOnEncode.test(name) && !keywords.has(name.toUpperCase());
 
 /**

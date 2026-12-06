@@ -18,14 +18,14 @@ Effect is pinned to **4.1.4**. TypeScript runs directly through Node's type stri
 
 ```sh
 pnpm install
-pnpm check
-pnpm test
+pnpm verify
 pnpm demo
 pnpm build
 ```
 
-`check` runs formatting, lint, package tests and TypeScript checks, including
-compile-only inference tests. Runtime tests cover both codec
+`verify` runs `check`, then `test`. `check` is static: dead code, formatting, lint
+and TypeScript checks, including compile-only inference tests. `test` runs the
+packages' runtime tests. Runtime tests cover both codec
 directions, failure semantics, source locations, concurrent execution, service
 Layers and custom logging. Selected SQL fixtures were copied unchanged from the
 previous implementation; tests also compare their schemas with Node's built-in

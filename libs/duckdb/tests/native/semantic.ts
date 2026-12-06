@@ -189,7 +189,7 @@ export const enumCases: readonly Case[] = [
 // default, a primary key updated to NULL, DEFAULT VALUES, and `is_nullable` per column.
 
 /** The `is_nullable` of each column of a table, as `name=YES|NO` in column order. */
-export const isNullable = (table: string): string =>
+const isNullable = (table: string): string =>
   `SELECT string_agg(column_name || '=' || is_nullable, ',' ORDER BY ordinal_position) FROM information_schema.columns WHERE table_name = '${table}'`;
 
 export const nullabilityTable =
@@ -727,7 +727,7 @@ export const nameResolutionCases: readonly Case[] = [
 // P44: the getRowObjectsJS() representation of every type of Decision 2.
 
 /** One column per type of Decision 2 and the SQL value inserted into it. */
-export const representationColumns: readonly (readonly [string, string, string])[] = [
+const representationColumns: readonly (readonly [string, string, string])[] = [
   ["tinyint", "TINYINT", "-128"],
   ["utinyint", "UTINYINT", "255"],
   ["smallint", "SMALLINT", "-32768"],

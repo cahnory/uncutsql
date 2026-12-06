@@ -54,7 +54,7 @@ export const quotedIdentifier: Codec<string> = make({
  * An unquoted identifier folded to lower case. It fails, uncommitted, when the folded word is in
  * `excluded`: a keyword that this grammar position cannot take bare.
  */
-export const bareIdentifier = (excluded: ReadonlySet<string>): Codec<string> =>
+const bareIdentifier = (excluded: ReadonlySet<string>): Codec<string> =>
   make({
     decode: (cursor) => {
       const end = scanWord(cursor.source, cursor.offset);
@@ -74,7 +74,7 @@ export const bareIdentifier = (excluded: ReadonlySet<string>): Codec<string> =>
   });
 
 /** Whether `name` reads back as itself when written bare. `quoted` holds every non-unreserved keyword. */
-export const writesBare = (name: string, quoted: ReadonlySet<string>): boolean =>
+const writesBare = (name: string, quoted: ReadonlySet<string>): boolean =>
   /^[a-z_][a-z0-9_$]*$/.test(name) && !quoted.has(name);
 
 /**

@@ -65,7 +65,7 @@ export const modelForms = (error: unknown): string[] => {
 };
 
 /** The whole document: files in manifest order, each ending with a newline. */
-export const concatenate = (files: readonly LoadedFile[]): string =>
+const concatenate = (files: readonly LoadedFile[]): string =>
   files.map((file) => (file.text.endsWith("\n") ? file.text : `${file.text}\n`)).join("");
 
 const location = (statement: SplitStatement) =>

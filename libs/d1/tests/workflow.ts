@@ -21,7 +21,7 @@ export interface Lowering<E> {
 }
 
 /** The model of a SQLite schema source. */
-export const model = (sql: string) =>
+const model = (sql: string) =>
   Effect.flatMap(schema.decode(sql), (statements) => toDatabaseSchema(statements));
 
 /** Lowers and encodes the migration from `before` to `after`, removed tables guarded or not. */

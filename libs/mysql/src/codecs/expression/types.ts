@@ -7,11 +7,6 @@ import type { BinaryOperator, LogicalOperator } from "./precedence.ts";
  * encoder writes them from the precedence table.
  */
 
-/** Anything with a tag: what the expression factory dispatches on. */
-export interface ExpressionNode {
-  readonly _tag: string;
-}
-
 /** An unsigned number, kept as its source text (`1`, `1.5`, `.5e3`). A sign is a unary operator. */
 export interface NumericLiteral {
   readonly _tag: "NumericLiteral";

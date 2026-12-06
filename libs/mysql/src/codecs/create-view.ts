@@ -10,7 +10,7 @@ import type { Query, QueryBody } from "./query/types.ts";
 import type { MysqlSyntax } from "./syntax.ts";
 
 /** `WITH [CASCADED | LOCAL] CHECK OPTION` as written: `level` is absent for a bare one. */
-export interface ViewCheckOption {
+interface ViewCheckOption {
   readonly level?: "CASCADED" | "LOCAL";
 }
 

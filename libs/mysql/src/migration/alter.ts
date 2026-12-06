@@ -104,8 +104,6 @@ export const foreignKeyTarget = (item: Constraint): TableIdentity =>
     String(item.properties["table"]),
   );
 
-export { expressionColumns };
-
 const findConstraint = (column: DatabaseColumn, kind: string): Constraint | undefined =>
   column.constraints.find((item) => item.kind === kind);
 
@@ -157,7 +155,7 @@ const ranks: readonly (readonly string[])[] = [
  * appended, in a charset that holds every character of the previous one. Anything else is a
  * `TypeConversion`.
  */
-export const widens = (before: SchemaValue, after: SchemaValue): boolean => {
+const widens = (before: SchemaValue, after: SchemaValue): boolean => {
   if (schemaValueEqual(before, after)) {
     return true;
   }

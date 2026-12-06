@@ -6,7 +6,7 @@ import { isAbsolute, join, normalize } from "node:path";
 export const kinds = ["ddl", "pg_dump"] as const;
 export type CorpusKind = (typeof kinds)[number];
 
-export const origins = [
+const origins = [
   "application",
   "prisma",
   "rails",
@@ -15,10 +15,10 @@ export const origins = [
   "typeorm",
   "other",
 ] as const;
-export type CorpusOrigin = (typeof origins)[number];
+type CorpusOrigin = (typeof origins)[number];
 
 /** The license policy: permissive SPDX identifiers only. */
-export const permissiveLicenses = [
+const permissiveLicenses = [
   "MIT",
   "Apache-2.0",
   "BSD-2-Clause",
@@ -29,8 +29,8 @@ export const permissiveLicenses = [
   "Unlicense",
 ] as const;
 
-export const nativeStatuses = ["valid", "invalid", "unverified"] as const;
-export type NativeStatus = (typeof nativeStatuses)[number];
+const nativeStatuses = ["valid", "invalid", "unverified"] as const;
+type NativeStatus = (typeof nativeStatuses)[number];
 
 /** The result of loading an entry into native PostgreSQL. */
 export interface NativeResult {
@@ -41,8 +41,8 @@ export interface NativeResult {
   readonly status: NativeStatus;
 }
 
-export const extractStatuses = ["round-trips", "omissions", "fails"] as const;
-export type ExtractStatus = (typeof extractStatuses)[number];
+const extractStatuses = ["round-trips", "omissions", "fails"] as const;
+type ExtractStatus = (typeof extractStatuses)[number];
 
 /** The result of the extract stage on an entry that loads natively (ADR 0031 Decision 9). */
 export interface ExtractCheck {
@@ -53,7 +53,7 @@ export interface ExtractCheck {
   readonly status: ExtractStatus;
 }
 
-export interface CorpusFile {
+interface CorpusFile {
   readonly path: string;
   readonly sha256: string;
 }
@@ -88,7 +88,7 @@ export interface LoadedEntry {
   readonly files: readonly LoadedFile[];
 }
 
-export class ManifestError extends Error {
+class ManifestError extends Error {
   override readonly name = "ManifestError";
 }
 
@@ -238,7 +238,7 @@ export const validateManifest = (value: unknown): readonly CorpusEntry[] => {
   return entries;
 };
 
-export const sha256 = (content: Buffer | string): string =>
+const sha256 = (content: Buffer | string): string =>
   createHash("sha256").update(content).digest("hex");
 
 const readManifest = (corpus: string): unknown => {

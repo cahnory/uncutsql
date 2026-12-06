@@ -6,7 +6,7 @@ import type { Codec } from "@uncutsql/codec";
 import { isDigit } from "./characters.ts";
 
 /** The operator tokens of the subset (ADR 0013, Decision 4). */
-export const supportedOperators: readonly string[] = Object.freeze([
+const supportedOperators: readonly string[] = Object.freeze([
   "::",
   "//",
   "<=",
@@ -26,7 +26,7 @@ export const supportedOperators: readonly string[] = Object.freeze([
 ]);
 
 /** DuckDB operators outside the subset: each is a committed error that names it. */
-export const rejectedOperators: readonly string[] = Object.freeze([
+const rejectedOperators: readonly string[] = Object.freeze([
   "**",
   "^",
   "!",
@@ -52,10 +52,9 @@ export const rejectedOperators: readonly string[] = Object.freeze([
   "?",
 ]);
 
-export const parameterMessage = "positional parameters ($n) are not supported";
+const parameterMessage = "positional parameters ($n) are not supported";
 
-export const unsupportedOperatorMessage = (token: string): string =>
-  `operator ${token} is not supported`;
+const unsupportedOperatorMessage = (token: string): string => `operator ${token} is not supported`;
 
 /** Every token, longest first, so that `->>` is read before `->` and `||` before `|`. */
 const tokens: readonly string[] = [...supportedOperators, ...rejectedOperators].sort(
@@ -69,7 +68,7 @@ export const isOperatorCharacter = (char: string | undefined): boolean =>
   char !== undefined && operatorCharacters.has(char);
 
 /** The operator token at `offset`, longest match first, or `undefined`. */
-export const scanOperator = (source: string, offset: number): string | undefined =>
+const scanOperator = (source: string, offset: number): string | undefined =>
   tokens.find((token) => source.startsWith(token, offset));
 
 /** The message of a rejected operator or `$n` parameter at `offset`, or `undefined`. */

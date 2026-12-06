@@ -28,7 +28,7 @@ export type DataType =
   | ({ readonly name: TextName } & Charset)
   | ({ readonly name: "enum" | "set"; readonly values: readonly string[] } & Charset);
 
-export class DataTypeError extends Data.TaggedError("DataTypeError")<{
+class DataTypeError extends Data.TaggedError("DataTypeError")<{
   readonly message: string;
 }> {}
 

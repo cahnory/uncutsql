@@ -23,13 +23,13 @@ export interface HistoryRules {
 }
 
 /** MySQL's history rules: `dialect = 'mysql'`. */
-export const mysqlHistoryRules: HistoryRules = Object.freeze({
+const mysqlHistoryRules: HistoryRules = Object.freeze({
   dialect: "mysql",
   introspection: mysqlIntrospection,
 });
 
-export const historyTable = "__uncutsql_migrations";
-export const progressTable = "__uncutsql_progress";
+const historyTable = "__uncutsql_migrations";
+const progressTable = "__uncutsql_progress";
 
 const tableOptions = "ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin";
 
@@ -122,7 +122,7 @@ export interface Progress {
 }
 
 /** The canonical model of an empty connection database. */
-export const emptySchema: DatabaseSchema = { namespaces: [], tables: [] };
+const emptySchema: DatabaseSchema = { namespaces: [], tables: [] };
 
 const empty: HistoryState = { fingerprint: {}, serverVersion: undefined, snapshot: emptySchema };
 
@@ -470,7 +470,7 @@ export const lockName = (database: string, lowerCaseTableNames: number): string 
     .digest("hex")
     .slice(0, 32)}`;
 
-export const lockWaitMessage = (database: string): string =>
+const lockWaitMessage = (database: string): string =>
   `Waiting for the migration lock of database ${database}: another uncutsql run, or a statement of an interrupted run, holds it.`;
 
 /** Runs one `GET_LOCK` statement: whether it took the lock, `false` when its timeout passed. */

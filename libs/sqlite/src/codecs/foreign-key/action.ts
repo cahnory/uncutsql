@@ -7,7 +7,7 @@ import { keyword } from "../../operators/keyword.ts";
 import type { SqliteNames } from "../identifier.ts";
 
 const action = keywordChoice(["SET NULL", "SET DEFAULT", "CASCADE", "RESTRICT", "NO ACTION"]);
-export type ForeignKeyAction = "SET NULL" | "SET DEFAULT" | "CASCADE" | "RESTRICT" | "NO ACTION";
+type ForeignKeyAction = "SET NULL" | "SET DEFAULT" | "CASCADE" | "RESTRICT" | "NO ACTION";
 
 export type ForeignKeyOption =
   | { readonly _tag: "OnDelete"; readonly action: ForeignKeyAction }

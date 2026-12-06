@@ -320,7 +320,7 @@ const startsQuery = (cursor: Cursor): Effect.Effect<boolean, ParseError> =>
  * the assembly ties the knot. `EXISTS (` and `ARRAY(` commit to a query; `(` and `IN (` commit
  * only before a query start, and are otherwise left to the parenthesized form and `InExpression`.
  */
-export const postgresqlSubqueryMembers = (
+const postgresqlSubqueryMembers = (
   context: ExpressionContext<Expression>,
   query: Codec<Query>,
 ): PostgresqlSubqueryMembers => {

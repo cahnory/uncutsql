@@ -25,6 +25,3 @@ export type {
   SqliteColumnConstraintMembers,
   TaggedColumnConstraintMembers,
 } from "./column-constraint/column-constraint-rule.ts";
-export type { CheckColumnConstraint } from "./column-constraint/check-column-constraint.ts";
-export type { DefaultColumnConstraint } from "./column-constraint/default-column-constraint.ts";
-export type { GeneratedColumnConstraint } from "./column-constraint/generated-column-constraint.ts";

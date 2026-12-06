@@ -109,19 +109,19 @@ const tableQuery = (schema: string, name: string): string => `
   WHERE n.nspname = ${literal(schema)} AND c.relname = ${literal(name)}`;
 
 /** What of an external a mismatch is about. */
-export type ExternalPart =
+type ExternalPart =
   | { readonly column: string; readonly kind: "column" }
   | { readonly columns: readonly string[]; readonly kind: "key"; readonly primary: boolean }
   /** A missing object, one of another kind, or any mismatch of a function, enum or extension. */
   | { readonly kind: "object" };
 
 /** An external object: its identity among the externals of every kind, and its name in messages. */
-export interface ExternalObject {
+interface ExternalObject {
   readonly key: string;
   readonly label: string;
 }
 
-export interface ExternalMismatch {
+interface ExternalMismatch {
   readonly external: ExternalObject;
   /** The whole mismatch, starting with the label of its external. */
   readonly message: string;

@@ -96,7 +96,7 @@ export interface MysqlExpressionMembers {
 }
 
 /** The committed errors of the out-of-scope expression forms. */
-export const unsupportedMessages = Object.freeze({
+const unsupportedMessages = Object.freeze({
   binary: "the BINARY operator is not supported: use CAST(… AS BINARY)",
   convert: "CONVERT is not supported: use CAST(… AS …)",
   exists: "subqueries (EXISTS) are not supported",
@@ -120,7 +120,7 @@ const using = (name: string) => `${name}(… USING …) is not supported`;
  * Reserved words that name built-in functions: `IF(a, b, c)`, `LEFT(s, 2)`. Other reserved words
  * never start a call.
  */
-export const reservedFunctionNames: ReadonlySet<string> = new Set([
+const reservedFunctionNames: ReadonlySet<string> = new Set([
   "CHAR",
   "DATABASE",
   "IF",

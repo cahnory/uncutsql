@@ -1452,7 +1452,7 @@ Breaking changes:
 
 ## Verification
 
-`pnpm check:test` runs the conformance harness and `tests/native.test.ts`, which checks the codecs
+`pnpm test` runs the conformance harness and `tests/native.test.ts`, which checks the codecs
 against a native PostgreSQL 18.7 server ([ADR 0003, Decision 6](../../docs/adr/0003-postgresql-schema-subset.md)):
 
 - the server reports `server_version_num = 180007` (the first test);

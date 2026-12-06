@@ -19,7 +19,7 @@ export interface ProbeDatabase extends D1Binding {
   prepare(sql: string): ProbeStatement;
 }
 
-export interface ProbeStatement {
+interface ProbeStatement {
   all(): Promise<D1BindingResult>;
   bind(...values: unknown[]): ProbeStatement;
   run(): Promise<D1BindingResult>;

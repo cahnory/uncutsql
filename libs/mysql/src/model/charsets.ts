@@ -162,7 +162,7 @@ export const canonicalCollation = (name: string): string => {
 
 const fail = (message: string) => Result.fail(new CharsetError({ message }));
 
-export const binaryCharsetMessage =
+const binaryCharsetMessage =
   "CHARACTER SET binary turns a string type into a binary one: use BINARY, VARBINARY or BLOB";
 
 /** `a, b or c`. */
@@ -170,7 +170,7 @@ const listed = (names: readonly string[], last: string): string =>
   names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} ${last} ${names.at(-1)}`;
 
 /** A `CHARACTER SET` or `COLLATE` option of a database or a table. */
-export type CharsetOption =
+type CharsetOption =
   | { readonly _tag: "CharacterSet"; readonly charset: string }
   | { readonly _tag: "Collate"; readonly collation: string };
 
@@ -296,14 +296,6 @@ export const charsetRules = (table: CharsetTable): CharsetRules => {
 /** The rules of MySQL's charset table; the functions below are this instance. */
 export const mysqlCharsetRules: CharsetRules = charsetRules(mysqlCharsets);
 
-export const {
-  isCanonicalPair,
-  optionsCharsetPair,
-  resolveCharset,
-  resolveCharsetPair,
-  resolveCollation,
-} = mysqlCharsetRules;
-
 /** The diagnostic for `CHARACTER SET` or `COLLATE` on a type that has no charset. */
 export const noCharsetMessage = (typeName: string): string =>
   `${typeName} has no charset: CHARACTER SET and COLLATE apply to char, varchar, the text types, enum and set`;
@@ -320,3 +312,5 @@ export const inheritCharset = <T extends { readonly name: string }>(
   !isCharsetType || inherited === undefined || Object.hasOwn(dataType, "charset")
     ? dataType
     : { ...dataType, charset: inherited.charset, collation: inherited.collation };
+
+export const { resolveCharsetPair } = mysqlCharsetRules;

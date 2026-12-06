@@ -26,7 +26,7 @@ export const extension = {
   version: manifest.version,
 };
 
-export type Registry = "marketplace" | "open-vsx";
+type Registry = "marketplace" | "open-vsx";
 
 export const registryNames: Record<Registry, string> = {
   marketplace: "VS Code Marketplace",

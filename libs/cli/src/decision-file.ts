@@ -11,7 +11,7 @@ import { parseExactJson } from "./json.ts";
 import { InputError } from "./schema-input.ts";
 
 /** What distinguishes one kind of decision document from another. */
-export interface DecisionFile<D, E extends Error = Error, R = never> {
+interface DecisionFile<D, E extends Error = Error, R = never> {
   /** Keeps the answers of `previous`, the parsed file, that still apply to `fresh`. */
   readonly merge: (fresh: D, previous: unknown) => Effect.Effect<D, E, R>;
   /** The file name of the document's JSON schema in `@uncutsql/cli/schemas`. */

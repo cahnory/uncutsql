@@ -182,7 +182,7 @@ export const expressionDefaultTypes: Readonly<Record<string, string>> = {
 // Native probe 14: foreign-key eligibility, as `src/semantic/keys.ts` resolves it.
 
 /** The second database of probe 14. Databases created in a check are dropped after it. */
-export const otherDatabase = "uncutsql_probe_other";
+const otherDatabase = "uncutsql_probe_other";
 
 /** The parents of probe 14: a composite primary key, prefix, unique and plain indexes, a view. */
 export const foreignKeyParents = `CREATE DATABASE ${otherDatabase};

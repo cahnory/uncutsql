@@ -27,7 +27,7 @@ import { relationIdentity } from "./identity.ts";
 type Properties = { [key: string]: SchemaValue };
 
 /** A problem PostgreSQL reports at creation; `code` is the diagnostic code. */
-export interface FunctionProblem {
+interface FunctionProblem {
   readonly code: string;
   readonly message: string;
 }
@@ -81,7 +81,7 @@ export const canonicalDecimal = (text: string): string | undefined => {
 };
 
 /** The value of a function body: the string constant after `AS`, decoded (Decision 4). */
-export const bodyValue = (body: FunctionBody): string | undefined => {
+const bodyValue = (body: FunctionBody): string | undefined => {
   if (body.quoting === "dollar") {
     return body.text;
   }

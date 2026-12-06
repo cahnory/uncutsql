@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path";
 
 export const root = resolve(import.meta.dirname, "../..");
 
-export interface WorkspacePackage {
+interface WorkspacePackage {
   dir: string;
   license: string | undefined;
   name: string;

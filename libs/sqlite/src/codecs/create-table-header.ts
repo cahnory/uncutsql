@@ -14,10 +14,10 @@ export interface CreateTableHeader {
 }
 
 /** The relation kinds whose CREATE statements share a header. */
-export type RelationKind = "TABLE" | "VIEW" | "TRIGGER";
+type RelationKind = "TABLE" | "VIEW" | "TRIGGER";
 
 /** `CREATE [TEMP] <kind> [IF NOT EXISTS] <reference>`. */
-export const createRelationHeader = (
+const createRelationHeader = (
   kind: RelationKind,
   tableReference: Codec<TableReference>,
 ): Codec<CreateTableHeader> =>

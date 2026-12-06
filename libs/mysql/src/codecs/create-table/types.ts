@@ -12,7 +12,7 @@ import type { TypeName } from "../type-name.ts";
  */
 
 /** `CONSTRAINT symbol`, the optional label of CHECK, PRIMARY KEY, UNIQUE and FOREIGN KEY. */
-export interface ConstraintSymbol {
+interface ConstraintSymbol {
   /** Absent for a bare `CONSTRAINT`, which names nothing. */
   readonly constraint?: string;
 }

@@ -7,7 +7,7 @@ import { kinds } from "./manifest.ts";
 
 export const reportCommand = "pnpm corpus:postgresql";
 
-export interface RankedForm {
+interface RankedForm {
   readonly form: string;
   readonly occurrences: number;
   readonly schemas: number;

@@ -48,7 +48,7 @@ const supportIds = (table: DatabaseTable, usable: UsableKeyPart): ReadonlySet<st
   );
 
 /** The index a generated key is. */
-export const generatedIndex = (name: string, columns: readonly string[]): DatabaseIndex => ({
+const generatedIndex = (name: string, columns: readonly string[]): DatabaseIndex => ({
   key: foldKey(name),
   name,
   terms: columns.map((column) => ({ column })),
@@ -394,7 +394,7 @@ export const nameConstraints = (
 };
 
 /** Whether the table's primary key or a unique index without prefix is on exactly `columns`. */
-export const hasReferencedKey = (table: DatabaseTable, columns: readonly string[]): boolean => {
+const hasReferencedKey = (table: DatabaseTable, columns: readonly string[]): boolean => {
   const matches = (parts: readonly SchemaValue[], prefixes: boolean) =>
     parts.length === columns.length &&
     parts.every((part, i) => {

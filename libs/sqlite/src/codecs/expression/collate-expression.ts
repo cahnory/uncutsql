@@ -8,8 +8,8 @@ import type { InfixForm } from "./members.ts";
 import type { CollateExpression, ExpressionAt } from "./types.ts";
 
 // SQLite binds COLLATE below symbolic unary operators and above concatenation.
-export const collatePrecedence = 95;
-export const collateOperator = keyword("COLLATE");
+const collatePrecedence = 95;
+const collateOperator = keyword("COLLATE");
 // The keyword carries no value: decode a marker so that its presence is visible.
 const collateMarker = transform(collateOperator, {
   decode: (): true => true,

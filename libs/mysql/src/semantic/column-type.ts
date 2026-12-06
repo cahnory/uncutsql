@@ -12,7 +12,7 @@ import { fromDataType, toDataType } from "../model/data-type.ts";
 import type { DataType } from "../model/data-type.ts";
 
 /** A diagnostic without its subject. The caller attaches the column subject. */
-export type ColumnTypeDiagnostic = Omit<SemanticDiagnostic, "subjects">;
+type ColumnTypeDiagnostic = Omit<SemanticDiagnostic, "subjects">;
 
 export interface ColumnTypeResolution {
   readonly diagnostics: readonly ColumnTypeDiagnostic[];

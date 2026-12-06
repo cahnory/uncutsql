@@ -775,7 +775,7 @@ const formattedType =
  * The canonical data type of a `format_type` result and `attndims`, or `undefined` outside the
  * closed type list. `format_type` writes one `[]` whatever the dimension count.
  */
-export const parseFormatType = (formatted: string, dimensions: number): DataType | undefined => {
+const parseFormatType = (formatted: string, dimensions: number): DataType | undefined => {
   const array = formatted.endsWith("[]");
   const match = formattedType.exec(array ? formatted.slice(0, -2) : formatted);
   if (match === null) {
@@ -803,7 +803,7 @@ interface ExtensionTypeRow {
 }
 
 /** The enum behind a live type, as `enumTypeOf` reads it. */
-export interface EnumTypeRow {
+interface EnumTypeRow {
   readonly array: boolean;
   readonly name: string;
   readonly schema: string;

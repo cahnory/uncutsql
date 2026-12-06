@@ -10,8 +10,8 @@ import {
   lowercaseAscii,
 } from "./characters.ts";
 
-export const nonAsciiNameMessage = "quote names with non-ASCII characters";
-export const dollarNameMessage = "quote names containing $";
+const nonAsciiNameMessage = "quote names with non-ASCII characters";
+const dollarNameMessage = "quote names containing $";
 
 const barePattern = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -73,7 +73,7 @@ export const quotedIdentifier: Codec<string> = make({
  * in `excluded`: a keyword that this position cannot take bare. A `$` or a non-ASCII character
  * right after the word is a committed error.
  */
-export const bareIdentifier = (excluded: ReadonlySet<string>): Codec<string> =>
+const bareIdentifier = (excluded: ReadonlySet<string>): Codec<string> =>
   make({
     decode: (cursor) => {
       const end = scanWord(cursor.source, cursor.offset);
@@ -97,7 +97,7 @@ export const bareIdentifier = (excluded: ReadonlySet<string>): Codec<string> =>
   });
 
 /** Whether `name` reads back as itself when written bare. `quoted` holds the keywords written quoted. */
-export const writesBare = (name: string, quoted: ReadonlySet<string>): boolean =>
+const writesBare = (name: string, quoted: ReadonlySet<string>): boolean =>
   barePattern.test(name) && !quoted.has(lowercaseAscii(name));
 
 /**

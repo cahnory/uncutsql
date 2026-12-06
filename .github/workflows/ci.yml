@@ -54,8 +54,13 @@ jobs:
         id: earlier
         uses: ./.github/actions/earlier-check
         with:
-          command: pnpm check
+          command: pnpm verify
           force: ${{ inputs.force-check == true }}
+
+      # The static checks come first: they need no test server, so they fail before any download.
+      - name: Check (dead code, format, lint, types)
+        if: steps.earlier.outputs.skip != 'true'
+        run: pnpm check
 
       # A pull request reads its own cache and main's, never another pull request's. So on main, a
       # skipped check still caches the servers when they are not cached yet: only looked up when
@@ -71,13 +76,15 @@ jobs:
           key: native-servers-${{ runner.os }}-${{ hashFiles('libs/mysql/tests/native/download.ts', 'libs/mysql/tests/native/server.ts', 'libs/mariadb/tests/native/server.ts') }}
           lookup-only: ${{ steps.earlier.outputs.skip == 'true' }}
 
-      - name: Download the native test servers for later runs
-        if: steps.earlier.outputs.skip == 'true' && steps.native-servers.outputs.cache-hit == 'false'
+      # Before the tests when they run, so the Test step times only the tests; on main when they are
+      # skipped, so later runs find the servers cached.
+      - name: Download the native test servers
+        if: steps.native-servers.outcome == 'success' && steps.native-servers.outputs.cache-hit != 'true'
         run: node scripts/fetch-native-servers.ts
 
-      - name: Check (format, lint, tests, types)
+      - name: Test
         if: steps.earlier.outputs.skip != 'true'
-        run: pnpm check
+        run: pnpm test
 
       - name: Record the passing check
         if: steps.earlier.outputs.key != ''
@@ -123,6 +130,7 @@ jobs:
           force: ${{ inputs.force-check == true }}
 
       - name: Cache the native test servers
+        id: native-servers
         if: steps.earlier.outputs.skip != 'true'
         uses: actions/cache@v6
         with:
@@ -130,6 +138,10 @@ jobs:
             ~/.cache/uncutsql-mysql
             ~/.cache/uncutsql-mariadb
           key: native-servers-${{ runner.os }}-${{ hashFiles('libs/mysql/tests/native/download.ts', 'libs/mysql/tests/native/server.ts', 'libs/mariadb/tests/native/server.ts') }}
+
+      - name: Download the native test servers
+        if: steps.native-servers.outcome == 'success' && steps.native-servers.outputs.cache-hit != 'true'
+        run: node scripts/fetch-native-servers.ts
 
       - name: Check the packages that accept this Node.js
         if: steps.earlier.outputs.skip != 'true'

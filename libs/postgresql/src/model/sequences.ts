@@ -13,7 +13,7 @@ import type { SequenceOption } from "../codecs/create-table/types.ts";
 import type { Expression } from "../codecs/expression/types.ts";
 import { isUserTypeName, regclassName } from "../codecs/type-name.ts";
 import { lowercaseAscii } from "../lexer/characters.ts";
-import { defaultNamespace, relationIdentity } from "./identity.ts";
+import { defaultNamespace } from "./identity.ts";
 
 /*
  * Sequences of ADR 0022 Decisions 2 and 4: the model of `CREATE SEQUENCE`, the `nextval` default
@@ -266,7 +266,7 @@ export const ownedByOf = (statement: CreateSequence): SequenceOwnerName | undefi
 // regclass names.
 
 /** A name read from a `regclass` literal: PostgreSQL's `stringToQualifiedNameList`. */
-export interface RegclassName {
+interface RegclassName {
   readonly name: string;
   readonly schema?: string;
 }
@@ -276,7 +276,7 @@ export interface RegclassName {
  * case) or double-quoted (kept, with `""` for a quote). Spaces around the parts are ignored. An
  * object identifier (digits only) or any other shape gives `undefined`.
  */
-export const parseRegclass = (text: string): RegclassName | undefined => {
+const parseRegclass = (text: string): RegclassName | undefined => {
   const parts: string[] = [];
   let at = 0;
   const skip = () => {
@@ -342,16 +342,10 @@ const quotedPart = (part: string): string =>
   /^[a-z_][a-z0-9_$]*$/.test(part) ? part : `"${part.replaceAll('"', '""')}"`;
 
 /** The `regclass` literal of a sequence: schema-qualified unless it is in `public`. */
-export const regclassText = (schema: string, name: string): string =>
+const regclassText = (schema: string, name: string): string =>
   schema === defaultNamespace ? quotedPart(name) : `${quotedPart(schema)}.${quotedPart(name)}`;
 
 // nextval.
-
-/** The model value of a `nextval` default. */
-export interface NextValue {
-  readonly _tag: "NextValue";
-  readonly sequence: { readonly name: string; readonly schema: string };
-}
 
 /** The result of looking at a default for a bare `nextval` call. */
 export type NextvalDefault =
@@ -366,7 +360,7 @@ const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** The sequence functions, in `public` or `pg_catalog` terms. */
-export const sequenceFunctions: readonly string[] = ["nextval", "currval", "lastval", "setval"];
+const sequenceFunctions: readonly string[] = ["nextval", "currval", "lastval", "setval"];
 
 const isSequenceFunction = (value: Readonly<Record<string, unknown>>, names = sequenceFunctions) =>
   value["_tag"] === "FunctionCall" &&
@@ -429,7 +423,7 @@ export const sequenceFunctionCalls = (node: unknown): readonly string[] => {
 };
 
 /** The default expression that writes a `NextValue`: `nextval('name'::regclass)`. */
-export const nextvalSyntax = (value: unknown): Expression | undefined =>
+const nextvalSyntax = (value: unknown): Expression | undefined =>
   isRecord(value) &&
   value["_tag"] === "NextValue" &&
   isRecord(value["sequence"]) &&
@@ -536,10 +530,6 @@ export const sequenceSyntax = (
       schema: identity["schema"],
     };
   });
-
-/** The identity of the sequence a `CREATE SEQUENCE` declares. */
-export const sequenceIdentity = (statement: CreateSequence) =>
-  relationIdentity(statement.schema, statement.name);
 
 /**
  * The `ALTER SEQUENCE … OWNED BY` of an owned sequence model, with qualified names; `undefined` for

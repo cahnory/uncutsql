@@ -1,0 +1,50 @@
+{
+  "$schema": "./node_modules/fallow/schema.json",
+  "entry": [
+    "apps/demo/examples/*/generated/**/*",
+    "apps/*/tests/**/*",
+    "libs/*/tests/**/*",
+    "apps/demo/examples/codegen/effect-sql.ts",
+    "apps/demo/examples/codegen/exercise.ts",
+    "apps/demo/examples/codegen/queries.ts",
+    "apps/demo/examples/codegen-duckdb/effect-sql.ts",
+    "apps/demo/examples/codegen-duckdb/queries.ts",
+    "apps/demo/examples/codegen-mysql/effect-sql.ts",
+    "apps/demo/examples/codegen-mysql/queries.ts",
+    "apps/demo/examples/codegen-postgresql/effect-sql.ts",
+    "apps/demo/examples/codegen-postgresql/queries.ts",
+    "scripts/bench/grammar-assembly.ts",
+    "scripts/test-reporter.ts"
+  ],
+  "ignoreDependencies": ["kysely", "ovsx"],
+  "ignoreExports": [
+    {
+      "file": "libs/postgresql/src/grammar.ts",
+      "exports": ["*"]
+    },
+    {
+      "file": "libs/postgresql/src/model/extension-changes.ts",
+      "exports": ["*"]
+    },
+    {
+      "file": "libs/postgresql/src/model/alterations.ts",
+      "exports": ["*"]
+    },
+    {
+      "file": "libs/postgresql/src/model/type-changes.ts",
+      "exports": ["*"]
+    },
+    {
+      "file": "libs/postgresql/src/codecs/create-function.ts",
+      "exports": ["*"]
+    },
+    {
+      "file": "libs/postgresql/src/model/functions.ts",
+      "exports": ["*"]
+    },
+    {
+      "file": "libs/postgresql/src/codecs/type-name.ts",
+      "exports": ["*"]
+    }
+  ]
+}

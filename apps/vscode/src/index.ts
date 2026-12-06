@@ -64,7 +64,7 @@ function textEntry(path: string, text: string, analysis: SchemaAnalysis): IndexE
 }
 
 /** The declarations a schema file contributes to completion. */
-export interface CompletionSource {
+interface CompletionSource {
   readonly declarations: SchemaAnalysis["declarations"];
   readonly uri: vscode.Uri;
 }
@@ -213,5 +213,3 @@ export function createIndex(
     onDidChange: changed.event,
   };
 }
-
-export type ProjectIndexApi = ReturnType<typeof createIndex>;

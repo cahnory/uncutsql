@@ -47,7 +47,7 @@ const isIdentifierName = (name: string): boolean => {
 };
 
 /** Export names that are not identifiers use the string form of an import specifier. */
-export const moduleExportName = (name: string): ts.ModuleExportName =>
+const moduleExportName = (name: string): ts.ModuleExportName =>
   isIdentifierName(name) ? factory.createIdentifier(name) : factory.createStringLiteral(name);
 
 /** Build `import type { name as alias, ... } from "module";`. */

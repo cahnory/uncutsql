@@ -114,7 +114,7 @@ export const indexTypeOf = (index: DatabaseIndex): string | undefined => {
 };
 
 /** The named `CHECK` and `FOREIGN KEY` constraints of a table, column checks included. */
-export const namedConstraints = (table: DatabaseTable): readonly string[] =>
+const namedConstraints = (table: DatabaseTable): readonly string[] =>
   [...table.constraints, ...table.columns.flatMap((column) => column.constraints)].flatMap(
     (item) =>
       (item.kind === "Check" || item.kind === "ForeignKey") &&
@@ -179,6 +179,3 @@ export const modelRules = (profile: ModelProfile): ModelRules => ({
   subsetName: profile.subsetName ?? "MySQL",
   usableKeyPart: profile.usableKeyPart,
 });
-
-/** The rules of MySQL's profile. */
-export const mysqlModelRules: ModelRules = modelRules(mysqlModelProfile);

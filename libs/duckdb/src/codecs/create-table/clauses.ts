@@ -58,7 +58,7 @@ export const finish = <A>(state: Reader, value: A): Read<A> =>
 export type RejectedForm = readonly [Codec<void>, string];
 
 /** Tokens read in sequence; a partial match fails uncommitted and reads nothing. */
-export const sequence = (text: string, parts: readonly Codec<void>[]): Codec<void> =>
+const sequence = (text: string, parts: readonly Codec<void>[]): Codec<void> =>
   make<void>({
     decode: (cursor) =>
       Effect.gen(function* () {
@@ -153,7 +153,7 @@ export const member = <A>(
   });
 
 /** The committed error of a name with three or more parts (ADR 0013 Decision 4). */
-export const qualifiedNameMessage = "catalog-qualified and nested-schema names are not supported";
+const qualifiedNameMessage = "catalog-qualified and nested-schema names are not supported";
 
 /**
  * The committed errors of the statement forms outside the subset (ADR 0013 Decision 4). Forms

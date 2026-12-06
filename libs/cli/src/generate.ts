@@ -73,7 +73,7 @@ export const checkMigrationFiles = (directory: string, lock?: SchemaLock) =>
   });
 
 /** The dialect fields that the baseline needs; `emptyDatabaseSchema` is optional. */
-export interface BaselineDialect {
+interface BaselineDialect {
   readonly emptyDatabaseSchema?: unknown;
   readonly name: string;
 }
@@ -112,7 +112,7 @@ export const readBaseline = (directory: string, dialect: BaselineDialect) =>
     return lock;
   });
 
-export interface GenerationResult {
+interface GenerationResult {
   readonly lockPath?: string;
   readonly migrationPath?: string;
 }

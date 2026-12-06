@@ -4,7 +4,7 @@ import type { LoweringProfile, MysqlLowering } from "@uncutsql/mysql";
 import { mariadbDerivedNames, mariadbModelProfile, mariadbRenameRule } from "./model.ts";
 
 export { mariadbRenameRule };
-export { checkName, mariadbDerivedNames } from "./model.ts";
+export { mariadbDerivedNames } from "./model.ts";
 
 /*
  * MariaDB's lowering profile (ADR 0012 Decision 4, rows 22, 25 and 31 after P12, P13, P14 and
@@ -21,7 +21,7 @@ export const mariadbScriptHeader =
  * MariaDB 12.3.4's lowering profile. P16: `DROP TABLE a, b` can drop `a` and fail on `b`. ADR
  * 0012 revision (DIA-11-12): `DROP CHECK` is a parse error, `DROP CONSTRAINT` drops a check.
  */
-export const mariadbLoweringProfile: LoweringProfile = Object.freeze({
+const mariadbLoweringProfile: LoweringProfile = Object.freeze({
   derivedNames: mariadbDerivedNames,
   dropCheck: "dropConstraint",
   dropTables: "perTable",

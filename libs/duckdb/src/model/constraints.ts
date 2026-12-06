@@ -118,7 +118,7 @@ const tableKinds: Readonly<Record<string, readonly string[]>> = {
 };
 
 /** The properties of a constraint of a known kind, holding exactly the kind's keys. */
-export const checkedProperties = (
+const checkedProperties = (
   item: unknown,
   place: "column" | "table",
 ): Effect.Effect<{ readonly kind: string; readonly properties: Properties }, EncodeError> => {

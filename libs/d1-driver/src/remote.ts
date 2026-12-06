@@ -7,11 +7,11 @@ import { D1ExecutionError, describeCause } from "./error.ts";
 import type { D1RemoteTarget } from "./target.ts";
 import type { D1Statement, D1StatementResult, D1Transport } from "./transport.ts";
 
-export const tokenVariable = "CLOUDFLARE_API_TOKEN";
-export const apiBase = "https://api.cloudflare.com/client/v4";
+const tokenVariable = "CLOUDFLARE_API_TOKEN";
+const apiBase = "https://api.cloudflare.com/client/v4";
 export const missingToken = `Set ${tokenVariable} to a Cloudflare API token with the D1 Write permission to use d1:// targets`;
 /** How long the transport waits for an answer. D1 itself stops a request after 30 seconds (D1-7). */
-export const defaultTimeoutMs = 90_000;
+const defaultTimeoutMs = 90_000;
 /** Part of every message of a request that may have reached D1 without an answer. */
 export const unknownOutcome = "its outcome is unknown";
 
@@ -41,7 +41,7 @@ interface ApiBody {
 }
 
 /** The `/query` URL of a remote target. */
-export const queryUrl = (target: D1RemoteTarget): string =>
+const queryUrl = (target: D1RemoteTarget): string =>
   `${apiBase}/accounts/${encodeURIComponent(target.accountId)}/d1/database/${encodeURIComponent(target.databaseId)}/query`;
 
 const parseBody = (text: string): ApiBody | undefined => {

@@ -82,7 +82,7 @@ export const mysqlDerivedNames: DerivedNames = Object.freeze({
 });
 
 /** The highest positive number that follows `prefix` in one of the names, or 0. */
-export const highestNumber = (names: readonly string[], prefix: string): number =>
+const highestNumber = (names: readonly string[], prefix: string): number =>
   names.reduce((max, name) => {
     const rest = name.startsWith(prefix) ? name.slice(prefix.length) : "";
     return /^[1-9]\d*$/.test(rest) ? Math.max(max, Number(rest)) : max;

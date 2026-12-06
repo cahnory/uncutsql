@@ -280,7 +280,7 @@ export const columnAttributeRule = (
  * Why `next` cannot follow `preceding` in one column definition, or `undefined`. DuckDB refuses
  * constraints and defaults on generated columns, a second DEFAULT and a second PRIMARY KEY.
  */
-export const columnCombinationProblem = (
+const columnCombinationProblem = (
   preceding: readonly ColumnAttribute[],
   next: ColumnAttribute,
 ): string | undefined => {
