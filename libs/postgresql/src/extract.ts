@@ -34,6 +34,7 @@ import { indexModel } from "./model/indexes.ts";
 import { nextvalDefault, sequenceFunctionCalls } from "./model/sequences.ts";
 import { serialColumns } from "./model/serial.ts";
 import { isMaterialized, resolveQuery } from "./model/views.ts";
+import { isRecord } from "./records.ts";
 
 // ---------------------------------------------------------------------------
 // Definitions.
@@ -97,9 +98,6 @@ export interface RestoredDefinitions {
 type Properties = { [key: string]: SchemaValue };
 
 const value = (item: unknown): SchemaValue => item as SchemaValue;
-
-const isRecord = (item: unknown): item is Readonly<Record<string, unknown>> =>
-  typeof item === "object" && item !== null && !Array.isArray(item);
 
 const unsupportedSyntax = /^Expected supported syntax \((.*)\) at \d+:\d+, found /s;
 

@@ -19,6 +19,7 @@ import { trivia } from "../lexer/trivia.ts";
 import { toDataType } from "../model/data-type.ts";
 import type { DuckdbDataType } from "../model/data-type.ts";
 import { foldKey } from "../model/names.ts";
+import { isRecord } from "../records.ts";
 import { reservedPrefix } from "./lower.ts";
 import { MigrationPlanError } from "./plan.ts";
 import type { MigrationDiagnostic } from "./plan.ts";
@@ -39,9 +40,6 @@ export const liveDataType = (text: string): Effect.Effect<DuckdbDataType, ParseE
   Effect.map(typeDocument.decode(text), toDataType);
 
 const byText = (left: string, right: string): number => (left < right ? -1 : left > right ? 1 : 0);
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const strings = (value: SchemaValue | undefined): readonly string[] =>
   Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];

@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 
+import { hasCodecMethods, isRecord } from "./rules.ts";
+
 /**
  * Takes a snapshot of a corpus output and of the module-level state that grammars read. Call it
  * at module load, before other instances are built, and `assertUnchanged` after building them:
@@ -25,11 +27,6 @@ export const captureIsolation = (snapshot: {
   };
 };
 
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null;
-const isCodec = (value: Readonly<Record<string, unknown>>): boolean =>
-  typeof value.decode === "function" && typeof value.encode === "function";
-
 /**
  * Checks that grammar instances are independent frozen records: each instance and each of its
  * record fields (objects that are not codecs) is frozen, assigning a field throws, and every
@@ -44,7 +41,7 @@ export const assertIndependent = (
   for (const [name, instance] of Object.entries(instances)) {
     assert.ok(Object.isFrozen(instance), `${name} is frozen`);
     for (const [field, value] of Object.entries(instance)) {
-      if (isRecord(value) && !isCodec(value)) {
+      if (isRecord(value) && !hasCodecMethods(value)) {
         assert.ok(Object.isFrozen(value), `${name}.${field} is frozen`);
       }
     }

@@ -11,6 +11,7 @@ import type {
   TableConstraint,
 } from "../codecs/create-table/types.ts";
 import type { Expression } from "../codecs/expression/types.ts";
+import { isRecord } from "../records.ts";
 import {
   checkModel,
   columnAttributes,
@@ -278,9 +279,6 @@ const resolveForeignKey = (
 // From the model back to the AST.
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** The declared names a written table resolves against. */
 export interface WriteContext {

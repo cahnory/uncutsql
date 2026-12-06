@@ -13,6 +13,7 @@ import type { SequenceOption } from "../codecs/create-table/types.ts";
 import type { Expression } from "../codecs/expression/types.ts";
 import { isUserTypeName, regclassName } from "../codecs/type-name.ts";
 import { lowercaseAscii } from "../lexer/characters.ts";
+import { isRecord } from "../records.ts";
 import { defaultNamespace } from "./identity.ts";
 
 /*
@@ -355,9 +356,6 @@ export type NextvalDefault =
       readonly kind: "sequence";
       readonly sequence: { readonly name: string; readonly schema: string };
     };
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** The sequence functions, in `public` or `pg_catalog` terms. */
 const sequenceFunctions: readonly string[] = ["nextval", "currval", "lastval", "setval"];

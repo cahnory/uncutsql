@@ -6,6 +6,7 @@ import type { DatabaseIndex, SchemaValue } from "@uncutsql/core";
 import { indexMethods, isIndexMethod } from "../codecs/create-index.ts";
 import type { CreateIndex, IndexMethod, IndexTerm } from "../codecs/create-index.ts";
 import type { Expression } from "../codecs/expression/types.ts";
+import { isRecord } from "../records.ts";
 import { dataTypeLabel, isEnumDataType } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
 import { accessMethodExtension, extensionOperatorClass } from "./extensions/catalog.ts";
@@ -196,9 +197,6 @@ export const indexModel = (statement: CreateIndex, columnTypes: ColumnTypes): Da
 };
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
-
-const isRecord = (item: unknown): item is Readonly<Record<string, unknown>> =>
-  typeof item === "object" && item !== null && !Array.isArray(item);
 
 const termKeys = new Set(["collation", "expression", "nulls", "opclass", "opclassSchema", "order"]);
 

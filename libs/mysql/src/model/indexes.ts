@@ -2,6 +2,7 @@ import type { DatabaseIndex, DatabaseTable, SchemaValue } from "@uncutsql/core";
 
 import type { CreateIndex } from "../codecs/create-index.ts";
 import type { IndexType, IndexUsing, KeyPart } from "../codecs/create-table/types.ts";
+import { isRecord } from "../records.ts";
 import { indexModel, keyPartColumns } from "./constraints.ts";
 import { relationLabel } from "./identity.ts";
 import { foldKey } from "./names.ts";
@@ -57,9 +58,6 @@ export interface LiveKey {
 
 /** MySQL rejects `PRIMARY` as the name of any other index. */
 const primary = "primary";
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /**
  * The leading usable terms of a key part list, folded: columns that `usable` accepts (MySQL's

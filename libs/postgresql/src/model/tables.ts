@@ -12,6 +12,7 @@ import type {
 } from "../codecs/create-table/types.ts";
 import type { Statement } from "../codecs/schema.ts";
 import type { SerialSpelling, SerialTypeName, TypeName } from "../codecs/type-name.ts";
+import { isRecord } from "../records.ts";
 import { collateKind, columnConstraintSyntax, tableConstraintSyntax } from "./constraints.ts";
 import { fromDataType } from "./data-type.ts";
 import type { DataTypeError } from "./data-type.ts";
@@ -20,9 +21,6 @@ import { serialColumnKey } from "./serial.ts";
 import type { SerialColumns } from "./serial.ts";
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** The column definition of a column model, with its `COLLATE` clause and constraints. */
 export const columnSyntax = (

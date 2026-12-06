@@ -43,6 +43,7 @@ import { foldKey, isSystemDatabase, systemDatabases } from "../model/names.ts";
 import { namespaceStatement } from "../model/namespaces.ts";
 import { optionsPair, tableSyntax } from "../model/tables.ts";
 import { queryRelations, viewsInDependencyOrder, viewSyntax } from "../model/views.ts";
+import { isRecord } from "../records.ts";
 import {
   alterActions,
   alterationDiagnostics,
@@ -161,9 +162,6 @@ const foreignKeyDiagnostics = (
 };
 
 const charsetKeys: ReadonlySet<string> = new Set([charsetOption, collationOption]);
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** The option keys of a model value other than the charset keys. */
 const unknownOptions = (options: unknown): readonly string[] =>

@@ -14,6 +14,7 @@ import type {
   ResultColumn,
   TableReference,
 } from "../codecs/query/types.ts";
+import { isRecord } from "../records.ts";
 import { expressionModel } from "./constraints.ts";
 import { relationIdentity } from "./identity.ts";
 import { foldKey } from "./names.ts";
@@ -162,9 +163,6 @@ export const viewModel = (statement: CreateView, identity: TableIdentity): Datab
 // From the model back to the AST.
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
-
-const isRecord = (item: unknown): item is Readonly<Record<string, unknown>> =>
-  typeof item === "object" && item !== null && !Array.isArray(item);
 
 const viewKeys = new Set(["columns", "identity", "name", "options", "query"]);
 

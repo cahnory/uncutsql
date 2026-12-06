@@ -3,6 +3,7 @@
 import type { DatabaseExtension } from "@uncutsql/core";
 
 import { isBuiltinTypeName, isUserTypeName } from "../../codecs/type-name.ts";
+import { isRecord } from "../../records.ts";
 import { defaultNamespace } from "../identity.ts";
 import { extensionType } from "./catalog.ts";
 
@@ -23,9 +24,6 @@ export interface ExtensionTypeProblem {
 }
 
 type Record_ = Readonly<Record<string, unknown>>;
-
-const isRecord = (value: unknown): value is Record_ =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** `name` as a statement writes it, for messages. */
 const written = (name: string): string =>

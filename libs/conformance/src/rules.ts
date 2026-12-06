@@ -30,8 +30,11 @@ export interface Enumeration {
 
 type Fields = Readonly<Record<string, unknown>>;
 
-const isRecord = (value: unknown): value is Fields => typeof value === "object" && value !== null;
-const hasCodecMethods = (value: Fields): boolean =>
+/** Whether `value` is a non-null object; arrays included. */
+export const isRecord = (value: unknown): value is Fields =>
+  typeof value === "object" && value !== null;
+/** Whether `value` has the `decode` and `encode` methods of a codec. */
+export const hasCodecMethods = (value: Fields): boolean =>
   typeof value.decode === "function" && typeof value.encode === "function";
 /** A whole-source codec, as built by `document`. */
 const isDocument = (value: unknown): value is TextRule =>

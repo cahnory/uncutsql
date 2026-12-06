@@ -33,6 +33,7 @@ import {
   viewsInDependencyOrder,
   viewSyntax,
 } from "../model/views.ts";
+import { isRecord } from "../records.ts";
 import { alterTable } from "./alter.ts";
 import type { TableAlteration } from "./alter.ts";
 import { MigrationPlanError } from "./plan.ts";
@@ -56,9 +57,6 @@ export const reservedPrefix = "__uncutsql_";
 
 const isReserved = (name: unknown): boolean =>
   typeof name === "string" && foldKey(name).startsWith(reservedPrefix);
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** The model identity of a relation, as diagnostics report it: folded keys. */
 const identityOf = (identity: TableIdentity): TableIdentity => ({

@@ -4,6 +4,7 @@ import { EncodeError } from "@uncutsql/codec";
 import type { DatabaseIndex, DatabaseTable, SchemaValue } from "@uncutsql/core";
 
 import type { CreateIndex, IndexTerm } from "../codecs/create-index.ts";
+import { isRecord } from "../records.ts";
 import { expressionModel } from "./constraints.ts";
 import { foldKey } from "./names.ts";
 
@@ -47,9 +48,6 @@ export const termColumns = (index: DatabaseIndex): readonly string[] =>
 // From the model back to the AST.
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const hasExactly = (value: Readonly<Record<string, unknown>>, key: string): boolean =>
   Object.keys(value).length === 1 && Object.hasOwn(value, key);

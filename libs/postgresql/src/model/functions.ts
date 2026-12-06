@@ -16,6 +16,7 @@ import { isUserTypeName } from "../codecs/type-name.ts";
 import type { TypeName } from "../codecs/type-name.ts";
 import { stringConstant } from "../lexer/strings.ts";
 import type { FunctionBody } from "../lexer/strings.ts";
+import { isRecord } from "../records.ts";
 import { fromDataType, isEnumDataType, toDataType } from "./data-type.ts";
 import { relationIdentity } from "./identity.ts";
 
@@ -37,9 +38,6 @@ export interface FunctionModel {
   readonly function: DatabaseFunction;
   readonly problems: readonly FunctionProblem[];
 }
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const specialTypes: readonly string[] = ["record", "trigger", "void"];
 

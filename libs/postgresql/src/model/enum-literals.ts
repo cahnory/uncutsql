@@ -11,6 +11,7 @@ import type {
   TableIdentity,
 } from "@uncutsql/core";
 
+import { isRecord } from "../records.ts";
 import { isEnumDataType } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
 import { hasUsing, mapChildren } from "./query-nodes.ts";
@@ -35,9 +36,6 @@ export interface EnumLiteralOwner {
 export type VisitEnumLiteral = (label: string, type: EnumName, owner: EnumLiteralOwner) => string;
 
 type Record_ = Readonly<Record<string, unknown>>;
-
-const isRecord = (value: unknown): value is Record_ =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const arraySpace = /[ \t\n\r\v\f]/;
 

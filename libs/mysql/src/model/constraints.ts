@@ -16,6 +16,7 @@ import type {
   UniqueElement,
 } from "../codecs/create-table/types.ts";
 import type { Expression } from "../codecs/expression/types.ts";
+import { isRecord } from "../records.ts";
 import { foldKey } from "./names.ts";
 import { usingOption } from "./profile.ts";
 
@@ -171,9 +172,6 @@ export const expressionColumns = (value: unknown): ReadonlySet<string> => {
 // confined to this boundary: `fromDatabaseSchema` encodes, reparses and remaps every result.
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
-
-const isRecord = (item: unknown): item is Readonly<Record<string, unknown>> =>
-  typeof item === "object" && item !== null && !Array.isArray(item);
 
 const isNow = (item: unknown): item is number =>
   typeof item === "number" && Number.isSafeInteger(item) && item >= 0 && item <= 6;

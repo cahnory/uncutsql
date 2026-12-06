@@ -29,6 +29,7 @@ import {
 } from "../model/identity.ts";
 import { foldKey } from "../model/names.ts";
 import { columnSyntax, optionsPair } from "../model/tables.ts";
+import { isRecord } from "../records.ts";
 import { physicalTableOf } from "./canonical.ts";
 import type {
   AlterAction,
@@ -46,9 +47,6 @@ import type { LoweringRules } from "./profile.ts";
  */
 
 type Properties = { readonly [key: string]: SchemaValue };
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 // ---------------------------------------------------------------------------
 // One ALTER TABLE per table and phase.

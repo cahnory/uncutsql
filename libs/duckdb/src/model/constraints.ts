@@ -5,6 +5,7 @@ import type { Constraint, SchemaValue } from "@uncutsql/core";
 
 import type { ColumnAttribute, TableConstraint } from "../codecs/create-table/types.ts";
 import type { Expression } from "../codecs/expression/types.ts";
+import { isRecord } from "../records.ts";
 import { foldKey } from "./names.ts";
 
 /*
@@ -99,9 +100,6 @@ export const foreignKeyModel = (
 // From the model back to the AST.
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** The properties each kind holds, exactly. Anything else is refused rather than dropped. */
 const columnKinds: Readonly<Record<string, readonly string[]>> = {

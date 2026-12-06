@@ -1,6 +1,7 @@
 import { functionKey } from "@uncutsql/core";
 import type { DatabaseFunction, DatabaseSchema, TableIdentity } from "@uncutsql/core";
 
+import { isRecord } from "../records.ts";
 import {
   builtinFunctionNames,
   builtinTriggerFunctions,
@@ -60,9 +61,6 @@ export interface CallScope {
 }
 
 type Record_ = Readonly<Record<string, unknown>>;
-
-const isRecord = (value: unknown): value is Record_ =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** The key of a function name in `CallScope.declared`. */
 export const callName = (schema: string, name: string): string => JSON.stringify([schema, name]);

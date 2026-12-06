@@ -1,7 +1,5 @@
+import { isRecord } from "../records.ts";
 // Generic walks over decoded query nodes, shared by the column-use and enum-literal rewrites.
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** `value` with `map` applied to each item or property, and the same object if none changed. */
 export const mapChildren = (

@@ -6,6 +6,7 @@ import type { DatabaseView, SchemaValue, TableIdentity } from "@uncutsql/core";
 
 import type { CreateView } from "../codecs/create-view.ts";
 import type { FromItem, Query, QueryBody } from "../codecs/query/types.ts";
+import { isRecord } from "../records.ts";
 import { relationIdentity, relationLabel } from "./identity.ts";
 
 /*
@@ -57,9 +58,6 @@ export const viewModel = (statement: CreateView, identity: TableIdentity): Datab
 };
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
-
-const isRecord = (item: unknown): item is Readonly<Record<string, unknown>> =>
-  typeof item === "object" && item !== null && !Array.isArray(item);
 
 const viewKeys = new Set(["columns", "identity", "name", "options", "query"]);
 

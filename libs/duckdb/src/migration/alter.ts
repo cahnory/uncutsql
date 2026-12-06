@@ -24,6 +24,7 @@ import {
   strings,
 } from "../model/references.ts";
 import { columnNames } from "../model/tables.ts";
+import { isRecord } from "../records.ts";
 import type { AlterAction, MigrationDiagnostic, MigrationWarning } from "./plan.ts";
 
 /*
@@ -81,9 +82,6 @@ export interface TableAlteration {
 export type TableOutcome =
   | TableAlteration
   | { readonly _tag: "Refused"; readonly diagnostics: readonly MigrationDiagnostic[] };
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** What `SET DATA TYPE` does to the values of a column whose type changes (fact 5). */
 interface TypeChangeFindings {

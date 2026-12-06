@@ -18,6 +18,7 @@ import { inheritCharset } from "../model/charsets.ts";
 import type { CharsetPair, CharsetRules } from "../model/charsets.ts";
 import { charsetOption, charsetOptions, collationOption } from "../model/identity.ts";
 import { indexTypeOf, usingOption } from "../model/profile.ts";
+import { isRecord } from "../records.ts";
 import { constraintNames, primaryKeyName, supportIndexes } from "./names.ts";
 import { mysqlLoweringRules } from "./profile.ts";
 import type { LoweringRules } from "./profile.ts";
@@ -28,9 +29,6 @@ import type { LoweringRules } from "./profile.ts";
  */
 
 type Properties = { [key: string]: SchemaValue };
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const byCodePoint = (left: string, right: string): number =>
   left < right ? -1 : left > right ? 1 : 0;

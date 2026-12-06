@@ -3,6 +3,7 @@ import type { Constraint, DatabaseSchema, DatabaseTable, TableIdentity } from "@
 
 import { collateKind } from "../model/constraints.ts";
 import { defaultNamespace, maxNameBytes } from "../model/identity.ts";
+import { isRecord } from "../records.ts";
 
 /*
  * PostgreSQL 18's default constraint names (ADR 0004 Decision 1, "Constraint names are always
@@ -95,9 +96,6 @@ export const identitySequenceName = (table: string, column: string): string =>
 
 /** The sequence a serial column owns (ADR 0022 Decision 3): named as an identity column's. */
 export const serialSequenceName = identitySequenceName;
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** The distinct column names an expression reads, in first-read order. */
 export const expressionColumns = (expression: unknown): readonly string[] => {

@@ -21,6 +21,7 @@ import type {
 } from "../codecs/create-table/types.ts";
 import { charsetTypes } from "../codecs/type-name.ts";
 import type { TypeNameKey } from "../codecs/type-name.ts";
+import { isRecord } from "../records.ts";
 import { inheritCharset, mysqlCharsetRules } from "./charsets.ts";
 import type { CharsetPair, CharsetRules } from "./charsets.ts";
 import {
@@ -306,9 +307,6 @@ export const tableModel = (
 // From the model back to the AST.
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** The canonical pair of a model's charset options under `charsets`, or a refusal. */
 export const optionsPair = (

@@ -21,6 +21,7 @@ import type {
   ExternalTableElement,
 } from "../codecs/declare-external.ts";
 import type { TypeName } from "../codecs/type-name.ts";
+import { isRecord } from "../records.ts";
 import { fromDataType, toDataType } from "./data-type.ts";
 import { externalEnumStatements, orderEnums } from "./enums.ts";
 import { functionModel, isSpecialType, typeSyntax } from "./functions.ts";
@@ -40,9 +41,6 @@ export interface ExternalProblem {
   readonly column?: string;
   readonly message: string;
 }
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const longNames = (
   label: string,

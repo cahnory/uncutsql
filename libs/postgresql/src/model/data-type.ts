@@ -2,6 +2,7 @@ import { Data, Result } from "effect";
 
 import { isBuiltinTypeName, isUserTypeName, typeNames } from "../codecs/type-name.ts";
 import type { BuiltinTypeName, TypeName, TypeNameKey } from "../codecs/type-name.ts";
+import { isRecord } from "../records.ts";
 import { extensionType } from "./extensions/catalog.ts";
 import { defaultNamespace } from "./identity.ts";
 
@@ -167,9 +168,6 @@ const extensionDataType = (type: TypeName): Result.Result<ExtensionDataType, Dat
       : { dimensions: type.dimensions.length }),
   });
 };
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const dimensionList = (count: unknown) =>
   count === undefined ? {} : { dimensions: Array.from({ length: count as number }, () => ({})) };

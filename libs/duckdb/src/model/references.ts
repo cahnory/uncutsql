@@ -1,9 +1,8 @@
 import type { Constraint, DatabaseColumn, DatabaseTable, SchemaValue } from "@uncutsql/core";
 
-/* The columns that a table's constraints and expressions involve, and their renames. */
+import { isRecord } from "../records.ts";
 
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
+/* The columns that a table's constraints and expressions involve, and their renames. */
 
 export const strings = (value: SchemaValue | undefined): readonly string[] =>
   Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];

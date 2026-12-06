@@ -6,6 +6,7 @@ import { primitiveTypeNames, typeNameProblem } from "../codecs/type-name.ts";
 import type { PrimitiveTypeName, TypeField, TypeName } from "../codecs/type-name.ts";
 import { typeName } from "../grammar.ts";
 import { lowercaseAscii } from "../lexer/characters.ts";
+import { isRecord } from "../records.ts";
 
 /** A struct field or union member of the model: `key` is the ASCII-folded `name`. */
 export type DuckdbDataTypeField = {
@@ -69,9 +70,6 @@ const shapes: Readonly<Record<string, readonly string[]>> = {
   struct: ["fields", "name"],
   union: ["members", "name"],
 };
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const sameKeys = (value: Readonly<Record<string, unknown>>, keys: readonly string[]): boolean => {
   const own = Object.keys(value).sort();

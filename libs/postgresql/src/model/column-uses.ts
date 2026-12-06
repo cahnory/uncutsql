@@ -2,6 +2,7 @@
 // carries into them and `DROP COLUMN` finds what depends on a column (ADR 0036 Decision 3).
 import { tableKey } from "@uncutsql/core";
 
+import { isRecord } from "../records.ts";
 import { hasUsing, mapChildren } from "./query-nodes.ts";
 
 /** A change of one relation: its new name, or one of its columns. */
@@ -37,9 +38,6 @@ export interface Rewritten<T> {
 }
 
 type Record_ = Readonly<Record<string, unknown>>;
-
-const isRecord = (value: unknown): value is Record_ =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 interface Scope {
   readonly ctes: ReadonlyMap<string, readonly string[] | undefined>;

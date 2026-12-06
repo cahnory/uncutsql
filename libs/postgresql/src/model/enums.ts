@@ -16,6 +16,7 @@ import type { DeclareExternalType } from "../codecs/declare-external.ts";
 import type { Statement } from "../codecs/schema.ts";
 import { isCatalogTypeName, isUserTypeName } from "../codecs/type-name.ts";
 import type { UserTypeName } from "../codecs/type-name.ts";
+import { isRecord } from "../records.ts";
 import { fromDataType, toDataType } from "./data-type.ts";
 import { extensionType } from "./extensions/catalog.ts";
 import {
@@ -33,11 +34,6 @@ export interface EnumProblem {
   readonly identity: TableIdentity;
   readonly message: string;
 }
-
-type Record_ = Readonly<Record<string, unknown>>;
-
-const isRecord = (value: unknown): value is Record_ =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const label = ({ name, schema }: TableIdentity): string => `${schema}.${name}`;
 

@@ -4,12 +4,10 @@ import { tableKey } from "@uncutsql/core";
 import type { DiffDiagnostic, TableIdentity } from "@uncutsql/core";
 
 import type { Statement } from "../codecs/schema.ts";
+import { isRecord } from "../records.ts";
 import { relationIdentity } from "./identity.ts";
 
 type Record_ = Readonly<Record<string, unknown>>;
-
-const isRecord = (value: unknown): value is Record_ =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** A relation that expressions read columns from, by the name that qualifies them. */
 interface Source {

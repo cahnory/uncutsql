@@ -2,6 +2,7 @@ import { Data, Result } from "effect";
 
 import { charsetTypes, typeNames, typeParameters } from "../codecs/type-name.ts";
 import type { TypeName, TypeNameKey } from "../codecs/type-name.ts";
+import { isRecord } from "../records.ts";
 import { mysqlCharsetRules, noCharsetMessage } from "./charsets.ts";
 import type { CharsetError, CharsetRules } from "./charsets.ts";
 
@@ -116,9 +117,6 @@ export const toDataType = (
       pair === undefined ? value : ({ ...value, ...pair } as DataType),
     );
   });
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const isCount = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0;

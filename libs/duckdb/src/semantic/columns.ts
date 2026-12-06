@@ -12,6 +12,7 @@ import type {
 import { fromDataType, toDataType } from "../model/data-type.ts";
 import type { DuckdbDataType } from "../model/data-type.ts";
 import { foldKey } from "../model/names.ts";
+import { isRecord } from "../records.ts";
 import { primitiveMappings, resolveColumnType } from "./column-type.ts";
 
 const known = <T>(value: T): SemanticFact<T> => ({ status: "known", value });
@@ -42,9 +43,6 @@ export const usableDefaultFunctions = {
 >;
 
 type Node = { readonly _tag: string; readonly [key: string]: unknown };
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const node = (value: unknown): Node | undefined =>
   isRecord(value) && typeof value["_tag"] === "string" ? (value as Node) : undefined;

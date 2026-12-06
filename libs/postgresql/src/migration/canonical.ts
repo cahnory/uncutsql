@@ -37,6 +37,7 @@ import {
 import { tableStatements } from "../model/tables.ts";
 import { triggerStatements } from "../model/triggers.ts";
 import { isMaterialized, materializedOption, viewSyntax } from "../model/views.ts";
+import { isRecord } from "../records.ts";
 import {
   checkName,
   foreignKeyName,
@@ -49,9 +50,6 @@ import { MigrationPlanError } from "./plan.ts";
 import type { MigrationDiagnostic } from "./plan.ts";
 
 type Properties = { [key: string]: SchemaValue };
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const stringList = (value: unknown): readonly string[] =>
   Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];

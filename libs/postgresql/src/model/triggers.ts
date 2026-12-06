@@ -19,6 +19,7 @@ import type {
 } from "../codecs/create-trigger.ts";
 import { subqueryTags } from "../codecs/expression/types.ts";
 import type { Expression } from "../codecs/expression/types.ts";
+import { isRecord } from "../records.ts";
 import { builtinAggregateNames, builtinTriggerFunctions } from "./builtin-functions.ts";
 import { resolveCalls, resolveTriggerFunction } from "./function-calls.ts";
 import type { CallProblem, CallScope } from "./function-calls.ts";
@@ -31,9 +32,6 @@ import { defaultNamespace, maxNameBytes, nameTooLong, relationIdentity } from ".
  */
 
 type Record_ = Readonly<Record<string, unknown>>;
-
-const isRecord = (value: unknown): value is Record_ =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const eventOrder = ["insert", "delete", "update", "truncate"] as const;
 
