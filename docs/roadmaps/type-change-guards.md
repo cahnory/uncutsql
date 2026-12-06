@@ -82,14 +82,11 @@ Done 2026-12-05; question flow recorded in ADR 0042. See the [core contract](../
 ### TCG-03 — SQLite guards and fallback
 
 - [x] The SQLite dialect classifies each declared type change per ADR 0042.
-      SQLite, D1 and libSQL share [classification and fallback validation](../../libs/sqlite/DEVELOPMENT.md#type-change-review). Lowering refuses BLOB-domain conversions to TEXT.
+      SQLite, D1 and libSQL share classification, copy, guards and native tests: [type-change review](../../libs/sqlite/DEVELOPMENT.md#type-change-review).
 - [x] Rebuild copies convert retyped columns with an explicit `CAST`, and with the fallback `CASE` when answered.
-      SQLite, D1 and libSQL share [NUMERIC normalization and pre-copy failure checks](../../libs/sqlite/DEVELOPMENT.md#type-change-review).
 - [x] Guards before the copy, through the scratch guard table: failing values (unless a fallback is answered), and lossy values (unless loss is accepted).
 - [x] STRICT and non-STRICT tables, `WITHOUT ROWID` tables, D1 and libSQL through the shared SQLite paths.
-      [Native replay tests](../../libs/sqlite/DEVELOPMENT.md#type-change-review) cover guard ordering, rollback and exact decimal comparison on SQLite and libSQL, plus D1 batch SQL on SQLite.
 - [x] Refuse retypes with missing loss or failure answers (TCG-03-4).
-      SQLite, D1 and libSQL report [`UnresolvedTypeChange`](../../libs/sqlite/DEVELOPMENT.md#type-change-review) before generating SQL.
 
 **Acceptance:** native tests on real SQLite apply generated migrations for each classification and answer: a guarded lossy or failing value aborts before any write with the ADR's message, an accepted loss converts, a fallback replaces exactly the failing values, a lossless change asks nothing and adds no guard. Static replay of every generated migration gives the target structure.
 
