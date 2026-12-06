@@ -73,9 +73,11 @@ Outcome: libSQL (no language service) is outside editor mapping and the `ast` co
 
 ### ETS-02 — Mapping pipeline in core
 
-- [ ] `mapProfiles` and `generate` in `@uncutsql/core`, next to `libs/core/src/codegen-validation.ts`: per-profile mapping from a `SemanticDatabaseSchema` and loaded plugins, contract compatibility checked before generation, one profile's failure returned with its name.
-- [ ] `libs/cli/src/codegen.ts` keeps only file reading, the dialect steps, plugin loading and publication, and calls the core functions.
-- [ ] `@uncutsql/cli` re-exports both functions, so the extension can reach them through the CLI's API (ETS-10).
+- [x] `mapProfiles` and `generate` in `@uncutsql/core`, next to `libs/core/src/codegen-validation.ts`: per-profile mapping from a `SemanticDatabaseSchema` and loaded plugins, contract compatibility checked before generation, one profile's failure returned with its name.
+- [x] `libs/cli/src/codegen.ts` keeps only file reading, the dialect steps, plugin loading and publication, and calls the core functions.
+- [x] `@uncutsql/cli` re-exports both functions, so the extension can reach them through the CLI's API (ETS-10).
+
+**Status:** ✅ Done. The CLI preserves plugin invocation and diagnostic order with the [shared pipeline](../../libs/core/DEVELOPMENT.md#mapping-pipeline).
 
 **Acceptance:** core tests cover mapping several profiles, a failing profile not hiding the others, and an incompatible contract refused before any generator runs. Existing codegen tests and `apps/demo` codegen checks pass unchanged.
 

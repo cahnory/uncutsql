@@ -385,6 +385,14 @@ Artifacts contain string content and slash-separated relative file paths.
 Core validates the artifact shape and path syntax in memory. Consumers own module
 loading, output-root containment, destination collisions, and file publication.
 
+### Mapping pipeline
+
+`mapProfiles` takes a semantic schema and loaded mapper profiles. It runs each
+profile once in input order and returns its named mapping result or failure.
+Callers decide how to handle diagnostics, including errors. `generate` checks
+every generator's contract before running the batch in order. A failure identifies
+the generator and whether compatibility checking or generation failed.
+
 ## Migration decisions
 
 `prepareMigrationDecisions(before, after)` returns a versioned JSON document with

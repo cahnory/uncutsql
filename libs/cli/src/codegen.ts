@@ -2,7 +2,12 @@ import type { Readable } from "node:stream";
 
 import { Effect } from "effect";
 
-import { CodegenError, validateApplicationCompatibility } from "@uncutsql/core";
+import {
+  CodegenError,
+  generate,
+  mapProfiles,
+  validateApplicationCompatibility,
+} from "@uncutsql/core";
 import type {
   CodegenDiagnostic,
   DynamicMapperPlugin,
@@ -164,21 +169,37 @@ export const generateConfiguredCode = (
     yield* collectDiagnostics(diagnostics, dialectSource, semantic.diagnostics);
 
     const mapped = new Map<string, MappingResult<unknown>>();
+    // Map on first use to preserve plugin invocation, diagnostic and failure order.
     const outputs = yield* Effect.forEach(
       generators,
       ({ generator, mapper, mapperSource, profile, settings, source }) =>
         Effect.gen(function* () {
           let mapping = mapped.get(settings.mapper);
           if (mapping === undefined) {
-            mapping = yield* mapper
-              .map(semantic.schema, profile.options)
-              .pipe(Effect.mapError(contextualize(describe(mapperSource), "mapping-failed")));
-            yield* collectDiagnostics(diagnostics, mapperSource, mapping.diagnostics);
-            mapped.set(settings.mapper, mapping);
+            const [entry] = yield* mapProfiles(semantic.schema, [
+              { mapper, name: settings.mapper, options: profile.options },
+            ]);
+            const { result } = entry!;
+            if ("error" in result) {
+              return yield* contextualize(describe(mapperSource), "mapping-failed")(result.error);
+            }
+            yield* collectDiagnostics(diagnostics, mapperSource, result.diagnostics);
+            mapped.set(settings.mapper, result);
+            mapping = result;
           }
-          const result = yield* generator
-            .generate(mapper.descriptor.output, mapping.schema, settings.options)
-            .pipe(Effect.mapError(contextualize(describe(source), "generation-failed")));
+          const [generated] = yield* generate({ mapper, name: settings.mapper, result: mapping }, [
+            { generator, name: source.name, options: settings.options },
+          ]).pipe(
+            Effect.mapError(({ error, stage }) =>
+              (stage === "compatibility"
+                ? contextualize(
+                    `${describe(source)} using ${describe(mapperSource)}`,
+                    "incompatible-contract",
+                  )
+                : contextualize(describe(source), "generation-failed"))(error),
+            ),
+          );
+          const { result } = generated!;
           yield* collectDiagnostics(diagnostics, source, result.diagnostics);
           return { artifacts: result.artifacts, generator: source.name, output: settings.output };
         }),

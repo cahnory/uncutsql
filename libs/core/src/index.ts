@@ -57,6 +57,8 @@ export {
   validateApplicationCompatibility,
 } from "./codegen-validation.ts";
 export type { DynamicGeneratorPlugin, DynamicMapperPlugin } from "./codegen-validation.ts";
+export { generate, mapProfiles } from "./codegen-pipeline.ts";
+export type { GenerationFailure, MappedProfile, MappingFailure } from "./codegen-pipeline.ts";
 export type {
   ColumnIdentity,
   SemanticColumn,

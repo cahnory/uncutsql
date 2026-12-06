@@ -366,6 +366,11 @@ configured instances. The result contains an `outputs` entry for each instance
 with its resolved output directory and relative text artifacts, plus structured
 diagnostics. The API returns artifacts in memory for the caller to use.
 
+The CLI checks selected generator contracts before reading the schema. After
+semantic resolution it calls core's `mapProfiles` on first use of each profile
+and `generate` for each selected generator in configuration order. The CLI API
+re-exports both core functions.
+
 ## Diff the edited schema against its lock
 
 `uncutsql diff` compares the configured schema with the saved database model in
