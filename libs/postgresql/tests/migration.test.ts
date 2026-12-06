@@ -9,10 +9,17 @@ import { test } from "node:test";
 import { Effect, Result } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
+import {
+  mergeMigrationDecisions,
+  planDatabaseMigration,
+  prepareMigrationDecisions,
+  resolveMigrationDecisions,
+} from "@uncutsql/core";
 import type { DatabaseMigration, DatabaseSchema } from "@uncutsql/core";
 
 import {
   columnDefinition,
+  dialect,
   encodeMigration,
   grammar,
   lowerMigration,
@@ -457,7 +464,7 @@ test("phase 9 per table: drop, add in position order, then type, collation, NOT 
     "ALTER TABLE public.t DROP COLUMN gone;",
     "ALTER TABLE public.t ADD COLUMN e INTEGER CONSTRAINT t_e_not_null NOT NULL;",
     "ALTER TABLE public.t ADD COLUMN f INTEGER CONSTRAINT f_key UNIQUE;",
-    "ALTER TABLE public.t ALTER COLUMN a TYPE BIGINT;",
+    "ALTER TABLE public.t ALTER COLUMN a TYPE BIGINT USING a::BIGINT;",
     'ALTER TABLE public.t ALTER COLUMN b TYPE TEXT COLLATE "C";',
     "ALTER TABLE public.t ALTER COLUMN c SET NOT NULL;",
     "ALTER TABLE public.t ALTER COLUMN d DROP DEFAULT;",
@@ -505,24 +512,190 @@ test("retyping a key drops its foreign keys in phase 5 and adds them back in pha
   assert.deepEqual(statements(sql), [
     "DROP VIEW public.v;",
     "ALTER TABLE public.c DROP CONSTRAINT c_p_fkey;",
-    "ALTER TABLE public.p ALTER COLUMN id TYPE BIGINT;",
+    "ALTER TABLE public.p ALTER COLUMN id TYPE BIGINT USING id::BIGINT;",
     "ALTER TABLE public.c ADD CONSTRAINT c_p_fkey FOREIGN KEY (p) REFERENCES public.p (id);",
     "CREATE VIEW public.v AS SELECT id FROM public.p;",
   ]);
 });
 
-test("narrowing type changes warn, and a collation removal writes COLLATE default", () => {
+test("only unclassified narrowing warns, and collation removal writes COLLATE default", () => {
   const before = 'CREATE TABLE t (a bigint, b varchar(10), c numeric(10, 2), d text COLLATE "C")';
-  const after = "CREATE TABLE t (a integer, b varchar(20), c numeric(12, 2), d text)";
+  const after = "CREATE TABLE t (a integer, b varchar(5), c numeric(12, 2), d text)";
   const plan = planOf(before, after);
   assert.deepEqual(
     plan.warnings.map((item) => [item.code, item.column]),
-    [["TypeConversion", "a"]],
+    [["TypeConversion", "b"]],
   );
   assert.match(
     Effect.runSync(encodeMigration(plan)),
     /ALTER COLUMN d TYPE TEXT COLLATE "default";/,
   );
+});
+
+test("numeric guards run in order immediately before the retype", () => {
+  const before = modelOf('CREATE TABLE t (id smallint, "V" numeric, a bigint[])');
+  const after = modelOf('CREATE TABLE t (id bigint, "V" integer, a integer[])');
+  const review = Effect.runSync(prepareMigrationDecisions(before, after, dialect.typeChange));
+  assert.deepEqual(
+    review.decisions.map((item) => "kind" in item && item.kind),
+    ["type_change_failure", "type_change_loss", "type_change_failure"],
+  );
+  assert.match(review.decisions[0]!.question, /public\.t\.V from numeric to integer/);
+  const answered = {
+    ...review,
+    decisions: review.decisions.map((item) => ({
+      ...item,
+      resolution:
+        "kind" in item && item.kind === "type_change_loss"
+          ? { action: "guard" as const }
+          : "column" in item && item.column === "a"
+            ? { fallback: { literal: [7, null] } }
+            : { action: "accept_failure" as const },
+    })),
+  };
+  const { diff } = Effect.runSync(
+    resolveMigrationDecisions(before, after, answered, dialect.typeChange),
+  );
+  const plan = Effect.runSync(lowerMigration(planDatabaseMigration(diff), before, after));
+  assert.deepEqual(plan.warnings, []);
+  const sql = Effect.runSync(encodeMigration(plan));
+  assert.deepEqual(
+    statements(sql).map((line) => line.split(/ WHERE | \(reason/)[0]),
+    [
+      "ALTER TABLE public.t ALTER COLUMN id TYPE BIGINT USING id::BIGINT;",
+      "LOCK TABLE public.t IN ACCESS EXCLUSIVE MODE;",
+      'CREATE TEMPORARY TABLE "__uncutsql_drop_guard"',
+      'INSERT INTO pg_temp."__uncutsql_drop_guard"',
+      'INSERT INTO pg_temp."__uncutsql_drop_guard"',
+      'DROP TABLE pg_temp."__uncutsql_drop_guard";',
+      'ALTER TABLE public.t ALTER COLUMN "V" TYPE INTEGER USING "V"::INTEGER;',
+      "ALTER TABLE public.t ALTER COLUMN a TYPE INTEGER[] USING CASE WHEN a IS NULL THEN NULL WHEN (-2147483648 <= ALL (a)) IS NOT FALSE AND (2147483647 >= ALL (a)) IS NOT FALSE THEN a::INTEGER[] ELSE ARRAY[(7), NULL]::INTEGER[] END;",
+    ],
+  );
+  assert.match(
+    sql,
+    /type_change_failure: public\.t\.V count=.*WHERE "V" IS NOT NULL AND NOT .* HAVING count\(\*\) > 0/,
+  );
+  assert.match(
+    sql,
+    /type_change_loss: public\.t\.V count=.*CASE WHEN -2147483648\.5 < "V" AND 2147483647\.5 > "V" THEN trunc\("V"\) <> "V" ELSE FALSE END/,
+  );
+});
+
+test("type-change guards follow rename decisions and use target names", () => {
+  for (const [table, column, renamed] of [
+    ["new_table", "v", "new_table"],
+    ["old_table", "new_v", "new_v"],
+  ] as const) {
+    const before = modelOf("CREATE TABLE old_table (v bigint)");
+    const after = modelOf(`CREATE TABLE ${table} (${column} integer)`);
+    const review = Effect.runSync(prepareMigrationDecisions(before, after, dialect.typeChange));
+    const renamedReview = Effect.runSync(
+      mergeMigrationDecisions(
+        review,
+        {
+          ...review,
+          decisions: review.decisions.map((item) => ({
+            ...item,
+            resolution: { action: "rename", target: renamed },
+          })),
+        },
+        dialect.typeChange,
+      ),
+    );
+    assert.ok(
+      renamedReview.decisions.some((item) => "kind" in item && item.kind === "type_change_failure"),
+    );
+    const { diff } = Effect.runSync(
+      resolveMigrationDecisions(
+        before,
+        after,
+        {
+          ...renamedReview,
+          decisions: renamedReview.decisions.map((item) =>
+            "kind" in item && item.kind === "type_change_failure"
+              ? { ...item, resolution: { action: "accept_failure" } }
+              : item,
+          ),
+        },
+        dialect.typeChange,
+      ),
+    );
+    const plan = Effect.runSync(lowerMigration(planDatabaseMigration(diff), before, after));
+    const sql = Effect.runSync(encodeMigration(plan));
+    assertOrder(sql, [
+      "ALTER TABLE public.old_table RENAME",
+      `LOCK TABLE public.${table}`,
+      'DROP TABLE pg_temp."__uncutsql_drop_guard"',
+      `ALTER TABLE public.${table} ALTER COLUMN ${column} TYPE INTEGER`,
+    ]);
+    assert.ok(sql.includes(`type_change_failure: public.${table}.${column} count=`));
+  }
+});
+
+test("classification follows numeric modifiers, ranks and generated dependencies", () => {
+  const classify = (source: string, target: string) => {
+    const before = modelOf(`CREATE TABLE t (v ${source})`);
+    const after = modelOf(`CREATE TABLE t (v ${target})`);
+    const pending = Effect.runSync(prepareMigrationDecisions(before, after, dialect.typeChange));
+    return pending.decisions.map((item) => "kind" in item && item.kind);
+  };
+  assert.deepEqual(classify("bigint", "numeric(20,1)"), []);
+  assert.deepEqual(classify("bigint", "numeric(19,1)"), ["type_change_failure"]);
+  assert.deepEqual(classify("numeric(4,0)", "smallint"), ["type_change_failure"]);
+  assert.deepEqual(classify("numeric(5,2)[][]", "smallint[][]"), [
+    "type_change_failure",
+    "type_change_loss",
+  ]);
+  assert.deepEqual(classify("bigint[]", "integer[][]"), []);
+  assert.deepEqual(classify("text", "integer"), []);
+  const generated = (type: string) =>
+    modelOf(`CREATE TABLE t (v ${type}, g bigint GENERATED ALWAYS AS (v) STORED)`);
+  assert.deepEqual(
+    Effect.runSync(
+      prepareMigrationDecisions(generated("bigint"), generated("integer"), dialect.typeChange),
+    ).decisions,
+    [],
+  );
+});
+
+test("numeric fallback validation preserves typmods and evaluates CHECK with NULL", () => {
+  const before = modelOf("CREATE TABLE t (v bigint)");
+  const validate = (target: string, literal: import("@uncutsql/core").TypeChangeLiteral) => {
+    const after = modelOf(`CREATE TABLE t (v ${target})`);
+    return dialect.typeChange.validateFallback(
+      {
+        after: { column: after.tables[0]!.columns[0]!, schema: after, table: after.tables[0]! },
+        before: { column: before.tables[0]!.columns[0]!, schema: before, table: before.tables[0]! },
+      },
+      literal,
+    );
+  };
+  assert.equal(validate("numeric(3,2) CHECK (v BETWEEN -1.25 AND 1.25)", 1.25), undefined);
+  assert.match(validate("numeric(3,2) CHECK (v BETWEEN -1.25 AND 1.25)", 1.26)!, /CHECK/);
+  assert.match(validate("numeric(3,2)", 1.251)!, /does not fit/);
+  assert.equal(validate("numeric(2,4)", 0.0012), undefined);
+  assert.match(validate("numeric(2,4)", 0.01)!, /does not fit/);
+  assert.equal(validate("integer CHECK (v NOT IN (1, NULL))", 2), undefined);
+  assert.match(validate("integer CHECK (v NOT IN (1, NULL))", 1)!, /CHECK/);
+  assert.equal(validate("integer CHECK (NOT (v IS NOT NULL AND v > 0))", null), undefined);
+  assert.match(validate("integer PRIMARY KEY", null)!, /nullable/);
+  assert.match(validate("integer", 2147483648)!, /does not fit/);
+  assert.match(validate("bigint", 9007199254740992)!, /does not fit/);
+  assert.equal(
+    validate("integer[][]", [
+      [1, null],
+      [2, 3],
+    ]),
+    undefined,
+  );
+  assert.equal(validate("integer[][]", []), undefined);
+  assert.match(validate("integer[][][][][][][]", [[[[[[[1]]]]]]])!, /does not fit/);
+  assert.match(validate("integer[][]", [[], []])!, /does not fit/);
+  assert.match(validate("integer[][]", [[1], [2, 3]])!, /does not fit/);
+  assert.match(validate("integer[] CHECK (v <> ARRAY[1])", [1])!, /CHECK/);
+  assert.match(validate("integer CHECK (v > '7')", 6)!, /CHECK/);
+  assert.match(validate("text", "a")!, /not supported/);
 });
 
 test("an index equal modulo column renames is kept", () => {
@@ -1205,7 +1378,7 @@ test("sequences: serial to bigserial alters the sequence in 8b and the column in
     statements(sqlOf("CREATE TABLE t (id serial)", "CREATE TABLE t (id bigserial)")),
     [
       "ALTER SEQUENCE public.t_id_seq AS BIGINT;",
-      "ALTER TABLE public.t ALTER COLUMN id TYPE BIGINT;",
+      "ALTER TABLE public.t ALTER COLUMN id TYPE BIGINT USING id::BIGINT;",
     ],
   );
 });

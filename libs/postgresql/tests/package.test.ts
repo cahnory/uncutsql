@@ -53,7 +53,7 @@ test("the root entry point exports resolveSemanticSchema", async () => {
   assert.equal(root.resolveSemanticSchema, resolveSemanticSchema);
 });
 
-test("the dialect record has the members of ADR 0004 Decision 6 and the ADR 0005 resolver", async () => {
+test("the dialect record exposes migration hooks and the semantic resolver", async () => {
   const { dialect, encodeMigration, lowerMigration, resolveSemanticSchema, toDatabaseSchema } =
     await import("@uncutsql/postgresql");
   assert.deepEqual(Object.keys(dialect).toSorted(), [
@@ -71,6 +71,7 @@ test("the dialect record has the members of ADR 0004 Decision 6 and the ADR 0005
     "supportsExternals",
     "supportsManagedSchemas",
     "toDatabaseSchema",
+    "typeChange",
   ]);
   assert.equal(dialect.name, "postgresql");
   assert.equal(dialect.supportsDropGuards, true);
@@ -79,6 +80,7 @@ test("the dialect record has the members of ADR 0004 Decision 6 and the ADR 0005
   assert.equal(dialect.encodeMigration, encodeMigration);
   assert.equal(dialect.lowerMigration, lowerMigration);
   assert.equal(dialect.toDatabaseSchema, toDatabaseSchema);
+  assert.equal(typeof dialect.typeChange.classify, "function");
   assert.deepEqual(dialect.combineSchemas?.([[1], [2, 3]] as never), [1, 2, 3]);
   const { Effect } = await import("effect");
   // The empty baseline is the model of an empty schema document, so migration 1 creates nothing for `public`.

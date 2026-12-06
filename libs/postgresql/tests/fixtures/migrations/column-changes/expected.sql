@@ -11,9 +11,9 @@ ALTER TABLE public.account RENAME CONSTRAINT account_nickname_key TO account_han
 ALTER TABLE public.account DROP COLUMN legacy;
 ALTER TABLE public.account ADD COLUMN created INTEGER CONSTRAINT account_created_not_null NOT NULL DEFAULT 0;
 ALTER TABLE public.account ADD COLUMN owner INTEGER;
-ALTER TABLE public.account ALTER COLUMN id TYPE BIGINT;
+ALTER TABLE public.account ALTER COLUMN id TYPE BIGINT USING id::BIGINT;
 ALTER TABLE public.account ALTER COLUMN email TYPE CHARACTER VARYING(100);
-ALTER TABLE public.account ALTER COLUMN score TYPE BIGINT;
+ALTER TABLE public.account ALTER COLUMN score TYPE BIGINT USING score::BIGINT;
 ALTER TABLE public.account ALTER COLUMN note TYPE CHARACTER VARYING(200);
 ALTER TABLE public.account ALTER COLUMN score SET NOT NULL;
 ALTER TABLE public.account ALTER COLUMN note DROP NOT NULL;

@@ -143,13 +143,14 @@ const encodeAction = (action: AlterTableAction): Effect.Effect<string, EncodeErr
       case "DropExpression":
         return `ALTER COLUMN ${column} DROP EXPRESSION`;
       case "AlterColumnType": {
+        const type = yield* grammar.typeName.encode(action.type);
         const collation =
           action.collation === undefined ? "" : ` COLLATE ${yield* name(action.collation)}`;
         const using =
           action.using === undefined
-            ? ""
-            : ` USING ${yield* grammar.expression.encode(action.using)}`;
-        return `ALTER COLUMN ${column} TYPE ${yield* grammar.typeName.encode(action.type)}${collation}${using}`;
+            ? action.typeChange?.using?.(column, type)
+            : yield* grammar.expression.encode(action.using);
+        return `ALTER COLUMN ${column} TYPE ${type}${collation}${using === undefined ? "" : ` USING ${using}`}`;
       }
       case "SetDefault":
         return `ALTER COLUMN ${column} SET DEFAULT ${yield* grammar.expression.encode(action.expression)}`;
@@ -323,6 +324,21 @@ export const encodeMigration = (plan: MigrationPlan): Effect.Effect<string, Enco
       const guard = operation._tag === "CheckEmpty";
       if (guard && plan.operations[index - 1]?._tag !== "CheckEmpty") {
         statements.push(createGuard);
+      }
+      if (operation._tag === "AlterTable" && operation.action._tag === "AlterColumnType") {
+        const change = operation.action.typeChange;
+        if (change?.guards.length) {
+          const table = yield* qualified(operation.table);
+          const column = yield* name(operation.action.column);
+          statements.push(`LOCK TABLE ${table} IN ACCESS EXCLUSIVE MODE`, createGuard);
+          for (const { kind, predicate } of change.guards) {
+            const reason = yield* enumLabel(`${kind}: ${change.label} count=`);
+            statements.push(
+              `INSERT INTO ${guardTable} (reason, violation) SELECT ${reason} || count(*), 1 FROM ${table} WHERE ${predicate(column)} HAVING count(*) > 0`,
+            );
+          }
+          statements.push(dropGuard);
+        }
       }
       statements.push(yield* encodeOperation(operation));
       if (guard && plan.operations[index + 1]?._tag !== "CheckEmpty") {

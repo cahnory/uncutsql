@@ -1137,12 +1137,26 @@ table or column declared after the site can still be listed. Data statements hav
 
 Tests: `tests/language-service-script.test.ts`.
 
+## Type-change guards
+
+The `typeChange` hook classifies integer width changes and integer conversions to and from
+`numeric`, including same-rank arrays. It shares lowering's assignment-cast and
+generated-dependency checks. Classification of floats, `numeric` modifier changes, text, enums,
+temporal types and extension modifiers is pending. [ADR 0042](../../docs/adr/0042-type-change-guards.md)
+
+Lowering attaches answers to the source column and emits guards immediately before the retype
+under an ACCESS EXCLUSIVE lock. The scratch table reports the failure count first and the loss
+count second. Array failure checks use element bounds with `ALL`. The array loss check unnests
+the array in a CTE and counts a row if any convertible element has a fraction. Both checks run
+against the old type. The fallback `USING CASE` preserves NULLs and casts convertible values,
+keeping the native array shape. STORED columns use assignment and require a guard for possible
+conversion failures. VIRTUAL destinations recompute.
+
 ## Migration script format
 
 `encodeMigration` writes a script that `@uncutsql/postgresql-driver` executes and that a second
 driver would read. It is `-- WARNING:` lines (when the plan has warnings), then exactly `BEGIN;`
-and exactly `COMMIT;`, with one `;`-terminated statement per operation between them. An empty plan
-encodes to `""`.
+and exactly `COMMIT;`, with `;`-terminated statements between them. An empty plan encodes to `""`.
 
 Only [concurrent index steps](#concurrent-index-steps) follow `COMMIT;`, one `;`-terminated
 statement per line: `DROP INDEX CONCURRENTLY schema.name`, `CREATE [UNIQUE] INDEX CONCURRENTLY name

@@ -28,13 +28,13 @@ Terms:
 
 ## Milestones
 
-| ID     | Depends on     | Deliverable                    | Status  |
-| ------ | -------------- | ------------------------------ | ------- |
-| TCG-01 | —              | ADR 0042 with native probes    | ✅ Done |
-| TCG-02 | TCG-01         | Core questions and answers     | ✅ Done |
-| TCG-03 | TCG-02         | SQLite guards and fallback     | ✅ Done |
-| TCG-04 | TCG-02         | PostgreSQL guards and fallback | Pending |
-| TCG-05 | TCG-03, TCG-04 | Documentation and release      | Pending |
+| ID     | Depends on     | Deliverable                    | Status         |
+| ------ | -------------- | ------------------------------ | -------------- |
+| TCG-01 | —              | ADR 0042 with native probes    | ✅ Done        |
+| TCG-02 | TCG-01         | Core questions and answers     | ✅ Done        |
+| TCG-03 | TCG-02         | SQLite guards and fallback     | ✅ Done        |
+| TCG-04 | TCG-02         | PostgreSQL guards and fallback | 🟡 In progress |
+| TCG-05 | TCG-03, TCG-04 | Documentation and release      | Pending        |
 
 ```mermaid
 flowchart TD
@@ -99,7 +99,8 @@ Done 2026-12-05; question flow recorded in ADR 0042. See the [core contract](../
 
 - [ ] The PostgreSQL dialect classifies each castable type change per ADR 0042, replacing the `TypeConversion` warning for non-enum casts.
 - [ ] Guards per ADR 0042 for lossy and failing values; the fallback through `USING CASE … END`.
-- [ ] The driver allowlist accepts the generated guard statements.
+- [x] The driver allowlist accepts the generated guard statements.
+      Integer width changes and integer conversions to and from numeric have guard and fallback coverage on PostgreSQL 18 and in static replay. See the [PostgreSQL development notes](../../libs/postgresql/DEVELOPMENT.md#type-change-guards).
 
 **Acceptance:** native tests on PostgreSQL 18 apply generated migrations for each classification and answer, as in TCG-03 (including `numeric → integer`, `varchar(n)` narrowing, `text → integer`, `timestamptz → timestamp`). Static replay of every generated migration gives the target structure.
 

@@ -92,6 +92,47 @@ test("the first generation diffs against the supplied emptyDatabaseSchema", asyn
   });
 });
 
+test("PostgreSQL generation refuses text to integer without writing a migration", async () => {
+  await withDirectory(async (directory) => {
+    const postgres = new URL("../../postgresql/src/index.ts", import.meta.url).href;
+    writeFileSync(
+      join(directory, "dialect.mjs"),
+      `export { dialect as default } from ${JSON.stringify(postgres)};`,
+    );
+    writeFileSync(
+      join(directory, "uncutsql.config.json"),
+      JSON.stringify({
+        dialect: "./dialect.mjs",
+        schema: "schema.sql",
+      }),
+    );
+    const migrations = join(directory, "migrations");
+    const lock = join(migrations, "uncutsql.lock.json");
+    const generate = (type: string) => {
+      writeFileSync(join(directory, "schema.sql"), `CREATE TABLE t (v ${type});`);
+      return spawnSync(
+        process.execPath,
+        [
+          fileURLToPath(new URL("../src/index.ts", import.meta.url)),
+          "generate",
+          "schema.sql",
+          "migrations",
+        ],
+        { cwd: directory, encoding: "utf8" },
+      );
+    };
+    const first = generate("text");
+    assert.equal(first.status, 0, first.stderr);
+    const files = readdirSync(migrations);
+    const previous = readFileSync(lock, "utf8");
+    const refused = generate("integer");
+    assert.equal(refused.status, 1, refused.stderr);
+    assert.match(refused.stderr, /no assignment cast from text to integer/);
+    assert.deepEqual(readdirSync(migrations), files);
+    assert.equal(readFileSync(lock, "utf8"), previous);
+  });
+});
+
 // A scripted conversation that records every prompt and written line.
 const scriptedConversation = (answers: string[]) => {
   const transcript: string[] = [];

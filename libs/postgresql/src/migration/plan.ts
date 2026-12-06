@@ -20,6 +20,7 @@ import type { AlterTypeAddValue, CreateEnumType } from "../codecs/create-type.ts
 import type { CreateView } from "../codecs/create-view.ts";
 import type { Expression } from "../codecs/expression/types.ts";
 import type { TypeName } from "../codecs/type-name.ts";
+import type { TypeChangeAction } from "./type-change.ts";
 
 /*
  * The physical migration plan of ADR 0004 Decision 1. It is not serialized and never leaves the
@@ -49,7 +50,7 @@ export type MigrationStep = Extract<
   { readonly _tag: "CommentOn" | "CreateIndex" | "DropIndex" }
 >;
 
-/** One statement each, except `CheckEmpty` (Decision 4). Every name is schema-qualified. */
+/** Operations are ordered, with guard statements emitted before the operation they protect. */
 export type MigrationOperation =
   | { readonly _tag: "LockTable"; readonly table: TableIdentity } // drop guards only
   | { readonly _tag: "CheckEmpty"; readonly column?: string; readonly table: TableIdentity }
@@ -135,6 +136,7 @@ export type AlterTableAction =
       readonly collation?: string;
       readonly column: string;
       readonly type: TypeName;
+      readonly typeChange?: TypeChangeAction;
       /** The conversion of the old values, when PostgreSQL has no cast without `USING`. */
       readonly using?: Expression;
     }

@@ -171,7 +171,10 @@ test("the allowlist accepts the forms of Decision 3 and the guard forms of Decis
     'CREATE TEMPORARY TABLE "__uncutsql_drop_guard" (reason text NOT NULL, violation integer NOT NULL CHECK (violation = 0)) ON COMMIT DROP',
     `INSERT INTO pg_temp."__uncutsql_drop_guard" (reason, violation) SELECT 'drop_if_empty: public.audit contains data', 1 FROM public.audit LIMIT 1`,
     `INSERT INTO pg_temp."__uncutsql_drop_guard" (reason, violation) SELECT 'drop_if_empty: public.audit.note contains data', 1 FROM public.audit WHERE note IS NOT NULL LIMIT 1`,
+    `INSERT INTO pg_temp."__uncutsql_drop_guard" (reason, violation) SELECT 'type_change_failure: public.audit.v count=' || count(*), 1 FROM public.audit WHERE v IS NOT NULL AND NOT ((-2147483648 <= ALL (v)) IS NOT FALSE AND (2147483647 >= ALL (v)) IS NOT FALSE) HAVING count(*) > 0`,
+    `INSERT INTO pg_temp."__uncutsql_drop_guard" (reason, violation) SELECT 'type_change_loss: public.audit.v count=' || count(*), 1 FROM public.audit WHERE v IS NOT NULL AND EXISTS (WITH tcg AS (SELECT unnest(v) AS element) SELECT 1 FROM tcg WHERE element IS NOT NULL AND CASE WHEN -2147483648.5 < element AND 2147483647.5 > element THEN trunc(element) <> element ELSE FALSE END) HAVING count(*) > 0`,
     'DROP TABLE pg_temp."__uncutsql_drop_guard"',
+    `ALTER TABLE public.audit ALTER COLUMN v TYPE integer[] USING CASE WHEN v IS NULL THEN NULL WHEN (-2147483648 <= ALL (v)) IS NOT FALSE AND (2147483647 >= ALL (v)) IS NOT FALSE THEN v::integer[] ELSE ARRAY[(7), NULL]::integer[] END`,
   ];
   assert.deepEqual(
     body(wrap(...statements.map((statement) => `${statement};`))).map(({ sql }) => sql),

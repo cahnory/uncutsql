@@ -9,6 +9,15 @@ import type { TestContext } from "node:test";
 import { Effect } from "effect";
 
 import {
+  diffStructures,
+  planDatabaseMigration,
+  prepareMigrationDecisions,
+  resolveMigrationDecisions,
+} from "@uncutsql/core";
+import type { TypeChangeLiteral } from "@uncutsql/core";
+
+import { dialect } from "../../src/dialect.ts";
+import {
   caseModel,
   caseResolutions,
   downMigration,
@@ -70,6 +79,236 @@ export const migrationTests = (
       await migrate(client, migration);
       return catalogSnapshot(client);
     });
+
+  const numericRetype = (
+    beforeSql: string,
+    afterSql: string,
+    loss: "guard" | "accept_loss" = "guard",
+    fallback?: TypeChangeLiteral,
+  ) =>
+    Effect.gen(function* () {
+      const before = modelOf(beforeSql);
+      const after = modelOf(afterSql);
+      const review = yield* prepareMigrationDecisions(before, after, dialect.typeChange);
+      const { diff } = yield* resolveMigrationDecisions(
+        before,
+        after,
+        {
+          ...review,
+          decisions: review.decisions.map((item) => ({
+            ...item,
+            resolution:
+              "kind" in item && item.kind === "type_change_loss"
+                ? { action: loss }
+                : fallback === undefined
+                  ? { action: "accept_failure" as const }
+                  : { fallback: { literal: fallback } },
+          })),
+        },
+        dialect.typeChange,
+      );
+      const sql = yield* script(planDatabaseMigration(diff), before, after);
+      const replayed = modelOf(`${beforeSql};\n${sql}`);
+      assert.deepEqual((yield* diffStructures(dialect, after, replayed)).changes, []);
+      return sql;
+    });
+
+  const expectGuard = async (client: Client, sql: string, reason: string) => {
+    await assert.rejects(migrate(client, sql), { code: "23514", detail: new RegExp(reason) });
+    await client.query("ROLLBACK");
+  };
+
+  for (const [source, target, values, loss, fallback, reason, expected] of [
+    [
+      "numeric",
+      "integer",
+      "(1.5), (2), (NULL)",
+      "guard",
+      undefined,
+      ["loss", 1],
+      ["1.5", "2", null],
+    ],
+    [
+      "numeric",
+      "integer",
+      "(1.5), (-1.5), (NULL)",
+      "accept_loss",
+      undefined,
+      undefined,
+      ["2", "-2", null],
+    ],
+    [
+      "numeric",
+      "integer",
+      "('NaN'), (2147483647.5), (-2147483648.5), (1.5), (NULL)",
+      "guard",
+      undefined,
+      ["failure", 3],
+      ["NaN", "2147483647.5", "-2147483648.5", "1.5", null],
+    ],
+    [
+      "numeric",
+      "integer",
+      "('NaN'), (2147483647.5), (-2147483648.4), (1.5), (NULL)",
+      "accept_loss",
+      7,
+      undefined,
+      ["7", "7", "-2147483648", "2", null],
+    ],
+    [
+      "numeric(4,0)",
+      "smallint",
+      "('NaN'), (9999)",
+      "guard",
+      undefined,
+      ["failure", 1],
+      ["NaN", "9999"],
+    ],
+    [
+      "bigint",
+      "integer",
+      "(-2147483649), (2147483648), (2147483647)",
+      "guard",
+      undefined,
+      ["failure", 2],
+      ["-2147483649", "2147483648", "2147483647"],
+    ],
+    [
+      "bigint[]",
+      "integer[]",
+      "('{2147483648,2147483649}'), ('[0:1]={1,NULL}'), ('{}'), (NULL)",
+      "guard",
+      undefined,
+      ["failure", 1],
+      ["{2147483648,2147483649}", "[0:1]={1,NULL}", "{}", null],
+    ],
+    [
+      "bigint[]",
+      "integer[]",
+      "('{2147483648,2147483649}'), ('[0:1]={1,NULL}'), ('{}'), (NULL)",
+      "guard",
+      [7, null],
+      undefined,
+      ["{7,NULL}", "[0:1]={1,NULL}", "{}", null],
+    ],
+    [
+      "numeric[]",
+      "integer[]",
+      "('{1.5,1.4,NaN}'), ('{NaN,2147483648}'), (NULL)",
+      "guard",
+      [7],
+      ["loss", 1],
+      ["{1.5,1.4,NaN}", "{NaN,2147483648}", null],
+    ],
+    [
+      "numeric[]",
+      "integer[]",
+      "('{1.5,1.4,NaN}'), ('[0:1]={1.5,NULL}'), (NULL)",
+      "accept_loss",
+      [7],
+      undefined,
+      ["{7}", "[0:1]={2,NULL}", null],
+    ],
+    [
+      "numeric[][]",
+      "integer[][]",
+      "('{{1.5,NaN},{NULL,3}}'), ('[-1:0][4:5]={{1.5,NULL},{1,2}}')",
+      "accept_loss",
+      [
+        [7, null],
+        [8, 9],
+      ],
+      undefined,
+      ["{{7,NULL},{8,9}}", "[-1:0][4:5]={{2,NULL},{1,2}}"],
+    ],
+    [
+      "bigint",
+      "numeric(3,2)",
+      "(10), (-10), (9), (NULL)",
+      "guard",
+      1.25,
+      undefined,
+      ["1.25", "1.25", "9.00", null],
+    ],
+  ] as const) {
+    const outcome = reason ? `${reason[0]} guard` : fallback === undefined ? loss : "fallback";
+    native(`numeric type change ${source} to ${target}, ${outcome}`, () =>
+      server.withDatabase(async (client) => {
+        const table = (type: string) =>
+          `CREATE TABLE numeric_retype (id integer GENERATED ALWAYS AS IDENTITY, v ${type})`;
+        const before = table(source);
+        const after = table(target);
+        const sql = await Effect.runPromise(numericRetype(before, after, loss, fallback));
+        await execute(client, `${before}; INSERT INTO numeric_retype (v) VALUES ${values}`);
+        if (reason) {
+          const [kind, count] = reason;
+          await expectGuard(
+            client,
+            sql,
+            `type_change_${kind}: public\\.numeric_retype\\.v count=${count}`,
+          );
+        } else {
+          await migrate(client, sql);
+        }
+        assert.deepEqual(
+          (await client.query("SELECT v::text FROM numeric_retype ORDER BY id")).rows.map(
+            ({ v }) => v,
+          ),
+          expected,
+        );
+        assert.deepEqual(await catalogSnapshot(client), await snapshotOf(reason ? before : after));
+      }),
+    );
+  }
+
+  native("a NULL fallback uses the target column's nullability", () =>
+    server.withDatabase(async (client) => {
+      const before = "CREATE TABLE t (v bigint NOT NULL)";
+      const after = "CREATE TABLE t (v integer)";
+      const sql = await Effect.runPromise(numericRetype(before, after, "guard", null));
+      await execute(client, `${before}; INSERT INTO t (v) VALUES (2147483648), (1)`);
+      await migrate(client, sql);
+      assert.deepEqual((await client.query("SELECT v FROM t ORDER BY v")).rows, [
+        { v: 1 },
+        { v: null },
+      ]);
+    }),
+  );
+
+  native("STORED narrowing guards the old values and refuses a fallback during generation", () =>
+    server.withDatabase(async (client) => {
+      const table = (type: string) =>
+        `CREATE TABLE t (raw bigint, v ${type} GENERATED ALWAYS AS (raw) STORED)`;
+      const before = table("bigint");
+      const after = table("integer");
+      await assert.rejects(
+        Effect.runPromise(numericRetype(before, after, "guard", 7)),
+        /fallback cannot be written/,
+      );
+      const sql = await Effect.runPromise(numericRetype(before, after));
+      await execute(client, `${before}; INSERT INTO t (raw) VALUES (2147483648)`);
+      await expectGuard(client, sql, "type_change_failure: public\\.t\\.v count=1");
+      assert.deepEqual((await client.query("SELECT v::text FROM t")).rows, [{ v: "2147483648" }]);
+      await client.query("UPDATE t SET raw = 7");
+      await migrate(client, sql);
+      assert.deepEqual(await catalogSnapshot(client), await snapshotOf(after));
+    }),
+  );
+
+  native("VIRTUAL retypes recompute without asking a question or guarding the old result", () =>
+    server.withDatabase(async (client) => {
+      const table = (type: string) =>
+        `CREATE TABLE t (raw bigint, v ${type} GENERATED ALWAYS AS (raw) VIRTUAL)`;
+      const before = table("bigint");
+      const after = table("integer");
+      const sql = await Effect.runPromise(numericRetype(before, after));
+      assert.doesNotMatch(sql, /guard|USING/);
+      await execute(client, `${before}; INSERT INTO t (raw) VALUES (7)`);
+      await migrate(client, sql);
+      assert.deepEqual((await client.query("SELECT v::text FROM t")).rows, [{ v: "7" }]);
+      assert.deepEqual(await catalogSnapshot(client), await snapshotOf(after));
+    }),
+  );
 
   // 1. Corpus migrations: empty → fixture builds the fresh catalog, fixture → empty removes it.
   for (const { file, runnable, setup, text } of corpus) {

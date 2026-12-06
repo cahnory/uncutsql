@@ -493,6 +493,14 @@ A materialized view has no `CREATE OR REPLACE`: a changed query, or a switch bet
 materialized, drops and creates it. Each create recomputes its contents inside the migration
 transaction, which takes as long as its query; the script says so in a `-- WARNING:` line.
 
+Integer width changes and conversions between integer types and `numeric`, including arrays of
+the same declared rank, ask how to handle any loss or failure the conversion can encounter. A
+guard aborts the migration and reports the affected column and row count. A failure fallback
+replaces the whole value in each failing row and preserves source NULLs. A fallback must fit the
+target type and constraints. Integers in fallback literals must be safe JSON integers. Stored
+generated columns require guards for possible conversion failures. Virtual generated columns
+are recomputed without a decision.
+
 Sequences are created, renamed (when their owner table or column is renamed), altered and dropped
 in place. A sequence owned by a dropped table or column goes with it. Changing `serial` to
 `bigserial` changes both the column and its sequence. Switching a column between `serial` and an
