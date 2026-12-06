@@ -1,8 +1,8 @@
 // node scripts/check-node-compat.ts: checks the packages that accept the running Node.js, as their
-// `engines.node` field says. CI runs it on the lowest Node.js a package accepts, while `pnpm check`
+// `engines.node` field says. CI runs it on the lowest Node.js a package accepts, while `pnpm verify`
 // runs on the workspace's own version.
 // 1. A package never depends on a workspace package that needs a newer Node.js.
-// 2. Their runtime tests pass (`check:test`).
+// 2. Their runtime tests pass (`test`).
 // 3. Built and installed from their packed tarballs, the public ones load, and the CLI generates,
 //    verifies and applies migrations. The build comes after the tests: tsdown's `exports` option
 //    rewrites the package.json files without their test-only entry points (`./conformance`, …).
@@ -44,7 +44,7 @@ const packages = workspacePackages().map((p) => {
     /** Has a module to import, unlike the `uncutsql` placeholder (a bin only). */
     importable: manifest.exports !== undefined || manifest.main !== undefined,
     minimum,
-    tested: manifest.scripts?.["check:test"] !== undefined,
+    tested: manifest.scripts?.test !== undefined,
   };
 });
 const byName = new Map(packages.map((p) => [p.name, p]));
@@ -91,7 +91,7 @@ execFileSync(
     "--aggregate-output",
     ...accepted.filter((p) => p.tested).flatMap((p) => ["--filter", p.name]),
     "run",
-    "check:test",
+    "test",
   ],
   { cwd: root, stdio: "inherit" },
 );

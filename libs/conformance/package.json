@@ -9,8 +9,9 @@
     "./package.json": "./package.json"
   },
   "scripts": {
-    "check": "pnpm check:types && pnpm check:test",
-    "check:test": "node --test --test-reporter=../../scripts/test-reporter.ts tests/*.test.ts",
+    "check": "pnpm check:types",
+    "verify": "pnpm check && pnpm test",
+    "test": "node --test --test-reporter=../../scripts/test-reporter.ts tests/*.test.ts",
     "check:types": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {

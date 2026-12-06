@@ -54,8 +54,13 @@ jobs:
         id: earlier
         uses: ./.github/actions/earlier-check
         with:
-          command: pnpm check
+          command: pnpm verify
           force: ${{ inputs.force-check == true }}
+
+      # The static checks come first: they need no test server, so they fail before any download.
+      - name: Check (dead code, format, lint, types)
+        if: steps.earlier.outputs.skip != 'true'
+        run: pnpm check
 
       # A pull request reads its own cache and main's, never another pull request's. So on main, a
       # skipped check still caches the servers when they are not cached yet: only looked up when
@@ -75,9 +80,9 @@ jobs:
         if: steps.earlier.outputs.skip == 'true' && steps.native-servers.outputs.cache-hit == 'false'
         run: node scripts/fetch-native-servers.ts
 
-      - name: Check (format, lint, tests, types)
+      - name: Test
         if: steps.earlier.outputs.skip != 'true'
-        run: pnpm check
+        run: pnpm test
 
       - name: Record the passing check
         if: steps.earlier.outputs.key != ''

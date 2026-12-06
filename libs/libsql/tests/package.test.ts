@@ -19,7 +19,7 @@ test("dependencies are exactly codec, core, sqlite and effect, with no libSQL cl
 });
 
 test("the native tests run with the unit tests", () => {
-  assert.match(manifest.scripts["check:test"], / tests\/\*\.test\.ts tests\/native\/\*\.test\.ts$/);
+  assert.match(manifest.scripts.test, / tests\/\*\.test\.ts tests\/native\/\*\.test\.ts$/);
 });
 
 test("the root entry point exports the grammar, its codecs, the model and the dialect", async () => {

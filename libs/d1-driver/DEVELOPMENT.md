@@ -190,7 +190,7 @@ database without history points to `adopt <database> <migration-number>`.
 
 ## Testing
 
-`pnpm --filter @uncutsql/d1-driver check:test` runs `tests/*.test.ts`, `tests/native/*.test.ts`
+`pnpm --filter @uncutsql/d1-driver test` runs `tests/*.test.ts`, `tests/native/*.test.ts`
 and `tests/remote/*.test.ts` (skipped without its variables). No check needs the network:
 
 - `tests/package.test.ts`: dependencies, the exact `miniflare` pin, exports, no static import of

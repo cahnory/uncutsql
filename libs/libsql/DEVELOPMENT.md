@@ -150,7 +150,7 @@ reported no ignored build, so `pnpm-workspace.yaml` has no `allowBuilds` entry f
   the libSQL grammar must refuse it (`expectedDivergences`, empty today); and the libSQL grammar
   must not refuse an input that libSQL runs.
 
-The native tests run with `pnpm check:test` (`tests/*.test.ts tests/native/*.test.ts`).
+The native tests run with `pnpm test` (`tests/*.test.ts tests/native/*.test.ts`).
 
 **Boundaries** (`scripts/check-codegen-boundaries.ts`): `libsql` may depend on `codec`,
 `conformance` (tests only), `core` and `sqlite`; its `src/` imports no driver (`libsql`,

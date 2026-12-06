@@ -55,7 +55,11 @@ jobs:
         id: earlier
         uses: ./.github/actions/earlier-check
         with:
-          command: pnpm check
+          command: pnpm verify
+
+      - name: Check (dead code, format, lint, types)
+        if: steps.earlier.outputs.skip != 'true'
+        run: pnpm check
 
       - name: Cache the native test servers
         if: steps.earlier.outputs.skip != 'true'
@@ -66,9 +70,9 @@ jobs:
             ~/.cache/uncutsql-mariadb
           key: native-servers-${{ runner.os }}-${{ hashFiles('libs/mysql/tests/native/download.ts', 'libs/mysql/tests/native/server.ts', 'libs/mariadb/tests/native/server.ts') }}
 
-      - name: Check (format, lint, tests, types)
+      - name: Test
         if: steps.earlier.outputs.skip != 'true'
-        run: pnpm check
+        run: pnpm test
 
       - name: Record the passing check
         if: steps.earlier.outputs.key != ''

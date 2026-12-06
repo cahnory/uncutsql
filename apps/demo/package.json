@@ -15,7 +15,7 @@
   "scripts": {
     "dev": "node src/index.ts",
     "check:types": "tsc --noEmit -p tsconfig.json",
-    "check:test": "node --test --test-global-setup=tests/global-setup.ts --test-reporter=../../scripts/test-reporter.ts tests/*.test.ts",
+    "test": "node --test --test-global-setup=tests/global-setup.ts --test-reporter=../../scripts/test-reporter.ts tests/*.test.ts",
     "cli": "uncutsql",
     "build": "tsc --noCheck --noResolve --module esnext --target esnext --outDir dist src/index.ts"
   },

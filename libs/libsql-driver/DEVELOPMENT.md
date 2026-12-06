@@ -60,7 +60,7 @@ message.
 
 ## Testing
 
-`pnpm check:test` runs `tests/*.test.ts` and `tests/native/*.test.ts`. Native tests use
+`pnpm test` runs `tests/*.test.ts` and `tests/native/*.test.ts`. Native tests use
 `@uncutsql/libsql/native-testing` (fresh `mkdtemp` files or `:memory:`) and are skipped under
 `UNCUTSQL_LIBSQL=off`; the splitter, package, remote-refusal and internal-object tests always run.
 

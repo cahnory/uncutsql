@@ -30,8 +30,9 @@
   },
   "scripts": {
     "build": "tsdown",
-    "check": "pnpm check:types && pnpm check:test",
-    "check:test": "node ../../scripts/node-test.ts --test-global-setup=tests/global-setup.ts --test-reporter=../../scripts/test-reporter.ts tests/*.test.ts",
+    "check": "pnpm check:types",
+    "verify": "pnpm check && pnpm test",
+    "test": "node ../../scripts/node-test.ts --test-global-setup=tests/global-setup.ts --test-reporter=../../scripts/test-reporter.ts tests/*.test.ts",
     "check:types": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {

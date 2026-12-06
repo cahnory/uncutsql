@@ -77,7 +77,7 @@ entry.
 
 ## Testing
 
-`pnpm --filter @uncutsql/d1 check:test`, no database server needed:
+`pnpm --filter @uncutsql/d1 test`, no database server needed:
 
 - `tests/replay.test.ts`: closure rebuilds (chain, self-reference with `AUTOINCREMENT`, table
   rename) and drop guards. Static replay equals the target model and the structure of the
