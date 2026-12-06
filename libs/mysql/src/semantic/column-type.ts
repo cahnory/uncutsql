@@ -168,7 +168,7 @@ const time: MappingOf = () => ({
  * domain are dropped, except `precision` and `scale` of `decimal`. `satisfies` makes a name added
  * to `typeNames` fail to compile until it is mapped.
  */
-const columnTypeMappings = {
+export const columnTypeMappings = {
   bigint: integers(bigint, bigintUnsigned),
   binary: fixed(binary),
   blob: fixed(binary),

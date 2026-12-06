@@ -312,3 +312,5 @@ export const inheritCharset = <T extends { readonly name: string }>(
   !isCharsetType || inherited === undefined || Object.hasOwn(dataType, "charset")
     ? dataType
     : { ...dataType, charset: inherited.charset, collation: inherited.collation };
+
+export const { resolveCharsetPair } = mysqlCharsetRules;

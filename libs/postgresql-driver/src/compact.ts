@@ -37,14 +37,14 @@ const writeFailure = (cause: { readonly message: string }) =>
   new PostgresExecutionError({ message: `Cannot write the baseline: ${describeCause(cause)}` });
 
 /** The model `generate` reads from extracted parts. */
-const partsModel = (parts: readonly ExtractedPart[]) =>
+export const partsModel = (parts: readonly ExtractedPart[]) =>
   dialect.parse(parts.map(({ sql }) => sql).join("\n")).pipe(
     Effect.flatMap((statements) => dialect.toDatabaseSchema(statements)),
     Effect.mapError(writeFailure),
   );
 
 /** The script of the first migration of `desired`, as `generate` writes it. */
-const firstMigration = (desired: DatabaseSchema) => {
+export const firstMigration = (desired: DatabaseSchema) => {
   const empty = dialect.emptyDatabaseSchema!;
   return diffDatabases(empty, desired).pipe(
     Effect.flatMap((diff) => lowerMigration(planDatabaseMigration(diff), empty, desired)),

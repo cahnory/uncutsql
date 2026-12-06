@@ -330,7 +330,7 @@ const inOrder = (externals: DatabaseExternals = {}) => ({
  * tables, then functions, then extensions (ADR 0026 Decision 7), each in key or name order. Must
  * run in a transaction set up by `setUpTransaction`.
  */
-const externalMismatches = (
+export const externalMismatches = (
   session: PostgresSession,
   externals: DatabaseExternals | undefined,
 ): Effect.Effect<readonly ExternalMismatch[], PostgresExecutionError> =>
@@ -362,7 +362,7 @@ export const checkExternals = (
   });
 
 /** A migration of a run and what the SQL it runs relies on: without `externals`, everything. */
-interface ExternalReliance {
+export interface ExternalReliance {
   readonly externals?: DatabaseExternals | undefined;
   readonly id: number;
 }
@@ -409,7 +409,7 @@ const migrationList = (ids: readonly number[]): string =>
  * The report of ADR 0038 Decision 2 for the `mismatches` of the externals `checked`. `migrations`
  * are those of the run in order: the pending ones of `apply`, or the one that `down` rolls back.
  */
-const formatExternalsReport = (
+export const formatExternalsReport = (
   direction: "down" | "up",
   checked: DatabaseExternals | undefined,
   mismatches: readonly ExternalMismatch[],

@@ -68,7 +68,7 @@ const opaque = { kind: "opaque" } as const satisfies SemanticValueDomain;
  * The semantic domain of each base type name (ADR 0005, Decision 1). Modifiers that do not
  * change the domain are dropped. Array types are handled before this table is consulted.
  */
-const columnTypeDomains = {
+export const columnTypeDomains = {
   bigint: fixed(bigint),
   boolean: fixed(boolean),
   bytea: fixed(binary),

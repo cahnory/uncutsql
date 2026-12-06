@@ -53,7 +53,7 @@ export const emptySchema: DatabaseSchema = {
 };
 
 /** The catalog fingerprint of an empty database. */
-const emptyFingerprint: CatalogFingerprint = {
+export const emptyFingerprint: CatalogFingerprint = {
   columns: [],
   comments: [],
   constraints: [],

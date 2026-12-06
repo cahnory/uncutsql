@@ -588,7 +588,7 @@ const clipBytes = (name: string, bytes: number): string => {
  * `makeObjectName(table, column, "not_null")`, which shortens the longer name until the whole
  * fits an identifier of 63 bytes.
  */
-const defaultNotNullName = (table: string, column: string): string => {
+export const defaultNotNullName = (table: string, column: string): string => {
   const label = "not_null";
   const available = 63 - label.length - 2;
   let tableBytes = Buffer.byteLength(table);
