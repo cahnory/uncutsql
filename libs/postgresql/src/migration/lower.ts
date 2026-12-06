@@ -1520,6 +1520,7 @@ export const lowerMigration = (
               before: { column: pair.renamed, schema: before, table: renamed },
             })
           : undefined;
+        const classification = guardedConversion?.classification;
         const hasFallback = answer?.failure !== undefined && "fallback" in answer.failure;
         const dropNotNullForFallback =
           guardedConversion !== undefined &&
@@ -1555,6 +1556,17 @@ export const lowerMigration = (
                   : involvesExtensionType(beforeType, afterType)
                     ? `Column ${name} of ${label(newId)}: changing ${typeLabel(beforeType)} to ${typeLabel(afterType)} is not supported, because the casts of extension types are not known yet; add a new column, copy the data outside uncutsql, then remove the old column`
                     : `Column ${name} of ${label(newId)}: no assignment cast from ${typeLabel(beforeType)} to ${typeLabel(afterType)}; add a new column, copy the data outside uncutsql, then remove the old column`,
+            name,
+          );
+        } else if (
+          ((classification === "may_fail" || classification === "both") &&
+            answer?.failure === undefined) ||
+          ((classification === "may_lose" || classification === "both") &&
+            answer?.loss === undefined)
+        ) {
+          report(
+            "UnresolvedTypeChange",
+            `Cannot change column ${JSON.stringify(name)} from ${typeLabel(beforeType)} to ${typeLabel(afterType)} without a type-change decision; resolve migration decisions with dialect.typeChange (ADR 0042).`,
             name,
           );
         } else if (typeChanged || collationChanged) {

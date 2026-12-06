@@ -22,13 +22,22 @@ const rename = (target: string) => ({ action: "rename", target }) as const;
 const documents = (beforeSql: string, afterSql: string, resolutions?: Resolutions) => {
   const before = modelOf(beforeSql);
   const after = modelOf(afterSql);
-  return { after, before, migration: upMigration(before, after, resolutions) };
+  const migration = upMigration(before, after, {
+    ...resolutions,
+    "type_change_failure:public.t.c": { action: "accept_failure" },
+    "type_change_loss:public.t.c": { action: "accept_loss" },
+  });
+  return { after, before, migration };
 };
 
 const planned = (beforeSql: string, afterSql: string, resolutions?: Resolutions) => {
   const { after, before, migration } = documents(beforeSql, afterSql, resolutions);
+  const lines = statements(Effect.runSync(script(migration, before, after)));
+  // These assertions compare the retype and dependent DDL. Guard SQL has its own assertions.
   return {
-    lines: statements(Effect.runSync(script(migration, before, after))),
+    lines: lines.filter(
+      (line) => !line.startsWith("LOCK TABLE ") && !line.includes('"__uncutsql_drop_guard"'),
+    ),
     warnings: Effect.runSync(lowerMigration(migration, before, after)).warnings.map((item) => [
       item.code,
       item.message,
@@ -54,6 +63,12 @@ const types = "CREATE TYPE s AS ENUM ('a', 'b'); CREATE TYPE s2 AS ENUM ('a', 'c
 const column = (type: string) => `${types} CREATE TABLE t (id integer, c ${type});`;
 
 test("enum to enum converts through text, scalar and array", () => {
+  const { after, before, migration } = documents(column("s"), column("s2"));
+  const sql = Effect.runSync(script(migration, before, after));
+  assert.match(
+    sql,
+    /INSERT INTO pg_temp\."__uncutsql_drop_guard".*type_change_failure: public\.t\.c count=/,
+  );
   assert.deepEqual(planned(column("s"), column("s2")), {
     lines: ["ALTER TABLE public.t ALTER COLUMN c TYPE public.s2 USING c::TEXT::public.s2;"],
     warnings: [converts("public.s", "public.s2", "public.s2")],

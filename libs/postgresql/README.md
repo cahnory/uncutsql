@@ -658,6 +658,9 @@ duplicate keys.
 Other changes involving an enum, and changing a generated column to an enum or from one, are
 refused (`UnsupportedTypeChange`). As for any type change, there is no down migration.
 
+- When using the dialect API, pass `dialect.typeChange` to `resolveMigrationDecisions`.
+  Lowering rejects migrations with missing type-change answers.
+
 ## Editor support
 
 Statements are read in order: a statement that cannot apply (for example a second `DROP TABLE`)

@@ -2022,12 +2022,18 @@ triggerPair("drops a table with its triggers", {
 native("a failed trigger migration rolls the dropped triggers back", async () => {
   const schemaWith = (type: string) =>
     `${counting} ${hitsTable(type)} ${counter("of_a", "BEFORE UPDATE OF a ON t FOR EACH ROW")}`;
-  const sql = upScript(schemaWith("integer"), schemaWith("smallint"));
+  const sql = upScript(schemaWith("integer"), schemaWith("smallint"), {
+    "type_change_failure:public.t.a": { action: "accept_failure" },
+    "type_change_failure:public.t.b": { action: "accept_failure" },
+  });
   await server.withDatabase(async (client) => {
     await client.query(schemaWith("integer"));
     await client.query("INSERT INTO t (id, a, b) VALUES (1, 100000, 1)");
     const original = await catalogSnapshot(client);
-    await assert.rejects(client.query(sql), /out of range/);
+    await assert.rejects(client.query(sql), {
+      code: "23514",
+      detail: /type_change_failure: public\.t\.a count=1/,
+    });
     await client.query("ROLLBACK");
     assert.deepEqual(await catalogSnapshot(client), original);
   });

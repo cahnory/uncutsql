@@ -108,6 +108,8 @@ Decisions 2026-12-06 (ADR 0042): a conversion reads the values the column holds 
 
 - [x] Core defers type-change questions until enum answers are complete (TCG-04-3-b).
       [Classification and fallback validation receive the accepted renames](../../libs/core/DEVELOPMENT.md#migration-decisions).
+- [x] PostgreSQL lowering rejects missing type-change answers (TCG-04-5).
+      `UnresolvedTypeChange` identifies the affected column when a required loss or failure answer is absent ([PostgreSQL development notes](../../libs/postgresql/DEVELOPMENT.md#type-change-guards)).
 
 **Acceptance:** native tests on PostgreSQL 18 apply generated migrations for each classification and answer, as in TCG-03 (including `numeric → integer`, `varchar(n)` narrowing, `text → integer`, `timestamptz → timestamp`). Static replay of every generated migration gives the target structure.
 

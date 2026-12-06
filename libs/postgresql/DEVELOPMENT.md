@@ -1147,7 +1147,8 @@ Float comparisons with integers or `numeric` decode `float8send` into an exact d
 check the sign of zero where the target cannot preserve it. Float-to-numeric typmods apply
 to the native intermediate `numeric` produced by the cast. [ADR 0042](../../docs/adr/0042-type-change-guards.md)
 
-Lowering attaches answers to the source column and emits guards immediately before the retype
+Lowering reports `UnresolvedTypeChange` when resolved decisions lack a required loss or failure
+answer. It attaches answers to the source column and emits guards immediately before the retype
 under an ACCESS EXCLUSIVE lock. The scratch table reports the failure count first and the loss
 count second. Array failure checks use element bounds with `ALL`, input validation, or
 the binary array payload for the disjoint double-to-real ranges. Loss checks unnest arrays in

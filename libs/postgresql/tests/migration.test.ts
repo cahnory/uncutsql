@@ -40,12 +40,33 @@ const unsupported = new URL("./fixtures/migrations/unsupported/", import.meta.ur
 const lower = (migration: DatabaseMigration, before: DatabaseSchema, after: DatabaseSchema) =>
   Effect.runSync(Effect.result(lowerMigration(migration, before, after)));
 
-const planOf = (beforeSql: string, afterSql: string): MigrationPlan => {
+const planOf = (beforeSql: string, afterSql: string, migration = upMigration): MigrationPlan => {
   const before = modelOf(beforeSql);
   const after = modelOf(afterSql);
-  const result = lower(upMigration(before, after), before, after);
+  const result = lower(migration(before, after), before, after);
   assert.ok(Result.isSuccess(result), Result.isFailure(result) ? result.failure.message : "");
   return result.success;
+};
+
+const reviewedMigration = (before: DatabaseSchema, after: DatabaseSchema): DatabaseMigration => {
+  const review = Effect.runSync(prepareMigrationDecisions(before, after, dialect.typeChange));
+  const answered = {
+    ...review,
+    decisions: review.decisions.map((item) => {
+      assert.ok("kind" in item);
+      return {
+        ...item,
+        resolution:
+          item.kind === "type_change_loss"
+            ? { action: "guard" as const }
+            : { action: "accept_failure" as const },
+      };
+    }),
+  };
+  const { diff } = Effect.runSync(
+    resolveMigrationDecisions(before, after, answered, dialect.typeChange),
+  );
+  return planDatabaseMigration(diff);
 };
 
 const sqlOf = (beforeSql: string, afterSql: string): string =>
@@ -98,6 +119,7 @@ const diagnosticCodes: { readonly [Code in MigrationDiagnosticCode]: true } = {
   SequenceOwnerNotTable: true,
   SequenceOwnerSchema: true,
   UnresolvedReference: true,
+  UnresolvedTypeChange: true,
   UnsupportedColumnOrder: true,
   UnsupportedColumnPosition: true,
   UnsupportedEnumValueOrder: true,
@@ -115,10 +137,13 @@ const diagnosticCodes: { readonly [Code in MigrationDiagnosticCode]: true } = {
 };
 
 /**
- * Codes that core validation reaches first in a planned migration, so they have a direct lowering
- * test instead of a fixture: a sequence owned by a view is an `UndeclaredSequenceOwner` there.
+ * Codes covered by direct lowering tests. Core rejects a sequence owned by a view, and missing
+ * type-change answers are tested with both an unanswered plan and partial answers.
  */
-const directCodes: readonly MigrationDiagnosticCode[] = ["SequenceOwnerNotTable"];
+const directCodes: readonly MigrationDiagnosticCode[] = [
+  "SequenceOwnerNotTable",
+  "UnresolvedTypeChange",
+];
 
 test("every diagnostic code of Decision 1 has an unsupported fixture", () => {
   const codes = new Set(cases.flatMap((name) => expectedOf(name).map((item) => item.code)));
@@ -523,12 +548,50 @@ test("retyping a key drops its foreign keys in phase 5 and adds them back in pha
 test("classified narrowing removes the warning, and collation removal writes COLLATE default", () => {
   const before = 'CREATE TABLE t (a bigint, b varchar(10), c numeric(10, 2), d text COLLATE "C")';
   const after = "CREATE TABLE t (a integer, b varchar(5), c numeric(12, 2), d text)";
-  const plan = planOf(before, after);
+  const plan = planOf(before, after, reviewedMigration);
   assert.deepEqual(plan.warnings, []);
   assert.match(
     Effect.runSync(encodeMigration(plan)),
     /ALTER COLUMN d TYPE TEXT COLLATE "default";/,
   );
+});
+
+test("lowering refuses an unanswered bigint to integer change", () => {
+  const before = modelOf('CREATE TABLE t ("V" bigint)');
+  const after = modelOf('CREATE TABLE t ("V" integer)');
+  const result = lower(upMigration(before, after), before, after);
+  assert.ok(Result.isFailure(result));
+  assert.ok(result.failure instanceof MigrationPlanError);
+  assert.deepEqual(result.failure.diagnostics, [
+    {
+      code: "UnresolvedTypeChange",
+      column: "V",
+      message:
+        'Cannot change column "V" from bigint to integer without a type-change decision; resolve migration decisions with dialect.typeChange (ADR 0042).',
+      table: { name: "t", schema: "public" },
+    },
+  ]);
+});
+
+test("numeric to integer requires both loss and failure answers", () => {
+  const before = modelOf("CREATE TABLE t (v numeric)");
+  const after = modelOf("CREATE TABLE t (v integer)");
+  const migration = reviewedMigration(before, after);
+  const [answer] = migration.typeChanges ?? [];
+  assert.ok(answer?.failure && answer.loss);
+  const { failure, loss, ...change } = answer;
+  for (const partial of [
+    { ...change, failure },
+    { ...change, loss },
+  ]) {
+    const result = lower({ ...migration, typeChanges: [partial] }, before, after);
+    assert.ok(Result.isFailure(result));
+    assert.ok(result.failure instanceof MigrationPlanError);
+    assert.deepEqual(
+      result.failure.diagnostics.map(({ code, column }) => [code, column]),
+      [["UnresolvedTypeChange", "v"]],
+    );
+  }
 });
 
 test("numeric guards run in order immediately before the retype", () => {
@@ -729,7 +792,7 @@ test("every supported assignment cast and enum USING pair is classified", () => 
         `${source} to ${modified}${rank}`,
       );
       assert.deepEqual(
-        planOf(before, after).warnings.map(({ code }) => code),
+        planOf(before, after, reviewedMigration).warnings.map(({ code }) => code),
         modified === "other" ? ["TypeConversion"] : [],
       );
     }
@@ -1152,7 +1215,7 @@ test("text, boolean and JSON classifications distinguish explicit casts from ass
           generated ? stored : explicit,
           `${source}${suffix} to ${target}${suffix}${generated ? " STORED" : ""}`,
         );
-        assert.deepEqual(planOf(table(source), table(target)).warnings, []);
+        assert.deepEqual(planOf(table(source), table(target), reviewedMigration).warnings, []);
       }
     }
   }

@@ -1278,7 +1278,9 @@ export const migrationTests = (
   native("text columns are retyped to an enum", async () => {
     const type = "CREATE TYPE s AS ENUM ('a', 'b');";
     for (const text of ["text", "varchar(5)", "char(1)"]) {
-      await retype(`${type} ${retypeTable(text)}`, `${type} ${retypeTable("s")}`);
+      await retype(`${type} ${retypeTable(text)}`, `${type} ${retypeTable("s")}`, {
+        "type_change_failure:public.t.c": { action: "accept_failure" },
+      });
     }
   });
 
@@ -1442,7 +1444,10 @@ export const migrationTests = (
       document("s", "'a', 'b'"),
     ].map((sql) => ({ model: modelOf(sql), sql }));
     const resolutions: readonly Parameters<typeof upMigration>[2][] = [
-      { "public.s": { action: "drop" } },
+      {
+        "public.s": { action: "drop" },
+        "type_change_failure:public.t.c": { action: "accept_failure" },
+      },
       { "public.s2": { action: "rename", target: "s" } },
     ];
     const scripts = resolutions.map((answers, index) => {

@@ -173,6 +173,7 @@ export type MigrationDiagnosticCode =
   | "SequenceOwnerNotTable"
   | "SequenceOwnerSchema"
   | "UnresolvedReference"
+  | "UnresolvedTypeChange"
   | "UnsupportedColumnOrder"
   | "UnsupportedColumnPosition"
   | "UnsupportedEnumValueOrder"
