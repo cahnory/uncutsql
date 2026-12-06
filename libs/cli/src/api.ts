@@ -12,11 +12,14 @@ export { generate, hashMigrationPair, mapProfiles } from "@uncutsql/core";
 export type { GenerationFailure, MappedProfile, MappingFailure } from "@uncutsql/core";
 export { compareSchemas, renderMigration } from "./workflow.ts";
 export { defineConfig } from "./config.ts";
-export type { UncutConfig } from "./config.ts";
+export type { ConfigurationError, PluginSelection, UncutConfig } from "./config.ts";
 export { resolveConfig } from "./config.ts";
 export { schemaFiles } from "./schema-files.ts";
-export { generateCode } from "./codegen.ts";
-export { loadLanguageService } from "./plugins.ts";
+export { generateCode, resolveConfiguredSchema } from "./codegen.ts";
+export { loadDialectModule, loadMapper } from "./plugins.ts";
+export type { LoadedDialectModule, PluginError } from "./plugins.ts";
+export { combineSchemaParts } from "./schema-input.ts";
+export type { InputError } from "./schema-input.ts";
 export type {
   CodegenOptions,
   CodegenWorkflowDiagnostic,

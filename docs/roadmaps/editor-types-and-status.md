@@ -133,6 +133,7 @@ Status: ✅ Done. Contract version 2 carries column notes, and demo generation s
 ### ETS-06 — Mapping in the editor
 
 - [ ] The extension loads the configuration's dialect and every configured mapper, with the experimental opt-in of ADR 0040; a failed load is reported once and disables mapping for that configuration.
+      The [CLI editor API](../../libs/cli/DEVELOPMENT.md#editor-api) now exposes the paired dialect loader, mapper loader and shared schema steps.
 - [ ] Per configuration: the cached analyses' `ast` combined in discovery order, then `toDatabaseSchema`, `resolveSemanticSchema` and `mapProfiles`.
 - [ ] Debounced after edits; cached until a schema document, the configuration or a plugin changes; the last successful mapping kept, and marked stale, while any schema document has errors.
 

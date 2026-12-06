@@ -7,6 +7,7 @@ import { resolve as resolveModule } from "import-meta-resolve";
 import { decodeGeneratorPlugin, decodeMapperPlugin } from "@uncutsql/core";
 import type { Dialect, LanguageService, MigrationExecutor } from "@uncutsql/core";
 
+import { ConfigurationError } from "./config.ts";
 import type { PluginSelection } from "./config.ts";
 
 export class PluginError extends Data.TaggedError("PluginError")<{ readonly message: string }> {}
@@ -66,43 +67,53 @@ const checkExperimental = (
   );
 };
 
+const validateExport = (
+  module: unknown,
+  kind: keyof typeof exportNames,
+  selection: PluginSelection,
+) => {
+  const exportName = exportNames[kind];
+  const exported = record(module) ? (module[exportName] ?? module.default) : undefined;
+  if (kind === "mapper" || kind === "generator") {
+    if (exported === undefined) {
+      throw new Error(`Module must provide a named ${exportName} export or a default export`);
+    }
+    return exported;
+  }
+  if (!record(exported)) {
+    throw new Error(`Module must export ${exportName} or a default adapter`);
+  }
+  const identity = kind === "dialect" ? "name" : "dialect";
+  if (typeof exported[identity] !== "string" || !exported[identity].trim()) {
+    throw new Error(`Adapter requires a nonempty ${identity}`);
+  }
+  const methods =
+    kind === "dialect"
+      ? ["parse", "format", "toDatabaseSchema", "lowerMigration", "encodeMigration"]
+      : ["apply", "checkpoint"];
+  for (const method of methods) {
+    if (typeof exported[method] !== "function") {
+      throw new Error(`Adapter is missing ${method}()`);
+    }
+  }
+  checkExperimental(kind, exported, selection.experimental);
+  return exported;
+};
+
+const loadError = (kind: string, selection: PluginSelection | undefined, cause: unknown) =>
+  new PluginError({
+    message: `Cannot load ${kind}${selection ? ` ${JSON.stringify(selection.specifier)}` : ""}: ${errorMessage(cause)}`,
+  });
+
 const load = (selection: PluginSelection | undefined, kind: keyof typeof exportNames) =>
   Effect.tryPromise({
-    catch: (cause) =>
-      new PluginError({
-        message: `Cannot load ${kind}${selection ? ` ${JSON.stringify(selection.specifier)}` : ""}: ${errorMessage(cause)}`,
-      }),
+    catch: (cause) => loadError(kind, selection, cause),
     try: async () => {
       if (selection === undefined) {
         throw new Error(`Select a ${kind} with --${kind} or configuration`);
       }
       const module: unknown = await import(moduleUrl(selection));
-      const exportName = exportNames[kind];
-      const exported = record(module) ? (module[exportName] ?? module.default) : undefined;
-      if (kind === "mapper" || kind === "generator") {
-        if (exported === undefined) {
-          throw new Error(`Module must provide a named ${exportName} export or a default export`);
-        }
-        return exported;
-      }
-      if (!record(exported)) {
-        throw new Error(`Module must export ${exportName} or a default adapter`);
-      }
-      const identity = kind === "dialect" ? "name" : "dialect";
-      if (typeof exported[identity] !== "string" || !exported[identity].trim()) {
-        throw new Error(`Adapter requires a nonempty ${identity}`);
-      }
-      const methods =
-        kind === "dialect"
-          ? ["parse", "format", "toDatabaseSchema", "lowerMigration", "encodeMigration"]
-          : ["apply", "checkpoint"];
-      for (const method of methods) {
-        if (typeof exported[method] !== "function") {
-          throw new Error(`Adapter is missing ${method}()`);
-        }
-      }
-      checkExperimental(kind, exported, selection.experimental);
-      return exported;
+      return validateExport(module, kind, selection);
     },
   });
 
@@ -118,25 +129,49 @@ export const loadMapper = (selection: PluginSelection) =>
 export const loadGenerator = (selection: PluginSelection) =>
   Effect.flatMap(load(selection, "generator"), decodeGeneratorPlugin);
 
-// Reads only the named languageService export. The dialect record is not
-// validated, so a package may provide language support before its dialect.
-export const loadLanguageService = (
-  selection: PluginSelection,
-): Effect.Effect<LanguageService | undefined, PluginError> =>
-  Effect.tryPromise({
-    catch: (cause) =>
-      new PluginError({
-        message: `Cannot load language service ${JSON.stringify(selection.specifier)}: ${errorMessage(cause)}`,
+export const checkManagedSchemas = (
+  dialect: Dialect<unknown, unknown>,
+  managedSchemas: readonly string[] | undefined,
+) =>
+  managedSchemas === undefined || dialect.supportsManagedSchemas === true
+    ? Effect.succeed(dialect)
+    : Effect.fail(
+        new ConfigurationError({
+          message: `managedSchemas is not supported by the ${dialect.name} dialect yet`,
+        }),
+      );
+
+export type LoadedDialectModule = { readonly languageService: LanguageService | undefined } & (
+  | { readonly dialect: Dialect<unknown, unknown> }
+  | { readonly dialectError: PluginError | ConfigurationError }
+);
+
+/** Loads both capabilities of one module while keeping language support on dialect failure. */
+export const loadDialectModule = (settings: {
+  readonly config: { readonly managedSchemas?: readonly string[] };
+  readonly dialect: PluginSelection;
+}): Effect.Effect<LoadedDialectModule, PluginError> =>
+  Effect.gen(function* () {
+    const { dialect: selection } = settings;
+    const { languageService, module } = yield* Effect.tryPromise({
+      catch: (cause) => loadError("language service", selection, cause),
+      try: async () => {
+        const module: unknown = await import(moduleUrl(selection));
+        const service = record(module) ? module.languageService : undefined;
+        if (service !== undefined && (!record(service) || typeof service.analyze !== "function")) {
+          throw new Error("Module must export languageService with an analyze() function");
+        }
+        return { languageService: service as LanguageService | undefined, module };
+      },
+    });
+    return yield* Effect.try({
+      catch: (cause) => loadError("dialect", selection, cause),
+      try: () => validateExport(module, "dialect", selection) as Dialect<unknown, unknown>,
+    }).pipe(
+      Effect.flatMap((dialect) => checkManagedSchemas(dialect, settings.config.managedSchemas)),
+      Effect.match({
+        onFailure: (dialectError) => ({ dialectError, languageService }),
+        onSuccess: (dialect) => ({ dialect, languageService }),
       }),
-    try: async () => {
-      const module: unknown = await import(moduleUrl(selection));
-      const service = record(module) ? module.languageService : undefined;
-      if (service === undefined) {
-        return undefined;
-      }
-      if (!record(service) || typeof service.analyze !== "function") {
-        throw new Error("Module must export languageService with an analyze() function");
-      }
-      return service as unknown as LanguageService;
-    },
+    );
   });

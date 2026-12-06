@@ -4,7 +4,7 @@ import { basename, dirname, isAbsolute, relative, sep } from "node:path";
 import { Effect } from "effect";
 import * as vscode from "vscode";
 
-import { loadLanguageService, resolveConfig } from "@uncutsql/cli";
+import { loadDialectModule, resolveConfig } from "@uncutsql/cli";
 import {
   completionCandidates,
   declarationAt,
@@ -51,12 +51,14 @@ function warnOnce(key: string, message: string) {
   }
 }
 
-function serviceFor(selection: { readonly directory: string; readonly specifier: string }) {
+function serviceFor(settings: Parameters<typeof loadDialectModule>[0]) {
+  const selection = settings.dialect;
   const key = selection.directory + "\0" + selection.specifier;
   let service = services.get(key);
   if (!service) {
     service = Effect.runPromise(
-      loadLanguageService(selection).pipe(
+      loadDialectModule(settings).pipe(
+        Effect.map((loaded) => loaded.languageService),
         Effect.tap((loaded) =>
           Effect.sync(() => {
             if (!loaded) {
@@ -106,7 +108,9 @@ async function projectFor(doc: vscode.TextDocument): Promise<Project | undefined
       if (!schema) {
         return undefined;
       }
-      const service = config.dialect ? await serviceFor(config.dialect) : defaultService;
+      const service = config.dialect
+        ? await serviceFor({ config: config.config, dialect: config.dialect })
+        : defaultService;
       return service && { path: schema, service };
     }
     if (directory === root || directory === dirname(directory)) {

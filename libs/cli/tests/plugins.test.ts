@@ -9,9 +9,11 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { Effect, Result } from "effect";
 
-import { resolveConfig, UsageError } from "../src/config.ts";
+import { loadDialectModule } from "@uncutsql/cli";
+
+import { ConfigurationError, resolveConfig, UsageError } from "../src/config.ts";
 import officialPlugins from "../src/official-plugins.json" with { type: "json" };
-import { loadDialect, loadDriver, loadLanguageService, PluginError } from "../src/plugins.ts";
+import { loadDialect, loadDriver, PluginError } from "../src/plugins.ts";
 import { runCommands } from "../src/router.ts";
 
 const fixture = () => {
@@ -776,7 +778,7 @@ test("adopt and compact reject invalid migration numbers before config discovery
   }
 });
 
-test("loadLanguageService resolves every specifier form and reads only the languageService export", async () => {
+test("loadDialectModule resolves every specifier form and keeps language-only modules usable", async () => {
   const f = fixture();
   try {
     const service = (name: string) =>
@@ -798,33 +800,46 @@ test("loadLanguageService resolves every specifier form and reads only the langu
     f.put("no-export.mjs", "export default { languageService: { analyze() { return null; } } };");
     f.put("not-record.mjs", "export const languageService = 42;");
     f.put("no-analyze.mjs", "export const languageService = { parse() {} };");
-    f.put("dialect-only.mjs", "export const dialect = { name: 'fixture' };");
     f.put(
       "dialect-and-service.mjs",
-      `${service("both")}\nexport const dialect = { name: 'fixture' };`,
+      `${service("both")}\nexport { default as dialect } from "./dialect.mjs";`,
     );
     const load = (specifier: string) =>
-      Effect.runPromise(Effect.result(loadLanguageService({ directory: f.cwd, specifier })));
+      Effect.runPromise(
+        Effect.result(loadDialectModule({ config: {}, dialect: { directory: f.cwd, specifier } })),
+      );
     const nameOf = async (specifier: string) => {
       const result = await load(specifier);
       assert.ok(Result.isSuccess(result), specifier);
-      return (result.success as unknown as { name: string }).name;
+      assert.ok("dialectError" in result.success, specifier);
+      assert.ok(result.success.dialectError instanceof PluginError, specifier);
+      assert.match(result.success.dialectError.message, /Module must export dialect/);
+      return (result.success.languageService as { name?: string } | undefined)?.name;
     };
 
     assert.equal(await nameOf("fixture-language"), "bare");
     assert.equal(await nameOf("./relative.mjs"), "relative");
     assert.equal(await nameOf(join(f.cwd, "absolute.mjs")), "absolute");
     assert.equal(await nameOf(pathToFileURL(join(f.cwd, "file-url.mjs")).href), "file-url");
-    assert.equal(await nameOf("./dialect-and-service.mjs"), "both");
+    const both = await load("./dialect-and-service.mjs");
+    assert.ok(Result.isSuccess(both));
+    assert.ok("dialect" in both.success);
+    assert.equal(both.success.dialect.name, "fixture");
+    assert.equal((both.success.languageService as { name?: string } | undefined)?.name, "both");
 
     const none = await Effect.runPromise(
-      loadLanguageService({ directory: f.cwd, specifier: "./no-export.mjs" }),
+      loadDialectModule({
+        config: {},
+        dialect: { directory: f.cwd, specifier: "./no-export.mjs" },
+      }),
     );
-    assert.equal(none, undefined);
+    assert.equal(none.languageService, undefined);
     const noService = await Effect.runPromise(
-      loadLanguageService({ directory: f.cwd, specifier: "./dialect-only.mjs" }),
+      loadDialectModule({ config: {}, dialect: { directory: f.cwd, specifier: "./dialect.mjs" } }),
     );
-    assert.equal(noService, undefined);
+    assert.equal(noService.languageService, undefined);
+    assert.ok("dialect" in noService);
+    assert.equal(noService.dialect.name, "fixture");
 
     for (const specifier of [
       "./not-record.mjs",
@@ -835,8 +850,47 @@ test("loadLanguageService resolves every specifier form and reads only the langu
       const result = await load(specifier);
       assert.ok(Result.isFailure(result), specifier);
       assert.ok(result.failure instanceof PluginError, specifier);
+      assert.ok(
+        result.failure.message.startsWith(
+          `Cannot load language service ${JSON.stringify(specifier)}: `,
+        ),
+        specifier,
+      );
     }
   } finally {
     f.close();
   }
+});
+
+test("loadDialectModule preserves the service when dialect settings are refused", async (t) => {
+  const f = fixture();
+  t.after(f.close);
+  f.put(
+    "experimental.mjs",
+    `import base from "./dialect.mjs";
+    export const dialect = { ...base, experimental: true };
+    export const languageService = { analyze: () => ({}) };`,
+  );
+  const selection = { directory: f.cwd, specifier: "./experimental.mjs" };
+  const rejected = await Effect.runPromise(loadDialectModule({ config: {}, dialect: selection }));
+  assert.ok(rejected.languageService);
+  assert.ok("dialectError" in rejected);
+  assert.ok(rejected.dialectError instanceof PluginError);
+  assert.match(rejected.dialectError.message, /the "fixture" dialect is experimental/);
+
+  const accepted = { ...selection, experimental: "fixture" };
+  const supported = await Effect.runPromise(loadDialectModule({ config: {}, dialect: accepted }));
+  assert.ok("dialect" in supported);
+  assert.equal(supported.languageService, rejected.languageService);
+
+  const unsupported = await Effect.runPromise(
+    loadDialectModule({ config: { managedSchemas: ["public"] }, dialect: accepted }),
+  );
+  assert.equal(unsupported.languageService, rejected.languageService);
+  assert.ok("dialectError" in unsupported);
+  assert.ok(unsupported.dialectError instanceof ConfigurationError);
+  assert.equal(
+    unsupported.dialectError.message,
+    "managedSchemas is not supported by the fixture dialect yet",
+  );
 });

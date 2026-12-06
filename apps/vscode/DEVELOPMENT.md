@@ -21,7 +21,7 @@ The extension searches from the SQL file up to its workspace folder for the near
 
 ## Dialect selection
 
-The language service comes from the `dialect` of that configuration. The extension imports the configured module the way the CLI does: bare packages resolve from the configuration directory, so the project's installed version is used, and relative paths, absolute paths and `file:` URLs also work. It reads only the module's `languageService` export.
+The extension takes the configured module's `languageService` from the CLI's `loadDialectModule` result. Bare packages resolve from the configuration directory, so the project's installed version is used. Relative paths, absolute paths and `file:` URLs also work. Dialect validation errors leave the service available.
 
 - Without a configuration, or with a configuration that selects no `dialect`, the extension uses its bundled SQLite service.
 - If the configured module has no `languageService` export, or cannot be loaded, the extension shows one warning per dialect selection and session and stays inactive for that project's files. It never falls back to SQLite.

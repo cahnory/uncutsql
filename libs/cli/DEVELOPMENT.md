@@ -371,6 +371,18 @@ semantic resolution it calls core's `mapProfiles` on first use of each profile
 and `generate` for each selected generator in configuration order. The CLI API
 re-exports both core functions.
 
+### Editor API
+
+`loadDialectModule` takes the resolved configuration and its dialect selection.
+It loads the named language service alongside the validated dialect. An import
+or invalid language-service export fails the load. A dialect validation failure
+returns `dialectError` alongside the available language service.
+
+Use `combineSchemaParts` with that dialect's parsed documents in discovery order,
+then `resolveConfiguredSchema` with the configured `managedSchemas`. Codegen uses
+the same steps. Use `loadMapper` with each profile's resolved plugin selection
+before calling `mapProfiles`.
+
 ## Diff the edited schema against its lock
 
 `uncutsql diff` compares the configured schema with the saved database model in
