@@ -339,6 +339,8 @@ async function checks(workspaceRoot) {
     columns: { clients: ["id", "email"] },
     tables: ["clients", "logins", "sessions"],
   });
+  await mappingFolder();
+  await brokenMapperFolder();
   await hasOutline("loose");
   await hasOutline("relative");
   await inactive();
@@ -347,6 +349,94 @@ async function checks(workspaceRoot) {
     vscode.Uri.joinPath(workspaceRoot, "host-tests-passed"),
     new TextEncoder().encode(JSON.stringify({ loadMs })),
   );
+}
+
+// The extension's test hook; it waits for pending debounces.
+async function mappingOf(uri) {
+  const extension = vscode.extensions.getExtension("uncutsql.uncutsql-vscode");
+  const api = await extension.activate();
+  return api.mapping(uri);
+}
+
+/** Editing an unsaved buffer remaps; an error keeps the previous mapping, stale; fixing clears it. */
+async function mappingFolder() {
+  const uri = vscode.Uri.joinPath(folder("codegen"), "schema/accounts.uncut.sql");
+  const doc = await vscode.workspace.openTextDocument(uri);
+  const names = (found) => found.profiles.map((profile) => profile.name);
+  const first = await waitFor(
+    () => mappingOf(uri),
+    (found) => found !== undefined,
+    "Timed out waiting for the first mapping of codegen",
+  );
+  assert.deepEqual(names(first), ["application", "plain"]);
+  assert.ok(first.profiles.every((profile) => profile.ok));
+  assert.equal(first.stale, false);
+
+  const original = doc.getText();
+  const column = "  note TEXT,\n";
+  await replaceText(doc, original.indexOf("  email"), original.indexOf("  email"), column);
+  assert.ok(doc.isDirty);
+  const edited = await waitFor(
+    () => mappingOf(uri),
+    (found) => found?.version > first.version,
+    "Timed out waiting for the mapping to follow an unsaved edit",
+  );
+  assert.equal(edited.stale, false);
+
+  // A syntax error keeps the previous mapping, marked stale.
+  const at = doc.getText().indexOf("note TEXT");
+  await replaceText(doc, at, at + "note TEXT".length, "note (");
+  const stale = await waitFor(
+    () => mappingOf(uri),
+    (found) => found?.stale === true,
+    "Timed out waiting for a stale mapping",
+  );
+  assert.equal(stale.version, edited.version);
+  assert.deepEqual(names(stale), ["application", "plain"]);
+
+  await replaceText(doc, at, at + "note (".length, "note TEXT");
+  const fixed = await waitFor(
+    () => mappingOf(uri),
+    (found) => found?.stale === false,
+    "Timed out waiting for the mapping to recover",
+  );
+  assert.ok(fixed.version > edited.version);
+  await replaceText(
+    doc,
+    original.indexOf("  email"),
+    original.indexOf("  email") + column.length,
+    "",
+  );
+  assert.equal(doc.getText(), original);
+}
+
+/** A mapper that cannot load disables mapping only: navigation and completion keep working. */
+async function brokenMapperFolder() {
+  const uri = vscode.Uri.joinPath(folder("broken-mapper"), "users.uncut.sql");
+  const doc = await vscode.workspace.openTextDocument(uri);
+  await vscode.extensions.getExtension("uncutsql.uncutsql-vscode").activate();
+  assert.equal(await mappingOf(uri), undefined);
+  const text = doc.getText();
+  const fk = text.indexOf("REFERENCES users(id)") + "REFERENCES ".length;
+  const result = await waitFor(
+    () =>
+      vscode.commands.executeCommand("vscode.executeDefinitionProvider", uri, doc.positionAt(fk)),
+    (found) => found?.length === 1,
+    "Timed out waiting for navigation in broken-mapper",
+  );
+  assert.equal(result[0].uri.fsPath, uri.fsPath);
+  assert.equal(result[0].range.start.line, 0);
+  const typed = "CREATE INDEX i ON ";
+  const end = doc.getText().length;
+  await replaceText(doc, end, end, typed);
+  const items = await waitFor(
+    () => completionsAt(doc, end + typed.length),
+    (found) => found.length > 0,
+    "Timed out waiting for completion in broken-mapper",
+  );
+  assert.ok(items.some((item) => (item.label.label ?? item.label) === "users"));
+  await replaceText(doc, end, end + typed.length, "");
+  assert.equal(await mappingOf(uri), undefined);
 }
 
 async function sqliteFolder() {

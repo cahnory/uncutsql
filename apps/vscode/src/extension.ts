@@ -5,6 +5,7 @@ import { Effect } from "effect";
 import * as vscode from "vscode";
 
 import { loadDialectModule, resolveConfig } from "@uncutsql/cli";
+import type { LoadedDialectModule } from "@uncutsql/cli";
 import {
   completionCandidates,
   declarationAt,
@@ -27,6 +28,8 @@ import { languageService as defaultService } from "@uncutsql/sqlite/language-ser
 
 import { createIndex } from "./index.ts";
 import type { IndexEntry } from "./index.ts";
+import { createMapping } from "./mapping.ts";
+import type { ResolvedConfig } from "./mapping.ts";
 
 const selector: vscode.DocumentSelector = { language: "sql", scheme: "file" };
 const matches = (doc: vscode.TextDocument) => vscode.languages.match(selector, doc) > 0;
@@ -34,6 +37,8 @@ const range = (doc: vscode.TextDocument, span: SourceSpan) =>
   new vscode.Range(doc.positionAt(span.start), doc.positionAt(span.end));
 
 interface Project {
+  /** The resolved configuration that owns the schema, when there is one. */
+  readonly config?: ResolvedConfig;
   readonly path: string;
   readonly service: LanguageService;
 }
@@ -41,7 +46,7 @@ interface Project {
 // Services loaded from project configuration, keyed by config directory and
 // specifier. Node's module cache is never evicted, so an edited relative
 // dialect module needs an extension host restart.
-const services = new Map<string, Promise<LanguageService | undefined>>();
+const modules = new Map<string, Promise<LoadedDialectModule | undefined>>();
 const warned = new Set<string>();
 
 function warnOnce(key: string, message: string) {
@@ -51,17 +56,18 @@ function warnOnce(key: string, message: string) {
   }
 }
 
-function serviceFor(settings: Parameters<typeof loadDialectModule>[0]) {
+// One load per configuration and specifier gives both the language service and the
+// dialect, so an AST always goes to the dialect of the module that parsed it.
+function moduleFor(settings: Parameters<typeof loadDialectModule>[0]) {
   const selection = settings.dialect;
   const key = selection.directory + "\0" + selection.specifier;
-  let service = services.get(key);
-  if (!service) {
-    service = Effect.runPromise(
+  let loaded = modules.get(key);
+  if (!loaded) {
+    loaded = Effect.runPromise(
       loadDialectModule(settings).pipe(
-        Effect.map((loaded) => loaded.languageService),
-        Effect.tap((loaded) =>
+        Effect.tap((found) =>
           Effect.sync(() => {
-            if (!loaded) {
+            if (!found.languageService) {
               warnOnce(key, `${selection.specifier} provides no UncutSQL language service`);
             }
           }),
@@ -74,10 +80,13 @@ function serviceFor(settings: Parameters<typeof loadDialectModule>[0]) {
         ),
       ),
     );
-    services.set(key, service);
+    modules.set(key, loaded);
   }
-  return service;
+  return loaded;
 }
+
+const serviceFor = async (settings: Parameters<typeof loadDialectModule>[0]) =>
+  (await moduleFor(settings))?.languageService;
 
 async function projectFor(doc: vscode.TextDocument): Promise<Project | undefined> {
   const path = doc.uri.fsPath;
@@ -111,7 +120,7 @@ async function projectFor(doc: vscode.TextDocument): Promise<Project | undefined
       const service = config.dialect
         ? await serviceFor({ config: config.config, dialect: config.dialect })
         : defaultService;
-      return service && { path: schema, service };
+      return service && { config, path: schema, service };
     }
     if (directory === root || directory === dirname(directory)) {
       return loose;
@@ -437,6 +446,9 @@ export function activate(context: vscode.ExtensionContext) {
         diagnostics.set(doc.uri, []);
         return;
       }
+      if (project.config) {
+        mapping.track({ ...project, config: project.config });
+      }
       const found: vscode.Diagnostic[] = analysis(doc, project.service).diagnostics.map((error) =>
         make(range(doc, error), error.message, vscode.DiagnosticSeverity.Error),
       );
@@ -461,8 +473,15 @@ export function activate(context: vscode.ExtensionContext) {
   }
   const refreshAll = () => vscode.workspace.textDocuments.forEach((doc) => void refresh(doc));
   const index = createIndex(analysis, lastGood);
+  const mapping = createMapping({
+    entries: (project) => index.entries(project.path, project.service),
+    moduleFor: (project) =>
+      moduleFor({ config: project.config.config, dialect: project.config.dialect! }),
+    warnOnce,
+  });
   const reload = () => {
-    services.clear();
+    modules.clear();
+    mapping.clear();
     index.clear();
   };
   const configs = vscode.workspace.createFileSystemWatcher(
@@ -472,8 +491,11 @@ export function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(
     diagnostics,
     index,
-    // Every project change (edit, watcher event, config reload) refreshes all open files.
+    mapping,
+    // Every project change (edit, watcher event, config reload) refreshes all open files
+    // and schedules the mapping again.
     index.onDidChange(refreshAll),
+    index.onDidChange(() => mapping.invalidate()),
     sources,
     sources.onDidCreate((uri) => index.membershipChanged(uri.fsPath)),
     sources.onDidDelete((uri) => index.membershipChanged(uri.fsPath)),
@@ -622,4 +644,16 @@ export function activate(context: vscode.ExtensionContext) {
     }),
   );
   refreshAll();
+  // Used only by the extension-host tests; not a user-facing API.
+  return {
+    async mapping(uri: vscode.Uri) {
+      const doc = await vscode.workspace.openTextDocument(uri);
+      const project = await projectFor(doc);
+      if (!project?.config) {
+        return undefined;
+      }
+      const summary = await mapping.summary({ ...project, config: project.config });
+      return summary && { ...summary, profiles: [...summary.profiles] };
+    },
+  };
 }

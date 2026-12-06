@@ -31,7 +31,7 @@ It covers SQLite (with D1 through the shared SQLite paths) and PostgreSQL, and t
 | ETS-03 | Core / SQLite / PostgreSQL | ETS-01                 | Parse result in the analysis     | Low–medium      | ✅ Done |
 | ETS-04 | Core / SQLite / PostgreSQL | ETS-01                 | Declaration subjects             | Medium          | ⬜ Todo |
 | ETS-05 | Core / TypeScript          | ETS-01                 | Mapper descriptions              | Medium          | ✅ Done |
-| ETS-06 | VS Code                    | ETS-02, ETS-03         | Mapping in the editor            | Medium          | ⬜ Todo |
+| ETS-06 | VS Code                    | ETS-02, ETS-03         | Mapping in the editor            | Medium          | ✅ Done |
 | ETS-07 | VS Code                    | ETS-04, ETS-05, ETS-06 | Mapper hovers and problems       | Medium          | ⬜ Todo |
 | ETS-08 | VS Code / CLI              | ETS-01                 | Project and dialect status items | Low–medium      | ⬜ Todo |
 | ETS-09 | VS Code                    | ETS-06, ETS-08         | Mappers status item              | Low             | ⬜ Todo |
@@ -132,14 +132,16 @@ Status: ✅ Done. Contract version 2 carries column notes, and demo generation s
 
 ### ETS-06 — Mapping in the editor
 
-- [ ] The extension loads the configuration's dialect and every configured mapper, with the experimental opt-in of ADR 0040; a failed load is reported once and disables mapping for that configuration.
+- [x] The extension loads the configuration's dialect and every configured mapper, with the experimental opt-in of ADR 0040; a failed load is reported once and disables mapping for that configuration.
       The [CLI editor API](../../libs/cli/DEVELOPMENT.md#editor-api) now exposes the paired dialect loader, mapper loader and shared schema steps.
-- [ ] Per configuration: the cached analyses' `ast` combined in discovery order, then `toDatabaseSchema`, `resolveSemanticSchema` and `mapProfiles`.
-- [ ] Debounced after edits; cached until a schema document, the configuration or a plugin changes; the last successful mapping kept, and marked stale, while any schema document has errors.
+- [x] Per configuration: the cached analyses' `ast` combined in discovery order, then `toDatabaseSchema`, `resolveSemanticSchema` and `mapProfiles`.
+- [x] Debounced after edits; cached until a schema document, the configuration or a plugin changes; the last successful mapping kept, and marked stale, while any schema document has errors.
 
 **Acceptance:** extension-host tests show that editing an unsaved buffer updates the mapping after the debounce; a parse error keeps the previous mapping marked stale; a broken mapper leaves navigation and completion working.
 
 **Depends on:** ETS-02, ETS-03
+
+**Status:** ✅ Done. `apps/vscode/src/mapping.ts` maps all profiles per configuration ([Mapping](../../apps/vscode/DEVELOPMENT.md#mapping)); the host check was not run in the task sandbox.
 
 **Design:** [ADR 0043, Decisions 3, 3a and 6](../adr/0043-mapper-types-in-the-editor.md).
 

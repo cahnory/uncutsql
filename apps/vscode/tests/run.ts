@@ -69,6 +69,19 @@ try {
   for (const name of ["sqlite-script", "postgresql-script"]) {
     await cp(join("tests/fixtures", name), join(directory, name), { recursive: true });
   }
+  // Mapper profiles `application` and `plain` of the SQLite demo, resolved from this workspace.
+  await standIn(directory, "@uncutsql/typescript", "../../libs/typescript/src/index.ts");
+  await cp("../demo/examples/codegen", join(directory, "codegen"), { recursive: true });
+  // A mapper module that loads but is not a mapper: mapping is off, the rest keeps working.
+  await folder("broken-mapper", {
+    "mapper.mjs": "export default {};\n",
+    "uncutsql.config.json": JSON.stringify({
+      dialect: "@uncutsql/sqlite",
+      mappers: { broken: { plugin: "./mapper.mjs" } },
+    }),
+    "users.uncut.sql":
+      "CREATE TABLE users (\n  id INTEGER PRIMARY KEY\n);\n\nCREATE TABLE posts (\n  id INTEGER PRIMARY KEY,\n  author INTEGER REFERENCES users(id)\n);\n",
+  });
   const table = "CREATE TABLE users (\n  id INTEGER PRIMARY KEY,\n  name TEXT\n);\n";
   await folder("loose", { "users.uncut.sql": table });
   await folder("relative", {
@@ -94,6 +107,8 @@ try {
         "postgresql",
         "sqlite-script",
         "postgresql-script",
+        "codegen",
+        "broken-mapper",
         "loose",
         "relative",
         "no-service",
@@ -144,7 +159,7 @@ try {
   console.log(
     "VS Code verified navigation, hover, Outline, project diagnostics, rename and completion in the sqlite," +
       " postgresql, loose, relative and no-service folders, and script semantics in the sqlite-script and" +
-      " postgresql-script folders.",
+      " postgresql-script folders, and the mapping of the codegen and broken-mapper folders.",
   );
   console.log(`Dynamic load of the @uncutsql/sqlite stand-in: ${report.loadMs.toFixed(1)} ms.`);
 } finally {
