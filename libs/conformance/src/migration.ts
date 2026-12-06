@@ -124,7 +124,7 @@ export const migrationFiles = <Ast, Plan>(
       baseline,
       model,
     );
-    const pending = yield* prepareMigrationDecisions(model, baseline);
+    const pending = yield* prepareMigrationDecisions(model, baseline, dialect.typeChange);
     const answers = {
       ...pending,
       decisions: pending.decisions.map((decision) => ({
@@ -132,7 +132,7 @@ export const migrationFiles = <Ast, Plan>(
         resolution: { action: "drop" as const },
       })),
     };
-    const resolved = yield* resolveMigrationDecisions(model, baseline, answers);
+    const resolved = yield* resolveMigrationDecisions(model, baseline, answers, dialect.typeChange);
     const teardown = yield* script(subject, planDatabaseMigration(resolved.diff), model, baseline);
     // Rolling back the teardown recreates the fixture: the same transition as file 1.
     return { baseline, files: [source(1, up, teardown), source(2, teardown, up)], model };

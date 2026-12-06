@@ -75,7 +75,8 @@ export interface MigrationDiagnostic {
     | "UnsupportedEnum"
     | "UnsupportedExtension"
     | "UnsupportedExternal"
-    | "UnsupportedTypeChange";
+    | "UnsupportedTypeChange"
+    | "UnresolvedTypeChange";
   readonly column?: string;
   readonly message: string;
   readonly table: TableIdentity;
@@ -584,17 +585,32 @@ const lowerMigrationOf = (
           });
           continue;
         }
-        if (!typeChange.classify(change)) {
+        const classification = typeChange.classify(change);
+        if (classification === undefined) {
           continue;
         }
         const answer = answers.get(
           JSON.stringify([databaseTableKey(step.before.identity), column.before.name]),
         );
+        const { source, target } = typeChange.displayTypes(change);
+        if (
+          ((classification === "may_fail" || classification === "both") &&
+            answer?.failure === undefined) ||
+          ((classification === "may_lose" || classification === "both") &&
+            answer?.loss === undefined)
+        ) {
+          diagnostics.push({
+            code: "UnresolvedTypeChange",
+            column: column.after.name,
+            message: `Cannot change column ${JSON.stringify(column.after.name)} from ${source} to ${target} without a type-change decision; resolve migration decisions with dialect.typeChange (ADR 0042).`,
+            table,
+          });
+          continue;
+        }
         const conversion = { ...conversionDomain(change), targetColumn: column.after.key };
         const label = [catalog, schema, name, column.after.name]
           .filter((part) => part !== undefined)
           .join(".");
-        const { target } = typeChange.displayTypes(change);
         const guard = (constraint: string) => ({
           constraint,
           scratch: {

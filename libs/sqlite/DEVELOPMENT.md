@@ -364,6 +364,8 @@ Every other source uses all storage classes. Generated destinations skip review.
 Lowering reports `UnsupportedTypeChange` for TEXT-affinity targets whose source may
 hold BLOBs. Fallback validation checks destination affinity, STRICT typing,
 nullability and reproducible CHECK constraints.
+Lowering reports `UnresolvedTypeChange` when resolved decisions lack a required loss or failure
+answer, so callers that skip `dialect.typeChange` cannot emit an unguarded cast for such a retype.
 
 Rebuilds cast retyped writable columns to the destination affinity and use `CAST(value AS ANY)`
 for STRICT ANY. NUMERIC copies explicitly normalize integral REAL results per ADR 0042 P2.

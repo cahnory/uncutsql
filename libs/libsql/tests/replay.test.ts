@@ -24,15 +24,22 @@ const model = (sql: string) => Effect.flatMap(dialect.parse(sql), dialect.toData
 /** The script of the migration between two models; a decision renames to `renameTo`, or drops. */
 const generate = (before: DatabaseSchema, after: DatabaseSchema, renameTo?: string) =>
   Effect.gen(function* () {
-    const pending = yield* prepareMigrationDecisions(before, after);
+    const pending = yield* prepareMigrationDecisions(before, after, dialect.typeChange);
     const decisions = pending.decisions.map((decision) => ({
       ...decision,
       resolution:
-        renameTo === undefined
-          ? { action: "drop" as const }
-          : { action: "rename" as const, target: renameTo },
+        "kind" in decision
+          ? { action: decision.kind === "type_change_loss" ? "guard" : "accept_failure" }
+          : renameTo === undefined
+            ? { action: "drop" }
+            : { action: "rename", target: renameTo },
     }));
-    const { diff } = yield* resolveMigrationDecisions(before, after, { ...pending, decisions });
+    const { diff } = yield* resolveMigrationDecisions(
+      before,
+      after,
+      { ...pending, decisions },
+      dialect.typeChange,
+    );
     const plan = yield* dialect.lowerMigration(planDatabaseMigration(diff), before, after);
     return yield* dialect.encodeMigration(plan);
   });

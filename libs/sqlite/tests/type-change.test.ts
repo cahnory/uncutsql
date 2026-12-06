@@ -84,6 +84,67 @@ test("classification distinguishes STRICT ANY, generated columns and WITHOUT ROW
   assert.deepEqual(questions(table("INT", "WITHOUT ROWID"), table("REAL", "WITHOUT ROWID")), both);
 });
 
+test("lowering refuses a type change with missing decisions", () => {
+  for (const [source, target, options] of [
+    ["TEXT", "INTEGER", ""],
+    ["INT", "REAL", "STRICT"],
+  ] as const) {
+    const before = model(table(source, options));
+    const after = model(table(target, options));
+    const { diff } = Effect.runSync(resolveMigrationDecisions(before, after));
+    const result = Effect.runSync(
+      Effect.result(dialect.lowerMigration(planDatabaseMigration(diff), before, after)),
+    );
+    assert.ok(Result.isFailure(result));
+    assert.ok(result.failure instanceof MigrationPlanError);
+    assert.deepEqual(result.failure.diagnostics, [
+      {
+        code: "UnresolvedTypeChange",
+        column: "v",
+        message: `Cannot change column "v" from ${source} to ${target} without a type-change decision; resolve migration decisions with dialect.typeChange (ADR 0042).`,
+        table: { name: "t", schema: "main" },
+      },
+    ]);
+  }
+});
+
+test("lowering requires both answers for a possibly lossy and failing type change", () => {
+  const pending = review(table("TEXT"), table("INTEGER"));
+  const { after, before } = pending;
+  const decisions = pending.decisions.map((decision) => ({
+    ...decision,
+    resolution: {
+      action:
+        "kind" in decision && decision.kind === "type_change_loss"
+          ? "accept_loss"
+          : "accept_failure",
+    },
+  }));
+  const { diff } = Effect.runSync(
+    resolveMigrationDecisions(before, after, { ...pending, decisions }, dialect.typeChange),
+  );
+  const migration = planDatabaseMigration(diff);
+  const [answer] = migration.typeChanges ?? [];
+  assert.ok(answer?.failure && answer.loss);
+  const { failure, loss, ...column } = answer;
+  for (const incomplete of [
+    { ...column, failure },
+    { ...column, loss },
+  ]) {
+    const result = Effect.runSync(
+      Effect.result(
+        dialect.lowerMigration({ ...migration, typeChanges: [incomplete] }, before, after),
+      ),
+    );
+    assert.ok(Result.isFailure(result));
+    assert.ok(result.failure instanceof MigrationPlanError);
+    assert.deepEqual(
+      result.failure.diagnostics.map(({ code, column }) => ({ code, column })),
+      [{ code: "UnresolvedTypeChange", column: "v" }],
+    );
+  }
+});
+
 test("lowering refuses BLOB-domain conversions to TEXT without asking questions", () => {
   const sources = [
     table("BLOB", "STRICT"),

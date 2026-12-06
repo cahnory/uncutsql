@@ -26,7 +26,8 @@ PostgreSQL writes `postgresql:materialized`; every other dialect refuses any vie
 ```ts
 import { resolveMigrationDecisions, planDatabaseMigration } from "@uncutsql/core";
 
-const { diff } = yield * resolveMigrationDecisions(beforeDatabase, afterDatabase, decisions);
+const { diff } =
+  yield * resolveMigrationDecisions(beforeDatabase, afterDatabase, decisions, dialect.typeChange);
 const migration = planDatabaseMigration(diff);
 // migration.procedures: CreateTable | DropTable | AlterTable | RenameTable
 ```

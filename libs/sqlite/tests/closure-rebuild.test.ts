@@ -6,11 +6,9 @@ import { test } from "node:test";
 
 import { Effect } from "effect";
 
-import { planDatabaseMigration } from "@uncutsql/core";
-
-import { schema, sqliteLowering, toDatabaseSchema } from "../src/index.ts";
+import { schema, sqliteLowering } from "../src/index.ts";
 import type { MigrationPlanError, SqliteLowering } from "../src/index.ts";
-import { diffSchemas } from "./workflow.ts";
+import { planMigration } from "./workflow.ts";
 
 const closure = sqliteLowering({ referencedRebuild: "closure" });
 const batch = sqliteLowering({
@@ -22,13 +20,7 @@ const batch = sqliteLowering({
 
 const parse = (sql: string) => Effect.runSync(schema.decode(sql));
 const plan = (lowering: SqliteLowering, before: string, after: string) =>
-  Effect.flatMap(diffSchemas(parse(before), parse(after)), (diff) =>
-    lowering.lowerMigration(
-      planDatabaseMigration(diff),
-      Effect.runSync(toDatabaseSchema(parse(before))),
-      Effect.runSync(toDatabaseSchema(parse(after))),
-    ),
-  );
+  planMigration(parse(before), parse(after), lowering.lowerMigration);
 const script = (lowering: SqliteLowering, before: string, after: string) =>
   Effect.runSync(Effect.flatMap(plan(lowering, before, after), lowering.encodeMigration));
 
