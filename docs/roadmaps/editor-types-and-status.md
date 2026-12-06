@@ -36,7 +36,7 @@ It covers SQLite (with D1 through the shared SQLite paths) and PostgreSQL, and t
 | ETS-08 | VS Code / CLI              | ETS-01                 | Project and dialect status items | Low–medium      | ✅ Done |
 | ETS-09 | VS Code                    | ETS-06, ETS-08         | Mappers status item              | Low             | ✅ Done |
 | ETS-10 | VS Code / CLI              | ETS-08                 | Workspace UncutSQL version       | Medium          | ✅ Done |
-| ETS-11 | All                        | ETS-07, ETS-09, ETS-10 | Documentation and release        | Low             | ⬜ Todo |
+| ETS-11 | All                        | ETS-07, ETS-09, ETS-10 | Documentation and release        | Low             | ✅ Done |
 
 ```mermaid
 flowchart TD
@@ -209,9 +209,12 @@ Status: ✅ Done. Contract version 2 carries column notes, and demo generation s
 
 ### ETS-11 — Documentation and release
 
-- [ ] Extension README: mapper hovers, the `uncutsql.hover.mappers` and `uncutsql.sdk` settings, the status items, the version command.
-- [ ] Core and CLI development notes: the moved pipeline, `ast`, `subject`, `describe`.
-- [ ] Changesets for the changed packages and the extension changelog.
+- [x] Extension README: mapper hovers, the `uncutsql.hover.mappers` and `uncutsql.sdk` settings, the status items, the version command.
+      Done: already covered in `apps/vscode/README.md`; no change.
+- [x] Core and CLI development notes: the moved pipeline, `ast`, `subject`, `describe`.
+      Done: core and CLI notes, with the CLI's breaking change; dialect and mapper notes already covered.
+- [x] Changesets for the changed packages and the extension changelog.
+      Done: `.changeset/editor-*.md` for core, CLI, sqlite, postgresql, d1, typescript, generator-kysely and the extension.
 
 **Acceptance:** documentation covers every user-visible feature; `pnpm verify` passes; changesets name each user-visible change.
 

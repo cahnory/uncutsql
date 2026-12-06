@@ -389,6 +389,9 @@ then `resolveConfiguredSchema` with the configured `managedSchemas`. Codegen use
 the same steps. Use `loadMapper` with each profile's resolved plugin selection
 before calling `mapProfiles`.
 
+**Breaking changes:** `loadLanguageService` is removed; `loadDialectModule` replaces it. The CLI
+re-exports core's `mapProfiles` and `generate` instead of keeping its own codegen internals.
+
 **The API is the extension's contract.** `src/api.ts` is the only surface the VS Code
 extension uses (ADR 0044, Decision 4). It re-exports the core functions the extension
 calls (`completionCandidates`, `declarationAt`, `definitions`, `referenceAt`,
