@@ -1,7 +1,7 @@
 import { Data } from "effect";
 import type { Effect } from "effect";
 
-import type { SemanticDiagnostic } from "./semantic.ts";
+import type { SemanticDiagnostic, SemanticSubject } from "./semantic.ts";
 
 /** Stable application contract identity, independent of the plugin package version. */
 export interface ApplicationContract {
@@ -61,6 +61,18 @@ export interface Generator<Schema, Options, E = never, R = never> {
   readonly generate: (schema: Schema, options: Options) => Effect.Effect<GenerationResult, E, R>;
 }
 
+/** A mapper's own rendering of one mapped table or column, for editor hovers. */
+export interface MapperSubjectDescription {
+  /** Named types the texts use, such as a brand declaration. */
+  readonly definitions?: readonly string[];
+  /** Code block language, such as `typescript` or `python`. */
+  readonly language: string;
+  /** Why the subject has these types, such as `override accounts.email` or `runtime profile bigint`. */
+  readonly notes?: readonly string[];
+  /** Labelled type texts in display order, such as select, insert and update. */
+  readonly types: readonly { readonly label: string; readonly text: string }[];
+}
+
 /** Programmatic plugin contract. A dynamically exported mapper supplies its own services. */
 export interface MapperPlugin<
   Input,
@@ -71,6 +83,11 @@ export interface MapperPlugin<
 > extends ApplicationMapper<Input, Output, Options, E, R> {
   readonly decodeInput: (value: unknown) => Effect.Effect<Input, E, R>;
   readonly decodeOptions: (value: unknown) => Effect.Effect<Options, E, R>;
+  /** Optional: describes a mapped subject. Core never reads the mapped output itself. */
+  readonly describe?: (
+    schema: Output,
+    subject: SemanticSubject,
+  ) => MapperSubjectDescription | undefined;
   readonly descriptor: MapperDescriptor;
 }
 

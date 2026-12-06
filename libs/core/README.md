@@ -83,6 +83,11 @@ Point the configuration at your own module to use it:
 A dialect can also provide `resolveSemanticSchema`, which derives the facts code generators
 rely on (types, nullability, defaults, keys), and a `languageService` for the editor.
 
+A mapper can also provide an optional `describe(schema, subject)` that returns a
+`MapperSubjectDescription` (language, labelled type texts, definitions and notes) for a table or
+column. Core passes the mapped schema through unchanged and checks the returned description; a
+mapper without `describe` simply contributes no description.
+
 The full contracts, including migration decision documents and executor helpers, are described
 in [DEVELOPMENT.md](DEVELOPMENT.md). The existing dialect and driver packages are the best
 examples.

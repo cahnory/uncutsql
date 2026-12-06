@@ -6,8 +6,10 @@ import type {
   GenerationResult,
   GeneratorDescriptor,
   MapperDescriptor,
+  MapperSubjectDescription,
   MappingResult,
 } from "./codegen.ts";
+import type { SemanticSubject } from "./semantic.ts";
 
 const identifier = Schema.Trimmed.check(Schema.isNonEmpty());
 const version = Schema.Int.check(Schema.isGreaterThan(0));
@@ -62,6 +64,14 @@ const mappingResult = Schema.Struct({
   diagnostics,
   schema: Schema.Unknown,
 });
+const stringList = Schema.Array(Schema.String);
+const mapperSubjectDescriptionSchema = Schema.Struct({
+  definitions: Schema.optionalKey(stringList),
+  language: Schema.NonEmptyString,
+  notes: Schema.optionalKey(stringList),
+  types: Schema.Array(Schema.Struct({ label: Schema.NonEmptyString, text: Schema.String })),
+});
+const subjectDescription = Schema.UndefinedOr(mapperSubjectDescriptionSchema);
 
 const wrapError = (cause: unknown, code: string, path: string, fallback: string) => {
   if (cause instanceof CodegenError) {
@@ -120,6 +130,11 @@ export const decodeGenerationResult = (
   validate(() => Schema.decodeUnknownSync(generationResult)(value), "invalid-result", "generation");
 
 export interface DynamicMapperPlugin {
+  /** Synchronous and optional. Throws a CodegenError when the plugin fails or returns an invalid value. */
+  readonly describe?: (
+    schema: unknown,
+    subject: SemanticSubject,
+  ) => MapperSubjectDescription | undefined;
   readonly descriptor: MapperDescriptor;
   readonly map: (
     schema: unknown,
@@ -177,6 +192,44 @@ const invoke = (callback: () => unknown, code: string, path: string) =>
       Effect.mapError(effect, (cause) => wrapError(cause, code, path, `Plugin ${path}() failed`)),
   );
 
+/** Optional capability: absent gives no describer; a present value must be a function. */
+const optionalDescribe = (plugin: Record<string, unknown>) => {
+  if (!("describe" in plugin)) {
+    return undefined;
+  }
+  const callback = plugin.describe;
+  if (typeof callback !== "function") {
+    throw new CodegenError({
+      code: "invalid-plugin",
+      message: "Plugin describe() must be a function",
+      path: "describe",
+    });
+  }
+  return (schema: unknown, subject: SemanticSubject): MapperSubjectDescription | undefined => {
+    let result: unknown;
+    try {
+      result = Reflect.apply(callback, plugin, [schema, subject]);
+    } catch (cause) {
+      throw new CodegenError({
+        cause,
+        code: "description-failed",
+        message: cause instanceof Error ? cause.message : "Plugin describe() failed",
+        path: "describe",
+      });
+    }
+    try {
+      return Schema.decodeUnknownSync(subjectDescription)(result);
+    } catch (cause) {
+      throw new CodegenError({
+        cause,
+        code: "invalid-description",
+        message: "Plugin describe() returned an invalid subject description",
+        path: "describe",
+      });
+    }
+  };
+};
+
 /** Validate the mapper value selected from a module by the consumer. */
 export const decodeMapperPlugin = (
   value: unknown,
@@ -188,8 +241,10 @@ export const decodeMapperPlugin = (
       const decodeInput = method(plugin, "decodeInput");
       const decodeOptions = method(plugin, "decodeOptions");
       const map = method(plugin, "map");
+      const describeSubject = optionalDescribe(plugin);
       return {
         descriptor,
+        ...(describeSubject === undefined ? {} : { describe: describeSubject }),
         map: (schema, options) =>
           Effect.gen(function* () {
             const input = yield* invoke(() => decodeInput(schema), "invalid-input", "decodeInput");

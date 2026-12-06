@@ -6,6 +6,7 @@ import { Effect } from "effect";
 import type {
   DatabaseSchema,
   Dialect,
+  MapperSubjectDescription,
   SemanticColumn,
   SemanticDatabaseSchema,
   SemanticValueDomain,
@@ -17,7 +18,11 @@ import {
   resolveTypeScriptProfile,
   typeScriptApplicationContract,
 } from "@uncutsql/typescript";
-import type { TypeScriptApplicationSchema, TypeScriptValueType } from "@uncutsql/typescript";
+import type {
+  TypeScriptApplicationSchema,
+  TypeScriptMapperOptions,
+  TypeScriptValueType,
+} from "@uncutsql/typescript";
 
 const known = <T>(value: T) => ({ status: "known", value }) as const;
 const unknown = { status: "unknown" } as const;
@@ -438,6 +443,188 @@ const graph = (
       status: "resolved",
     };
   }),
+});
+
+const describeColumn = (
+  input: SemanticDatabaseSchema,
+  identity: SemanticColumn["identity"],
+  options: TypeScriptMapperOptions = {},
+) => {
+  const { schema } = Effect.runSync(mapper.map(input, options));
+  assert.ok(mapper.describe);
+  return mapper.describe(schema, { column: structuredClone(identity) });
+};
+
+const columnDescription = (
+  select: string,
+  insert: string,
+  update: string,
+  definitions: string[] = [],
+  notes?: string[],
+): MapperSubjectDescription => ({
+  definitions,
+  language: "typescript",
+  ...(notes === undefined ? {} : { notes }),
+  types: [
+    { label: "select", text: select },
+    { label: "insert", text: insert },
+    { label: "update", text: update },
+  ],
+});
+
+test("describes plain and computed columns with their write policies", () => {
+  const plain = column("amount");
+  assert.deepEqual(
+    describeColumn(schema(plain), plain.identity),
+    columnDescription("number", "number", "number"),
+  );
+
+  const computed = column("total", {
+    computed: known({ storage: known("stored") }),
+    insert: { allowed: known(false), explicitNull: known("rejected"), omission: known("allowed") },
+    update: { allowed: known(false), explicitNull: known("rejected") },
+  });
+  assert.deepEqual(
+    describeColumn(schema(computed), computed.identity, { runtime: "bigint" }),
+    columnDescription("bigint", "never", "never", [], ["runtime profile bigint"]),
+  );
+});
+
+test("describes a branded primary key, nullable foreign key and table row", () => {
+  const base = graph([
+    { key: "account", pk: true },
+    { key: "order", parents: ["account"] },
+    { key: "unrelated", pk: true },
+  ]);
+  const input = {
+    relations: base.relations.map((table) => ({
+      ...table,
+      ...(table.status !== "resolved"
+        ? {}
+        : {
+            columns: table.columns.map((column) =>
+              column.identity.key !== "id"
+                ? column
+                : {
+                    ...column,
+                    insert: {
+                      ...column.insert,
+                      explicitNull: known(table.name === "order" ? "accepted" : "rejected"),
+                      omission: known("allowed"),
+                    },
+                    name: table.name === "order" ? "Account.ID" : column.name,
+                    readNullable: known(table.name === "order"),
+                  },
+            ),
+          }),
+    })),
+  } satisfies SemanticDatabaseSchema;
+  const options = { runtime: "bigint" } as const;
+  // Hovers name the brand as a reader would and print no Brand import or `export`.
+  const definitions = ['type AccountID = Brand<bigint, "account.id">;'];
+  assert.deepEqual(
+    describeColumn(input, { key: "id", table: { name: "account" } }, options),
+    columnDescription("AccountID", "AccountID | undefined", "AccountID", definitions, [
+      "runtime profile bigint",
+    ]),
+  );
+  assert.deepEqual(
+    describeColumn(input, { key: "id", table: { name: "order" } }, options),
+    columnDescription(
+      "AccountID | null",
+      "AccountID | null | undefined",
+      "AccountID",
+      definitions,
+      ["runtime profile bigint"],
+    ),
+  );
+  assert.ok(mapper.describe);
+  const mapped = Effect.runSync(mapper.map(input, options)).schema;
+  assert.deepEqual(mapper.describe(mapped, { table: { name: "order" } }), {
+    definitions,
+    language: "typescript",
+    types: [{ label: "row", text: '{ "Account.ID": AccountID | null; "PART": bigint; }' }],
+  });
+});
+
+test("describes runtime and semantic-kind types with the defining policy", () => {
+  const value = column("value");
+  assert.deepEqual(
+    describeColumn(schema(value), value.identity, { runtime: "bigint" }),
+    columnDescription("bigint", "bigint", "bigint", [], ["runtime profile bigint"]),
+  );
+  assert.deepEqual(
+    describeColumn(schema(value), value.identity, {
+      types: { byKind: { integer: { value: externalValue } } },
+    }),
+    columnDescription(
+      "WireValue",
+      "WireValue",
+      "WireValue",
+      ['import type { WireValue } from "./wire.js";'],
+      ["types.byKind.integer"],
+    ),
+  );
+});
+
+test("describes a qualified column override and orders distinct sources per operation", () => {
+  const value = column("value", { type: columnType(integer, [integer, binary, text, real, text]) });
+  assert.deepEqual(
+    describeColumn(schema(value), value.identity, {
+      columns: [{ selector: value.identity, types: { select: "boolean" } }],
+      mode: "conservative",
+      runtime: "bigint",
+      types: { binary: "Uint8Array", byKind: { text: { value: "string" } } },
+    }),
+    columnDescription(
+      "boolean",
+      "Uint8Array | bigint | number | string",
+      "Uint8Array | bigint | number | string",
+      [],
+      [
+        'select: override "Tenant"."main"."Records.List"."VALUE"',
+        "insert: types.byKind.text, types.binary, runtime profile bigint",
+        "update: types.byKind.text, types.binary, runtime profile bigint",
+      ],
+    ),
+  );
+  assert.deepEqual(
+    describeColumn(schema(value), value.identity, {
+      types: { byKind: { integer: { select: "string" } }, integer: "number" },
+    }),
+    columnDescription(
+      "string",
+      "number",
+      "number",
+      [],
+      ["select: types.byKind.integer", "insert: types.integer", "update: types.integer"],
+    ),
+  );
+});
+
+test("describes unsupported and unresolved relations and skips unknown subjects", () => {
+  const input = schema(column("value"));
+  const mapped = Effect.runSync(mapper.map(input, {})).schema;
+  assert.ok(mapper.describe);
+  const unsupported = { ...tableIdentity, name: "summary", schema: "reporting" };
+  assert.deepEqual(mapper.describe(mapped, { table: unsupported }), {
+    language: "typescript",
+    notes: [
+      'The view "Tenant"."reporting"."Summary" is unsupported and has no mapped TypeScript properties.',
+    ],
+    types: [],
+  });
+  const unresolved = { ...tableIdentity, name: "missing" };
+  assert.deepEqual(mapper.describe({ ...mapped, diagnostics: [] }, { table: unresolved }), {
+    language: "typescript",
+    notes: ["unresolved table"],
+    types: [],
+  });
+  assert.equal(mapper.describe(mapped, { table: { name: "records" } }), undefined);
+  assert.equal(
+    mapper.describe(mapped, { column: { key: "missing", table: tableIdentity } }),
+    undefined,
+  );
 });
 
 test("mapper brands transitive shared keys across all permitted operations", () => {

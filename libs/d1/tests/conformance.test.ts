@@ -46,9 +46,37 @@ const isolation = captureIsolation({
   sharedState: () => ({ ...sqliteLoweringProfile }),
 });
 
-const d1 = await import("../src/index.ts");
+const d1 = await import("@uncutsql/d1");
 
 modelConformance("D1", { dialect: d1.dialect, fromDatabaseSchema, schemas });
+
+test("D1: language service AST matches dialect parsing", () => {
+  const fixtures = [
+    ...schemas,
+    ...[...equivalences, ...differences].flatMap(({ a, b, name }) => [
+      { file: `${name}.a.sql`, text: a },
+      { file: `${name}.b.sql`, text: b },
+    ]),
+  ];
+  for (const { file, text } of fixtures) {
+    const parsed = Effect.runSync(Effect.result(d1.dialect.parse(text)));
+    const analysis = d1.languageService.analyze(text);
+    if (Result.isSuccess(parsed)) {
+      assert.deepStrictEqual(analysis.ast, parsed.success, file);
+    } else {
+      assert.ok(!Object.hasOwn(analysis, "ast"), file);
+    }
+  }
+
+  const invalid = "CREATE TABLE t (";
+  assert.ok(Result.isFailure(Effect.runSync(Effect.result(d1.dialect.parse(invalid)))));
+  assert.ok(!Object.hasOwn(d1.languageService.analyze(invalid), "ast"));
+
+  const outOfOrder = "DROP TABLE t; CREATE TABLE t (a);";
+  const analysis = d1.languageService.analyze(outOfOrder);
+  assert.ok(analysis.diagnostics.length > 0);
+  assert.deepStrictEqual(analysis.ast, Effect.runSync(d1.dialect.parse(outOfOrder)));
+});
 
 /** Fixtures the static replay cannot read yet, with the slice of ADR 0036 expected to fix each. */
 const notReplayableYet: Readonly<Record<string, string>> = {};

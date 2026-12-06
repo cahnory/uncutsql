@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { globSync, readFileSync } from "node:fs";
 import { test } from "node:test";
+import { isDeepStrictEqual } from "node:util";
 
 import { Effect, Result } from "effect";
 
@@ -18,6 +19,7 @@ import {
   rulesOf,
 } from "@uncutsql/conformance";
 import type { Enumeration } from "@uncutsql/conformance";
+import type { SemanticSubject } from "@uncutsql/core";
 import { differences, equivalences, schemas } from "@uncutsql/sqlite/conformance";
 
 import { columnConstraint } from "../src/codecs/column-constraint.ts";
@@ -35,6 +37,7 @@ import {
   expression,
   fromDatabaseSchema,
   grammar,
+  languageService,
   schema,
   sqlExpression,
   sqliteGrammar,
@@ -227,6 +230,81 @@ grammarConformance("mini", mini, miniCorpus, enumeration);
 // decodeDatabaseSchema with an empty diff and no procedures.
 
 modelConformance("SQLite", { dialect, fromDatabaseSchema, schemas });
+
+const schemaDocuments = [
+  ...schemas,
+  ...[...equivalences, ...differences].flatMap(({ a, b, name }) => [
+    { file: `${name}.a.sql`, text: a },
+    { file: `${name}.b.sql`, text: b },
+  ]),
+];
+
+test("SQLite: language service AST matches dialect parsing", () => {
+  for (const { file, text } of schemaDocuments) {
+    const parsed = Effect.runSync(Effect.result(dialect.parse(text)));
+    const analysis = languageService.analyze(text);
+    if (Result.isSuccess(parsed)) {
+      assert.deepStrictEqual(analysis.ast, parsed.success, file);
+    } else {
+      assert.ok(!Object.hasOwn(analysis, "ast"), file);
+    }
+  }
+
+  const invalid = "CREATE TABLE t (";
+  assert.ok(Result.isFailure(Effect.runSync(Effect.result(dialect.parse(invalid)))));
+  assert.ok(!Object.hasOwn(languageService.analyze(invalid), "ast"));
+
+  const outOfOrder = "DROP TABLE t; CREATE TABLE t (a);";
+  const analysis = languageService.analyze(outOfOrder);
+  assert.ok(analysis.diagnostics.length > 0);
+  assert.deepStrictEqual(analysis.ast, Effect.runSync(dialect.parse(outOfOrder)));
+});
+
+test("SQLite: declaration subjects cover the converted schema", () => {
+  for (const { file, text } of schemaDocuments) {
+    const parsed = Effect.runSync(Effect.result(schema.decodeWithSourceMap(text)));
+    if (Result.isFailure(parsed)) {
+      continue;
+    }
+    const { sourceMap, value: statements } = parsed.success;
+    const { declarations } = languageService.analyze(text);
+    const ctas = statements.flatMap((statement, index) =>
+      statement._tag === "CreateTableAs" ? [sourceMap[index]!] : [],
+    );
+    for (const { kind, selection, subject } of declarations) {
+      if (
+        kind === undefined ||
+        ctas.some(({ end, start }) => start <= selection.start && selection.end <= end)
+      ) {
+        assert.equal(subject, undefined, file);
+      }
+    }
+    const converted = Effect.runSync(Effect.result(dialect.toDatabaseSchema(statements, "after")));
+    if (Result.isSuccess(converted)) {
+      const expected = converted.success.tables.flatMap(
+        ({ columns, identity }): SemanticSubject[] => [
+          { table: identity },
+          ...columns.map(({ key }) => ({ column: { key, table: identity } })),
+        ],
+      );
+      const actual = declarations.flatMap(({ subject }) =>
+        subject === undefined ? [] : [subject],
+      );
+      for (const subject of actual) {
+        assert.ok(
+          expected.some((identity) => isDeepStrictEqual(identity, subject)),
+          `${file}: unexpected ${JSON.stringify(subject)}`,
+        );
+      }
+      for (const identity of expected) {
+        assert.ok(
+          actual.some((subject) => isDeepStrictEqual(subject, identity)),
+          `${file}: missing ${JSON.stringify(identity)}`,
+        );
+      }
+    }
+  }
+});
 
 /** Fixtures the static replay cannot read yet, with the slice of ADR 0036 expected to fix each. */
 const notReplayableYet: Readonly<Record<string, string>> = {};

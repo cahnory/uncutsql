@@ -1,13 +1,12 @@
 import ts from "typescript";
 
 import { CodegenError } from "@uncutsql/core";
+import { allocateAlias, renderValueTypes, typeImport, union } from "@uncutsql/typescript";
 import type {
   TypeScriptColumn,
   TypeScriptNamedType,
   TypeScriptValueType,
 } from "@uncutsql/typescript";
-
-import { allocateAlias, renderValueTypes, typeImport, union } from "./value-types.ts";
 
 const { factory } = ts;
 

@@ -2,8 +2,9 @@ import { readFile, stat } from "node:fs/promises";
 
 import * as vscode from "vscode";
 
-import { schemaFiles } from "@uncutsql/cli";
 import type { LanguageService, SchemaAnalysis } from "@uncutsql/core";
+
+import type { UncutSQL } from "./uncutsql.ts";
 
 export interface IndexEntry {
   readonly analysis: SchemaAnalysis;
@@ -23,10 +24,15 @@ interface DiskEntry {
   readonly service: LanguageService;
 }
 
-interface ProjectIndex {
+/** What the index needs of a project: its language service and the installation that serves it. */
+interface Owner {
+  readonly installation: UncutSQL;
+  readonly service: LanguageService;
+}
+
+interface ProjectIndex extends Owner {
   readonly disk: Map<string, DiskEntry>;
   files: Promise<readonly string[]> | undefined;
-  readonly service: LanguageService;
 }
 
 function textEntry(path: string, text: string, analysis: SchemaAnalysis): IndexEntry {
@@ -85,10 +91,10 @@ export function createIndex(
   const projects = new Map<string, ProjectIndex>();
   const changed = new vscode.EventEmitter<void>();
 
-  function project(path: string, service: LanguageService) {
+  function project(path: string, { installation, service }: Owner) {
     let found = projects.get(path);
-    if (!found || found.service !== service) {
-      found = { disk: new Map(), files: undefined, service };
+    if (!found || found.service !== service || found.installation !== installation) {
+      found = { disk: new Map(), files: undefined, installation, service };
       projects.set(path, found);
     }
     return found;
@@ -107,7 +113,7 @@ export function createIndex(
   }
 
   function schemaPaths(index: ProjectIndex, path: string) {
-    return (index.files ??= schemaFiles(path).catch((error) => {
+    return (index.files ??= index.installation.schemaFiles(path).catch((error) => {
       index.files = undefined;
       throw error;
     }));
@@ -128,10 +134,10 @@ export function createIndex(
      */
     async completionSources(
       path: string,
-      service: LanguageService,
+      owner: Owner,
       token: vscode.CancellationToken,
     ): Promise<CompletionSource[]> {
-      const index = project(path, service);
+      const index = project(path, owner);
       const result: CompletionSource[] = [];
       for (const file of await schemaPaths(index, path)) {
         if (token.isCancellationRequested) {
@@ -139,7 +145,7 @@ export function createIndex(
         }
         const open = openDocument(file);
         if (open) {
-          const analysis = lastGood(open, service);
+          const analysis = lastGood(open, owner.service);
           if (analysis) {
             result.push({ declarations: analysis.declarations, uri: open.uri });
           }
@@ -171,10 +177,10 @@ export function createIndex(
     /** Every schema file of the project, open buffers first-class, closed files from disk. */
     async entries(
       path: string,
-      service: LanguageService,
+      owner: Owner,
       token?: vscode.CancellationToken,
     ): Promise<IndexEntry[]> {
-      const index = project(path, service);
+      const index = project(path, owner);
       const result: IndexEntry[] = [];
       for (const file of await schemaPaths(index, path)) {
         if (token?.isCancellationRequested) {
@@ -183,7 +189,7 @@ export function createIndex(
         const open = openDocument(file);
         if (open) {
           result.push({
-            analysis: analyze(open, service),
+            analysis: analyze(open, owner.service),
             lineText: (line) => (line < open.lineCount ? open.lineAt(line).text : ""),
             path: file,
             positionAt: (offset) => open.positionAt(offset),

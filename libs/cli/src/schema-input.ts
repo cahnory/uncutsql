@@ -8,9 +8,8 @@ import { ParseError } from "@uncutsql/codec";
 import { checkManagedScope, SchemaDiffError } from "@uncutsql/core";
 import type { Dialect } from "@uncutsql/core";
 
-import { ConfigurationError } from "./config.ts";
 import type { PluginSelection } from "./config.ts";
-import { loadDialect } from "./plugins.ts";
+import { checkManagedSchemas, loadDialect } from "./plugins.ts";
 import { schemaFiles } from "./schema-files.ts";
 import { style } from "./terminal.ts";
 
@@ -22,14 +21,7 @@ export const loadConfiguredDialect = (settings: {
   readonly dialect: PluginSelection | undefined;
 }) =>
   loadDialect(settings.dialect).pipe(
-    Effect.filterOrFail(
-      (dialect) =>
-        settings.config.managedSchemas === undefined || dialect.supportsManagedSchemas === true,
-      (dialect) =>
-        new ConfigurationError({
-          message: `managedSchemas is not supported by the ${dialect.name} dialect yet`,
-        }),
-    ),
+    Effect.flatMap((dialect) => checkManagedSchemas(dialect, settings.config.managedSchemas)),
   );
 
 /** Converts schema files to the desired model, checked against an explicit list of managed schemas. */
@@ -97,6 +89,20 @@ const readFileWith = (dialect: Dialect<unknown, unknown>, filename: string, stdi
     );
   });
 
+const multipartUnsupported = (dialect: Dialect<unknown, unknown>) =>
+  new InputError({ message: `Dialect ${dialect.name} does not support multipart schemas` });
+
+export const combineSchemaParts = (dialect: Dialect<unknown, unknown>, parts: readonly unknown[]) =>
+  Effect.gen(function* () {
+    if (parts.length === 1) {
+      return parts[0];
+    }
+    if (!dialect.combineSchemas) {
+      return yield* multipartUnsupported(dialect);
+    }
+    return dialect.combineSchemas(parts);
+  });
+
 export const readSchemaWith = (dialect: Dialect<unknown, unknown>, path: string, stdin: Readable) =>
   Effect.gen(function* () {
     if (path === "-") {
@@ -111,14 +117,10 @@ export const readSchemaWith = (dialect: Dialect<unknown, unknown>, path: string,
         new InputError({ message: `${path}: no *.uncut.sql schema files found` }),
       );
     }
-    if (files.length === 1) {
-      return yield* readFileWith(dialect, files[0]!, stdin);
-    }
-    if (!dialect.combineSchemas) {
-      return yield* Effect.fail(
-        new InputError({ message: `Dialect ${dialect.name} does not support multipart schemas` }),
-      );
+    // Refuse an unsupported directory before trying to parse any of its files.
+    if (files.length > 1 && !dialect.combineSchemas) {
+      return yield* multipartUnsupported(dialect);
     }
     const parts = yield* Effect.forEach(files, (file) => readFileWith(dialect, file, stdin));
-    return dialect.combineSchemas(parts);
+    return yield* combineSchemaParts(dialect, parts);
   });

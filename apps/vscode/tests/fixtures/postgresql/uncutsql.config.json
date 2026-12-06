@@ -1,4 +1,18 @@
 {
   "dialect": "@uncutsql/postgresql",
-  "schema": "./schema"
+  "schema": "./schema",
+  "mappers": {
+    "application": { "plugin": "@uncutsql/typescript" },
+    "strict": {
+      "plugin": "@uncutsql/typescript",
+      "options": {
+        "columns": [
+          {
+            "selector": { "table": { "schema": "app", "name": "users" }, "key": "id" },
+            "types": { "insert": "number" }
+          }
+        ]
+      }
+    }
+  }
 }

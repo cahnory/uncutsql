@@ -366,6 +366,40 @@ configured instances. The result contains an `outputs` entry for each instance
 with its resolved output directory and relative text artifacts, plus structured
 diagnostics. The API returns artifacts in memory for the caller to use.
 
+The CLI checks selected generator contracts before reading the schema. After
+semantic resolution it calls core's `mapProfiles` on first use of each profile
+and `generate` for each selected generator in configuration order. The CLI API
+re-exports both core functions.
+
+### Editor API
+
+`loadDialectModule` takes the resolved configuration and its dialect selection.
+It loads the named language service alongside the validated dialect. An import
+or invalid language-service export fails the load. A dialect validation failure
+returns `dialectError` alongside the available language service.
+
+`pluginPackage(selection)` resolves a selection with the loaders' `moduleUrl`. A
+`file:` URL or path gives `{ path }`, relative to `selection.directory`. A bare
+specifier gives `{ name, version, manifest }` from the nearest `package.json`
+above the resolved file whose `name` is the specifier's package (subpath
+dropped). Failure is a `PluginError`.
+
+Use `combineSchemaParts` with that dialect's parsed documents in discovery order,
+then `resolveConfiguredSchema` with the configured `managedSchemas`. Codegen uses
+the same steps. Use `loadMapper` with each profile's resolved plugin selection
+before calling `mapProfiles`.
+
+**Breaking changes:** `loadLanguageService` is removed; `loadDialectModule` replaces it. The CLI
+re-exports core's `mapProfiles` and `generate` instead of keeping its own codegen internals.
+
+**The API is the extension's contract.** `src/api.ts` is the only surface the VS Code
+extension uses (ADR 0044, Decision 4). It re-exports the core functions the extension
+calls (`completionCandidates`, `declarationAt`, `definitions`, `referenceAt`,
+`referencesTo`, `renameSiteAt`, `renameSpans`) and `runPromise`, this package's own
+`Effect.runPromise`, so an installation's Effects run on its effect runtime. A function
+the extension starts to call is re-exported here, and a removed or changed export breaks
+the extension's supported range.
+
 ## Diff the edited schema against its lock
 
 `uncutsql diff` compares the configured schema with the saved database model in

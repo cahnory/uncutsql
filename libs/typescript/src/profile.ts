@@ -118,6 +118,13 @@ type ValueOption =
   | { readonly kind: "union"; readonly members: readonly [ValueAtom, ValueAtom, ...ValueAtom[]] };
 type ValuePolicy = Readonly<Record<ValueOperation, TypeScriptNonNullValueType | undefined>>;
 type ValueSettings = Readonly<Partial<Record<ValueOperation | "value", ValueOption>>>;
+type ValueSource =
+  | { readonly level: "override" }
+  | { readonly level: "byKind" | "setting" | "runtime"; readonly note: string };
+type ResolvedValue = {
+  readonly source?: ValueSource;
+  readonly value: TypeScriptNonNullValueType;
+};
 
 export interface TypeScriptMapperOptions {
   readonly branding?: boolean | { readonly enabled?: boolean; readonly namespace?: string };
@@ -146,6 +153,12 @@ export interface ResolvedTypeScriptProfile {
   readonly columnBranding: (identity: ColumnIdentity) => ColumnBranding | undefined;
   readonly comments: boolean;
   readonly mode: NonNullable<TypeScriptMapperOptions["mode"]>;
+  /** Resolve the representation and its source. Built-in defaults have no source note. */
+  readonly resolveValueType: (
+    identity: ColumnIdentity,
+    operation: ValueOperation,
+    kind?: SemanticKind,
+  ) => ResolvedValue | undefined;
   /** Application representation of a non-null value. Omission and NULL are separate policies. */
   readonly valueType: (
     identity: ColumnIdentity,
@@ -219,8 +232,8 @@ const toValueType = (value: ValueOption | undefined): TypeScriptNonNullValueType
   };
 };
 
-const resolveValues = (types?: ValueSettings, fallback?: ValueAtom): ValuePolicy => {
-  const value = toValueType(types?.value ?? fallback);
+const resolveValues = (types?: ValueSettings): ValuePolicy => {
+  const value = toValueType(types?.value);
   return {
     insert: toValueType(types?.insert) ?? value,
     select: toValueType(types?.select) ?? value,
@@ -244,12 +257,8 @@ export const resolveTypeScriptProfile = (
   schema: SemanticDatabaseSchema,
   options: TypeScriptMapperOptions,
 ): Effect.Effect<ResolvedTypeScriptProfile, CodegenError> => {
-  const { types } = options;
-  const representations = {
-    ...defaults.types,
-    ...runtimeProfiles[options.runtime ?? defaults.runtime],
-    ...types,
-  };
+  const { runtime = defaults.runtime, types } = options;
+  const runtimeProfile = runtimeProfiles[runtime];
   const branding =
     typeof options.branding === "boolean"
       ? { enabled: options.branding }
@@ -347,16 +356,46 @@ export const resolveTypeScriptProfile = (
   const kindPolicies = new Map(
     Object.entries(types?.byKind ?? {}).map(([kind, settings]) => [kind, resolveValues(settings)]),
   );
-  kindPolicies.set("integer", resolveValues(types?.byKind?.integer, representations.integer));
-  kindPolicies.set("binary", resolveValues(types?.byKind?.binary, representations.binary));
+  const fallback = (kind: "integer" | "binary"): ResolvedValue => {
+    const setting = types?.[kind];
+    if (setting !== undefined) {
+      return { source: { level: "setting", note: `types.${kind}` }, value: toValueAtom(setting) };
+    }
+    const runtimeValue = runtimeProfile[kind];
+    if (runtimeValue !== undefined) {
+      return {
+        source: { level: "runtime", note: `runtime profile ${runtime}` },
+        value: toValueAtom(runtimeValue),
+      };
+    }
+    return { value: toValueAtom(defaults.types[kind]) };
+  };
+  const fallbacks = { binary: fallback("binary"), integer: fallback("integer") };
+  const resolveValueType: ResolvedTypeScriptProfile["resolveValueType"] = (
+    identity,
+    operation,
+    kind,
+  ) => {
+    const override = overrides.get(columnKey(identity))?.values[operation];
+    if (override !== undefined) {
+      return { source: { level: "override" }, value: override };
+    }
+    if (kind === undefined) {
+      return undefined;
+    }
+    const kindValue = kindPolicies.get(kind)?.[operation];
+    if (kindValue !== undefined) {
+      return { source: { level: "byKind", note: `types.byKind.${kind}` }, value: kindValue };
+    }
+    return kind === "integer" || kind === "binary" ? fallbacks[kind] : undefined;
+  };
   return Effect.succeed({
-    allowedValues: representations.allowedValues,
+    allowedValues: types?.allowedValues ?? defaults.types.allowedValues,
     branding,
     columnBranding: (identity) => overrides.get(columnKey(identity))?.branding,
     comments: options.comments ?? defaults.comments,
     mode: options.mode ?? defaults.mode,
-    valueType: (identity, operation, kind) =>
-      overrides.get(columnKey(identity))?.values[operation] ??
-      (kind === undefined ? undefined : kindPolicies.get(kind)?.[operation]),
+    resolveValueType,
+    valueType: (identity, operation, kind) => resolveValueType(identity, operation, kind)?.value,
   });
 };

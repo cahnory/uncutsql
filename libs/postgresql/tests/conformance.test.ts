@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { globSync, readFileSync } from "node:fs";
 import { test } from "node:test";
+import { isDeepStrictEqual } from "node:util";
 
 import { Effect, Result } from "effect";
 
@@ -17,6 +18,7 @@ import {
   replayConformance,
 } from "@uncutsql/conformance";
 import type { RuleCorpus, TextRule } from "@uncutsql/conformance";
+import type { SemanticSubject } from "@uncutsql/core";
 import { differences, equivalences, schemas } from "@uncutsql/postgresql/conformance";
 
 import { conditionalFunctions, sqlValueFunctions } from "../src/codecs/expression/types.ts";
@@ -26,6 +28,7 @@ import {
   dialect,
   fromDatabaseSchema,
   grammar,
+  languageService,
   logicalPrecedence,
   postgresqlGrammar,
   precedence,
@@ -873,6 +876,73 @@ test("each fixture directory has five files; rejected ones are rejected, out-of-
 // procedures.
 
 modelConformance("PostgreSQL", { dialect, fromDatabaseSchema, schemas });
+
+const schemaDocuments = [
+  ...schemas,
+  ...[...equivalences, ...differences].flatMap(({ a, b, name }) => [
+    { file: `${name}.a.sql`, text: a },
+    { file: `${name}.b.sql`, text: b },
+  ]),
+];
+
+test("PostgreSQL: language service AST matches dialect parsing", () => {
+  for (const { file, text } of schemaDocuments) {
+    const parsed = Effect.runSync(Effect.result(dialect.parse(text)));
+    const analysis = languageService.analyze(text);
+    if (Result.isSuccess(parsed)) {
+      assert.deepStrictEqual(analysis.ast, parsed.success, file);
+    } else {
+      assert.ok(!Object.hasOwn(analysis, "ast"), file);
+    }
+  }
+
+  const invalid = "CREATE TABLE t (";
+  assert.ok(Result.isFailure(Effect.runSync(Effect.result(dialect.parse(invalid)))));
+  assert.ok(!Object.hasOwn(languageService.analyze(invalid), "ast"));
+
+  const outOfOrder = "DROP TABLE t; CREATE TABLE t (a int);";
+  const analysis = languageService.analyze(outOfOrder);
+  assert.ok(analysis.diagnostics.length > 0);
+  assert.deepStrictEqual(analysis.ast, Effect.runSync(dialect.parse(outOfOrder)));
+});
+
+test("PostgreSQL: declaration subjects cover the converted schema", () => {
+  for (const { file, text } of schemaDocuments) {
+    const parsed = run(Effect.result(dialect.parse(text)));
+    if (Result.isFailure(parsed)) {
+      continue;
+    }
+    const { declarations } = languageService.analyze(text);
+    for (const { kind, subject } of declarations) {
+      if (kind !== "table" && kind !== "column") {
+        assert.equal(subject, undefined, file);
+      }
+    }
+    const converted = run(Effect.result(dialect.toDatabaseSchema(parsed.success, "after")));
+    if (Result.isFailure(converted)) {
+      continue;
+    }
+    const expected = converted.success.tables.flatMap(
+      ({ columns, identity }): SemanticSubject[] => [
+        { table: identity },
+        ...columns.map(({ key }) => ({ column: { key, table: identity } })),
+      ],
+    );
+    const actual = declarations.flatMap(({ subject }) => (subject === undefined ? [] : [subject]));
+    for (const subject of actual) {
+      assert.ok(
+        expected.some((identity) => isDeepStrictEqual(identity, subject)),
+        `${file}: unexpected ${JSON.stringify(subject)}`,
+      );
+    }
+    for (const identity of expected) {
+      assert.ok(
+        actual.some((subject) => isDeepStrictEqual(subject, identity)),
+        `${file}: missing ${JSON.stringify(identity)}`,
+      );
+    }
+  }
+});
 
 /** Fixtures the static replay cannot read yet, with the slice of ADR 0036 expected to fix each. */
 const notReplayableYet: Readonly<Record<string, string>> = {};

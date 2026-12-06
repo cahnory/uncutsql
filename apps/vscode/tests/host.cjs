@@ -141,6 +141,100 @@ async function sqliteHovers(root, posts) {
   assert.deepEqual(await hoverAt(tags, nowhere), []);
 }
 
+/** Mapper sections on the PostgreSQL fixture, in the non-default schema `app`. */
+async function postgresqlMapperHovers(root, app) {
+  // The fixture's unresolved reference makes the schema unmappable: resolve it in the buffer meanwhile.
+  const tags = await vscode.workspace.openTextDocument(
+    vscode.Uri.joinPath(root, "schema/tags.uncut.sql"),
+  );
+  const unresolved = tags.getText().indexOf("nowhere");
+  await replaceText(tags, unresolved, unresolved + "nowhere".length, "tags");
+  try {
+    await postgresqlMapperSections(app);
+    await postgresqlMapperProblems(root, app);
+  } finally {
+    await replaceText(tags, unresolved, unresolved + "tags".length, "nowhere");
+  }
+}
+
+/** Mapper diagnostics of the `strict` profile become problems, prefixed with the profile name. */
+async function postgresqlMapperProblems(root, app) {
+  const mapperProblems = (uri) =>
+    vscode.languages
+      .getDiagnostics(uri)
+      .filter((d) => d.source === "UncutSQL" && d.message.startsWith("[strict] "));
+  const configUri = vscode.Uri.joinPath(root, "uncutsql.config.json");
+  // The fixture's view is unsupported by the mapper: a subject-less problem on the configuration.
+  const unsupported = (d) => d.message.includes("is unsupported");
+  await waitFor(
+    () => mapperProblems(configUri).filter(unsupported).length,
+    (count) => count === 1,
+    "Timed out waiting for the unsupported view problem on the configuration file",
+  );
+  const own = (uri) => mapperProblems(uri).filter((d) => !unsupported(d));
+  // Nothing is wrong yet: the override targets an ordinary column.
+  assert.deepEqual(own(app.uri), []);
+  assert.deepEqual(own(configUri), []);
+
+  // A generated column prohibits inserts: the override on it is a problem on its declaration.
+  const users = app.getText().indexOf("app.users (");
+  const type = app.getText().indexOf("integer", users);
+  const generated = " GENERATED ALWAYS AS (1) STORED";
+  await replaceText(app, type + "integer".length, type + "integer".length, generated);
+  const found = await waitFor(
+    () => own(app.uri),
+    (list) => list.length > 0,
+    "Timed out waiting for the override problem",
+  );
+  assert.equal(found.length, 1);
+  assert.equal(found[0].severity, vscode.DiagnosticSeverity.Error);
+  assert.ok(found[0].message.includes("prohibited write"), found[0].message);
+  const id = app.getText().indexOf("id", users + "app.users (".length);
+  assert.ok(found[0].range.contains(app.positionAt(id)), "on the column's declaration");
+  assert.deepEqual(own(configUri), []);
+
+  // Without its table the selector matches nothing: the problem has no declaration and lands
+  // at the start of the configuration file.
+  const table = app.getText().indexOf("users", users - 1);
+  await replaceText(app, table, table + "users".length, "members");
+  const onConfig = await waitFor(
+    () => own(configUri),
+    (list) => list.length > 0,
+    "Timed out waiting for the problem on the configuration file",
+  );
+  assert.ok(onConfig[0].message.includes("matches no resolved column"), onConfig[0].message);
+  assert.ok(onConfig[0].range.start.isEqual(new vscode.Position(0, 0)));
+  assert.deepEqual(own(app.uri), []);
+
+  // Parser and project diagnostics are untouched by the mapper collection.
+  assert.deepEqual(
+    vscode.languages
+      .getDiagnostics(app.uri)
+      .filter((d) => d.source === "UncutSQL" && !d.message.startsWith("[")),
+    [],
+  );
+  await replaceText(app, table, table + "members".length, "users");
+  await replaceText(app, type + "integer".length, type + "integer".length + generated.length, "");
+  await waitFor(
+    () => own(configUri).length + own(app.uri).length,
+    (count) => count === 0,
+    "Timed out waiting for the mapper problems to clear",
+  );
+}
+
+async function postgresqlMapperSections(app) {
+  const text = app.getText();
+  const column = text.indexOf("ID integer");
+  const columnText = await hoverShowing(app, column, [
+    "foreign key reference",
+    "application, strict (typescript)",
+    "select:",
+  ]);
+  assert.ok(columnText.includes("insert:") && columnText.includes("update:"), columnText);
+  const table = text.indexOf("app.Accounts") + "app.".length;
+  await hoverShowing(app, table, ["application, strict (typescript)", "row:"]);
+}
+
 async function postgresqlHovers(root, app, pub) {
   const tags = await vscode.workspace.openTextDocument(
     vscode.Uri.joinPath(root, "schema/tags.uncut.sql"),
@@ -339,6 +433,11 @@ async function checks(workspaceRoot) {
     columns: { clients: ["id", "email"] },
     tables: ["clients", "logins", "sessions"],
   });
+  await mappingFolder();
+  await brokenMapperFolder();
+  await statusItems(workspaceRoot);
+  await mappersItem(workspaceRoot);
+  await versionItem(workspaceRoot);
   await hasOutline("loose");
   await hasOutline("relative");
   await inactive();
@@ -347,6 +446,210 @@ async function checks(workspaceRoot) {
     vscode.Uri.joinPath(workspaceRoot, "host-tests-passed"),
     new TextEncoder().encode(JSON.stringify({ loadMs })),
   );
+}
+
+// The extension's test hook; it waits for pending debounces.
+async function mappingOf(uri) {
+  const extension = vscode.extensions.getExtension("uncutsql.uncutsql-vscode");
+  const api = await extension.activate();
+  return api.mapping(uri);
+}
+
+/** The hover text at `offset` once it contains every part; fails with the last text otherwise. */
+async function hoverShowing(doc, offset, parts) {
+  let text = "";
+  try {
+    await waitFor(
+      async () => {
+        const hovers = await hoverAt(doc, offset);
+        text = hovers.map(hoverText).join("\n");
+        return parts.every((part) => text.includes(part));
+      },
+      Boolean,
+      `Timed out waiting for hover at ${offset} in ${doc.uri.fsPath} to show ${parts.join(" | ")}`,
+    );
+  } catch (error) {
+    error.message += `; last hover: ${JSON.stringify(text)}`;
+    throw error;
+  }
+  return text;
+}
+
+/** Mapper sections of hovers on the SQLite codegen demo (profiles `application` and `plain`). */
+async function mapperHovers() {
+  const accounts = await vscode.workspace.openTextDocument(
+    vscode.Uri.joinPath(folder("codegen"), "schema/accounts.uncut.sql"),
+  );
+  const orders = await vscode.workspace.openTextDocument(
+    vscode.Uri.joinPath(folder("codegen"), "schema/orders.uncut.sql"),
+  );
+  const section = (text, header) => {
+    const start = text.indexOf(header);
+    assert.ok(start >= 0, `missing section ${header} in ${text}`);
+    const end = text.indexOf("---", start);
+    return text.slice(start, end < 0 ? undefined : end);
+  };
+  // Both profiles describe the key, differently (a brand against a plain number).
+  const id = accounts.getText().indexOf("id INTEGER");
+  const idText = await hoverShowing(accounts, id, [
+    "foreign key reference",
+    "application (typescript)",
+    "plain (typescript)",
+  ]);
+  assert.ok(
+    idText.indexOf("foreign key reference") < idText.indexOf("application (typescript)"),
+    "the current content comes first",
+  );
+  assert.ok(
+    idText.indexOf("application (typescript)") < idText.indexOf("plain (typescript)"),
+    "configuration order",
+  );
+  assert.ok(section(idText, "plain (typescript)").includes("select: number"), idText);
+  assert.ok(!section(idText, "application (typescript)").includes("select: number"), idText);
+  // The brand reads as the column it names, after a blank line, with no import or export.
+  const application = section(idText, "application (typescript)");
+  assert.match(
+    application,
+    /update: [^\n]*\n\ntype \w+ = Brand<number, "main\.accounts\.id">;/,
+    idText,
+  );
+  assert.ok(!/\b(import|export)\b/.test(application), idText);
+  // The same description for both profiles is one section.
+  const email = accounts.getText().indexOf("email TEXT");
+  const emailText = await hoverShowing(accounts, email, ["application, plain (typescript)"]);
+  assert.ok(emailText.includes("select: string"), emailText);
+  assert.equal(emailText.split("(typescript)").length - 1, 1, emailText);
+  // A table shows each profile's row type.
+  const table = accounts.getText().indexOf("accounts");
+  const tableText = await hoverShowing(accounts, table, [
+    "application (typescript)",
+    "plain (typescript)",
+    "row:",
+  ]);
+  assert.ok(!tableText.includes("application, plain"), tableText);
+  // A column in a REFERENCES clause shows the referenced column's types.
+  const reference = orders.getText().indexOf("accounts(id)") + "accounts(".length;
+  const referenceText = await hoverShowing(orders, reference, [
+    "application (typescript)",
+    "plain (typescript)",
+  ]);
+  assert.ok(section(referenceText, "plain (typescript)").includes("select: number"), referenceText);
+  // A table in a REFERENCES clause shows the referenced table's row types.
+  const referenced = orders.getText().indexOf("accounts(id)");
+  await hoverShowing(orders, referenced, ["application (typescript)", "row:"]);
+
+  // `uncutsql.hover.mappers` filters and orders the profiles, and is read at hover time.
+  const setting = vscode.workspace.getConfiguration("uncutsql");
+  try {
+    await setting.update("hover.mappers", ["plain"], vscode.ConfigurationTarget.Workspace);
+    const only = await hoverShowing(accounts, id, ["plain (typescript)"]);
+    assert.ok(!only.includes("application"), only);
+    await setting.update(
+      "hover.mappers",
+      ["plain", "application"],
+      vscode.ConfigurationTarget.Workspace,
+    );
+    const reordered = await hoverShowing(accounts, id, [
+      "plain (typescript)",
+      "application (typescript)",
+    ]);
+    assert.ok(
+      reordered.indexOf("plain (typescript)") < reordered.indexOf("application (typescript)"),
+      reordered,
+    );
+  } finally {
+    await setting.update("hover.mappers", undefined, vscode.ConfigurationTarget.Workspace);
+  }
+  await hoverShowing(accounts, id, ["application (typescript)", "plain (typescript)"]);
+}
+
+/** Editing an unsaved buffer remaps; an error keeps the previous mapping, stale; fixing clears it. */
+async function mappingFolder() {
+  const uri = vscode.Uri.joinPath(folder("codegen"), "schema/accounts.uncut.sql");
+  const doc = await vscode.workspace.openTextDocument(uri);
+  const names = (found) => found.profiles.map((profile) => profile.name);
+  const first = await waitFor(
+    () => mappingOf(uri),
+    (found) => found !== undefined,
+    "Timed out waiting for the first mapping of codegen",
+  );
+  assert.deepEqual(names(first), ["application", "plain"]);
+  assert.ok(first.profiles.every((profile) => profile.ok));
+  assert.equal(first.stale, false);
+  await mapperHovers();
+
+  const original = doc.getText();
+  const column = "  note TEXT,\n";
+  await replaceText(doc, original.indexOf("  email"), original.indexOf("  email"), column);
+  assert.ok(doc.isDirty);
+  const edited = await waitFor(
+    () => mappingOf(uri),
+    (found) => found?.version > first.version,
+    "Timed out waiting for the mapping to follow an unsaved edit",
+  );
+  assert.equal(edited.stale, false);
+
+  // A syntax error keeps the previous mapping, marked stale.
+  const at = doc.getText().indexOf("note TEXT");
+  await replaceText(doc, at, at + "note TEXT".length, "note (");
+  const stale = await waitFor(
+    () => mappingOf(uri),
+    (found) => found?.stale === true,
+    "Timed out waiting for a stale mapping",
+  );
+  assert.equal(stale.version, edited.version);
+  assert.deepEqual(names(stale), ["application", "plain"]);
+  const orders = await vscode.workspace.openTextDocument(
+    vscode.Uri.joinPath(folder("codegen"), "schema/orders.uncut.sql"),
+  );
+  const staleText = await hoverShowing(orders, orders.getText().indexOf("id INTEGER"), [
+    "application (typescript) (stale)",
+  ]);
+  assert.ok(staleText.includes("plain (typescript) (stale)"), staleText);
+
+  await replaceText(doc, at, at + "note (".length, "note TEXT");
+  const fixed = await waitFor(
+    () => mappingOf(uri),
+    (found) => found?.stale === false,
+    "Timed out waiting for the mapping to recover",
+  );
+  assert.ok(fixed.version > edited.version);
+  await replaceText(
+    doc,
+    original.indexOf("  email"),
+    original.indexOf("  email") + column.length,
+    "",
+  );
+  assert.equal(doc.getText(), original);
+}
+
+/** A mapper that cannot load disables mapping only: navigation and completion keep working. */
+async function brokenMapperFolder() {
+  const uri = vscode.Uri.joinPath(folder("broken-mapper"), "users.uncut.sql");
+  const doc = await vscode.workspace.openTextDocument(uri);
+  await vscode.extensions.getExtension("uncutsql.uncutsql-vscode").activate();
+  assert.equal(await mappingOf(uri), undefined);
+  const text = doc.getText();
+  const fk = text.indexOf("REFERENCES users(id)") + "REFERENCES ".length;
+  const result = await waitFor(
+    () =>
+      vscode.commands.executeCommand("vscode.executeDefinitionProvider", uri, doc.positionAt(fk)),
+    (found) => found?.length === 1,
+    "Timed out waiting for navigation in broken-mapper",
+  );
+  assert.equal(result[0].uri.fsPath, uri.fsPath);
+  assert.equal(result[0].range.start.line, 0);
+  const typed = "CREATE INDEX i ON ";
+  const end = doc.getText().length;
+  await replaceText(doc, end, end, typed);
+  const items = await waitFor(
+    () => completionsAt(doc, end + typed.length),
+    (found) => found.length > 0,
+    "Timed out waiting for completion in broken-mapper",
+  );
+  assert.ok(items.some((item) => (item.label.label ?? item.label) === "users"));
+  await replaceText(doc, end, end + typed.length, "");
+  assert.equal(await mappingOf(uri), undefined);
 }
 
 async function sqliteFolder() {
@@ -806,7 +1109,7 @@ async function projectChecks({ broken, column, duplicate, unresolved }) {
   await replaceText(broken, eof, eof + "CREATE TABLE".length, "");
   await waitForMessages(unresolved.doc.uri, Information, relative, 0);
   await waitForMessages(unresolved.doc.uri, Warning, unresolved.name, 1);
-  assert.deepEqual(severityOf(broken.uri, Err), []);
+  await waitForMessages(broken.uri, Err, "", 0);
 }
 
 /** Appends an incomplete statement, expects one diagnostic at EOF, then removes it. */
@@ -898,6 +1201,7 @@ async function postgresqlFolder() {
   await navigate(app, "public.users", pub, "Users");
   await navigate(app, "id)", pub, "ID");
   await postgresqlHovers(root, app, pub);
+  await postgresqlMapperHovers(root, app);
   await postgresqlReferences(root);
   const tags = await vscode.workspace.openTextDocument(
     vscode.Uri.joinPath(root, "schema/tags.uncut.sql"),
@@ -1181,4 +1485,257 @@ async function postgresqlRename(root) {
   } finally {
     await vscode.workspace.fs.delete(reports).then(undefined, () => undefined);
   }
+}
+
+/** The status items of the focused document, once `expected` holds for them. */
+async function statusOf(uri, expected, message) {
+  const doc = await vscode.workspace.openTextDocument(uri);
+  await vscode.window.showTextDocument(doc);
+  const api = await vscode.extensions.getExtension("uncutsql.uncutsql-vscode").activate();
+  return { doc, items: await waitFor(() => api.status(), expected, message) };
+}
+
+const standInVersion = async (workspaceRoot, name) =>
+  JSON.parse(
+    new TextDecoder().decode(
+      await vscode.workspace.fs.readFile(
+        vscode.Uri.joinPath(workspaceRoot, "node_modules", name, "package.json"),
+      ),
+    ),
+  ).version;
+
+/** Project and Dialect items: schema documents only, versions, errors and the Project command. */
+async function statusItems(workspaceRoot) {
+  const api = await vscode.extensions.getExtension("uncutsql.uncutsql-vscode").activate();
+  const sqliteVersion = await standInVersion(workspaceRoot, "@uncutsql/sqlite");
+  const pgVersion = await standInVersion(workspaceRoot, "@uncutsql/postgresql");
+
+  const sqlite = folder("sqlite");
+  const schema = vscode.Uri.joinPath(sqlite, "schema/users.uncut.sql");
+  const { doc, items } = await statusOf(
+    schema,
+    (found) => found.dialect.text === `sqlite ${sqliteVersion}`,
+    "Timed out waiting for the Dialect item of sqlite",
+  );
+  assert.equal(items.project.text, "UncutSQL");
+  assert.equal(items.project.detail, "uncutsql.config.json");
+  assert.equal(items.project.severity, "information");
+  assert.equal(items.dialect.severity, "information");
+  assert.equal(items.dialect.detail, "");
+  assert.equal(items.dialect.command.command, "vscode.open");
+  assert.equal(
+    items.dialect.command.arguments[0].fsPath.endsWith(
+      "node_modules/@uncutsql/sqlite/package.json",
+    ),
+    true,
+  );
+  // The Project item opens the configuration.
+  assert.equal(items.project.command.command, "vscode.open");
+  await vscode.commands.executeCommand(
+    items.project.command.command,
+    ...items.project.command.arguments,
+  );
+  assert.equal(
+    vscode.window.activeTextEditor.document.uri.fsPath,
+    vscode.Uri.joinPath(sqlite, "uncutsql.config.json").fsPath,
+  );
+  // A schema document matches; a down file and an unrelated SQL file do not.
+  assert.ok(vscode.languages.match(items.project.selector, doc) > 0);
+  assert.ok(vscode.languages.match(items.dialect.selector, doc) > 0);
+  const write = (name, text) =>
+    vscode.workspace.fs.writeFile(vscode.Uri.joinPath(sqlite, name), encode(text));
+  await write("schema/users.down.sql", "DROP TABLE users;\n");
+  await write("notes.sql", "SELECT 1;\n");
+  try {
+    for (const name of ["schema/users.down.sql", "notes.sql"]) {
+      const other = await vscode.workspace.openTextDocument(vscode.Uri.joinPath(sqlite, name));
+      assert.equal(other.languageId, "sql");
+      assert.equal(vscode.languages.match(items.project.selector, other), 0, name);
+      assert.equal(vscode.languages.match(items.dialect.selector, other), 0, name);
+    }
+  } finally {
+    await vscode.workspace.fs.delete(vscode.Uri.joinPath(sqlite, "schema/users.down.sql"));
+    await vscode.workspace.fs.delete(vscode.Uri.joinPath(sqlite, "notes.sql"));
+  }
+
+  const pg = await statusOf(
+    vscode.Uri.joinPath(folder("postgresql"), "schema/public.uncut.sql"),
+    (found) => found.dialect.text === `postgresql ${pgVersion}`,
+    "Timed out waiting for the Dialect item of postgresql",
+  );
+  assert.equal(pg.items.dialect.severity, "information");
+
+  // A relative dialect module shows its path and has no command.
+  const relative = await statusOf(
+    vscode.Uri.joinPath(folder("relative"), "users.uncut.sql"),
+    (found) => found.dialect.text.endsWith("dialect.mjs"),
+    "Timed out waiting for the Dialect item of relative",
+  );
+  assert.equal(relative.items.dialect.command, undefined);
+
+  // A dialect that fails validation shows an error with the specifier and the reason.
+  const broken = await statusOf(
+    vscode.Uri.joinPath(folder("no-service"), "users.uncut.sql"),
+    (found) => found.dialect.severity === "error",
+    "Timed out waiting for the Error Dialect item of no-service",
+  );
+  assert.equal(broken.items.dialect.text, "./dialect.mjs");
+  assert.ok(broken.items.dialect.detail.length > 0);
+  assert.equal(broken.items.dialect.command, undefined);
+
+  // Without a configuration: the bundled dialect.
+  const loose = await statusOf(
+    vscode.Uri.joinPath(folder("loose"), "users.uncut.sql"),
+    (found) => found.project.detail === "No configuration: SQLite defaults",
+    "Timed out waiting for the Project item of loose",
+  );
+  assert.match(loose.items.dialect.text, /^sqlite \d+\.\d+\.\d+/);
+  assert.equal(loose.items.dialect.command, undefined);
+  assert.equal(loose.items.project.command, undefined);
+
+  // A configuration's single schema file with another name becomes a match.
+  const single = vscode.Uri.joinPath(folder("single-file"), "tables.sql");
+  const { doc: tables } = await statusOf(
+    single,
+    (found) => found.project.detail === "uncutsql.config.json",
+    "Timed out waiting for the Project item of single-file",
+  );
+  await waitFor(
+    () => api.status().project.selector,
+    (selector) => vscode.languages.match(selector, tables) > 0,
+    "Timed out waiting for the single schema file to match",
+  );
+}
+
+/** The Mappers item: profile count, plugin versions, and the configuration opened at `mappers`. */
+async function mappersItem(workspaceRoot) {
+  const typescriptVersion = await standInVersion(workspaceRoot, "@uncutsql/typescript");
+  const codegen = folder("codegen");
+  const { items } = await statusOf(
+    vscode.Uri.joinPath(codegen, "schema/accounts.uncut.sql"),
+    (found) => found.mappers.text === "2 mappers",
+    "Timed out waiting for the Mappers item of codegen",
+  );
+  assert.equal(items.mappers.severity, "information");
+  assert.equal(
+    items.mappers.detail,
+    `application: @uncutsql/typescript ${typescriptVersion}\n` +
+      `plain: @uncutsql/typescript ${typescriptVersion}`,
+  );
+  // The item opens the configuration with the selection on its `mappers` key.
+  assert.equal(items.mappers.command.command, "vscode.open");
+  const config = vscode.Uri.joinPath(codegen, "uncutsql.config.json");
+  const text = new TextDecoder().decode(await vscode.workspace.fs.readFile(config));
+  await vscode.commands.executeCommand(
+    items.mappers.command.command,
+    ...items.mappers.command.arguments,
+  );
+  assert.equal(vscode.window.activeTextEditor.document.uri.fsPath, config.fsPath);
+  assert.equal(
+    vscode.window.activeTextEditor.selection.start.line,
+    text.slice(0, text.indexOf('"mappers"')).split("\n").length - 1,
+  );
+
+  // A local mapper file shows its relative path; the profile count is singular for one.
+  const broken = await statusOf(
+    vscode.Uri.joinPath(folder("broken-mapper"), "users.uncut.sql"),
+    (found) => found.mappers.text === "1 mapper",
+    "Timed out waiting for the Mappers item of broken-mapper",
+  );
+  assert.equal(broken.items.mappers.detail, "broken: mapper.mjs");
+
+  // Without a configuration: no mappers and no command.
+  const loose = await statusOf(
+    vscode.Uri.joinPath(folder("loose"), "users.uncut.sql"),
+    (found) => found.mappers.text === "0 mappers",
+    "Timed out waiting for the Mappers item of loose",
+  );
+  assert.equal(loose.items.mappers.detail, "");
+  assert.equal(loose.items.mappers.command, undefined);
+}
+
+/** The Version item and the Select Version command, with an in-range and an out-of-range workspace cli. */
+async function versionItem(workspaceRoot) {
+  const api = await vscode.extensions.getExtension("uncutsql.uncutsql-vscode").activate();
+  const sqliteVersion = await standInVersion(workspaceRoot, "@uncutsql/sqlite");
+  const settingOf = (name) => vscode.workspace.getConfiguration("uncutsql", folder(name));
+  const setSdk = (name, value) =>
+    settingOf(name).update("sdk", value, vscode.ConfigurationTarget.WorkspaceFolder);
+
+  const good = vscode.Uri.joinPath(folder("workspace-cli"), "users.uncut.sql");
+  const version = await standInVersion(folder("workspace-cli"), "@uncutsql/cli");
+  const bundled = await statusOf(
+    good,
+    (found) => found.version.text.startsWith("bundled "),
+    "Timed out waiting for the Version item of workspace-cli",
+  );
+  const bundledText = bundled.items.version.text;
+  assert.equal(bundled.items.version.severity, "information", "same version: no warning");
+  assert.equal(bundled.items.version.command.command, "uncutsql.selectVersion");
+
+  // A setting that was never accepted is not honored.
+  await setSdk("workspace-cli", "node_modules/@uncutsql/cli");
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  assert.equal(api.status().version.text, bundledText);
+  assert.deepEqual(api.refusals(), []);
+
+  // Choosing the workspace version accepts it; features keep working through it.
+  await vscode.commands.executeCommand("uncutsql.selectVersion", "workspace");
+  const { items } = await statusOf(
+    good,
+    (found) => found.version.text === `workspace ${version}`,
+    "Timed out waiting for the workspace Version item",
+  );
+  assert.equal(items.version.severity, "information");
+  assert.equal(
+    settingOf("workspace-cli").inspect("sdk").workspaceFolderValue,
+    "node_modules/@uncutsql/cli",
+    "the linked path, not pnpm's versioned real path",
+  );
+  await waitFor(
+    () => api.status().dialect.text,
+    (text) => text === `sqlite ${sqliteVersion}`,
+    "Timed out waiting for the Dialect item through the workspace installation",
+  );
+  const outline = await symbols(good);
+  assert.ok(
+    outline.some((symbol) => symbol.name === "users"),
+    "Outline through the workspace installation",
+  );
+
+  // Back to the bundled copy: the setting is removed.
+  await vscode.commands.executeCommand("uncutsql.selectVersion", "bundled");
+  await waitFor(
+    () => api.status().version.text,
+    (text) => text === bundledText,
+    "Timed out waiting for the bundled Version item",
+  );
+  assert.equal(settingOf("workspace-cli").inspect("sdk").workspaceFolderValue, undefined);
+
+  // An out-of-range installation is refused with both versions named; the bundled copy serves.
+  const old = vscode.Uri.joinPath(folder("outdated-cli"), "users.uncut.sql");
+  const outdatedVersion = await standInVersion(folder("outdated-cli"), "@uncutsql/cli");
+  const outdated = await statusOf(
+    old,
+    (found) => found.version.severity === "warning",
+    "Timed out waiting for the mismatch warning of outdated-cli",
+  );
+  assert.equal(outdated.items.version.text, bundledText);
+  assert.ok(outdated.items.version.detail.includes(outdatedVersion));
+  await vscode.commands.executeCommand("uncutsql.selectVersion", "workspace");
+  const refusals = await waitFor(
+    () => api.refusals(),
+    (found) => found.length > 0,
+    "Timed out waiting for the refusal of the out-of-range installation",
+  );
+  assert.equal(refusals.length, 1);
+  assert.ok(refusals[0].includes(outdatedVersion), refusals[0]);
+  assert.ok(refusals[0].includes(version), refusals[0]);
+  assert.equal(api.status().version.text, bundledText);
+  const fallback = await symbols(old);
+  assert.ok(
+    fallback.some((symbol) => symbol.name === "users"),
+    "Outline through the bundled copy",
+  );
+  await vscode.commands.executeCommand("uncutsql.selectVersion", "bundled");
 }

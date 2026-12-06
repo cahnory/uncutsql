@@ -2,9 +2,15 @@ import type { Readable } from "node:stream";
 
 import { Effect } from "effect";
 
-import { CodegenError, validateApplicationCompatibility } from "@uncutsql/core";
+import {
+  CodegenError,
+  generate,
+  mapProfiles,
+  validateApplicationCompatibility,
+} from "@uncutsql/core";
 import type {
   CodegenDiagnostic,
+  Dialect,
   DynamicMapperPlugin,
   GeneratedFile,
   MappingResult,
@@ -57,6 +63,35 @@ const contextualize = (context: string, code: string) => (cause: Error) => {
     message: `${context}: ${cause.message}`,
   });
 };
+
+const requireSemanticResolver = (dialect: Dialect<unknown, unknown>) => {
+  const resolve = dialect.resolveSemanticSchema;
+  return typeof resolve === "function"
+    ? Effect.succeed(resolve.bind(dialect))
+    : Effect.fail(
+        new CodegenError({
+          code: "missing-semantic-resolver",
+          message: `Dialect ${JSON.stringify(dialect.name)} does not support semantic schema resolution. Select a dialect with resolveSemanticSchema().`,
+        }),
+      );
+};
+
+/** Runs the dialect's conversion and semantic resolution on its parsed schema. */
+export const resolveConfiguredSchema = (
+  dialect: Dialect<unknown, unknown>,
+  ast: unknown,
+  managedSchemas: readonly string[] | undefined,
+) =>
+  Effect.gen(function* () {
+    const resolve = yield* requireSemanticResolver(dialect);
+    const context = describe({ name: dialect.name, stage: "dialect" });
+    const database = yield* toDesiredSchema(dialect, ast, managedSchemas).pipe(
+      Effect.mapError(contextualize(context, "schema-conversion-failed")),
+    );
+    return yield* resolve(database).pipe(
+      Effect.mapError(contextualize(context, "semantic-resolution-failed")),
+    );
+  });
 
 const collectDiagnostics = (
   target: CodegenWorkflowDiagnostic[],
@@ -113,12 +148,8 @@ export const generateConfiguredCode = (
     }
 
     const dialect = yield* loadConfiguredDialect(config);
-    if (typeof dialect.resolveSemanticSchema !== "function") {
-      return yield* new CodegenError({
-        code: "missing-semantic-resolver",
-        message: `Dialect ${JSON.stringify(dialect.name)} does not support semantic schema resolution. Select a dialect with resolveSemanticSchema().`,
-      });
-    }
+    // Report missing semantic support before loading generators or reading SQL.
+    yield* requireSemanticResolver(dialect);
 
     const mappers = new Map<string, DynamicMapperPlugin>();
     const generators = yield* Effect.forEach(selected, ([name, settings]) =>
@@ -154,31 +185,42 @@ export const generateConfiguredCode = (
 
     const ast = yield* readSchemaWith(dialect, config.schema ?? "-", stdin);
     const dialectSource = { name: dialect.name, stage: "dialect" } as const;
-    const database = yield* toDesiredSchema(dialect, ast, config.config.managedSchemas).pipe(
-      Effect.mapError(contextualize(describe(dialectSource), "schema-conversion-failed")),
-    );
-    const semantic = yield* dialect
-      .resolveSemanticSchema(database)
-      .pipe(Effect.mapError(contextualize(describe(dialectSource), "semantic-resolution-failed")));
+    const semantic = yield* resolveConfiguredSchema(dialect, ast, config.config.managedSchemas);
     const diagnostics: CodegenWorkflowDiagnostic[] = [];
     yield* collectDiagnostics(diagnostics, dialectSource, semantic.diagnostics);
 
     const mapped = new Map<string, MappingResult<unknown>>();
+    // Map on first use to preserve plugin invocation, diagnostic and failure order.
     const outputs = yield* Effect.forEach(
       generators,
       ({ generator, mapper, mapperSource, profile, settings, source }) =>
         Effect.gen(function* () {
           let mapping = mapped.get(settings.mapper);
           if (mapping === undefined) {
-            mapping = yield* mapper
-              .map(semantic.schema, profile.options)
-              .pipe(Effect.mapError(contextualize(describe(mapperSource), "mapping-failed")));
-            yield* collectDiagnostics(diagnostics, mapperSource, mapping.diagnostics);
-            mapped.set(settings.mapper, mapping);
+            const [entry] = yield* mapProfiles(semantic.schema, [
+              { mapper, name: settings.mapper, options: profile.options },
+            ]);
+            const { result } = entry!;
+            if ("error" in result) {
+              return yield* contextualize(describe(mapperSource), "mapping-failed")(result.error);
+            }
+            yield* collectDiagnostics(diagnostics, mapperSource, result.diagnostics);
+            mapped.set(settings.mapper, result);
+            mapping = result;
           }
-          const result = yield* generator
-            .generate(mapper.descriptor.output, mapping.schema, settings.options)
-            .pipe(Effect.mapError(contextualize(describe(source), "generation-failed")));
+          const [generated] = yield* generate({ mapper, name: settings.mapper, result: mapping }, [
+            { generator, name: source.name, options: settings.options },
+          ]).pipe(
+            Effect.mapError(({ error, stage }) =>
+              (stage === "compatibility"
+                ? contextualize(
+                    `${describe(source)} using ${describe(mapperSource)}`,
+                    "incompatible-contract",
+                  )
+                : contextualize(describe(source), "generation-failed"))(error),
+            ),
+          );
+          const { result } = generated!;
           yield* collectDiagnostics(diagnostics, source, result.diagnostics);
           return { artifacts: result.artifacts, generator: source.name, output: settings.output };
         }),

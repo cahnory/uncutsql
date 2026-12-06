@@ -24,6 +24,7 @@ import type { DropStatement } from "./codecs/drop-statement.ts";
 import type { SessionStatement } from "./codecs/session-statements.ts";
 import { grammar } from "./grammar.ts";
 import { identifierPart, uppercaseAscii } from "./lexer/characters.ts";
+import { foldIdentifier, tableIdentity } from "./schema-identity.ts";
 import { schema } from "./schema.ts";
 import type { Statement } from "./schema.ts";
 import { scriptDiagnostics } from "./script-diagnostics.ts";
@@ -114,9 +115,13 @@ const declaration = (item: Declared, key: string): SchemaDeclaration => ({
   ...(item.renamable ? { nameKey: uppercaseAscii(item.name) } : {}),
 });
 
+const parse = (source: string) => Effect.runSync(Effect.result(schema.decodeWithSourceMap(source)));
+
 /** The analysis of one document, and what completion reads beside it. */
-const walk = (source: string) => {
+const walk = (source: string, parsed = parse(source)) => {
   const declared: Declared[] = [];
+  const unconverted = new Set<number>();
+  const unconvertedTables = new Set<Table>();
   const diagnostics: SchemaDiagnostic[] = [];
   const references: (Omit<SchemaReference, "key"> & { readonly key: Key })[] = [];
   const symbols: SchemaSymbol[] = [];
@@ -133,7 +138,18 @@ const walk = (source: string) => {
     const declarations = declared.map((item): SchemaDeclaration => {
       const found = declaration(item, item.key());
       if (endOf(item) === undefined) {
-        return found;
+        if (unconverted.has(item.born)) {
+          return found;
+        }
+        const { name, schema: catalog } = tableIdentity({
+          name: item.table.name,
+          schema: item.table.namespace,
+          temporary: false,
+        });
+        const table = { catalog, name };
+        const subject =
+          item.kind === "table" ? { table } : { column: { key: foldIdentifier(item.name), table } };
+        return { ...found, subject };
       }
       // Without a kind, an ended lifetime is no candidate for other documents.
       const { kind: _, ...rest } = found;
@@ -153,7 +169,7 @@ const walk = (source: string) => {
     }
     const resolved = (items: typeof references): SchemaReference[] =>
       items.map((item) => ({ ...item, key: item.key() }));
-    const analysis: SchemaAnalysis = {
+    const analysis: SchemaAnalysis<never> = {
       declarations,
       diagnostics,
       references: resolved(references),
@@ -167,7 +183,6 @@ const walk = (source: string) => {
     return { analysis, declared, failed, sites };
   };
 
-  const parsed = Effect.runSync(Effect.result(schema.decodeWithSourceMap(source)));
   if (parsed._tag === "Failure") {
     const { message, offset } = parsed.failure;
     diagnostics.push({ end: Math.min(source.length, offset + 1), message, start: offset });
@@ -338,6 +353,9 @@ const walk = (source: string) => {
       return;
     }
     const renamable = found?.renamable ?? isRenamable(namespace);
+    if (found && unconvertedTables.has(found)) {
+      unconverted.add(index);
+    }
     if (statement._tag === "AlterTableRename") {
       const taken = tables.at(namespace, statement.newName);
       if (taken !== undefined) {
@@ -476,11 +494,20 @@ const walk = (source: string) => {
       continue;
     }
     const namespace = statement.schema ?? (statement.temporary ? "temp" : "main");
+    const existing = tables.at(namespace, symbol.name);
     const table = tables.create(
       namespace,
       symbol.name,
       !statement.temporary && isRenamable(namespace),
     );
+    if (statement._tag === "CreateTableAs" || failed.has(index)) {
+      unconverted.add(index);
+      if (existing === undefined) {
+        unconvertedTables.add(table);
+      }
+    } else {
+      unconvertedTables.delete(table);
+    }
     declareTable(table, index, symbol.selection);
     if (statement._tag === "CreateTableAs") {
       report("query", afterHeader(node, header));
@@ -522,8 +549,6 @@ const walk = (source: string) => {
   }
   return result(false);
 };
-
-const analyze = (source: string): SchemaAnalysis => walk(source).analysis;
 
 const escapes: Record<string, (value: string) => string> = {
   "'": (value) => `'${value.replaceAll("'", "''")}'`,
@@ -742,14 +767,20 @@ const complete = (source: string, offset: number): SchemaCompletion | undefined 
 };
 
 /** SQLite schema language service: diagnostics, Outline symbols, foreign-key navigation, rename and completion data. */
-export const languageService: LanguageService = {
+export const languageService: LanguageService<readonly Statement[]> = {
   analyze: (source) => {
+    let ast: readonly Statement[] | undefined;
     try {
-      return analyze(source);
+      const parsed = parse(source);
+      if (parsed._tag === "Success") {
+        ast = parsed.success.value;
+      }
+      return { ...walk(source, parsed).analysis, ...(ast === undefined ? {} : { ast }) };
     } catch (error) {
       // The contract is total: an unexpected defect still surfaces as a diagnostic.
       const message = error instanceof Error ? error.message : String(error);
       return {
+        ...(ast === undefined ? {} : { ast }),
         declarations: [],
         diagnostics: [{ end: Math.min(source.length, 1), message, start: 0 }],
         references: [],

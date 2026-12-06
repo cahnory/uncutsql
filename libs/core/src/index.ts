@@ -45,6 +45,7 @@ export type {
   GeneratorPlugin,
   MapperDescriptor,
   MapperPlugin,
+  MapperSubjectDescription,
   MappingResult,
 } from "./codegen.ts";
 export {
@@ -57,6 +58,8 @@ export {
   validateApplicationCompatibility,
 } from "./codegen-validation.ts";
 export type { DynamicGeneratorPlugin, DynamicMapperPlugin } from "./codegen-validation.ts";
+export { generate, mapProfiles } from "./codegen-pipeline.ts";
+export type { GenerationFailure, MappedProfile, MappingFailure } from "./codegen-pipeline.ts";
 export type {
   ColumnIdentity,
   SemanticColumn,
@@ -73,6 +76,7 @@ export type {
   SemanticRelation,
   SemanticSchemaResolution,
   SemanticStructField,
+  SemanticSubject,
   SemanticValueDomain,
   SemanticWritePolicy,
 } from "./semantic.ts";

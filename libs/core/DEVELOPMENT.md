@@ -385,6 +385,23 @@ Artifacts contain string content and slash-separated relative file paths.
 Core validates the artifact shape and path syntax in memory. Consumers own module
 loading, output-root containment, destination collisions, and file publication.
 
+`MapperPlugin.describe(schema, subject)` is optional (ADR 0043, Decision 1). It receives the
+mapped schema exactly as `map` returned it and a `SemanticSubject` (a table or a column
+identity), and returns a `MapperSubjectDescription` or `undefined`. Core never reads the mapped
+output. `decodeMapperPlugin` exposes `describe` only when the export has it. A present
+non-function is refused with `invalid-plugin` at path `describe`. The wrapper is synchronous and
+calls the plugin with the plugin as `this`. It throws `CodegenError` with `description-failed`
+(carrying the cause) when `describe` throws, and `invalid-description` (path `describe`) when the
+returned value does not match the description schema.
+
+### Mapping pipeline
+
+`mapProfiles` takes a semantic schema and loaded mapper profiles. It runs each
+profile once in input order and returns its named mapping result or failure.
+Callers decide how to handle diagnostics, including errors. `generate` checks
+every generator's contract before running the batch in order. A failure identifies
+the generator and whether compatibility checking or generation failed.
+
 ## Migration decisions
 
 `prepareMigrationDecisions(before, after)` returns a versioned JSON document with
@@ -444,7 +461,20 @@ Core has no prompts or persistence. `planDatabaseMigration` remains a low-level
 primitive for caller-approved intent; user-facing workflows should resolve
 choices before calling it. The CLI enforces this sequence for migration/generate.
 
-## Completion contract
+## Language service contract
+
+`LanguageService<Ast>.analyze` returns a `SchemaAnalysis<Ast>`. The optional `ast` equals
+the successful parse result of the same module's `dialect.parse` and is absent on parse
+failure. Core treats it as opaque. Each module that exports both a dialect and a language
+service tests deep equality and absence on failure against its corpus.
+See [ADR 0043, Decision 3a](../../docs/adr/0043-mapper-types-in-the-editor.md#decision-3a--the-analysis-carries-the-dialects-parse-result).
+
+`SchemaDeclaration.subject` optionally gives a table or column's end-of-document identity from
+`toDatabaseSchema`. Dropped, renamed-away and unconverted declarations omit it. Services that
+omit `subject` still support existing editor features and contribute no mapper hovers.
+See [ADR 0043, Decision 2](../../docs/adr/0043-mapper-types-in-the-editor.md#decision-2--declarations-carry-their-semantic-identity).
+
+### Completion contract
 
 Decided by [ADR 0025](../../docs/adr/0025-language-service-completion.md).
 

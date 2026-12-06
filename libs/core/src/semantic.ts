@@ -6,6 +6,10 @@ export interface ColumnIdentity {
   readonly table: TableIdentity;
 }
 
+export type SemanticSubject =
+  | { readonly table: TableIdentity }
+  | { readonly column: ColumnIdentity };
+
 /** A condition describes a dependency on database behavior, such as a default expression's result. */
 export type SemanticFact<T> =
   | { readonly status: "known"; readonly value: T }

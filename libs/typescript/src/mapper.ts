@@ -1,4 +1,5 @@
-import { Effect, Schema } from "effect";
+import { Effect, Equal, Schema } from "effect";
+import ts from "typescript";
 
 import { CodegenError, relationIdentitySchema } from "@uncutsql/core";
 import type { MapperPlugin, SemanticDatabaseSchema, SemanticValueDomain } from "@uncutsql/core";
@@ -7,8 +8,13 @@ import { applyTypeScriptBrands } from "./brand-mapping.ts";
 import { decodeTypeScriptMapperOptions, resolveTypeScriptProfile } from "./profile.ts";
 import type { TypeScriptMapperOptions } from "./profile.ts";
 import { typeScriptApplicationContract } from "./schema.ts";
-import type { TypeScriptApplicationSchema } from "./schema.ts";
+import type {
+  TypeScriptApplicationSchema,
+  TypeScriptColumn,
+  TypeScriptValueType,
+} from "./schema.ts";
 import { mapTypeScriptValues } from "./value-mapping.ts";
+import { renderValueTypes, union } from "./value-types.ts";
 
 const fact = <S extends Schema.Constraint>(value: S) =>
   Schema.Union([
@@ -131,6 +137,150 @@ const semanticSchema = Schema.Struct({
 });
 const decodeInput = Schema.decodeUnknownEffect(semanticSchema);
 
+const { factory } = ts;
+const printer = ts.createPrinter({ newLine: ts.NewLineKind.LineFeed });
+const sourceFile = ts.createSourceFile("hover.ts", "", ts.ScriptTarget.Latest);
+const print = (node: ts.Node) => printer.printNode(ts.EmitHint.Unspecified, node, sourceFile);
+
+/**
+ * A brand identity as a reader names it: `public.accounts.id` for a column brand, the key for an
+ * explicit one, after `<namespace>:` when there is one. Hovers show it instead of the encoded
+ * identity, which only generated code needs to compare (ADR 0043, Decision 1).
+ */
+const readableBrandIdentity = (identity: string): string => {
+  let parts: unknown;
+  try {
+    parts = JSON.parse(identity);
+  } catch {
+    return identity;
+  }
+  if (!Array.isArray(parts) || (parts[0] !== "column" && parts[0] !== "explicit")) {
+    return identity;
+  }
+  const [, namespace, ...path] = parts as [string, string | null, ...(string | number | null)[]];
+  const name = path.filter((part) => part !== null).join(".");
+  return namespace === null ? name : `${namespace}:${name}`;
+};
+
+/** The value with every brand identity made readable, for a hover. */
+const readableBrands = <Value extends TypeScriptValueType>(value: Value): Value => {
+  // Only brand nodes change; every other node keeps its kind, so the result has the input's type.
+  const rewrite = (value: TypeScriptValueType): unknown => {
+    switch (value.kind) {
+      case "array":
+        return { ...value, element: rewrite(value.element) };
+      case "brand":
+        return {
+          ...value,
+          base: rewrite(value.base),
+          identity: readableBrandIdentity(value.identity),
+        };
+      case "object":
+        return {
+          ...value,
+          properties: value.properties.map((property) => ({
+            ...property,
+            value: rewrite(property.value),
+          })),
+        };
+      case "union":
+        return { ...value, members: value.members.map(rewrite) };
+      default:
+        return value;
+    }
+  };
+  return rewrite(value) as Value;
+};
+
+/** A declaration for a hover, which is not a module: no `export`. */
+const hoverDeclaration = (declaration: ts.TypeAliasDeclaration) =>
+  factory.updateTypeAliasDeclaration(
+    declaration,
+    undefined,
+    declaration.name,
+    declaration.typeParameters,
+    declaration.type,
+  );
+
+const renderDescriptionValues = (
+  schema: TypeScriptApplicationSchema,
+  values: readonly TypeScriptValueType[],
+) => {
+  const definitions = new Map(schema.namedTypes.map((definition) => [definition.id, definition]));
+  const used = new Set<string>();
+  const visit = (value: TypeScriptValueType): void => {
+    switch (value.kind) {
+      case "array":
+        visit(value.element);
+        break;
+      case "brand":
+        visit(value.base);
+        break;
+      case "named": {
+        const definition = definitions.get(value.id);
+        if (definition !== undefined && !used.has(value.id)) {
+          used.add(value.id);
+          visit(definition.value);
+        }
+        break;
+      }
+      case "object":
+        value.properties.forEach((property) => visit(property.value));
+        break;
+      case "union":
+        value.members.forEach(visit);
+        break;
+    }
+  };
+  values.forEach(visit);
+  const rendered = renderValueTypes(
+    schema.namedTypes
+      .filter(({ id }) => used.has(id))
+      .map((named) => ({ ...named, value: readableBrands(named.value) })),
+    values.map(readableBrands),
+  );
+  return {
+    // The Brand helper's import says nothing a reader needs; a configured type's import says where it comes from.
+    definitions: [
+      ...rendered.imports
+        .filter(
+          ({ moduleSpecifier }) =>
+            !ts.isStringLiteral(moduleSpecifier) || moduleSpecifier.text !== "@uncutsql/typescript",
+        )
+        .map(print),
+      ...rendered.namedTypes.map((declaration) => print(hoverDeclaration(declaration))),
+    ],
+    values: rendered.values,
+  };
+};
+
+const describeColumn = (
+  schema: TypeScriptApplicationSchema,
+  { insert, notes, select, update }: TypeScriptColumn,
+) => {
+  const rendered = renderDescriptionValues(schema, [
+    select,
+    ...(insert.allowed ? [insert.value] : []),
+    ...(update.allowed ? [update.value] : []),
+  ]);
+  const [selectType, ...writes] = rendered.values;
+  const never = factory.createKeywordTypeNode(ts.SyntaxKind.NeverKeyword);
+  let insertType = insert.allowed ? writes[0]! : never;
+  if (insert.allowed && insert.omission === "allowed") {
+    insertType = union([insertType, factory.createKeywordTypeNode(ts.SyntaxKind.UndefinedKeyword)]);
+  }
+  return {
+    definitions: rendered.definitions,
+    language: "typescript",
+    ...(notes === undefined ? {} : { notes }),
+    types: [
+      { label: "select", text: print(selectType!) },
+      { label: "insert", text: print(insertType) },
+      { label: "update", text: print(update.allowed ? writes.at(-1)! : never) },
+    ],
+  };
+};
+
 export const mapper: MapperPlugin<
   SemanticDatabaseSchema,
   TypeScriptApplicationSchema,
@@ -149,6 +299,56 @@ export const mapper: MapperPlugin<
       ),
     ),
   decodeOptions: decodeTypeScriptMapperOptions,
+  describe: (schema, subject) => {
+    const identity = "table" in subject ? subject.table : subject.column.table;
+    const relation = schema.relations.find((candidate) =>
+      Equal.equals(candidate.identity, identity),
+    );
+    if (relation === undefined) {
+      return undefined;
+    }
+    if ("column" in subject) {
+      const column =
+        relation.status === "mapped"
+          ? relation.columns.find(({ identity }) => Equal.equals(identity, subject.column))
+          : undefined;
+      return column === undefined ? undefined : describeColumn(schema, column);
+    }
+    if (relation.status !== "mapped") {
+      const messages = schema.diagnostics
+        .filter(({ subjects }) =>
+          subjects.some(
+            (subject) =>
+              subject.kind === "relation" && Equal.equals(subject.identity, relation.identity),
+          ),
+        )
+        .map(({ message }) => message);
+      return {
+        language: "typescript",
+        notes: messages.length > 0 ? messages : [`${relation.status} ${relation.kind}`],
+        types: [],
+      };
+    }
+    const rendered = renderDescriptionValues(
+      schema,
+      relation.columns.map(({ select }) => select),
+    );
+    const row = factory.createTypeLiteralNode(
+      relation.columns.map(({ propertyName }, index) =>
+        factory.createPropertySignature(
+          undefined,
+          factory.createStringLiteral(propertyName),
+          undefined,
+          rendered.values[index]!,
+        ),
+      ),
+    );
+    return {
+      definitions: rendered.definitions,
+      language: "typescript",
+      types: [{ label: "row", text: print(ts.setEmitFlags(row, ts.EmitFlags.SingleLine)) }],
+    };
+  },
   descriptor: { name: "typescript", output: typeScriptApplicationContract },
   map: (input, options) =>
     Effect.gen(function* () {

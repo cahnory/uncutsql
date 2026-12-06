@@ -1,3 +1,5 @@
+import type { SemanticSubject } from "./semantic.ts";
+
 /** Zero-based UTF-16 offsets into the analyzed text; `end` is exclusive. */
 export interface SourceSpan {
   readonly end: number;
@@ -41,6 +43,12 @@ export interface SchemaDeclaration {
   /** Opaque key of the scope in which the name is unique: a namespace for a table, the table key for a column. */
   readonly scope?: string;
   readonly selection: SourceSpan;
+  /**
+   * Set by the language service on table and column declarations that reach the end of the document.
+   * It equals the identity `toDatabaseSchema` gives the object. Absent for dropped, renamed-away or
+   * unconverted objects, and when the service omits subjects (only mapper hovers are unavailable).
+   */
+  readonly subject?: SemanticSubject;
   /** SQL text that denotes the name alone, quoted when the dialect requires it. */
   readonly text?: string;
 }
@@ -70,7 +78,9 @@ export interface SchemaNameUse extends SourceSpan {
   readonly nameKey: string;
 }
 
-export interface SchemaAnalysis {
+export interface SchemaAnalysis<Ast = unknown> {
+  /** The document's parse result, equal to what the same module's `Dialect.parse` succeeds with. Absent when parsing failed. */
+  readonly ast?: Ast;
   readonly declarations: readonly SchemaDeclaration[];
   readonly diagnostics: readonly SchemaDiagnostic[];
   /** Uses that rename edits but no other feature reads (Decision 2). */
@@ -111,13 +121,13 @@ export interface SchemaCandidate {
   readonly text: string;
 }
 
-export interface LanguageService {
+export interface LanguageService<Ast = unknown> {
   /**
    * Analyzes one document. Synchronous and total: it never throws. Each diagnostic is either a
    * parse failure or a statement whose precondition fails (it cannot apply). Either kind means the
    * document has errors, which suspends project checks.
    */
-  readonly analyze: (source: string) => SchemaAnalysis;
+  readonly analyze: (source: string) => SchemaAnalysis<Ast>;
   /** The completion context at `offset`. Pure, synchronous and total; `undefined` where no site is known. */
   readonly complete?: (source: string, offset: number) => SchemaCompletion | undefined;
   /** Reads a new table or column name. Pure, synchronous and total; `undefined` when no identifier denotes it. */

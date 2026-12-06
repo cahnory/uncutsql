@@ -13,7 +13,16 @@ Language support for [UncutSQL](https://github.com/cahnory/uncutsql) schema file
   declaration, even in another schema file.
 - **Hover**: over a `REFERENCES` target, the declaration it resolves to, with its file, line and
   source line. Over a table or column declaration, how many foreign key references in the project
-  point to it. An unresolved reference shows no hover.
+  point to it. An unresolved reference shows no hover. When the configuration has `mappers`,
+  hovers on tables, columns and `REFERENCES` targets also show, per mapper profile, the types the
+  mapper gives them (a table shows its row type), marked `(stale)` while the schema has errors.
+  Profiles that describe the same types are shown once. The `uncutsql.hover.mappers` setting (user
+  or workspace) lists the profile names to show and their order; unset shows all.
+- **Mapper problems**: when the configuration has `mappers`, the diagnostics of each profile (for
+  example a type override on a column that cannot be written) appear in the Problems panel while
+  you edit the schema, prefixed with the profile name, such as `[application] …`. They sit on the
+  table or column they concern, or at the start of the configuration file when they concern
+  neither. While the schema has errors, the last mapper problems stay.
 - **Find references** (Shift+F12): on a table or column declaration, or on a reference to it, lists
   every foreign key reference to it in the project, and the declaration when the request includes
   it. Only foreign key clauses are indexed: uses in indexes, constraints, views and triggers are not
@@ -114,6 +123,23 @@ The extension uses the `dialect` from your configuration, loaded from your proje
 If the configured dialect cannot be loaded or has no editor support, the extension shows a
 warning once and leaves that project's files alone. It never falls back to SQLite for a project
 that selects another dialect.
+
+## Status items
+
+Next to the `SQL` language mode, schema documents show these status items: your `*.uncut.sql` files and a configuration's single `schema` file. Down files and other SQL files show none.
+
+- **UncutSQL** shows the configuration's path, or `No configuration: SQLite defaults`. Select it to open the configuration. It shows an error when the configuration cannot be read.
+- **Dialect** shows the dialect's name and installed version, such as `postgresql 0.9.0`, or its relative path for a local dialect file. It adds `experimental` when the dialect is experimental, and select it to open the package's `package.json`. When the dialect fails to load, it shows an error with the configured name and the reason.
+- **Mappers** shows the number of mapper profiles, such as `2 mappers`. Its detail lists one line per profile with the package and version, such as `application: @uncutsql/typescript 0.7.0`, or the relative path of a local mapper file. Select it to open the configuration at its `mappers` key.
+- **Version** shows `bundled 0.8.0` or `workspace 0.8.0`: the `@uncutsql/cli` the extension uses. It shows a warning when the bundled copy is in use and the workspace installs another version. Select it to run **UncutSQL: Select Version**.
+
+## Workspace version
+
+By default the extension uses the UncutSQL it bundles. **UncutSQL: Select Version** offers the bundled version and the `@uncutsql/cli` your project installs, with their version numbers. Choosing the workspace version writes the `uncutsql.sdk` setting (the path of the `@uncutsql/cli` package directory, relative to the workspace folder) to the folder's settings; choosing the bundled version removes it. When the project installs another version, the extension offers the switch once per workspace.
+
+The workspace version runs code from your project, so `uncutsql.sdk` is used only after you choose it with the command or the prompt: a value copied from elsewhere is ignored until then.
+
+The extension supports `@uncutsql/cli` from the bundled version up to the end of its caret range (same major, and for `0.x` the same minor). Another version is refused with a warning naming both versions, and the bundled copy is used.
 
 ## Troubleshooting
 

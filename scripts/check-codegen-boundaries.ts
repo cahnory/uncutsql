@@ -79,9 +79,15 @@ for (const [owner, allowed] of Object.entries(boundaries)) {
       const tree = ts.createSourceFile(path, text, ts.ScriptTarget.Latest);
       const contractExports = new Set([
         "addJsDocComment",
+        "allocateAlias",
+        "compare",
         "decodeTypeScriptApplicationSchema",
         "makeTypeScriptFileGenerator",
+        "quote",
+        "renderValueTypes",
+        "typeImport",
         "typeScriptApplicationContract",
+        "union",
       ]);
       for (const statement of tree.statements) {
         if (
@@ -156,6 +162,35 @@ for (const { name, owners, pattern } of derivatives) {
       if (line !== -1) {
         errors.push(`${path}:${line + 1}: ${owner} must not name ${name}`);
       }
+    }
+  }
+}
+// The extension reaches UncutSQL only through an installation typed as the @uncutsql/cli module
+// (ADR 0044, Decision 4): its sources import @uncutsql/core and effect for types alone.
+const extensionSources = resolve("apps/vscode/src");
+for (const source of globSync("**/*.ts", { cwd: extensionSources })) {
+  const path = resolve(extensionSources, source);
+  const tree = ts.createSourceFile(path, readFileSync(path, "utf8"), ts.ScriptTarget.Latest);
+  for (const statement of tree.statements) {
+    if (
+      !ts.isImportDeclaration(statement) ||
+      !ts.isStringLiteral(statement.moduleSpecifier) ||
+      !/^(@uncutsql\/core|effect)(\/|$)/.test(statement.moduleSpecifier.text)
+    ) {
+      continue;
+    }
+    const clause = statement.importClause;
+    const bindings = clause?.namedBindings;
+    const typeOnly =
+      clause?.isTypeOnly ||
+      (!clause?.name &&
+        bindings &&
+        ts.isNamedImports(bindings) &&
+        bindings.elements.every((item) => item.isTypeOnly));
+    if (!typeOnly) {
+      errors.push(
+        `${path}: import ${statement.moduleSpecifier.text} for types only; call UncutSQL through the installation (@uncutsql/cli API)`,
+      );
     }
   }
 }

@@ -78,6 +78,8 @@ export interface TypeScriptColumn {
   readonly comment?: string;
   readonly identity: ColumnIdentity;
   readonly insert: TypeScriptInsert;
+  /** Non-empty notes identifying the profile policies that supplied the value types. */
+  readonly notes?: readonly string[];
   /** The application property key, preserving the original SQL column name in v1. */
   readonly propertyName: string;
   readonly select: TypeScriptValueType;

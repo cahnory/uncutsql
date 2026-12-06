@@ -22,3 +22,12 @@ export type {
   TypeScriptValueType,
 } from "./schema.ts";
 export { mapTypeScriptValues } from "./value-mapping.ts";
+export {
+  allocateAlias,
+  compare,
+  quote,
+  renderValueTypes,
+  typeImport,
+  union,
+} from "./value-types.ts";
+export type { RenderedValueTypes } from "./value-types.ts";

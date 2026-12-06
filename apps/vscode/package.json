@@ -39,8 +39,32 @@
     "@uncutsql/cli": "workspace:*",
     "@uncutsql/core": "workspace:*",
     "@uncutsql/sqlite": "workspace:*",
-    "effect": "4.1.4",
     "tsdown": "^0.23.2"
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "uncutsql.selectVersion",
+        "title": "UncutSQL: Select Version"
+      }
+    ],
+    "configuration": {
+      "title": "UncutSQL",
+      "properties": {
+        "uncutsql.hover.mappers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "markdownDescription": "Mapper profiles (the keys under `mappers` in the UncutSQL configuration) whose types hovers show, in this order. When unset, every profile is shown in configuration order."
+        },
+        "uncutsql.sdk": {
+          "type": "string",
+          "scope": "resource",
+          "markdownDescription": "Path of an `@uncutsql/cli` package directory, relative to the workspace folder, whose UncutSQL the extension uses instead of its bundled copy. It runs workspace code, so it is used only after you choose the workspace version with **UncutSQL: Select Version**."
+        }
+      }
+    }
   },
   "activationEvents": [
     "onLanguage:sql"
