@@ -43,7 +43,7 @@ Terms:
 
 | ID     | Owner                      | Depends on             | Deliverable                                       | Relative effort | Status   |
 | ------ | -------------------------- | ---------------------- | ------------------------------------------------- | --------------- | -------- |
-| DMG-01 | Docs                       | —                      | ADRs 0045–0050 accepted                           | Low             | ⬜ To do |
+| DMG-01 | Docs                       | —                      | ADRs 0045–0050 accepted                           | Low             | ✅ Done  |
 | DMG-02 | Core / CLI                 | DMG-01                 | Drafts, `finalize`, `discard`, `--ignore-draft`   | Medium–high     | ⬜ To do |
 | DMG-03 | SQLite / PostgreSQL        | DMG-01                 | Data statement parsing, resolution and allowlists | High            | ⬜ To do |
 | DMG-04 | CLI                        | DMG-02, DMG-03         | Disjoint-tables path for rebase and stale drafts  | Medium          | ⬜ To do |
@@ -99,6 +99,7 @@ flowchart TD
     M19 --> M20
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
+    class M1 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -107,9 +108,9 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### DMG-01 — ADRs 0045–0050 accepted
 
-- [ ] Review ADRs 0045 to 0050 with the maintainer, settle any point the review reopens, and mark each **Accepted** with the date.
-- [ ] Refresh every path and line number the ADRs cite against the branch head, since `main` moves between writing and accepting.
-- [ ] Confirm that no other branch allocated ADR numbers 0045–0050 (check `origin/main` and every `roadmap/*` branch); renumber here if one did.
+- [x] Review ADRs 0045 to 0050 with the maintainer, settle any point the review reopens, and mark each **Accepted** with the date.
+- [x] Refresh every path and line number the ADRs cite against the branch head, since `main` moves between writing and accepting.
+- [x] Confirm that no other branch allocated ADR numbers 0045–0050 (check `origin/main` and every `roadmap/*` branch); renumber here if one did.
 
 **Acceptance:** the six ADRs are Accepted, cite existing paths, and link to each other and to this roadmap.
 

@@ -1,6 +1,6 @@
 # ADR 0049 — Fit guards and cost preview
 
-**Proposed (2026-12-07).** This ADR decides how finalize protects every value a migration writes from the engine's silent coercion, where the guards go, and what finalize reports about a migration's cost. It applies principle 4 of [ADR 0045](0045-migration-drafts-and-finalize.md#principles) to authored writes, as [ADR 0042](0042-type-change-guards.md) applied it to generated type changes, and derives guards from the [data flow model](0048-data-flow-model.md). The [data migrations roadmap](../roadmaps/data-migrations.md) tracks implementation. Paths refer to `main` at `66d31763`.
+**Accepted (2026-12-07).** This ADR decides how finalize protects every value a migration writes from the engine's silent coercion, where the guards go, and what finalize reports about a migration's cost. It applies principle 4 of [ADR 0045](0045-migration-drafts-and-finalize.md#principles) to authored writes, as [ADR 0042](0042-type-change-guards.md) applied it to generated type changes, and derives guards from the [data flow model](0048-data-flow-model.md). The [data migrations roadmap](../roadmaps/data-migrations.md) tracks implementation. Paths refer to `roadmap/data-migrations` at `69c426e9`.
 
 ## Context
 

@@ -1,6 +1,6 @@
 # ADR 0050 — Rebase of data migrations
 
-**Proposed (2026-12-07).** This ADR decides how `rebase`, `regenerate` and a stale draft handle migrations that hold authored data statements, once the [data flow model](0048-data-flow-model.md) can tell authored flows from plumbing. It amends [ADR 0037](0037-rebase.md) and replaces the interim disjoint-tables path of [ADR 0045 Decision 7](0045-migration-drafts-and-finalize.md#decision-7--stale-drafts-and-the-disjoint-tables-path). The [data migrations roadmap](../roadmaps/data-migrations.md) tracks implementation. Paths refer to `main` at `66d31763`.
+**Accepted (2026-12-07).** This ADR decides how `rebase`, `regenerate` and a stale draft handle migrations that hold authored data statements, once the [data flow model](0048-data-flow-model.md) can tell authored flows from plumbing. It amends [ADR 0037](0037-rebase.md) and replaces the interim disjoint-tables path of [ADR 0045 Decision 7](0045-migration-drafts-and-finalize.md#decision-7--stale-drafts-and-the-disjoint-tables-path). The [data migrations roadmap](../roadmaps/data-migrations.md) tracks implementation. Paths refer to `roadmap/data-migrations` at `69c426e9`.
 
 ## Context
 

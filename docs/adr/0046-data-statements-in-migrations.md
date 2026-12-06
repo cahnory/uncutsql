@@ -1,6 +1,6 @@
 # ADR 0046 — Data statements in migrations
 
-**Proposed (2026-12-07).** This ADR decides which data statements a finalized migration may hold, how finalize identifies them and asks about the data they destroy, how down files are analyzed, and what `compact` and `adopt` do with data statements in history. It builds on [ADR 0045](0045-migration-drafts-and-finalize.md) (drafts and finalize, whose principles apply here). The [data migrations roadmap](../roadmaps/data-migrations.md) tracks implementation. Paths refer to `main` at `66d31763`.
+**Accepted (2026-12-07).** This ADR decides which data statements a finalized migration may hold, how finalize identifies them and asks about the data they destroy, how down files are analyzed, and what `compact` and `adopt` do with data statements in history. It builds on [ADR 0045](0045-migration-drafts-and-finalize.md) (drafts and finalize, whose principles apply here). The [data migrations roadmap](../roadmaps/data-migrations.md) tracks implementation. Paths refer to `roadmap/data-migrations` at `69c426e9`.
 
 ## Context
 

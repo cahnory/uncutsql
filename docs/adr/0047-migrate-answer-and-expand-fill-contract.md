@@ -1,6 +1,6 @@
 # ADR 0047 — The "migrate" answer and expand, fill, contract
 
-**Proposed (2026-12-07).** This ADR adds a third answer to the questions `generate` asks when data could be lost, decides the shape of the draft it produces, and the interim check that the author actually carried the data. It builds on [ADR 0045](0045-migration-drafts-and-finalize.md) (drafts and finalize) and [ADR 0046](0046-data-statements-in-migrations.md) (data statements). The [data migrations roadmap](../roadmaps/data-migrations.md) tracks implementation. Paths refer to `main` at `66d31763`.
+**Accepted (2026-12-07).** This ADR adds a third answer to the questions `generate` asks when data could be lost, decides the shape of the draft it produces, and the interim check that the author actually carried the data. It builds on [ADR 0045](0045-migration-drafts-and-finalize.md) (drafts and finalize) and [ADR 0046](0046-data-statements-in-migrations.md) (data statements). The [data migrations roadmap](../roadmaps/data-migrations.md) tracks implementation. Paths refer to `roadmap/data-migrations` at `69c426e9`.
 
 ## Context
 

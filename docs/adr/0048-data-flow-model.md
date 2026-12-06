@@ -1,6 +1,6 @@
 # ADR 0048 — Data flow model
 
-**Proposed (2026-12-07).** This ADR decides the analysis layer that describes what a migration's data statements do to values and rows: its vocabulary, how dialects produce it, how statements compose, and which checks read it. Finalize's checks ([ADR 0046](0046-data-statements-in-migrations.md), [ADR 0047](0047-migrate-answer-and-expand-fill-contract.md)), fit guards ([ADR 0049](0049-fit-guards-and-cost-preview.md)) and rebase ([ADR 0050](0050-rebase-of-data-migrations.md)) build on it. The [data migrations roadmap](../roadmaps/data-migrations.md) tracks implementation. Paths refer to `main` at `66d31763`.
+**Accepted (2026-12-07).** This ADR decides the analysis layer that describes what a migration's data statements do to values and rows: its vocabulary, how dialects produce it, how statements compose, and which checks read it. Finalize's checks ([ADR 0046](0046-data-statements-in-migrations.md), [ADR 0047](0047-migrate-answer-and-expand-fill-contract.md)), fit guards ([ADR 0049](0049-fit-guards-and-cost-preview.md)) and rebase ([ADR 0050](0050-rebase-of-data-migrations.md)) build on it. The [data migrations roadmap](../roadmaps/data-migrations.md) tracks implementation. Paths refer to `roadmap/data-migrations` at `69c426e9`.
 
 ## Context
 
