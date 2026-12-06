@@ -33,6 +33,8 @@ export { continuesRun, formatExtractOmissions, migrationRun, nextMigration } fro
 
 export * from "./decisions.ts";
 export * from "./language-service.ts";
+export { redactUrlMessage, redactUrlTarget } from "./redaction.ts";
+export type { UrlRedaction } from "./redaction.ts";
 export { CodegenError, generatedFileHeader } from "./codegen.ts";
 export type {
   ApplicationContract,

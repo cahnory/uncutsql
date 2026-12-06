@@ -4,17 +4,11 @@ import { Effect } from "effect";
 import mysql from "mysql2/promise";
 import type { ConnectionOptions } from "mysql2/promise";
 
+import { redactUrlMessage, redactUrlTarget } from "@uncutsql/core";
+
 import { describeCause, MysqlExecutionError } from "./error.ts";
 
-const anyScheme = /^[a-z][a-z0-9+.-]*:\/\//i;
-const queryPassword = /([?&]password=)([^&#\s]*)/gi;
-const mask = "***";
-
 const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-/** A URL of `scheme` quoted in a message, without the punctuation that follows it in prose. */
-const embeddedUrlOf = (scheme: string): RegExp =>
-  new RegExp(`${escapeRegExp(scheme)}:\\/\\/(?:[^\\s'"\`<>]*[^\\s'"\`<>.,;:)\\]])?`, "gi");
 
 /** The environment variable that supplies the password when the target has none. */
 export const passwordVariable = "UNCUTSQL_MYSQL_PASSWORD";
@@ -48,52 +42,8 @@ const decode = (text: string): string => {
   }
 };
 
-/** The user-info password of a URL-like target and the offsets of its raw text, if any. */
-const userInfoPassword = (target: string): { end: number; start: number } | undefined => {
-  const scheme = anyScheme.exec(target);
-  if (!scheme) {
-    return undefined;
-  }
-  const authorityStart = scheme[0].length;
-  const queryStart = target.indexOf("?", authorityStart);
-  const candidate = target.slice(authorityStart, queryStart < 0 ? undefined : queryStart);
-  // The user information ends at the last "@" so that an unencoded "@" or "/" in the password is
-  // still masked.
-  const at = candidate.lastIndexOf("@");
-  const colon = at < 0 ? -1 : candidate.slice(0, at).indexOf(":");
-  if (colon < 0) {
-    return undefined;
-  }
-  return { end: authorityStart + at, start: authorityStart + colon + 1 };
-};
-
-/** The passwords written in a target, raw and decoded, longest first. */
-const passwords = (target: string): readonly string[] => {
-  const found = new Set<string>();
-  const info = userInfoPassword(target);
-  if (info && info.end > info.start) {
-    const raw = target.slice(info.start, info.end);
-    found.add(raw).add(decode(raw));
-  }
-  for (const match of target.matchAll(queryPassword)) {
-    if (match[2]) {
-      found.add(match[2]).add(decode(match[2]));
-    }
-  }
-  return [...found].filter((value) => value !== "");
-};
-
 /** The target with the password of its user information and of any `password` parameter masked. */
-export const redactTarget = (target: string): string => {
-  const info = userInfoPassword(target);
-  const masked =
-    info && info.end > info.start
-      ? target.slice(0, info.start) + mask + target.slice(info.end)
-      : target;
-  return masked.replace(queryPassword, (_, prefix: string, value: string) =>
-    value === "" ? prefix : prefix + mask,
-  );
-};
+export const redactTarget = redactUrlTarget;
 
 /**
  * Masks in `message` the passwords of `target`, every extra `secrets` and the password of any URL
@@ -104,19 +54,7 @@ export const redactMessageOf = (
   message: string,
   target?: string,
   secrets: readonly string[] = [],
-): string => {
-  let text = message;
-  if (target !== undefined) {
-    text = text.split(target).join(redactTarget(target));
-  }
-  const all = [...(target === undefined ? [] : passwords(target)), ...secrets]
-    .filter((secret) => secret !== "")
-    .toSorted((a, b) => b.length - a.length);
-  for (const secret of all) {
-    text = text.split(secret).join(mask);
-  }
-  return text.replace(embeddedUrlOf(scheme), (url) => redactTarget(url));
-};
+): string => redactUrlMessage(message, { schemes: [scheme], secrets, target });
 
 /**
  * Masks in `message` the passwords of `target`, every extra `secrets` (the password from the
