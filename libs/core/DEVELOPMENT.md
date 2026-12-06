@@ -385,6 +385,15 @@ Artifacts contain string content and slash-separated relative file paths.
 Core validates the artifact shape and path syntax in memory. Consumers own module
 loading, output-root containment, destination collisions, and file publication.
 
+`MapperPlugin.describe(schema, subject)` is optional (ADR 0043, Decision 1). It receives the
+mapped schema exactly as `map` returned it and a `SemanticSubject` (a table or a column
+identity), and returns a `MapperSubjectDescription` or `undefined`. Core never reads the mapped
+output. `decodeMapperPlugin` exposes `describe` only when the export has it. A present
+non-function is refused with `invalid-plugin` at path `describe`. The wrapper is synchronous and
+calls the plugin with the plugin as `this`. It throws `CodegenError` with `description-failed`
+(carrying the cause) when `describe` throws, and `invalid-description` (path `describe`) when the
+returned value does not match the description schema.
+
 ### Mapping pipeline
 
 `mapProfiles` takes a semantic schema and loaded mapper profiles. It runs each

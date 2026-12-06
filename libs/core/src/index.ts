@@ -45,6 +45,7 @@ export type {
   GeneratorPlugin,
   MapperDescriptor,
   MapperPlugin,
+  MapperSubjectDescription,
   MappingResult,
 } from "./codegen.ts";
 export {
