@@ -1,7 +1,7 @@
 import { Data } from "effect";
 import type { Effect } from "effect";
 
-import type { DiffDiagnostic } from "./diff.ts";
+import type { DiffDiagnostic, EnumRenames } from "./diff.ts";
 import type { DatabaseMigration } from "./migration.ts";
 import type {
   DatabaseColumn,
@@ -59,6 +59,8 @@ interface TypeChangeSide {
 export interface TypeChange {
   readonly after: TypeChangeSide;
   readonly before: TypeChangeSide;
+  /** Accepted enum and label renames before this conversion. Absent means no rename. */
+  readonly enumRenames?: EnumRenames;
 }
 
 /** Pure, synchronous operations that describe the dialect's value conversion. */

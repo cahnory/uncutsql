@@ -424,6 +424,13 @@ questions. Its pure synchronous methods classify a paired column, display its ty
 fallback JSON literals using both columns, tables and schema snapshots. Core delegates conversion
 semantics to the dialect. See [ADR 0042](../../docs/adr/0042-type-change-guards.md).
 
+If a root enum or label question offers a rename, merge waits until all enum and label questions
+are answered, including labels of renamed enums, before adding any type-change questions.
+Classification and fallback validation receive the accepted renames in `TypeChange.enumRenames`
+(`EnumRenames`, omitted when there are no renames). Merge recomputes the questions after enum
+answers change. Resolution requires the current questions and directs reviewers to
+`--merge-decisions` when they are missing.
+
 Type-change IDs encode the question kind, source and target table keys, and source and target
 column keys as a JSON tuple. A conversion that depends on a table or column rename gets its
 questions during merge. Changing the pairing withdraws them. Merge revalidates carried fallback

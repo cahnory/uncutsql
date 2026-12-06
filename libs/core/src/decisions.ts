@@ -1,4 +1,4 @@
-import { Data, Effect, Schema } from "effect";
+import { Data, Effect, Result, Schema } from "effect";
 
 import { decodeDatabaseSchema } from "./decode.ts";
 import type { SchemaModelError } from "./decode.ts";
@@ -110,6 +110,7 @@ const typeChangePair = (
   document: Pick<MigrationDecisions, "before" | "after">,
   id: string,
   kind: unknown,
+  renames?: EnumRenames,
 ): TypeChange | undefined => {
   if (!isTypeChangeKind(kind)) {
     return undefined;
@@ -132,19 +133,19 @@ const typeChangePair = (
   const before = side(document.before, source, sourceColumn);
   const after = side(document.after, target, targetColumn);
   if (before && after && id === typeChangeId(kind, { after, before })) {
-    return { after, before };
+    return { after, before, ...(renames ? { enumRenames: renames } : {}) };
   }
   return undefined;
 };
 
-/** Rebuild the column pair from the decision snapshots to validate a proposed fallback. */
-export const validateTypeChangeFallback = (
-  document: MigrationDecisions,
+const validateFallback = (
+  document: Pick<MigrationDecisions, "before" | "after">,
   decision: TypeChangeDecision,
   literal: TypeChangeLiteral,
   typeChange: TypeChangeSupport,
+  renames?: EnumRenames,
 ): string | undefined => {
-  const pair = typeChangePair(document, decision.id, decision.kind);
+  const pair = typeChangePair(document, decision.id, decision.kind, renames);
   return pair
     ? typeChange.validateFallback(pair, literal)
     : "The type-change decision does not identify a column pair in the snapshots.";
@@ -160,7 +161,8 @@ const typeChangeReviews = (
   diff: DatabaseDiff,
   schemas: Pick<MigrationDecisions, "before" | "after">,
   support: TypeChangeSupport | undefined,
-  nested: boolean,
+  scope: "root" | "nested" | "all",
+  renames?: EnumRenames,
 ): TypeChangeReview[] => {
   if (!support) {
     return [];
@@ -174,13 +176,16 @@ const typeChangeReviews = (
       if (
         (column._tag !== "ColumnChanged" && column._tag !== "ColumnRenamed") ||
         !column.fields.includes("dataType") ||
-        nested !== (table._tag === "TableRenamed" || column._tag === "ColumnRenamed")
+        (scope !== "all" &&
+          (scope === "nested") !==
+            (table._tag === "TableRenamed" || column._tag === "ColumnRenamed"))
       ) {
         continue;
       }
       const change: TypeChange = {
         after: { column: column.after, schema: schemas.after, table: table.after },
         before: { column: column.before, schema: schemas.before, table: table.before },
+        ...(renames ? { enumRenames: renames } : {}),
       };
       const classification = support.classify(change);
       if (classification === undefined || classification === "lossless") {
@@ -310,17 +315,23 @@ const questions = (diff: DatabaseDiff): readonly RemovalDecision[] =>
         table: change.table,
       }));
   });
+const defersTypeChanges = (decisions: readonly MigrationDecision[]) =>
+  decisions.some((item) => "enum" in item && item.candidates.length > 0);
+
 const rootReview = (
   diff: DatabaseDiff,
   before: DatabaseSchema,
   after: DatabaseSchema,
   typeChange?: TypeChangeSupport,
 ) => {
-  const typeChanges = typeChangeReviews(diff, { after, before }, typeChange, false);
+  const removals = questions(diff);
+  const typeChanges = defersTypeChanges(removals)
+    ? []
+    : typeChangeReviews(diff, { after, before }, typeChange, "root");
   const document: MigrationDecisions = {
     after,
     before,
-    decisions: [...questions(diff), ...typeChanges.flatMap((review) => review.questions)],
+    decisions: [...removals, ...typeChanges.flatMap((review) => review.questions)],
     version: 1,
   };
   return { document, typeChanges };
@@ -351,6 +362,7 @@ const readAnswers = (
   inputs: readonly unknown[],
   allowPending: boolean,
   typeChange?: TypeChangeSupport,
+  renames?: EnumRenames,
 ) =>
   Effect.gen(function* () {
     const fail = (message: string) => Effect.fail(new MigrationDecisionError({ message, pending }));
@@ -412,7 +424,7 @@ const readAnswers = (
         ) {
           const literal = fallback.literal;
           if (!allowPending && typeChange) {
-            const reason = validateTypeChangeFallback(pending, question, literal, typeChange);
+            const reason = validateFallback(pending, question, literal, typeChange, renames);
             if (reason !== undefined) {
               return yield* fail(`Invalid fallback for ${question.question} ${quoted(reason)}`);
             }
@@ -561,6 +573,7 @@ const pairColumns = (diff: DatabaseDiff, resolutionFor: (id: string) => unknown)
 const issuedForTypeChangePairing = (
   pending: MigrationDecisions,
   input: Record<string, unknown>,
+  deferred: boolean,
 ) => {
   const pair = typeof input.id === "string" && typeChangePair(pending, input.id, input.kind);
   if (
@@ -587,7 +600,7 @@ const issuedForTypeChangePairing = (
     return false;
   }
   return before.column.key === after.column.key
-    ? renamedTable
+    ? renamedTable || deferred
     : !before.table.columns.some((column) => column.key === after.column.key) &&
         !after.table.columns.some((column) => column.key === before.column.key);
 };
@@ -620,6 +633,28 @@ const issuedForPairing = (pending: MigrationDecisions, input: Record<string, unk
     );
   });
 
+const readEnumAnswers = (
+  document: MigrationDecisions,
+  questions: readonly RemovalDecision[],
+  inputs: readonly unknown[],
+) => {
+  const enums = questions.filter((item) => "enum" in item);
+  const expected = new Set(enums.map((item) => item.id));
+  const supplied = inputs.filter(
+    (input): input is { id: string } =>
+      record(input) && typeof input.id === "string" && expected.has(input.id),
+  );
+  const ids = new Set(supplied.map((input) => input.id));
+  return readAnswers(
+    { ...document, decisions: enums },
+    [...supplied, ...enums.filter((item) => !ids.has(item.id))],
+    true,
+  );
+};
+
+const enumsAnswered = (decisions: Iterable<MigrationDecision>) =>
+  !Array.from(decisions).some((item) => "enum" in item && item.resolution.action === "pending");
+
 const reviewAnswers = (
   pending: MigrationDecisions,
   diff: DatabaseDiff,
@@ -644,7 +679,19 @@ const reviewAnswers = (
       ),
     );
     const paired = pairColumns(expanded.diff, (id) => resolutions.get(id));
-    const nestedTypeChanges = typeChangeReviews(paired, pending, typeChange, true);
+    const deferred = defersTypeChanges(pending.decisions);
+    let renames: EnumRenames | undefined;
+    let nestedTypeChanges: TypeChangeReview[] = [];
+    if (typeChange && deferred && enumsAnswered(rootAnswers.values())) {
+      // Invalid label answers are reported below with the full review document.
+      const labels = yield* Effect.result(readEnumAnswers(pending, expanded.nested, inputs));
+      if (Result.isSuccess(labels) && enumsAnswered(labels.success.values())) {
+        renames = acceptedEnumRenames(expanded.diff, new Map([...rootAnswers, ...labels.success]));
+        nestedTypeChanges = typeChangeReviews(paired, pending, typeChange, "all", renames);
+      }
+    } else if (!deferred) {
+      nestedTypeChanges = typeChangeReviews(paired, pending, typeChange, "nested");
+    }
     const nested = [...expanded.nested, ...nestedTypeChanges.flatMap((item) => item.questions)];
     const review = { ...pending, decisions: [...rootAnswers.values(), ...nested] };
     const expected = new Set(review.decisions.map((item) => item.id));
@@ -657,7 +704,7 @@ const reviewAnswers = (
         expected.has(input.id) ||
         !(
           issuedForPairing(pending, input) ||
-          (typeChange && issuedForTypeChangePairing(pending, input))
+          (typeChange && issuedForTypeChangePairing(pending, input, deferred))
         ),
     );
     const ids = new Set(current.flatMap((input) => (record(input) ? [input.id] : [])));
@@ -675,7 +722,13 @@ const reviewAnswers = (
         }),
       );
     }
-    const answers = yield* readAnswers(review, [...current, ...missing], merging, typeChange);
+    const answers = yield* readAnswers(
+      review,
+      [...current, ...missing],
+      merging,
+      typeChange,
+      renames,
+    );
     return { answers, diff: expanded.diff, nestedTypeChanges, paired };
   });
 
@@ -695,17 +748,53 @@ const enumRenames = (
     if (change._tag === "EnumRenamed") {
       enums.set(key, after.identity);
     }
-    values.set(
-      key,
-      new Map(
-        before.values.flatMap((value) => {
-          const choice = answers.get(valueId(before.identity, after.identity, value))?.resolution;
-          return choice?.action === "rename" ? [[value, choice.target] as const] : [];
+    const labels = new Map(
+      before.values.flatMap((value) => {
+        const choice = answers.get(valueId(before.identity, after.identity, value))?.resolution;
+        return choice?.action === "rename" ? [[value, choice.target] as const] : [];
+      }),
+    );
+    if (labels.size) {
+      values.set(key, labels);
+    }
+  }
+  return { enums, values };
+};
+
+const acceptedEnumRenames = (
+  diff: DatabaseDiff,
+  answers: ReadonlyMap<string, MigrationDecision>,
+): EnumRenames | undefined => {
+  const renames = enumRenames(diff, answers);
+  return renames.enums.size || renames.values.size ? renames : undefined;
+};
+
+/** Rebuild the column pair and accepted enum renames to validate a proposed fallback. */
+export const validateTypeChangeFallback = (
+  document: MigrationDecisions,
+  decision: TypeChangeDecision,
+  literal: TypeChangeLiteral,
+  typeChange: TypeChangeSupport,
+): string | undefined => {
+  let renames: EnumRenames | undefined;
+  if (defersTypeChanges(document.decisions)) {
+    const diff = { changes: diffEnums(document.before, document.after) };
+    const answers = Effect.runSync(
+      Effect.result(
+        Effect.gen(function* () {
+          const roots = yield* readEnumAnswers(document, questions(diff), document.decisions);
+          const expanded = expandRenames(diff, roots);
+          const labels = yield* readEnumAnswers(document, expanded.nested, document.decisions);
+          return acceptedEnumRenames(expanded.diff, new Map([...roots, ...labels]));
         }),
       ),
     );
+    if (Result.isFailure(answers)) {
+      return answers.failure.message;
+    }
+    renames = answers.success;
   }
-  return { enums, values };
+  return validateFallback(document, decision, literal, typeChange, renames);
 };
 
 /** Refresh the questions and snapshots, carrying forward applicable reviewed choices. */
@@ -743,7 +832,7 @@ export function mergeMigrationDecisions(
       true,
       typeChange,
     );
-    const carry = (question: MigrationDecision): MigrationDecision => {
+    const carry = (question: MigrationDecision, renames?: EnumRenames): MigrationDecision => {
       const answer = answers.get(question.id);
       if (!answer) {
         return question;
@@ -756,7 +845,7 @@ export function mergeMigrationDecisions(
         if (
           "fallback" in resolution &&
           typeChange &&
-          validateTypeChangeFallback(fresh, question, resolution.fallback.literal, typeChange) !==
+          validateFallback(fresh, question, resolution.fallback.literal, typeChange, renames) !==
             undefined
         ) {
           return question;
@@ -778,14 +867,23 @@ export function mergeMigrationDecisions(
       fresh.before,
       fresh.after,
       typeChange,
-    ).document.decisions.map(carry);
+    ).document.decisions.map((question) => carry(question));
     const expanded = expandRenames(freshDiff, new Map(roots.map((item) => [item.id, item])));
-    const decisions = [...roots, ...expanded.nested.map(carry)];
-    if (typeChange) {
-      const resolutions = new Map(decisions.map((item) => [item.id, item.resolution]));
-      const paired = pairColumns(expanded.diff, (id) => resolutions.get(id));
-      for (const review of typeChangeReviews(paired, fresh, typeChange, true)) {
-        decisions.push(...review.questions.map(carry));
+    const decisions = [...roots, ...expanded.nested.map((question) => carry(question))];
+    const deferred = defersTypeChanges(roots);
+    if (typeChange && (!deferred || enumsAnswered(decisions))) {
+      const carried = new Map(decisions.map((item) => [item.id, item]));
+      const paired = pairColumns(expanded.diff, (id) => carried.get(id)?.resolution);
+      const renames = deferred ? acceptedEnumRenames(expanded.diff, carried) : undefined;
+      const reviews = typeChangeReviews(
+        paired,
+        fresh,
+        typeChange,
+        deferred ? "all" : "nested",
+        renames,
+      );
+      for (const review of reviews) {
+        decisions.push(...review.questions.map((question) => carry(question, renames)));
       }
     }
     return { ...fresh, decisions };
