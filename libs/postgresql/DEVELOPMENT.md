@@ -1140,7 +1140,7 @@ Tests: `tests/language-service-script.test.ts`.
 
 ## Type-change guards
 
-The `typeChange` hook classifies numeric, text, boolean, JSON and enum pairs, including
+The `typeChange` hook classifies numeric, text, boolean, JSON, enum and temporal pairs, including
 same-rank arrays. It shares lowering's cast support and generated-dependency checks.
 Numeric modifier proofs use the admitted decimal grid and its rounded endpoints.
 Float comparisons with integers or `numeric` decode `float8send` into an exact decimal and
@@ -1163,11 +1163,25 @@ renames and the target schema's labels. Lowering reads the same source domain fr
 model. Enum array convertibility uses native array input to check every label inside
 `USING CASE`, where PostgreSQL prohibits subqueries and `unnest`.
 
+Date-to-timestamp guards admit infinities and the finite timestamp date range. Session-dependent
+casts admit only the infinities that survive independently of the session. Timestamp-to-time
+requires finite input and always loses the date. Timetz-to-time always loses the offset.
+Timestamp-to-date checks the finite clock against midnight. Time-to-interval compares exact
+microsecond epochs, including 24:00. Precision narrowing compares values at the target precision.
+Interval loss compares all three binary components. Interval narrowing admits infinities and
+checks the signed microsecond component against the rounding headroom before casting. Array
+failure checks use native scalar bounds with `ALL` or inspect the binary array payload.
+
+Temporal fallback validation checks positive-year ISO calendar dates, clocks and timestamps
+with explicit offsets for zoned types. Interval input uses ISO duration fields with exact
+component bounds and target precision. Fallback CHECK comparisons use native type ordering
+when the operands fit the supported input forms.
+
 `tests/migration.test.ts` and `tests/enum-migrations.test.ts` cover classification and fallback
 validation.
 `tests/native/migrations.ts` checks loss and failure counts, rollback, fallback results
 and static replay, including numeric boundaries, STORED text narrowing, JSONB normalization
-and retypes after enum label renames.
+retypes after enum label renames, temporal infinities and interval rounding bounds.
 
 ## Migration script format
 

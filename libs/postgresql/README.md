@@ -501,6 +501,14 @@ target type and constraints without rounding. Integers in fallback literals must
 integers. Stored generated columns require guards for possible conversion failures. Virtual
 generated columns are recomputed without a decision.
 
+Date, time, timestamp and interval conversions ask the same questions when applicable.
+Casts that depend on the session treat affected values as failures. Temporal fallbacks use
+ISO strings, such as `"2024-01-02"`, `"12:34:56.123"`, `"2024-01-02T12:34:56Z"` and
+`"P1DT2.345S"`. Use positive calendar years for dates and timestamps and an explicit
+`Z` or numeric offset for types with a time zone. The destination must hold the value at
+its declared precision. Types with infinities also accept
+`"infinity"` and `"-infinity"`.
+
 Sequences are created, renamed (when their owner table or column is renamed), altered and dropped
 in place. A sequence owned by a dropped table or column goes with it. Changing `serial` to
 `bigserial` changes both the column and its sequence. Switching a column between `serial` and an

@@ -80,6 +80,13 @@ for (const [sourceType, targetType, fallback] of [
   ],
   ["bigint[]", "integer[]", undefined],
   ["bigint", "numeric(3,2)", 1.25],
+  ["timestamptz", "timestamp", undefined],
+  ["timestamptz", "timestamp(3)", "2000-01-02T03:04:05.123"],
+  ["timestamp", "time(3)", undefined],
+  ["timestamp", "time(3)", "12:00:00.123"],
+  ["timestamp", "date", undefined],
+  ["interval", "interval(3)", undefined],
+  ["interval[][]", "interval(3)[][]", [["P1DT2.345S", null]]],
 ] as const satisfies readonly (readonly [string, string, TypeChangeLiteral | undefined])[]) {
   test(
     `${sourceType} to ${targetType} with ${fallback === undefined ? "guards" : "fallback"} replays statically and natively`,

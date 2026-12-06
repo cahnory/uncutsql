@@ -13,6 +13,7 @@ import type {
 } from "@uncutsql/core";
 
 import type { Expression } from "../codecs/expression/types.ts";
+import { typeName } from "../codecs/type-name.ts";
 import { encodeStandardString } from "../lexer/strings.ts";
 import { isEnumDataType, dataTypeLabel as typeLabel } from "../model/data-type.ts";
 import type { DataType, EnumDataType } from "../model/data-type.ts";
@@ -86,6 +87,12 @@ const anyElement =
   (predicate: Predicate): Predicate =>
   (value) =>
     `EXISTS (WITH tcg AS (SELECT unnest(${value}) AS element) SELECT 1 FROM tcg WHERE element IS NOT NULL AND (${predicate("element")}))`;
+
+const binaryArrayFits =
+  (element: string): Predicate =>
+  (value) =>
+    `encode(substr(array_send(${value}), 13 + 8 * coalesce(array_ndims(${value}), 0)), 'hex')
+    ~ '^(?:ffffffff${element ? `|${element}` : ""})*$'`;
 
 const inputFits =
   (type: DataType, cast?: string): Predicate =>
@@ -193,8 +200,154 @@ const fitsRealArray: Predicate = (value) => {
     "[4c](?:[0-6][0-9a-f]|7[0-9a-d])[0-9a-f]{13}",
     "[4c]7e(?!f{6})[0-9a-f]{13}",
   ].join("|");
-  return `encode(substr(array_send(${value}), 13 + 8 * coalesce(array_ndims(${value}), 0)), 'hex')
-    ~ '^(?:ffffffff|00000008(?:${elements}))*$'`;
+  return binaryArrayFits(`00000008(?:${elements})`)(value);
+};
+
+const temporalNames = [
+  "date",
+  "time without time zone",
+  "time with time zone",
+  "timestamp without time zone",
+  "timestamp with time zone",
+  "interval",
+] as const;
+const [date, time, timetz, timestamp, timestamptz, interval] = temporalNames;
+const isTemporal = (type: DataType) =>
+  type.schema === undefined && temporalNames.some((name) => name === type.name);
+const temporalPrecision = (type: DataType) => type.modifiers?.[0] ?? 6;
+const typeNameCodec = typeName();
+const intervalMin = -(2n ** 63n);
+const intervalMax = 2n ** 63n - 1n;
+const intervalHalfStep = (precision: number) => 10n ** BigInt(6 - precision) / 2n;
+const intervalBytes = (value: string) => `interval_send(${value})`;
+const intervalMicros = (value: string) => {
+  const contributions = Array.from({ length: 8 }, (_, index) => {
+    const byte = `get_byte(${intervalBytes(value)}, ${index})`;
+    const signed = index === 0 ? `((${byte} + 128) % 256 - 128)` : byte;
+    return `${signed}::bigint * ${256n ** BigInt(7 - index)}`;
+  });
+  return `(${contributions.join(" + ")})`;
+};
+
+/** Match fixed-width, unsigned hex words up to (or from) the supplied endpoint. */
+const hexBound = (bound: bigint, lower: boolean) => {
+  const hex = "0123456789abcdef";
+  const endpoint = BigInt.asUintN(64, bound).toString(16).padStart(16, "0");
+  const alternatives = [endpoint];
+  for (let index = 0; index < endpoint.length; index++) {
+    const digit = hex.indexOf(endpoint[index]!);
+    const choices = lower ? hex.slice(digit + 1) : hex.slice(0, digit);
+    if (choices) {
+      alternatives.push(`${endpoint.slice(0, index)}[${choices}][0-9a-f]{${15 - index}}`);
+    }
+  }
+  return alternatives.join("|");
+};
+
+const intervalArrayFits = (low: bigint, high: bigint): Predicate => {
+  // The unsigned upper half encodes negative microseconds. The two sentinels
+  // use the signed extremes in all three fields.
+  const finite = `(?:${hexBound(high, false)}|${hexBound(low, true)})[0-9a-f]{16}`;
+  return binaryArrayFits(
+    `00000010(?:${finite}|7fffffffffffffff7fffffff7fffffff|80000000000000008000000080000000)`,
+  );
+};
+
+const temporalConversion = (
+  source: DataType,
+  target: DataType,
+  dimensions: number,
+): Pick<Conversion, "convertible" | "loss"> & { readonly scalarFits?: Predicate } => {
+  const from = source.name;
+  const to = target.name;
+  const precision = temporalPrecision(target);
+  const narrows = precision < temporalPrecision(source);
+  const cast = (value: string) => {
+    const type = Effect.runSync(
+      typeNameCodec.encode({
+        name: to,
+        ...(target.modifiers === undefined ? {} : { modifiers: target.modifiers }),
+      }),
+    );
+    return `(${value}::${type})`;
+  };
+  const finite: Predicate = (value) => `isfinite(${value})`;
+  const negInf = `'-infinity'::${from}`;
+  const posInf = `'infinity'::${from}`;
+  const fits = (scalarFits: Predicate, arrayFits: Predicate, loss?: Predicate) => ({
+    convertible: dimensions === 0 ? scalarFits : arrayFits,
+    scalarFits,
+    ...(loss === undefined ? {} : { loss }),
+  });
+  if (from === to) {
+    if (!narrows) {
+      return {};
+    }
+    if (from === interval) {
+      const half = intervalHalfStep(precision);
+      const low = intervalMin + half;
+      const high = intervalMax - half;
+      return fits(
+        (value) =>
+          `CASE WHEN ${finite(value)} THEN ${intervalMicros(value)} BETWEEN ${low} AND ${high} ELSE TRUE END`,
+        intervalArrayFits(low, high),
+        (value) => `${intervalBytes(cast(value))} <> ${intervalBytes(value)}`,
+      );
+    }
+    return { loss: (value) => `${cast(value)} <> ${value}` };
+  }
+  if (from === date && to === timestamp) {
+    const low = "'4714-11-24 BC'::date";
+    const high = "'294276-12-31'::date";
+    const bounds = within(dimensions, low, high);
+    return fits(
+      (value) => `NOT ${finite(value)} OR ${value} BETWEEN ${low} AND ${high}`,
+      (value) => bounds(`array_replace(array_replace(${value}, ${negInf}, NULL), ${posInf}, NULL)`),
+    );
+  }
+  if (to === timestamptz || (from === timestamptz && (to === timestamp || to === date))) {
+    return fits(
+      (value) => `NOT ${finite(value)}`,
+      (value) => `(${posInf} = ALL (array_replace(${value}, ${negInf}, ${posInf}))) IS NOT FALSE`,
+    );
+  }
+  if (
+    (from === time || from === timestamptz) &&
+    (to === timetz || (from === timestamptz && to === time))
+  ) {
+    return fits(() => "FALSE", binaryArrayFits(""));
+  }
+  if (from === timestamp && to === date) {
+    return {
+      loss: (value) => `${value}::time <> '00:00:00'::time`,
+      scalarFits: finite,
+    };
+  }
+  if (to === time && (from === timestamp || from === interval)) {
+    // Interval equality also equates e.g. 30 days and 1 month. Compare the
+    // full components for the loss guard and the exact binary infinities here.
+    const arrayFits: Predicate =
+      from === interval
+        ? binaryArrayFits(
+            "00000010(?!(?:7fffffffffffffff7fffffff7fffffff|80000000000000008000000080000000))[0-9a-f]{32}",
+          )
+        : (value) =>
+            `(${negInf} <> ALL (${value})) IS NOT FALSE AND (${posInf} <> ALL (${value})) IS NOT FALSE`;
+    return fits(
+      finite,
+      arrayFits,
+      from === timestamp
+        ? () => "TRUE"
+        : (value) => `${intervalBytes(`${cast(value)}::interval`)} <> ${intervalBytes(value)}`,
+    );
+  }
+  if (from === timetz && to === time) {
+    return { loss: () => "TRUE" };
+  }
+  // Both send formats start with the exact epoch in microseconds.
+  return narrows
+    ? { loss: (value) => `substr(${intervalBytes(cast(value))}, 1, 8) <> time_send(${value})` }
+    : {};
 };
 
 const numericToFloatRisks = (source: DataType, target: DataType) => {
@@ -344,6 +497,9 @@ export const typeConversion = ({
     // Widening preserves the entire real domain, including signed zero and special values.
   } else if (source.name === "jsonb" && target.name === "json") {
     // The JSON spelling represents the same JSONB value.
+  } else if (isTemporal(source) && isTemporal(target)) {
+    ({ convertible, loss, scalarFits } = temporalConversion(source, target, dimensions));
+    scalarFits ??= () => "TRUE";
   } else if (enumConversion || textLike(target) || textLike(source) || source.name === "json") {
     const labelRenames = enumRenames?.values.get(key);
     const sourceLabels = isEnumDataType(source)
@@ -539,11 +695,161 @@ const fitsJson = (value: string, binary: boolean): boolean => {
   return true;
 };
 
+const microsPerSecond = 1_000_000n;
+const microsPerDay = 86_400n * microsPerSecond;
+const temporalInfinity = 2n ** 127n;
+const dateInput = /^(\d{4}|[1-9]\d{4,6})-(\d{2})-(\d{2})$/u;
+const clockInput = /^(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?(Z|[+-]\d{2}:\d{2})?$/u;
+const durationInput =
+  /^P(?:(-?\d{1,10})Y)?(?:(-?\d{1,10})M)?(?:(-?\d{1,10})D)?(T(?:(-?\d{1,10})H)?(?:(-?\d{1,10})M)?(?:(-?\d{1,2})(?:\.(\d{1,6}))?S)?)?$/u;
+
+/** Gregorian day number in the positive ISO year range. */
+const isoDay = (value: string): bigint | undefined => {
+  const match = dateInput.exec(value);
+  if (!match) {
+    return undefined;
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const daysPerMonth = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  if (year < 1 || month < 1 || month > 12 || day < 1 || day > daysPerMonth[month - 1]!) {
+    return undefined;
+  }
+  const prior = year - 1;
+  return BigInt(
+    365 * prior +
+      Math.floor(prior / 4) -
+      Math.floor(prior / 100) +
+      Math.floor(prior / 400) +
+      daysPerMonth.slice(0, month - 1).reduce((sum, n) => sum + n, 0) +
+      day,
+  );
+};
+
+const fractionMicros = (fraction: string) => BigInt(fraction.padEnd(6, "0"));
+const isoClock = (value: string, precision: number, zoned: boolean) => {
+  const match = clockInput.exec(value);
+  if (!match) {
+    return undefined;
+  }
+  const [, hours, minutes, seconds, fraction = "", zone] = match;
+  const h = Number(hours);
+  const m = Number(minutes);
+  const s = Number(seconds);
+  const micros = BigInt(h * 3600 + m * 60 + s) * microsPerSecond + fractionMicros(fraction);
+  if (
+    h > 24 ||
+    m > 59 ||
+    s > 59 ||
+    micros > microsPerDay ||
+    fraction.length > precision ||
+    (zone !== undefined) !== zoned
+  ) {
+    return undefined;
+  }
+  let offset = 0n;
+  if (zone && zone !== "Z") {
+    const zoneHours = Number(zone.slice(1, 3));
+    const zoneMinutes = Number(zone.slice(4, 6));
+    if (zoneHours > 15 || zoneMinutes > 59) {
+      return undefined;
+    }
+    offset = BigInt((zoneHours * 60 + zoneMinutes) * (zone[0] === "-" ? -60 : 60));
+  }
+  return { micros, offset };
+};
+
+const isoInterval = (value: string, precision: number): bigint | undefined => {
+  const match = durationInput.exec(value);
+  if (!match) {
+    return undefined;
+  }
+  const [, years, months, days, clock, hours, minutes, seconds, fraction = ""] = match;
+  if (
+    (clock && hours === undefined && minutes === undefined && seconds === undefined) ||
+    (years === undefined && months === undefined && days === undefined && !clock) ||
+    fraction.length > precision ||
+    Math.abs(Number(seconds ?? 0)) > 59
+  ) {
+    return undefined;
+  }
+  const yearsInMonths = BigInt(years ?? 0) * 12n;
+  const totalMonths = yearsInMonths + BigInt(months ?? 0);
+  const totalDays = BigInt(days ?? 0);
+  const hoursInMicros = BigInt(hours ?? 0) * 3600n * microsPerSecond;
+  const hm = hoursInMicros + BigInt(minutes ?? 0) * 60n * microsPerSecond;
+  const secondMicros =
+    BigInt(seconds ?? 0) * microsPerSecond +
+    (seconds?.startsWith("-") ? -1n : 1n) * fractionMicros(fraction);
+  const micros = hm + secondMicros;
+  const min32 = -(2n ** 31n);
+  const max32 = 2n ** 31n - 1n;
+  const half = intervalHalfStep(precision);
+  if (
+    [yearsInMonths, BigInt(months ?? 0), totalMonths, totalDays].some(
+      (n) => n < min32 || n > max32,
+    ) ||
+    [hoursInMicros, hm].some((n) => n < intervalMin || n > intervalMax) ||
+    micros < intervalMin + half ||
+    micros > intervalMax - half ||
+    (micros === intervalMin && totalDays === min32 && totalMonths === min32) ||
+    (micros === intervalMax && totalDays === max32 && totalMonths === max32)
+  ) {
+    return undefined;
+  }
+  // CHECK comparison uses PostgreSQL's native ordering (30 days per month).
+  // Conversion loss uses the components themselves.
+  return (totalMonths * 30n + totalDays) * microsPerDay + micros;
+};
+
+const dateEnd = isoDay("5874898-01-01")!;
+const timestampEnd = isoDay("294277-01-01")! * microsPerDay;
+
+/** Parse the checked input forms without relying on DateStyle, TimeZone or floating point. */
+const temporalValue = (type: DataType, value: string): bigint | undefined => {
+  const name = type.name;
+  const precision = temporalPrecision(type);
+  if (name !== time && name !== timetz && (value === "infinity" || value === "-infinity")) {
+    return value[0] === "-" ? -temporalInfinity : temporalInfinity;
+  }
+  if (name === interval) {
+    return isoInterval(value, precision);
+  }
+  if (name === time || name === timetz) {
+    const clock = isoClock(value, precision, name === timetz);
+    if (!clock) {
+      return undefined;
+    }
+    // timetz compares the UTC clock first and the seconds west of UTC as a tie-break.
+    return (clock.micros - clock.offset * microsPerSecond) * 131_072n - clock.offset;
+  }
+  if (name === date) {
+    const day = isoDay(value);
+    return day !== undefined && day < dateEnd ? day : undefined;
+  }
+  const [calendar, clock, extra] = value.split("T");
+  if (clock === undefined || extra !== undefined) {
+    return undefined;
+  }
+  const day = isoDay(calendar!);
+  const wall = isoClock(clock, precision, name === timestamptz);
+  if (day === undefined || !wall || wall.micros === microsPerDay) {
+    return undefined;
+  }
+  const instant = day * microsPerDay + wall.micros - wall.offset * microsPerSecond;
+  return instant < timestampEnd ? instant : undefined;
+};
+
 const fitsLiteral = (
   type: DataType,
   literal: TypeChangeLiteral,
   labels: readonly string[] | undefined,
 ): boolean => {
+  if (isTemporal(type)) {
+    return typeof literal === "string" && temporalValue(type, literal) !== undefined;
+  }
   if (type.name === "boolean" && type.schema === undefined) {
     return typeof literal === "boolean";
   }
@@ -594,7 +900,14 @@ interface CheckString {
   readonly value: string;
 }
 
-type CheckValue = Decimal | NumericArray | CheckString | number | boolean | null;
+type CheckValue =
+  | Decimal
+  | NumericArray
+  | CheckString
+  | { readonly temporal: bigint }
+  | number
+  | boolean
+  | null;
 type Truth = boolean | null | undefined;
 
 const decimalOrder = (left: Decimal, right: Decimal): number => {
@@ -660,7 +973,7 @@ const numericArray = (children: readonly (CheckValue | undefined)[]): NumericArr
       child === undefined ||
       typeof child === "boolean" ||
       typeof child === "number" ||
-      (child !== null && "value" in child)
+      (child !== null && ("value" in child || "temporal" in child))
     ) {
       return undefined;
     }
@@ -715,6 +1028,8 @@ const compare = (
   } else if (typeof left === "object" && typeof right === "object") {
     if ("digits" in left && "digits" in right) {
       order = decimalOrder(left, right);
+    } else if ("temporal" in left && "temporal" in right) {
+      order = left.temporal < right.temporal ? -1 : Number(left.temporal !== right.temporal);
     } else if ("elements" in left && "elements" in right) {
       order = arrayOrder(left, right);
     } else if ("value" in left && "value" in right) {
@@ -767,6 +1082,11 @@ const check = (
 ): Truth => {
   const targetType = typeOf(target.column);
   const floatColumn = !targetType.dimensions && isFloat(targetType);
+  const temporalColumn = !targetType.dimensions && isTemporal(targetType);
+  const temporalOperand = (value: string, type: DataType): CheckValue | undefined => {
+    const parsed = temporalValue(type, value);
+    return parsed === undefined ? undefined : { temporal: parsed };
+  };
   const collation = constraint(target.column, "Collate")?.properties["collation"];
   const binaryCollation = collation === "C" || collation === "POSIX";
   const textOperand = (value: string): CheckValue | undefined => {
@@ -794,7 +1114,9 @@ const check = (
           ? value
           : decimal(String(value))
         : typeof value === "string"
-          ? textOperand(value)
+          ? temporalColumn
+            ? temporalOperand(value, targetType)
+            : textOperand(value)
           : typeof value === "boolean" || value === null
             ? value
             : undefined;
@@ -819,6 +1141,11 @@ const check = (
       case "StringLiteral": {
         if (!columnComparison || targetType.dimensions) {
           return undefined;
+        }
+        if (temporalColumn) {
+          // An untyped SQL string acquires the column's base type, without its typmod.
+          const { modifiers: _modifiers, ...base } = targetType;
+          return temporalOperand(node.value, base);
         }
         if (labels !== undefined || textLike(targetType)) {
           return textOperand(node.value);
@@ -933,6 +1260,7 @@ const validateFallback = (change: TypeChange, literal: TypeChangeLiteral): strin
     (type.schema !== undefined ||
       (!limitsOf(type) &&
         !isFloat(type) &&
+        !isTemporal(type) &&
         !textLike(type) &&
         !["numeric", "boolean", "json", "jsonb"].includes(type.name)))
   ) {

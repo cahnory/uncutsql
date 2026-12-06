@@ -430,6 +430,209 @@ export const migrationTests = (
     );
   }
 
+  for (const [source, target, values, loss, fallback, reason, expected] of [
+    [
+      "timestamptz",
+      "timestamp",
+      "('2024-01-01 01:00Z'), ('infinity'), ('-infinity')",
+      "guard",
+      undefined,
+      ["failure", 1],
+      ["2024-01-01 01:00:00+00", "infinity", "-infinity"],
+    ],
+    [
+      "timestamptz",
+      "timestamp",
+      "('infinity'), ('-infinity'), (NULL)",
+      "guard",
+      undefined,
+      undefined,
+      ["infinity", "-infinity", null],
+    ],
+    [
+      "timestamptz",
+      "timestamp(3)",
+      "('2024-01-01 01:00Z'), ('infinity'), ('-infinity'), (NULL)",
+      "guard",
+      "2000-01-02T03:04:05.123",
+      undefined,
+      ["2000-01-02 03:04:05.123", "infinity", "-infinity", null],
+    ],
+    [
+      "timestamp",
+      "time(3)",
+      "('infinity'), ('-infinity'), ('2024-01-01 12:00:00.1234')",
+      "accept_loss",
+      undefined,
+      ["failure", 2],
+      ["infinity", "-infinity", "2024-01-01 12:00:00.1234"],
+    ],
+    [
+      "timestamp",
+      "time(3)",
+      "('infinity'), ('2024-01-01 12:00:00.1234'), (NULL)",
+      "guard",
+      "00:00:00",
+      ["loss", 1],
+      ["infinity", "2024-01-01 12:00:00.1234", null],
+    ],
+    [
+      "timestamp",
+      "time(3)",
+      "('infinity'), ('2024-01-01 12:00:00.1234'), (NULL)",
+      "accept_loss",
+      "00:00:00",
+      undefined,
+      ["00:00:00", "12:00:00.123", null],
+    ],
+    [
+      "timestamp",
+      "date",
+      "('2024-01-01 00:00:00.000001'), ('2024-01-02'), ('infinity'), ('-infinity')",
+      "guard",
+      undefined,
+      ["loss", 1],
+      ["2024-01-01 00:00:00.000001", "2024-01-02 00:00:00", "infinity", "-infinity"],
+    ],
+    [
+      "timestamp",
+      "date",
+      "('2024-01-01 00:00:00.000001'), ('2024-01-02'), ('infinity'), ('-infinity')",
+      "accept_loss",
+      undefined,
+      undefined,
+      ["2024-01-01", "2024-01-02", "infinity", "-infinity"],
+    ],
+    [
+      "interval",
+      "interval(3)",
+      "('2562047788:00:54.775307'), ('-2562047788:00:54.775308'), ('infinity'), ('-infinity')",
+      "accept_loss",
+      undefined,
+      undefined,
+      ["2562047788:00:54.775", "-2562047788:00:54.775", "infinity", "-infinity"],
+    ],
+    [
+      "interval",
+      "interval(3)",
+      "('2562047788:00:54.775308'), ('-2562047788:00:54.775309'), ('infinity')",
+      "guard",
+      undefined,
+      ["failure", 2],
+      ["2562047788:00:54.775308", "-2562047788:00:54.775309", "infinity"],
+    ],
+    [
+      "interval",
+      "interval(3)",
+      "('2562047788:00:54.775308'), ('-2562047788:00:54.775309'), ('infinity')",
+      "guard",
+      "P1DT2.345S",
+      undefined,
+      ["1 day 00:00:02.345", "1 day 00:00:02.345", "infinity"],
+    ],
+    [
+      "interval(6)",
+      "interval(3)",
+      "('2562047788:00:54.775307'), ('-2562047788:00:54.775308'), ('infinity')",
+      "guard",
+      undefined,
+      ["loss", 2],
+      ["2562047788:00:54.775307", "-2562047788:00:54.775308", "infinity"],
+    ],
+    [
+      "interval",
+      "time",
+      "('1 day -24:00'), ('infinity'), ('00:00:00')",
+      "guard",
+      "00:00:00",
+      ["loss", 1],
+      ["1 day -24:00:00", "infinity", "00:00:00"],
+    ],
+    [
+      "time",
+      "interval(3)",
+      "('24:00:00'), ('01:02:03.123')",
+      "guard",
+      undefined,
+      undefined,
+      ["24:00:00", "01:02:03.123"],
+    ],
+    [
+      "interval[][]",
+      "interval(3)[][]",
+      "('{{2562047788:00:54.775308,NULL}}'), ('[-1:-1][4:6]={{-2562047788:00:54.775308,infinity,NULL}}')",
+      "accept_loss",
+      [["PT1S", null]],
+      undefined,
+      ["{{00:00:01,NULL}}", "[-1:-1][4:6]={{-2562047788:00:54.775,infinity,NULL}}"],
+    ],
+    [
+      "date[][]",
+      "timestamp[][]",
+      "('{{294277-01-01,NULL}}'), ('{{294276-12-31,-infinity}}')",
+      "guard",
+      [["2000-01-01T00:00:00"]],
+      undefined,
+      ['{{"2000-01-01 00:00:00"}}', '{{"294276-12-31 00:00:00",-infinity}}'],
+    ],
+    [
+      "time[][]",
+      "timetz[][]",
+      "('{{01:23:45,NULL}}'), ('[-1:-1][4:4]={{NULL}}'), ('{}')",
+      "guard",
+      [["07:08:09Z"]],
+      undefined,
+      ["{{07:08:09+00}}", "[-1:-1][4:4]={{NULL}}", "{}"],
+    ],
+  ] as const) {
+    const outcome = reason ? `${reason[0]} guard` : fallback === undefined ? loss : "fallback";
+    native(`temporal type change ${source} to ${target}, ${outcome}, ${expected[0]}`, () =>
+      server.withDatabase(async (client) => {
+        const table = (type: string) =>
+          `CREATE TABLE temporal_retype (id integer GENERATED ALWAYS AS IDENTITY, v ${type})`;
+        const before = table(source);
+        const after = table(target);
+        const sql = await Effect.runPromise(guardedRetype(before, after, loss, fallback));
+        await execute(
+          client,
+          `SET TimeZone TO 'UTC'; ${before}; INSERT INTO temporal_retype (v) VALUES ${values}`,
+        );
+        if (reason) {
+          const [kind, count] = reason;
+          await expectGuard(
+            client,
+            sql,
+            `type_change_${kind}: public\\.temporal_retype\\.v count=${count}`,
+          );
+        } else {
+          await migrate(client, sql);
+        }
+        assert.deepEqual(
+          (await client.query("SELECT v::text FROM temporal_retype ORDER BY id")).rows.map(
+            ({ v }) => v,
+          ),
+          expected,
+        );
+        assert.deepEqual(await catalogSnapshot(client), await snapshotOf(reason ? before : after));
+      }),
+    );
+  }
+
+  native("timestamp to date compares the rounded upper bound with midnight", () =>
+    server.withDatabase(async (client) => {
+      const before = "CREATE TABLE t (v timestamp(0))";
+      const after = "CREATE TABLE t (v date)";
+      await execute(
+        client,
+        `CREATE TABLE t (v timestamp);
+        INSERT INTO t VALUES ('294276-12-31 23:59:59.999999');
+        ALTER TABLE t ALTER v TYPE timestamp(0) USING v::timestamp(0);`,
+      );
+      await migrate(client, await Effect.runPromise(guardedRetype(before, after)));
+      assert.deepEqual((await client.query("SELECT v::text FROM t")).rows, [{ v: "294277-01-01" }]);
+    }),
+  );
+
   native("a NULL fallback uses the target column's nullability", () =>
     server.withDatabase(async (client) => {
       const before = "CREATE TABLE t (v bigint NOT NULL)";

@@ -102,6 +102,8 @@ Done 2026-12-05; question flow recorded in ADR 0042. See the [core contract](../
         [PostgreSQL regression tests](../../libs/postgresql/DEVELOPMENT.md#type-change-guards) cover classification, guards, fallbacks and static replay.
   - [x] Text, boolean, JSON and enum pairs (TCG-04-3-c).
         [PostgreSQL regression tests](../../libs/postgresql/DEVELOPMENT.md#type-change-guards) cover guarded casts, fallbacks and enum label renames.
+  - [x] Date, time, timestamp and interval pairs (TCG-04-4-b).
+        [PostgreSQL regression tests](../../libs/postgresql/DEVELOPMENT.md#type-change-guards) cover temporal guards, exact fallbacks and replay.
 - [ ] Guards per ADR 0042 for lossy and failing values; the fallback through `USING CASE … END`.
 - [x] The driver allowlist accepts the generated guard statements.
       Integer width changes and integer conversions to and from numeric have guard and fallback coverage on PostgreSQL 18 and in static replay. See the [PostgreSQL development notes](../../libs/postgresql/DEVELOPMENT.md#type-change-guards).

@@ -10,12 +10,13 @@ import { Effect, Result } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
 import {
+  diffStructures,
   mergeMigrationDecisions,
   planDatabaseMigration,
   prepareMigrationDecisions,
   resolveMigrationDecisions,
 } from "@uncutsql/core";
-import type { DatabaseMigration, DatabaseSchema } from "@uncutsql/core";
+import type { DatabaseMigration, DatabaseSchema, TypeChangeLiteral } from "@uncutsql/core";
 
 import {
   columnDefinition,
@@ -705,6 +706,158 @@ test("classification follows numeric modifiers, ranks and generated dependencies
     ).decisions,
     [],
   );
+});
+
+test("temporal type changes classify, generate guards and replay for scalars and arrays", () => {
+  const failure = "type_change_failure";
+  const loss = "type_change_loss";
+  const pairs = [
+    ["date", "timestamp", [failure], /4714-11-24 BC/],
+    ["date", "timestamptz", [failure], /NOT isfinite\(v\)/],
+    ["timestamp", "timestamptz", [failure], /NOT isfinite\(v\)/],
+    ["timestamptz", "timestamp", [failure], /NOT isfinite\(v\)/],
+    ["timestamptz", "date", [failure], /NOT isfinite\(v\)/],
+    ["time", "timetz", [failure], /NOT \(FALSE\)/],
+    ["timestamptz", "time", [failure], /NOT \(FALSE\)/],
+    ["timestamptz", "timetz", [failure], /NOT \(FALSE\)/],
+    ["timestamp", "time", [failure, loss], /CASE WHEN isfinite\(v\) THEN TRUE/],
+    ["timestamp", "date", [loss], /CASE WHEN isfinite\(v\) THEN v::time <> '00:00:00'/],
+    ["timetz", "time", [loss], /CASE WHEN TRUE THEN TRUE/],
+    ["time(3)", "interval(3)", [], /USING v::INTERVAL\(3\)/i],
+    ["time", "interval(3)", [loss], /substr\(interval_send\(.* <> time_send\(v\)/],
+    ["interval", "time", [failure, loss], /CASE WHEN isfinite\(v\) THEN interval_send/],
+    ["interval(3)", "interval(4)", [], /USING v::INTERVAL\(4\)/i],
+    ["interval(3)", "interval", [], /USING v::INTERVAL/i],
+    [
+      "interval",
+      "interval(3)",
+      [failure, loss],
+      /BETWEEN -9223372036854775308 AND 9223372036854775307/,
+    ],
+  ] as const;
+  for (const [source, target, questions, predicate] of [
+    ...pairs,
+    ...["time", "timetz", "timestamp", "timestamptz"].flatMap(
+      (base) =>
+        [
+          [`${base}(3)`, `${base}(4)`, [], /USING v::/],
+          [base, `${base}(3)`, [loss], /CASE WHEN TRUE THEN .* <> v/],
+        ] as const,
+    ),
+  ]) {
+    for (const rank of ["", "[][]"]) {
+      const beforeSql = `CREATE TABLE t (v ${source}${rank});`;
+      const afterSql = `CREATE TABLE t (v ${target}${rank});`;
+      const before = modelOf(beforeSql);
+      const after = modelOf(afterSql);
+      const review = Effect.runSync(prepareMigrationDecisions(before, after, dialect.typeChange));
+      assert.deepEqual(
+        review.decisions.map((item) => "kind" in item && item.kind),
+        questions,
+      );
+      const { diff } = Effect.runSync(
+        resolveMigrationDecisions(
+          before,
+          after,
+          {
+            ...review,
+            decisions: review.decisions.map((item) => ({
+              ...item,
+              resolution:
+                "kind" in item && item.kind === failure
+                  ? { action: "accept_failure" }
+                  : { action: "guard" },
+            })),
+          },
+          dialect.typeChange,
+        ),
+      );
+      const plan = Effect.runSync(lowerMigration(planDatabaseMigration(diff), before, after));
+      assert.deepEqual(plan.warnings, []);
+      const sql = Effect.runSync(encodeMigration(plan));
+      if (!rank) {
+        assert.match(sql, predicate);
+      }
+      for (const kind of [failure, loss]) {
+        assert.equal(
+          sql.includes(`${kind}: public.t.v count=`),
+          questions.some((question) => question === kind),
+        );
+      }
+      const replayed = modelOf(`${beforeSql}\n${sql}`);
+      assert.deepEqual(Effect.runSync(diffStructures(dialect, after, replayed)).changes, []);
+    }
+  }
+});
+
+test("temporal fallbacks require exact ISO input and check reproducible comparisons", () => {
+  const before = modelOf("CREATE TABLE t (v timestamptz)");
+  const validate = (target: string, literal: TypeChangeLiteral) => {
+    const after = modelOf(`CREATE TABLE t (v ${target})`);
+    return dialect.typeChange.validateFallback(
+      {
+        after: { column: after.tables[0]!.columns[0]!, schema: after, table: after.tables[0]! },
+        before: { column: before.tables[0]!.columns[0]!, schema: before, table: before.tables[0]! },
+      },
+      literal,
+    );
+  };
+  for (const [type, value] of [
+    ["date", "2024-02-29"],
+    ["date", "5874897-12-31"],
+    ["date", "-infinity"],
+    ["timestamp(3)", "294276-12-31T23:59:59.999"],
+    ["timestamp", "infinity"],
+    ["timestamptz", "2024-02-29T23:59:59.123456Z"],
+    ["timestamptz(2)", "2024-02-29T23:59:59.12-05:30"],
+    ["time(0)", "24:00:00"],
+    ["time(3)", "00:00:00.001"],
+    ["timetz(1)", "12:30:45.1+15:59"],
+    ["interval(3)", "P1Y2M3DT4H5M6.123S"],
+    ["interval", "PT-0.123456S"],
+    ["interval(3)", "-infinity"],
+    ["interval(3)", "PT2562047788H54.775S"],
+    ["timestamp(3)[]", ["infinity", "2024-02-29T23:59:59.123", null]],
+    ["timestamp(3) CHECK (v NOT IN ('2000-01-01T00:00:00.1234', NULL))", "2000-01-01T00:00:00.123"],
+    ["timestamptz CHECK (v > '2024-01-01T00:00:00')", "2023-01-01T00:00:00Z"],
+  ] as const) {
+    assert.equal(validate(type, value), undefined, `${type}: ${value}`);
+  }
+  for (const [type, value] of [
+    ["date", "2023-02-29"],
+    ["date", "5874898-01-01"],
+    ["date", "today"],
+    ["timestamp", "2000-01-01T00:00:00Z"],
+    ["timestamp(3)", "2000-01-01T00:00:00.1234"],
+    ["timestamp", "294277-01-01T00:00:00"],
+    ["timestamptz", "294276-12-31T23:00:00-01:00"],
+    ["timestamptz", "2000-01-01T00:00:00"],
+    ["time", "24:00:00.000001"],
+    ["time", "12:34:60"],
+    ["time", "infinity"],
+    ["time", 123456],
+    ["timetz", "12:30:45"],
+    ["timetz", "12:30:45+16:00"],
+    ["interval", "1 day"],
+    ["interval", "P1DT"],
+    ["interval(3)", "PT0.1234S"],
+    ["interval", "P2147483648D"],
+    ["interval(4)", "PT2562047788H54.7758S"],
+    ["interval", "PT-2562047788H-54.775809S"],
+    ["interval(2)[]", ["PT1S", 0]],
+  ] as const) {
+    assert.match(validate(type, value)!, /does not fit/, `${type}: ${value}`);
+  }
+  assert.match(validate("date NOT NULL", null)!, /nullable/);
+  assert.match(
+    validate("date CHECK (v BETWEEN '2000-01-01' AND '2000-01-31')", "2000-02-01")!,
+    /CHECK/,
+  );
+  assert.match(
+    validate("timestamptz CHECK (v > '2024-01-01T00:00:00Z')", "2024-01-01T01:00:00+01:00")!,
+    /CHECK/,
+  );
+  assert.match(validate("interval CHECK (v > 'P1M')", "P30D")!, /CHECK/);
 });
 
 test("numeric fallback validation preserves typmods and evaluates CHECK with NULL", () => {
