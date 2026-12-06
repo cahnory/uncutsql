@@ -26,4 +26,34 @@
     "kysely",
     "ovsx"
   ],
+  "ignoreExports": [
+    {
+      "file": "libs/postgresql/src/grammar.ts",
+      "exports": ["*"],
+    },
+    {
+      "file": "libs/postgresql/src/model/extension-changes.ts",
+      "exports": ["*"],
+    },
+    {
+      "file": "libs/postgresql/src/model/alterations.ts",
+      "exports": ["*"],
+    },
+    {
+      "file": "libs/postgresql/src/model/type-changes.ts",
+      "exports": ["*"],
+    },
+    {
+      "file": "libs/postgresql/src/codecs/create-function.ts",
+      "exports": ["*"],
+    },
+    {
+      "file": "libs/postgresql/src/model/functions.ts",
+      "exports": ["*"],
+    },
+    {
+      "file": "libs/postgresql/src/codecs/type-name.ts",
+      "exports": ["*"],
+    },
+  ],
 }

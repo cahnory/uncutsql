@@ -713,4 +713,3 @@ export const rejectedCreateForms: Readonly<Record<string, string>> = Object.free
   procedure: "CREATE PROCEDURE",
 });
 
-export { notYet as functionNotYet };

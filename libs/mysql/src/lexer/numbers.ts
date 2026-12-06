@@ -5,7 +5,7 @@ import type { Codec, Cursor, ParseError } from "@uncutsql/codec";
 
 import { identifierCharacter } from "./characters.ts";
 
-export const digitLeadingNameMessage = "quote identifiers that start with a digit";
+const digitLeadingNameMessage = "quote identifiers that start with a digit";
 export const hexadecimalMessage = "hexadecimal literals (X'…' and 0x…) are not supported";
 export const bitMessage = "bit literals (B'…' and 0b…) are not supported";
 

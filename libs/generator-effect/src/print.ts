@@ -6,7 +6,7 @@ const printer = ts.createPrinter({ newLine: ts.NewLineKind.LineFeed });
 const file = ts.createSourceFile("module.ts", "", ts.ScriptTarget.Latest, false, ts.ScriptKind.TS);
 
 /** Print a node with the compiler's own quoting and escaping rules. */
-export const printNode = (node: ts.Node): string =>
+const printNode = (node: ts.Node): string =>
   printer.printNode(ts.EmitHint.Unspecified, node, file);
 
 /** Print a generated module; statement groups are separated by a blank line. */

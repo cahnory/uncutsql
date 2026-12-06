@@ -85,7 +85,7 @@ const rows = (
 };
 
 /** A `libsql` database behind the minimal connection. */
-export const libsqlConnection = (database: Database.Database): SqliteConnection => ({
+const libsqlConnection = (database: Database.Database): SqliteConnection => ({
   all: (sql, ...parameters) => rows(database, sql, parameters),
   close: () => {
     // `close` leaves the connection open until its statements are collected, with its locks:

@@ -35,7 +35,7 @@ interface TableKeys {
   readonly table: DatabaseTable;
 }
 
-export interface ResolvedTableKeys {
+interface ResolvedTableKeys {
   readonly foreignKeys: readonly SemanticForeignKey[];
   readonly identity: TableIdentity;
   readonly keys: readonly SemanticKey[];

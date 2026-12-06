@@ -55,11 +55,11 @@ export interface DataRules {
 }
 
 /** Whether a written schema name is DuckDB's `temp`. */
-export const isTemporarySchema = (schema: string | undefined): boolean =>
+const isTemporarySchema = (schema: string | undefined): boolean =>
   schema !== undefined && lowercaseAscii(schema) === "temp";
 
 /** A name in `temp`, always quoted. */
-export const quotedName = (names: DuckdbNames, value: string) =>
+const quotedName = (names: DuckdbNames, value: string) =>
   Effect.map(names.columnId.encode(value), (text) => (text.startsWith('"') ? text : `"${text}"`));
 
 /** `[schema.]name`, with the name quoted in `temp`. */

@@ -37,14 +37,14 @@ const writeFailure = (cause: { readonly message: string }) =>
   new PostgresExecutionError({ message: `Cannot write the baseline: ${describeCause(cause)}` });
 
 /** The model `generate` reads from extracted parts. */
-export const partsModel = (parts: readonly ExtractedPart[]) =>
+const partsModel = (parts: readonly ExtractedPart[]) =>
   dialect.parse(parts.map(({ sql }) => sql).join("\n")).pipe(
     Effect.flatMap((statements) => dialect.toDatabaseSchema(statements)),
     Effect.mapError(writeFailure),
   );
 
 /** The script of the first migration of `desired`, as `generate` writes it. */
-export const firstMigration = (desired: DatabaseSchema) => {
+const firstMigration = (desired: DatabaseSchema) => {
   const empty = dialect.emptyDatabaseSchema!;
   return diffDatabases(empty, desired).pipe(
     Effect.flatMap((diff) => lowerMigration(planDatabaseMigration(diff), empty, desired)),
@@ -191,21 +191,21 @@ export const renderBaseline = (
     return `${script}\n`;
   });
 
-export interface TableData {
+interface TableData {
   /** The digest of the rows' text forms in `C` order; null for an empty table. */
   readonly digest: string | null;
   readonly name: string;
   readonly rows: string;
 }
 
-export interface SequenceData {
+interface SequenceData {
   readonly isCalled: boolean;
   readonly lastValue: string;
   /** `schema.table.column` for an identity sequence, whose own name follows the table's history. */
   readonly name: string;
 }
 
-export interface MaterializedViewData {
+interface MaterializedViewData {
   readonly name: string;
   readonly populated: boolean;
 }

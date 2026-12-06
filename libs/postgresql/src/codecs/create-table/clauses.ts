@@ -386,7 +386,7 @@ const decodeReferenceParts = <Columns>(
   });
 
 /** The `REFERENCES` codec, for callers that read the key word first. */
-export const referencesKeyword = references;
+const referencesKeyword = references;
 
 /** Writes `REFERENCES …` after the referenced-column text `columns` ("" when absent). */
 export const encodeReferences = (
@@ -416,7 +416,7 @@ const minus = operator("-");
 const plus = operator("+");
 
 /** A signed integer constant, kept as its text without a leading `+`. */
-export const signedInteger: Codec<string> = make<string>({
+const signedInteger: Codec<string> = make<string>({
   decode: (cursor) =>
     Effect.gen(function* () {
       const state = reader(cursor);

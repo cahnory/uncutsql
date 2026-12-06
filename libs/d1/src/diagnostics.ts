@@ -28,7 +28,7 @@ export class D1PlanError extends Data.TaggedError("D1PlanError")<{
 }
 
 /** D1's limit on the columns of a table (D1-7). */
-export const maxColumns = 100;
+const maxColumns = 100;
 /** D1's limit on the length of one SQL statement, in UTF-8 bytes (D1-7). */
 export const maxStatementBytes = 100_000;
 

@@ -32,7 +32,7 @@ const written = (name: string): string =>
   /^[a-z_][a-z0-9_$]*$/.test(name) ? name : `"${name.replaceAll('"', '""')}"`;
 
 /** A type name as written: qualified unless the schema is `public`. */
-export const extensionTypeText = (schema: string, name: string): string =>
+const extensionTypeText = (schema: string, name: string): string =>
   schema === defaultNamespace ? name : `${written(schema)}.${name}`;
 
 /**
@@ -40,7 +40,7 @@ export const extensionTypeText = (schema: string, name: string): string =>
  * type needs its extension in `public`; qualified, the qualifier must be the extension's schema;
  * and the extension must be declared before the statement.
  */
-export const extensionTypeProblem = (
+const extensionTypeProblem = (
   type: { readonly name: string; readonly schema?: string },
   scope: ExtensionScope,
 ): string | undefined => {

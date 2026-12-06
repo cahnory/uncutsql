@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import type { RemoteFetch } from "../src/remote.ts";
 
-export interface RecordedRequest {
+interface RecordedRequest {
   readonly body: unknown;
   readonly headers: Readonly<Record<string, string>>;
   readonly method: string;

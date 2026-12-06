@@ -32,7 +32,7 @@ export interface FromRules {
  * The tokens of `parts` read in sequence without keeping a value: it matches only when every part
  * does, and a partial match fails uncommitted.
  */
-export const tokensOf = (...parts: readonly Pick<Codec<unknown>, "decode">[]): Codec<void> =>
+const tokensOf = (...parts: readonly Pick<Codec<unknown>, "decode">[]): Codec<void> =>
   make<void>({
     decode: (cursor) =>
       Effect.gen(function* () {

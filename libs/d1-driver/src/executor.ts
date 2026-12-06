@@ -29,11 +29,11 @@ import { parseTarget } from "./target.ts";
 import { localTransport } from "./transport.ts";
 import type { D1Statement, D1StatementResult, D1Transport } from "./transport.ts";
 
-export const historyName = "__uncutsql_migrations";
+const historyName = "__uncutsql_migrations";
 const historyTable = `main."${historyName}"`;
 const historyDdl = `CREATE TABLE ${historyTable} (id INTEGER PRIMARY KEY, sha256 TEXT NOT NULL, dialect TEXT NOT NULL, format_version INTEGER NOT NULL, database_json TEXT NOT NULL, applied_at TEXT NOT NULL)`;
 /** The write batch's scratch table: the tip guard and the foreign-key guard insert into it. */
-export const guardName = "__uncutsql_apply_guard";
+const guardName = "__uncutsql_apply_guard";
 const guardTable = `main."${guardName}"`;
 const tipConstraint = "uncutsql_history_tip_moved";
 const foreignKeyConstraint = "uncutsql_foreign_key_violations";
@@ -301,7 +301,7 @@ const fingerprint = (objects: readonly Row[]) =>
     : null;
 
 /** The message of a failed adoption batch. */
-export const adoptFailure = (cause: string): string => {
+const adoptFailure = (cause: string): string => {
   if (cause.includes(unknownOutcome)) {
     return `The database may have been adopted: ${cause}. Run the checkpoint command to see its history.`;
   }
@@ -363,7 +363,7 @@ export const targetOpener =
       parsed.kind === "local" ? localTransport(parsed) : remoteTransport(parsed, options),
     );
 
-export const openTarget: OpenTarget = targetOpener();
+const openTarget: OpenTarget = targetOpener();
 
 const withTransport = <A, E, R>(
   open: OpenTarget,

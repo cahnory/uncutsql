@@ -13,7 +13,7 @@ import type {
  * grammar assembles must not import this module.
  */
 export const columnDefinition: Codec<ColumnDefinition> = grammar.columnDefinition;
-export const columnWithLabel: Codec<ColumnWithLabel> = columnWithLabelRule({
+const columnWithLabel: Codec<ColumnWithLabel> = columnWithLabelRule({
   constraint: grammar.columnConstraint,
   lexical: grammar.lexical,
 });
@@ -24,5 +24,5 @@ export {
 export type {
   ColumnDefinition,
   ColumnDefinitionRules,
-  ColumnWithLabel,
+  
 } from "./column-definition/column-definition-rule.ts";

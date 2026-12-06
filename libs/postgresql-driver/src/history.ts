@@ -20,7 +20,7 @@ export interface HistorySession {
   ) => Promise<{ readonly rows: readonly Record<string, unknown>[] }>;
 }
 
-export const historyName = `${historySchema}."${historyTable}"`;
+const historyName = `${historySchema}."${historyTable}"`;
 
 const historyDdl = `CREATE TABLE ${historyName} (
   id integer CONSTRAINT "${historyTable}_pkey" PRIMARY KEY CHECK (id > 0),
@@ -53,7 +53,7 @@ export const emptySchema: DatabaseSchema = {
 };
 
 /** The catalog fingerprint of an empty database. */
-export const emptyFingerprint: CatalogFingerprint = {
+const emptyFingerprint: CatalogFingerprint = {
   columns: [],
   comments: [],
   constraints: [],
@@ -344,7 +344,7 @@ export const recordMigration = (
 // The progress table of ADR 0030 Decision 5: created in the transaction of the first migration
 // that has steps, then kept, empty. It holds at most one row: an unfinished migration.
 
-export const progressName = `${historySchema}."${progressTable}"`;
+const progressName = `${historySchema}."${progressTable}"`;
 
 const progressDdl = `CREATE TABLE ${progressName} (
   id integer CONSTRAINT "${progressTable}_pkey" PRIMARY KEY CHECK (id > 0),

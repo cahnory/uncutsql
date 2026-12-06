@@ -229,15 +229,15 @@ export const copyTypeNameMembers = (members: MysqlTypeNameMembers): MysqlTypeNam
 
 const defaultTypeNameMembers = copyTypeNameMembers(mysqlTypeNameMembers());
 
-export const displayWidthMessage = (name: string): string =>
+const displayWidthMessage = (name: string): string =>
   `integer display widths are deprecated: write ${name.toUpperCase()} without (n)`;
-export const zerofillMessage = "ZEROFILL is deprecated: format numbers in queries";
-export const unsignedMessage = (name: string): string =>
+const zerofillMessage = "ZEROFILL is deprecated: format numbers in queries";
+const unsignedMessage = (name: string): string =>
   `UNSIGNED is deprecated on ${name.toUpperCase()}: use a CHECK constraint`;
-export const floatScaleMessage = (name: string): string =>
+const floatScaleMessage = (name: string): string =>
   `${name.toUpperCase()}(M,D) is deprecated: write ${name.toUpperCase()}, or DECIMAL(M,D)`;
-export const yearWidthMessage = "year(4) display width is deprecated: write YEAR";
-export const sizedLobMessage = (name: string): string =>
+const yearWidthMessage = "year(4) display width is deprecated: write YEAR";
+const sizedLobMessage = (name: string): string =>
   `${name}(n) picks a type by size: write TINY${name.toUpperCase()}, ${name.toUpperCase()}, MEDIUM${name.toUpperCase()} or LONG${name.toUpperCase()}`;
 
 interface Collation {

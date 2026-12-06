@@ -12,7 +12,7 @@ import { fromDataType, toDataType } from "../model/data-type.ts";
 import type { DataType } from "../model/data-type.ts";
 
 /** A diagnostic without its subject. The caller attaches the column subject. */
-export type ColumnTypeDiagnostic = Omit<SemanticDiagnostic, "subjects">;
+type ColumnTypeDiagnostic = Omit<SemanticDiagnostic, "subjects">;
 
 export interface ColumnTypeResolution {
   readonly diagnostics: readonly ColumnTypeDiagnostic[];
@@ -168,7 +168,7 @@ const time: MappingOf = () => ({
  * domain are dropped, except `precision` and `scale` of `decimal`. `satisfies` makes a name added
  * to `typeNames` fail to compile until it is mapped.
  */
-export const columnTypeMappings = {
+const columnTypeMappings = {
   bigint: integers(bigint, bigintUnsigned),
   binary: fixed(binary),
   blob: fixed(binary),

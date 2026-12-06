@@ -13,7 +13,7 @@ import type { DatabaseDiff, DatabaseSchema, Dialect, DiffDiagnostic } from "@unc
 import { schemaDigest } from "./lock.ts";
 import { unavailableDown } from "./migration-pair.ts";
 
-export interface Comparison {
+interface Comparison {
   readonly after: DatabaseSchema;
   readonly before: DatabaseSchema;
   readonly diff: DatabaseDiff;

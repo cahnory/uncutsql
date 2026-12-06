@@ -41,7 +41,7 @@ const bareIdentifier = (
  * Always emit double quotes, including for bare identifiers accepted during parsing.
  * Both Sets must hold uppercase words and must not change afterward.
  */
-export const identifierAllowing = (
+const identifierAllowing = (
   reserved: ReadonlySet<string>,
   allowed?: ReadonlySet<string>,
 ): Codec<string> =>

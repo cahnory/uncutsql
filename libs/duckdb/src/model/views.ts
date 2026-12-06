@@ -117,7 +117,7 @@ const orderModel = (term: OrderTerm): SchemaValue =>
   });
 
 /** The semantic value of a query (see above). Folding is idempotent. */
-export const queryModel = (query: Query): SchemaValue =>
+const queryModel = (query: Query): SchemaValue =>
   record({
     _tag: query._tag,
     body: bodyModel(query.body),

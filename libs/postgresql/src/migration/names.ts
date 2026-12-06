@@ -122,7 +122,7 @@ export const checkName = (table: string, expression: unknown): string => {
   return makeObjectName(table, columns.length === 1 ? columns[0] : undefined, "check");
 };
 
-export type ConstraintNameKind = "Check" | "ForeignKey" | "NotNull" | "PrimaryKey" | "Unique";
+type ConstraintNameKind = "Check" | "ForeignKey" | "NotNull" | "PrimaryKey" | "Unique";
 
 /** The name a constraint has in the catalog: the model's own, or the derived one. */
 export interface ResolvedConstraintName {

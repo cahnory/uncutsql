@@ -148,12 +148,12 @@ export interface OrderingTerm<Self = Expression> {
   readonly nulls?: "FIRST" | "LAST";
 }
 
-export interface SpecialBoundary {
+interface SpecialBoundary {
   readonly _tag: "SpecialBoundary";
   readonly value: "UNBOUNDED PRECEDING" | "UNBOUNDED FOLLOWING" | "CURRENT ROW";
 }
 
-export interface OffsetBoundary<Self = Expression> {
+interface OffsetBoundary<Self = Expression> {
   readonly _tag: "OffsetBoundary";
   readonly direction: "PRECEDING" | "FOLLOWING";
   readonly value: Self;
@@ -177,7 +177,7 @@ export interface WindowDefinition<Self = Expression> {
   readonly partitionBy?: readonly Self[];
 }
 
-export interface NamedWindow {
+interface NamedWindow {
   readonly _tag: "NamedWindow";
   readonly name: string;
 }

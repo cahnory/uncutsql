@@ -7,7 +7,7 @@ import type { SqliteConnection } from "@uncutsql/sqlite-driver";
 import { skipSqliteTrivia } from "@uncutsql/sqlite/tokens";
 
 /** A token of a statement: a bare word, a quoted name (`"`, `` ` ``, `[`), a string or a character. */
-export interface ScriptToken {
+interface ScriptToken {
   readonly kind: "word" | "name" | "string" | "other";
   /** Words and names unquoted; strings and characters as written. */
   readonly value: string;

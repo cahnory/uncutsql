@@ -14,6 +14,5 @@ export const triggerAction: Codec<TriggerAction> = triggerActionRule({
   lexical: grammar.lexical,
   select: grammar.queries.result,
 });
-export { triggerActionRule } from "./create-trigger/trigger-action-rule.ts";
-export type { TriggerRules } from "./create-trigger/trigger-action-rule.ts";
+;
 export type { TriggerAction } from "./create-trigger/create-trigger-rule.ts";

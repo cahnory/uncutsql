@@ -141,7 +141,7 @@ export const migrationFiles = <Ast, Plan>(
 const run = <A>(effect: Effect.Effect<A, Error>): Promise<A> => Effect.runPromise(effect);
 
 /** Up, teardown and re-apply on `target`, then rollback when the executor has it. */
-export const checkMigrations = async <Ast, Plan, E extends Error>(
+const checkMigrations = async <Ast, Plan, E extends Error>(
   subject: MigrationUnderTest<Ast, Plan, E>,
   fixture: SchemaFixture,
   target: string,

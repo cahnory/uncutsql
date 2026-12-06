@@ -48,8 +48,7 @@ import {
 import { MigrationPlanError } from "./plan.ts";
 import type { MigrationDiagnostic } from "./plan.ts";
 
-export { MigrationPlanError } from "./plan.ts";
-export type { MigrationDiagnostic } from "./plan.ts";
+;
 
 type Properties = { [key: string]: SchemaValue };
 

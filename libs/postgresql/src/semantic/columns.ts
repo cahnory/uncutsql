@@ -40,7 +40,7 @@ export const nonNullDefaultFunctions: readonly string[] = Object.freeze([
  * `uuid-ossp` generators and constants and pgcrypto's `gen_random_uuid`. Closed, like the list
  * above.
  */
-export const nonNullExtensionDefaultFunctions: readonly string[] = Object.freeze([
+const nonNullExtensionDefaultFunctions: readonly string[] = Object.freeze([
   "gen_random_uuid",
   "uuid_generate_v1",
   "uuid_generate_v1mc",

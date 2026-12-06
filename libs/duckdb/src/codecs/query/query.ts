@@ -28,7 +28,7 @@ export interface QueryRules {
 }
 
 /** Builds one ORDER BY term: `expr [ASC | DESC] [NULLS FIRST | NULLS LAST]`. */
-export const orderTermRule = (
+const orderTermRule = (
   expression: Codec<Expression>,
   { rejectAt }: DdlSyntax,
 ): Codec<OrderTerm> => {

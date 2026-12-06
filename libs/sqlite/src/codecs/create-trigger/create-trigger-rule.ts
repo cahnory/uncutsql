@@ -23,7 +23,7 @@ import type { TriggerAction } from "./trigger-action-rule.ts";
 export type { TriggerAction } from "./trigger-action-rule.ts";
 
 /** The event that fires a trigger. */
-export type TriggerEvent =
+type TriggerEvent =
   | { readonly _tag: "INSERT" }
   | { readonly _tag: "DELETE" }
   | { readonly _tag: "UPDATE"; readonly columns: readonly string[] | undefined };

@@ -80,7 +80,7 @@ export const casts: readonly (readonly [DataTypeName, DataTypeName, CastContext]
 const castKeys = new Set(casts.map(([source, target]) => `${source}→${target}`));
 
 /** Whether PostgreSQL 18 has an implicit or assignment cast from `source` to `target`. */
-export const hasAssignmentCast = (source: DataTypeName, target: DataTypeName): boolean =>
+const hasAssignmentCast = (source: DataTypeName, target: DataTypeName): boolean =>
   castKeys.has(`${source}→${target}`);
 
 /**
@@ -100,7 +100,7 @@ export const castable = (before: DataType, after: DataType): boolean =>
  * only with the same schema and name: the table above has no extension casts, so a change between
  * an extension type and another type is refused (ADR 0026 Decision 3).
  */
-export const sameBase = (before: DataType, after: DataType): boolean =>
+const sameBase = (before: DataType, after: DataType): boolean =>
   before.name === after.name && before.schema === after.schema;
 
 /** Whether the change involves an extension type. */

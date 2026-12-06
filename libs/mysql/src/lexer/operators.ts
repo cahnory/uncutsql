@@ -4,7 +4,7 @@ import { make, parseError, read } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
 /** The operators of the subset (ADR 0009 Decision 4). */
-export const operators: readonly string[] = Object.freeze([
+const operators: readonly string[] = Object.freeze([
   "<=>",
   "<=",
   ">=",
@@ -21,7 +21,7 @@ export const operators: readonly string[] = Object.freeze([
 ]);
 
 /** Operators that MySQL reads but the subset rejects, each with the message of its committed error. */
-export const rejectedOperators: ReadonlyMap<string, string> = new Map([
+const rejectedOperators: ReadonlyMap<string, string> = new Map([
   ["||", "logical OR (||) is not supported: use OR, or CONCAT for strings"],
   ["&&", "logical AND (&&) is not supported: use AND"],
   ["!", "logical NOT (!) is not supported: use NOT"],
@@ -40,7 +40,7 @@ export const rejectedOperators: ReadonlyMap<string, string> = new Map([
 const tokens = [...operators, ...rejectedOperators.keys()].sort((a, b) => b.length - a.length);
 
 /** The operator token at `offset`, in scope or rejected, by longest match; `undefined` if none. */
-export const scanOperator = (source: string, offset: number): string | undefined =>
+const scanOperator = (source: string, offset: number): string | undefined =>
   tokens.find((token) => source.startsWith(token, offset));
 
 /** The message of a rejected operator at `offset`, or `undefined`. */

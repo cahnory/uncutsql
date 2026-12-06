@@ -31,7 +31,7 @@ import { valuesQuery } from "./values-query.ts";
 import { withClause } from "./with-clause.ts";
 
 /** What a query contains besides expressions. */
-export interface QueryParts<Self> {
+interface QueryParts<Self> {
   /** The query of each common table expression, in the `"cte"` context. */
   readonly cte: Codec<Query<Self>>;
   /** The SELECT core, built for the context of this query. */
@@ -44,7 +44,7 @@ export interface QueryParts<Self> {
  * reading or writing a nested query builds nothing. Common table expression
  * names are read from `lexical`.
  */
-export const queryRule = <Self>(
+const queryRule = <Self>(
   expression: Codec<Self>,
   { cte, select }: QueryParts<Self>,
   lexical: SqliteLexical,

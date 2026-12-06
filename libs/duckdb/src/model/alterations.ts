@@ -24,7 +24,7 @@ import { tableModel } from "./tables.ts";
  */
 
 /** Why an action cannot apply. */
-export interface Refusal {
+interface Refusal {
   readonly code: string;
   readonly column?: string;
   readonly message: string;

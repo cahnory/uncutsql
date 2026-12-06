@@ -6,12 +6,12 @@ import type { Codec, Cursor, ParseError } from "@uncutsql/codec";
 import { isDigit } from "./characters.ts";
 import { skipPostgresTrivia } from "./trivia.ts";
 
-export const dollarQuoteMessage =
+const dollarQuoteMessage =
   "dollar-quoted strings outside function bodies are not supported yet";
-export const parameterMessage = "positional parameters ($n) are not supported";
-export const unicodeEscapeMessage = "Unicode escape literals (U&) are not supported";
-export const bitStringMessage = "bit-string constants (B'' and X'') are not supported";
-export const adjacentStringMessage = "adjacent string literals are not supported";
+const parameterMessage = "positional parameters ($n) are not supported";
+const unicodeEscapeMessage = "Unicode escape literals (U&) are not supported";
+const bitStringMessage = "bit-string constants (B'' and X'') are not supported";
+const adjacentStringMessage = "adjacent string literals are not supported";
 
 /**
  * The reason a token starting at `offset` is out of scope, or `undefined`. Every lexeme checks

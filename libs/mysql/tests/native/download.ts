@@ -296,7 +296,7 @@ export const pinnedVersion = "8.4.13.1";
  */
 export const serverVersion = "8.4.13";
 
-export const archiveBaseUrl = "https://cdn.mysql.com/Downloads/MySQL-8.4/";
+const archiveBaseUrl = "https://cdn.mysql.com/Downloads/MySQL-8.4/";
 
 /**
  * The pinned archive of each `${process.platform}-${process.arch}`. Each SHA-256 is computed from
@@ -319,7 +319,7 @@ export const pinnedArchives: Readonly<Record<string, PinnedArchive>> = {
 };
 
 /** The remedy shared by every downloader and server failure. */
-export const remedy = [
+const remedy = [
   "Remedy: the first native run downloads the pinned MySQL archive from cdn.mysql.com and needs",
   "network access. Without it, or on a platform without a pinned archive, set",
   `UNCUTSQL_MYSQL_URL=mysql://user[:password]@host[:port] to a MySQL ${pinnedVersion} server dedicated`,
@@ -363,4 +363,4 @@ export const mysql: Distribution = {
   version: pinnedVersion,
 };
 
-export const { cacheDirectory, cacheRoot, ensureServer } = downloader(mysql);
+export const { cacheDirectory, ensureServer } = downloader(mysql);

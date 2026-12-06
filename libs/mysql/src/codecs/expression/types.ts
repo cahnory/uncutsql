@@ -8,7 +8,7 @@ import type { BinaryOperator, LogicalOperator } from "./precedence.ts";
  */
 
 /** Anything with a tag: what the expression factory dispatches on. */
-export interface ExpressionNode {
+interface ExpressionNode {
   readonly _tag: string;
 }
 

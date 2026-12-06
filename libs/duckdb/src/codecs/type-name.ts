@@ -106,14 +106,14 @@ export type TypeName =
   | StructType
   | UnionType;
 
-export const varcharLengthMessage =
+const varcharLengthMessage =
   "DuckDB ignores VARCHAR lengths; use CHECK (length(column) <= n)";
-export const decimalMissingScaleMessage = "DECIMAL(p,) is not supported: write the scale";
-export const listCallMessage = (name: string): string => `${name}(T) is not supported: write T[]`;
-export const emptyStructMessage = "the empty STRUCT is not supported";
-export const unsupportedTypeMessage = (name: string): string => `${name} is not supported`;
-export const unknownTypeMessage = (name: string): string => `unknown type ${name}`;
-export const duplicateFieldMessage = (kind: "STRUCT" | "UNION", name: string): string =>
+const decimalMissingScaleMessage = "DECIMAL(p,) is not supported: write the scale";
+const listCallMessage = (name: string): string => `${name}(T) is not supported: write T[]`;
+const emptyStructMessage = "the empty STRUCT is not supported";
+const unsupportedTypeMessage = (name: string): string => `${name} is not supported`;
+const unknownTypeMessage = (name: string): string => `unknown type ${name}`;
+const duplicateFieldMessage = (kind: "STRUCT" | "UNION", name: string): string =>
   `duplicate ${kind} ${kind === "STRUCT" ? "field" : "tag"} name "${name}" (names compare case-insensitively)`;
 
 const maxDecimalWidth = 38;

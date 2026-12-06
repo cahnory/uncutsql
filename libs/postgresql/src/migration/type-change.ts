@@ -590,7 +590,7 @@ export const typeConversion = ({
   };
 };
 
-export interface TypeChangeGuard {
+interface TypeChangeGuard {
   readonly kind: "type_change_failure" | "type_change_loss";
   readonly predicate: Predicate;
 }

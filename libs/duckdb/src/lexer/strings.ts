@@ -6,14 +6,14 @@ import type { Codec, Cursor, ParseError } from "@uncutsql/codec";
 import { isBareIdentifierPart, isBareIdentifierStart } from "./characters.ts";
 import { skipDuckdbTrivia } from "./trivia.ts";
 
-export const escapeStringMessage = "escape strings are not supported";
-export const dollarQuoteMessage = "dollar-quoted strings are not supported";
-export const bitStringMessage = "bit-string literals (B'…') are not supported";
-export const hexStringMessage = "hexadecimal string literals (X'…') are not supported";
-export const concatenationMessage = "implicit string concatenation is not supported";
+const escapeStringMessage = "escape strings are not supported";
+const dollarQuoteMessage = "dollar-quoted strings are not supported";
+const bitStringMessage = "bit-string literals (B'…') are not supported";
+const hexStringMessage = "hexadecimal string literals (X'…') are not supported";
+const concatenationMessage = "implicit string concatenation is not supported";
 
 /** Whether a dollar quote (`$$` or `$tag$`) opens at `offset`. */
-export const opensDollarQuote = (source: string, offset: number): boolean => {
+const opensDollarQuote = (source: string, offset: number): boolean => {
   if (source[offset] !== "$") {
     return false;
   }
@@ -56,7 +56,7 @@ const fail = (cursor: Cursor, offset: number, expected: string): Effect.Effect<n
   Effect.fail(parseError({ ...cursor, offset }, expected, true));
 
 /** Writes `'…'` with doubled quotes. A NUL cannot be written. */
-export const encodeString = (value: string): Effect.Effect<string, EncodeError> =>
+const encodeString = (value: string): Effect.Effect<string, EncodeError> =>
   value.includes("\0")
     ? Effect.fail(new EncodeError({ message: "A string literal cannot contain NUL" }))
     : Effect.succeed(`'${value.replaceAll("'", "''")}'`);

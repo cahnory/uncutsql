@@ -58,7 +58,7 @@ export const isEnumDataType = (type: object): type is EnumDataType =>
   (type as { readonly kind?: unknown }).kind === "enum";
 
 /** Whether `type` is provided by an extension. */
-export const isExtensionDataType = (type: DataType): type is ExtensionDataType =>
+const isExtensionDataType = (type: DataType): type is ExtensionDataType =>
   type.schema !== undefined && !isEnumDataType(type);
 
 /**

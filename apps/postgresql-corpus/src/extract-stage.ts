@@ -28,7 +28,7 @@ import {
 
 import type { ExtractCheck } from "./manifest.ts";
 
-export type ExtractStep = "completeness" | "extract" | "fixed point" | "replay" | "round trip";
+type ExtractStep = "completeness" | "extract" | "fixed point" | "replay" | "round trip";
 
 /** What happened when a loaded database was extracted. */
 export type ExtractOutcome =

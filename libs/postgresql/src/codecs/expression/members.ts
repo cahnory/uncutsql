@@ -29,7 +29,7 @@ export interface ExpressionMember<Node, Decoded = Node> {
 }
 
 /** One application of an infix continuation, found after a left operand. */
-export interface InfixStep<Self> {
+interface InfixStep<Self> {
   /** The operator's precedence: the step applies only when it is at least the position's. */
   readonly binding: number;
   /** Where the operator starts, after trivia. */

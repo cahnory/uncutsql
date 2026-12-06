@@ -7,9 +7,9 @@ import { keyword } from "../../operators/keyword.ts";
 import type { InfixForm } from "./members.ts";
 import type { ExpressionAt, PatternExpression } from "./types.ts";
 
-export const patternPrecedence = 40;
+const patternPrecedence = 40;
 const escapePrecedence = 55;
-export const patternOperator = keywordChoice([
+const patternOperator = keywordChoice([
   "NOT LIKE",
   "LIKE",
   "NOT GLOB",

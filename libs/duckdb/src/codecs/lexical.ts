@@ -22,7 +22,7 @@ import { trivia } from "../lexer/trivia.ts";
  * dollar quotes, `$` and non-ASCII characters outside quotes, `E'…'`, `B'…'`, `X'…'` and the
  * rejected operators.
  */
-export const unsupportedTokenStart = (source: string, offset: number): string | undefined =>
+const unsupportedTokenStart = (source: string, offset: number): string | undefined =>
   unsupportedOperatorStart(source, offset) ??
   unsupportedStringStart(source, offset) ??
   unquotedNameProblem(source[offset]);

@@ -8,13 +8,13 @@ import { bitMessage, hexadecimalMessage } from "./numbers.ts";
 import { rejectedOperatorAt } from "./operators.ts";
 import { skipMysqlTrivia } from "./trivia.ts";
 
-export const ansiQuotesMessage =
+const ansiQuotesMessage =
   "double-quoted text is a string or an identifier depending on the server's sql_mode (ANSI_QUOTES); write '…' or `…`";
-export const variableMessage = "user (@) and system (@@) variables are not supported";
-export const nationalStringMessage = "national string literals (N'…') are not supported";
-export const introducerMessage = "charset introducers (_charset'…') are not supported";
-export const adjacentStringMessage = "adjacent string literals are not supported";
-export const dollarNameMessage =
+const variableMessage = "user (@) and system (@@) variables are not supported";
+const nationalStringMessage = "national string literals (N'…') are not supported";
+const introducerMessage = "charset introducers (_charset'…') are not supported";
+const adjacentStringMessage = "adjacent string literals are not supported";
+const dollarNameMessage =
   "names that start with $ are not supported unquoted in the subset: quote them";
 export const supplementaryCharacterMessage =
   "characters outside the Basic Multilingual Plane are not allowed in names";

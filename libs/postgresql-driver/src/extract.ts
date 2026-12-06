@@ -178,7 +178,7 @@ const entriesOf = (
  * Checks that `parts` read back as `expected`, the inspected model without the omitted units,
  * whose definitions are presence only, and as `externals`.
  */
-export const checkReadBack = (
+const checkReadBack = (
   parts: readonly SchemaPart[],
   expected: DatabaseSchema,
   externals: DatabaseExternals,

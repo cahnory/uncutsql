@@ -437,16 +437,16 @@ export const alterSequence: Codec<AlterSequence> = grammar.alterSequence;
 export const alterTable: Codec<AlterTable> = grammar.alterTable;
 
 /** `DROP TABLE` of the default grammar. */
-export const dropTable: Codec<DropTable> = grammar.dropTable;
+const dropTable: Codec<DropTable> = grammar.dropTable;
 
 /** `DROP INDEX` of the default grammar. */
-export const dropIndex: Codec<DropIndex> = grammar.dropIndex;
+const dropIndex: Codec<DropIndex> = grammar.dropIndex;
 
 /** `DROP TRIGGER` of the default grammar. */
-export const dropTrigger: Codec<DropTrigger> = grammar.dropTrigger;
+const dropTrigger: Codec<DropTrigger> = grammar.dropTrigger;
 
 /** `DROP [MATERIALIZED] VIEW` of the default grammar. */
-export const dropView: Codec<DropView> = grammar.dropView;
+const dropView: Codec<DropView> = grammar.dropView;
 
 /** `DROP SEQUENCE` of the default grammar. */
 export const dropSequence: Codec<DropSequence> = grammar.dropSequence;

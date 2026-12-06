@@ -5,9 +5,9 @@ import type { Codec } from "@uncutsql/codec";
 
 import { isDigit, isWordCharacter } from "./characters.ts";
 
-export const digitSeparatorMessage = "digit separators (1_000) are not supported";
-export const radixIntegerMessage = "hexadecimal and binary integers (0x…, 0b…) are not supported";
-export const trailingWordMessage = "a separator after the number";
+const digitSeparatorMessage = "digit separators (1_000) are not supported";
+const radixIntegerMessage = "hexadecimal and binary integers (0x…, 0b…) are not supported";
+const trailingWordMessage = "a separator after the number";
 
 const numberPattern = /^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 

@@ -28,7 +28,7 @@ import { splitStatements, utf8Length } from "./statements.ts";
  * D1 runs each migration as one batch, which is its transaction (D1-1): no envelope, `main`
  * scratch tables, plain `INSERT` guards, and referencing tables rebuilt with a rebuilt table.
  */
-export const d1LoweringProfile: SqliteLoweringProfile = {
+const d1LoweringProfile: SqliteLoweringProfile = {
   abortStatement: "INSERT",
   envelope: "none",
   referencedRebuild: "closure",

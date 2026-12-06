@@ -163,7 +163,7 @@ export const collectExtensions = (statements: readonly SplitStatement[]): string
   unique(statements.flatMap((statement) => statementExtension(statement.text) ?? []));
 
 /** What happened when an entry was loaded. */
-export type LoadOutcome =
+type LoadOutcome =
   | { readonly kind: "loaded"; readonly metaCommands: number; readonly statements: number }
   | { readonly extensions: readonly string[]; readonly kind: "missing-extensions" }
   | { readonly kind: "failed"; readonly location: string; readonly message: string };
@@ -212,7 +212,7 @@ const using = async <A>(config: pg.ClientConfig, body: (client: pg.Client) => Pr
 };
 
 /** The `server_version` of the cluster, for example `18.7`. */
-export const serverVersion = (cluster: Cluster): Promise<string> =>
+const serverVersion = (cluster: Cluster): Promise<string> =>
   using(
     cluster.connection(cluster.adminDatabase),
     async (client) =>
@@ -246,7 +246,7 @@ const withFreshDatabase = async <A>(
  * untouched. Missing extensions stop the load before any statement runs. A loaded database is
  * passed to `extract` before it is dropped, while the roles still exist.
  */
-export const loadEntry = async (
+const loadEntry = async (
   cluster: Cluster,
   loaded: LoadedEntry,
   extract?: (admin: pg.Client, database: string) => Promise<void>,

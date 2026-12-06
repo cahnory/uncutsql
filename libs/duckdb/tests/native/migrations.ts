@@ -50,7 +50,7 @@ export const scriptStatements = (sql: string): readonly string[] =>
     .filter((statement) => statement !== "");
 
 /** Runs a migration script statement by statement, inside its own transaction. */
-export const runScript = async (connection: DuckDBConnection, sql: string): Promise<void> => {
+const runScript = async (connection: DuckDBConnection, sql: string): Promise<void> => {
   const statements = scriptStatements(sql);
   if (statements.length) {
     assert.equal(statements[0], "BEGIN", sql);
@@ -113,7 +113,7 @@ const user = "database_name = current_database()";
  * The canonical model of the connected database, read from `duckdb_*()` into the shape of
  * `canonicalDatabaseSchema` (ADR 0014 Decision 7). Types go through `liveDataType`.
  */
-export const liveCanonicalModel = async (connection: DuckDBConnection): Promise<DatabaseSchema> => {
+const liveCanonicalModel = async (connection: DuckDBConnection): Promise<DatabaseSchema> => {
   const schemas = await rows(
     connection,
     `SELECT schema_name FROM duckdb_schemas() WHERE ${user} AND NOT internal`,

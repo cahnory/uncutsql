@@ -16,7 +16,7 @@ import type { LoweringRules } from "./profile.ts";
  */
 
 /** The first line of every nonempty MySQL script; a lowering profile gives its own. */
-export const scriptHeader = mysqlScriptHeader;
+const scriptHeader = mysqlScriptHeader;
 
 const name = (value: string) => grammar.identifier.encode(value);
 

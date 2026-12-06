@@ -96,7 +96,7 @@ export const arrayExpression = <Self>(element: Codec<Self>): Codec<ArrayExpressi
  * The ARRAY member: a primary form, and a constant when every element is one,
  * so DEFAULT writes it in parentheses.
  */
-export const arrayMember = <Self extends ExpressionNode>(
+const arrayMember = <Self extends ExpressionNode>(
   element: Codec<Self>,
   constancy: (value: Self) => Constancy,
 ): ExpressionMember<ArrayExpression<Self>> =>
@@ -136,7 +136,7 @@ export const miniExpressions: PrimaryExpressionsOverride<MiniExpression> = (
  * Reserves ARRAY: a bare `array` names nothing in the mini-dialect, so every
  * name position rejects it, and a quoted `"array"` still reads.
  */
-export const miniLexicon: LexiconOverride = (base) => ({
+const miniLexicon: LexiconOverride = (base) => ({
   ...base,
   reservedWords: new Set([...base.reservedWords, "ARRAY"]),
 });

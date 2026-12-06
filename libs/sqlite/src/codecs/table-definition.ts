@@ -8,7 +8,7 @@ import type { TableDefinition } from "./table-definition/table-definition-rule.t
  * rule itself is `tableDefinitionRule`. Rules that the grammar assembles must
  * not import this module.
  */
-export const tableDefinition: Codec<TableDefinition> = grammar.tableDefinition;
+const tableDefinition: Codec<TableDefinition> = grammar.tableDefinition;
 export { tableDefinitionRule } from "./table-definition/table-definition-rule.ts";
 export type {
   TableDefinition,

@@ -15,7 +15,7 @@ import { isEnumDataType } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
 
 /** The enum a literal resolves to. */
-export interface EnumName {
+interface EnumName {
   readonly name: string;
   readonly schema: string;
 }
