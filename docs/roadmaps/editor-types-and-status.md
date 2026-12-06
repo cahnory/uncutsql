@@ -65,11 +65,7 @@ flowchart TD
 - [x] Confirm that D1's dialect parses with the same codec as the SQLite language service it re-exports (`libs/d1/src/index.ts`), or record in ADR 0043 how D1 gets a matching `ast`.
 - [x] Mark both ADRs Accepted.
 
-Decision recorded: libSQL, which has no language service, is outside editor mapping and the `ast` conformance test (ADR 0043, Decision 3a).
-
-Decision recorded: the Project item could not both open the configuration and run _Select Version_ (one command per item); a fourth Version item runs _Select Version_ ([ADR 0044, Decision 3](../adr/0044-editor-project-status.md#decision-3--four-items)).
-
-Verification is recorded in [ADR 0043](../adr/0043-mapper-types-in-the-editor.md#decision-3a--the-analysis-carries-the-dialects-parse-result) and [ADR 0044](../adr/0044-editor-project-status.md#decision-2--items-appear-for-schema-documents-only).
+Outcome: libSQL (no language service) is outside editor mapping and the `ast` conformance test ([ADR 0043, Decision 3a](../adr/0043-mapper-types-in-the-editor.md#decision-3a--the-analysis-carries-the-dialects-parse-result)); a fourth Version item runs _Select Version_ ([ADR 0044, Decision 3](../adr/0044-editor-project-status.md#decision-3--four-items)); checks recorded in [ADR 0044](../adr/0044-editor-project-status.md#decision-2--items-appear-for-schema-documents-only).
 
 **Acceptance:** both ADRs are marked Accepted, cite current code, and record the two checks above.
 
