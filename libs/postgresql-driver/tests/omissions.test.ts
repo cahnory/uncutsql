@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { formatExtractOmissions } from "@uncutsql/core";
+import { formatExtractOmissions, sortExtractOmissions } from "@uncutsql/core";
 
 import type { Refusal } from "../src/inspect.ts";
-import { dependentUnits, omissionOfRefusal, sortOmissions } from "../src/omissions.ts";
+import { dependentUnits, omissionOfRefusal } from "../src/omissions.ts";
 
 const refusal = (name: string, unit?: string, more: Partial<Refusal> = {}): Refusal => ({
   category: "unsupported",
@@ -56,7 +56,7 @@ test("the detail of two nearest omissions is the first by name", () => {
 });
 
 test("omissions are ordered by category, then by name in code-point order", () => {
-  const omitted = sortOmissions([
+  const omitted = sortExtractOmissions([
     { category: "dependent", kind: "table", name: "public.a" },
     omissionOfRefusal(
       refusal("public.a", undefined, { category: "unmanaged", kind: "row-level security" }),

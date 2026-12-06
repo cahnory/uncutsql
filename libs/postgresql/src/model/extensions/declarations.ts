@@ -4,11 +4,11 @@ import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
 import type { DatabaseExtension, DatabaseSchema } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
 import type { CreateExtension } from "../../codecs/create-extension.ts";
 import type { DeclareExternalExtension } from "../../codecs/declare-external.ts";
 import type { Statement } from "../../codecs/schema.ts";
-import { isRecord } from "../../records.ts";
 import { defaultNamespace, maxNameBytes, nameTooLong } from "../identity.ts";
 import { extensionByName, extensionCatalog } from "./catalog.ts";
 import type { ExtensionEntry } from "./entry.ts";

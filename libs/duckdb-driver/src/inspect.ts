@@ -7,6 +7,7 @@ import { Effect } from "effect";
 
 import { tableKey } from "@uncutsql/core";
 import type { Constraint, DatabaseIndex, DatabaseSchema, DatabaseTable } from "@uncutsql/core";
+import { compareCodeUnits } from "@uncutsql/core/utils";
 import { liveDataType } from "@uncutsql/duckdb";
 
 import { current, notHistory, readRows } from "./catalog.ts";
@@ -16,8 +17,6 @@ type Row = Readonly<Record<string, unknown>>;
 
 /** DuckDB's key of a name: ASCII letters folded to lower case (ADR 0013 Decision 1). */
 const foldKey = (name: string): string => name.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
-
-const byText = (left: string, right: string): number => (left < right ? -1 : left > right ? 1 : 0);
 
 const unsupported = (kind: string, name: string, detail?: string) =>
   new DuckdbExecutionError({
@@ -116,7 +115,7 @@ export const inspectDatabase = (
         const name = String(row["schema_name"]);
         return { identity: { name: foldKey(name) }, name, options: {} };
       }),
-    ].toSorted((left, right) => byText(left.identity.name, right.identity.name));
+    ].toSorted((left, right) => compareCodeUnits(left.identity.name, right.identity.name));
 
     const keyOf = (row: Row) =>
       tableKey({
@@ -193,7 +192,7 @@ export const inspectDatabase = (
       const properties: Constraint["properties"] =
         kind === "Check"
           ? // A CHECK lists a column once per read.
-            { columns: [...new Set(columns)].toSorted(byText) }
+            { columns: [...new Set(columns)].toSorted(compareCodeUnits) }
           : kind === "ForeignKey"
             ? {
                 columns,
@@ -241,7 +240,9 @@ export const inspectDatabase = (
           query: null,
         };
       })
-      .toSorted((left, right) => byText(tableKey(left.identity), tableKey(right.identity)));
+      .toSorted((left, right) =>
+        compareCodeUnits(tableKey(left.identity), tableKey(right.identity)),
+      );
 
     return {
       namespaces,
@@ -250,13 +251,19 @@ export const inspectDatabase = (
           ...table,
           constraints: table.constraints
             .map((item) => [JSON.stringify([item.kind, item.properties]), item] as const)
-            .toSorted(([left], [right]) => byText(left, right))
+            .toSorted(([left], [right]) => compareCodeUnits(left, right))
             .map(([, item]) => item),
           ...(table.indexes === undefined
             ? {}
-            : { indexes: table.indexes.toSorted((left, right) => byText(left.key, right.key)) }),
+            : {
+                indexes: table.indexes.toSorted((left, right) =>
+                  compareCodeUnits(left.key, right.key),
+                ),
+              }),
         }))
-        .toSorted((left, right) => byText(tableKey(left.identity), tableKey(right.identity))),
+        .toSorted((left, right) =>
+          compareCodeUnits(tableKey(left.identity), tableKey(right.identity)),
+        ),
       ...(views.length ? { views } : {}),
     };
   });

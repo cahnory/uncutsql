@@ -9,6 +9,7 @@ import type {
   SchemaValue,
   TableIdentity,
 } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
 import type {
   ColumnAttribute,
@@ -21,7 +22,6 @@ import type {
 } from "../codecs/create-table/types.ts";
 import { charsetTypes } from "../codecs/type-name.ts";
 import type { TypeNameKey } from "../codecs/type-name.ts";
-import { isRecord } from "../records.ts";
 import { inheritCharset, mysqlCharsetRules } from "./charsets.ts";
 import type { CharsetPair, CharsetRules } from "./charsets.ts";
 import {

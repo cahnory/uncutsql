@@ -1,8 +1,8 @@
 // The names a model expression or query uses of one table, resolved by scope, so that a rename
 // carries into them and `DROP COLUMN` finds what depends on a column (ADR 0036 Decision 3).
 import { tableKey } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
-import { isRecord } from "../records.ts";
 import { hasUsing, mapChildren } from "./query-nodes.ts";
 
 /** A change of one relation: its new name, or one of its columns. */

@@ -2,10 +2,10 @@ import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
 import type { Constraint, SchemaValue } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
 import type { ColumnAttribute, TableConstraint } from "../codecs/create-table/types.ts";
 import type { Expression } from "../codecs/expression/types.ts";
-import { isRecord } from "../records.ts";
 import { foldKey } from "./names.ts";
 
 /*

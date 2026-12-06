@@ -2,8 +2,8 @@
 import { Console, Effect } from "effect";
 import pg from "pg";
 
-import { redactUrlMessage, redactUrlTarget } from "@uncutsql/core";
 import type { ExecutionOptions } from "@uncutsql/core";
+import { redactUrlMessage, redactUrlTarget } from "@uncutsql/core/utils";
 
 import { describeCause, PostgresExecutionError } from "./error.ts";
 

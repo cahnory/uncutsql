@@ -3,6 +3,7 @@ import { Effect, Result } from "effect";
 import { EncodeError } from "@uncutsql/codec";
 import { tableKey } from "@uncutsql/core";
 import type { Constraint, DatabaseColumn, DatabaseTable, TableIdentity } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
 import type {
   ColumnDefinition,
@@ -11,7 +12,6 @@ import type {
   TableConstraint,
 } from "../codecs/create-table/types.ts";
 import type { Expression } from "../codecs/expression/types.ts";
-import { isRecord } from "../records.ts";
 import {
   checkModel,
   columnAttributes,

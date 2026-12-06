@@ -19,6 +19,7 @@ import type {
   SchemaDiffError,
   TableIdentity,
 } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
 import type { Query } from "../codecs/query/types.ts";
 import { fromDatabaseSchema } from "../database.ts";
@@ -33,7 +34,6 @@ import {
   viewsInDependencyOrder,
   viewSyntax,
 } from "../model/views.ts";
-import { isRecord } from "../records.ts";
 import { alterTable } from "./alter.ts";
 import type { TableAlteration } from "./alter.ts";
 import { MigrationPlanError } from "./plan.ts";

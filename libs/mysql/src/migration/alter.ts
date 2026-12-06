@@ -11,6 +11,7 @@ import type {
   TableAlteration,
   TableIdentity,
 } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
 import type {
   ColumnAttribute,
@@ -29,7 +30,6 @@ import {
 } from "../model/identity.ts";
 import { foldKey } from "../model/names.ts";
 import { columnSyntax, optionsPair } from "../model/tables.ts";
-import { isRecord } from "../records.ts";
 import { physicalTableOf } from "./canonical.ts";
 import type {
   AlterAction,

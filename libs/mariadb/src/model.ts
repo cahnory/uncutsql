@@ -1,5 +1,6 @@
 import { tableKey } from "@uncutsql/core";
 import type { DatabaseColumn, DatabaseTable } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 import { mysqlModel } from "@uncutsql/mysql";
 import type {
   AddedNameContext,
@@ -75,9 +76,6 @@ const fixedBytes: Readonly<Record<string, number>> = Object.freeze({
   tinyint: 1,
   year: 1,
 });
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /**
  * The key bytes of one key part, or `undefined` when they cannot be told (an unknown charset,

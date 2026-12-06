@@ -1,8 +1,9 @@
 import { Data, Result } from "effect";
 
+import { isRecord } from "@uncutsql/core/utils";
+
 import { isBuiltinTypeName, isUserTypeName, typeNames } from "../codecs/type-name.ts";
 import type { BuiltinTypeName, TypeName, TypeNameKey } from "../codecs/type-name.ts";
-import { isRecord } from "../records.ts";
 import { extensionType } from "./extensions/catalog.ts";
 import { defaultNamespace } from "./identity.ts";
 

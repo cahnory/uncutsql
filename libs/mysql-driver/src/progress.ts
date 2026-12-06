@@ -1,6 +1,7 @@
 // The progress rule of ADR 0010 Decision 3 ("Resumption"): a pure comparison of the state recorded
 // at `statements_done = c` with the live state, given the relations that statement `c + 1` names.
 import type { Constraint, DatabaseSchema } from "@uncutsql/core";
+import { stableJson } from "@uncutsql/core/utils";
 
 import { defaultDatabase, fingerprintDifferences } from "./catalog.ts";
 import type { CatalogFingerprint } from "./catalog.ts";
@@ -29,18 +30,6 @@ export type Resumption =
   | { readonly kind: "equal" }
   | { readonly kind: "statement" }
   | { readonly entries: readonly string[]; readonly kind: "differs" };
-
-/** JSON with sorted object keys and without undefined members, for structural equality. */
-const stable = (value: unknown): string =>
-  JSON.stringify(value, (_key, member: unknown) =>
-    member !== null && typeof member === "object" && !Array.isArray(member)
-      ? Object.fromEntries(
-          Object.entries(member).toSorted(([left], [right]) =>
-            left < right ? -1 : left > right ? 1 : 0,
-          ),
-        )
-      : member,
-  );
 
 const owner = (identity: { readonly name: string; readonly schema?: string }): string =>
   `${identity.schema ?? defaultDatabase}.${identity.name}`;
@@ -71,7 +60,7 @@ const compareObjects = <T>(
 ): Difference[] =>
   [...new Set([...left.keys(), ...right.keys()])].flatMap((name) => {
     const [before, after] = [left.get(name), right.get(name)];
-    return stable(before) === stable(after)
+    return stableJson(before) === stableJson(after)
       ? []
       : [{ covered: covered(name, before, after), entry: `${kind} ${name}` }];
   });
@@ -111,7 +100,7 @@ export const resumption = (
             (constraint) => !referencesTargets(constraint, targets),
           ),
         });
-        return stable(strip(before)) === stable(strip(after));
+        return stableJson(strip(before)) === stableJson(strip(after));
       },
     ),
     ...compareObjects(

@@ -2,9 +2,9 @@ import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
 import type { DatabaseIndex, DatabaseTable, SchemaValue } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
 import type { CreateIndex, IndexTerm } from "../codecs/create-index.ts";
-import { isRecord } from "../records.ts";
 import { expressionModel } from "./constraints.ts";
 import { foldKey } from "./names.ts";
 

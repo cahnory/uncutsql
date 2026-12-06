@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 
 import { Effect } from "effect";
 
-import { functionKey, tableKey, triggerKey } from "@uncutsql/core";
+import { functionKey, sortExtractOmissions, tableKey, triggerKey } from "@uncutsql/core";
 import type {
   DatabaseExternals,
   DatabaseFunction,
@@ -34,7 +34,7 @@ import {
   userNamespace,
 } from "./inspect.ts";
 import type { ExtractInspection, Refusal } from "./inspect.ts";
-import { omitDependents, omitUnits, sortOmissions } from "./omissions.ts";
+import { omitDependents, omitUnits } from "./omissions.ts";
 import { inspectExternalReferences } from "./references.ts";
 
 const defaultScope = ["public"];
@@ -248,5 +248,9 @@ export const extractSchema = (
       ),
     );
     yield* checkReadBack(parts, expected, external.externals);
-    return { notes, omitted: sortOmissions([...managed.omitted, ...external.omitted]), parts };
+    return {
+      notes,
+      omitted: sortExtractOmissions([...managed.omitted, ...external.omitted]),
+      parts,
+    };
   });

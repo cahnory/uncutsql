@@ -2,6 +2,7 @@ import type { Effect } from "effect";
 
 import { hashMigrationPair } from "./migration-checksum.ts";
 import type { DatabaseExternals, DatabaseSchema } from "./model.ts";
+import { compareCodePoints } from "./values.ts";
 
 export interface MigrationSource {
   /** A root baseline records the original prefix tip as the logical checkpoint. */
@@ -74,26 +75,24 @@ export interface ExtractResult {
 
 const omissionOrder = { dependent: 2, unmanaged: 1, unsupported: 0 } as const;
 
-const compareCodePoints = (left: string, right: string): number => {
-  const a = Array.from(left, (character) => character.codePointAt(0)!);
-  const b = Array.from(right, (character) => character.codePointAt(0)!);
-  const index = a.findIndex((point, position) => point !== b[position]);
-  return index < 0 ? a.length - b.length : b[index] === undefined ? 1 : a[index]! - b[index]!;
-};
+/** Omissions by category (unsupported, unmanaged, dependent), then name, then kind, in code-point order. */
+export const sortExtractOmissions = (
+  omitted: readonly ExtractOmission[],
+): readonly ExtractOmission[] =>
+  omitted.toSorted(
+    (left, right) =>
+      omissionOrder[left.category] - omissionOrder[right.category] ||
+      compareCodePoints(left.name, right.name) ||
+      compareCodePoints(left.kind, right.kind),
+  );
 
-/** One line per omission, ordered by category (unsupported, unmanaged, dependent), then name. */
+/** One line per omission, in the order of {@link sortExtractOmissions}. */
 export const formatExtractOmissions = (omitted: readonly ExtractOmission[]): readonly string[] =>
-  [...omitted]
-    .sort(
-      (left, right) =>
-        omissionOrder[left.category] - omissionOrder[right.category] ||
-        compareCodePoints(left.name, right.name),
-    )
-    .map(({ category, detail, kind, name }) => {
-      const suffix =
-        detail === undefined ? "" : ` (${category === "dependent" ? "depends on " : ""}${detail})`;
-      return `${category} ${kind} ${name}${suffix}`;
-    });
+  sortExtractOmissions(omitted).map(({ category, detail, kind, name }) => {
+    const suffix =
+      detail === undefined ? "" : ` (${category === "dependent" ? "depends on " : ""}${detail})`;
+    return `${category} ${kind} ${name}${suffix}`;
+  });
 
 /**
  * What a driver can do with a database, and the dialect its history belongs to. Engine factories

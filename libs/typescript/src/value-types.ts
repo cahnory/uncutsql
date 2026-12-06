@@ -1,6 +1,7 @@
 import ts from "typescript";
 
 import { CodegenError } from "@uncutsql/core";
+import { compareCodeUnits } from "@uncutsql/core/utils";
 
 import type {
   TypeScriptImportReference,
@@ -21,9 +22,6 @@ export const quote = (value: string): string =>
 
 const importKey = ({ exportName, moduleSpecifier }: TypeScriptImportReference): string =>
   JSON.stringify([moduleSpecifier, exportName]);
-
-// Compare UTF-16 code units so allocation is independent of the host locale.
-export const compare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 export const allocateAlias = (suggestion: string, used: Set<string>): string => {
   // Uppercase or prefix the first character to avoid TypeScript keywords.
@@ -156,7 +154,7 @@ export const renderValueTypes = (
 ): RenderedValueTypes => {
   const used = new Set(["Date", "Uint8Array", ...reservedNames]);
   const definitions = new Map<string, { alias: string; value: TypeScriptValueType }>();
-  for (const { id, name, value } of [...namedTypes].sort((a, b) => compare(a.id, b.id))) {
+  for (const { id, name, value } of [...namedTypes].sort((a, b) => compareCodeUnits(a.id, b.id))) {
     if (definitions.has(id)) {
       throw new CodegenError({
         code: "duplicate-typescript-type",
@@ -176,7 +174,7 @@ export const renderValueTypes = (
 
   const importAliases = new Map<string, string>();
   const imports = [...references]
-    .sort(([a], [b]) => compare(a, b))
+    .sort(([a], [b]) => compareCodeUnits(a, b))
     .map(([key, { exportName, moduleSpecifier }]) => {
       const alias = allocateAlias(exportName, used);
       importAliases.set(key, alias);

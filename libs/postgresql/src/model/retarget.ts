@@ -2,9 +2,9 @@
 // reads the statement as written, so an absent schema is `public`.
 import { tableKey } from "@uncutsql/core";
 import type { DiffDiagnostic, TableIdentity } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
 import type { Statement } from "../codecs/schema.ts";
-import { isRecord } from "../records.ts";
 import { relationIdentity } from "./identity.ts";
 
 type Record_ = Readonly<Record<string, unknown>>;

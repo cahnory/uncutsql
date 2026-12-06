@@ -1,9 +1,9 @@
 // `ALTER EXTENSION … UPDATE TO` and `DROP EXTENSION` (ADR 0036 slice S5-5), and what uses an
 // extension: its types, functions, index access methods and operator classes (ADR 0026).
 import type { DatabaseExtension, DatabaseIndex, DatabaseTable } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
 import type { Expression } from "../codecs/expression/types.ts";
-import { isRecord } from "../records.ts";
 import type { Refusal } from "./alterations.ts";
 import type { DataType } from "./data-type.ts";
 import { isEnumDataType } from "./data-type.ts";

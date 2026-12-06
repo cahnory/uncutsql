@@ -1,4 +1,5 @@
-import { isRecord } from "../records.ts";
+import { isRecord } from "@uncutsql/core/utils";
+
 // Generic walks over decoded query nodes, shared by the column-use and enum-literal rewrites.
 
 /** `value` with `map` applied to each item or property, and the same object if none changed. */

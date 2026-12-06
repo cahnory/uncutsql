@@ -2,9 +2,9 @@ import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
 import type { DatabaseNamespace } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
 import type { CreateDatabase, DatabaseOption } from "../codecs/create-database.ts";
-import { isRecord } from "../records.ts";
 import { mysqlCharsetRules } from "./charsets.ts";
 import type { CharsetRules } from "./charsets.ts";
 import { optionsPair } from "./tables.ts";

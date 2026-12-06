@@ -10,6 +10,7 @@ import type {
   SchemaValue,
   TableIdentity,
 } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
 import type {
   CreateTrigger,
@@ -19,7 +20,6 @@ import type {
 } from "../codecs/create-trigger.ts";
 import { subqueryTags } from "../codecs/expression/types.ts";
 import type { Expression } from "../codecs/expression/types.ts";
-import { isRecord } from "../records.ts";
 import { builtinAggregateNames, builtinTriggerFunctions } from "./builtin-functions.ts";
 import { resolveCalls, resolveTriggerFunction } from "./function-calls.ts";
 import type { CallProblem, CallScope } from "./function-calls.ts";

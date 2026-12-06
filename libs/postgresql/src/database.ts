@@ -30,6 +30,7 @@ import type {
   SchemaValue,
   TableIdentity,
 } from "@uncutsql/core";
+import { compareCodeUnits } from "@uncutsql/core/utils";
 
 import type { AlterSequence } from "./codecs/alter-sequence.ts";
 import type {
@@ -2292,23 +2293,14 @@ export const toDatabaseSchema = (
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
 
-const bySequence = (left: DatabaseSequence, right: DatabaseSequence): number => {
-  const a = tableKey(left.identity);
-  const b = tableKey(right.identity);
-  return a < b ? -1 : a > b ? 1 : 0;
-};
+const bySequence = (left: DatabaseSequence, right: DatabaseSequence): number =>
+  compareCodeUnits(tableKey(left.identity), tableKey(right.identity));
 
-const byFunction = (left: DatabaseFunction, right: DatabaseFunction): number => {
-  const a = functionKey(left);
-  const b = functionKey(right);
-  return a < b ? -1 : a > b ? 1 : 0;
-};
+const byFunction = (left: DatabaseFunction, right: DatabaseFunction): number =>
+  compareCodeUnits(functionKey(left), functionKey(right));
 
-const byTrigger = (left: DatabaseTrigger, right: DatabaseTrigger): number => {
-  const a = triggerKey(left);
-  const b = triggerKey(right);
-  return a < b ? -1 : a > b ? 1 : 0;
-};
+const byTrigger = (left: DatabaseTrigger, right: DatabaseTrigger): number =>
+  compareCodeUnits(triggerKey(left), triggerKey(right));
 
 /**
  * Whether two models are equal, with namespaces compared as a set and tables in order. An empty

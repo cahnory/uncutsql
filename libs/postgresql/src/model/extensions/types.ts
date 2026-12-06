@@ -1,9 +1,9 @@
 // The extension types of ADR 0026 Decision 3 in a statement: their resolution against the declared
 // extensions, and the model form of their names.
 import type { DatabaseExtension } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
 import { isBuiltinTypeName, isUserTypeName } from "../../codecs/type-name.ts";
-import { isRecord } from "../../records.ts";
 import { defaultNamespace } from "../identity.ts";
 import { extensionType } from "./catalog.ts";
 

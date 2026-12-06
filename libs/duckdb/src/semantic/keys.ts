@@ -12,9 +12,9 @@ import type {
   SemanticKey,
   TableIdentity,
 } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
 import { formatDataType, fromDataType, toDataType } from "../model/data-type.ts";
-import { isRecord } from "../records.ts";
 
 /*
  * Keys and foreign keys of ADR 0015 Decision 4. Identities are the model's own `{ name, schema }`

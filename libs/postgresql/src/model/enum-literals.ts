@@ -10,8 +10,8 @@ import type {
   SchemaValue,
   TableIdentity,
 } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
-import { isRecord } from "../records.ts";
 import { isEnumDataType } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
 import { hasUsing, mapChildren } from "./query-nodes.ts";

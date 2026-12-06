@@ -2,10 +2,10 @@ import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
 import type { DatabaseView, SchemaValue, TableIdentity } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
 import type { CreateView } from "../codecs/create-view.ts";
 import type { Query } from "../codecs/query/types.ts";
-import { isRecord } from "../records.ts";
 import { defaultNamespace } from "./identity.ts";
 
 /*

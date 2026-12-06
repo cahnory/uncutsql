@@ -5,6 +5,8 @@
 import type { DuckDBConnection } from "@duckdb/node-api";
 import { Effect } from "effect";
 
+import { compareCodeUnits } from "@uncutsql/core/utils";
+
 import { describeCause, DuckdbExecutionError } from "./error.ts";
 
 /** The applied-history table, which neither the fingerprint nor the live model covers. */
@@ -56,8 +58,6 @@ export type CatalogFingerprint = {
   readonly [K in keyof typeof queries]: readonly Readonly<Record<string, unknown>>[];
 };
 
-const byText = (left: string, right: string): number => (left < right ? -1 : left > right ? 1 : 0);
-
 /** Reads the catalog fingerprint of the connected database. Row order never matters. */
 export const catalogFingerprint = (
   connection: DuckDBConnection,
@@ -70,7 +70,7 @@ export const catalogFingerprint = (
         key,
         found
           .map((row) => [JSON.stringify(row), row] as const)
-          .toSorted(([left], [right]) => byText(left, right))
+          .toSorted(([left], [right]) => compareCodeUnits(left, right))
           .map(([, row]) => row),
       ]);
     }

@@ -12,6 +12,7 @@ import type {
   DatabaseView,
   SchemaValue,
 } from "@uncutsql/core";
+import { compareCodeUnits, isRecord } from "@uncutsql/core/utils";
 
 import { fromDatabaseSchema } from "../database.ts";
 import { typeName } from "../grammar.ts";
@@ -19,7 +20,6 @@ import { trivia } from "../lexer/trivia.ts";
 import { toDataType } from "../model/data-type.ts";
 import type { DuckdbDataType } from "../model/data-type.ts";
 import { foldKey } from "../model/names.ts";
-import { isRecord } from "../records.ts";
 import { reservedPrefix } from "./lower.ts";
 import { MigrationPlanError } from "./plan.ts";
 import type { MigrationDiagnostic } from "./plan.ts";
@@ -38,8 +38,6 @@ const typeDocument = document(typeName, trivia);
  */
 export const liveDataType = (text: string): Effect.Effect<DuckdbDataType, ParseError> =>
   Effect.map(typeDocument.decode(text), toDataType);
-
-const byText = (left: string, right: string): number => (left < right ? -1 : left > right ? 1 : 0);
 
 const strings = (value: SchemaValue | undefined): readonly string[] =>
   Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
@@ -70,7 +68,7 @@ const readColumns = (expression: SchemaValue, table: DatabaseTable): readonly st
     }
   };
   visit(expression);
-  return [...found].toSorted(byText);
+  return [...found].toSorted(compareCodeUnits);
 };
 
 /** `NotNull`, then `Default` and `Generated` reduced to their presence. */
@@ -112,7 +110,7 @@ const canonicalConstraints = (table: DatabaseTable): readonly Constraint[] =>
       }
     })
     .map((item) => [JSON.stringify([item.kind, item.properties]), item] as const)
-    .toSorted(([left], [right]) => byText(left, right))
+    .toSorted(([left], [right]) => compareCodeUnits(left, right))
     .map(([, item]) => item);
 
 /** An index with each term reduced to its column or `{ expression: null }`. */
@@ -131,7 +129,7 @@ const canonicalIndex = (index: DatabaseIndex): DatabaseIndex => ({
 const canonicalTable = (table: DatabaseTable): DatabaseTable => {
   const indexes = (table.indexes ?? [])
     .map(canonicalIndex)
-    .toSorted((left, right) => byText(left.key, right.key));
+    .toSorted((left, right) => compareCodeUnits(left.key, right.key));
   return {
     columns: table.columns.map(canonicalColumn),
     constraints: canonicalConstraints(table),
@@ -205,13 +203,17 @@ export const canonicalDatabaseSchema = (
       return yield* Effect.fail(new MigrationPlanError({ diagnostics }));
     }
     const namespaces = (model.namespaces ?? []).toSorted((left, right) =>
-      byText(left.identity.name, right.identity.name),
+      compareCodeUnits(left.identity.name, right.identity.name),
     );
     const tables = model.tables
       .map(canonicalTable)
-      .toSorted((left, right) => byText(tableKey(left.identity), tableKey(right.identity)));
+      .toSorted((left, right) =>
+        compareCodeUnits(tableKey(left.identity), tableKey(right.identity)),
+      );
     const views = (model.views ?? [])
       .map(canonicalView)
-      .toSorted((left, right) => byText(tableKey(left.identity), tableKey(right.identity)));
+      .toSorted((left, right) =>
+        compareCodeUnits(tableKey(left.identity), tableKey(right.identity)),
+      );
     return { namespaces, tables, ...(views.length ? { views } : {}) };
   });

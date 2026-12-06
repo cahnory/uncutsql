@@ -5,6 +5,7 @@ import { Data, Effect } from "effect";
 
 import { decodeDatabaseSchema, validateDatabase } from "@uncutsql/core";
 import type { DatabaseSchema } from "@uncutsql/core";
+import { stableJson } from "@uncutsql/core/utils";
 
 import { baselinePairNames, parseDown, readMigrationPair } from "./migration-pair.ts";
 
@@ -104,18 +105,7 @@ export const decodeLock = (
   });
 
 export const schemaDigest = (database: DatabaseSchema) =>
-  createHash("sha256")
-    .update(
-      JSON.stringify(database, (_key, value: unknown) =>
-        value && typeof value === "object" && !Array.isArray(value)
-          ? Object.fromEntries(
-              Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
-            )
-          : value,
-      ),
-      "utf8",
-    )
-    .digest("hex");
+  createHash("sha256").update(stableJson(database), "utf8").digest("hex");
 
 /** Hash the exact generated UTF-8 text, rejecting malformed byte sequences. */
 export const readMigrationFile = async (

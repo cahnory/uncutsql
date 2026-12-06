@@ -8,11 +8,11 @@ import type {
   SemanticFact,
   SemanticKey,
 } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
 import { fromDataType, toDataType } from "../model/data-type.ts";
 import type { DuckdbDataType } from "../model/data-type.ts";
 import { foldKey } from "../model/names.ts";
-import { isRecord } from "../records.ts";
 import { primitiveMappings, resolveColumnType } from "./column-type.ts";
 
 const known = <T>(value: T): SemanticFact<T> => ({ status: "known", value });

@@ -2,6 +2,7 @@ import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
 import type { Constraint, DatabaseIndex, SchemaValue } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
 import type {
   CheckElement,
@@ -16,7 +17,6 @@ import type {
   UniqueElement,
 } from "../codecs/create-table/types.ts";
 import type { Expression } from "../codecs/expression/types.ts";
-import { isRecord } from "../records.ts";
 import { foldKey } from "./names.ts";
 import { usingOption } from "./profile.ts";
 

@@ -11,13 +11,13 @@ import type {
   SemanticKey,
   SemanticValueDomain,
 } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
 import { fromDataType, toDataType } from "../model/data-type.ts";
 import type { DataType } from "../model/data-type.ts";
 import { extensionByName } from "../model/extensions/catalog.ts";
 import { callName } from "../model/function-calls.ts";
 import { defaultNamespace } from "../model/identity.ts";
-import { isRecord } from "../records.ts";
 import { resolveColumnType } from "./column-type.ts";
 
 const known = <T>(value: T): SemanticFact<T> => ({ status: "known", value });

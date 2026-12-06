@@ -1,8 +1,8 @@
 import type { DatabaseIndex, DatabaseTable, SchemaValue } from "@uncutsql/core";
+import { isRecord, stringList } from "@uncutsql/core/utils";
 
 import type { CreateIndex } from "../codecs/create-index.ts";
 import type { IndexType, IndexUsing, KeyPart } from "../codecs/create-table/types.ts";
-import { isRecord } from "../records.ts";
 import { indexModel, keyPartColumns } from "./constraints.ts";
 import { relationLabel } from "./identity.ts";
 import { foldKey } from "./names.ts";
@@ -253,9 +253,6 @@ export const withIndex = (
   }
   return { live: remaining, table: { ...table, indexes: [...existing, index] } };
 };
-
-const stringList = (value: SchemaValue | undefined): readonly string[] =>
-  Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 
 /**
  * The indexes InnoDB needs for the foreign keys of a table, from the model alone (ADR 0010,

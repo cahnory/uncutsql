@@ -21,6 +21,7 @@ import type {
   SchemaDiffError,
   TableIdentity,
 } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
 import type {
   CheckElement,
@@ -43,7 +44,6 @@ import { foldKey, isSystemDatabase, systemDatabases } from "../model/names.ts";
 import { namespaceStatement } from "../model/namespaces.ts";
 import { optionsPair, tableSyntax } from "../model/tables.ts";
 import { queryRelations, viewsInDependencyOrder, viewSyntax } from "../model/views.ts";
-import { isRecord } from "../records.ts";
 import {
   alterActions,
   alterationDiagnostics,

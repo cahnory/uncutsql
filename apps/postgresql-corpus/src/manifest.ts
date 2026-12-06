@@ -3,6 +3,8 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, normalize } from "node:path";
 
+import { isRecord } from "@uncutsql/core/utils";
+
 export const kinds = ["ddl", "pg_dump"] as const;
 export type CorpusKind = (typeof kinds)[number];
 
@@ -91,9 +93,6 @@ export interface LoadedEntry {
 class ManifestError extends Error {
   override readonly name = "ManifestError";
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** A relative path that stays inside its entry directory. */
 const isEntryPath = (value: unknown): value is string =>

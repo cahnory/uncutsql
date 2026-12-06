@@ -9,6 +9,7 @@ import type {
   SchemaValue,
   TableIdentity,
 } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
 import type { CreateIndex } from "../codecs/create-index.ts";
 import type { Expression } from "../codecs/expression/types.ts";
@@ -24,7 +25,6 @@ import {
   strings,
 } from "../model/references.ts";
 import { columnNames } from "../model/tables.ts";
-import { isRecord } from "../records.ts";
 import type { AlterAction, MigrationDiagnostic, MigrationWarning } from "./plan.ts";
 
 /*

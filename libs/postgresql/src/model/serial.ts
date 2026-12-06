@@ -1,9 +1,9 @@
 import { schemaValueEqual, tableKey } from "@uncutsql/core";
 import type { DatabaseSchema, SchemaValue } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
 import type { SerialSpelling } from "../codecs/type-name.ts";
 import { serialSequenceName } from "../migration/names.ts";
-import { isRecord } from "../records.ts";
 
 /*
  * The inverse of the serial expansion of ADR 0022 Decision 3: which columns of a model are exactly

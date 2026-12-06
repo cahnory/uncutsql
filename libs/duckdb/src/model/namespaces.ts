@@ -2,9 +2,9 @@ import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
 import type { DatabaseNamespace } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
 import type { CreateSchema } from "../codecs/create-schema.ts";
-import { isRecord } from "../records.ts";
 import { defaultNamespace, predefinedOption } from "./identity.ts";
 import { foldKey } from "./names.ts";
 

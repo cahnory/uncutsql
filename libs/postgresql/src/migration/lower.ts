@@ -22,6 +22,7 @@ import type {
   TableAlteration,
   TableIdentity,
 } from "@uncutsql/core";
+import { stringList } from "@uncutsql/core/utils";
 
 import type { IdentityColumnConstraint, SequenceOption } from "../codecs/create-table/types.ts";
 import type { Expression } from "../codecs/expression/types.ts";
@@ -849,9 +850,6 @@ const procedureDiagnostics = (procedure: MigrationProcedure): readonly Migration
 
 // ---------------------------------------------------------------------------
 // Surviving tables (ADR 0004 Decision 1, `RenameTable` and `AlterTable`).
-
-const stringList = (value: unknown): readonly string[] =>
-  Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 
 const findKind = (column: DatabaseColumn, kind: string): Constraint | undefined =>
   (column.constraints ?? []).find((item) => item.kind === kind);

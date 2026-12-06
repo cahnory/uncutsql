@@ -3,10 +3,10 @@ import { Effect } from "effect";
 import { EncodeError } from "@uncutsql/codec";
 import { tableKey } from "@uncutsql/core";
 import type { DatabaseView, SchemaValue, TableIdentity } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
 import type { CreateView } from "../codecs/create-view.ts";
 import type { FromItem, Query, QueryBody } from "../codecs/query/types.ts";
-import { isRecord } from "../records.ts";
 import { relationIdentity, relationLabel } from "./identity.ts";
 
 /*

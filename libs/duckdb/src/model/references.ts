@@ -1,6 +1,5 @@
 import type { Constraint, DatabaseColumn, DatabaseTable, SchemaValue } from "@uncutsql/core";
-
-import { isRecord } from "../records.ts";
+import { isRecord } from "@uncutsql/core/utils";
 
 /* The columns that a table's constraints and expressions involve, and their renames. */
 

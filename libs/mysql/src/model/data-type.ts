@@ -1,8 +1,9 @@
 import { Data, Result } from "effect";
 
+import { isRecord } from "@uncutsql/core/utils";
+
 import { charsetTypes, typeNames, typeParameters } from "../codecs/type-name.ts";
 import type { TypeName, TypeNameKey } from "../codecs/type-name.ts";
-import { isRecord } from "../records.ts";
 import { mysqlCharsetRules, noCharsetMessage } from "./charsets.ts";
 import type { CharsetError, CharsetRules } from "./charsets.ts";
 

@@ -2,11 +2,11 @@ import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
 import type { DatabaseIndex, SchemaValue } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
 import { indexMethods, isIndexMethod } from "../codecs/create-index.ts";
 import type { CreateIndex, IndexMethod, IndexTerm } from "../codecs/create-index.ts";
 import type { Expression } from "../codecs/expression/types.ts";
-import { isRecord } from "../records.ts";
 import { dataTypeLabel, isEnumDataType } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
 import { accessMethodExtension, extensionOperatorClass } from "./extensions/catalog.ts";

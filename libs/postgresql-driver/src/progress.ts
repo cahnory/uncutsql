@@ -1,6 +1,7 @@
 // The resumption rule of ADR 0030 Decision 5: a pure comparison of the state recorded at the
 // commit of a migration's transaction with the live state, given the indexes its steps name.
 import type { DatabaseSchema } from "@uncutsql/core";
+import { stableJson } from "@uncutsql/core/utils";
 
 import type { CatalogFingerprint } from "./catalog.ts";
 
@@ -58,18 +59,6 @@ export const exemptIndexes = (
   const next = steps[done];
   return next === undefined || next.kind === "comment" ? [] : [next.index];
 };
-
-/** JSON with sorted object keys and without undefined members, for structural equality. */
-const stable = (value: unknown): string =>
-  JSON.stringify(value, (_key, member: unknown) =>
-    member !== null && typeof member === "object" && !Array.isArray(member)
-      ? Object.fromEntries(
-          Object.entries(member).toSorted(([left], [right]) =>
-            left < right ? -1 : left > right ? 1 : 0,
-          ),
-        )
-      : member,
-  );
 
 type Snapshot = Readonly<Record<string, unknown>>;
 
@@ -130,7 +119,7 @@ const identityKey = (item: unknown): string => {
 const modelDifferences = (recorded: Snapshot, live: Snapshot): string[] =>
   [...new Set([...Object.keys(recorded), ...Object.keys(live)])].flatMap((member) => {
     const [left, right] = [recorded[member], live[member]];
-    if (stable(left) === stable(right)) {
+    if (stableJson(left) === stableJson(right)) {
       return [];
     }
     if (member !== "tables" && member !== "views") {
@@ -140,7 +129,7 @@ const modelDifferences = (recorded: Snapshot, live: Snapshot): string[] =>
       new Map(((items ?? []) as readonly unknown[]).map((item) => [identityKey(item), item]));
     const [before, after] = [byKey(left), byKey(right)];
     return [...new Set([...before.keys(), ...after.keys()])]
-      .filter((key) => stable(before.get(key)) !== stable(after.get(key)))
+      .filter((key) => stableJson(before.get(key)) !== stableJson(after.get(key)))
       .map((key) => `${member === "tables" ? "table" : "view"} ${key}`);
   });
 

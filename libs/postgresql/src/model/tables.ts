@@ -3,6 +3,7 @@ import { Effect, Result } from "effect";
 import { EncodeError } from "@uncutsql/codec";
 import { tableKey } from "@uncutsql/core";
 import type { DatabaseColumn, DatabaseTable } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
 import type {
   ColumnConstraint,
@@ -12,7 +13,6 @@ import type {
 } from "../codecs/create-table/types.ts";
 import type { Statement } from "../codecs/schema.ts";
 import type { SerialSpelling, SerialTypeName, TypeName } from "../codecs/type-name.ts";
-import { isRecord } from "../records.ts";
 import { collateKind, columnConstraintSyntax, tableConstraintSyntax } from "./constraints.ts";
 import { fromDataType } from "./data-type.ts";
 import type { DataTypeError } from "./data-type.ts";

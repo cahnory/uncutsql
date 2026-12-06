@@ -3,6 +3,7 @@ import { Effect, Result } from "effect";
 import { EncodeError } from "@uncutsql/codec";
 import { functionKey } from "@uncutsql/core";
 import type { DatabaseFunction, SchemaValue } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
 import type {
   CreateFunction,
@@ -16,7 +17,6 @@ import { isUserTypeName } from "../codecs/type-name.ts";
 import type { TypeName } from "../codecs/type-name.ts";
 import { stringConstant } from "../lexer/strings.ts";
 import type { FunctionBody } from "../lexer/strings.ts";
-import { isRecord } from "../records.ts";
 import { fromDataType, isEnumDataType, toDataType } from "./data-type.ts";
 import { relationIdentity } from "./identity.ts";
 

@@ -1,9 +1,9 @@
 import { tableKey } from "@uncutsql/core";
 import type { Constraint, DatabaseSchema, DatabaseTable, TableIdentity } from "@uncutsql/core";
+import { isRecord, stringList } from "@uncutsql/core/utils";
 
 import { collateKind } from "../model/constraints.ts";
 import { defaultNamespace, maxNameBytes } from "../model/identity.ts";
-import { isRecord } from "../records.ts";
 
 /*
  * PostgreSQL 18's default constraint names (ADR 0004 Decision 1, "Constraint names are always
@@ -130,9 +130,6 @@ export interface ResolvedConstraintName {
   readonly kind: ConstraintNameKind;
   readonly name: string;
 }
-
-const stringList = (value: unknown): readonly string[] =>
-  Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 
 const ownName = (item: Constraint): string | undefined => {
   const name = item.properties["name"];

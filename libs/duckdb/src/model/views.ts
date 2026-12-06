@@ -3,6 +3,7 @@ import { Effect } from "effect";
 import { EncodeError } from "@uncutsql/codec";
 import { tableKey } from "@uncutsql/core";
 import type { DatabaseView, SchemaValue, TableIdentity } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
 import type { CreateView } from "../codecs/create-view.ts";
 import type { Expression } from "../codecs/expression/types.ts";
@@ -14,7 +15,6 @@ import type {
   ResultColumn,
   TableReference,
 } from "../codecs/query/types.ts";
-import { isRecord } from "../records.ts";
 import { expressionModel } from "./constraints.ts";
 import { relationIdentity } from "./identity.ts";
 import { foldKey } from "./names.ts";

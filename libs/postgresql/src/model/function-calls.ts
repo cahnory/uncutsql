@@ -1,7 +1,7 @@
 import { functionKey } from "@uncutsql/core";
 import type { DatabaseFunction, DatabaseSchema, TableIdentity } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
-import { isRecord } from "../records.ts";
 import {
   builtinFunctionNames,
   builtinTriggerFunctions,

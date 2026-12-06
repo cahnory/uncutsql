@@ -1,10 +1,9 @@
 // Password redaction for URL-like migration targets, shared by the network drivers.
+import { escapeRegExp } from "./values.ts";
 
 const anyScheme = /^[a-z][a-z0-9+.-]*:\/\//i;
 const queryPassword = /([?&]password=)([^&#\s]*)/gi;
 const mask = "***";
-
-const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** A URL of one of `schemes` quoted in a message, without the punctuation that follows it in prose. */
 const embeddedUrlOf = (schemes: readonly string[]): RegExp =>

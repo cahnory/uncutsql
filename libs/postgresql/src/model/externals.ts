@@ -12,6 +12,7 @@ import type {
   DatabaseTable,
   SchemaValue,
 } from "@uncutsql/core";
+import { compareCodeUnits, isRecord } from "@uncutsql/core/utils";
 
 import type { CreateFunction } from "../codecs/create-function.ts";
 import type {
@@ -21,7 +22,6 @@ import type {
   ExternalTableElement,
 } from "../codecs/declare-external.ts";
 import type { TypeName } from "../codecs/type-name.ts";
-import { isRecord } from "../records.ts";
 import { fromDataType, toDataType } from "./data-type.ts";
 import { externalEnumStatements, orderEnums } from "./enums.ts";
 import { functionModel, isSpecialType, typeSyntax } from "./functions.ts";
@@ -282,9 +282,6 @@ const functionDeclaration = (
     };
   });
 
-const byCodePoint = (left: string, right: string): number =>
-  left < right ? -1 : left > right ? 1 : 0;
-
 /**
  * The externals in canonical order: enums, tables, then functions, each by key and with keys
  * ordered.
@@ -298,10 +295,10 @@ export const orderExternals = (
 } => ({
   enums: orderEnums(externals?.enums ?? []),
   functions: (externals?.functions ?? []).toSorted((left, right) =>
-    byCodePoint(functionKey(left), functionKey(right)),
+    compareCodeUnits(functionKey(left), functionKey(right)),
   ),
   tables: (externals?.tables ?? [])
-    .toSorted((left, right) => byCodePoint(tableKey(left.identity), tableKey(right.identity)))
+    .toSorted((left, right) => compareCodeUnits(tableKey(left.identity), tableKey(right.identity)))
     .map((table) =>
       Array.isArray(table.constraints)
         ? { ...table, constraints: primaryKeyFirst(table.constraints) }

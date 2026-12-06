@@ -4,11 +4,9 @@ import { Effect } from "effect";
 import mysql from "mysql2/promise";
 import type { ConnectionOptions } from "mysql2/promise";
 
-import { redactUrlMessage, redactUrlTarget } from "@uncutsql/core";
+import { escapeRegExp, redactUrlMessage, redactUrlTarget } from "@uncutsql/core/utils";
 
 import { describeCause, MysqlExecutionError } from "./error.ts";
-
-const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** The environment variable that supplies the password when the target has none. */
 export const passwordVariable = "UNCUTSQL_MYSQL_PASSWORD";
