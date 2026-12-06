@@ -46,5 +46,8 @@
       "file": "libs/postgresql/src/codecs/type-name.ts",
       "exports": ["*"]
     }
-  ]
+  ],
+  "duplicates": {
+    "ignore": ["apps/demo/examples/**"]
+  }
 }
