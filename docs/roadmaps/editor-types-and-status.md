@@ -26,7 +26,7 @@ It covers SQLite (with D1 through the shared SQLite paths) and PostgreSQL, and t
 
 | ID     | Owner                      | Depends on             | Deliverable                      | Relative effort | Status  |
 | ------ | -------------------------- | ---------------------- | -------------------------------- | --------------- | ------- |
-| ETS-01 | Docs                       | —                      | ADRs 0043 and 0044 accepted      | Low             | ⬜ Todo |
+| ETS-01 | Docs                       | —                      | ADRs 0043 and 0044 accepted      | Low             | ✅ Done |
 | ETS-02 | Core / CLI                 | ETS-01                 | Mapping pipeline in core         | Medium          | ⬜ Todo |
 | ETS-03 | Core / SQLite / PostgreSQL | ETS-01                 | Parse result in the analysis     | Low–medium      | ⬜ Todo |
 | ETS-04 | Core / SQLite / PostgreSQL | ETS-01                 | Declaration subjects             | Medium          | ⬜ Todo |
@@ -60,12 +60,14 @@ flowchart TD
 
 ### ETS-01 — ADRs 0043 and 0044 accepted
 
-- [ ] Review both ADRs against the code they cite; fix stale paths and line numbers.
-- [ ] Confirm on VS Code 1.110 that a language status item's `selector` can be updated after creation, and that pinning shows its text in the status bar (ADR 0044 Decisions 1 and 2). Record the result in ADR 0044.
-- [ ] Confirm that D1's dialect parses with the same codec as the SQLite language service it re-exports (`libs/d1/src/index.ts`), or record in ADR 0043 how D1 gets a matching `ast`.
-- [ ] Mark both ADRs Accepted.
+- [x] Review both ADRs against the code they cite; fix stale paths and line numbers.
+- [x] Confirm on VS Code 1.110 that a language status item's `selector` can be updated after creation, and that pinning shows its text in the status bar (ADR 0044 Decisions 1 and 2). Record the result in ADR 0044.
+- [x] Confirm that D1's dialect parses with the same codec as the SQLite language service it re-exports (`libs/d1/src/index.ts`), or record in ADR 0043 how D1 gets a matching `ast`.
+- [x] Mark both ADRs Accepted.
 
 Decision recorded: libSQL, which has no language service, is outside editor mapping and the `ast` conformance test (ADR 0043, Decision 3a).
+
+Verification is recorded in [ADR 0043](../adr/0043-mapper-types-in-the-editor.md#decision-3a--the-analysis-carries-the-dialects-parse-result) and [ADR 0044](../adr/0044-editor-project-status.md#decision-2--items-appear-for-schema-documents-only).
 
 **Acceptance:** both ADRs are marked Accepted, cite current code, and record the two checks above.
 
@@ -147,11 +149,11 @@ Decision recorded: libSQL, which has no language service, is outside editor mapp
 ### ETS-08 — Project and dialect status items
 
 - [ ] Language status items for schema documents only: `**/*.uncut.sql` and each configuration's single-file `schema`, updated when configurations change.
-- [ ] Project item: `UncutSQL`, the configuration path or `No configuration: SQLite defaults`, the UncutSQL version in use; opens the configuration.
+- [ ] Project item: `UncutSQL` with the configuration path or `No configuration: SQLite defaults`. It opens the configuration.
 - [ ] Dialect item: name, version, `experimental` marker or load error with error severity; opens the plugin's `package.json`.
 - [ ] Package version resolution shared with the CLI's loader; a local file plugin shows its relative path.
 
-**Acceptance:** extension-host tests show the items on a schema document and not on a down file or an unrelated SQL file; versions match the installed packages; a failing dialect shows an error item.
+**Acceptance:** extension-host tests cover schema-document matching, the Project item's configuration command, the installed dialect version and error severity for a failing dialect.
 
 **Depends on:** ETS-01
 
@@ -165,17 +167,17 @@ Decision recorded: libSQL, which has no language service, is outside editor mapp
 
 **Depends on:** ETS-06, ETS-08
 
-**Design:** [ADR 0044, Decision 3](../adr/0044-editor-project-status.md#decision-3--three-items).
+**Design:** [ADR 0044, Decision 3](../adr/0044-editor-project-status.md#decision-3--four-items).
 
 ### ETS-10 — Workspace UncutSQL version
 
 - [ ] The extension calls UncutSQL only through `@uncutsql/cli`'s public API; runtime imports from `@uncutsql/core` in `apps/vscode/src` go through CLI re-exports.
 - [ ] The extension declares its supported `@uncutsql/cli` version range.
-- [ ] `uncutsql.sdk` setting, read from workspace settings only once accepted; _UncutSQL: Select Version_ command, also run from the Project item; one-time prompt when the workspace installs another version.
+- [ ] Read the `uncutsql.sdk` workspace setting once accepted. Run _UncutSQL: Select Version_ from the Version item and prompt once when the workspace installs another version.
 - [ ] Installations cached by resolved path; an out-of-range version refused with both versions named, falling back to the bundled copy.
-- [ ] The Project item shows `bundled` or `workspace` with the version, and the mismatch warning when the bundled copy is in use.
+- [ ] The Version item shows `bundled` or `workspace` with the version, and the mismatch warning when the bundled copy is in use.
 
-**Acceptance:** extension-host tests switch a fixture between bundled and a workspace installation, see the Project item update, and see an out-of-range installation refused.
+**Acceptance:** extension-host tests cover the Version item's command, text and mismatch warning when switching between the bundled and workspace installations, and refusal of an out-of-range installation.
 
 **Depends on:** ETS-08
 

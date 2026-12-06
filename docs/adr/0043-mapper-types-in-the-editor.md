@@ -1,15 +1,15 @@
 # ADR 0043 — Mapper types in the editor
 
-**Proposed (2026-12-06).** This ADR decides how the VS Code extension shows the application type a configured mapper gives a table or column, and how it presents several mappers, possibly for different languages, over one schema. Paths are relative to the repository root.
+**Accepted (2026-12-06).** This ADR decides how the VS Code extension shows the application type a configured mapper gives a table or column, and how it presents several mappers, possibly for different languages, over one schema. Paths are relative to the repository root.
 
 ## Context
 
-A mapper decides what a column becomes in application code: its runtime profile, `types.byKind`, profile-wide options and qualified-column overrides combine, in that precedence order, into a select, insert and update type ([codegen guide](../codegen.md)). Today the only way to see the result is to run `uncutsql codegen` and read the generated file, which shows a generator's rendering rather than the mapper's decision.
+A mapper decides what a column becomes in application code. Built-in defaults, the runtime profile, profile-wide options such as `types.byKind`, and qualified-column overrides combine in increasing precedence to determine the select, insert and update types. Today the only way to see the result is to run `uncutsql codegen` and read the generated file, which shows a generator's rendering rather than the mapper's decision. [Codegen guide](../codegen.md).
 
-- **Codegen is offline.** `generateCode` (`libs/cli/src/codegen.ts`) reads the schema, converts it with `toDesiredSchema`, resolves it with the dialect's optional `resolveSemanticSchema` (`libs/core/src/dialect.ts:120`), then runs `mapper.map` once per selected profile and passes the result to each generator. No database, driver, migration directory or lock is involved.
-- **Mappers are loaded only through generators.** `generateCode` loads a mapper when a selected generator names it, so a profile no generator uses is never mapped.
-- **The mapped schema is contract-specific.** `MapperPlugin` (`libs/core/src/codegen.ts:65`) returns an `Output` described only by its `ApplicationContract` (`id`, `version`). For `@uncutsql/typescript`, `TypeScriptApplicationSchema` lists relations whose columns carry a `ColumnIdentity` and `select`, `insert` and `update` value types (`libs/typescript/src/schema.ts:76-115`).
-- **Mapper diagnostics name subjects, not spans.** `CodegenDiagnostic` is a `SemanticDiagnostic`: it names relations or columns by identity, and has no source position.
+- **Codegen is offline.** `generateCode` delegates to `generateConfiguredCode` (`libs/cli/src/codegen.ts:83-95`). The workflow reads the schema, converts it with `toDesiredSchema` (`libs/cli/src/schema-input.ts:36`), resolves it with the dialect's optional `resolveSemanticSchema` (`libs/core/src/dialect.ts:120`), then runs `mapper.map` once per selected profile and passes the result to each generator. No database, driver, migration directory or lock is involved.
+- **Mappers are loaded only through generators.** `generateConfiguredCode` loads a mapper when a selected generator names it, so a profile no generator uses is never mapped.
+- **The mapped schema is contract-specific.** `MapperPlugin.map` returns a `MappingResult<Output>`. The mapper's descriptor identifies the output contract by its `ApplicationContract` (`id`, `version`) (`libs/core/src/codegen.ts`). For `@uncutsql/typescript`, `TypeScriptApplicationSchema` lists relations whose mapped columns carry a `ColumnIdentity` and `select`, `insert` and `update` type information (`libs/typescript/src/schema.ts:76-115`).
+- **Mapper diagnostics name subjects, not spans.** `CodegenDiagnostic` (`libs/core/src/codegen.ts:28`) is a `SemanticDiagnostic` (`libs/core/src/semantic.ts:169-180`): it names relations or columns by identity, and has no source position.
 - **The extension loads only the language service.** `projectFor` (`apps/vscode/src/extension.ts:80`) finds the nearest configuration while walking up from the document, then `loadLanguageService` (`libs/cli/src/plugins.ts:123`) imports the dialect module's `languageService` export without validating the dialect record. The hover provider (`apps/vscode/src/extension.ts:529`) shows a reference's definition lines, or a declaration's foreign key reference count.
 - **Language service keys are opaque.** `SchemaDeclaration.key` (`libs/core/src/language-service.ts:33`) is a dialect-normalized string. Nothing relates it to the `TableIdentity` and `ColumnIdentity` that the semantic schema and mappers use.
 - **The extension requires a trusted workspace** (`apps/vscode/package.json`, `capabilities.untrustedWorkspaces.supported: false`): it already runs the workspace's dialect module.
@@ -73,7 +73,7 @@ generate(
 ```
 
 - **The input is a semantic schema.** Parsing, combining parts, conversion and semantic resolution are dialect operations and are not mapper-specific. Each caller runs them with its own dialect and passes the result in. The pipeline never parses, reads files or loads modules.
-- **Plugins are passed in already loaded.** Resolving the configuration and importing plugins by specifier stays with the caller. Today that is `@uncutsql/cli` (`resolveConfig`, `load`), which the extension already uses. Whether these move to their own library is a separate decision.
+- **Plugins are passed in already loaded.** Resolving the configuration and importing plugins by specifier stays with the caller. Today that is `@uncutsql/cli` (`resolveConfig` in `libs/cli/src/config.ts:233` and the loaders in `libs/cli/src/plugins.ts`), which the extension already uses. Whether these move to their own library is a separate decision.
 - **Every profile is mapped once,** with contract compatibility checked before any generator runs, as `generateCode` does today. A profile's failure is returned with its name, not thrown, so one broken profile does not hide the others.
 - **The CLI and the extension compose the same pieces.** `generateCode` becomes: read files, run the dialect steps, `mapProfiles` for the profiles its generators use, `generate`, publish. The extension: take each document's parse result from its analysis (Decision 3a), run the remaining dialect steps, `mapProfiles` for every configured profile. The editor and the CLI cannot disagree on a type.
 - **Every configured mapper is mapped in the editor, not only the ones generators use.** A profile is a declared application view whether or not a generator renders it.
@@ -103,6 +103,8 @@ interface LanguageService<Ast = unknown> {
 - **A conformance test enforces the equality**: for every document of the dialect's corpus, `analyze(source).ast` deep-equals the success of `parse(source)`. Without it, the editor could type a schema the CLI reads differently.
 - **Absent means no mapping.** A parse failure already suspends project checks; the last successful mapping is kept (Decision 6). A language service that never sets `ast` makes the extension fall back to `dialect.parse` for that module.
 - **libSQL is outside editor mapping until it has a language service.** `@uncutsql/libsql` exports no language service (`libs/libsql/src/index.ts`; `libs/libsql/DEVELOPMENT.md`, dialect record: "no `languageService`"), and its dialect parses with its own `libsqlGrammar()` codec, which accepts `RANDOM ROWID` (`libs/libsql/src/dialect.ts`). The extension already gives libSQL schema documents no editor features: `serviceFor` in `apps/vscode/src/extension.ts` warns that the module provides no UncutSQL language service and `projectFor` returns no project. There is therefore no `analyze` whose `ast` could be compared with libSQL's `parse`. The conformance test covers each module that exports both a dialect and a language service: SQLite, D1 (which re-exports SQLite's language service and inherits SQLite's `parse`) and PostgreSQL. A libSQL language service built on its own codec is a separate feature outside this ADR; once one exists, it sets `ast` and joins the conformance test under the same rule. libSQL's mapping through `uncutsql codegen` uses the core pipeline of Decision 3 like every dialect and is unchanged.
+
+**Verification.** D1's `dialect` spreads SQLite's `dialect` without overriding `parse` (`libs/d1/src/dialect.ts`), and D1 re-exports SQLite's `languageService` (`libs/d1/src/index.ts:6`). SQLite's `dialect.parse` calls `schema.decode` (`libs/sqlite/src/dialect.ts:32`) and `analyze` calls the same codec's `schema.decodeWithSourceMap` (`libs/sqlite/src/language-service.ts:170`). Returning its decoded value as `ast` gives D1 the same AST as `dialect.parse`.
 
 ## Decision 4 — One hover section per mapper profile
 
@@ -141,7 +143,7 @@ Each mapper diagnostic is placed on the declaration whose `subject` matches its 
 
 - The mapping is computed per configuration, debounced after edits, and cached until a schema document, the configuration file or a loaded plugin changes.
 - While any schema document has errors, which already suspend project checks, the last successful mapping is kept and its hover sections are marked as stale.
-- An edited local mapper module still needs an extension host restart: Node's module cache is never evicted, as already noted for dialects (`apps/vscode/src/extension.ts:40`).
+- An edited local mapper module still needs an extension host restart: Node's module cache is never evicted, as already noted for dialects (`apps/vscode/src/extension.ts:41-43`).
 
 ## Decision 7 — Polyglot projects use one configuration with several mappers
 

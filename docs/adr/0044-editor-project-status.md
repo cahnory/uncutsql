@@ -1,6 +1,6 @@
 # ADR 0044 — Project status in the editor
 
-**Proposed (2026-12-06).** This ADR decides how the VS Code extension shows, for the focused schema document, which UncutSQL configuration it uses and which versions of UncutSQL and its plugins are involved, and how a project makes the extension use its own UncutSQL installation. Paths are relative to the repository root.
+**Accepted (2026-12-06).** This ADR decides how the VS Code extension shows, for the focused schema document, which UncutSQL configuration it uses and which versions of UncutSQL and its plugins are involved, and how a project makes the extension use its own UncutSQL installation. Paths are relative to the repository root.
 
 ## Context
 
@@ -16,24 +16,29 @@ The extension uses language status items, shown beside the `SQL` language mode, 
 
 - The document stays `sql`, so highlighting, SQL formatters and other SQL extensions keep working.
 - A dedicated language would show `UncutSQL` as the language mode, but would need its own grammar, and every SQL extension would stop recognizing the files unless it also listed `uncutsql`.
-- Items appear only for the documents their selector matches, as TypeScript's do. An item can be pinned by the user to show its text permanently in the status bar, and an item with an error severity is shown without being opened.
+- Items appear only for the documents their selector matches, as TypeScript's do. Pinning an item keeps its text visible in the status bar on matching documents. Error severity changes the shared language status icon even while the hover is closed.
 
 ## Decision 2 — Items appear for schema documents only
 
 The items' selector matches the documents `projectFor` treats as schema documents: `**/*.uncut.sql`, plus each configuration's `schema` path when it is a single file with another name. The selector is updated when a configuration is found or changes. Down files, migrations and unrelated SQL files show no item.
 
-## Decision 3 — Three items
+**Verification (VS Code 1.110).** The pinned `@types/vscode@1.110.0` declaration in `apps/vscode/node_modules/@types/vscode/index.d.ts:7287-7291` makes `LanguageStatusItem.selector` writable and documents which editors it controls. Current VS Code source shows that assigning the selector after creation replaces the registration and reevaluates it against the active editor. [Extension host](https://raw.githubusercontent.com/microsoft/vscode/main/src/vs/workbench/api/common/extHostLanguages.ts#L111-L157), [main thread](https://raw.githubusercontent.com/microsoft/vscode/main/src/vs/workbench/api/browser/mainThreadLanguages.ts#L111-L119), [language status service](https://raw.githubusercontent.com/microsoft/vscode/main/src/vs/workbench/services/languageStatus/common/languageStatusService.ts).
+
+The workbench displays pinned item text on matching documents. An unpinned error is visible through the shared error icon with the hover closed. The API and pinning predate 1.110. The behavior check uses current source and release history. [Workbench rendering](https://raw.githubusercontent.com/microsoft/vscode/main/src/vs/workbench/contrib/languageStatus/browser/languageStatus.ts#L154-L270), [pin action and error icon](https://raw.githubusercontent.com/microsoft/vscode/main/src/vs/workbench/contrib/languageStatus/browser/languageStatus.ts#L312-L343), [API release notes](https://code.visualstudio.com/updates/v1_65#_language-status-items), [pinning history](https://github.com/microsoft/vscode/issues/140241).
+
+## Decision 3 — Four items
 
 | Item    | Text                                                 | Detail                                                                               | Command                                     |
 | ------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------- |
 | Project | `UncutSQL`                                           | Configuration path relative to the workspace, or `No configuration: SQLite defaults` | Open the configuration file                 |
 | Dialect | Dialect name and version, such as `postgresql 0.9.0` | `experimental` when the plugin declares it; the load error when it failed            | Open the plugin's `package.json`            |
 | Mappers | Number of profiles, such as `2 mappers`              | One line per profile: `application: @uncutsql/typescript 0.7.0`                      | Open the configuration at its `mappers` key |
+| Version | `bundled 0.8.0` or `workspace 0.9.0`                 | Version mismatch warning when applicable                                             | _UncutSQL: Select Version_                  |
 
 - **Versions are read from the resolved module's package.** The specifier is resolved as the CLI resolves it, then the nearest `package.json` whose `name` matches the specifier gives the version. A local file plugin shows its relative path instead of a version.
-- **The UncutSQL version in use** appears in the Project item's detail: `bundled 0.8.0` or `workspace 0.9.0` (Decision 4). When the bundled version is in use and the project installs another one, the item shows a warning with the command to switch: dialect and mapper plugins built against another core version may behave differently in the editor than in the CLI.
-- **Severity reflects health.** A configuration or dialect that fails to load sets the item's severity to error, so it shows without being opened. The current one-time warning message stays for the first failure.
-- The Mappers item depends on ADR 0043 and is added with it. Before that, the Project and Dialect items stand on their own.
+- **The Version item shows the UncutSQL installation in use** (Decision 4). When the bundled version is in use and the project installs another one, the Version item shows a warning and offers the command to switch. Dialect and mapper plugins built against another core version may behave differently in the editor than in the CLI.
+- **Severity reflects health.** A configuration or dialect that fails to load sets the item's severity to error, which is visible through the language status icon with the hover closed. The current one-time warning message stays for the first failure.
+- The Project and Dialect items stand on their own. The Mappers item is added with ADR 0043 and the Version item is added with workspace version selection (Decision 4).
 
 ## Decision 4 — Use the workspace's UncutSQL, as TypeScript uses the workspace's `tsdk`
 
@@ -41,7 +46,7 @@ The extension can run the project's own `@uncutsql/cli` and `@uncutsql/core` ins
 
 - **What is swapped.** The extension keeps its VS Code code: providers, status items, settings. Everything it calls in UncutSQL comes from the selected installation: configuration resolution, plugin loading, `mapProfiles` and `completionCandidates`. `@uncutsql/cli` is the entry point, and its own `@uncutsql/core` dependency comes with it, so cli and core never mix versions.
 - **Setting.** `uncutsql.sdk` is the path to an `@uncutsql/cli` package directory, relative to the workspace folder. Absent, the extension uses its bundled copy. Like `typescript.tsdk`, it is read from workspace settings only after the user accepts it (below), because it runs code from the workspace.
-- **Command.** _UncutSQL: Select Version_, also run by clicking the Project item, offers the bundled version and the one resolved from the configuration's directory, with their version numbers. Choosing the workspace version writes `uncutsql.sdk` to workspace settings.
+- **Command.** _UncutSQL: Select Version_, also run by clicking the Version item, offers the bundled version and the one resolved from the configuration's directory, with their version numbers. Choosing the workspace version writes `uncutsql.sdk` to workspace settings.
 - **Prompt.** When the workspace installs an UncutSQL version different from the bundled one and `uncutsql.sdk` is unset, the extension offers the switch once per workspace.
 - **Compatibility.** The extension declares the range of `@uncutsql/cli` versions whose API it calls. A workspace version outside it is refused with a message naming both versions, and the bundled copy is used. There is no adapter for older APIs: an older project uses the bundled copy or upgrades.
 - **One installation per configuration.** Different workspace folders may select different installations. A loaded installation is cached by its resolved path, like language services today.
