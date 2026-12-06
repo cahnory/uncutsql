@@ -118,6 +118,13 @@ back; rows are never skipped or replaced to make it succeed.
   for those.
 - Turning an existing column into a generated column is refused, because its stored values
   would be lost.
+- Declared type changes that may lose information or fail conversion require explicit decisions
+  during generation. Choosing the loss guard stops the migration before copying if a convertible
+  value would lose precision or change its spelling. Accepting loss allows those conversions.
+  Generation refuses a change to a TEXT-affinity type if the source can hold BLOBs.
+  This includes columns in non-STRICT tables.
+  When using the dialect API, pass `dialect.typeChange` to `resolveMigrationDecisions`.
+  Lowering rejects migrations with missing type-change answers.
 - A database object that the schema does not declare (an index, view or trigger created by
   hand) blocks a rebuild that would affect it, rather than being silently dropped.
 

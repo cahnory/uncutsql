@@ -20,7 +20,10 @@
     "decisions": {
       "type": "array",
       "items": {
-        "$ref": "#/definitions/decision"
+        "oneOf": [
+          { "$ref": "#/definitions/decision" },
+          { "$ref": "#/definitions/typeChangeDecision" }
+        ]
       }
     }
   },
@@ -286,6 +289,70 @@
           }
         }
       }
+    },
+    "typeChangeDecision": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "table": { "$ref": "#/definitions/identity" },
+        "column": { "type": "string" },
+        "kind": { "enum": ["type_change_loss", "type_change_failure"] },
+        "question": { "type": "string" },
+        "resolution": { "type": "object" }
+      },
+      "required": ["id", "table", "column", "kind", "question", "resolution"],
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "kind": { "const": "type_change_loss" }
+        }
+      },
+      "then": {
+        "properties": {
+          "resolution": { "$ref": "#/definitions/typeChangeLossResolution" }
+        }
+      },
+      "else": {
+        "properties": {
+          "resolution": {
+            "oneOf": [
+              { "$ref": "#/definitions/typeChangeFailureResolution" },
+              { "$ref": "#/definitions/typeChangeFallbackResolution" }
+            ]
+          }
+        }
+      }
+    },
+    "typeChangeLossResolution": {
+      "type": "object",
+      "properties": {
+        "action": { "enum": ["pending", "accept_loss", "guard"] }
+      },
+      "required": ["action"],
+      "additionalProperties": false
+    },
+    "typeChangeFailureResolution": {
+      "type": "object",
+      "properties": {
+        "action": { "enum": ["pending", "accept_failure"] }
+      },
+      "required": ["action"],
+      "additionalProperties": false
+    },
+    "typeChangeFallbackResolution": {
+      "type": "object",
+      "properties": {
+        "fallback": {
+          "type": "object",
+          "properties": {
+            "literal": { "$ref": "#/definitions/value" }
+          },
+          "required": ["literal"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["fallback"],
+      "additionalProperties": false
     },
     "renameOrDropResolution": {
       "type": "object",

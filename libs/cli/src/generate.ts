@@ -280,7 +280,7 @@ export const prepareGeneratedDecisions = <Ast, Plan, E extends Error, R>(
       true,
       Effect.gen(function* () {
         const baseline = yield* readBaseline(directory, dialect);
-        return yield* prepareMigrationDecisions(baseline.database, after);
+        return yield* prepareMigrationDecisions(baseline.database, after, dialect.typeChange);
       }),
     );
   });

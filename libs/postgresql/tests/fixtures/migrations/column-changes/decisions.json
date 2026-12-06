@@ -1,4 +1,5 @@
 {
   "public.account.nickname": { "action": "rename", "target": "handle" },
-  "public.account.legacy": { "action": "drop" }
+  "public.account.legacy": { "action": "drop" },
+  "type_change_loss:public.account.note": { "action": "accept_loss" }
 }

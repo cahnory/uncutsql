@@ -99,11 +99,15 @@ const paths = { source: beforePath, target: afterPath };
 
 export const decisions = Command.make("decisions", paths, ({ source, target }) =>
   Effect.gen(function* () {
-    const { comparison } = yield* comparePair("decisions", source, target);
-    const fresh = yield* prepareMigrationDecisions(comparison.before, comparison.after);
+    const { comparison, dialect } = yield* comparePair("decisions", source, target);
+    const fresh = yield* prepareMigrationDecisions(
+      comparison.before,
+      comparison.after,
+      dialect.typeChange,
+    );
     const document = yield* Effect.tryPromise({
       catch: (cause) => new InputError({ message: String(cause) }),
-      try: () => decisionDocument(fresh, migrationDecisionFile.schema),
+      try: () => decisionDocument(fresh, migrationDecisionFile(dialect.typeChange).schema),
     });
     yield* Console.log(JSON.stringify(document, null, 2));
   }),
@@ -122,12 +126,16 @@ export const migration = Command.make("migration", { ...paths, ...decisionFlags 
       input.decisions,
     );
     if (writer) {
-      const fresh = yield* prepareMigrationDecisions(comparison.before, comparison.after);
+      const fresh = yield* prepareMigrationDecisions(
+        comparison.before,
+        comparison.after,
+        dialect.typeChange,
+      );
       const message = yield* writeDecisions(
         fresh,
         writer.path ?? config.decisions,
         writer.flag,
-        migrationDecisionFile,
+        migrationDecisionFile(dialect.typeChange),
       );
       return yield* Console.log(message.trimEnd());
     }

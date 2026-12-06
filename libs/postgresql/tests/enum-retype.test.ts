@@ -22,13 +22,22 @@ const rename = (target: string) => ({ action: "rename", target }) as const;
 const documents = (beforeSql: string, afterSql: string, resolutions?: Resolutions) => {
   const before = modelOf(beforeSql);
   const after = modelOf(afterSql);
-  return { after, before, migration: upMigration(before, after, resolutions) };
+  const migration = upMigration(before, after, {
+    ...resolutions,
+    "type_change_failure:public.t.c": { action: "accept_failure" },
+    "type_change_loss:public.t.c": { action: "accept_loss" },
+  });
+  return { after, before, migration };
 };
 
 const planned = (beforeSql: string, afterSql: string, resolutions?: Resolutions) => {
   const { after, before, migration } = documents(beforeSql, afterSql, resolutions);
+  const lines = statements(Effect.runSync(script(migration, before, after)));
+  // These assertions compare the retype and dependent DDL. Guard SQL has its own assertions.
   return {
-    lines: statements(Effect.runSync(script(migration, before, after))),
+    lines: lines.filter(
+      (line) => !line.startsWith("LOCK TABLE ") && !line.includes('"__uncutsql_drop_guard"'),
+    ),
     warnings: Effect.runSync(lowerMigration(migration, before, after)).warnings.map((item) => [
       item.code,
       item.message,
@@ -49,16 +58,17 @@ const converts = (from: string, to: string, label: string) => [
   `Changing public.t.c from ${from} to ${to} converts its values through text: the migration fails if a row holds a value that is not a label of ${label}, and the table and its indexes are rewritten under an ACCESS EXCLUSIVE lock.`,
 ];
 
-const narrows = (from: string, to: string) => [
-  "TypeConversion",
-  `Changing public.t.c from ${from} to ${to} may round, truncate or reject existing values.`,
-];
-
 const types = "CREATE TYPE s AS ENUM ('a', 'b'); CREATE TYPE s2 AS ENUM ('a', 'c');";
 
 const column = (type: string) => `${types} CREATE TABLE t (id integer, c ${type});`;
 
 test("enum to enum converts through text, scalar and array", () => {
+  const { after, before, migration } = documents(column("s"), column("s2"));
+  const sql = Effect.runSync(script(migration, before, after));
+  assert.match(
+    sql,
+    /INSERT INTO pg_temp\."__uncutsql_drop_guard".*type_change_failure: public\.t\.c count=/,
+  );
   assert.deepEqual(planned(column("s"), column("s2")), {
     lines: ["ALTER TABLE public.t ALTER COLUMN c TYPE public.s2 USING c::TEXT::public.s2;"],
     warnings: [converts("public.s", "public.s2", "public.s2")],
@@ -86,22 +96,24 @@ test("text-like to enum converts through text", () => {
   ]);
 });
 
-test("enum to text-like needs no USING, and a length limit is narrowing", () => {
+test("enum to text-like uses an explicit cast", () => {
   assert.deepEqual(planned(column("s"), column("text")), {
-    lines: ["ALTER TABLE public.t ALTER COLUMN c TYPE TEXT;"],
+    lines: ["ALTER TABLE public.t ALTER COLUMN c TYPE TEXT USING c::TEXT;"],
     warnings: [],
   });
   assert.deepEqual(planned(column("s[]"), column("varchar[]")), {
-    lines: ["ALTER TABLE public.t ALTER COLUMN c TYPE CHARACTER VARYING[];"],
+    lines: [
+      "ALTER TABLE public.t ALTER COLUMN c TYPE CHARACTER VARYING[] USING c::CHARACTER VARYING[];",
+    ],
     warnings: [],
   });
   assert.deepEqual(planned(column("s"), column("varchar(5)")), {
-    lines: ["ALTER TABLE public.t ALTER COLUMN c TYPE CHARACTER VARYING(5);"],
-    warnings: [narrows("public.s", "character varying(5)")],
+    lines: [
+      "ALTER TABLE public.t ALTER COLUMN c TYPE CHARACTER VARYING(5) USING c::CHARACTER VARYING(5);",
+    ],
+    warnings: [],
   });
-  assert.deepEqual(planned(column("s"), column("char")).warnings, [
-    narrows("public.s", "character(1)"),
-  ]);
+  assert.deepEqual(planned(column("s"), column("char")).warnings, []);
 });
 
 test("the default is dropped before the retype and set again", () => {
@@ -112,7 +124,7 @@ test("the default is dropped before the retype and set again", () => {
   ]);
   assert.deepEqual(planned(column("s DEFAULT 'a'"), column("text DEFAULT 'a'")).lines, [
     "ALTER TABLE public.t ALTER COLUMN c DROP DEFAULT;",
-    "ALTER TABLE public.t ALTER COLUMN c TYPE TEXT;",
+    "ALTER TABLE public.t ALTER COLUMN c TYPE TEXT USING c::TEXT;",
     "ALTER TABLE public.t ALTER COLUMN c SET DEFAULT 'a';",
   ]);
   assert.deepEqual(planned(column("s DEFAULT 'a'"), column("s2")).lines, [
@@ -151,7 +163,7 @@ test("CHECK constraints, predicates and expression indexes that read the column 
         "DROP INDEX public.t_partial;",
         "DROP INDEX public.t_expression;",
         "ALTER TABLE public.t DROP CONSTRAINT known;",
-        `ALTER TABLE public.t ALTER COLUMN c TYPE ${after === "text" ? "TEXT;" : `public.${after}`}`,
+        `ALTER TABLE public.t ALTER COLUMN c TYPE ${after === "text" ? "TEXT" : `public.${after}`}`,
         "ALTER TABLE public.t ADD CONSTRAINT known",
         "CREATE INDEX t_partial ON public.t (id)",
         "CREATE INDEX t_expression ON public.t",
@@ -236,6 +248,6 @@ test("retyping to an enum that gains labels is refused", () => {
   // Leaving a grown enum uses no label.
   assert.deepEqual(planned(document("'a'", "s"), document("'a', 'z'", "text")).lines, [
     "ALTER TYPE public.s ADD VALUE 'z';",
-    "ALTER TABLE public.t ALTER COLUMN c TYPE TEXT;",
+    "ALTER TABLE public.t ALTER COLUMN c TYPE TEXT USING c::TEXT;",
   ]);
 });

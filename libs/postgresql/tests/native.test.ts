@@ -1643,6 +1643,118 @@ native("STORED and VIRTUAL generated columns reject inserts and updates", async 
   });
 });
 
+native("integer cast probes distinguish boundary values from overflow", async () => {
+  await server.withDatabase(async (client) => {
+    const result = await client.query(`
+      SELECT v::bigint::text AS i8, v::integer::text AS i4, v::real::text AS f4,
+             v::double precision::text AS f8, v::numeric::text AS n
+      FROM (VALUES ('-32768'::smallint), ('32767'::smallint)) t(v)
+    `);
+    assert.deepEqual(result.rows, [
+      { f4: "-32768", f8: "-32768", i4: "-32768", i8: "-32768", n: "-32768" },
+      { f4: "32767", f8: "32767", i4: "32767", i8: "32767", n: "32767" },
+    ]);
+
+    for (const source of ["numeric", "double precision"]) {
+      const rounded = await client.query(`
+        SELECT v::bigint::text AS i8, v::integer::text AS i4
+        FROM (VALUES (32767.5::${source})) t(v)
+      `);
+      assert.deepEqual(rounded.rows, [{ i4: "32768", i8: "32768" }]);
+    }
+    await assert.rejects(client.query("SELECT 32767.5::numeric::smallint::text"), {
+      code: "22003",
+    });
+    await assert.rejects(client.query("SELECT 32767.5::double precision::smallint::text"), {
+      code: "22003",
+    });
+  });
+});
+
+native("a retype converts STORED generated values and recomputes VIRTUAL values", async () => {
+  await server.withDatabase(async (client) => {
+    const version = await client.query("SHOW server_version_num");
+    assert.deepEqual(version.rows, [{ server_version_num: pinnedVersionNum }]);
+    await client.query(`
+      CREATE TABLE generated_probe (
+        raw numeric,
+        s numeric(16,0) GENERATED ALWAYS AS (raw) STORED,
+        v numeric(16,0) GENERATED ALWAYS AS (raw) VIRTUAL
+      );
+      INSERT INTO generated_probe (raw) VALUES (9007199254740992.1), (9007199254740992.2);
+    `);
+    const before = await client.query(`
+      SELECT raw::text, s::text, v::text, s::numeric(17,1)::text AS converted
+      FROM generated_probe ORDER BY raw
+    `);
+    assert.deepEqual(before.rows, [
+      {
+        converted: "9007199254740992.0",
+        raw: "9007199254740992.1",
+        s: "9007199254740992",
+        v: "9007199254740992",
+      },
+      {
+        converted: "9007199254740992.0",
+        raw: "9007199254740992.2",
+        s: "9007199254740992",
+        v: "9007199254740992",
+      },
+    ]);
+
+    await client.query("ALTER TABLE generated_probe ALTER COLUMN s TYPE numeric(17,1)");
+    await client.query("ALTER TABLE generated_probe ALTER COLUMN v TYPE numeric(17,1)");
+    const after = await client.query(`
+      SELECT raw::text, s::text, v::text FROM generated_probe ORDER BY raw
+    `);
+    assert.deepEqual(after.rows, [
+      { raw: "9007199254740992.1", s: "9007199254740992.0", v: "9007199254740992.1" },
+      { raw: "9007199254740992.2", s: "9007199254740992.0", v: "9007199254740992.2" },
+    ]);
+    await assert.rejects(
+      client.query("ALTER TABLE generated_probe ALTER COLUMN s TYPE numeric(3,2)"),
+      { code: "22003" },
+    );
+    await assert.rejects(
+      client.query(
+        "ALTER TABLE generated_probe ALTER COLUMN s TYPE numeric(3,2) USING s::numeric(3,2)",
+      ),
+      { code: "42611" },
+    );
+  });
+});
+
+native("a STORED generated varchar retype applies assignment length rules", async () => {
+  await server.withDatabase(async (client) => {
+    await client.query(`
+      CREATE TABLE generated_varchar_probe (
+        raw text,
+        s varchar(5) GENERATED ALWAYS AS (raw) STORED
+      );
+      INSERT INTO generated_varchar_probe (raw) VALUES ('abc');
+    `);
+    const result = await client.query(`
+      SELECT s::text AS source, s::varchar(2)::text AS explicit_cast
+      FROM generated_varchar_probe
+    `);
+    assert.deepEqual(result.rows, [{ explicit_cast: "ab", source: "abc" }]);
+    await assert.rejects(
+      client.query("ALTER TABLE generated_varchar_probe ALTER COLUMN s TYPE varchar(2)"),
+      { code: "22001" },
+    );
+    await assert.rejects(
+      client.query(
+        "ALTER TABLE generated_varchar_probe ALTER COLUMN s TYPE varchar(2) USING s::varchar(2)",
+      ),
+      { code: "42611" },
+    );
+    await client.query("UPDATE generated_varchar_probe SET raw = 'ab '");
+    await client.query("ALTER TABLE generated_varchar_probe ALTER COLUMN s TYPE varchar(2)");
+    const narrowed = await client.query("SELECT raw::text, s::text FROM generated_varchar_probe");
+    assert.deepEqual(narrowed.rows, [{ raw: "ab ", s: "ab" }]);
+  });
+});
+
 /** NOT NULL columns whose default the resolver deems usable, one per usable form. */
 const usableDefaults = [
   "boolean DEFAULT true",
@@ -1751,6 +1863,7 @@ migrationTests(
       setup: setupOf(file),
       text: source(file),
     })),
+  (client) => availableExtension(client, "vector"),
 );
 
 // The dialect side of `extract` (ADR 0031 Decisions 5 and 6): H1 and H2.
@@ -1909,12 +2022,18 @@ triggerPair("drops a table with its triggers", {
 native("a failed trigger migration rolls the dropped triggers back", async () => {
   const schemaWith = (type: string) =>
     `${counting} ${hitsTable(type)} ${counter("of_a", "BEFORE UPDATE OF a ON t FOR EACH ROW")}`;
-  const sql = upScript(schemaWith("integer"), schemaWith("smallint"));
+  const sql = upScript(schemaWith("integer"), schemaWith("smallint"), {
+    "type_change_failure:public.t.a": { action: "accept_failure" },
+    "type_change_failure:public.t.b": { action: "accept_failure" },
+  });
   await server.withDatabase(async (client) => {
     await client.query(schemaWith("integer"));
     await client.query("INSERT INTO t (id, a, b) VALUES (1, 100000, 1)");
     const original = await catalogSnapshot(client);
-    await assert.rejects(client.query(sql), /out of range/);
+    await assert.rejects(client.query(sql), {
+      code: "23514",
+      detail: /type_change_failure: public\.t\.a count=1/,
+    });
     await client.query("ROLLBACK");
     assert.deepEqual(await catalogSnapshot(client), original);
   });

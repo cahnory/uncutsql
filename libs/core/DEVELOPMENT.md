@@ -26,7 +26,8 @@ PostgreSQL writes `postgresql:materialized`; every other dialect refuses any vie
 ```ts
 import { resolveMigrationDecisions, planDatabaseMigration } from "@uncutsql/core";
 
-const { diff } = yield * resolveMigrationDecisions(beforeDatabase, afterDatabase, decisions);
+const { diff } =
+  yield * resolveMigrationDecisions(beforeDatabase, afterDatabase, decisions, dialect.typeChange);
 const migration = planDatabaseMigration(diff);
 // migration.procedures: CreateTable | DropTable | AlterTable | RenameTable
 ```
@@ -400,7 +401,8 @@ answers and snapshots and returns a resolved diff and sanitized decision record.
 Missing, stale, duplicate or conflicting answers fail with MigrationDecisionError;
 its `pending` field carries the review document. Additions alone need no answers.
 
-`MigrationDecision` is `TableMigrationDecision` (`table`, `column?`) or `EnumMigrationDecision`
+`MigrationDecision` includes `TableMigrationDecision` (`table`, `column?`), `TypeChangeDecision`
+(see below), and `EnumMigrationDecision`
 (`enum`, `value?`; [ADR 0028](../../docs/adr/0028-postgresql-enums.md) Decision 2). `enum` is the
 identity before the migration. Enum answers are `drop` or `rename`; `drop_if_empty` is refused.
 
@@ -417,6 +419,26 @@ identity before the migration. Enum answers are `drop` or `rename`; `drop_if_emp
 Table renames become RenameTable procedures. Column renames become ColumnRenamed alterations, including separate dataType/constraints
 change fields. The desired schema remains authoritative: rename decisions do not
 rewrite desired CHECK expressions or foreign-key references. Custom transformations, similarity ranking and automatic approval are not provided.
+
+Pass the optional `Dialect.typeChange` hook to prepare, merge and resolve to enable type-change
+questions. Its pure synchronous methods classify a paired column, display its types and validate
+fallback JSON literals using both columns, tables and schema snapshots. Core delegates conversion
+semantics to the dialect. See [ADR 0042](../../docs/adr/0042-type-change-guards.md).
+
+If a root enum or label question offers a rename, merge waits until all enum and label questions
+are answered, including labels of renamed enums, before adding any type-change questions.
+Classification and fallback validation receive the accepted renames in `TypeChange.enumRenames`
+(`EnumRenames`, omitted when there are no renames). Merge recomputes the questions after enum
+answers change. Resolution requires the current questions and directs reviewers to
+`--merge-decisions` when they are missing.
+
+Type-change IDs encode the question kind, source and target table keys, and source and target
+column keys as a JSON tuple. A conversion that depends on a table or column rename gets its
+questions during merge. Changing the pairing withdraws them. Merge revalidates carried fallback
+literals against the fresh target and returns refused answers to pending.
+
+The resolved document retains the decisions. The resolved diff and up migration carry answered
+conversions in `typeChanges`, keyed by source table identity and source column name.
 
 Core has no prompts or persistence. `planDatabaseMigration` remains a low-level
 primitive for caller-approved intent; user-facing workflows should resolve

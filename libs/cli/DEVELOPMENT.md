@@ -269,6 +269,12 @@ about its columns. Use the arrow keys and Enter to choose, or Ctrl+C to cancel.
 When piping answers, enter one choice number per line or `q` to cancel. This mode reads answers from stdin, so use a schema
 file or directory. It skips configured and default decision files.
 
+Comparison, generation and rebase regeneration pass `Dialect.typeChange` to core when preparing,
+merging and resolving reviews. Type-change prompts preselect `guard` for loss and `accept_failure`
+for conversion failure. Choosing fallback opens a JSON text prompt and repeats it until the dialect
+accepts the literal. Rebase preserves the resolved `-- uncutsql-decisions:` comment verbatim for
+retained migrations.
+
 Both `generate` and `migration` accept one decision-file option per invocation.
 
 | Flag                         | Behavior                                                                                                                                                                                     |
@@ -430,9 +436,9 @@ command uses the working directory for its JSON output. Schema paths in config
 resolve relative to the JSON file; adjust the path for files in subdirectories. In this repository, the schemas live in
 [`schemas`](schemas).
 
-The decisions schema covers the snapshots, pending `{ "action": "pending" }` resolutions, and
-`drop_if_empty`, `drop`, and `rename` answers. The CLI additionally checks snapshot freshness, decision
-identities, rename candidates, and duplicate targets when consuming answers.
+The decisions schema covers snapshots and the resolutions for removal, rename and type-change
+questions. The CLI also checks snapshot freshness, decision identities, rename candidates, duplicate
+targets and whether fallback literals fit.
 The generated `uncutsql.lock.json` is managed by the CLI and has no editor schema.
 
 ## Migration file headers

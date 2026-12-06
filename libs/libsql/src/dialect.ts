@@ -38,4 +38,5 @@ export const dialect: LibsqlDialect & {
   resolveSemanticSchema,
   supportsDropGuards: true,
   toDatabaseSchema,
+  typeChange: sqlite.typeChange,
 };

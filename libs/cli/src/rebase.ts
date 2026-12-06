@@ -565,10 +565,14 @@ export const prepareRebaseDecisions = <Ast, Plan, E extends Error, R>(
           let migration: MigrationDecisions | undefined;
           if (replayed.failure === undefined && replayed.regenerate !== undefined) {
             const sides = yield* regeneration(dialect, replayed.tip!, after);
-            const fresh = yield* prepareMigrationDecisions(sides.before, sides.after);
+            const fresh = yield* prepareMigrationDecisions(
+              sides.before,
+              sides.after,
+              dialect.typeChange,
+            );
             if (fresh.decisions.length) {
               migration = answered?.migration
-                ? yield* mergeMigrationDecisions(fresh, answered.migration)
+                ? yield* mergeMigrationDecisions(fresh, answered.migration, dialect.typeChange)
                 : fresh;
             }
           }
@@ -735,7 +739,11 @@ export const rebaseGenerated = <
             if (sides.diff.changes.length) {
               let supplied: unknown = reviewed?.migration;
               if (answers && "ask" in answers) {
-                const fresh = yield* prepareMigrationDecisions(sides.before, sides.after);
+                const fresh = yield* prepareMigrationDecisions(
+                  sides.before,
+                  sides.after,
+                  dialect.typeChange,
+                );
                 supplied = fresh.decisions.length ? yield* answers.askMigration(fresh) : undefined;
               }
               const rendered = yield* renderMigrationFile(

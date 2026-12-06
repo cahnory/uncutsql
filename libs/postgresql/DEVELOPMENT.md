@@ -495,8 +495,9 @@ Other kinds (sequences, types, functions, schemas, extensions), targets in anoth
   defaults. Function bodies are not read.
 - **Retyping** (`enumRetype`, `migration/casts.ts`), with an unchanged dimension count. Enum or
   `text`/`character varying`/`character` to an enum: `AlterColumnType` with `using`
-  (`c::TEXT::e`, `c::TEXT[]::e[]`) and one `TypeConversion` warning for labels, rewrite and lock.
-  Enum to text-like: no `USING`; a length limit gets the narrowing warning. Both directions drop
+  (`c::TEXT::e`, `c::TEXT[]::e[]`) and one `TypeConversion` warning about the rewrite and lock.
+  Enum to text-like uses an explicit cast. Both directions use [type-change guards](#type-change-guards)
+  and drop
   the default in phase 6a and set it in phase 9, drop in phases 4 and 6 and recreate in 11 and 12
   the CHECK constraints that read the column and the indexes whose predicate or expression terms
   read it (PostgreSQL rebuilds plain column terms), and join `retyped` for views, triggers and
@@ -1137,12 +1138,69 @@ table or column declared after the site can still be listed. Data statements hav
 
 Tests: `tests/language-service-script.test.ts`.
 
+## Type-change guards
+
+The `typeChange` hook classifies numeric, text, boolean, JSON, enum and temporal pairs, including
+same-rank arrays. It shares lowering's cast support and generated-dependency checks.
+Numeric modifier proofs use the admitted decimal grid and its rounded endpoints.
+Float comparisons with integers or `numeric` decode `float8send` into an exact decimal and
+check the sign of zero where the target cannot preserve it. Float-to-numeric typmods apply
+to the native intermediate `numeric` produced by the cast. [ADR 0042](../../docs/adr/0042-type-change-guards.md)
+
+Lowering reports `UnresolvedTypeChange` when resolved decisions lack a required loss or failure
+answer. It attaches answers to the source column and emits guards immediately before the retype
+under an ACCESS EXCLUSIVE lock. The scratch table reports the failure count first and the loss
+count second. Array failure checks use element bounds with `ALL`, input validation, or
+the binary array payload for the disjoint double-to-real ranges. Loss checks unnest arrays in
+a CTE and count a row once if any convertible element loses information. Both checks run
+against the old type. The fallback `USING CASE` preserves NULLs and casts convertible values,
+keeping the native array shape. STORED columns use assignment and require a guard for possible
+conversion failures. VIRTUAL destinations recompute.
+
+Text loss checks compare the source and converted spellings under `COLLATE "C"`. STORED
+text assignment checks length after stripping trailing ASCII spaces. JSONB input validation
+gates the JSON round-trip comparison. Enum classification uses before labels after accepted
+renames and the target schema's labels. Lowering reads the same source domain from its renamed
+model. Enum array convertibility uses native array input to check every label inside
+`USING CASE`, where PostgreSQL prohibits subqueries and `unnest`.
+
+Date-to-timestamp guards admit infinities and the finite timestamp date range. Session-dependent
+casts admit only the infinities that survive independently of the session. Timestamp-to-time
+requires finite input and always loses the date. Timetz-to-time always loses the offset.
+Timestamp-to-date checks the finite clock against midnight. Time-to-interval compares exact
+microsecond epochs, including 24:00. Precision narrowing compares values at the target precision.
+Interval loss compares all three binary components. Interval narrowing admits infinities and
+checks the signed microsecond component against the rounding headroom before casting. Array
+failure checks use native scalar bounds with `ALL` or inspect the binary array payload.
+
+Temporal fallback validation checks positive-year ISO calendar dates, clocks and timestamps
+with explicit offsets for zoned types. Interval input uses ISO duration fields with exact
+component bounds and target precision. Fallback CHECK comparisons use native type ordering
+when the operands fit the supported input forms.
+
+`tests/migration.test.ts` and `tests/enum-migrations.test.ts` cover classification and fallback
+validation.
+`tests/native/migrations.ts` checks loss and failure counts, rollback, fallback results
+and static replay, including numeric boundaries, STORED text narrowing, JSONB normalization
+retypes after enum label renames, temporal infinities and interval rounding bounds.
+
+The pgvector dimension guards use `vector_dims` for `vector` and `halfvec`. For a non-NULL
+`sparsevec` value `v`, `get_byte` decodes the signed big-endian dimension from zero-based bytes
+24–27 of `array_send(ARRAY[v])`. The same predicate works in the scalar fallback's `USING CASE`
+and the same-rank array guard, which checks non-NULL elements through `unnest`. Array fallbacks
+are refused because PostgreSQL forbids subqueries in `ALTER TYPE USING`. Scalar fallbacks use
+dense `[e1,…,ek]` or sparse `{i:e,…}/d` strings with exact binary32 elements, or binary16 for
+`halfvec`.
+
+Static replay matches the target for pgvector guards and scalar fallbacks. On PostgreSQL 18.7,
+`tests/native/migrations.ts` confirmed that `substr(array_send(ARRAY[v]), 25)` equals `int4send(v)`.
+The pgvector migration tests skipped with `extension vector is not available on this server`.
+
 ## Migration script format
 
 `encodeMigration` writes a script that `@uncutsql/postgresql-driver` executes and that a second
 driver would read. It is `-- WARNING:` lines (when the plan has warnings), then exactly `BEGIN;`
-and exactly `COMMIT;`, with one `;`-terminated statement per operation between them. An empty plan
-encodes to `""`.
+and exactly `COMMIT;`, with `;`-terminated statements between them. An empty plan encodes to `""`.
 
 Only [concurrent index steps](#concurrent-index-steps) follow `COMMIT;`, one `;`-terminated
 statement per line: `DROP INDEX CONCURRENTLY schema.name`, `CREATE [UNIQUE] INDEX CONCURRENTLY name

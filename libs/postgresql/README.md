@@ -377,10 +377,17 @@ CREATE TABLE documents (
   `vector(768)` are different types.
 - Code generation sees these columns as opaque, with the warning `postgresql.type.opaque` naming
   the type (`public.citext`). Map them with a per-column override in the mapper profile.
-- A dimension change of one type (`vector(1536)` to `vector(768)`) is a column type change, with a
-  `TypeConversion` warning. A change between an extension type and another type, such as `text` to
-  `citext`, is not supported yet (`UnsupportedTypeChange`): add a new column and copy the data
-  yourself.
+- Adding or changing a pgvector dimension modifier asks how to handle values that do not fit.
+  For scalar columns, you can accept failure or supply a fallback. A fallback can be `null` or a
+  JSON string in canonical pgvector form, for example `"[1,2,3]"` for `vector(3)` or `halfvec(3)`
+  and `"{2:1}/3"` for `sparsevec(3)`. Use no spaces, match the target dimension, and use finite
+  JSON numbers exactly representable by the target type. Negative zero is refused. Sparse
+  indices must be strictly increasing in `1..d`, with no leading zeros, and listed values must
+  be nonzero. Use `"{}/3"` for a zero sparse vector of dimension 3. For array columns,
+  **Accept failure** is the only answer. The guard checks every non-NULL element before changing
+  the column type.
+- Changing between an extension type and another type, such as `text` to `citext`, raises
+  `UnsupportedTypeChange`. Add a new column and copy the data yourself.
 - `tsvector`, other quoted or qualified type names, and the types of other extensions stay
   rejected.
 
@@ -492,6 +499,22 @@ they stay stable. Views that depend on a changed table are dropped and recreated
 A materialized view has no `CREATE OR REPLACE`: a changed query, or a switch between plain and
 materialized, drops and creates it. Each create recomputes its contents inside the migration
 transaction, which takes as long as its query; the script says so in a `-- WARNING:` line.
+
+Conversions between integer, floating-point and `numeric` types, including `numeric` modifier
+changes and arrays of the same declared rank, ask how to handle any possible loss or failure. A
+guard aborts the migration and reports the affected column and row count. A failure fallback
+replaces the whole value in each failing row and preserves source NULLs. A fallback must fit the
+target type and constraints without rounding. Integers in fallback literals must be safe JSON
+integers. Stored generated columns require guards for possible conversion failures. Virtual
+generated columns are recomputed without a decision.
+
+Date, time, timestamp and interval conversions ask the same questions when applicable.
+Casts that depend on the session treat affected values as failures. Temporal fallbacks use
+ISO strings, such as `"2024-01-02"`, `"12:34:56.123"`, `"2024-01-02T12:34:56Z"` and
+`"P1DT2.345S"`. Use positive calendar years for dates and timestamps and an explicit
+`Z` or numeric offset for types with a time zone. The destination must hold the value at
+its declared precision. Types with infinities also accept
+`"infinity"` and `"-infinity"`.
 
 Sequences are created, renamed (when their owner table or column is renamed), altered and dropped
 in place. A sequence owned by a dropped table or column goes with it. Changing `serial` to
@@ -605,9 +628,9 @@ at once.
 
 PostgreSQL cannot remove or reorder labels, so both are refused (`UnsupportedEnumValueRemoval`,
 `UnsupportedEnumValueOrder`). The way forward: declare the wanted values under a new type name,
-so that the migration creates it, converts the columns through text (rows holding a removed value
-make it fail) and drops the old type; a later migration can rename the new type back. For the same
-reason, a migration that adds a label has no down migration.
+so that the migration creates it, converts the columns through text and drops the old type.
+The failure question covers rows holding removed labels. A later migration can rename the new
+type back. A migration that adds a label has no down migration because PostgreSQL cannot remove it.
 
 **Changing a column to or from an enum.** A column, or an array column with the same number of
 dimensions, can change from one enum to another, from `text`, `varchar` or `char` to an enum, and
@@ -615,16 +638,28 @@ from an enum to one of those. The migration drops and restores what PostgreSQL c
 the default, the `CHECK` constraints, index predicates and index expressions that read the column,
 and the views and triggers that depend on it. Restored `CHECK` constraints check every row again.
 
-- **To an enum:** the migration fails, and changes nothing, if a row holds a value that is not a
-  label of the enum. PostgreSQL rewrites the table and its indexes under an `ACCESS EXCLUSIVE`
-  lock, which blocks reads and writes until the migration commits. The script carries a
-  `TypeConversion` warning. An enum that gains a label in the same migration is refused
-  (`NewEnumValueUsed`).
-- **From an enum:** plan for the same lock and rewrite. A length limit (`varchar(n)`, `char(n)`)
-  gets a `TypeConversion` warning, since a label may be longer.
+- **To an enum.** If the source can hold values that do not exactly match a target label,
+  choose `accept_failure` to abort if a stored value has no match, or provide a fallback label.
+  For an array, a single nonmatching element triggers the guard or replaces the whole array
+  with the supplied fallback. PostgreSQL rewrites the table and its indexes under an
+  `ACCESS EXCLUSIVE` lock. The script warns about the lock and rewrite. Retyping to an enum that
+  gains a label in the same migration is refused (`NewEnumValueUsed`).
+- **From an enum to a text type.** If any label would be truncated or lose trailing spaces,
+  choose `guard` to abort if a stored label would change, or `accept_loss` to allow the cast.
+  The same lock and rewrite apply. Both conversions use label names after any renames in
+  the migration.
+
+Text narrowing can ask a loss question for truncation and, on STORED generated columns,
+a failure question for assignment overflow. Only the guard answer `accept_failure` is available
+for possible failures on generated columns. Converting `json` to `jsonb` asks both questions
+because some JSON inputs are rejected and conversion can change whitespace, key order or
+duplicate keys.
 
 Other changes involving an enum, and changing a generated column to an enum or from one, are
 refused (`UnsupportedTypeChange`). As for any type change, there is no down migration.
+
+- When using the dialect API, pass `dialect.typeChange` to `resolveMigrationDecisions`.
+  Lowering rejects migrations with missing type-change answers.
 
 ## Editor support
 

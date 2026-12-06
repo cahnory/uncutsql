@@ -15,7 +15,13 @@ import {
 } from "@uncutsql/core";
 import type { DatabaseMigration, DatabaseSchema, MigrationDecision } from "@uncutsql/core";
 
-import { encodeMigration, lowerMigration, schema, toDatabaseSchema } from "../src/index.ts";
+import {
+  dialect,
+  encodeMigration,
+  lowerMigration,
+  schema,
+  toDatabaseSchema,
+} from "../src/index.ts";
 import { trivia } from "../src/tokens.ts";
 
 const schemaDocument = document(schema, trivia);
@@ -70,7 +76,7 @@ export const caseModel = (directory: URL, side: "after" | "before"): DatabaseSch
   ) as unknown as DatabaseSchema;
 };
 
-/** The resolutions of a case's `decisions.json`, keyed by `schema.table` or `schema.table.column`. */
+/** Resolutions keyed by object name, with `type_change_loss:` or `type_change_failure:` prefixes for retypes. */
 export type Resolutions = { readonly [key: string]: MigrationDecision["resolution"] };
 
 export const caseResolutions = (directory: URL): Resolutions | undefined => {
@@ -81,7 +87,8 @@ export const caseResolutions = (directory: URL): Resolutions | undefined => {
 const decisionKey = (decision: MigrationDecision): string => {
   const [{ name, schema }, part] =
     "enum" in decision ? [decision.enum, decision.value] : [decision.table, decision.column];
-  return [schema, name, ...(part === undefined ? [] : [part])].join(".");
+  const key = [schema, name, ...(part === undefined ? [] : [part])].join(".");
+  return "kind" in decision ? `${decision.kind}:${key}` : key;
 };
 
 /**
@@ -98,7 +105,10 @@ export const upMigration = (
       if (resolutions === undefined) {
         return planDatabaseMigration(yield* diffDatabases(before, after));
       }
-      const pending = yield* prepareMigrationDecisions(before, after);
+      const typeChange = Object.keys(resolutions).some((key) => key.startsWith("type_change_"))
+        ? dialect.typeChange
+        : undefined;
+      const pending = yield* prepareMigrationDecisions(before, after, typeChange);
       const answer = (file: typeof pending) => ({
         ...file,
         decisions: file.decisions.map((decision) => ({
@@ -106,12 +116,12 @@ export const upMigration = (
           resolution: resolutions[decisionKey(decision)] ?? decision.resolution,
         })),
       });
-      // The value questions of a renamed enum appear once its rename is answered, as with
-      // `--merge-decisions`.
-      const asked = pending.decisions.some((decision) => "enum" in decision)
-        ? yield* mergeMigrationDecisions(pending, answer(pending))
-        : pending;
-      const { diff } = yield* resolveMigrationDecisions(before, after, answer(asked));
+      // Merge accepted renames before answering the enum value or type-change questions they reveal.
+      const asked =
+        typeChange || pending.decisions.some((decision) => "enum" in decision)
+          ? yield* mergeMigrationDecisions(pending, answer(pending), typeChange)
+          : pending;
+      const { diff } = yield* resolveMigrationDecisions(before, after, answer(asked), typeChange);
       return planDatabaseMigration(diff);
     }),
   );

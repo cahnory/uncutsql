@@ -55,7 +55,7 @@ import {
   sameDefinition,
   sameIndexDefinition,
 } from "./canonical.ts";
-import { castable, enumRetype, involvesExtensionType, lossless } from "./casts.ts";
+import { castable, enumRetype, involvesExtensionType } from "./casts.ts";
 import { commentOperations, constraintSlot, indexSlot, splitIndexComments } from "./comments.ts";
 import { indexSteps, inTransaction, optedIn } from "./concurrent.ts";
 import type { AddedForeignKey, IndexCreate, IndexDrop } from "./concurrent.ts";
@@ -82,6 +82,7 @@ import type {
   MigrationStep,
   MigrationWarning,
 } from "./plan.ts";
+import { generatedReaders, typeChangeAction, typeConversion } from "./type-change.ts";
 
 /*
  * Lowering of ADR 0004 Decisions 1, 2 and 4: drop guards, namespaces, whole tables (with their
@@ -1290,6 +1291,12 @@ export const lowerMigration = (
       readonly old: TableIdentity;
       readonly table: TableIdentity;
     }[] = [];
+    const typeChanges = new Map(
+      migration.typeChanges?.map((answer) => [
+        JSON.stringify([resolvedTableKey(answer.table), answer.column]),
+        answer,
+      ]),
+    );
     for (const { after: afterTable, before: beforeTable, changes, renamed } of surviving) {
       const oldId = qualified(beforeTable.identity);
       const newId = qualified(afterTable.identity);
@@ -1500,9 +1507,28 @@ export const lowerMigration = (
       const releasedTypeDefaults = new Set<string>();
       for (const pair of pairs) {
         const name = pair.after.name;
+        const answer = typeChanges.get(JSON.stringify([oldKey, pair.before.key]));
+        const wasNotNull =
+          notNullOf(pair.renamed, beforeKeys) && !releasedNotNulls.has(pair.before.name);
+        const isNotNull = notNullOf(pair.after, afterKeys);
         const beforeType = pair.renamed.dataType as unknown as DataType;
         const afterType = pair.after.dataType as unknown as DataType;
         const typeChanged = !schemaValueEqual(pair.renamed.dataType, pair.after.dataType);
+        const guardedConversion = typeChanged
+          ? typeConversion({
+              after: { column: pair.after, schema: after, table: afterTable },
+              before: { column: pair.renamed, schema: before, table: renamed },
+            })
+          : undefined;
+        const classification = guardedConversion?.classification;
+        const hasFallback = answer?.failure !== undefined && "fallback" in answer.failure;
+        const dropNotNullForFallback =
+          guardedConversion !== undefined &&
+          !guardedConversion.assignment &&
+          wasNotNull &&
+          !isNotNull &&
+          hasFallback &&
+          answer.failure.fallback.literal === null;
         const collation = collationOf(pair.after);
         const collationChanged = collationOf(pair.renamed) !== collation;
         const involvesEnum = isEnumDataType(beforeType) || isEnumDataType(afterType);
@@ -1532,14 +1558,19 @@ export const lowerMigration = (
                     : `Column ${name} of ${label(newId)}: no assignment cast from ${typeLabel(beforeType)} to ${typeLabel(afterType)}; add a new column, copy the data outside uncutsql, then remove the old column`,
             name,
           );
+        } else if (
+          ((classification === "may_fail" || classification === "both") &&
+            answer?.failure === undefined) ||
+          ((classification === "may_lose" || classification === "both") &&
+            answer?.loss === undefined)
+        ) {
+          report(
+            "UnresolvedTypeChange",
+            `Cannot change column ${JSON.stringify(name)} from ${typeLabel(beforeType)} to ${typeLabel(afterType)} without a type-change decision; resolve migration decisions with dialect.typeChange (ADR 0042).`,
+            name,
+          );
         } else if (typeChanged || collationChanged) {
-          const readers = renamed.columns.filter((column) => {
-            const generated = findKind(column, "Generated");
-            return (
-              generated !== undefined &&
-              expressionColumns(generated.properties["expression"]).includes(name)
-            );
-          });
+          const readers = generatedReaders(renamed, name);
           for (const reader of readers) {
             report(
               "GeneratedDependency",
@@ -1556,6 +1587,16 @@ export const lowerMigration = (
             );
           }
           const target = collation ?? (collationChanged && !typeChanged ? "default" : undefined);
+          const identity = afterTable.identity;
+          const typeChange =
+            guardedConversion &&
+            typeChangeAction(
+              guardedConversion,
+              [identity.catalog, identity.schema, identity.name, name]
+                .filter((part) => part !== undefined)
+                .join("."),
+              answer,
+            );
           let using: Expression | undefined;
           if (conversion === "using") {
             // `c::text::e`, or `c::text[]::e[]`: no cast leads to an enum from another type.
@@ -1581,12 +1622,17 @@ export const lowerMigration = (
               type: type.success,
             };
           }
+          // A nullable target can receive a NULL fallback only after the old constraint is gone.
+          if (dropNotNullForFallback) {
+            types.push(on(newId, { _tag: "DropNotNull", column: name }));
+          }
           types.push(
             on(newId, {
               _tag: "AlterColumnType",
               column: name,
               ...(target === undefined ? {} : { collation: target }),
               type: type.success,
+              ...(typeChange === undefined ? {} : { typeChange }),
               ...(using === undefined ? {} : { using }),
             }),
           );
@@ -1608,14 +1654,7 @@ export const lowerMigration = (
             alterationWarnings.push({
               code: "TypeConversion",
               column: name,
-              message: `Changing ${label(newId)}.${name} from ${typeLabel(beforeType)} to ${typeLabel(afterType)} converts its values through text: the migration fails if a row holds a value that is not a label of ${afterType.schema}.${afterType.name}, and the table and its indexes are rewritten under an ACCESS EXCLUSIVE lock.`,
-              table: newId,
-            });
-          } else if (typeChanged && !lossless(beforeType, afterType)) {
-            alterationWarnings.push({
-              code: "TypeConversion",
-              column: name,
-              message: `Changing ${label(newId)}.${name} from ${typeLabel(beforeType)} to ${typeLabel(afterType)} may round, truncate or reject existing values.`,
+              message: `Changing ${label(newId)}.${name} from ${typeLabel(beforeType)} to ${typeLabel(afterType)} converts its values through text${hasFallback ? " and" : `: the migration fails if a row holds a value that is not a label of ${afterType.schema}.${afterType.name}, and`} the table and its indexes are rewritten under an ACCESS EXCLUSIVE lock.`,
               table: newId,
             });
           }
@@ -1738,9 +1777,6 @@ export const lowerMigration = (
             noteRebuilt(recomputed, `generated column ${label(newId)}.${name}`, true);
           }
         }
-        const wasNotNull =
-          notNullOf(pair.renamed, beforeKeys) && !releasedNotNulls.has(pair.before.name);
-        const isNotNull = notNullOf(pair.after, afterKeys);
         const targetNotNull = resolvedNotNull(afterNames, name);
         if (!wasNotNull && isNotNull) {
           // After a released generation is restored, which the NOT NULL check needs.
@@ -1765,9 +1801,11 @@ export const lowerMigration = (
             });
           }
         } else if (wasNotNull && !isNotNull) {
-          (identityRemoved ? removals : nulls).push(
-            on(newId, { _tag: "DropNotNull", column: name }),
-          );
+          if (!dropNotNullForFallback) {
+            (identityRemoved ? removals : nulls).push(
+              on(newId, { _tag: "DropNotNull", column: name }),
+            );
+          }
         } else if (wasNotNull) {
           const current = resolvedNotNull(beforeNames, pair.before.name);
           if (current !== undefined && targetNotNull !== undefined && current !== targetNotNull) {

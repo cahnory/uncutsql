@@ -94,6 +94,50 @@ export type TableAlteration =
       readonly after: { readonly [key: string]: SchemaValue };
       readonly before: { readonly [key: string]: SchemaValue };
     };
+/** A column whose values a table change carries over, renamed or not. */
+export interface ColumnPair {
+  readonly after: DatabaseColumn;
+  readonly before: DatabaseColumn;
+  readonly renamed: boolean;
+}
+/**
+ * Every column a table change carries over: changed, renamed and unchanged ones. A table option
+ * can change how a column with an unchanged declaration stores values (SQLite `STRICT`), so the
+ * dialect classifies every pair, not only declaration changes (ADR 0042).
+ */
+export const pairedColumns = (
+  before: DatabaseTable,
+  after: DatabaseTable,
+  changes: readonly TableAlteration[],
+): ColumnPair[] => {
+  const pairs: ColumnPair[] = [];
+  const touchedBefore = new Set<string>();
+  const touchedAfter = new Set<string>();
+  for (const change of changes) {
+    if (change._tag === "ColumnChanged" || change._tag === "ColumnRenamed") {
+      pairs.push({
+        after: change.after,
+        before: change.before,
+        renamed: change._tag === "ColumnRenamed",
+      });
+      touchedBefore.add(change.before.key);
+      touchedAfter.add(change.after.key);
+    } else if (change._tag === "ColumnAdded") {
+      touchedAfter.add(change.column.key);
+    } else if (change._tag === "ColumnRemoved") {
+      touchedBefore.add(change.column.key);
+    }
+  }
+  for (const column of after.columns) {
+    const source = touchedAfter.has(column.key)
+      ? undefined
+      : before.columns.find((item) => item.key === column.key && !touchedBefore.has(item.key));
+    if (source) {
+      pairs.push({ after: column, before: source, renamed: false });
+    }
+  }
+  return pairs;
+};
 interface TableChanges {
   readonly after: DatabaseTable;
   readonly before: DatabaseTable;
@@ -187,6 +231,16 @@ export interface DropGuard {
   readonly column?: string;
   readonly table: TableIdentity;
 }
+export interface TypeChangeAnswer {
+  readonly classification: "may_lose" | "may_fail" | "both";
+  /** Source column name. */
+  readonly column: string;
+  readonly failure?:
+    | { readonly action: "accept_failure" }
+    | { readonly fallback: { readonly literal: SchemaValue } };
+  readonly loss?: "accept_loss" | "guard";
+  readonly table: TableIdentity;
+}
 export interface DatabaseDiff {
   readonly changes: readonly (
     | NamespaceChange
@@ -200,6 +254,7 @@ export interface DatabaseDiff {
     | CommentChange
   )[];
   readonly dropGuards?: readonly DropGuard[];
+  readonly typeChanges?: readonly TypeChangeAnswer[];
 }
 
 export const validateDatabase = (

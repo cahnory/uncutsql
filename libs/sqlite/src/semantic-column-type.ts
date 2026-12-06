@@ -47,11 +47,35 @@ const typeNames = (name: string) => {
 };
 
 // SQLite strips an unquoted trailing GENERATED ALWAYS from the type span.
-const normalizedDeclaration = (dataType: string | null) =>
+export const normalizedDeclaration = (dataType: string | null) =>
   uppercaseAscii(dataType ?? "").replace(/(?:^|[\t\n\f\r ]+)GENERATED[\t\n\f\r ]+ALWAYS$/, "");
 
 export const isIntegerDeclaration = (dataType: DatabaseColumn["dataType"]): boolean =>
   typeof dataType === "string" && typeNames(normalizedDeclaration(dataType)).standard === "INTEGER";
+
+type ColumnAffinity = "integer" | "real" | "numeric" | "text" | "blob";
+
+const affinityOf = (declaration: string, affinity: string): ColumnAffinity => {
+  if (affinity.includes("INT")) {
+    return "integer";
+  }
+  if (/CHAR|CLOB|TEXT/.test(affinity)) {
+    return "text";
+  }
+  if (declaration === "" || affinity.includes("BLOB")) {
+    return "blob";
+  }
+  if (/REAL|FLOA|DOUB/.test(affinity)) {
+    return "real";
+  }
+  return "numeric";
+};
+
+/** Affinity without STRICT's special handling of ANY. */
+export const columnAffinity = (dataType: string | null): ColumnAffinity => {
+  const declaration = normalizedDeclaration(dataType);
+  return affinityOf(declaration, typeNames(declaration).affinity);
+};
 
 export const rowidColumnType: SemanticColumnType = {
   declared: known(integer),
@@ -97,28 +121,29 @@ export const resolveColumnType = (
       possibleValues: known(allValues),
     };
   }
-  if (affinity.includes("INT")) {
+  const resolvedAffinity = affinityOf(declaration, affinity);
+  if (resolvedAffinity === "integer") {
     return {
       declared: known(integer),
       enforcement: known("advisory"),
       possibleValues: known(allValues),
     };
   }
-  if (/CHAR|CLOB|TEXT/.test(affinity)) {
+  if (resolvedAffinity === "text") {
     return {
       declared: known(text),
       enforcement: known("advisory"),
       possibleValues: known([text, binary]),
     };
   }
-  if (affinity.includes("BLOB")) {
+  if (resolvedAffinity === "blob") {
     return {
       declared: known(binary),
       enforcement: known("unconstrained"),
       possibleValues: known(allValues),
     };
   }
-  if (/REAL|FLOA|DOUB/.test(affinity)) {
+  if (resolvedAffinity === "real") {
     return {
       declared: known(real),
       enforcement: known("advisory"),

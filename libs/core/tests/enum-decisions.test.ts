@@ -9,12 +9,17 @@ import {
   planDatabaseMigration,
   prepareMigrationDecisions,
   resolveMigrationDecisions,
+  tableKey,
+  validateTypeChangeFallback,
 } from "../src/index.ts";
 import type {
   DatabaseEnum,
   DatabaseSchema,
   MigrationDecision,
   MigrationDecisions,
+  TypeChange,
+  TypeChangeDecision,
+  TypeChangeSupport,
 } from "../src/index.ts";
 
 const type = (name: string, values: readonly string[], schema = "public"): DatabaseEnum => ({
@@ -251,4 +256,203 @@ test("refuses unknown decision shapes", () => {
       /Decision identity changed/,
     );
   }
+});
+
+const withRetypes = (
+  en: DatabaseEnum,
+  dataType: string,
+  renamedColumn: string,
+): DatabaseSchema => ({
+  ...model(en),
+  tables: [
+    {
+      columns: ["kept", renamedColumn].map((name) => ({
+        constraints: [],
+        dataType,
+        key: name,
+        name,
+      })),
+      constraints: [],
+      identity: { name: "items", schema: "public" },
+      name: "items",
+      options: {},
+    },
+  ],
+});
+
+const source = type("status", ["a", "b"]);
+const sourceKey = tableKey(source.identity);
+const renamedLabel = (change: TypeChange) => change.enumRenames?.values.get(sourceKey)?.get("a");
+const enumTypeChanges: TypeChangeSupport = {
+  classify: (change) => {
+    if (renamedLabel(change)) {
+      return "both";
+    }
+    return change.enumRenames?.enums.get(sourceKey)?.name === "state" ? "may_fail" : "may_lose";
+  },
+  displayTypes: () => ({ source: "source", target: "target" }),
+  validateFallback: (change, literal) =>
+    change.enumRenames?.enums.get(sourceKey)?.name === "state" && literal === renamedLabel(change)
+      ? undefined
+      : "Expected the renamed label of state.",
+};
+const isRetypeQuestion = (item: MigrationDecision): item is TypeChangeDecision => "kind" in item;
+const prepareRetypes = (before: DatabaseSchema, after: DatabaseSchema) =>
+  Effect.runSync(prepareMigrationDecisions(before, after, enumTypeChanges));
+const mergeRetypes = (fresh: MigrationDecisions, previous: MigrationDecisions) =>
+  Effect.runSync(mergeMigrationDecisions(fresh, previous, enumTypeChanges));
+const resolveRetypes = (document: MigrationDecisions) =>
+  resolveMigrationDecisions(document.before, document.after, document, enumTypeChanges);
+const editAnswers = (
+  document: MigrationDecisions,
+  edit: (item: MigrationDecision) => MigrationDecision,
+): MigrationDecisions => ({ ...document, decisions: document.decisions.map(edit) });
+
+test("type-change questions wait for a type rename and all of its nested label answers", () => {
+  const fresh = prepareRetypes(
+    withRetypes(source, "source", "old"),
+    withRetypes(type("state", ["x", "y"]), "target", "new"),
+  );
+  assert.deepEqual(fresh.decisions.filter(isRetypeQuestion), []);
+  const paired = mergeRetypes(
+    fresh,
+    editAnswers(fresh, (item) =>
+      "kind" in item ? item : { ...item, resolution: rename("enum" in item ? "state" : "new") },
+    ),
+  );
+  assert.deepEqual(paired.decisions.filter(isRetypeQuestion), []);
+  assert.equal(paired.decisions.filter((item) => "enum" in item && item.value).length, 2);
+
+  const partial = editAnswers(paired, (item) =>
+    "enum" in item && item.value === "a" ? { ...item, resolution: rename("x") } : item,
+  );
+  assert.deepEqual(mergeRetypes(fresh, partial).decisions.filter(isRetypeQuestion), []);
+
+  const duplicate = editAnswers(partial, (item) =>
+    "enum" in item && item.value === "b" ? { ...item, resolution: rename("x") } : item,
+  );
+  const conflict = Effect.runSync(Effect.result(resolveRetypes(duplicate)));
+  assert.ok(Result.isFailure(conflict));
+  assert.match(conflict.failure.message, /Multiple source values map to x/);
+
+  const labels = editAnswers(partial, (item) =>
+    "enum" in item && item.value === "b" ? { ...item, resolution: drop } : item,
+  );
+  const missingRetypes = Effect.runSync(Effect.result(resolveRetypes(labels)));
+  assert.ok(Result.isFailure(missingRetypes));
+  assert.ok(missingRetypes.failure instanceof MigrationDecisionError);
+  assert.equal(
+    missingRetypes.failure.message,
+    "Rename requires type-change decisions. Run --merge-decisions to review them.",
+  );
+
+  const expanded = mergeRetypes(fresh, labels);
+  const retypes = expanded.decisions.filter(isRetypeQuestion);
+  assert.deepEqual(retypes.map(({ column, kind }) => [column, kind]).sort(), [
+    ["kept", "type_change_failure"],
+    ["kept", "type_change_loss"],
+    ["old", "type_change_failure"],
+    ["old", "type_change_loss"],
+  ]);
+  const failure = retypes.find(({ kind }) => kind === "type_change_failure")!;
+  assert.equal(validateTypeChangeFallback(expanded, failure, "x", enumTypeChanges), undefined);
+  assert.equal(
+    validateTypeChangeFallback(expanded, failure, "a", enumTypeChanges),
+    "Expected the renamed label of state.",
+  );
+
+  const complete = editAnswers(expanded, (item) =>
+    "kind" in item
+      ? {
+          ...item,
+          resolution:
+            item.kind === "type_change_failure"
+              ? { fallback: { literal: "x" } }
+              : { action: "guard" },
+        }
+      : item,
+  );
+  assert.deepEqual(mergeRetypes(fresh, complete), complete);
+  assert.deepEqual(
+    Effect.runSync(resolveRetypes(complete))
+      .diff.typeChanges?.map(({ classification, column, failure, loss }) => [
+        column,
+        classification,
+        failure,
+        loss,
+      ])
+      .sort(),
+    [
+      ["kept", "both", { fallback: { literal: "x" } }, "guard"],
+      ["old", "both", { fallback: { literal: "x" } }, "guard"],
+    ],
+  );
+
+  const changedLabel = editAnswers(complete, (item) =>
+    "enum" in item && item.value === "a" ? { ...item, resolution: rename("y") } : item,
+  );
+  const corrected = mergeRetypes(fresh, changedLabel).decisions.filter(isRetypeQuestion);
+  assert.deepEqual(
+    corrected.map(({ id }) => id),
+    retypes.map(({ id }) => id),
+  );
+  assert.deepEqual(
+    corrected.map(({ kind, resolution }) => [kind, resolution.action]),
+    retypes.map(({ kind }) => [kind, kind === "type_change_loss" ? "guard" : "pending"]),
+  );
+  const refused = Effect.runSync(Effect.result(resolveRetypes(changedLabel)));
+  assert.ok(Result.isFailure(refused));
+  assert.match(refused.failure.message, /Expected the renamed label of state/);
+
+  const droppedLabel = editAnswers(complete, (item) =>
+    "enum" in item && item.value === "a" ? { ...item, resolution: drop } : item,
+  );
+  assert.deepEqual(
+    mergeRetypes(fresh, droppedLabel).decisions.filter(isRetypeQuestion),
+    retypes.filter(({ kind }) => kind === "type_change_failure"),
+  );
+});
+
+test("a kept enum with a label candidate defers root retypes, even when the answer is drop", () => {
+  const before = withRetypes(source, "source", "other");
+  const fresh = prepareRetypes(before, withRetypes(type("status", ["b", "x"]), "target", "other"));
+  assert.equal(fresh.decisions.length, 1);
+  assert.ok("enum" in fresh.decisions[0]!);
+  const dropped = mergeRetypes(
+    fresh,
+    editAnswers(fresh, (item) => ("enum" in item ? { ...item, resolution: drop } : item)),
+  );
+  const losses = dropped.decisions.filter(isRetypeQuestion);
+  assert.deepEqual(
+    losses.map(({ kind }) => kind),
+    ["type_change_loss", "type_change_loss"],
+  );
+
+  const noCandidates = prepareRetypes(
+    before,
+    withRetypes(type("status", ["b"]), "target", "other"),
+  );
+  assert.deepEqual(noCandidates.decisions, losses);
+
+  const renamed = mergeRetypes(
+    fresh,
+    editAnswers(dropped, (item) =>
+      "enum" in item
+        ? { ...item, resolution: rename("x") }
+        : "kind" in item
+          ? { ...item, resolution: { action: "guard" } }
+          : item,
+    ),
+  );
+  assert.deepEqual(
+    renamed.decisions
+      .filter(isRetypeQuestion)
+      .map(({ kind, resolution }) => [kind, resolution.action]),
+    [
+      ["type_change_failure", "pending"],
+      ["type_change_loss", "guard"],
+      ["type_change_failure", "pending"],
+      ["type_change_loss", "guard"],
+    ],
+  );
 });

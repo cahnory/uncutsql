@@ -49,7 +49,7 @@ const migrationSql = (beforeSql: string, afterSql: string) =>
   Effect.gen(function* () {
     const before = yield* dialect.toDatabaseSchema(yield* dialect.parse(beforeSql), "before");
     const after = yield* dialect.toDatabaseSchema(yield* dialect.parse(afterSql), "after");
-    const { diff } = yield* resolveMigrationDecisions(before, after);
+    const { diff } = yield* resolveMigrationDecisions(before, after, undefined, dialect.typeChange);
     const plan = yield* dialect.lowerMigration(planDatabaseMigration(diff), before, after);
     return yield* dialect.encodeMigration(plan);
   });
@@ -59,8 +59,8 @@ const migrationSql = (beforeSql: string, afterSql: string) =>
 // COMMIT;
 ```
 
-`resolveMigrationDecisions` fails with a `MigrationDecisionError` listing the questions when a
-table or column was removed; pass the answered document as its third argument.
+`resolveMigrationDecisions` fails with a `MigrationDecisionError` when questions about removals
+or type changes need answers. Pass the answered document as its third argument.
 
 ## Extension contracts
 

@@ -68,6 +68,7 @@ const renderUp = <Ast, Plan, E extends Error, R>(
       comparison.before,
       comparison.after,
       decisions,
+      dialect.typeChange,
     );
     const procedures = planDatabaseMigration(resolved.diff);
     if (procedures.dropGuards?.length && dialect.supportsDropGuards !== true) {

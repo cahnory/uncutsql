@@ -345,8 +345,9 @@ test("unlinked migrations are rejected and irreversible migrations retain their 
   try {
     const path = join(cwd, "migrations", "000001.up.sql");
     const lock = join(cwd, "migrations", "uncutsql.lock.json");
-    const oldSql = "BEGIN;\nCREATE TABLE t (id INTEGER);\nCOMMIT;\n";
-    assert.equal(run(cwd, ["generate", "-"], "CREATE TABLE t (id INTEGER)").status, 0);
+    const schema = "CREATE TABLE t (id INTEGER) STRICT";
+    const oldSql = `BEGIN;\n${schema};\nCOMMIT;\n`;
+    assert.equal(run(cwd, ["generate", "-"], schema).status, 0);
     const original = readFileSync(path, "utf8");
     const originalLock = readFileSync(lock, "utf8");
     writeFileSync(path, oldSql);
@@ -366,7 +367,7 @@ test("unlinked migrations are rejected and irreversible migrations retain their 
     writeFileSync(path, original);
     writeFileSync(lock, originalLock);
     assert.equal(run(cwd, ["up", db]).status, 0);
-    const generate = run(cwd, ["generate", "-"], "CREATE TABLE t (id TEXT)");
+    const generate = run(cwd, ["generate", "-"], "CREATE TABLE t (id TEXT) STRICT");
     assert.equal(generate.status, 0, generate.stderr);
     const apply = run(cwd, ["apply", db]);
     assert.equal(apply.status, 0, apply.stderr);
@@ -377,6 +378,28 @@ test("unlinked migrations are rejected and irreversible migrations retain their 
       { id: 1 },
       { id: 2 },
     ]);
+  } finally {
+    rmSync(cwd, { recursive: true });
+  }
+});
+
+test("generate leaves migration history untouched when SQLite refuses a type change", () => {
+  const cwd = directory();
+  try {
+    const migrations = join(cwd, "migrations");
+    const lock = join(migrations, "uncutsql.lock.json");
+    const initial = run(cwd, ["generate", "-"], "CREATE TABLE t (v INTEGER)");
+    assert.equal(initial.status, 0, initial.stderr);
+    const names = readdirSync(migrations);
+    const priorLock = readFileSync(lock, "utf8");
+    const refused = run(cwd, ["generate", "-"], "CREATE TABLE t (v TEXT)");
+    assert.equal(refused.status, 1, refused.stderr);
+    assert.match(
+      refused.stderr,
+      /Cannot change column "v" from INTEGER to TEXT\. No reliable convertibility predicate/,
+    );
+    assert.deepEqual(readdirSync(migrations), names);
+    assert.equal(readFileSync(lock, "utf8"), priorLock);
   } finally {
     rmSync(cwd, { recursive: true });
   }

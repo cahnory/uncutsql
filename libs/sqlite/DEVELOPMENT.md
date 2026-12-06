@@ -356,6 +356,39 @@ includes diagnostics for invalid STRICT column types and unresolved foreign
 keys. Views are reported as unsupported relations with their declared column
 names when available.
 
+### Type-change review
+
+SQLite, D1 and libSQL share the [ADR 0042 classification matrix](../../docs/adr/0042-type-change-guards.md#classification-and-copy).
+Only ordinary typed STRICT source columns use a single storage class plus NULL.
+Every other source uses all storage classes. Generated destinations skip review.
+Lowering reports `UnsupportedTypeChange` for TEXT-affinity targets whose source may
+hold BLOBs. Fallback validation checks destination affinity, STRICT typing,
+nullability and reproducible CHECK constraints.
+Lowering reports `UnresolvedTypeChange` when resolved decisions lack a required loss or failure
+answer, so callers that skip `dialect.typeChange` cannot emit an unguarded cast for such a retype.
+
+Rebuilds cast retyped writable columns to the destination affinity and use `CAST(value AS ANY)`
+for STRICT ANY. NUMERIC copies explicitly normalize integral REAL results per ADR 0042 P2.
+An `accept_failure` answer counts unconvertible values from the mapped old column in a
+scratch table before copying. The named CHECK reports `type_change_failure` with the target
+column and type. D1 runs the check inside the closure's transactional batch.
+A fallback uses `CASE` to substitute the validated literal for failed conversions. NULL
+passes through, and values that convert with loss still use the cast.
+
+A loss guard runs before the copy, after the failure guard for the same conversion. Its
+`type_change_loss` CHECK counts convertible non-NULL values with a wrong destination
+storage class or a failed round trip. Numeric comparisons bypass affinity, and spelling
+comparisons use BLOB bytes. INTEGER to REAL also compares the cast directly with the
+original INTEGER to catch saturation at the upper bound.
+
+The exact decimal comparison uses recursive SQL shared by all three paths. It scales a
+finite REAL by powers of two to obtain an integer significand, then multiplies decimal digits
+in 15-digit chunks by two for positive binary exponents or by five for negative exponents.
+For negative exponents the power of five also gives the decimal scale. The comparison
+normalizes both spellings to sign, significant digits and scale, with a separate zero case.
+Native replay tests cover the P12 bounds on bundled SQLite and libSQL and exercise D1's
+transactional batch SQL on bundled SQLite.
+
 ## Verification
 
 Tests combine fixtures from the previous implementation, parse/encode round trips,

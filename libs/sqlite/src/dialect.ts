@@ -10,6 +10,7 @@ import type { MigrationPlan, MigrationPlanError } from "./migration.ts";
 import { schema } from "./schema.ts";
 import type { Statement } from "./schema.ts";
 import { resolveSemanticSchema } from "./semantic-schema.ts";
+import { typeChange } from "./type-change.ts";
 
 export const dialect: Dialect<
   readonly Statement[],
@@ -17,7 +18,10 @@ export const dialect: Dialect<
   ParseError | EncodeError | SchemaDiffError | MigrationPlanError | StatementEditError,
   never,
   never
-> & { readonly resolveSemanticSchema: typeof resolveSemanticSchema } = {
+> & {
+  readonly resolveSemanticSchema: typeof resolveSemanticSchema;
+  readonly typeChange: typeof typeChange;
+} = {
   // The concatenation, which keeps the document boundaries for the diagnostics.
   combineSchemas: combineDocuments,
   editStatements: sqliteStatementEditor(grammar),
@@ -29,4 +33,5 @@ export const dialect: Dialect<
   resolveSemanticSchema,
   supportsDropGuards: true,
   toDatabaseSchema,
+  typeChange,
 };

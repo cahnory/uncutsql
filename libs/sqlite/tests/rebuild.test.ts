@@ -158,7 +158,7 @@ test("rebuild rejects live indexes, triggers and views absent from schema inputs
     "CREATE TEMP TRIGGER tr AFTER INSERT ON main.t BEGIN SELECT 1; END",
   ]) {
     const before = "CREATE TABLE t (a INTEGER)";
-    const after = "CREATE TABLE t (a TEXT)";
+    const after = "CREATE TABLE t (a REAL)";
     const database = new DatabaseSync(":memory:");
     try {
       database.exec(before);

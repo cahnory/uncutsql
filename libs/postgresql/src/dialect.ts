@@ -10,6 +10,7 @@ import { schema } from "./grammar.ts";
 import { encodeMigration } from "./migration/encode.ts";
 import { lowerMigration } from "./migration/lower.ts";
 import type { MigrationPlan, MigrationPlanError } from "./migration/plan.ts";
+import { typeChange } from "./migration/type-change.ts";
 import { defaultNamespace, namespaceModel } from "./model/identity.ts";
 import { normalizeSchema } from "./model/normal-form.ts";
 import { resolveSemanticSchema } from "./semantic/schema.ts";
@@ -27,7 +28,10 @@ export const dialect: Dialect<
   readonly Statement[],
   MigrationPlan,
   ParseError | EncodeError | SchemaDiffError | MigrationPlanError | StatementEditError
-> & { readonly resolveSemanticSchema: typeof resolveSemanticSchema } = {
+> & {
+  readonly resolveSemanticSchema: typeof resolveSemanticSchema;
+  readonly typeChange: typeof typeChange;
+} = {
   // The concatenation, which keeps the document boundaries for the diagnostics.
   combineSchemas: combineDocuments,
   editStatements,
@@ -44,4 +48,5 @@ export const dialect: Dialect<
   supportsExternals: true,
   supportsManagedSchemas: true,
   toDatabaseSchema,
+  typeChange,
 };

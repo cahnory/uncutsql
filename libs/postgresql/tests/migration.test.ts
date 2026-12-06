@@ -9,10 +9,18 @@ import { test } from "node:test";
 import { Effect, Result } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
-import type { DatabaseMigration, DatabaseSchema } from "@uncutsql/core";
+import {
+  diffStructures,
+  mergeMigrationDecisions,
+  planDatabaseMigration,
+  prepareMigrationDecisions,
+  resolveMigrationDecisions,
+} from "@uncutsql/core";
+import type { DatabaseMigration, DatabaseSchema, TypeChangeLiteral } from "@uncutsql/core";
 
 import {
   columnDefinition,
+  dialect,
   encodeMigration,
   grammar,
   lowerMigration,
@@ -21,9 +29,10 @@ import {
   typeName,
 } from "../src/index.ts";
 import type { MigrationDiagnosticCode, MigrationPlan } from "../src/index.ts";
-import { castable, lossless } from "../src/migration/casts.ts";
+import { castable, casts, lossless } from "../src/migration/casts.ts";
 import { viewReferences } from "../src/migration/lower.ts";
-import { caseModel, caseResolutions, modelOf, upMigration } from "./workflow.ts";
+import { typeConversion } from "../src/migration/type-change.ts";
+import { caseModel, caseResolutions, modelOf, script, upMigration } from "./workflow.ts";
 import type { Resolutions } from "./workflow.ts";
 
 const unsupported = new URL("./fixtures/migrations/unsupported/", import.meta.url);
@@ -31,12 +40,33 @@ const unsupported = new URL("./fixtures/migrations/unsupported/", import.meta.ur
 const lower = (migration: DatabaseMigration, before: DatabaseSchema, after: DatabaseSchema) =>
   Effect.runSync(Effect.result(lowerMigration(migration, before, after)));
 
-const planOf = (beforeSql: string, afterSql: string): MigrationPlan => {
+const planOf = (beforeSql: string, afterSql: string, migration = upMigration): MigrationPlan => {
   const before = modelOf(beforeSql);
   const after = modelOf(afterSql);
-  const result = lower(upMigration(before, after), before, after);
+  const result = lower(migration(before, after), before, after);
   assert.ok(Result.isSuccess(result), Result.isFailure(result) ? result.failure.message : "");
   return result.success;
+};
+
+const reviewedMigration = (before: DatabaseSchema, after: DatabaseSchema): DatabaseMigration => {
+  const review = Effect.runSync(prepareMigrationDecisions(before, after, dialect.typeChange));
+  const answered = {
+    ...review,
+    decisions: review.decisions.map((item) => {
+      assert.ok("kind" in item);
+      return {
+        ...item,
+        resolution:
+          item.kind === "type_change_loss"
+            ? { action: "guard" as const }
+            : { action: "accept_failure" as const },
+      };
+    }),
+  };
+  const { diff } = Effect.runSync(
+    resolveMigrationDecisions(before, after, answered, dialect.typeChange),
+  );
+  return planDatabaseMigration(diff);
 };
 
 const sqlOf = (beforeSql: string, afterSql: string): string =>
@@ -89,6 +119,7 @@ const diagnosticCodes: { readonly [Code in MigrationDiagnosticCode]: true } = {
   SequenceOwnerNotTable: true,
   SequenceOwnerSchema: true,
   UnresolvedReference: true,
+  UnresolvedTypeChange: true,
   UnsupportedColumnOrder: true,
   UnsupportedColumnPosition: true,
   UnsupportedEnumValueOrder: true,
@@ -106,10 +137,13 @@ const diagnosticCodes: { readonly [Code in MigrationDiagnosticCode]: true } = {
 };
 
 /**
- * Codes that core validation reaches first in a planned migration, so they have a direct lowering
- * test instead of a fixture: a sequence owned by a view is an `UndeclaredSequenceOwner` there.
+ * Codes covered by direct lowering tests. Core rejects a sequence owned by a view, and missing
+ * type-change answers are tested with both an unanswered plan and partial answers.
  */
-const directCodes: readonly MigrationDiagnosticCode[] = ["SequenceOwnerNotTable"];
+const directCodes: readonly MigrationDiagnosticCode[] = [
+  "SequenceOwnerNotTable",
+  "UnresolvedTypeChange",
+];
 
 test("every diagnostic code of Decision 1 has an unsupported fixture", () => {
   const codes = new Set(cases.flatMap((name) => expectedOf(name).map((item) => item.code)));
@@ -457,7 +491,7 @@ test("phase 9 per table: drop, add in position order, then type, collation, NOT 
     "ALTER TABLE public.t DROP COLUMN gone;",
     "ALTER TABLE public.t ADD COLUMN e INTEGER CONSTRAINT t_e_not_null NOT NULL;",
     "ALTER TABLE public.t ADD COLUMN f INTEGER CONSTRAINT f_key UNIQUE;",
-    "ALTER TABLE public.t ALTER COLUMN a TYPE BIGINT;",
+    "ALTER TABLE public.t ALTER COLUMN a TYPE BIGINT USING a::BIGINT;",
     'ALTER TABLE public.t ALTER COLUMN b TYPE TEXT COLLATE "C";',
     "ALTER TABLE public.t ALTER COLUMN c SET NOT NULL;",
     "ALTER TABLE public.t ALTER COLUMN d DROP DEFAULT;",
@@ -505,24 +539,727 @@ test("retyping a key drops its foreign keys in phase 5 and adds them back in pha
   assert.deepEqual(statements(sql), [
     "DROP VIEW public.v;",
     "ALTER TABLE public.c DROP CONSTRAINT c_p_fkey;",
-    "ALTER TABLE public.p ALTER COLUMN id TYPE BIGINT;",
+    "ALTER TABLE public.p ALTER COLUMN id TYPE BIGINT USING id::BIGINT;",
     "ALTER TABLE public.c ADD CONSTRAINT c_p_fkey FOREIGN KEY (p) REFERENCES public.p (id);",
     "CREATE VIEW public.v AS SELECT id FROM public.p;",
   ]);
 });
 
-test("narrowing type changes warn, and a collation removal writes COLLATE default", () => {
+test("classified narrowing removes the warning, and collation removal writes COLLATE default", () => {
   const before = 'CREATE TABLE t (a bigint, b varchar(10), c numeric(10, 2), d text COLLATE "C")';
-  const after = "CREATE TABLE t (a integer, b varchar(20), c numeric(12, 2), d text)";
-  const plan = planOf(before, after);
-  assert.deepEqual(
-    plan.warnings.map((item) => [item.code, item.column]),
-    [["TypeConversion", "a"]],
-  );
+  const after = "CREATE TABLE t (a integer, b varchar(5), c numeric(12, 2), d text)";
+  const plan = planOf(before, after, reviewedMigration);
+  assert.deepEqual(plan.warnings, []);
   assert.match(
     Effect.runSync(encodeMigration(plan)),
     /ALTER COLUMN d TYPE TEXT COLLATE "default";/,
   );
+});
+
+test("lowering refuses an unanswered bigint to integer change", () => {
+  const before = modelOf('CREATE TABLE t ("V" bigint)');
+  const after = modelOf('CREATE TABLE t ("V" integer)');
+  const result = lower(upMigration(before, after), before, after);
+  assert.ok(Result.isFailure(result));
+  assert.ok(result.failure instanceof MigrationPlanError);
+  assert.deepEqual(result.failure.diagnostics, [
+    {
+      code: "UnresolvedTypeChange",
+      column: "V",
+      message:
+        'Cannot change column "V" from bigint to integer without a type-change decision; resolve migration decisions with dialect.typeChange (ADR 0042).',
+      table: { name: "t", schema: "public" },
+    },
+  ]);
+});
+
+test("numeric to integer requires both loss and failure answers", () => {
+  const before = modelOf("CREATE TABLE t (v numeric)");
+  const after = modelOf("CREATE TABLE t (v integer)");
+  const migration = reviewedMigration(before, after);
+  const [answer] = migration.typeChanges ?? [];
+  assert.ok(answer?.failure && answer.loss);
+  const { failure, loss, ...change } = answer;
+  for (const partial of [
+    { ...change, failure },
+    { ...change, loss },
+  ]) {
+    const result = lower({ ...migration, typeChanges: [partial] }, before, after);
+    assert.ok(Result.isFailure(result));
+    assert.ok(result.failure instanceof MigrationPlanError);
+    assert.deepEqual(
+      result.failure.diagnostics.map(({ code, column }) => [code, column]),
+      [["UnresolvedTypeChange", "v"]],
+    );
+  }
+});
+
+test("numeric guards run in order immediately before the retype", () => {
+  const before = modelOf('CREATE TABLE t (id smallint, "V" numeric, a bigint[])');
+  const after = modelOf('CREATE TABLE t (id bigint, "V" integer, a integer[])');
+  const review = Effect.runSync(prepareMigrationDecisions(before, after, dialect.typeChange));
+  assert.deepEqual(
+    review.decisions.map((item) => "kind" in item && item.kind),
+    ["type_change_failure", "type_change_loss", "type_change_failure"],
+  );
+  assert.match(review.decisions[0]!.question, /public\.t\.V from numeric to integer/);
+  const answered = {
+    ...review,
+    decisions: review.decisions.map((item) => ({
+      ...item,
+      resolution:
+        "kind" in item && item.kind === "type_change_loss"
+          ? { action: "guard" as const }
+          : "column" in item && item.column === "a"
+            ? { fallback: { literal: [7, null] } }
+            : { action: "accept_failure" as const },
+    })),
+  };
+  const { diff } = Effect.runSync(
+    resolveMigrationDecisions(before, after, answered, dialect.typeChange),
+  );
+  const plan = Effect.runSync(lowerMigration(planDatabaseMigration(diff), before, after));
+  assert.deepEqual(plan.warnings, []);
+  const sql = Effect.runSync(encodeMigration(plan));
+  assert.deepEqual(
+    statements(sql).map((line) => line.split(/ WHERE | \(reason/)[0]),
+    [
+      "ALTER TABLE public.t ALTER COLUMN id TYPE BIGINT USING id::BIGINT;",
+      "LOCK TABLE public.t IN ACCESS EXCLUSIVE MODE;",
+      'CREATE TEMPORARY TABLE "__uncutsql_drop_guard"',
+      'INSERT INTO pg_temp."__uncutsql_drop_guard"',
+      'INSERT INTO pg_temp."__uncutsql_drop_guard"',
+      'DROP TABLE pg_temp."__uncutsql_drop_guard";',
+      'ALTER TABLE public.t ALTER COLUMN "V" TYPE INTEGER USING "V"::INTEGER;',
+      "ALTER TABLE public.t ALTER COLUMN a TYPE INTEGER[] USING CASE WHEN a IS NULL THEN NULL WHEN (-2147483648 <= ALL (a)) IS NOT FALSE AND (2147483647 >= ALL (a)) IS NOT FALSE THEN a::INTEGER[] ELSE ARRAY[(7), NULL]::INTEGER[] END;",
+    ],
+  );
+  assert.match(
+    sql,
+    /type_change_failure: public\.t\.V count=.*WHERE "V" IS NOT NULL AND NOT .* HAVING count\(\*\) > 0/,
+  );
+  assert.match(
+    sql,
+    /type_change_loss: public\.t\.V count=.*CASE WHEN -2147483648\.5 < "V" AND 2147483647\.5 > "V" THEN trunc\("V"\) <> "V" ELSE FALSE END/,
+  );
+});
+
+test("type-change guards follow rename decisions and use target names", () => {
+  for (const [table, column, renamed] of [
+    ["new_table", "v", "new_table"],
+    ["old_table", "new_v", "new_v"],
+  ] as const) {
+    const before = modelOf("CREATE TABLE old_table (v bigint)");
+    const after = modelOf(`CREATE TABLE ${table} (${column} integer)`);
+    const review = Effect.runSync(prepareMigrationDecisions(before, after, dialect.typeChange));
+    const renamedReview = Effect.runSync(
+      mergeMigrationDecisions(
+        review,
+        {
+          ...review,
+          decisions: review.decisions.map((item) => ({
+            ...item,
+            resolution: { action: "rename", target: renamed },
+          })),
+        },
+        dialect.typeChange,
+      ),
+    );
+    assert.ok(
+      renamedReview.decisions.some((item) => "kind" in item && item.kind === "type_change_failure"),
+    );
+    const { diff } = Effect.runSync(
+      resolveMigrationDecisions(
+        before,
+        after,
+        {
+          ...renamedReview,
+          decisions: renamedReview.decisions.map((item) =>
+            "kind" in item && item.kind === "type_change_failure"
+              ? { ...item, resolution: { action: "accept_failure" } }
+              : item,
+          ),
+        },
+        dialect.typeChange,
+      ),
+    );
+    const plan = Effect.runSync(lowerMigration(planDatabaseMigration(diff), before, after));
+    const sql = Effect.runSync(encodeMigration(plan));
+    assertOrder(sql, [
+      "ALTER TABLE public.old_table RENAME",
+      `LOCK TABLE public.${table}`,
+      'DROP TABLE pg_temp."__uncutsql_drop_guard"',
+      `ALTER TABLE public.${table} ALTER COLUMN ${column} TYPE INTEGER`,
+    ]);
+    assert.ok(sql.includes(`type_change_failure: public.${table}.${column} count=`));
+  }
+});
+
+test("classification follows numeric modifiers, ranks and generated dependencies", () => {
+  const classify = (source: string, target: string) => {
+    const before = modelOf(`CREATE TABLE t (v ${source})`);
+    const after = modelOf(`CREATE TABLE t (v ${target})`);
+    const pending = Effect.runSync(prepareMigrationDecisions(before, after, dialect.typeChange));
+    return pending.decisions.map((item) => "kind" in item && item.kind);
+  };
+  assert.deepEqual(classify("bigint", "numeric(20,1)"), []);
+  assert.deepEqual(classify("bigint", "numeric(19,1)"), ["type_change_failure"]);
+  assert.deepEqual(classify("numeric(4,0)", "smallint"), ["type_change_failure"]);
+  assert.deepEqual(classify("numeric(5,2)[][]", "smallint[][]"), [
+    "type_change_failure",
+    "type_change_loss",
+  ]);
+  assert.deepEqual(classify("bigint[]", "integer[][]"), []);
+  assert.deepEqual(classify("text", "integer"), []);
+  const failure = "type_change_failure";
+  const loss = "type_change_loss";
+  for (const [source, target, questions] of [
+    ["smallint", "real", []],
+    ["integer", "real", [loss]],
+    ["integer", "double precision", []],
+    ["bigint", "real", [loss]],
+    ["bigint", "double precision", [loss]],
+    ["numeric", "real", [failure, loss]],
+    ["numeric(7,0)", "real", []],
+    ["numeric(8,0)", "real", [loss]],
+    ["numeric(1,45)", "real", [loss]],
+    ["numeric(1,46)", "real", [failure, loss]],
+    ["numeric(38,0)", "real", [loss]],
+    ["numeric(39,0)", "real", [failure, loss]],
+    ["numeric", "double precision", [failure, loss]],
+    ["numeric(15,0)", "double precision", []],
+    ["numeric(16,0)", "double precision", [loss]],
+    ["numeric(1,323)", "double precision", [loss]],
+    ["numeric(1,324)", "double precision", [failure, loss]],
+    ["numeric(308,0)", "double precision", [loss]],
+    ["numeric(309,0)", "double precision", [failure, loss]],
+    ["real", "double precision", []],
+    ["double precision", "real", [failure, loss]],
+    ["real", "smallint", [failure, loss]],
+    ["real", "integer", [failure, loss]],
+    ["real", "bigint", [failure, loss]],
+    ["double precision", "smallint", [failure, loss]],
+    ["double precision", "integer", [failure, loss]],
+    ["double precision", "bigint", [failure, loss]],
+    ["real", "numeric", [loss]],
+    ["real", "numeric(5,1)", [failure, loss]],
+    ["double precision", "numeric", [loss]],
+    ["double precision", "numeric(5,1)", [failure, loss]],
+    ["numeric(10,2)", "numeric", []],
+    ["numeric(10,2)", "numeric(12,3)", []],
+    ["numeric(10,2)", "numeric(10,3)", [failure]],
+    ["numeric(10,2)", "numeric(10,1)", [loss]],
+    ["numeric(10,2)", "numeric(9,1)", [failure, loss]],
+    ["numeric(10,2)", "numeric(5,1)", [failure, loss]],
+    ["numeric(2,4)", "numeric(1,1)", [loss]],
+    ["numeric", "numeric(5,1)", [failure, loss]],
+  ] as const) {
+    assert.deepEqual(classify(source, target), questions, `${source} to ${target}`);
+    assert.deepEqual(classify(`${source}[][]`, `${target}[][]`), questions);
+  }
+  const generated = (type: string) =>
+    modelOf(`CREATE TABLE t (v ${type}, g bigint GENERATED ALWAYS AS (v) STORED)`);
+  assert.deepEqual(
+    Effect.runSync(
+      prepareMigrationDecisions(generated("bigint"), generated("integer"), dialect.typeChange),
+    ).decisions,
+    [],
+  );
+});
+
+const retypeChange = (before: DatabaseSchema, after: DatabaseSchema) => ({
+  after: { column: after.tables[0]!.columns[0]!, schema: after, table: after.tables[0]! },
+  before: { column: before.tables[0]!.columns[0]!, schema: before, table: before.tables[0]! },
+});
+
+test("every supported assignment cast and enum USING pair is classified", () => {
+  const enums = "CREATE TYPE e AS ENUM ('a'); CREATE TYPE other AS ENUM ('b');";
+  for (const [source, target] of [
+    ...casts,
+    ...["e", "text", "character varying", "character"].map((source) => [source, "other"] as const),
+    ...["text", "character varying", "character"].map((target) => ["e", target] as const),
+  ]) {
+    const spelling = target.replace(
+      /^(time|timestamp) (with|without) time zone$/u,
+      "$1(2) $2 time zone",
+    );
+    const modified = source === target ? (spelling === target ? `${target}(2)` : spelling) : target;
+    for (const rank of ["", "[][]"]) {
+      const before = `${enums} CREATE TABLE t (v ${source}${rank});`;
+      const after = `${enums} CREATE TABLE t (v ${modified}${rank});`;
+      assert.ok(
+        typeConversion(retypeChange(modelOf(before), modelOf(after))),
+        `${source} to ${modified}${rank}`,
+      );
+      assert.deepEqual(
+        planOf(before, after, reviewedMigration).warnings.map(({ code }) => code),
+        modified === "other" ? ["TypeConversion"] : [],
+      );
+    }
+  }
+});
+
+test("text to integer produces no migration SQL", () => {
+  const before = modelOf("CREATE TABLE t (v text);");
+  const after = modelOf("CREATE TABLE t (v integer);");
+  const result = Effect.runSync(Effect.result(script(upMigration(before, after), before, after)));
+  assert.ok(Result.isFailure(result));
+  assert.ok(result.failure instanceof MigrationPlanError);
+  assert.deepEqual(
+    result.failure.diagnostics.map(({ code }) => code),
+    ["UnsupportedTypeChange"],
+  );
+});
+
+for (const [base, fallback, invalid] of [
+  [
+    "vector",
+    "[1,-0.5,16777216]",
+    [
+      "[1,2]",
+      "[1, 2,3]",
+      "[-0e2,2,3]",
+      "[0.1,2,3]",
+      "[1.00000000000000001,2,3]",
+      "[1e400,2,3]",
+      "[01,2,3]",
+    ],
+  ],
+  [
+    "halfvec",
+    "[1,-0.5,5.9604644775390625e-8]",
+    ["[1,2]", "[1,2,3]\n", "[-0,2,3]", "[1.00048828125,2,3]", "[65536,2,3]"],
+  ],
+  [
+    "sparsevec",
+    "{1:-0.5,3:16777216}/3",
+    [
+      "{1:1}/2",
+      "{1: 1}/3",
+      "{1:-0}/3",
+      "{2:1,1:1}/3",
+      "{1:1,1:2}/3",
+      "{1:0}/3",
+      "{01:1}/3",
+      "{4:1}/3",
+      "{1:0.1}/3",
+    ],
+  ],
+] as const) {
+  test(`${base} modifier changes guard dimensions and validate fallbacks`, () => {
+    const table = (type: string) =>
+      `CREATE SCHEMA vectors; CREATE EXTENSION vector WITH SCHEMA vectors; CREATE TABLE t (v ${type});`;
+    const type = `vectors.${base}`;
+    for (const rank of ["[][]", ""]) {
+      const afterSql = table(`${type}(3)${rank}`);
+      const after = modelOf(afterSql);
+      const removedSql = table(`${type}${rank}`);
+      const removed = modelOf(removedSql);
+      assert.equal(typeConversion(retypeChange(after, after)), undefined);
+      assert.equal(typeConversion(retypeChange(after, removed))?.classification, "lossless");
+      const removal = sqlOf(afterSql, removedSql);
+      assert.doesNotMatch(removal, /type_change_failure|type_change_loss/);
+      assert.deepEqual(
+        Effect.runSync(diffStructures(dialect, removed, modelOf(`${afterSql}\n${removal}`)))
+          .changes,
+        [],
+      );
+      for (const from of [type, `${type}(2)`]) {
+        const beforeSql = table(`${from}${rank}`);
+        const before = modelOf(beforeSql);
+        const pending = Effect.runSync(
+          prepareMigrationDecisions(before, after, dialect.typeChange),
+        );
+        assert.deepEqual(
+          pending.decisions.map((item) => "kind" in item && item.kind),
+          ["type_change_failure"],
+        );
+        const resolve = (literal?: TypeChangeLiteral) =>
+          resolveMigrationDecisions(
+            before,
+            after,
+            {
+              ...pending,
+              decisions: pending.decisions.map((item) => ({
+                ...item,
+                resolution:
+                  literal === undefined
+                    ? { action: "accept_failure" as const }
+                    : { fallback: { literal } },
+              })),
+            },
+            dialect.typeChange,
+          );
+        const generate = (literal?: TypeChangeLiteral) => {
+          const { diff } = Effect.runSync(resolve(literal));
+          const plan = Effect.runSync(lowerMigration(planDatabaseMigration(diff), before, after));
+          assert.deepEqual(plan.warnings, []);
+          return Effect.runSync(encodeMigration(plan));
+        };
+        const assertReplay = (sql: string) => {
+          assert.deepEqual(
+            Effect.runSync(diffStructures(dialect, after, modelOf(`${beforeSql}\n${sql}`))).changes,
+            [],
+          );
+        };
+        const value = rank ? "element" : "v";
+        const bytes = `array_send(ARRAY[${value}])`;
+        const predicate =
+          base === "sparsevec"
+            ? `CASE WHEN ${value} IS NOT NULL THEN (((get_byte(${bytes}, 24) + 128) % 256 - 128)::bigint * 16777216 + get_byte(${bytes}, 25)::bigint * 65536 + get_byte(${bytes}, 26)::bigint * 256 + get_byte(${bytes}, 27)::bigint * 1) = 3 ELSE TRUE END`
+            : `"vectors".vector_dims(${value}) = 3`;
+        const guarded = generate();
+        assert.ok(guarded.includes("type_change_failure: public.t.v count="), guarded);
+        assert.ok(guarded.includes(predicate), guarded);
+        const alter = statements(guarded).find((line) => line.startsWith("ALTER TABLE"))!;
+        assert.doesNotMatch(alter, /SELECT|unnest|CASE/);
+        assertReplay(guarded);
+        if (rank) {
+          assert.ok(guarded.includes("SELECT unnest(v) AS element"));
+          assert.ok(guarded.includes("WHERE element IS NOT NULL AND (NOT ("));
+          for (const literal of [null, [], [fallback], fallback, 0, true] as const) {
+            const result = Effect.runSync(Effect.result(resolve(literal)));
+            assert.ok(Result.isFailure(result));
+            assert.match(
+              result.failure.message,
+              /A fallback cannot be checked inside the conversion to vectors\./,
+            );
+          }
+        } else {
+          const sql = generate(fallback);
+          assert.ok(
+            sql.includes(
+              `CASE WHEN v IS NULL THEN NULL WHEN ${predicate} THEN v::${type}(3) ELSE '${fallback}'::${type}(3) END`,
+            ),
+            sql,
+          );
+          const alter = statements(sql).find((line) => line.startsWith("ALTER TABLE"))!;
+          assert.doesNotMatch(alter, /SELECT|unnest/);
+          const nullFallback = generate(null);
+          assert.match(nullFallback, /ELSE NULL::vectors\./);
+          for (const literal of [...invalid, true, 1, [1, 2, 3]]) {
+            const result = Effect.runSync(Effect.result(resolve(literal)));
+            assert.ok(Result.isFailure(result), JSON.stringify(literal));
+            assert.match(
+              result.failure.message,
+              /The fallback literal does not fit the target type/,
+            );
+          }
+          if (base === "sparsevec") {
+            const zeroFallback = generate("{}/3");
+            assert.match(zeroFallback, /ELSE '\{\}\/3'::vectors\.sparsevec/);
+            assertReplay(zeroFallback);
+          }
+          assertReplay(sql);
+          assertReplay(nullFallback);
+        }
+      }
+    }
+    for (const [source, target] of [
+      [type, `${type}(3)[]`],
+      [type, "text"],
+    ] as const) {
+      const before = modelOf(table(source));
+      const after = modelOf(table(target));
+      const result = lower(upMigration(before, after), before, after);
+      assert.ok(Result.isFailure(result));
+      assert.ok(result.failure instanceof MigrationPlanError);
+      assert.deepEqual(
+        result.failure.diagnostics.map(({ code }) => code),
+        ["UnsupportedTypeChange"],
+      );
+    }
+  });
+}
+
+test("temporal type changes classify, generate guards and replay for scalars and arrays", () => {
+  const failure = "type_change_failure";
+  const loss = "type_change_loss";
+  const pairs = [
+    ["date", "timestamp", [failure], /4714-11-24 BC/],
+    ["date", "timestamptz", [failure], /NOT isfinite\(v\)/],
+    ["timestamp", "timestamptz", [failure], /NOT isfinite\(v\)/],
+    ["timestamptz", "timestamp", [failure], /NOT isfinite\(v\)/],
+    ["timestamptz", "date", [failure], /NOT isfinite\(v\)/],
+    ["time", "timetz", [failure], /NOT \(FALSE\)/],
+    ["timestamptz", "time", [failure], /NOT \(FALSE\)/],
+    ["timestamptz", "timetz", [failure], /NOT \(FALSE\)/],
+    ["timestamp", "time", [failure, loss], /CASE WHEN isfinite\(v\) THEN TRUE/],
+    ["timestamp", "date", [loss], /CASE WHEN isfinite\(v\) THEN v::time <> '00:00:00'/],
+    ["timetz", "time", [loss], /CASE WHEN TRUE THEN TRUE/],
+    ["time(3)", "interval(3)", [], /USING v::INTERVAL\(3\)/i],
+    ["time", "interval(3)", [loss], /substr\(interval_send\(.* <> time_send\(v\)/],
+    ["interval", "time", [failure, loss], /CASE WHEN isfinite\(v\) THEN interval_send/],
+    ["interval(3)", "interval(4)", [], /USING v::INTERVAL\(4\)/i],
+    ["interval(3)", "interval", [], /USING v::INTERVAL/i],
+    [
+      "interval",
+      "interval(3)",
+      [failure, loss],
+      /BETWEEN -9223372036854775308 AND 9223372036854775307/,
+    ],
+  ] as const;
+  for (const [source, target, questions, predicate] of [
+    ...pairs,
+    ...["time", "timetz", "timestamp", "timestamptz"].flatMap(
+      (base) =>
+        [
+          [`${base}(3)`, `${base}(4)`, [], /USING v::/],
+          [base, `${base}(3)`, [loss], /CASE WHEN TRUE THEN .* <> v/],
+        ] as const,
+    ),
+  ]) {
+    for (const rank of ["", "[][]"]) {
+      const beforeSql = `CREATE TABLE t (v ${source}${rank});`;
+      const afterSql = `CREATE TABLE t (v ${target}${rank});`;
+      const before = modelOf(beforeSql);
+      const after = modelOf(afterSql);
+      const review = Effect.runSync(prepareMigrationDecisions(before, after, dialect.typeChange));
+      assert.deepEqual(
+        review.decisions.map((item) => "kind" in item && item.kind),
+        questions,
+      );
+      const { diff } = Effect.runSync(
+        resolveMigrationDecisions(
+          before,
+          after,
+          {
+            ...review,
+            decisions: review.decisions.map((item) => ({
+              ...item,
+              resolution:
+                "kind" in item && item.kind === failure
+                  ? { action: "accept_failure" }
+                  : { action: "guard" },
+            })),
+          },
+          dialect.typeChange,
+        ),
+      );
+      const plan = Effect.runSync(lowerMigration(planDatabaseMigration(diff), before, after));
+      assert.deepEqual(plan.warnings, []);
+      const sql = Effect.runSync(encodeMigration(plan));
+      if (!rank) {
+        assert.match(sql, predicate);
+      }
+      for (const kind of [failure, loss]) {
+        assert.equal(
+          sql.includes(`${kind}: public.t.v count=`),
+          questions.some((question) => question === kind),
+        );
+      }
+      const replayed = modelOf(`${beforeSql}\n${sql}`);
+      assert.deepEqual(Effect.runSync(diffStructures(dialect, after, replayed)).changes, []);
+    }
+  }
+});
+
+test("temporal fallbacks require exact ISO input and check reproducible comparisons", () => {
+  const before = modelOf("CREATE TABLE t (v timestamptz)");
+  const validate = (target: string, literal: TypeChangeLiteral) => {
+    const after = modelOf(`CREATE TABLE t (v ${target})`);
+    return dialect.typeChange.validateFallback(
+      {
+        after: { column: after.tables[0]!.columns[0]!, schema: after, table: after.tables[0]! },
+        before: { column: before.tables[0]!.columns[0]!, schema: before, table: before.tables[0]! },
+      },
+      literal,
+    );
+  };
+  for (const [type, value] of [
+    ["date", "2024-02-29"],
+    ["date", "5874897-12-31"],
+    ["date", "-infinity"],
+    ["timestamp(3)", "294276-12-31T23:59:59.999"],
+    ["timestamp", "infinity"],
+    ["timestamptz", "2024-02-29T23:59:59.123456Z"],
+    ["timestamptz(2)", "2024-02-29T23:59:59.12-05:30"],
+    ["time(0)", "24:00:00"],
+    ["time(3)", "00:00:00.001"],
+    ["timetz(1)", "12:30:45.1+15:59"],
+    ["interval(3)", "P1Y2M3DT4H5M6.123S"],
+    ["interval", "PT-0.123456S"],
+    ["interval(3)", "-infinity"],
+    ["interval(3)", "PT2562047788H54.775S"],
+    ["timestamp(3)[]", ["infinity", "2024-02-29T23:59:59.123", null]],
+    ["timestamp(3) CHECK (v NOT IN ('2000-01-01T00:00:00.1234', NULL))", "2000-01-01T00:00:00.123"],
+    ["timestamptz CHECK (v > '2024-01-01T00:00:00')", "2023-01-01T00:00:00Z"],
+  ] as const) {
+    assert.equal(validate(type, value), undefined, `${type}: ${value}`);
+  }
+  for (const [type, value] of [
+    ["date", "2023-02-29"],
+    ["date", "5874898-01-01"],
+    ["date", "today"],
+    ["timestamp", "2000-01-01T00:00:00Z"],
+    ["timestamp(3)", "2000-01-01T00:00:00.1234"],
+    ["timestamp", "294277-01-01T00:00:00"],
+    ["timestamptz", "294276-12-31T23:00:00-01:00"],
+    ["timestamptz", "2000-01-01T00:00:00"],
+    ["time", "24:00:00.000001"],
+    ["time", "12:34:60"],
+    ["time", "infinity"],
+    ["time", 123456],
+    ["timetz", "12:30:45"],
+    ["timetz", "12:30:45+16:00"],
+    ["interval", "1 day"],
+    ["interval", "P1DT"],
+    ["interval(3)", "PT0.1234S"],
+    ["interval", "P2147483648D"],
+    ["interval(4)", "PT2562047788H54.7758S"],
+    ["interval", "PT-2562047788H-54.775809S"],
+    ["interval(2)[]", ["PT1S", 0]],
+  ] as const) {
+    assert.match(validate(type, value)!, /does not fit/, `${type}: ${value}`);
+  }
+  assert.match(validate("date NOT NULL", null)!, /nullable/);
+  assert.match(
+    validate("date CHECK (v BETWEEN '2000-01-01' AND '2000-01-31')", "2000-02-01")!,
+    /CHECK/,
+  );
+  assert.match(
+    validate("timestamptz CHECK (v > '2024-01-01T00:00:00Z')", "2024-01-01T01:00:00+01:00")!,
+    /CHECK/,
+  );
+  assert.match(validate("interval CHECK (v > 'P1M')", "P30D")!, /CHECK/);
+});
+
+test("numeric fallback validation preserves typmods and evaluates CHECK with NULL", () => {
+  const before = modelOf("CREATE TABLE t (v bigint)");
+  const validate = (target: string, literal: import("@uncutsql/core").TypeChangeLiteral) => {
+    const after = modelOf(`CREATE TABLE t (v ${target})`);
+    return dialect.typeChange.validateFallback(
+      {
+        after: { column: after.tables[0]!.columns[0]!, schema: after, table: after.tables[0]! },
+        before: { column: before.tables[0]!.columns[0]!, schema: before, table: before.tables[0]! },
+      },
+      literal,
+    );
+  };
+  assert.equal(validate("numeric(3,2) CHECK (v BETWEEN -1.25 AND 1.25)", 1.25), undefined);
+  assert.match(validate("numeric(3,2) CHECK (v BETWEEN -1.25 AND 1.25)", 1.26)!, /CHECK/);
+  assert.match(validate("numeric(3,2)", 1.251)!, /does not fit/);
+  assert.equal(validate("numeric(2,4)", 0.0012), undefined);
+  assert.match(validate("numeric(2,4)", 0.01)!, /does not fit/);
+  assert.equal(validate("integer CHECK (v NOT IN (1, NULL))", 2), undefined);
+  assert.match(validate("integer CHECK (v NOT IN (1, NULL))", 1)!, /CHECK/);
+  assert.equal(validate("integer CHECK (NOT (v IS NOT NULL AND v > 0))", null), undefined);
+  assert.match(validate("integer PRIMARY KEY", null)!, /nullable/);
+  assert.match(validate("integer", 2147483648)!, /does not fit/);
+  assert.match(validate("bigint", 9007199254740992)!, /does not fit/);
+  assert.equal(
+    validate("integer[][]", [
+      [1, null],
+      [2, 3],
+    ]),
+    undefined,
+  );
+  assert.equal(validate("integer[][]", []), undefined);
+  assert.match(validate("integer[][][][][][][]", [[[[[[[1]]]]]]])!, /does not fit/);
+  assert.match(validate("integer[][]", [[], []])!, /does not fit/);
+  assert.match(validate("integer[][]", [[1], [2, 3]])!, /does not fit/);
+  assert.match(validate("integer[] CHECK (v <> ARRAY[1])", [1])!, /CHECK/);
+  assert.match(validate("integer CHECK (v > '7')", 6)!, /CHECK/);
+  assert.equal(validate("real", 1.25), undefined);
+  assert.equal(validate("double precision", 16777217), undefined);
+  assert.match(validate("real", 16777217)!, /does not fit/);
+  assert.match(validate("double precision", 0.1)!, /does not fit/);
+  assert.match(validate("real", -0)!, /does not fit/);
+  assert.match(validate("real CHECK (v > '16777217')", 16777216)!, /CHECK/);
+  assert.equal(validate("real CHECK (v < 16777217)", 16777216), undefined);
+  assert.equal(validate("real CHECK (v IN (0, 16777217))", 16777216), undefined);
+  assert.match(validate("real CHECK (v IN (16777217))", 16777216)!, /CHECK/);
+  assert.equal(validate("double precision CHECK (v IN (1.25, NULL))", 1.5), undefined);
+  assert.match(validate("double precision CHECK (v BETWEEN 0.1 AND 1.25)", 1.5)!, /CHECK/);
+});
+
+test("text, boolean and JSON classifications distinguish explicit casts from assignment", () => {
+  const failure = "type_change_failure";
+  const loss = "type_change_loss";
+  for (const [source, target, explicit, stored] of [
+    ["boolean", "text", [], []],
+    ["boolean", "varchar(5)", [], []],
+    ["boolean", "varchar(4)", [], [failure]],
+    ["boolean", "char", [], [failure]],
+    ["char(4)", "text", [], []],
+    ["varchar(4)", "text", [], []],
+    ["char(4)", "varchar", [], []],
+    ["char(4)", "varchar(2)", [loss], [failure]],
+    ["char(4)", "char(2)", [loss], [failure]],
+    ["char(2)", "char(4)", [], []],
+    ["text", "varchar", [], []],
+    ["text", "varchar(2)", [loss], [failure, loss]],
+    ["varchar(4)", "varchar(2)", [loss], [failure, loss]],
+    ["varchar(2)", "varchar(4)", [], []],
+    ["text", "char", [loss], [failure, loss]],
+    ["varchar(2)", "char(4)", [loss], [loss]],
+    ["varchar(4)", "char(2)", [loss], [failure, loss]],
+    ["json", "jsonb", [failure, loss], [failure, loss]],
+    ["jsonb", "json", [], []],
+  ] as const) {
+    for (const suffix of ["", "[][]"]) {
+      for (const generated of [false, true]) {
+        const table = (type: string) =>
+          generated
+            ? `CREATE TABLE t (v ${type}${suffix} GENERATED ALWAYS AS (NULL) STORED)`
+            : `CREATE TABLE t (v ${type}${suffix})`;
+        const review = Effect.runSync(
+          prepareMigrationDecisions(
+            modelOf(table(source)),
+            modelOf(table(target)),
+            dialect.typeChange,
+          ),
+        );
+        assert.deepEqual(
+          review.decisions.map((item) => "kind" in item && item.kind),
+          generated ? stored : explicit,
+          `${source}${suffix} to ${target}${suffix}${generated ? " STORED" : ""}`,
+        );
+        assert.deepEqual(planOf(table(source), table(target), reviewedMigration).warnings, []);
+      }
+    }
+  }
+});
+
+test("text, boolean and JSON fallbacks must fit the target and its evaluable checks", () => {
+  const before = modelOf("CREATE TABLE t (v json)");
+  for (const [target, literal, error] of [
+    ["varchar(1)", "🐘", undefined],
+    ["varchar(1)", "🐘 ", /does not fit/],
+    ["char(4)", "a ", /does not fit/],
+    ["char(4) CHECK (v <> 'a ')", "a", /CHECK/],
+    ["text CHECK (v NOT IN ('a', NULL))", "b", undefined],
+    ["text CHECK (v NOT IN ('a', NULL))", "a", /CHECK/],
+    ["text COLLATE \"C\" CHECK (v > 'a')", "a", /CHECK/],
+    ["text CHECK (v > 'a')", "a", undefined],
+    ["boolean CHECK (v = 't')", false, /CHECK/],
+    ["boolean", "true", /does not fit/],
+    ["json", '{"a": 2}', undefined],
+    ["json", "not JSON", /does not fit/],
+    ["json", '"\\u0000"', undefined],
+    ["jsonb", '"\\u0000"', /does not fit/],
+    ["jsonb", '"\\ud800"', /does not fit/],
+    ["jsonb", '{"a": 1e1000000, "a": 1}', /does not fit/],
+    ["jsonb", '{"a": 1e-16384}', /does not fit/],
+    ["jsonb", "0e1073741823", undefined],
+    ["jsonb", "0e1073741824", /does not fit/],
+    ["jsonb[]", ['{"a": 2}', null], undefined],
+    ["jsonb[]", ['{"a": 2}', false], /does not fit/],
+  ] as const) {
+    const after = modelOf(`CREATE TABLE t (v ${target})`);
+    const reason = dialect.typeChange.validateFallback(
+      {
+        after: { column: after.tables[0]!.columns[0]!, schema: after, table: after.tables[0]! },
+        before: { column: before.tables[0]!.columns[0]!, schema: before, table: before.tables[0]! },
+      },
+      literal,
+    );
+    if (error) {
+      assert.match(reason!, error, target);
+    } else {
+      assert.equal(reason, undefined, target);
+    }
+  }
 });
 
 test("an index equal modulo column renames is kept", () => {
@@ -1205,7 +1942,7 @@ test("sequences: serial to bigserial alters the sequence in 8b and the column in
     statements(sqlOf("CREATE TABLE t (id serial)", "CREATE TABLE t (id bigserial)")),
     [
       "ALTER SEQUENCE public.t_id_seq AS BIGINT;",
-      "ALTER TABLE public.t ALTER COLUMN id TYPE BIGINT;",
+      "ALTER TABLE public.t ALTER COLUMN id TYPE BIGINT USING id::BIGINT;",
     ],
   );
 });

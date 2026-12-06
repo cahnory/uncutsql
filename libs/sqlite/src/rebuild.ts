@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
+import type { TypeChangeLiteral } from "@uncutsql/core";
 
 import type { CreateIndex } from "./codecs/create-index.ts";
 import { stringLiteral } from "./codecs/string-literal.ts";
@@ -9,11 +10,22 @@ import { defaultCodecs } from "./profile-codecs.ts";
 import type { ProfileCodecs } from "./profile-codecs.ts";
 import type { TableIdentity } from "./schema-identity.ts";
 import { foldIdentifier } from "./schema-identity.ts";
+import { conversionCast, convertible, lossy } from "./type-change.ts";
+import type { conversionDomain } from "./type-change.ts";
+
+type TypeChangeGuard = { readonly constraint: string; readonly scratch: TableIdentity };
+
+export type RebuildConversion = ReturnType<typeof conversionDomain> & {
+  readonly failure?: TypeChangeGuard | { readonly literal: TypeChangeLiteral };
+  readonly loss?: TypeChangeGuard;
+  readonly targetColumn: string;
+};
 
 export interface RebuildTableOperation {
   readonly _tag: "RebuildTable";
   readonly after: CreateTable;
   readonly before: CreateTable;
+  readonly conversions?: readonly RebuildConversion[];
   readonly indexesBefore?: readonly CreateIndex[];
   /**
    * Referenced tables rebuilt in the same closure (`referencedRebuild: "closure"`): the
@@ -161,8 +173,9 @@ export const autoincrement = (table: CreateTable) =>
     column.constraints.some((item) => item._tag === "PrimaryKey" && item.autoIncrement),
   );
 
-/** The phases of a rebuild: create and fill the replacement, drop the table, rename. */
+/** The phases of a rebuild: check old values, fill the replacement, drop the table, rename. */
 export interface RebuildSteps {
+  readonly checks: readonly string[];
   readonly copy: readonly string[];
   readonly drop: string;
   readonly rename: string;
@@ -178,8 +191,21 @@ export const encodeRebuild = (
   codecs: ProfileCodecs = defaultCodecs,
 ): Effect.Effect<string, EncodeError> =>
   Effect.map(rebuildSteps(operation, abortStatement, codecs), (steps) =>
-    [...steps.copy, steps.drop, steps.rename].join("\n"),
+    [...steps.checks, ...steps.copy, steps.drop, steps.rename].join("\n"),
   );
+
+const fallbackSql = (literal: TypeChangeLiteral): Effect.Effect<string, EncodeError> => {
+  if (literal === null || typeof literal === "number") {
+    return Effect.succeed(literal === null ? "NULL" : String(literal));
+  }
+  if (typeof literal === "string") {
+    // SQLite's SQL text cannot contain a NUL, but its TEXT values can.
+    return Effect.map(Effect.forEach(literal.split("\0"), sqlString), (parts) =>
+      parts.join(" || char(0) || "),
+    );
+  }
+  return Effect.fail(new EncodeError({ message: "Invalid SQLite type change fallback" }));
+};
 
 export const rebuildSteps = (
   operation: RebuildTableOperation,
@@ -205,7 +231,52 @@ export const rebuildSteps = (
       temporary: false,
     });
     const targets = yield* Effect.forEach(copy, (column) => identifier.encode(column.target));
-    const sources = yield* Effect.forEach(copy, (column) => identifier.encode(column.source));
+    const conversions = new Map(
+      operation.conversions?.map((conversion) => [conversion.targetColumn, conversion]),
+    );
+    const checks: string[] = [];
+    const lossChecks: string[] = [];
+    const guard = ({ constraint, scratch }: TypeChangeGuard, predicate: string) =>
+      Effect.gen(function* () {
+        const name = yield* qualifiedTable(scratch, codecs);
+        const label = yield* identifier.encode(constraint);
+        return [
+          `CREATE TABLE ${name} (violations INTEGER CONSTRAINT ${label} CHECK (violations = 0));`,
+          `${abortStatement} INTO ${name} SELECT count(*) FROM ${table} WHERE ${predicate};`,
+          `DROP TABLE ${name};`,
+        ];
+      });
+    const sources = yield* Effect.forEach(copy, (column) =>
+      Effect.gen(function* () {
+        const value = yield* identifier.encode(column.source);
+        const conversion = conversions.get(foldIdentifier(column.target));
+        if (!conversion) {
+          return value;
+        }
+        const cast = conversionCast(value, conversion.target);
+        const { failure, loss } = conversion;
+        if (!failure && !loss) {
+          return cast;
+        }
+        const predicate = convertible(value, conversion);
+        if (failure && "constraint" in failure) {
+          checks.push(...(yield* guard(failure, `NOT (${predicate})`)));
+        }
+        if (loss) {
+          const differs = lossy(value, cast, conversion);
+          lossChecks.push(
+            ...(yield* guard(
+              loss,
+              `CASE WHEN ${value} IS NOT NULL AND (${predicate}) THEN ${differs} ELSE 0 END`,
+            )),
+          );
+        }
+        if (failure && "literal" in failure) {
+          return `CASE WHEN ${predicate} THEN ${cast} ELSE ${yield* fallbackSql(failure.literal)} END`;
+        }
+        return cast;
+      }),
+    );
     const statements = [
       definition,
       `${abortStatement} INTO ${replacement} (${targets.join(", ")}) SELECT ${sources.join(", ")} FROM ${table};`,
@@ -223,6 +294,7 @@ export const rebuildSteps = (
       );
     }
     return {
+      checks: [...checks, ...lossChecks],
       copy: statements,
       drop: `DROP TABLE ${table};`,
       rename: `ALTER TABLE ${replacement} RENAME TO ${yield* identifier.encode(operation.after.name)};`,
