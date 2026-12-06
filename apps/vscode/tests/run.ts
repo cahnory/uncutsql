@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 import { build } from "tsdown";
 
@@ -23,9 +23,13 @@ async function standIn(root: string, name: string, entry: string) {
     outExtensions: () => ({ js: ".js" }),
     platform: "node",
   });
+  // The version comes from the source package, so the Dialect item shows a known one.
+  const { version } = JSON.parse(
+    await readFile(join(dirname(resolve(entry)), "../package.json"), "utf8"),
+  );
   await writeFile(
     join(outDir, "package.json"),
-    JSON.stringify({ exports: { ".": "./index.js" }, name, type: "module" }),
+    JSON.stringify({ exports: { ".": "./index.js" }, name, type: "module", version }),
   );
 }
 
@@ -98,6 +102,10 @@ try {
     "uncutsql.config.json": JSON.stringify({ schema: "undo.down.sql" }),
     "undo.down.sql": table,
   });
+  await folder("single-file", {
+    "tables.sql": table,
+    "uncutsql.config.json": JSON.stringify({ schema: "tables.sql" }),
+  });
   const workspace = join(directory, "uncutsql.code-workspace");
   await writeFile(
     workspace,
@@ -113,6 +121,7 @@ try {
         "relative",
         "no-service",
         "standalone-down",
+        "single-file",
       ].map((path) => ({ path })),
     }),
   );

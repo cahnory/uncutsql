@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -13,7 +21,7 @@ import { loadDialectModule } from "@uncutsql/cli";
 
 import { ConfigurationError, resolveConfig, UsageError } from "../src/config.ts";
 import officialPlugins from "../src/official-plugins.json" with { type: "json" };
-import { loadDialect, loadDriver, PluginError } from "../src/plugins.ts";
+import { loadDialect, loadDriver, PluginError, pluginPackage } from "../src/plugins.ts";
 import { runCommands } from "../src/router.ts";
 
 const fixture = () => {
@@ -892,5 +900,37 @@ test("loadDialectModule preserves the service when dialect settings are refused"
   assert.equal(
     unsupported.dialectError.message,
     "managedSchemas is not supported by the fixture dialect yet",
+  );
+});
+
+test("pluginPackage names the package or the relative file of a plugin", async (t) => {
+  const f = fixture();
+  t.after(f.close);
+  const lib = join(f.cwd, "node_modules", "@scope", "dia");
+  mkdirSync(join(lib, "dist"), { recursive: true });
+  writeFileSync(
+    join(lib, "package.json"),
+    JSON.stringify({
+      exports: { ".": "./dist/index.js", "./sub": "./dist/sub.js" },
+      name: "@scope/dia",
+      version: "1.2.3",
+    }),
+  );
+  writeFileSync(join(lib, "dist", "index.js"), "export {};");
+  writeFileSync(join(lib, "dist", "sub.js"), "export {};");
+  const manifest = join(realpathSync(lib), "package.json");
+  const resolved = (specifier: string) =>
+    Effect.runPromise(pluginPackage({ directory: f.cwd, specifier }));
+
+  const expected = { manifest, name: "@scope/dia", version: "1.2.3" };
+  assert.deepEqual(await resolved("@scope/dia"), expected);
+  assert.deepEqual(await resolved("@scope/dia/sub"), expected);
+  assert.deepEqual(await resolved("./dialect.mjs"), { path: "dialect.mjs" });
+  assert.deepEqual(await resolved(pathToFileURL(join(f.cwd, "dialect.mjs")).href), {
+    path: "dialect.mjs",
+  });
+  assert.deepEqual(await resolved(join(f.cwd, "dialect.mjs")), { path: "dialect.mjs" });
+  await assert.rejects(resolved("@scope/missing"), (error: Error) =>
+    /Cannot resolve "@scope\/missing"/.test(error.message),
   );
 });

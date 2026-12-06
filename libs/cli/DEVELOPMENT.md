@@ -378,6 +378,12 @@ It loads the named language service alongside the validated dialect. An import
 or invalid language-service export fails the load. A dialect validation failure
 returns `dialectError` alongside the available language service.
 
+`pluginPackage(selection)` resolves a selection with the loaders' `moduleUrl`. A
+`file:` URL or path gives `{ path }`, relative to `selection.directory`. A bare
+specifier gives `{ name, version, manifest }` from the nearest `package.json`
+above the resolved file whose `name` is the specifier's package (subpath
+dropped). Failure is a `PluginError`.
+
 Use `combineSchemaParts` with that dialect's parsed documents in discovery order,
 then `resolveConfiguredSchema` with the configured `managedSchemas`. Codegen uses
 the same steps. Use `loadMapper` with each profile's resolved plugin selection

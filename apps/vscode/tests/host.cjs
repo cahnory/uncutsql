@@ -435,6 +435,7 @@ async function checks(workspaceRoot) {
   });
   await mappingFolder();
   await brokenMapperFolder();
+  await statusItems(workspaceRoot);
   await hasOutline("loose");
   await hasOutline("relative");
   await inactive();
@@ -1474,4 +1475,124 @@ async function postgresqlRename(root) {
   } finally {
     await vscode.workspace.fs.delete(reports).then(undefined, () => undefined);
   }
+}
+
+/** The status items of the focused document, once `expected` holds for them. */
+async function statusOf(uri, expected, message) {
+  const doc = await vscode.workspace.openTextDocument(uri);
+  await vscode.window.showTextDocument(doc);
+  const api = await vscode.extensions.getExtension("uncutsql.uncutsql-vscode").activate();
+  return { doc, items: await waitFor(() => api.status(), expected, message) };
+}
+
+const standInVersion = async (workspaceRoot, name) =>
+  JSON.parse(
+    new TextDecoder().decode(
+      await vscode.workspace.fs.readFile(
+        vscode.Uri.joinPath(workspaceRoot, "node_modules", name, "package.json"),
+      ),
+    ),
+  ).version;
+
+/** Project and Dialect items: schema documents only, versions, errors and the Project command. */
+async function statusItems(workspaceRoot) {
+  const api = await vscode.extensions.getExtension("uncutsql.uncutsql-vscode").activate();
+  const sqliteVersion = await standInVersion(workspaceRoot, "@uncutsql/sqlite");
+  const pgVersion = await standInVersion(workspaceRoot, "@uncutsql/postgresql");
+
+  const sqlite = folder("sqlite");
+  const schema = vscode.Uri.joinPath(sqlite, "schema/users.uncut.sql");
+  const { doc, items } = await statusOf(
+    schema,
+    (found) => found.dialect.text === `sqlite ${sqliteVersion}`,
+    "Timed out waiting for the Dialect item of sqlite",
+  );
+  assert.equal(items.project.text, "UncutSQL");
+  assert.equal(items.project.detail, "uncutsql.config.json");
+  assert.equal(items.project.severity, "information");
+  assert.equal(items.dialect.severity, "information");
+  assert.equal(items.dialect.detail, "");
+  assert.equal(items.dialect.command.command, "vscode.open");
+  assert.equal(
+    items.dialect.command.arguments[0].fsPath.endsWith(
+      "node_modules/@uncutsql/sqlite/package.json",
+    ),
+    true,
+  );
+  // The Project item opens the configuration.
+  assert.equal(items.project.command.command, "vscode.open");
+  await vscode.commands.executeCommand(
+    items.project.command.command,
+    ...items.project.command.arguments,
+  );
+  assert.equal(
+    vscode.window.activeTextEditor.document.uri.fsPath,
+    vscode.Uri.joinPath(sqlite, "uncutsql.config.json").fsPath,
+  );
+  // A schema document matches; a down file and an unrelated SQL file do not.
+  assert.ok(vscode.languages.match(items.project.selector, doc) > 0);
+  assert.ok(vscode.languages.match(items.dialect.selector, doc) > 0);
+  const write = (name, text) =>
+    vscode.workspace.fs.writeFile(vscode.Uri.joinPath(sqlite, name), encode(text));
+  await write("schema/users.down.sql", "DROP TABLE users;\n");
+  await write("notes.sql", "SELECT 1;\n");
+  try {
+    for (const name of ["schema/users.down.sql", "notes.sql"]) {
+      const other = await vscode.workspace.openTextDocument(vscode.Uri.joinPath(sqlite, name));
+      assert.equal(other.languageId, "sql");
+      assert.equal(vscode.languages.match(items.project.selector, other), 0, name);
+      assert.equal(vscode.languages.match(items.dialect.selector, other), 0, name);
+    }
+  } finally {
+    await vscode.workspace.fs.delete(vscode.Uri.joinPath(sqlite, "schema/users.down.sql"));
+    await vscode.workspace.fs.delete(vscode.Uri.joinPath(sqlite, "notes.sql"));
+  }
+
+  const pg = await statusOf(
+    vscode.Uri.joinPath(folder("postgresql"), "schema/public.uncut.sql"),
+    (found) => found.dialect.text === `postgresql ${pgVersion}`,
+    "Timed out waiting for the Dialect item of postgresql",
+  );
+  assert.equal(pg.items.dialect.severity, "information");
+
+  // A relative dialect module shows its path and has no command.
+  const relative = await statusOf(
+    vscode.Uri.joinPath(folder("relative"), "users.uncut.sql"),
+    (found) => found.dialect.text.endsWith("dialect.mjs"),
+    "Timed out waiting for the Dialect item of relative",
+  );
+  assert.equal(relative.items.dialect.command, undefined);
+
+  // A dialect that fails validation shows an error with the specifier and the reason.
+  const broken = await statusOf(
+    vscode.Uri.joinPath(folder("no-service"), "users.uncut.sql"),
+    (found) => found.dialect.severity === "error",
+    "Timed out waiting for the Error Dialect item of no-service",
+  );
+  assert.equal(broken.items.dialect.text, "./dialect.mjs");
+  assert.ok(broken.items.dialect.detail.length > 0);
+  assert.equal(broken.items.dialect.command, undefined);
+
+  // Without a configuration: the bundled dialect.
+  const loose = await statusOf(
+    vscode.Uri.joinPath(folder("loose"), "users.uncut.sql"),
+    (found) => found.project.detail === "No configuration: SQLite defaults",
+    "Timed out waiting for the Project item of loose",
+  );
+  assert.match(loose.items.dialect.text, /^sqlite \d+\.\d+\.\d+/);
+  assert.equal(loose.items.dialect.command, undefined);
+  assert.equal(loose.items.project.command, undefined);
+
+  // A configuration's single schema file with another name becomes a match.
+  const single = vscode.Uri.joinPath(folder("single-file"), "tables.sql");
+  const { doc: tables } = await statusOf(
+    single,
+    (found) => found.project.detail === "uncutsql.config.json",
+    "Timed out waiting for the Project item of single-file",
+  );
+  await waitFor(
+    () => api.status().project.selector,
+    (selector) => vscode.languages.match(selector, tables) > 0,
+    "Timed out waiting for the single schema file to match",
+  );
 }

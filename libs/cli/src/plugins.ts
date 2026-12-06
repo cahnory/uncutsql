@@ -1,5 +1,6 @@
-import { isAbsolute, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { readFile } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { Data, Effect } from "effect";
 import { resolve as resolveModule } from "import-meta-resolve";
@@ -174,4 +175,52 @@ export const loadDialectModule = (settings: {
         onSuccess: (dialect) => ({ dialect, languageService }),
       }),
     );
+  });
+
+export type PluginPackage =
+  | { readonly path: string }
+  | { readonly manifest: string; readonly name: string; readonly version: string };
+
+// `@scope/name/sub` and `name/sub` both name the package without the subpath.
+const packageName = (specifier: string) =>
+  specifier.split("/", specifier.startsWith("@") ? 2 : 1).join("/");
+
+/**
+ * Where a plugin comes from. A file plugin (a `file:` URL or a path) gives its path relative to
+ * the selection directory. A bare specifier gives the nearest `package.json` above the resolved
+ * module whose name is the specifier's package, with its version. Resolution is the loaders'.
+ */
+export const pluginPackage = (
+  selection: PluginSelection,
+): Effect.Effect<PluginPackage, PluginError> =>
+  Effect.tryPromise({
+    catch: (cause) =>
+      new PluginError({
+        message: `Cannot resolve ${JSON.stringify(selection.specifier)}: ${errorMessage(cause)}`,
+      }),
+    try: async () => {
+      const { specifier } = selection;
+      const url = moduleUrl(selection);
+      const file = fileURLToPath(url);
+      if (specifier.startsWith("file:") || isAbsolute(specifier) || specifier.startsWith(".")) {
+        return { path: relative(selection.directory, file) };
+      }
+      const name = packageName(specifier);
+      for (let directory = dirname(file); ; directory = dirname(directory)) {
+        const manifest = join(directory, "package.json");
+        const text = await readFile(manifest, "utf8").catch(() => undefined);
+        if (text !== undefined) {
+          const parsed: unknown = JSON.parse(text);
+          if (record(parsed) && parsed.name === name) {
+            if (typeof parsed.version !== "string") {
+              throw new Error(`${manifest} has no version`);
+            }
+            return { manifest, name, version: parsed.version };
+          }
+        }
+        if (directory === dirname(directory)) {
+          throw new Error(`no package.json named ${name} above ${file}`);
+        }
+      }
+    },
   });

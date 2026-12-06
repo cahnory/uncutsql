@@ -33,6 +33,8 @@ import { createIndex } from "./index.ts";
 import type { IndexEntry } from "./index.ts";
 import { createMapping } from "./mapping.ts";
 import type { MapperProblem, ResolvedConfig } from "./mapping.ts";
+import { createStatus } from "./status.ts";
+import type { Inspection } from "./status.ts";
 
 const selector: vscode.DocumentSelector = { language: "sql", scheme: "file" };
 const matches = (doc: vscode.TextDocument) => vscode.languages.match(selector, doc) > 0;
@@ -51,6 +53,10 @@ interface Project {
 // dialect module needs an extension host restart.
 const modules = new Map<string, Promise<LoadedDialectModule | undefined>>();
 const warned = new Set<string>();
+// Why a configured dialect failed to import, by the same key as `modules`.
+const failures = new Map<string, string>();
+// The status items, created on activation; projects found before are recorded as they are met.
+let status: ReturnType<typeof createStatus> | undefined;
 
 function warnOnce(key: string, message: string) {
   if (!warned.has(key)) {
@@ -86,6 +92,7 @@ function moduleFor(settings: Parameters<typeof loadDialectModule>[0]) {
         ),
         Effect.catch((error) =>
           Effect.sync(() => {
+            failures.set(key, error.message);
             warnOnce(key, error.message);
             return undefined;
           }),
@@ -106,37 +113,63 @@ async function projectFor(doc: vscode.TextDocument): Promise<Project | undefined
     return undefined;
   }
   const fallback = path.endsWith(".uncut.sql") ? path : undefined;
-  const root = vscode.workspace.getWorkspaceFolder(doc.uri)?.uri.fsPath;
   const loose = fallback ? { path: fallback, service: defaultService } : undefined;
-  if (!root) {
+  const config = await findConfig(doc);
+  if (!config) {
     return loose;
   }
-  for (let directory = dirname(path); ; directory = dirname(directory)) {
+  let schema: string | undefined;
+  if (!config.schema) {
+    schema = fallback;
+  } else if (path === config.schema) {
+    schema = path;
+  } else {
+    const child = relative(config.schema, path);
+    if (!fallback || child.startsWith(".." + sep) || child === ".." || isAbsolute(child)) {
+      return undefined;
+    }
+    schema = (await stat(config.schema)).isDirectory() ? config.schema : undefined;
+  }
+  if (!schema) {
+    return undefined;
+  }
+  const service = config.dialect
+    ? await serviceFor({ config: config.config, dialect: config.dialect })
+    : defaultService;
+  return service && { config, path: schema, service };
+}
+
+/** The nearest configuration above the document inside its workspace folder, if any. */
+async function findConfig(doc: vscode.TextDocument): Promise<ResolvedConfig | undefined> {
+  const root = vscode.workspace.getWorkspaceFolder(doc.uri)?.uri.fsPath;
+  if (!root) {
+    return undefined;
+  }
+  for (let directory = dirname(doc.uri.fsPath); ; directory = dirname(directory)) {
     const config = await Effect.runPromise(resolveConfig({}, directory));
     if (config.configured) {
-      let schema: string | undefined;
-      if (!config.schema) {
-        schema = fallback;
-      } else if (path === config.schema) {
-        schema = path;
-      } else {
-        const child = relative(config.schema, path);
-        if (!fallback || child.startsWith(".." + sep) || child === ".." || isAbsolute(child)) {
-          return undefined;
-        }
-        schema = (await stat(config.schema)).isDirectory() ? config.schema : undefined;
-      }
-      if (!schema) {
-        return undefined;
-      }
-      const service = config.dialect
-        ? await serviceFor({ config: config.config, dialect: config.dialect })
-        : defaultService;
-      return service && { config, path: schema, service };
+      await status?.known(config);
+      return config;
     }
     if (directory === root || directory === dirname(directory)) {
-      return loose;
+      return undefined;
     }
+  }
+}
+
+/** What the status items show for a document; a failure to resolve is reported, not thrown. */
+async function inspect(doc: vscode.TextDocument): Promise<Inspection> {
+  try {
+    const config = await findConfig(doc);
+    if (!config?.dialect) {
+      return { config, failure: undefined, module: undefined };
+    }
+    const settings = { config: config.config, dialect: config.dialect };
+    const module = await moduleFor(settings);
+    const key = config.dialect.directory + "\0" + config.dialect.specifier;
+    return { config, failure: failures.get(key), module };
+  } catch (error) {
+    return { configError: error instanceof Error ? error.message : String(error) };
   }
 }
 
@@ -247,6 +280,8 @@ function projectFindings(doc: vscode.TextDocument, entries: readonly IndexEntry[
 
 export function activate(context: vscode.ExtensionContext) {
   const diagnostics = vscode.languages.createDiagnosticCollection("uncutsql");
+  const items = createStatus(inspect);
+  status = items;
   // `good` is the last analysis without diagnostics. Its offsets may be stale: only
   // completion reads it, and only for declaration names.
   const cache = new WeakMap<
@@ -483,7 +518,11 @@ export function activate(context: vscode.ExtensionContext) {
       console.error(error);
     }
   }
-  const refreshAll = () => vscode.workspace.textDocuments.forEach((doc) => void refresh(doc));
+  const showStatus = () => void status?.show(vscode.window.activeTextEditor?.document);
+  const refreshAll = () => {
+    vscode.workspace.textDocuments.forEach((doc) => void refresh(doc));
+    showStatus();
+  };
   const index = createIndex(analysis, lastGood);
   const mapping = createMapping({
     entries: (project) => index.entries(project.path, project.service),
@@ -577,6 +616,9 @@ export function activate(context: vscode.ExtensionContext) {
   }
   const reload = () => {
     modules.clear();
+    failures.clear();
+    status?.reset();
+    showStatus();
     mapping.clear();
     published.clear();
     publishing.clear();
@@ -589,6 +631,9 @@ export function activate(context: vscode.ExtensionContext) {
   const sources = vscode.workspace.createFileSystemWatcher("**/*.uncut.sql");
   context.subscriptions.push(
     diagnostics,
+    items,
+    { dispose: () => (status = undefined) },
+    vscode.window.onDidChangeActiveTextEditor(showStatus),
     mapperDiagnostics,
     index,
     mapping,
@@ -776,5 +821,7 @@ export function activate(context: vscode.ExtensionContext) {
         }
       );
     },
+    /** The Project and Dialect items as the user would see them, with their selectors. */
+    status: () => items.snapshot(),
   };
 }

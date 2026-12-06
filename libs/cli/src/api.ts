@@ -16,8 +16,8 @@ export type { ConfigurationError, PluginSelection, UncutConfig } from "./config.
 export { resolveConfig } from "./config.ts";
 export { schemaFiles } from "./schema-files.ts";
 export { generateCode, resolveConfiguredSchema } from "./codegen.ts";
-export { loadDialectModule, loadMapper } from "./plugins.ts";
-export type { LoadedDialectModule, PluginError } from "./plugins.ts";
+export { loadDialectModule, loadMapper, pluginPackage } from "./plugins.ts";
+export type { LoadedDialectModule, PluginError, PluginPackage } from "./plugins.ts";
 export { combineSchemaParts } from "./schema-input.ts";
 export type { InputError } from "./schema-input.ts";
 export type {

@@ -33,7 +33,7 @@ It covers SQLite (with D1 through the shared SQLite paths) and PostgreSQL, and t
 | ETS-05 | Core / TypeScript          | ETS-01                 | Mapper descriptions              | Medium          | ✅ Done |
 | ETS-06 | VS Code                    | ETS-02, ETS-03         | Mapping in the editor            | Medium          | ✅ Done |
 | ETS-07 | VS Code                    | ETS-04, ETS-05, ETS-06 | Mapper hovers and problems       | Medium          | ✅ Done |
-| ETS-08 | VS Code / CLI              | ETS-01                 | Project and dialect status items | Low–medium      | ⬜ Todo |
+| ETS-08 | VS Code / CLI              | ETS-01                 | Project and dialect status items | Low–medium      | ✅ Done |
 | ETS-09 | VS Code                    | ETS-06, ETS-08         | Mappers status item              | Low             | ⬜ Todo |
 | ETS-10 | VS Code / CLI              | ETS-08                 | Workspace UncutSQL version       | Medium          | ⬜ Todo |
 | ETS-11 | All                        | ETS-07, ETS-09, ETS-10 | Documentation and release        | Low             | ⬜ Todo |
@@ -166,10 +166,12 @@ Status: ✅ Done. Contract version 2 carries column notes, and demo generation s
 
 ### ETS-08 — Project and dialect status items
 
-- [ ] Language status items for schema documents only: `**/*.uncut.sql` and each configuration's single-file `schema`, updated when configurations change.
-- [ ] Project item: `UncutSQL` with the configuration path or `No configuration: SQLite defaults`. It opens the configuration.
-- [ ] Dialect item: name, version, `experimental` marker or load error with error severity; opens the plugin's `package.json`.
-- [ ] Package version resolution shared with the CLI's loader; a local file plugin shows its relative path.
+- [x] Language status items for schema documents only: `**/*.uncut.sql` and each configuration's single-file `schema`, updated when configurations change.
+- [x] Project item: `UncutSQL` with the configuration path or `No configuration: SQLite defaults`. It opens the configuration.
+- [x] Dialect item: name, version, `experimental` marker or load error with error severity; opens the plugin's `package.json`.
+- [x] Package version resolution shared with the CLI's loader; a local file plugin shows its relative path.
+
+  Status: done in `apps/vscode/src/status.ts` and the CLI's `pluginPackage`; covered by `statusItems` in `tests/host.cjs`.
 
 **Acceptance:** extension-host tests show the items on a schema document and not on a down file or an unrelated SQL file; versions match the installed packages; a failing dialect shows an error-severity item; the Project item's command opens the configuration.
 

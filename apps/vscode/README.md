@@ -124,6 +124,13 @@ If the configured dialect cannot be loaded or has no editor support, the extensi
 warning once and leaves that project's files alone. It never falls back to SQLite for a project
 that selects another dialect.
 
+## Status items
+
+Next to the `SQL` language mode, schema documents show two status items: your `*.uncut.sql` files and a configuration's single `schema` file. Down files and other SQL files show none.
+
+- **UncutSQL** shows the configuration's path, or `No configuration: SQLite defaults`. Select it to open the configuration. It shows an error when the configuration cannot be read.
+- **Dialect** shows the dialect's name and installed version, such as `postgresql 0.9.0`, or its relative path for a local dialect file. It adds `experimental` when the dialect is experimental, and select it to open the package's `package.json`. When the dialect fails to load, it shows an error with the configured name and the reason.
+
 ## Troubleshooting
 
 - **Nothing happens.** Check that the workspace is trusted and that the dialect package is
