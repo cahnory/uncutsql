@@ -154,7 +154,7 @@ All commands accept `--config`, `--dialect`, `--driver`, `--schema` and `--migra
 | `uncutsql` (no command)                              | Same as `uncutsql diff`.                                                                          |
 | `uncutsql diff <before> <after>`                     | Compare two schemas.                                                                              |
 | `uncutsql migration <before> <after>`                | Print the migration SQL between two schemas, without writing anything.                            |
-| `uncutsql decisions <before> <after>`                | Print the removal and rename questions between two schemas, as JSON.                              |
+| `uncutsql decisions <before> <after>`                | Print migration decision questions between two schemas, as JSON.                                  |
 | `uncutsql generate [schema] [migrations]`            | Write the next numbered migration and update the lock.                                            |
 | `uncutsql verify [migrations]`                       | Check the whole migration chain and the lock, without a database.                                 |
 | `uncutsql apply <database> [migrations]`             | Apply pending migrations. `up` is an alias.                                                       |
@@ -274,6 +274,82 @@ specific file.
 The answers are stored inside the generated migration, so the decision file is no longer
 needed once the migration is written. A decision file that no longer matches the schema or
 the last migration is refused rather than applied.
+
+### Column type changes
+
+SQLite and PostgreSQL ask for a decision when a supported type change can lose information or
+fail to convert a value. When both risks apply, answer both questions. A conversion that always
+succeeds without loss asks nothing.
+
+| Kind                  | Question                                                                                                                       |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `type_change_loss`    | How should the migration handle values that would lose information when converting {column} from {sourceType} to {targetType}? |
+| `type_change_failure` | How should the migration handle values that cannot convert when changing {column} from {sourceType} to {targetType}?           |
+
+| Question           | `resolution`                       | Effect                                                         |
+| ------------------ | ---------------------------------- | -------------------------------------------------------------- |
+| Conversion loss    | `{ "action": "accept_loss" }`      | Allow convertible values to lose information.                  |
+| Conversion loss    | `{ "action": "guard" }`            | Abort if any convertible value would lose information.         |
+| Conversion failure | `{ "action": "accept_failure" }`   | Abort if any value cannot convert.                             |
+| Conversion failure | `{ "fallback": { "literal": 7 } }` | Replace each value that cannot convert with the given literal. |
+
+`generate` checks the fallback literal against the target type, `NOT NULL`, length limits and
+any `CHECK` constraints it can evaluate for that literal. Convertible values still follow the
+loss answer. For PostgreSQL `STORED` generated columns, `accept_failure` is the only answer to
+the conversion failure question. SQLite refuses to retype a column that can hold BLOB values
+to a column with TEXT affinity.
+
+SQLite reports `CHECK constraint failed: type_change_failure: {column} has values that cannot convert to {targetType}`
+or `CHECK constraint failed: type_change_loss: {column} would lose information converting to {targetType}`.
+PostgreSQL reports SQLSTATE `23514` for the `__uncutsql_drop_guard_violation_check` constraint.
+Its error detail includes `Failing row contains (type_change_failure: {column} count={count}, 1).`
+or `Failing row contains (type_change_loss: {column} count={count}, 1).`
+
+In the examples, run `generate --write-decisions` after changing the column declaration and
+edit the `resolution` in each matching entry. The JSON excerpts show the fields to match and
+edit. Keep the other fields that `generate` wrote.
+
+#### SQLite
+
+Change `t.v` from `INTEGER` to `REAL` in a non-STRICT table. These answers allow precision loss
+and abort if a value cannot convert.
+
+```json
+[
+  { "column": "v", "kind": "type_change_failure", "resolution": { "action": "accept_failure" } },
+  { "column": "v", "kind": "type_change_loss", "resolution": { "action": "accept_loss" } }
+]
+```
+
+The generated up migration checks convertibility before rebuilding the table.
+
+```sql
+CREATE TABLE "temp"."__uncutsql_type_change_guard" (violations INTEGER CONSTRAINT "type_change_failure: main.t.v has values that cannot convert to REAL" CHECK (violations = 0));
+INSERT OR ROLLBACK INTO "temp"."__uncutsql_type_change_guard" SELECT count(*) FROM "main"."t" WHERE NOT (CASE typeof("v") WHEN 'text' THEN instr(CAST("v" AS TEXT), char(0)) = 0 AND CAST("v" AS NUMERIC) = CAST("v" AS TEXT) WHEN 'blob' THEN CAST(CAST("v" AS TEXT) AS BLOB) = +"v" AND instr(CAST("v" AS TEXT), char(0)) = 0 AND CAST("v" AS NUMERIC) = CAST("v" AS TEXT) ELSE 1 END);
+DROP TABLE "temp"."__uncutsql_type_change_guard";
+```
+
+#### PostgreSQL
+
+Change `t.v` from `numeric` to `integer` in the `public` schema. These answers abort if a
+value cannot convert or would lose its fractional part.
+
+```json
+[
+  { "column": "v", "kind": "type_change_failure", "resolution": { "action": "accept_failure" } },
+  { "column": "v", "kind": "type_change_loss", "resolution": { "action": "guard" } }
+]
+```
+
+The generated up migration checks both risks while holding a lock on the table.
+
+```sql
+LOCK TABLE public.t IN ACCESS EXCLUSIVE MODE;
+CREATE TEMPORARY TABLE "__uncutsql_drop_guard" (reason text NOT NULL, violation integer NOT NULL CHECK (violation = 0)) ON COMMIT DROP;
+INSERT INTO pg_temp."__uncutsql_drop_guard" (reason, violation) SELECT 'type_change_failure: public.t.v count=' || count(*), 1 FROM public.t WHERE v IS NOT NULL AND NOT (-2147483648.5 < v AND 2147483647.5 > v) HAVING count(*) > 0;
+INSERT INTO pg_temp."__uncutsql_drop_guard" (reason, violation) SELECT 'type_change_loss: public.t.v count=' || count(*), 1 FROM public.t WHERE v IS NOT NULL AND CASE WHEN -2147483648.5 < v AND 2147483647.5 > v THEN trunc(v) <> v ELSE FALSE END HAVING count(*) > 0;
+DROP TABLE pg_temp."__uncutsql_drop_guard";
+```
 
 ## External objects at `apply` and `down`
 

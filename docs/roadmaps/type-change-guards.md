@@ -34,7 +34,7 @@ Terms:
 | TCG-02 | TCG-01         | Core questions and answers     | ✅ Done |
 | TCG-03 | TCG-02         | SQLite guards and fallback     | ✅ Done |
 | TCG-04 | TCG-02         | PostgreSQL guards and fallback | ✅ Done |
-| TCG-05 | TCG-03, TCG-04 | Documentation and release      | Pending |
+| TCG-05 | TCG-03, TCG-04 | Documentation and release      | ✅ Done |
 
 ```mermaid
 flowchart TD
@@ -118,8 +118,10 @@ Decisions 2026-12-06 (ADR 0042): a conversion reads the values the column holds 
 
 ### TCG-05 — Documentation and release
 
-- [ ] User documentation of the new questions and answers (`libs/cli/README.md`, decisions section), with one example per dialect.
-- [ ] Changesets for the changed packages.
+- [x] User documentation of the new questions and answers (`libs/cli/README.md`, decisions section), with one example per dialect.
+- [x] Changesets for the changed packages.
+
+The [CLI guide](../../libs/cli/README.md#column-type-changes) includes verified SQLite and PostgreSQL output, and changesets cover all six packages.
 
 **Acceptance:** the documentation describes both questions, all four answers and the fallback rule; `pnpm check` passes; changesets name the user-visible change.
 
