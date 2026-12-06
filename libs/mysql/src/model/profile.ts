@@ -179,6 +179,3 @@ export const modelRules = (profile: ModelProfile): ModelRules => ({
   subsetName: profile.subsetName ?? "MySQL",
   usableKeyPart: profile.usableKeyPart,
 });
-
-/** The rules of MySQL's profile. */
-const mysqlModelRules: ModelRules = modelRules(mysqlModelProfile);

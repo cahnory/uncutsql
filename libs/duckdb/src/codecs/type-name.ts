@@ -106,8 +106,7 @@ export type TypeName =
   | StructType
   | UnionType;
 
-const varcharLengthMessage =
-  "DuckDB ignores VARCHAR lengths; use CHECK (length(column) <= n)";
+const varcharLengthMessage = "DuckDB ignores VARCHAR lengths; use CHECK (length(column) <= n)";
 const decimalMissingScaleMessage = "DECIMAL(p,) is not supported: write the scale";
 const listCallMessage = (name: string): string => `${name}(T) is not supported: write T[]`;
 const emptyStructMessage = "the empty STRUCT is not supported";

@@ -22,38 +22,35 @@
     "scripts/bench/grammar-assembly.ts",
     "scripts/test-reporter.ts"
   ],
-  "ignoreDependencies": [
-    "kysely",
-    "ovsx"
-  ],
+  "ignoreDependencies": ["kysely", "ovsx"],
   "ignoreExports": [
     {
       "file": "libs/postgresql/src/grammar.ts",
-      "exports": ["*"],
+      "exports": ["*"]
     },
     {
       "file": "libs/postgresql/src/model/extension-changes.ts",
-      "exports": ["*"],
+      "exports": ["*"]
     },
     {
       "file": "libs/postgresql/src/model/alterations.ts",
-      "exports": ["*"],
+      "exports": ["*"]
     },
     {
       "file": "libs/postgresql/src/model/type-changes.ts",
-      "exports": ["*"],
+      "exports": ["*"]
     },
     {
       "file": "libs/postgresql/src/codecs/create-function.ts",
-      "exports": ["*"],
+      "exports": ["*"]
     },
     {
       "file": "libs/postgresql/src/model/functions.ts",
-      "exports": ["*"],
+      "exports": ["*"]
     },
     {
       "file": "libs/postgresql/src/codecs/type-name.ts",
-      "exports": ["*"],
-    },
-  ],
+      "exports": ["*"]
+    }
+  ]
 }

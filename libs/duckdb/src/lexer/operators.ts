@@ -54,8 +54,7 @@ const rejectedOperators: readonly string[] = Object.freeze([
 
 const parameterMessage = "positional parameters ($n) are not supported";
 
-const unsupportedOperatorMessage = (token: string): string =>
-  `operator ${token} is not supported`;
+const unsupportedOperatorMessage = (token: string): string => `operator ${token} is not supported`;
 
 /** Every token, longest first, so that `->>` is read before `->` and `||` before `|`. */
 const tokens: readonly string[] = [...supportedOperators, ...rejectedOperators].sort(

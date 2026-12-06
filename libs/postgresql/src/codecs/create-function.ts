@@ -712,4 +712,3 @@ export const rejectedCreateForms: Readonly<Record<string, string>> = Object.free
   event: "CREATE EVENT TRIGGER",
   procedure: "CREATE PROCEDURE",
 });
-

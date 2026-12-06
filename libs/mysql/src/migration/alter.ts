@@ -104,7 +104,6 @@ export const foreignKeyTarget = (item: Constraint): TableIdentity =>
     String(item.properties["table"]),
   );
 
-
 const findConstraint = (column: DatabaseColumn, kind: string): Constraint | undefined =>
   column.constraints.find((item) => item.kind === kind);
 

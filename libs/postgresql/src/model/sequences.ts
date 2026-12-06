@@ -13,7 +13,7 @@ import type { SequenceOption } from "../codecs/create-table/types.ts";
 import type { Expression } from "../codecs/expression/types.ts";
 import { isUserTypeName, regclassName } from "../codecs/type-name.ts";
 import { lowercaseAscii } from "../lexer/characters.ts";
-import { defaultNamespace, relationIdentity } from "./identity.ts";
+import { defaultNamespace } from "./identity.ts";
 
 /*
  * Sequences of ADR 0022 Decisions 2 and 4: the model of `CREATE SEQUENCE`, the `nextval` default
@@ -347,12 +347,6 @@ const regclassText = (schema: string, name: string): string =>
 
 // nextval.
 
-/** The model value of a `nextval` default. */
-interface NextValue {
-  readonly _tag: "NextValue";
-  readonly sequence: { readonly name: string; readonly schema: string };
-}
-
 /** The result of looking at a default for a bare `nextval` call. */
 export type NextvalDefault =
   | { readonly kind: "other" }
@@ -536,10 +530,6 @@ export const sequenceSyntax = (
       schema: identity["schema"],
     };
   });
-
-/** The identity of the sequence a `CREATE SEQUENCE` declares. */
-const sequenceIdentity = (statement: CreateSequence) =>
-  relationIdentity(statement.schema, statement.name);
 
 /**
  * The `ALTER SEQUENCE … OWNED BY` of an owned sequence model, with qualified names; `undefined` for

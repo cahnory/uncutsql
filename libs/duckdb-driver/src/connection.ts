@@ -88,9 +88,7 @@ const rows = async (
   (await connection.runAndReadAll(sql)).getRowObjectsJson();
 
 /** Reads the engine's version and settings and applies {@link checkEngine}. */
-const verifyEngine = (
-  connection: DuckDBConnection,
-): Effect.Effect<void, DuckdbExecutionError> =>
+const verifyEngine = (connection: DuckDBConnection): Effect.Effect<void, DuckdbExecutionError> =>
   Effect.tryPromise({
     catch: (cause) => fail(`Read the DuckDB settings: ${describeCause(cause)}`),
     try: async (): Promise<EngineState> => {

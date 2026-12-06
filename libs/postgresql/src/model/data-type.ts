@@ -57,10 +57,6 @@ export class DataTypeError extends Data.TaggedError("DataTypeError")<{
 export const isEnumDataType = (type: object): type is EnumDataType =>
   (type as { readonly kind?: unknown }).kind === "enum";
 
-/** Whether `type` is provided by an extension. */
-const isExtensionDataType = (type: DataType): type is ExtensionDataType =>
-  type.schema !== undefined && !isEnumDataType(type);
-
 /**
  * A type as messages write it: modifiers, then `[]` per dimension, with an extension type or an
  * enum qualified by its schema (`public.citext`). `separator` joins the modifiers.

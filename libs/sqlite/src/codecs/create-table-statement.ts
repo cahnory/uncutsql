@@ -5,10 +5,6 @@ import { grammar } from "../grammar.ts";
  * rules are in `create-table-statement/create-table-statement-rule.ts`. Rules
  * that the grammar assembles must not import this module.
  */
-/** Shared body; single-statement and schema-file APIs own their terminators. */
-const createTableStatementBodyGrammar = grammar.createTableStatementBodyGrammar;
-/** Retain the explicit-column API for schema models and migration rendering. */
-const createTableBodyGrammar = grammar.createTableBodyGrammar;
 export const createTableGrammar = grammar.createTableGrammar;
 export const createTable = grammar.createTable;
 export const createTableStatementGrammar = grammar.createTableStatementGrammar;

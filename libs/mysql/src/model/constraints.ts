@@ -257,10 +257,7 @@ export const columnAttributeSyntax = (
 };
 
 /** The AST of a key part model. */
-const keyPartSyntax = (
-  label: string,
-  part: SchemaValue,
-): Effect.Effect<KeyPart, EncodeError> => {
+const keyPartSyntax = (label: string, part: SchemaValue): Effect.Effect<KeyPart, EncodeError> => {
   if (
     !isRecord(part) ||
     (part["order"] !== undefined && part["order"] !== "DESC") ||

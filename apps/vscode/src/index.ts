@@ -213,4 +213,3 @@ export function createIndex(
     onDidChange: changed.event,
   };
 }
-
