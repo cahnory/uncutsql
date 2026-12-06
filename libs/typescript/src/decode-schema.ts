@@ -52,6 +52,7 @@ const column = Schema.Struct({
   comment,
   identity: Schema.Struct({ key: Schema.String, table: relationIdentitySchema }),
   insert: write(Schema.Literals(["allowed", "required"])),
+  notes: Schema.optionalKey(Schema.NonEmptyArray(Schema.NonEmptyString)),
   propertyName: Schema.String,
   select: value,
   update: write(Schema.Literal("allowed")),

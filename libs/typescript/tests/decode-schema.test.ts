@@ -124,3 +124,23 @@ test("accepts contract versions 1 and 2 and normalizes them to version 2", () =>
     assert.equal(result.failure.code, "invalid-input");
   }
 });
+
+test("keeps column notes and refuses empty notes", () => {
+  const withNotes = (notes: unknown) => {
+    const input = schemaWith(string);
+    const relation = input.relations[0]!;
+    return {
+      ...input,
+      relations: [{ ...relation, columns: [{ ...relation.columns[0]!, notes }] }],
+    };
+  };
+  const input = withNotes(["runtime profile bigint"]);
+  const result = decode(input);
+  assert.ok(Result.isSuccess(result));
+  assert.deepEqual(result.success, input);
+  for (const notes of [[], ["runtime profile bigint", ""]]) {
+    const result = decode(withNotes(notes));
+    assert.ok(Result.isFailure(result));
+    assert.equal(result.failure.code, "invalid-input");
+  }
+});

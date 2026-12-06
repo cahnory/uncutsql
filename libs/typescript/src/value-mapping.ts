@@ -22,11 +22,14 @@ import type {
   TypeScriptRelation,
   TypeScriptValueType,
 } from "./schema.ts";
+import { compare } from "./value-types.ts";
 
-type Operation = Parameters<ResolvedTypeScriptProfile["valueType"]>[1];
+type Operation = Parameters<ResolvedTypeScriptProfile["resolveValueType"]>[1];
+type ResolveValue = (kind?: SemanticValueDomain["kind"]) => TypeScriptNonNullValueType | undefined;
 type Report = (code: string, message: string) => void;
 type NonNullAtom = Exclude<TypeScriptNonNullValueType, { kind: "union" }>;
 
+const sourceOrder = { byKind: 1, override: 0, runtime: 3, setting: 2 } as const;
 const nullValue = { kind: "null" } as const;
 const qualifiedName = ({ catalog, schema }: TableIdentity, ...names: string[]): string =>
   [catalog, schema, ...names]
@@ -187,9 +190,10 @@ const mapNonNullMembers = (
   column: SemanticColumn,
   operation: Operation,
   profile: ResolvedTypeScriptProfile,
+  resolve: ResolveValue,
   report: Report,
 ): readonly NonNullAtom[] | undefined => {
-  const override = profile.valueType(column.identity, operation);
+  const override = resolve();
   if (override !== undefined) {
     return nonNullMembers(override);
   }
@@ -203,7 +207,7 @@ const mapNonNullMembers = (
     allowedValues: profile.allowedValues,
     empty: [],
     // The column override is ruled out, so this reaches the per-operation kind policy.
-    kindValue: (kind) => profile.valueType(column.identity, operation, kind),
+    kindValue: resolve,
     unsupported: [],
   };
   const kinds = [...new Set(domains.map(({ kind }) => kind))].sort();
@@ -237,9 +241,10 @@ const mapValue = (
   operation: Operation,
   nullable: boolean,
   profile: ResolvedTypeScriptProfile,
+  resolve: ResolveValue,
   report: Report,
 ): TypeScriptValueType | undefined => {
-  const nonNull = mapNonNullMembers(column, operation, profile, report);
+  const nonNull = mapNonNullMembers(column, operation, profile, resolve, report);
   if (nonNull === undefined) {
     return undefined;
   }
@@ -265,13 +270,43 @@ const mapColumn = (
   diagnostics: CodegenDiagnostic[],
 ): TypeScriptColumn | undefined => {
   const { identity } = column;
+  const name = qualifiedName(identity.table, tableName, column.name);
   const report: Report = (code, message) => {
     diagnostics.push({
       code,
-      message: `Column ${qualifiedName(identity.table, tableName, column.name)}: ${message}`,
+      message: `Column ${name}: ${message}`,
       severity: "error",
       subjects: [{ identity, kind: "column" }],
     });
+  };
+
+  const operationNotes = new Map<Operation, string>();
+  const mapOperation = (operation: Operation, nullable: boolean) => {
+    const sources = new Map<string, number>();
+    const value = mapValue(
+      column,
+      operation,
+      nullable,
+      profile,
+      (kind) => {
+        const resolved = profile.resolveValueType(identity, operation, kind);
+        const source = resolved?.source;
+        if (source !== undefined) {
+          const note = source.level === "override" ? `override ${name}` : source.note;
+          sources.set(note, sourceOrder[source.level]);
+        }
+        return resolved?.value;
+      },
+      report,
+    );
+    operationNotes.set(
+      operation,
+      [...sources]
+        .sort(([a, levelA], [b, levelB]) => levelA - levelB || compare(a, b))
+        .map(([note]) => note)
+        .join(", "),
+    );
+    return value;
   };
 
   const mapWrite = <Omission extends "allowed" | "required">(
@@ -288,17 +323,14 @@ const mapColumn = (
     const omit = omission();
     // Omission requests automatic allocation for omittable identities.
     const value =
-      nullPolicy === undefined
-        ? undefined
-        : mapValue(column, operation, nullPolicy === "accepted", profile, report);
+      nullPolicy === undefined ? undefined : mapOperation(operation, nullPolicy === "accepted");
     return omit === undefined || value === undefined
       ? undefined
       : { allowed: true as const, omission: omit, value };
   };
 
   const nullable = readFact(column.readNullable, "select nullability", report);
-  const select =
-    nullable === undefined ? undefined : mapValue(column, "select", nullable, profile, report);
+  const select = nullable === undefined ? undefined : mapOperation("select", nullable);
   const insert = mapWrite("insert", column.insert, () =>
     readFact(column.insert.omission, "insert omission", report),
   );
@@ -306,10 +338,17 @@ const mapColumn = (
   if (select === undefined || insert === undefined || update === undefined) {
     return undefined;
   }
+  const selectNote = operationNotes.get("select")!;
+  const notes = [...operationNotes.values()].every((note) => note === selectNote)
+    ? selectNote
+      ? [selectNote]
+      : []
+    : [...operationNotes].flatMap(([operation, note]) => (note ? [`${operation}: ${note}`] : []));
   return {
     ...documentation(column.comment, profile),
     identity,
     insert,
+    ...(notes.length === 0 ? {} : { notes }),
     propertyName: column.name,
     select,
     update,

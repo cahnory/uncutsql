@@ -30,7 +30,7 @@ It covers SQLite (with D1 through the shared SQLite paths) and PostgreSQL, and t
 | ETS-02 | Core / CLI                 | ETS-01                 | Mapping pipeline in core         | Medium          | ⬜ Todo |
 | ETS-03 | Core / SQLite / PostgreSQL | ETS-01                 | Parse result in the analysis     | Low–medium      | ✅ Done |
 | ETS-04 | Core / SQLite / PostgreSQL | ETS-01                 | Declaration subjects             | Medium          | ⬜ Todo |
-| ETS-05 | Core / TypeScript          | ETS-01                 | Mapper descriptions              | Medium          | ⬜ Todo |
+| ETS-05 | Core / TypeScript          | ETS-01                 | Mapper descriptions              | Medium          | ✅ Done |
 | ETS-06 | VS Code                    | ETS-02, ETS-03         | Mapping in the editor            | Medium          | ⬜ Todo |
 | ETS-07 | VS Code                    | ETS-04, ETS-05, ETS-06 | Mapper hovers and problems       | Medium          | ⬜ Todo |
 | ETS-08 | VS Code / CLI              | ETS-01                 | Project and dialect status items | Low–medium      | ⬜ Todo |
@@ -118,9 +118,9 @@ Decision (ETS-04-1-a): only declarations reaching the final schema carry a `subj
 ### ETS-05 — Mapper descriptions
 
 - [x] `MapperSubjectDescription` and the optional `MapperPlugin.describe` in core; the dynamic plugin decoder accepts and checks it.
-- [ ] `@uncutsql/typescript` implements it, reusing the type rendering its generators share: column `select`, `insert` and `update`; table row type; definitions for brands and named types; notes naming the precedence level that decided the type.
+- [x] `@uncutsql/typescript` implements it, reusing the type rendering its generators share: column `select`, `insert` and `update`; table row type; definitions for brands and named types; notes naming the precedence level that decided the type.
 
-Status: the renderer now lives in `@uncutsql/typescript` and generated output is unchanged (ETS-05-3); `describe` follows in ETS-05-4.
+Status: ✅ Done. Contract version 2 carries column notes, and demo generation still matches the checked-in output. See [Type rendering](../../libs/typescript/DEVELOPMENT.md#type-rendering).
 
 **Acceptance:** TypeScript mapper tests cover a plain column, a branded key, a nullable FK, a computed column, a runtime-profile type, a `byKind` type and a qualified override, each with its expected texts and notes; an unsupported relation is described by its reason.
 

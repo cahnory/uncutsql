@@ -28,6 +28,10 @@ or include it as a member of a union for a nullable domain. A required insert
 can accept null, and an omittable insert can require a non-null value when
 present. Omission belongs to the write policy.
 
+The mapper records the sources of non-null representations in optional column
+`notes`. The decoder requires a non-empty array of non-empty strings when the
+field is present. Generators ignore it and the contract stays at version 2.
+
 Value nodes describe primitives, `Uint8Array`, `Date`, literals, flat unions,
 null, named references, external references, brands, arrays and objects. An
 array's `element` and each object property's `value` are full value types, so
@@ -204,6 +208,17 @@ names set aside. Generators and mapper `describe` functions share it, so a hover
 and a generated module write the same type. Its helpers (`allocateAlias`,
 `compare`, `quote`, `typeImport`, `union`) are exported for generators that print
 the same modules. The renderer uses the `typescript` runtime dependency.
+
+`mapper.describe` looks up semantic identities in the mapped schema and renders
+column select, insert and update types or a table's select row type. It includes
+the type-only imports and named declarations those types use. An omittable
+insert adds `undefined` and a prohibited write renders as `never`. Unmapped
+relations report their diagnostic messages or their status and kind.
+
+`ResolvedTypeScriptProfile.resolveValueType` supplies the source alongside the
+representation. Notes list the distinct sources in precedence order and share
+one line when all permitted operations use the same sources. See
+[ADR 0043, Decision 1](../../docs/adr/0043-mapper-types-in-the-editor.md#decision-1--mappers-describe-their-own-output).
 
 ## Breaking changes
 
