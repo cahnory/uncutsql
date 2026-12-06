@@ -114,8 +114,10 @@ const declaration = (item: Declared, key: string): SchemaDeclaration => ({
   ...(item.renamable ? { nameKey: uppercaseAscii(item.name) } : {}),
 });
 
+const parse = (source: string) => Effect.runSync(Effect.result(schema.decodeWithSourceMap(source)));
+
 /** The analysis of one document, and what completion reads beside it. */
-const walk = (source: string) => {
+const walk = (source: string, parsed = parse(source)) => {
   const declared: Declared[] = [];
   const diagnostics: SchemaDiagnostic[] = [];
   const references: (Omit<SchemaReference, "key"> & { readonly key: Key })[] = [];
@@ -153,7 +155,7 @@ const walk = (source: string) => {
     }
     const resolved = (items: typeof references): SchemaReference[] =>
       items.map((item) => ({ ...item, key: item.key() }));
-    const analysis: SchemaAnalysis = {
+    const analysis: SchemaAnalysis<never> = {
       declarations,
       diagnostics,
       references: resolved(references),
@@ -167,7 +169,6 @@ const walk = (source: string) => {
     return { analysis, declared, failed, sites };
   };
 
-  const parsed = Effect.runSync(Effect.result(schema.decodeWithSourceMap(source)));
   if (parsed._tag === "Failure") {
     const { message, offset } = parsed.failure;
     diagnostics.push({ end: Math.min(source.length, offset + 1), message, start: offset });
@@ -523,8 +524,6 @@ const walk = (source: string) => {
   return result(false);
 };
 
-const analyze = (source: string): SchemaAnalysis => walk(source).analysis;
-
 const escapes: Record<string, (value: string) => string> = {
   "'": (value) => `'${value.replaceAll("'", "''")}'`,
   '"': (value) => `"${value.replaceAll('"', '""')}"`,
@@ -742,14 +741,20 @@ const complete = (source: string, offset: number): SchemaCompletion | undefined 
 };
 
 /** SQLite schema language service: diagnostics, Outline symbols, foreign-key navigation, rename and completion data. */
-export const languageService: LanguageService = {
+export const languageService: LanguageService<readonly Statement[]> = {
   analyze: (source) => {
+    let ast: readonly Statement[] | undefined;
     try {
-      return analyze(source);
+      const parsed = parse(source);
+      if (parsed._tag === "Success") {
+        ast = parsed.success.value;
+      }
+      return { ...walk(source, parsed).analysis, ...(ast === undefined ? {} : { ast }) };
     } catch (error) {
       // The contract is total: an unexpected defect still surfaces as a diagnostic.
       const message = error instanceof Error ? error.message : String(error);
       return {
+        ...(ast === undefined ? {} : { ast }),
         declarations: [],
         diagnostics: [{ end: Math.min(source.length, 1), message, start: 0 }],
         references: [],

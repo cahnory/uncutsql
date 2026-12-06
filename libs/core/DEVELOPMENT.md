@@ -452,7 +452,15 @@ Core has no prompts or persistence. `planDatabaseMigration` remains a low-level
 primitive for caller-approved intent; user-facing workflows should resolve
 choices before calling it. The CLI enforces this sequence for migration/generate.
 
-## Completion contract
+## Language service contract
+
+`LanguageService<Ast>.analyze` returns a `SchemaAnalysis<Ast>`. The optional `ast` equals
+the successful parse result of the same module's `dialect.parse` and is absent on parse
+failure. Core treats it as opaque. Each module that exports both a dialect and a language
+service tests deep equality and absence on failure against its corpus.
+See [ADR 0043, Decision 3a](../../docs/adr/0043-mapper-types-in-the-editor.md#decision-3a--the-analysis-carries-the-dialects-parse-result).
+
+### Completion contract
 
 Decided by [ADR 0025](../../docs/adr/0025-language-service-completion.md).
 

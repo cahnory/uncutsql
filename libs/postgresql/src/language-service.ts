@@ -48,6 +48,8 @@ type MutableSymbol = Omit<SchemaSymbol, "children"> & { children: SchemaSymbol[]
 /** Built once at module load from the default grammar (ADR 0006 Decision 3). */
 const parser = document(grammar.schema, trivia);
 
+const parse = (source: string) => Effect.runSync(Effect.result(parser.decodeWithSourceMap(source)));
+
 const kinds: Readonly<Record<string, SchemaSymbolKind>> = {
   CreateEnumType: "type",
   CreateExtension: "extension",
@@ -115,10 +117,10 @@ const trimmed = ({
   occurrences,
   unresolvedNames,
   ...rest
-}: SchemaAnalysis & {
+}: SchemaAnalysis<never> & {
   occurrences: SchemaReference[];
   unresolvedNames: SchemaNameUse[];
-}): SchemaAnalysis => ({
+}): SchemaAnalysis<never> => ({
   ...rest,
   ...(occurrences.length === 0 ? {} : { occurrences }),
   ...(unresolvedNames.length === 0
@@ -242,7 +244,12 @@ const otherRelations = (statements: readonly Statement[]) =>
  * owners. `probe` is an offset in the statement being completed, which applies even though its
  * placeholder denotes nothing.
  */
-const walk = (source: string, completing = false, probe?: number) => {
+const walk = (
+  source: string,
+  parsed: ReturnType<typeof parse>,
+  completing = false,
+  probe?: number,
+) => {
   const declared: Declared[] = [];
   const diagnostics: SchemaDiagnostic[] = [];
   const occurrences: Use[] = [];
@@ -279,13 +286,12 @@ const walk = (source: string, completing = false, probe?: number) => {
     return { analysis, declared, parseFailure, sites };
   };
 
-  const parsed = Effect.runSync(Effect.result(parser.decodeWithSourceMap(source)));
   if (parsed._tag === "Failure") {
     const { message, offset } = parsed.failure;
     diagnostics.push({ end: Math.min(source.length, offset + 1), message, start: offset });
     return result(offset);
   }
-  const statements = parsed.success.value as readonly Statement[];
+  const statements = parsed.success.value;
   const { failed: refused, shown } = scriptDiagnostics(statements);
   const failed = new Set(refused);
   for (const [index, found] of shown) {
@@ -1245,8 +1251,6 @@ const walk = (source: string, completing = false, probe?: number) => {
   return result();
 };
 
-const analyze = (source: string): SchemaAnalysis => walk(source).analysis;
-
 /** The server truncates names longer than this many UTF-8 bytes. */
 const maxNameBytes = 63;
 
@@ -1386,7 +1390,7 @@ const inDocument = (
   const rest = next === -1 ? source.length : next + 1;
   for (const after of [source.slice(rest), ""]) {
     const text = source.slice(0, boundary) + repaired + after;
-    const walked = walk(text, true, boundary + head.length);
+    const walked = walk(text, parse(text), true, boundary + head.length);
     if (walked.parseFailure !== undefined) {
       continue;
     }
@@ -1428,7 +1432,8 @@ const complete = (source: string, offset: number): SchemaCompletion | undefined 
       if (failedBefore && tail !== setDefaultTail) {
         continue;
       }
-      const walked = walk(head + placeholder + tail, true, head.length);
+      const text = head + placeholder + tail;
+      const walked = walk(text, parse(text), true, head.length);
       if (walked.parseFailure !== undefined) {
         failedBefore ||= walked.parseFailure < head.length;
         continue;
@@ -1456,14 +1461,20 @@ const complete = (source: string, offset: number): SchemaCompletion | undefined 
 };
 
 /** PostgreSQL schema language service: diagnostics, Outline symbols, foreign-key navigation, rename and completion data. */
-export const languageService: LanguageService = {
+export const languageService: LanguageService<readonly Statement[]> = {
   analyze: (source) => {
+    let ast: readonly Statement[] | undefined;
     try {
-      return analyze(source);
+      const parsed = parse(source);
+      if (parsed._tag === "Success") {
+        ast = parsed.success.value;
+      }
+      return { ...walk(source, parsed).analysis, ...(ast === undefined ? {} : { ast }) };
     } catch (error) {
       // The contract is total: an unexpected defect still surfaces as a diagnostic.
       const message = error instanceof Error ? error.message : String(error);
       return {
+        ...(ast === undefined ? {} : { ast }),
         declarations: [],
         diagnostics: [{ end: Math.min(source.length, 1), message, start: 0 }],
         references: [],

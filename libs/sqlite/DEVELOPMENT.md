@@ -570,6 +570,10 @@ contract of `@uncutsql/core`
   fields are replaced by `declarations` and `references` with opaque keys.
 - Added: `languageService` is also exported from `@uncutsql/sqlite`.
 
+`languageService.analyze(source).ast` holds the statements already decoded alongside the
+source map and is absent on parse failure. The [conformance test](tests/conformance.test.ts)
+checks parity with `dialect.parse`.
+
 ### Rename sites in the language service (ED-05-2b, additive)
 
 [ADR 0018](../../docs/adr/0018-language-service-rename.md) Decisions 2, 3 and 6.

@@ -166,6 +166,7 @@ test("analyze is total on empty, lone-semicolon and random input", () => {
   // contract (diagnostics are unchanged): the analysis is empty, and nothing throws.
   for (const input of ["", ";"]) {
     assert.deepEqual(analyze(input), {
+      ast: [],
       declarations: [],
       diagnostics: [],
       references: [],

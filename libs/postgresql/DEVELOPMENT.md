@@ -977,6 +977,8 @@ implements the `@uncutsql/core` contract of
 is synchronous and total:
 
 - a parse failure gives one diagnostic, one character wide, at the failure offset;
+- `ast` holds the statements already decoded alongside the source map and is absent on parse
+  failure. The [conformance test](tests/conformance.test.ts) checks parity with `dialect.parse`;
 - the Outline lists `CREATE SCHEMA` (namespace), `CREATE TABLE` (table, one column per column
   definition), `CREATE INDEX` (index), `CREATE FUNCTION` (function, without children) and `CREATE [MATERIALIZED] VIEW` (view, one column per name
   in its column list) flat in document order. `detail` is the written schema of a table or view, or of an

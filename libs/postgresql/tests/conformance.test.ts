@@ -26,6 +26,7 @@ import {
   dialect,
   fromDatabaseSchema,
   grammar,
+  languageService,
   logicalPrecedence,
   postgresqlGrammar,
   precedence,
@@ -873,6 +874,34 @@ test("each fixture directory has five files; rejected ones are rejected, out-of-
 // procedures.
 
 modelConformance("PostgreSQL", { dialect, fromDatabaseSchema, schemas });
+
+test("PostgreSQL: language service AST matches dialect parsing", () => {
+  const fixtures = [
+    ...schemas,
+    ...[...equivalences, ...differences].flatMap(({ a, b, name }) => [
+      { file: `${name}.a.sql`, text: a },
+      { file: `${name}.b.sql`, text: b },
+    ]),
+  ];
+  for (const { file, text } of fixtures) {
+    const parsed = Effect.runSync(Effect.result(dialect.parse(text)));
+    const analysis = languageService.analyze(text);
+    if (Result.isSuccess(parsed)) {
+      assert.deepStrictEqual(analysis.ast, parsed.success, file);
+    } else {
+      assert.ok(!Object.hasOwn(analysis, "ast"), file);
+    }
+  }
+
+  const invalid = "CREATE TABLE t (";
+  assert.ok(Result.isFailure(Effect.runSync(Effect.result(dialect.parse(invalid)))));
+  assert.ok(!Object.hasOwn(languageService.analyze(invalid), "ast"));
+
+  const outOfOrder = "DROP TABLE t; CREATE TABLE t (a int);";
+  const analysis = languageService.analyze(outOfOrder);
+  assert.ok(analysis.diagnostics.length > 0);
+  assert.deepStrictEqual(analysis.ast, Effect.runSync(dialect.parse(outOfOrder)));
+});
 
 /** Fixtures the static replay cannot read yet, with the slice of ADR 0036 expected to fix each. */
 const notReplayableYet: Readonly<Record<string, string>> = {};

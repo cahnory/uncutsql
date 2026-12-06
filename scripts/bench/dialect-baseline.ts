@@ -10,6 +10,7 @@ import { parseArgs } from "node:util";
 
 import { Effect } from "effect";
 
+import type { LanguageService } from "../../libs/core/src/language-service.ts";
 // libs/postgresql resolves the same `effect` copy as libs/sqlite.
 import { dialect as postgresql } from "../../libs/postgresql/src/index.ts";
 import type { Statement as PostgresqlStatement } from "../../libs/postgresql/src/index.ts";
@@ -334,7 +335,7 @@ interface CompletionRow {
 }
 
 const benchmarkCompletion = (
-  service: typeof languageService,
+  service: LanguageService,
   dialect: string,
   schemaSource: string,
   schemaStatements: number,

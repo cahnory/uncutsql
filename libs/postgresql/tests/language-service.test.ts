@@ -337,7 +337,13 @@ test("analyze is total on malformed input", () => {
       assert.ok(diagnostic.end <= source.length, JSON.stringify(source));
     }
   }
-  assert.deepEqual(analyze(""), { declarations: [], diagnostics: [], references: [], symbols: [] });
+  assert.deepEqual(analyze(""), {
+    ast: [],
+    declarations: [],
+    diagnostics: [],
+    references: [],
+    symbols: [],
+  });
   assert.equal(analyze("SELECT 1;").diagnostics.length, 1);
   for (let seed = 1; seed < 50; seed++) {
     let state = seed;

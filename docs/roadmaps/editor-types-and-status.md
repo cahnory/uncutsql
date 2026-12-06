@@ -28,7 +28,7 @@ It covers SQLite (with D1 through the shared SQLite paths) and PostgreSQL, and t
 | ------ | -------------------------- | ---------------------- | -------------------------------- | --------------- | ------- |
 | ETS-01 | Docs                       | —                      | ADRs 0043 and 0044 accepted      | Low             | ✅ Done |
 | ETS-02 | Core / CLI                 | ETS-01                 | Mapping pipeline in core         | Medium          | ⬜ Todo |
-| ETS-03 | Core / SQLite / PostgreSQL | ETS-01                 | Parse result in the analysis     | Low–medium      | ⬜ Todo |
+| ETS-03 | Core / SQLite / PostgreSQL | ETS-01                 | Parse result in the analysis     | Low–medium      | ✅ Done |
 | ETS-04 | Core / SQLite / PostgreSQL | ETS-01                 | Declaration subjects             | Medium          | ⬜ Todo |
 | ETS-05 | Core / TypeScript          | ETS-01                 | Mapper descriptions              | Medium          | ⬜ Todo |
 | ETS-06 | VS Code                    | ETS-02, ETS-03         | Mapping in the editor            | Medium          | ⬜ Todo |
@@ -87,9 +87,11 @@ Outcome: libSQL (no language service) is outside editor mapping and the `ast` co
 
 ### ETS-03 — Parse result in the analysis
 
-- [ ] `SchemaAnalysis<Ast>` and `LanguageService<Ast>` with an optional `ast` in `libs/core/src/language-service.ts`.
-- [ ] The SQLite and PostgreSQL language services return the statements they already decode.
-- [ ] A conformance test: for every corpus document, `analyze(source).ast` deep-equals the success of the same module's `dialect.parse(source)`, for SQLite, D1 and PostgreSQL.
+- [x] `SchemaAnalysis<Ast>` and `LanguageService<Ast>` with an optional `ast` in `libs/core/src/language-service.ts`.
+- [x] The SQLite and PostgreSQL language services return the statements they already decode.
+- [x] A conformance test: for every corpus document, `analyze(source).ast` deep-equals the success of the same module's `dialect.parse(source)`, for SQLite, D1 and PostgreSQL.
+
+Conformance also covers AST absence on parse failure and retention when a parsed statement produces a diagnostic. See the [language service contract](../../libs/core/DEVELOPMENT.md#language-service-contract).
 
 **Acceptance:** the conformance test passes for every listed dialect; the extension-host test is unchanged.
 
