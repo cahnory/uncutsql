@@ -7,7 +7,7 @@ Show in the VS Code extension what the project's mappers make of each table and 
 This roadmap delivers [ADR 0043](../adr/0043-mapper-types-in-the-editor.md) and [ADR 0044](../adr/0044-editor-project-status.md):
 
 - **Mapper types in the editor (ADR 0043):** the codegen pipeline moves from the CLI to core and starts from a semantic schema; language services return their parse result and each declaration's semantic identity; mappers describe their own output; the extension hovers one section per mapper profile and reports mapper diagnostics as problems.
-- **Project status (ADR 0044):** language status items for the configuration, the dialect and the mappers, with their versions; a setting and a command to run the workspace's own UncutSQL installation instead of the bundled one.
+- **Project status (ADR 0044):** language status items for the configuration, the dialect, the mappers and the UncutSQL version in use; a setting and a command to run the workspace's own UncutSQL installation instead of the bundled one.
 
 It covers SQLite (with D1 through the shared SQLite paths) and PostgreSQL, and the `@uncutsql/typescript` mapper. libSQL has no language service and stays out of editor mapping ([ADR 0043, Decision 3a](../adr/0043-mapper-types-in-the-editor.md#decision-3a--the-analysis-carries-the-dialects-parse-result)).
 
@@ -66,6 +66,8 @@ flowchart TD
 - [x] Mark both ADRs Accepted.
 
 Decision recorded: libSQL, which has no language service, is outside editor mapping and the `ast` conformance test (ADR 0043, Decision 3a).
+
+Decision recorded: the Project item could not both open the configuration and run _Select Version_ (one command per item); a fourth Version item runs _Select Version_ ([ADR 0044, Decision 3](../adr/0044-editor-project-status.md#decision-3--four-items)).
 
 Verification is recorded in [ADR 0043](../adr/0043-mapper-types-in-the-editor.md#decision-3a--the-analysis-carries-the-dialects-parse-result) and [ADR 0044](../adr/0044-editor-project-status.md#decision-2--items-appear-for-schema-documents-only).
 
@@ -153,7 +155,7 @@ Verification is recorded in [ADR 0043](../adr/0043-mapper-types-in-the-editor.md
 - [ ] Dialect item: name, version, `experimental` marker or load error with error severity; opens the plugin's `package.json`.
 - [ ] Package version resolution shared with the CLI's loader; a local file plugin shows its relative path.
 
-**Acceptance:** extension-host tests cover schema-document matching, the Project item's configuration command, the installed dialect version and error severity for a failing dialect.
+**Acceptance:** extension-host tests show the items on a schema document and not on a down file or an unrelated SQL file; versions match the installed packages; a failing dialect shows an error-severity item; the Project item's command opens the configuration.
 
 **Depends on:** ETS-01
 

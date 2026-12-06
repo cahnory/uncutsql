@@ -26,6 +26,8 @@ The items' selector matches the documents `projectFor` treats as schema document
 
 The workbench displays pinned item text on matching documents. An unpinned error is visible through the shared error icon with the hover closed. The API and pinning predate 1.110. The behavior check uses current source and release history. [Workbench rendering](https://raw.githubusercontent.com/microsoft/vscode/main/src/vs/workbench/contrib/languageStatus/browser/languageStatus.ts#L154-L270), [pin action and error icon](https://raw.githubusercontent.com/microsoft/vscode/main/src/vs/workbench/contrib/languageStatus/browser/languageStatus.ts#L312-L343), [API release notes](https://code.visualstudio.com/updates/v1_65#_language-status-items), [pinning history](https://github.com/microsoft/vscode/issues/140241).
 
+The source links stay on `main`: `microsoft/vscode` has no `1.110.0` tag (its tags API returns 404 for it, and 200 for `1.109.0`), and the raw source could not be re-fetched for the line ranges in this review.
+
 ## Decision 3 — Four items
 
 | Item    | Text                                                 | Detail                                                                               | Command                                     |
