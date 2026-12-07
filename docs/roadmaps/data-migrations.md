@@ -47,7 +47,7 @@ Terms:
 | DMG-02 | Core / CLI                 | DMG-01                 | Drafts, `finalize`, `discard`, `--ignore-draft`   | Medium–high     | 🟨 In progress |
 | DMG-03 | SQLite / PostgreSQL        | DMG-01                 | Data statement parsing, resolution and allowlists | High            | ✅ Done        |
 | DMG-04 | CLI                        | DMG-02, DMG-03         | Disjoint-tables path for rebase and stale drafts  | Medium          | ✅ Done        |
-| DMG-05 | Core / CLI / dialects      | DMG-02, DMG-03         | Statement keys and author-loss questions          | High            | ⬜ To do       |
+| DMG-05 | Core / CLI / dialects      | DMG-02, DMG-03         | Statement keys and author-loss questions          | High            | 🟨 In progress |
 | DMG-06 | CLI / VS Code              | DMG-02                 | Down analysis                                     | Medium          | ⬜ To do       |
 | DMG-07 | Drivers / CLI              | DMG-03                 | Data in `compact` and `adopt`                     | Medium          | ⬜ To do       |
 | DMG-08 | All                        | DMG-04 … DMG-07        | Phase A documentation and release                 | Low             | ⬜ To do       |
@@ -100,7 +100,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class M1,M3,M4 done
-    class M2 active
+    class M2,M5 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -170,7 +170,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### DMG-05 — Statement keys and author-loss questions
 
-- [ ] Statement key: dialect canonical print hash plus occurrence; confirm every supported statement prints canonically, fixing codecs that do not ([ADR 0046 Decision 3](../adr/0046-data-statements-in-migrations.md#decision-3--statement-identity)).
+- [x] Statement key: dialect canonical print hash plus occurrence; confirm every supported statement prints canonically, fixing codecs that do not ([ADR 0046 Decision 3](../adr/0046-data-statements-in-migrations.md#decision-3--statement-identity)). Done (DMG-05-1): `dataStatementKeys` in core; every form already printed canonically, tests in both dialects, kept-apart spellings in each `DEVELOPMENT.md`.
 - [ ] `DELETE`, `TRUNCATE` and overwriting `UPDATE` / `ON CONFLICT DO UPDATE` ask, with the first-write exemption for columns created in the migration ([ADR 0046 Decision 4](../adr/0046-data-statements-in-migrations.md#decision-4--loss-caused-by-the-authors-statements)).
 - [ ] `draft.decisions.json` with its `kind` and version, one answer per line sorted by key; `finalize --interactive`, `--decisions`, `--write-decisions`, `--merge-decisions`, `--rewrite-decisions` ([ADR 0045 Decision 5](../adr/0045-migration-drafts-and-finalize.md#decision-5--answering-finalizes-questions)). Answers recorded on the up and down decisions lines before hashing.
 - [ ] Concrete question wording naming the statement, column and row condition.

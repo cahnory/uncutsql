@@ -1,0 +1,95 @@
+// Canonical prints of data statements (ADR 0046 Decision 3, DMG-05-1): spellings of one statement
+// print identically, and a print re-parses to itself.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { Effect } from "effect";
+
+import type { DataStatementUse } from "@uncutsql/core";
+import { dialect } from "@uncutsql/postgresql";
+
+const structure =
+  "CREATE TABLE t (id integer PRIMARY KEY, a integer, b text); CREATE TABLE u (x integer, y integer);\n";
+
+const prints = (sql: string): string[] => {
+  const found: DataStatementUse[] = [];
+  const run = Effect.flatMap(dialect.parse(`${structure}${sql}`), (ast) =>
+    dialect.toDatabaseSchema(ast, "after", { onDataStatement: (u) => found.push(u) }),
+  );
+  Effect.runSync(run);
+  return found.map((use) => use.print);
+};
+
+const groups: Record<string, string[]> = {
+  delete: [
+    "DELETE FROM t WHERE a = 1;",
+    "delete  from t where a=1",
+    "DELETE FROM t WHERE (a = 1);",
+  ],
+  "delete all": ["DELETE FROM t;", "delete from t"],
+  "delete using": [
+    "DELETE FROM t USING u WHERE t.id = u.x;",
+    "delete from t using u where t.id=u.x",
+  ],
+  "insert default values": ["INSERT INTO t DEFAULT VALUES;", "insert into t default  values"],
+  "insert on conflict": [
+    "INSERT INTO t (id, a) VALUES (1, 2) ON CONFLICT (id) DO UPDATE SET a = excluded.a;",
+    "insert into t(id,a) values(1,2) on conflict(id) do update set a=excluded.a",
+    "INSERT INTO t (id, a) VALUES (1, 2) ON CONFLICT (id) DO UPDATE SET a = excluded.a /* c */;",
+  ],
+  "insert on conflict do nothing": [
+    "INSERT INTO t (id, a) VALUES (1, 2) ON CONFLICT DO NOTHING;",
+    "insert into t (id,a) values (1,2) on conflict do nothing",
+  ],
+  "insert query": [
+    "INSERT INTO t (a, b) SELECT x, 'k' FROM u WHERE x > 1;",
+    "insert into t (a,b) select x,'k' from u where x>1",
+    "INSERT INTO t (a, b) SELECT x, 'k' FROM u WHERE (x > 1);",
+  ],
+  "insert values": [
+    "INSERT INTO t (id, a) VALUES (1, 2), (3, 4);",
+    "insert  into t(id,a)\n values (1,2),\n (3,4)",
+    "INSERT /* c */ INTO t (id, a) -- c\n VALUES (1, 2), (3, 4);",
+  ],
+  lock: ["LOCK TABLE t IN ACCESS EXCLUSIVE MODE;", "lock table t in access exclusive mode"],
+  truncate: ["TRUNCATE t;", "TRUNCATE TABLE t;", "truncate  table t", "TRUNCATE /* c */ t"],
+  "truncate several tables": ["TRUNCATE t, u;", "truncate table t,u"],
+  update: [
+    "UPDATE t SET a = 1, b = 'x' WHERE id = 3;",
+    "update t set a=1,b='x' where id=3",
+    "UPDATE t -- c\n SET a = 1, /* c */ b = 'x' WHERE (id = 3)",
+  ],
+  "update alias": ["UPDATE t AS z SET a = 1;", "UPDATE t z SET a = 1;", "update t as z set a = 1"],
+  "update from": [
+    "UPDATE t SET a = u.x FROM u WHERE t.id = u.y;",
+    "update t set a = u.x from u where t.id=u.y",
+  ],
+};
+
+for (const [name, spellings] of Object.entries(groups)) {
+  test(`${name}: spellings print identically and stably`, () => {
+    const results = spellings.map((sql) => {
+      const found = prints(sql);
+      assert.equal(found.length, 1, sql);
+      return found[0]!;
+    });
+    for (const [index, print] of results.entries()) {
+      assert.equal(print, results[0], spellings[index]);
+    }
+    assert.deepEqual(prints(results[0]!), [results[0]], "print is stable");
+  });
+}
+
+// Spellings the AST keeps apart print differently, and each print is stable on its own.
+test("spellings the AST distinguishes print differently", () => {
+  const pairs = [
+    ["DELETE FROM t", "DELETE FROM public.t"],
+    ["UPDATE t SET a = 1", "UPDATE public.t SET a = 1"],
+    ["DELETE FROM t", "DELETE FROM ONLY t"],
+  ] as const;
+  for (const [left, right] of pairs) {
+    const [a, b] = [prints(left)[0]!, prints(right)[0]!];
+    assert.notEqual(a, b, right);
+    assert.deepEqual(prints(b), [b]);
+  }
+});

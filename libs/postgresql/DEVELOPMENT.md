@@ -1707,6 +1707,16 @@ constraints (`physicalConstraints`, referenced columns resolved), sorted by name
 `CreateTemporaryTable`; `dialect` gains `normalizeSchema`. New codes: `InvalidTemporaryTable`,
 `UnsupportedTemporaryTable`, `UnsupportedStatement`.
 
+## Canonical prints of data statements (ADR 0046 Decision 3, DMG-05-1)
+
+`DataStatementUse.print` is the codec encoding of the parsed statement, and core hashes it into the
+statement key. Keyword case, whitespace, comments, `TABLE` in `TRUNCATE` and `LOCK`, `AS` before an
+alias and parentheses the AST does not keep do not change it, and `encode(decode(print)) === print`
+(`tests/data-statement-print.test.ts`, one spelling table per form: `INSERT` values, query, `DEFAULT
+VALUES`, `ON CONFLICT`, `UPDATE [FROM]`, `DELETE [USING]`, `TRUNCATE`, `LOCK TABLE`). Spellings the
+AST keeps print differently: a schema qualifier (`t` vs `public.t`), `ONLY`, and `JOIN` vs `INNER
+JOIN`. A top-level `SELECT` is not a PostgreSQL migration statement yet.
+
 ## Roadmap
 
 See [docs/roadmaps/dialects.md](../../docs/roadmaps/dialects.md), section DIA-04, for the status of the

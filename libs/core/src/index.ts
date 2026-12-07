@@ -2,6 +2,7 @@ export * from "./model.ts";
 export * from "./diff.ts";
 export * from "./migration.ts";
 export { hashMigrationPair } from "./migration-checksum.ts";
+export { dataStatementKeys } from "./data-statements.ts";
 export { StatementEditError } from "./dialect.ts";
 export { statementEditor } from "./statement-edits.ts";
 export type { StatementEditing } from "./statement-edits.ts";

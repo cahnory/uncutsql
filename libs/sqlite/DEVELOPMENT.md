@@ -929,6 +929,17 @@ service. No grammar or codec changes.
   (`withoutCreate`).
 - **Migration:** narrow on `_tag`: `Select` has no `name`.
 
+## Canonical prints of data statements (ADR 0046 Decision 3, DMG-05-1)
+
+`DataStatementUse.print` is the codec encoding of the parsed statement, and core hashes it into the
+statement key. Keyword case, whitespace, comments and parentheses the AST does not keep do not
+change it, and `encode(decode(print)) === print` (`tests/data-statement-print.test.ts`, one
+spelling table per form: `INSERT` values, query, `DEFAULT VALUES`, `ON CONFLICT`, `UPDATE [FROM]`,
+`DELETE`, `SELECT`). Spellings the AST keeps print differently: a schema qualifier (`t` vs
+`main.t`), an explicit alias equal to the table name (`FROM t` vs `FROM t AS t`), and `JOIN` vs
+`INNER JOIN`. SQLite has no `TRUNCATE` or `LOCK`, and its grammar has no alias on `UPDATE` or
+`DELETE`.
+
 ## Roadmap
 
 - [x] Dialect-neutral column facts and key resolution from structural schemas. See the [code generation milestones](../../docs/roadmaps/codegen.md).
