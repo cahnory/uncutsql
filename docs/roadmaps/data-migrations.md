@@ -125,7 +125,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] `finalize`: well-formed and current, single metadata lines, validation of the draft's schema decisions line, strict replay of up from the parent and of down back to the parent, refusal of statements that cannot run in the transaction, assignment of `tip + 1`, staged publication and removal of the draft ([ADR 0045 Decision 4](../adr/0045-migration-drafts-and-finalize.md#decision-4--finalize-checks-in-this-roadmaps-first-slice)).
 - [x] The direct `generate` path runs the same validation function as `finalize`. `validateMigrationPair` (`libs/cli/src/finalize.ts`, [DEVELOPMENT](../../libs/cli/DEVELOPMENT.md#migration-pair-validation-and-strict-replay)) validates the rendered pair before publication; the direct path passes the schema it generated for.
 - [x] `discard` removes the draft pair and `draft.decisions.json` under the writer lock.
-- [ ] `apply` and `verify` fail on a draft unless `--ignore-draft`; `rollback`, `rebase`, `compact` and `adopt` ignore it.
+- [x] `apply` and `verify` fail on a draft unless `--ignore-draft`; `rollback`, `rebase`, `compact` and `adopt` ignore it. Done with tests; see [DEVELOPMENT](../../libs/cli/DEVELOPMENT.md#drafts-generate---draft-finalize-discard).
 - [x] Amend [ADR 0041](../adr/0041-up-down-migration-files.md#names-and-contents): reserved draft names are `draft.up.sql` / `draft.down.sql`; down may start with one decisions line. `parseDown`, readers and the pair checksum accept it.
 
 **Acceptance:** `pnpm verify` passes. CLI tests, for SQLite and PostgreSQL: a hand-tuned structural draft finalized and applied; an empty draft with no data statement finalized; a stale draft refused; a draft with an unparsed statement refused (where `verify` would only warn); a draft whose up does not reach the header's schema refused; two decisions lines refused, naming both; `apply` and `verify` refusing a draft and passing with `--ignore-draft` without running it; `generate` refusing to overwrite; an interrupted finalize leaving a recoverable state.
@@ -136,7 +136,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 **Decisions:** recorded 2026-12-07 in ADR 0045 Decisions 2, 4 and 5 and ADR 0046 Decisions 1–4. Function replacement in the PostgreSQL migration replay recorded 2026-12-07 in ADR 0023 Decision 3 (DMG-02-4).
 
-**Status:** In progress. Draft names, the down decisions line, the ADR 0041 amendment, `finalize`, `discard` and `generate --draft` for structural changes are done (see [DEVELOPMENT](../../libs/cli/DEVELOPMENT.md#drafts-generate---draft-finalize-discard)); the empty draft and `--ignore-draft` are not.
+**Status:** In progress. Draft names, the down decisions line, the ADR 0041 amendment, `finalize`, `discard` and `generate --draft` for structural changes are done (see [DEVELOPMENT](../../libs/cli/DEVELOPMENT.md#drafts-generate---draft-finalize-discard)); the empty draft is not.
 
 ### DMG-03 — Data statement parsing, resolution and allowlists
 

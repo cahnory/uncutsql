@@ -7,6 +7,7 @@ import type { ExtractedPart } from "@uncutsql/core";
 import { adoptGenerated, applyGenerated } from "../apply.ts";
 import { compactGenerated } from "../compact.ts";
 import { resolveConfig, UsageError } from "../config.ts";
+import { refuseDraft } from "../draft.ts";
 import { writeExtractedSchema } from "../extract.ts";
 import { baselinePairNames, pairNames } from "../migration-pair.ts";
 import { loadDriver } from "../plugins.ts";
@@ -48,12 +49,25 @@ const migrationContext = (outputDirectory: string | undefined) =>
     return { config, directory, driver };
   });
 
+const ignoreDraft = Flag.Boolean("ignore-draft").pipe(
+  Flag.withoutNegation,
+  Flag.withDescription("Skip a draft in the migrations directory instead of refusing to apply."),
+  Flag.withDefault(false),
+);
+
 const executionInputs = { databaseTarget, outputDirectory };
+const applyInputs = { ...executionInputs, ignoreDraft };
+type ExecutionArguments = Command.Command.Config.Infer<typeof executionInputs> & {
+  readonly ignoreDraft?: boolean;
+};
 const execute =
   (direction: "up" | "down") =>
-  ({ databaseTarget, outputDirectory }: Command.Command.Config.Infer<typeof executionInputs>) =>
+  ({ databaseTarget, ignoreDraft = false, outputDirectory }: ExecutionArguments) =>
     Effect.gen(function* () {
       const { config, directory, driver } = yield* migrationContext(outputDirectory);
+      if (direction === "up" && !ignoreDraft) {
+        yield* refuseDraft(directory);
+      }
       const result = yield* applyGenerated(driver, databaseTarget, directory, direction, {
         dialect: loadConfiguredDialect(config),
         onLockWait: (message) =>
@@ -75,11 +89,11 @@ const execute =
 
 const applyPending = execute("up");
 const applyDescription = "Apply pending files to a database and record applied history.";
-export const apply = Command.make("apply", executionInputs, applyPending).pipe(
+export const apply = Command.make("apply", applyInputs, applyPending).pipe(
   Command.withDescription(applyDescription),
   Command.withExamples([{ command: "uncutsql apply project.sqlite" }]),
 );
-export const up = Command.make("up", executionInputs, applyPending).pipe(
+export const up = Command.make("up", applyInputs, applyPending).pipe(
   Command.withDescription(applyDescription),
   Command.withExamples([{ command: "uncutsql up project.sqlite" }]),
 );

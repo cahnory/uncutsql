@@ -46,6 +46,10 @@ writer lock (`withMigrationDirectoryLock`). Draft names are `draftNames` (`src/m
   rename rolls back like `generate` and keeps the draft.
 - `discardDraft(directory)` removes whichever draft files exist and returns their paths; the command
   prints "No draft." when there were none.
+- `--ignore-draft` is a flag on `apply`, `up` and `verify`, never a config key. Without it,
+  `refuseDraft(directory)` (`src/draft.ts`) fails before any database access or schema read when
+  `draft.up.sql` or `draft.down.sql` exists. With it, the draft is skipped, never run.
+  `draft.decisions.json` alone does not count. `down`, `rebase`, `compact` and `adopt` do not check.
 
 Tests: `tests/finalize.test.ts` (SQLite and PostgreSQL, no database needed: finalize does not
 apply), `tests/publication.test.ts`.

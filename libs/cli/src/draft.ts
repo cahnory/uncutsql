@@ -112,6 +112,33 @@ export const finalizeDraft = <Ast, Plan, E extends Error, R>(
     }),
   );
 
+/**
+ * ADR 0045 Decision 6: `apply` and `verify` fail while `draft.up.sql` or `draft.down.sql` exists,
+ * unless the caller passes `--ignore-draft`, which skips the draft without running it. The
+ * decisions file gates nothing and is not checked.
+ */
+export const refuseDraft = (directory: string) =>
+  Effect.tryPromise({
+    catch: ioFailure(directory),
+    try: async () => {
+      for (const name of [draftNames.up, draftNames.down]) {
+        const path = join(directory, name);
+        if ((await readPresent(path)) !== undefined) {
+          return path;
+        }
+      }
+      return undefined;
+    },
+  }).pipe(
+    Effect.flatMap((path) =>
+      path === undefined
+        ? Effect.void
+        : fail(
+            `A draft exists: ${path}. Finalize or discard it, or pass --ignore-draft to skip it.`,
+          ),
+    ),
+  );
+
 /** Removes whichever draft files exist, under the writer lock; the paths removed. */
 export const discardDraft = (directory: string) =>
   withMigrationDirectoryLock(

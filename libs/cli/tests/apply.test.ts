@@ -100,3 +100,106 @@ test(
     }
   },
 );
+
+test(
+  "sqlite: apply and up refuse a draft unless --ignore-draft, which never runs it",
+  withSqliteDriver,
+  () => {
+    const cwd = mkdtempSync(join(tmpdir(), "uncutsql-apply-draft-"));
+    try {
+      const run = (...args: string[]) =>
+        spawnSync(process.execPath, [cli, ...args], { cwd, encoding: "utf8" });
+      const path = (name: string) => join(cwd, name);
+      const tables = (file: string) => {
+        const db = new DatabaseSync(path(file));
+        try {
+          return (
+            db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as {
+              name: string;
+            }[]
+          ).map((row) => row.name);
+        } finally {
+          db.close();
+        }
+      };
+      const refusal =
+        /A draft exists: .*draft\.up\.sql\. Finalize or discard it, or pass --ignore-draft to skip it\./;
+      writeFileSync(
+        path("uncutsql.config.json"),
+        JSON.stringify({ dialect: sqliteDialect, driver: sqliteDriver, schema: "schema.sql" }),
+      );
+      writeFileSync(path("schema.sql"), "CREATE TABLE a (id integer);");
+      let result = run("generate");
+      assert.equal(result.status, 0, result.stderr);
+      result = run("apply", "target.sqlite");
+      assert.equal(result.status, 0, result.stderr);
+      writeFileSync(
+        path("schema.sql"),
+        "CREATE TABLE a (id integer);\nCREATE TABLE b (id integer);",
+      );
+      result = run("generate");
+      assert.equal(result.status, 0, result.stderr);
+      result = run("apply", "target.sqlite");
+      assert.equal(result.status, 0, result.stderr);
+
+      writeFileSync(
+        path("schema.sql"),
+        "CREATE TABLE a (id integer);\nCREATE TABLE b (id integer);\nCREATE TABLE c (id integer);",
+      );
+      result = run("generate", "--draft");
+      assert.equal(result.status, 0, result.stderr);
+      const draft = readFileSync(path("migrations/draft.up.sql"), "utf8");
+
+      for (const command of ["apply", "up"]) {
+        result = run(command, "target.sqlite");
+        assert.equal(result.status, 1);
+        assert.match(result.stderr, refusal);
+        assert.equal(tables("target.sqlite").includes("c"), false);
+      }
+
+      result = run("apply", "target.sqlite", "--ignore-draft");
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stdout, "Database is up to date.\n");
+      assert.equal(tables("target.sqlite").includes("c"), false);
+
+      // Rollback, adoption and compaction ignore the draft, which stays untouched.
+      result = run("down", "target.sqlite");
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stdout, "Rolled back 000002.down.sql.\n");
+      const adopted = new DatabaseSync(path("adopted.sqlite"));
+      try {
+        adopted.exec("CREATE TABLE a (id integer);\nCREATE TABLE b (id integer);");
+      } finally {
+        adopted.close();
+      }
+      result = run("adopt", "adopted.sqlite", "2");
+      assert.equal(result.status, 0, result.stderr);
+      result = run("compact", "2", "--yes");
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(readFileSync(path("migrations/draft.up.sql"), "utf8"), draft);
+    } finally {
+      rmSync(cwd, { force: true, recursive: true });
+    }
+  },
+);
+
+test("sqlite: a draft.decisions.json alone does not block apply", withSqliteDriver, () => {
+  const cwd = mkdtempSync(join(tmpdir(), "uncutsql-apply-decisions-only-"));
+  try {
+    const run = (...args: string[]) =>
+      spawnSync(process.execPath, [cli, ...args], { cwd, encoding: "utf8" });
+    writeFileSync(
+      join(cwd, "uncutsql.config.json"),
+      JSON.stringify({ dialect: sqliteDialect, driver: sqliteDriver, schema: "schema.sql" }),
+    );
+    writeFileSync(join(cwd, "schema.sql"), "CREATE TABLE a (id integer);");
+    let result = run("generate");
+    assert.equal(result.status, 0, result.stderr);
+    writeFileSync(join(cwd, "migrations/draft.decisions.json"), "{}");
+    result = run("apply", "target.sqlite");
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, "Applied 000001.up.sql.\n");
+  } finally {
+    rmSync(cwd, { force: true, recursive: true });
+  }
+});

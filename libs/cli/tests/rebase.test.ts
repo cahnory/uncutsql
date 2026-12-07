@@ -108,6 +108,25 @@ const project = (t: TestContext, dialect: keyof typeof dialects) => {
 const header = (sql: string) => sql.slice(0, sql.indexOf("\n")).split(" ").slice(3);
 const body = (sql: string) => sql.slice(sql.indexOf("\n") + 1);
 
+test("sqlite: rebase ignores a draft in the branch and leaves it untouched", (t) => {
+  const f = project(t, "sqlite");
+  f.generate("migrations", [a]);
+  f.fork();
+  f.generate("target", [a, b]);
+  f.generate("migrations", [a, c]);
+  f.writeSchema(a, c, d);
+  const drafted = f.run("generate", "schema.sql", "migrations", "--draft");
+  assert.equal(drafted.status, 0, drafted.stderr);
+  const draft = f.read("migrations", "draft.up.sql");
+  // The rebased branch is a, b, c: the schema files must match it.
+  f.writeSchema(a, b, c);
+
+  const result = f.rebase();
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(f.read("migrations", "draft.up.sql"), draft);
+  assert.equal(f.read("migrations", "draft.down.sql").length > 0, true);
+});
+
 for (const dialect of ["sqlite", "postgresql"] as const) {
   test(`${dialect}: rebase renumbers the branch migrations after the target`, (t) => {
     const f = project(t, dialect);
