@@ -108,7 +108,7 @@ export const adopt = Command.make(
     confirmData: Flag.Boolean("confirm-data").pipe(
       Flag.withoutNegation,
       Flag.withDescription(
-        "Confirm the database already holds the data effects of migrations that hold data statements.",
+        "Confirm the database already holds the data effects of migrations that hold authored data statements.",
       ),
       Flag.withDefault(false),
     ),

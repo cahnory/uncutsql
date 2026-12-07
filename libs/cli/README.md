@@ -677,10 +677,11 @@ If you already have migrations and the database corresponds to migration N, run
 `uncutsql adopt <database> N`. Adoption replays migrations 1 to N (in memory for SQLite, in a
 replay database for PostgreSQL) and compares the result with the live schema. It records them only
 if they match, and changes nothing otherwise. It checks structure only. If migrations 1 to N hold
-data statements (`INSERT`, `UPDATE`, `DELETE`, `TRUNCATE`, including the seed rows of a compacted
+authored data statements (such as a seed `INSERT`, a `migrate` fill or the seed rows of a compacted
 baseline), adopt refuses and lists them: it cannot prove the database already holds their effects.
-Confirm that with `uncutsql adopt <database> N --confirm-data`. Statements that `generate` writes,
-such as the row copy of a SQLite table rebuild, count too.
+Confirm that with `uncutsql adopt <database> N --confirm-data`. Statements that only carry out the
+schema change, such as the row copy of a SQLite table rebuild and its guards, do not count. With the
+MariaDB and DuckDB dialects, every `INSERT`, `UPDATE`, `DELETE` and `TRUNCATE` counts.
 
 MySQL drivers do not support `extract`, `adopt` or `compact` yet.
 

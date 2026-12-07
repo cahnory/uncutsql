@@ -3,6 +3,7 @@ import { access, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { hashMigrationPair } from "@uncutsql/core";
+import type { EnumAnswer, LossAnswer } from "@uncutsql/core";
 
 import type { SchemaLock } from "./lock.ts";
 
@@ -147,6 +148,34 @@ export const decisionsPrefix = "-- uncutsql-decisions: ";
 /** A decisions line, newline included; U+2028 and U+2029 are escaped so it stays one line. */
 export const decisionsLine = (document: unknown) =>
   `${decisionsPrefix}${JSON.stringify(document).replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029")}\n`;
+
+/** The JSON of up's decisions line (line 2), if it has one. */
+export const upDecisionsJson = (up: string) => {
+  const line = up.split("\n")[1];
+  return line?.startsWith(decisionsPrefix) ? line.slice(decisionsPrefix.length) : undefined;
+};
+
+export const lineJson = (json: string): unknown => {
+  try {
+    return JSON.parse(json);
+  } catch {
+    return undefined;
+  }
+};
+
+/** The answers of a decisions line's JSON: table and column entries, and enum ones. */
+export const lineEntries = (json: string | undefined): (EnumAnswer | LossAnswer)[] => {
+  const decisions = (lineJson(json ?? "") as { decisions?: unknown } | undefined)?.decisions;
+  return Array.isArray(decisions)
+    ? decisions.filter(
+        (item): item is EnumAnswer | LossAnswer =>
+          typeof item === "object" &&
+          item !== null &&
+          ("table" in item || "enum" in item) &&
+          "resolution" in item,
+      )
+    : [];
+};
 
 export function parseDown(
   text: string,

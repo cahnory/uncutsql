@@ -24,7 +24,7 @@ import {
   verifySchema,
 } from "./chain.ts";
 import type { ReplayFile } from "./chain.ts";
-import { collectDataUses, holdsDataStatements } from "./data-tables.ts";
+import { filesToConfirm } from "./data-tables.ts";
 import { checkMigrationFiles, readMigrationLock, withMigrationDirectoryLock } from "./generate.ts";
 import type { SchemaLock } from "./lock.ts";
 import { pairNames } from "./migration-pair.ts";
@@ -380,7 +380,7 @@ export const applyGenerated = <
   });
 
 /**
- * `dataDialect` checks the adopted range for data statements (ADR 0046 Decision 7.3) and refuses
+ * `dataDialect` checks the adopted range for authored data (ADR 0046 Decision 7) and refuses
  * when there are any. Absent under `--confirm-data`, which skips the check.
  */
 export const adoptGenerated = (
@@ -411,15 +411,12 @@ export const adoptGenerated = (
       const adopted = files.filter((file) => file.id <= id);
       if (dataDialect !== undefined) {
         const replayFiles = adopted.map((file) => replayFile(directory, file));
-        const { uses } = yield* collectDataUses(dataDialect, replayFiles, lock.database.externals);
-        const holding = replayFiles.filter((file) =>
-          holdsDataStatements(uses.filter((use) => use.path === file.path)),
-        );
+        const holding = yield* filesToConfirm(dataDialect, replayFiles, lock.database.externals);
         if (holding.length) {
           const names = holding.map((file) => basename(file.path)).join(", ");
           return yield* Effect.fail(
             new ApplicationError({
-              message: `Migrations hold data statements: ${names}. adopt replays against empty tables and cannot prove the database already holds their data effects. If it does, confirm with --confirm-data.`,
+              message: `Migrations hold authored data statements: ${names}. adopt replays against empty tables and cannot prove the database already holds their data effects. If it does, confirm with --confirm-data.`,
             }),
           );
         }

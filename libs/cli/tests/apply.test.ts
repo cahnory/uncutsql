@@ -205,6 +205,84 @@ test("sqlite: a draft.decisions.json alone does not block apply", withSqliteDriv
 });
 
 test(
+  "sqlite: adopt asks --confirm-data for a migrate fill, not for generated copies",
+  withSqliteDriver,
+  () => {
+    const cwd = mkdtempSync(join(tmpdir(), "uncutsql-adopt-plumbing-"));
+    try {
+      const path = (file: string) => join(cwd, file);
+      const run = (...args: string[]) =>
+        spawnSync(process.execPath, [cli, ...args], { cwd, encoding: "utf8" });
+      const ok = (...args: string[]) => {
+        const result = run(...args);
+        assert.equal(result.status, 0, result.stderr);
+      };
+      const read = (file: string) => readFileSync(path(file), "utf8");
+      const existing = (name: string, sql: string) => {
+        const db = new DatabaseSync(path(name));
+        try {
+          db.exec(sql);
+        } finally {
+          db.close();
+        }
+      };
+      // Answers every question of the change to `schema`, then generates it.
+      const change = (schema: string, answer: (column: string, kind?: string) => object) => {
+        writeFileSync(path("schema.sql"), schema);
+        ok("generate", "--rewrite-decisions", "choices.json");
+        const document = JSON.parse(read("choices.json"));
+        for (const item of document.decisions) {
+          item.resolution = answer(item.column, item.kind);
+        }
+        writeFileSync(path("choices.json"), JSON.stringify(document));
+        ok("generate", "--decisions", "choices.json");
+      };
+      writeFileSync(
+        path("uncutsql.config.json"),
+        JSON.stringify({ dialect: sqliteDialect, driver: sqliteDriver, schema: "schema.sql" }),
+      );
+      writeFileSync(path("schema.sql"), "CREATE TABLE a (id integer, name text, old text);");
+      ok("generate");
+      const second = "CREATE TABLE a (id real, title text);";
+      change(second, (column, kind) => {
+        if (column === "name") {
+          return { action: "rename", target: "title" };
+        }
+        if (column === "old") {
+          return { action: "drop" };
+        }
+        return { action: kind === "type_change_loss" ? "accept_loss" : "accept_failure" };
+      });
+      assert.match(
+        read("migrations/000002.up.sql"),
+        /INSERT OR ROLLBACK INTO "main"\."__uncutsql_rebuild"/,
+      );
+      existing("plumbing.sqlite", second);
+      ok("adopt", "plumbing.sqlite", "2");
+
+      const third = "CREATE TABLE a (id real, label text);";
+      change(third, () => ({ action: "migrate" }));
+      const draft = path("migrations/draft.up.sql");
+      writeFileSync(
+        draft,
+        read("migrations/draft.up.sql").replace(
+          /^-- Contract$/m,
+          "UPDATE a SET label = title;\n-- Contract",
+        ),
+      );
+      ok("finalize");
+      existing("fill.sqlite", third);
+      const result = run("adopt", "fill.sqlite", "3");
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /Migrations hold authored data statements: 000003\.up\.sql\./);
+      ok("adopt", "fill.sqlite", "3", "--confirm-data");
+    } finally {
+      rmSync(cwd, { force: true, recursive: true });
+    }
+  },
+);
+
+test(
   "sqlite: adopt refuses a range holding data statements until --confirm-data",
   withSqliteDriver,
   () => {
@@ -250,11 +328,22 @@ test(
 
       result = run("adopt", "two.sqlite", "2");
       assert.equal(result.status, 1);
-      assert.match(result.stderr, /Migrations hold data statements: 000002\.up\.sql\./);
+      assert.match(result.stderr, /Migrations hold authored data statements: 000002\.up\.sql\./);
       assert.match(result.stderr, /replays against empty tables/);
       assert.match(result.stderr, /--confirm-data/);
       result = run("adopt", "two.sqlite", "2", "--confirm-data");
       assert.equal(result.status, 0, result.stderr);
+
+      // The rows of a compacted baseline count too.
+      result = run("compact", "2", "--yes");
+      assert.equal(result.status, 0, result.stderr);
+      existing("three.sqlite", "CREATE TABLE a (id integer);\nCREATE TABLE b (id integer);");
+      result = run("adopt", "three.sqlite", "2");
+      assert.equal(result.status, 1);
+      assert.match(
+        result.stderr,
+        /Migrations hold authored data statements: \S*000002\S*\.up\.sql\./,
+      );
     } finally {
       rmSync(cwd, { force: true, recursive: true });
     }

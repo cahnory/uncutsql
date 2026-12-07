@@ -380,10 +380,14 @@ live database. A match records the prefix in one transaction. A mismatch leaves
 the database untouched. Verification covers schema structure. For migrations
 with data changes, confirm separately that the existing rows reflect those changes.
 
-Data statements (ADR 0046 Decision 7.3): without `--confirm-data`, `adopt` loads the configured
-dialect (so a project without one fails here), replays the range with `collectDataUses` and refuses
-when a migration holds an `insert`, `update`, `delete` or `truncate` use, generated ones included.
-With the flag it skips the dialect and the replay (`dataDialect` is undefined in `adoptGenerated`).
+Data statements (ADR 0046 Decision 7): without `--confirm-data`, `adopt` loads the configured
+dialect (so a project without one fails here) and refuses for the files `filesToConfirm`
+(`src/data-tables.ts`) returns. With `toDataFlow`, a file counts when `classifyFlows` finds an
+authored data flow or conversion in its up, read between the replays before and after it with its
+decisions line; the range is parsed and its flows collected once, and only files with something to
+classify replay those two prefixes. Without `toDataFlow`, any `insert`, `update`, `delete` or
+`truncate` use counts. With the flag it skips the dialect and the replay (`dataDialect` is undefined
+in `adoptGenerated`).
 
 Run `uncutsql apply app.sqlite migrations` to apply later migrations.
 

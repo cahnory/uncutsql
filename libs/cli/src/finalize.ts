@@ -13,7 +13,6 @@ import type {
   DatabaseSchema,
   DataStatementUse,
   Dialect,
-  EnumAnswer,
   LossAnswer,
   MigrationDecision,
   StatementFile,
@@ -34,7 +33,14 @@ import {
 } from "./data-tables.ts";
 import { chainHeaderPattern, schemaDigest } from "./lock.ts";
 import type { SchemaLock } from "./lock.ts";
-import { decisionsLine, decisionsPrefix, parseDown } from "./migration-pair.ts";
+import {
+  decisionsLine,
+  decisionsPrefix,
+  lineEntries,
+  lineJson,
+  parseDown,
+  upDecisionsJson,
+} from "./migration-pair.ts";
 
 /** The parent state, as `readBaseline` returns it: the lock, or the dialect's empty baseline. */
 type ParentState =
@@ -357,36 +363,13 @@ export const validateMigrationPair = <Ast, Plan, E extends Error, R>(
     return { risks, target };
   });
 
-const lineJson = (json: string): unknown => {
-  try {
-    return JSON.parse(json);
-  } catch {
-    return undefined;
-  }
-};
-
 /** The JSON of each file's decisions line. */
 const decisionLines = (pair: MigrationPairText) => {
-  const line = pair.up.split("\n")[1];
   const down = parseDown(pair.down);
   return {
     down: "sql" in down ? down.decisions : undefined,
-    up: line?.startsWith(decisionsPrefix) ? line.slice(decisionsPrefix.length) : undefined,
+    up: upDecisionsJson(pair.up),
   };
-};
-
-/** The answers of a decisions line's JSON: table and column entries, and enum ones. */
-const lineEntries = (json: string | undefined): (EnumAnswer | LossAnswer)[] => {
-  const decisions = (lineJson(json ?? "") as { decisions?: unknown } | undefined)?.decisions;
-  return Array.isArray(decisions)
-    ? decisions.filter(
-        (item): item is EnumAnswer | LossAnswer =>
-          typeof item === "object" &&
-          item !== null &&
-          ("table" in item || "enum" in item) &&
-          "resolution" in item,
-      )
-    : [];
 };
 
 /** The table and column answers, as the statement questions read the renames. */

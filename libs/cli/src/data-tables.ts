@@ -1,17 +1,19 @@
 import { Effect } from "effect";
 
-import { diffStructures, tableKey } from "@uncutsql/core";
+import { classifyFlows, diffStructures, tableKey } from "@uncutsql/core";
 import type {
   DatabaseSchema,
   DataStatementSet,
   DataStatementUse,
   Dialect,
+  MigrationDecision,
   StatementFlow,
   TableIdentity,
 } from "@uncutsql/core";
 
 import { ApplicationError, parseDocuments, replayDocuments } from "./chain.ts";
 import type { ReplayFile } from "./chain.ts";
+import { lineEntries, upDecisionsJson } from "./migration-pair.ts";
 
 /** ADR 0045 Decision 7: the interim disjoint-tables rule, computed from name resolution alone. */
 
@@ -176,6 +178,15 @@ export const collectFlows = <Ast, Plan, E extends Error, R>(
       return [];
     }
     const { parts } = yield* parseDocuments(dialect, files, true);
+    return yield* partFlows(dialect, parts, externals);
+  });
+
+const partFlows = <Ast, Plan, E extends Error, R>(
+  dialect: Dialect<Ast, Plan, E, R>,
+  parts: readonly Ast[],
+  externals: DatabaseSchema["externals"],
+) =>
+  Effect.gen(function* () {
     if (parts.length > 1 && !dialect.combineSchemas) {
       return yield* Effect.fail(
         new ApplicationError({
@@ -183,11 +194,69 @@ export const collectFlows = <Ast, Plan, E extends Error, R>(
         }),
       );
     }
-    return yield* dialect.toDataFlow(
-      parts.length > 1 ? dialect.combineSchemas!(parts) : parts[0]!,
+    return yield* dialect.toDataFlow!(
+      parts.length > 1 ? dialect.combineSchemas!([...parts]) : parts[0]!,
       externals && { externals },
     );
   });
+
+/**
+ * ADR 0046 Decision 7: the files of an adopted range whose data effects the user has to confirm.
+ * With `toDataFlow`, those with a data flow or conversion classified authored; without it, those
+ * holding any data statement.
+ */
+export const filesToConfirm = <Ast, Plan, E extends Error, R>(
+  dialect: Dialect<Ast, Plan, E, R>,
+  files: readonly ReplayFile[],
+  externals: DatabaseSchema["externals"],
+) =>
+  Effect.gen(function* () {
+    if (!dialect.toDataFlow) {
+      const { uses } = yield* collectDataUses(dialect, files, externals);
+      return files.filter((file) =>
+        holdsDataStatements(uses.filter((use) => use.path === file.path)),
+      );
+    }
+    if (files.length === 0) {
+      return [];
+    }
+    const { parts } = yield* parseDocuments(dialect, files, true);
+    const flows = yield* partFlows(dialect, parts, externals);
+    const schemaThrough = (count: number) =>
+      count === 0
+        ? Effect.succeed<DatabaseSchema>(dialect.emptyDatabaseSchema ?? { tables: [] })
+        : replayDocuments(dialect, parts.slice(0, count), externals);
+    const found: ReplayFile[] = [];
+    for (const [index, file] of files.entries()) {
+      const own = flows.filter((flow) => (flow.document ?? 0) === index);
+      // Nothing else is classified, so the schemas are not needed.
+      const classified = own.some(
+        (flow) =>
+          flow._tag === "DataFlow" || flow.steps.some((step) => step._tag === "ColumnConverted"),
+      );
+      if (!classified) {
+        continue;
+      }
+      const classes = classifyFlows({
+        after: yield* schemaThrough(index + 1),
+        before: yield* schemaThrough(index),
+        // The line of a finalized migration holds its resolved decisions.
+        decisions: lineEntries(upDecisionsJson(file.sql)) as unknown as MigrationDecision[],
+        flows: own,
+        typeChange: dialect.typeChange,
+      });
+      if (classes.some((item) => item.class === "authored")) {
+        found.push(file);
+      }
+    }
+    return found;
+  }).pipe(
+    Effect.mapError((error) =>
+      error instanceof ApplicationError
+        ? error
+        : new ApplicationError({ message: `${files[0]!.path}: ${error.message}` }),
+    ),
+  );
 
 /**
  * The data flows of a pair, replayed over `chain`, whose own flows are returned as `chain`.

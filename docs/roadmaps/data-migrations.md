@@ -56,7 +56,7 @@ Terms:
 | DMG-11 | SQLite                     | DMG-09                 | SQLite expand, fill, contract                     | Medium–high     | 🟨 In progress |
 | DMG-12 | All                        | DMG-08, DMG-10, DMG-11 | Phase B documentation and release                 | Low             | ⬜ To do       |
 | DMG-13 | Core / SQLite / PostgreSQL | DMG-05                 | Data flow vocabulary and classification           | High            | ✅ Done        |
-| DMG-14 | Core                       | DMG-13, DMG-09         | Composition, correspondence and migrate-carried   | High            | 🟨 In progress |
+| DMG-14 | Core                       | DMG-13, DMG-09         | Composition, correspondence and migrate-carried   | High            | ✅ Done        |
 | DMG-15 | Core / SQLite / PostgreSQL | DMG-14                 | Same-row fills and the overwrite check            | Medium–high     | ⬜ To do       |
 | DMG-16 | Core / SQLite / PostgreSQL | DMG-14                 | Value domains and fit guards                      | High            | ⬜ To do       |
 | DMG-17 | Core / CLI                 | DMG-14                 | Cost preview                                      | Medium          | ⬜ To do       |
@@ -99,8 +99,8 @@ flowchart TD
     M19 --> M20
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class M1,M2,M3,M4,M5,M6,M7,M8,M9,M13,M18 done
-    class M10,M11,M14 active
+    class M1,M2,M3,M4,M5,M6,M7,M8,M9,M13,M14,M18 done
+    class M10,M11 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -309,7 +309,9 @@ Decision (DMG-11-1-b-a): RENAME COLUMN parses in SQLite schema files and migrati
 
 - [x] Net flow by composition ([ADR 0048 Decision 4](../adr/0048-data-flow-model.md#decision-4--composition)), the full correspondence (Decision 5), and down over the post-up schema (Decision 8). Done (DMG-14-2 to DMG-14-4): [net flow](../../libs/core/DEVELOPMENT.md#net-flow).
 - [x] Correspondence, migrate-carried and row-loss checks replace the interim structural loss check of ADR 0047 Decision 5. Done (DMG-14-3, DMG-14-4): [checks](../../libs/core/DEVELOPMENT.md#checks-on-the-net-flow).
-- [ ] `adopt --confirm-data` lists only migrations with authored flows.
+- [x] `adopt --confirm-data` lists only migrations with authored flows.
+
+**Status:** done 2026-12-07 (DMG-14-2 to DMG-14-5).
 
 **Decisions:** net flow, full correspondence, checks on the net flow, down answers and adopt counting recorded 2026-12-07 in ADR 0048 Decisions 4, 5 and 7, ADR 0046 Decision 7 and ADR 0047 Decision 5 (DMG-14-1).
 
