@@ -3,7 +3,7 @@
 import { Effect } from "effect";
 
 import { encodeError, located, make, parseError } from "@uncutsql/codec";
-import type { Codec, ParseError } from "@uncutsql/codec";
+import type { Codec } from "@uncutsql/codec";
 
 import {
   columnList,
@@ -17,8 +17,17 @@ import {
   reader,
   take,
 } from "./create-table/clauses.ts";
-import type { Reader } from "./create-table/clauses.ts";
+import {
+  assignmentsRule,
+  notYet,
+  onConflictRule,
+  rejectWords,
+  valueRule,
+  valuesRule,
+} from "./data-statements.ts";
+import type { OnConflict, Value } from "./data-statements.ts";
 import { rejectAt } from "./expression/members.ts";
+import type { Expression } from "./expression/types.ts";
 import { keyword } from "./lexical.ts";
 import type { PostgresNames } from "./lexical.ts";
 import type { Query } from "./query/types.ts";
@@ -40,30 +49,23 @@ export interface LockTable {
   readonly schema?: string;
 }
 
-/** `INSERT INTO [schema.]name [(column, …)] query`. */
+/**
+ * `INSERT INTO [schema.]name [(column, …)] source [ON CONFLICT …]`, where the source is a query,
+ * `VALUES (…), …` or `DEFAULT VALUES`. Exactly one of `query`, `values` and `defaultValues` is
+ * present.
+ */
 export interface Insert {
   readonly _tag: "Insert";
   /** At least one column when present. */
   readonly columns?: readonly string[];
+  readonly defaultValues?: true;
   readonly name: string;
-  readonly query: Query;
+  readonly onConflict?: OnConflict;
+  readonly query?: Query;
   readonly schema?: string;
+  /** At least one row, each with at least one value. */
+  readonly values?: readonly (readonly Value[])[];
 }
-
-const notYet = (what: string): string => `supported syntax (${what} is not supported yet)`;
-
-const rejectWords = (
-  state: Reader,
-  statement: string,
-  words: readonly string[],
-): Effect.Effect<void, ParseError> =>
-  Effect.gen(function* () {
-    for (const word of words) {
-      if (yield* peek(state, keyword(word))) {
-        return yield* rejectAt(state.cursor, notYet(`${statement} ${word}`));
-      }
-    }
-  });
 
 /** A statement of one key word, refusing the clauses that PostgreSQL accepts after it. */
 const bare = <Tag extends "Begin" | "Commit">(
@@ -105,13 +107,16 @@ export const commitRule = (): Codec<Commit> =>
   bare("Commit", "COMMIT", ["AND", "PREPARED", "TRANSACTION", "WORK"]);
 
 const words = {
+  defaultValues: phrase("DEFAULT VALUES"),
   insert: keyword("INSERT"),
   into: keyword("INTO"),
   lock: keyword("LOCK"),
   mode: phrase("IN ACCESS EXCLUSIVE MODE"),
   nowait: keyword("NOWAIT"),
+  on: keyword("ON"),
   only: keyword("ONLY"),
   table: keyword("TABLE"),
+  values: keyword("VALUES"),
 };
 
 export const lockTableRule = (names: PostgresNames): Codec<LockTable> =>
@@ -151,13 +156,22 @@ export const lockTableRule = (names: PostgresNames): Codec<LockTable> =>
   );
 
 export const insertRule = ({
+  expression,
   names,
   query,
 }: {
+  readonly expression: Codec<Expression>;
   readonly names: PostgresNames;
   readonly query: Codec<Query>;
 }): Codec<Insert> => {
   const columns = columnList(names);
+  const value = valueRule(expression);
+  const rows = valuesRule(value);
+  const conflict = onConflictRule({
+    assignments: assignmentsRule(names, value),
+    expression,
+    names,
+  });
   return located(
     "Insert",
     make<Insert>({
@@ -173,14 +187,23 @@ export const insertRule = ({
           const target = yield* decodeQualifiedName(names, state);
           yield* rejectWords(state, "INSERT …", ["AS"]);
           const list = (yield* peek(state, openParen)) ? yield* need(state, columns) : undefined;
-          yield* rejectWords(state, "INSERT …", ["DEFAULT", "OVERRIDING", "VALUES"]);
-          const body = yield* need(state, query);
-          yield* rejectWords(state, "INSERT …", ["ON", "RETURNING"]);
+          yield* rejectWords(state, "INSERT …", ["OVERRIDING"]);
+          const source =
+            (yield* take(state, words.defaultValues)) !== undefined
+              ? { defaultValues: true as const }
+              : (yield* peek(state, words.values))
+                ? { values: yield* need(state, rows) }
+                : { query: yield* need(state, query) };
+          const onConflict = (yield* peek(state, words.on))
+            ? { onConflict: yield* need(state, conflict) }
+            : {};
+          yield* rejectWords(state, "INSERT …", ["RETURNING"]);
           return finish(state, {
             _tag: "Insert" as const,
             ...target,
             ...(list === undefined ? {} : { columns: list }),
-            query: body,
+            ...source,
+            ...onConflict,
           });
         }),
       encode: (value) =>
@@ -188,7 +211,21 @@ export const insertRule = ({
           const target = yield* encodeQualifiedName(names, value);
           const list =
             value.columns === undefined ? "" : ` ${yield* columns.encode(value.columns)}`;
-          return `INSERT INTO ${target}${list} ${yield* query.encode(value.query)}`;
+          const sources = [value.defaultValues, value.query, value.values].filter(
+            (item) => item !== undefined,
+          );
+          if (sources.length !== 1) {
+            return yield* encodeError("Expected exactly one of query, values and defaultValues");
+          }
+          const source =
+            value.defaultValues === true
+              ? "DEFAULT VALUES"
+              : value.values !== undefined
+                ? yield* rows.encode(value.values)
+                : yield* query.encode(value.query!);
+          const onConflict =
+            value.onConflict === undefined ? "" : ` ${yield* conflict.encode(value.onConflict)}`;
+          return `INSERT INTO ${target}${list} ${source}${onConflict}`;
         }),
     }),
   );

@@ -136,13 +136,18 @@ export const insertRefusals = (
     }
   }
   // Unqualified names read `pg_temp` before `public`.
-  const query = resolveQuery(
-    rewriteReferences(statement.query, (reference, cte) =>
-      !cte && reference["schema"] === undefined && temporaries.has(reference["table"] as string)
-        ? { ...reference, schema: temporarySchema }
-        : reference,
-    ) as Insert["query"],
-  );
+  const query =
+    statement.query === undefined
+      ? undefined
+      : resolveQuery(
+          rewriteReferences(statement.query, (reference, cte) =>
+            !cte &&
+            reference["schema"] === undefined &&
+            temporaries.has(reference["table"] as string)
+              ? { ...reference, schema: temporarySchema }
+              : reference,
+          ) as NonNullable<Insert["query"]>,
+        );
   const read = columnsOf(state);
   const exists = (schema: string, name: string): boolean => {
     if (schema === temporarySchema) {
@@ -161,7 +166,7 @@ export const insertRefusals = (
     schema === temporarySchema
       ? temporaries.get(name)?.table.columns.map((column) => column.name)
       : read(schema, name);
-  for (const item of unresolvedNames(query, exists, columns)) {
+  for (const item of query === undefined ? [] : unresolvedNames(query, exists, columns)) {
     refusals.push({
       code: item.code,
       ...(item.column === undefined ? {} : { column: item.column }),

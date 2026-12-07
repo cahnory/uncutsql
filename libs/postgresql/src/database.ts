@@ -483,6 +483,8 @@ const statementIdentity = (statement: Statement): TableIdentity => {
       return relationIdentity(statement.schema, statement.table);
     case "DropTable":
       return relationIdentity(statement.tables[0]!.schema, statement.tables[0]!.name);
+    case "Truncate":
+      return relationIdentity(statement.tables[0]!.schema, statement.tables[0]!.name);
     case "Begin":
     case "Commit":
       // Names no object.
@@ -2089,7 +2091,12 @@ export const toDatabaseSchema = (
             "DataStatementAfterCommit",
             `${verb} ${identity.schema}.${identity.name} comes after COMMIT: the migration runner refuses a data statement outside the transaction, so it must be written between BEGIN and COMMIT`,
           );
-        } else if (inside && statement._tag === "Insert" && addedLabels.size > 0) {
+        } else if (
+          inside &&
+          statement._tag === "Insert" &&
+          statement.query !== undefined &&
+          addedLabels.size > 0
+        ) {
           const table = relations.get(tableKey(identity));
           const used = new Set<string>();
           visitInsertEnumLiterals(
@@ -2183,6 +2190,11 @@ export const toDatabaseSchema = (
         case "Insert":
         case "LockTable":
           data(statement);
+          break;
+        case "Update":
+        case "Delete":
+        case "Truncate":
+          // No structural effect; their names are checked from DMG-03-4.
           break;
         case "CommentOn":
           // A signature type that does not resolve is reported above.

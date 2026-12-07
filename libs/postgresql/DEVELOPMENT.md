@@ -1648,6 +1648,7 @@ holds their lifetimes and the name checks of data statements.
   though PostgreSQL drops them at once.
 - Data statements check relations and columns only. A column of a relation whose columns are not
   all known is taken as declared. `INSERT` into a view is not supported yet.
+- Data statement codecs (DMG-03-3, `codecs/data-statements.ts`): `Update`, `Delete`, `Truncate`, and `Insert` with `values`, `defaultValues` and `onConflict` next to `query` (exactly one source). A value is an expression or `{ _tag: "DefaultValue" }`. `toDatabaseSchema` ignores `Update`, `Delete` and `Truncate`; name checks and read/write sets come with DMG-03-4. `DO` is refused in `statementRule` with `doRefusal`.
 
 **Statements that cannot run in the transaction (ADR 0045 Decision 4.3, DMG-02-3).** In a document
 that has a `BEGIN … COMMIT` envelope, `toDatabaseSchema` reports, located at the statement (tests:

@@ -1,0 +1,89 @@
+// Data statements run inside a migration's transaction and are refused after COMMIT (ADR 0046
+// Decision 2.1, DMG-03-3). The environment variables of `native.test.ts` apply.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { Effect } from "effect";
+
+import { migrationSource } from "@uncutsql/conformance";
+import type { DatabaseSchema } from "@uncutsql/core";
+import { dialect } from "@uncutsql/postgresql";
+import { nativeServer } from "@uncutsql/postgresql/native-testing";
+
+import { applyMigrations } from "../src/index.ts";
+
+const server = nativeServer();
+
+const native = (name: string, body: () => Promise<void>): void => {
+  test(name, { skip: server.skip }, body);
+};
+
+const structure = `CREATE TABLE public.t (a integer PRIMARY KEY, b integer DEFAULT 7);
+CREATE TABLE public.u (a integer, b integer);
+CREATE TABLE public.gone (a integer);`;
+
+const modelOf = (text: string): DatabaseSchema =>
+  Effect.runSync(Effect.flatMap(dialect.parse(text), (items) => dialect.toDatabaseSchema(items)));
+
+const accept = () => Effect.void;
+
+const migration = (...statements: readonly string[]) =>
+  migrationSource({
+    down: { reason: "test" },
+    id: 1,
+    up: ["BEGIN;", structure, ...statements, "COMMIT;", ""].join("\n"),
+  });
+
+const run = (target: string, files: ReturnType<typeof migration>[]) =>
+  Effect.runPromise(applyMigrations(target, files, modelOf(structure), accept));
+
+native("every data statement form runs inside a migration", async () => {
+  await server.withDatabase(async (client) => {
+    const target = (await server.cluster()).url(client.database!);
+    const result = await run(target, [
+      migration(
+        "INSERT INTO public.t VALUES (1, 10), (2, DEFAULT), (3, 30);",
+        "INSERT INTO public.t (a) SELECT a + 10 FROM public.t;",
+        "INSERT INTO public.u DEFAULT VALUES;",
+        "INSERT INTO public.t VALUES (1, 99) ON CONFLICT (a) DO NOTHING;",
+        "INSERT INTO public.t VALUES (2, 50) ON CONFLICT (a) DO UPDATE SET b = excluded.b WHERE t.b < 100;",
+        "INSERT INTO public.u (a, b) VALUES (1, 0), (2, 0);",
+        "UPDATE ONLY public.t AS x SET b = x.b + y.b FROM public.u AS y WHERE x.a = y.a;",
+        "DELETE FROM ONLY public.t AS x USING public.u AS y WHERE x.a = y.a + 10;",
+        "INSERT INTO public.gone VALUES (1);",
+        "TRUNCATE TABLE public.gone;",
+      ),
+    ]);
+    assert.deepEqual(result, { appliedIds: [1], lastAppliedId: 1 });
+    const rows = await client.query("SELECT a, b FROM public.t ORDER BY a");
+    // The UPDATE adds u.b (0) to 1 and 2; the DELETE removes 11 and 12 (u.a + 10) and keeps 13,
+    // whose b took the column DEFAULT.
+    assert.deepEqual(rows.rows, [
+      { a: 1, b: 10 },
+      { a: 2, b: 50 },
+      { a: 3, b: 30 },
+      { a: 13, b: 7 },
+    ]);
+    assert.equal((await client.query("SELECT count(*)::int AS n FROM public.gone")).rows[0]?.n, 0);
+    assert.equal((await client.query("SELECT count(*)::int AS n FROM public.u")).rows[0]?.n, 3);
+  });
+});
+
+native("a data statement after COMMIT is refused", async () => {
+  await server.withDatabase(async (client) => {
+    const target = (await server.cluster()).url(client.database!);
+    for (const statement of [
+      "INSERT INTO public.t VALUES (1, 1)",
+      "UPDATE public.t SET b = 1",
+      "DELETE FROM public.t",
+      "TRUNCATE public.t",
+    ]) {
+      const file = migrationSource({
+        down: { reason: "test" },
+        id: 1,
+        up: `BEGIN;\n${structure}\nCOMMIT;\n${statement};\n`,
+      });
+      await assert.rejects(run(target, [file]), /not allowed after COMMIT/, statement);
+    }
+  });
+});

@@ -187,6 +187,32 @@ const commentKinds: ReadonlySet<string> = new Set([
   "view",
 ]);
 
+const isSymbol = (token: Token | undefined, value: string) =>
+  token?.kind === "symbol" && token.value === value;
+
+/**
+ * Whether a `TRUNCATE` is the form the parser reads: `TRUNCATE [TABLE] name [, …]`. `ONLY`, `*` and
+ * the trailing `RESTART IDENTITY`, `CONTINUE IDENTITY`, `CASCADE` and `RESTRICT` are not (DMG-03-3).
+ */
+const plainTruncate = (tokens: readonly Token[]): boolean => {
+  let index = wordAt(tokens, 1) === "table" ? 2 : 1;
+  let expectName = true;
+  for (; index < tokens.length; index += 1) {
+    const token = tokens[index];
+    if (expectName) {
+      if (!isIdentifier(token) || wordAt(tokens, index) === "only") {
+        return false;
+      }
+      expectName = false;
+    } else if (isSymbol(token, ".") || isSymbol(token, ",")) {
+      expectName = true;
+    } else {
+      return false;
+    }
+  }
+  return !expectName;
+};
+
 /** Whether the leading key words are allowed (Decision 3, step 3). */
 const allowed = (tokens: readonly Token[]): boolean => {
   const [first, second, third, fourth] = [0, 1, 2, 3].map((index) => wordAt(tokens, index));
@@ -230,6 +256,16 @@ const allowed = (tokens: readonly Token[]): boolean => {
       );
     case "lock":
       return second === "table";
+    // ADR 0046 Decision 2.1: the data statements the parser reads, never with RETURNING (a
+    // reserved word, so a name never spells it).
+    case "insert":
+      return second === "into" && !tokens.some((_, index) => wordAt(tokens, index) === "returning");
+    case "update":
+      return !tokens.some((_, index) => wordAt(tokens, index) === "returning");
+    case "delete":
+      return second === "from" && !tokens.some((_, index) => wordAt(tokens, index) === "returning");
+    case "truncate":
+      return plainTruncate(tokens);
     case "comment":
       // ADR 0029 Decision 3: the target kinds of its Decision 1, never a shared object.
       return (

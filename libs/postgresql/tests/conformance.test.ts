@@ -261,14 +261,55 @@ const createTemporaryTable = {
 const insert = {
   accepted: [
     "INSERT INTO t SELECT 1",
-    `insert into pg_temp."g" (a, b) select 'x', 1 from s.t where c is not null limit 1`,
+    `insert into pg_temp."g" (a, b) select x, 1 from s.t where c is not null limit 1`,
+    "INSERT INTO t VALUES (1)",
+    "INSERT INTO s.t (a, b) VALUES (1, DEFAULT), ('x', 2 + 3)",
+    "INSERT INTO t DEFAULT VALUES",
+    "INSERT INTO t (a) SELECT 1 ON CONFLICT DO NOTHING",
+    "INSERT INTO t VALUES (1) ON CONFLICT (a) WHERE a > 0 DO NOTHING",
+    "INSERT INTO t VALUES (1) ON CONFLICT (a, b) DO UPDATE SET a = 2, b = DEFAULT WHERE t.a < 3",
   ],
   rejected: [
-    "INSERT INTO t VALUES (1)",
-    "INSERT INTO t (a) VALUES (1)",
-    "INSERT INTO t DEFAULT VALUES",
+    "INSERT INTO t",
+    "INSERT INTO t (a) DEFAULT",
     "INSERT INTO t SELECT 1 RETURNING a",
-    "INSERT INTO t SELECT 1 ON CONFLICT DO NOTHING",
+    "INSERT INTO t VALUES (1) RETURNING a",
+    "INSERT INTO t OVERRIDING SYSTEM VALUE VALUES (1)",
+    "INSERT INTO t VALUES (1) ON CONFLICT ON CONSTRAINT c DO NOTHING",
+    "INSERT INTO t VALUES (1) ON CONFLICT DO UPDATE SET a = 1",
+    "INSERT INTO t VALUES (1) ON CONFLICT (a) DO UPDATE SET (a, b) = (1, 2)",
+    "INSERT INTO t VALUES ()",
+    "INSERT INTO t AS x VALUES (1)",
+  ],
+};
+const deleteStatement = {
+  accepted: ["DELETE FROM t", "DELETE FROM ONLY s.t AS x USING u WHERE x.a = u.a"],
+  rejected: ["DELETE t", "DELETE FROM t RETURNING a", "DELETE FROM t USING a, b", "DELETE FROM"],
+};
+const truncate = {
+  accepted: ["TRUNCATE a", "TRUNCATE TABLE a, s.b"],
+  rejected: [
+    "TRUNCATE",
+    "TRUNCATE ONLY a",
+    "TRUNCATE a RESTART IDENTITY",
+    "TRUNCATE a CONTINUE IDENTITY",
+    "TRUNCATE a CASCADE",
+    "TRUNCATE a RESTRICT",
+  ],
+};
+const update = {
+  accepted: [
+    "UPDATE t SET a = 1",
+    "UPDATE ONLY s.t AS x SET a = DEFAULT, b = x.b + 1 FROM u WHERE x.a = u.a",
+    "UPDATE t x SET a = (SELECT max(b) FROM u) FROM u JOIN v ON u.a = v.a",
+  ],
+  rejected: [
+    "UPDATE t",
+    "UPDATE t SET",
+    "UPDATE t SET a = 1 RETURNING a",
+    "UPDATE t SET (a, b) = (1, 2)",
+    "UPDATE t SET a = 1 FROM u, v",
+    "UPDATE t SET a = 1 WHERE CURRENT OF c",
   ],
 };
 const lockTable = {
@@ -629,6 +670,7 @@ const postgresqlCorpus: RuleCorpus = {
     accepted: ["1 + 2 * 3", "(a AND b)", "'x'::text"],
     rejected: ["a AND b", "a IS NULL", "1 +", "(SELECT 1)"],
   },
+  deleteStatement,
   dropExtension,
   dropFunction,
   dropIndex,
@@ -787,8 +829,11 @@ const postgresqlCorpus: RuleCorpus = {
   },
   "statements.STATEMENT_BEGIN.codec": begin,
   "statements.STATEMENT_COMMIT.codec": commit,
+  "statements.STATEMENT_DELETE.codec": deleteStatement,
   "statements.STATEMENT_INSERT.codec": insert,
   "statements.STATEMENT_LOCK.codec": lockTable,
+  "statements.STATEMENT_TRUNCATE.codec": truncate,
+  "statements.STATEMENT_UPDATE.codec": update,
   "statements.TABLE.codec": {
     accepted: [table],
     rejected: ["CREATE SCHEMA s", "CREATE TABLE t (a integer) TABLESPACE x"],
@@ -839,10 +884,12 @@ const postgresqlCorpus: RuleCorpus = {
     accepted: ["UNIQUE (a)", "UNIQUE NULLS NOT DISTINCT (a, b) DEFERRABLE"],
     rejected: ["UNIQUE", "UNIQUE (a) INCLUDE (b)", "UNIQUE (a) USING INDEX TABLESPACE x"],
   },
+  truncate,
   typeName: {
     accepted: ["integer", "varchar(10)", "timestamp with time zone[]"],
     rejected: ["serial", "pg_catalog.integer", "money"],
   },
+  update,
 };
 
 // ---------------------------------------------------------------------------

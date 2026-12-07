@@ -156,6 +156,8 @@ Added by S5-5: `DROP SCHEMA s` and `DROP EXTENSION e` (`codecs/drop-objects.ts`)
 
 Added by S5-6: `BEGIN` and `COMMIT`, `LOCK TABLE t IN ACCESS EXCLUSIVE MODE` and `INSERT INTO t [(columns)] <query>` (`codecs/session-data.ts`), and `CREATE TEMPORARY \| TEMP TABLE … [ON COMMIT DROP]` (`codecs/create-table`), applied by `model/temporary-tables.ts`. Every emitted form is now accepted.
 
+Added by DMG-03-3 (`codecs/data-statements.ts`, `codecs/session-data.ts`): `UPDATE [ONLY] t [[AS] a] SET column = value, … [FROM item] [WHERE …]`, `DELETE FROM [ONLY] t [[AS] a] [USING item] [WHERE …]`, `INSERT INTO t [(columns)] <query> \| VALUES (…), … \| DEFAULT VALUES` with `ON CONFLICT [(columns) [WHERE …]] DO NOTHING \| DO UPDATE SET column = value, … [WHERE …]`, and `TRUNCATE [TABLE] t, …`; a value is an expression or `DEFAULT`. They have no structural effect on replay; their name checks come with DMG-03-4. Still "not supported yet": `RETURNING`, `WITH`, `MERGE`, `INSERT … OVERRIDING`, `ON CONFLICT ON CONSTRAINT`, `SET (columns) = …`, a FROM or USING list with commas, `TRUNCATE ONLY`, `RESTART IDENTITY` and `CASCADE`. `DO $ … $` is refused: "DO blocks are not supported yet: their body is PL/pgSQL, so write the statements directly". The driver runs `UPDATE`, `DELETE FROM`, `INSERT INTO` and `TRUNCATE` between `BEGIN` and `COMMIT`, never after it.
+
 ## MySQL
 
 ### Emitted by migration lowering

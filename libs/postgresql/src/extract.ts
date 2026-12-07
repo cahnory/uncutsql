@@ -524,6 +524,9 @@ const assignment = (
       case "CreateTemporaryTable":
       case "Insert":
       case "LockTable":
+      case "Update":
+      case "Delete":
+      case "Truncate":
         return category("0-schemas");
       case "CreateExtension":
       case "AlterExtensionUpdate":

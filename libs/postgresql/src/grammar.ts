@@ -45,6 +45,8 @@ import { alterTypeRule, createEnumTypeRule } from "./codecs/create-type.ts";
 import type { AlterType, CreateEnumType } from "./codecs/create-type.ts";
 import { createViewRule } from "./codecs/create-view.ts";
 import type { CreateView } from "./codecs/create-view.ts";
+import { deleteRule, truncateRule, updateRule } from "./codecs/data-statements.ts";
+import type { Delete, Truncate, Update } from "./codecs/data-statements.ts";
 import {
   declareExternalExtensionRule,
   declareExternalFunctionRule,
@@ -88,6 +90,7 @@ import {
 import type { Expression } from "./codecs/expression/types.ts";
 import { postgresNames } from "./codecs/lexical.ts";
 import type { PostgresNames } from "./codecs/lexical.ts";
+import { fromItemRule, tableReferenceRule } from "./codecs/query/from.ts";
 import { queryRule } from "./codecs/query/query.ts";
 import type { Query } from "./codecs/query/types.ts";
 import { postgresqlStatementMembers, schemaRule, statementRule } from "./codecs/schema.ts";
@@ -161,6 +164,8 @@ export interface PostgresqlGrammar {
    * PostgreSQL does in `DEFAULT`.
    */
   readonly defaultExpression: Codec<Expression>;
+  /** `DELETE FROM [ONLY] [schema.]name [[AS] alias] [USING item] [WHERE condition]`. */
+  readonly deleteStatement: Codec<Delete>;
   /** `DROP EXTENSION name`. */
   readonly dropExtension: Codec<DropExtension>;
   /** `DROP FUNCTION [schema.]name(types) [, …] RESTRICT`. */
@@ -181,7 +186,7 @@ export interface PostgresqlGrammar {
   readonly dropView: Codec<DropView>;
   /** The full expression of ADR 0003 Decision 4, subqueries included. */
   readonly expression: Codec<Expression>;
-  /** `INSERT INTO [schema.]name [(columns)] query`. */
+  /** `INSERT INTO [schema.]name [(columns)] query | VALUES … | DEFAULT VALUES [ON CONFLICT …]`. */
   readonly insert: Codec<Insert>;
   /** A frozen copy of the grammar's key words. */
   readonly lexicon: PostgresLexicon;
@@ -203,7 +208,11 @@ export interface PostgresqlGrammar {
   readonly tableConstraint: Codec<TableConstraint>;
   /** The table constraint forms, by `_tag`. A frozen record. */
   readonly tableConstraints: PostgresqlTableConstraintMembers;
+  /** `TRUNCATE [TABLE] [schema.]name, …`. */
+  readonly truncate: Codec<Truncate>;
   readonly typeName: Codec<TypeName>;
+  /** `UPDATE [ONLY] [schema.]name [[AS] alias] SET … [FROM item] [WHERE condition]`. */
+  readonly update: Codec<Update>;
 }
 
 /** The factories an assembly calls. Internal: tests instrument them; there is no override. */
@@ -267,7 +276,15 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   );
   const begin = beginRule();
   const commit = commitRule();
-  const insert = insertRule({ names, query });
+  const insert = insertRule({ expression, names, query });
+  const dataRules = {
+    expression,
+    from: fromItemRule({ expression, names }, tableReferenceRule(names)),
+    names,
+  };
+  const updateStatement = updateRule(dataRules);
+  const deleteStatement = deleteRule(dataRules);
+  const truncate = truncateRule(names);
   const lockTable = lockTableRule(names);
   const createFunction = createFunctionRule({ defaultExpression, names, typeName: type });
   const createIndex = createIndexRule({
@@ -332,6 +349,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       declareExternalFunction,
       declareExternalTable,
       declareExternalType,
+      deleteStatement,
       dropExtension,
       dropFunction,
       dropIndex,
@@ -343,6 +361,8 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       dropView,
       insert,
       lockTable,
+      truncate,
+      update: updateStatement,
     }),
   );
   const statement = statementRule(statements);
@@ -372,6 +392,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     declareExternalTable,
     declareExternalType,
     defaultExpression,
+    deleteStatement,
     dropExtension,
     dropFunction,
     dropIndex,
@@ -392,7 +413,9 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     statements,
     tableConstraint,
     tableConstraints,
+    truncate,
     typeName: type,
+    update: updateStatement,
   });
 };
 

@@ -240,10 +240,12 @@ test("the allowlist refuses every other statement", () => {
     "CREATE TEMPORARY SEQUENCE app.s",
     "CREATE DATABASE other",
     "ALTER SCHEMA app RENAME TO b",
-    "INSERT INTO app.account (id) VALUES (1)",
-    "DELETE FROM app.account",
-    "UPDATE app.account SET name = 'x'",
+    "INSERT app.account VALUES (1)",
+    "DELETE app.account",
     "SELECT 1",
+    "MERGE INTO app.account USING app.other ON TRUE WHEN MATCHED THEN DELETE",
+    "DO $ BEGIN DELETE FROM app.account; END $",
+    "WITH x AS (SELECT 1) DELETE FROM app.account",
     "VACUUM app.account",
     "LOCK app.account",
     '"CREATE" TABLE app.t (a int)',
@@ -251,6 +253,58 @@ test("the allowlist refuses every other statement", () => {
     assert.match(
       failure(wrap(`${statement};`)),
       /statement 2 is not allowed in a migration/,
+      statement,
+    );
+  }
+});
+
+test("the allowlist accepts exactly the data statements the parser reads (ADR 0046 Decision 2.1)", () => {
+  const accepted = [
+    "INSERT INTO app.account (id) VALUES (1), (DEFAULT)",
+    "INSERT INTO app.account DEFAULT VALUES",
+    "INSERT INTO app.account (id) SELECT 1 ON CONFLICT (id) DO UPDATE SET name = 'x'",
+    "UPDATE ONLY app.account AS a SET name = 'x' FROM app.other WHERE a.id = other.id",
+    "DELETE FROM ONLY app.account AS a USING app.other WHERE a.id = other.id",
+    "TRUNCATE app.account",
+    "TRUNCATE TABLE app.account, public.other",
+    // A table named like an option is still a name.
+    "TRUNCATE cascade",
+    "TRUNCATE TABLE restrict, app.restart",
+  ];
+  assert.deepEqual(
+    body(wrap(...accepted.map((statement) => `${statement};`))).map(({ sql }) => sql),
+    accepted,
+  );
+  for (const statement of [
+    "INSERT INTO app.account VALUES (1) RETURNING id",
+    "UPDATE app.account SET name = 'x' RETURNING id",
+    "DELETE FROM app.account RETURNING id",
+    "TRUNCATE ONLY app.account",
+    "TRUNCATE app.account CASCADE",
+    "TRUNCATE app.account RESTRICT",
+    "TRUNCATE app.account RESTART IDENTITY",
+    "TRUNCATE app.account CONTINUE IDENTITY",
+    "TRUNCATE app.account, ",
+    "TRUNCATE",
+  ]) {
+    assert.match(
+      failure(wrap(`${statement};`)),
+      /statement 2 is not allowed in a migration/,
+      statement,
+    );
+  }
+});
+
+test("a data statement after COMMIT is refused", () => {
+  for (const statement of [
+    "INSERT INTO app.account VALUES (1)",
+    "UPDATE app.account SET name = 'x'",
+    "DELETE FROM app.account",
+    "TRUNCATE app.account",
+  ]) {
+    assert.match(
+      failure(`${wrap("CREATE SCHEMA app;")}\n${statement};`),
+      /is not allowed after COMMIT/,
       statement,
     );
   }

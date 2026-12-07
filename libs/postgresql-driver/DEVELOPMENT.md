@@ -746,7 +746,11 @@ statements must start with an allowed form
 (`CREATE SCHEMA|SEQUENCE|TABLE|VIEW|MATERIALIZED VIEW|[UNIQUE] INDEX|FUNCTION`,
 `CREATE OR REPLACE FUNCTION`,
 `DROP SCHEMA|SEQUENCE|TABLE|VIEW|MATERIALIZED VIEW|INDEX|FUNCTION`, `ALTER TABLE|SEQUENCE`,
-`CREATE|ALTER|DROP EXTENSION`, `CREATE [CONSTRAINT] TRIGGER`, `DROP TRIGGER`, `LOCK TABLE` and the
+`CREATE|ALTER|DROP EXTENSION`, `CREATE [CONSTRAINT] TRIGGER`, `DROP TRIGGER`, `LOCK TABLE`, the
+data statements `UPDATE`, `DELETE FROM`, `INSERT INTO` and `TRUNCATE [TABLE] name, …` (DMG-03-3, ADR 0046
+Decision 2.1: exactly the forms the parser reads, so no `RETURNING`, `TRUNCATE ONLY`, `CASCADE`,
+`RESTRICT` or identity options; `DO`, `MERGE` and a leading `WITH` stay refused; checked on key words
+only, finalize's parse is the full check; tests in `tests/data-statements.native.test.ts`) and the
 drop-guard forms; not `CREATE OR REPLACE TRIGGER` or `ALTER TRIGGER`), never `CONCURRENTLY`, and
 must not name `__uncutsql_migrations` or another `__uncutsql_` identifier. This protocol targets
 trusted, generated migrations; it is not a sandbox.
@@ -776,6 +780,8 @@ available on this server", and run when `UNCUTSQL_POSTGRES_URL` points at a serv
 
 - PGA-07-6 (ADR 0027 Decision 4): the script protocol also accepts `CREATE TRIGGER`,
   `CREATE CONSTRAINT TRIGGER` and `DROP TRIGGER`, a change of the script format contract.
+- DMG-03-3 (ADR 0046 Decision 2.1): the script protocol also accepts `UPDATE`, `DELETE FROM`,
+  `INSERT INTO` and `TRUNCATE` in the body, never after `COMMIT`.
 
 ### Conformance
 
