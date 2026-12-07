@@ -100,7 +100,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class M1,M2,M3,M4,M6 done
-    class M5,M7,M9,M13 active
+    class M5,M7,M9,M11,M13 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -255,6 +255,8 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 - [ ] Expand with `RENAME COLUMN` and relaxed `ADD COLUMN`; contract as the single rebuild, whose copy carries filled columns and leaves temporary ones out ([ADR 0047 Decision 4](../adr/0047-migrate-answer-and-expand-fill-contract.md#decision-4--dialects)).
 - [ ] Mirror down.
+
+**Decisions:** recorded 2026-12-07 in ADR 0047 Decision 4 (SQLite `RENAME COLUMN` in the migration grammar, kept renames in expand, relaxed new tables rebuilt once, generate errors).
 
 **Acceptance:** `pnpm verify` passes. Native tests on bundled SQLite and libSQL: a split, a `NOT NULL` fill, an authored type conversion in STRICT and non-STRICT tables, exactly one rebuild per table.
 
