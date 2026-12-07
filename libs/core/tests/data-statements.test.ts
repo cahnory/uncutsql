@@ -63,8 +63,8 @@ const use = (over: Partial<DataStatementUse> & { print: string }): DataStatement
   writes: { columns: [], tables: [id] },
   ...over,
 });
-const update = (print: string, overwrites: string[], condition?: string) =>
-  use({ ...(condition ? { condition } : {}), overwrites, print });
+const update = (print: string, overwrites: string[], condition?: string, statement = 0) =>
+  use({ ...(condition ? { condition } : {}), overwrites, print, statement });
 const insert = (print: string, name = "users") => use({ kind: "insert", print, target: { name } });
 const ask = (
   file: "up" | "down",
@@ -74,19 +74,20 @@ const ask = (
 ) => statementQuestions({ file, schema, uses, ...(renames ? { renames } : {}) });
 
 test("the first write to a created column needs no answer; a second asks", () => {
-  const a = update("UPDATE users SET age = 1", ["age"]);
-  const b = update("UPDATE users SET age = 2", ["age"]);
+  // Statement numbers count every statement of the file, not only the data statements.
+  const a = update("UPDATE users SET age = 1", ["age"], undefined, 2);
+  const b = update("UPDATE users SET age = 2", ["age"], undefined, 4);
   assert.equal(ask("up", [a]).length, 0);
   const questions = ask("up", [a, b]);
   assert.equal(questions.length, 1);
-  assert.match(questions[0]!.question, /^statement 2 of draft\.up\.sql/);
+  assert.match(questions[0]!.question, /^statement 5 of draft\.up\.sql/);
 });
 
 test("an UPDATE of a parent column asks, with and without WHERE", () => {
-  const [with_] = ask("up", [update("UPDATE users SET email = 'x'", ["email"], "id > 3")]);
+  const [with_] = ask("up", [update("UPDATE users SET email = 'x'", ["email"], "id > 3", 2)]);
   assert.equal(
     with_!.question,
-    "statement 1 of draft.up.sql (`UPDATE users SET email = 'x'`) overwrites `users.email` on every row matching id > 3",
+    "statement 3 of draft.up.sql (`UPDATE users SET email = 'x'`) overwrites `users.email` on every row matching id > 3",
   );
   const [without] = ask("up", [update("UPDATE users SET email = 'x'", ["email"])]);
   assert.match(without!.question, /overwrites `users\.email` on every row$/);
@@ -159,11 +160,11 @@ test("a statement writing every table makes later writes ask", () => {
 });
 
 test("down is evaluated against the post-up schema", () => {
-  const u = update("UPDATE users SET age = 1", ["age"]);
+  const u = update("UPDATE users SET age = 1", ["age"], undefined, 6);
   const postUp = { tables: [table("users", "id", "email", "age")] } as unknown as DatabaseSchema;
   assert.equal(ask("down", [u], undefined, parent).length, 0);
   const [q] = ask("down", [u], undefined, postUp);
-  assert.match(q!.question, /^statement 1 of draft\.down\.sql/);
+  assert.match(q!.question, /^statement 7 of draft\.down\.sql/);
 });
 
 test("documents are sorted and resolve, merge and record work", async () => {

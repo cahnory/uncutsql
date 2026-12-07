@@ -64,7 +64,8 @@ writer lock (`withMigrationDirectoryLock`). Draft names are `draftNames` (`src/m
   `src/prompts/finalize.ts`: accept, or cancel to edit the draft). A pending or missing answer, an
   unknown key or a stale one fails with the questions listed (`resolveStatementDecisions`).
 - Files. `draft.decisions.json` is `{ $schema, kind: "finalize", version: 1, decisions }`, one entry
-  per line sorted by file then key (`src/finalize-decisions.ts`, custom `serialize` around
+  per line, entries separated by a blank line so two answered neighbours never sit on adjacent
+  lines, sorted by file then key (`src/finalize-decisions.ts`, custom `serialize` around
   `decisionDocument`), schema `schemas/finalize-decisions.schema.json`. `uncutsql.decisions.json`
   carries `kind: "generate"`: written by the generate file layer (`migrationDecisionFile`), required
   on read and stripped before core (`readDecisions(selected, "generate")`). Each command refuses the

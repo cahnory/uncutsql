@@ -185,6 +185,8 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 **Decisions:** recorded 2026-12-07 in ADR 0045 Decisions 2, 4 and 5 and ADR 0046 Decisions 1–4. Question cap decided 2026-12-07 in ADR 0046 Decision 4.7 (DMG-05-5).
 
+**Review fixes (DMG-05-6):** [x] questions name the file's statement number (`use.statement + 1`); decision entries are separated by a blank line so adjacent answers merge cleanly.
+
 ### DMG-06 — Down analysis
 
 - [x] `check` and the editor analyze a `.down.sql` file against the schema after its up (`NNNNNN.up.sql` or `draft.up.sql`), with completion; baseline downs and unavailable records are skipped ([ADR 0046 Decision 6](../adr/0046-data-statements-in-migrations.md#decision-6--down-analysis)).

@@ -125,7 +125,7 @@ export function statementQuestions(input: StatementQuestionInput): StatementDeci
   uses.forEach((use, index) => {
     const where =
       use.condition === undefined ? "on every row" : `on every row matching ${use.condition}`;
-    const head = `statement ${index + 1} of draft.${file}.sql (\`${abbreviate(use.print)}\`)`;
+    const head = `statement ${use.statement + 1} of draft.${file}.sql (\`${abbreviate(use.print)}\`)`;
     const target = use.target;
     let question: string | undefined;
     if (use.writes === "every table" || (use.overwrites === "every column" && !target)) {

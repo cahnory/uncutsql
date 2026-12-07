@@ -232,7 +232,16 @@ for (const name of ["sqlite", "postgresql"] as const) {
     result = p.ok("finalize", "--write-decisions");
     assert.match(result.stdout, /1 question\(s\)/);
     const [question] = p.entries();
-    assert.match(question!.question, /statement 2 of draft\.up\.sql .*overwrites `[\w.]*a\.c`/);
+    // The statement's number counts the generated statements before it, not only the authored ones.
+    const lines = p.read("draft.up.sql").split("\n");
+    const at = lines.indexOf("UPDATE a SET c = 2;");
+    assert.notEqual(at, -1);
+    const number = lines.slice(0, at).filter((line) => line.endsWith(";")).length + 1;
+    assert.notEqual(number, 2);
+    assert.match(
+      question!.question,
+      new RegExp(`statement ${number} of draft\\.up\\.sql .*overwrites \`[\\w.]*a\\.c\``),
+    );
   });
 
   test(`${name}: each decision file refuses the other kind`, () => {
@@ -300,6 +309,29 @@ for (const name of ["sqlite", "postgresql"] as const) {
     p.accept();
     p.ok("finalize");
     assert.equal(decisionsOf(p.read("000002.up.sql").split("\n")[1]).statements.length, 3);
+  });
+
+  test(`${name}: two branches answering adjacent statements merge without conflict`, () => {
+    using p = project(name);
+    p.draft(withB, ["DELETE FROM a WHERE id = 1;", "DELETE FROM a WHERE id = 2;"]);
+    p.ok("finalize", "--write-decisions=migrations/base.json");
+    const [first, second] = p.entries("base.json");
+    const answer = (copy: string, key: string) => {
+      copyFileSync(p.path("base.json"), p.path(copy));
+      p.accept(copy, key);
+    };
+    answer("ours.json", first!.key);
+    answer("theirs.json", second!.key);
+    const merge = spawnSync(
+      "git",
+      ["merge-file", "-p", p.path("ours.json"), p.path("base.json"), p.path("theirs.json")],
+      { encoding: "utf8" },
+    );
+    assert.equal(merge.status, 0, merge.stdout);
+    assert.equal(merge.stdout.split('"action":"accept"').length - 1, 2);
+    writeFileSync(p.path("draft.decisions.json"), merge.stdout);
+    p.ok("finalize");
+    assert.equal(decisionsOf(p.read("000002.up.sql").split("\n")[1]).statements.length, 2);
   });
 
   test(`${name}: --interactive asks each question; cancel leaves the draft`, () => {

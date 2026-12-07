@@ -8,7 +8,11 @@ import { readDecisions } from "./decision-file.ts";
 
 type Entry = StatementDecisions["decisions"][number];
 
-/** One entry per line, in the order core sorts them: two branches answering different statements merge. */
+/**
+ * One entry per line, in the order core sorts them. Entries are separated by a blank line: git
+ * reports a merge conflict when both sides change adjacent lines, and two branches answering
+ * neighbouring statements would otherwise conflict.
+ */
 const entryLine = ({ file, key, question, resolution }: Entry) =>
   `    ${JSON.stringify({ file, key, question, resolution: resolution ?? { action: "pending" } })}`;
 
@@ -24,7 +28,7 @@ export const finalizeDecisionFile = {
     } & StatementDecisions;
     const head = `{\n  "$schema": ${JSON.stringify($schema)},\n  "kind": ${JSON.stringify(kind)},\n  "version": ${version},\n  "decisions": [`;
     return decisions.length
-      ? `${head}\n${decisions.map(entryLine).join(",\n")}\n  ]\n}\n`
+      ? `${head}\n${decisions.map(entryLine).join(",\n\n")}\n  ]\n}\n`
       : `${head}]\n}\n`;
   },
   written: (document: StatementDecisions, path: string, flag: DecisionWriterFlag) => {
