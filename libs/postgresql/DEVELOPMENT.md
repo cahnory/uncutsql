@@ -1792,6 +1792,30 @@ JOIN`. A top-level `SELECT` is not a PostgreSQL migration statement yet.
 | New foreign key under the old one's name                   | `42710`                                   |
 | Drop of the referencing column                             | the foreign key is dropped with it        |
 
+## Down tail re-creation probes (ADR 0047 Decision 6)
+
+`tests/native/tail-recreation.ts`, PostgreSQL 18.7; the introspection probe is
+`libs/postgresql-driver/tests/tail-recreation.native.test.ts`. The copy is `RENAME COLUMN` to
+`__uncutsql_old_c`, `ADD COLUMN c … GENERATED ALWAYS AS (__uncutsql_old_c) STORED`,
+`DROP EXPRESSION`.
+
+| Probe                                                                | Result                                   |
+| -------------------------------------------------------------------- | ---------------------------------------- |
+| Copy of scalar, collated, `jsonb`, array, enum and domain columns    | values identical, no type refused        |
+| `UPDATE` and `UPDATE OF` triggers during the copy                    | none fires                               |
+| `ADD GENERATED … AS IDENTITY` on a nullable copy                     | `55000`                                  |
+| `setval` of the new identity sequence from the old one               | next value continues                     |
+| Name of the new identity sequence                                    | `t_c_seq1`; `t_c_seq` if old renamed     |
+| `NOT NULL` or primary key on the copy, old `NOT NULL` still there    | constraint named `t_c_not_null1`         |
+| The same after `DROP NOT NULL` on the temporary column               | `t_c_not_null`                           |
+| Incoming foreign keys re-created on a copied primary key or `UNIQUE` | validated and enforced                   |
+| Introspected column order after the tail re-creation                 | the parent's                             |
+| Column numbers after dropping the temporary columns, then a rebuild  | holes, then contiguous from 1            |
+| Drop of a temporary column an `UPDATE OF` trigger or a view names    | `2BP01` until dropped or replaced        |
+| Drop of a temporary column a generated column reads                  | `2BP01` until `SET EXPRESSION`           |
+| Drop of a temporary column a policy names                            | `2BP01`; the transaction rolls back      |
+| Column grant                                                         | stays on the old column, dropped with it |
+
 ## Expand, fill and contract layout (ADR 0047)
 
 A migration with `DatabaseMigration.migrations` (a table, column or enum label removal answered `migrate`) or a

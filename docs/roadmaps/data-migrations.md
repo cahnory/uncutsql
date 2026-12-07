@@ -244,7 +244,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] Retype with migrate and the enum rebuild. A retyped column (and a column re-added by the enum rebuild) is declared last in its table (decided 2026-12-07, ADR 0004, ADR 0047 Decision 3). Done (DMG-10-5, DMG-10-6, DMG-10-7).
 - [x] Enum type rebuild; the enum value removal question with `migrate`, replacing `UnsupportedEnumValueRemoval` when answered. The question is asked for every removed label. Done (DMG-10-5, DMG-10-6, DMG-10-7).
 - [x] Native probes for defaults on generated columns, primary-key changes and foreign keys to changed columns, added to the classification table as an ADR 0047 amendment. Done (DMG-10-1): [probe results](../../libs/postgresql/DEVELOPMENT.md#expand-and-contract-probes-adr-0047-decision-2).
-- [ ] Mirror down.
+- [ ] Mirror down. Native probes of the tail re-creation done (DMG-10-9): [results](../../libs/postgresql/DEVELOPMENT.md#down-tail-re-creation-probes-adr-0047-decision-6).
 
 **Decisions:** column position of a retyped column: declared last, 2026-12-07 (DMG-10-4, ADR 0004 and ADR 0047 Decision 3). Mirror down decided 2026-12-07 (ADR 0047 Decision 6, ADR 0004, ADR 0048 Decision 2) (DMG-10-8).
 

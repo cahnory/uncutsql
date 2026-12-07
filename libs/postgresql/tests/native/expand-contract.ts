@@ -6,11 +6,11 @@ import type { TestContext } from "node:test";
 
 import type { NativeServer } from "./server.ts";
 
-type Native = (name: string, body: (t: TestContext) => Promise<void>) => void;
+export type Native = (name: string, body: (t: TestContext) => Promise<void>) => void;
 
-type Client = Parameters<Parameters<NativeServer["withDatabase"]>[0]>[0];
+export type Client = Parameters<Parameters<NativeServer["withDatabase"]>[0]>[0];
 
-const values = async (client: Client, query: string): Promise<unknown[][]> =>
+export const values = async (client: Client, query: string): Promise<unknown[][]> =>
   (await client.query({ rowMode: "array", text: query })).rows;
 
 /** The definitions of the constraints of `table`, `NOT NULL` ones excluded, by name. */

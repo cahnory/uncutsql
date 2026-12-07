@@ -165,6 +165,15 @@ Down mirrors up: its own questions (a column added in up is a possible loss in d
 
 (i) The tail re-creation re-creates the attachments the schema model declares. The model holds no grants or row-level policies, so there are none to re-create; the native probes (DMG-10-9) record what PostgreSQL does to unmanaged ones.
 
+**Probes (2026-12-07, DMG-10-9).** PostgreSQL 18.7, `libs/postgresql/tests/native/tail-recreation.ts` and `libs/postgresql-driver/tests/tail-recreation.native.test.ts`; table in [`libs/postgresql/DEVELOPMENT.md`](../../libs/postgresql/DEVELOPMENT.md#down-tail-re-creation-probes-adr-0047-decision-6).
+
+- The copy keeps values and fires no trigger for `integer`, `numeric`, `text COLLATE "POSIX"`, `jsonb`, arrays, `timestamptz`, an enum and a `NOT NULL` domain; none is refused.
+- Identity (`ALWAYS`, `BY DEFAULT`) continues from the old sequence's position with `setval`. `ADD GENERATED … AS IDENTITY` needs `NOT NULL` first (`55000`), so for an identity column `NOT NULL` precedes the identity. The new sequence is named `<table>_<column>_seq1` unless the old one is renamed first.
+- Incoming foreign keys on a re-created primary key or `UNIQUE` are re-created and validate.
+- Introspection reads the parent's column order despite the holes in `attnum`. Dropped numbers are not reused; a table rebuild numbers from 1 again.
+- A `NOT NULL` set on the copy (also implicitly by a primary key) while the temporary column still has its own is named `<table>_<column>_not_null1`, which `extract` refuses; `DROP NOT NULL` on the temporary column first keeps the default name.
+- An `UPDATE OF` trigger, a view, a generated column and a policy follow the temporary column and block its drop (`2BP01`) until dropped or re-bound; a policy therefore rolls the migration back. A column grant follows it and disappears with it.
+
 ## Example
 
 PostgreSQL, `full_name` split into `first_name` (`NOT NULL`) and `last_name`, with `full_name` answered `migrate`:

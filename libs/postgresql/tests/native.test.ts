@@ -69,6 +69,7 @@ import {
   serverUnavailable,
   startEmbedded,
 } from "./native/server.ts";
+import { tailRecreationTests } from "./native/tail-recreation.ts";
 import { modelOf, script, upMigration } from "./workflow.ts";
 import type { Resolutions } from "./workflow.ts";
 
@@ -1871,6 +1872,7 @@ migrationTests(
 // Expand and contract classification probes (ADR 0047 Decision 2).
 expandContractTests(native, server);
 expandFillContractTests(native, server);
+tailRecreationTests(native, server);
 
 // The dialect side of `extract` (ADR 0031 Decisions 5 and 6): H1 and H2.
 extractTests(
