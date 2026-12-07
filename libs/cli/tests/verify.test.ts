@@ -287,12 +287,25 @@ test("sqlite: verify replays a chain from a compacted baseline", withSqliteDrive
   }
 });
 
-test("sqlite: verify warns on a baseline statement not supported yet", withSqliteDriver, () => {
-  // With AUTOINCREMENT the baseline restores `sqlite_sequence`, starting with a DELETE.
-  const f = compactable("CREATE TABLE a (id integer PRIMARY KEY AUTOINCREMENT);");
+test("sqlite: verify warns on a baseline statement not supported yet", async () => {
+  const a = "CREATE TABLE a (id integer);";
+  const b = "CREATE TABLE b (id integer);";
+  const c = "CREATE TABLE c (id integer);";
+  const f = project("sqlite", a, `${a}\n${b}`, `${a}\n${b}\n${c}`);
   try {
-    const compacted = f.run("compact", "2", "--yes");
-    assert.equal(compacted.status, 0, compacted.stderr);
+    // A baseline from a driver that writes a statement the dialect does not parse (`RETURNING`).
+    await Effect.runPromise(
+      compactGenerated(
+        {
+          compact: () =>
+            Effect.succeed(`${a}\n${b}\nINSERT INTO a (id) VALUES (1) RETURNING id;\n`),
+          dialect: "sqlite",
+        } as unknown as MigrationExecutor,
+        f.path("migrations"),
+        2,
+        () => Effect.succeed(true),
+      ),
+    );
     const result = f.run("verify");
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stderr, /migrations\/baseline-000002\.up\.sql:\d+: .*not supported yet/);

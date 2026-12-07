@@ -291,6 +291,32 @@ transaction; before `BEGIN` and after `COMMIT` it stays valid, as the generator 
 `PRAGMA foreign_keys` is parsed; other pragmas are already refused as unsupported. Tests:
 `tests/transaction-rules.test.ts`.
 
+**Read and write sets (ADR 0046 Decision 1.4, DMG-03-2).** `toDatabaseSchema(statements, side,
+{ onDataStatement })` calls it once per `INSERT`, `UPDATE`, `DELETE` and `SELECT`, in order, after
+the statement resolves. `resolveDataStatement` returns the sets (`Access`) with its failures; there
+is no second resolver. Rules:
+
+- `kind`: `insert`, `update`, `delete`, `query`. `target`: the written table, `{ catalog: schema,
+  name }` folded; absent for `query`.
+- `overwrites`: the `UPDATE` `SET` columns and the `ON CONFLICT DO UPDATE` `SET` columns;
+  `"every column"` for `INSERT OR REPLACE`, for an unresolved write and for a write to a view
+  (its triggers write elsewhere); `[]` otherwise, `DELETE` included.
+- `reads`: tables and columns read anywhere (`FROM`, joins and `USING`, subqueries, `WHERE`, `SET`
+  values, conflict clauses; `*` reads every column of its sources). A view is listed with the
+  tables its query reads, recursively. `UPDATE`, `DELETE` and any `ON CONFLICT` also read the
+  target table; `INSERT … VALUES` does not. `excluded.*` and the conflict-target columns are not
+  reads. A table-valued function reads "every table".
+- `writes`: the target table with the assigned columns (`UPDATE`, `ON CONFLICT DO UPDATE`), the
+  listed columns or all of them (`INSERT` without a list, `DEFAULT VALUES`, `OR REPLACE`); no
+  columns for `DELETE`.
+- Any failed name makes `reads` and `writes` "every table", the statement being reported even
+  when the replay fails.
+- `print` is the statement member's encoding without terminator; `condition` encodes the `WHERE`
+  of `UPDATE` and `DELETE`, absent otherwise.
+- Not modeled: writes by triggers and by foreign-key actions of the target table.
+
+Tests: `tests/data-statement-use.test.ts`.
+
 ### Statement edits (ADR 0037, SCR-11-2)
 
 `dialect.editStatements` is `sqliteStatementEditor(grammar)`: D1 inherits the SQLite record, and libSQL builds its own from its grammar. `skip` removes the statement and its `;`. `retarget` writes the statement in encoded form, so comments inside it are lost; the target is one unqualified name, and the written schema stays.

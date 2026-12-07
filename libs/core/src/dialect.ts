@@ -9,6 +9,7 @@ import type {
   DatabaseSchema,
   DatabaseTable,
   SchemaValue,
+  TableIdentity,
 } from "./model.ts";
 import type { SemanticSchemaResolution } from "./semantic.ts";
 
@@ -45,6 +46,42 @@ export interface ExternalUse {
   /** The part used: a table with only the used columns and keys, a function, an enum or an extension. */
   readonly externals: DatabaseExternals;
   readonly statement: number;
+}
+
+/**
+ * The tables and columns a data statement reads or writes, or "every table" when a name of the
+ * statement does not resolve (ADR 0046 Decision 1.4).
+ */
+export type DataStatementSet =
+  | "every table"
+  | {
+      readonly columns: readonly { readonly column: string; readonly table: TableIdentity }[];
+      readonly tables: readonly TableIdentity[];
+    };
+
+/**
+ * One data statement of a replay (ADR 0046 Decision 1.4), told to the `onDataStatement` option of
+ * `Dialect.toDatabaseSchema`.
+ */
+export interface DataStatementUse {
+  /** The encoding of the statement's `WHERE` condition; absent without one. Used for wording only. */
+  readonly condition?: string;
+  /** Index of the document in a combined schema, as in `DiffDiagnostic`. */
+  readonly document?: number;
+  readonly kind: "delete" | "insert" | "lock" | "query" | "truncate" | "update";
+  /**
+   * The target's columns whose existing values the statement may replace: "every column" for a
+   * write that replaces rows or does not resolve, `[]` when it replaces none.
+   */
+  readonly overwrites: "every column" | readonly string[];
+  /** The dialect codec's encoding of the parsed statement: what core hashes. */
+  readonly print: string;
+  readonly reads: DataStatementSet;
+  readonly statement: number;
+  /** The written table; absent for `query` and `lock`. */
+  readonly target?: TableIdentity;
+  /** Includes deleted and truncated tables. */
+  readonly writes: DataStatementSet;
 }
 
 export type TypeChangeClassification = "lossless" | "may_lose" | "may_fail" | "both";
@@ -149,6 +186,12 @@ export interface Dialect<
     side?: DiffDiagnostic["side"],
     options?: {
       readonly externals?: DatabaseExternals;
+      /**
+       * A dialect that parses data statements calls it once per data statement, in order, with
+       * what the statement reads, writes and overwrites. The result and the diagnostics do not
+       * depend on it (ADR 0046 Decision 1.4).
+       */
+      readonly onDataStatement?: (use: DataStatementUse) => void;
       readonly onExternalUse?: (use: ExternalUse) => void;
     },
   ) => Effect.Effect<DatabaseSchema, E, R>;

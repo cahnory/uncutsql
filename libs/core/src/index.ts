@@ -6,6 +6,8 @@ export { StatementEditError } from "./dialect.ts";
 export { statementEditor } from "./statement-edits.ts";
 export type { StatementEditing } from "./statement-edits.ts";
 export type {
+  DataStatementSet,
+  DataStatementUse,
   Dialect,
   ExternalUse,
   StatementEdit,

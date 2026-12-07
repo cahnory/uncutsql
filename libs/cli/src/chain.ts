@@ -7,6 +7,7 @@ import { describeChange, diffDatabases, SchemaDiffError } from "@uncutsql/core";
 import type {
   DatabaseDiff,
   DatabaseSchema,
+  DataStatementUse,
   Dialect,
   ExternalUse,
   MigrationCheckpoint,
@@ -145,13 +146,15 @@ export const preconditionMessage = (
 
 /**
  * The structure of parsed documents applied in order, by the dialect alone. `externals` seeds the
- * replay (ADR 0036 amendment A2); `onExternalUse` is told what resolves against externals.
+ * replay (ADR 0036 amendment A2); `onExternalUse` is told what resolves against externals;
+ * `onDataStatement` is told each data statement (ADR 0046 Decision 1.4).
  */
 export const replayDocuments = <Ast, Plan, E extends Error, R>(
   dialect: Dialect<Ast, Plan, E, R>,
   parts: readonly Ast[],
   externals: DatabaseSchema["externals"],
   onExternalUse?: (use: ExternalUse) => void,
+  onDataStatement?: (use: DataStatementUse) => void,
 ) =>
   Effect.gen(function* () {
     if (parts.length > 1 && !dialect.combineSchemas) {
@@ -164,9 +167,10 @@ export const replayDocuments = <Ast, Plan, E extends Error, R>(
     return yield* dialect.toDatabaseSchema(
       parts.length > 1 ? dialect.combineSchemas!([...parts]) : parts[0]!,
       "after",
-      (externals || onExternalUse) && {
+      (externals || onExternalUse || onDataStatement) && {
         ...(externals && { externals }),
         ...(onExternalUse && { onExternalUse }),
+        ...(onDataStatement && { onDataStatement }),
       },
     );
   });

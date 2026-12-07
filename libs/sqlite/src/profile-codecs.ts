@@ -1,5 +1,7 @@
+import type { Effect } from "effect";
+
 import { document, followedBy } from "@uncutsql/codec";
-import type { Codec } from "@uncutsql/codec";
+import type { Codec, EncodeError } from "@uncutsql/codec";
 
 import type { SqliteColumnConstraintMembers } from "./codecs/column-constraint.ts";
 import { columnDefinition } from "./codecs/column-definition.ts";
@@ -12,6 +14,7 @@ import { createTrigger } from "./codecs/create-trigger.ts";
 import type { CreateTrigger } from "./codecs/create-trigger.ts";
 import { createView } from "./codecs/create-view.ts";
 import type { CreateView } from "./codecs/create-view.ts";
+import type { DataStatement } from "./codecs/data-statements.ts";
 import type { Expression } from "./codecs/expression/types.ts";
 import type { SqliteTableConstraintMembers } from "./codecs/table-constraint.ts";
 import type { TableOption } from "./codecs/table-options.ts";
@@ -41,9 +44,22 @@ export interface ProfileCodecs {
   readonly createTable: StatementDocument<CreateTable>;
   readonly createTrigger: StatementDocument<CreateTrigger>;
   readonly createView: StatementDocument<CreateView>;
+  /** Writes a data statement, without terminator: the print of ADR 0046 Decision 3. */
+  readonly dataStatement: (statement: DataStatement) => Effect.Effect<string, EncodeError>;
+  readonly expression: Codec<Expression>;
   /** Writes names as the grammar quotes them. */
   readonly identifier: Codec<string>;
 }
+
+/** Writes a data statement with the statement member of its kind. */
+const dataStatementOf =
+  (grammar: SqliteProfileGrammar) =>
+  (statement: DataStatement): Effect.Effect<string, EncodeError> => {
+    const key = { Delete: "DELETE", Insert: "INSERT", Select: "SELECT", Update: "UPDATE" }[
+      statement._tag
+    ];
+    return (grammar.statements[key]!.codec as Codec<DataStatement>).encode(statement);
+  };
 
 /** The default grammar's codecs: the published ones. */
 export const defaultCodecs: ProfileCodecs = {
@@ -52,6 +68,8 @@ export const defaultCodecs: ProfileCodecs = {
   createTable,
   createTrigger,
   createView,
+  dataStatement: dataStatementOf(defaultGrammar),
+  expression: defaultGrammar.expression,
   identifier: defaultGrammar.lexical.names.identifier,
 };
 
@@ -72,5 +90,7 @@ export const codecsOf = <Option extends string>(
         createTable: grammar.createTable as unknown as StatementDocument<CreateTable>,
         createTrigger: statement(grammar.statements["TRIGGER"]!.codec),
         createView: statement(grammar.statements["VIEW"]!.codec),
+        dataStatement: dataStatementOf(grammar as unknown as SqliteProfileGrammar),
+        expression: grammar.expression as unknown as Codec<Expression>,
         identifier: grammar.lexical.names.identifier,
       };

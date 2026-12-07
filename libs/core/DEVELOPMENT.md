@@ -241,6 +241,22 @@ External uses ([ADR 0038](../../docs/adr/0038-externals-at-up-and-down.md) Decis
   defines the type.
 - `MigrationSource.externals` and `down.externals` are what the up and down SQL rely on.
 
+Data statements ([ADR 0046](../../docs/adr/0046-data-statements-in-migrations.md) Decision 1.4):
+
+- `toDatabaseSchema(ast, side, { onDataStatement })`: a dialect that parses data statements calls
+  it once per data statement, in order, with a `DataStatementUse`. The result and the diagnostics
+  do not depend on it; core only defines the types. No other `Dialect` member is added.
+- `document`, `statement` locate it as in `ExternalUse`. `kind` is `insert`, `update`, `delete`,
+  `truncate`, `query` or `lock`; `target` is the written table, absent for `query` and `lock`.
+- `overwrites`: the target's columns whose existing values the statement may replace
+  (`UPDATE` and `ON CONFLICT DO UPDATE` `SET` columns); `"every column"` for a replacing write or
+  one that does not resolve; `[]` otherwise.
+- `reads` and `writes` are a `DataStatementSet`: `"every table"` when a name does not resolve,
+  else `{ tables, columns }`. `writes.tables` includes deleted and truncated tables; a view read
+  is listed with the tables its query reads, recursively.
+- `print` is the dialect codec's encoding of the parsed statement; core hashes it and never parses
+  it. `condition` is the encoding of its `WHERE`, absent without one, for question wording only.
+
 `decodeDatabaseSchema(unknown)` validates JSON-restored/external model shapes and
 serializable semantic values with path-based SchemaModelError failures. Model
 validation is separate from duplicate-identity checking in the diff. Lock versions,

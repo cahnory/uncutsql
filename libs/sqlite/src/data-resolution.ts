@@ -1,3 +1,4 @@
+import type { TableIdentity } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
 import type { CreateView } from "./codecs/create-view.ts";
@@ -43,7 +44,25 @@ interface ResolutionFailure {
   readonly relation?: { readonly name: string; readonly schema?: string };
 }
 
+/** What a data statement reads and writes, from the relations the resolver found. */
+export interface Access {
+  /** A read the resolver cannot enumerate, such as a table-valued function. */
+  readonly opaque: boolean;
+  readonly readColumns: readonly { readonly column: string; readonly table: TableIdentity }[];
+  readonly readTables: readonly TableIdentity[];
+  /** The written table; absent for SELECT. */
+  readonly write?: {
+    /** The columns assigned or inserted, folded. */
+    readonly columns: readonly string[];
+    readonly overwrites: "every column" | readonly string[];
+    readonly target: TableIdentity;
+    /** The target is a view, whose triggers write elsewhere. */
+    readonly view: boolean;
+  };
+}
+
 export interface Resolution {
+  readonly access: Access;
   readonly failures: readonly ResolutionFailure[];
   /** Every declared or missing relation that the statement names, view bodies included. */
   readonly relations: readonly { readonly name: string; readonly schema?: string }[];
@@ -56,6 +75,8 @@ interface Source {
   readonly columns: Columns;
   /** The name that qualifies its columns: the alias, otherwise the table's. */
   readonly name?: string;
+  /** `excluded`, the row proposed for insertion: not a read of the table. */
+  readonly proposed?: true;
   readonly rowid: boolean;
   /** Absent for an aliased source, which only its alias qualifies. */
   readonly schema?: string;
@@ -118,6 +139,29 @@ const columnName = (column: Extract<ResultColumn, { _tag: "ExpressionColumn" }>)
 const resolver = (catalog: Catalog) => {
   const failures: ResolutionFailure[] = [];
   const relations: { name: string; schema?: string }[] = [];
+  const readTables = new Map<string, TableIdentity>();
+  const readColumns = new Map<string, { column: string; table: TableIdentity }>();
+  let opaque = false;
+  let write: Access["write"];
+
+  const identityOf = (table: {
+    readonly name: string;
+    readonly schema?: string;
+  }): TableIdentity => ({
+    catalog: table.schema ?? "main",
+    name: table.name,
+  });
+  const readTable = (table: { readonly name: string; readonly schema?: string }) => {
+    const identity = identityOf(table);
+    readTables.set(`${identity.catalog}.${identity.name}`, identity);
+  };
+  const readColumn = (source: Source, column: string) => {
+    if (source.table === undefined || source.proposed) {
+      return;
+    }
+    const table = identityOf(source.table);
+    readColumns.set(`${table.catalog}.${table.name}.${column}`, { column, table });
+  };
 
   const fail = (failure: ResolutionFailure) => {
     if (!failures.some((item) => item.message === failure.message)) {
@@ -142,7 +186,11 @@ const resolver = (catalog: Catalog) => {
     for (let current = scope; current !== undefined; current = current.parent) {
       if (table === undefined) {
         nearest = nearest.length ? nearest : current.sources;
-        if (current.sources.some((source) => has(source, name)) || current.aliases.has(name)) {
+        const hit = current.sources.filter((source) => has(source, name));
+        if (hit.length || current.aliases.has(name)) {
+          for (const source of hit) {
+            readColumn(source, name);
+          }
           return;
         }
         continue;
@@ -153,6 +201,9 @@ const resolver = (catalog: Catalog) => {
       if (named.length) {
         if (!named.some((source) => has(source, name))) {
           noColumn(env, parts, named.length === 1 ? named[0] : undefined);
+        }
+        for (const source of named.filter((item) => has(item, name))) {
+          readColumn(source, name);
         }
         return;
       }
@@ -174,7 +225,8 @@ const resolver = (catalog: Catalog) => {
     name: string,
     schema: string | undefined,
     env: Environment,
-  ): { readonly schema?: string; readonly source: Source } | undefined => {
+    reads = true,
+  ): { readonly schema?: string; readonly source: Source; readonly view: boolean } | undefined => {
     const folded = foldIdentifier(name);
     const scope = schema === undefined ? env.home : foldIdentifier(schema);
     const requested = { name: folded, ...(scope === undefined ? {} : { schema: scope }) };
@@ -189,6 +241,9 @@ const resolver = (catalog: Catalog) => {
       return undefined;
     }
     const own = found.schema === undefined ? {} : { schema: found.schema };
+    if (reads) {
+      readTable({ name: folded, ...own });
+    }
     return {
       ...own,
       source:
@@ -207,6 +262,7 @@ const resolver = (catalog: Catalog) => {
               table: { name: folded, ...own },
               ...own,
             },
+      view: found.kind === "view",
     };
   };
 
@@ -291,6 +347,11 @@ const resolver = (catalog: Catalog) => {
           if (![sources, joined].every((side) => side.some((source) => has(source, folded)))) {
             noColumn(env, [name]);
           }
+          for (const source of [...sources, ...joined]) {
+            if (has(source, folded)) {
+              readColumn(source, folded);
+            }
+          }
         }
       }
       sources.push(...joined);
@@ -319,6 +380,8 @@ const resolver = (catalog: Catalog) => {
     const folded = foldIdentifier(name);
     if (item.arguments !== undefined) {
       deferred.push(item.arguments);
+      // Its rows are not those of a declared relation: it may read any table.
+      opaque = true;
       // Other table-valued functions are not relations of the structure: their columns are
       // not known.
       const columns =
@@ -385,6 +448,11 @@ const resolver = (catalog: Catalog) => {
     const unaliased: Scope = { aliases: new Set(), parent: outer, sources };
     const columns = value.columns.map((item): Columns => {
       if (item._tag === "StarColumn") {
+        for (const source of sources) {
+          for (const name of source.columns ?? []) {
+            readColumn(source, name);
+          }
+        }
         return concat(sources.map((source) => source.columns));
       }
       if (item._tag === "TableStarColumn") {
@@ -397,6 +465,11 @@ const resolver = (catalog: Catalog) => {
             relation: { name: table },
           });
           return undefined;
+        }
+        for (const source of found) {
+          for (const name of source.columns ?? []) {
+            readColumn(source, name);
+          }
         }
         return concat(found.map((source) => source.columns));
       }
@@ -464,7 +537,14 @@ const resolver = (catalog: Catalog) => {
       query(value.query, undefined, env);
       return;
     }
-    const target = named(value.name, value.schema, env)?.source;
+    const resolved = named(value.name, value.schema, env, false);
+    const target = resolved?.source;
+    const schemaName =
+      resolved?.schema ?? (value.schema === undefined ? undefined : foldIdentifier(value.schema));
+    const identity = identityOf({
+      name: foldIdentifier(value.name),
+      ...(schemaName === undefined ? {} : { schema: schemaName }),
+    });
     const own = target ?? { columns: undefined, name: foldIdentifier(value.name), rowid: false };
     const scopeOf = (sources: readonly Source[]): Scope => ({
       aliases: new Set(),
@@ -479,11 +559,24 @@ const resolver = (catalog: Catalog) => {
         }
       }
     };
+    const assigned = (columns: readonly string[]) => columns.map(foldIdentifier);
+    const all = target?.columns ?? [];
+    const setWrite = (
+      columns: readonly string[],
+      overwrites: "every column" | readonly string[],
+    ) => {
+      write = { columns, overwrites, target: identity, view: resolved?.view ?? false };
+    };
     if (value._tag === "Delete") {
+      readTable(identity);
+      setWrite([], []);
       walk(value.where, scopeOf([own]), env);
       return;
     }
     if (value._tag === "Update") {
+      readTable(identity);
+      const columns = assigned(value.assignments.map((item) => item.column));
+      setWrite(columns, columns);
       check(value.assignments.map((item) => item.column));
       const deferred: unknown[] = [];
       const joined = value.from === undefined ? [] : from(value.from, undefined, env, deferred);
@@ -495,10 +588,16 @@ const resolver = (catalog: Catalog) => {
       return;
     }
     check(value.columns ?? []);
+    const updated: string[] = [];
+    const replacing = value.or === "REPLACE";
     if (value.query !== undefined) {
       query(value.query, undefined, env);
     }
     for (const { action, target: conflict } of value.upsert ?? []) {
+      readTable(identity);
+      if (action._tag === "DoUpdate") {
+        updated.push(...assigned(action.assignments.map((item) => item.column)));
+      }
       if (conflict !== undefined) {
         check(conflict.columns.map((item) => item.column));
         walk(conflict.where, scopeOf([own]), env);
@@ -506,7 +605,7 @@ const resolver = (catalog: Catalog) => {
       if (action._tag === "DoUpdate") {
         check(action.assignments.map((item) => item.column));
         // `excluded` is the row proposed for insertion, with the target's columns.
-        const excluded: Source = { ...own, name: "excluded" };
+        const excluded: Source = { ...own, name: "excluded", proposed: true };
         walk(
           [action.assignments.map((item) => item.value), action.where],
           scopeOf([own, excluded]),
@@ -514,9 +613,21 @@ const resolver = (catalog: Catalog) => {
         );
       }
     }
+    const inserted = value.columns === undefined ? all : assigned(value.columns);
+    setWrite(
+      replacing ? all : [...new Set([...inserted, ...updated])],
+      replacing ? "every column" : [...new Set(updated)],
+    );
   };
 
-  return { failures, relations, statement };
+  const access = (): Access => ({
+    opaque,
+    readColumns: [...readColumns.values()],
+    readTables: [...readTables.values()],
+    ...(write === undefined ? {} : { write }),
+  });
+
+  return { access, failures, relations, statement };
 };
 
 /** Resolves every name of a data statement. */
@@ -524,7 +635,7 @@ export const resolveDataStatement = (
   statement: DataStatement<Expression>,
   catalog: Catalog,
 ): Resolution => {
-  const { failures, relations, statement: resolve } = resolver(catalog);
+  const { access, failures, relations, statement: resolve } = resolver(catalog);
   resolve(statement);
-  return { failures, relations };
+  return { access: access(), failures, relations };
 };

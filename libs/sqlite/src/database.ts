@@ -17,8 +17,11 @@ import type {
   DatabaseTable,
   DatabaseTrigger,
   DatabaseView,
+  DataStatementSet,
+  DataStatementUse,
   DiffDiagnostic,
   SchemaValue,
+  TableIdentity,
 } from "@uncutsql/core";
 
 import { refusedAddColumn } from "./add-column.ts";
@@ -33,6 +36,7 @@ import type { TableDefinition } from "./codecs/table-definition.ts";
 import type { TableOption } from "./codecs/table-options.ts";
 import type { CreateTable, CreateTableStatement } from "./create-table.ts";
 import { resolveDataStatement } from "./data-resolution.ts";
+import type { Access } from "./data-resolution.ts";
 import type { Catalog, Relation } from "./data-resolution.ts";
 import { statementLocation } from "./documents.ts";
 import { grammar as defaultGrammar } from "./grammar.ts";
@@ -109,10 +113,15 @@ export interface SqliteModel<Option extends string = TableOption> {
   readonly fromDatabaseSchema: (
     database: DatabaseSchema,
   ) => Effect.Effect<SqliteModelObject<Option>[], SchemaDiffError | EncodeError>;
-  /** Resolves identifiers, placement and vendor options; core receives normalized keys. */
+  /**
+   * Resolves identifiers, placement and vendor options; core receives normalized keys.
+   * `options.onDataStatement` is told each data statement after it resolves (ADR 0046
+   * Decision 1.4); the result and the diagnostics do not depend on it.
+   */
   readonly toDatabaseSchema: (
     statements: readonly SqliteModelStatement<Option>[],
     side?: DiffDiagnostic["side"],
+    options?: { readonly onDataStatement?: (use: DataStatementUse) => void },
   ) => Effect.Effect<DatabaseSchema, SchemaDiffError | EncodeError>;
 }
 
@@ -216,6 +225,56 @@ const replace = <Value>(map: Map<string, Value>, entries: ReadonlyMap<string, Va
   for (const [name, value] of entries) {
     map.set(name, value);
   }
+};
+
+/** What a data statement reads, writes and overwrites, before it is printed and located. */
+interface DataStatementFacts {
+  readonly kind: DataStatementUse["kind"];
+  readonly overwrites: DataStatementUse["overwrites"];
+  readonly reads: DataStatementSet;
+  readonly statement: DataStatement;
+  readonly target?: TableIdentity;
+  readonly writes: DataStatementSet;
+}
+
+const dataKinds = {
+  Delete: "delete",
+  Insert: "insert",
+  Select: "query",
+  Update: "update",
+} as const;
+
+/**
+ * ADR 0046 Decision 1.4. A name that does not resolve, a read the resolver cannot enumerate and
+ * a write to a view (whose triggers write elsewhere) count as every table.
+ */
+const dataStatementFacts = (
+  statement: DataStatement,
+  access: Access,
+  failed: boolean,
+): DataStatementFacts => {
+  const { write } = access;
+  const unknown = failed || write?.view === true;
+  const base = { kind: dataKinds[statement._tag], statement };
+  const written = write === undefined ? [] : [write.target];
+  return {
+    ...base,
+    overwrites: unknown && write !== undefined ? "every column" : (write?.overwrites ?? []),
+    reads:
+      failed || access.opaque
+        ? "every table"
+        : { columns: access.readColumns, tables: access.readTables },
+    ...(write === undefined ? {} : { target: write.target }),
+    writes: unknown
+      ? "every table"
+      : {
+          columns:
+            write === undefined
+              ? []
+              : write.columns.map((column) => ({ column, table: write.target })),
+          tables: written,
+        },
+  };
 };
 
 /** An object that a failed statement names; without a schema it stands for any schema. */
@@ -1155,8 +1214,11 @@ const structureBuilder = (
   };
 
   /** A data statement changes nothing: its names must resolve in the structure. */
+  let lastUse: DataStatementFacts | undefined;
+
   const resolve = (statement: DataStatement): readonly DiffDiagnostic[] => {
-    const { failures, relations: read } = resolveDataStatement(statement, catalog);
+    const { access, failures, relations: read } = resolveDataStatement(statement, catalog);
+    lastUse = dataStatementFacts(statement, access, failures.length > 0);
     const affected = read.some((item) => isFailed({ kind: "relation", ...item }));
     // A column is reported on the written table; for SELECT, on the first relation read.
     const target: { readonly name: string; readonly schema?: string } =
@@ -1256,7 +1318,14 @@ const structureBuilder = (
   const database = (): DatabaseSchema =>
     triggers.size ? { ...relations(), triggers: triggerModels() } : relations();
 
-  return { apply, database, unresolved };
+  /** What the last data statement read and wrote; consumed by the next call. */
+  const takeDataUse = (): DataStatementFacts | undefined => {
+    const facts = lastUse;
+    lastUse = undefined;
+    return facts;
+  };
+
+  return { apply, database, takeDataUse, unresolved };
 };
 
 /** Where a statement stands against the `BEGIN … COMMIT` envelope of its document. */
@@ -1344,6 +1413,7 @@ const toDatabaseSchemaOf = (
   statements: readonly Statement[],
   side: DiffDiagnostic["side"] = "after",
   rule?: SqliteStatementRule,
+  onDataStatement?: (use: DataStatementUse) => void,
 ): Effect.Effect<DatabaseSchema, SchemaDiffError | EncodeError> =>
   Effect.gen(function* () {
     const structure = structureBuilder(tableOptions, side, rule);
@@ -1355,6 +1425,17 @@ const toDatabaseSchemaOf = (
         ...transactionRules(statement, side, envelopes.get(index)),
         ...(yield* structure.apply(statement, index)),
       ];
+      const facts = structure.takeDataUse();
+      if (facts !== undefined && onDataStatement !== undefined) {
+        const { statement: data, ...rest } = facts;
+        const where = "where" in data ? data.where : undefined;
+        onDataStatement({
+          ...rest,
+          ...statementLocation(statements, index),
+          print: yield* codecs.dataStatement(data),
+          ...(where === undefined ? {} : { condition: yield* codecs.expression.encode(where) }),
+        });
+      }
       for (const diagnostic of found) {
         diagnostics.push({ ...diagnostic, ...statementLocation(statements, index) });
       }
@@ -1610,8 +1691,15 @@ export function sqliteModel(
   const codecs = codecsOf(grammar);
   const model: SqliteModel<string> = {
     fromDatabaseSchema: (database) => fromDatabaseSchemaOf(codecs, tableOptions, database),
-    toDatabaseSchema: (statements, side) =>
-      toDatabaseSchemaOf(codecs, tableOptions, statements as readonly Statement[], side, rule),
+    toDatabaseSchema: (statements, side, options) =>
+      toDatabaseSchemaOf(
+        codecs,
+        tableOptions,
+        statements as readonly Statement[],
+        side,
+        rule,
+        options?.onDataStatement,
+      ),
   };
   return model;
 }
