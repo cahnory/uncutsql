@@ -549,9 +549,11 @@ reads only these values.
     `typeChange.conversionKind` states, so adding or removing a cast makes it authored.
   - The fallback `Case`'s test is only checked to read the converted column alone.
   - `Opaque` is authored, an unmodeled default included.
-- `superficiallyEqual` is structural equality ignoring location and assignment order. `reads`,
-  `rows.sources` and `sideWrites` compare in order, so a dialect must not order them by the
-  statement's column list.
+- `superficiallyEqual` is structural equality ignoring location and assignment order. It is false
+  when either flow holds an unmodeled part (an `Opaque` value anywhere in its assignments, an
+  `OpaqueCondition`, an `Opaque` or opaque-filtered row shape, or `every table` reads or side
+  writes), even against itself. `reads`, `rows.sources` and `sideWrites` compare in order, so a
+  dialect must not order them by the statement's column list.
 - `overlappingWrites`: same target with intersecting columns, a `delete` or `truncate`, a side
   write on a table the other writes, or a write to `every table` (or to no known target).
 - `flowDiagnostic` builds the `DiffDiagnostic` of a finding at a flow's statement.

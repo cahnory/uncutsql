@@ -186,7 +186,7 @@ Classification looks at meaning, not text or origin. An edited rebuild copy (a f
 - for a type-changed column, unless it is answered `migrate`: the diff's conversion, that is a `Convert` of that column with the pair's display types (or ADR 0042's fallback `Case` around it when the answer is a fallback), or identity when the dialect classifies the pair lossless or not a conversion;
 - for a new column, its default.
 
-Everything else is authored. `superficiallyEqual(a, b)` is structural equality after sorting assignments by column. `overlappingWrites(a, b)` holds when both write the same target and their assigned columns intersect, or either is a `delete` or `truncate`, or either writes `every table`. Findings are `DiffDiagnostic`s located at the statement, built by one core helper.
+Everything else is authored. `superficiallyEqual(a, b)` is structural equality after sorting assignments by column, and is false whenever either flow holds an unmodeled part (an `Opaque` value anywhere in its assignments, an `OpaqueCondition`, an `Opaque` or opaque-filtered row shape, or `every table` reads or side writes): an equivalence that cannot be proven is a difference (Decision 6). `overlappingWrites(a, b)` holds when both write the same target and their assigned columns intersect, or either is a `delete` or `truncate`, or either writes `every table`. Findings are `DiffDiagnostic`s located at the statement, built by one core helper.
 
 **Expected conversion kind (decided 2026-12-07, maintainer, option 1).**
 

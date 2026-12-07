@@ -313,6 +313,49 @@ test("superficial equality ignores location and assignment order only", () => {
   const reordered = { ...data, assignments: data.assignments.toReversed(), statement: 7 };
   assert.ok(superficiallyEqual(data, reordered));
   assert.ok(!superficiallyEqual(data, copy({ age: column("age") })));
+  assert.ok(superficiallyEqual(data, data));
+});
+
+test("superficial equality is false for flows holding an unmodeled part", () => {
+  const opaque = (reads: string): ValueExpression => ({
+    _tag: "Opaque",
+    reads: [{ column: reads, table: users }],
+  });
+  const opaqueCondition = {
+    _tag: "OpaqueCondition",
+    reads: [{ column: "age", table: users }],
+  } as const;
+  const unmodeled: Record<string, DataFlow> = {
+    "a Filtered row shape with an opaque condition": copy(
+      {},
+      { rows: { shape: { _tag: "Filtered", condition: opaqueCondition }, sources: [users] } },
+    ),
+    "an opaque Case branch condition": copy({ age: fallback(zero) }),
+    "an Opaque inside Call": copy({
+      age: {
+        _tag: "Call",
+        args: [opaque("age")],
+        function: "lower",
+        mayError: false,
+        volatile: false,
+      },
+    }),
+    "an Opaque inside Convert": copy({ age: convert(opaque("age")) }),
+    "an Opaque row shape": copy({}, { rows: { shape: { _tag: "Opaque" }, sources: [users] } }),
+    "every table read": copy({}, { reads: "every table" }),
+    "every table side write": copy({}, { sideWrites: "every table" }),
+  };
+  for (const [name, data] of Object.entries(unmodeled)) {
+    assert.ok(!superficiallyEqual(data, data), `${name} is not equal to itself`);
+  }
+  assert.ok(
+    !superficiallyEqual(copy({ age: opaque("age") }), copy({ age: opaque("age") })),
+    "two Opaque values with the same reads are not equal",
+  );
+  assert.ok(
+    !superficiallyEqual(copy({ age: opaque("age") }), copy({ age: opaque("name") })),
+    "Opaque values with different reads are not equal",
+  );
 });
 
 test("writes overlap on the same target and columns", () => {

@@ -410,6 +410,9 @@ export const columnsRead = (value: ValueExpression): readonly ColumnRef[] => {
   }
 };
 
+const conditionHasOpaque = (condition: Condition): boolean =>
+  conditionValues(condition).some(hasOpaque);
+
 const hasOpaque = (value: ValueExpression): boolean => {
   switch (value._tag) {
     case "Opaque": {
@@ -424,7 +427,7 @@ const hasOpaque = (value: ValueExpression): boolean => {
     case "Case": {
       return (
         value.branches.some(
-          (branch) => conditionValues(branch.when).some(hasOpaque) || hasOpaque(branch.then),
+          (branch) => conditionHasOpaque(branch.when) || hasOpaque(branch.then),
         ) || hasOpaque(value.else)
       );
     }
@@ -685,15 +688,27 @@ export const firedSideWrites = (
   return uniqueSorted(found, tableKey);
 };
 
+/** Whether a flow holds a part that is not modeled, so it cannot be proven equal to anything. */
+const hasUnmodeled = (flow: DataFlow): boolean =>
+  flow.reads === "every table" ||
+  flow.sideWrites === "every table" ||
+  flow.rows.shape._tag === "Opaque" ||
+  (flow.rows.shape._tag === "Filtered" && conditionHasOpaque(flow.rows.shape.condition)) ||
+  flow.assignments.some(({ value }) => hasOpaque(value));
+
 const comparable = ({ document: _document, statement: _statement, ...flow }: DataFlow) =>
   ({
     ...flow,
     assignments: flow.assignments.toSorted((a, b) => (a.column < b.column ? -1 : 1)),
   }) as unknown as SchemaValue;
 
-/** Structural equality of two data flows, whatever their location and assignment order. */
+/**
+ * Structural equality of two data flows, whatever their location and assignment order. False
+ * whenever either flow holds an unmodeled part, even when they are the same object: an
+ * equivalence that cannot be proven is a difference (ADR 0048, Decision 6).
+ */
 export const superficiallyEqual = (a: DataFlow, b: DataFlow): boolean =>
-  schemaValueEqual(comparable(a), comparable(b));
+  !hasUnmodeled(a) && !hasUnmodeled(b) && schemaValueEqual(comparable(a), comparable(b));
 
 const writesEveryTable = (flow: DataFlow) =>
   flow.sideWrites === "every table" || (flow.write !== "none" && !flow.target);
