@@ -93,6 +93,21 @@ age     ← Convert(users.age, text → integer, sqlite)  may not fit: 'abc' →
 
 Reason: Decision 4 composes ADD, RENAME, DROP, rebuild copies and `USING` statement by statement; carrying them as steps keeps core free of SQL.
 
+**Generated columns (decided 2026-12-07).** A generated column holds no data of its own: it is a computation. The structural loss check never requires an answer or a read for it — not when it disappears with its table, not when it is rebuilt, not when it is dropped by hand. In PostgreSQL, `SET EXPRESSION` (including the phase 6a generation release) is a recomputation, not `Opaque`. Option B (a generated column passes only when its sources pass) was rejected: the loss of a source is already checked on the source itself, and SQL does not let a generated column reference a dropped source, so B's condition would always hold.
+
+- `TableCreated.columns[]` entries and `ColumnAdded` gain `generated?: { reads: readonly string[] }`, present for a generated column (stored or virtual).
+  - `reads` lists the columns of the same table its expression reads, named as at the statement, sorted, deduplicated, without itself.
+  - Its `content` stays `Opaque { reads }`.
+- New step `ColumnRecomputed { table; column; reads }`. A generated column gets a new expression without stored data being destroyed: PostgreSQL `ALTER COLUMN … SET EXPRESSION AS (…)`, including the phase 6a release `SET EXPRESSION AS (NULL::type)`, whose `reads` is empty. It replaces `Opaque` for `SET EXPRESSION`.
+- New step `ColumnMaterialized { table; column }`. PostgreSQL `ALTER COLUMN … DROP EXPRESSION`: the column stops being generated and keeps its current values as its own data. It is needed so that a later drop of that column is checked.
+- Core's `generatedColumns(flows)` folds structure steps into the generated columns and their reads:
+  - it follows `TableRenamed`, `ColumnRenamed` (the column and the names in reads, as both engines rewrite generated expressions), `ColumnDropped`, `TableDropped`, `ColumnRecomputed` and `ColumnMaterialized`;
+  - `TableCreated` and `ColumnAdded` replace any entry of the same name;
+  - an `Opaque` step leaves the entries as they are.
+- SQLite takes the reads from the helper that `inDependencyOrder` (libs/sqlite/src/phases.ts) already uses. PostgreSQL takes them from the code behind `generatedReaders` (libs/postgresql/src/migration/type-change.ts).
+
+Reason: core reads no SQL and its model has no dialect-neutral generated marker. The flows already carry the replay's knowledge, and one fold serves both the check and the question.
+
 ## Decision 3 — Core and dialects
 
 | Core                                        | Dialect                                                                          |

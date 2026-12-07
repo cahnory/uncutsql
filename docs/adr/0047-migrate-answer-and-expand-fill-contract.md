@@ -112,6 +112,26 @@ This is a **presence** check. It cannot prove the data was carried (`last_name =
 (4) An unmodeled structural statement (an `Opaque` step) is refused, naming the statement.
 (5) A dialect without `toDataFlow` reports no step, so the check refuses every `migrate` answer, which `generate` already refuses there.
 
+**Generated columns (decided 2026-12-07, maintainer, option A2).** A generated column holds no data of its own: it is a computation. The structural loss check never requires an answer or a read for it — not when it disappears with its table, not when it is rebuilt, not when it is dropped by hand. In PostgreSQL, `SET EXPRESSION` (including the phase 6a generation release) is a recomputation, not `Opaque`. Option B (a generated column passes only when its sources pass) was rejected: the loss of a source is already checked on the source itself, and SQL does not let a generated column reference a dropped source, so B's condition would always hold.
+
+**Implementation (planner, 2026-12-07).**
+
+(6) Core knows which columns are generated only from flows. The ADR 0048 vocabulary is amended for this.
+
+- The check folds the structure steps of the files before the checked file with core's `generatedColumns`: the parent chain for up, the parent chain plus up for down. That gives the generated columns of the file's starting schema and what each reads.
+- Inside the file it follows the steps.
+- A destructive step on a generated column needs no answer and no read: one of its table's columns at a `TableDropped`, a `ColumnDropped`, or a `ColumnConverted`.
+- A column that is not known to be generated is checked as data.
+
+(7) A `ColumnConverted` whose types differ only by collation is not destructive.
+
+(8) A `migrate` draft whose fill was not written is refused at finalize by this check.
+
+(9) The drop-column question names the generated columns of the parent that read the dropped column, for example `Drop column "first" in public.person? Generated column "full" reads it.`, or `Generated columns "a", "b" read it.` when several do.
+
+- generate computes it with the same fold over the parent chain's flows, and only when the diff removes a column and the dialect has `toDataFlow`.
+- Information only: the same questions, ids, answers and check. Generated columns keep their own drop questions.
+
 ## Decision 6 — Down
 
 Down mirrors up: its own questions (a column added in up is a possible loss in down), and its own expand, fill and contract when one is answered `migrate`. Its answers go on the down file's decisions line ([ADR 0045 Decision 3.5](0045-migration-drafts-and-finalize.md#decision-3--drafts-are-ordinary-files)). Down never "restores" values from up.
