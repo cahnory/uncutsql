@@ -189,7 +189,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] `check` and the editor analyze a `.down.sql` file against the schema after its up (`NNNNNN.up.sql` or `draft.up.sql`), with completion; baseline downs and unavailable records are skipped ([ADR 0046 Decision 6](../adr/0046-data-statements-in-migrations.md#decision-6--down-analysis)).
 - [x] Amend [ADR 0041, Standalone down files](../adr/0041-up-down-migration-files.md#standalone-down-files).
 
-  `check` ([maintainer notes](../../libs/cli/DEVELOPMENT.md#down-analysis)) and the editor ([maintainer notes](../../apps/vscode/DEVELOPMENT.md#down-files)) analyze downs.
+  Maintainer notes: [`check`](../../libs/cli/DEVELOPMENT.md#down-analysis), [editor](../../apps/vscode/DEVELOPMENT.md#down-files).
 
 **Acceptance:** `pnpm verify` and the extension-host test pass. Tests: a down that references a column added by its up has no diagnostic; a down that references an undeclared column has one; a draft down is analyzed against the draft up; a down whose up does not replay keeps the skip message with the reason.
 
