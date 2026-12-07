@@ -49,7 +49,7 @@ Terms:
 | DMG-04 | CLI                        | DMG-02, DMG-03         | Disjoint-tables path for rebase and stale drafts  | Medium          | ✅ Done        |
 | DMG-05 | Core / CLI / dialects      | DMG-02, DMG-03         | Statement keys and author-loss questions          | High            | 🟨 In progress |
 | DMG-06 | CLI / VS Code              | DMG-02                 | Down analysis                                     | Medium          | ✅ Done        |
-| DMG-07 | Drivers / CLI              | DMG-03                 | Data in `compact` and `adopt`                     | Medium          | ⬜ To do       |
+| DMG-07 | Drivers / CLI              | DMG-03                 | Data in `compact` and `adopt`                     | Medium          | 🟨 In progress |
 | DMG-08 | All                        | DMG-04 … DMG-07        | Phase A documentation and release                 | Low             | ⬜ To do       |
 | DMG-09 | Core / CLI                 | DMG-05                 | "Migrate" answer and structural loss check        | Medium          | ⬜ To do       |
 | DMG-10 | PostgreSQL                 | DMG-09                 | PostgreSQL expand, fill, contract                 | High            | ⬜ To do       |
@@ -201,7 +201,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 - [ ] PostgreSQL `compact` writes the rows its replay leaves; settle the row form, literal fidelity, generated and identity columns, foreign-key order and trigger suppression with native probes, as an amendment to [ADR 0033 Decision 2](../adr/0033-postgresql-compact.md#decision-2--data).
       Probes done (DMG-07-1); the [amendment](../adr/0033-postgresql-compact.md#proposed-amendment-2026-12-07-data-migrations-dmg-07) is proposed and awaits the maintainer.
-- [ ] `adopt` requires `--confirm-data` when the adopted range holds data statements, listing those migrations.
+- [x] `adopt` requires `--confirm-data` when the adopted range holds data statements, listing those migrations. Done in DMG-07-2 ([DEVELOPMENT](../../libs/cli/DEVELOPMENT.md)). Tested through the SQLite CLI only; no PostgreSQL CLI adopt test yet.
 
 **Acceptance:** `pnpm verify` passes. Native tests: a PostgreSQL history with seed rows compacts, and a database from the baseline equals one from the full history, rows included; SQLite's existing behavior is covered for the same history; `adopt` refuses without the flag and adopts with it.
 

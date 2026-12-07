@@ -343,6 +343,11 @@ live database. A match records the prefix in one transaction. A mismatch leaves
 the database untouched. Verification covers schema structure. For migrations
 with data changes, confirm separately that the existing rows reflect those changes.
 
+Data statements (ADR 0046 Decision 7.3): without `--confirm-data`, `adopt` loads the configured
+dialect (so a project without one fails here), replays the range with `collectDataUses` and refuses
+when a migration holds an `insert`, `update`, `delete` or `truncate` use, generated ones included.
+With the flag it skips the dialect and the replay (`dataDialect` is undefined in `adoptGenerated`).
+
 Run `uncutsql apply app.sqlite migrations` to apply later migrations.
 
 `adopt` and `compact` pass the driver a `ReplayOptions`: `externals` from the lock's database,

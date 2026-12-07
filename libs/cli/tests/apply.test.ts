@@ -203,3 +203,60 @@ test("sqlite: a draft.decisions.json alone does not block apply", withSqliteDriv
     rmSync(cwd, { force: true, recursive: true });
   }
 });
+
+test(
+  "sqlite: adopt refuses a range holding data statements until --confirm-data",
+  withSqliteDriver,
+  () => {
+    const cwd = mkdtempSync(join(tmpdir(), "uncutsql-adopt-data-"));
+    try {
+      const run = (...args: string[]) =>
+        spawnSync(process.execPath, [cli, ...args], { cwd, encoding: "utf8" });
+      const path = (file: string) => join(cwd, file);
+      const existing = (name: string, sql: string) => {
+        const db = new DatabaseSync(path(name));
+        try {
+          db.exec(sql);
+        } finally {
+          db.close();
+        }
+      };
+      writeFileSync(
+        path("uncutsql.config.json"),
+        JSON.stringify({ dialect: sqliteDialect, driver: sqliteDriver, schema: "schema.sql" }),
+      );
+      writeFileSync(path("schema.sql"), "CREATE TABLE a (id integer);");
+      let result = run("generate");
+      assert.equal(result.status, 0, result.stderr);
+      writeFileSync(
+        path("schema.sql"),
+        "CREATE TABLE a (id integer);\nCREATE TABLE b (id integer);",
+      );
+      result = run("generate", "--draft");
+      assert.equal(result.status, 0, result.stderr);
+      const draft = path("migrations/draft.up.sql");
+      writeFileSync(
+        draft,
+        readFileSync(draft, "utf8").replace("COMMIT;", "INSERT INTO a (id) VALUES (1);\nCOMMIT;"),
+      );
+      result = run("finalize");
+      assert.equal(result.status, 0, result.stderr);
+
+      existing("one.sqlite", "CREATE TABLE a (id integer);");
+      existing("two.sqlite", "CREATE TABLE a (id integer);\nCREATE TABLE b (id integer);");
+      // Migration 1 holds no data statement, so adopting it needs no flag.
+      result = run("adopt", "one.sqlite", "1");
+      assert.equal(result.status, 0, result.stderr);
+
+      result = run("adopt", "two.sqlite", "2");
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /Migrations hold data statements: 000002\.up\.sql\./);
+      assert.match(result.stderr, /replays against empty tables/);
+      assert.match(result.stderr, /--confirm-data/);
+      result = run("adopt", "two.sqlite", "2", "--confirm-data");
+      assert.equal(result.status, 0, result.stderr);
+    } finally {
+      rmSync(cwd, { force: true, recursive: true });
+    }
+  },
+);

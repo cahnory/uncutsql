@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 import { Effect, Result } from "effect";
 
@@ -24,6 +24,7 @@ import {
   verifySchema,
 } from "./chain.ts";
 import type { ReplayFile } from "./chain.ts";
+import { collectDataUses, holdsDataStatements } from "./data-tables.ts";
 import { checkMigrationFiles, readMigrationLock, withMigrationDirectoryLock } from "./generate.ts";
 import type { SchemaLock } from "./lock.ts";
 import { pairNames } from "./migration-pair.ts";
@@ -378,12 +379,17 @@ export const applyGenerated = <
     return { ...result, ...(first?.baselineCheckpoint && { baselineId: first.id }) };
   });
 
+/**
+ * `dataDialect` checks the adopted range for data statements (ADR 0046 Decision 7.3) and refuses
+ * when there are any. Absent under `--confirm-data`, which skips the check.
+ */
 export const adoptGenerated = (
   executor: MigrationExecutor,
   target: string,
   directory: string,
   id: number,
   replayDatabase?: string,
+  dataDialect?: Dialect<unknown, unknown>,
 ) =>
   withMigrationDirectoryLock(
     directory,
@@ -402,9 +408,25 @@ export const adoptGenerated = (
       }
       yield* checkMigrationFiles(directory, lock);
       const files = yield* loadRange(directory, lock, { id: 0, sha256: null }, "up");
+      const adopted = files.filter((file) => file.id <= id);
+      if (dataDialect !== undefined) {
+        const replayFiles = adopted.map((file) => replayFile(directory, file));
+        const { uses } = yield* collectDataUses(dataDialect, replayFiles, lock.database.externals);
+        const holding = replayFiles.filter((file) =>
+          holdsDataStatements(uses.filter((use) => use.path === file.path)),
+        );
+        if (holding.length) {
+          const names = holding.map((file) => basename(file.path)).join(", ");
+          return yield* Effect.fail(
+            new ApplicationError({
+              message: `Migrations hold data statements: ${names}. adopt replays against empty tables and cannot prove the database already holds their data effects. If it does, confirm with --confirm-data.`,
+            }),
+          );
+        }
+      }
       yield* executor.adopt(
         target,
-        files.filter((file) => file.id <= id),
+        adopted,
         (actual, expected) => verifySchema(actual, expected, `schema at migration ${id}`),
         id === lock.lastMigrationId ? lock.database : undefined,
         replayOptions(lock, replayDatabase),

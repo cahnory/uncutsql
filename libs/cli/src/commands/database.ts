@@ -104,11 +104,32 @@ export const down = Command.make("down", executionInputs, execute("down")).pipe(
 
 export const adopt = Command.make(
   "adopt",
-  { databaseTarget, migrationNumber, outputDirectory, replayDatabase },
-  ({ databaseTarget, migrationNumber, outputDirectory, replayDatabase }) =>
+  {
+    confirmData: Flag.Boolean("confirm-data").pipe(
+      Flag.withoutNegation,
+      Flag.withDescription(
+        "Confirm the database already holds the data effects of migrations that hold data statements.",
+      ),
+      Flag.withDefault(false),
+    ),
+    databaseTarget,
+    migrationNumber,
+    outputDirectory,
+    replayDatabase,
+  },
+  ({ confirmData, databaseTarget, migrationNumber, outputDirectory, replayDatabase }) =>
     Effect.gen(function* () {
-      const { directory, driver } = yield* migrationContext(outputDirectory);
-      yield* adoptGenerated(driver, databaseTarget, directory, migrationNumber, replayDatabase);
+      const { config, directory, driver } = yield* migrationContext(outputDirectory);
+      // Without the flag, adopt needs the data statements of the range (ADR 0046 Decision 7.3).
+      const dataDialect = confirmData ? undefined : yield* loadConfiguredDialect(config);
+      yield* adoptGenerated(
+        driver,
+        databaseTarget,
+        directory,
+        migrationNumber,
+        replayDatabase,
+        dataDialect,
+      );
       yield* Console.log(`Initialized database history through migration ${migrationNumber}.`);
     }),
 ).pipe(

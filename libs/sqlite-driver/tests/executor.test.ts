@@ -508,7 +508,11 @@ test("SQLite compaction validates the full prefix before replaying SQL", () => {
   });
 });
 
-test("a fresh database from the SQLite baseline equals one from the full history", async () => {
+/**
+ * A SQLite history whose third migration seeds rows: the fixture of the compaction tests. Returns
+ * the desired schema and the three migrations, the last one holding data statements.
+ */
+const seededHistory = () => {
   const { desired, migrations } = generate([
     "CREATE TABLE a (id integer PRIMARY KEY AUTOINCREMENT, label text);",
     "CREATE TABLE a (id integer PRIMARY KEY AUTOINCREMENT, label text); CREATE INDEX a_label ON a (label);",
@@ -520,6 +524,11 @@ test("a fresh database from the SQLite baseline equals one from the full history
       "BEGIN; INSERT INTO a VALUES (7, 'kept'), (9, 'gone'); DELETE FROM a WHERE id=9; COMMIT;",
     ),
   ];
+  return { desired, seeded };
+};
+
+test("a fresh database from the SQLite baseline equals one from the full history", async () => {
+  const { desired, seeded } = seededHistory();
   const up = compactSqlite(seeded, "__uncutsql_migrations");
   assert.doesNotMatch(up, /uncutsql-down unavailable/);
   const baseline = migrationSource({

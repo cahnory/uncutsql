@@ -83,12 +83,13 @@ const fixture = async () => {
 
 const url = "postgresql://replay@localhost/empty";
 
+// The fixture configures no dialect, so adopt skips the data check with --confirm-data.
 test("adopt passes the lock externals and --replay-database at every N", async () => {
   const f = await fixture();
   try {
-    f.run("adopt", "target", "2", "--replay-database", url);
-    f.run("adopt", "target", "3", `--replay-database=${url}`);
-    f.run("adopt", "target", "2");
+    f.run("adopt", "target", "2", "--replay-database", url, "--confirm-data");
+    f.run("adopt", "target", "3", `--replay-database=${url}`, "--confirm-data");
+    f.run("adopt", "target", "2", "--confirm-data");
     assert.deepEqual(f.calls(), [
       { desired: false, externals, ids: [1, 2], replayDatabase: url },
       { desired: true, externals, ids: [1, 2, 3], replayDatabase: url },
