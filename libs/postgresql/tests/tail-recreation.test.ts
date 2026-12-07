@@ -8,7 +8,7 @@ import { Effect, Result } from "effect";
 import { checkDataFlows, diffStructures, planDatabaseMigration } from "@uncutsql/core";
 
 import { dialect } from "../src/index.ts";
-import { attachments, reverseRetype, tailCases } from "./fixtures/tail-cases.ts";
+import { attachments, authored, reverseRetype, tailCases } from "./fixtures/tail-cases.ts";
 import type { TailCase } from "./fixtures/tail-cases.ts";
 import { downMigration, modelOf, script, upMigration } from "./workflow.ts";
 import type { Resolutions } from "./workflow.ts";
@@ -22,8 +22,10 @@ const downPlan = ({ after, before, resolutions }: Down) => {
   return { down, up };
 };
 
-const downOf = (item: Down) =>
-  Effect.runSync(script(downPlan(item).down, modelOf(item.after), modelOf(item.before)));
+const downOf = (item: Down & Pick<TailCase, "acceptsDrops">) =>
+  Effect.runSync(
+    script(authored(item, downPlan(item).down), modelOf(item.after), modelOf(item.before)),
+  );
 
 const upOf = ({ after, before, resolutions }: Down) =>
   Effect.runSync(
@@ -114,6 +116,33 @@ test("a retype in the middle is filled by the author, the columns after it are c
   );
   assert.match(down, /^-- public\.orders\.__uncutsql_old_total still holds the old values\.$/m);
   assert.doesNotMatch(down, /re-created empty|SET total/);
+});
+
+test("a re-created enum label rebuilds the type instead of adding the value", () => {
+  assert.deepEqual(
+    statements(
+      downOf({
+        after: "CREATE TYPE mood AS ENUM ('ok'); CREATE TABLE people (mood mood);",
+        before: "CREATE TYPE mood AS ENUM ('ok', 'it''s'); CREATE TABLE people (mood mood);",
+        resolutions: { "public.mood.it's": { action: "migrate" } },
+      }),
+    ),
+    [
+      "BEGIN;",
+      "-- Expand",
+      "ALTER TYPE public.mood RENAME TO __uncutsql_old_mood;",
+      "CREATE TYPE public.mood AS ENUM ('ok', 'it''s');",
+      "ALTER TABLE public.people RENAME COLUMN mood TO __uncutsql_old_mood;",
+      "ALTER TABLE public.people ADD COLUMN mood public.mood;",
+      "-- Fill: write the data step here.",
+      "-- public.mood value 'it''s' is re-created empty.",
+      "-- public.people.__uncutsql_old_mood still holds the old values.",
+      "-- Contract",
+      "ALTER TABLE public.people DROP COLUMN __uncutsql_old_mood;",
+      "DROP TYPE public.__uncutsql_old_mood;",
+      "COMMIT;",
+    ],
+  );
 });
 
 test("an identity column in the tail keeps its position and its sequence name", () => {

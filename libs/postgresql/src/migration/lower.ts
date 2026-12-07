@@ -3621,7 +3621,7 @@ export const lowerMigration = (
         : {
             phases: {
               contract: early.length,
-              ...(recreated.length ? { recreated: fillSubjects(recreated, new Map()) } : {}),
+              ...(recreated.length ? { recreated: fillSubjects(recreated, new Map(), true) } : {}),
               subjects: fillSubjects(
                 [
                   ...migrated,

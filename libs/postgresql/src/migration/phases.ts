@@ -401,15 +401,20 @@ export const afterRenames =
     }
   };
 
-/** Where the old values of each migrated subject are during the fill. */
+/**
+ * The names of the subjects of the fill comment. `labels` names enum labels too: a down lists the
+ * ones it re-creates, while up's removed labels have their rows in the re-added columns.
+ */
 export const fillSubjects = (
   migrated: readonly MigratedSubject[],
   tables: ReadonlyMap<string, string>,
+  labels = false,
 ): readonly string[] =>
   migrated.flatMap((subject) => {
-    // The rows holding a removed label are in the re-added columns, listed on their own.
     if ("enum" in subject) {
-      return [];
+      return labels
+        ? [`${text(identityOf(subject.enum))} value '${subject.value.replaceAll("'", "''")}'`]
+        : [];
     }
     const identity = identityOf(subject.table);
     const table = text({

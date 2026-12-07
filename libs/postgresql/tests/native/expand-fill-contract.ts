@@ -10,7 +10,14 @@ import { diffStructures, planDatabaseMigration } from "@uncutsql/core";
 import { dialect } from "../../src/dialect.ts";
 import { enumCases, enumRemoval, expandCases, retype, split } from "../fixtures/expand-cases.ts";
 import type { ExpandCase } from "../fixtures/expand-cases.ts";
-import { attachments, reverseRetype, tailCases } from "../fixtures/tail-cases.ts";
+import {
+  attachments,
+  authored,
+  middleSplit,
+  readdedLabel,
+  reverseRetype,
+  tailCases,
+} from "../fixtures/tail-cases.ts";
 import type { TailCase } from "../fixtures/tail-cases.ts";
 import { downMigration, modelOf, script, upMigration } from "../workflow.ts";
 import { catalogSnapshot } from "./catalog.ts";
@@ -46,7 +53,7 @@ const pair = (item: TailCase) => {
   const fill = (draft: string, text: string) =>
     draft.replace("-- Contract", `${text}\n-- Contract`);
   return {
-    down: fill(Effect.runSync(script(down, target, parent)), item.downFill),
+    down: fill(Effect.runSync(script(authored(item, down), target, parent)), item.downFill),
     up: fill(Effect.runSync(script(up, parent, target)), item.fill),
   };
 };
@@ -109,19 +116,24 @@ const tailTests = (native: Native, server: NativeServer): void => {
     }),
   );
 
-  native("mirrored down keeps the values of a retype in the middle", () =>
-    server.withDatabase(async (client) => {
-      const { down, up } = pair(reverseRetype);
-      await client.query(reverseRetype.before);
-      await client.query(reverseRetype.seed);
-      await client.query(up);
-      await client.query(down);
-      assert.deepEqual((await client.query("SELECT * FROM orders ORDER BY id")).rows, [
-        { id: 1, note: "a", total: "10" },
-        { id: 2, note: "b", total: "20" },
-      ]);
-    }),
-  );
+  for (const [item, table] of [
+    [middleSplit, "users"],
+    [reverseRetype, "orders"],
+    [readdedLabel, "people"],
+  ] as const) {
+    native(`mirrored down gives the values back: ${item.name}`, () =>
+      server.withDatabase(async (client) => {
+        const { down, up } = pair(item);
+        const rows = `SELECT * FROM ${table} ORDER BY id`;
+        await client.query(item.before);
+        await client.query(item.seed);
+        const seeded = (await client.query(rows)).rows;
+        await client.query(up);
+        await client.query(down);
+        assert.deepEqual((await client.query(rows)).rows, seeded);
+      }),
+    );
+  }
 };
 
 export const expandFillContractTests = (native: Native, server: NativeServer): void => {

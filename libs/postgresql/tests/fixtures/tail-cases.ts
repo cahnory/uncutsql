@@ -1,11 +1,16 @@
 // Downs that restore the parent's column order by tail re-creation, shared by the static and native
 // tests (ADR 0047 Decision 6).
+import type { DatabaseMigration } from "@uncutsql/core";
+
+import { moods, remap } from "./expand-cases.ts";
 import type { ExpandCase } from "./expand-cases.ts";
 
 const migrate = { action: "migrate" } as const;
 
 /** `before` is the parent and `after` up's target; `fill` and `downFill` are what the author writes. */
 export interface TailCase extends ExpandCase {
+  /** The author answers `drop` for what up added and removes the guards: down's fill kept it. */
+  readonly acceptsDrops?: true;
   readonly downFill: string;
   /** Up's renames in reverse, which finalize gives the checks of down. */
   readonly downRenames?: readonly {
@@ -66,9 +71,41 @@ export const reverseRetype: TailCase = {
   seed: "INSERT INTO orders VALUES (1, 10, 'a'), (2, 20, 'b');",
 };
 
+/** The down plan as the author leaves it. */
+export const authored = (
+  { acceptsDrops }: Pick<TailCase, "acceptsDrops">,
+  down: DatabaseMigration,
+): DatabaseMigration => (acceptsDrops ? { ...down, dropGuards: [] } : down);
+
+export const middleSplit: TailCase = {
+  acceptsDrops: true,
+  after:
+    "CREATE TABLE users (id integer PRIMARY KEY, note text, first_name text NOT NULL, last_name text);",
+  before: "CREATE TABLE users (id integer PRIMARY KEY, full_name text, note text);",
+  downFill: "UPDATE public.users SET full_name = first_name || ' ' || last_name;",
+  fill: "UPDATE public.users SET first_name = split_part(full_name, ' ', 1), last_name = split_part(full_name, ' ', 2);",
+  name: "a split of a column in the middle",
+  resolutions: { "public.users.full_name": migrate },
+  seed: "INSERT INTO users VALUES (1, 'Ada Lovelace', 'a'), (2, 'Alan Turing', NULL);",
+};
+
+const people = (columns: string) => `CREATE TABLE people (id integer, ${columns});`;
+
+export const readdedLabel: TailCase = {
+  after: `${moods("'ok', 'meh'")} ${people("name text, mood mood NOT NULL DEFAULT 'ok'")}`,
+  before: `${moods("'ok', 'sad', 'meh'")} ${people("mood mood NOT NULL DEFAULT 'ok', name text")}`,
+  downFill: remap("people", "meh", "sad"),
+  fill: remap("people"),
+  name: "a removed enum value brought back by the type rebuild",
+  resolutions: { "public.mood.sad": migrate },
+  seed: "INSERT INTO people VALUES (1, 'sad', 'a'), (2, 'ok', 'b');",
+};
+
 export const tailCases: readonly TailCase[] = [
   attachments,
   reverseRetype,
+  middleSplit,
+  readdedLabel,
   {
     after: `CREATE TABLE u (
       b text CONSTRAINT b_given NOT NULL,
@@ -108,16 +145,5 @@ export const tailCases: readonly TailCase[] = [
     name: "a generated column declared before the column it reads",
     resolutions: { "public.t.gone": migrate },
     seed: "INSERT INTO t (gone, v) VALUES ('x', 'y');",
-  },
-  {
-    after: `CREATE TYPE mood AS ENUM ('ok');
-      CREATE TABLE people (id integer, name text, mood mood NOT NULL DEFAULT 'ok');`,
-    before: `CREATE TYPE mood AS ENUM ('sad', 'ok');
-      CREATE TABLE people (id integer, mood mood NOT NULL DEFAULT 'ok', name text);`,
-    downFill: "UPDATE public.people SET mood = __uncutsql_old_mood::text::public.mood;",
-    fill: "UPDATE public.people SET mood = 'ok';",
-    name: "a removed enum value brought back by the type rebuild",
-    resolutions: { "public.mood.sad": migrate },
-    seed: "INSERT INTO people VALUES (1, 'sad', 'a');",
   },
 ];

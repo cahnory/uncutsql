@@ -1901,8 +1901,9 @@ Tests: `tests/expand-fill-contract.test.ts`, `tests/native/expand-fill-contract.
 ### Down tail re-creation (ADR 0047 Decision 6)
 
 A down (`DatabaseMigration.down`) is laid out in phases when it re-creates something or retypes with
-`migrate`; a re-created enum label rebuilds its type. The fill comment lists `… is re-created empty.`
-before the retyped columns. Instead of `UnsupportedColumnPosition` / `UnsupportedColumnOrder`, every
+`migrate`; a re-created enum label rebuilds its type, never `ADD VALUE`. The fill comment lists
+`… is re-created empty.` (a label as `public.mood value 'sad'`) before the retyped columns. There is
+no down when up renames an enum type that a column uses: core reads it as a type change. Instead of `UnsupportedColumnPosition` / `UnsupportedColumnOrder`, every
 column from the first one that appending would misplace is added again, in the parent's order
 (`src/migration/tail.ts`). They go through the retype path (constraints, indexes, foreign keys, views,
 triggers and comments are dropped and created again), with these differences:

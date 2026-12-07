@@ -172,10 +172,10 @@ INSERT INTO public.codes (code) SELECT code FROM public.orders;`,
   },
 ];
 
-const moods = (labels: string) => `CREATE TYPE mood AS ENUM (${labels});`;
+export const moods = (labels: string) => `CREATE TYPE mood AS ENUM (${labels});`;
 
-const remap = (table: string) =>
-  `UPDATE public.${table} SET mood = (CASE __uncutsql_old_mood::text WHEN 'sad' THEN 'meh' ELSE __uncutsql_old_mood::text END)::public.mood;`;
+export const remap = (table: string, from = "sad", to = "meh") =>
+  `UPDATE public.${table} SET mood = (CASE __uncutsql_old_mood::text WHEN '${from}' THEN '${to}' ELSE __uncutsql_old_mood::text END)::public.mood;`;
 
 const sadRemoved = { "public.mood.sad": migrate } as const;
 
