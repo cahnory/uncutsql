@@ -241,10 +241,12 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 - [x] Draft layout by phase, with relaxed columns, the fill comment and the classification table of [ADR 0047 Decision 2](../adr/0047-migrate-answer-and-expand-fill-contract.md#decision-2--draft-layout); an impossible order is a `generate` error. Done for removals (DMG-10-2): [layout](../../libs/postgresql/DEVELOPMENT.md#expand-fill-and-contract-layout-adr-0047). Finalize's structural loss check accepts the filled drafts (DMG-09-7).
 - [x] Temporary names `__uncutsql_old_<name>` on the old side for columns, tables and enum types; collision and 63-byte errors. Done for tables (DMG-10-2); column and enum type names arise only with the item below.
-- [ ] Retype with migrate and the enum rebuild: open, awaiting the maintainer's decision on the retyped column's position (PostgreSQL appends columns; ADR 0004 `UnsupportedColumnOrder`).
+- [ ] Retype with migrate and the enum rebuild. A retyped column (and a column re-added by the enum rebuild) is declared last in its table (decided 2026-12-07, ADR 0004, ADR 0047 Decision 3).
 - [ ] Enum type rebuild; the enum value removal question with `migrate`, replacing `UnsupportedEnumValueRemoval` when answered.
 - [x] Native probes for defaults on generated columns, primary-key changes and foreign keys to changed columns, added to the classification table as an ADR 0047 amendment. Done (DMG-10-1): [probe results](../../libs/postgresql/DEVELOPMENT.md#expand-and-contract-probes-adr-0047-decision-2).
 - [ ] Mirror down.
+
+**Decisions:** column position of a retyped column: declared last, 2026-12-07 (DMG-10-4, ADR 0004 and ADR 0047 Decision 3).
 
 **Acceptance:** `pnpm verify` passes. Native tests: a split with a filled `NOT NULL` column; an unfilled `NOT NULL` column rolling back at `SET NOT NULL`; a type change with an authored conversion; an enum value removal with a remapping fill; a table without a primary key; a temporary-name collision refused; an `ADD VALUE` followed by a backfill refused at finalize with the type-rebuild message.
 
@@ -395,3 +397,4 @@ Decision (DMG-11-1-b-a): RENAME COLUMN parses in SQLite schema files and migrati
 - **Data statements on experimental dialects**, `MERGE`, CTEs, joins beyond `may multiply`, deep normalization.
 - **A CI tool** stricter than `verify` (rejecting drafts and decision files on `main`, checking that schema files match the lock), and reporting a leftover `uncutsql.decisions.json`.
 - **A meaning for data statements in schema files** (seeds).
+- Keeping a retyped column's original position in PostgreSQL (copy to the temporary column, `ALTER COLUMN … TYPE … USING NULL`, fill, drop the copy), selectable by the user against the declare-last rule, with its cost stated: a full table rewrite and extra constraints (views reading the column, `NOT NULL` relaxed first).

@@ -82,6 +82,8 @@ Defaults on generated columns, primary-key changes and foreign keys pointing at 
 3. A temporary name is only used when the new schema reuses the old name. A removed `full_name` migrated into `first_name` and `last_name` keeps its name until contract drops it.
 4. A temporary name that already exists, or exceeds PostgreSQL's 63-byte limit, is a `generate` error naming the object. No numbered suffix, no hash.
 
+**PostgreSQL column position (decided 2026-12-07, maintainer, option A).** In PostgreSQL, a column retyped through a `migrate` answer must be declared last in its table by the schema. Otherwise `generate` fails with an error that names the column and says where to declare it. The column order check accepts exactly this move. The same rule applies to the columns re-added by an enum type rebuild (ADR 0047 Decision 4). Reason: the retyped column is the new column added in expand, and PostgreSQL appends columns ([ADR 0004](0004-postgresql-migrations-and-driver.md)).
+
 ## Decision 4 — Dialects
 
 - **PostgreSQL**: expand uses `ADD COLUMN`, `RENAME`, `CREATE TYPE` for a replaced enum (the type rebuild: `ALTER TYPE … RENAME TO __uncutsql_old_<type>`, new type, columns added, fill, old columns and type dropped), which also unlocks enum value removal. `ALTER TYPE … ADD VALUE` is never used in a migration with a fill ([ADR 0045 Decision 4.3](0045-migration-drafts-and-finalize.md#decision-4--finalize-checks-in-this-roadmaps-first-slice)).
