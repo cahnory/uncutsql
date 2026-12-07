@@ -246,11 +246,8 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] Mirror down. Done (DMG-10-8 to DMG-10-14): [tail re-creation](../../libs/postgresql/DEVELOPMENT.md#down-tail-re-creation-adr-0047-decision-6).
 
 **Decisions:** column position of a retyped column: declared last, 2026-12-07 (DMG-10-4, ADR 0004 and ADR 0047 Decision 3). Mirror down decided 2026-12-07 (ADR 0047 Decision 6, ADR 0004, ADR 0048 Decision 2) (DMG-10-8). Identity continuation in the tail re-creation (rename of the old sequence, `setval` copy form): planner, 2026-12-07 (DMG-10-13-a, ADR 0047 Decision 6 (j)).
-
 **Acceptance:** `pnpm verify` passes. Native tests: a split with a filled `NOT NULL` column; an unfilled `NOT NULL` column rolling back at `SET NOT NULL`; a type change with an authored conversion; an enum value removal with a remapping fill; a table without a primary key; a temporary-name collision refused; an `ADD VALUE` followed by a backfill refused at finalize with the type-rebuild message.
-
 **Depends on:** DMG-09
-
 **Design:** [ADR 0047](../adr/0047-migrate-answer-and-expand-fill-contract.md).
 
 ### DMG-11 — SQLite expand, fill, contract
