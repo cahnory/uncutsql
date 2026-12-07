@@ -48,7 +48,7 @@ Terms:
 | DMG-03 | SQLite / PostgreSQL        | DMG-01                 | Data statement parsing, resolution and allowlists | High            | ✅ Done        |
 | DMG-04 | CLI                        | DMG-02, DMG-03         | Disjoint-tables path for rebase and stale drafts  | Medium          | ✅ Done        |
 | DMG-05 | Core / CLI / dialects      | DMG-02, DMG-03         | Statement keys and author-loss questions          | High            | 🟨 In progress |
-| DMG-06 | CLI / VS Code              | DMG-02                 | Down analysis                                     | Medium          | 🟨 In progress |
+| DMG-06 | CLI / VS Code              | DMG-02                 | Down analysis                                     | Medium          | ✅ Done        |
 | DMG-07 | Drivers / CLI              | DMG-03                 | Data in `compact` and `adopt`                     | Medium          | ⬜ To do       |
 | DMG-08 | All                        | DMG-04 … DMG-07        | Phase A documentation and release                 | Low             | ⬜ To do       |
 | DMG-09 | Core / CLI                 | DMG-05                 | "Migrate" answer and structural loss check        | Medium          | ⬜ To do       |
@@ -99,8 +99,8 @@ flowchart TD
     M19 --> M20
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class M1,M3,M4 done
-    class M2,M5,M6 active
+    class M1,M3,M4,M6 done
+    class M2,M5 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -186,10 +186,10 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### DMG-06 — Down analysis
 
-- [ ] `check` and the editor analyze a `.down.sql` file against the schema after its up (`NNNNNN.up.sql` or `draft.up.sql`), with completion; baseline downs and unavailable records are skipped ([ADR 0046 Decision 6](../adr/0046-data-statements-in-migrations.md#decision-6--down-analysis)).
+- [x] `check` and the editor analyze a `.down.sql` file against the schema after its up (`NNNNNN.up.sql` or `draft.up.sql`), with completion; baseline downs and unavailable records are skipped ([ADR 0046 Decision 6](../adr/0046-data-statements-in-migrations.md#decision-6--down-analysis)).
 - [x] Amend [ADR 0041, Standalone down files](../adr/0041-up-down-migration-files.md#standalone-down-files).
 
-  `check` analyzes downs ([maintainer notes](../../libs/cli/DEVELOPMENT.md#down-analysis)); the editor remains.
+  `check` ([maintainer notes](../../libs/cli/DEVELOPMENT.md#down-analysis)) and the editor ([maintainer notes](../../apps/vscode/DEVELOPMENT.md#down-files)) analyze downs.
 
 **Acceptance:** `pnpm verify` and the extension-host test pass. Tests: a down that references a column added by its up has no diagnostic; a down that references an undeclared column has one; a draft down is analyzed against the draft up; a down whose up does not replay keeps the skip message with the reason.
 

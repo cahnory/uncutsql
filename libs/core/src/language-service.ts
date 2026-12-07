@@ -1,3 +1,7 @@
+import type { Result } from "effect";
+
+import { SchemaDiffError } from "./diff.ts";
+import type { DatabaseSchema } from "./model.ts";
 import type { SemanticSubject } from "./semantic.ts";
 
 /** Zero-based UTF-16 offsets into the analyzed text; `end` is exclusive. */
@@ -33,6 +37,11 @@ export interface SchemaDiagnostic extends SourceSpan {
 
 /** A declaration that references can target. `key` is opaque and normalized by the dialect. */
 export interface SchemaDeclaration {
+  /**
+   * Only in a completion with a `SchemaContext`: the index of the context document that declares the
+   * name, where `selection` is. Absent for the analyzed document.
+   */
+  readonly document?: number;
   readonly key: string;
   /** What is declared. A declaration without `kind` is never a completion candidate. */
   readonly kind?: SchemaSymbolKind;
@@ -121,15 +130,28 @@ export interface SchemaCandidate {
   readonly text: string;
 }
 
+/** What runs before the analyzed document, as the migrations through its up run before a down. */
+export interface SchemaContext {
+  /** The texts of the preceding documents, in the order they run. */
+  readonly documents: readonly string[];
+  /** Externals declared outside the documents, which seed the replay. */
+  readonly externals?: DatabaseSchema["externals"];
+}
+
 export interface LanguageService<Ast = unknown> {
   /**
    * Analyzes one document. Synchronous and total: it never throws. Each diagnostic is either a
    * parse failure or a statement whose precondition fails (it cannot apply). Either kind means the
    * document has errors, which suspends project checks.
+   * With a `context`, the diagnostics are those of the document applied after its documents.
    */
-  readonly analyze: (source: string) => SchemaAnalysis<Ast>;
+  readonly analyze: (source: string, context?: SchemaContext) => SchemaAnalysis<Ast>;
   /** The completion context at `offset`. Pure, synchronous and total; `undefined` where no site is known. */
-  readonly complete?: (source: string, offset: number) => SchemaCompletion | undefined;
+  readonly complete?: (
+    source: string,
+    offset: number,
+    context?: SchemaContext,
+  ) => SchemaCompletion | undefined;
   /** Reads a new table or column name. Pure, synchronous and total; `undefined` when no identifier denotes it. */
   readonly name?: (input: string) => SchemaName | undefined;
 }
@@ -245,3 +267,102 @@ export const renameSpans = (key: string, analysis: SchemaAnalysis): SourceSpan[]
   ]
     .map(({ end, start }) => ({ end, start }))
     .sort((left, right) => left.start - right.start);
+
+interface SourceTree extends SourceSpan {
+  readonly children: readonly SourceTree[];
+}
+
+interface ParsedScript<A> {
+  /** One node per statement. */
+  readonly sourceMap: readonly SourceTree[];
+  readonly value: readonly A[];
+}
+
+const shifted = <N extends SourceTree>(node: N, by: number): N => ({
+  ...node,
+  children: node.children.map((child) => shifted(child, by)),
+  end: node.end + by,
+  start: node.start + by,
+});
+
+/**
+ * For language services: the context documents and an analyzed document read as one script.
+ * `parse` returns `undefined` for text that does not parse, and so does this for such a document.
+ */
+export const followingScript = <P extends ParsedScript<unknown>>(
+  documents: readonly string[],
+  parse: (source: string) => P | undefined,
+) => {
+  const starts: number[] = [];
+  const sourceMap: P["sourceMap"][number][] = [];
+  const value: unknown[] = [];
+  let prefix = "";
+  for (const document of documents) {
+    const parsed = parse(document);
+    if (parsed === undefined) {
+      return undefined;
+    }
+    starts.push(prefix.length);
+    sourceMap.push(...parsed.sourceMap.map((node) => shifted(node, prefix.length)));
+    value.push(...parsed.value);
+    prefix += `${document}\n`;
+  }
+  return {
+    /** Where the analyzed document starts in the script. */
+    base: prefix.length,
+    /** The context document and its offsets of a span that starts before `base`. */
+    locate: ({ end, start }: SourceSpan) => {
+      const document = starts.findLastIndex((from) => from <= start);
+      return { document, end: end - starts[document]!, start: start - starts[document]! };
+    },
+    script: (source: string) => {
+      const own = parse(source);
+      return (
+        own && {
+          parsed: {
+            ...own,
+            sourceMap: [...sourceMap, ...own.sourceMap.map((node) => shifted(node, prefix.length))],
+            value: [...value, ...own.value],
+          } as P,
+          text: prefix + source,
+        }
+      );
+    },
+  };
+};
+
+/**
+ * For language services: the diagnostics of `source` applied after the context documents. A failure
+ * located elsewhere, which only `source` can have caused, is reported at its start. `undefined`
+ * when a text does not parse. `combine` and `replay` are the dialect's own, so that statements keep
+ * their document.
+ */
+export const followingDiagnostics = <A>(
+  source: string,
+  documents: readonly string[],
+  parse: (source: string) => ParsedScript<A> | undefined,
+  combine: (parts: readonly (readonly A[])[]) => readonly A[],
+  replay: (statements: readonly A[]) => Result.Result<unknown, Error>,
+): SchemaDiagnostic[] | undefined => {
+  const own = parse(source);
+  const parts = documents.flatMap((document) => parse(document) ?? []);
+  if (own === undefined || parts.length !== documents.length) {
+    return undefined;
+  }
+  const result = replay(combine([...parts.map((part) => part.value), own.value]));
+  if (result._tag === "Success") {
+    return [];
+  }
+  const atStart = { end: Math.min(source.length, 1), start: 0 };
+  const error = result.failure;
+  if (!(error instanceof SchemaDiffError)) {
+    return [{ ...atStart, message: error.message }];
+  }
+  return error.diagnostics.map(({ document = 0, message, statement }) => {
+    const node =
+      statement !== undefined && document === documents.length
+        ? own.sourceMap[statement]
+        : undefined;
+    return { ...(node ? { end: node.end, start: node.start } : atStart), message };
+  });
+};

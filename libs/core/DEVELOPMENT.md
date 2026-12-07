@@ -525,6 +525,11 @@ See [ADR 0043, Decision 2](../../docs/adr/0043-mapper-types-in-the-editor.md#dec
 
 Decided by [ADR 0025](../../docs/adr/0025-language-service-completion.md).
 
+- `analyze` and `complete` take an optional `SchemaContext`: the documents (and externals) that run
+  before the source, as for a down. `analyze` then reports the diagnostics of the source replayed
+  after them (`followingDiagnostics`; a failure located elsewhere is at offset 0), and `complete`
+  returns every declaration visible at the site, with `document` naming the context document
+  (`followingScript`). The rest of the analysis is that of the source alone.
 - `LanguageService.complete(source, offset)` returns a `SchemaCompletion` (expected kind, scope key,
   `qualify`, typed `span`, statement declarations) or `undefined`. It is pure, synchronous and total,
   and sees one document.

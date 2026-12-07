@@ -4,10 +4,12 @@ import { isDeepStrictEqual } from "node:util";
 
 import * as vscode from "vscode";
 
-import type { LoadedDialectModule, ResolvedConfig } from "@uncutsql/cli";
+import type { DownContext, LoadedDialectModule, ResolvedConfig } from "@uncutsql/cli";
 import type {
+  Dialect,
   LanguageService,
   SchemaAnalysis,
+  SchemaCompletion,
   SchemaSymbol,
   SchemaSymbolKind,
   SemanticSubject,
@@ -15,6 +17,7 @@ import type {
 } from "@uncutsql/core";
 // The bundled default for files without a configured dialect. No code compares
 // a configured specifier with it: a configured dialect is always loaded.
+import { dialect as defaultDialect } from "@uncutsql/sqlite";
 import { languageService as defaultService } from "@uncutsql/sqlite/language-service";
 
 import { appendDescriptions } from "./hover.ts";
@@ -103,6 +106,50 @@ const serviceFor = async (
   settings: Parameters<UncutSQL["loadDialectModule"]>[0],
 ) => (await moduleFor(installation, settings))?.languageService;
 
+/** The names of migration downs: numbered, draft and baseline. Other down files are left alone. */
+const migrationDown = /^(?:baseline-.*|\d+|draft)\.down\.sql$/;
+
+interface Down {
+  readonly context: DownContext<unknown>;
+  readonly installation: UncutSQL;
+  readonly service: LanguageService;
+}
+
+/**
+ * A migration down of a configured project, with the migrations that precede it or why it is
+ * skipped (ADR 0046 Decision 6). Only diagnostics and completion serve downs.
+ */
+async function downFor(doc: vscode.TextDocument): Promise<Down | undefined> {
+  const path = doc.uri.fsPath;
+  const config = migrationDown.test(basename(path)) ? await findConfig(doc) : undefined;
+  if (!config) {
+    return undefined;
+  }
+  const installation = await installationFor(config.directory);
+  // As a loaded dialect module is typed: only its own parser makes the ASTs it receives.
+  let dialect = defaultDialect as unknown as Dialect<unknown, unknown>;
+  let service: LanguageService = defaultService;
+  if (config.dialect) {
+    const settings = { config: config.config, dialect: config.dialect };
+    const module = await moduleFor(installation, settings);
+    if (!module || !("dialect" in module) || !module.languageService) {
+      return undefined;
+    }
+    dialect = module.dialect;
+    service = module.languageService;
+  }
+  const context = await installation.runPromise(
+    installation.downContext(dialect, path, doc.getText()),
+  );
+  return { context, installation, service };
+}
+
+/** What the language service takes of an analyzable down's context. */
+const precedingOf = (context: Exclude<DownContext<unknown>, { skip: string }>) => ({
+  documents: context.documents.map((document) => document.sql),
+  ...(context.externals && { externals: context.externals }),
+});
+
 async function projectFor(doc: vscode.TextDocument): Promise<Project | undefined> {
   const path = doc.uri.fsPath;
   if (basename(path).endsWith(".down.sql")) {
@@ -168,13 +215,15 @@ async function inspect(doc: vscode.TextDocument): Promise<Inspection> {
     if (config) {
       void offerWorkspaceVersion(config.directory);
     }
+    const down = await downFor(doc);
+    const skip = down && "skip" in down.context ? down.context.skip : undefined;
     if (!config?.dialect) {
-      return { config, failure: undefined, module: undefined };
+      return { config, failure: undefined, module: undefined, skip };
     }
     const settings = { config: config.config, dialect: config.dialect };
     const module = await moduleFor(await installationFor(config.directory), settings);
     const key = config.dialect.directory + "\0" + config.dialect.specifier;
-    return { config, failure: failures.get(key), module };
+    return { config, failure: failures.get(key), module, skip };
   } catch (error) {
     return { configError: error instanceof Error ? error.message : String(error) };
   }
@@ -287,7 +336,7 @@ function projectFindings(doc: vscode.TextDocument, entries: readonly IndexEntry[
 
 export function activate(context: vscode.ExtensionContext) {
   const diagnostics = vscode.languages.createDiagnosticCollection("uncutsql");
-  const items = createStatus(inspect);
+  const items = createStatus(inspect, (doc) => migrationDown.test(basename(doc.uri.fsPath)));
   status = items;
   // `good` is the last analysis without diagnostics. Its offsets may be stale: only
   // completion reads it, and only for declaration names.
@@ -320,6 +369,9 @@ export function activate(context: vscode.ExtensionContext) {
     position: vscode.Position,
     token: vscode.CancellationToken,
   ) {
+    if (basename(doc.uri.fsPath).endsWith(".down.sql")) {
+      return downCompletionItems(doc, position, token);
+    }
     const project = await projectFor(doc);
     if (!project?.service.complete || token.isCancellationRequested) {
       return undefined;
@@ -329,7 +381,6 @@ export function activate(context: vscode.ExtensionContext) {
     if (!completion) {
       return undefined;
     }
-    const span = range(doc, completion.span);
     const sources = [
       { declarations: completion.declarations ?? [], uri: doc.uri },
       ...(await index.completionSources(path, project, token)),
@@ -337,7 +388,43 @@ export function activate(context: vscode.ExtensionContext) {
     if (token.isCancellationRequested) {
       return undefined;
     }
-    return project.installation.completionCandidates(completion, sources).map((candidate) => {
+    return completionItems(doc, project.installation, completion, sources);
+  }
+  /** Completion in a down, against the schema after its up. */
+  async function downCompletionItems(
+    doc: vscode.TextDocument,
+    position: vscode.Position,
+    token: vscode.CancellationToken,
+  ) {
+    const down = await downFor(doc);
+    if (!down || "skip" in down.context || token.isCancellationRequested) {
+      return undefined;
+    }
+    const completion = down.service.complete?.(
+      doc.getText(),
+      doc.offsetAt(position),
+      precedingOf(down.context),
+    );
+    if (!completion) {
+      return undefined;
+    }
+    const declarations = completion.declarations ?? [];
+    const files = [doc.uri, ...down.context.documents.map(({ path }) => vscode.Uri.file(path))];
+    const sources = files.map((uri, index) => ({
+      declarations: declarations.filter((item) => (item.document ?? -1) === index - 1),
+      uri,
+    }));
+    return completionItems(doc, down.installation, completion, sources);
+  }
+  /** The items of a completion, each naming the file of its source. */
+  function completionItems(
+    doc: vscode.TextDocument,
+    installation: UncutSQL,
+    completion: SchemaCompletion,
+    sources: readonly (Pick<SchemaAnalysis, "declarations"> & { readonly uri: vscode.Uri })[],
+  ) {
+    const span = range(doc, completion.span);
+    return installation.completionCandidates(completion, sources).map((candidate) => {
       const item = new vscode.CompletionItem(
         {
           description: vscode.workspace.asRelativePath(sources[candidate.source]!.uri, false),
@@ -484,6 +571,22 @@ export function activate(context: vscode.ExtensionContext) {
     return { edit, placeholder: doc.getText(span), range: span };
   }
   const pending = new WeakMap<vscode.TextDocument, object>();
+  /** A down shows only its own diagnostics; a skipped one shows none. */
+  async function refreshDown(doc: vscode.TextDocument, request: object) {
+    const down = await downFor(doc);
+    if (pending.get(doc) !== request || doc.isClosed) {
+      return;
+    }
+    const context = down && !("skip" in down.context) ? down.context : undefined;
+    setCompletable(doc, context !== undefined && down?.service.complete !== undefined);
+    const found = context
+      ? down!.service.analyze(doc.getText(), precedingOf(context)).diagnostics
+      : [];
+    diagnostics.set(
+      doc.uri,
+      found.map((error) => make(range(doc, error), error.message, vscode.DiagnosticSeverity.Error)),
+    );
+  }
   async function refresh(doc: vscode.TextDocument) {
     if (!matches(doc)) {
       return;
@@ -491,6 +594,10 @@ export function activate(context: vscode.ExtensionContext) {
     const request = {};
     pending.set(doc, request);
     try {
+      if (basename(doc.uri.fsPath).endsWith(".down.sql")) {
+        await refreshDown(doc, request);
+        return;
+      }
       const project = await projectFor(doc);
       if (pending.get(doc) !== request || doc.isClosed) {
         return;
@@ -640,6 +747,10 @@ export function activate(context: vscode.ExtensionContext) {
     "**/{package.json,.uncutsqlrc.json,uncutsql.config.*}",
   );
   const sources = vscode.workspace.createFileSystemWatcher("**/*.uncut.sql");
+  // A down is analyzed against the migrations on disk.
+  const migrations = vscode.workspace.createFileSystemWatcher(
+    "**/{*.up.sql,*.down.sql,uncutsql.lock.json}",
+  );
   context.subscriptions.push(
     diagnostics,
     items,
@@ -670,6 +781,10 @@ export function activate(context: vscode.ExtensionContext) {
     sources.onDidCreate((uri) => index.membershipChanged(uri.fsPath)),
     sources.onDidDelete((uri) => index.membershipChanged(uri.fsPath)),
     sources.onDidChange((uri) => index.contentChanged(uri.fsPath)),
+    migrations,
+    migrations.onDidCreate(refreshAll),
+    migrations.onDidChange(refreshAll),
+    migrations.onDidDelete(refreshAll),
     configs,
     configs.onDidCreate(reload),
     configs.onDidChange(reload),

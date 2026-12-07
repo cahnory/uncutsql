@@ -107,6 +107,13 @@ try {
     "uncutsql.config.json": JSON.stringify({ schema: "undo.down.sql" }),
     "undo.down.sql": table,
   });
+  // A draft whose up adds a column that its down reads (ADR 0046 Decision 6).
+  await folder("down-analysis", {
+    "draft.down.sql": "UPDATE users SET email = NULL;\n",
+    "draft.up.sql":
+      "CREATE TABLE users (id INTEGER PRIMARY KEY);\nALTER TABLE users ADD COLUMN email TEXT;\n",
+    "uncutsql.config.json": JSON.stringify({ dialect: "@uncutsql/sqlite" }),
+  });
   await folder("single-file", {
     "tables.sql": table,
     "uncutsql.config.json": JSON.stringify({ schema: "tables.sql" }),
@@ -155,6 +162,7 @@ try {
         "relative",
         "no-service",
         "standalone-down",
+        "down-analysis",
         "single-file",
         "workspace-cli",
         "outdated-cli",
@@ -205,7 +213,7 @@ try {
     "VS Code verified navigation, hover, Outline, project diagnostics, rename and completion in the sqlite," +
       " postgresql, loose, relative and no-service folders, and script semantics in the sqlite-script and" +
       " postgresql-script folders, and the mapping of the codegen and broken-mapper folders, and the Version item with the workspace" +
-      " installations of the workspace-cli and outdated-cli folders.",
+      " installations of the workspace-cli and outdated-cli folders, and down analysis in the down-analysis folder.",
   );
   console.log(`Dynamic load of the @uncutsql/sqlite stand-in: ${report.loadMs.toFixed(1)} ms.`);
 } finally {
