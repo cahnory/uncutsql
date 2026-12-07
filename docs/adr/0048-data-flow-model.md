@@ -173,6 +173,17 @@ Classification looks at meaning, not text or origin. An edited rebuild copy (a f
 
 Everything else is authored. `superficiallyEqual(a, b)` is structural equality after sorting assignments by column. `overlappingWrites(a, b)` holds when both write the same target and their assigned columns intersect, or either is a `delete` or `truncate`, or either writes `every table`. Findings are `DiffDiagnostic`s located at the statement, built by one core helper.
 
+**Expected conversion kind (decided 2026-12-07, maintainer, option 1).**
+
+- The expected conversion of a type change includes its `Convert.kind`.
+- The dialect states the expected kind of each type change through a new required member of `TypeChangeSupport`: `conversionKind: (change: TypeChange) => "explicit" | "implicit"`. This is a public `Dialect` change, decided by the maintainer.
+  - `explicit` when `generate` writes a cast: `USING c::T`, the enum form `c::text::T`, or ADR 0042's fallback `CASE` around the cast.
+  - `implicit` for assignment-cast conversions written without `USING`, and for generated columns.
+- Core's expected conversion (`isConversion` in `libs/core/src/data-flow.ts`, used by `isExpected` and by the fallback form) requires that kind, so removing or adding a cast is a semantic mutation (Decision 9).
+- SQLite always states `explicit`: its rebuild copies `CAST`.
+
+Reason: without the kind, `USING c::T` and a bare `ALTER COLUMN … TYPE` classified alike, so the cast mutations of Decision 9 could not be tested on PostgreSQL. The kind comes from the dialect because only the dialect knows when `generate` writes a cast; core reads no SQL.
+
 ## Decision 7 — The checks it enables
 
 | Check                      | Rule on the net flow                                                                                                                                                                                                                                                                                                                      | Replaces              |
@@ -197,7 +208,7 @@ Down's net flow is computed over the post-up schema, against the reverse corresp
 - **Property tests**: a superficial mutation of plumbing never changes its classification; a semantic mutation always does.
 - **Traps as tests**: each trap below is a regression test in the slice that makes it reachable.
 
-**Generated migrations (decided 2026-12-07).** `generate` classifies the flows of every pair it writes whose decisions hold no `migrate`. An authored flow is a generator bug (`Generator bug: …`, nothing written), like a finalize question on generated SQL. Running the whole test suite through this check is the exit test "every migration the generator writes classifies as plumbing only". Property tests are table-driven mutations of generated migrations and add no dependency. Superficial mutations: whitespace, comments, keyword case, an `INSERT … SELECT` column list reordered together with its select list. Semantic mutations: a filter, two columns swapped, a `CAST` added or removed.
+**Generated migrations (decided 2026-12-07).** `generate` classifies the flows of every pair it writes whose decisions hold no `migrate`. An authored flow is a generator bug (`Generator bug: …`, nothing written), like a finalize question on generated SQL. Running the whole test suite through this check is the exit test "every migration the generator writes classifies as plumbing only". Property tests are table-driven mutations of generated migrations and add no dependency. Superficial mutations: whitespace, comments, keyword case, an `INSERT … SELECT` column list reordered together with its select list. Semantic mutations: a filter, two columns swapped, a `CAST` added or removed. On PostgreSQL, a cast added to or removed from `USING` is semantic through the expected conversion kind (Decision 6).
 
 **Down of a generated pair (decided 2026-12-07).** `generate` classifies down against the reverse correspondence of Decision 8. Down's flows run from the target schema to the parent schema. Its decisions are up's rename answers inverted: the reverse diff's removal of the new name is answered as a rename to the old name. Up's type-change answers are not carried. A pair whose up decisions hold `migrate` is classified in neither file. Reason: Decision 8 names the reverse diff and down's answers. A generated down has no decisions line, and its renames are up's renames reversed: `planDownMigration` (`libs/core/src/migration.ts`) keeps the rename pairs. Classifying down with no decisions made every rename copy authored.
 

@@ -298,9 +298,9 @@ Decision (DMG-11-1-b-a): RENAME COLUMN parses in SQLite schema files and migrati
 - [x] Findings through `DiffDiagnostic`.
       Core `flowDiagnostic` builds them; `generate` fails when its migration holds an authored flow ([notes](../../libs/cli/DEVELOPMENT.md)).
 - [ ] PostgreSQL cast-kind mutation tests (the other mutations of ADR 0048 Decision 9 are tested on both dialects).
-      Open, awaiting the maintainer: PostgreSQL cast-kind mutations (`USING c::T` vs bare/missing `USING`) — expected `Convert` kind not yet decided.
+      Decided 2026-12-07 (ADR 0048 Decision 6, expected conversion kind); implementation in DMG-13-7.
 
-**Decisions:** recorded 2026-12-07 in ADR 0048 Decisions 2, 3, 6 and 9 (types, hook shape, first classification, generated migrations), and the generated SQLite forms (amendment to Decisions 2 and 3, 2026-12-07); the generated PostgreSQL lock, SQLite row identity and the down of a generated pair (amendment to Decisions 3 and 9, 2026-12-07); the source of the SQLite rowid pair (amendment to Decision 3, 2026-12-07).
+**Decisions:** recorded 2026-12-07 in ADR 0048 Decisions 2, 3, 6 and 9 (types, hook shape, first classification, generated migrations), and the generated SQLite forms (amendment to Decisions 2 and 3, 2026-12-07); the generated PostgreSQL lock, SQLite row identity and the down of a generated pair (amendment to Decisions 3 and 9, 2026-12-07); the source of the SQLite rowid pair (amendment to Decision 3, 2026-12-07); the expected conversion kind (amendment to Decisions 6 and 9, 2026-12-07).
 
 **Acceptance:** `pnpm verify` passes. Every migration the generator writes in the test suites classifies as plumbing only. Property tests: a superficial mutation of plumbing keeps its classification; a semantic one (a filter, swapped columns, `CAST(x AS INTEGER)` versus `x` under affinity) makes it authored.
 
