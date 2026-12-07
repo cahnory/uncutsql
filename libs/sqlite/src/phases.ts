@@ -110,6 +110,15 @@ const unaddable = (column: ColumnDefinition): string | undefined => {
   return undefined;
 };
 
+/** The other columns that `constraints` of `column` read, folded; all its constraints by default. */
+export const generatedReads = (
+  column: ColumnDefinition,
+  constraints: ColumnDefinition["constraints"] = column.constraints,
+): readonly string[] =>
+  taggedNodes(constraints, "ColumnReference")
+    .map((reference) => foldIdentifier((reference["parts"] as readonly string[]).at(-1)!))
+    .filter((name) => name !== foldIdentifier(column.name));
+
 /** Generated columns after the added columns that they read. */
 const inDependencyOrder = (columns: readonly ColumnDefinition[]) => {
   const pending = [...columns];
@@ -117,12 +126,7 @@ const inDependencyOrder = (columns: readonly ColumnDefinition[]) => {
   while (pending.length) {
     const waiting = new Set(pending.map((column) => foldIdentifier(column.name)));
     const index = pending.findIndex(
-      (column) =>
-        !generated(column) ||
-        taggedNodes(column.constraints, "ColumnReference").every((reference) => {
-          const name = foldIdentifier((reference["parts"] as readonly string[]).at(-1)!);
-          return name === foldIdentifier(column.name) || !waiting.has(name);
-        }),
+      (column) => !generated(column) || !generatedReads(column).some((name) => waiting.has(name)),
     );
     ordered.push(...pending.splice(Math.max(index, 0), 1));
   }

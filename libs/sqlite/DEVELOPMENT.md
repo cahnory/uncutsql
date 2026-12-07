@@ -1031,8 +1031,11 @@ spelling table per form: `INSERT` values, query, `DEFAULT VALUES`, `ON CONFLICT`
 `toDataFlow` replays a script with `toDatabaseSchema`'s loop and lowers each statement from the
 structure before it (`src/data-flow.ts`). `sqliteModel` provides it, so libSQL and D1 share it.
 
-- Structure: `TableCreated`, `TableDropped`, `TableRenamed` and `ColumnAdded`; other structural
-  statements have no step. Columns hold their default or `Null`; expression defaults are `Opaque`.
+- Structure: `TableCreated`, `TableDropped`, `TableRenamed`, `ColumnAdded` and `ColumnRenamed`;
+  other structural statements have no step. Columns hold their default or `Null`; expression
+  defaults and generated values are `Opaque`.
+- Generated columns are marked with the table's columns their expression reads (`generatedReads`,
+  `src/phases.ts`, which also orders added columns).
 - Data statements: each written column is `Opaque` over the reads of its value; an insert's omitted
   columns hold their default. Rows are `Filtered` by a `WHERE`, `MayMultiply` with joins or
   `UPDATE … FROM`, and `Opaque` for conflict clauses, aggregates, grouping, `LIMIT`, compounds,

@@ -24,6 +24,7 @@ export {
   classifyFlows,
   firedSideWrites,
   flowDiagnostic,
+  generatedColumns,
   overlappingWrites,
   superficiallyEqual,
 } from "./data-flow.ts";
@@ -34,6 +35,7 @@ export type {
   DataFlow,
   FiringWrite,
   FlowClass,
+  Generation,
   RowShape,
   StatementFlow,
   StructureFlow,

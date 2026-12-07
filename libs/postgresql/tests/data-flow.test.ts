@@ -411,3 +411,40 @@ CREATE TRIGGER log AFTER DELETE ON c EXECUTE FUNCTION f();`;
 test("no trigger and no action gives no side write", () => {
   assert.deepEqual(sideWrites(`${parent} DELETE FROM p;`), []);
 });
+
+test("generated columns are marked, recomputed and materialized", () => {
+  const [create, add, ...rest] = steps(
+    flows(`CREATE TABLE t (b text, a text, g text GENERATED ALWAYS AS (a || b || a) STORED);
+ALTER TABLE t ADD COLUMN h text GENERATED ALWAYS AS (upper(b)) STORED;
+ALTER TABLE t ALTER COLUMN g SET EXPRESSION AS (lower(a));
+ALTER TABLE t ALTER COLUMN g SET EXPRESSION AS (NULL::text);
+ALTER TABLE t ALTER COLUMN h DROP EXPRESSION;`),
+  );
+  assert.ok(create?._tag === "TableCreated" && add?._tag === "ColumnAdded");
+  assert.deepEqual(
+    create.columns.map((item) => item.generated),
+    [undefined, undefined, { reads: ["a", "b"] }],
+  );
+  assert.deepEqual(add.generated, { reads: ["b"] });
+  assert.deepEqual(rest, [
+    { _tag: "ColumnRecomputed", ...column("g"), reads: ["a"] },
+    { _tag: "ColumnRecomputed", ...column("g"), reads: [] },
+    { _tag: "ColumnMaterialized", ...column("h") },
+  ]);
+});
+
+test("the generated phase 6a release is a recomputation that reads nothing", () => {
+  const declared = (returns: string) =>
+    `CREATE FUNCTION k(integer) RETURNS ${returns} LANGUAGE sql IMMUTABLE AS $$ SELECT $1 $$;
+CREATE TABLE t (a integer, g integer GENERATED ALWAYS AS (k(a)) STORED)`;
+  const result = generated(declared("integer"), declared("bigint"));
+  assert.deepEqual(
+    steps(result.flows),
+    [
+      { _tag: "ColumnRecomputed", ...column("g"), reads: [] },
+      { _tag: "ColumnRecomputed", ...column("g"), reads: ["a"] },
+    ],
+    result.sql,
+  );
+  assert.deepEqual(result.classes, []);
+});

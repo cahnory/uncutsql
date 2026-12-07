@@ -555,6 +555,11 @@ reads only these values.
 - `overlappingWrites`: same target with intersecting columns, a `delete` or `truncate`, a side
   write on a table the other writes, or a write to `every table` (or to no known target).
 - `flowDiagnostic` builds the `DiffDiagnostic` of a finding at a flow's statement.
+- Generated columns: `TableCreated` columns and `ColumnAdded` carry `generated: { reads }`,
+  `ColumnRecomputed` gives one a new expression and `ColumnMaterialized` makes it hold its own data.
+  Neither step is classified. `generatedColumns(flows)` folds the structure steps into
+  `table key → column → reads`: renames apply to reads too, `TableCreated` and `ColumnAdded`
+  replace an entry, `Opaque` leaves entries as they are.
 
 ## Language service contract
 

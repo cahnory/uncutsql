@@ -32,7 +32,12 @@ import { statementLocation } from "../documents.ts";
 import { grammar } from "../grammar.ts";
 import { enumRetype } from "../migration/casts.ts";
 import { dropGuardInsert, lockTableSql, typeChangeGuardInsert } from "../migration/encode.ts";
-import { typeChange, typeChangeAction, typeConversion } from "../migration/type-change.ts";
+import {
+  generatedReads,
+  typeChange,
+  typeChangeAction,
+  typeConversion,
+} from "../migration/type-change.ts";
 import { trivia } from "../tokens.ts";
 import { foreignKeyReferences } from "./constraints.ts";
 import { resolveDataStatement } from "./data-resolution.ts";
@@ -147,6 +152,19 @@ const content = (column: DatabaseColumn, table: DatabaseTable): ValueExpression 
 
 const columnOf = (table: DatabaseTable | undefined, name: string) =>
   table?.columns.find((item) => item.name === name);
+
+/** The other columns of `table` that the generation of `column` reads, sorted. */
+const readsOf = (column: DatabaseColumn, table: DatabaseTable) => {
+  const read = new Set(generatedReads(column));
+  return table.columns
+    .map((item) => item.name)
+    .filter((name) => name !== column.name && read.has(name))
+    .toSorted();
+};
+
+/** The `generated` mark of a column of `table`, empty for an ordinary one. */
+const generationMark = (column: DatabaseColumn, table: DatabaseTable) =>
+  constraintOf(column, "Generated") ? { generated: { reads: readsOf(column, table) } } : {};
 
 /** The pair `typeChange` reads, from the table at the statement and the column's new type. */
 const changeOf = (
@@ -308,7 +326,15 @@ const alterSteps = (
         const after = state.structure.relations.get(key)!;
         const column = columnOf(after, action.column.name);
         return column
-          ? [{ _tag: "ColumnAdded", column: column.name, content: content(column, after), table }]
+          ? [
+              {
+                _tag: "ColumnAdded",
+                column: column.name,
+                content: content(column, after),
+                table,
+                ...generationMark(column, after),
+              },
+            ]
           : [];
       }
       case "AlterColumnType": {
@@ -329,9 +355,22 @@ const alterSteps = (
           },
         ];
       }
-      // The generated values are computed again.
       case "SetExpression": {
-        return [{ _tag: "Opaque", tables: [table] }];
+        const after = state.structure.relations.get(key)!;
+        const column = columnOf(after, action.column);
+        return column
+          ? [
+              {
+                _tag: "ColumnRecomputed",
+                column: column.name,
+                reads: readsOf(column, after),
+                table,
+              },
+            ]
+          : [];
+      }
+      case "DropExpression": {
+        return [{ _tag: "ColumnMaterialized", column: action.column, table }];
       }
       default: {
         return [];
@@ -354,6 +393,7 @@ const structureSteps = (
       columns: own.columns.map((column) => ({
         column: column.name,
         content: content(column, own),
+        ...generationMark(column, own),
       })),
       table: identity,
     };

@@ -5,9 +5,11 @@ import { Effect } from "effect";
 
 import {
   classifyFlows,
+  generatedColumns,
   planDatabaseMigration,
   prepareMigrationDecisions,
   resolveMigrationDecisions,
+  tableKey,
 } from "@uncutsql/core";
 import type { DataFlow, MigrationDecision, StatementFlow, StructureFlow } from "@uncutsql/core";
 
@@ -562,4 +564,27 @@ UPDATE p SET a = b; CREATE TABLE later (id INTEGER);`;
 
 test("no trigger and no action gives no side write", () => {
   assert.deepEqual(sideWrites(`${audit} DELETE FROM p;`), []);
+});
+
+test("generated columns are marked with the columns of the table they read", () => {
+  const [create, add] = flows(
+    `CREATE TABLE t (B TEXT, "A" TEXT, g AS (a || b || a || "x") STORED CHECK (g <> h), h TEXT);
+ALTER TABLE t ADD COLUMN i AS (upper(H)) CHECK (i <> a);`,
+  ).flatMap((flow) => (flow._tag === "StructureFlow" ? flow.steps : []));
+  assert.ok(create?._tag === "TableCreated" && add?._tag === "ColumnAdded");
+  assert.deepEqual(
+    create.columns.map((item) => item.generated),
+    [undefined, undefined, { reads: ["a", "b"] }, undefined],
+  );
+  assert.deepEqual(add.generated, { reads: ["h"] });
+});
+
+test("a rebuild keeps the generated column of its table, and stays plumbing", () => {
+  const before = "CREATE TABLE t (a TEXT, g AS (upper(a)) STORED, b TEXT)";
+  const result = generated(before, "CREATE TABLE t (a TEXT, g AS (upper(a)) STORED, b INTEGER)");
+  allPlumbing(result);
+  assert.deepEqual(
+    generatedColumns(flows(`${before};\n${result.sql}`)),
+    new Map([[tableKey(id("t")), new Map([["g", ["a"]]])]]),
+  );
 });

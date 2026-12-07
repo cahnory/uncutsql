@@ -1736,10 +1736,13 @@ JOIN`. A top-level `SELECT` is not a PostgreSQL migration statement yet.
 
 - Structure: `TableCreated`, `TableDropped` (also temporary tables at `COMMIT` with
   `ON COMMIT DROP`), `TableRenamed`, `ColumnAdded`, `ColumnRenamed`, `ColumnDropped`,
-  `ColumnConverted`, `TypeDropped`, and `Opaque` for `SET EXPRESSION`. Other statements have no
-  step. Columns hold their literal default or `Null`; expression, serial, identity and generated
-  values are `Opaque`. With `OVERRIDING USER VALUE`, identity columns of an `INSERT` hold their
-  default whatever is supplied.
+  `ColumnConverted`, `TypeDropped`, `ColumnRecomputed` for `SET EXPRESSION` and
+  `ColumnMaterialized` for `DROP EXPRESSION`. Other statements have no step. Columns hold their
+  literal default or `Null`; expression, serial, identity and generated values are `Opaque`. With
+  `OVERRIDING USER VALUE`, identity columns of an `INSERT` hold their default whatever is supplied.
+- Generated columns are marked in `TableCreated` and `ColumnAdded` with the table's columns their
+  expression reads (`generatedReads`, `src/migration/type-change.ts`); `ColumnRecomputed` carries
+  the new expression's reads, none for the phase 6a release `NULL::type`.
 - `ALTER COLUMN … TYPE`: `Column` when the type is unchanged, `Convert` for no `USING`, `c::T` or
   the enum form `c::text::T`, the ADR 0042 fallback `Case` only as `typeChangeAction` writes it,
   else `Opaque`. `Convert` is `implicit` for no or a bare `USING`, `explicit` for a cast.

@@ -103,11 +103,21 @@ export interface DataFlow extends FlowLocation {
   readonly write: "insert" | "update" | "delete" | "truncate" | "none";
 }
 
+/** Marks a generated column, stored or virtual. */
+export interface Generation {
+  /** The other columns of its table that its expression reads, sorted. */
+  readonly reads: readonly string[];
+}
+
 /** One effect of a structural statement on content. */
 export type StructureStep =
   | {
       readonly _tag: "TableCreated";
-      readonly columns: readonly { readonly column: string; readonly content: ValueExpression }[];
+      readonly columns: readonly {
+        readonly column: string;
+        readonly content: ValueExpression;
+        readonly generated?: Generation;
+      }[];
       readonly table: TableIdentity;
     }
   | { readonly _tag: "TableRenamed"; readonly from: TableIdentity; readonly to: TableIdentity }
@@ -116,7 +126,12 @@ export type StructureStep =
       readonly _tag: "ColumnAdded";
       /** Its default, or `Null`. */
       readonly content: ValueExpression;
+      readonly generated?: Generation;
     })
+  /** A generated column gets a new expression; no stored data is destroyed. */
+  | (ColumnRef & Generation & { readonly _tag: "ColumnRecomputed" })
+  /** A generated column stops being one and keeps its values as its own data. */
+  | (ColumnRef & { readonly _tag: "ColumnMaterialized" })
   | {
       readonly _tag: "ColumnRenamed";
       readonly from: string;
@@ -167,6 +182,81 @@ const findColumn = (table: DatabaseTable, name: string) =>
 
 const structureSteps = (flows: readonly StatementFlow[]): readonly StructureStep[] =>
   flows.flatMap((flow) => (flow._tag === "StructureFlow" ? flow.steps : []));
+
+/**
+ * The generated columns after the structure steps of `flows`: by table key, then by column, the
+ * columns each reads (ADR 0048 Decision 2). A column not listed holds its own data.
+ */
+export const generatedColumns = (
+  flows: readonly StatementFlow[],
+): ReadonlyMap<string, ReadonlyMap<string, readonly string[]>> => {
+  const found = new Map<string, Map<string, readonly string[]>>();
+  const set = (table: TableIdentity, column: string, reads: readonly string[] | undefined) => {
+    const key = tableKey(table);
+    const columns = found.get(key) ?? new Map<string, readonly string[]>();
+    if (reads) {
+      found.set(key, columns.set(column, reads));
+    } else if (columns.delete(column) && columns.size === 0) {
+      found.delete(key);
+    }
+  };
+  for (const step of structureSteps(flows)) {
+    switch (step._tag) {
+      case "TableCreated": {
+        found.delete(tableKey(step.table));
+        for (const { column, generated } of step.columns) {
+          set(step.table, column, generated?.reads);
+        }
+        break;
+      }
+      case "TableRenamed": {
+        const columns = found.get(tableKey(step.from));
+        found.delete(tableKey(step.from));
+        found.delete(tableKey(step.to));
+        if (columns) {
+          found.set(tableKey(step.to), columns);
+        }
+        break;
+      }
+      case "TableDropped": {
+        found.delete(tableKey(step.table));
+        break;
+      }
+      case "ColumnAdded": {
+        set(step.table, step.column, step.generated?.reads);
+        break;
+      }
+      case "ColumnRenamed": {
+        const { from, table, to } = step;
+        const reads = found.get(tableKey(table))?.get(from);
+        set(table, from, undefined);
+        set(table, to, reads);
+        for (const [column, read] of found.get(tableKey(table)) ?? []) {
+          if (read.includes(from)) {
+            set(table, column, read.map((name) => (name === from ? to : name)).toSorted());
+          }
+        }
+        break;
+      }
+      case "ColumnRecomputed": {
+        set(step.table, step.column, step.reads);
+        break;
+      }
+      case "ColumnDropped":
+      case "ColumnMaterialized": {
+        set(step.table, step.column, undefined);
+        break;
+      }
+      // A conversion keeps the column generated or not; an unmodeled statement changes no entry.
+      case "ColumnConverted":
+      case "TypeDropped":
+      case "Opaque": {
+        break;
+      }
+    }
+  }
+  return found;
+};
 
 /** Follows a column back through earlier steps: its name before the file, or what created it. */
 const traceBack = (

@@ -30,6 +30,7 @@ import type { CreateTable } from "./create-table.ts";
 import { resolveDataStatement } from "./data-resolution.ts";
 import type { Catalog } from "./data-resolution.ts";
 import { trivia } from "./operators/trivia.ts";
+import { generatedReads } from "./phases.ts";
 import type { ProfileCodecs } from "./profile-codecs.ts";
 import {
   dropGuardSelect,
@@ -210,6 +211,23 @@ const content = (
       )
     : defaultContent(column);
 
+/** The `generated` mark of a column of a table with `columns`, empty for an ordinary one. */
+const generation = (column: ColumnDefinition, columns: readonly ColumnDefinition[]) => {
+  if (!generated(column)) {
+    return {};
+  }
+  // CHECK and the other constraints are not part of the expression.
+  const read = new Set(
+    generatedReads(
+      column,
+      column.constraints.filter((item) => item._tag === "Generated"),
+    ),
+  );
+  // Only the table's columns: a rowid or a double-quoted string is not one.
+  const names = columns.map((item) => foldIdentifier(item.name));
+  return { generated: { reads: names.filter((name) => read.has(name)).toSorted() } };
+};
+
 const structureSteps = (statement: Statement, at: StatementStructure): readonly StructureStep[] => {
   const declared = (name: string, schema: string | undefined) => {
     const found = at.catalog.relation(
@@ -237,6 +255,7 @@ const structureSteps = (statement: Statement, at: StatementStructure): readonly 
               hasRowid(statement) && isIntegerPrimaryKey(statement, foldIdentifier(column.name))
                 ? identity
                 : content(column, statement.columns, table),
+            ...generation(column, statement.columns),
           })),
           table,
         },
@@ -280,6 +299,7 @@ const structureSteps = (statement: Statement, at: StatementStructure): readonly 
               _tag: "ColumnAdded",
               column: foldIdentifier(statement.column.name),
               content: content(statement.column, table.statement.columns, table.model.identity),
+              ...generation(statement.column, table.statement.columns),
               table: table.model.identity,
             },
           ]

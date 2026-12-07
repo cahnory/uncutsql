@@ -4,14 +4,17 @@ import { test } from "node:test";
 import {
   classifyFlows,
   flowDiagnostic,
+  generatedColumns,
   overlappingWrites,
   superficiallyEqual,
+  tableKey,
 } from "../src/index.ts";
 import type {
   DatabaseSchema,
   DataFlow,
   MigrationDecision,
   StatementFlow,
+  StructureStep,
   TypeChangeSupport,
   ValueExpression,
 } from "../src/index.ts";
@@ -342,6 +345,86 @@ test("writes overlap on the same target and columns", () => {
   for (const [a, b] of disjoint) {
     assert.ok(!overlappingWrites(a, b) && !overlappingWrites(b, a));
   }
+});
+
+const structure = (...steps: StructureStep[]): StatementFlow => ({
+  _tag: "StructureFlow",
+  statement: 0,
+  steps,
+});
+const nothing: ValueExpression = { _tag: "Null" };
+const created = (target: { name: string }): StructureStep => ({
+  _tag: "TableCreated",
+  columns: [
+    { column: "first", content: nothing },
+    { column: "full", content: nothing, generated: { reads: ["first", "last"] } },
+    { column: "last", content: nothing },
+  ],
+  table: target,
+});
+const generatedAfter = (...steps: StructureStep[]) =>
+  Object.fromEntries(
+    [...generatedColumns([structure(created(users)), structure(...steps)])].map(
+      ([key, columns]) => [key, Object.fromEntries(columns)],
+    ),
+  );
+const key = tableKey(users);
+
+test("generated columns follow renames, in their reads too, and drops", () => {
+  assert.deepEqual(generatedAfter(), { [key]: { full: ["first", "last"] } });
+  assert.deepEqual(
+    generatedAfter(
+      { _tag: "ColumnRenamed", from: "first", table: users, to: "z" },
+      { _tag: "ColumnRenamed", from: "full", table: users, to: "label" },
+    ),
+    { [key]: { label: ["last", "z"] } },
+  );
+  assert.deepEqual(generatedAfter({ _tag: "TableRenamed", from: users, to: temporary }), {
+    [tableKey(temporary)]: { full: ["first", "last"] },
+  });
+  assert.deepEqual(generatedAfter({ _tag: "ColumnDropped", column: "full", table: users }), {});
+  assert.deepEqual(generatedAfter({ _tag: "TableDropped", table: users }), {});
+});
+
+test("a rebuild carries the replacement's generated columns to the table", () => {
+  const replaced: StructureStep[] = [
+    { _tag: "TableDropped", table: users },
+    { _tag: "TableRenamed", from: temporary, to: users },
+  ];
+  assert.deepEqual(generatedAfter(created(temporary), ...replaced), {
+    [key]: { full: ["first", "last"] },
+  });
+  const plain: StructureStep = {
+    _tag: "TableCreated",
+    columns: [{ column: "full", content: nothing }],
+    table: temporary,
+  };
+  assert.deepEqual(generatedAfter(plain, ...replaced), {});
+});
+
+test("added, recomputed and materialized columns replace the entry; Opaque keeps it", () => {
+  const added: StructureStep = {
+    _tag: "ColumnAdded",
+    column: "initial",
+    content: nothing,
+    generated: { reads: ["first"] },
+    table: users,
+  };
+  assert.deepEqual(
+    generatedAfter(added, { _tag: "ColumnRecomputed", column: "full", reads: [], table: users }),
+    { [key]: { full: [], initial: ["first"] } },
+  );
+  assert.deepEqual(
+    generatedAfter({ _tag: "ColumnMaterialized", column: "full", table: users }),
+    {},
+  );
+  assert.deepEqual(
+    generatedAfter({ _tag: "ColumnAdded", column: "full", content: nothing, table: users }),
+    {},
+  );
+  assert.deepEqual(generatedAfter({ _tag: "Opaque", tables: "every table" }), {
+    [key]: { full: ["first", "last"] },
+  });
 });
 
 test("a finding is located at the statement", () => {
