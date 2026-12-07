@@ -24,6 +24,7 @@ import type {
   DatabaseTable,
   DatabaseTrigger,
   DatabaseView,
+  DataStatementUse,
   DiffDiagnostic,
   ExternalUse,
   MissingObject,
@@ -54,6 +55,7 @@ import type {
   CreateEnumType,
 } from "./codecs/create-type.ts";
 import type { CreateView } from "./codecs/create-view.ts";
+import type { Delete, Update } from "./codecs/data-statements.ts";
 import type {
   DeclareExternalExtension,
   DeclareExternalFunction,
@@ -73,11 +75,11 @@ import type {
 import type { DropTable } from "./codecs/drop-table.ts";
 import type { Expression } from "./codecs/expression/types.ts";
 import type { Statement } from "./codecs/schema.ts";
-import type { Insert, LockTable } from "./codecs/session-data.ts";
+import type { Insert } from "./codecs/session-data.ts";
 import { serialSpelling, serialTypes } from "./codecs/type-name.ts";
 import type { TypeName } from "./codecs/type-name.ts";
 import { statementLocation } from "./documents.ts";
-import { schema } from "./grammar.ts";
+import { grammar, schema } from "./grammar.ts";
 import { trivia } from "./lexer/trivia.ts";
 import { serialSequenceName, tableConstraintNames } from "./migration/names.ts";
 import {
@@ -119,9 +121,16 @@ import {
   foreignKeyReferences,
   tableConstraintModel,
 } from "./model/constraints.ts";
+import { resolveDataStatement } from "./model/data-resolution.ts";
+import type { DataFacts, DataStatement } from "./model/data-resolution.ts";
 import { toDataType } from "./model/data-type.ts";
 import type { DataType } from "./model/data-type.ts";
-import { unknownEnumValues, visitInsertEnumLiterals } from "./model/enum-literals.ts";
+import {
+  unknownEnumValues,
+  visitDataEnumLiterals,
+  visitInsertEnumLiterals,
+} from "./model/enum-literals.ts";
+import type { VisitEnumLiteral } from "./model/enum-literals.ts";
 import {
   addEnumValue,
   createEnumStatements,
@@ -190,8 +199,6 @@ import { serialColumns } from "./model/serial.ts";
 import { tableStatements } from "./model/tables.ts";
 import {
   endTransaction,
-  insertRefusals,
-  lockRefusal,
   temporaryOf,
   temporarySchema,
   temporaryTarget,
@@ -472,6 +479,88 @@ const transactionEnvelopes = (
   return found;
 };
 
+/** The statement as messages write it. */
+const dataVerbs = {
+  Delete: "DELETE FROM",
+  Insert: "INSERT INTO",
+  LockTable: "LOCK TABLE",
+  Truncate: "TRUNCATE",
+  Update: "UPDATE",
+} as const;
+
+/**
+ * Calls `visit` for each string literal of an `INSERT`, `UPDATE` or `DELETE` that PostgreSQL
+ * reads as an enum label (ADR 0028 Decision 3): the values written to enum columns, the
+ * comparisons of conditions and the casts.
+ */
+const visitDataLabels = (
+  statement: Delete | Insert | Update,
+  identity: TableIdentity,
+  table: DatabaseTable | undefined,
+  tables: readonly DatabaseTable[],
+  visit: VisitEnumLiteral,
+): void => {
+  const owner = {
+    identity,
+    place: `${dataVerbs[statement._tag]} ${identity.schema}.${identity.name}`,
+    source: statement,
+  };
+  const typeOf = (column: string | undefined) =>
+    table?.columns.find((item) => item.name === column)?.dataType ?? null;
+  const target = { ...(table === undefined ? {} : { columns: table.columns }), identity };
+  if (statement._tag === "Insert") {
+    const names = statement.columns ?? (table?.columns ?? []).map((column) => column.name);
+    if (statement.query !== undefined) {
+      visitInsertEnumLiterals(
+        modelUserTypes(statement.query),
+        tables,
+        names.map((name) => ({ dataType: typeOf(name) })),
+        visit,
+        owner,
+      );
+    }
+    const conflict = statement.onConflict;
+    if (statement.values !== undefined || conflict !== undefined) {
+      visitDataEnumLiterals(
+        {
+          assigned: [
+            ...(statement.values ?? []).flatMap((row) =>
+              row.map((value, at) => [modelUserTypes(value), typeOf(names[at])] as const),
+            ),
+            ...(conflict?.update?.assignments ?? []).map(
+              (assignment) =>
+                [modelUserTypes(assignment.value), typeOf(assignment.column)] as const,
+            ),
+          ],
+          excluded: true,
+          read: modelUserTypes([conflict?.target?.where, conflict?.update?.where]),
+          target,
+        },
+        tables,
+        visit,
+        owner,
+      );
+    }
+    return;
+  }
+  const update = statement._tag === "Update";
+  visitDataEnumLiterals(
+    {
+      assigned: update
+        ? statement.assignments.map(
+            (assignment) => [modelUserTypes(assignment.value), typeOf(assignment.column)] as const,
+          )
+        : [],
+      from: modelUserTypes(update ? statement.from : statement.using),
+      read: modelUserTypes([statement.where]),
+      target: { ...target, ...(statement.alias === undefined ? {} : { alias: statement.alias }) },
+    },
+    tables,
+    visit,
+    owner,
+  );
+};
+
 /** The object a statement's diagnostics are reported on. */
 const statementIdentity = (statement: Statement): TableIdentity => {
   switch (statement._tag) {
@@ -530,13 +619,16 @@ const sameDeclaration = (left: unknown, right: unknown): boolean =>
  *
  * `options.externals` seeds the document with externals declared elsewhere (`seedExternals`).
  * `options.onExternalUse` is told, on success, what references resolved against externals
- * (`externalUses`).
+ * (`externalUses`). `options.onDataStatement` is told each data statement, in order, with what it
+ * reads, writes and overwrites (ADR 0046 Decision 1.4), also when the replay fails; the result
+ * and the diagnostics do not depend on it.
  */
 export const toDatabaseSchema = (
   statements: readonly Statement[],
   side: Side = "after",
   options: {
     readonly externals?: DatabaseExternals;
+    readonly onDataStatement?: (use: DataStatementUse) => void;
     readonly onExternalUse?: (use: ExternalUse) => void;
   } = {},
 ): Effect.Effect<DatabaseSchema, SchemaDiffError> =>
@@ -2002,21 +2094,31 @@ export const toDatabaseSchema = (
         temporary.forEach((item) => temporaries.delete(item.name));
       }
     };
-    const data = (statement: Insert | LockTable) => {
-      const identity = relationIdentity(statement.schema, statement.name);
-      const verb = `${statement._tag === "Insert" ? "INSERT INTO" : "LOCK TABLE"} ${identity.schema}.${identity.name}`;
-      if (temporaryOf(temporaries, statement.schema, statement.name) === undefined) {
-        uses.relation(identity, statement._tag === "Insert" ? statement.columns : []);
-      }
-      const refusals =
+    /** What the data statements read and write, told at the end of the replay. */
+    const dataFacts: { facts: DataFacts; position: number; statement: Statement }[] = [];
+    const data = (statement: DataStatement, position: number) => {
+      const named = statement._tag === "Truncate" ? statement.tables : [statement];
+      const columns =
         statement._tag === "Insert"
-          ? insertRefusals(structure, temporaries, statement, (relation) => uses.relation(relation))
-          : [lockRefusal(structure, temporaries, statement)];
-      for (const refusal of refusals) {
-        if (refusal !== undefined) {
-          refused(identity, verb, refusal);
+          ? statement.columns
+          : statement._tag === "Update"
+            ? statement.assignments.map((assignment) => assignment.column)
+            : [];
+      for (const { name, schema } of named) {
+        if (temporaryOf(temporaries, schema, name) === undefined) {
+          uses.relation(relationIdentity(schema, name), columns);
         }
       }
+      const { facts, refusals } = resolveDataStatement(
+        structure,
+        temporaries,
+        statement,
+        (relation) => uses.relation(relation),
+      );
+      for (const { identity, refusal, verb } of refusals) {
+        refused(identity, verb, refusal);
+      }
+      dataFacts.push({ facts, position, statement: statements[position]! });
     };
     // The statement that declares each table and view, for the checks made on the whole document.
     const origin = new Map<string, number>();
@@ -2082,9 +2184,15 @@ export const toDatabaseSchema = (
       if (!inside) {
         addedLabels.clear();
       }
-      if (statement._tag === "Insert" || statement._tag === "LockTable") {
-        const identity = relationIdentity(statement.schema, statement.name);
-        const verb = statement._tag === "Insert" ? "INSERT" : "LOCK TABLE";
+      if (
+        statement._tag === "Insert" ||
+        statement._tag === "Update" ||
+        statement._tag === "Delete" ||
+        statement._tag === "Truncate" ||
+        statement._tag === "LockTable"
+      ) {
+        const identity = statementIdentity(statement);
+        const verb = dataVerbs[statement._tag];
         if (at > envelope.commit) {
           report(
             identity,
@@ -2093,29 +2201,21 @@ export const toDatabaseSchema = (
           );
         } else if (
           inside &&
-          statement._tag === "Insert" &&
-          statement.query !== undefined &&
-          addedLabels.size > 0
+          addedLabels.size > 0 &&
+          statement._tag !== "Truncate" &&
+          statement._tag !== "LockTable"
         ) {
-          const table = relations.get(tableKey(identity));
           const used = new Set<string>();
-          visitInsertEnumLiterals(
-            modelUserTypes(statement.query),
+          visitDataLabels(
+            statement,
+            identity,
+            relations.get(tableKey(identity)),
             [...relations.values()],
-            (statement.columns ?? (table?.columns ?? []).map((column) => column.name)).map(
-              (name) =>
-                table?.columns?.find((column) => column.name === name) ?? { dataType: null },
-            ),
             (label, type) => {
               if (addedLabels.has(`${tableKey(type)}\u0000${label}`)) {
                 used.add(`${type.schema}.${type.name}\u0000${label}`);
               }
               return label;
-            },
-            {
-              identity,
-              place: `INSERT INTO ${identity.schema}.${identity.name}`,
-              source: statement,
             },
           );
           for (const entry of used) {
@@ -2123,7 +2223,7 @@ export const toDatabaseSchema = (
             report(
               identity,
               "NewEnumValueUsed",
-              `INSERT INTO ${identity.schema}.${identity.name} uses the label '${label!.replaceAll("'", "''")}' added to ${type} earlier in the same transaction: PostgreSQL requires the new value to be committed first. Rebuild the type instead (ADR 0047, a transactional alternative), or split the change into two migrations: one that adds the value, then one that uses it`,
+              `${verb} ${identity.schema}.${identity.name} uses the label '${label!.replaceAll("'", "''")}' added to ${type} earlier in the same transaction: PostgreSQL requires the new value to be committed first. Rebuild the type instead (ADR 0047, a transactional alternative), or split the change into two migrations: one that adds the value, then one that uses it`,
             );
           }
         }
@@ -2189,12 +2289,10 @@ export const toDatabaseSchema = (
           break;
         case "Insert":
         case "LockTable":
-          data(statement);
-          break;
         case "Update":
         case "Delete":
         case "Truncate":
-          // No structural effect; their names are checked from DMG-03-4.
+          data(statement, position);
           break;
         case "CommentOn":
           // A signature type that does not resolve is reported above.
@@ -2413,6 +2511,20 @@ export const toDatabaseSchema = (
       const at = item.statement === undefined ? origin.get(tableKey(item.table)) : undefined;
       return at === undefined ? item : { ...item, ...statementLocation(statements, at) };
     });
+    const told = options.onDataStatement;
+    for (const { facts, position, statement } of told === undefined ? [] : dataFacts) {
+      // A statement that parsed encodes: the failure of a codec here is a defect.
+      const print = Effect.runSync(Effect.orDie(grammar.statement.encode(statement)));
+      const where = "where" in statement ? statement.where : undefined;
+      told?.({
+        ...facts,
+        ...statementLocation(statements, position),
+        print,
+        ...(where === undefined
+          ? {}
+          : { condition: Effect.runSync(Effect.orDie(grammar.expression.encode(where))) }),
+      });
+    }
     if (located.length) {
       return Effect.fail(new SchemaDiffError({ diagnostics: located }));
     }

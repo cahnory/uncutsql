@@ -162,7 +162,7 @@ export const columnsOf =
     return read(schema, name);
   };
 
-const tableEntry = (table: DatabaseTable): Entry => ({
+export const tableEntry = (table: DatabaseTable): Entry => ({
   columns: table.columns.map((column) => column.name),
   name: table.name,
   relation: tableKey(table.identity),

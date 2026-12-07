@@ -69,12 +69,12 @@ export const rewriteReferences = (
  * The query with every FROM table reference qualified, subqueries included. A reference to a CTE
  * stays as written: it names no table.
  */
-export const resolveQuery = (query: Query): Query =>
+export const resolveQuery = <Node>(query: Node): Node =>
   rewriteReferences(query, (reference, cte) =>
     cte || reference["schema"] !== undefined
       ? reference
       : { ...reference, schema: defaultNamespace },
-  ) as Query;
+  ) as Node;
 
 /**
  * The relations a resolved query reads in FROM, at any depth, each once in order of appearance.

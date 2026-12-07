@@ -141,11 +141,11 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 ### DMG-03 — Data statement parsing, resolution and allowlists
 
 - [x] SQLite: `DELETE`, `INSERT … VALUES` / `DEFAULT VALUES`, `UPDATE … FROM`, `INSERT … ON CONFLICT` ([ADR 0046 Decision 1](../adr/0046-data-statements-in-migrations.md#decision-1--parser-coverage)), with name checks and the language service. Parsed, resolved and applied natively on SQLite, libSQL and D1 ([DEVELOPMENT](../../libs/sqlite/DEVELOPMENT.md#static-replay-data-statements-adr-0036-s3-4)).
-- [ ] PostgreSQL: `UPDATE [… FROM]`, `DELETE [… USING]`, `INSERT … VALUES` / `DEFAULT VALUES`, `INSERT … ON CONFLICT`, `TRUNCATE`, with data-statement name resolution equivalent to SQLite's `resolveDataStatement`. `DO` blocks refused with the ADR's message.
-- [ ] Both dialects expose per-statement read and write sets (tables and columns), "every table" when unresolved.
+- [x] PostgreSQL: `UPDATE [… FROM]`, `DELETE [… USING]`, `INSERT … VALUES` / `DEFAULT VALUES`, `INSERT … ON CONFLICT`, `TRUNCATE`, with data-statement name resolution equivalent to SQLite's `resolveDataStatement`. `DO` blocks refused with the ADR's message. Parsed in DMG-03-3; names resolve in the replay and are reported at the statement in DMG-03-4 ([DEVELOPMENT](../../libs/postgresql/DEVELOPMENT.md)).
+- [x] Both dialects expose per-statement read and write sets (tables and columns), "every table" when unresolved. SQLite in DMG-03-2, PostgreSQL in DMG-03-4, both through `onDataStatement`.
 - [x] PostgreSQL driver allowlist accepts the parsed forms inside the transaction; a native SQLite test confirms the authorizer lets DML through (D1 and libSQL included). PostgreSQL: `UPDATE`, `DELETE FROM`, `INSERT INTO` and `TRUNCATE` (DMG-03-3, [DEVELOPMENT](../../libs/postgresql-driver/DEVELOPMENT.md#script-protocol)); SQLite half verified in `sqlite-driver/tests/executor.test.ts` (DMG-03-1).
 - [ ] Experimental dialects refuse authored data statements at finalize ([ADR 0046 Decision 2](../adr/0046-data-statements-in-migrations.md#decision-2--driver-allowlists-and-dialects)).
-- [ ] Update `docs/script-semantics.md` with the new forms.
+- [x] Update `docs/script-semantics.md` with the new forms. Both dialects document their forms and the reporting.
 
 **Acceptance:** `pnpm verify` passes. Each new form parses, round-trips through its codec, reports undeclared tables and columns at the right statement, and runs through the native driver test of its dialect. Read/write sets are tested on joins, subqueries and an unresolved statement.
 

@@ -45,6 +45,10 @@ interface Scope {
   readonly levels: readonly (readonly Entry[])[];
 }
 
+/** The relations a resolved `FROM` item reads columns from, as data statements scope them. */
+export const fromItemEntries = (item: unknown, columnsOf: ColumnsOf): readonly Entry[] =>
+  fromEntries(item, { ctes: new Map(), levels: [] }, columnsOf);
+
 const fromEntries = (item: unknown, scope: Scope, columnsOf: ColumnsOf): readonly Entry[] => {
   if (!isRecord(item)) {
     return [];
@@ -142,6 +146,12 @@ const outputNames = (
 export const queryColumns = (query: unknown, columnsOf: ColumnsOf): readonly string[] | undefined =>
   outputNames(query as Record_, { ctes: new Map(), levels: [] }, columnsOf);
 
+/** The relation a `tableKey` names. */
+export const relationOfKey = (key: string): { readonly name: string; readonly schema: string } => {
+  const [, schema, name] = JSON.parse(key) as [null, string, string];
+  return { name, schema };
+};
+
 /** A name of a query that nothing in scope declares. */
 export interface UnresolvedName {
   readonly code: "UndeclaredColumn" | "UndeclaredTable";
@@ -162,14 +172,29 @@ const systemColumns: ReadonlySet<string> = new Set([
   "xmin",
 ]);
 
+/** What `unresolvedNames` also tells about the names it resolves. */
+export interface NameReads {
+  /**
+   * The relations of the first scope level, for a node that is not a query (the parts of a data
+   * statement): the written table and its `FROM` item.
+   */
+  readonly entries?: readonly Entry[];
+  /** A column of a relation that a reference or a `*` reads; `undefined` stands for every column. */
+  readonly onColumn?: (entry: Entry, column: string | undefined) => void;
+  /** A relation read in `FROM`, at any depth, as written (qualified). */
+  readonly onTable?: (relation: { readonly name: string; readonly schema: string }) => void;
+}
+
 /**
  * The relations and columns that a resolved query reads and that are not declared (ADR 0036
  * Decision 3). A column of a relation whose columns are not all known is taken as declared.
+ * `reads` also tells the relations and columns that resolve (ADR 0046 Decision 1.4).
  */
 export const unresolvedNames = (
   query: unknown,
   relationExists: (schema: string, name: string) => boolean,
   columnsOf: ColumnsOf,
+  reads: NameReads = {},
 ): readonly UnresolvedName[] => {
   const found = new Map<string, UnresolvedName>();
   const add = (item: UnresolvedName) => found.set(JSON.stringify([item.code, item.name]), item);
@@ -185,21 +210,28 @@ export const unresolvedNames = (
       const [only, ...others] = entries;
       const key = others.length ? undefined : only?.relation;
       if (key !== undefined) {
-        const [, namespace, table] = JSON.parse(key) as [null, string, string];
         add({
           code: "UndeclaredColumn",
           column: name,
           name: written,
-          relation: { name: table, schema: namespace },
+          relation: relationOfKey(key),
         });
       } else {
         add({ code: "UndeclaredColumn", column: name, name: written });
       }
     };
+    const read = (entries: readonly Entry[], column: string | undefined) => {
+      if (column === undefined || !systemColumns.has(column)) {
+        entries.forEach((entry) => reads.onColumn?.(entry, column));
+      }
+    };
     for (const level of scope.levels) {
       if (qualifier === undefined) {
         // A bare name can also be a whole row.
-        if (level.some((entry) => declares(entry) || entry.name === name)) {
+        const declaring = level.filter(declares);
+        const row = level.filter((entry) => entry.name === name);
+        if (declaring.length || row.length) {
+          read(declaring.length ? declaring : row, declaring.length ? name : undefined);
           return;
         }
         continue;
@@ -210,6 +242,8 @@ export const unresolvedNames = (
       if (named.length) {
         if (!named.some(declares)) {
           missing(named);
+        } else {
+          read(named.filter(declares), name);
         }
         return;
       }
@@ -231,12 +265,23 @@ export const unresolvedNames = (
         return;
       case "TableReference": {
         const { schema, table } = value as { schema?: string; table: string };
-        if (schema !== undefined && !relationExists(schema, table)) {
-          add({
-            code: "UndeclaredTable",
-            name: `${schema}.${table}`,
-            relation: { name: table, schema },
-          });
+        if (schema !== undefined) {
+          reads.onTable?.({ name: table, schema });
+          if (!relationExists(schema, table)) {
+            add({
+              code: "UndeclaredTable",
+              name: `${schema}.${table}`,
+              relation: { name: table, schema },
+            });
+          }
+        }
+        return;
+      }
+      case "AllColumns": {
+        for (const entry of scope.levels[0] ?? []) {
+          if (value["table"] === undefined || entry.name === value["table"]) {
+            reads.onColumn?.(entry, undefined);
+          }
         }
         return;
       }
@@ -279,7 +324,7 @@ export const unresolvedNames = (
     Object.values(value).forEach((item) => walk(item, scope));
   };
 
-  walk(query, { ctes: new Map(), levels: [] });
+  walk(query, { ctes: new Map(), levels: reads.entries?.length ? [reads.entries] : [] });
   return [...found.values()];
 };
 

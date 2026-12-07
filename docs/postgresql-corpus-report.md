@@ -26,14 +26,14 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | 6    | `ALTER TABLE … ALTER COLUMN … SET DATA TYPE` | 2       | 18          |
 | 7    | `model: UndeclaredType`                      | 2       | 17          |
 | 8    | `DROP TABLE`                                 | 2       | 15          |
-| 9    | `DROP INDEX`                                 | 2       | 10          |
-| 10   | `multiple ALTER TABLE actions`               | 2       | 8           |
-| 11   | `derived table`                              | 2       | 6           |
-| 12   | `DROP TRIGGER`                               | 2       | 3           |
-| 13   | `model: DuplicateFunction`                   | 2       | 3           |
-| 14   | `PARTITION BY`                               | 1       | 43          |
-| 15   | `ALTER TABLE … SET`                          | 1       | 14          |
-| 16   | `model: UndeclaredColumn`                    | 1       | 5           |
+| 9    | `model: UndeclaredColumn`                    | 2       | 13          |
+| 10   | `DROP INDEX`                                 | 2       | 10          |
+| 11   | `multiple ALTER TABLE actions`               | 2       | 8           |
+| 12   | `derived table`                              | 2       | 6           |
+| 13   | `DROP TRIGGER`                               | 2       | 3           |
+| 14   | `model: DuplicateFunction`                   | 2       | 3           |
+| 15   | `PARTITION BY`                               | 1       | 43          |
+| 16   | `ALTER TABLE … SET`                          | 1       | 14          |
 | 17   | `ALTER TABLE … DROP CONSTRAINT`              | 1       | 3           |
 | 18   | `CREATE FUNCTION`                            | 1       | 2           |
 | 19   | `EXCLUDE`                                    | 1       | 2           |
@@ -103,23 +103,23 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | 8    | `PARTITION BY`                                | 2       | 44          |
 | 9    | `ALTER TABLE … ALTER COLUMN … SET DATA TYPE`  | 2       | 18          |
 | 10   | `DROP TABLE`                                  | 2       | 15          |
-| 11   | `DROP INDEX`                                  | 2       | 10          |
-| 12   | `CREATE FUNCTION`                             | 2       | 8           |
-| 13   | `multiple ALTER TABLE actions`                | 2       | 8           |
-| 14   | `derived table`                               | 2       | 6           |
-| 15   | `model: UndeclaredFunction`                   | 2       | 6           |
-| 16   | `DROP TRIGGER`                                | 2       | 3           |
-| 17   | `model: DuplicateFunction`                    | 2       | 3           |
-| 18   | `tsvector`                                    | 2       | 2           |
-| 19   | `ALTER TABLE … ATTACH PARTITION`              | 1       | 55          |
-| 20   | `regconfig`                                   | 1       | 21          |
-| 21   | `ALTER TABLE … SET`                           | 1       | 14          |
-| 22   | `CREATE POLICY`                               | 1       | 12          |
-| 23   | `ALTER TABLE … ENABLE ROW`                    | 1       | 11          |
-| 24   | `model: UndeclaredSequenceOwner`              | 1       | 8           |
-| 25   | `CREATE EVENT TRIGGER`                        | 1       | 6           |
-| 26   | `inet`                                        | 1       | 6           |
-| 27   | `model: UndeclaredColumn`                     | 1       | 5           |
+| 11   | `model: UndeclaredColumn`                     | 2       | 13          |
+| 12   | `DROP INDEX`                                  | 2       | 10          |
+| 13   | `CREATE FUNCTION`                             | 2       | 8           |
+| 14   | `multiple ALTER TABLE actions`                | 2       | 8           |
+| 15   | `derived table`                               | 2       | 6           |
+| 16   | `model: UndeclaredFunction`                   | 2       | 6           |
+| 17   | `DROP TRIGGER`                                | 2       | 3           |
+| 18   | `model: DuplicateFunction`                    | 2       | 3           |
+| 19   | `tsvector`                                    | 2       | 2           |
+| 20   | `ALTER TABLE … ATTACH PARTITION`              | 1       | 55          |
+| 21   | `regconfig`                                   | 1       | 21          |
+| 22   | `ALTER TABLE … SET`                           | 1       | 14          |
+| 23   | `CREATE POLICY`                               | 1       | 12          |
+| 24   | `ALTER TABLE … ENABLE ROW`                    | 1       | 11          |
+| 25   | `model: UndeclaredSequenceOwner`              | 1       | 8           |
+| 26   | `CREATE EVENT TRIGGER`                        | 1       | 6           |
+| 27   | `inet`                                        | 1       | 6           |
 | 28   | `model: AmbiguousFunctionCall`                | 1       | 4           |
 | 29   | `ALTER TABLE … DROP CONSTRAINT`               | 1       | 3           |
 | 30   | `CREATE DOMAIN`                               | 1       | 2           |

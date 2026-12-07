@@ -1647,8 +1647,40 @@ holds their lifetimes and the name checks of data statements.
 - `COMMIT` drops `ON COMMIT DROP` tables. Without a transaction they last to the end of the script,
   though PostgreSQL drops them at once.
 - Data statements check relations and columns only. A column of a relation whose columns are not
-  all known is taken as declared. `INSERT` into a view is not supported yet.
-- Data statement codecs (DMG-03-3, `codecs/data-statements.ts`): `Update`, `Delete`, `Truncate`, and `Insert` with `values`, `defaultValues` and `onConflict` next to `query` (exactly one source). A value is an expression or `{ _tag: "DefaultValue" }`. `toDatabaseSchema` ignores `Update`, `Delete` and `Truncate`; name checks and read/write sets come with DMG-03-4. `DO` is refused in `statementRule` with `doRefusal`.
+  all known is taken as declared. A write (`INSERT`, `UPDATE`, `DELETE`) to a view is not supported yet.
+- Data statement codecs (DMG-03-3, `codecs/data-statements.ts`): `Update`, `Delete`, `Truncate`, and `Insert` with `values`, `defaultValues` and `onConflict` next to `query` (exactly one source). A value is an expression or `{ _tag: "DefaultValue" }`. Name checks and read/write sets: see below. `DO` is refused in `statementRule` with `doRefusal`.
+
+**Data statement resolution and read/write sets (ADR 0046 Decisions 1.2–1.4, DMG-03-4).**
+`model/data-resolution.ts` `resolveDataStatement` is the only resolver of `INSERT`, `UPDATE`, `DELETE`,
+`TRUNCATE` and `LOCK TABLE`. It builds on `unresolvedNames` (`model/column-uses.ts`, which also takes
+`NameReads`: the first scope level and the `onColumn` / `onTable` callbacks) and `resolveQuery`. Tables
+resolve through the search path (`public`; `pg_temp` first for a name that a temporary table holds).
+Refusals keep the shape of `INSERT`: `UndeclaredTable` / `UndeclaredColumn` on the written table, with
+`missing` / `object` for ADR 0037's retarget (which does not yet rewrite the new forms).
+`toDatabaseSchema(statements, side, { onDataStatement })` calls it once per data statement, in order,
+also when the replay fails; `print` is `grammar.statement` and `condition` is `grammar.expression` of the
+`WHERE`.
+
+- `kind`: `insert`, `update`, `delete`, `truncate`, `lock`. A standalone `SELECT` is not a statement of the
+  subset, so `query` is not reported. `target`: the written table, the first one for `TRUNCATE`; absent
+  for `lock`. A temporary table is `pg_temp.name`.
+- `overwrites`: the `SET` columns of `UPDATE` and of `ON CONFLICT DO UPDATE`; `[]` otherwise (`DELETE` and
+  `TRUNCATE` included); "every column" when a name does not resolve.
+- `reads`: tables and columns read in `FROM`, `USING`, subqueries, `WHERE` and `SET` values; `*` and a
+  whole-row reference read every column of their relation. A view is listed with the tables and
+  columns its query reads, recursively. `UPDATE`, `DELETE` and any `ON CONFLICT` also read the target
+  table; `INSERT … VALUES`, `TRUNCATE` and `LOCK TABLE` do not. `excluded.*` and the conflict-target
+  columns are not reads.
+- `writes`: the target with the assigned columns (`UPDATE`, `ON CONFLICT DO UPDATE`), the listed columns
+  or all of them (`INSERT` without a list, `DEFAULT VALUES`); no columns for `DELETE`; every table of a
+  `TRUNCATE`. Any failed name makes `reads` and `writes` "every table".
+- Not modeled: writes by triggers and by foreign-key actions, inheritance (`ONLY` is ignored) and
+  partitions.
+- DMG-02-3's `NewEnumValueUsed` now covers the label uses of `INSERT … VALUES`, `ON CONFLICT`, `UPDATE`
+  and `DELETE` (`visitDataEnumLiterals` in `model/enum-literals.ts`), and `DataStatementAfterCommit` every
+  data form.
+
+Tests: `tests/data-statement-use.test.ts`.
 
 **Statements that cannot run in the transaction (ADR 0045 Decision 4.3, DMG-02-3).** In a document
 that has a `BEGIN … COMMIT` envelope, `toDatabaseSchema` reports, located at the statement (tests:
