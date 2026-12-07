@@ -524,6 +524,7 @@ const assignment = (
       case "CreateTemporaryTable":
       case "Insert":
       case "LockTable":
+      case "SequencePositionCopy":
       case "Update":
       case "Delete":
       case "Truncate":

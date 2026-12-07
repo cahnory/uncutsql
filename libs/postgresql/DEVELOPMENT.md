@@ -1618,6 +1618,26 @@ union of `AlterSequenceOwner` (tag `AlterSequence`, whose `owner` can be `"NONE"
 table or column changes code as above. `ALTER SEQUENCE … RENAME TO`, options and `OWNED BY NONE`
 are no longer rejected.
 
+### Identity sequence rename and position copy (ADR 0047 Decision 6 (j))
+
+Two forms of a generated down, accepted in migration documents (those with a `BEGIN … COMMIT`
+envelope) only. Tests: `tests/identity-position.test.ts`.
+
+- `ALTER SEQUENCE s RENAME TO n`, `s` being the implicit sequence of an identity column:
+  `renameIdentitySequence` records `n` on the `Identity` constraint (`renamedSequenceProperty`), so
+  the record follows the column and ends with it or its identity. `identitySequences`
+  (`migration/names.ts`) gives each identity's current sequence name. A record left at the end of a
+  document is `RenamedIdentitySequence`, and no replayed schema holds one.
+- `SELECT setval('[schema.]sequence', last_value, is_called) FROM [schema.]sequence`
+  (`SequencePositionCopy`, `codecs/session-data.ts`). Another `SELECT` fails in the codec and
+  `statementRule` reports it as unsupported. Both names must be a declared or identity sequence
+  (`UndeclaredSequence`). It changes no structure, is reported as a `query` data statement that reads
+  the owning tables and writes nothing, and lowers to a `StructureFlow` without steps. After
+  `COMMIT` it is `DataStatementAfterCommit`; in a schema file, `UnsupportedStatement`.
+
+**Breaking changes:** `Statement` gains `SequencePositionCopy`, `PostgresqlStatementMembers`
+`STATEMENT_SELECT`, and the grammar `sequencePositionCopy`.
+
 ## Static replay: schemas, extensions and comments (ADR 0036, S5-5)
 
 `codecs/drop-objects.ts` reads `DROP SCHEMA` and `DROP EXTENSION`, `codecs/create-extension.ts`
@@ -1673,9 +1693,9 @@ Refusals keep the shape of `INSERT`: `UndeclaredTable` / `UndeclaredColumn` on t
 also when the replay fails; `print` is `grammar.statement` and `condition` is `grammar.expression` of the
 `WHERE`. The contract (`DataStatementUse`) is in [core](../core/DEVELOPMENT.md).
 
-- `kind`: `insert`, `update`, `delete`, `truncate`, `lock`. A standalone `SELECT` is not a statement of the
-  subset, so `query` is not reported. `target`: the written table, the first one for `TRUNCATE`; absent
-  for `lock`. A temporary table is `pg_temp.name`.
+- `kind`: `insert`, `update`, `delete`, `truncate`, `lock`, and `query` for the identity position copy
+  only, which `database.ts` resolves itself. `target`: the written table, the first one for `TRUNCATE`;
+  absent for `lock` and `query`. A temporary table is `pg_temp.name`.
 - `overwrites`: the `SET` columns of `UPDATE` and of `ON CONFLICT DO UPDATE`; `[]` otherwise (`DELETE` and
   `TRUNCATE` included); "every column" when a name does not resolve.
 - `reads`: tables and columns read in `FROM`, `USING`, subqueries, `WHERE` and `SET` values; `*` and a
@@ -1727,7 +1747,8 @@ alias and parentheses the AST does not keep do not change it, and `encode(decode
 (`tests/data-statement-print.test.ts`, one spelling table per form: `INSERT` values, query, `DEFAULT
 VALUES`, `OVERRIDING`, `ON CONFLICT`, `UPDATE [FROM]`, `DELETE [USING]`, `TRUNCATE`, `LOCK TABLE`). Spellings the
 AST keeps print differently: a schema qualifier (`t` vs `public.t`), `ONLY`, `OVERRIDING`, and `JOIN` vs `INNER
-JOIN`. A top-level `SELECT` is not a PostgreSQL migration statement yet.
+JOIN`. The only top-level `SELECT` is the identity position copy, whose literal prints the sequence name
+without spaces, quoted only where needed.
 
 ## Data flow lowering (ADR 0048)
 

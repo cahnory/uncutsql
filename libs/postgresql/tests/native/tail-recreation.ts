@@ -3,6 +3,9 @@
 // introspection is probed in `libs/postgresql-driver`. Registered by `native.test.ts`.
 import assert from "node:assert/strict";
 
+import { Effect } from "effect";
+
+import { dialect } from "../../src/index.ts";
 import { values } from "./expand-contract.ts";
 import type { Client, Native } from "./expand-contract.ts";
 import type { NativeServer } from "./server.ts";
@@ -155,6 +158,24 @@ export const tailRecreationTests = (native: Native, server: NativeServer): void 
       assert.deepEqual(await values(client, "SELECT c, pg_get_serial_sequence('t', 'c') FROM t"), [
         [10, "public.t_c_seq"],
       ]);
+    }),
+  );
+
+  native("the dialect replays the identity continuation that PostgreSQL runs", () =>
+    server.withDatabase(async (client) => {
+      const parent = "CREATE TABLE t (c integer GENERATED ALWAYS AS IDENTITY (START 10));";
+      const migration = `BEGIN;
+        ALTER SEQUENCE t_c_seq RENAME TO __uncutsql_old_t_c_seq;
+        ${copy("t", "c", "integer")}
+        ALTER TABLE t ALTER COLUMN c SET NOT NULL;
+        ALTER TABLE t ALTER COLUMN c ADD GENERATED ALWAYS AS IDENTITY (START 10);
+        SELECT setval('t_c_seq', last_value, is_called) FROM __uncutsql_old_t_c_seq;
+        ${drop("t", "c")}
+        COMMIT;`;
+      const documents = [parent, migration].map((sql) => Effect.runSync(dialect.parse(sql)));
+      Effect.runSync(dialect.toDatabaseSchema(dialect.combineSchemas!(documents)));
+      await client.query(parent);
+      await client.query(migration);
     }),
   );
 

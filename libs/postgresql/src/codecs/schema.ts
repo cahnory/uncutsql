@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 
 import { EncodeError, make, ParseError, parseError, read } from "@uncutsql/codec";
 import type { Codec, Cursor, Read, SourceNode } from "@uncutsql/codec";
@@ -40,7 +40,7 @@ import type {
   DropView,
 } from "./drop-objects.ts";
 import type { DropTable } from "./drop-table.ts";
-import type { Begin, Commit, Insert, LockTable } from "./session-data.ts";
+import type { Begin, Commit, Insert, LockTable, SequencePositionCopy } from "./session-data.ts";
 
 type ParseErrorFields = ConstructorParameters<typeof ParseError>[0];
 
@@ -99,6 +99,7 @@ export type Statement =
   | Delete
   | Insert
   | LockTable
+  | SequencePositionCopy
   | Truncate
   | Update;
 
@@ -160,6 +161,8 @@ export interface PostgresqlStatementMembers {
   readonly STATEMENT_DELETE: StatementMember<Delete>;
   readonly STATEMENT_INSERT: StatementMember<Insert>;
   readonly STATEMENT_LOCK: StatementMember<LockTable>;
+  /** The identity position copy; every other `SELECT` is an unsupported statement. */
+  readonly STATEMENT_SELECT: StatementMember<SequencePositionCopy>;
   readonly STATEMENT_TRUNCATE: StatementMember<Truncate>;
   readonly STATEMENT_UPDATE: StatementMember<Update>;
   /** `CREATE TABLE` and `CREATE TEMPORARY TABLE`. */
@@ -224,6 +227,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly dropView: Codec<DropView>;
   readonly insert: Codec<Insert>;
   readonly lockTable: Codec<LockTable>;
+  readonly sequencePositionCopy: Codec<SequencePositionCopy>;
   readonly truncate: Codec<Truncate>;
   readonly update: Codec<Update>;
 }): PostgresqlStatementMembers => ({
@@ -292,6 +296,11 @@ export const postgresqlStatementMembers = (codecs: {
   STATEMENT_DELETE: { codec: codecs.deleteStatement, modifiers: [], tags: { Delete: true } },
   STATEMENT_INSERT: { codec: codecs.insert, modifiers: [], tags: { Insert: true } },
   STATEMENT_LOCK: { codec: codecs.lockTable, modifiers: [], tags: { LockTable: true } },
+  STATEMENT_SELECT: {
+    codec: codecs.sequencePositionCopy,
+    modifiers: [],
+    tags: { SequencePositionCopy: true },
+  },
   STATEMENT_TRUNCATE: { codec: codecs.truncate, modifiers: [], tags: { Truncate: true } },
   STATEMENT_UPDATE: { codec: codecs.update, modifiers: [], tags: { Update: true } },
   TABLE: {
@@ -452,7 +461,15 @@ export const statementRule = (members: PostgresqlStatementMembers): Codec<Statem
         }
         const leading = `${leadingPrefix}${create?.word.toUpperCase()}`;
         if (Object.hasOwn(record, leading)) {
-          return (yield* record[leading]!.codec.decode(start)) as Read<Statement>;
+          const member = record[leading]!.codec.decode(start);
+          // A `SELECT` its member does not read is reported below as any other statement.
+          const read = create?.word === "select" ? yield* Effect.option(member) : undefined;
+          if (read === undefined) {
+            return (yield* member) as Read<Statement>;
+          }
+          if (Option.isSome(read)) {
+            return read.value as Read<Statement>;
+          }
         }
         if (create?.word === "comment" && Object.hasOwn(record, commentKey)) {
           return (yield* record[commentKey]!.codec.decode(start)) as Read<Statement>;

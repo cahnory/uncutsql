@@ -491,6 +491,23 @@ test("every expected migration fixture of the dialect passes the protocol", () =
   }
 });
 
+test("the identity position copy is the one SELECT, inside the transaction only", () => {
+  const copy = "SELECT setval('t_c_seq', last_value, is_called) FROM public.__uncutsql_old_t_c_seq";
+  assert.deepEqual(
+    body(wrap(`${copy};`)).map(({ sql }) => sql),
+    [copy],
+  );
+  for (const other of [
+    "SELECT 1",
+    "SELECT setval('a', 1, true) FROM b",
+    "SELECT setval('a', last_value, is_called) FROM b WHERE true",
+    "SELECT setval('a', last_value, is_called), 1 FROM b",
+  ]) {
+    assert.match(failure(wrap(`${other};`)), /statement 2 is not allowed in a migration/, other);
+  }
+  assert.match(failure(`BEGIN; COMMIT; ${copy};`), /is not allowed after COMMIT/);
+});
+
 test("INSERT … OVERRIDING … VALUE runs inside the migration transaction", () => {
   for (const kind of ["SYSTEM", "USER"]) {
     const insert = `INSERT INTO public.t (a) OVERRIDING ${kind} VALUE VALUES (1)`;

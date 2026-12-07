@@ -76,13 +76,13 @@ import type {
 import type { DropTable } from "./codecs/drop-table.ts";
 import type { Expression } from "./codecs/expression/types.ts";
 import type { Statement } from "./codecs/schema.ts";
-import type { Insert } from "./codecs/session-data.ts";
+import type { Insert, SequencePositionCopy } from "./codecs/session-data.ts";
 import { serialSpelling, serialTypes } from "./codecs/type-name.ts";
 import type { TypeName } from "./codecs/type-name.ts";
 import { statementLocation } from "./documents.ts";
 import { grammar, schema } from "./grammar.ts";
 import { trivia } from "./lexer/trivia.ts";
-import { serialSequenceName, tableConstraintNames } from "./migration/names.ts";
+import { identitySequenceOf, serialSequenceName, tableConstraintNames } from "./migration/names.ts";
 import {
   addedConstraintProblem,
   alterColumn,
@@ -99,8 +99,10 @@ import {
   relationKindOf,
   renameColumn,
   renameConstraint,
+  renameIdentitySequence,
   renameSequence,
   renameTable,
+  takeRenamedSequences,
 } from "./model/alterations.ts";
 import type { ColumnAlteration, Refusal } from "./model/alterations.ts";
 import {
@@ -487,6 +489,7 @@ const dataVerbs = {
   Delete: "DELETE FROM",
   Insert: "INSERT INTO",
   LockTable: "LOCK TABLE",
+  SequencePositionCopy: "SELECT setval of",
   Truncate: "TRUNCATE",
   Update: "UPDATE",
 } as const;
@@ -577,6 +580,8 @@ const statementIdentity = (statement: Statement): TableIdentity => {
       return relationIdentity(statement.tables[0]!.schema, statement.tables[0]!.name);
     case "Truncate":
       return relationIdentity(statement.tables[0]!.schema, statement.tables[0]!.name);
+    case "SequencePositionCopy":
+      return relationIdentity(statement.target.schema, statement.target.name);
     case "Begin":
     case "Commit":
       // Names no object.
@@ -707,7 +712,11 @@ const replay = (
       }
     }
     const taken = (key: string) =>
-      relations.has(key) || indexes.has(key) || views.has(key) || sequences.has(key);
+      relations.has(key) ||
+      indexes.has(key) ||
+      views.has(key) ||
+      sequences.has(key) ||
+      identitySequenceOf(relations.values(), key)?.renamed === true;
     const scan = (identity: TableIdentity, place: string, node: unknown, column?: string) => {
       for (const name of sequenceFunctionCalls(node)) {
         report(
@@ -849,7 +858,9 @@ const replay = (
       }
       return undefined;
     };
-    const alterSequence = (statement: AlterSequence) => {
+    // The statement that gave each renamed identity sequence its name.
+    const renamedAt = new Map<string, number>();
+    const alterSequence = (statement: AlterSequence, position: number) => {
       const identity = relationIdentity(statement.schema, statement.name);
       const key = tableKey(identity);
       const label = `${identity.schema}.${identity.name}`;
@@ -875,6 +886,20 @@ const replay = (
       const sequence = sequences.get(key);
       if (sequence === undefined) {
         const other = relationKindOf(structure, key);
+        // In a migration, an identity's implicit sequence can be renamed (ADR 0047, 6 (j)).
+        const owned =
+          statement._tag === "AlterSequenceRename" && other === undefined && inMigration(position)
+            ? identitySequenceOf(relations.values(), key)
+            : undefined;
+        if (statement._tag === "AlterSequenceRename" && owned?.renamed === false) {
+          const refusal = renameIdentitySequence(structure, owned, statement.target);
+          if (refusal !== undefined) {
+            refused(identity, verb, refusal);
+            return;
+          }
+          renamedAt.set(tableKey({ ...identity, name: statement.target }), position);
+          return;
+        }
         refused(
           identity,
           verb,
@@ -960,6 +985,8 @@ const replay = (
     };
     // The BEGIN … COMMIT envelope of each document: the signal of a migration document.
     const envelopes = transactionEnvelopes(statements);
+    const documentOf = (position: number) => statementLocation(statements, position).document ?? 0;
+    const inMigration = (position: number) => envelopes.has(documentOf(position));
     const createFunction = (original: CreateFunction, position: number) => {
       const identity = relationIdentity(original.schema, original.name);
       const label = `${identity.schema}.${identity.name}`;
@@ -1014,7 +1041,7 @@ const replay = (
       } else if (!statement.orReplace || !sameDeclaration(existing, fn)) {
         // ADR 0023 Decision 3: only an identical OR REPLACE leaves the function unchanged; in a
         // document with a BEGIN … COMMIT envelope, a different OR REPLACE replaces it.
-        const migration = envelopes.has(statementLocation(statements, position).document ?? 0);
+        const migration = inMigration(position);
         if (migration && statement.orReplace) {
           const refusals = replacementRefusals(existing, fn);
           if (refusals.length === 0) {
@@ -1249,7 +1276,7 @@ const replay = (
       }
       const key = tableKey(identity);
       const existing = relations.get(key);
-      if (existing === undefined && !indexes.has(key) && !views.has(key) && !sequences.has(key)) {
+      if (!taken(key)) {
         relations.set(key, table);
         addSerialSequences(identity, serials);
       } else if (
@@ -1353,7 +1380,7 @@ const replay = (
       const index = indexModel(resolved, columnTypes);
       const key = tableKey(identity);
       const existing = indexes.get(key);
-      if (existing === undefined && !relations.has(key) && !views.has(key) && !sequences.has(key)) {
+      if (!taken(key)) {
         indexes.set(key, { index, table: owner });
         tableIndexes.set(owner, [...(tableIndexes.get(owner) ?? []), index]);
       } else if (
@@ -2166,6 +2193,64 @@ const replay = (
       }
       dataFacts.push({ facts, position, statement: statements[position]! });
     };
+    /** The identity position copy (ADR 0047 Decision 6 (j)): it reads, and changes no structure. */
+    const copyPosition = (statement: SequencePositionCopy, position: number) => {
+      if (!inMigration(position)) {
+        report(
+          statementIdentity(statement),
+          "UnsupportedStatement",
+          "The SELECT statement is not supported yet",
+        );
+        return;
+      }
+      const owners = new Map<string, TableIdentity>();
+      let unresolved = false;
+      for (const written of [statement.target, statement.source]) {
+        const identity = relationIdentity(written.schema, written.name);
+        const key = tableKey(identity);
+        const sequence = sequences.get(key);
+        const owned = identitySequenceOf(relations.values(), key);
+        const owner = sequence === undefined ? owned?.table : sequence.owner?.table;
+        if (owner !== undefined && relations.has(tableKey(owner))) {
+          owners.set(tableKey(owner), owner);
+        } else if (owner !== undefined) {
+          unresolved = true;
+        } else if (sequence === undefined) {
+          unresolved = true;
+          refused(identity, "SELECT setval", {
+            code: "UndeclaredSequence",
+            missing: key,
+            reason: `sequence ${identity.schema}.${identity.name} is not declared by an earlier statement`,
+          });
+        }
+      }
+      dataFacts.push({
+        facts: {
+          kind: "query",
+          overwrites: [],
+          reads: unresolved ? "every table" : { columns: [], tables: [...owners.values()] },
+          writes: { columns: [], tables: [] },
+        },
+        position,
+        statement,
+      });
+    };
+    /** At the end of a document: the schema holds no renamed identity sequence. */
+    const refuseRenamedSequences = () => {
+      for (const { column, name, table } of takeRenamedSequences(structure)) {
+        const before = diagnostics.length;
+        report(
+          table,
+          "RenamedIdentitySequence",
+          `Sequence ${table.schema}.${name} is still the identity sequence of column ${column} of table ${table.schema}.${table.name} at the end of the migration: an identity keeps its default sequence name, so drop the column or its identity before the end`,
+          column,
+        );
+        const at = renamedAt.get(tableKey({ name, schema: table.schema }));
+        if (at !== undefined) {
+          locate(before, at);
+        }
+      }
+    };
     // The statement that declares each table and view, for the checks made on the whole document.
     const origin = new Map<string, number>();
     // Every external enum and table of the document, which resolve in any order.
@@ -2221,7 +2306,7 @@ const replay = (
     // document that has a BEGIN … COMMIT envelope (`envelopes`, computed above the walk).
     const addedLabels = new Set<string>();
     const transactionRules = (statement: Statement, position: number) => {
-      const envelope = envelopes.get(statementLocation(statements, position).document ?? 0);
+      const envelope = envelopes.get(documentOf(position));
       if (envelope === undefined) {
         return;
       }
@@ -2235,7 +2320,8 @@ const replay = (
         statement._tag === "Update" ||
         statement._tag === "Delete" ||
         statement._tag === "Truncate" ||
-        statement._tag === "LockTable"
+        statement._tag === "LockTable" ||
+        statement._tag === "SequencePositionCopy"
       ) {
         const identity = statementIdentity(statement);
         const verb = dataVerbs[statement._tag];
@@ -2249,7 +2335,8 @@ const replay = (
           inside &&
           addedLabels.size > 0 &&
           statement._tag !== "Truncate" &&
-          statement._tag !== "LockTable"
+          statement._tag !== "LockTable" &&
+          statement._tag !== "SequencePositionCopy"
         ) {
           const used = new Set<string>();
           visitDataLabels(
@@ -2303,6 +2390,9 @@ const replay = (
     };
     for (const [position, written] of statements.entries()) {
       seed.sync();
+      if (position > 0 && documentOf(position) !== documentOf(position - 1)) {
+        refuseRenamedSequences();
+      }
       const before = diagnostics.length;
       // What a declaration of an external names is not a use of it.
       uses.at(written._tag.startsWith("DeclareExternal") ? undefined : position);
@@ -2351,6 +2441,9 @@ const replay = (
         case "Truncate":
           data(statement, position);
           break;
+        case "SequencePositionCopy":
+          copyPosition(statement, position);
+          break;
         case "CommentOn":
           // A signature type that does not resolve is reported above.
           if (!extended.problems.length && !problems.length) {
@@ -2389,7 +2482,7 @@ const replay = (
         case "AlterSequence":
         case "AlterSequenceOptions":
         case "AlterSequenceRename":
-          alterSequence(statement);
+          alterSequence(statement, position);
           break;
         case "AlterTable":
           alterTable(statement, before);
@@ -2447,6 +2540,7 @@ const replay = (
       locate(before, position);
     }
     seed.sync();
+    refuseRenamedSequences();
     // Requirements resolve against every declared extension, managed or external.
     for (const problem of requirementProblems([...extensions, ...externalExtensions])) {
       // A seeded external causes no diagnostic by existing.

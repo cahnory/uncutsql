@@ -5,8 +5,12 @@ import { Effect } from "effect";
 import { encodeError, located, make, parseError } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
+import { trivia } from "../lexer/trivia.ts";
+import { parseRegclass, regclassLiteral } from "../model/sequences.ts";
 import {
+  closeParen,
   columnList,
+  comma,
   decodeQualifiedName,
   encodeQualifiedName,
   finish,
@@ -17,7 +21,7 @@ import {
   reader,
   take,
 } from "./create-table/clauses.ts";
-import type { Reader } from "./create-table/clauses.ts";
+import type { QualifiedName, Reader } from "./create-table/clauses.ts";
 import {
   assignmentsRule,
   notYet,
@@ -48,6 +52,17 @@ export interface LockTable {
   readonly _tag: "LockTable";
   readonly name: string;
   readonly schema?: string;
+}
+
+/**
+ * `SELECT setval('[schema.]target', last_value, is_called) FROM [schema.]source`: the identity
+ * position copy (ADR 0047 Decision 6 (j)), the only top-level `SELECT` of the subset.
+ */
+export interface SequencePositionCopy {
+  readonly _tag: "SequencePositionCopy";
+  readonly source: QualifiedName;
+  /** The sequence the string literal names. */
+  readonly target: QualifiedName;
 }
 
 /**
@@ -110,6 +125,7 @@ export const commitRule = (): Codec<Commit> =>
   bare("Commit", "COMMIT", ["AND", "PREPARED", "TRANSACTION", "WORK"]);
 
 const words = {
+  copied: [comma, keyword("last_value"), comma, keyword("is_called"), closeParen, keyword("FROM")],
   defaultValues: phrase("DEFAULT VALUES"),
   insert: keyword("INSERT"),
   into: keyword("INTO"),
@@ -119,6 +135,8 @@ const words = {
   on: keyword("ON"),
   only: keyword("ONLY"),
   overriding: keyword("OVERRIDING"),
+  select: keyword("SELECT"),
+  setval: keyword("setval"),
   systemValue: phrase("SYSTEM VALUE"),
   table: keyword("TABLE"),
   userValue: phrase("USER VALUE"),
@@ -158,6 +176,60 @@ export const lockTableRule = (names: PostgresNames): Codec<LockTable> =>
           encodeQualifiedName(names, value),
           (target) => `LOCK TABLE ${target} IN ACCESS EXCLUSIVE MODE`,
         ),
+    }),
+  );
+
+/**
+ * Reads exactly the shape of {@link SequencePositionCopy}. Any other `SELECT` fails, and
+ * `statementRule` reports it as the unsupported statement it is.
+ */
+export const sequencePositionCopyRule = ({
+  expression,
+  names,
+}: {
+  readonly expression: Codec<Expression>;
+  readonly names: PostgresNames;
+}): Codec<SequencePositionCopy> =>
+  located(
+    "SequencePositionCopy",
+    make<SequencePositionCopy>({
+      decode: (cursor) =>
+        Effect.gen(function* () {
+          const state = reader(cursor);
+          const mismatch = Effect.fail(parseError(cursor, "the identity position copy"));
+          for (const word of [words.select, words.setval, openParen]) {
+            if ((yield* take(state, word)) === undefined) {
+              return yield* mismatch;
+            }
+          }
+          const literal = yield* need(state, expression);
+          const target =
+            literal._tag === "StringLiteral" ? parseRegclass(literal.value) : undefined;
+          if (target === undefined) {
+            return yield* mismatch;
+          }
+          for (const word of words.copied) {
+            if ((yield* take(state, word)) === undefined) {
+              return yield* mismatch;
+            }
+          }
+          const source = yield* decodeQualifiedName(names, state);
+          // A clause after the source is another SELECT.
+          const { next } = yield* trivia.decode(state.cursor);
+          if (next.offset < next.source.length && next.source[next.offset] !== ";") {
+            return yield* mismatch;
+          }
+          return finish(state, { _tag: "SequencePositionCopy" as const, source, target });
+        }),
+      encode: (value) =>
+        Effect.gen(function* () {
+          const target = yield* expression.encode({
+            _tag: "StringLiteral",
+            value: regclassLiteral(value.target),
+          });
+          const source = yield* encodeQualifiedName(names, value.source);
+          return `SELECT setval(${target}, last_value, is_called) FROM ${source}`;
+        }),
     }),
   );
 

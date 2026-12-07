@@ -855,8 +855,9 @@ export const flowLowering = (statements: readonly Statement[]) => {
    */
   return (position: number, statement: Statement, state: ReplayState): (() => StatementFlow) => {
     const location = statementLocation(statements, position);
-    // A lock changes no content inside the transaction (ADR 0048 Decision 3).
-    if (generatedLock(statements[position]!)) {
+    // A lock changes no content inside the transaction (ADR 0048 Decision 3), and sequence
+    // positions are not modeled (ADR 0047 Decision 6 (j)).
+    if (statement._tag === "SequencePositionCopy" || generatedLock(statements[position]!)) {
       return () => ({ _tag: "StructureFlow", steps: [], ...location });
     }
     switch (statement._tag) {

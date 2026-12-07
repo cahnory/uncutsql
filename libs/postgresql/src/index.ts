@@ -34,6 +34,7 @@ export {
   postgresqlGrammar,
   query,
   schema,
+  sequencePositionCopy,
   tableConstraint,
   typeName,
 } from "./grammar.ts";
@@ -161,7 +162,13 @@ export type {
   Update,
   Value,
 } from "./codecs/data-statements.ts";
-export type { Begin, Commit, Insert, LockTable } from "./codecs/session-data.ts";
+export type {
+  Begin,
+  Commit,
+  Insert,
+  LockTable,
+  SequencePositionCopy,
+} from "./codecs/session-data.ts";
 export type {
   AlterExtensionUpdate,
   CreateExtension,

@@ -94,6 +94,39 @@ export const notNullName = (table: string, column: string): string =>
 export const identitySequenceName = (table: string, column: string): string =>
   makeObjectName(table, column, "seq");
 
+/**
+ * The property of an `Identity` constraint where replay records the name `ALTER SEQUENCE … RENAME
+ * TO` gave its sequence (ADR 0047 Decision 6 (j)). It never reaches a replayed schema: a document
+ * that ends with one is refused.
+ */
+export const renamedSequenceProperty = "sequenceName";
+
+/** The sequence of each identity column of `tables`, under the name it has. */
+export const identitySequences = (tables: Iterable<DatabaseTable>) =>
+  [...tables].flatMap((table) =>
+    (table.columns ?? []).flatMap((column) => {
+      const identity = (column.constraints ?? []).find((item) => item.kind === "Identity");
+      if (identity === undefined) {
+        return [];
+      }
+      const renamed = identity.properties[renamedSequenceProperty] as string | undefined;
+      return [
+        {
+          column: column.name,
+          name: renamed ?? identitySequenceName(table.name, column.name),
+          renamed: renamed !== undefined,
+          table: { name: table.name, schema: schemaOf(table.identity) },
+        },
+      ];
+    }),
+  );
+
+/** The identity column whose sequence is the relation `key`. */
+export const identitySequenceOf = (tables: Iterable<DatabaseTable>, key: string) =>
+  identitySequences(tables).find(
+    ({ name, table }) => tableKey({ name, schema: table.schema }) === key,
+  );
+
 /** The sequence a serial column owns (ADR 0022 Decision 3): named as an identity column's. */
 export const serialSequenceName = identitySequenceName;
 
@@ -329,26 +362,23 @@ export const derivedNameCollisions = (model: DatabaseSchema): readonly NameColli
 export const implicitSequenceCollisions = (model: DatabaseSchema): readonly NameCollision[] => {
   const relations = relationNames(model);
   const sequences = counter();
-  const identities: { column: string; name: string; table: TableIdentity }[] = [];
   for (const table of model.tables) {
-    const schema = schemaOf(table.identity);
     for (const item of tableConstraintNames(table)) {
       if (item.kind === "PrimaryKey" || item.kind === "Unique") {
-        relations.add(schema, item.name);
-      }
-    }
-    for (const column of table.columns ?? []) {
-      if ((column.constraints ?? []).some((item) => item.kind === "Identity")) {
-        const name = identitySequenceName(table.name, column.name);
-        sequences.add(schema, name);
-        identities.push({ column: column.name, name, table: { name: table.name, schema } });
+        relations.add(schemaOf(table.identity), item.name);
       }
     }
   }
-  return identities.filter(
-    ({ name, table }) =>
-      relations.count(table.schema!, name) + sequences.count(table.schema!, name) > 1,
-  );
+  const identities = identitySequences(model.tables);
+  for (const { name, table } of identities) {
+    sequences.add(table.schema, name);
+  }
+  return identities
+    .filter(
+      ({ name, table }) =>
+        relations.count(table.schema, name) + sequences.count(table.schema, name) > 1,
+    )
+    .map(({ column, name, table }) => ({ column, name, table }));
 };
 
 /** The key of a table identity, with its schema resolved. */

@@ -67,6 +67,7 @@ import type {
   QueryBody,
   ResultColumn,
   SelectCore,
+  SequencePositionCopy,
   Statement,
   StatementMember,
   TableConstraint,
@@ -112,6 +113,7 @@ assertType<
     | AlterTypeRename
     | AlterTypeRenameValue
     | CommentOn
+    | SequencePositionCopy
     | CreateEnumType
     | CreateExtension
     | CreateFunction

@@ -327,6 +327,17 @@ const lockTable = {
     "LOCK TABLE t IN ACCESS EXCLUSIVE MODE NOWAIT",
   ],
 };
+const sequencePositionCopy = {
+  accepted: [
+    "SELECT setval('t_c_seq', last_value, is_called) FROM old",
+    `select setval('s."T"', last_value, is_called) from s."T"`,
+  ],
+  rejected: [
+    "SELECT 1",
+    "SELECT setval('a', 1, true) FROM b",
+    "SELECT setval('a', last_value, is_called) FROM b WHERE true",
+  ],
+};
 const commentOn = {
   accepted: [
     "COMMENT ON TABLE s.t IS 'x'",
@@ -736,6 +747,7 @@ const postgresqlCorpus: RuleCorpus = {
   schema: {
     accepted: [
       "",
+      "SELECT setval('a', last_value, is_called) FROM b; CREATE SCHEMA s",
       ";;",
       `${table};\nCREATE SCHEMA s`,
       "CREATE TABLE t (a int); CREATE VIEW v AS SELECT a FROM t",
@@ -747,6 +759,7 @@ const postgresqlCorpus: RuleCorpus = {
       ...rejected.filter((file) => !parsesButInvalid.has(file)).map(source),
     ],
   },
+  sequencePositionCopy,
   statement: {
     accepted: [
       table,
@@ -836,6 +849,7 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.STATEMENT_DELETE.codec": deleteStatement,
   "statements.STATEMENT_INSERT.codec": insert,
   "statements.STATEMENT_LOCK.codec": lockTable,
+  "statements.STATEMENT_SELECT.codec": sequencePositionCopy,
   "statements.STATEMENT_TRUNCATE.codec": truncate,
   "statements.STATEMENT_UPDATE.codec": update,
   "statements.TABLE.codec": {

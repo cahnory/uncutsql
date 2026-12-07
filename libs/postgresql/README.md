@@ -117,6 +117,12 @@ To apply those migrations, also install
   Data statements must sit between `BEGIN` and `COMMIT`. The tables and columns they name must
   resolve in the schema at that statement. A write to a view is not supported yet.
 
+- **Identity position copy**, in migrations only: generated downs that re-create an identity column
+  rename its sequence (`ALTER SEQUENCE table_column_seq RENAME TO name`) and copy its position with
+  `SELECT setval('sequence', last_value, is_called) FROM sequence`, between `BEGIN` and `COMMIT`.
+  This is the only accepted top-level `SELECT`. The renamed sequence must be gone, with its column or
+  identity, by the end of the migration.
+
 - **Not supported yet**: other statements on a temporary table, its foreign keys, other lock modes,
   other session statements (`SAVEPOINT`, `ROLLBACK`, `SET`, `BEGIN` or `COMMIT` with options),
   `RETURNING`, `WITH`, `MERGE`, `ON CONFLICT ON CONSTRAINT`, `SET (columns) = …`,
@@ -153,7 +159,7 @@ To apply those migrations, also install
   when the whole default is the call. The sequence must be declared earlier; all spellings are the
   same default. `regclass` is accepted only as the cast of a string literal. `nextval` inside a
   larger expression, a `CHECK`, an index, a generated column or a view, and `currval`, `lastval`
-  and `setval` anywhere, are not supported yet.
+  and `setval` in an expression, are not supported yet.
 - **`smallserial`, `serial` and `bigserial`** (also `serial2`, `serial4`, `serial8`) as the type of
   a `CREATE TABLE` column. Each means what PostgreSQL makes of it: a `smallint`, `integer` or
   `bigint` column that is `NOT NULL`, has a `nextval` default, and owns a sequence named

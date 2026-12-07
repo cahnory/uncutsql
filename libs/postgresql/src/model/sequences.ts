@@ -276,7 +276,7 @@ interface RegclassName {
  * case) or double-quoted (kept, with `""` for a quote). Spaces around the parts are ignored. An
  * object identifier (digits only) or any other shape gives `undefined`.
  */
-const parseRegclass = (text: string): RegclassName | undefined => {
+export const parseRegclass = (text: string): RegclassName | undefined => {
   const parts: string[] = [];
   let at = 0;
   const skip = () => {
@@ -341,9 +341,13 @@ const parseRegclass = (text: string): RegclassName | undefined => {
 const quotedPart = (part: string): string =>
   /^[a-z_][a-z0-9_$]*$/.test(part) ? part : `"${part.replaceAll('"', '""')}"`;
 
+/** A `regclass` literal of `name`, qualified when a schema is given. */
+export const regclassLiteral = ({ name, schema }: RegclassName): string =>
+  schema === undefined ? quotedPart(name) : `${quotedPart(schema)}.${quotedPart(name)}`;
+
 /** The `regclass` literal of a sequence: schema-qualified unless it is in `public`. */
 const regclassText = (schema: string, name: string): string =>
-  schema === defaultNamespace ? quotedPart(name) : `${quotedPart(schema)}.${quotedPart(name)}`;
+  regclassLiteral(schema === defaultNamespace ? { name } : { name, schema });
 
 // nextval.
 

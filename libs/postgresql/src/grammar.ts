@@ -95,8 +95,20 @@ import { queryRule } from "./codecs/query/query.ts";
 import type { Query } from "./codecs/query/types.ts";
 import { postgresqlStatementMembers, schemaRule, statementRule } from "./codecs/schema.ts";
 import type { PostgresqlStatementMembers, Statement } from "./codecs/schema.ts";
-import { beginRule, commitRule, insertRule, lockTableRule } from "./codecs/session-data.ts";
-import type { Begin, Commit, Insert, LockTable } from "./codecs/session-data.ts";
+import {
+  beginRule,
+  commitRule,
+  insertRule,
+  lockTableRule,
+  sequencePositionCopyRule,
+} from "./codecs/session-data.ts";
+import type {
+  Begin,
+  Commit,
+  Insert,
+  LockTable,
+  SequencePositionCopy,
+} from "./codecs/session-data.ts";
 import { typeName as typeNameRule } from "./codecs/type-name.ts";
 import type { TypeName } from "./codecs/type-name.ts";
 import { copyLexicon, freezeLexicon, postgresLexicon } from "./lexer/lexicon.ts";
@@ -200,6 +212,8 @@ export interface PostgresqlGrammar {
   readonly query: Codec<Query>;
   /** A schema document: statements separated by `;`, with empty statements allowed. */
   readonly schema: Codec<readonly Statement[]>;
+  /** The identity position copy, `SELECT setval(…) FROM sequence`. */
+  readonly sequencePositionCopy: Codec<SequencePositionCopy>;
   /** One statement without terminator, dispatched on the key word after `CREATE`. */
   readonly statement: Codec<Statement>;
   /** The statement kinds, by key word. A frozen record. */
@@ -286,6 +300,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const deleteStatement = deleteRule(dataRules);
   const truncate = truncateRule(names);
   const lockTable = lockTableRule(names);
+  const sequencePositionCopy = sequencePositionCopyRule({ expression, names });
   const createFunction = createFunctionRule({ defaultExpression, names, typeName: type });
   const createIndex = createIndexRule({
     expression: withoutSubqueries(expression, "index expressions"),
@@ -361,6 +376,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       dropView,
       insert,
       lockTable,
+      sequencePositionCopy,
       truncate,
       update: updateStatement,
     }),
@@ -409,6 +425,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     names,
     query,
     schema: schemaRule(statement),
+    sequencePositionCopy,
     statement,
     statements,
     tableConstraint,
@@ -449,6 +466,9 @@ export const createTemporaryTable: Codec<CreateTemporaryTable> = grammar.createT
 
 /** `INSERT INTO … query` of the default grammar. */
 export const insert: Codec<Insert> = grammar.insert;
+
+/** The identity position copy of the default grammar. */
+export const sequencePositionCopy: Codec<SequencePositionCopy> = grammar.sequencePositionCopy;
 
 /** `LOCK TABLE` of the default grammar. */
 export const lockTable: Codec<LockTable> = grammar.lockTable;

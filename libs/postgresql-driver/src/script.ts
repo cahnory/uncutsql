@@ -215,6 +215,24 @@ const plainTruncate = (tokens: readonly Token[]): boolean => {
   return !expectName;
 };
 
+/**
+ * Whether a `SELECT` is the identity position copy (ADR 0047 Decision 6 (j)), the only one the
+ * parser reads: `SELECT setval('…', last_value, is_called) FROM [schema.]name`.
+ */
+const positionCopy = (tokens: readonly Token[]): boolean =>
+  wordAt(tokens, 1) === "setval" &&
+  isSymbol(tokens[2], "(") &&
+  tokens[3]?.kind === "string" &&
+  isSymbol(tokens[4], ",") &&
+  wordAt(tokens, 5) === "last_value" &&
+  isSymbol(tokens[6], ",") &&
+  wordAt(tokens, 7) === "is_called" &&
+  isSymbol(tokens[8], ")") &&
+  wordAt(tokens, 9) === "from" &&
+  isIdentifier(tokens[10]) &&
+  (tokens.length === 11 ||
+    (tokens.length === 13 && isSymbol(tokens[11], ".") && isIdentifier(tokens[12])));
+
 /** Whether the leading key words are allowed (Decision 3, step 3). */
 const allowed = (tokens: readonly Token[]): boolean => {
   const [first, second, third, fourth] = [0, 1, 2, 3].map((index) => wordAt(tokens, index));
@@ -268,6 +286,8 @@ const allowed = (tokens: readonly Token[]): boolean => {
       return second === "from" && !tokens.some((_, index) => wordAt(tokens, index) === "returning");
     case "truncate":
       return plainTruncate(tokens);
+    case "select":
+      return positionCopy(tokens);
     case "comment":
       // ADR 0029 Decision 3: the target kinds of its Decision 1, never a shared object.
       return (
