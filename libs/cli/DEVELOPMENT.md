@@ -32,7 +32,8 @@ writer lock (`withMigrationDirectoryLock`). Draft names are `draftNames` (`src/m
 
 - `generate --draft` renders as usual, validates the pair, then writes `draft.up.sql` and
   `draft.down.sql` with exclusive create (no lock change, no ID). Finalize holds no schema file, so
-  the draft's header carries the digest of the _replayed_ schema, not of the schema files. A diff
+  the draft's header digest and its decisions line's `after` are of the _replayed_ schema, not of the
+  schema files (`recordReplayedTarget`). A diff
   that adds or changes externals is refused. Without a structural change it writes the empty draft
   (`renderEmptyDraft`, `src/workflow.ts`): the header and the dialect's empty-plan encoding in up,
   that encoding alone in down. An experimental dialect refuses instead, writing nothing: `data

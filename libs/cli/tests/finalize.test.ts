@@ -502,6 +502,29 @@ const withMigrateDraft = (
   }
 };
 
+/** Fills up and the mirrored down (ADR 0047 Decision 6), accepts every question and finalizes. */
+const finalizeFilled = (
+  { fill, read, succeed, write }: Parameters<Parameters<typeof withMigrateDraft>[2]>[0],
+  upFill: string,
+  downFill: string,
+) => {
+  fill(upFill);
+  write(
+    "migrations/draft.down.sql",
+    read("migrations/draft.down.sql").replace(/^-- Contract$/m, () => `${downFill}\n-- Contract`),
+  );
+  // The fill overwrites every row of the new column, which finalize asks about (ADR 0046).
+  succeed("finalize", "--write-decisions");
+  write(
+    "migrations/draft.decisions.json",
+    read("migrations/draft.decisions.json").replaceAll(
+      '{"action":"pending"}',
+      '{"action":"accept"}',
+    ),
+  );
+  succeed("finalize");
+};
+
 const mood = (labels: string) => `CREATE TYPE mood AS ENUM (${labels});`;
 
 for (const item of [
@@ -529,45 +552,56 @@ for (const item of [
   },
 ]) {
   test(`postgresql: finalize accepts a filled ${item.name} draft and refuses it unfilled`, () => {
-    withMigrateDraft(
-      item.before,
-      item.after,
-      ({ cmd, draft, fill, output, read, succeed, write }) => {
-        assert.ok(output.includes(item.subject), output);
-        const old = `__uncutsql_old_${item.column}`;
-        assert.ok(draft.includes(`\n-- public.t.${old} still holds the old values.\n`), draft);
+    withMigrateDraft(item.before, item.after, (project) => {
+      const { cmd, draft, output, read } = project;
+      assert.ok(output.includes(item.subject), output);
+      const old = `__uncutsql_old_${item.column}`;
+      assert.ok(draft.includes(`\n-- public.t.${old} still holds the old values.\n`), draft);
 
-        const unfilled = cmd("finalize");
-        assert.equal(unfilled.status, 1, unfilled.stdout);
-        assert.ok(
-          unfilled.stderr.includes(
-            `drops public.t.${item.column} (${item.answered}), but no surviving column's content reads it`,
-          ),
-          unfilled.stderr,
-        );
+      const unfilled = cmd("finalize");
+      assert.equal(unfilled.status, 1, unfilled.stdout);
+      assert.ok(
+        unfilled.stderr.includes(
+          `drops public.t.${item.column} (${item.answered}), but no surviving column's content reads it`,
+        ),
+        unfilled.stderr,
+      );
 
-        fill(item.fill);
-        // The mirrored down has its own fill (ADR 0047 Decision 6).
-        write(
-          "migrations/draft.down.sql",
-          read("migrations/draft.down.sql").replace(
-            /^-- Contract$/m,
-            () => `${item.downFill}\n-- Contract`,
-          ),
-        );
-        // The fill overwrites every row of the new column, which finalize asks about (ADR 0046).
-        succeed("finalize", "--write-decisions");
-        write(
-          "migrations/draft.decisions.json",
-          read("migrations/draft.decisions.json").replaceAll(
-            '{"action":"pending"}',
-            '{"action":"accept"}',
-          ),
-        );
-        succeed("finalize");
-        assert.ok(read("migrations/000002.up.sql").includes(`DROP COLUMN ${old};`));
-      },
-    );
+      finalizeFilled(project, item.fill, item.downFill);
+      assert.ok(read("migrations/000002.up.sql").includes(`DROP COLUMN ${old};`));
+    });
+  });
+}
+
+// A primary key or identity column must not make the up's decisions line look stale.
+for (const item of [
+  {
+    after: "CREATE TABLE t (id integer PRIMARY KEY, total integer NOT NULL);",
+    before: "CREATE TABLE t (id integer PRIMARY KEY, total numeric NOT NULL);",
+    downFill: "UPDATE public.t SET total = __uncutsql_old_total;",
+    fill: "UPDATE public.t SET total = floor(__uncutsql_old_total)::integer;",
+    name: "retype with a primary key",
+  },
+  {
+    after: "CREATE TABLE t (id integer PRIMARY KEY, first text NOT NULL, last text NOT NULL);",
+    before: "CREATE TABLE t (id integer PRIMARY KEY, name text NOT NULL);",
+    downFill: "UPDATE public.t SET name = first || ' ' || last;",
+    fill: "UPDATE public.t SET first = split_part(name, ' ', 1), last = split_part(name, ' ', 2);",
+    name: "column split with a primary key",
+  },
+  {
+    after: "CREATE TABLE t (id integer GENERATED ALWAYS AS IDENTITY, total integer NOT NULL);",
+    before: "CREATE TABLE t (id integer GENERATED ALWAYS AS IDENTITY, total numeric NOT NULL);",
+    downFill: "UPDATE public.t SET total = __uncutsql_old_total;",
+    fill: "UPDATE public.t SET total = floor(__uncutsql_old_total)::integer;",
+    name: "retype with an identity column",
+  },
+]) {
+  test(`postgresql: finalize accepts a filled ${item.name}`, () => {
+    withMigrateDraft(item.before, item.after, (project) => {
+      finalizeFilled(project, item.fill, item.downFill);
+      assert.ok(project.read("migrations/000002.up.sql").includes("-- Contract"));
+    });
   });
 }
 

@@ -34,7 +34,14 @@ import {
   schemaDigest,
 } from "./lock.ts";
 import type { SchemaLock } from "./lock.ts";
-import { draftNames, listMigrationPairs, pairNames, parseDown } from "./migration-pair.ts";
+import {
+  decisionsLine,
+  draftNames,
+  listMigrationPairs,
+  pairNames,
+  parseDown,
+  upDecisionsJson,
+} from "./migration-pair.ts";
 import {
   checkPublicationStage,
   publishMigrationPairs,
@@ -221,6 +228,21 @@ const authoredStatements = <Ast, Plan, E extends Error, R>(
   });
 
 /**
+ * Finalize holds no schema file, so a draft records the replayed target, in the chain header's
+ * digest and the decisions line's `after`. A replay spells out what a schema file may leave
+ * implicit (PostgreSQL constraint names, a key's `NOT NULL`).
+ */
+const recordReplayedTarget = (up: string, target: DatabaseSchema) => {
+  const lines = up.split("\n");
+  lines[0] = lines[0]!.replace(/[a-f0-9]{64}$/, schemaDigest(target));
+  const json = upDecisionsJson(up);
+  if (json !== undefined) {
+    lines[1] = decisionsLine({ ...JSON.parse(json), after: target }).trimEnd();
+  }
+  return lines.join("\n");
+};
+
+/**
  * Application-owned generation; no database is opened and no SQL is executed. A migration whose
  * lock gets a new or changed external is written only when `confirmExternals` returns `true`.
  */
@@ -363,11 +385,7 @@ export const generateMigration = <Ast, Plan, E extends Error, R, E2 = never, R2 
               }),
             );
           }
-          // Finalize holds no schema file: a draft's header carries the replay's digest.
-          const draftUp = rendered.up.replace(
-            /^(-- uncutsql-chain v1 \S+ )[a-f0-9]{64}/,
-            `$1${schemaDigest(target)}`,
-          );
+          const draftUp = recordReplayedTarget(rendered.up, target);
           yield* io(directory, async () => {
             await writeNew(upPath, draftUp);
             try {

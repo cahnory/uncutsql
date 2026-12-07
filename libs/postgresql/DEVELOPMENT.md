@@ -1923,9 +1923,6 @@ triggers and comments are dropped and created again), with these differences:
 Tests: `tests/tail-recreation.test.ts`, `tests/native/expand-fill-contract.ts` (cases in
 `tests/fixtures/tail-cases.ts`).
 
-**Known problem:** `finalize` refuses a `migrate` draft of a table with a primary key or an identity
-column as `Stale migration decisions`, so those downs are covered by the dialect tests only.
-
 ## Roadmap
 
 See [docs/roadmaps/dialects.md](../../docs/roadmaps/dialects.md), section DIA-04, for the status of the
