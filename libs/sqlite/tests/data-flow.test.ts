@@ -509,3 +509,57 @@ test("a draft with a migrate answer lowers to renames and rebuild copies", () =>
     [["age", "name"], ["id"]],
   );
 });
+
+const sideWrites = (sql: string) => data(flows(sql)).at(-1)!.sideWrites;
+const parent = "CREATE TABLE p (id INTEGER PRIMARY KEY, a TEXT, b TEXT);";
+const audit = `${parent} CREATE TABLE audit (id INTEGER, a TEXT);`;
+const log = (event: string) =>
+  `${audit} CREATE TRIGGER log AFTER ${event} ON p BEGIN INSERT INTO audit (id) VALUES (1); END;`;
+const child = (action: string) =>
+  `${parent} CREATE TABLE c (p INTEGER REFERENCES p (id) ${action});`;
+
+test("a fill reports what the triggers it fires write", () => {
+  const fill = "UPDATE p SET a = b;";
+  assert.deepEqual(sideWrites(`${log("UPDATE")} ${fill}`), [id("audit")]);
+  assert.deepEqual(sideWrites(`${log("UPDATE OF a")} ${fill}`), [id("audit")]);
+  assert.deepEqual(sideWrites(`${log("UPDATE OF b")} ${fill}`), []);
+  assert.deepEqual(sideWrites(`${log("UPDATE OF id")} UPDATE p SET rowid = 2;`), [id("audit")]);
+  assert.deepEqual(sideWrites(`${log("DELETE")} ${fill}`), []);
+  assert.deepEqual(sideWrites(`${log("INSERT")} INSERT INTO p (a) VALUES ('x');`), [id("audit")]);
+  assert.deepEqual(
+    sideWrites(
+      `${log("UPDATE")} INSERT INTO p (id) VALUES (1) ON CONFLICT (id) DO UPDATE SET a = 'x';`,
+    ),
+    [id("audit")],
+  );
+});
+
+test("foreign-key actions report the child tables", () => {
+  const update = "UPDATE p SET id = 2;";
+  const remove = "DELETE FROM p;";
+  assert.deepEqual(sideWrites(`${child("ON UPDATE CASCADE")} ${update}`), [id("c")]);
+  assert.deepEqual(sideWrites(`${child("ON DELETE SET NULL")} ${remove}`), [id("c")]);
+  assert.deepEqual(sideWrites(`${child("ON DELETE SET NULL")} ${update}`), []);
+  assert.deepEqual(sideWrites(`${child("ON DELETE RESTRICT ON UPDATE NO ACTION")} ${remove}`), []);
+  // REPLACE deletes the rows it conflicts with.
+  assert.deepEqual(
+    sideWrites(`${child("ON DELETE CASCADE")} INSERT OR REPLACE INTO p (id) VALUES (1);`),
+    [id("c")],
+  );
+});
+
+test("what a trigger or an action writes fires further ones", () => {
+  const chain = `${child("ON DELETE CASCADE")} CREATE TABLE audit (id INTEGER);
+CREATE TRIGGER log AFTER DELETE ON c BEGIN INSERT INTO audit (id) VALUES (1); END;`;
+  assert.deepEqual(sideWrites(`${chain} DELETE FROM p;`), [id("audit"), id("c")]);
+});
+
+test("a trigger body that does not resolve writes every table", () => {
+  const sql = `${parent} CREATE TRIGGER log AFTER UPDATE ON p BEGIN INSERT INTO later (id) VALUES (1); END;
+UPDATE p SET a = b; CREATE TABLE later (id INTEGER);`;
+  assert.equal(data(flows(sql)).at(-1)!.sideWrites, "every table");
+});
+
+test("no trigger and no action gives no side write", () => {
+  assert.deepEqual(sideWrites(`${audit} DELETE FROM p;`), []);
+});

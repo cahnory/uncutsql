@@ -1550,7 +1550,16 @@ const structureBuilder = (
 
   const table = (schema: string, name: string) => tables.get(key(schema, name));
 
-  return { apply, catalog, database, table, takeDataUse, unresolved };
+  return {
+    apply,
+    catalog,
+    database,
+    table,
+    tables: () => tables.values(),
+    takeDataUse,
+    triggers: () => triggers.values(),
+    unresolved,
+  };
 };
 
 /** Where a statement stands against the `BEGIN … COMMIT` envelope of its document. */

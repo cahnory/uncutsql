@@ -60,7 +60,7 @@ Terms:
 | DMG-15 | Core / SQLite / PostgreSQL | DMG-14                 | Same-row fills and the overwrite check            | Medium–high     | ⬜ To do       |
 | DMG-16 | Core / SQLite / PostgreSQL | DMG-14                 | Value domains and fit guards                      | High            | ⬜ To do       |
 | DMG-17 | Core / CLI                 | DMG-14                 | Cost preview                                      | Medium          | ⬜ To do       |
-| DMG-18 | Core / SQLite / PostgreSQL | DMG-13                 | Trigger and foreign-key side writes               | Medium          | ⬜ To do       |
+| DMG-18 | Core / SQLite / PostgreSQL | DMG-13                 | Trigger and foreign-key side writes               | Medium          | ✅ Done        |
 | DMG-19 | CLI / Core                 | DMG-15, DMG-16, DMG-18 | Rebase of data migrations                         | High            | ⬜ To do       |
 | DMG-20 | All                        | DMG-12, DMG-17, DMG-19 | Phase C documentation and release                 | Low             | ⬜ To do       |
 
@@ -99,7 +99,7 @@ flowchart TD
     M19 --> M20
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class M1,M2,M3,M4,M6 done
+    class M1,M2,M3,M4,M6,M18 done
     class M5,M7,M9,M10,M11,M13 active
 ```
 
@@ -354,7 +354,9 @@ Decision (DMG-11-1-b-a): RENAME COLUMN parses in SQLite schema files and migrati
 
 ### DMG-18 — Trigger and foreign-key side writes
 
-- [ ] Settle D2 as an ADR 0048 amendment; at least, statements carry `Opaque` side writes on the tables their triggers and foreign-key actions write.
+- [x] Settle D2 as an ADR 0048 amendment; at least, statements carry `Opaque` side writes on the tables their triggers and foreign-key actions write.
+
+  Done: SQLite (with D1 and libSQL) and PostgreSQL flows fill `sideWrites`.
 
 **Decisions:** D2 settled 2026-12-07 in ADR 0048 Open questions: Opaque side writes.
 

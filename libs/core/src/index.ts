@@ -22,6 +22,7 @@ export type {
 } from "./data-statements.ts";
 export {
   classifyFlows,
+  firedSideWrites,
   flowDiagnostic,
   overlappingWrites,
   superficiallyEqual,
@@ -31,6 +32,7 @@ export type {
   ColumnRef,
   Condition,
   DataFlow,
+  FiringWrite,
   FlowClass,
   RowShape,
   StatementFlow,

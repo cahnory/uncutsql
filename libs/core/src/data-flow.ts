@@ -13,6 +13,7 @@ import type {
   SchemaValue,
   TableIdentity,
 } from "./model.ts";
+import { uniqueSorted } from "./values.ts";
 
 /** A column by its names at the statement. */
 export interface ColumnRef {
@@ -551,6 +552,43 @@ export const classifyFlows = (input: ClassifyFlowsInput): readonly FlowClass[] =
         : [],
     );
   });
+
+/** A write that may fire triggers and foreign-key actions; `columns` are those an update assigns. */
+export interface FiringWrite {
+  readonly columns?: readonly string[];
+  readonly kind: Exclude<DataFlow["write"], "none">;
+  readonly table: TableIdentity;
+}
+
+/**
+ * The tables written because of `writes`: what `fired` gives for them, then for what it gave, since
+ * a trigger or an action fires further ones (ADR 0048, D2).
+ */
+export const firedSideWrites = (
+  writes: readonly FiringWrite[],
+  fired: (write: FiringWrite) => "every table" | readonly FiringWrite[],
+): DataFlow["sideWrites"] => {
+  const key = ({ columns, kind, table }: FiringWrite) =>
+    JSON.stringify([kind, tableKey(table), columns]);
+  const seen = new Set(writes.map(key));
+  const pending = [...writes];
+  const found: TableIdentity[] = [];
+  // `pending` grows while it is read.
+  for (const write of pending) {
+    const next = fired(write);
+    if (next === "every table") {
+      return next;
+    }
+    for (const item of next) {
+      found.push(item.table);
+      if (!seen.has(key(item))) {
+        seen.add(key(item));
+        pending.push(item);
+      }
+    }
+  }
+  return uniqueSorted(found, tableKey);
+};
 
 const comparable = ({ document: _document, statement: _statement, ...flow }: DataFlow) =>
   ({

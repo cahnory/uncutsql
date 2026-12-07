@@ -5,13 +5,14 @@ import { Effect, Option, Result } from "effect";
 
 import { document } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
-import { schemaValueEqual, tableKey } from "@uncutsql/core";
+import { firedSideWrites, schemaValueEqual, tableKey } from "@uncutsql/core";
 import type {
   ColumnRef,
   DatabaseColumn,
   DatabaseSchema,
   DatabaseTable,
   DataFlow,
+  FiringWrite,
   RowShape,
   SchemaValue,
   StatementFlow,
@@ -33,6 +34,7 @@ import { enumRetype } from "../migration/casts.ts";
 import { dropGuardInsert, lockTableSql, typeChangeGuardInsert } from "../migration/encode.ts";
 import { typeChange, typeChangeAction, typeConversion } from "../migration/type-change.ts";
 import { trivia } from "../tokens.ts";
+import { foreignKeyReferences } from "./constraints.ts";
 import { resolveDataStatement } from "./data-resolution.ts";
 import type { DataStatement } from "./data-resolution.ts";
 import { toDataType } from "./data-type.ts";
@@ -563,6 +565,47 @@ const generatedLock = (statement: Statement): boolean => {
   return same(parsed(grammar.statement, printed(lockTableSql(identity))), statement);
 };
 
+/**
+ * What the declared triggers and foreign-key actions write when a statement writes (ADR 0048, D2).
+ * Trigger functions are not modeled: one that fires writes every table.
+ */
+const sideWrites = (
+  { structure }: ReplayState,
+  writes: readonly FiringWrite[],
+): DataFlow["sideWrites"] => {
+  const triggered = ({ columns, kind, table }: FiringWrite) =>
+    [...structure.triggers.values()].some(({ definition, target }) => {
+      const { columns: listed, events } = definition as {
+        readonly columns?: readonly string[];
+        readonly events: readonly string[];
+      };
+      return (
+        tableKey(target) === tableKey(table) &&
+        events.includes(kind) &&
+        (kind !== "update" || !listed || listed.some((item) => columns?.includes(item)))
+      );
+    });
+  const cascaded = ({ kind, table }: FiringWrite): FiringWrite[] =>
+    kind === "insert"
+      ? []
+      : [...structure.relations.values(), ...structure.externalTables].flatMap((child) =>
+          foreignKeyReferences(child).flatMap((key): FiringWrite[] => {
+            const action = kind === "update" ? key.onUpdate : key.onDelete;
+            if (
+              tableKey(key.target) !== tableKey(table) ||
+              action === undefined ||
+              action === "RESTRICT"
+            ) {
+              return [];
+            }
+            return action === "CASCADE" && kind !== "update"
+              ? [{ kind: "delete", table: child.identity }]
+              : [{ columns: key.columns, kind: "update", table: child.identity }];
+          }),
+        );
+  return firedSideWrites(writes, (write) => (triggered(write) ? "every table" : cascaded(write)));
+};
+
 /** The flow of a data statement, guards apart. */
 const dataFlow = (statement: DataStatement, state: ReplayState): Flow => {
   const resolution = resolveDataStatement(state.structure, state.temporaries, statement);
@@ -577,6 +620,30 @@ const dataFlow = (statement: DataStatement, state: ReplayState): Flow => {
     mayAbort: true,
     reads: unresolved ? ("every table" as const) : every,
     sideWrites: [],
+  };
+  /** The base of a flow that writes: an upsert also updates. */
+  const writing = (kind: FiringWrite["kind"], targets: readonly TableIdentity[]) => {
+    const assignments =
+      statement._tag === "Update"
+        ? statement.assignments
+        : statement._tag === "Insert"
+          ? statement.onConflict?.update?.assignments
+          : undefined;
+    const columns = assignments?.map((item) => item.column);
+    return {
+      ...base,
+      sideWrites: sideWrites(
+        state,
+        targets.flatMap((table): FiringWrite[] =>
+          kind === "insert" && columns
+            ? [
+                { kind, table },
+                { columns, kind: "update", table },
+              ]
+            : [{ kind, table, ...(columns ? { columns } : {}) }],
+        ),
+      ),
+    };
   };
   const shaped = (rows: DataFlow["rows"]): DataFlow["rows"] =>
     unresolved ? { ...rows, shape: { _tag: "Opaque" } } : rows;
@@ -598,7 +665,7 @@ const dataFlow = (statement: DataStatement, state: ReplayState): Flow => {
           : relationIdentity(schema, name),
       );
       return {
-        ...base,
+        ...writing("truncate", sources),
         rows: shaped({ shape: { _tag: "Total" }, sources: tables(sources) }),
         // A flow has one target: several tables leave it absent, which stands for every table.
         ...(sources.length === 1 ? { target: sources[0]! } : {}),
@@ -609,7 +676,7 @@ const dataFlow = (statement: DataStatement, state: ReplayState): Flow => {
     case "Update": {
       const item = statement._tag === "Delete" ? statement.using : statement.from;
       return {
-        ...base,
+        ...writing(statement._tag === "Delete" ? "delete" : "update", [target!]),
         assignments:
           statement._tag === "Update"
             ? statement.assignments.map(({ column, value }) => ({
@@ -630,7 +697,7 @@ const dataFlow = (statement: DataStatement, state: ReplayState): Flow => {
         ? queryRows(statement.query, resolution, state)
         : { shape: { _tag: "Total" }, sources: [] };
       return {
-        ...base,
+        ...writing("insert", [target!]),
         assignments: insertAssignments(statement, targetTable(), resolution, every),
         // Conflicting rows are skipped or updated instead.
         rows: shaped(statement.onConflict ? { ...rows, shape: { _tag: "Opaque" } } : rows),

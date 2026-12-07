@@ -211,6 +211,8 @@ Each is settled, as an amendment here, by the milestone named.
   - the tables written by the triggers that fire on its write kind and target: the tables a trigger body writes when the dialect resolves them, else `every table`;
   - the child tables whose foreign keys to the written table have `ON DELETE` actions (for `delete` and `truncate`) or `ON UPDATE` actions (for `update`) other than `NO ACTION` and `RESTRICT`.
 
+  A write made by a trigger or an action fires further ones, which are listed too; the rows an upsert updates or a `REPLACE` conflict deletes count as written that way.
+
   Reason: invariant 7 (sound over precise) and the roadmap's minimum; lowering trigger bodies is deeper modeling nothing needs yet.
 
 - **D5, collations** (value domains milestone): do conditions need collation-aware domains?

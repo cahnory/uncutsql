@@ -142,6 +142,11 @@ export const constraintNames = (item: Constraint): readonly string[] =>
 export interface ForeignKeyReference {
   /** The referencing column, for a column constraint. */
   readonly column?: string;
+  /** The referencing columns. */
+  readonly columns: readonly string[];
+  /** Absent for `NO ACTION`. */
+  readonly onDelete?: string;
+  readonly onUpdate?: string;
   /** The referenced columns as listed; empty for the primary key of the target. */
   readonly referenced: readonly string[];
   readonly target: { readonly name: string; readonly schema: string };
@@ -153,8 +158,13 @@ export const foreignKeyReferences = (table: DatabaseTable): readonly ForeignKeyR
     const properties = item.properties;
     const referenced =
       item.kind === "References" ? properties["column"] : properties["referencedColumns"];
+    const { onDelete, onUpdate } = properties as { onDelete?: string; onUpdate?: string };
     return {
       ...(column === undefined ? {} : { column }),
+      columns:
+        column === undefined ? (properties["columns"] as unknown as readonly string[]) : [column],
+      ...(onDelete === undefined ? {} : { onDelete }),
+      ...(onUpdate === undefined ? {} : { onUpdate }),
       referenced:
         referenced === undefined ? [] : ([referenced].flat() as unknown as readonly string[]),
       target: { name: properties["table"] as string, schema: properties["schema"] as string },

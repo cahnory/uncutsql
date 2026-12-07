@@ -5,11 +5,13 @@ import { Effect, Option } from "effect";
 
 import { document } from "@uncutsql/codec";
 import type { Codec, EncodeError } from "@uncutsql/codec";
-import { schemaValueEqual } from "@uncutsql/core";
+import { firedSideWrites, schemaValueEqual } from "@uncutsql/core";
 import type {
   ColumnRef,
   DatabaseTable,
+  DatabaseTrigger,
   DataFlow,
+  FiringWrite,
   RowShape,
   StatementFlow,
   StructureStep,
@@ -20,6 +22,7 @@ import type {
 import { isRecord, taggedNodes, uniqueSorted } from "@uncutsql/core/utils";
 
 import type { ColumnDefinition } from "./codecs/column-definition.ts";
+import type { CreateTrigger } from "./codecs/create-trigger.ts";
 import type { DataStatement, Insert } from "./codecs/data-statements.ts";
 import type { Expression } from "./codecs/expression/types.ts";
 import type { FromClause, Query, TableSource } from "./codecs/query/types.ts";
@@ -56,6 +59,11 @@ interface DeclaredTable {
 export interface StatementStructure {
   readonly catalog: Catalog;
   readonly table: (schema: string, name: string) => DeclaredTable | undefined;
+  readonly tables: () => Iterable<DeclaredTable>;
+  readonly triggers: () => Iterable<{
+    readonly model: DatabaseTrigger;
+    readonly statement: CreateTrigger;
+  }>;
 }
 
 interface Location {
@@ -509,6 +517,170 @@ const insertAssignments = (
   });
 };
 
+type WriteKind = "delete" | "insert" | "update";
+type ForeignKey = Extract<CreateTable["tableConstraints"][number], { readonly _tag: "ForeignKey" }>;
+
+/** The foreign keys of a table, with their referencing columns. */
+const foreignKeys = (table: CreateTable) => [
+  ...table.columns.flatMap((column) =>
+    column.constraints.flatMap((item) =>
+      item._tag === "References" ? [{ ...item.references, referencing: [column.name] }] : [],
+    ),
+  ),
+  ...table.tableConstraints
+    .filter((item): item is ForeignKey => item._tag === "ForeignKey")
+    .map((item) => ({ ...item.references, referencing: item.columns })),
+];
+
+const declaresReplace = (table: CreateTable) =>
+  [...table.columns.flatMap((column) => column.constraints), ...table.tableConstraints].some(
+    (item) => "onConflict" in item && item.onConflict === "REPLACE",
+  );
+
+/**
+ * What the declared triggers and foreign-key actions write when a statement writes (ADR 0048, D2).
+ * `statementOr` is the statement's `OR` verb, which overrides those of the writes it fires.
+ */
+const sideWrites = (
+  at: StatementStructure,
+  statementOr: string | undefined,
+  writes: readonly {
+    readonly columns?: readonly string[];
+    readonly kind: WriteKind;
+    readonly or?: string | undefined;
+    readonly table: TableIdentity;
+  }[],
+): DataFlow["sideWrites"] => {
+  const declared = (table: TableIdentity) => at.table(table.catalog!, table.name)?.statement;
+  /** A write, with the delete of the rows it replaces on a conflict. */
+  const expanded = ({ or, ...write }: (typeof writes)[number]): FiringWrite[] => {
+    const verb = statementOr ?? or;
+    const table = declared(write.table);
+    const replaces =
+      write.kind !== "delete" &&
+      (verb === undefined
+        ? table !== undefined && declaresReplace(table)
+        : verb.toUpperCase() === "REPLACE");
+    return replaces ? [write, { kind: "delete", table: write.table }] : [write];
+  };
+  /** The rowid and the INTEGER PRIMARY KEY that is it go by several names. */
+  const columnName = (table: TableIdentity, column: string) => {
+    const own = declared(table);
+    return own && hasRowid(own) && (hiddenRowid(own, column) || isIntegerPrimaryKey(own, column))
+      ? "rowid"
+      : column;
+  };
+  const triggered = (write: FiringWrite): "every table" | FiringWrite[] => {
+    const found: FiringWrite[] = [];
+    for (const { model, statement } of at.triggers()) {
+      const { event } = statement;
+      const assigned = write.columns?.map((column) => columnName(write.table, column));
+      if (
+        tableName(model.target) !== tableName(write.table) ||
+        event._tag.toLowerCase() !== write.kind ||
+        (event._tag === "UPDATE" &&
+          event.columns !== undefined &&
+          !event.columns.some((column) =>
+            assigned?.includes(columnName(write.table, foldIdentifier(column))),
+          ))
+      ) {
+        continue;
+      }
+      for (const action of statement.actions) {
+        if (action._tag === "TriggerSelect") {
+          continue;
+        }
+        const name = foldIdentifier(action.value.table);
+        const own = model.identity.catalog!;
+        // The body of a temporary trigger searches every schema, any other its own.
+        const relation = at.catalog.relation(name, own === "temp" ? undefined : own);
+        // A view's own triggers write elsewhere.
+        if (relation?.kind !== "table" || relation.schema === undefined) {
+          return "every table";
+        }
+        found.push(
+          ...expanded({
+            table: { catalog: relation.schema, name },
+            ...(action._tag === "TriggerDelete"
+              ? { kind: "delete" }
+              : action._tag === "TriggerInsert"
+                ? { kind: "insert", or: action.value.conflict }
+                : {
+                    columns: action.value.assignments.map((item) => foldIdentifier(item.column)),
+                    kind: "update",
+                    or: action.value.conflict,
+                  }),
+          }),
+        );
+      }
+    }
+    return found;
+  };
+  const cascaded = ({ kind, table }: FiringWrite): FiringWrite[] => {
+    if (kind === "insert") {
+      return [];
+    }
+    const tag = kind === "update" ? "OnUpdate" : "OnDelete";
+    return [...at.tables()].flatMap(({ model, statement }) =>
+      model.identity.catalog !== table.catalog
+        ? []
+        : foreignKeys(statement).flatMap((key): FiringWrite[] => {
+            const option = key.options.findLast((item) => item._tag === tag);
+            const action = option && "action" in option ? option.action : "NO ACTION";
+            if (
+              foldIdentifier(key.table) !== table.name ||
+              action === "NO ACTION" ||
+              action === "RESTRICT"
+            ) {
+              return [];
+            }
+            return action === "CASCADE" && tag === "OnDelete"
+              ? [{ kind: "delete", table: model.identity }]
+              : expanded({
+                  columns: key.referencing.map(foldIdentifier),
+                  kind: "update",
+                  table: model.identity,
+                });
+          }),
+    );
+  };
+  return firedSideWrites(writes.flatMap(expanded), (write) => {
+    const found = triggered(write);
+    return found === "every table" ? found : [...found, ...cascaded(write)];
+  });
+};
+
+/** The writes of a data statement on its target: an upsert also updates. */
+const statementWrites = (
+  statement: DataStatement,
+  table: TableIdentity,
+): Parameters<typeof sideWrites>[2] => {
+  const updated = (assignments: readonly { readonly column: string }[]) => ({
+    columns: assignments.map((item) => foldIdentifier(item.column)),
+    kind: "update" as const,
+    table,
+  });
+  switch (statement._tag) {
+    case "Select": {
+      return [];
+    }
+    case "Delete": {
+      return [{ kind: "delete", table }];
+    }
+    case "Update": {
+      return [updated(statement.assignments)];
+    }
+    case "Insert": {
+      return [
+        { kind: "insert", table },
+        ...(statement.upsert ?? []).flatMap(({ action }) =>
+          action._tag === "DoUpdate" ? [updated(action.assignments)] : [],
+        ),
+      ];
+    }
+  }
+};
+
 /** The flow of a data statement that is not a generated form. */
 const ordinaryFlow = (statement: DataStatement, at: StatementStructure): Flow => {
   const { access, failures, readsOf } = resolveDataStatement(
@@ -523,7 +695,13 @@ const ordinaryFlow = (statement: DataStatement, at: StatementStructure): Flow =>
   const base = {
     mayAbort: true,
     reads: unresolved ? ("every table" as const) : every,
-    sideWrites: [],
+    sideWrites: target
+      ? sideWrites(
+          at,
+          statement._tag === "Insert" ? statement.or : undefined,
+          statementWrites(statement, target),
+        )
+      : [],
   };
   const shaped = (rows: DataFlow["rows"]): DataFlow["rows"] =>
     unresolved ? { ...rows, shape: { _tag: "Opaque" } } : rows;

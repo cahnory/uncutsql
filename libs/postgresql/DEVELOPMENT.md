@@ -1741,7 +1741,11 @@ JOIN`. A top-level `SELECT` is not a PostgreSQL migration statement yet.
   `USING` or a join. They are `Opaque` for `ON CONFLICT`, `DISTINCT`, grouping, `LIMIT`, `WITH`,
   compounds, views as sources, and result columns calling a function that is not known to be scalar.
 - `reads` is `every table` and rows `Opaque` when columns cannot be enumerated or a declared
-  function is called. `sideWrites` is `[]` until DMG-18.
+  function is called.
+- `sideWrites` (ADR 0048, D2): `every table` when a declared trigger fires (functions are not
+  modeled; `UPDATE OF` by assigned column, an upsert also updating), else the child tables of the
+  `ON DELETE` (for `DELETE` and `TRUNCATE`) and `ON UPDATE` actions other than `NO ACTION` and
+  `RESTRICT`, followed through what those writes fire.
 - `TRUNCATE` of several tables has no `target`, which core reads as every table. PostgreSQL parses
   no standalone query.
 - Guards: an insert into `pg_temp."__uncutsql_drop_guard"` is a `drop` or `type_change` guard only

@@ -344,3 +344,49 @@ test("a statement that does not resolve fails as toDatabaseSchema does", () => {
     Effect.runSync(Effect.flip(dialect.toDatabaseSchema(ast))),
   );
 });
+
+const sideWrites = (sql: string) => data(flows(sql)).at(-1)!.sideWrites;
+const parent = "CREATE TABLE p (id integer PRIMARY KEY, a text, b text);";
+const onP = (name: string) => ({ name, schema: "public" });
+const log = (event: string) => `${parent} CREATE TABLE audit (id integer);
+CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO audit VALUES (1); RETURN NEW; END $$;
+CREATE TRIGGER log AFTER ${event} ON p EXECUTE FUNCTION f();`;
+const child = (action: string) =>
+  `${parent} CREATE TABLE c (p integer REFERENCES p (id) ${action});`;
+
+test("a fired trigger writes every table: its function is not modeled", () => {
+  const fill = "UPDATE p SET a = b;";
+  assert.equal(sideWrites(`${log("UPDATE")} ${fill}`), "every table");
+  assert.equal(sideWrites(`${log("UPDATE OF a")} ${fill}`), "every table");
+  assert.deepEqual(sideWrites(`${log("UPDATE OF b")} ${fill}`), []);
+  assert.deepEqual(sideWrites(`${log("DELETE")} ${fill}`), []);
+  assert.equal(sideWrites(`${log("INSERT")} INSERT INTO p (id) VALUES (1);`), "every table");
+  assert.equal(
+    sideWrites(
+      `${log("UPDATE")} INSERT INTO p (id) VALUES (1) ON CONFLICT (id) DO UPDATE SET a = 'x';`,
+    ),
+    "every table",
+  );
+  assert.equal(sideWrites(`${log("TRUNCATE")} TRUNCATE p;`), "every table");
+});
+
+test("foreign-key actions report the child tables", () => {
+  const update = "UPDATE p SET id = 2;";
+  const remove = "DELETE FROM p;";
+  assert.deepEqual(sideWrites(`${child("ON UPDATE CASCADE")} ${update}`), [onP("c")]);
+  assert.deepEqual(sideWrites(`${child("ON DELETE SET NULL")} ${remove}`), [onP("c")]);
+  assert.deepEqual(sideWrites(`${child("ON DELETE CASCADE")} TRUNCATE p;`), [onP("c")]);
+  assert.deepEqual(sideWrites(`${child("ON DELETE SET NULL")} ${update}`), []);
+  assert.deepEqual(sideWrites(`${child("ON DELETE RESTRICT ON UPDATE NO ACTION")} ${remove}`), []);
+});
+
+test("what an action writes fires further ones", () => {
+  const chain = `${child("ON DELETE CASCADE")}
+CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN OLD; END $$;
+CREATE TRIGGER log AFTER DELETE ON c EXECUTE FUNCTION f();`;
+  assert.equal(sideWrites(`${chain} DELETE FROM p;`), "every table");
+});
+
+test("no trigger and no action gives no side write", () => {
+  assert.deepEqual(sideWrites(`${parent} DELETE FROM p;`), []);
+});

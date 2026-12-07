@@ -1034,7 +1034,12 @@ structure before it (`src/data-flow.ts`). `sqliteModel` provides it, so libSQL a
 - Data statements: each written column is `Opaque` over the reads of its value; an insert's omitted
   columns hold their default. Rows are `Filtered` by a `WHERE`, `MayMultiply` with joins or
   `UPDATE … FROM`, and `Opaque` for conflict clauses, aggregates, grouping, `LIMIT`, compounds,
-  derived sources and reads the resolver cannot enumerate. `sideWrites` is `[]` until DMG-18.
+  derived sources and reads the resolver cannot enumerate.
+- `sideWrites` (ADR 0048, D2): the tables written by the declared triggers the statement fires
+  (`UPDATE OF` by assigned column, rowid names being one) and by `ON DELETE` and `ON UPDATE` actions
+  other than `NO ACTION` and `RESTRICT`, followed through what those writes fire. An upsert also
+  updates; `OR REPLACE` and `ON CONFLICT REPLACE` also delete. A trigger body writing a view or a
+  name not declared at the statement gives `every table`.
 
 Generated forms are recognized by parsed shape, with either guard verb. Their SQL comes from the
 functions in `src/rebuild.ts` that the lowering writes with; anything else is an ordinary flow.
