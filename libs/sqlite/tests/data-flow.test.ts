@@ -357,6 +357,17 @@ test("structural statements give their content steps, one flow per statement and
   );
 });
 
+test("RENAME COLUMN is a ColumnRenamed step with folded names", () => {
+  const found = Effect.runSync(
+    dialect.toDataFlow!(
+      Effect.runSync(dialect.parse("CREATE TABLE t (a); ALTER TABLE T RENAME COLUMN A TO B;")),
+    ),
+  );
+  assert.deepEqual((found[1] as StructureFlow).steps, [
+    { _tag: "ColumnRenamed", from: "a", table: id("t"), to: "b" },
+  ]);
+});
+
 test("a script that does not replay fails as in toDatabaseSchema", () => {
   const ast = Effect.runSync(dialect.parse("UPDATE missing SET a = 1;"));
   assert.deepEqual(

@@ -264,6 +264,31 @@ Corrections to ADR 0036, observed natively:
 
 Tests: `tests/alter-table.test.ts`.
 
+### Static replay: RENAME COLUMN (ADR 0047 Decision 4)
+
+Native facts, on bundled SQLite and libSQL (SQLite 3.45.1), with foreign keys on or off
+(`libs/sqlite-driver/tests/replay-alter.test.ts`, `libs/libsql/tests/native/replay.test.ts`):
+
+- Rewritten: the table's `CHECK`, generated columns, key and foreign-key column lists, index terms
+  (a string term naming the column included) and partial-index `WHERE`; `REFERENCES t (a)` of every
+  table of the schema; the references of views and triggers that resolve to the column; `UPDATE OF`
+  lists on the table; `INSERT` column lists and `SET` targets of trigger actions on it.
+- Not rewritten: `DEFAULT` values, view and CTE column lists, `USING` lists, a bare `ORDER BY` term
+  that names a result alias.
+- Every view and trigger of the schema and of `temp` must resolve before and after. SQLite does not
+  check `UPDATE OF` lists, `INSERT` column lists or `SET` targets of triggers.
+- A result column without `AS` is named after its rewritten text, quoted as the statement quotes
+  the new name.
+- A missing column, an existing target (compared without case; a case change of the column itself
+  is accepted) and a view are errors. Bundled SQLite refuses renames from or to a rowid alias on
+  rowid tables; libSQL accepts them.
+
+Design: `traceColumn` (`src/data-resolution.ts`) resolves each view and trigger and records the
+references bound to the column, so unqualified names follow the same scoping as data statements;
+`src/rename-references.ts` rewrites those nodes and the column lists. A second trace of the result
+refuses what no longer resolves or is ambiguous. What cannot be mirrored is `DependentObject` or
+`IncompatibleChange` (listed in the README).
+
 ### Static replay: data statements (ADR 0036, S3-4)
 
 - [x] `INSERT [OR ROLLBACK] INTO … SELECT`, `UPDATE … SET … [WHERE]` and a query that starts with
@@ -933,6 +958,12 @@ service. No grammar or codec changes.
   has `alterTable` and takes `Column`, and the record has the member `ALTER` (`withoutCreate`).
 - **Migration:** narrow on `_tag`; a grammar with other column constraints passes its column
   definition type as `Column` when it annotates these types.
+
+### `RENAME COLUMN` joins `AlterTableStatement` (DMG-11-1-b)
+
+- **Exports:** new `AlterTableRenameColumn`.
+- **Old:** `ALTER TABLE … RENAME COLUMN` was a parse error.
+- **Migration:** handle the `AlterTableRenameColumn` tag in switches over `Statement`.
 
 ### Data statements join `Statement` (SCR-03-4)
 

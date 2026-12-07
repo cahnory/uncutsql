@@ -240,6 +240,40 @@ for (const { exact, from, lossy, moreExact = [], to } of lossCases) {
   );
 }
 
+test(
+  "static replay of RENAME COLUMN equals the declarations libSQL stores",
+  { skip: engine.skip },
+  () =>
+    engine.withMemory((database) => {
+      const files = [
+        `CREATE TABLE t (a INTEGER PRIMARY KEY CHECK (a > 0), b REFERENCES t (a), g AS (a + 1),
+          e F32_BLOB(3), UNIQUE (a, b));
+        CREATE TABLE c (p REFERENCES t (a), FOREIGN KEY (p) REFERENCES t (a));
+        CREATE INDEX i ON t (lower(a), b) WHERE a > 0;
+        CREATE INDEX t_e ON t (libsql_vector_idx(e));
+        CREATE VIEW v AS SELECT a, b FROM t WHERE t.a > 0 ORDER BY a;
+        CREATE TRIGGER r AFTER UPDATE OF a ON t WHEN new.a > old.a BEGIN
+          UPDATE t SET a = a WHERE a = new.a;
+          INSERT INTO c (p) SELECT a FROM t;
+        END;`,
+        "ALTER TABLE t RENAME COLUMN a TO z; ALTER TABLE t RENAME e TO embedding;",
+      ];
+      for (const file of files) {
+        database.exec(file);
+      }
+      const stored = database
+        .prepare(
+          `SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite%'
+          AND name NOT LIKE '%\\_shadow%' ESCAPE '\\' ORDER BY rowid`,
+        )
+        .all()
+        .map((row) => `${(row as { sql: string }).sql};`)
+        .join("\n");
+      assertReplay(files, stored);
+      assert.match(stored, /libsql_vector_idx\(embedding\)/);
+    }),
+);
+
 const table = (type: string) =>
   `CREATE TABLE t (id INTEGER PRIMARY KEY, label ${type}, e F32_BLOB(3)) RANDOM ROWID;
   CREATE INDEX t_e ON t (libsql_vector_idx(e));`;

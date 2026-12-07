@@ -152,6 +152,7 @@ export type {
 export type {
   AlterTableAddColumn,
   AlterTableRename,
+  AlterTableRenameColumn,
   AlterTableStatement,
 } from "./codecs/alter-table.ts";
 export type {

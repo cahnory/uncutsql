@@ -259,6 +259,46 @@ test("offers the structure as of the statement, and the final one to foreign key
   assert.deepEqual(candidates(`CREATE TABLE a (x);${later}\nCREATE INDEX i ON ▮`), ["b"]);
 });
 
+test("a column's lifetime ends at RENAME COLUMN and a new one starts at the target", () => {
+  const source = [
+    "CREATE TABLE t (a PRIMARY KEY, other);",
+    "CREATE TABLE early (x REFERENCES t (a));",
+    "CREATE INDEX i ON t (a);",
+    "ALTER TABLE t RENAME COLUMN a TO bb;",
+    "CREATE INDEX j ON t (bb);",
+    "ALTER TABLE t ADD COLUMN a;",
+    "CREATE INDEX k ON t (a);",
+  ].join("\n");
+  assert.deepEqual(failures(source), []);
+  const first = nth(source, "a PRIMARY");
+  const renamed = nth(source, "bb");
+  const again = nth(source, "a;");
+  assert.deepEqual(goesTo(source, nth(source, "a));")), [first]);
+  // Index terms and the rename source are occurrences of the lifetime they name.
+  const analysis = analyze(source);
+  const declaredAt = (offset: number) => {
+    const { key } = analysis.occurrences!.find((item) => item.start === offset)!;
+    return analysis.declarations
+      .filter((item) => item.key === key)
+      .map((item) => item.selection.start);
+  };
+  assert.deepEqual(declaredAt(nth(source, "a);")), [first]);
+  assert.deepEqual(declaredAt(nth(source, "a TO")), [first]);
+  assert.deepEqual(declaredAt(nth(source, "bb);")), [renamed]);
+  assert.deepEqual(declaredAt(source.lastIndexOf("a);")), [again]);
+  const head = "CREATE TABLE t (a);\n";
+  const rename = "ALTER TABLE t RENAME a TO b;";
+  assert.deepEqual(candidates(`${head}CREATE INDEX i ON t (▮);\n${rename}`, false), ["a"]);
+  assert.deepEqual(candidates(`${head}${rename}\nCREATE INDEX i ON t (▮`, false), ["b"]);
+  assert.deepEqual(
+    failures(`${head}${rename}\nCREATE INDEX i ON t (a);`).map(([text]) => text),
+    ["CREATE INDEX i ON t (a);"],
+  );
+  // A view over a relation that another document may declare is not reported.
+  assert.deepEqual(failures(`${head}CREATE VIEW v AS SELECT * FROM Other;\n${rename}`), []);
+  assert.deepEqual(failures("ALTER TABLE elsewhere RENAME a TO b;"), []);
+});
+
 test("adds no completion site to ALTER and DROP", () => {
   for (const marked of ["CREATE TABLE a (x); DROP TABLE ▮", "CREATE TABLE a (x); ALTER TABLE ▮"]) {
     const offset = marked.indexOf("▮");

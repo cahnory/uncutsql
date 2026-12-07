@@ -26,6 +26,7 @@ import type {
 } from "@uncutsql/core";
 
 import { refusedAddColumn } from "./add-column.ts";
+import type { AlterTableRenameColumn, AlterTableStatement } from "./codecs/alter-table.ts";
 import type { AlterTableAddColumn, AlterTableRename } from "./codecs/alter-table.ts";
 import type { CreateIndex } from "./codecs/create-index.ts";
 import type { CreateTrigger } from "./codecs/create-trigger.ts";
@@ -38,8 +39,9 @@ import type { TableOption } from "./codecs/table-options.ts";
 import type { CreateTable, CreateTableStatement } from "./create-table.ts";
 import { flowLowering } from "./data-flow.ts";
 import type { StatementStructure } from "./data-flow.ts";
-import { resolveDataStatement, unresolvedIndexColumns } from "./data-resolution.ts";
-import type { Access } from "./data-resolution.ts";
+import { resolveDataStatement, rowidNames, unresolvedIndexColumns } from "./data-resolution.ts";
+import { traceColumn } from "./data-resolution.ts";
+import type { Access, SchemaBody } from "./data-resolution.ts";
 import type { Catalog, Relation } from "./data-resolution.ts";
 import { statementLocation } from "./documents.ts";
 import { grammar as defaultGrammar } from "./grammar.ts";
@@ -50,12 +52,17 @@ import { autoincrement } from "./rebuild.ts";
 import { foreignKeyParents, triggerReferences, viewReferences } from "./references.ts";
 import type { NameReference } from "./references.ts";
 import {
+  namesTextOfColumn,
+  renameColumnInIndex,
+  renameColumnInTable,
+  renameColumnInTrigger,
+  renameColumnInView,
   renameInIndex,
   renameInTable,
   renameInTrigger,
   renameInView,
 } from "./rename-references.ts";
-import type { TableRename } from "./rename-references.ts";
+import type { ColumnRename, TableRename } from "./rename-references.ts";
 import { foldIdentifier, tableIdentity } from "./schema-identity.ts";
 import { semanticValue, syntaxValue } from "./schema-value.ts";
 import type { Statement } from "./schema.ts";
@@ -798,7 +805,7 @@ const structureBuilder = (
 
   /** The table that an ALTER TABLE names, or the diagnostics of a name that denotes none. */
   const altered = (
-    statement: AlterTableAddColumn | AlterTableRename,
+    statement: AlterTableStatement,
     verb: string,
     own: readonly FailedName[],
   ):
@@ -1069,6 +1076,182 @@ const structureBuilder = (
     return applied(statement, schema, tables.get(after.next)!.statement);
   };
 
+  /** The structure after SQLite's rename of a column, with what it rewrites in the declarations. */
+  const renamedColumns = (identity: string, rename: ColumnRename, bound: ReadonlySet<unknown>) => {
+    const [schema, table] = parts(identity);
+    const nextTables = new Map(
+      Array.from(tables, ([item, entry]) => {
+        const isRenamed = item === identity;
+        if (entry.model.identity.catalog !== schema) {
+          return [item, entry] as const;
+        }
+        const statement = renameColumnInTable(rename, entry.statement, isRenamed);
+        return [
+          item,
+          {
+            ...entry,
+            ...(isRenamed
+              ? {
+                  added: new Map(
+                    Array.from(entry.added, ([column, at]) => [
+                      column === rename.from ? foldIdentifier(rename.to) : column,
+                      at,
+                    ]),
+                  ),
+                  indexes: entry.indexes.map((index) => renameColumnInIndex(rename, index)),
+                }
+              : {}),
+            model: tableModel(statement, tableOptions),
+            statement,
+          },
+        ] as const;
+      }),
+    );
+    const nextViews = new Map(
+      Array.from(views, ([item, entry]) => {
+        const statement = renameColumnInView(rename, entry.statement, bound);
+        return [item, { ...entry, model: viewModel(statement), statement }] as const;
+      }),
+    );
+    const relationsOf = [...tables.keys(), ...views.keys()];
+    const nextTriggers = new Map(
+      Array.from(triggers, ([item, entry]) => {
+        const { target } = entry.model;
+        const holder = entry.model.identity.catalog!;
+        const statement = renameColumnInTrigger(
+          rename,
+          entry.statement,
+          bound,
+          target.catalog === schema && target.name === table,
+          // An action names its table in the trigger's schema; a `temp` one, as SQLite searches.
+          (name) =>
+            foldIdentifier(name) === table &&
+            (holder === "temp" ? search(relationsOf, table, undefined)[0] : holder) === schema,
+        );
+        const model = { ...entry.model, definition: triggerDefinition(statement) };
+        return [item, { ...entry, model, statement }] as const;
+      }),
+    );
+    return { tables: nextTables, triggers: nextTriggers, views: nextViews };
+  };
+
+  /** The views and triggers that SQLite reparses around a column rename of a table of `schema`. */
+  const bodies = (
+    schema: string,
+    viewEntries: typeof views,
+    triggerEntries: typeof triggers,
+  ): readonly (SchemaBody & { readonly holder: string })[] =>
+    [
+      ...Array.from(viewEntries.values(), ({ model, statement }) => ({
+        holder: `view ${written(statement.schema, statement.name)}`,
+        schema: model.identity.catalog!,
+        view: statement,
+      })),
+      ...Array.from(triggerEntries.values(), ({ model, statement }) => ({
+        holder: `trigger ${written(statement.schema, statement.name)}`,
+        schema: model.identity.catalog!,
+        trigger: statement,
+      })),
+    ].filter((body) => body.schema === schema || body.schema === "temp");
+
+  const renameColumn = (statement: AlterTableRenameColumn): readonly DiffDiagnostic[] => {
+    const verb = `ALTER TABLE ${written(statement.schema, statement.name)} RENAME COLUMN ${statement.column} TO ${statement.newColumn}`;
+    const target = altered(statement, verb, []);
+    if ("diagnostics" in target) {
+      return target.diagnostics;
+    }
+    const { entry, identity, schema } = target;
+    const from = foldIdentifier(statement.column);
+    const to = foldIdentifier(statement.newColumn);
+    const name = foldIdentifier(statement.name);
+    const own: FailedName = { kind: "relation", name, schema };
+    const table = { catalog: schema, name: entry.model.name };
+    const fail = (code: string, reason: string, column = from) =>
+      refuse([own], [{ code, column, message: `${verb}: ${reason}`, side, table }]);
+    const declares = (column: string) => entry.model.columns.some((item) => item.key === column);
+    if (!declares(from)) {
+      return fail("UndeclaredColumn", "the table does not have this column");
+    }
+    if (to !== from && declares(to)) {
+      return fail("DuplicateColumn", "the table already has this column", to);
+    }
+    if (hasRowid(entry.statement) && [from, to].some((column) => rowidNames.has(column))) {
+      return fail("IncompatibleChange", "SQLite versions disagree on renaming a rowid alias");
+    }
+    if (from === "true" || from === "false") {
+      return fail(
+        "IncompatibleChange",
+        "SQLite also reads the bare keyword as this column, which static replay cannot follow",
+      );
+    }
+    const rename: ColumnRename = { from, table: name, to: statement.newColumn };
+    const bound = new Set<unknown>();
+    /** Traces every view and trigger, and refuses the first that SQLite may not follow. */
+    const check = (
+      column: string,
+      when: "after" | "before",
+      catalogNow: Catalog,
+      checked: ReturnType<typeof bodies>,
+    ): readonly DiffDiagnostic[] | undefined => {
+      for (const body of checked) {
+        const trace = traceColumn(body, catalogNow, {
+          column,
+          table: { name, schema },
+        });
+        // SQLite's own tables and table-valued pragmas are not declared by statements.
+        const failure = trace.failures.find(
+          (item) => !/^(?:sqlite_|pragma_)/.test(item.relation?.name ?? ""),
+        );
+        const reason = failure
+          ? `${body.holder} does not resolve ${when} the rename (${failure.message})`
+          : trace.problem && `${body.holder} ${trace.problem}`;
+        if (reason) {
+          const silent = trace.relations.some((item) => isFailed({ kind: "relation", ...item }));
+          const reported = fail("DependentObject", reason);
+          return silent ? [] : reported;
+        }
+        if (when === "before") {
+          for (const node of trace.bound) {
+            bound.add(node);
+          }
+        }
+      }
+      return undefined;
+    };
+    const before = bodies(schema, views, triggers);
+    const broken = check(from, "before", catalog, before);
+    if (broken) {
+      return broken;
+    }
+    const textual = before.find((body) =>
+      namesTextOfColumn(
+        rename,
+        "view" in body ? body.view.query : [body.trigger.when, body.trigger.actions],
+        bound,
+      ),
+    );
+    if (textual) {
+      return fail(
+        "DependentObject",
+        `${textual.holder} names a result column after the text of an expression that reads ${statement.column}; give it an alias with AS`,
+      );
+    }
+    const after = renamedColumns(identity, rename, bound);
+    const diverging = check(
+      to,
+      "after",
+      catalogOf(after.tables, after.views),
+      bodies(schema, after.views, after.triggers),
+    );
+    if (diverging) {
+      return diverging;
+    }
+    replace(tables, after.tables);
+    replace(views, after.views);
+    replace(triggers, after.triggers);
+    return applied(statement, schema, tables.get(identity)!.statement);
+  };
+
   /**
    * The references of the final structure that name a dropped object and no longer resolve, each
    * at the statement that holds it (ADR 0036 Decision 3, H1).
@@ -1226,19 +1409,20 @@ const structureBuilder = (
     }
   };
 
-  const catalog: Catalog = {
+  /** The structure that names resolve in, with the tables and views given. */
+  const catalogOf = (tableEntries: typeof tables, viewEntries: typeof views): Catalog => ({
     hasIndex: (name, schema) => relationNames.get(key(schema, name)) === "an index",
     relation: (name, schema) => {
-      const [found] = search([...tables.keys(), ...views.keys()], name, schema);
+      const [found] = search([...tableEntries.keys(), ...viewEntries.keys()], name, schema);
       if (found === undefined) {
         return systemRelation(name, schema);
       }
       const identity = key(found, name);
-      const view = views.get(identity);
+      const view = viewEntries.get(identity);
       if (view) {
         return { kind: "view", schema: found, view: view.statement };
       }
-      const { model, statement } = tables.get(identity)!;
+      const { model, statement } = tableEntries.get(identity)!;
       return {
         columns: model.columns.map((column) => column.key),
         kind: "table",
@@ -1246,7 +1430,8 @@ const structureBuilder = (
         schema: found,
       };
     },
-  };
+  });
+  const catalog = catalogOf(tables, views);
 
   /** A data statement changes nothing: its names must resolve in the structure. */
   let lastUse: DataStatementFacts | undefined;
@@ -1299,6 +1484,9 @@ const structureBuilder = (
       }
       case "AlterTableRename": {
         return Effect.sync(() => renameTable(statement));
+      }
+      case "AlterTableRenameColumn": {
+        return Effect.sync(() => renameColumn(statement));
       }
       case "CreateTable": {
         return Effect.sync(() => createTable(statement, at));

@@ -273,7 +273,7 @@ export const sqliteStatements = ({
   ALTER: {
     codec: statements.alterTable,
     modifiers: [],
-    tags: { AlterTableAddColumn: true, AlterTableRename: true },
+    tags: { AlterTableAddColumn: true, AlterTableRename: true, AlterTableRenameColumn: true },
     withoutCreate: true,
   },
 

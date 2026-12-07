@@ -1,6 +1,6 @@
 import { isRecord } from "@uncutsql/core/utils";
 
-// The references that SQLite's table rename rewrites (ADR 0036, H4). Like `references.ts`, the
+// The references that SQLite's table and column renames rewrite (ADR 0036, H4; ADR 0047). Like `references.ts`, the
 // walk reads shapes more than tags, so the expression forms of a derived grammar are covered.
 import type { CreateIndex } from "./codecs/create-index.ts";
 import type { CreateTrigger } from "./codecs/create-trigger.ts";
@@ -253,3 +253,198 @@ export const renameInIndex = (rename: TableRename, index: CreateIndex): CreateIn
     ? {}
     : { where: walk(rename, index.where, own(rename)) as NonNullable<CreateIndex["where"]> }),
 });
+
+export interface ColumnRename {
+  /** The folded name of the column. */
+  readonly from: string;
+  /** The folded name of its table, which is in the schema of the declarations rewritten. */
+  readonly table: string;
+  /** As the statement writes it. */
+  readonly to: string;
+}
+
+const renamedColumn = (rename: ColumnRename, name: string): string =>
+  foldIdentifier(name) === rename.from ? rename.to : name;
+
+const columnReference = (rename: ColumnRename, value: Node): Node => {
+  const parts = value["parts"] as readonly string[];
+  return { ...value, parts: parts.with(-1, renamedColumn(rename, parts.at(-1)!)) };
+};
+
+/** Rewrites the column references that `reads` says read the column. */
+const mapColumns = (
+  rename: ColumnRename,
+  value: unknown,
+  reads: (node: Node) => boolean,
+): unknown => {
+  if (Array.isArray(value)) {
+    return value.map((item) => mapColumns(rename, item, reads));
+  }
+  if (!isRecord(value)) {
+    return value;
+  }
+  if (value["_tag"] === "ColumnReference") {
+    return reads(value) ? columnReference(rename, value) : value;
+  }
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [key, mapColumns(rename, item, reads)]),
+  );
+};
+
+/** The expressions of the table's own constraints and indexes name no other table's columns. */
+const ownColumns = <A>(rename: ColumnRename, value: A): A =>
+  mapColumns(rename, value, () => true) as A;
+
+/**
+ * A table of the renamed column's schema: its foreign keys to the table and, when it is that
+ * table, its column, keys and expressions. SQLite leaves DEFAULT values alone.
+ */
+export const renameColumnInTable = (
+  rename: ColumnRename,
+  table: CreateTable,
+  isRenamed: boolean,
+): CreateTable => {
+  const name = (column: string) => renamedColumn(rename, column);
+  const constraint = <A extends { readonly _tag: string }>(item: A): A => {
+    let result = (isRenamed && item._tag !== "Default" ? ownColumns(rename, item) : item) as A & {
+      readonly columns?: readonly (string | { readonly column: string })[];
+      readonly references?: { readonly columns?: readonly string[]; readonly table: string };
+    };
+    if (isRenamed && result.columns) {
+      result = {
+        ...result,
+        columns: result.columns.map((column) =>
+          typeof column === "string" ? name(column) : { ...column, column: name(column.column) },
+        ),
+      };
+    }
+    const references = result.references;
+    return references?.columns && foldIdentifier(references.table) === rename.table
+      ? { ...result, references: { ...references, columns: references.columns.map(name) } }
+      : result;
+  };
+  return {
+    ...table,
+    columns: table.columns.map((column) => ({
+      ...column,
+      ...(isRenamed ? { name: name(column.name) } : {}),
+      constraints: column.constraints.map(constraint),
+    })),
+    tableConstraints: table.tableConstraints.map(constraint),
+  };
+};
+
+/** An index of the renamed column's table. SQLite reads a string term that names it as it. */
+export const renameColumnInIndex = (rename: ColumnRename, index: CreateIndex): CreateIndex => {
+  const term = (expression: unknown): unknown => {
+    const node = expression as Node;
+    if (node["_tag"] === "CollateExpression") {
+      return { ...node, operand: term(node["operand"]) };
+    }
+    return node["_tag"] === "StringLiteral" &&
+      foldIdentifier(node["value"] as string) === rename.from
+      ? { _tag: "ColumnReference", parts: [rename.to] }
+      : ownColumns(rename, node);
+  };
+  return {
+    ...index,
+    terms: index.terms.map((item) => ({
+      ...item,
+      expression: term(item.expression),
+    })) as unknown as CreateIndex["terms"],
+    ...(index.where === undefined ? {} : { where: ownColumns(rename, index.where) }),
+  };
+};
+
+/** A view, with the references that resolved to the column. */
+export const renameColumnInView = (
+  rename: ColumnRename,
+  view: CreateView,
+  bound: ReadonlySet<unknown>,
+): CreateView => ({
+  ...view,
+  query: mapColumns(rename, view.query, (node) => bound.has(node)) as CreateView["query"],
+});
+
+/**
+ * A trigger: the references that resolved to the column and the column lists that name it, those
+ * of UPDATE OF when `onTable` and of the actions that `writes` the table.
+ */
+export const renameColumnInTrigger = (
+  rename: ColumnRename,
+  trigger: CreateTrigger,
+  bound: ReadonlySet<unknown>,
+  onTable: boolean,
+  writes: (table: string) => boolean,
+): CreateTrigger => {
+  const name = (column: string) => renamedColumn(rename, column);
+  const resolved = <A>(value: A): A => mapColumns(rename, value, (node) => bound.has(node)) as A;
+  const { event } = trigger;
+  return {
+    ...trigger,
+    actions: trigger.actions.map((action) => {
+      const value = resolved(action.value);
+      if (action._tag === "TriggerSelect" || !writes(action.value.table)) {
+        return { ...action, value };
+      }
+      const written = value as {
+        readonly assignments?: readonly { readonly column: string }[];
+        readonly columns?: readonly string[];
+      };
+      return {
+        ...action,
+        value: {
+          ...written,
+          ...(written.columns ? { columns: written.columns.map(name) } : {}),
+          ...(written.assignments
+            ? {
+                assignments: written.assignments.map((item) => ({
+                  ...item,
+                  column: name(item.column),
+                })),
+              }
+            : {}),
+        },
+      };
+    }) as CreateTrigger["actions"],
+    event:
+      onTable && event._tag === "UPDATE" && event.columns
+        ? { ...event, columns: event.columns.map(name) }
+        : event,
+    when: resolved(trigger.when),
+  };
+};
+
+/**
+ * Whether a result column that reads the column is named after the text of its expression, which
+ * SQLite rewrites with a quoting that the statements do not keep.
+ */
+export const namesTextOfColumn = (
+  rename: ColumnRename,
+  value: unknown,
+  bound: ReadonlySet<unknown>,
+): boolean => {
+  if (Array.isArray(value)) {
+    return value.some((item) => namesTextOfColumn(rename, item, bound));
+  }
+  if (!isRecord(value)) {
+    return false;
+  }
+  const alias = value["alias"];
+  if (
+    value["_tag"] === "ExpressionColumn" &&
+    typeof alias === "string" &&
+    !/^[\p{L}_][\p{L}\p{N}_$]*$/u.test(alias) &&
+    foldIdentifier(alias).includes(rename.from) &&
+    reads(value["expression"], bound)
+  ) {
+    return true;
+  }
+  return Object.values(value).some((item) => namesTextOfColumn(rename, item, bound));
+};
+
+const reads = (value: unknown, bound: ReadonlySet<unknown>): boolean =>
+  bound.has(value) ||
+  (typeof value === "object" &&
+    value !== null &&
+    Object.values(value).some((item) => reads(item, bound)));

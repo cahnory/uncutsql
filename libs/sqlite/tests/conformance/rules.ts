@@ -201,8 +201,11 @@ export const shared: RuleCorpus = {
     rejected: [`${createTableSource}\nCREATE INDEX "i" ON "t" ("a");`, "CREATE;"],
   },
   schemaGrammar: {
-    accepted: [`${createTableSource};\nCREATE INDEX "i" ON "t" ("a");`],
-    rejected: [`${createTableSource}\n${createTableSource}`, "ALTER TABLE t RENAME COLUMN a TO b;"],
+    accepted: [
+      `${createTableSource};\nCREATE INDEX "i" ON "t" ("a");`,
+      `${createTableSource};\nALTER TABLE "t" RENAME COLUMN "a" TO "b";`,
+    ],
+    rejected: [`${createTableSource}\n${createTableSource}`],
   },
   // The ALTER, data, session, transaction and DROP statements read from their first word.
   "statements.ALTER.codec": {
@@ -210,10 +213,12 @@ export const shared: RuleCorpus = {
       `ALTER TABLE "main"."t" RENAME TO "u"`,
       `ALTER TABLE "t" ADD COLUMN "b" TEXT NOT NULL DEFAULT 'x'`,
       "alter table t add b",
+      `ALTER TABLE "t" RENAME COLUMN "a" TO "b"`,
+      `ALTER TABLE "t" RENAME "a" TO "b"`,
     ],
     rejected: [
       `ALTER TABLE "t" RENAME TO "u";`,
-      `ALTER TABLE "t" RENAME COLUMN "a" TO "b"`,
+      `ALTER TABLE "t" RENAME COLUMN TO "b"`,
       `ALTER TABLE "t" DROP COLUMN "a"`,
       `ALTER TABLE "t" ADD`,
     ],

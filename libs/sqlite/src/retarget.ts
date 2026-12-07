@@ -34,6 +34,7 @@ const renameRelation = (statement: Statement, missing: Missing, to: string): Sta
   switch (statement._tag) {
     case "AlterTableAddColumn":
     case "AlterTableRename":
+    case "AlterTableRenameColumn":
     case "DropTable":
     case "DropView":
       return denotes(missing, statement.name, statement.schema)
@@ -184,6 +185,10 @@ const renameColumn = (statement: Statement, rename: ColumnRename): Statement => 
   const walk = (value: unknown, levels: Levels) => walkColumns(rename, value, levels, new Set());
   const name = (column: string) => (same(column, rename.from) ? rename.to : column);
   switch (statement._tag) {
+    case "AlterTableRenameColumn":
+      return denotes(rename.table, statement.name, statement.schema)
+        ? { ...statement, column: name(statement.column) }
+        : statement;
     case "Select":
       return walk(statement, []) as Statement;
     case "Insert": {

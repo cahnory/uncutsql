@@ -56,6 +56,36 @@ test("both ALTER TABLE forms parse, format and parse again", () => {
   assert.equal(analysis.symbols.length, 1);
 });
 
+test("RENAME COLUMN parses with and without COLUMN, and formats canonically", () => {
+  for (const [source, formatted] of [
+    ["alter table main.t rename column a to b", 'ALTER TABLE "main"."t" RENAME COLUMN "a" TO "b";'],
+    ["ALTER TABLE t RENAME a TO b", 'ALTER TABLE "t" RENAME "a" TO "b";'],
+  ] as const) {
+    assert.equal(format(source), formatted, source);
+    assert.deepEqual(parse(formatted), parse(source), source);
+  }
+});
+
+test("RENAME COLUMN preconditions and refusals", () => {
+  const setup = "CREATE TABLE t (a, b);";
+  for (const [statement, code] of [
+    ["ALTER TABLE x RENAME a TO c", "UndeclaredTable"],
+    ["ALTER TABLE t RENAME c TO d", "UndeclaredColumn"],
+    ["ALTER TABLE t RENAME a TO B", "DuplicateColumn"],
+    ["ALTER TABLE t RENAME a TO rowid", "IncompatibleChange"],
+  ] as const) {
+    assert.deepEqual(located(`${setup} ${statement};`), [[code, 1]], statement);
+  }
+  assert.deepEqual(located(`CREATE TABLE t ("true"); ALTER TABLE t RENAME "true" TO c;`), [
+    ["IncompatibleChange", 1],
+  ]);
+  assert.match(
+    diagnosticsOf(`${setup} CREATE VIEW v AS SELECT a + 1 FROM t; ALTER TABLE t RENAME a TO c;`)[0]!
+      .message,
+    /view v names a result column/,
+  );
+});
+
 test("ADD COLUMN appends the column", () => {
   same(
     `CREATE TABLE p (id INTEGER PRIMARY KEY);

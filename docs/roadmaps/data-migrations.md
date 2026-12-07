@@ -256,6 +256,8 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [ ] Expand with `RENAME COLUMN` and relaxed `ADD COLUMN`; contract as the single rebuild, whose copy carries filled columns and leaves temporary ones out ([ADR 0047 Decision 4](../adr/0047-migrate-answer-and-expand-fill-contract.md#decision-4--dialects)).
 - [ ] Mirror down.
 
+RENAME COLUMN in the SQLite grammar: done (DMG-11-1-b).
+
 **Decisions:** recorded 2026-12-07 in ADR 0047 Decision 4 (SQLite `RENAME COLUMN` in the migration grammar, kept renames in expand, relaxed new tables rebuilt once, generate errors).
 
 Decision (DMG-11-1-b-a): RENAME COLUMN parses in SQLite schema files and migrations alike (ADR 0047 Decision 4, SQLite item 1).

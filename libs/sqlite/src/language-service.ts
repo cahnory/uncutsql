@@ -89,7 +89,7 @@ interface Declared {
   readonly born: number;
   readonly key: Key;
   readonly kind: "column" | "table";
-  /** The lifetime of a table; a column lives as long as its table. */
+  /** The lifetime of the name; a column also ends with its table. */
   readonly lifetime?: Lifetime;
   readonly name: string;
   readonly renamable: boolean;
@@ -109,7 +109,7 @@ interface Site {
   readonly statement: number;
 }
 
-const endOf = ({ lifetime, table }: Declared) => (lifetime ? lifetime.endedAt : table.droppedAt);
+const endOf = ({ lifetime, table }: Declared) => lifetime?.endedAt ?? table.droppedAt;
 
 const declaration = (item: Declared, key: string): SchemaDeclaration => ({
   key,
@@ -316,17 +316,18 @@ const walk = (source: string, parsed = parse(source), probe?: number) => {
     }
   };
 
-  const declareColumn = (table: Table, born: number, node: SourceNode) => {
-    const name = nameOf(node.children[0]!);
+  const declareColumn = (table: Table, born: number, token: SourceNode) => {
+    const name = nameOf(token);
     table.columns.add(uppercaseAscii(name));
     declared.push({
       born,
       key: tables.columnKey(table, name),
       kind: "column",
+      lifetime: tables.columnLifetime(table, name),
       name,
       renamable: table.renamable,
       scope: tables.columnScope(table),
-      selection: span(node.children[0]!),
+      selection: span(token),
       table,
     });
     return name;
@@ -394,6 +395,18 @@ const walk = (source: string, parsed = parse(source), probe?: number) => {
       declareTable(renamed, index, span(node.children.at(-1)!));
       return;
     }
+    if (statement._tag === "AlterTableRenameColumn") {
+      const [from, to] = [statement.column, statement.newColumn].map(uppercaseAscii);
+      if (from !== to && found?.columns.has(to!)) {
+        return;
+      }
+      occurrence(token, key);
+      const table = found ?? tables.external(namespace, statement.name, renamable);
+      const [source, target] = node.children.filter((child) => child.kind === "Identifier");
+      occurrence(source!, tables.renameColumn(table, statement.column, index));
+      declareColumn(table, index, target!);
+      return;
+    }
     const column = uppercaseAscii(statement.column.name);
     if (found?.columns.has(column)) {
       return;
@@ -401,7 +414,7 @@ const walk = (source: string, parsed = parse(source), probe?: number) => {
     occurrence(token, key);
     const table = found ?? tables.external(namespace, statement.name, renamable);
     const definition = node.children.find((child) => child.kind === "ColumnDefinition")!;
-    declareColumn(table, index, definition);
+    declareColumn(table, index, definition.children[0]!);
     reportConstraints(columnConstraints(definition, statement.column));
     foreignKeys(definition, index, table);
   };
@@ -411,9 +424,10 @@ const walk = (source: string, parsed = parse(source), probe?: number) => {
     if (
       statement._tag === "AlterTableAddColumn" ||
       statement._tag === "AlterTableRename" ||
+      statement._tag === "AlterTableRenameColumn" ||
       statement._tag === "DropTable"
     ) {
-      changes ||= statement._tag !== "AlterTableAddColumn";
+      changes ||= statement._tag === "AlterTableRename" || statement._tag === "DropTable";
       change(statement, index, node);
       continue;
     }
@@ -546,7 +560,7 @@ const walk = (source: string, parsed = parse(source), probe?: number) => {
       ]);
     }
     for (const definition of descendants(node, "ColumnDefinition")) {
-      const name = declareColumn(table, index, definition);
+      const name = declareColumn(table, index, definition.children[0]!);
       symbol.children.push({
         children: [],
         kind: "column",
@@ -688,10 +702,10 @@ const completionAt = (
       }
       // An earlier lifetime shares the candidate of a later one of the same name.
       const later =
-        item.kind === "table" && endOf(item) !== undefined
+        endOf(item) !== undefined
           ? walked.declared.find(
               (other) =>
-                other.kind === "table" &&
+                other.kind === item.kind &&
                 endOf(other) === undefined &&
                 other.scope() === item.scope() &&
                 uppercaseAscii(other.name) === uppercaseAscii(item.name),
