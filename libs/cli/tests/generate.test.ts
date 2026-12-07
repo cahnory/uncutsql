@@ -425,17 +425,13 @@ for (const name of ["sqlite", "postgresql"]) {
       assert.equal(existsSync(join(directory, "migrations/000002.up.sql")), false);
       const up = read("migrations/draft.up.sql");
       assert.match(up, /"action":"migrate"/);
-      // Neither a guard nor a fallback. SQLite lays the draft out around the fill (ADR 0047).
-      if (name === "sqlite") {
-        assert.match(up, /^-- Expand$[^]*RENAME COLUMN "age" TO "__uncutsql_old_age"/m);
-        assert.match(
-          up,
-          /^-- Fill: write the data step here\.\n-- table main\.orders still holds the old values\.\n-- main\.users\.full_name still holds the old values\.\n-- main\.users\.__uncutsql_old_age still holds the old values\.\n-- Contract$/m,
-        );
-        assert.match(read("migrations/draft.down.sql"), /unavailable/);
-      } else {
-        assert.match(up, /ALTER COLUMN "?age"? .*TYPE/i);
-      }
+      // Neither a guard nor a fallback: the draft is laid out around the fill (ADR 0047).
+      assert.match(up, /^-- Expand$[^]*RENAME COLUMN "?age"? TO "?__uncutsql_old_age"?;$/m);
+      assert.match(
+        up,
+        /^-- Fill: write the data step here\.\n-- table (main|public)\.orders still holds the old values\.\n-- (main|public)\.users\.full_name still holds the old values\.\n-- (main|public)\.users\.__uncutsql_old_age still holds the old values\.\n-- Contract$/m,
+      );
+      assert.match(read("migrations/draft.down.sql"), /unavailable/);
       assert.doesNotMatch(up, /WHERE [^\n]*"age"|RAISE/);
 
       // The structural loss check (ADR 0047 Decision 5) refuses the draft until it is filled.
@@ -444,11 +440,10 @@ for (const name of ["sqlite", "postgresql"]) {
         unfilled.stderr,
         /draft\.up\.sql: statement \d+ drops table (public|main)\.orders \(answered migrate\), but no earlier statement assigns a value read from/,
       );
-      const age = name === "sqlite" ? "__uncutsql_old_age" : "age";
       const filled = up.replace(
         /^-- Contract$/m,
         `INSERT INTO users (id, age)
-SELECT o.id, CAST(u.full_name AS integer) + u.${age} FROM orders AS o CROSS JOIN users AS u;
+SELECT o.id, CAST(u.full_name AS integer) + u.__uncutsql_old_age FROM orders AS o CROSS JOIN users AS u;
 -- Contract`,
       );
       put("migrations/draft.up.sql", filled);

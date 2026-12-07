@@ -1,5 +1,5 @@
-// The expand, fill and contract layout of a draft with a removal answered `migrate` (ADR 0047
-// Decisions 2 and 3). Nothing here applies to a migration without one.
+// The expand, fill and contract layout of a draft with a removal or a type change answered
+// `migrate` (ADR 0047 Decisions 2 and 3). Nothing here applies to a migration without one.
 
 import type {
   DatabaseColumn,
@@ -13,7 +13,7 @@ import { defaultNamespace, nameTooLong } from "../model/identity.ts";
 import { resolvedTableKey, tableConstraintNames } from "./names.ts";
 import type { MigrationDiagnostic, MigrationOperation } from "./plan.ts";
 
-const temporaryName = (name: string): string => `__uncutsql_old_${name}`;
+export const temporaryName = (name: string): string => `__uncutsql_old_${name}`;
 
 /**
  * A column without the restrictions that the fill's data must satisfy afterwards. The default, the
@@ -115,7 +115,18 @@ export const takenNames = (operations: readonly MigrationOperation[]): readonly 
     }
   });
 
+/** A column of a kept table that expand adds again with its new type (ADR 0047 Decision 3). */
+export interface RetypedColumn {
+  readonly after: DatabaseTable;
+  readonly before: DatabaseTable;
+  /** Source column name. */
+  readonly column: string;
+  /** The name the old column has until contract drops it: temporary when the name is reused. */
+  readonly old: string;
+}
+
 export interface TemporaryNames {
+  readonly columnRenames: readonly MigrationOperation[];
   readonly diagnostics: readonly MigrationDiagnostic[];
   /** The `resolvedTableKey`s of the names that an object holds until contract. */
   readonly held: ReadonlySet<string>;
@@ -127,7 +138,8 @@ export interface TemporaryNames {
 
 /**
  * Renames out of the way each removed table answered `migrate` whose name the desired schema
- * reuses, and refuses the names that expand needs while another object still holds them.
+ * reuses and each retyped column that keeps its name, and refuses the names that expand needs
+ * while another object still holds them.
  */
 export const temporaryNames = ({
   after,
@@ -137,6 +149,7 @@ export const temporaryNames = ({
   droppedTables,
   droppedViews,
   migrated,
+  retyped,
   taken,
 }: {
   readonly after: DatabaseSchema;
@@ -146,6 +159,7 @@ export const temporaryNames = ({
   readonly droppedTables: readonly TableIdentity[];
   readonly droppedViews: readonly TableIdentity[];
   readonly migrated: readonly MigratedSubject[];
+  readonly retyped: readonly RetypedColumn[];
   readonly taken: readonly TakenName[];
 }): TemporaryNames => {
   const diagnostics: MigrationDiagnostic[] = [];
@@ -154,12 +168,19 @@ export const temporaryNames = ({
   const existing = new Set([...namesOf(before), ...namesOf(after)]);
   const reused = namesOf(after);
   /** The temporary name of an object, with its diagnostic when PostgreSQL cannot use it. */
-  const temporary = (kind: string, identity: Identity, table: Identity): string => {
-    const name = temporaryName(identity.name);
+  const temporary = (
+    kind: string,
+    identity: Identity,
+    table: Identity,
+    column?: { readonly name: string; readonly taken: boolean },
+  ): string => {
+    const name = temporaryName(column?.name ?? identity.name);
+    const subject = column === undefined ? text(identity) : `${text(identity)}.${column.name}`;
     const refuse = (code: "TemporaryNameCollision" | "TemporaryNameTooLong", reason: string) =>
       diagnostics.push({
         code,
-        message: `Cannot rename ${kind} ${text(identity)} out of the way to ${JSON.stringify(name)}: ${reason}`,
+        ...(column === undefined ? {} : { column: column.name }),
+        message: `Cannot rename ${kind} ${subject} out of the way to ${JSON.stringify(name)}: ${reason}`,
         table,
       });
     if (nameTooLong(name)) {
@@ -167,11 +188,31 @@ export const temporaryNames = ({
         "TemporaryNameTooLong",
         "the name is longer than PostgreSQL's 63 bytes; rename the object in an earlier migration",
       );
-    } else if (existing.has(resolvedTableKey({ name, schema: identity.schema }))) {
+    } else if (column?.taken ?? existing.has(resolvedTableKey({ name, schema: identity.schema }))) {
       refuse("TemporaryNameCollision", "that name already exists; rename or drop its object first");
     }
     return name;
   };
+
+  const columnRenames = retyped.flatMap((item): readonly MigrationOperation[] => {
+    if (item.old === item.column) {
+      return [];
+    }
+    const table = identityOf(item.after.identity);
+    temporary("column", table, table, {
+      name: item.column,
+      taken: [item.before, item.after].some(({ columns }) =>
+        columns.some((column) => column.name === item.old),
+      ),
+    });
+    return [
+      {
+        _tag: "AlterTable",
+        action: { _tag: "RenameColumn", column: item.column, target: item.old },
+        table,
+      },
+    ];
+  });
 
   const migratedTables = new Set(
     migrated.flatMap((subject) =>
@@ -273,7 +314,13 @@ export const temporaryNames = ({
       });
     }
   }
-  return { diagnostics, held: new Set([...relations.keys(), ...types.keys()]), renames, tables };
+  return {
+    columnRenames,
+    diagnostics,
+    held: new Set([...relations.keys(), ...types.keys()]),
+    renames,
+    tables,
+  };
 };
 
 /**

@@ -1,5 +1,5 @@
-// Drafts with removals answered `migrate`, shared by the static and native expand, fill and
-// contract tests (ADR 0047).
+// Drafts with removals and type changes answered `migrate`, shared by the static and native
+// expand, fill and contract tests (ADR 0047).
 import type { Resolutions } from "../workflow.ts";
 
 export interface ExpandCase {
@@ -24,8 +24,73 @@ export const split: ExpandCase = {
   seed: "INSERT INTO users VALUES (1, 'Ada Lovelace'), (2, 'Alan Turing');",
 };
 
+/** A type change whose conversion the author writes; the retyped column is declared last. */
+export const retype: ExpandCase = {
+  after: "CREATE TABLE orders (id integer PRIMARY KEY, note text, total integer NOT NULL);",
+  before: "CREATE TABLE orders (id integer PRIMARY KEY, total numeric NOT NULL, note text);",
+  fill: "UPDATE public.orders SET total = floor(__uncutsql_old_total)::integer;",
+  name: "a type change with an authored conversion",
+  resolutions: { "type_change_loss:public.orders.total": migrate },
+  seed: "INSERT INTO orders VALUES (1, 10.5, 'a'), (2, 20, NULL);",
+};
+
+const referenced = (type: string, first: string, last: string) => `
+  CREATE TABLE parents (
+    ${first}code ${type} CONSTRAINT code_given NOT NULL PRIMARY KEY CHECK (code <> '')${last}
+  );
+  CREATE TABLE children (code ${type} REFERENCES parents);
+  CREATE INDEX parents_code ON parents (code);
+  CREATE VIEW codes AS SELECT code FROM parents;
+  CREATE FUNCTION touch() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END';
+  CREATE TRIGGER touched BEFORE UPDATE OF code ON parents FOR EACH ROW EXECUTE FUNCTION touch();
+  COMMENT ON COLUMN parents.code IS 'a code';
+  COMMENT ON INDEX parents_code IS 'by code';`;
+
 export const expandCases: readonly ExpandCase[] = [
   split,
+  retype,
+  {
+    after: referenced("character varying(5)", "id integer, ", ""),
+    before: referenced("text", "", ", id integer"),
+    fill: `UPDATE public.parents SET code = __uncutsql_old_code;
+UPDATE public.children SET code = __uncutsql_old_code;`,
+    name: "a retyped key with its foreign key, index, check, view, trigger and comments",
+    resolutions: {
+      "type_change_loss:public.children.code": migrate,
+      "type_change_loss:public.parents.code": migrate,
+    },
+    seed: "INSERT INTO parents VALUES ('a', 1); INSERT INTO children VALUES ('a');",
+  },
+  {
+    after: "CREATE TABLE p (id integer PRIMARY KEY, copy integer GENERATED ALWAYS AS (id) STORED);",
+    before: "CREATE TABLE p (id bigint PRIMARY KEY); CREATE TABLE r (p bigint REFERENCES p);",
+    fill: "UPDATE public.p SET id = __uncutsql_old_id;",
+    name: "a new generation over a retyped key that a dropped table references",
+    resolutions: { "public.r": { action: "drop" }, "type_change_failure:public.p.id": migrate },
+    seed: "INSERT INTO p VALUES (1);",
+  },
+  {
+    after: "CREATE TABLE items (label text, price integer);",
+    before: "CREATE TABLE items (name text, price bigint);",
+    fill: "UPDATE public.items SET price = __uncutsql_old_price, label = name;",
+    name: "a retype beside a removal",
+    resolutions: {
+      "public.items.name": migrate,
+      "type_change_failure:public.items.price": migrate,
+    },
+    seed: "INSERT INTO items VALUES ('a', 1);",
+  },
+  {
+    after: "CREATE TABLE t (id integer);",
+    before: `
+      CREATE SEQUENCE s;
+      CREATE TABLE t (id bigint DEFAULT nextval('s'));
+      ALTER SEQUENCE s OWNED BY t.id;`,
+    fill: "UPDATE public.t SET id = __uncutsql_old_id;",
+    name: "a retyped column whose owned sequence is removed",
+    resolutions: { "public.s": { action: "drop" }, "type_change_failure:public.t.id": migrate },
+    seed: "INSERT INTO t VALUES (1);",
+  },
   {
     after: "CREATE TABLE notes (title text NOT NULL);",
     before: "CREATE TABLE notes (body text);",

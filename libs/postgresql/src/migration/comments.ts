@@ -22,6 +22,10 @@ import type { MigrationOperation, MigrationStep } from "./plan.ts";
 /** The object a statement of phase 12c is on, as one string. */
 const slot = (...parts: readonly string[]): string => JSON.stringify(parts);
 
+/** The slot of a column, by its table and name. */
+export const columnSlot = (table: TableIdentity, name: string): string =>
+  slot("column", resolvedTableKey(table), name);
+
 /** The slot of a constraint, by its table and its written or derived name. */
 export const constraintSlot = (table: TableIdentity, name: string): string =>
   slot("constraint", resolvedTableKey(table), name);
@@ -36,6 +40,8 @@ export interface CommentPhase {
   readonly before: DatabaseSchema;
   /** Slots of the constraints that continue a before constraint with another comment. */
   readonly changedConstraints: ReadonlySet<string>;
+  /** Slots of the columns that the migration adds again for a type change answered `migrate`. */
+  readonly createdColumns: ReadonlySet<string>;
   /** Slots of the constraints that the migration adds, including those it dropped before. */
   readonly createdConstraints: ReadonlySet<string>;
   /** Slots of the indexes of existing tables that phase 12 creates, again or not. */
@@ -52,7 +58,11 @@ export interface CommentPhase {
 /** The slots of the objects the procedures create, and of those whose comment they set. */
 const commentSlots = (phase: CommentPhase) => {
   const { after, before } = phase;
-  const created = new Set([...phase.createdConstraints, ...phase.createdIndexes]);
+  const created = new Set([
+    ...phase.createdColumns,
+    ...phase.createdConstraints,
+    ...phase.createdIndexes,
+  ]);
   const changed = new Set(phase.changedConstraints);
   const tables = new Map(after.tables.map((table) => [resolvedTableKey(table.identity), table]));
   const setSlot = (target: ModelTarget): string | undefined => {

@@ -596,19 +596,24 @@ Some changes are refused with an explanation and a way forward, before any SQL i
 As with every dialect, removing or renaming a table or column needs your
 [explicit decision](../cli/README.md#review-removals-and-renames).
 
-When you answer `migrate` to the removal of a table or column, the draft is split into `-- Expand`,
-a `-- Fill: write the data step here.` slot and `-- Contract`:
+When you answer `migrate` to the removal of a table or column, or to a type change, the draft is
+split into `-- Expand`, a `-- Fill: write the data step here.` slot and `-- Contract`:
 
 - before your statements, new columns and tables exist without `NOT NULL`, `CHECK`, keys or foreign
   keys (defaults are kept), and the removed data is still there;
 - after them, the restrictions are added and the old objects dropped, so a `NOT NULL` column you did
   not fill rolls the whole migration back;
-- a removed table whose name the new schema reuses is named `__uncutsql_old_<name>` during the fill;
+- a removed table whose name the new schema reuses, and a retyped column, are named
+  `__uncutsql_old_<name>` during the fill; your statements convert the old values into the new
+  column;
+- a retyped column is added again, so declare it last in its table;
+- `generate` refuses `migrate` for a retype of a column that owns a kept sequence, or that becomes an
+  identity column which is `GENERATED ALWAYS` or replaces a `NOT NULL` column;
 - `generate` fails when the temporary name already exists or exceeds 63 bytes, or when a change
   needed before the fill depends on one that can only run after it (make two migrations).
 
-A type change answered `migrate` is still written as the plain `ALTER COLUMN … TYPE` conversion, and
-the down file is not split.
+The down file is not split. `finalize` does not check the fill of a column that is both renamed and
+retyped: an empty fill loses its values.
 
 ### Concurrent indexes
 

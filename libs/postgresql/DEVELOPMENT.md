@@ -1794,14 +1794,14 @@ JOIN`. A top-level `SELECT` is not a PostgreSQL migration statement yet.
 
 ## Expand, fill and contract layout (ADR 0047)
 
-A migration with `DatabaseMigration.migrations` (a table or column removal answered `migrate`) is
-split in two lists inside `lowerMigration`; without it both are the same list and the output is
-unchanged. `MigrationPlan.phases` tells `encodeMigration` where the comments go. Helpers are in
-`src/migration/phases.ts`.
+A migration with `DatabaseMigration.migrations` (a table or column removal answered `migrate`) or a
+`TypeChangeAnswer` with `migrate` is split in two lists inside `lowerMigration`; without them both are
+the same list and the output is unchanged. `MigrationPlan.phases` tells `encodeMigration` where the
+comments go. Helpers are in `src/migration/phases.ts`.
 
-- **Expand**, in this order: drop guards, schemas, extensions, temporary renames, enum changes,
-  renames of tables, columns and sequences, new sequences, new and replaced functions, relaxed
-  columns, relaxed tables, new views.
+- **Expand**, in this order: drop guards, schemas, extensions, temporary table renames, enum
+  changes, renames of tables, temporary column renames, renames of columns and sequences, new
+  sequences, new and replaced functions, relaxed columns, relaxed tables, new views.
 - **Contract**: everything else, in the usual order. Statements usually written before the renames
   use the new names. Constraint renames, sequence parameter changes and recreated functions are
   here. `SET EXPRESSION` of a generation that read a removed column comes before the column drops.
@@ -1810,18 +1810,31 @@ unchanged. `MigrationPlan.phases` tells `encodeMigration` where the comments go.
 - **Views.** A new view is in expand unless it is materialized, re-created, calls a recreated
   function, or reads a relation whose columns contract drops or retypes, that gets its primary key
   in contract, or that is a contract view.
-- **Temporary names.** Only removed tables get one. A removed column's name cannot be reused, and a
-  retype is not split. A table is renamed when a relation or type of the desired schema takes its
-  name. Its primary key and unique constraints are renamed only when expand takes their name; new
-  indexes and constraints are created after the old table is dropped. A plain index cannot be
-  renamed (the dialect has no `ALTER INDEX`), so an expand statement that needs its name is an
-  order error. The PostgreSQL driver accepts `__uncutsql_old_` identifiers.
+- **Retype.** A column retyped with `migrate` is lowered as a removal of the old column and an
+  addition of the new one, not as `ALTER COLUMN … TYPE`: relaxed `ADD COLUMN` in expand; in
+  contract the old column's drop, then the new column's restrictions. Keys, foreign keys (those of
+  dropped tables too), `CHECK`, indexes, views, triggers and comments on it are dropped and created
+  again. No ADR 0042 guard. Conversions that are refused without `migrate` (no assignment cast, or
+  a generated column reading the column) ask no question, so they stay refused.
+- **Declare last** (ADR 0004 amendment). A retyped column must follow every other kept column, else
+  `UnsupportedColumnPosition`. The column order check ignores it; it may interleave with added
+  columns.
+- **Temporary names.** A retyped column is renamed to `__uncutsql_old_<name>` when the desired table
+  reuses its name; a column also renamed otherwise keeps its old name until contract. A removed
+  column's name cannot be reused. A removed table is renamed when a relation or type of the desired
+  schema takes its name. Its primary key and unique constraints are renamed only when expand takes
+  their name; new indexes and constraints are created after the old table is dropped. A plain index
+  cannot be renamed (the dialect has no `ALTER INDEX`), so an expand statement that needs its name
+  is an order error. The PostgreSQL driver accepts `__uncutsql_old_` identifiers.
 - **Codes.** `TemporaryNameCollision`, `TemporaryNameTooLong` and `UnsatisfiableOrder`: a name held
-  until contract, a generated column added over a retyped column, or an expand definition calling a
-  recreated function.
-- **Not split yet.** A type change answered `migrate` (alone or beside a removal) is the plain
-  conversion and has no fill line; the enum rebuild is missing, so `ADD VALUE` stays in expand and
-  finalize refuses a fill that uses the value (`NewEnumValueUsed`). Down is unchanged.
+  until contract, a generated column added over a column altered in place or declared before a
+  retyped column it reads, an expand definition calling a recreated function, or a retype that
+  cannot be split.
+- **Retypes refused** (checked natively): a new identity over a `NOT NULL` old column (constraint and
+  sequence names collide), a new `GENERATED ALWAYS` identity (the fill cannot write it), and a column
+  owning a sequence that the migration keeps (dropping the old column would take it).
+- **Not split yet.** The enum rebuild is missing, so `ADD VALUE` stays in expand and finalize refuses
+  a fill that uses the value (`NewEnumValueUsed`). Down is unchanged.
 
 Tests: `tests/expand-fill-contract.test.ts`, `tests/native/expand-fill-contract.ts` (cases in
 `tests/fixtures/expand-cases.ts`).

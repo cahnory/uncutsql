@@ -2050,21 +2050,3 @@ test("the published codecs are the grammar's own", () => {
   assert.equal(tableConstraint, grammar.tableConstraint);
   assert.equal(typeName, grammar.typeName);
 });
-
-test("a migrated type change lowers to the plain conversion without a guard", () => {
-  const before = modelOf("CREATE TABLE t (v numeric)");
-  const after = modelOf("CREATE TABLE t (v integer)");
-  const review = Effect.runSync(prepareMigrationDecisions(before, after, dialect.typeChange));
-  const answered = {
-    ...review,
-    decisions: review.decisions.map((item) => ({ ...item, resolution: { action: "migrate" } })),
-  };
-  const { diff } = Effect.runSync(
-    resolveMigrationDecisions(before, after, answered, dialect.typeChange),
-  );
-  const result = lower(planDatabaseMigration(diff), before, after);
-  assert.ok(Result.isSuccess(result), Result.isFailure(result) ? result.failure.message : "");
-  assert.deepEqual(statements(Effect.runSync(encodeMigration(result.success))), [
-    "ALTER TABLE public.t ALTER COLUMN v TYPE INTEGER USING v::INTEGER;",
-  ]);
-});

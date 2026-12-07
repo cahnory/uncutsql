@@ -441,6 +441,64 @@ test("postgresql: generate --draft refuses a diff that adds or changes externals
   }
 });
 
+test("postgresql: finalize accepts a filled retype draft and refuses it unfilled", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "uncutsql-draft-retype-"));
+  try {
+    const path = (file: string) => join(cwd, file);
+    const read = (file: string) => readFileSync(path(file), "utf8");
+    const cmd = (...args: string[]) =>
+      spawnSync(process.execPath, [cli, ...args], { cwd, encoding: "utf8" });
+    const succeed = (...args: string[]) => {
+      const result = cmd(...args);
+      assert.equal(result.status, 0, result.stderr);
+    };
+    writeFileSync(
+      path("uncutsql.config.json"),
+      JSON.stringify({ dialect: postgresqlDialect, schema: "schema.sql" }),
+    );
+    writeFileSync(path("schema.sql"), "CREATE TABLE t (id integer, total numeric NOT NULL);");
+    succeed("generate");
+    writeFileSync(path("schema.sql"), "CREATE TABLE t (id integer, total integer NOT NULL);");
+    succeed("generate", "--write-decisions", "choices.json");
+    const document = JSON.parse(read("choices.json"));
+    for (const item of document.decisions) {
+      item.resolution = { action: "migrate" };
+    }
+    writeFileSync(path("choices.json"), JSON.stringify(document));
+    succeed("generate", "--decisions", "choices.json");
+    const draft = read("migrations/draft.up.sql");
+    assert.match(draft, /^-- public\.t\.__uncutsql_old_total still holds the old values\.$/m);
+
+    const unfilled = cmd("finalize");
+    assert.equal(unfilled.status, 1, unfilled.stdout);
+    assert.match(
+      unfilled.stderr,
+      /drops public\.t\.total \(answered migrate\), but no earlier statement assigns a value read from it/,
+    );
+
+    writeFileSync(
+      path("migrations/draft.up.sql"),
+      draft.replace(
+        /^-- Contract$/m,
+        "UPDATE public.t SET total = floor(__uncutsql_old_total)::integer;\n-- Contract",
+      ),
+    );
+    // The fill overwrites every row of the new column, which finalize asks about (ADR 0046).
+    succeed("finalize", "--write-decisions");
+    writeFileSync(
+      path("migrations/draft.decisions.json"),
+      read("migrations/draft.decisions.json").replaceAll(
+        '{"action":"pending"}',
+        '{"action":"accept"}',
+      ),
+    );
+    succeed("finalize");
+    assert.match(read("migrations/000002.up.sql"), /DROP COLUMN __uncutsql_old_total;/);
+  } finally {
+    rmSync(cwd, { force: true, recursive: true });
+  }
+});
+
 // ADR 0046 Decision 2.3: finalize refuses a draft holding a data statement in an experimental
 // dialect. The draft is generated, then an authored INSERT is appended to draft.up.sql.
 const experimentalDialects = {

@@ -1,4 +1,5 @@
-// The expand, fill and contract layout of removals answered `migrate` (ADR 0047 Decisions 2 to 4).
+// The expand, fill and contract layout of removals and type changes answered `migrate` (ADR 0047
+// Decisions 2 to 4).
 // Native execution is in `native/expand-fill-contract.ts`.
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -13,7 +14,7 @@ import {
 } from "@uncutsql/core";
 
 import { dialect } from "../src/index.ts";
-import { expandCases, split } from "./fixtures/expand-cases.ts";
+import { expandCases, retype, split } from "./fixtures/expand-cases.ts";
 import type { ExpandCase } from "./fixtures/expand-cases.ts";
 import { modelOf, script, upMigration } from "./workflow.ts";
 
@@ -37,7 +38,7 @@ const losses = ({ before, resolutions }: ExpandCase, up: string) => {
   const flows = Effect.runSync(dialect.toDataFlow!(dialect.combineSchemas!(parts)));
   return checkStructuralLoss({
     answers: Object.entries(resolutions).map(([key, resolution]) => {
-      const [schema, name, column] = key.split(".");
+      const [schema, name, column] = key.replace(/^type_change_\w+:/, "").split(".");
       return {
         ...(column === undefined ? {} : { column }),
         resolution: resolution!,
@@ -215,4 +216,139 @@ test("drop answers alone keep the usual order", () => {
   });
   assert.doesNotMatch(draft, /-- (Expand|Fill|Contract)/);
   assert.match(draft, /DROP COLUMN full_name;[\s\S]*ADD COLUMN first_name TEXT CONSTRAINT/);
+});
+
+const column = (name: string) => ({
+  [`type_change_failure:public.t.${name}`]: { action: "migrate" } as const,
+});
+
+test("a retype answered migrate renames the old column and adds the new one last", () => {
+  assert.equal(
+    draftOf(retype),
+    [
+      "-- WARNING: Dropping column public.orders.__uncutsql_old_total removes its data.",
+      "-- WARNING: Setting NOT NULL on public.orders.total fails if a row holds NULL.",
+      "BEGIN;",
+      "-- Expand",
+      "ALTER TABLE public.orders RENAME COLUMN total TO __uncutsql_old_total;",
+      "ALTER TABLE public.orders ADD COLUMN total INTEGER;",
+      "-- Fill: write the data step here.",
+      "-- public.orders.__uncutsql_old_total still holds the old values.",
+      "-- Contract",
+      "ALTER TABLE public.orders DROP COLUMN __uncutsql_old_total;",
+      "ALTER TABLE public.orders ALTER COLUMN total SET NOT NULL;",
+      "COMMIT;",
+    ].join("\n"),
+  );
+});
+
+test("a column that is renamed and retyped keeps its old name unless it is reused", () => {
+  const draft = draftOf({
+    after: "CREATE TABLE t (b text, c integer);",
+    before: "CREATE TABLE t (a bigint, b text);",
+    resolutions: {
+      "public.t.a": { action: "rename", target: "c" },
+      "type_change_failure:public.t.a": { action: "migrate" },
+    },
+  });
+  assert.doesNotMatch(draft, /RENAME|__uncutsql_old_/);
+  assert.match(draft, /ADD COLUMN c INTEGER;[^]*-- public\.t\.a still[^]*DROP COLUMN a;/);
+});
+
+test("a retype without migrate is the plain conversion", () => {
+  const draft = draftOf({
+    after: "CREATE TABLE t (c integer, d text);",
+    before: "CREATE TABLE t (c bigint, d text);",
+    resolutions: { "type_change_failure:public.t.c": { action: "accept_failure" } },
+  });
+  assert.doesNotMatch(draft, /-- (Expand|Fill|Contract)|__uncutsql_old_/);
+  assert.match(draft, /ALTER COLUMN c TYPE INTEGER/);
+});
+
+test("a retyped column must be declared last, and no other column may move", () => {
+  const before = "CREATE TABLE t (a text, c bigint, b text);";
+  assert.deepEqual(
+    refusals({
+      after: "CREATE TABLE t (a text, c integer, b text);",
+      before,
+      resolutions: column("c"),
+    }),
+    [
+      [
+        "UnsupportedColumnPosition",
+        "PostgreSQL re-adds column c, retyped with migrate, at the end of public.t; declare c last in public.t, after b",
+      ],
+    ],
+  );
+  assert.match(
+    draftOf({
+      after: "CREATE TABLE t (a text, b text, d text, c integer);",
+      before,
+      resolutions: column("c"),
+    }),
+    /ADD COLUMN d TEXT;\nALTER TABLE public\.t ADD COLUMN c INTEGER;/,
+  );
+  assert.deepEqual(
+    refusals({
+      after: "CREATE TABLE t (b text, a text, c integer);",
+      before,
+      resolutions: column("c"),
+    }).map(([code]) => code),
+    ["UnsupportedColumnOrder"],
+  );
+});
+
+test("a temporary column name that exists or exceeds 63 bytes is refused", () => {
+  assert.deepEqual(
+    refusals({
+      after: "CREATE TABLE t (__uncutsql_old_c text, c integer);",
+      before: "CREATE TABLE t (__uncutsql_old_c text, c bigint);",
+      resolutions: column("c"),
+    }),
+    [
+      [
+        "TemporaryNameCollision",
+        'Cannot rename column public.t.c out of the way to "__uncutsql_old_c": that name already exists; rename or drop its object first',
+      ],
+    ],
+  );
+  const long = "x".repeat(49);
+  assert.deepEqual(
+    refusals({
+      after: `CREATE TABLE t (${long} integer);`,
+      before: `CREATE TABLE t (${long} bigint);`,
+      resolutions: column(long),
+    }).map(([code, message]) => [code, message!.includes(long)]),
+    [["TemporaryNameTooLong", true]],
+  );
+});
+
+test("a retype that the split cannot lower is refused, not converted in place", () => {
+  const refused = (before: string, after: string) =>
+    refusals({
+      after: `CREATE TABLE t (${after});`,
+      before: `CREATE TABLE t (${before});`,
+      resolutions: column("c"),
+    }).map(([code, message]) => {
+      assert.equal(code, "UnsatisfiableOrder");
+      return message!;
+    });
+  const identity = "GENERATED BY DEFAULT AS IDENTITY";
+  assert.match(refused(`c bigint ${identity}`, `c integer ${identity}`)[0]!, /old column is NOT/);
+  assert.match(refused("c bigint NOT NULL", `c integer ${identity}`)[0]!, /old column is NOT/);
+  assert.match(refused("c bigint", "c integer GENERATED ALWAYS AS IDENTITY")[0]!, /cannot write/);
+  assert.match(
+    refused("c bigint", "g integer GENERATED ALWAYS AS (c) STORED, c integer")[0]!,
+    /declare g after c$/,
+  );
+  const owned = (type: string) =>
+    `CREATE SEQUENCE s; CREATE TABLE t (c ${type} DEFAULT nextval('s')); ALTER SEQUENCE s OWNED BY t.c;`;
+  assert.match(
+    refusals({
+      after: owned("integer"),
+      before: owned("bigint"),
+      resolutions: column("c"),
+    })[0]![1]!,
+    /^Column c of public\.t owns a sequence that the migration keeps, so migrate cannot/,
+  );
 });

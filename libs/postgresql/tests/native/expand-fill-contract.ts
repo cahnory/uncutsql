@@ -1,5 +1,5 @@
-// Generated drafts with removals answered `migrate`, filled and applied (ADR 0047). Registered by
-// `native.test.ts`; the static checks are in `../expand-fill-contract.test.ts`.
+// Generated drafts with removals and type changes answered `migrate`, filled and
+// applied (ADR 0047). Registered by `native.test.ts`; the static checks are in `../expand-fill-contract.test.ts`.
 import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
 
@@ -8,7 +8,7 @@ import { Effect } from "effect";
 import { diffStructures, planDatabaseMigration } from "@uncutsql/core";
 
 import { dialect } from "../../src/dialect.ts";
-import { expandCases, split } from "../fixtures/expand-cases.ts";
+import { expandCases, retype, split } from "../fixtures/expand-cases.ts";
 import type { ExpandCase } from "../fixtures/expand-cases.ts";
 import { modelOf, script, upMigration } from "../workflow.ts";
 import { catalogSnapshot } from "./catalog.ts";
@@ -61,6 +61,20 @@ export const expandFillContractTests = (native: Native, server: NativeServer): v
         { first_name: "Ada", last_name: "Lovelace" },
         { first_name: "Alan", last_name: "Turing" },
       ]);
+    }),
+  );
+
+  native("expand, fill, contract: an unfilled NOT NULL retype rolls back", () =>
+    server.withDatabase(async (client) => {
+      await client.query(retype.before);
+      await client.query(retype.seed);
+      await assert.rejects(client.query(finalized({ ...retype, fill: "" })), {
+        code: "23502",
+        column: "total",
+      });
+      await client.query("ROLLBACK");
+      const { rows } = await client.query("SELECT total FROM orders ORDER BY id");
+      assert.deepEqual(rows, [{ total: "10.5" }, { total: "20" }]);
     }),
   );
 
