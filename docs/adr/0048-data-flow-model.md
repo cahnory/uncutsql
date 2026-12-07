@@ -108,6 +108,8 @@ Reason: Decision 4 composes ADD, RENAME, DROP, rebuild copies and `USING` statem
 
 Reason: core reads no SQL and its model has no dialect-neutral generated marker. The flows already carry the replay's knowledge, and one fold serves both the check and the question.
 
+**Generated column content (amendment 2026-12-07, Mirror down).** A generated column's `content` is its expression as the dialect lowers it, at least a bare column reference of the same table, and `Opaque` over its table's other columns otherwise. In the net flow, a write to a column a generated column reads makes the generated column's content `Opaque` over its reads, and `ColumnMaterialized` ends its generation and keeps its content. The tail copy that restores a column's position in a PostgreSQL down (rename to `__uncutsql_old_c`, `ADD COLUMN c … GENERATED ALWAYS AS (__uncutsql_old_c) STORED`, `DROP EXPRESSION`, drop of `__uncutsql_old_c`) therefore composes to `c`'s identity. See [ADR 0047 Decision 6](0047-migrate-answer-and-expand-fill-contract.md#decision-6--down).
+
 ## Decision 3 — Core and dialects
 
 | Core                                        | Dialect                                                                          |

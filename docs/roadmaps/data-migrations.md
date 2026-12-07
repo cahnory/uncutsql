@@ -246,7 +246,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] Native probes for defaults on generated columns, primary-key changes and foreign keys to changed columns, added to the classification table as an ADR 0047 amendment. Done (DMG-10-1): [probe results](../../libs/postgresql/DEVELOPMENT.md#expand-and-contract-probes-adr-0047-decision-2).
 - [ ] Mirror down.
 
-**Decisions:** column position of a retyped column: declared last, 2026-12-07 (DMG-10-4, ADR 0004 and ADR 0047 Decision 3).
+**Decisions:** column position of a retyped column: declared last, 2026-12-07 (DMG-10-4, ADR 0004 and ADR 0047 Decision 3). Mirror down decided 2026-12-07 (ADR 0047 Decision 6, ADR 0004, ADR 0048 Decision 2) (DMG-10-8).
 
 **Acceptance:** `pnpm verify` passes. Native tests: a split with a filled `NOT NULL` column; an unfilled `NOT NULL` column rolling back at `SET NOT NULL`; a type change with an authored conversion; an enum value removal with a remapping fill; a table without a primary key; a temporary-name collision refused; an `ADD VALUE` followed by a backfill refused at finalize with the type-rebuild message.
 
@@ -265,7 +265,7 @@ Native tests: full generate/finalize/apply workflow on bundled SQLite (libs/cli/
 
 The tests needing the interim structural loss check now run (DMG-09-7).
 
-**Decisions:** recorded 2026-12-07 in ADR 0047 Decision 4 (SQLite `RENAME COLUMN` in the migration grammar, kept renames in expand, relaxed new tables rebuilt once, generate errors).
+**Decisions:** recorded 2026-12-07 in ADR 0047 Decision 4 (SQLite `RENAME COLUMN` in the migration grammar, kept renames in expand, relaxed new tables rebuilt once, generate errors). Mirror down decided 2026-12-07 (ADR 0047 Decision 6, ADR 0004, ADR 0048 Decision 2) (DMG-10-8).
 
 Decision (DMG-11-1-b-a): RENAME COLUMN parses in SQLite schema files and migrations alike (ADR 0047 Decision 4, SQLite item 1).
 
@@ -402,3 +402,4 @@ Decision (DMG-11-1-b-a): RENAME COLUMN parses in SQLite schema files and migrati
 - **A CI tool** stricter than `verify` (rejecting drafts and decision files on `main`, checking that schema files match the lock), and reporting a leftover `uncutsql.decisions.json`.
 - **A meaning for data statements in schema files** (seeds).
 - Keeping a retyped column's original position in PostgreSQL (copy to the temporary column, `ALTER COLUMN … TYPE … USING NULL`, fill, drop the copy), selectable by the user against the declare-last rule, with its cost stated: a full table rewrite and extra constraints (views reading the column, `NOT NULL` relaxed first).
+- **Decision id stability:** an id depends on table identities, column keys and the types as the dialect displays them (typeChangeId); a display change between versions would make answers already written in drafts unknown, in up and down. Leads: freeze ids in test vectors (like migration-checksum.test.ts) or make ids independent of display.
