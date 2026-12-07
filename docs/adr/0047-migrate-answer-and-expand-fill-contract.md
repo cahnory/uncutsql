@@ -134,6 +134,8 @@ This is a **presence** check. It cannot prove the data was carried (`last_name =
 - generate computes it with the same fold over the parent chain's flows, and only when the diff removes a column and the dialect has `toDataFlow`.
 - Information only: the same questions, ids, answers and check. Generated columns keep their own drop questions.
 
+**Replaced (2026-12-07, DMG-14).** The checks on the net flow of ADR 0048 Decision 7 replace this check. They keep its refusals and codes, and require the old data to reach a surviving column's content.
+
 ## Decision 6 — Down
 
 Down mirrors up: its own questions (a column added in up is a possible loss in down), and its own expand, fill and contract when one is answered `migrate`. Its answers go on the down file's decisions line ([ADR 0045 Decision 3.5](0045-migration-drafts-and-finalize.md#decision-3--drafts-are-ordinary-files)). Down never "restores" values from up.

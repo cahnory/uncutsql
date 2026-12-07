@@ -85,6 +85,9 @@ An answer is keyed by **(file, hash of the statement's canonical print, occurren
 1. **SQLite `compact`** is unchanged: replaying the prefix on an empty database and dumping rows already keeps seeded reference rows and drops nothing a one-time backfill of empty tables would have written.
 2. **PostgreSQL `compact` writes rows.** The baseline holds the rows the replay leaves, as SQLite's does. The points ADR 0033 Decision 2 left open (`INSERT` or `COPY`, literal type fidelity, generated and identity columns, foreign-key order, trigger suppression while loading) are settled with native probes in the milestone that implements it, as an amendment to ADR 0033. Until then, the existing restore check keeps failing such a compaction by table name, which is safe.
 3. **`adopt`** replays against empty tables, so it cannot prove a populated database already received a backfill. When the adopted range holds data statements, `adopt` lists those migrations and requires `--confirm-data` (like `--confirm-externals`): the user confirms the database already holds their effects. Without the flag it refuses. Until classification exists ([ADR 0048](0048-data-flow-model.md)), generated data statements (rebuild copies, guards) count too.
+
+**With classification (decided 2026-12-07, planner, DMG-14).** For a dialect with `toDataFlow`, a migration counts when its up has a data flow or a `ColumnConverted` step that `classifyFlows` classifies authored. It is classified against the schema before it, the schema after it and its decisions line. A dialect without `toDataFlow` counts every data statement, as before. The refusal names those migrations as `Migrations hold authored data statements: …`; the rest of its message is unchanged.
+
 4. **Data statements in schema files** keep [ADR 0036 Decision 2](0036-script-semantics.md#decision-2--schema-files): checked, no effect. Giving them a meaning (seeds) is out of scope.
 
 ## Consequences
