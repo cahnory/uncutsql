@@ -284,9 +284,12 @@ export const resolveDataStatement = (
       target = place.identity;
       overwrites = onConflict?.update?.assignments.map((assignment) => assignment.column) ?? [];
       writes = [place.identity];
-      written = (
-        statement.columns ?? (place.table?.columns ?? []).map((column) => column.name)
-      ).map((column) => ({ column, table: place.identity }));
+      const inserted =
+        statement.columns ?? (place.table?.columns ?? []).map((column) => column.name);
+      written = [...new Set([...inserted, ...overwrites])].map((column) => ({
+        column,
+        table: place.identity,
+      }));
       break;
     }
     case "Update":

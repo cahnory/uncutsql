@@ -155,6 +155,8 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 **Decisions:** recorded 2026-12-07 in ADR 0045 Decisions 2, 4 and 5 and ADR 0046 Decisions 1–4.
 
+**Review fixes (DMG-03-6):** [x] PostgreSQL `ON CONFLICT DO UPDATE` writes include the SET columns, and the README lists the accepted data statements.
+
 ### DMG-04 — Disjoint-tables path for rebase and stale drafts
 
 - [x] Rebase keeps a migration holding data statements byte for byte when the target touched none of its tables since the fork; otherwise it stops, naming the shared tables ([ADR 0045 Decision 7](../adr/0045-migration-drafts-and-finalize.md#decision-7--stale-drafts-and-the-disjoint-tables-path)). Done in `libs/cli/src/data-tables.ts` and `rebase.ts`; the check runs after the decisions (a skipped statement no longer counts, a retargeted one counts with its new names).

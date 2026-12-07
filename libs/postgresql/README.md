@@ -103,13 +103,25 @@ To apply those migrations, also install
   Function bodies are not read. Argument names and modes, `IF EXISTS`, `CASCADE`, and omitting the
   argument types or `RESTRICT` are not supported yet.
 - **Session and data statements**, as generated migrations write them, are accepted with no effect
-  on the schema: `BEGIN`, `COMMIT`, `LOCK TABLE table IN ACCESS EXCLUSIVE MODE` and
-  `INSERT INTO table [(columns)] SELECT …`. The tables and columns they name must exist at that
-  statement. `CREATE TEMPORARY | TEMP TABLE … [ON COMMIT DROP]` is accepted too: the table lasts
-  until its `DROP TABLE`, the `COMMIT` for `ON COMMIT DROP`, or the end of the schema, and is never
-  part of it. Other statements on a temporary table, its foreign keys, `INSERT` into a view,
-  `INSERT … VALUES`, other lock modes, and other session statements (`SAVEPOINT`, `ROLLBACK`,
-  `SET`, `BEGIN` or `COMMIT` with options) are not supported yet.
+  on the schema: `BEGIN`, `COMMIT`, `LOCK TABLE table IN ACCESS EXCLUSIVE MODE`,
+  `CREATE TEMPORARY | TEMP TABLE … [ON COMMIT DROP]` (the table lasts until its `DROP TABLE`, the
+  `COMMIT` for `ON COMMIT DROP`, or the end of the schema, and is never part of the schema), and
+  these data statements:
+  - `UPDATE [ONLY] t [[AS] a] SET … [FROM item] [WHERE …]`;
+  - `DELETE FROM [ONLY] t [[AS] a] [USING item] [WHERE …]`;
+  - `INSERT INTO t [(columns)] <query> | VALUES (…), … | DEFAULT VALUES`, with an optional
+    `ON CONFLICT [(columns) [WHERE …]] DO NOTHING | DO UPDATE SET … [WHERE …]`, and `DEFAULT` allowed as a value;
+  - `TRUNCATE [TABLE] t, …`.
+
+  Data statements must sit between `BEGIN` and `COMMIT`. The tables and columns they name must
+  resolve in the schema at that statement. A write to a view is not supported yet.
+
+- **Not supported yet**: other statements on a temporary table, its foreign keys, other lock modes,
+  other session statements (`SAVEPOINT`, `ROLLBACK`, `SET`, `BEGIN` or `COMMIT` with options),
+  `RETURNING`, `WITH`, `MERGE`, `OVERRIDING`, `ON CONFLICT ON CONSTRAINT`, `SET (columns) = …`,
+  `FROM` or `USING` lists with commas, `TRUNCATE ONLY`, `RESTART IDENTITY` and `CASCADE`, and
+  `DO` blocks, refused with "DO blocks are not supported yet: their body is PL/pgSQL, so write the
+  statements directly".
 - **`CREATE [UNIQUE] INDEX name ON table [USING method] (…) [INCLUDE (…)] [WHERE …]`** on columns or
   expressions, with `COLLATE`, `ASC | DESC` and `NULLS FIRST | LAST`. The index name is required.
   `method` is one of the built-in access methods `btree` (the default: `USING btree` and no

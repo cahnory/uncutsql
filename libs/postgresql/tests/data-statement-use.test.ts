@@ -184,7 +184,11 @@ test("ON CONFLICT DO UPDATE overwrites its SET columns; excluded.* is not a read
   );
   assert.deepEqual(use.overwrites, ["a", "b"]);
   assert.deepEqual(sorted(use.reads), set(["t"], cols("t", "a", "b")));
-  assert.deepEqual(use.writes, { columns: cols("t", "id", "a"), tables: [id("t")] });
+  assert.deepEqual(use.writes, { columns: cols("t", "id", "a", "b"), tables: [id("t")] });
+  const repeated = one(
+    "INSERT INTO t (id, a) VALUES (1, 2) ON CONFLICT (id) DO UPDATE SET a = excluded.a;",
+  );
+  assert.deepEqual(repeated.writes, { columns: cols("t", "id", "a"), tables: [id("t")] });
   const nothing = one("INSERT INTO t (id) VALUES (1) ON CONFLICT DO NOTHING;");
   assert.deepEqual(nothing.overwrites, []);
   assert.deepEqual(sorted(nothing.reads), set(["t"], []));

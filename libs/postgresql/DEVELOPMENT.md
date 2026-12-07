@@ -1671,9 +1671,9 @@ also when the replay fails; `print` is `grammar.statement` and `condition` is `g
   columns its query reads, recursively. `UPDATE`, `DELETE` and any `ON CONFLICT` also read the target
   table; `INSERT … VALUES`, `TRUNCATE` and `LOCK TABLE` do not. `excluded.*` and the conflict-target
   columns are not reads.
-- `writes`: the target with the assigned columns (`UPDATE`, `ON CONFLICT DO UPDATE`), the listed columns
-  or all of them (`INSERT` without a list, `DEFAULT VALUES`); no columns for `DELETE`; every table of a
-  `TRUNCATE`. Any failed name makes `reads` and `writes` "every table".
+- `writes`: the target with the assigned columns (`UPDATE`), the listed columns or all of them (`INSERT`
+  without a list, `DEFAULT VALUES`), and for `ON CONFLICT DO UPDATE` the inserted columns followed by
+  the `SET` columns, without duplicates; no columns for `DELETE`; every table of a `TRUNCATE`. Any failed name makes `reads` and `writes` "every table".
 - Not modeled: writes by triggers and by foreign-key actions, inheritance (`ONLY` is ignored) and
   partitions.
 - DMG-02-3's `NewEnumValueUsed` now covers the label uses of `INSERT … VALUES`, `ON CONFLICT`, `UPDATE`
