@@ -13,7 +13,7 @@ import {
 } from "@uncutsql/core";
 import type { Dialect, ExternalChange } from "@uncutsql/core";
 
-import { validateMigrationPair } from "./finalize.ts";
+import { validatePairWithQuestions } from "./finalize.ts";
 import {
   decodeLock,
   GenerationError,
@@ -214,7 +214,7 @@ export const generateMigration = <Ast, Plan, E extends Error, R, E2 = never, R2 
         const names = draft ? draftNames : pairNames(id);
         const upPath = join(directory, names.up);
         const downPath = join(directory, names.down);
-        const target = yield* validateMigrationPair(
+        const { questions, target } = yield* validatePairWithQuestions(
           dialect,
           directory,
           baseline,
@@ -228,6 +228,14 @@ export const generateMigration = <Ast, Plan, E extends Error, R, E2 = never, R2 
               }),
           ),
         );
+        // The same derivation finalize runs: generated SQL writes no data, so it asks nothing.
+        if (questions.decisions.length) {
+          return yield* Effect.fail(
+            new GenerationError({
+              message: `Generator bug: the migration it produced raises finalize questions, nothing was written. Please report it.\n${questions.decisions.map((item) => `  ${item.question}`).join("\n")}`,
+            }),
+          );
+        }
         // The lock's externals are confirmed; asked under the writer lock, against this baseline.
         const externals = changedExternals(baseline.database.externals, after.externals);
         if (draft) {

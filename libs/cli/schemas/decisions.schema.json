@@ -8,6 +8,9 @@
       "type": "string",
       "pattern": "\\S"
     },
+    "kind": {
+      "const": "generate"
+    },
     "version": {
       "const": 1
     },
@@ -27,7 +30,7 @@
       }
     }
   },
-  "required": ["version", "before", "after", "decisions"],
+  "required": ["kind", "version", "before", "after", "decisions"],
   "additionalProperties": false,
   "definitions": {
     "value": {

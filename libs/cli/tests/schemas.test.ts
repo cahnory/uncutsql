@@ -106,8 +106,12 @@ test("decisions schema validates generated snapshots and editable resolutions", 
   });
   const before = model("old");
   const after = model("new");
-  const pending = Effect.runSync(prepareMigrationDecisions(before, after));
+  const pending = { kind: "generate", ...Effect.runSync(prepareMigrationDecisions(before, after)) };
   assert.equal(validate(pending), true, JSON.stringify(validate.errors));
+  // Another kind, or none, is refused (ADR 0045 Decision 5).
+  const { kind: _kind, ...unkinded } = pending;
+  assert.equal(validate(unkinded), false);
+  assert.equal(validate({ ...pending, kind: "finalize" }), false);
   for (const resolution of [
     { action: "drop_if_empty" },
     { action: "drop" },
@@ -141,7 +145,10 @@ test("decisions schema validates generated snapshots and editable resolutions", 
   }
   assert.equal(validate({ ...pending, version: 2 }), false);
   assert.equal(validate({ ...pending, before: { tables: [{}] } }), false);
-  const removed = Effect.runSync(prepareMigrationDecisions(before, { tables: [] }));
+  const removed = {
+    kind: "generate",
+    ...Effect.runSync(prepareMigrationDecisions(before, { tables: [] })),
+  };
   assert.equal(validate(removed), true, JSON.stringify(validate.errors));
   assert.equal(
     validate({
@@ -161,9 +168,10 @@ test("decisions schema validates enum and value questions", () => {
     enums: [{ identity: { name }, name, values: [value] }],
     tables: [],
   });
-  const pending = Effect.runSync(
-    prepareMigrationDecisions(model("status", "a"), model("state", "b")),
-  );
+  const pending = {
+    kind: "generate",
+    ...Effect.runSync(prepareMigrationDecisions(model("status", "a"), model("state", "b"))),
+  };
   const answered = (resolution: unknown, extra: object = {}) => ({
     ...pending,
     decisions: pending.decisions.map((item) => ({ ...item, ...extra, resolution })),
@@ -185,6 +193,7 @@ test("decisions schema enforces type-change kind and resolution pairs", () => {
     after: { tables: [] },
     before: { tables: [] },
     decisions: [{ ...item, kind, resolution, ...extra }],
+    kind: "generate",
     version: 1,
   });
   const loss = "type_change_loss";
@@ -239,6 +248,7 @@ test("action completion offers column choices before a target exists and offers 
         table: { name: "t" },
       },
     ],
+    kind: "generate",
     version: 1,
   };
   for (const [column, candidates] of [
@@ -270,6 +280,41 @@ test("action completion offers column choices before a target exists and offers 
       }
       assert.equal(labels.includes('"rename"'), candidates.length > 0, JSON.stringify(labels));
     }
+  }
+});
+
+test("finalize decisions schema validates the file the CLI writes", () => {
+  const validate = compile("finalize-decisions");
+  const key = `${"a".repeat(64)}.1`;
+  const entry = (resolution: unknown, extra: object = {}) => ({
+    file: "up",
+    key,
+    question: "statement 1 of draft.up.sql deletes rows of `a` on every row",
+    resolution,
+    ...extra,
+  });
+  const document = (decisions: unknown[], extra: object = {}) => ({
+    $schema: "./finalize-decisions.schema.json",
+    decisions,
+    kind: "finalize",
+    version: 1,
+    ...extra,
+  });
+  for (const [value, valid] of [
+    [document([]), true],
+    [document([entry({ action: "pending" }), entry({ action: "accept" }, { file: "down" })]), true],
+    [document([entry({ action: "drop" })]), false],
+    [document([entry({ action: "accept", target: "x" })]), false],
+    [document([entry({})]), false],
+    [document([entry({ action: "accept" }, { file: "other" })]), false],
+    [document([entry({ action: "accept" }, { key: "nothash.1" })]), false],
+    [document([entry({ action: "accept" }, { extra: 1 })]), false],
+    [document([], { kind: "generate" }), false],
+    [document([], { version: 2 }), false],
+    [{ decisions: [], version: 1 }, false],
+    [{ $schema: "x", kind: "finalize", version: 1 }, false],
+  ] as const) {
+    assert.equal(validate(value), valid, JSON.stringify([value, validate.errors]));
   }
 });
 

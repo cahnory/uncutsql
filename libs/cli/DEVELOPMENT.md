@@ -36,10 +36,33 @@ writer lock (`withMigrationDirectoryLock`). Draft names are `draftNames` (`src/m
   that adds or changes externals is refused. Without a structural change it still says "No schema
   changes."; the empty draft is not implemented. Every generate mode that writes refuses while
   `draft.up.sql` or `draft.down.sql` exists.
-- `finalizeDraft(dialect, directory)` (`src/draft.ts`, apart from `finalize.ts` to avoid an import cycle with `generate.ts`): both files present, header parent equal to
-  the tip (otherwise `reparentDraft`, `finalize.ts`, below), `validateMigrationPair`, ID `tip + 1`.
-  The lock keeps the parent lock's externals and hashes the bytes as published. It reads neither
-  schema files nor `uncutsql.decisions.json`.
+- `finalizeDraft(dialect, directory, review?)` (`src/draft.ts`, apart from `finalize.ts` to avoid an import cycle with `generate.ts`): both files present, header parent equal to
+  the tip (otherwise `reparentDraft`, `finalize.ts`, below), `validatePairWithQuestions`, the
+  answers (below), ID `tip + 1`. The lock keeps the parent lock's externals and hashes the bytes as
+  published, answers included. It reads neither schema files nor `uncutsql.decisions.json`.
+- Decision flow ([ADR 0045](../../docs/adr/0045-migration-drafts-and-finalize.md) Decision 5, ADR
+  0046 Decisions 4.3–4.5). `validatePairWithQuestions` runs `validateMigrationPair`, collects the
+  data statements through `onDataStatement` (each file's statements once; up against the parent
+  schema, down against the schema up reaches; the `rename` answers of each file's decisions line
+  feed the first-write exemption) and derives the questions with core's `prepareStatementDecisions`.
+  `generateMigration` runs the same function and fails with "Generator bug" on any question.
+  Experimental dialects yield no question: their drafts' data statements are refused instead.
+  `review` is `read` (the default: `draft.decisions.json` when present, or `--decisions <file>`,
+  required), `write` (`--write-decisions` / `--merge-decisions` / `--rewrite-decisions`: writes every
+  question, finalizes nothing, result `{ message }`) or `interactive` (`ask`, in
+  `src/prompts/finalize.ts`: accept, or cancel to edit the draft). A pending or missing answer, an
+  unknown key or a stale one fails with the questions listed (`resolveStatementDecisions`).
+- Files. `draft.decisions.json` is `{ $schema, kind: "finalize", version: 1, decisions }`, one entry
+  per line sorted by file then key (`src/finalize-decisions.ts`, custom `serialize` around
+  `decisionDocument`), schema `schemas/finalize-decisions.schema.json`. `uncutsql.decisions.json`
+  carries `kind: "generate"`: written by the generate file layer (`migrationDecisionFile`), required
+  on read and stripped before core (`readDecisions(selected, "generate")`). Each command refuses the
+  other kind, or none, naming the file and the kind it expected; `--merge-decisions` checks the
+  existing file the same way. Rebase's own file has no `kind`. Pending entries are dropped on read.
+- Recording (`recordStatementDecisions`, before hashing): up's decisions line gets `statements`
+  next to generate's `decisions` / `version`; down gets or updates its line 1 with the same shape,
+  only when it has answers; lines use `decisionsLine` (U+2028/2029 escaped). A draft whose decisions
+  line already holds `statements` is refused by `validateMigrationPair`.
 - `publishMigrationPairs` mode `finalize` is `generate`'s publication, then removes the stage, then
   the three draft files. An interruption in that last step leaves a finalized migration, no stage
   and a stale draft: finalize refuses it, `discard` removes it. An interruption before the lock
@@ -58,7 +81,9 @@ writer lock (`withMigrationDirectoryLock`). Draft names are `draftNames` (`src/m
   `draft.decisions.json` alone does not count. `down`, `rebase`, `compact` and `adopt` do not check.
 
 Tests: `tests/finalize.test.ts` (SQLite and PostgreSQL, no database needed: finalize does not
-apply), `tests/publication.test.ts`.
+apply), `tests/finalize-decisions.test.ts` (the decision flow through the CLI: keys across edits,
+the other kind refused, a `git merge-file` of two answered copies, recorded lines and lock hash),
+`tests/schemas.test.ts` (both decision schemas), `tests/publication.test.ts`.
 
 ## Static replay in `verify`
 

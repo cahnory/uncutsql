@@ -107,7 +107,10 @@ export const decisions = Command.make("decisions", paths, ({ source, target }) =
     );
     const document = yield* Effect.tryPromise({
       catch: (cause) => new InputError({ message: String(cause) }),
-      try: () => decisionDocument(fresh, migrationDecisionFile(dialect.typeChange).schema),
+      try: () => {
+        const file = migrationDecisionFile(dialect.typeChange);
+        return decisionDocument(fresh, file.schema, undefined, file.kind);
+      },
     });
     yield* Console.log(JSON.stringify(document, null, 2));
   }),
@@ -139,7 +142,7 @@ export const migration = Command.make("migration", { ...paths, ...decisionFlags 
       );
       return yield* Console.log(message.trimEnd());
     }
-    const reviewed = yield* readDecisions(config);
+    const reviewed = yield* readDecisions(config, "generate");
     const sql = yield* renderMigration(dialect, comparison, reviewed);
     if (sql.length) {
       yield* Console.log(sql);

@@ -3,11 +3,19 @@ import { join } from "node:path";
 
 import { Effect } from "effect";
 
-import { hashMigrationPair } from "@uncutsql/core";
-import type { Dialect } from "@uncutsql/core";
+import { hashMigrationPair, resolveStatementDecisions } from "@uncutsql/core";
+import type { Dialect, StatementDecisions } from "@uncutsql/core";
 
 import { ApplicationError } from "./chain.ts";
-import { fail, reparentDraft, validateMigrationPair } from "./finalize.ts";
+import type { DecisionWriterFlag } from "./config.ts";
+import { writeDecisions } from "./decision-file.ts";
+import { finalizeDecisionFile, readFinalizeDecisions } from "./finalize-decisions.ts";
+import {
+  fail,
+  recordStatementDecisions,
+  reparentDraft,
+  validatePairWithQuestions,
+} from "./finalize.ts";
 import type { MigrationPairText } from "./finalize.ts";
 import { readBaseline, withMigrationDirectoryLock } from "./generate.ts";
 import { chainHeaderPattern } from "./lock.ts";
@@ -33,14 +41,37 @@ const ioFailure = (label: string) => (cause: unknown) =>
     message: `${label}: ${cause instanceof Error ? cause.message : String(cause)}`,
   });
 
+/** How finalize gets the answers to its questions (ADR 0045 Decision 5). */
+export type FinalizeReview<E = never, R = never> =
+  | {
+      /** Asks each pending question. */
+      readonly ask: (fresh: StatementDecisions) => Effect.Effect<StatementDecisions, E, R>;
+      readonly mode: "interactive";
+    }
+  | {
+      /** The file to read; `required` when the user named it, else it is read only if present. */
+      readonly decisions: string;
+      readonly mode: "read";
+      readonly required: boolean;
+    }
+  | { readonly flag: DecisionWriterFlag; readonly mode: "write"; readonly path: string };
+
 /**
- * ADR 0045 Decisions 2 to 4: turns `draft.up.sql` / `draft.down.sql` into migration `tip + 1`.
+ * ADR 0045 Decisions 2 to 5: turns `draft.up.sql` / `draft.down.sql` into migration `tip + 1`.
  * Reads neither schema files nor `uncutsql.decisions.json`; the replay is seeded with the parent
- * lock's externals, which the new lock keeps unchanged.
+ * lock's externals, which the new lock keeps unchanged. The questions about the draft's data
+ * statements are answered through `review`; the answers are recorded on the decisions lines
+ * before hashing. In `write` mode the questions go to a file and nothing is finalized: the result
+ * is `{ message }`.
  */
-export const finalizeDraft = <Ast, Plan, E extends Error, R>(
+export const finalizeDraft = <Ast, Plan, E extends Error, R, E2 = never, R2 = never>(
   dialect: Dialect<Ast, Plan, E, R>,
   directory: string,
+  review: FinalizeReview<E2, R2> = {
+    decisions: join(directory, draftNames.decisions),
+    mode: "read",
+    required: false,
+  },
 ) =>
   withMigrationDirectoryLock(
     directory,
@@ -81,25 +112,44 @@ export const finalizeDraft = <Ast, Plan, E extends Error, R>(
         return yield* fail("Migration ID range exhausted");
       }
       // ADR 0046 Decision 2.3: an experimental dialect refuses a draft holding any data statement.
-      const dataStatements: { path: string; statement: number }[] = [];
-      const target = yield* validateMigrationPair(
+      const { found, questions, target } = yield* validatePairWithQuestions(
         dialect,
         directory,
         parent,
         pair,
-        undefined,
-        dialect.experimental === true
-          ? (found) => {
-              dataStatements.push(found);
-            }
-          : undefined,
       );
-      const [dataStatement] = dataStatements;
+      const [dataStatement] = dialect.experimental === true ? found : [];
       if (dataStatement !== undefined) {
         return yield* fail(
           `${dataStatement.path}: statement ${dataStatement.statement + 1}: data statements are not supported yet for ${dialect.name}`,
         );
       }
+      if (review.mode === "write") {
+        return {
+          message: yield* writeDecisions(questions, review.path, review.flag, finalizeDecisionFile),
+        };
+      }
+      let supplied: unknown;
+      if (review.mode === "interactive") {
+        supplied = questions.decisions.length ? yield* review.ask(questions) : questions;
+      } else {
+        supplied = yield* readFinalizeDecisions({
+          decisions: review.decisions,
+          decisionsRequired: review.required,
+        });
+      }
+      const records = yield* resolveStatementDecisions(
+        questions,
+        supplied ?? { decisions: [] },
+      ).pipe(
+        Effect.mapError(
+          (error) =>
+            new ApplicationError({
+              message: `${error.message}\nAnswer them with \`finalize --interactive\`, or write them with \`finalize --write-decisions\`, accept each, and rerun finalize.`,
+            }),
+        ),
+      );
+      pair = recordStatementDecisions(pair, records);
       const lock: SchemaLock = {
         ...("baseline" in parent && { baseline: parent.baseline }),
         database: {

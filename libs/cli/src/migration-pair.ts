@@ -144,6 +144,10 @@ export function unavailableDown(reason: string): string {
 
 export const decisionsPrefix = "-- uncutsql-decisions: ";
 
+/** A decisions line, newline included; U+2028 and U+2029 are escaped so it stays one line. */
+export const decisionsLine = (document: unknown) =>
+  `${decisionsPrefix}${JSON.stringify(document).replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029")}\n`;
+
 export function parseDown(
   text: string,
 ): { decisions?: string; sql: string } | { reason: string; text: string } {

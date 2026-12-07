@@ -275,6 +275,21 @@ The answers are stored inside the generated migration, so the decision file is n
 needed once the migration is written. A decision file that no longer matches the schema or
 the last migration is refused rather than applied.
 
+A decision file written by `generate` carries `"kind": "generate"`; `generate` and `migration` refuse
+a file without it or of another kind.
+
+### Questions about a draft's data statements
+
+`uncutsql finalize` asks about the `DELETE`, `TRUNCATE` and overwriting `UPDATE` / `ON CONFLICT DO UPDATE`
+statements of a draft (a write to a column that the migration created is free once). Answer with
+`finalize --interactive`, or write the questions with `finalize --write-decisions` (also a dry run
+that lists them all) into `draft.decisions.json` beside the draft, set each `"pending"` to
+`"accept"`, and rerun `finalize`; `--decisions <file>` reads another file, and `--merge-decisions` /
+`--rewrite-decisions` refresh or reset it. Answers are tied to the statement, not its position, so
+whitespace, comments and moving it keep them, while editing it asks again. They are recorded in the
+finalized migration, and `draft.decisions.json` is removed. A `draft.decisions.json` has `"kind":
+"finalize"`; `generate` refuses it.
+
 ### Column type changes
 
 SQLite and PostgreSQL ask for a decision when a supported type change can lose information or

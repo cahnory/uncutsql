@@ -21,11 +21,12 @@ import type { Conversation } from "./conversation.ts";
 type RemovalDecision = TableMigrationDecision | EnumMigrationDecision;
 const isJson = Schema.is(Schema.Json);
 
-const selectResolution = async <A>(
+export const selectResolution = async <A>(
   question: string,
   choices: readonly { label: string; value: A }[],
   preselectFirst: boolean,
   ui: Conversation,
+  cancelling = { label: "Cancel generation", message: "Generation cancelled." },
 ): Promise<A> => {
   if (!ui.line) {
     const cancel = choices.length;
@@ -35,13 +36,13 @@ const selectResolution = async <A>(
         message: question,
         options: [
           ...choices.map(({ label }, value) => ({ label, value })),
-          { label: "Cancel generation", value: cancel },
+          { label: cancelling.label, value: cancel },
         ],
         output: ui.output,
       }),
     );
     if (selected === cancel) {
-      throw new Error("Generation cancelled.");
+      throw new Error(cancelling.message);
     }
     return choices[selected]!.value;
   }
@@ -50,7 +51,7 @@ const selectResolution = async <A>(
   while (true) {
     const answer = ui.answer(await ui.line(`Choose 1-${choices.length} (q to cancel): `));
     if (answer.toLowerCase() === "q") {
-      throw new Error("Generation cancelled.");
+      throw new Error(cancelling.message);
     }
     const choice = /^\d+$/.test(answer) ? choices[Number(answer) - 1] : undefined;
     if (choice) {

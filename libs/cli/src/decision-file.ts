@@ -10,17 +10,43 @@ import type { DecisionWriterFlag } from "./config.ts";
 import { parseExactJson } from "./json.ts";
 import { InputError } from "./schema-input.ts";
 
+/**
+ * The `kind` field of the decision files `generate` and `finalize` read (ADR 0045 Decision 5). It
+ * lives in the files only: the core decision types do not carry it.
+ */
+type DecisionKind = "finalize" | "generate";
+
 /** What distinguishes one kind of decision document from another. */
 interface DecisionFile<D, E extends Error = Error, R = never> {
+  /** The `kind` the file is written with and refused without; absent for a format with none. */
+  readonly kind?: DecisionKind;
   /** Keeps the answers of `previous`, the parsed file, that still apply to `fresh`. */
   readonly merge: (fresh: D, previous: unknown) => Effect.Effect<D, E, R>;
   /** The file name of the document's JSON schema in `@uncutsql/cli/schemas`. */
   readonly schema: string;
+  /** The file's text for the document, `$schema` and `kind` included; two-space JSON by default. */
+  readonly serialize?: (document: object) => string;
   /** What to tell the user once the file is written. */
   readonly written: (document: D, path: string, flag: DecisionWriterFlag) => string;
 }
 
+class DecisionKindError extends Error {}
+
+/** Refuses a parsed decision file that is not of `kind`, naming what it expected and found. */
+const checkDecisionKind = (document: unknown, kind: DecisionKind) => {
+  const found =
+    typeof document === "object" && document !== null
+      ? (document as { kind?: unknown }).kind
+      : undefined;
+  if (found !== kind) {
+    throw new DecisionKindError(
+      `not a ${kind} decision file: expected "kind": "${kind}", found ${typeof found === "string" ? `"kind": ${JSON.stringify(found)}` : "no kind"}`,
+    );
+  }
+};
+
 export const migrationDecisionFile = (typeChange?: TypeChangeSupport) => ({
+  kind: "generate" as const,
   merge: (fresh: MigrationDecisions, previous: unknown) =>
     mergeMigrationDecisions(fresh, previous, typeChange),
   schema: "decisions.schema.json",
@@ -47,6 +73,7 @@ export const decisionDocument = async <D extends object>(
   document: D,
   schemaFile: string,
   output?: string,
+  kind?: DecisionKind,
 ) => {
   const directory = await realpath(output === undefined ? process.cwd() : dirname(resolve(output)));
   const schemaPath = `node_modules/@uncutsql/cli/schemas/${schemaFile}`;
@@ -72,17 +99,27 @@ export const decisionDocument = async <D extends object>(
     root = parent;
   }
   const path = relative(directory, schema).split(sep).join("/");
-  return { $schema: path.startsWith(".") ? path : `./${path}`, ...document };
+  return { $schema: path.startsWith(".") ? path : `./${path}`, ...(kind && { kind }), ...document };
 };
 
 const hasCode = (cause: unknown, code: string) =>
   cause instanceof Error && "code" in cause && cause.code === code;
 
-export const readDecisions = (selected: { decisions: string; decisionsRequired: boolean }) =>
+/**
+ * Reads a decision file; with a `kind`, refuses a file of another kind (or none) and returns the
+ * document without its `kind`, which core does not know.
+ */
+export const readDecisions = (
+  selected: { decisions: string; decisionsRequired: boolean },
+  kind?: DecisionKind,
+) =>
   Effect.tryPromise({
     catch: (cause) =>
       new InputError({
-        message: `Cannot read decisions ${selected.decisions}: ${String(cause)}`,
+        message:
+          cause instanceof DecisionKindError
+            ? `${selected.decisions}: ${cause.message}`
+            : `Cannot read decisions ${selected.decisions}: ${String(cause)}`,
       }),
     try: async () => {
       let source: string;
@@ -94,7 +131,13 @@ export const readDecisions = (selected: { decisions: string; decisionsRequired: 
         }
         throw cause;
       }
-      return parseExactJson(source);
+      const document = parseExactJson(source);
+      if (kind === undefined) {
+        return document;
+      }
+      checkDecisionKind(document, kind);
+      const { kind: _kind, ...rest } = document as { kind: unknown };
+      return rest;
     },
   });
 
@@ -132,6 +175,9 @@ export const writeDecisions = <D extends object, E extends Error, R>(
               }
             });
             if (previous !== undefined) {
+              if (file.kind !== undefined) {
+                yield* io(async () => checkDecisionKind(previous, file.kind!));
+              }
               document = yield* file
                 .merge(fresh, previous)
                 .pipe(
@@ -152,8 +198,9 @@ export const writeDecisions = <D extends object, E extends Error, R>(
                     throw cause;
                   });
             await handle.chmod(mode ? mode.mode & 0o777 : 0o666 & ~process.umask());
+            const full = await decisionDocument(document, file.schema, path, file.kind);
             await handle.writeFile(
-              JSON.stringify(await decisionDocument(document, file.schema, path), null, 2) + "\n",
+              file.serialize ? file.serialize(full) : JSON.stringify(full, null, 2) + "\n",
             );
             if (flag === "--write-decisions") {
               try {

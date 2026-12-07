@@ -1,7 +1,20 @@
 import { Effect } from "effect";
 
-import { diffStructures, MigrationDecisionError, resolveMigrationDecisions } from "@uncutsql/core";
-import type { DatabaseDiff, DatabaseSchema, Dialect } from "@uncutsql/core";
+import {
+  diffStructures,
+  MigrationDecisionError,
+  prepareStatementDecisions,
+  resolveMigrationDecisions,
+} from "@uncutsql/core";
+import type {
+  DatabaseDiff,
+  DatabaseSchema,
+  DataStatementUse,
+  Dialect,
+  StatementFile,
+  StatementRecord,
+  StatementRenameAnswer,
+} from "@uncutsql/core";
 
 import { ApplicationError, describeChanges, loadRange, replayChain, replayFile } from "./chain.ts";
 import type { ReplayFile } from "./chain.ts";
@@ -14,7 +27,7 @@ import {
 } from "./data-tables.ts";
 import { chainHeaderPattern, schemaDigest } from "./lock.ts";
 import type { SchemaLock } from "./lock.ts";
-import { decisionsPrefix, parseDown } from "./migration-pair.ts";
+import { decisionsLine, decisionsPrefix, parseDown } from "./migration-pair.ts";
 
 /** The parent state, as `readBaseline` returns it: the lock, or the dialect's empty baseline. */
 type ParentState =
@@ -163,8 +176,12 @@ export const validateMigrationPair = <Ast, Plan, E extends Error, R>(
    * resolves against instead of the parent's. Finalize passes neither: it holds no schema file.
    */
   generated?: DatabaseSchema,
-  /** Told each data statement of up and down, by file and statement (ADR 0046 Decision 2.3). */
-  onDataStatement?: (found: { readonly path: string; readonly statement: number }) => void,
+  /** Told each data statement of up and down, once each (ADR 0046 Decision 2.3). */
+  onDataStatement?: (found: {
+    readonly path: string;
+    readonly statement: number;
+    readonly use: DataStatementUse;
+  }) => void,
 ): Effect.Effect<DatabaseSchema, ApplicationError, R> =>
   Effect.gen(function* () {
     const metadata = checkMetadata(pair);
@@ -183,8 +200,8 @@ export const validateMigrationPair = <Ast, Plan, E extends Error, R>(
             replayFile(directory, file),
           )
         : [];
-    // Only the documents of `files` are told; the chain's are finalized migrations.
-    const replay = (...files: ReplayFile[]) =>
+    // Only the documents of `files` from `told` on are told; the chain's are finalized migrations.
+    const replay = (told: number, ...files: ReplayFile[]) =>
       replayChain(
         directory,
         [...chain, ...files],
@@ -194,13 +211,13 @@ export const validateMigrationPair = <Ast, Plan, E extends Error, R>(
         onDataStatement &&
           ((use) => {
             const index = (use.document ?? 0) - chain.length;
-            if (index >= 0) {
-              onDataStatement({ path: files[index]!.path, statement: use.statement });
+            if (index >= told) {
+              onDataStatement({ path: files[index]!.path, statement: use.statement, use });
             }
           }),
       ).pipe(Effect.map(({ replayed }) => replayed!));
     const upFile = { path: pair.upPath, sql: pair.up };
-    const target = yield* replay(upFile);
+    const target = yield* replay(0, upFile);
     const reached = (diff: DatabaseDiff) =>
       fail(
         `${pair.upPath}: the up does not reach the schema of its chain header (${header[2]!.slice(0, 12)}): ${describeChanges(diff) || "no structural change"}`,
@@ -223,6 +240,14 @@ export const validateMigrationPair = <Ast, Plan, E extends Error, R>(
       } catch {
         return yield* fail(`${pair.upPath}: line 2: the decisions line is not valid JSON`);
       }
+    }
+    // ADR 0045 Decision 3.4: finalize records statement answers; a draft holds none.
+    const holdsStatements = (line: unknown) =>
+      typeof line === "object" && line !== null && "statements" in line;
+    if (holdsStatements(supplied)) {
+      return yield* fail(
+        `${pair.upPath}: line 2: a draft's decisions line holds no \`statements\`; finalize records them`,
+      );
     }
     yield* resolveMigrationDecisions(
       parent.database,
@@ -249,7 +274,12 @@ export const validateMigrationPair = <Ast, Plan, E extends Error, R>(
     if (!("sql" in down)) {
       return target;
     }
-    const returned = yield* replay(upFile, { path: pair.downPath, sql: pair.down });
+    if (down.decisions !== undefined && holdsStatements(lineJson(down.decisions))) {
+      return yield* fail(
+        `${pair.downPath}: line 1: a draft's decisions line holds no \`statements\`; finalize records them`,
+      );
+    }
+    const returned = yield* replay(1, upFile, { path: pair.downPath, sql: pair.down });
     const diff = yield* structureDiff(parent.database, returned);
     if (diff.changes.length) {
       return yield* fail(
@@ -258,3 +288,97 @@ export const validateMigrationPair = <Ast, Plan, E extends Error, R>(
     }
     return target;
   });
+
+const lineJson = (json: string): unknown => {
+  try {
+    return JSON.parse(json);
+  } catch {
+    return undefined;
+  }
+};
+
+/** The `rename` answers of a decisions line's JSON, as the statement questions read them. */
+const lineRenames = (json: string | undefined): StatementRenameAnswer[] => {
+  const decisions = (lineJson(json ?? "") as { decisions?: unknown } | undefined)?.decisions;
+  return Array.isArray(decisions)
+    ? decisions.filter(
+        (item): item is StatementRenameAnswer =>
+          typeof item === "object" && item !== null && "table" in item && "resolution" in item,
+      )
+    : [];
+};
+
+/**
+ * `validateMigrationPair`, then the finalize questions of up and down (ADR 0046 Decision 4) from
+ * the data statements it told: up is read against the parent schema, down against the schema up
+ * reaches. `found` lists the data statements of both files.
+ */
+export const validatePairWithQuestions = <Ast, Plan, E extends Error, R>(
+  dialect: Dialect<Ast, Plan, E, R>,
+  directory: string,
+  parent: ParentState,
+  pair: MigrationPairText,
+  generated?: DatabaseSchema,
+) =>
+  Effect.gen(function* () {
+    const found: { path: string; statement: number; use: DataStatementUse }[] = [];
+    const target = yield* validateMigrationPair(
+      dialect,
+      directory,
+      parent,
+      pair,
+      generated,
+      (use) => {
+        found.push(use);
+      },
+    );
+    // An experimental dialect resolves no data statement: finalize refuses its drafts' data
+    // statements (ADR 0046 Decision 2.3), and the ones its generator writes are not asked about.
+    const usesOf = (path: string) =>
+      dialect.experimental === true
+        ? []
+        : found.filter((item) => item.path === path).map((item) => item.use);
+    const upLine = pair.up.split("\n")[1];
+    const down = parseDown(pair.down);
+    const questions = prepareStatementDecisions([
+      {
+        file: "up",
+        renames: lineRenames(
+          upLine?.startsWith(decisionsPrefix) ? upLine.slice(decisionsPrefix.length) : undefined,
+        ),
+        schema: parent.database,
+        uses: usesOf(pair.upPath),
+      },
+      {
+        file: "down",
+        renames: lineRenames("sql" in down ? down.decisions : undefined),
+        schema: target,
+        uses: usesOf(pair.downPath),
+      },
+    ]);
+    return { found, questions, target };
+  });
+
+/**
+ * ADR 0045 Decision 5: records finalize's answers as `statements` on the decisions line of each
+ * file that has some, before hashing. Up keeps what generate recorded; down gets a line 1 if it
+ * has none.
+ */
+export const recordStatementDecisions = (
+  pair: MigrationPairText,
+  records: Record<StatementFile, readonly StatementRecord[]>,
+): MigrationPairText => {
+  const record = (text: string, at: 0 | 1, statements: readonly StatementRecord[]) => {
+    if (!statements.length) {
+      return text;
+    }
+    const lines = text.split("\n");
+    const present = lines[at]?.startsWith(decisionsPrefix) === true;
+    const existing = present
+      ? (lineJson(lines[at]!.slice(decisionsPrefix.length)) as object)
+      : { decisions: [], version: 1 };
+    lines.splice(at, present ? 1 : 0, decisionsLine({ ...existing, statements }).slice(0, -1));
+    return lines.join("\n");
+  };
+  return { ...pair, down: record(pair.down, 0, records.down), up: record(pair.up, 1, records.up) };
+};

@@ -122,7 +122,7 @@ export const generate = Command.make("generate", inputs, (input) =>
               return yield* write(reviewed, (changes) => confirmExternals(changes, ui));
             }),
           )
-        : Effect.flatMap(readDecisions(review), (reviewed) => write(reviewed)),
+        : Effect.flatMap(readDecisions(review, "generate"), (reviewed) => write(reviewed)),
     );
   }),
 ).pipe(

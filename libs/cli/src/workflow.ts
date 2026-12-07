@@ -11,7 +11,7 @@ import {
 import type { DatabaseDiff, DatabaseSchema, Dialect, DiffDiagnostic } from "@uncutsql/core";
 
 import { schemaDigest } from "./lock.ts";
-import { unavailableDown } from "./migration-pair.ts";
+import { decisionsLine, unavailableDown } from "./migration-pair.ts";
 
 interface Comparison {
   readonly after: DatabaseSchema;
@@ -85,9 +85,7 @@ const renderUp = <Ast, Plan, E extends Error, R>(
       return { procedures, sql };
     }
     // Persist the validated choices inside the hashed migration, using a single JSON comment.
-    const metadata = resolved.decisions.decisions.length
-      ? `-- uncutsql-decisions: ${JSON.stringify(resolved.decisions).replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029")}\n`
-      : "";
+    const metadata = resolved.decisions.decisions.length ? decisionsLine(resolved.decisions) : "";
     return { procedures, sql: metadata + sql };
   });
 

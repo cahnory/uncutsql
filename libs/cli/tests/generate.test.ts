@@ -340,7 +340,10 @@ test("type-change answers survive decision files, generation and rebase", async 
       return match.slice(prefix.length);
     };
     const metadata = line("migrations/000002.up.sql");
-    assert.deepEqual(JSON.parse(metadata), document);
+    // `kind` lives in the decision file only.
+    const { kind, ...recorded } = document;
+    assert.equal(kind, "generate");
+    assert.deepEqual(JSON.parse(metadata), recorded);
 
     const interactive = run(
       ["generate", "schema.sql", "interactive", "--interactive"],
