@@ -1222,6 +1222,10 @@ driver would read. It is `-- WARNING:` lines (when the plan has warnings), then 
 and exactly `COMMIT;`, with `;`-terminated statements between them. An empty plan encodes to
 `BEGIN;`, `COMMIT;`, with no comment.
 
+**Row boundary.** A plan that creates tables has `rowsAt`: the first operation after the table
+creations and before their foreign keys. `encodeMigration(plan, rows)` writes the given statements
+there, without reading them; the PostgreSQL driver's `compact` loads a baseline's rows this way.
+
 Only [concurrent index steps](#concurrent-index-steps) follow `COMMIT;`, one `;`-terminated
 statement per line: `DROP INDEX CONCURRENTLY schema.name`, `CREATE [UNIQUE] INDEX CONCURRENTLY name
 ON …` (never `IF NOT EXISTS`) and `COMMENT ON INDEX`. The line before `BEGIN;` is then

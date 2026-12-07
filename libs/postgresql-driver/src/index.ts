@@ -866,6 +866,16 @@ const adopt: NonNullable<MigrationExecutor<PostgresExecutionError>["adopt"]> = (
   }).pipe(redacted(target));
 
 /**
+ * ADR 0033 Decision 2: the output settings under which compaction writes, reads and compares
+ * values, whatever the replay database or role sets.
+ */
+const compactSettings = [
+  "DateStyle = 'ISO, MDY'",
+  "IntervalStyle = 'postgres'",
+  "extra_float_digits = 1",
+];
+
+/**
  * ADR 0033: replays `migrations` on the replay database, renders the baseline of the tip there and
  * returns it only if replaying it as a root baseline gives the same model, fingerprint and data.
  * Both replays are rolled back.
@@ -896,7 +906,7 @@ const compact: NonNullable<MigrationExecutor<PostgresExecutionError>["compact"]>
                 const data = yield* readData(session, scope);
                 result = { state: { data, fingerprint, model }, value: yield* read(scope) };
               }),
-            { nothingWritten: "Nothing was written." },
+            { nothingWritten: "Nothing was written.", settings: compactSettings },
           );
           return result!;
         });

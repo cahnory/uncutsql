@@ -2830,6 +2830,8 @@ export const lowerMigration = (
     // tables, once all referenced keys exist.
     // Opted-in unique indexes that a foreign key needs are created before it (ADR 0030).
     operations.push(...constraintAdds, ...steps.early);
+    /** Where every created table exists and no foreign key of phase 11 does. */
+    const beforeForeignKeys = operations.length;
     for (const { constraint, table } of createdForeignKeys) {
       operations.push({
         _tag: "AlterTable",
@@ -2963,6 +2965,7 @@ export const lowerMigration = (
     const later: readonly MigrationStep[] = [...steps.laterDrops, ...comments.steps];
     return {
       operations: enumTypeSyntax(transaction),
+      ...(createTableOps.length ? { rowsAt: (phased ? early.length : 0) + beforeForeignKeys } : {}),
       ...(temporary === undefined
         ? {}
         : {

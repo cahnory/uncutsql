@@ -592,11 +592,20 @@ test("SQLite baseline preserves seeded values, row IDs, triggers and the autoinc
       CREATE TABLE t(id INTEGER PRIMARY KEY AUTOINCREMENT, label TEXT, bytes BLOB, n REAL);
       CREATE TABLE audit(msg);
       CREATE TRIGGER log_insert AFTER INSERT ON t BEGIN INSERT INTO audit VALUES(new.label); END;
+      CREATE TABLE a(id INTEGER PRIMARY KEY,
+        b INTEGER NOT NULL REFERENCES b DEFERRABLE INITIALLY DEFERRED);
+      CREATE TABLE b(id INTEGER PRIMARY KEY,
+        a INTEGER NOT NULL REFERENCES a DEFERRABLE INITIALLY DEFERRED);
+      CREATE TABLE tree(id INTEGER PRIMARY KEY, parent INTEGER REFERENCES tree,
+        doubled GENERATED ALWAYS AS (id * 2) STORED);
       COMMIT;`,
     ),
     source(
       2,
       `BEGIN;
+      INSERT INTO a VALUES(1, 1);
+      INSERT INTO b VALUES(1, 1);
+      INSERT INTO tree(id, parent) VALUES(2, 1), (1, NULL);
       INSERT INTO t VALUES(42, CAST(X'610062' AS TEXT), X'00FF', 0.12345678901234567);
       INSERT INTO t(id) VALUES(71);
       DELETE FROM t WHERE id=71;
@@ -618,6 +627,14 @@ test("SQLite baseline preserves seeded values, row IDs, triggers and the autoinc
       },
     );
     assert.equal(db.prepare("SELECT count(*) AS n FROM audit").get()?.n, 3);
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+    assert.deepEqual(
+      db
+        .prepare("SELECT a.b, b.a, sum(tree.doubled) AS doubled FROM a, b, tree")
+        .all()
+        .map((row) => ({ ...row })),
+      [{ a: 1, b: 1, doubled: 6 }],
+    );
     assert.equal(
       db.prepare("SELECT CAST(msg AS TEXT) AS msg FROM audit WHERE rowid=9007199254740993").get()
         ?.msg,

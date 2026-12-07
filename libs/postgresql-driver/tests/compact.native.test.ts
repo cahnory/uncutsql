@@ -539,24 +539,30 @@ const sideEffect = (column: string) => [
   script(2, "CREATE MATERIALIZED VIEW public.mv AS SELECT public.note() AS n"),
 ];
 
-native("test 5: a row from a materialized view's side effect is reproduced", () =>
+// The baseline loads the row, then creating the view runs the function again.
+native("test 5: a row that a materialized view's side effect adds again fails the restore", () =>
   withReplayUrl(async (replayDatabase) => {
-    const migrations = sideEffect("note text DEFAULT 'called'");
-    const text = await compact(migrations, { replayDatabase });
-    assert.doesNotMatch(text, /INSERT INTO "?public"?\."?log"? \(/);
-    await server.withDatabase(async (client) => {
-      await run(applyMigrations, client, [baselineOf(migrations, text)]);
-      assert.deepEqual((await client.query("SELECT * FROM public.log")).rows, [{ note: "called" }]);
-    });
+    assert.equal(
+      await compactFailure(sideEffect("note text DEFAULT 'called'"), { replayDatabase }),
+      "Restored baseline differs from the replayed prefix:\n  changed rows of table public.log: 2 rows instead of 1",
+    );
   }),
 );
 
 native("a restored baseline with other rows returns no text", () =>
   withReplayUrl(async (replayDatabase) => {
+    const migrations = [
+      script(
+        1,
+        "CREATE TABLE public.log (at timestamptz)",
+        "INSERT INTO public.log VALUES (NULL)",
+        `CREATE FUNCTION public.note() RETURNS integer LANGUAGE plpgsql
+          AS $$BEGIN UPDATE public.log SET at = clock_timestamp(); RETURN 1; END$$`,
+      ),
+      script(2, "CREATE MATERIALIZED VIEW public.mv AS SELECT public.note() AS n"),
+    ];
     assert.equal(
-      await compactFailure(sideEffect("at timestamptz DEFAULT clock_timestamp()"), {
-        replayDatabase,
-      }),
+      await compactFailure(migrations, { replayDatabase }),
       "Restored baseline differs from the replayed prefix:\n  changed rows of table public.log: contents",
     );
   }),

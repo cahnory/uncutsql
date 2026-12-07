@@ -233,6 +233,10 @@ therefore report differences that are not schema changes.
 no temporary database. `checkPrefix` runs before connecting. `src/compact.ts` reads, writes and
 compares baselines on the replay session.
 
+Both replays start with `SET LOCAL DateStyle = 'ISO, MDY'`, `IntervalStyle = 'postgres'` and
+`extra_float_digits = 1` (`ReplayRun.settings`), before stand-ins and migrations, so rows are
+written, read and digested alike. `adopt` and migration transactions on targets set none of them.
+
 1. **First replay** of the checked prefix, with stand-ins for `options.externals`. After the last
    migration's snapshot, in the tip's scope, `readData`, then `renderBaseline`. `readData` comes
    first because rendering changes `search_path`, on which row text depends.
@@ -260,8 +264,20 @@ omission and per sequence that was called and whose `last_value + increment` pas
 (cycling sequence at its bound)" with it. There is no opt-in.
 
 **Writing.** The extracted parts are parsed, mapped with `toDatabaseSchema` (`partsModel`) and
-written as the first migration of that model (`firstMigration`). No row, external object or
+written as the first migration of that model (`firstMigration`). No external object or
 `CONCURRENTLY` is written.
+
+- **Rows.** Every table `readData` digests, in name order; partitioned tables are omissions, so
+  none is read twice. One multi-row `INSERT` per table with rows, in the order of the row text
+  (`COLLATE "C"`), over the columns that are neither dropped nor generated. A table without such a
+  column gets one `INSERT … DEFAULT VALUES` per row.
+- **Literals.** The type's output (`format('%s', …)`) as `'…'::<format_type>`, read under
+  `search_path = public`; SQL null is `NULL`. Each statement must parse in the dialect, else
+  "Cannot write the baseline: …".
+- **Identity.** A table with a `GENERATED ALWAYS AS IDENTITY` column gets `OVERRIDING SYSTEM
+  VALUE`.
+- **Boundary.** `encodeMigration(plan, rows)` puts them at `MigrationPlan.rowsAt`: after the
+  tables, before foreign keys, `OWNED BY`, indexes, views and triggers.
 
 - **Extension pin rule.** Extract reads installed versions, so the version of each extension the
   prefix did not pin is removed before planning. `pinnedExtensions` (`src/script.ts`) reads the
@@ -282,8 +298,8 @@ materialized view, `relispopulated`. An identity sequence is named
 `schema.table.column`, since its own name follows the table's history. History tables are left
 out. Row text depends on session settings, so compare reads made under the same ones.
 
-**Tests:** `tests/compact.native.test.ts` (ADR 0033 Decision 7 tests 1 to 5, H1 and H2) and
-`tests/compact.test.ts` (the comparison).
+**Tests:** `tests/compact.native.test.ts` (ADR 0033 Decision 7 tests 1 to 5, H1 and H2),
+`tests/compact-rows.native.test.ts` (rows) and `tests/compact.test.ts` (the comparison).
 
 ### Breaking changes
 
@@ -292,6 +308,8 @@ out. Row text depends on session settings, so compare reads made under the same 
 - UDF-04: `executor.compact` returns the baseline up SQL without a down record.
 - DMG-07-5: `compact` accepts advanced sequences and refuses only exhausted and cycling-at-bound
   ones; the restore check compares next values.
+- DMG-07-6: the baseline holds the rows. A history whose materialized view calls a function that
+  inserts a row now fails the restore check (`… 2 rows instead of 1`) instead of reproducing it.
 
 ## Object differences (ADR 0032 Decision 4)
 

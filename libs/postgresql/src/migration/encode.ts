@@ -327,9 +327,12 @@ const optInComment = "-- Only the CONCURRENTLY opt-in of an index changes: no st
 /**
  * Writes a plan as a script: its `-- WARNING:` lines, `BEGIN;`, one statement per operation,
  * `COMMIT;` and one statement per step. An empty plan is `BEGIN;` and `COMMIT;`. Every name is
- * schema-qualified.
+ * schema-qualified. `rows` are written, as given and without their `;`, at `plan.rowsAt`.
  */
-export const encodeMigration = (plan: MigrationPlan): Effect.Effect<string, EncodeError> =>
+export const encodeMigration = (
+  plan: MigrationPlan,
+  rows: readonly string[] = [],
+): Effect.Effect<string, EncodeError> =>
   Effect.gen(function* () {
     const steps = plan.steps ?? [];
     const onlyOptIn = !plan.operations.length && !steps.length && plan.optInChanged === true;
@@ -341,6 +344,9 @@ export const encodeMigration = (plan: MigrationPlan): Effect.Effect<string, Enco
     for (const [index, operation] of plan.operations.entries()) {
       if (index === plan.phases?.contract) {
         contract = statements.length;
+      }
+      if (index === plan.rowsAt) {
+        statements.push(...rows);
       }
       const guard = operation._tag === "CheckEmpty";
       if (guard && plan.operations[index - 1]?._tag !== "CheckEmpty") {
@@ -367,6 +373,9 @@ export const encodeMigration = (plan: MigrationPlan): Effect.Effect<string, Enco
       if (guard && plan.operations[index + 1]?._tag !== "CheckEmpty") {
         statements.push(dropGuard);
       }
+    }
+    if (plan.rowsAt === plan.operations.length) {
+      statements.push(...rows);
     }
     const warnings = plan.warnings.map(
       (warning) => `-- WARNING: ${warning.message.replace(/[\r\n]+/g, " ")}`,

@@ -41,6 +41,11 @@ export interface MigrationPlan {
    * the first operation of contract, and where the old values are during the fill.
    */
   readonly phases?: { readonly contract: number; readonly subjects: readonly string[] };
+  /**
+   * When tables are created: the first operation after the table creations and before any of
+   * their foreign keys, where a compacted baseline loads their rows (ADR 0033 Decision 2).
+   */
+  readonly rowsAt?: number;
   /** The statements after `COMMIT`, in execution order (ADR 0030 Decision 3). Absent when empty. */
   readonly steps?: readonly MigrationStep[];
   readonly warnings: readonly MigrationWarning[];

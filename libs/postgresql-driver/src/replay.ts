@@ -247,6 +247,8 @@ const nothingWritten = "Nothing was written to the target database.";
 export interface ReplayRun {
   /** Ends the message of a failure; by default, that nothing was written to the target. */
   readonly nothingWritten?: string;
+  /** Settings of this replay only, such as `extra_float_digits = 1`, applied before it runs. */
+  readonly settings?: readonly string[];
 }
 
 /** The SQLSTATEs of a missing relation, function or operator, type or other object, and schema. */
@@ -404,6 +406,9 @@ export const replayScripts = <M extends { readonly id: number }, E = never, R = 
   inTransaction(session, () =>
     Effect.gen(function* () {
       const outcome = run.nothingWritten ?? nothingWritten;
+      for (const setting of run.settings ?? []) {
+        yield* query(session, "Set up the replay", `SET LOCAL ${setting}`);
+      }
       yield* createStandIns(session, externals ?? {}, outcome);
       const snapshots: ReplaySnapshot<M>[] = [];
       let scope = scopeOf({ snapshot: emptySchema });
