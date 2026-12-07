@@ -169,15 +169,11 @@ const vectorIndexDiagnostics = (
     );
   } else {
     const name = first.parts[0];
-    const column = table.columns.find((item) => lowercaseAscii(item.name) === lowercaseAscii(name));
-    if (column === undefined) {
-      diagnostics.push(
-        refuse(
-          "VectorIndexColumn",
-          `Vector index ${index.name} names column ${name}, which table ${table.name} does not declare; pass a vector column of the table`,
-        ),
-      );
-    } else if (!isVectorType(column.typeName)) {
+    const column = table.columns.find(
+      (item) => lowercaseAscii(item.name) === lowercaseAscii(name),
+    )!;
+    // SQLite's model refuses a column that the table does not have before this rule runs.
+    if (!isVectorType(column.typeName)) {
       diagnostics.push(
         refuse(
           "VectorIndexColumnType",

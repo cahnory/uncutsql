@@ -162,6 +162,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] Rebase keeps a migration holding data statements byte for byte when the target touched none of its tables since the fork; otherwise it stops, naming the shared tables ([ADR 0045 Decision 7](../adr/0045-migration-drafts-and-finalize.md#decision-7--stale-drafts-and-the-disjoint-tables-path)). Done in `libs/cli/src/data-tables.ts` and `rebase.ts`; the check runs after the decisions (a skipped statement no longer counts, a retargeted one counts with its new names).
 - [x] `regenerate` over a migration holding data statements is refused, naming them. The rebase tests that regenerated over an authored `INSERT` now assert the refusal. The refusal also covers migrations after one that does not parse.
 - [x] `finalize` re-parents a stale draft under the same condition, then runs every check. A draft whose parent is not in the chain is refused.
+- [x] SQLite and PostgreSQL replay refuse index columns the table does not have, so `finalize` stops on them and rebase lists them. Probe results are in each dialect's `DEVELOPMENT.md`.
 - [x] Unresolved statements count as touching every table, on either side.
 
 **Acceptance:** `pnpm verify` passes. Tests: disjoint tables kept and re-chained; a shared table stops rebase and finalize with its name; an unresolved statement on either side stops them; `regenerate` refused; a stale draft re-parented and finalized.

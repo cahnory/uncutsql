@@ -187,6 +187,14 @@ and generated-column dependencies remain SQLite's responsibility.
       table) has no effect, and the first declaration is kept. Over a different object, or another
       kind in the same name space, it is `IgnoredIfNotExists`. Tables compare without their
       indexes; names compare as written, as the model stores them.
+- [x] A column that an index term or predicate names and the table does not have is
+      `UndeclaredColumn` (`unresolvedIndexColumns` in `src/data-resolution.ts`). As probed on
+      `node:sqlite` and libSQL: `rowid`, `oid` and `_rowid_` resolve only in the predicate of a
+      rowid table; an unknown `"x"` is refused, not read as a string (`node:sqlite` accepts it only
+      with `enableDoubleQuotedStringLiterals`, which no driver sets); `a.y` and `main.a.y` resolve
+      in a predicate. Not checked, although SQLite refuses them: a qualified column in a term, a
+      qualifier naming another table, and a string-literal term (`('x')`). `retarget` does not
+      rewrite `CREATE INDEX` columns.
 
 Changed diagnostics: an index on an undeclared table is `UndeclaredTable` (was
 `IndexTableResolution`, kept for an ambiguous table); an index on a view is `WrongObjectKind`; a

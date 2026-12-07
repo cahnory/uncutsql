@@ -1,12 +1,14 @@
 import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
-import type { DatabaseIndex, SchemaValue } from "@uncutsql/core";
+import { tableKey } from "@uncutsql/core";
+import type { DatabaseIndex, DatabaseTable, SchemaValue, TableIdentity } from "@uncutsql/core";
 import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
 
 import { indexMethods, isIndexMethod } from "../codecs/create-index.ts";
 import type { CreateIndex, IndexMethod, IndexTerm } from "../codecs/create-index.ts";
 import type { Expression } from "../codecs/expression/types.ts";
+import { systemColumns, unresolvedNames } from "./column-uses.ts";
 import { dataTypeLabel, isEnumDataType } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
 import { accessMethodExtension, extensionOperatorClass } from "./extensions/catalog.ts";
@@ -168,6 +170,34 @@ export const methodViolations = (
           : [];
       }),
     );
+};
+
+/**
+ * The columns that the terms, predicate and `INCLUDE` of `statement` name and `table`, which
+ * `target` names, does not have. System columns, which PostgreSQL refuses for another reason, and
+ * qualifiers that name another table are not reported.
+ */
+export const undeclaredIndexColumns = (
+  statement: CreateIndex,
+  target: TableIdentity,
+  table: DatabaseTable,
+): readonly string[] => {
+  const columns = table.columns?.map((column) => column.name);
+  if (columns === undefined) {
+    return [];
+  }
+  const read = unresolvedNames(
+    [statement.terms.map((term) => term.expression), statement.where],
+    () => true,
+    () => undefined,
+    {
+      entries: [{ columns, name: target.name, relation: tableKey(target), schema: target.schema! }],
+    },
+  ).flatMap(({ column }) => (column === undefined || columns.includes(column) ? [] : [column]));
+  const included = (statement.include ?? []).filter(
+    (column) => !columns.includes(column) && !systemColumns.has(column),
+  );
+  return [...new Set([...read, ...included])];
 };
 
 /**

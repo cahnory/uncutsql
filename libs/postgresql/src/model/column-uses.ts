@@ -163,7 +163,7 @@ export interface UnresolvedName {
 }
 
 /** The columns every table has without declaring them. */
-const systemColumns: ReadonlySet<string> = new Set([
+export const systemColumns: ReadonlySet<string> = new Set([
   "cmax",
   "cmin",
   "ctid",

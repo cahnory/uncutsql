@@ -261,3 +261,71 @@ test("ADD COLUMN appends the column with its sequence and foreign key", () => {
     "CREATE TABLE p (id integer PRIMARY KEY); CREATE TABLE t (a integer, n serial, p integer REFERENCES p)",
   );
 });
+
+test("an index fails on a column that its table does not have", () => {
+  for (const index of [
+    "CREATE INDEX i ON a (x)",
+    "CREATE INDEX i ON a ((x + 1))",
+    "CREATE INDEX i ON a ((a.x + 1))",
+    "CREATE INDEX i ON a (y) WHERE x > 0",
+    "CREATE INDEX i ON a (y) INCLUDE (x)",
+  ]) {
+    const diagnostics = diagnosticsOf(`CREATE TABLE a (y int); ${index};`);
+    assert.deepEqual(
+      diagnostics.map(({ code, column, missing, statement }) => ({
+        code,
+        column,
+        missing,
+        statement,
+      })),
+      [
+        {
+          code: "UndeclaredColumn",
+          column: "x",
+          missing: { table: { name: "a", schema: "public" } },
+          statement: 1,
+        },
+      ],
+      index,
+    );
+    assert.equal(
+      diagnostics[0]!.message,
+      "Index public.i reads column x, which table public.a does not declare",
+    );
+  }
+  // The refused index takes no name.
+  assert.deepEqual(
+    diagnosticsOf(
+      "CREATE TABLE a (y int); CREATE INDEX i ON a (x); CREATE TABLE i (z int); DROP TABLE n",
+    ).map(({ statement }) => statement),
+    [1, 3],
+  );
+});
+
+test("an index on the old name of a renamed column fails", () => {
+  const renamed = "CREATE TABLE a (x int); ALTER TABLE a RENAME COLUMN x TO y;";
+  assert.deepEqual(
+    diagnosticsOf(`${renamed} CREATE INDEX i ON a (x)`).map(({ code, statement }) => ({
+      code,
+      statement,
+    })),
+    [{ code: "UndeclaredColumn", statement: 2 }],
+  );
+  model(`${renamed} CREATE INDEX i ON a (y)`);
+});
+
+test("an index names its columns as PostgreSQL accepts them", () => {
+  for (const index of [
+    "CREATE INDEX i ON a ((a.y + 1))",
+    "CREATE INDEX i ON a ((public.a.y + 1))",
+    "CREATE INDEX i ON a (y) WHERE a.y > 0 AND public.a.y > 0",
+    // The table's name alone is its whole row.
+    "CREATE INDEX i ON a ((a IS NULL))",
+    "CREATE INDEX i ON a (y) WHERE a IS NOT NULL",
+    // Refused by PostgreSQL as system columns, which replay does not check.
+    "CREATE INDEX i ON a (ctid)",
+    "CREATE INDEX i ON a (y) INCLUDE (ctid)",
+  ]) {
+    model(`CREATE TABLE a (y int); ${index}`);
+  }
+});

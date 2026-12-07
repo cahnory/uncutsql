@@ -276,3 +276,64 @@ test("a statement that is not read is a parse error at that statement", () => {
     assert.equal(error.with({ committed: false }).message, error.message);
   }
 });
+
+test("an index fails on a column that its table does not have", () => {
+  for (const [index, column] of [
+    ["CREATE INDEX i ON a (x)", "x"],
+    ["CREATE INDEX i ON a (y, X DESC)", "x"],
+    ["CREATE INDEX i ON a (lower(x))", "x"],
+    ["CREATE INDEX i ON a (y) WHERE x > 0", "x"],
+    ["CREATE INDEX i ON a (y) WHERE a.x > 0", "x"],
+    // The repository's drivers do not read an unknown double-quoted name as a string.
+    ['CREATE INDEX i ON a ("x")', "x"],
+    ['CREATE INDEX i ON a (y) WHERE "x" > 0', "x"],
+    ["CREATE INDEX i ON a (rowid)", "rowid"],
+    ["CREATE INDEX i ON a (oid + 1)", "oid"],
+  ] as const) {
+    const [diagnostic, ...others] = diagnosticsOf(`CREATE TABLE a (y); ${index};`);
+    assert.deepEqual(others, [], index);
+    const { code, statement, table } = diagnostic!;
+    assert.deepEqual(
+      { code, column: diagnostic!.column, statement, table },
+      { code: "UndeclaredColumn", column, statement: 1, table: { catalog: "main", name: "a" } },
+      index,
+    );
+    assert.match(diagnostic!.message, /^CREATE INDEX i ON a: column .* is not declared$/, index);
+  }
+  assert.deepEqual(
+    located(
+      diagnosticsOf("CREATE TABLE a (y) WITHOUT ROWID; CREATE INDEX i ON a (y) WHERE rowid > 0;"),
+    ).map(({ code }) => code),
+    ["UndeclaredColumn"],
+  );
+  // The refused index takes no name.
+  assert.deepEqual(
+    located(
+      diagnosticsOf(
+        "CREATE TABLE a (y); CREATE INDEX i ON a (x); CREATE TABLE i (z); DROP TABLE n;",
+      ),
+    ).map(({ statement }) => statement),
+    [1, 3],
+  );
+});
+
+test("an index on the old name of a renamed column fails", () => {
+  // SQLite renames a column by rebuilding its table.
+  const renamed =
+    "CREATE TABLE a (x); CREATE TABLE n (y); DROP TABLE a; ALTER TABLE n RENAME TO a;";
+  assert.deepEqual(located(diagnosticsOf(`${renamed} CREATE INDEX i ON a (x);`)), [
+    { code: "UndeclaredColumn", document: undefined, statement: 4 },
+  ]);
+  model(`${renamed} CREATE INDEX i ON a (y);`);
+});
+
+test("an index names the columns and rowid that SQLite accepts", () => {
+  for (const index of [
+    "CREATE INDEX i ON a (Y)",
+    "CREATE INDEX i ON a (y) WHERE rowid > 0 AND oid > 0 AND _rowid_ > 0",
+    "CREATE INDEX i ON a (y) WHERE a.y > 0 AND main.a.y > 0",
+    "CREATE INDEX i ON a (y) WHERE y IS TRUE",
+  ]) {
+    model(`CREATE TABLE a (y); ${index};`);
+  }
+});

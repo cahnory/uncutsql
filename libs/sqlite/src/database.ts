@@ -35,7 +35,7 @@ import type { Expression } from "./codecs/expression/types.ts";
 import type { TableDefinition } from "./codecs/table-definition.ts";
 import type { TableOption } from "./codecs/table-options.ts";
 import type { CreateTable, CreateTableStatement } from "./create-table.ts";
-import { resolveDataStatement } from "./data-resolution.ts";
+import { resolveDataStatement, unresolvedIndexColumns } from "./data-resolution.ts";
 import type { Access } from "./data-resolution.ts";
 import type { Catalog, Relation } from "./data-resolution.ts";
 import { statementLocation } from "./documents.ts";
@@ -298,6 +298,9 @@ interface TableEntry extends Entry<DatabaseTable, CreateTable> {
   readonly indexes: CreateIndex[];
 }
 
+const hasRowid = (statement: CreateTable): boolean =>
+  !(statement.options as readonly string[] | undefined)?.includes("WITHOUT ROWID");
+
 /**
  * The structure as statements build it, one at a time in source order (ADR 0036 Decision 3). A
  * statement applies whole, or returns its diagnostics and changes nothing.
@@ -555,7 +558,29 @@ const structureBuilder = (
         table,
       });
     }
-    if (diagnostics.length) {
+    const undeclared = unresolvedIndexColumns(
+      index,
+      {
+        columns: entry.model.columns.map((column) => column.key),
+        name: entry.model.name,
+        rowid: hasRowid(entry.statement),
+        schema: catalog,
+      },
+      `CREATE INDEX ${target} ON ${written(index.schema, index.table)}`,
+    );
+    // A failed statement on the table may be why a column is missing.
+    if (!isFailed({ kind: "relation", name: entry.model.name, schema: catalog })) {
+      diagnostics.push(
+        ...undeclared.map(({ code, column, message }) => ({
+          code,
+          column: column!,
+          message,
+          side,
+          table,
+        })),
+      );
+    }
+    if (diagnostics.length || undeclared.length) {
       return refuse([{ kind: "relation", name, schema: catalog }], diagnostics);
     }
     entry.indexes.push(index);
@@ -1207,7 +1232,7 @@ const structureBuilder = (
       return {
         columns: model.columns.map((column) => column.key),
         kind: "table",
-        rowid: !(statement.options as readonly string[] | undefined)?.includes("WITHOUT ROWID"),
+        rowid: hasRowid(statement),
         schema: found,
       };
     },

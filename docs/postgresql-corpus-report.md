@@ -20,13 +20,13 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | ---- | -------------------------------------------- | ------- | ----------- |
 | 1    | `DO`                                         | 4       | 115         |
 | 2    | `model: UndeclaredTable`                     | 3       | 118         |
-| 3    | `ALTER TABLE … DROP COLUMN`                  | 3       | 14          |
-| 4    | `WITH`                                       | 3       | 11          |
-| 5    | `ALTER TABLE … ADD COLUMN`                   | 2       | 54          |
-| 6    | `ALTER TABLE … ALTER COLUMN … SET DATA TYPE` | 2       | 18          |
-| 7    | `model: UndeclaredType`                      | 2       | 17          |
-| 8    | `DROP TABLE`                                 | 2       | 15          |
-| 9    | `model: UndeclaredColumn`                    | 2       | 13          |
+| 3    | `model: UndeclaredColumn`                    | 3       | 18          |
+| 4    | `ALTER TABLE … DROP COLUMN`                  | 3       | 14          |
+| 5    | `WITH`                                       | 3       | 11          |
+| 6    | `ALTER TABLE … ADD COLUMN`                   | 2       | 54          |
+| 7    | `ALTER TABLE … ALTER COLUMN … SET DATA TYPE` | 2       | 18          |
+| 8    | `model: UndeclaredType`                      | 2       | 17          |
+| 9    | `DROP TABLE`                                 | 2       | 15          |
 | 10   | `DROP INDEX`                                 | 2       | 10          |
 | 11   | `multiple ALTER TABLE actions`               | 2       | 8           |
 | 12   | `derived table`                              | 2       | 6           |
@@ -46,11 +46,10 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | 26   | `UPDATE`                                     | 1       | 1           |
 | 27   | `comma-separated FROM list`                  | 1       | 1           |
 | 28   | `model: DuplicateTrigger`                    | 1       | 1           |
-| 29   | `model: IgnoredIfNotExists`                  | 1       | 1           |
-| 30   | `model: NameTooLong`                         | 1       | 1           |
-| 31   | `model: UnboundSequenceReference`            | 1       | 1           |
-| 32   | `table function`                             | 1       | 1           |
-| 33   | `tsvector`                                   | 1       | 1           |
+| 29   | `model: NameTooLong`                         | 1       | 1           |
+| 30   | `model: UnboundSequenceReference`            | 1       | 1           |
+| 31   | `table function`                             | 1       | 1           |
+| 32   | `tsvector`                                   | 1       | 1           |
 
 ## Blocking forms: pg_dump
 
@@ -96,14 +95,14 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | 1    | `model: UndeclaredTable`                      | 6       | 233         |
 | 2    | `DO`                                          | 4       | 115         |
 | 3    | `model: UndeclaredType`                       | 4       | 31          |
-| 4    | `ALTER TABLE … DROP COLUMN`                   | 3       | 14          |
-| 5    | `WITH`                                        | 3       | 11          |
-| 6    | `CREATE TABLE`                                | 3       | 4           |
-| 7    | `ALTER TABLE … ADD COLUMN`                    | 2       | 54          |
-| 8    | `PARTITION BY`                                | 2       | 44          |
-| 9    | `ALTER TABLE … ALTER COLUMN … SET DATA TYPE`  | 2       | 18          |
-| 10   | `DROP TABLE`                                  | 2       | 15          |
-| 11   | `model: UndeclaredColumn`                     | 2       | 13          |
+| 4    | `model: UndeclaredColumn`                     | 3       | 18          |
+| 5    | `ALTER TABLE … DROP COLUMN`                   | 3       | 14          |
+| 6    | `WITH`                                        | 3       | 11          |
+| 7    | `CREATE TABLE`                                | 3       | 4           |
+| 8    | `ALTER TABLE … ADD COLUMN`                    | 2       | 54          |
+| 9    | `PARTITION BY`                                | 2       | 44          |
+| 10   | `ALTER TABLE … ALTER COLUMN … SET DATA TYPE`  | 2       | 18          |
+| 11   | `DROP TABLE`                                  | 2       | 15          |
 | 12   | `DROP INDEX`                                  | 2       | 10          |
 | 13   | `CREATE FUNCTION`                             | 2       | 8           |
 | 14   | `multiple ALTER TABLE actions`                | 2       | 8           |
@@ -142,12 +141,11 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | 47   | `bit`                                         | 1       | 1           |
 | 48   | `comma-separated FROM list`                   | 1       | 1           |
 | 49   | `model: DuplicateTrigger`                     | 1       | 1           |
-| 50   | `model: IgnoredIfNotExists`                   | 1       | 1           |
-| 51   | `model: NameTooLong`                          | 1       | 1           |
-| 52   | `model: UnboundSequenceReference`             | 1       | 1           |
-| 53   | `model: UnknownExtension`                     | 1       | 1           |
-| 54   | `model: UnsupportedMaterializedViewIndex`     | 1       | 1           |
-| 55   | `table function`                              | 1       | 1           |
+| 50   | `model: NameTooLong`                          | 1       | 1           |
+| 51   | `model: UnboundSequenceReference`             | 1       | 1           |
+| 52   | `model: UnknownExtension`                     | 1       | 1           |
+| 53   | `model: UnsupportedMaterializedViewIndex`     | 1       | 1           |
+| 54   | `table function`                              | 1       | 1           |
 
 ## Environment forms
 

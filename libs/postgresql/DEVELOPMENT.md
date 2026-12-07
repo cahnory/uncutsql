@@ -84,7 +84,12 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       schema, with its folded name as key and semantic terms (`ASC` and the matching nulls order
       omitted) and `where` (`null` without predicate). Diagnostics: undeclared tables, relation-name
       collisions with tables and indexes, names over 63 UTF-8 bytes and differing
-      `IF NOT EXISTS` definitions. `fromDatabaseSchema` writes each index after its table.
+      `IF NOT EXISTS` definitions. A column that a term, the predicate or `INCLUDE` names and the
+      table does not have is `UndeclaredColumn` (`undeclaredIndexColumns` in `model/indexes.ts`).
+      As probed natively: a missing column is refused even under `IF NOT EXISTS` over an existing
+      name; `a.y` and `public.a.y` resolve, and the table's name alone is its whole row. Not checked, although PostgreSQL refuses them: system columns ("index creation on system
+      columns is not supported") and a qualifier naming another table for an existing column.
+      `fromDatabaseSchema` writes each index after its table.
       `CONCURRENTLY` (PGA-10-2, ADR 0030 Decisions 1 and 2) is the index option
       `postgresql:concurrently`, whose only value is `true`; an absent key means no opt-in.
       `fromDatabaseSchema` writes it back. It is a migration option, not live state:

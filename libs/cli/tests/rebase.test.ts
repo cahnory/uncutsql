@@ -359,6 +359,7 @@ const renamedColumn = (t: TestContext, dialect: keyof typeof dialects) => {
   return {
     ...f,
     answer,
+    append,
     apply,
     before,
     branch,
@@ -393,6 +394,17 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
     assert.deepEqual(decision.resolution, { action: "pending" });
     f.stops(/000002\.up\.sql statement \d+: the decision is pending/, /--merge-decisions/);
     assert.match(f.rebase("--write-decisions").stderr, /already exists/);
+  });
+
+  test(`${dialect}: rebase asks about an index on a renamed column`, (t) => {
+    const f = renamedColumn(t, dialect);
+    f.append("CREATE INDEX a_x ON a (x);", f.before, b);
+    f.writeSchema(f.renamed, b);
+    f.write("--write-decisions");
+    assert.deepEqual(
+      f.decisions().decisions.map((item: { code: string }) => item.code),
+      ["UndeclaredColumn"],
+    );
   });
 
   test(`${dialect}: rebase retargets a statement on a renamed column`, (t) => {

@@ -620,6 +620,23 @@ const resolver = (catalog: Catalog) => {
     );
   };
 
+  /** The columns of an index's terms and predicate, which only its table declares. */
+  const index = (value: IndexExpressions, table: IndexedTable, verb: string) => {
+    const env: Environment = { ctes: new Map(), home: undefined, verb, views: new Set() };
+    const scopeOf = (rowid: boolean): Scope => ({
+      aliases: new Set(),
+      parent: undefined,
+      sources: [{ columns: table.columns, name: table.name, rowid, schema: table.schema }],
+    });
+    // SQLite names the rowid in the predicate of an index, never in a term.
+    walk(
+      value.terms.map((term) => term.expression),
+      scopeOf(false),
+      env,
+    );
+    walk(value.where, scopeOf(table.rowid), env);
+  };
+
   const access = (): Access => ({
     opaque,
     readColumns: [...readColumns.values()],
@@ -627,7 +644,34 @@ const resolver = (catalog: Catalog) => {
     ...(write === undefined ? {} : { write }),
   });
 
-  return { access, failures, relations, statement };
+  return { access, failures, index, relations, statement };
+};
+
+interface IndexExpressions {
+  readonly terms: readonly { readonly expression: unknown }[];
+  readonly where?: unknown;
+}
+
+/** The indexed table, with folded names. */
+interface IndexedTable {
+  readonly columns: readonly string[];
+  readonly name: string;
+  readonly rowid: boolean;
+  readonly schema: string;
+}
+
+/**
+ * The columns that an index names and its table does not have. Qualifiers that name another table
+ * are not reported.
+ */
+export const unresolvedIndexColumns = (
+  index: IndexExpressions,
+  table: IndexedTable,
+  verb: string,
+): readonly ResolutionFailure[] => {
+  const resolving = resolver({ hasIndex: () => false, relation: () => undefined });
+  resolving.index(index, table, verb);
+  return resolving.failures.filter((failure) => failure.code === "UndeclaredColumn");
 };
 
 /** Resolves every name of a data statement. */

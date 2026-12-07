@@ -182,7 +182,7 @@ import {
   relationIdentity,
   reservedNamespaceName,
 } from "./model/identity.ts";
-import { indexModel, methodViolations } from "./model/indexes.ts";
+import { indexModel, methodViolations, undeclaredIndexColumns } from "./model/indexes.ts";
 import { dropNamespace } from "./model/namespace-changes.ts";
 import { namespaceStatement } from "./model/namespaces.ts";
 import { seedExternals } from "./model/seeded-externals.ts";
@@ -1267,6 +1267,19 @@ export const toDatabaseSchema = (
           undefined,
           { table: target },
         );
+        return;
+      }
+      const undeclared = undeclaredIndexColumns(statement, target, relations.get(owner)!);
+      for (const column of undeclared) {
+        report(
+          identity,
+          "UndeclaredColumn",
+          `Index ${identity.schema}.${identity.name} reads column ${column}, which table ${target.schema}.${target.name} does not declare`,
+          column,
+          { table: target },
+        );
+      }
+      if (undeclared.length) {
         return;
       }
       const resolved: CreateIndex = {
