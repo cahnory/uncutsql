@@ -253,10 +253,14 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### DMG-11 — SQLite expand, fill, contract
 
-- [ ] Expand with `RENAME COLUMN` and relaxed `ADD COLUMN`; contract as the single rebuild, whose copy carries filled columns and leaves temporary ones out ([ADR 0047 Decision 4](../adr/0047-migrate-answer-and-expand-fill-contract.md#decision-4--dialects)).
+- [x] Expand with `RENAME COLUMN` and relaxed `ADD COLUMN`; contract as the single rebuild, whose copy carries filled columns and leaves temporary ones out ([ADR 0047 Decision 4](../adr/0047-migrate-answer-and-expand-fill-contract.md#decision-4--dialects)). Done (DMG-11-1-b to DMG-11-1-d-b).
 - [ ] Mirror down.
 
 RENAME COLUMN in the SQLite grammar: done (DMG-11-1-b). Up file layout: done (DMG-11-1-c, [notes](../../libs/sqlite/DEVELOPMENT.md#draft-layout-adr-0047)).
+
+Native tests: full generate/finalize/apply workflow on bundled SQLite (libs/cli/tests/expand-fill-contract.test.ts); libSQL is experimental and refuses migrate at generate (ADR 0047 Generate), so its native tests lower with migrate decisions through the libSQL dialect and run the filled script on the pinned engine (libs/libsql/tests/native/expand-fill-contract.test.ts).
+
+Tests needing the interim structural loss check are left out until DMG-09 lands it.
 
 **Decisions:** recorded 2026-12-07 in ADR 0047 Decision 4 (SQLite `RENAME COLUMN` in the migration grammar, kept renames in expand, relaxed new tables rebuilt once, generate errors).
 
