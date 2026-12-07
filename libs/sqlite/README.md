@@ -116,6 +116,8 @@ but not used for migrations: tables need explicit columns.
   it and their triggers. Row IDs and `AUTOINCREMENT` counters are preserved.
 - A table rename uses `ALTER TABLE … RENAME TO`; a column rename copies the column during a
   rebuild.
+- A draft with a `migrate` answer instead renames kept columns in place, with
+  `ALTER TABLE … RENAME COLUMN`, before the slot where you write the data step.
 
 Every migration runs in a single transaction. A rebuild disables foreign keys first, checks
 them before committing, and turns them back on: `@uncutsql/sqlite-driver` handles this for you.

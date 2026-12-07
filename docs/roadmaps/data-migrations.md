@@ -53,7 +53,7 @@ Terms:
 | DMG-08 | All                        | DMG-04 … DMG-07        | Phase A documentation and release                 | Low             | ⬜ To do       |
 | DMG-09 | Core / CLI                 | DMG-05                 | "Migrate" answer and structural loss check        | Medium          | 🟨 In progress |
 | DMG-10 | PostgreSQL                 | DMG-09                 | PostgreSQL expand, fill, contract                 | High            | ⬜ To do       |
-| DMG-11 | SQLite                     | DMG-09                 | SQLite expand, fill, contract                     | Medium–high     | ⬜ To do       |
+| DMG-11 | SQLite                     | DMG-09                 | SQLite expand, fill, contract                     | Medium–high     | 🟨 In progress |
 | DMG-12 | All                        | DMG-08, DMG-10, DMG-11 | Phase B documentation and release                 | Low             | ⬜ To do       |
 | DMG-13 | Core / SQLite / PostgreSQL | DMG-05                 | Data flow vocabulary and classification           | High            | 🟨 In progress |
 | DMG-14 | Core                       | DMG-13, DMG-09         | Composition, correspondence and migrate-carried   | High            | ⬜ To do       |
@@ -256,7 +256,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [ ] Expand with `RENAME COLUMN` and relaxed `ADD COLUMN`; contract as the single rebuild, whose copy carries filled columns and leaves temporary ones out ([ADR 0047 Decision 4](../adr/0047-migrate-answer-and-expand-fill-contract.md#decision-4--dialects)).
 - [ ] Mirror down.
 
-RENAME COLUMN in the SQLite grammar: done (DMG-11-1-b).
+RENAME COLUMN in the SQLite grammar: done (DMG-11-1-b). Up file layout: done (DMG-11-1-c, [notes](../../libs/sqlite/DEVELOPMENT.md#draft-layout-adr-0047)).
 
 **Decisions:** recorded 2026-12-07 in ADR 0047 Decision 4 (SQLite `RENAME COLUMN` in the migration grammar, kept renames in expand, relaxed new tables rebuilt once, generate errors).
 

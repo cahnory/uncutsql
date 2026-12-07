@@ -26,6 +26,8 @@ export interface RebuildTableOperation {
   readonly after: CreateTable;
   readonly before: CreateTable;
   readonly conversions?: readonly RebuildConversion[];
+  /** `before` is a new table as a draft's expand creates it, so it has no rowid to keep. */
+  readonly created?: true;
   readonly indexesBefore?: readonly CreateIndex[];
   /**
    * Referenced tables rebuilt in the same closure (`referencedRebuild: "closure"`): the
@@ -33,6 +35,8 @@ export interface RebuildTableOperation {
    */
   readonly references?: readonly { readonly table: string; readonly temporaryName: string }[];
   readonly renames?: readonly { readonly source: string; readonly target: string }[];
+  /** The table the preflight reads, when expand renames before the rebuild. */
+  readonly source?: TableIdentity;
   readonly table: TableIdentity;
   readonly temporaryName: string;
 }
@@ -111,6 +115,8 @@ export const rebuildCopy = (
   before: CreateTable,
   after: CreateTable,
   renames: readonly { readonly source: string; readonly target: string }[] = [],
+  /** The rows of a new table: a copied integer primary key is the rowid. */
+  created = false,
 ): readonly { source: string; target: string }[] | string => {
   const previous = new Map(before.columns.map((column) => [foldIdentifier(column.name), column]));
   const next = new Map(after.columns.map((column) => [foldIdentifier(column.name), column]));
@@ -153,7 +159,7 @@ export const rebuildCopy = (
     const newKey = integerPrimaryKey(after);
     const keyCopy = columns.find((column) => column.target === newKey);
     if (keyCopy) {
-      if (keyCopy.source !== oldKey) {
+      if (!created && keyCopy.source !== oldKey) {
         return `Cannot preserve both the rowid and column ${JSON.stringify(keyCopy.source)} in integer primary key ${JSON.stringify(newKey)}`;
       }
       return columns;
@@ -246,7 +252,12 @@ export const rebuildSteps = (
 ): Effect.Effect<RebuildSteps, EncodeError> =>
   Effect.gen(function* () {
     const { identifier } = codecs;
-    const copy = rebuildCopy(operation.before, operation.after, operation.renames);
+    const copy = rebuildCopy(
+      operation.before,
+      operation.after,
+      operation.renames,
+      operation.created,
+    );
     if (typeof copy === "string") {
       return yield* Effect.fail(new EncodeError({ message: copy }));
     }

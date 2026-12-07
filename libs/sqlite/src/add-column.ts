@@ -1,4 +1,23 @@
 import type { ColumnDefinition } from "./codecs/column-definition.ts";
+import type { Expression } from "./codecs/expression.ts";
+
+/** Whether a default is a literal or a signed number, which ADD COLUMN can write. */
+export const literalDefault = (value: Expression): boolean => {
+  switch (value._tag) {
+    case "NumericLiteral":
+    case "StringLiteral":
+    case "BlobLiteral":
+    case "NullLiteral":
+      return true;
+    case "UnaryExpression":
+      return (
+        (value.operator === "+" || value.operator === "-") &&
+        value.operand._tag === "NumericLiteral"
+      );
+    default:
+      return false;
+  }
+};
 
 /** Whether a column that existing rows must fill is NOT NULL without a non-NULL default. */
 export const lacksRequiredDefault = ({ constraints }: ColumnDefinition): boolean => {

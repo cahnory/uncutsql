@@ -501,8 +501,8 @@ would read. It has this shape, in order:
 1. `-- WARNING:` lines, one per plan warning.
 2. For a rebuild, the comment `-- Rebuild: run outside a transaction; …` and `PRAGMA foreign_keys=OFF;`.
    Only these two lines precede `BEGIN`.
-3. One `BEGIN;`, or `BEGIN IMMEDIATE;` when the plan has a drop guard, then the statements, then
-   one `COMMIT;`.
+3. One `BEGIN;`, or `BEGIN IMMEDIATE;` when the plan has a drop guard or a
+   [fill](#draft-layout-adr-0047), then the statements, then one `COMMIT;`.
 4. For a rebuild only, `PRAGMA foreign_keys=ON;` after `COMMIT`. Nothing else appears outside the
    envelope.
 
@@ -515,6 +515,39 @@ DETACH or SAVEPOINT. Its only other body PRAGMA is `foreign_key_check`.
 
 This format is a contract. A change to it is a breaking change of this package and is recorded
 under [Breaking changes](#breaking-changes).
+
+### Draft layout (ADR 0047)
+
+With at least one `migrate` answer, `MigrationPlan.fill` is set and the body is written in phases
+(`src/phases.ts`). Without one, nothing below applies.
+
+| Position      | Content                                                                                                           |
+| ------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `-- Expand`   | Guard table and catalog preflights (on the previous names)                                                        |
+|               | Table renames: kept ones, and `__uncutsql_old_<t>` for a migrated table whose name a new view or index takes      |
+|               | Column renames: `__uncutsql_old_<c>` for a migrated column whose name is reused, then kept renames                |
+|               | New tables, relaxed, and relaxed `ADD COLUMN`s (generated columns after the added columns they read)              |
+|               | New views that read nothing rebuilt or created after the fill, and whose name is free                             |
+| `-- Fill: …`  | One `-- main.t.c still holds the old values.` or `-- table main.t …` line per migrated subject                    |
+| `-- Contract` | Drop guards, trigger, view and index drops, table drops                                                           |
+|               | One rebuild per table that needs one, copying by final name (temporary and removed columns are not in the target) |
+|               | New indexes, the other views, triggers, view checks, foreign-key checks                                           |
+
+A relaxed column drops `NOT NULL`, `CHECK`, `REFERENCES`, `UNIQUE` and `PRIMARY KEY`; a relaxed
+table also drops table constraints, except the primary key of a `WITHOUT ROWID` table. A new table
+is rebuilt only when relaxing changed it; its integer primary key is copied as written, with no
+rowid to preserve. A migrated type change has no cast and no ADR 0042 guard.
+
+`MigrationPlanError` codes of this layout: `UnsupportedColumnAddition` (non-constant default or
+stored generated column), `UnsatisfiableOrder` (a new or renamed table takes the name of a view or
+index dropped after the fill) and `TemporaryNameCollision`.
+
+Limits:
+
+- A column added to an existing table as its `INTEGER PRIMARY KEY` is `UnsupportedRowCopy`: the
+  rebuild cannot both keep rowids and carry the filled values.
+- A rename that static replay refuses (for example, a view naming a result column after the text of
+  an expression on the renamed column) is not detected here: `generate` fails at validation.
 
 ### Model profile
 
@@ -600,6 +633,11 @@ transaction envelope and with `envelope: "none"` inside a caller transaction.
 Changes to the published entry points (`index.ts`, `tokens.ts`, `create-table.ts`,
 `language-service.ts`) made while the grammar is assembled from factories
 ([ADR 0002](../../docs/adr/0002-multi-dialect-grammar-composition.md), Decision 11).
+
+### Draft layout (DMG-11-1-c)
+
+A plan with a `migrate` answer is written in [phases](#draft-layout-adr-0047). `MigrationOperation`
+has `RenameColumn`, `MigrationPlan` has `fill`, and `MigrationDiagnostic` has three more codes.
 
 ### Empty plan (DMG-02-8)
 

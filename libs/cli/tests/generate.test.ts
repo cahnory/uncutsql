@@ -425,11 +425,17 @@ for (const name of ["sqlite", "postgresql"]) {
       assert.equal(existsSync(join(directory, "migrations/000002.up.sql")), false);
       const up = read("migrations/draft.up.sql");
       assert.match(up, /"action":"migrate"/);
-      // The plain conversion: neither a guard nor a fallback.
-      assert.match(
-        up,
-        name === "sqlite" ? /CAST\("age" AS INTEGER\)/ : /ALTER COLUMN "?age"? .*TYPE/i,
-      );
+      // Neither a guard nor a fallback. SQLite lays the draft out around the fill (ADR 0047).
+      if (name === "sqlite") {
+        assert.match(up, /^-- Expand$[^]*RENAME COLUMN "age" TO "__uncutsql_old_age"/m);
+        assert.match(
+          up,
+          /^-- Fill: write the data step here\.\n-- table main\.orders still holds the old values\.\n-- main\.users\.full_name still holds the old values\.\n-- main\.users\.__uncutsql_old_age still holds the old values\.\n-- Contract$/m,
+        );
+        assert.match(read("migrations/draft.down.sql"), /unavailable/);
+      } else {
+        assert.match(up, /ALTER COLUMN "?age"? .*TYPE/i);
+      }
       assert.doesNotMatch(up, /WHERE [^\n]*"age"|RAISE/);
 
       run(["finalize", "migrations"]);

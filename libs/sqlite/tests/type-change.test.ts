@@ -307,7 +307,7 @@ test("fallbacks cannot write generated columns or replace primary key values wit
   }
 });
 
-test("a migrated type change lowers to the plain conversion without a guard", () => {
+test("a migrated type change lowers to neither a conversion nor a guard", () => {
   const pending = review(table("TEXT"), table("INTEGER"));
   const { after, before } = pending;
   const decisions = pending.decisions.map((decision) => ({
@@ -323,6 +323,6 @@ test("a migrated type change lowers to the plain conversion without a guard", ()
       dialect.encodeMigration,
     ),
   );
-  assert.match(sql, /CAST\("v" AS INTEGER\)/);
-  assert.doesNotMatch(sql, /__uncutsql_type_change_guard|type_change_/);
+  assert.match(sql, /RENAME COLUMN "v" TO "__uncutsql_old_v"/);
+  assert.doesNotMatch(sql, /CAST|__uncutsql_type_change_guard|type_change_/);
 });

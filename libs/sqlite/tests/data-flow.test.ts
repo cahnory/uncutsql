@@ -486,3 +486,26 @@ test("an edited rowid assignment is authored", () => {
     assert.equal(classes.filter((item) => item.class === "authored").length, 1, edited);
   }
 });
+
+test("a draft with a migrate answer lowers to renames and rebuild copies", () => {
+  const { own, sql } = generated(
+    "CREATE TABLE t (age TEXT, kept TEXT)",
+    "CREATE TABLE t (age INTEGER, name TEXT); CREATE TABLE n (id INTEGER PRIMARY KEY)",
+    {
+      column: { action: "rename", target: "name" },
+      type_change_failure: { action: "migrate" },
+      type_change_loss: { action: "migrate" },
+    },
+  );
+  const renamed = own.flatMap((flow) =>
+    flow._tag === "StructureFlow"
+      ? flow.steps.flatMap((step) => (step._tag === "ColumnRenamed" ? [step.to] : []))
+      : [],
+  );
+  assert.deepEqual(renamed, ["__uncutsql_old_age", "name"], sql);
+  const copies = data(own).filter((flow) => flow.target?.name.startsWith("__uncutsql_rebuild"));
+  assert.deepEqual(
+    copies.map((flow) => flow.assignments.map((item) => item.column)),
+    [["age", "name"], ["id"]],
+  );
+});

@@ -12,6 +12,7 @@ type NativeAlteration =
       readonly _tag: "ColumnRenamed";
       readonly after: ColumnDefinition;
       readonly before: ColumnDefinition;
+      readonly fields: readonly string[];
     }
   | { readonly _tag: "ColumnAdded"; readonly column: ColumnDefinition; readonly position: number }
   | { readonly _tag: "ColumnRemoved"; readonly column: ColumnDefinition; readonly position: number }
@@ -114,7 +115,12 @@ export const resolveProcedures = (
               new EncodeError({ message: "Rename decision does not match its database context" }),
             );
           }
-          changes.push({ _tag: "ColumnRenamed", after: destination, before: source });
+          changes.push({
+            _tag: "ColumnRenamed",
+            after: destination,
+            before: source,
+            fields: change.fields,
+          });
         } else if (change._tag === "ColumnAdded" || change._tag === "ColumnRemoved") {
           const column = (change._tag === "ColumnAdded" ? target : old).columns[change.position];
           if (!column || column.name !== change.column.name) {
