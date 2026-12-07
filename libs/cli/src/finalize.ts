@@ -1,8 +1,9 @@
 import { Effect } from "effect";
 
 import {
-  checkStructuralLoss,
+  checkDataFlows,
   diffStructures,
+  invertRenameDecisions,
   MigrationDecisionError,
   prepareStatementDecisions,
   resolveMigrationDecisions,
@@ -12,9 +13,13 @@ import type {
   DatabaseSchema,
   DataStatementUse,
   Dialect,
+  EnumAnswer,
+  LossAnswer,
+  MigrationDecision,
   StatementFile,
   StatementRecord,
   StatementRenameAnswer,
+  StatementRisk,
 } from "@uncutsql/core";
 
 import { ApplicationError, describeChanges, loadRange, replayChain, replayFile } from "./chain.ts";
@@ -39,6 +44,11 @@ type ParentState =
       readonly lastMigrationId: number;
       readonly lastMigrationSha256: undefined;
     };
+
+interface ValidatedPair {
+  readonly risks: Record<StatementFile, readonly StatementRisk[]>;
+  readonly target: DatabaseSchema;
+}
 
 export interface MigrationPairText {
   readonly down: string;
@@ -170,10 +180,10 @@ export const parentChain = (directory: string, parent: ParentState) =>
  *    question;
  * 4. unless down is the unavailable record, strict replay of chain, up and down returns to the
  *    parent schema;
- * 5. with `checkLoss`, up and down each pass the interim structural loss check (ADR 0047
- *    Decision 5).
+ * 5. with `checkLoss`, up and down each pass the checks on their net flow (ADR 0048 Decision 7).
  *
- * The replay is seeded with the parent's externals. Returns the replayed target schema.
+ * The replay is seeded with the parent's externals. Returns the replayed target schema and the
+ * risks of each file, which finalize asks about.
  */
 export const validateMigrationPair = <Ast, Plan, E extends Error, R>(
   dialect: Dialect<Ast, Plan, E, R>,
@@ -196,7 +206,7 @@ export const validateMigrationPair = <Ast, Plan, E extends Error, R>(
   }) => void,
   /** `false` for a draft being written, which fails the check by design until it is filled. */
   checkLoss = true,
-): Effect.Effect<DatabaseSchema, ApplicationError, R> =>
+): Effect.Effect<ValidatedPair, ApplicationError, R> =>
   Effect.gen(function* () {
     const metadata = checkMetadata(pair);
     if (metadata !== undefined) {
@@ -295,8 +305,9 @@ export const validateMigrationPair = <Ast, Plan, E extends Error, R>(
         );
       }
     }
+    const risks: Record<StatementFile, readonly StatementRisk[]> = { down: [], up: [] };
     if (!checkLoss) {
-      return target;
+      return { risks, target };
     }
     const flows = yield* collectPairFlows(
       dialect,
@@ -305,10 +316,13 @@ export const validateMigrationPair = <Ast, Plan, E extends Error, R>(
       externals,
     ).pipe(Effect.mapError((error) => new ApplicationError({ message: error.message })));
     const lines = decisionLines(pair);
+    const upAnswers = lineEntries(lines.up);
     const checked = [
       {
-        answers: lineAnswers(lines.up),
+        after: target,
+        answers: upAnswers,
         before: flows?.chain,
+        file: "up" as const,
         flows: flows?.up,
         path: pair.upPath,
         schema: parent.database,
@@ -316,8 +330,14 @@ export const validateMigrationPair = <Ast, Plan, E extends Error, R>(
       ...(downFile
         ? [
             {
-              answers: lineAnswers(lines.down),
+              after: parent.database,
+              // Down's line is not validated, and up's renames hold in reverse (Decision 8).
+              answers: [
+                ...lineEntries(lines.down),
+                ...invertRenameDecisions(upAnswers as unknown as readonly MigrationDecision[]),
+              ],
               before: flows && [...flows.chain, ...flows.up],
+              file: "down" as const,
               flows: flows?.down,
               path: pair.downPath,
               schema: target,
@@ -325,14 +345,16 @@ export const validateMigrationPair = <Ast, Plan, E extends Error, R>(
           ]
         : []),
     ];
-    for (const { before = [], path, ...file } of checked) {
-      const [finding] = checkStructuralLoss({ ...file, before });
-      if (finding) {
-        const at = finding.statement === undefined ? "" : `statement ${finding.statement + 1} `;
-        return yield* fail(`${path}: ${at}${finding.message}`);
+    for (const { before = [], file, path, ...input } of checked) {
+      const found = checkDataFlows({ ...input, before, typeChange: dialect.typeChange });
+      const [refusal] = found.refusals;
+      if (refusal) {
+        const at = refusal.statement === undefined ? "" : `statement ${refusal.statement + 1} `;
+        return yield* fail(`${path}: ${at}${refusal.message}`);
       }
+      risks[file] = found.risks;
     }
-    return target;
+    return { risks, target };
   });
 
 const lineJson = (json: string): unknown => {
@@ -353,24 +375,30 @@ const decisionLines = (pair: MigrationPairText) => {
   };
 };
 
-/**
- * The table and column answers of a decisions line's JSON, as the statement questions (renames) and
- * the structural loss check read them.
- */
-const lineAnswers = (json: string | undefined): StatementRenameAnswer[] => {
+/** The answers of a decisions line's JSON: table and column entries, and enum ones. */
+const lineEntries = (json: string | undefined): (EnumAnswer | LossAnswer)[] => {
   const decisions = (lineJson(json ?? "") as { decisions?: unknown } | undefined)?.decisions;
   return Array.isArray(decisions)
     ? decisions.filter(
-        (item): item is StatementRenameAnswer =>
-          typeof item === "object" && item !== null && "table" in item && "resolution" in item,
+        (item): item is EnumAnswer | LossAnswer =>
+          typeof item === "object" &&
+          item !== null &&
+          ("table" in item || "enum" in item) &&
+          "resolution" in item,
       )
     : [];
 };
 
+/** The table and column answers, as the statement questions read the renames. */
+const lineAnswers = (json: string | undefined) =>
+  lineEntries(json).filter(
+    (item): item is LossAnswer => "table" in item,
+  ) as StatementRenameAnswer[];
+
 /**
  * `validateMigrationPair`, then the finalize questions of up and down (ADR 0046 Decision 4) from
- * the data statements it told: up is read against the parent schema, down against the schema up
- * reaches. `found` lists the data statements of both files.
+ * the data statements it told and the risks it returned: up is read against the parent schema, down
+ * against the schema up reaches. `found` lists the data statements of both files.
  */
 export const validatePairWithQuestions = <Ast, Plan, E extends Error, R>(
   dialect: Dialect<Ast, Plan, E, R>,
@@ -382,7 +410,7 @@ export const validatePairWithQuestions = <Ast, Plan, E extends Error, R>(
 ) =>
   Effect.gen(function* () {
     const found: { path: string; statement: number; use: DataStatementUse }[] = [];
-    const target = yield* validateMigrationPair(
+    const { risks, target } = yield* validateMigrationPair(
       dialect,
       directory,
       parent,
@@ -395,25 +423,33 @@ export const validatePairWithQuestions = <Ast, Plan, E extends Error, R>(
     );
     // An experimental dialect resolves no data statement: finalize refuses its drafts' data
     // statements (ADR 0046 Decision 2.3), and the ones its generator writes are not asked about.
-    const usesOf = (path: string) =>
+    const asked = (file: StatementFile, path: string) =>
       dialect.experimental === true
-        ? []
-        : found.filter((item) => item.path === path).map((item) => item.use);
+        ? { risks: [], uses: [] }
+        : {
+            risks: risks[file],
+            uses: found.filter((item) => item.path === path).map((item) => item.use),
+          };
     const lines = decisionLines(pair);
-    const questions = prepareStatementDecisions([
-      {
-        file: "up",
-        renames: lineAnswers(lines.up),
-        schema: parent.database,
-        uses: usesOf(pair.upPath),
-      },
-      {
-        file: "down",
-        renames: lineAnswers(lines.down),
-        schema: target,
-        uses: usesOf(pair.downPath),
-      },
-    ]);
+    // Throws on a risk at a statement that is not a data statement.
+    const questions = yield* Effect.try({
+      catch: (cause) => new ApplicationError({ message: (cause as Error).message }),
+      try: () =>
+        prepareStatementDecisions([
+          {
+            ...asked("up", pair.upPath),
+            file: "up",
+            renames: lineAnswers(lines.up),
+            schema: parent.database,
+          },
+          {
+            ...asked("down", pair.downPath),
+            file: "down",
+            renames: lineAnswers(lines.down),
+            schema: target,
+          },
+        ]),
+    });
     return { found, questions, target };
   });
 

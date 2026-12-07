@@ -47,8 +47,8 @@ writer lock (`withMigrationDirectoryLock`). Draft names are `draftNames` (`src/m
   type questions do not. An experimental dialect refuses, writing nothing: `data statements
   are not supported yet for <dialect>: answer the question another way`. The interactive prompt prints
   the promise of Decision 1.3 and records `migrate` on both type-change questions of a column,
-  replacing an answer already given to the other one. Finalize does not yet check the fill
-  (Decision 5), so an unedited draft finalizes.
+  replacing an answer already given to the other one. Finalize refuses a draft whose
+  fill carries nothing (step 5 below).
 - `finalizeDraft(dialect, directory, review?)` (`src/draft.ts`, apart from `finalize.ts` to avoid an import cycle with `generate.ts`): both files present, header parent equal to
   the tip (otherwise `reparentDraft`, `finalize.ts`, below), `validatePairWithQuestions`, the
   answers (below), ID `tip + 1`. The lock keeps the parent lock's externals and hashes the bytes as
@@ -138,11 +138,13 @@ failure, which names the file and, for a statement, `path: statement N: message`
 4. Unless down is the unavailable record, strict replay of chain, up and down must return to the
    parent (`diffStructures`).
 5. With `checkLoss` (finalize and the direct path; `false` when `generate` writes a draft), core
-   `checkStructuralLoss` runs on up (parent schema) and, when available, down (replayed target),
-   each with its decisions line
-   ([ADR 0047](../../docs/adr/0047-migrate-answer-and-expand-fill-contract.md) Decision 5). The
-   flows come from `collectPairFlows`, whose `chain` flows tell which columns are generated. The
-   first finding fails as `path: statement N <message>`.
+   `checkDataFlows` ([ADR 0048](../../docs/adr/0048-data-flow-model.md) Decisions 7 and 8) runs on
+   up (parent → replayed target, up's decisions line) and, when available, down (target → parent,
+   down's line plus up's renames inverted). The flows come from `collectPairFlows`; the flows of the
+   earlier files tell which columns are generated. The first refusal fails as
+   `path: statement N <message>`. Each file's risks are returned with the target, and
+   `validatePairWithQuestions` puts them in the statement's question; a risk at a statement that is
+   not a data statement fails. Experimental dialects get no question.
 
 Strict replay is the `strict` mode of `replayChain` / `parseDocuments` (`src/chain.ts`, split from `apply.ts` so `generate` can import it without a cycle): a file
 that does not parse fails with `ApplicationError` naming `file:line`; `verify` keeps the warning.

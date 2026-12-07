@@ -107,16 +107,27 @@ const shared = {
   "cleanup-normalize-values": "7 up + 0 down",
   "cleanup-rename-status-values": "2 up + 2 down",
   "fill-not-null-column": "0 up + 0 down",
-  "mixed-extract-table": "0 up + 0 down",
   "mixed-purge-before-index": "5 up + 0 down",
   "seed-existing-table": "0 up + 1 down",
   "seed-new-lookup-table": "0 up + 0 down",
-  "seed-on-conflict-ignore": "0 up + 1 down",
+  "seed-on-conflict-ignore": "2 up + 1 down",
   "seed-on-conflict-update": "1 up + 2 down",
 };
 const expected = {
-  postgresql: { ...shared, "cleanup-rebuild-derived-table": "1 up + 0 down" },
-  sqlite: shared,
+  postgresql: {
+    ...shared,
+    "cleanup-rebuild-derived-table": "2 up + 0 down",
+    "mixed-extract-table": "1 up + 0 down",
+  },
+  // The cases that rebuild a table by hand also ask about each copy.
+  sqlite: {
+    ...shared,
+    "backfill-conditional": "3 up + 1 down",
+    "backfill-from-columns": "0 up + 1 down",
+    "backfill-update-from": "0 up + 1 down",
+    "fill-not-null-column": "1 up + 1 down",
+    "mixed-extract-table": "2 up + 1 down",
+  },
 };
 
 // ADR 0046 Decision 4.7: the cap is a corpus exit criterion, up and down together.

@@ -64,10 +64,9 @@ for (const name of ["sqlite", "postgresql"] as const) {
       };
       const parent = await Effect.runPromise(readBaseline(empty, dialect) as Effect.Effect<never>);
       const validate = (pair: MigrationPairText, expected?: DatabaseSchema) =>
-        validateMigrationPair(dialect, empty, parent, pair, expected) as unknown as Effect.Effect<
-          DatabaseSchema,
-          Error
-        >;
+        validateMigrationPair(dialect, empty, parent, pair, expected).pipe(
+          Effect.map(({ target }) => target),
+        ) as unknown as Effect.Effect<DatabaseSchema, Error>;
       // The generator's header digest is the schema files' schema; finalize's is the replay's.
       const target = await Effect.runPromise(validate(generatedPair, after));
       const good: MigrationPairText = {
@@ -457,6 +456,8 @@ const withMigrateDraft = (
     readonly succeed: (...args: string[]) => void;
     readonly write: (file: string, value: string) => void;
   }) => void,
+  /** Without `migrate`, the change asks no question and is drafted with `--draft`. */
+  { migrate = true, name = "postgresql" }: { migrate?: boolean; name?: string } = {},
 ) => {
   const cwd = mkdtempSync(join(tmpdir(), "uncutsql-draft-migrate-"));
   try {
@@ -471,18 +472,23 @@ const withMigrateDraft = (
     };
     write(
       "uncutsql.config.json",
-      JSON.stringify({ dialect: postgresqlDialect, schema: "schema.sql" }),
+      JSON.stringify({
+        dialect: name === "sqlite" ? sqliteDialect : postgresqlDialect,
+        schema: "schema.sql",
+      }),
     );
     write("schema.sql", before);
     succeed("generate");
     write("schema.sql", after);
-    succeed("generate", "--write-decisions", "choices.json");
-    const document = JSON.parse(read("choices.json"));
-    for (const item of document.decisions) {
-      item.resolution = { action: "migrate" };
+    if (migrate) {
+      succeed("generate", "--write-decisions", "choices.json");
+      const document = JSON.parse(read("choices.json"));
+      for (const item of document.decisions) {
+        item.resolution = { action: "migrate" };
+      }
+      write("choices.json", JSON.stringify(document));
     }
-    write("choices.json", JSON.stringify(document));
-    const generated = cmd("generate", "--decisions", "choices.json");
+    const generated = cmd("generate", ...(migrate ? ["--decisions", "choices.json"] : ["--draft"]));
     assert.equal(generated.status, 0, generated.stderr);
     const draft = read("migrations/draft.up.sql");
     const fill = (statements: string) =>
@@ -532,7 +538,7 @@ for (const item of [
         assert.equal(unfilled.status, 1, unfilled.stdout);
         assert.ok(
           unfilled.stderr.includes(
-            `drops public.t.${item.column} (${item.answered}), but no earlier statement assigns a value read from it`,
+            `drops public.t.${item.column} (${item.answered}), but no surviving column's content reads it`,
           ),
           unfilled.stderr,
         );
@@ -567,6 +573,98 @@ test("postgresql: finalize refuses a backfill of a label that ADD VALUE adds", (
     },
   );
 });
+
+// ADR 0048 Decision 7: the checks on the net flow, whose risks are finalize questions.
+for (const name of ["sqlite", "postgresql"] as const) {
+  const namespace = name === "sqlite" ? "main" : "public";
+  const tables =
+    "CREATE TABLE a (id integer, label text); CREATE TABLE b (id integer, label text);";
+  /** The up questions that `finalize --write-decisions` lists, without their statement text. */
+  const asked = (succeed: (...args: string[]) => void, read: (file: string) => string) => {
+    succeed("finalize", "--write-decisions");
+    const { decisions } = JSON.parse(read("migrations/draft.decisions.json")) as {
+      decisions: { file: string; question: string }[];
+    };
+    return decisions.map(({ file, question }) => {
+      assert.equal(file, "up");
+      return question.replace(/^statement \d+ of draft\.up\.sql \(`[^`]*`\) /, "");
+    });
+  };
+
+  test(`${name}: finalize refuses a fill into a column the draft drops later`, () => {
+    withMigrateDraft(
+      "CREATE TABLE t (id integer, a text, c text);",
+      "CREATE TABLE t (id integer, b text);",
+      ({ cmd, fill }) => {
+        // `c` is carried into `b`; `a` only into `c`, after `b` has read it.
+        fill("UPDATE t SET b = c;\nUPDATE t SET c = a;");
+        const refused = cmd("finalize");
+        assert.equal(refused.status, 1, refused.stdout);
+        assert.match(
+          refused.stderr,
+          /draft\.up\.sql: statement \d+ drops .*no surviving column's content reads (it|main\.t\.a)/,
+        );
+      },
+      { name },
+    );
+  });
+
+  test(`${name}: finalize asks about the rows an authored copy filters out`, () => {
+    if (name === "sqlite") {
+      withMigrateDraft(
+        "CREATE TABLE t (id integer, label text);",
+        "CREATE TABLE t (id integer, label text NOT NULL);",
+        ({ draft, read, succeed, write }) => {
+          const filtered = draft.replace(
+            /^(INSERT OR ROLLBACK INTO "main"\."__uncutsql_rebuild\w*".* FROM "main"\."t");$/m,
+            `$1 WHERE "label" IS NOT NULL;`,
+          );
+          assert.notEqual(filtered, draft, draft);
+          write("migrations/draft.up.sql", filtered);
+          const questions = asked(succeed, read);
+          assert.equal(questions.length, 1, questions.join("\n"));
+          assert.match(questions[0]!, /copies only the rows of `main\.t` matching its condition$/);
+        },
+        { migrate: false, name },
+      );
+      return;
+    }
+    withMigrateDraft(
+      tables,
+      tables,
+      ({ draft, read, succeed, write }) => {
+        write(
+          "migrations/draft.up.sql",
+          draft.replace(
+            "COMMIT;",
+            "INSERT INTO b (id, label) SELECT id, label FROM a WHERE id > 0;\nCOMMIT;",
+          ),
+        );
+        assert.deepEqual(asked(succeed, read), [
+          "copies only the rows of `public.a` matching its condition",
+        ]);
+      },
+      { migrate: false, name },
+    );
+  });
+
+  test(`${name}: finalize asks one question about an update of a kept column`, () => {
+    withMigrateDraft(
+      tables,
+      tables,
+      ({ draft, read, succeed, write }) => {
+        write(
+          "migrations/draft.up.sql",
+          draft.replace("COMMIT;", "UPDATE a SET label = lower(label);\nCOMMIT;"),
+        );
+        assert.deepEqual(asked(succeed, read), [
+          `overwrites \`${namespace}.a.label\` on every row; it also changes \`${namespace}.a.label\`, which the schema change keeps as \`${namespace}.a.label\``,
+        ]);
+      },
+      { migrate: false, name },
+    );
+  });
+}
 
 // ADR 0046 Decision 2.3: finalize refuses a draft holding a data statement in an experimental
 // dialect. The draft is generated, then an authored INSERT is appended to draft.up.sql.

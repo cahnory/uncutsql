@@ -430,14 +430,20 @@ lose values, needs one of:
 
 - an answer on the file's `-- uncutsql-decisions` line (drop, accept, guard or rename);
 - an earlier guard in the file, such as those `generate` writes;
-- an earlier statement that writes a value read from the old data (`UPDATE … SET`,
-  `INSERT … SELECT`, `INSERT … VALUES`). Reading it only in a `WHERE` does not count.
+- earlier statements that carry the old data into a column or row that is still there at the end of
+  the file (`UPDATE … SET`, `INSERT … SELECT`). Writing it only into a column that the file drops
+  later, or reading it only in a `WHERE`, does not count.
 
 Generated columns need none of these. Otherwise `finalize` names the statement, for example
-`draft.up.sql: statement 4 drops public.users.full_name (answered migrate), but no earlier statement
-assigns a value read from it: write the fill, or answer drop`. A draft written for a `migrate`
-answer is therefore refused until you fill it. This only checks that the data is read, not that
+`draft.up.sql: statement 4 drops public.users.full_name (answered migrate), but no surviving
+column's content reads it: write the fill, or answer drop`. A draft written for a `migrate`
+answer is therefore refused until you fill it. This only checks that the data is carried, not that
 nothing is lost.
+
+A column that the schema change keeps must also end up with its own values (or their conversion to
+the new type). A data statement that changes them gets a
+[question](#questions-about-data-statements); a structure statement that does, such as
+`ALTER COLUMN … TYPE … USING` with another expression, is refused.
 
 To change an up answer, `discard` the draft and generate again. A down file that you write has no
 decisions line: to accept a loss there, add one as its first line (leave out `column` for a table;
@@ -452,7 +458,17 @@ SQLite names the table `{"catalog":"main","name":"users"}`):
 `finalize` asks before a statement of either file destroys data: every `DELETE` and `TRUNCATE`,
 and every `UPDATE`, `ON CONFLICT DO UPDATE` or `INSERT OR REPLACE` that overwrites values. The first
 write to a column that the migration creates is not asked about, and neither is a plain `INSERT`.
-The only answer is to accept; otherwise edit the draft.
+
+It also asks about:
+
+- a statement that changes the content of a column that the schema change keeps;
+- an `INSERT … SELECT` that copies only some rows (a `WHERE`), may copy a row more than once (a
+  join), or selects rows in a way UncutSQL does not model (`DISTINCT`, `GROUP BY`, `ON CONFLICT`).
+
+UncutSQL asks when it cannot prove that values are unchanged. This includes any `INSERT` with
+`ON CONFLICT` into a table that has rows and, in SQLite, the copy of a table rebuild that you write
+yourself. A statement has one question, listing everything it does. The only answer is to accept;
+otherwise edit the draft.
 
 Answer with `finalize --interactive`, or with the decision file `draft.decisions.json`, kept beside
 the draft:

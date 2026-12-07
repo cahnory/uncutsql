@@ -228,7 +228,7 @@ test("sqlite: an unfilled NOT NULL column aborts apply and rolls back", withSqli
       assert.equal(refused.status, 1, refused.stdout);
       assert.match(
         refused.stderr,
-        /statement \d+ drops table main\.items \(no answer\), but no earlier statement assigns a value read from main\.items\.price/,
+        /statement \d+ drops table main\.items \(no answer\), but no surviving column's content reads main\.items\.price/,
       );
     }
     // Carries `price`, but not into every row.

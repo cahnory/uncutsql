@@ -313,7 +313,7 @@ export const generateMigration = <Ast, Plan, E extends Error, R, E2 = never, R2 
           baseline,
           { down: rendered.down, downPath, up: rendered.up, upPath },
           after,
-          // A draft fails the structural loss check until it is filled.
+          // A draft fails the data flow checks until it is filled.
           !drafting,
         ).pipe(
           Effect.mapError(

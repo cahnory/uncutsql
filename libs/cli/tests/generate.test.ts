@@ -440,11 +440,11 @@ for (const name of ["sqlite", "postgresql"]) {
       assert.match(read("migrations/draft.down.sql"), /unavailable/);
       assert.doesNotMatch(up, /WHERE [^\n]*"age"|RAISE/);
 
-      // The structural loss check (ADR 0047 Decision 5) refuses the draft until it is filled.
+      // The carried check (ADR 0048 Decision 7) refuses the draft until it is filled.
       const unfilled = run(["finalize", "migrations"], undefined, 1);
       assert.match(
         unfilled.stderr,
-        /draft\.up\.sql: statement \d+ drops table (public|main)\.orders \(answered migrate\), but no earlier statement assigns a value read from/,
+        /draft\.up\.sql: statement \d+ drops table (public|main)\.orders \(answered migrate\), but no surviving column's content reads/,
       );
       const filled = up.replace(
         /^-- Contract$/m,
@@ -453,8 +453,18 @@ SELECT o.id, CAST(u.full_name AS integer) + u.__uncutsql_old_age FROM orders AS 
 -- Contract`,
       );
       put("migrations/draft.up.sql", filled);
+      // The fill joins two tables, which the row-loss check asks about (ADR 0048 Decision 7).
+      run(["finalize", "migrations", "--write-decisions"]);
+      const answers = read("migrations/draft.decisions.json");
+      assert.match(answers, /may copy a row of .* more than once/);
+      put(
+        "migrations/draft.decisions.json",
+        answers.replaceAll('{"action":"pending"}', '{"action":"accept"}'),
+      );
       run(["finalize", "migrations"]);
-      assert.equal(read("migrations/000002.up.sql"), filled);
+      // Finalize records the answer on up's decisions line.
+      const statements = (up: string) => up.split("\n").toSpliced(1, 1);
+      assert.deepEqual(statements(read("migrations/000002.up.sql")), statements(filled));
     });
   });
 

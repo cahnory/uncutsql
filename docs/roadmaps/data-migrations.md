@@ -227,7 +227,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] `{ "action": "migrate" }` on the drop questions (tables, columns) and the type-change questions (one answer covers loss and failure, and suppresses ADR 0042's guards for that column) in `libs/core/src/decisions.ts`, the prompt, the decision file schema and the decisions line ([ADR 0047 Decision 1](../adr/0047-migrate-answer-and-expand-fill-contract.md#decision-1--three-answers)).
 - [x] At least one `migrate` makes `generate` write a draft and name what to fill. Done (DMG-09-2, DMG-09-3).
 - [x] Interim structural loss check in finalize: every destructive structural statement matches an answer or its old data is read in an assignment before it is destroyed ([ADR 0047 Decision 5](../adr/0047-migrate-answer-and-expand-fill-contract.md#decision-5--interim-structural-loss-check)), in up and down.
-- [x] Generated columns decided 2026-12-07 (option A2, ADR 0047 Decision 5, ADR 0048 Decision 2); implementation DMG-09-6 to DMG-09-8. Flow lowering and the check are done (DMG-09-6, DMG-09-7: [check](../../libs/core/DEVELOPMENT.md#interim-structural-loss-check)); the question wording of DMG-09-8 is information only. Drop-column questions name the generated columns that read the column (DMG-09-8).
+- [x] Generated columns decided 2026-12-07 (option A2, ADR 0047 Decision 5, ADR 0048 Decision 2); implementation DMG-09-6 to DMG-09-8. Flow lowering and the check are done (DMG-09-6, DMG-09-7: [check](../../libs/core/DEVELOPMENT.md#checks-on-the-net-flow)); the question wording of DMG-09-8 is information only. Drop-column questions name the generated columns that read the column (DMG-09-8).
 
 **Decisions:** recorded 2026-12-07 in ADR 0047 Decisions 1 and 5 (answer shape, carrying to the dialect, generate, implementation of the interim check on the data flows of DMG-13); generated columns (A2) and their vocabulary, 2026-12-07 (DMG-09-5).
 
@@ -307,8 +307,8 @@ Decision (DMG-11-1-b-a): RENAME COLUMN parses in SQLite schema files and migrati
 
 ### DMG-14 — Composition, correspondence and migrate-carried
 
-- [ ] Net flow by composition ([ADR 0048 Decision 4](../adr/0048-data-flow-model.md#decision-4--composition)), the full correspondence (Decision 5), and down over the post-up schema (Decision 8).
-- [ ] Correspondence, migrate-carried and row-loss checks replace the interim structural loss check of ADR 0047 Decision 5.
+- [x] Net flow by composition ([ADR 0048 Decision 4](../adr/0048-data-flow-model.md#decision-4--composition)), the full correspondence (Decision 5), and down over the post-up schema (Decision 8). Done (DMG-14-2 to DMG-14-4): [net flow](../../libs/core/DEVELOPMENT.md#net-flow).
+- [x] Correspondence, migrate-carried and row-loss checks replace the interim structural loss check of ADR 0047 Decision 5. Done (DMG-14-3, DMG-14-4): [checks](../../libs/core/DEVELOPMENT.md#checks-on-the-net-flow).
 - [ ] `adopt --confirm-data` lists only migrations with authored flows.
 
 **Decisions:** net flow, full correspondence, checks on the net flow, down answers and adopt counting recorded 2026-12-07 in ADR 0048 Decisions 4, 5 and 7, ADR 0046 Decision 7 and ADR 0047 Decision 5 (DMG-14-1).

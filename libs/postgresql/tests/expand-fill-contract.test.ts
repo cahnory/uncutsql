@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { Effect, Result } from "effect";
 
 import {
-  checkStructuralLoss,
+  checkDataFlows,
   diffStructures,
   planDatabaseMigration,
   SchemaDiffError,
@@ -33,24 +33,33 @@ const replay = (text: string) => Effect.flatMap(dialect.parse(text), dialect.toD
 const filled = (draft: string, fill: string) =>
   draft.replace("-- Contract", `${fill}\n-- Contract`);
 
-/** What finalize's structural loss check (ADR 0047 Decision 5) refuses in `up`. */
+/** What finalize's checks on the net flow (ADR 0048 Decision 7) refuse in `up`. */
 const losses = ({ before, resolutions }: ExpandCase, up: string) => {
   const parts = [before, up].map((text) => Effect.runSync(dialect.parse(text)));
   const flows = Effect.runSync(dialect.toDataFlow!(dialect.combineSchemas!(parts)));
-  return checkStructuralLoss({
+  const schema = modelOf(before);
+  return checkDataFlows({
+    after: Effect.runSync(replay(`${before}\n${up}`)),
     answers: Object.entries(resolutions).map(([key, resolution]) => {
-      const [schema, name, column] = key.replace(/^type_change_\w+:/, "").split(".");
-      // Enum answers name no table: the check follows the columns of the type.
-      return {
-        ...(column === undefined ? {} : { column }),
-        resolution: resolution!,
-        table: { name: name!, schema: schema! },
-      };
+      const [namespace, name, part] = key.replace(/^type_change_\w+:/, "").split(".");
+      const object = { name: name!, schema: namespace! };
+      return schema.enums?.some((item) => item.identity.name === name)
+        ? {
+            enum: object,
+            resolution: resolution!,
+            ...(part === undefined ? {} : { value: part }),
+          }
+        : {
+            ...(part === undefined ? {} : { column: part }),
+            resolution: resolution!,
+            table: object,
+          };
     }),
     before: flows.filter((flow) => flow.document === 0),
     flows: flows.filter((flow) => flow.document === 1),
-    schema: modelOf(before),
-  });
+    schema,
+    typeChange: dialect.typeChange,
+  }).refusals;
 };
 
 const refusals = (item: Omit<ExpandCase, "fill" | "name" | "seed">) => {

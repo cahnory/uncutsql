@@ -59,11 +59,13 @@ An answer is keyed by **(file, hash of the statement's canonical print, occurren
 7. **Question budget (exit criterion).** Answer fatigue is the main usability risk: habitual "yes" defeats "no guessing". The milestone that introduces these questions measures how many finalize asks on a corpus of realistic data migrations (seeds, backfills, cleanups, fills, in both dialects; the PostgreSQL adoption corpus is mostly DDL, so the corpus is assembled if needed), sets a cap per migration from that first measurement, and is not done while the corpus exceeds it.
 
    **Measurement (2026-12-07).** Questions per migration, up and down together, on [the corpus](../../libs/cli/tests/fixtures/data-corpus), as asserted by `libs/cli/tests/data-corpus.test.ts`.
-   - SQLite, 13 cases: median 1, max 7. PostgreSQL, 14 cases: median 1, max 7.
+   - SQLite, 13 cases: median 3, max 7. PostgreSQL, 14 cases: median 2, max 7. Re-measured with the checks on the net flow ([ADR 0048 Decision 7](0048-data-flow-model.md#decision-7--the-checks-it-enables)).
    - `cleanup-normalize-values`, 7 in both: seven `UPDATE`s of parent columns (trim, lowercase, empty to `NULL`, recode), one question each.
    - `mixed-purge-before-index`, 5 in both: three `DELETE`s and two `UPDATE`s of a parent column.
    - `cleanup-rename-status-values`, 4 in both: two recoding `UPDATE`s in up and their two reverses in down.
-   - `backfill-conditional` (3: every fill of a new column after the first, each guarded by `IS NULL`) and `seed-on-conflict-update` (3: the upsert, then a `DELETE` and an `UPDATE` in down) come next. Seeds into new tables, single backfills, `UPDATE … FROM`, `NOT NULL` fills and the table extraction ask nothing.
+   - `backfill-conditional` (3 in PostgreSQL, 4 in SQLite: every fill of a new column after the first, each guarded by `IS NULL`), `seed-on-conflict-update` (3: the upsert, then a `DELETE` and an `UPDATE` in down) and `seed-on-conflict-ignore` (3: two inserts with a conflict clause, which are unmodeled, and a `DELETE` in down) come next.
+   - A SQLite table rebuild written by hand asks one question per copy: its values are not recognized as unchanged. This adds one to `backfill-conditional`, `backfill-from-columns` and `backfill-update-from`, two to `fill-not-null-column` and, with the row-loss question below, three to `mixed-extract-table`.
+   - `mixed-extract-table` (`SELECT DISTINCT`) and `cleanup-rebuild-derived-table` (a grouped copy) ask about the rows copied. Seeds into new tables ask nothing, as do PostgreSQL single backfills, `UPDATE … FROM` and `NOT NULL` fills.
    - Cap (decided 2026-12-07): 7 questions per migration, up and down together.
    - The cap is an exit criterion of the test corpus, not finalize behavior: finalize has no threshold, warning or grouping of questions for users.
 

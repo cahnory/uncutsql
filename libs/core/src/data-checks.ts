@@ -1,7 +1,7 @@
 /**
  * The checks on a file's net flow (ADR 0048 Decision 7): removed data is carried, kept columns hold
  * their expected source (Decision 5) and authored copies keep the rows. Reads only data flows,
- * never SQL text. The answer helpers are shared with the interim check (`structural-loss.ts`).
+ * never SQL text.
  */
 import {
   classifyFlows,
@@ -83,17 +83,17 @@ export interface DataChecks {
   readonly risks: readonly StatementRisk[];
 }
 
-export const label = (table: TableIdentity, column?: string) =>
+const label = (table: TableIdentity, column?: string) =>
   [table.catalog, table.schema, table.name, column].filter((part) => part !== undefined).join(".");
 
-export const columnKey = (table: DatabaseTable, column: DatabaseColumn) =>
+const columnKey = (table: DatabaseTable, column: DatabaseColumn) =>
   JSON.stringify([tableKey(table.identity), column.key]);
 
 const namesColumn = (answer: LossAnswer, column: DatabaseColumn) =>
   answer.column === column.key || answer.column === column.name;
 
 /** The answers about a starting table (no `column`) or one of its columns. */
-export const answersFor = (
+const answersFor = (
   answers: readonly LossAnswer[],
   table: DatabaseTable,
   column?: DatabaseColumn,
@@ -123,7 +123,7 @@ const acceptedActions: ReadonlySet<string> = new Set([
   "rename",
 ]);
 
-export const accepts = ({ resolution }: LossAnswer) =>
+const accepts = ({ resolution }: LossAnswer) =>
   resolution.action === undefined
     ? resolution.fallback !== undefined
     : acceptedActions.has(resolution.action);
@@ -131,14 +131,14 @@ export const accepts = ({ resolution }: LossAnswer) =>
 const isMigrate = (answer: { readonly resolution: { readonly action?: string } }) =>
   answer.resolution.action === "migrate";
 
-export const answerText = (answers: readonly LossAnswer[]) =>
+const answerText = (answers: readonly LossAnswer[]) =>
   answers.some(isMigrate) ? "answered migrate" : "no answer";
 
 /** The table and column answers; enum entries name no table. */
-export const tableAnswers = (answers: DataChecksInput["answers"]) =>
+const tableAnswers = (answers: DataChecksInput["answers"]) =>
   answers.filter((answer): answer is LossAnswer => "table" in answer);
 
-export const uncheckedMigrations = (answers: DataChecksInput["answers"]) =>
+const uncheckedMigrations = (answers: DataChecksInput["answers"]) =>
   answers.filter(isMigrate).map((answer): DiffDiagnostic => {
     const table = "enum" in answer ? answer.enum : answer.table;
     const column = "enum" in answer ? undefined : answer.column;
@@ -154,7 +154,7 @@ export const uncheckedMigrations = (answers: DataChecksInput["answers"]) =>
   });
 
 /** What names refer to after the steps in `earlier`, which the caller grows while it walks. */
-export const startingNames = (
+const startingNames = (
   schema: DatabaseSchema,
   before: readonly StatementFlow[],
   earlier: readonly StructureStep[],
@@ -184,7 +184,7 @@ export const startingNames = (
 };
 
 /** A conversion after which the column still holds its own values. */
-export const keepsValues = (step: Extract<StructureStep, { _tag: "ColumnConverted" }>) =>
+const keepsValues = (step: Extract<StructureStep, { _tag: "ColumnConverted" }>) =>
   step.classification === "lossless" ||
   // Only the collation changes.
   (step.value._tag === "Column" && step.value.column === step.column);

@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { Effect } from "effect";
 
 import {
-  checkStructuralLoss,
+  checkDataFlows,
   planDatabaseMigration,
   prepareMigrationDecisions,
   resolveMigrationDecisions,
@@ -46,17 +46,20 @@ const lowered = (before: string, after: string) =>
 const script = (before: string, after: string): string =>
   Effect.runSync(Effect.flatMap(lowered(before, after), dialect.encodeMigration));
 
-/** What finalize's structural loss check (ADR 0047 Decision 5) refuses in `up`. */
+/** What finalize's checks on the net flow (ADR 0048 Decision 7) refuse in `up`. */
 const losses = (before: string, up: string) =>
   Effect.runSync(
     Effect.gen(function* () {
       const parts = [yield* dialect.parse(before), yield* dialect.parse(up)];
-      const flows = yield* dialect.toDataFlow!(dialect.combineSchemas!(parts));
-      return checkStructuralLoss({
+      const combined = dialect.combineSchemas!(parts);
+      const flows = yield* dialect.toDataFlow!(combined);
+      return checkDataFlows({
+        after: yield* dialect.toDatabaseSchema(combined),
         answers: [],
         flows: flows.filter((flow) => flow.document === 1),
         schema: yield* dialect.toDatabaseSchema(parts[0]!),
-      });
+        typeChange: dialect.typeChange,
+      }).refusals;
     }),
   );
 
