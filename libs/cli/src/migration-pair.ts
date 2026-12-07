@@ -8,6 +8,13 @@ import type { SchemaLock } from "./lock.ts";
 
 const isMigrationId = (id: number) => Number.isSafeInteger(id) && id > 0;
 
+/** Fixed names of a draft in the migrations directory (ADR 0045 Decision 3). */
+export const draftNames = {
+  decisions: "draft.decisions.json",
+  down: "draft.down.sql",
+  up: "draft.up.sql",
+} as const;
+
 export function pairNames(id: number) {
   if (!isMigrationId(id)) {
     throw new RangeError(`Invalid migration ID: ${id}`);
@@ -135,7 +142,11 @@ export function unavailableDown(reason: string): string {
   return `${unavailablePrefix}${line}\n`;
 }
 
-export function parseDown(text: string): { sql: string } | { reason: string; text: string } {
+const decisionsPrefix = "-- uncutsql-decisions: ";
+
+export function parseDown(
+  text: string,
+): { decisions?: string; sql: string } | { reason: string; text: string } {
   if (text.startsWith(unavailablePrefix)) {
     const reason = text.slice(unavailablePrefix.length, -1);
     if (!text.endsWith("\n") || !reason.trim() || /[\r\n]/.test(reason)) {
@@ -145,6 +156,18 @@ export function parseDown(text: string): { sql: string } | { reason: string; tex
   }
   if (!text.trim()) {
     throw new Error("Blank down file");
+  }
+  if (text.startsWith(decisionsPrefix)) {
+    // The first line holds the decisions as one JSON line; the whole text stays executable SQL.
+    const end = text.indexOf("\n");
+    const decisions = end === -1 ? "" : text.slice(decisionsPrefix.length, end);
+    if (!decisions.trim() || decisions.includes("\r")) {
+      throw new Error("Malformed down decisions line");
+    }
+    if (text.slice(end + 1).startsWith(unavailablePrefix)) {
+      throw new Error("Malformed down file: an unavailable record cannot follow a decisions line");
+    }
+    return { decisions, sql: text };
   }
   return { sql: text };
 }

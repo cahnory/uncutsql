@@ -481,6 +481,9 @@ Each migration has a numbered `.up.sql` and `.down.sql` file. Compacted pairs us
 `baseline-` prefix. The up file begins with `-- uncutsql-chain v1 <parent> <schema-sha256>`,
 followed by the optional `-- uncutsql-decisions: <JSON>` line and the encoded up SQL.
 The down file contains the dialect's exact output or one `-- uncutsql-down unavailable: <reason>` line ending in LF.
+A down may instead start with one `-- uncutsql-decisions: <JSON>` line, which `parseDown` returns as `decisions`; the whole text stays the executed SQL. An unavailable record never has one.
+
+Drafts use the fixed names `draft.up.sql`, `draft.down.sql` and `draft.decisions.json` (`draftNames` in `src/migration-pair.ts`). Listing ignores them, so they never take a migration ID.
 
 Lock format 3 records the core pair digest in `lastMigrationSha256`. The same digest links the
 next up header and the database history. A baseline records its own pair digest in `baseline.sha256`

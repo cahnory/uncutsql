@@ -41,28 +41,28 @@ Terms:
 
 ## Milestones
 
-| ID     | Owner                      | Depends on             | Deliverable                                       | Relative effort | Status   |
-| ------ | -------------------------- | ---------------------- | ------------------------------------------------- | --------------- | -------- |
-| DMG-01 | Docs                       | —                      | ADRs 0045–0050 accepted                           | Low             | ✅ Done  |
-| DMG-02 | Core / CLI                 | DMG-01                 | Drafts, `finalize`, `discard`, `--ignore-draft`   | Medium–high     | ⬜ To do |
-| DMG-03 | SQLite / PostgreSQL        | DMG-01                 | Data statement parsing, resolution and allowlists | High            | ⬜ To do |
-| DMG-04 | CLI                        | DMG-02, DMG-03         | Disjoint-tables path for rebase and stale drafts  | Medium          | ⬜ To do |
-| DMG-05 | Core / CLI / dialects      | DMG-02, DMG-03         | Statement keys and author-loss questions          | High            | ⬜ To do |
-| DMG-06 | CLI / VS Code              | DMG-02                 | Down analysis                                     | Medium          | ⬜ To do |
-| DMG-07 | Drivers / CLI              | DMG-03                 | Data in `compact` and `adopt`                     | Medium          | ⬜ To do |
-| DMG-08 | All                        | DMG-04 … DMG-07        | Phase A documentation and release                 | Low             | ⬜ To do |
-| DMG-09 | Core / CLI                 | DMG-05                 | "Migrate" answer and structural loss check        | Medium          | ⬜ To do |
-| DMG-10 | PostgreSQL                 | DMG-09                 | PostgreSQL expand, fill, contract                 | High            | ⬜ To do |
-| DMG-11 | SQLite                     | DMG-09                 | SQLite expand, fill, contract                     | Medium–high     | ⬜ To do |
-| DMG-12 | All                        | DMG-08, DMG-10, DMG-11 | Phase B documentation and release                 | Low             | ⬜ To do |
-| DMG-13 | Core / SQLite / PostgreSQL | DMG-05                 | Data flow vocabulary and classification           | High            | ⬜ To do |
-| DMG-14 | Core                       | DMG-13, DMG-09         | Composition, correspondence and migrate-carried   | High            | ⬜ To do |
-| DMG-15 | Core / SQLite / PostgreSQL | DMG-14                 | Same-row fills and the overwrite check            | Medium–high     | ⬜ To do |
-| DMG-16 | Core / SQLite / PostgreSQL | DMG-14                 | Value domains and fit guards                      | High            | ⬜ To do |
-| DMG-17 | Core / CLI                 | DMG-14                 | Cost preview                                      | Medium          | ⬜ To do |
-| DMG-18 | Core / SQLite / PostgreSQL | DMG-13                 | Trigger and foreign-key side writes               | Medium          | ⬜ To do |
-| DMG-19 | CLI / Core                 | DMG-15, DMG-16, DMG-18 | Rebase of data migrations                         | High            | ⬜ To do |
-| DMG-20 | All                        | DMG-12, DMG-17, DMG-19 | Phase C documentation and release                 | Low             | ⬜ To do |
+| ID     | Owner                      | Depends on             | Deliverable                                       | Relative effort | Status         |
+| ------ | -------------------------- | ---------------------- | ------------------------------------------------- | --------------- | -------------- |
+| DMG-01 | Docs                       | —                      | ADRs 0045–0050 accepted                           | Low             | ✅ Done        |
+| DMG-02 | Core / CLI                 | DMG-01                 | Drafts, `finalize`, `discard`, `--ignore-draft`   | Medium–high     | 🟨 In progress |
+| DMG-03 | SQLite / PostgreSQL        | DMG-01                 | Data statement parsing, resolution and allowlists | High            | ⬜ To do       |
+| DMG-04 | CLI                        | DMG-02, DMG-03         | Disjoint-tables path for rebase and stale drafts  | Medium          | ⬜ To do       |
+| DMG-05 | Core / CLI / dialects      | DMG-02, DMG-03         | Statement keys and author-loss questions          | High            | ⬜ To do       |
+| DMG-06 | CLI / VS Code              | DMG-02                 | Down analysis                                     | Medium          | ⬜ To do       |
+| DMG-07 | Drivers / CLI              | DMG-03                 | Data in `compact` and `adopt`                     | Medium          | ⬜ To do       |
+| DMG-08 | All                        | DMG-04 … DMG-07        | Phase A documentation and release                 | Low             | ⬜ To do       |
+| DMG-09 | Core / CLI                 | DMG-05                 | "Migrate" answer and structural loss check        | Medium          | ⬜ To do       |
+| DMG-10 | PostgreSQL                 | DMG-09                 | PostgreSQL expand, fill, contract                 | High            | ⬜ To do       |
+| DMG-11 | SQLite                     | DMG-09                 | SQLite expand, fill, contract                     | Medium–high     | ⬜ To do       |
+| DMG-12 | All                        | DMG-08, DMG-10, DMG-11 | Phase B documentation and release                 | Low             | ⬜ To do       |
+| DMG-13 | Core / SQLite / PostgreSQL | DMG-05                 | Data flow vocabulary and classification           | High            | ⬜ To do       |
+| DMG-14 | Core                       | DMG-13, DMG-09         | Composition, correspondence and migrate-carried   | High            | ⬜ To do       |
+| DMG-15 | Core / SQLite / PostgreSQL | DMG-14                 | Same-row fills and the overwrite check            | Medium–high     | ⬜ To do       |
+| DMG-16 | Core / SQLite / PostgreSQL | DMG-14                 | Value domains and fit guards                      | High            | ⬜ To do       |
+| DMG-17 | Core / CLI                 | DMG-14                 | Cost preview                                      | Medium          | ⬜ To do       |
+| DMG-18 | Core / SQLite / PostgreSQL | DMG-13                 | Trigger and foreign-key side writes               | Medium          | ⬜ To do       |
+| DMG-19 | CLI / Core                 | DMG-15, DMG-16, DMG-18 | Rebase of data migrations                         | High            | ⬜ To do       |
+| DMG-20 | All                        | DMG-12, DMG-17, DMG-19 | Phase C documentation and release                 | Low             | ⬜ To do       |
 
 ```mermaid
 flowchart TD
@@ -126,7 +126,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [ ] The direct `generate` path runs the same validation function as `finalize`.
 - [ ] `discard` removes the draft pair and `draft.decisions.json` under the writer lock.
 - [ ] `apply` and `verify` fail on a draft unless `--ignore-draft`; `rollback`, `rebase`, `compact` and `adopt` ignore it.
-- [ ] Amend [ADR 0041](../adr/0041-up-down-migration-files.md#names-and-contents): reserved draft names are `draft.up.sql` / `draft.down.sql`; down may start with one decisions line. `parseDown`, readers and the pair checksum accept it.
+- [x] Amend [ADR 0041](../adr/0041-up-down-migration-files.md#names-and-contents): reserved draft names are `draft.up.sql` / `draft.down.sql`; down may start with one decisions line. `parseDown`, readers and the pair checksum accept it.
 
 **Acceptance:** `pnpm verify` passes. CLI tests, for SQLite and PostgreSQL: a hand-tuned structural draft finalized and applied; an empty draft with no data statement finalized; a stale draft refused; a draft with an unparsed statement refused (where `verify` would only warn); a draft whose up does not reach the header's schema refused; two decisions lines refused, naming both; `apply` and `verify` refusing a draft and passing with `--ignore-draft` without running it; `generate` refusing to overwrite; an interrupted finalize leaving a recoverable state.
 
@@ -135,6 +135,8 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 **Design:** [ADR 0045](../adr/0045-migration-drafts-and-finalize.md).
 
 **Decisions:** recorded 2026-12-07 in ADR 0045 Decisions 2, 4 and 5 and ADR 0046 Decisions 1–4.
+
+**Status:** In progress. Draft names, the down decisions line and the ADR 0041 amendment are done; `generate --draft`, `finalize` and `discard` are not.
 
 ### DMG-03 — Data statement parsing, resolution and allowlists
 

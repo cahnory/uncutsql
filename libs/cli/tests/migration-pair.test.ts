@@ -9,6 +9,7 @@ import { hashMigrationPair } from "@uncutsql/core";
 
 import {
   baselinePairNames,
+  draftNames,
   listMigrationPairs,
   pairNames,
   parseDown,
@@ -35,9 +36,17 @@ test("pair names pad short IDs and preserve longer IDs", () => {
   }
 });
 
-test("listing ignores drafts, unrelated names and noncanonical IDs", async (t) => {
+test("draft names are fixed and listing ignores them", async (t) => {
+  assert.deepEqual(draftNames, {
+    decisions: "draft.decisions.json",
+    down: "draft.down.sql",
+    up: "draft.up.sql",
+  });
   const directory = await fixture(
     t,
+    draftNames.up,
+    draftNames.down,
+    draftNames.decisions,
     "000001-draft.up.sql",
     "000001-draft.down.sql",
     "notes.sql",
@@ -151,6 +160,32 @@ test("down files reject blank text and malformed records but preserve executable
   assert.throws(() => parseDown(" \r\n\t"), /Blank down file/);
   const sql = "\ufeff-- uncutsql-down unavailable: ordinary comment\r\nSELECT 1;";
   assert.deepEqual(parseDown(sql), { sql });
+});
+
+test("a down decisions line is the first line, kept in the executable text", () => {
+  const decisions = '{"decisions":[],"version":1}';
+  const sql = `-- uncutsql-decisions: ${decisions}\nSELECT 1;\n`;
+  assert.deepEqual(parseDown(sql), { decisions, sql });
+  assert.deepEqual(parseDown(`-- uncutsql-decisions: ${decisions}\n`), {
+    decisions,
+    sql: `-- uncutsql-decisions: ${decisions}\n`,
+  });
+  // Not the first line, or without its newline, it is an ordinary comment.
+  const later = "SELECT 1;\n-- uncutsql-decisions: {}\n";
+  assert.deepEqual(parseDown(later), { sql: later });
+  for (const malformed of [
+    "-- uncutsql-decisions: \n",
+    "-- uncutsql-decisions:  \nSELECT 1;\n",
+    "-- uncutsql-decisions: {}\r\nSELECT 1;\n",
+    "-- uncutsql-decisions: {}",
+  ]) {
+    assert.throws(() => parseDown(malformed), /Malformed down decisions line/);
+  }
+});
+
+test("an unavailable record cannot follow a decisions line", () => {
+  const sql = "-- uncutsql-decisions: {}\n-- uncutsql-down unavailable: Example.\n";
+  assert.throws(() => parseDown(sql), /an unavailable record cannot follow a decisions line/);
 });
 
 test("reading preserves BOM bytes in the pair checksum and rejects invalid UTF-8", async (t) => {
