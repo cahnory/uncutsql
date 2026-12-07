@@ -477,6 +477,37 @@ Core has no prompts or persistence. `planDatabaseMigration` remains a low-level
 primitive for caller-approved intent; user-facing workflows should resolve
 choices before calling it. The CLI enforces this sequence for migration/generate.
 
+## Finalize decisions (statement questions)
+
+`statementQuestions({ file, uses, schema, renames })` derives the finalize questions of one file
+([ADR 0046 Decision 4](../../docs/adr/0046-data-statements-in-migrations.md)). It reads only
+`DataStatementUse` values and schemas, never SQL text. `schema` is the schema before the file
+(parent for `up`, post-up for `down`); `renames` are the answers of that file's decisions line
+(only `rename` answers matter). Every use gets a key (`dataStatementKeys`); risky ones become a
+`StatementDecision` `{ file, key, question, resolution? }` (`resolution` absent while pending; the
+only answer is `{ action: "accept" }`).
+
+- Always ask: `delete`, `truncate`, and any use whose `writes` is `every table` (one question:
+  it may write or delete anything).
+- Ask when `overwrites` is non-empty and some overwritten column is not created in this
+  migration, or already holds content from an earlier statement of the file. Created = table and
+  column absent from `schema` (matched by column key or name) and not renamed by a `rename`
+  answer (table or column). A hand rename under a `drop` answer is therefore created.
+- Content from earlier statements: an `UPDATE` / `ON CONFLICT DO UPDATE` assigning the column, any
+  `insert` into its table, a use writing `every table`.
+- `INSERT` without overwrites never asks. `overwrites: "every column"` (`INSERT OR REPLACE`)
+  asks on a table of `schema` or a renamed table, else only after earlier content.
+- Wording names the statement (1-based), `draft.<file>.sql`, the abbreviated `print`, the columns
+  and `on every row matching <condition>` or `on every row`.
+
+`prepareStatementDecisions(inputs)` builds the document `{ version: 1, decisions }` (sorted by
+`file` then `key`; `kind` is added by the CLI file layer). `mergeStatementDecisions(fresh,
+previous)` keeps answers whose (file, key) still exist. `resolveStatementDecisions(fresh,
+supplied)` fails with `StatementDecisionError` (message lists unknown, duplicate and pending
+answers; `pending` is the fresh document) or returns the records per file.
+`statementDecisionsRecord(decisions, file)` gives the `statements: [{ key, resolution }]` of a
+decisions line, answered entries sorted by key. Generate's `MigrationDecisions` is unchanged.
+
 ## Language service contract
 
 `LanguageService<Ast>.analyze` returns a `SchemaAnalysis<Ast>`. The optional `ast` equals
