@@ -86,6 +86,7 @@ export type MigrationProcedure =
     };
 export interface DatabaseMigration {
   readonly dropGuards?: readonly DropGuard[];
+  readonly migrations?: DatabaseDiff["migrations"];
   readonly procedures: readonly MigrationProcedure[];
   readonly typeChanges?: readonly TypeChangeAnswer[];
 }
@@ -93,6 +94,7 @@ export interface DatabaseMigration {
 /** Low-level logical lowering of caller-approved intent. Resolve migration decisions first in user-facing workflows. */
 export const planDatabaseMigration = (diff: DatabaseDiff): DatabaseMigration => ({
   ...(diff.dropGuards ? { dropGuards: diff.dropGuards } : {}),
+  ...(diff.migrations ? { migrations: diff.migrations } : {}),
   ...(diff.typeChanges ? { typeChanges: diff.typeChanges } : {}),
   procedures: diff.changes.map((change): MigrationProcedure => {
     switch (change._tag) {

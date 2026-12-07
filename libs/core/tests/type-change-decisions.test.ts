@@ -338,3 +338,64 @@ test("hook-free conversions, drops and same-type renames carry no type changes",
     assert.equal(resolve(target, document).diff.typeChanges, undefined);
   }
 });
+
+const migrate = { action: "migrate" } as const;
+const migratedAnswer = {
+  classification: "both",
+  column: "VALUE",
+  migrate: true,
+  table: identity,
+};
+
+test("one migrate answers both type-change questions of a column", () => {
+  const after = model("both");
+  const pending = prepare(after);
+  const [first, second] = pending.decisions.filter(isTypeChange);
+  assert.ok(first && second);
+  const complete = {
+    ...pending,
+    decisions: [first, second].map((item) => ({ ...item, resolution: migrate })),
+  };
+  for (const [answered, other] of [
+    [first, second],
+    [second, first],
+  ] as const) {
+    const chosen = { ...answered, resolution: migrate };
+    for (const decisions of [[chosen], [chosen, other], [other, chosen], complete.decisions]) {
+      const document = { ...pending, decisions };
+      const resolved = resolve(after, document);
+      assert.equal(resolved.decisions.decisions.length, 2);
+      assert.ok(resolved.decisions.decisions.every((item) => item.resolution.action === "migrate"));
+      assert.deepEqual(resolved.diff.typeChanges, [migratedAnswer]);
+      assert.deepEqual(planDatabaseMigration(resolved.diff).typeChanges, [migratedAnswer]);
+      assert.deepEqual(merge(pending, document), complete);
+    }
+    const conflict = {
+      ...other,
+      resolution:
+        other.kind === "type_change_loss" ? { action: "guard" } : { action: "accept_failure" },
+    };
+    for (const decisions of [
+      [chosen, conflict],
+      [conflict, chosen],
+    ]) {
+      const document = { ...pending, decisions };
+      const { message } = failure(after, document);
+      assert.ok(message.includes(first.id) && message.includes(second.id), message);
+      assert.throws(() => merge(pending, document), /Conflicting type-change decisions/);
+    }
+  }
+});
+
+test("one migrate answers both questions added by a column rename", () => {
+  const after = model("both", ["next"]);
+  const fresh = prepare(after);
+  const rename = { ...fresh.decisions[0], resolution: { action: "rename", target: "next" } };
+  const merged = merge(fresh, { ...fresh, decisions: [rename] });
+  const [first] = merged.decisions.filter(isTypeChange);
+  assert.ok(first);
+  const document = { ...merged, decisions: [rename, { ...first, resolution: migrate }] };
+  const resolved = resolve(after, document);
+  assert.deepEqual(resolved.diff.typeChanges, [migratedAnswer]);
+  assert.deepEqual(merge(fresh, document), resolved.decisions);
+});

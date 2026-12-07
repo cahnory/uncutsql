@@ -6,6 +6,7 @@ import { Effect, Result } from "effect";
 import {
   mergeMigrationDecisions,
   MigrationDecisionError,
+  planDatabaseMigration,
   prepareMigrationDecisions,
   resolveMigrationDecisions,
 } from "../src/index.ts";
@@ -224,4 +225,63 @@ test("changing a table pairing discards only its dependent column answers", () =
       }),
     /Multiple source tables/,
   );
+});
+
+test("migrate on table and column removals lists the subjects and generates no drop guard", () => {
+  const source = {
+    tables: [
+      ...model(["kept", "gone"]).tables,
+      { ...model(["id"]).tables[0]!, identity: { name: "old" }, name: "old" },
+    ],
+  };
+  const target = model(["kept"]);
+  const pending = Effect.runSync(prepareMigrationDecisions(source, target));
+  const document = {
+    ...pending,
+    decisions: pending.decisions.map((item) => ({ ...item, resolution: { action: "migrate" } })),
+  };
+  const resolved = Effect.runSync(resolveMigrationDecisions(source, target, document));
+  assert.deepEqual(resolved.decisions, document);
+  assert.equal(resolved.diff.dropGuards, undefined);
+  assert.deepEqual(resolved.diff.migrations, [
+    { table: { name: "old" } },
+    { column: "gone", table: { catalog: "main", name: "t" } },
+  ]);
+  assert.deepEqual(planDatabaseMigration(resolved.diff).migrations, resolved.diff.migrations);
+  assert.deepEqual(Effect.runSync(mergeMigrationDecisions(pending, document)), document);
+  assert.throws(
+    () =>
+      Effect.runSync(
+        resolveMigrationDecisions(source, target, {
+          ...pending,
+          decisions: pending.decisions.map((item) => ({
+            ...item,
+            resolution: { action: "migrate", extra: true },
+          })),
+        }),
+      ),
+    /Invalid resolution/,
+  );
+});
+
+test("enum type and label questions refuse migrate", () => {
+  const schema = (name: string, values: string[]): DatabaseSchema => ({
+    enums: [{ identity: { name }, name, values }],
+    tables: [],
+  });
+  for (const [source, target] of [
+    [schema("old", ["a"]), schema("new", ["a"])],
+    [schema("e", ["a"]), schema("e", ["b"])],
+  ] as const) {
+    const pending = Effect.runSync(prepareMigrationDecisions(source, target));
+    assert.equal(pending.decisions.length, 1);
+    const document = {
+      ...pending,
+      decisions: [{ ...pending.decisions[0], resolution: { action: "migrate" } }],
+    };
+    assert.throws(
+      () => Effect.runSync(resolveMigrationDecisions(source, target, document)),
+      /Invalid resolution/,
+    );
+  }
 });

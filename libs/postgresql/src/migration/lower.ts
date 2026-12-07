@@ -1501,10 +1501,12 @@ export const lowerMigration = (
             name,
           );
         } else if (
-          ((classification === "may_fail" || classification === "both") &&
+          // A migrated column has no loss or failure answer: the author carries the data (ADR 0047).
+          !answer?.migrate &&
+          (((classification === "may_fail" || classification === "both") &&
             answer?.failure === undefined) ||
-          ((classification === "may_lose" || classification === "both") &&
-            answer?.loss === undefined)
+            ((classification === "may_lose" || classification === "both") &&
+              answer?.loss === undefined))
         ) {
           report(
             "UnresolvedTypeChange",

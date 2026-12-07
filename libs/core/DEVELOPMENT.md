@@ -426,7 +426,7 @@ Column questions list all added keys in that table as candidates; no similarity
 heuristic selects a rename. Each `resolution` starts as `{ "action": "pending" }`.
 
 Table questions list added table names in the same namespace. Consumers choose
-`drop`, `drop_if_empty`, or `rename` with a listed target. After choosing a table
+`drop`, `drop_if_empty`, `migrate`, or `rename` with a listed target. After choosing a table
 rename, `mergeMigrationDecisions` adds questions for columns removed from that
 table and retains reviewed answers for the same source and target. Then
 `resolveMigrationDecisions(before, after, document)` validates the untrusted
@@ -437,7 +437,8 @@ its `pending` field carries the review document. Additions alone need no answers
 `MigrationDecision` includes `TableMigrationDecision` (`table`, `column?`), `TypeChangeDecision`
 (see below), and `EnumMigrationDecision`
 (`enum`, `value?`; [ADR 0028](../../docs/adr/0028-postgresql-enums.md) Decision 2). `enum` is the
-identity before the migration. Enum answers are `drop` or `rename`; `drop_if_empty` is refused.
+identity before the migration. Enum answers are `drop` or `rename`; `drop_if_empty` and `migrate`
+are refused.
 
 - A removed enum is asked about only when its namespace has added enums, which are the candidates.
 - A removed label of a kept or renamed enum is asked about only when that enum has added labels.
@@ -472,6 +473,19 @@ literals against the fresh target and returns refused answers to pending.
 
 The resolved document retains the decisions. The resolved diff and up migration carry answered
 conversions in `typeChanges`, keyed by source table identity and source column name.
+
+`{ "action": "migrate" }` means the author carries the data
+([ADR 0047](../../docs/adr/0047-migrate-answer-and-expand-fill-contract.md) Decision 1). It applies
+to table and column removals and to both type-change questions.
+
+- A `migrate` on either type-change question of a column answers both. The other may be absent,
+  pending or `migrate`; any other answer is refused naming both ids. The resolved document records
+  `migrate` on both.
+- Migrated removals are listed in `DatabaseDiff.migrations` (source table identity, plus the column
+  name for a column) and get no drop guard. They are not renames.
+- A migrated type change is a `TypeChangeAnswer` with `migrate: true` and no `loss` or `failure`.
+  Dialects lower it to the plain conversion, without a guard.
+- `planDatabaseMigration` copies `migrations`; no dialect reads it yet.
 
 Core has no prompts or persistence. `planDatabaseMigration` remains a low-level
 primitive for caller-approved intent; user-facing workflows should resolve

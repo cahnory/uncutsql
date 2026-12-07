@@ -239,6 +239,14 @@ export interface TypeChangeAnswer {
     | { readonly action: "accept_failure" }
     | { readonly fallback: { readonly literal: SchemaValue } };
   readonly loss?: "accept_loss" | "guard";
+  /** The author carries the data (ADR 0047): there is no `loss` or `failure`. */
+  readonly migrate?: true;
+  readonly table: TableIdentity;
+}
+/** A removed table or column whose data the author carries (ADR 0047's migrated subjects). */
+export interface MigratedSubject {
+  /** Source column name. Omit for a removed table. */
+  readonly column?: string;
   readonly table: TableIdentity;
 }
 export interface DatabaseDiff {
@@ -254,6 +262,8 @@ export interface DatabaseDiff {
     | CommentChange
   )[];
   readonly dropGuards?: readonly DropGuard[];
+  /** ADR 0047's migrated subjects: removals answered `migrate`. */
+  readonly migrations?: readonly MigratedSubject[];
   readonly typeChanges?: readonly TypeChangeAnswer[];
 }
 

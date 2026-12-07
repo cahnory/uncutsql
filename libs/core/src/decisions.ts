@@ -19,6 +19,7 @@ import type {
   DropGuard,
   EnumChange,
   EnumRenames,
+  MigratedSubject,
   SchemaDiffError,
   TableAlteration,
   TableChange,
@@ -33,9 +34,10 @@ interface DecisionQuestion {
   readonly candidates: readonly string[];
   readonly id: string;
   readonly question: string;
+  /** `migrate` applies to tables and columns only. */
   readonly resolution:
     | { readonly action: "pending" }
-    | { readonly action: "drop_if_empty" | "drop" }
+    | { readonly action: "drop_if_empty" | "drop" | "migrate" }
     | { readonly action: "rename"; readonly target: string };
 }
 /** A removed table, or a removed column when `column` is set. */
@@ -43,7 +45,7 @@ export interface TableMigrationDecision extends DecisionQuestion {
   readonly column?: string;
   readonly table: TableIdentity;
 }
-/** A removed enum, or a removed label when `value` is set. `drop_if_empty` does not apply. */
+/** A removed enum, or a removed label when `value` is set. `drop_if_empty` and `migrate` do not apply. */
 export interface EnumMigrationDecision extends DecisionQuestion {
   /** The enum's identity before the migration. */
   readonly enum: TableIdentity;
@@ -61,6 +63,7 @@ export interface TypeChangeDecision {
     | { readonly action: "accept_loss" }
     | { readonly action: "guard" }
     | { readonly action: "accept_failure" }
+    | { readonly action: "migrate" }
     | { readonly action?: never; readonly fallback: { readonly literal: TypeChangeLiteral } };
   readonly table: TableIdentity;
 }
@@ -365,6 +368,35 @@ export function prepareMigrationDecisions(
   );
 }
 
+/** Whether an untrusted resolution is that action and nothing else. */
+const isOnlyAction = (resolution: unknown, action: "migrate" | "pending") =>
+  isRecord(resolution) && resolution.action === action && Object.keys(resolution).length === 1;
+
+/**
+ * The type-change questions answered by a supplied `migrate`, which covers both questions of its
+ * column. Each maps to the id of a question that carries it.
+ */
+const migratedTypeChanges = (
+  decisions: readonly MigrationDecision[],
+  inputs: readonly unknown[],
+): ReadonlyMap<string, string> => {
+  const supplied = new Set(
+    inputs.flatMap((input) =>
+      isRecord(input) && isOnlyAction(input.resolution, "migrate") ? [input.id] : [],
+    ),
+  );
+  const typeChanges = decisions.filter((item) => "kind" in item);
+  const carriers = typeChanges.filter((item) => supplied.has(item.id));
+  return new Map(
+    typeChanges.flatMap((question) => {
+      const carrier = carriers.find(
+        (item) => item.column === question.column && equal(item.table, question.table),
+      );
+      return carrier ? [[question.id, carrier.id] as const] : [];
+    }),
+  );
+};
+
 const readAnswers = (
   pending: MigrationDecisions,
   inputs: readonly unknown[],
@@ -377,6 +409,7 @@ const readAnswers = (
     const expected = new Map(pending.decisions.map((item) => [item.id, item]));
     const answers = new Map<string, MigrationDecision>();
     const targets = new Set<string>();
+    const migrated = migratedTypeChanges(pending.decisions, inputs);
     for (const input of inputs) {
       if (!isRecord(input) || typeof input.id !== "string") {
         return yield* fail("Each decision needs its original id.");
@@ -399,12 +432,17 @@ const readAnswers = (
         return yield* fail(`Decision identity changed: ${input.id}`);
       }
       const resolution = input.resolution;
-      if (
-        allowPending &&
-        isRecord(resolution) &&
-        resolution.action === "pending" &&
-        Object.keys(resolution).length === 1
-      ) {
+      const carrier = migrated.get(input.id);
+      if ("kind" in question && carrier !== undefined) {
+        if (!isOnlyAction(resolution, "migrate") && !isOnlyAction(resolution, "pending")) {
+          return yield* fail(
+            `Conflicting type-change decisions: ${carrier} is migrate, which also answers ${input.id}.`,
+          );
+        }
+        answers.set(input.id, { ...question, resolution: { action: "migrate" } });
+        continue;
+      }
+      if (allowPending && isOnlyAction(resolution, "pending")) {
         answers.set(input.id, question);
         continue;
       }
@@ -444,7 +482,8 @@ const readAnswers = (
       }
       if (
         (resolution.action === "drop" ||
-          (resolution.action === "drop_if_empty" && !("enum" in question))) &&
+          ((resolution.action === "drop_if_empty" || resolution.action === "migrate") &&
+            !("enum" in question))) &&
         Object.keys(resolution).length === 1
       ) {
         answers.set(input.id, { ...question, resolution: { action: resolution.action } });
@@ -472,6 +511,12 @@ const readAnswers = (
         });
       } else {
         return yield* fail(`Invalid resolution for ${question.question}`);
+      }
+    }
+    // The other question of a migrated column may be absent.
+    for (const question of pending.decisions) {
+      if ("kind" in question && migrated.has(question.id)) {
+        answers.set(question.id, { ...question, resolution: { action: "migrate" } });
       }
     }
     if (answers.size !== expected.size) {
@@ -720,7 +765,8 @@ const reviewAnswers = (
         ),
     );
     const ids = new Set(current.flatMap((input) => (isRecord(input) ? [input.id] : [])));
-    const missing = nested.filter((item) => !ids.has(item.id));
+    const migrated = migratedTypeChanges(review.decisions, current);
+    const missing = nested.filter((item) => !ids.has(item.id) && !migrated.has(item.id));
     if (!merging && missing.length) {
       const required = missing.some((item) => "enum" in item)
         ? "Enum rename requires value decisions"
@@ -909,9 +955,12 @@ const resolvedTypeChanges = (
   reviews.map(({ change: { before }, classification, questions }) => {
     let loss: TypeChangeAnswer["loss"];
     let failure: TypeChangeAnswer["failure"];
+    let migrate = false;
     for (const question of questions) {
       const resolution = answers.get(question.id)?.resolution;
-      if (resolution?.action === "accept_loss" || resolution?.action === "guard") {
+      if (resolution?.action === "migrate") {
+        migrate = true;
+      } else if (resolution?.action === "accept_loss" || resolution?.action === "guard") {
         loss = resolution.action;
       } else if (resolution?.action === "accept_failure") {
         failure = { action: "accept_failure" };
@@ -925,6 +974,7 @@ const resolvedTypeChanges = (
       table: before.table.identity,
       ...(loss ? { loss } : {}),
       ...(failure ? { failure } : {}),
+      ...(migrate ? { migrate } : {}),
     };
   });
 
@@ -961,22 +1011,29 @@ export const resolveMigrationDecisions = (
     const answers = reviewed.answers;
     const typeChanges = resolvedTypeChanges([...roots, ...reviewed.nestedTypeChanges], answers);
     const dropGuards: DropGuard[] = [];
+    const migrations: MigratedSubject[] = [];
+    // A drop guard and a migrated subject name a removal the same way.
+    const recordRemoval = (id: string, subject: DropGuard) => {
+      const action = answers.get(id)?.resolution.action;
+      if (action === "drop_if_empty") {
+        dropGuards.push(subject);
+      } else if (action === "migrate") {
+        migrations.push(subject);
+      }
+    };
     for (const change of reviewed.diff.changes) {
-      if (
-        change._tag === "TableRemoved" &&
-        answers.get(idFor(change.table))?.resolution.action === "drop_if_empty"
-      ) {
-        dropGuards.push({ table: change.table });
+      if (change._tag === "TableRemoved") {
+        recordRemoval(idFor(change.table), { table: change.table });
       }
       if (!("changes" in change)) {
         continue;
       }
       for (const item of change.changes) {
-        if (
-          item._tag === "ColumnRemoved" &&
-          answers.get(columnId(change, item.column.key))?.resolution.action === "drop_if_empty"
-        ) {
-          dropGuards.push({ column: item.column.name, table: change.table });
+        if (item._tag === "ColumnRemoved") {
+          recordRemoval(columnId(change, item.column.key), {
+            column: item.column.name,
+            table: change.table,
+          });
         }
       }
     }
@@ -995,6 +1052,7 @@ export const resolveMigrationDecisions = (
     const resolved: DatabaseDiff = {
       changes: [...withRenames, ...diffComments(before, after, withRenames)],
       ...(dropGuards.length ? { dropGuards } : {}),
+      ...(migrations.length ? { migrations } : {}),
       ...(typeChanges.length ? { typeChanges } : {}),
     };
     return { decisions: { ...pending, decisions: [...answers.values()] }, diff: resolved };
