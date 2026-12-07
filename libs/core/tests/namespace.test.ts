@@ -244,6 +244,7 @@ test("namespace changes map to procedures and invert in the down migration", () 
     { _tag: "AlterNamespace", ...changed },
   ]);
   assert.deepEqual(planDownMigration(up), {
+    down: { recreated: [] },
     procedures: [
       { _tag: "DropNamespace", namespace: namespace("a") },
       { _tag: "CreateNamespace", namespace: namespace("r") },

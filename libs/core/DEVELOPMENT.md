@@ -491,6 +491,30 @@ to table, column and enum label removals and to both type-change questions.
   Dialects lower it to the plain conversion, without a guard.
 - `planDatabaseMigration` copies `migrations`.
 
+### Down decisions and the mirrored down
+
+[ADR 0047 Decision 6](../../docs/adr/0047-migrate-answer-and-expand-fill-contract.md#decision-6--down).
+Both functions resolve up from its decisions document, then ask about the resolved diff inverted
+(renames stay renames, with identities swapped). Enum types are not asked about.
+
+- `prepareDownDecisions(before, after, up, typeChange)` returns the pre-filled `DownDecision`
+  entries: `drop_if_empty` for tables and columns up added, `migrate` for the questions of a column up
+  retyped with `migrate`. Questions without a default are left out.
+- `resolveDownDecisions(before, after, up, document, typeChange)` validates down's
+  `{decisions, version: 1, statements?}` and returns its entries. Absent entries pass; a `migrate` on
+  one type-change question also returns the column's other one. It fails with
+  `MigrationDecisionError`:
+  - `Each down decision needs an id. …` and `Unknown down decision: <id>. …`, both listing down's ids
+    with their subjects and, when up holds renames, naming them;
+  - `Duplicate down decision: <id>` and `Decision identity changed: <id>`;
+  - an unaccepted answer: up's message, naming the id.
+- `planDownMigration(up, conversions?)` mirrors what up removed or retyped with `migrate`; other
+  removals and type changes still return why there is no down. Every plan has `down.recreated` (the
+  re-created subjects, parent names). `conversions` (up's schemas and the type-change hook) sets the
+  `classification` of down's `migrate` answers, which may be `lossless` or absent.
+- Not wired yet: the CLI passes only the procedures, so `generate` mirrors nothing until the dialects
+  lay out a down.
+
 Core has no prompts or persistence. `planDatabaseMigration` remains a low-level
 primitive for caller-approved intent; user-facing workflows should resolve
 choices before calling it. The CLI enforces this sequence for migration/generate.

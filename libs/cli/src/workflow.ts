@@ -129,7 +129,9 @@ export const renderMigrationFile = <Ast, Plan, E extends Error, R>(
         up: up.sql,
       };
     }
-    const down = planDownMigration(up.procedures);
+    // No dialect lays a down out in expand, fill and contract yet (ADR 0047 Decision 6), so the
+    // `migrate` answers are withheld and nothing is mirrored.
+    const down = planDownMigration({ procedures: up.procedures.procedures });
     const sql = chained(parent, comparison.after, up.sql);
     const unavailable = (reason: string) => ({
       decisions: up.decisions,

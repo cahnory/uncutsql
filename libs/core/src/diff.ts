@@ -1,5 +1,6 @@
 import { Data, Effect } from "effect";
 
+import type { TypeChangeClassification } from "./dialect.ts";
 import {
   commentObjects,
   functionKey,
@@ -232,7 +233,11 @@ export interface DropGuard {
   readonly table: TableIdentity;
 }
 export interface TypeChangeAnswer {
-  readonly classification: "may_lose" | "may_fail" | "both";
+  /**
+   * Up answers are never `lossless` and always classified. A down answer takes the inverted
+   * change's classification, absent when none was computed.
+   */
+  readonly classification?: TypeChangeClassification;
   /** Source column name. */
   readonly column: string;
   readonly failure?:
@@ -963,6 +968,24 @@ export interface EnumRenames {
   /** Per enum, each renamed label before and after. */
   readonly values: ReadonlyMap<string, ReadonlyMap<string, string>>;
 }
+
+/** The enum and label renames that undo those of `changes`; undefined when there are none. */
+export const invertedEnumRenames = (
+  changes: readonly Pick<Extract<EnumChange, { values: unknown }>, "after" | "before" | "values">[],
+): EnumRenames | undefined => {
+  const enums = new Map<string, TableIdentity>();
+  const values = new Map<string, ReadonlyMap<string, string>>();
+  for (const { after, before, values: labels } of changes) {
+    const key = tableKey(after.identity);
+    if (key !== tableKey(before.identity)) {
+      enums.set(key, before.identity);
+    }
+    if (labels.length) {
+      values.set(key, new Map(labels.map((label) => [label.after, label.before])));
+    }
+  }
+  return enums.size || values.size ? { enums, values } : undefined;
+};
 
 /**
  * Enum changes, paired by `tableKey`. A renamed enum has one `EnumRenamed`, whether or not its

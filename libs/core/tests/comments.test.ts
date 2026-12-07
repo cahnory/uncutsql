@@ -124,6 +124,7 @@ for (const [kind, target] of Object.entries(targets)) {
     const up = planDatabaseMigration({ changes: diff(before, model(none)) });
     assert.deepEqual(up.procedures, [{ _tag: "SetComment", before: "old", target }]);
     assert.deepEqual(planDownMigration(up), {
+      down: { recreated: [] },
       procedures: [{ _tag: "SetComment", after: "old", target }],
     });
     assert.deepEqual(diff(after, after), []);

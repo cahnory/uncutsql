@@ -135,11 +135,17 @@ test("extension procedures, and their down migrations", () => {
   );
   assert.equal(planDownMigration(up), "extension citext cannot be downgraded from 1.8 to 1.6");
   const down = planDownMigration(planDatabaseMigration(diff(model([]), model([citext]))));
-  assert.deepEqual(down, { procedures: [{ _tag: "DropExtension", extension: citext }] });
+  assert.deepEqual(down, {
+    down: { recreated: [] },
+    procedures: [{ _tag: "DropExtension", extension: citext }],
+  });
   const moved = { ...citext, schema: "other" };
   assert.deepEqual(
     planDownMigration({ procedures: [{ _tag: "MoveExtension", after: moved, before: citext }] }),
-    { procedures: [{ _tag: "MoveExtension", after: citext, before: moved }] },
+    {
+      down: { recreated: [] },
+      procedures: [{ _tag: "MoveExtension", after: citext, before: moved }],
+    },
   );
 });
 

@@ -244,10 +244,12 @@ test("a down migration reverses sequence procedures", () => {
   const t = table("t");
   const up = planDatabaseMigration(diff(model([a], t), model([b], t)));
   assert.deepEqual(planDownMigration(up), {
+    down: { recreated: [] },
     procedures: [{ _tag: "RenameSequence", after: a, before: b }],
   });
   const create = planDatabaseMigration(diff(model([], t), model([a], t)));
   assert.deepEqual(planDownMigration(create), {
+    down: { recreated: [] },
     procedures: [{ _tag: "DropSequence", sequence: a }],
   });
 });
