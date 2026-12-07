@@ -243,12 +243,21 @@ export interface TypeChangeAnswer {
   readonly migrate?: true;
   readonly table: TableIdentity;
 }
-/** A removed table or column whose data the author carries (ADR 0047's migrated subjects). */
-export interface MigratedSubject {
+/** A removed table or column whose data the author carries. */
+export interface MigratedTableSubject {
   /** Source column name. Omit for a removed table. */
   readonly column?: string;
   readonly table: TableIdentity;
 }
+/** A removed enum label whose rows the author remaps. */
+export interface MigratedEnumValueSubject {
+  /** The enum's identity before the migration. */
+  readonly enum: TableIdentity;
+  /** The removed label. */
+  readonly value: string;
+}
+/** ADR 0047's migrated subjects. Narrow with `"enum" in subject`. */
+export type MigratedSubject = MigratedTableSubject | MigratedEnumValueSubject;
 export interface DatabaseDiff {
   readonly changes: readonly (
     | NamespaceChange

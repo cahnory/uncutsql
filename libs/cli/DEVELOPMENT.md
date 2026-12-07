@@ -41,8 +41,10 @@ writer lock (`withMigrationDirectoryLock`). Draft names are `draftNames` (`src/m
   writes refuses while `draft.up.sql` or `draft.down.sql` exists.
 - A `migrate` answer ([ADR 0047](../../docs/adr/0047-migrate-answer-and-expand-fill-contract.md)
   Decision 1) makes `generateMigration` take the same draft path, with the same refusals, and return
-  `migrated` (source identity, column, `removed` or `type change`); the command prints one line per
-  entry before the finalize hint. An experimental dialect refuses, writing nothing: `data statements
+  `migrated` (the `MigratedSubject`, plus `removed` or `type change`); the command prints one line per
+  entry before the finalize hint, for a label `enum <schema>.<type> value "<label>" (removed,
+  migrate)`. Enum label questions offer `migrate` in the prompt and in `decisions.schema.json`; enum
+  type questions do not. An experimental dialect refuses, writing nothing: `data statements
   are not supported yet for <dialect>: answer the question another way`. The interactive prompt prints
   the promise of Decision 1.3 and records `migrate` on both type-change questions of a column,
   replacing an answer already given to the other one. Finalize does not yet check the fill

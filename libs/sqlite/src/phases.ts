@@ -26,7 +26,8 @@ export interface Migrated {
 /** Removals answered `migrate`, then type changes; `undefined` without any. */
 export const migratedOf = (migration: DatabaseMigration): Migrated | undefined => {
   const subjects = [
-    ...(migration.migrations ?? []),
+    // SQLite has no enums, so no label is ever migrated.
+    ...(migration.migrations ?? []).flatMap((subject) => ("enum" in subject ? [] : [subject])),
     ...(migration.typeChanges ?? []).filter((answer) => answer.migrate),
   ].map(({ column, table }) => ({
     ...(column === undefined ? {} : { column }),

@@ -216,7 +216,9 @@ export const temporaryNames = ({
 
   const migratedTables = new Set(
     migrated.flatMap((subject) =>
-      subject.column === undefined ? [resolvedTableKey(identityOf(subject.table))] : [],
+      "enum" in subject || subject.column !== undefined
+        ? []
+        : [resolvedTableKey(identityOf(subject.table))],
     ),
   );
   const dropped = new Set(droppedTables.map(resolvedTableKey));
@@ -373,7 +375,11 @@ export const fillSubjects = (
   migrated: readonly MigratedSubject[],
   tables: ReadonlyMap<string, string>,
 ): readonly string[] =>
-  migrated.map((subject) => {
+  migrated.flatMap((subject) => {
+    // A removed enum label is not laid out yet: lowering refuses the removal.
+    if ("enum" in subject) {
+      return [];
+    }
     const identity = identityOf(subject.table);
     const table = text({
       ...identity,

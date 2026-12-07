@@ -19,6 +19,7 @@ import { Effect, Result } from "effect";
 import { prepareMigrationDecisions } from "@uncutsql/core";
 import type { DatabaseMigration, DatabaseSchema, Dialect, MigrationDecision } from "@uncutsql/core";
 
+import { describeMigrated } from "../src/commands/generate.ts";
 import { migrationDecisionFile, readDecisions, writeDecisions } from "../src/decision-file.ts";
 import { generateMigration, prepareGeneratedDecisions, readBaseline } from "../src/generate.ts";
 import type { Conversation } from "../src/prompts/conversation.ts";
@@ -187,7 +188,7 @@ test("the interactive prompt offers drop_if_empty first only when the dialect se
   assert.match(unsupported.transcript(), /1\) .*Drop and discard/);
 });
 
-test("the interactive prompt offers an enum or value only drop and rename", async () => {
+test("the interactive prompt offers drop and rename for an enum, and migrate for a value", async () => {
   const type = {
     candidates: ["state"],
     enum: { name: "status", schema: "app" },
@@ -195,19 +196,24 @@ test("the interactive prompt offers an enum or value only drop and rename", asyn
     question: "Drop type app.status, or rename it to an added type?",
     resolution: { action: "pending" as const },
   };
-  for (const [item, label] of [
-    [type, /1\) .*Drop the type/],
-    [{ ...type, value: "a" }, /1\) .*Remove the value/],
+  for (const [item, label, choices] of [
+    [type, /1\) .*Drop the type/, 2],
+    [{ ...type, value: "a" }, /1\) .*Remove the value[^]*3\) Migrate/, 3],
   ] as const) {
     const { transcript, ui } = scriptedConversation(["2"]);
     assert.deepEqual(await answerRemoval(item, true, ui), {
       action: "rename",
       target: "state",
     });
-    assert.match(transcript(), /Choose 1-2 /);
+    assert.match(transcript(), new RegExp(`Choose 1-${choices} `));
     assert.match(transcript(), label);
-    assert.doesNotMatch(transcript(), /Drop only if|data/);
+    assert.doesNotMatch(transcript(), /Drop only if/);
   }
+  const migrate = scriptedConversation(["2"]);
+  assert.deepEqual(await answerRemoval({ ...type, candidates: [], value: "a" }, true, migrate.ui), {
+    action: "migrate",
+  });
+  assert.ok(migrate.transcript().includes(migratePromise));
 });
 
 const enumModel = (name: string, values: readonly string[]): DatabaseSchema => ({
@@ -606,6 +612,36 @@ SELECT o.id, CAST(u.full_name AS integer) + u.__uncutsql_old_age FROM orders AS 
     }
   });
 }
+
+test("postgresql still refuses a removed enum value answered migrate", async () => {
+  assert.equal(
+    describeMigrated({ change: "removed", enum: { name: "status", schema: "app" }, value: "b" }),
+    'enum app.status value "b" (removed, migrate)',
+  );
+  const dialect = await loadDialect("postgresql");
+  const parse = (sql: string) => Effect.runPromise(dialect.parse(sql));
+  await withDirectory(async (directory) => {
+    const before = await parse("CREATE TYPE status AS ENUM ('a', 'b');");
+    await Effect.runPromise(generateMigration(dialect, before, directory));
+    const after = await parse("CREATE TYPE status AS ENUM ('a');");
+    const pending = await Effect.runPromise(prepareGeneratedDecisions(dialect, after, directory));
+    assert.equal(pending.decisions.length, 1);
+    const files = readdirSync(directory);
+    await assert.rejects(
+      Effect.runPromise(
+        generateMigration(dialect, after, directory, {
+          ...pending,
+          decisions: pending.decisions.map((item) => ({
+            ...item,
+            resolution: { action: "migrate" },
+          })),
+        }),
+      ),
+      /cannot remove or reorder the values/,
+    );
+    assert.deepEqual(readdirSync(directory), files);
+  });
+});
 
 test("an experimental dialect refuses a migrate answer", async () => {
   await withDirectory(async (directory) => {

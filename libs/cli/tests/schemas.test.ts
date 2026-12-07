@@ -185,7 +185,12 @@ test("decisions schema validates enum and value questions", () => {
   }
   assert.equal(validate(answered({ action: "drop_if_empty" })), false);
   assert.equal(validate(answered({ action: "migrate" })), false);
-  assert.equal(validate(answered({ action: "migrate" }, { value: "a" })), false);
+  assert.equal(validate(answered({ action: "migrate" }, { value: "a" })), true);
+  assert.equal(validate(answered({ action: "migrate", target: "b" }, { value: "a" })), false);
+  assert.equal(validate(answered({ action: "drop_if_empty" }, { value: "a" })), false);
+  // Only a label is asked about without a candidate.
+  assert.equal(validate(answered({ action: "migrate" }, { candidates: [], value: "a" })), true);
+  assert.equal(validate(answered({ action: "drop" }, { candidates: [] })), false);
   assert.equal(validate(answered({ action: "drop" }, { table: { name: "t" } })), false);
   assert.equal(validate(answered({ action: "drop" }, { column: "a" })), false);
 });

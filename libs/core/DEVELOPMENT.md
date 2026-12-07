@@ -437,12 +437,12 @@ its `pending` field carries the review document. Additions alone need no answers
 `MigrationDecision` includes `TableMigrationDecision` (`table`, `column?`), `TypeChangeDecision`
 (see below), and `EnumMigrationDecision`
 (`enum`, `value?`; [ADR 0028](../../docs/adr/0028-postgresql-enums.md) Decision 2). `enum` is the
-identity before the migration. Enum answers are `drop` or `rename`; `drop_if_empty` and `migrate`
-are refused.
+identity before the migration. Enum answers are `drop` or `rename`, plus `migrate` on a label;
+`drop_if_empty` is refused.
 
 - A removed enum is asked about only when its namespace has added enums, which are the candidates.
-- A removed label of a kept or renamed enum is asked about only when that enum has added labels.
-  Questions on a renamed enum are nested, like column questions on a renamed table.
+- Each removed label of a kept or renamed enum is asked about; its candidates are the added labels,
+  possibly none. Questions on a renamed enum are nested, like column questions on a renamed table.
 - Resolution recomputes enum changes with `diffEnums` and the accepted renames (`EnumRenamed`,
   `values`). A `drop` answer, or a removal without a question, stays a removal.
 - The format keeps `version: 1`, and documents without enum decisions are unchanged.
@@ -477,16 +477,19 @@ conversions in `typeChanges`, keyed by source table identity and source column n
 
 `{ "action": "migrate" }` means the author carries the data
 ([ADR 0047](../../docs/adr/0047-migrate-answer-and-expand-fill-contract.md) Decision 1). It applies
-to table and column removals and to both type-change questions.
+to table, column and enum label removals and to both type-change questions.
 
 - A `migrate` on either type-change question of a column answers both. The other may be absent,
   pending or `migrate`; any other answer is refused naming both ids. The resolved document records
   `migrate` on both.
-- Migrated removals are listed in `DatabaseDiff.migrations` (source table identity, plus the column
-  name for a column) and get no drop guard. They are not renames.
+- Migrated removals are listed in `DatabaseDiff.migrations` and get no drop guard. They are not
+  renames. A `MigratedSubject` is a `MigratedTableSubject` (source table identity, plus the column
+  name for a column) or a `MigratedEnumValueSubject` (`enum`, the identity before the migration, and
+  the removed `value`); narrow with `"enum" in subject`. PostgreSQL still refuses the removal itself
+  (`UnsupportedEnumValueRemoval`).
 - A migrated type change is a `TypeChangeAnswer` with `migrate: true` and no `loss` or `failure`.
   Dialects lower it to the plain conversion, without a guard.
-- `planDatabaseMigration` copies `migrations`; no dialect reads it yet.
+- `planDatabaseMigration` copies `migrations`.
 
 Core has no prompts or persistence. `planDatabaseMigration` remains a low-level
 primitive for caller-approved intent; user-facing workflows should resolve

@@ -242,7 +242,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] Draft layout by phase, with relaxed columns, the fill comment and the classification table of [ADR 0047 Decision 2](../adr/0047-migrate-answer-and-expand-fill-contract.md#decision-2--draft-layout); an impossible order is a `generate` error. Done for removals (DMG-10-2): [layout](../../libs/postgresql/DEVELOPMENT.md#expand-fill-and-contract-layout-adr-0047). Finalize's structural loss check accepts the filled drafts (DMG-09-7).
 - [x] Temporary names `__uncutsql_old_<name>` on the old side for columns, tables and enum types; collision and 63-byte errors. Done for tables (DMG-10-2); column and enum type names arise only with the item below. Columns: DMG-10-5.
 - [ ] Retype with migrate and the enum rebuild. A retyped column (and a column re-added by the enum rebuild) is declared last in its table (decided 2026-12-07, ADR 0004, ADR 0047 Decision 3). Retype done (DMG-10-5); enum rebuild open.
-- [ ] Enum type rebuild; the enum value removal question with `migrate`, replacing `UnsupportedEnumValueRemoval` when answered.
+- [ ] Enum type rebuild; the enum value removal question with `migrate`, replacing `UnsupportedEnumValueRemoval` when answered. The question and its `migrate` answer are done (DMG-10-6), asked for every removed label; the rebuild is open.
 - [x] Native probes for defaults on generated columns, primary-key changes and foreign keys to changed columns, added to the classification table as an ADR 0047 amendment. Done (DMG-10-1): [probe results](../../libs/postgresql/DEVELOPMENT.md#expand-and-contract-probes-adr-0047-decision-2).
 - [ ] Mirror down.
 

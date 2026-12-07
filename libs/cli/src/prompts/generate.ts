@@ -161,7 +161,7 @@ const chooseRemovalResolution = async (
     });
   }
   // Last, so that the numbers of the other choices do not depend on it.
-  if (!("enum" in item)) {
+  if (!("enum" in item) || item.value !== undefined) {
     choices.push(migrateChoice);
   }
 

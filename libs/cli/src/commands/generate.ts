@@ -35,12 +35,16 @@ const inputs = {
 };
 
 /** `users.age (type change, migrate)`: where the old values to carry are. */
-const describeMigrated = ({ change, column, table }: MigratedChange) => {
-  const name = [table.catalog, table.schema, table.name]
-    .filter((part) => part !== undefined)
-    .join(".");
-  const subject = column === undefined ? `table ${name}` : `${name}.${column}`;
-  return `${subject} (${change}, migrate)`;
+export const describeMigrated = (migrated: MigratedChange) => {
+  const { catalog, name, schema } = "enum" in migrated ? migrated.enum : migrated.table;
+  const qualified = [catalog, schema, name].filter((part) => part !== undefined).join(".");
+  const subject =
+    "enum" in migrated
+      ? `enum ${qualified} value ${JSON.stringify(migrated.value)}`
+      : migrated.column === undefined
+        ? `table ${qualified}`
+        : `${qualified}.${migrated.column}`;
+  return `${subject} (${migrated.change}, migrate)`;
 };
 
 const resolveGenerate = (input: Command.Command.Config.Infer<typeof inputs>) =>

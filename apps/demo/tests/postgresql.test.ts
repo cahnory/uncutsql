@@ -313,6 +313,13 @@ test(
         );
 
         declare(["free", "pro", "team"], "team");
+        refused(/Unresolved migration decisions/);
+        ok(["generate", "schema", "--write-decisions"]);
+        const decisions = join(cwd, "uncutsql.decisions.json");
+        const review = readFileSync(decisions, "utf8");
+        const answered = review.replace('"pending"', '"drop"');
+        assert.notEqual(answered, review);
+        writeFileSync(decisions, answered);
         refused(
           /cannot remove or reorder the values of public\.account_plan\. Declare the wanted values under a new type name[\s\S]*A later migration can rename the new type back/,
         );

@@ -264,25 +264,48 @@ test("migrate on table and column removals lists the subjects and generates no d
   );
 });
 
-test("enum type and label questions refuse migrate", () => {
-  const schema = (name: string, values: string[]): DatabaseSchema => ({
-    enums: [{ identity: { name }, name, values }],
-    tables: [],
-  });
-  for (const [source, target] of [
-    [schema("old", ["a"]), schema("new", ["a"])],
-    [schema("e", ["a"]), schema("e", ["b"])],
+const enumSchema = (name: string, values: string[]): DatabaseSchema => ({
+  enums: [{ identity: { name }, name, values }],
+  tables: [],
+});
+
+test("enum type questions refuse migrate", () => {
+  const source = enumSchema("old", ["a"]);
+  const target = enumSchema("new", ["a"]);
+  const pending = Effect.runSync(prepareMigrationDecisions(source, target));
+  assert.equal(pending.decisions.length, 1);
+  const document = {
+    ...pending,
+    decisions: [{ ...pending.decisions[0], resolution: { action: "migrate" } }],
+  };
+  assert.throws(
+    () => Effect.runSync(resolveMigrationDecisions(source, target, document)),
+    /Invalid resolution/,
+  );
+});
+
+test("migrate on a removed enum label lists the label as a subject", () => {
+  const source = enumSchema("e", ["a", "b"]);
+  // With and without an added label to rename to.
+  for (const [target, question] of [
+    [enumSchema("e", ["a", "c"]), "Rename value 'b' of e to an added value?"],
+    [enumSchema("e", ["a"]), "Remove value 'b' of e?"],
   ] as const) {
     const pending = Effect.runSync(prepareMigrationDecisions(source, target));
-    assert.equal(pending.decisions.length, 1);
+    assert.deepEqual(
+      pending.decisions.map((item) => item.question),
+      [question],
+    );
     const document = {
       ...pending,
-      decisions: [{ ...pending.decisions[0], resolution: { action: "migrate" } }],
+      decisions: [{ ...pending.decisions[0]!, resolution: { action: "migrate" as const } }],
     };
-    assert.throws(
-      () => Effect.runSync(resolveMigrationDecisions(source, target, document)),
-      /Invalid resolution/,
-    );
+    const resolved = Effect.runSync(resolveMigrationDecisions(source, target, document));
+    // The resolved document is what the decisions line records.
+    assert.deepEqual(resolved.decisions, document);
+    assert.deepEqual(resolved.diff.migrations, [{ enum: { name: "e" }, value: "b" }]);
+    assert.deepEqual(planDatabaseMigration(resolved.diff).migrations, resolved.diff.migrations);
+    assert.deepEqual(Effect.runSync(mergeMigrationDecisions(pending, document)), document);
   }
 });
 

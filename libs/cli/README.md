@@ -252,14 +252,14 @@ answer:
 | `{ "action": "drop" }`                    | Drop it even if it contains data.                                                 |
 | `{ "action": "rename", "target": "new" }` | It was renamed: keep the data. `target` must be one of the listed `candidates`.   |
 
-Enum types have questions too, although no dialect yet reads them into a migration:
+Enum types have questions too:
 
 - a removed type, when its namespace has added types: drop it, or rename it to one of them;
-- a removed value, when the same type has added values: remove it, or rename it to one of them. A
-  dialect may refuse a removal.
+- every removed value: remove it, migrate its data, or rename it to an added value of the same type
+  when there is one. PostgreSQL still refuses the removal, whether answered `drop` or `migrate`.
 
-Their answers are `drop` or `rename`; `drop_if_empty` does not apply. Breaking: an older CLI
-refuses a decision file that holds an enum question.
+Their answers are `drop` or `rename`, and `migrate` for a value; `drop_if_empty` does not apply.
+Breaking: an older CLI refuses a decision file that holds an enum question.
 
 **Interactively.** `uncutsql generate --interactive` asks each question in the terminal (arrow
 keys and Enter). Choosing a table or enum rename can lead to questions about its columns or

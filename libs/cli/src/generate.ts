@@ -18,8 +18,8 @@ import type {
   DatabaseSchema,
   Dialect,
   ExternalChange,
+  MigratedSubject,
   MigrationDecision,
-  TableIdentity,
 } from "@uncutsql/core";
 
 import { collectFlows, collectPairFlows } from "./data-tables.ts";
@@ -131,13 +131,8 @@ export const readBaseline = (directory: string, dialect: BaselineDialect) =>
     return lock;
   });
 
-/** What the author carries in a draft (ADR 0047), by its source identity and column name. */
-export interface MigratedChange {
-  readonly change: "removed" | "type change";
-  /** Omitted for a removed table. */
-  readonly column?: string;
-  readonly table: TableIdentity;
-}
+/** What the author carries in a draft (ADR 0047), by its source identity. */
+export type MigratedChange = MigratedSubject & { readonly change: "removed" | "type change" };
 
 const migratedChanges = (migration: DatabaseMigration): MigratedChange[] => [
   ...(migration.migrations ?? []).map((subject) => ({ ...subject, change: "removed" as const })),

@@ -35,7 +35,7 @@ interface DecisionQuestion {
   readonly candidates: readonly string[];
   readonly id: string;
   readonly question: string;
-  /** `migrate` applies to tables and columns only. */
+  /** `migrate` applies to tables, columns and enum labels. */
   readonly resolution:
     | { readonly action: "pending" }
     | { readonly action: "drop_if_empty" | "drop" | "migrate" }
@@ -46,7 +46,10 @@ export interface TableMigrationDecision extends DecisionQuestion {
   readonly column?: string;
   readonly table: TableIdentity;
 }
-/** A removed enum, or a removed label when `value` is set. `drop_if_empty` and `migrate` do not apply. */
+/**
+ * A removed enum, or a removed label when `value` is set. `drop_if_empty` never applies; `migrate`
+ * applies to labels only.
+ */
 export interface EnumMigrationDecision extends DecisionQuestion {
   /** The enum's identity before the migration. */
   readonly enum: TableIdentity;
@@ -267,16 +270,17 @@ const enumQuestions = (change: EnumChange, diff: DatabaseDiff): EnumMigrationDec
   }
   const { after, before } = change;
   const candidates = missingFrom(after.values, before.values);
-  return candidates.length
-    ? missingFrom(before.values, after.values).map((value) => ({
-        candidates,
-        enum: before.identity,
-        id: valueId(before.identity, after.identity, value),
-        question: `Rename value ${quoted(value)} of ${qualifiedName(before.identity)} to an added value?`,
-        resolution: { action: "pending" },
-        value,
-      }))
-    : [];
+  const name = qualifiedName(before.identity);
+  return missingFrom(before.values, after.values).map((value) => ({
+    candidates,
+    enum: before.identity,
+    id: valueId(before.identity, after.identity, value),
+    question: candidates.length
+      ? `Rename value ${quoted(value)} of ${name} to an added value?`
+      : `Remove value ${quoted(value)} of ${name}?`,
+    resolution: { action: "pending" },
+    value,
+  }));
 };
 /** The parent schema and its generated columns, as `generatedColumns` returns them. */
 interface GeneratedParent {
@@ -513,8 +517,10 @@ const readAnswers = (
       }
       if (
         (resolution.action === "drop" ||
-          ((resolution.action === "drop_if_empty" || resolution.action === "migrate") &&
-            !("enum" in question))) &&
+          (resolution.action === "drop_if_empty" && !("enum" in question)) ||
+          // An enum type holds no data to carry; its labels are held by rows.
+          (resolution.action === "migrate" &&
+            (!("enum" in question) || question.value !== undefined))) &&
         Object.keys(resolution).length === 1
       ) {
         answers.set(input.id, { ...question, resolution: { action: resolution.action } });
@@ -1056,7 +1062,7 @@ export const resolveMigrationDecisions = (
     const typeChanges = resolvedTypeChanges([...roots, ...reviewed.nestedTypeChanges], answers);
     const dropGuards: DropGuard[] = [];
     const migrations: MigratedSubject[] = [];
-    // A drop guard and a migrated subject name a removal the same way.
+    // A drop guard and a migrated subject name a table or column removal the same way.
     const recordRemoval = (id: string, subject: DropGuard) => {
       const action = answers.get(id)?.resolution.action;
       if (action === "drop_if_empty") {
@@ -1079,6 +1085,15 @@ export const resolveMigrationDecisions = (
             table: change.table,
           });
         }
+      }
+    }
+    for (const answer of answers.values()) {
+      if (
+        "enum" in answer &&
+        answer.value !== undefined &&
+        answer.resolution.action === "migrate"
+      ) {
+        migrations.push({ enum: answer.enum, value: answer.value });
       }
     }
     const { changes } = reviewed.paired;
