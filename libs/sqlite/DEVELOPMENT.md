@@ -327,7 +327,8 @@ transaction; before `BEGIN` and after `COMMIT` it stays valid, as the generator 
 **Read and write sets (ADR 0046 Decision 1.4, DMG-03-2).** `toDatabaseSchema(statements, side,
 { onDataStatement })` calls it once per `INSERT`, `UPDATE`, `DELETE` and `SELECT`, in order, after
 the statement resolves. `resolveDataStatement` returns the sets (`Access`) with its failures; there
-is no second resolver. Rules:
+is no second resolver. The contract (`DataStatementUse`) is in
+[core](../core/DEVELOPMENT.md). SQLite's rules:
 
 - `kind`: `insert`, `update`, `delete`, `query`. `target`: the written table, `{ catalog: schema,
   name }` folded; absent for `query`.

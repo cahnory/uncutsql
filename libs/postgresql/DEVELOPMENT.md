@@ -1671,7 +1671,7 @@ Refusals keep the shape of `INSERT`: `UndeclaredTable` / `UndeclaredColumn` on t
 `missing` / `object` for ADR 0037's retarget (which does not yet rewrite the new forms).
 `toDatabaseSchema(statements, side, { onDataStatement })` calls it once per data statement, in order,
 also when the replay fails; `print` is `grammar.statement` and `condition` is `grammar.expression` of the
-`WHERE`.
+`WHERE`. The contract (`DataStatementUse`) is in [core](../core/DEVELOPMENT.md).
 
 - `kind`: `insert`, `update`, `delete`, `truncate`, `lock`. A standalone `SELECT` is not a statement of the
   subset, so `query` is not reported. `target`: the written table, the first one for `TRUNCATE`; absent

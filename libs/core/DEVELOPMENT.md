@@ -493,11 +493,18 @@ choices before calling it. The CLI enforces this sequence for migration/generate
 
 ## Finalize decisions (statement questions)
 
+**Statement keys** ([ADR 0046 Decision 3](../../docs/adr/0046-data-statements-in-migrations.md)).
+`dataStatementKeys(uses)` takes one file's data statements in order and returns
+`<sha256 hex of print>.<occurrence>`, the occurrence counted from 1 among equal prints. The file
+(`up` or `down`) is stored next to the key, not in it. `print` is the dialect's canonical print, so
+a key survives whitespace, comments and moves, and changes when the parsed statement does. Each
+dialect documents which spellings print alike.
+
 `statementQuestions({ file, uses, schema, renames })` derives the finalize questions of one file
 ([ADR 0046 Decision 4](../../docs/adr/0046-data-statements-in-migrations.md)). It reads only
 `DataStatementUse` values and schemas, never SQL text. `schema` is the schema before the file
 (parent for `up`, post-up for `down`); `renames` are the answers of that file's decisions line
-(only `rename` answers matter). Every use gets a key (`dataStatementKeys`); risky ones become a
+(only `rename` answers matter). Every use gets a key (`dataStatementKeys`, below); risky ones become a
 `StatementDecision` `{ file, key, question, resolution? }` (`resolution` absent while pending; the
 only answer is `{ action: "accept" }`).
 

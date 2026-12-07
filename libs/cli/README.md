@@ -12,6 +12,7 @@ read and write SQL) and, to run migrations, a **driver** package (how to reach t
 - [Commands](#commands)
 - [Everyday workflow](#everyday-workflow)
 - [Review removals and renames](#review-removals-and-renames)
+- [Drafts and data migrations](#drafts-and-data-migrations)
 - [Roll back a migration](#roll-back-a-migration)
 - [Start from an existing database](#start-from-an-existing-database)
 - [Compact old migrations](#compact-old-migrations)
@@ -155,7 +156,9 @@ All commands accept `--config`, `--dialect`, `--driver`, `--schema` and `--migra
 | `uncutsql diff <before> <after>`                     | Compare two schemas.                                                                              |
 | `uncutsql migration <before> <after>`                | Print the migration SQL between two schemas, without writing anything.                            |
 | `uncutsql decisions <before> <after>`                | Print migration decision questions between two schemas, as JSON.                                  |
-| `uncutsql generate [schema] [migrations]`            | Write the next numbered migration and update the lock.                                            |
+| `uncutsql generate [schema] [migrations]`            | Write the next numbered migration and update the lock, or a [draft](#drafts-and-data-migrations). |
+| `uncutsql finalize [migrations]`                     | Check the draft and publish it as the next migration.                                             |
+| `uncutsql discard [migrations]`                      | Remove the draft.                                                                                 |
 | `uncutsql verify [migrations]`                       | Check the whole migration chain and the lock, without a database.                                 |
 | `uncutsql apply <database> [migrations]`             | Apply pending migrations. `up` is an alias.                                                       |
 | `uncutsql down <database> [migrations]`              | Roll back the most recently applied migration.                                                    |
@@ -191,7 +194,8 @@ each driver's README for details and how to pass passwords.
 5. `uncutsql apply <database>` on each database.
 6. Commit the schema, the new migration and `uncutsql.lock.json` together.
 
-If nothing changed, `generate` prints `No schema changes.` and writes nothing. If the database
+If nothing changed, `generate` prints `No schema changes.` and writes nothing (for a data-only
+change, use a [draft](#drafts-and-data-migrations)). If the database
 is current, `apply` prints `Database is up to date.`
 
 Each migration runs in a transaction where the engine allows it (SQLite, PostgreSQL). If one
@@ -282,18 +286,6 @@ the last migration is refused rather than applied.
 A decision file written by `generate` carries `"kind": "generate"`; `generate` and `migration` refuse
 a file without it or of another kind.
 
-### Questions about a draft's data statements
-
-`uncutsql finalize` asks about the `DELETE`, `TRUNCATE` and overwriting `UPDATE` / `ON CONFLICT DO UPDATE`
-statements of a draft (a write to a column that the migration created is free once). Answer with
-`finalize --interactive`, or write the questions with `finalize --write-decisions` (also a dry run
-that lists them all) into `draft.decisions.json` beside the draft, set each `"pending"` to
-`"accept"`, and rerun `finalize`; `--decisions <file>` reads another file, and `--merge-decisions` /
-`--rewrite-decisions` refresh or reset it. Answers are tied to the statement, not its position, so
-whitespace, comments and moving it keep them, while editing it asks again. They are recorded in the
-finalized migration, and `draft.decisions.json` is removed. A `draft.decisions.json` has `"kind":
-"finalize"`; `generate` refuses it.
-
 ### Column type changes
 
 SQLite and PostgreSQL ask for a decision when a supported type change can lose information or
@@ -370,6 +362,109 @@ INSERT INTO pg_temp."__uncutsql_drop_guard" (reason, violation) SELECT 'type_cha
 DROP TABLE pg_temp."__uncutsql_drop_guard";
 ```
 
+## Drafts and data migrations
+
+A **draft** is a migration you edit before it joins the history: to add data statements (a seed, a
+backfill, a cleanup) or to change the SQL that `generate` wrote.
+
+```sh
+uncutsql generate --draft    # writes draft.up.sql and draft.down.sql in the migrations directory
+# Edit both files.
+uncutsql finalize            # checks them and publishes the next numbered migration
+```
+
+Two limits apply to data migrations today:
+
+- **Your writes are not checked to fit their columns.** Only the engine's own enforcement applies,
+  such as PostgreSQL column types or SQLite `STRICT` tables. A SQLite table without `STRICT` stores
+  a value of the wrong type without an error.
+- **Rebase and stale drafts stop on shared tables.** See [Stale drafts](#stale-drafts).
+
+### Write a draft
+
+`generate --draft` writes the same SQL that `generate` would, without updating the lock. When the
+schema did not change, it writes an empty draft (`BEGIN;` and `COMMIT;`) for a data-only
+migration: write your statements between the two.
+
+While a draft exists, `generate` refuses to run: finalize or discard it first. `uncutsql discard`
+removes `draft.up.sql`, `draft.down.sql` and `draft.decisions.json`.
+
+A draft cannot add or change [external objects](#confirm-external-objects): generate that change
+without `--draft` first.
+
+### Data statements
+
+SQLite and PostgreSQL accept `INSERT`, `UPDATE` and `DELETE`, and PostgreSQL also `TRUNCATE`. The
+accepted forms are listed in the [SQLite](../sqlite/README.md) and
+[PostgreSQL](../postgresql/README.md) dialect READMEs; `RETURNING`, `WITH`, `MERGE` and
+PostgreSQL `DO` blocks are not supported yet. Statements go between `BEGIN` and `COMMIT`, and every
+table and column they name must exist at that point.
+
+The experimental dialects do not support data statements yet: `finalize` refuses a draft that holds
+one, generated ones included, and `generate --draft` needs a schema change.
+
+### Finalize
+
+`uncutsql finalize [migrations]` reads the draft and the migration history, not your schema files,
+and needs no database. It stops at the first failure:
+
+- both draft files exist;
+- the `-- uncutsql-chain` and `-- uncutsql-decisions` comment lines are well placed: leave them as
+  `generate` wrote them;
+- the draft's parent is the latest migration (see [Stale drafts](#stale-drafts));
+- every statement is understood and can run in the migration's transaction;
+- the up file reaches the schema that the draft was generated for, so you can change how it gets
+  there but not where it ends;
+- the down file returns to the previous schema, unless it is the
+  `-- uncutsql-down unavailable: <reason>` line;
+- every [question](#questions-about-data-statements) is answered.
+
+It then renames the pair to the next number (the latest migration plus one), records your answers
+in the files, updates the lock and removes the draft files.
+
+### Questions about data statements
+
+`finalize` asks before a statement of either file destroys data: every `DELETE` and `TRUNCATE`,
+and every `UPDATE`, `ON CONFLICT DO UPDATE` or `INSERT OR REPLACE` that overwrites values. The first
+write to a column that the migration creates is not asked about, and neither is a plain `INSERT`.
+The only answer is to accept; otherwise edit the draft.
+
+Answer with `finalize --interactive`, or with the decision file `draft.decisions.json`, kept beside
+the draft:
+
+```sh
+uncutsql finalize --write-decisions    # lists every question in draft.decisions.json
+# Change each { "action": "pending" } you accept to { "action": "accept" }.
+uncutsql finalize
+```
+
+`--write-decisions`, `--merge-decisions` (keeps your answers after you edit the draft) and
+`--rewrite-decisions` (starts over) write the file and finalize nothing. `--decisions <file>` reads
+another file. Answers are tied to the statement, not its position: whitespace, comments and moving
+it keep them, while editing it asks again. The file has `"kind": "finalize"`; `generate` refuses it.
+
+### Down files
+
+Edit `draft.down.sql` like the up file. It is not derived from your data statements: write what
+undoes them, if anything can. Its statements get the same questions, so dropping or overwriting
+what the up added is asked about. [`check`](#commands) and the
+[VS Code extension](../../apps/vscode/README.md) check a down file against the schema after its up.
+
+### Drafts and other commands
+
+`apply`, `up` and `verify` fail while a draft exists, so that a committed backfill is not mistaken
+for a shipped one. `--ignore-draft` skips the draft; it never runs it. Use the flag on branch
+pipelines and leave it off on your main branch. `down`, `adopt`, `compact` and `rebase` ignore
+drafts.
+
+### Stale drafts
+
+A draft is stale when another migration was published after it was generated. A draft without data
+statements is moved onto the latest migration by `finalize`. A draft with data statements is moved
+only when the newer migrations touched no table it reads or writes; otherwise `finalize` names the
+shared tables, and you generate a new draft and carry your statements over by hand. A statement
+that does not resolve counts as every table. [Rebase](#rebase-decisions) follows the same rule.
+
 ## External objects at `apply` and `down`
 
 When `uncutsql.lock.json` declares external objects, `apply`/`up` and `down` need a dialect
@@ -400,7 +495,7 @@ uncutsql down postgresql://app@db.example.com/app
 
 `down` undoes the most recently applied migration using the down file of its pair,
 `NNNNNN.down.sql`. Run it again to go back further. The down file can be read and reviewed, but
-do not edit it once generated: it is part of the pair's checksum, so `apply`, `down` and `verify`
+do not edit it once published (edit a [draft](#down-files) instead): it is part of the pair's checksum, so `apply`, `down` and `verify`
 report a changed down file as they report a changed up file.
 
 - A renamed table or column is renamed back, with its data.
@@ -456,9 +551,8 @@ A branch migration that holds data statements (any `INSERT`, `UPDATE`, `DELETE` 
 generated ones included) is kept as is only when the target did not touch any table it reads or
 writes since the fork. Otherwise rebase stops, naming the shared tables (or the statement that does
 not resolve, which counts as every table), and you resolve it by hand. `regenerate` over such a
-migration is refused: `skip` its statements first to drop them knowingly. `finalize` re-parents a
-draft whose parent is no longer the tip under the same condition, and otherwise asks you to
-regenerate the draft and carry its data statements over by hand.
+migration is refused: `skip` its statements first to drop them knowingly.
+[Stale drafts](#stale-drafts) follow the same rule.
 
 A branch migration that does not parse gets a decision with an id `<sha256>/parse`. Its answer is
 `{ "action": "pending" }` or `{ "action": "regenerate" }` only.
@@ -544,7 +638,8 @@ replay database for PostgreSQL) and compares the result with the live schema. It
 if they match, and changes nothing otherwise. It checks structure only. If migrations 1 to N hold
 data statements (`INSERT`, `UPDATE`, `DELETE`, `TRUNCATE`, including the seed rows of a compacted
 baseline), adopt refuses and lists them: it cannot prove the database already holds their effects.
-Confirm that with `--confirm-data`.
+Confirm that with `uncutsql adopt <database> N --confirm-data`. Statements that `generate` writes,
+such as the row copy of a SQLite table rebuild, count too.
 
 MySQL drivers do not support `extract`, `adopt` or `compact` yet.
 
@@ -703,6 +798,10 @@ Its down file holds `-- uncutsql-down unavailable: Compacted baseline.`, so the 
 rolled back. The CLI asks for confirmation before deleting files; `--yes` confirms in a script.
 Commit the baseline pair, the lock and the deletions together.
 
+With SQLite and PostgreSQL, the baseline keeps the rows that the compacted migrations leave when
+replayed on an empty database: seed rows stay, while a backfill of existing rows has nothing to
+write there.
+
 PostgreSQL requires `--replay-database <url>`: an empty database on a PostgreSQL 18 server. The
 [PostgreSQL driver](../postgresql-driver/README.md#compact-old-migrations) lists the privileges it
 needs, what the baseline contains and what makes compaction fail.
@@ -762,7 +861,8 @@ uncutsql codegen --check    # generated code is up to date
 
 Run `verify` after a rebase as well. It checks every migration file name, every link of the
 chain and the lock, so it reports a missing file, a broken chain or an edit to a migration
-that may already be applied.
+that may already be applied. It fails while a [draft](#drafts-and-other-commands) exists, unless
+you pass `--ignore-draft`.
 
 ### What `verify` replays
 
@@ -778,8 +878,7 @@ lock.
   and the comparison with the lock are then not checked. The warning alone does not fail
   `verify`.
 - After [compaction](#compact-old-migrations), replay starts from the baseline file, followed by
-  the later migrations. A SQLite baseline that restores rows or `AUTOINCREMENT` counters holds
-  statements that are not supported yet, so it gives the warning above.
+  the later migrations.
 - PostgreSQL: the `DECLARE EXTERNAL` declarations of your `schema` files are what the
   migrations may rely on. Keep a declaration, with every column, key and function the
   migrations use, as long as the history needs it: until `compact` removes the last migration
@@ -797,6 +896,8 @@ lock.
   `-- uncutsql-down unavailable: <reason>` line when it cannot be undone.
 - `baseline-NNNNNN.up.sql` and `baseline-NNNNNN.down.sql`: the pair that
   [compaction](#compact-old-migrations) writes.
+- `draft.up.sql`, `draft.down.sql` and `draft.decisions.json`: a
+  [draft](#drafts-and-data-migrations), until `finalize` or `discard`.
 - `uncutsql.lock.json`: the schema as of the latest migration. `generate` and `diff` compare
   your schema with it. It is managed by the CLI.
 
@@ -805,7 +906,7 @@ database history record that checksum. A missing file, or a file without its par
 error.
 
 You can read and review the down file as you do the up file, but do not edit either file of a
-migration once it has been generated: its digest is part of the chain and the change will be
+numbered migration: its digest is part of the chain and the change will be
 reported. To change a migration that has not been applied anywhere yet, revert the files and the
 lock, adjust the schema and generate again.
 

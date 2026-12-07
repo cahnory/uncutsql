@@ -50,7 +50,7 @@ Terms:
 | DMG-05 | Core / CLI / dialects      | DMG-02, DMG-03         | Statement keys and author-loss questions          | High            | ✅ Done        |
 | DMG-06 | CLI / VS Code              | DMG-02                 | Down analysis                                     | Medium          | ✅ Done        |
 | DMG-07 | Drivers / CLI              | DMG-03                 | Data in `compact` and `adopt`                     | Medium          | ✅ Done        |
-| DMG-08 | All                        | DMG-04 … DMG-07        | Phase A documentation and release                 | Low             | ⬜ To do       |
+| DMG-08 | All                        | DMG-04 … DMG-07        | Phase A documentation and release                 | Low             | ✅ Done        |
 | DMG-09 | Core / CLI                 | DMG-05                 | "Migrate" answer and structural loss check        | Medium          | 🟨 In progress |
 | DMG-10 | PostgreSQL                 | DMG-09                 | PostgreSQL expand, fill, contract                 | High            | 🟨 In progress |
 | DMG-11 | SQLite                     | DMG-09                 | SQLite expand, fill, contract                     | Medium–high     | 🟨 In progress |
@@ -99,7 +99,7 @@ flowchart TD
     M19 --> M20
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class M1,M2,M3,M4,M5,M6,M7,M18 done
+    class M1,M2,M3,M4,M5,M6,M7,M8,M18 done
     class M9,M10,M11,M13 active
 ```
 
@@ -214,11 +214,13 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### DMG-08 — Phase A documentation and release
 
-- [ ] `libs/cli/README.md`: drafts, `finalize`, `discard`, `--ignore-draft`, the finalize decision file, data-only migrations, down editing. State the limitations: authored writes are not fit-checked yet; rebase and stale drafts stop on shared tables.
-- [ ] `DEVELOPMENT.md` files for the new contracts (statement keys, read/write sets).
-- [ ] Changesets ([releasing](../releasing.md)) for every package whose contract or behavior changed.
+- [x] `libs/cli/README.md`: drafts, `finalize`, `discard`, `--ignore-draft`, the finalize decision file, data-only migrations, down editing. State the limitations: authored writes are not fit-checked yet; rebase and stale drafts stop on shared tables.
+- [x] `DEVELOPMENT.md` files for the new contracts (statement keys, read/write sets).
+- [x] Changesets ([releasing](../releasing.md)) for every package whose contract or behavior changed.
 
 **Acceptance:** `pnpm verify` passes, the changesets are in the branch, and the README describes the limitations next to the feature.
+
+**Open (found 2026-12-07):** static replay fails on a SQLite compacted baseline whose `AUTOINCREMENT` tables were all dropped (`DELETE FROM sqlite_sequence: table sqlite_sequence is not declared`); before this branch it was only a warning.
 
 **Depends on:** DMG-04, DMG-05, DMG-06, DMG-07
 
