@@ -652,6 +652,29 @@ test("the down of a migrated type change stashes the new column", () => {
   assert.deepEqual(rowsOf(database, "SELECT * FROM t"), [{ age: "36", id: 1, z: null }]);
 });
 
+test("the down of a migrated non-STRICT type change stashes the new column", () => {
+  const table = (type: string) =>
+    `CREATE TABLE t (id INTEGER PRIMARY KEY, age ${type} NOT NULL, z TEXT)`;
+  const { plan, sql: script, up } = mirrored(table("TEXT"), table("INTEGER"));
+  assert.deepEqual(expandOf(script), [
+    `ALTER TABLE "main"."t" RENAME COLUMN "age" TO "__uncutsql_old_age";`,
+    `ALTER TABLE "main"."t" ADD COLUMN "age" TEXT;`,
+  ]);
+  assert.doesNotMatch(script, /uncutsql-down unavailable/);
+  assert.deepEqual(rebuiltTables(plan), ["t"]);
+  const database = applied(
+    table("TEXT"),
+    "INSERT INTO t VALUES (1, '36', NULL)",
+    up,
+    "UPDATE t SET age = CAST(__uncutsql_old_age AS INTEGER);",
+  );
+  database.exec(
+    script.replace("-- Contract", "UPDATE t SET age = __uncutsql_old_age;\n-- Contract"),
+  );
+  assert.deepEqual(columnsOf(database, "t"), ["id", "age", "z"]);
+  assert.deepEqual(rowsOf(database, "SELECT * FROM t"), [{ age: "36", id: 1, z: null }]);
+});
+
 test("a down that re-creates nothing is unchanged", () => {
   const before = "CREATE TABLE t (a)";
   const { down, next, previous, sql: script } = mirrored(before, "CREATE TABLE t (a, b)");

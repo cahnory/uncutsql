@@ -256,7 +256,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 ### DMG-11 — SQLite expand, fill, contract
 
 - [x] Expand with `RENAME COLUMN` and relaxed `ADD COLUMN`; contract as the single rebuild, whose copy carries filled columns and leaves temporary ones out ([ADR 0047 Decision 4](../adr/0047-migrate-answer-and-expand-fill-contract.md#decision-4--dialects)). Done (DMG-11-1-b to DMG-11-1-d-b).
-- [x] Mirror down. Done (DMG-11-2, [notes](../../libs/sqlite/DEVELOPMENT.md#draft-layout-adr-0047)).
+- [x] Mirror down. Done (DMG-11-2, [notes](../../libs/sqlite/DEVELOPMENT.md#draft-layout-adr-0047)). Review fix DMG-11-3: a migrated non-STRICT type change mirrors back too; the migrate answer skips the ADR 0042 support check.
 
 RENAME COLUMN in the SQLite grammar: done (DMG-11-1-b). Up file layout: done (DMG-11-1-c, [notes](../../libs/sqlite/DEVELOPMENT.md#draft-layout-adr-0047)).
 

@@ -585,6 +585,13 @@ const lowerMigrationOf = (
           after: { column: column.after, schema: next, table: step.after },
           before: { column: column.before, schema: previous, table: step.before },
         };
+        const answer = answers.get(
+          JSON.stringify([databaseTableKey(step.before.identity), column.before.name]),
+        );
+        // The author carries a migrated column (ADR 0047): the rebuild converts nothing.
+        if (answer?.migrate) {
+          continue;
+        }
         const reason = unsupportedTypeChange(change);
         if (reason) {
           const { source, target } = typeChange.displayTypes(change);
@@ -600,14 +607,7 @@ const lowerMigrationOf = (
         if (classification === undefined) {
           continue;
         }
-        const answer = answers.get(
-          JSON.stringify([databaseTableKey(step.before.identity), column.before.name]),
-        );
         const { source, target } = typeChange.displayTypes(change);
-        // The author carries a migrated column (ADR 0047): the rebuild converts nothing.
-        if (answer?.migrate) {
-          continue;
-        }
         if (
           ((classification === "may_fail" || classification === "both") &&
             answer?.failure === undefined) ||

@@ -271,24 +271,18 @@ for (const [mode, options] of [
         );
         assert.match(up, /RENAME COLUMN "age" TO "__uncutsql_old_age";/);
         assert.match(up, /^-- main\.people\.__uncutsql_old_age still holds the old values\.$/m);
-        // A STRICT table's conversion back has its own fill; a non-STRICT one has no down.
+        // The conversion back has its own fill in both modes: the down carries the old values back.
         const down = read("migrations/draft.down.sql");
-        const questions: (string | undefined)[] = ["main.people.age"];
-        if (mode === "STRICT") {
-          write(
-            "migrations/draft.down.sql",
-            down.replace(
-              /^-- Contract$/m,
-              "UPDATE people SET age = __uncutsql_old_age;\n-- Contract",
-            ),
-          );
-          // Down's fill and the contract copy, which changes the kept column: the conversion back
-          // is lossless, so down has no `migrate` answer for it.
-          questions.unshift("main.people.age", undefined);
-        } else {
-          assert.match(down, /^-- uncutsql-down unavailable: /);
-        }
-        assert.deepEqual(rebuilt(finalize(...questions)), ["people"]);
+        write(
+          "migrations/draft.down.sql",
+          down.replace(
+            /^-- Contract$/m,
+            "UPDATE people SET age = __uncutsql_old_age;\n-- Contract",
+          ),
+        );
+        assert.deepEqual(rebuilt(finalize("main.people.age", undefined, "main.people.age")), [
+          "people",
+        ]);
         run("apply", "target.sqlite");
         assert.deepEqual(rows("SELECT id, age, typeof(age) AS stored FROM people ORDER BY id"), [
           { age: 36, id: 1, stored: "integer" },
@@ -310,17 +304,34 @@ test("sqlite: each changed table is rebuilt exactly once", withSqliteDriver, () 
 CREATE TABLE orders (id INTEGER PRIMARY KEY, total TEXT, note TEXT);`,
     `INSERT INTO users VALUES (1, 'Ada', '36');
 INSERT INTO orders VALUES (7, '12', 'gift')`,
-    ({ draft, finalize, rows, run }) => {
+    ({ draft, finalize, read, rows, run, write }) => {
       draft(
         `CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL, age INTEGER NOT NULL);
 CREATE TABLE orders (id INTEGER PRIMARY KEY, total INTEGER NOT NULL, label TEXT NOT NULL);`,
         `UPDATE users SET name = full_name, age = CAST(__uncutsql_old_age AS INTEGER);
 UPDATE orders SET total = CAST(__uncutsql_old_total AS INTEGER), label = note;`,
       );
-      assert.deepEqual(rebuilt(finalize("main.users.age", "main.orders.total")), [
-        "orders",
-        "users",
-      ]);
+      // The down carries both conversions back, so each table's down is a fill plus a rebuild.
+      write(
+        "migrations/draft.down.sql",
+        read("migrations/draft.down.sql").replace(
+          /^-- Contract$/m,
+          "UPDATE users SET age = __uncutsql_old_age;\nUPDATE orders SET total = __uncutsql_old_total;\n-- Contract",
+        ),
+      );
+      assert.deepEqual(
+        rebuilt(
+          finalize(
+            "main.users.age",
+            "main.orders.total",
+            undefined,
+            undefined,
+            "main.users.age",
+            "main.orders.total",
+          ),
+        ),
+        ["orders", "users"],
+      );
       run("apply", "target.sqlite");
       assert.deepEqual(rows("SELECT * FROM users"), [{ age: 36, id: 1, name: "Ada" }]);
       assert.deepEqual(rows("SELECT * FROM orders"), [{ id: 7, label: "gift", total: 12 }]);
