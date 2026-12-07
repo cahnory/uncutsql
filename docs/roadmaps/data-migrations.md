@@ -100,7 +100,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class M1,M3,M4,M6 done
-    class M2,M5 active
+    class M2,M5,M7 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -200,6 +200,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 ### DMG-07 — Data in `compact` and `adopt`
 
 - [ ] PostgreSQL `compact` writes the rows its replay leaves; settle the row form, literal fidelity, generated and identity columns, foreign-key order and trigger suppression with native probes, as an amendment to [ADR 0033 Decision 2](../adr/0033-postgresql-compact.md#decision-2--data).
+      Probes done (DMG-07-1); the [amendment](../adr/0033-postgresql-compact.md#proposed-amendment-2026-12-07-data-migrations-dmg-07) is proposed and awaits the maintainer.
 - [ ] `adopt` requires `--confirm-data` when the adopted range holds data statements, listing those migrations.
 
 **Acceptance:** `pnpm verify` passes. Native tests: a PostgreSQL history with seed rows compacts, and a database from the baseline equals one from the full history, rows included; SQLite's existing behavior is covered for the same history; `adopt` refuses without the flag and adopts with it.
