@@ -1748,8 +1748,9 @@ JOIN`. A top-level `SELECT` is not a PostgreSQL migration statement yet.
   when `dropGuardInsert` or `typeChangeGuardInsert` (`src/migration/encode.ts`) writes the same
   statement. A type-change guard is matched against the next retype of its column.
 
-Open: the generated `LOCK TABLE` is a `write: none` flow without a guard, so core classifies it as
-authored. This needs a decision before `generate` checks its own output.
+- `LOCK TABLE <table> IN ACCESS EXCLUSIVE MODE` written as `lockTableSql` writes it (a qualified
+  name, the form before a guard) is a `StructureFlow` with no step; any other lock is a `write:
+  none` data flow.
 
 ## Roadmap
 

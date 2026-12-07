@@ -30,7 +30,7 @@ import type { Insert } from "../codecs/session-data.ts";
 import { statementLocation } from "../documents.ts";
 import { grammar } from "../grammar.ts";
 import { enumRetype } from "../migration/casts.ts";
-import { dropGuardInsert, typeChangeGuardInsert } from "../migration/encode.ts";
+import { dropGuardInsert, lockTableSql, typeChangeGuardInsert } from "../migration/encode.ts";
 import { typeChange, typeChangeAction, typeConversion } from "../migration/type-change.ts";
 import { trivia } from "../tokens.ts";
 import { resolveDataStatement } from "./data-resolution.ts";
@@ -551,6 +551,18 @@ const insertAssignments = (
     });
 };
 
+/**
+ * Whether a `LOCK TABLE` is the lock `generate` writes before a guard, recognized by writing it
+ * again. Any other lock, such as one without a schema, is an ordinary write-none flow.
+ */
+const generatedLock = (statement: Statement): boolean => {
+  if (statement._tag !== "LockTable") {
+    return false;
+  }
+  const identity = { name: statement.name, schema: statement.schema ?? defaultNamespace };
+  return same(parsed(grammar.statement, printed(lockTableSql(identity))), statement);
+};
+
 /** The flow of a data statement, guards apart. */
 const dataFlow = (statement: DataStatement, state: ReplayState): Flow => {
   const resolution = resolveDataStatement(state.structure, state.temporaries, statement);
@@ -714,6 +726,10 @@ export const flowLowering = (statements: readonly Statement[]) => {
    */
   return (position: number, statement: Statement, state: ReplayState): (() => StatementFlow) => {
     const location = statementLocation(statements, position);
+    // A lock changes no content inside the transaction (ADR 0048 Decision 3).
+    if (generatedLock(statements[position]!)) {
+      return () => ({ _tag: "StructureFlow", steps: [], ...location });
+    }
     switch (statement._tag) {
       case "Delete":
       case "Insert":

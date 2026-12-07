@@ -272,10 +272,16 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
         });
       }
       case "LockTable":
-        return `LOCK TABLE ${yield* qualified(operation.table)} IN ACCESS EXCLUSIVE MODE`;
+        return yield* lockTableSql(operation.table);
       case "CheckEmpty":
         return yield* dropGuardInsert(operation.table, operation.column);
     }
+  });
+
+/** The lock `generate` takes on a table before its guards: `LOCK TABLE … IN ACCESS EXCLUSIVE MODE`. */
+export const lockTableSql = (table: TableIdentity) =>
+  Effect.gen(function* () {
+    return `LOCK TABLE ${yield* qualified(table)} IN ACCESS EXCLUSIVE MODE`;
   });
 
 /** The drop guard of a table or column: it inserts its violation when data is there. */
@@ -338,8 +344,7 @@ export const encodeMigration = (plan: MigrationPlan): Effect.Effect<string, Enco
       if (operation._tag === "AlterTable" && operation.action._tag === "AlterColumnType") {
         const change = operation.action.typeChange;
         if (change?.guards.length) {
-          const table = yield* qualified(operation.table);
-          statements.push(`LOCK TABLE ${table} IN ACCESS EXCLUSIVE MODE`, createGuard);
+          statements.push(yield* lockTableSql(operation.table), createGuard);
           for (const guard of change.guards) {
             statements.push(
               yield* typeChangeGuardInsert(

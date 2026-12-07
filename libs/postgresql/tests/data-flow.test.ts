@@ -288,6 +288,44 @@ test("TRUNCATE removes rows; LOCK writes nothing", () => {
   assert.deepEqual([lock.write, lock.target], ["none", undefined]);
 });
 
+test("the generated drop-guard lock is a StructureFlow with no step and no authored entry", () => {
+  const result = generated("CREATE TABLE t (a integer, b integer)", "CREATE TABLE t (a integer)", {
+    column: { action: "drop_if_empty" },
+  });
+  // `sql` parses to one statement per flow, in order.
+  const at = Effect.runSync(dialect.parse(result.sql)).findIndex(
+    (statement) => statement._tag === "LockTable",
+  );
+  const lock = result.flows[at]!;
+  assert.ok(lock && lock._tag === "StructureFlow", result.sql);
+  assert.deepEqual(lock.steps, [], result.sql);
+  assert.deepEqual(
+    result.classes.filter(({ class: kind }) => kind === "authored"),
+    [],
+    result.sql,
+  );
+  assert.ok(
+    !result.classes.some(
+      ({ document, statement }) => document === lock.document && statement === lock.statement,
+    ),
+    result.sql,
+  );
+});
+
+test("only the generated LOCK TABLE is a structure flow; other locks stay write-none data", () => {
+  // The grammar refuses ONLY, NOWAIT and several tables, so these forms are what can reach here.
+  for (const sql of [
+    "LOCK TABLE t IN ACCESS EXCLUSIVE MODE",
+    "LOCK TABLE s IN ACCESS EXCLUSIVE MODE",
+  ]) {
+    const flow = authored(sql);
+    assert.deepEqual([flow.write, flow.target], ["none", undefined], sql);
+  }
+  const lockFlow = flows(`${schema}\nLOCK TABLE public.t IN ACCESS EXCLUSIVE MODE`).at(-1)!;
+  assert.equal(lockFlow._tag, "StructureFlow");
+  assert.deepEqual(steps([lockFlow]), []);
+});
+
 test("reads that cannot be enumerated are every table with opaque rows", () => {
   for (const sql of [
     "CREATE VIEW w AS SELECT lower('A'); INSERT INTO s (v) SELECT * FROM w",
