@@ -178,13 +178,9 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] Assemble the data-migration corpus (seeds, backfills, cleanups, fills; both dialects), measure the questions per migration, and record the cap in ADR 0046. Measured (DMG-05-4); cap: 7 questions per migration, up and down together, decided 2026-12-07 and asserted by `libs/cli/tests/data-corpus.test.ts` ([ADR 0046 Decision 4.7](../adr/0046-data-statements-in-migrations.md#decision-4--loss-caused-by-the-authors-statements)).
 
 **Acceptance:** `pnpm verify` passes. Tests: whitespace, comments and moving a statement keep its answer; an edit re-asks; two identical statements get distinct keys; a second write to an expand-created column asks; each decision file refuses the other kind; two branches answering different statements merge without conflict. The corpus is under its cap.
-
 **Depends on:** DMG-02, DMG-03
-
 **Design:** [ADR 0046](../adr/0046-data-statements-in-migrations.md).
-
 **Decisions:** recorded 2026-12-07 in ADR 0045 Decisions 2, 4 and 5 and ADR 0046 Decisions 1–4. Question cap decided 2026-12-07 in ADR 0046 Decision 4.7 (DMG-05-5).
-
 **Review fixes (DMG-05-6):** [x] questions name the file's statement number (`use.statement + 1`); decision entries are separated by a blank line so adjacent answers merge cleanly.
 
 ### DMG-06 — Down analysis
