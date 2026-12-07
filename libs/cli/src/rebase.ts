@@ -25,7 +25,7 @@ import type {
 } from "@uncutsql/core";
 import { hashMigrationPair } from "@uncutsql/core";
 
-import { ApplicationError, describeChanges, loadRange, replayDocuments } from "./apply.ts";
+import { ApplicationError, describeChanges, loadRange, replayDocuments } from "./chain.ts";
 import {
   checkMigrationFiles,
   describeExternalChange,

@@ -258,32 +258,48 @@ const renamedColumn = (t: TestContext, dialect: keyof typeof dialects) => {
   /** Adds a branch migration that creates `schemas` and ends with a handwritten statement. */
   const append = (statement: string, ...schemas: string[]) => {
     f.generate("migrations", schemas);
+    patch([[f.lock("migrations").lastMigrationId, statement]]);
+  };
+  /**
+   * Adds a handwritten statement to the migrations, after they are generated (generation replays
+   * the history strictly), and rechains them. Written inside the transaction, before its last
+   * COMMIT, where a data statement belongs.
+   */
+  const patch = (statements: readonly (readonly [number, string])[]) => {
     const lock = f.lock("migrations");
-    const name = `${String(lock.lastMigrationId).padStart(6, "0")}.up.sql`;
-    // Written inside the transaction, before its last COMMIT, where a data statement belongs.
-    const text = f.read("migrations", name);
-    const commit = text.lastIndexOf("COMMIT;");
-    const sql =
-      commit < 0
-        ? `${text}\n${statement}\n`
-        : `${text.slice(0, commit)}${statement}\n${text.slice(commit)}`;
-    writeFileSync(f.path("migrations", name), sql);
+    let parent: string | undefined;
+    for (let id = statements[0]![0]; id <= lock.lastMigrationId; id++) {
+      const name = `${String(id).padStart(6, "0")}.up.sql`;
+      let sql = f.read("migrations", name);
+      const statement = statements.find(([target]) => target === id)?.[1];
+      if (statement !== undefined) {
+        const commit = sql.lastIndexOf("COMMIT;");
+        sql =
+          commit < 0
+            ? `${sql}\n${statement}\n`
+            : `${sql.slice(0, commit)}${statement}\n${sql.slice(commit)}`;
+      }
+      if (parent !== undefined) {
+        sql = sql.replace(/^(-- uncutsql-chain v1 )\S+/, `$1${parent}`);
+      }
+      writeFileSync(f.path("migrations", name), sql);
+      parent = hashMigrationPair(sql, f.read("migrations", name.replace(".up.", ".down.")));
+    }
     writeFileSync(
       f.path("migrations", "uncutsql.lock.json"),
-      JSON.stringify({
-        ...lock,
-        lastMigrationSha256: hashMigrationPair(
-          sql,
-          f.read("migrations", name.replace(".up.", ".down.")),
-        ),
-      }),
+      JSON.stringify({ ...lock, lastMigrationSha256: parent }),
     );
   };
   /** The branch adds a table and writes into x; with a cascade it renames a missing table, then drops it. */
   const branch = (cascade = false) => {
     if (cascade) {
-      append("ALTER TABLE gone RENAME TO moved;", before, b);
-      append("DROP TABLE moved;", before, b, c);
+      f.generate("migrations", [before, b]);
+      f.generate("migrations", [before, b, c]);
+      const tip = f.lock("migrations").lastMigrationId;
+      patch([
+        [tip - 1, "ALTER TABLE gone RENAME TO moved;"],
+        [tip, "DROP TABLE moved;"],
+      ]);
     } else {
       append("INSERT INTO a (x) SELECT id FROM b;", before, b);
     }

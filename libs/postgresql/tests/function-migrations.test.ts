@@ -10,7 +10,8 @@ import type { DatabaseFunction } from "@uncutsql/core";
 
 import { encodeMigration, lowerMigration } from "../src/index.ts";
 import type { MigrationPlan } from "../src/index.ts";
-import { changesResults, replaceableInPlace } from "../src/migration/lower.ts";
+import { changesResults } from "../src/migration/lower.ts";
+import { replaceableInPlace } from "../src/model/functions.ts";
 import { modelOf, upMigration } from "./workflow.ts";
 
 const planOf = (beforeSql: string, afterSql: string): MigrationPlan => {

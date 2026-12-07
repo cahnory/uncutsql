@@ -12,7 +12,7 @@ import { Effect, Result } from "effect";
 import type { DatabaseNamespace, DatabaseSchema } from "@uncutsql/core";
 import { hashMigrationPair } from "@uncutsql/core";
 
-import { verifySchema } from "../src/apply.ts";
+import { verifySchema } from "../src/chain.ts";
 
 const namespace = (name: string, options = {}): DatabaseNamespace => ({
   identity: { name },

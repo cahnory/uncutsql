@@ -41,7 +41,14 @@ import { extensionByName } from "../model/extensions/catalog.ts";
 import { orderExtensions } from "../model/extensions/declarations.ts";
 import type { ExtensionEntry } from "../model/extensions/entry.ts";
 import { calledFunctionKeys, functionDependents } from "../model/function-calls.ts";
-import { functionSyntax, orderFunctions, typeSyntax } from "../model/functions.ts";
+import {
+  argumentsOf,
+  functionSyntax,
+  isProperties,
+  orderFunctions,
+  replaceableInPlace,
+  typeSyntax,
+} from "../model/functions.ts";
 import { defaultNamespace, predefinedNamespaces, predefinedOption } from "../model/identity.ts";
 import { includeOption, indexSyntax, termColumn } from "../model/indexes.ts";
 import { functionText } from "../model/labels.ts";
@@ -412,16 +419,6 @@ const ownerKeyOf = (sequence: DatabaseSequence): string | undefined =>
 // ---------------------------------------------------------------------------
 // Functions (ADR 0023 Decision 6).
 
-type Properties = { readonly [key: string]: SchemaValue };
-
-const isProperties = (value: unknown): value is Properties =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-const argumentsOf = (fn: DatabaseFunction): readonly Properties[] => {
-  const args = fn.definition["arguments"];
-  return Array.isArray(args) ? args.filter(isProperties) : [];
-};
-
 /**
  * The `UnsupportedFunction` diagnostics of a JSON-restored function outside ADR 0023 Decision 3:
  * another language, a type outside the subset, or a configuration other than `search_path`.
@@ -462,59 +459,6 @@ const functionDiagnostics = (fn: DatabaseFunction): readonly MigrationDiagnostic
     message: `Function ${functionText(fn)} ${problem}`,
     table: qualified(fn.identity),
   }));
-};
-
-/**
- * The result of a function as `CREATE OR REPLACE` compares it: the type and `setOf`, and the
- * names and types of the columns when there are two or more. A single `TABLE` column is the same
- * result as `SETOF` its type (P7).
- */
-const resultShape = (fn: DatabaseFunction): SchemaValue => {
-  const returns = isProperties(fn.definition["returns"]) ? fn.definition["returns"] : {};
-  const table = returns["table"];
-  if (Array.isArray(table)) {
-    const columns = table.filter(isProperties).map((column) => ({
-      name: column["name"] ?? null,
-      type: column["type"] ?? null,
-    }));
-    return columns.length === 1
-      ? { setOf: true, type: columns[0]!.type }
-      : { columns, setOf: true, type: { name: "record" } };
-  }
-  const outputs = argumentsOf(fn)
-    .filter((argument) => argument["mode"] === "out" || argument["mode"] === "inout")
-    .map((argument) => ({
-      name: argument["name"] ?? null,
-      type: argument["type"] ?? null,
-    }));
-  return {
-    ...(outputs.length >= 2 ? { columns: outputs } : {}),
-    setOf: returns["setOf"] === true,
-    type: returns["type"] ?? null,
-  };
-};
-
-const inputsOf = (fn: DatabaseFunction): readonly Properties[] =>
-  argumentsOf(fn).filter((argument) => argument["mode"] !== "out");
-
-/**
- * Whether `CREATE OR REPLACE FUNCTION` turns `before` into `after` in place (P7, P14): the same
- * result, the same input argument names, and no input argument that loses its default.
- */
-export const replaceableInPlace = (before: DatabaseFunction, after: DatabaseFunction): boolean => {
-  const oldInputs = inputsOf(before);
-  const newInputs = inputsOf(after);
-  return (
-    schemaValueEqual(resultShape(before), resultShape(after)) &&
-    schemaValueEqual(
-      oldInputs.map((argument) => argument["name"] ?? null),
-      newInputs.map((argument) => argument["name"] ?? null),
-    ) &&
-    oldInputs.every(
-      (argument, at) =>
-        argument["default"] === undefined || newInputs[at]?.["default"] !== undefined,
-    )
-  );
 };
 
 /** Whether a change can change what the function returns: anything but cost, rows or parallel. */

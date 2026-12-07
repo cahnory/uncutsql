@@ -123,7 +123,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 - [ ] `generate --draft` writes the draft pair, an empty one (chain header, transaction envelope) when the structure did not change; `generate` refuses to overwrite an existing draft ([ADR 0045 Decisions 2, 6](../adr/0045-migration-drafts-and-finalize.md#decision-2--commands)).
 - [ ] `finalize`: well-formed and current, single metadata lines, validation of the draft's schema decisions line, strict replay of up from the parent and of down back to the parent, refusal of statements that cannot run in the transaction, assignment of `tip + 1`, staged publication and removal of the draft ([ADR 0045 Decision 4](../adr/0045-migration-drafts-and-finalize.md#decision-4--finalize-checks-in-this-roadmaps-first-slice)).
-- [ ] The direct `generate` path runs the same validation function as `finalize`.
+- [x] The direct `generate` path runs the same validation function as `finalize`. `validateMigrationPair` (`libs/cli/src/finalize.ts`, [DEVELOPMENT](../../libs/cli/DEVELOPMENT.md#migration-pair-validation-and-strict-replay)) validates the rendered pair before publication; the direct path passes the schema it generated for.
 - [ ] `discard` removes the draft pair and `draft.decisions.json` under the writer lock.
 - [ ] `apply` and `verify` fail on a draft unless `--ignore-draft`; `rollback`, `rebase`, `compact` and `adopt` ignore it.
 - [x] Amend [ADR 0041](../adr/0041-up-down-migration-files.md#names-and-contents): reserved draft names are `draft.up.sql` / `draft.down.sql`; down may start with one decisions line. `parseDown`, readers and the pair checksum accept it.

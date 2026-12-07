@@ -14,12 +14,18 @@ import { hashMigrationPair } from "@uncutsql/core";
 import { compactGenerated } from "../src/compact.ts";
 import { generateMigration, readBaseline } from "../src/generate.ts";
 
+// Strict replay must understand the SQL: it carries the schema that it reaches.
 const dialect: Dialect<DatabaseSchema, unknown, never> = {
-  encodeMigration: () => Effect.succeed("SELECT 1;"),
+  combineSchemas: (parts) => parts.at(-1)!,
+  encodeMigration: (plan) =>
+    Effect.succeed(`SELECT 1;\n-- schema ${JSON.stringify((plan as { after: unknown }).after)}\n`),
   format: () => Effect.succeed(""),
-  lowerMigration: (logical) => Effect.succeed(logical),
+  lowerMigration: (logical, _before, after) => Effect.succeed({ ...logical, after }),
   name: "fixture",
-  parse: (source) => Effect.sync(() => JSON.parse(source) as DatabaseSchema),
+  parse: (source) =>
+    Effect.sync(
+      () => JSON.parse(/^-- schema (.*)$/m.exec(source)?.[1] ?? source) as DatabaseSchema,
+    ),
   toDatabaseSchema: (ast) => Effect.succeed(ast),
 };
 const model = (names: readonly string[]): DatabaseSchema => ({

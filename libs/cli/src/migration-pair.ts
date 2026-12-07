@@ -142,7 +142,7 @@ export function unavailableDown(reason: string): string {
   return `${unavailablePrefix}${line}\n`;
 }
 
-const decisionsPrefix = "-- uncutsql-decisions: ";
+export const decisionsPrefix = "-- uncutsql-decisions: ";
 
 export function parseDown(
   text: string,

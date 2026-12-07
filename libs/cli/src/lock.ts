@@ -107,6 +107,9 @@ export const decodeLock = (
 export const schemaDigest = (database: DatabaseSchema) =>
   createHash("sha256").update(stableJson(database), "utf8").digest("hex");
 
+/** The chain header line of an up file: `-- uncutsql-chain v1 <parent|root> <schema digest>`. */
+export const chainHeaderPattern = /^-- uncutsql-chain v1 (root|[a-f0-9]{64}) ([a-f0-9]{64})$/;
+
 /** Hash the exact generated UTF-8 text, rejecting malformed byte sequences. */
 export const readMigrationFile = async (
   directory: string,
@@ -122,7 +125,7 @@ export const readMigrationFile = async (
   if (tip && sha256 !== tip.lastMigrationSha256) {
     throw new Error(`${filename}: content does not match the lock's migration hash`);
   }
-  const match = /^-- uncutsql-chain v1 (root|[a-f0-9]{64}) ([a-f0-9]{64})\n/.exec(sql);
+  const match = chainHeaderPattern.exec(sql.split("\n", 1)[0]!);
   if (!match) {
     throw new Error(`${filename}: invalid migration chain header`);
   }

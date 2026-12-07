@@ -316,9 +316,15 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       `configuration: { search_path: names }` (identifiers folded, strings and quoted names kept, `''` is one empty name).
       The body is the string constant's value (`bodyValue`): dollar text verbatim, `'…'` undoubled, `E'…'` decoded
       by the string codec (an invalid `E'…'` is `InvalidFunctionBody`). Diagnostics: `DuplicateFunction` (same key; not an
-      `OR REPLACE` whose model equals the first), `UndeclaredNamespace`, `InvalidDataType`, `InvalidFunctionArguments`
+      `OR REPLACE` whose model equals the first), `InvalidFunctionReplacement` (see below), `UndeclaredNamespace`, `InvalidDataType`, `InvalidFunctionArguments`
       (`OUT` with a default, an input after a default without one), `InvalidFunctionResult`, `InvalidFunctionOptions`,
       `InvalidFunctionBody`. Argument defaults are stored as written; calls are not resolved (PGA-06-5).
+      Replay rule ([ADR 0023](../../docs/adr/0023-postgresql-functions.md) Decision 3): in a document with a
+      `BEGIN … COMMIT` envelope (`transactionEnvelopes`), a different `OR REPLACE` replaces the function when
+      `replaceableInPlace` (`src/model/functions.ts`, shared with lowering) holds, and gives
+      `InvalidFunctionReplacement` otherwise (result, input names or a lost default; the message says to
+      `DROP FUNCTION` first). A plain `CREATE` of an existing key stays `DuplicateFunction`; documents without an
+      envelope (schema files) keep the rule above.
       `fromDatabaseSchema` writes `CREATE FUNCTION s.f(args) RETURNS … LANGUAGE …`, then volatility, `PARALLEL`,
       `STRICT`, `SECURITY DEFINER`, `COST`, `ROWS`, `SET search_path TO …`, then `AS $tag$body$tag$`, after
       sequences and before tables, each function after the functions its argument defaults call (any overload of the

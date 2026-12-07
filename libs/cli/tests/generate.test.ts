@@ -219,7 +219,17 @@ test("an enum rename is reviewed through a decision file and generated with its 
   await withDirectory(async (directory) => {
     const dialect: Dialect<DatabaseSchema, DatabaseMigration, never> = {
       ...fixture(),
-      encodeMigration: (plan) => Effect.succeed(`-- ${JSON.stringify(plan.procedures)}`),
+      // Strict replay must understand the SQL: it carries the schema that it reaches.
+      combineSchemas: (parts) => parts.at(-1)!,
+      encodeMigration: (plan) =>
+        Effect.succeed(
+          `-- ${JSON.stringify(plan.procedures)}\n-- schema ${JSON.stringify((plan as { after?: unknown }).after)}\n`,
+        ),
+      lowerMigration: (logical, _before, after) => Effect.succeed({ ...logical, after }),
+      parse: (source) =>
+        Effect.sync(
+          () => JSON.parse(/^-- schema (.*)$/m.exec(source)?.[1] ?? source) as DatabaseSchema,
+        ),
     };
     const migrations = join(directory, "migrations");
     const path = join(directory, "decisions.json");

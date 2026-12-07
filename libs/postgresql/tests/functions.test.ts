@@ -491,3 +491,40 @@ test("fromDatabaseSchema refuses a function it cannot write, by name", () => {
     /malformed functions/,
   );
 });
+
+// ADR 0023 Decision 3, "Replacement in the migration replay": the envelope marks a migration.
+const migration = (...bodies: string[]): string =>
+  bodies.map((body) => `BEGIN;\n${body};\nCOMMIT;`).join("\n");
+const created = "CREATE FUNCTION f(a integer) RETURNS integer LANGUAGE sql AS 'SELECT 1'";
+
+test("an in-place OR REPLACE in a later enveloped document replaces the function", () => {
+  const sql = migration(
+    created,
+    "CREATE OR REPLACE FUNCTION f(a integer) RETURNS integer LANGUAGE sql AS 'SELECT 2'",
+  );
+  const found = functionsOf(sql);
+  assert.equal(found.length, 1);
+  assert.equal(found[0]!.definition["body"], "SELECT 2");
+});
+
+test("an OR REPLACE that changes the result is InvalidFunctionReplacement", () => {
+  const sql = migration(
+    created,
+    "CREATE OR REPLACE FUNCTION f(a integer) RETURNS text LANGUAGE sql AS 'SELECT 1'",
+  );
+  assert.deepEqual(codes(sql), ["InvalidFunctionReplacement"]);
+});
+
+test("a plain CREATE of an existing key is DuplicateFunction, enveloped or not", () => {
+  assert.deepEqual(codes(migration(created, created)), ["DuplicateFunction"]);
+  assert.deepEqual(codes(`${created}; ${created}`), ["DuplicateFunction"]);
+});
+
+test("a different OR REPLACE without an envelope is DuplicateFunction", () => {
+  assert.deepEqual(
+    codes(
+      `${created}; CREATE OR REPLACE FUNCTION f(a integer) RETURNS integer LANGUAGE sql AS 'SELECT 2'`,
+    ),
+    ["DuplicateFunction"],
+  );
+});

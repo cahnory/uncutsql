@@ -1,0 +1,168 @@
+import { Effect } from "effect";
+
+import { diffStructures, MigrationDecisionError, resolveMigrationDecisions } from "@uncutsql/core";
+import type { DatabaseDiff, DatabaseSchema, Dialect } from "@uncutsql/core";
+
+import { ApplicationError, describeChanges, loadRange, replayChain, replayFile } from "./chain.ts";
+import type { ReplayFile } from "./chain.ts";
+import { chainHeaderPattern, schemaDigest } from "./lock.ts";
+import type { SchemaLock } from "./lock.ts";
+import { decisionsPrefix, parseDown } from "./migration-pair.ts";
+
+/** The parent state, as `readBaseline` returns it: the lock, or the dialect's empty baseline. */
+type ParentState =
+  | SchemaLock
+  | {
+      readonly database: DatabaseSchema;
+      readonly lastMigrationId: number;
+      readonly lastMigrationSha256: undefined;
+    };
+
+export interface MigrationPairText {
+  readonly down: string;
+  readonly downPath: string;
+  readonly up: string;
+  readonly upPath: string;
+}
+
+const chainPrefix = "-- uncutsql-chain";
+const rerun = "delete them and rerun `finalize --write-decisions`";
+
+const fail = (message: string) => Effect.fail(new ApplicationError({ message }));
+
+/** 1-based numbers of the lines starting with `prefix`. */
+const lineNumbers = (text: string, prefix: string) =>
+  text.split("\n").flatMap((line, index) => (line.startsWith(prefix) ? [index + 1] : []));
+
+/** ADR 0045 Decision 3: one chain header on line 1 of up, at most one decisions line, at its fixed line. */
+const checkMetadata = ({ down, downPath, up, upPath }: MigrationPairText) => {
+  const headers = lineNumbers(up, chainPrefix);
+  if (headers.length > 1) {
+    return `${upPath}: chain header on lines ${headers.join(" and ")}; a migration has one, on line 1`;
+  }
+  if (!chainHeaderPattern.test(up.split("\n", 1)[0]!)) {
+    return `${upPath}: invalid migration chain header on line 1`;
+  }
+  for (const [path, text, line] of [
+    [upPath, up, 2],
+    [downPath, down, 1],
+  ] as const) {
+    const found = lineNumbers(text, decisionsPrefix.trimEnd());
+    if (found.length > 1) {
+      return `${path}: decisions lines ${found.join(" and ")}; ${rerun}`;
+    }
+    if (found.length === 1 && found[0] !== line) {
+      return `${path}: decisions line on line ${found[0]}, expected on line ${line}; ${rerun}`;
+    }
+  }
+  return undefined;
+};
+
+/**
+ * ADR 0045 Decisions 3 and 4: the one definition of a valid migration, used by `generate`'s direct
+ * path and by `finalize`. The checks stop at the first failure, which names the file and, where
+ * there is one, the statement:
+ *
+ * 1. the metadata lines are single and at their places;
+ * 2. strict replay of the chain and up reaches the schema digest of up's chain header;
+ * 3. up's decisions line, if any, validates against the parent and that schema, with no pending
+ *    question;
+ * 4. unless down is the unavailable record, strict replay of chain, up and down returns to the
+ *    parent schema.
+ *
+ * The replay is seeded with the parent's externals. Returns the replayed target schema.
+ */
+export const validateMigrationPair = <Ast, Plan, E extends Error, R>(
+  dialect: Dialect<Ast, Plan, E, R>,
+  directory: string,
+  parent: ParentState,
+  pair: MigrationPairText,
+  /**
+   * For a caller that holds the schema it generated the pair for (the direct `generate` path):
+   * the header's digest is then that schema's, and the replay is compared with it as structures
+   * (after the dialect's normal form, as `verify` does), because a replay yields the normal form
+   * and the schema files may not. `externals` are the ones the caller confirmed, which the replay
+   * resolves against instead of the parent's. Finalize passes neither: it holds no schema file.
+   */
+  generated?: DatabaseSchema,
+): Effect.Effect<DatabaseSchema, ApplicationError, R> =>
+  Effect.gen(function* () {
+    const metadata = checkMetadata(pair);
+    if (metadata !== undefined) {
+      return yield* fail(metadata);
+    }
+    const header = chainHeaderPattern.exec(pair.up.split("\n", 1)[0]!)!;
+    const structureDiff = (a: DatabaseSchema, b: DatabaseSchema) =>
+      diffStructures(dialect, a, b).pipe(
+        Effect.mapError((error) => new ApplicationError({ message: error.message })),
+      );
+    const externals = (generated ?? parent.database).externals;
+    const chain: ReplayFile[] =
+      "formatVersion" in parent
+        ? (yield* loadRange(directory, parent, { id: 0, sha256: null }, "verify")).map((file) =>
+            replayFile(directory, file),
+          )
+        : [];
+    const replay = (...files: ReplayFile[]) =>
+      replayChain(directory, [...chain, ...files], dialect, externals, true).pipe(
+        Effect.map(({ replayed }) => replayed!),
+      );
+    const upFile = { path: pair.upPath, sql: pair.up };
+    const target = yield* replay(upFile);
+    const reached = (diff: DatabaseDiff) =>
+      fail(
+        `${pair.upPath}: the up does not reach the schema of its chain header (${header[2]!.slice(0, 12)}): ${describeChanges(diff) || "no structural change"}`,
+      );
+    if (generated === undefined) {
+      if (schemaDigest(target) !== header[2]) {
+        return yield* reached(yield* structureDiff(parent.database, target));
+      }
+    } else {
+      const diff = yield* structureDiff(generated, target);
+      if (diff.changes.length || schemaDigest(generated) !== header[2]) {
+        return yield* reached(diff);
+      }
+    }
+    const decisionLine = pair.up.split("\n")[1];
+    let supplied: unknown;
+    if (decisionLine?.startsWith(decisionsPrefix)) {
+      try {
+        supplied = JSON.parse(decisionLine.slice(decisionsPrefix.length));
+      } catch {
+        return yield* fail(`${pair.upPath}: line 2: the decisions line is not valid JSON`);
+      }
+    }
+    yield* resolveMigrationDecisions(
+      parent.database,
+      generated ?? target,
+      supplied,
+      dialect.typeChange,
+    ).pipe(
+      Effect.mapError((error) =>
+        error instanceof MigrationDecisionError
+          ? new ApplicationError({
+              message: `${pair.upPath}: ${decisionLine?.startsWith(decisionsPrefix) ? "line 2: " : ""}${error.message}`,
+            })
+          : new ApplicationError({ message: `${pair.upPath}: ${error.message}` }),
+      ),
+    );
+    let down;
+    try {
+      down = parseDown(pair.down);
+    } catch (cause) {
+      return yield* fail(
+        `${pair.downPath}: ${cause instanceof Error ? cause.message : String(cause)}`,
+      );
+    }
+    if (!("sql" in down)) {
+      return target;
+    }
+    const returned = yield* replay(upFile, { path: pair.downPath, sql: pair.down });
+    const diff = yield* structureDiff(parent.database, returned);
+    if (diff.changes.length) {
+      return yield* fail(
+        `${pair.downPath}: the down does not return to the parent schema: ${describeChanges(diff)}`,
+      );
+    }
+    return target;
+  });

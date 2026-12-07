@@ -48,6 +48,33 @@ stage. Tests: `tests/publication.test.ts`, `tests/compact.test.ts`, `tests/rebas
 **Breaking changes:** `verifyGenerated` requires the dialect and returns `{ count, warning? }`
 instead of the count. `uncutsql verify` requires a dialect.
 
+## Migration pair validation and strict replay
+
+`validateMigrationPair(dialect, directory, parent, pair, generated?)` (`src/finalize.ts`) is the one
+definition of a valid migration ([ADR 0045](../../docs/adr/0045-migration-drafts-and-finalize.md)
+Decisions 3 and 4). `generateMigration` runs it on the rendered pair before publishing (a failure
+there is reported as a generator bug); `finalize` will run it on a draft. `parent` is what
+`readBaseline` returns; `pair` is the up and down text with their paths. Checks stop at the first
+failure, which names the file and, for a statement, `path: statement N: message`:
+
+1. Metadata lines: one chain header, on line 1 of up; at most one decisions line, on line 2 of up
+   and line 1 of down. Extra or misplaced ones are refused naming the line numbers.
+2. Strict replay of the chain (from the baseline file when compacted) and up, seeded with the
+   parent lock's externals; the replayed schema's `schemaDigest` must equal the header's.
+3. Up's decisions line, if any, goes through `resolveMigrationDecisions`; pending questions refuse.
+4. Unless down is the unavailable record, strict replay of chain, up and down must return to the
+   parent (`diffStructures`).
+
+Strict replay is the `strict` mode of `replayChain` / `parseDocuments` (`src/chain.ts`, split from `apply.ts` so `generate` can import it without a cycle): a file
+that does not parse fails with `ApplicationError` naming `file:line`; `verify` keeps the warning.
+
+`generated` is for the direct path, which holds the schema files' schema: replays yield the
+dialect's normal form, which can differ from it in representation, so the header digest is that
+schema's and the replay is compared with it by `diffStructures`. The replay is seeded with its
+externals, which `generate` has just confirmed. Finalize passes none: its header digest is the
+replay's. Tests: `tests/finalize.test.ts`. The fixture dialects of `generate`, `compact` and
+`rebase` tests must parse their own SQL, since generation replays the history strictly.
+
 ## Migration externals in `apply` and `down`
 
 `applyGenerated(executor, target, directory, direction?, options?)` implements

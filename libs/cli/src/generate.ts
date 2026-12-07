@@ -13,6 +13,7 @@ import {
 } from "@uncutsql/core";
 import type { Dialect, ExternalChange } from "@uncutsql/core";
 
+import { validateMigrationPair } from "./finalize.ts";
 import { decodeLock, GenerationError, readCompactedBaseline, readMigrationFile } from "./lock.ts";
 import type { SchemaLock } from "./lock.ts";
 import { listMigrationPairs, pairNames } from "./migration-pair.ts";
@@ -188,6 +189,28 @@ export const generateMigration = <Ast, Plan, E extends Error, R, E2 = never, R2 
             }),
           );
         }
+        // One definition of a valid migration, shared with finalize: a failure here is a bug of
+        // the generator, not of the user's input.
+        const upPath = join(directory, pairNames(id).up);
+        yield* validateMigrationPair(
+          dialect,
+          directory,
+          baseline,
+          {
+            down: rendered.down,
+            downPath: join(directory, pairNames(id).down),
+            up: rendered.up,
+            upPath,
+          },
+          after,
+        ).pipe(
+          Effect.mapError(
+            (error) =>
+              new GenerationError({
+                message: `Generator bug: the migration it produced does not pass validation, nothing was written. Please report it.\n${error.message}`,
+              }),
+          ),
+        );
         // The lock's externals are confirmed; asked under the writer lock, against this baseline.
         const externals = changedExternals(baseline.database.externals, after.externals);
         if (externals.length && !(confirmExternals && (yield* confirmExternals(externals)))) {

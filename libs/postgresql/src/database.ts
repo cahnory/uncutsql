@@ -158,7 +158,12 @@ import {
 } from "./model/externals.ts";
 import { callName, qualifyBuiltinCalls, resolveCalls } from "./model/function-calls.ts";
 import type { CallPosition, CallScope } from "./model/function-calls.ts";
-import { functionModel, functionSyntax, orderFunctions } from "./model/functions.ts";
+import {
+  functionModel,
+  functionSyntax,
+  orderFunctions,
+  replacementRefusals,
+} from "./model/functions.ts";
 import {
   defaultNamespace,
   maxNameBytes,
@@ -826,7 +831,9 @@ export const toDatabaseSchema = (
         refused(identities[0]!, `DROP FUNCTION ${[...targets.values()].join(", ")}`, refusal);
       }
     };
-    const createFunction = (original: CreateFunction) => {
+    // The BEGIN … COMMIT envelope of each document: the signal of a migration document.
+    const envelopes = transactionEnvelopes(statements);
+    const createFunction = (original: CreateFunction, position: number) => {
       const identity = relationIdentity(original.schema, original.name);
       const label = `${identity.schema}.${identity.name}`;
       // Argument defaults see the functions declared before this one, not the function itself.
@@ -878,12 +885,29 @@ export const toDatabaseSchema = (
       if (existing === undefined) {
         functions.set(key, fn);
       } else if (!statement.orReplace || !sameDeclaration(existing, fn)) {
-        // ADR 0023 Decision 3: only an identical OR REPLACE leaves the function unchanged.
-        report(
-          identity,
-          "DuplicateFunction",
-          `Function ${functionLabel(fn)} is declared twice${statement.orReplace ? " with different definitions" : ""}; a schema file declares each function once`,
-        );
+        // ADR 0023 Decision 3: only an identical OR REPLACE leaves the function unchanged; in a
+        // document with a BEGIN … COMMIT envelope, a different OR REPLACE replaces it.
+        const migration = envelopes.has(statementLocation(statements, position).document ?? 0);
+        if (migration && statement.orReplace) {
+          const refusals = replacementRefusals(existing, fn);
+          if (refusals.length === 0) {
+            functions.set(key, fn);
+          } else {
+            report(
+              identity,
+              "InvalidFunctionReplacement",
+              `Function ${functionLabel(fn)}: CREATE OR REPLACE ${refusals.join(" and ")}, which PostgreSQL refuses; DROP FUNCTION it first`,
+            );
+          }
+        } else {
+          report(
+            identity,
+            "DuplicateFunction",
+            migration
+              ? `Function ${functionLabel(fn)} already exists; use CREATE OR REPLACE FUNCTION to change it`
+              : `Function ${functionLabel(fn)} is declared twice${statement.orReplace ? " with different definitions" : ""}; a schema file declares each function once`,
+          );
+        }
       }
     };
     const createSequence = (statement: CreateSequence) => {
@@ -2044,8 +2068,7 @@ export const toDatabaseSchema = (
       }
     };
     // ADR 0045 Decision 4.3: statements that cannot run in the migration's transaction, in a
-    // document that has a BEGIN … COMMIT envelope.
-    const envelopes = transactionEnvelopes(statements);
+    // document that has a BEGIN … COMMIT envelope (`envelopes`, computed above the walk).
     const addedLabels = new Set<string>();
     const transactionRules = (statement: Statement, position: number) => {
       const envelope = envelopes.get(statementLocation(statements, position).document ?? 0);
@@ -2223,7 +2246,7 @@ export const toDatabaseSchema = (
           seed.shadowExtension(statement.name);
           break;
         case "CreateFunction":
-          createFunction(statement);
+          createFunction(statement, position);
           break;
         case "CreateSequence":
           createSequence(statement);
