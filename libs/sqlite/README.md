@@ -82,7 +82,7 @@ The data statements **`INSERT [OR <verb>] INTO … [(columns)]`** with `SELECT �
 migrations and code generation never run them. Every table and column they name, including those
 of a view they read and `excluded.<column>` in `DO UPDATE`, must exist at that point (`UndeclaredTable`, `UndeclaredColumn`, or
 `UndeclaredIndex` after `INDEXED BY`). `sqlite_schema`, `temp.sqlite_schema`, `sqlite_sequence`
-(while an `AUTOINCREMENT` table exists) and `pragma_foreign_key_check(…)` exist too. A
+(once a table of that schema has used `AUTOINCREMENT`) and `pragma_foreign_key_check(…)` exist too. A
 double-quoted name that matches no column is an error, although SQLite would read it as a string.
 Rows, values and types are not checked.
 

@@ -6,3 +6,4 @@
 - In a script with `BEGIN … COMMIT`, `PRAGMA foreign_keys` inside the transaction and a data statement outside it are errors.
 - An empty migration plan encodes to `BEGIN;` and `COMMIT;`.
 - The language service can analyze and complete a script that follows other scripts.
+- `sqlite_sequence` resolves in a schema that has ever held an `AUTOINCREMENT` table, as in SQLite, so compacted baselines replay in full.

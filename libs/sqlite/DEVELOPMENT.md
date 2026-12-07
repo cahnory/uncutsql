@@ -297,7 +297,7 @@ refuses what no longer resolves or is ambiguous. What cannot be mirrored is `Dep
       changes nothing: sources, aliases, CTEs, correlated subqueries, result aliases, `USING`,
       `IN table`, `INDEXED BY` and the bodies of the views read. `rowid` resolves on tables
       without `WITHOUT ROWID`. `sqlite_schema` exists in `main`, `temp` and any schema that has
-      held an object; `sqlite_sequence` per schema, while it has an `AUTOINCREMENT` table.
+      held an object; `sqlite_sequence` per schema, once it has held an `AUTOINCREMENT` table (it is never dropped, as in SQLite).
 - [x] The SQLite, D1 and libSQL lists of fixtures not replayable yet are empty.
 - [x] Authored forms (ADR 0046 Decision 1, DMG-03-1): `DELETE FROM t [WHERE]` (member `DELETE`),
       `INSERT [OR verb] … VALUES | DEFAULT VALUES`, `INSERT … ON CONFLICT … DO NOTHING | DO UPDATE`
@@ -310,8 +310,7 @@ refuses what no longer resolves or is ambiguous. What cannot be mirrored is `Dep
       Native checks: `sqlite-driver`, `libsql-driver` and `d1-driver` apply every form.
 - [ ] Not checked: ambiguous names, column counts, whether a view target has an `INSTEAD OF`
       trigger, and the columns of table-valued functions other than `pragma_foreign_key_check`.
-- [ ] Stricter than SQLite: an unresolved double-quoted name is not read as a string, and
-      `sqlite_sequence` goes with the last `AUTOINCREMENT` table.
+- [ ] Stricter than SQLite: an unresolved double-quoted name is not read as a string.
 
 Tests: `tests/data-statements.test.ts`.
 

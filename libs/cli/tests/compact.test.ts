@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import { Effect } from "effect";
 
@@ -131,3 +134,64 @@ test("compact keeps the stage when a removal fails after the commit", async (t) 
   );
   await assert.rejects(f.compact(3), /Interrupted migration publication/);
 });
+
+const cli = fileURLToPath(new URL("../src/index.ts", import.meta.url));
+// The CLI does not depend on the dialects, so they are loaded from their source.
+const sqlite = {
+  dialect: new URL("../../sqlite/src/index.ts", import.meta.url).href,
+  driver: new URL("../../sqlite-driver/src/index.ts", import.meta.url).href,
+};
+// The SQLite driver needs the authorizer of Node.js 24.10 or later.
+const withSqliteDriver =
+  typeof DatabaseSync.prototype.setAuthorizer === "function"
+    ? {}
+    : { skip: "the SQLite driver needs Node.js 24.10 or later" };
+
+test(
+  "sqlite: compact keeps a history whose only AUTOINCREMENT table was dropped replayable",
+  withSqliteDriver,
+  async (t) => {
+    const directory = await fs.mkdtemp(join(tmpdir(), "uncutsql-compact-sqlite-"));
+    t.after(() => fs.rm(directory, { force: true, recursive: true }));
+    const run = (...args: string[]) =>
+      spawnSync(process.execPath, [cli, ...args], { cwd: directory, encoding: "utf8" });
+    await fs.writeFile(
+      join(directory, "uncutsql.config.json"),
+      JSON.stringify({ dialect: sqlite.dialect, driver: sqlite.driver, schema: "schema.sql" }),
+    );
+    const write = (sql: string) => fs.writeFile(join(directory, "schema.sql"), sql);
+    // Migration 1 creates the AUTOINCREMENT table.
+    await write("CREATE TABLE c (id INTEGER PRIMARY KEY AUTOINCREMENT);");
+    const first = run("generate", "--confirm-externals");
+    assert.equal(first.status, 0, first.stderr);
+
+    // Migration 2 drops it; the removal is answered `drop` in the decision file.
+    await write("CREATE TABLE k (id integer);");
+    const asked = run("generate", "--write-decisions", "choices.json");
+    assert.equal(asked.status, 0, asked.stderr);
+    const document = JSON.parse(await fs.readFile(join(directory, "choices.json"), "utf8"));
+    assert.ok(document.decisions.length);
+    for (const item of document.decisions) {
+      item.resolution = { action: "drop" };
+    }
+    await fs.writeFile(join(directory, "choices.json"), JSON.stringify(document));
+    const second = run("generate", "--decisions", "choices.json");
+    assert.equal(second.status, 0, second.stderr);
+
+    const compacted = run("compact", "2", "--yes");
+    assert.equal(compacted.status, 0, compacted.stderr);
+    // The baseline resets sqlite_sequence although no AUTOINCREMENT table remains.
+    const baseline = await fs.readFile(
+      join(directory, "migrations", "baseline-000002.up.sql"),
+      "utf8",
+    );
+    assert.match(baseline, /DELETE FROM sqlite_sequence/);
+    const verified = run("verify");
+    assert.equal(verified.status, 0, verified.stderr);
+    assert.equal(verified.stderr, "");
+
+    await write("CREATE TABLE k (id integer); CREATE TABLE m (id integer);");
+    const generated = run("generate");
+    assert.equal(generated.status, 0, generated.stderr);
+  },
+);

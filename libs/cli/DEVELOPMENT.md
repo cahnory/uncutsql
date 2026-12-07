@@ -112,10 +112,8 @@ the other kind refused, a `git merge-file` of two answered copies, recorded line
   replayed. A precondition failure fails with `ApplicationError`, located by the diagnostics'
   `document` and `statement`.
 - At the tip the replayed model is compared with the lock's `database` with `diffStructures`.
-- A compacted chain is replayed from the baseline file, as its first document. SQLite's static
-  replay does not accept the `INSERT … VALUES` and `DELETE FROM sqlite_sequence` that its
-  compaction writes for rows and `AUTOINCREMENT` tables, so such a baseline only gets the
-  warning.
+- A compacted chain is replayed from the baseline file, as its first document. SQLite and
+  PostgreSQL baselines, rows included, replay like any other migration.
 
 **Breaking changes:** `verifyGenerated` requires the dialect and returns `{ count, warning? }`
 instead of the count. `uncutsql verify` requires a dialect.

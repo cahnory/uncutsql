@@ -216,13 +216,16 @@ test("a query on a view resolves the view's body", () => {
   model("CREATE TABLE s (a); CREATE TEMP VIEW v AS SELECT a FROM s; SELECT * FROM v;");
 });
 
-test("sqlite_sequence resolves only while an AUTOINCREMENT table exists", () => {
+test("sqlite_sequence resolves once a schema has held an AUTOINCREMENT table", () => {
   const read = "SELECT name, seq FROM sqlite_sequence;";
   model(`${counter}${read} UPDATE main.sqlite_sequence SET seq = 0;`);
+  model(`${counter} DROP TABLE c; ${read}`);
+  // The compaction pattern, after every AUTOINCREMENT table was dropped.
+  model(`CREATE TABLE __sequence_init (id INTEGER PRIMARY KEY AUTOINCREMENT); DROP TABLE __sequence_init;
+    DELETE FROM sqlite_sequence; INSERT INTO sqlite_sequence (name, seq) VALUES ('t', 3);`);
   for (const sql of [
     `CREATE TABLE t (id INTEGER PRIMARY KEY); ${read}`,
     `${read}${counter}`,
-    `${counter} DROP TABLE c; ${read}`,
     `${counter} SELECT * FROM temp.sqlite_sequence;`,
   ]) {
     assert.deepEqual(

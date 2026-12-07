@@ -334,6 +334,8 @@ const structureBuilder = (
   const relationNames = new Map<string, RelationKind>();
   /** What DROP statements removed from `relationNames`, to resolve references at the end. */
   const dropped = new Map<string, RelationKind>();
+  /** Schemas that have ever held an AUTOINCREMENT table, whose `sqlite_sequence` outlives it. */
+  const sequenced = new Set<string>();
   const failed: FailedName[] = [];
   const key = (schema: string, name: string) => JSON.stringify([schema, name]);
   const parts = (identity: string) => JSON.parse(identity) as [schema: string, name: string];
@@ -440,6 +442,9 @@ const structureBuilder = (
     }
     tables.set(identity, { added: new Map(), at, indexes: [], model, statement });
     relationNames.set(identity, "a table");
+    if (autoincrement(statement)) {
+      sequenced.add(id.schema);
+    }
     return applied(statement, id.schema, statement);
   };
 
@@ -1073,7 +1078,11 @@ const structureBuilder = (
     replace(tables, after.tables);
     replace(views, after.views);
     replace(triggers, after.triggers);
-    return applied(statement, schema, tables.get(after.next)!.statement);
+    const renamedEntry = tables.get(after.next)!;
+    if (autoincrement(renamedEntry.statement)) {
+      sequenced.add(schema);
+    }
+    return applied(statement, schema, renamedEntry.statement);
   };
 
   /** The structure after SQLite's rename of a column, with what it rewrites in the declarations. */
@@ -1397,9 +1406,7 @@ const structureBuilder = (
           : undefined;
       }
       case "sqlite_sequence": {
-        const counted = [...tables]
-          .filter(([, entry]) => autoincrement(entry.statement))
-          .map(([identity]) => key(parts(identity)[0], name));
+        const counted = [...sequenced].map((holder) => key(holder, name));
         const [found] = search(counted, name, schema);
         return found === undefined ? undefined : system(["name", "seq"], true, found);
       }

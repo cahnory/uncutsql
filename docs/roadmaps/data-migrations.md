@@ -218,8 +218,6 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 **Acceptance:** `pnpm verify` passes, the changesets are in the branch, and the README describes the limitations next to the feature.
 
-**Open (found 2026-12-07):** static replay fails on a SQLite compacted baseline whose `AUTOINCREMENT` tables were all dropped (`DELETE FROM sqlite_sequence: table sqlite_sequence is not declared`); before this branch it was only a warning.
-
 **Depends on:** DMG-04, DMG-05, DMG-06, DMG-07
 
 ## Phase B — The "migrate" answer
