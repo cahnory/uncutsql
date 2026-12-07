@@ -12,6 +12,7 @@ export const executeScriptBody = (
   let phase: "before" | "body" | "after" = "before";
   let control: string | undefined;
   let foreignKeySetting = false;
+  let altersTable = false;
   let denial: string | undefined;
   const deny = (reason: string) => {
     denial = reason;
@@ -36,7 +37,11 @@ export const executeScriptBody = (
         foreignKeySetting = true;
         return constants.SQLITE_OK;
       }
-      if (phase === "body" && name === "foreign_key_check") {
+      // `ADD COLUMN` on a STRICT table makes SQLite check the rows with `quick_check`.
+      if (
+        phase === "body" &&
+        (name === "foreign_key_check" || (name === "quick_check" && altersTable))
+      ) {
         return constants.SQLITE_OK;
       }
       return deny("Unsupported PRAGMA in migration script");
@@ -60,6 +65,7 @@ export const executeScriptBody = (
     ) {
       return deny("Migration SQL cannot access the applied-history table");
     }
+    altersTable ||= action === constants.SQLITE_ALTER_TABLE;
     return constants.SQLITE_OK;
   });
   try {
@@ -71,6 +77,7 @@ export const executeScriptBody = (
       }
       control = undefined;
       foreignKeySetting = false;
+      altersTable = false;
       denial = undefined;
       let statement;
       try {

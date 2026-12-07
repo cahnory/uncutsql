@@ -102,6 +102,33 @@ test("executor applies and rolls back a migration file carrying the CLI header l
   }
 });
 
+test("executor adds a column to a STRICT table but refuses an authored quick_check", async () => {
+  const target = fixture();
+  const schemas = [
+    "CREATE TABLE t (a INTEGER) STRICT",
+    "CREATE TABLE t (a INTEGER, b INTEGER) STRICT",
+  ];
+  const { desired, migrations } = generate(schemas);
+  try {
+    await Effect.runPromise(
+      applyMigrations(target.path, migrations.slice(0, 1), model(schemas[0]!), verify),
+    );
+    exec(target.path, "INSERT INTO t VALUES (1)");
+    assert.match(migrations[1]!.sql, /ADD COLUMN/);
+    const authored = source(2, "BEGIN;\nPRAGMA quick_check;\nCOMMIT;");
+    await assert.rejects(
+      Effect.runPromise(
+        applyMigrations(target.path, [migrations[0]!, authored], model(schemas[0]!), verify),
+      ),
+      /Unsupported PRAGMA/,
+    );
+    await Effect.runPromise(applyMigrations(target.path, migrations, desired, verify));
+    assert.deepEqual(read(target.path, "SELECT * FROM t"), [{ a: 1, b: null }]);
+  } finally {
+    target.close();
+  }
+});
+
 test("executor applies, records and resumes generated rebuilds without rerunning history", async () => {
   const target = fixture();
   const schemas = [
