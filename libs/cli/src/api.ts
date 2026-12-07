@@ -22,6 +22,8 @@ export { schemaFiles } from "./schema-files.ts";
 export { generateCode, resolveConfiguredSchema } from "./codegen.ts";
 export { loadDialectModule, loadMapper, pluginPackage } from "./plugins.ts";
 export type { LoadedDialectModule, PluginError, PluginPackage } from "./plugins.ts";
+export { downContext } from "./down-context.ts";
+export type { DownContext } from "./down-context.ts";
 export { combineSchemaParts } from "./schema-input.ts";
 export type { InputError } from "./schema-input.ts";
 export type {

@@ -135,6 +135,24 @@ externals, which `generate` has just confirmed. Finalize passes none: its header
 replay's. Tests: `tests/finalize.test.ts`. The fixture dialects of `generate`, `compact` and
 `rebase` tests must parse their own SQL, since generation replays the history strictly.
 
+## Down analysis
+
+`downContext(dialect, path, source)` (`src/down-context.ts`, exported by `src/api.ts` for the editor;
+[ADR 0046](../../docs/adr/0046-data-statements-in-migrations.md) Decision 6) returns the documents
+that precede a down, parsed and replayed with the lock's externals, or `{ skip }` with the reason.
+It never fails. `source` is the down's text, so it can be an unsaved buffer.
+
+- The directory is the down's own. `readBaseline` and `loadRange` apply the usual lock, listing and
+  chain checks, so an edited tip down is skipped on the lock's hash. A draft follows the whole chain
+  and `draft.up.sql`; without a lock, `draft.up.sql` alone.
+- `downSkipReason` holds the skips that need no dialect (name, baseline, unavailable or malformed
+  record), so `check` loads none for them. A blank `draft.down.sql` is analyzed.
+- `check` replays the documents plus the down; they replay alone, so every failure is the down's.
+
+**Changed messages:** the `check` skip message for a down is followed by a `Reason:` line.
+
+Tests: `tests/down-context.test.ts`.
+
 ## Migration externals in `apply` and `down`
 
 `applyGenerated(executor, target, directory, direction?, options?)` implements

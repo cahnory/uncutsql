@@ -71,7 +71,9 @@ Without a stage, a one-sided pair named by the lock is a **missing half** and th
 
 ## Standalone down files
 
-The VS Code extension treats a basename ending in `.down.sql` as outside schema analysis, even if configured as the schema file. Clear UncutSQL diagnostics and skip its schema context and completion. For an explicit path or a configured single-file path with that suffix, `uncutsql check` checks that the file can be read and reports `Skipped standalone down SQL. Use uncutsql verify to check the migration pair.` with success. Directory schema discovery and stdin retain their normal behavior. Pair validation is in the migration workflows. Analysis of down SQL against the schema after up is deferred.
+Amended by [ADR 0046 Decision 6](0046-data-statements-in-migrations.md#decision-6--down-analysis): a `.down.sql` file is analyzed against the schema after its up, even if configured as the schema file. `NNNNNN.down.sql` follows the chain replayed through `NNNNNN.up.sql`; `draft.down.sql` follows the chain and `draft.up.sql`. `uncutsql check` reports the down's diagnostics, and the editor publishes them, with completion against that schema.
+
+A baseline down, an unavailable record, and a down whose up cannot be found or replayed get no analysis: `uncutsql check` checks that the file can be read and reports `Skipped standalone down SQL. Use uncutsql verify to check the migration pair.` and the reason, with success. Directory schema discovery and stdin retain their normal behavior. Pair validation is in the migration workflows.
 
 ## Amendments for UDF-05
 
