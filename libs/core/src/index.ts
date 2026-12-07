@@ -20,6 +20,24 @@ export type {
   StatementRenameAnswer,
   StatementResolution,
 } from "./data-statements.ts";
+export {
+  classifyFlows,
+  flowDiagnostic,
+  overlappingWrites,
+  superficiallyEqual,
+} from "./data-flow.ts";
+export type {
+  ClassifyFlowsInput,
+  ColumnRef,
+  Condition,
+  DataFlow,
+  FlowClass,
+  RowShape,
+  StatementFlow,
+  StructureFlow,
+  StructureStep,
+  ValueExpression,
+} from "./data-flow.ts";
 export { StatementEditError } from "./dialect.ts";
 export { statementEditor } from "./statement-edits.ts";
 export type { StatementEditing } from "./statement-edits.ts";

@@ -522,6 +522,28 @@ answers; `pending` is the fresh document) or returns the records per file.
 `statementDecisionsRecord(decisions, file)` gives the `statements: [{ key, resolution }]` of a
 decisions line, answered entries sorted by key. Generate's `MigrationDecisions` is unchanged.
 
+## Data flow model
+
+`src/data-flow.ts` is [ADR 0048](../../docs/adr/0048-data-flow-model.md)'s vocabulary:
+`StatementFlow = DataFlow | StructureFlow`, produced by the optional `Dialect.toDataFlow`. Core
+reads only these values.
+
+- `classifyFlows({ before, after, decisions, flows, typeChange })` takes the flows of one file and
+  returns `plumbing` or `authored` per data flow and per `ColumnConverted` step. Names are traced
+  back to `before` and forward to `after` through the file's structure steps.
+  - A write is plumbing when it is a guard, or a total, single-source copy (`insert` into another
+    relation, `update` of its own) from the target's own predecessor, with no side writes, where
+    every assignment is expected: identity or answered rename, the pair's `Convert` or fallback
+    `Case`, or a new column's `content` from the step that created it.
+  - The fallback `Case`'s test is only checked to read the converted column alone.
+  - `Opaque` is authored, an unmodeled default included.
+- `superficiallyEqual` is structural equality ignoring location and assignment order. `reads`,
+  `rows.sources` and `sideWrites` compare in order, so a dialect must not order them by the
+  statement's column list.
+- `overlappingWrites`: same target with intersecting columns, a `delete` or `truncate`, a side
+  write on a table the other writes, or a write to `every table` (or to no known target).
+- `flowDiagnostic` builds the `DiffDiagnostic` of a finding at a flow's statement.
+
 ## Language service contract
 
 `LanguageService<Ast>.analyze` returns a `SchemaAnalysis<Ast>`. The optional `ast` equals

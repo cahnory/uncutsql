@@ -274,9 +274,10 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### DMG-13 — Data flow vocabulary and classification
 
-- [ ] Core vocabulary ([ADR 0048 Decision 2](../adr/0048-data-flow-model.md#decision-2--vocabulary)) and the optional `Dialect.toDataFlow`.
+- [x] Core vocabulary ([ADR 0048 Decision 2](../adr/0048-data-flow-model.md#decision-2--vocabulary)) and the optional `Dialect.toDataFlow`.
 - [ ] SQLite and PostgreSQL lowering of the shapes `generate` writes: rebuild copies, drop and type-change guards, `USING`.
-- [ ] Minimal per-statement correspondence (identity, rename, the diff's conversion), classification, superficial normalization, and the same-relation overlap rule.
+- [x] Minimal per-statement correspondence (identity, rename, the diff's conversion), classification, superficial normalization, and the same-relation overlap rule.
+      Core only, tested on hand-built flows ([notes](../../libs/core/DEVELOPMENT.md#data-flow-model)); no dialect produces flows yet.
 - [ ] Findings through `DiffDiagnostic`.
 
 **Decisions:** recorded 2026-12-07 in ADR 0048 Decisions 2, 3, 6 and 9 (types, hook shape, first classification, generated migrations).
