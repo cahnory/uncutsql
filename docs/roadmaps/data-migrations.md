@@ -258,6 +258,8 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 **Decisions:** recorded 2026-12-07 in ADR 0047 Decision 4 (SQLite `RENAME COLUMN` in the migration grammar, kept renames in expand, relaxed new tables rebuilt once, generate errors).
 
+Decision (DMG-11-1-b-a): RENAME COLUMN parses in SQLite schema files and migrations alike (ADR 0047 Decision 4, SQLite item 1).
+
 **Acceptance:** `pnpm verify` passes. Native tests on bundled SQLite and libSQL: a split, a `NOT NULL` fill, an authored type conversion in STRICT and non-STRICT tables, exactly one rebuild per table.
 
 **Depends on:** DMG-09
