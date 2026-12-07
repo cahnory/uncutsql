@@ -116,6 +116,18 @@ Findings use the existing diagnostics channel (`DiffDiagnostic`), located at the
 
 Reason: classification must stay by meaning (Decision 6), so these generated forms need flows that the correspondence explains, without core seeing SQL. The option of classifying every `write: none` flow as plumbing was rejected: a PostgreSQL `SELECT` can call a function that writes, and `LOCK TABLE` is also `write: none`. The option of labeling the foreign-key checks as `drop` guards was rejected because no table is drop-guarded. Other dialects follow the same rule for their own generated checks. SQLite's grammar has no `RENAME COLUMN` and no `DROP COLUMN`, so the SQLite lowering never produces `ColumnRenamed` or `ColumnDropped`; renames and drops of columns arrive as rebuilds.
 
+**Generated PostgreSQL lock and SQLite row identity (decided 2026-12-07).**
+
+- **PostgreSQL `LOCK TABLE`.** This is the `LOCK TABLE <table> IN ACCESS EXCLUSIVE MODE` that `generate` writes before a drop guard: one table, no `ONLY`, no `NOWAIT`, exactly as `libs/postgresql/src/migration/encode.ts` writes it. It gives a `StructureFlow` with no step, because a lock changes no content inside the migration's transaction (Decision 4's assumption). Any other `LOCK TABLE` stays a `write: none` data flow. Reason: Decision 2 gives no step to a statement with no effect on content, and the exact-shape rule of the generated SQLite forms applies. An `integrity` guard was rejected because a lock checks nothing. A core rule was rejected because core does not read statement kinds.
+- **SQLite row identity.** In a rowid table (not `WITHOUT ROWID`), the `INTEGER PRIMARY KEY` column is the rowid. Its content is the volatile call `Call { function: "identity", args: [], volatile: true, mayError: false }`, following Decision 2's rule that identity values are volatile `Call`s, equal to themselves. This call is that column's content in `TableCreated`, and the value an insert that omits the column assigns.
+
+  A generated rebuild copy holds the rowid pair that `rebuildCopy` (`libs/sqlite/src/rebuild.ts`) adds. Its source is the old table's `INTEGER PRIMARY KEY` or a hidden rowid alias (`rowid`, `_rowid_`, `oid`). Its target is the new table's `INTEGER PRIMARY KEY` or a hidden alias. The pair lowers as follows:
+  - a target that is the new table's `INTEGER PRIMARY KEY` is assigned the identity call;
+  - a hidden target gives no assignment, because a hidden rowid is not a column of the schema model;
+  - in both cases the source stays in `reads`.
+
+  Any other read or write of a rowid or a hidden alias is an ordinary flow. Reason: rowid behavior is a dialect fact (Decision 3) and core stays free of it. The copy carries row identity, which is not content: no column of the parent holds a hidden rowid. So rowid to rowid changes no column. A new `INTEGER PRIMARY KEY` holds the row's identity, as it would if the copy omitted it. A removed `INTEGER PRIMARY KEY` flows into no surviving column, which is what the correspondence expects of a removed column. Teaching core a rowid correspondence was rejected because it would put SQLite facts in core.
+
 ## Decision 4 — Composition
 
 **Assumption:** every statement of the migration applies exactly once, in order, inside one transaction. Finalize guarantees it ([ADR 0045 Decision 4.3](0045-migration-drafts-and-finalize.md#decision-4--finalize-checks-in-this-roadmaps-first-slice)); a non-transactional statement cannot appear in a net flow.
@@ -184,6 +196,8 @@ Down's net flow is computed over the post-up schema, against the reverse corresp
 - **Traps as tests**: each trap below is a regression test in the slice that makes it reachable.
 
 **Generated migrations (decided 2026-12-07).** `generate` classifies the flows of every pair it writes whose decisions hold no `migrate`. An authored flow is a generator bug (`Generator bug: …`, nothing written), like a finalize question on generated SQL. Running the whole test suite through this check is the exit test "every migration the generator writes classifies as plumbing only". Property tests are table-driven mutations of generated migrations and add no dependency. Superficial mutations: whitespace, comments, keyword case, an `INSERT … SELECT` column list reordered together with its select list. Semantic mutations: a filter, two columns swapped, a `CAST` added or removed.
+
+**Down of a generated pair (decided 2026-12-07).** `generate` classifies down against the reverse correspondence of Decision 8. Down's flows run from the target schema to the parent schema. Its decisions are up's rename answers inverted: the reverse diff's removal of the new name is answered as a rename to the old name. Up's type-change answers are not carried. A pair whose up decisions hold `migrate` is classified in neither file. Reason: Decision 8 names the reverse diff and down's answers. A generated down has no decisions line, and its renames are up's renames reversed: `planDownMigration` (`libs/core/src/migration.ts`) keeps the rename pairs. Classifying down with no decisions made every rename copy authored.
 
 ## Open questions
 
