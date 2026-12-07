@@ -39,6 +39,14 @@ writer lock (`withMigrationDirectoryLock`). Draft names are `draftNames` (`src/m
   statements are not supported yet for <dialect>: a draft without a structural change has nothing
   to hold.` Without `--draft`, no change still says "No schema changes.". Every generate mode that
   writes refuses while `draft.up.sql` or `draft.down.sql` exists.
+- A `migrate` answer ([ADR 0047](../../docs/adr/0047-migrate-answer-and-expand-fill-contract.md)
+  Decision 1) makes `generateMigration` take the same draft path, with the same refusals, and return
+  `migrated` (source identity, column, `removed` or `type change`); the command prints one line per
+  entry before the finalize hint. An experimental dialect refuses, writing nothing: `data statements
+  are not supported yet for <dialect>: answer the question another way`. The interactive prompt prints
+  the promise of Decision 1.3 and records `migrate` on both type-change questions of a column,
+  replacing an answer already given to the other one. Finalize does not yet check the fill
+  (Decision 5), so an unedited draft finalizes.
 - `finalizeDraft(dialect, directory, review?)` (`src/draft.ts`, apart from `finalize.ts` to avoid an import cycle with `generate.ts`): both files present, header parent equal to
   the tip (otherwise `reparentDraft`, `finalize.ts`, below), `validatePairWithQuestions`, the
   answers (below), ID `tip + 1`. The lock keeps the parent lock's externals and hashes the bytes as

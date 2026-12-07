@@ -122,11 +122,19 @@ export const renderMigrationFile = <Ast, Plan, E extends Error, R>(
   Effect.gen(function* () {
     const up = yield* renderUp(dialect, comparison, decisions);
     if (!up.sql.trim()) {
-      return { down: unavailableDown("Empty migration."), up: up.sql };
+      return {
+        down: unavailableDown("Empty migration."),
+        procedures: up.procedures,
+        up: up.sql,
+      };
     }
     const down = planDownMigration(up.procedures);
     const sql = chained(parent, comparison.after, up.sql);
-    const unavailable = (reason: string) => ({ down: unavailableDown(reason), up: sql });
+    const unavailable = (reason: string) => ({
+      down: unavailableDown(reason),
+      procedures: up.procedures,
+      up: sql,
+    });
     if (typeof down === "string") {
       return unavailable(down);
     }
@@ -145,5 +153,5 @@ export const renderMigrationFile = <Ast, Plan, E extends Error, R>(
     if (!result.success.trim()) {
       return unavailable("The dialect returned empty down SQL.");
     }
-    return { down: result.success, up: sql };
+    return { down: result.success, procedures: up.procedures, up: sql };
   });

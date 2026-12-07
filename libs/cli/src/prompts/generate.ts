@@ -21,6 +21,14 @@ import type { Conversation } from "./conversation.ts";
 type RemovalDecision = TableMigrationDecision | EnumMigrationDecision;
 const isJson = Schema.is(Schema.Json);
 
+const migrateChoice = {
+  label: "Migrate: carry the data with statements written in the draft",
+  value: { action: "migrate" as const },
+};
+/** ADR 0047 Decision 1.3. */
+const migratePromise =
+  "You promise to carry this data. Finalize checks that a statement writes something read from it, not that nothing is lost.";
+
 export const selectResolution = async <A>(
   question: string,
   choices: readonly { label: string; value: A }[],
@@ -68,27 +76,29 @@ const chooseTypeChangeResolution = async (
   ui: Conversation,
 ): Promise<TypeChangeDecision["resolution"]> => {
   if (item.kind === "type_change_loss") {
-    const action = await selectResolution<"guard" | "accept_loss">(
+    const action = await selectResolution<"guard" | "accept_loss" | "migrate">(
       item.question,
       [
         { label: "Guard: abort if any value would lose information", value: "guard" },
         { label: "Accept the loss", value: "accept_loss" },
+        { label: migrateChoice.label, value: "migrate" },
       ],
       true,
       ui,
     );
     return { action };
   }
-  const action = await selectResolution<"accept_failure" | "fallback">(
+  const action = await selectResolution<"accept_failure" | "fallback" | "migrate">(
     item.question,
     [
       { label: "Accept failure: abort if any value cannot convert", value: "accept_failure" },
       { label: "Replace values that cannot convert with a literal", value: "fallback" },
+      { label: migrateChoice.label, value: "migrate" },
     ],
     true,
     ui,
   );
-  if (action === "accept_failure") {
+  if (action !== "fallback") {
     return { action };
   }
   while (true) {
@@ -150,6 +160,10 @@ const chooseRemovalResolution = async (
       value: { action: "rename", target },
     });
   }
+  // Last, so that the numbers of the other choices do not depend on it.
+  if (!("enum" in item)) {
+    choices.push(migrateChoice);
+  }
 
   return selectResolution(item.question, choices, guarded, ui);
 };
@@ -179,15 +193,23 @@ export const chooseResolution = async (
       throw new Error("Type-change decisions require dialect type-change support.");
     }
     const resolution = await chooseTypeChangeResolution(item, review, typeChange, ui);
+    if (resolution.action === "migrate") {
+      ui.output.write(`${migratePromise}\n`);
+    }
     return { ...item, resolution };
   }
   const candidates = item.candidates.filter((name) => !claimed.has(claimKey(item, name)));
   const resolution = await chooseRemovalResolution(item, candidates, supportsDropGuards, ui);
   if (resolution.action === "rename") {
     claimed.add(claimKey(item, resolution.target));
+  } else if (resolution.action === "migrate") {
+    ui.output.write(`${migratePromise}\n`);
   }
   return { ...item, resolution };
 };
+
+// The loss and failure questions of one column share this key.
+const columnKey = (item: TypeChangeDecision) => JSON.stringify([tableKey(item.table), item.column]);
 
 export const promptDecisions = (
   fresh: MigrationDecisions,
@@ -200,17 +222,40 @@ export const promptDecisions = (
     let review = fresh;
     while (review.decisions.some((item) => item.resolution.action === "pending")) {
       const decisions: MigrationDecision[] = [];
+      // Columns whose type change is answered `migrate`, which covers both of their questions.
+      const migrated = new Set<string>();
       for (const item of review.decisions) {
-        if (item.resolution.action !== "pending") {
+        if ("kind" in item && item.resolution.action === "migrate") {
+          migrated.add(columnKey(item));
+        }
+      }
+      for (const item of review.decisions) {
+        if (
+          item.resolution.action !== "pending" ||
+          ("kind" in item && migrated.has(columnKey(item)))
+        ) {
           decisions.push(item);
           continue;
         }
         const answered = yield* promptIO(() =>
           chooseResolution(item, review, claimed, supportsDropGuards, ui, typeChange),
         );
+        if ("kind" in answered && answered.resolution.action === "migrate") {
+          migrated.add(columnKey(answered));
+        }
         decisions.push(answered);
       }
-      review = yield* mergeMigrationDecisions(fresh, { ...review, decisions }, typeChange);
+      // Replaces the answer already given to the other question of a migrated column.
+      const recorded = decisions.map((item) =>
+        "kind" in item && migrated.has(columnKey(item))
+          ? { ...item, resolution: { action: "migrate" as const } }
+          : item,
+      );
+      review = yield* mergeMigrationDecisions(
+        fresh,
+        { ...review, decisions: recorded },
+        typeChange,
+      );
     }
     return review;
   });

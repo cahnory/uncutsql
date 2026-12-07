@@ -11,7 +11,7 @@ import {
   hashMigrationPair,
   prepareMigrationDecisions,
 } from "@uncutsql/core";
-import type { Dialect, ExternalChange } from "@uncutsql/core";
+import type { DatabaseMigration, Dialect, ExternalChange, TableIdentity } from "@uncutsql/core";
 
 import { validatePairWithQuestions } from "./finalize.ts";
 import {
@@ -120,9 +120,26 @@ export const readBaseline = (directory: string, dialect: BaselineDialect) =>
     return lock;
   });
 
+/** What the author carries in a draft (ADR 0047), by its source identity and column name. */
+export interface MigratedChange {
+  readonly change: "removed" | "type change";
+  /** Omitted for a removed table. */
+  readonly column?: string;
+  readonly table: TableIdentity;
+}
+
+const migratedChanges = (migration: DatabaseMigration): MigratedChange[] => [
+  ...(migration.migrations ?? []).map((subject) => ({ ...subject, change: "removed" as const })),
+  ...(migration.typeChanges ?? [])
+    .filter((answer) => answer.migrate)
+    .map(({ column, table }) => ({ change: "type change" as const, column, table })),
+];
+
 interface GenerationResult {
   readonly draftPaths?: readonly [string, string];
   readonly lockPath?: string;
+  /** Present with `draftPaths`; empty when no `migrate` answer made the draft. */
+  readonly migrated?: readonly MigratedChange[];
   readonly migrationPath?: string;
 }
 
@@ -156,7 +173,10 @@ export const generateMigration = <Ast, Plan, E extends Error, R, E2 = never, R2 
   decisions?: unknown,
   managedSchemas?: readonly string[],
   confirmExternals?: ConfirmExternals<E2, R2>,
-  /** Write `draft.up.sql` and `draft.down.sql` instead of publishing (ADR 0045 Decision 2). */
+  /**
+   * Write `draft.up.sql` and `draft.down.sql` instead of publishing (ADR 0045 Decision 2). A
+   * `migrate` answer does so too.
+   */
   draft = false,
 ) =>
   Effect.gen(function* () {
@@ -201,7 +221,17 @@ export const generateMigration = <Ast, Plan, E extends Error, R, E2 = never, R2 
         const comparison = { after, before: baseline.database, diff };
         const parent = baseline.lastMigrationSha256 ?? "root";
         // Also validates the supplied decisions, whatever the diff holds.
-        let rendered = yield* renderMigrationFile(dialect, comparison, parent, decisions);
+        const file = yield* renderMigrationFile(dialect, comparison, parent, decisions);
+        const migrated = migratedChanges(file.procedures);
+        if (migrated.length && dialect.experimental === true) {
+          return yield* Effect.fail(
+            new GenerationError({
+              message: `data statements are not supported yet for ${dialect.name}: answer the question another way`,
+            }),
+          );
+        }
+        const drafting = draft || migrated.length > 0;
+        let rendered: { readonly down: string; readonly up: string } = file;
         if (unchanged) {
           if (!draft) {
             return {} satisfies GenerationResult;
@@ -216,7 +246,7 @@ export const generateMigration = <Ast, Plan, E extends Error, R, E2 = never, R2 
         }
         // One definition of a valid migration, shared with finalize: a failure here is a bug of
         // the generator, not of the user's input.
-        const names = draft ? draftNames : pairNames(id);
+        const names = drafting ? draftNames : pairNames(id);
         const upPath = join(directory, names.up);
         const downPath = join(directory, names.down);
         const { questions, target } = yield* validatePairWithQuestions(
@@ -243,7 +273,7 @@ export const generateMigration = <Ast, Plan, E extends Error, R, E2 = never, R2 
         }
         // The lock's externals are confirmed; asked under the writer lock, against this baseline.
         const externals = changedExternals(baseline.database.externals, after.externals);
-        if (draft) {
+        if (drafting) {
           if (externals.length) {
             return yield* Effect.fail(
               new GenerationError({
@@ -269,7 +299,7 @@ export const generateMigration = <Ast, Plan, E extends Error, R, E2 = never, R2 
               throw cause;
             }
           });
-          return { draftPaths: [upPath, downPath] } satisfies GenerationResult;
+          return { draftPaths: [upPath, downPath], migrated } satisfies GenerationResult;
         }
         if (externals.length && !(confirmExternals && (yield* confirmExternals(externals)))) {
           return yield* Effect.fail(
@@ -296,7 +326,7 @@ export const generateMigration = <Ast, Plan, E extends Error, R, E2 = never, R2 
             publishMigrationPairs(directory, {
               lock: JSON.stringify(lock, null, 2) + "\n",
               mode: "generate",
-              pair: { id, ...rendered },
+              pair: { down: rendered.down, id, up: rendered.up },
             }),
           ),
         );

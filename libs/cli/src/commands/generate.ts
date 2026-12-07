@@ -4,7 +4,7 @@ import { Command, Flag } from "effect/cli";
 import { resolveConfig, UsageError } from "../config.ts";
 import { migrationDecisionFile, readDecisions, writeDecisions } from "../decision-file.ts";
 import { generateMigration, prepareGeneratedDecisions } from "../generate.ts";
-import type { ConfirmExternals } from "../generate.ts";
+import type { ConfirmExternals, MigratedChange } from "../generate.ts";
 import { reportCommand, withConversation } from "../prompts/conversation.ts";
 import { confirmExternals, promptDecisions } from "../prompts/generate.ts";
 import { loadConfiguredDialect, readSchemaWith } from "../schema-input.ts";
@@ -32,6 +32,15 @@ const inputs = {
   // Positionals are consumed in declaration order.
   schema: schemaPath,
   targetDirectory: outputDirectory,
+};
+
+/** `users.age (type change, migrate)`: where the old values to carry are. */
+const describeMigrated = ({ change, column, table }: MigratedChange) => {
+  const name = [table.catalog, table.schema, table.name]
+    .filter((part) => part !== undefined)
+    .join(".");
+  const subject = column === undefined ? `table ${name}` : `${name}.${column}`;
+  return `${subject} (${change}, migrate)`;
 };
 
 const resolveGenerate = (input: Command.Command.Config.Infer<typeof inputs>) =>
@@ -102,7 +111,11 @@ export const generate = Command.make("generate", inputs, (input) =>
         ),
         (result) =>
           result.draftPaths
-            ? `${style("green", "Drafted", process.stdout)} ${result.draftPaths.join(" and ")}\nEdit them, then run \`uncutsql finalize\` to publish the migration, or \`uncutsql discard\` to drop the draft.`
+            ? [
+                `${style("green", "Drafted", process.stdout)} ${result.draftPaths.join(" and ")}`,
+                ...(result.migrated ?? []).map(describeMigrated),
+                "Edit them, then run `uncutsql finalize` to publish the migration, or `uncutsql discard` to drop the draft.",
+              ].join("\n")
             : result.migrationPath
               ? `${style("green", "Generated", process.stdout)} ${result.migrationPath}\n${style("cyan", "Updated", process.stdout)} ${result.lockPath}`
               : "No schema changes.",

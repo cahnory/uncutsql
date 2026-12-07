@@ -16,12 +16,13 @@ import { fileURLToPath } from "node:url";
 
 import { Effect, Result } from "effect";
 
+import { prepareMigrationDecisions } from "@uncutsql/core";
 import type { DatabaseMigration, DatabaseSchema, Dialect, MigrationDecision } from "@uncutsql/core";
 
 import { migrationDecisionFile, readDecisions, writeDecisions } from "../src/decision-file.ts";
 import { generateMigration, prepareGeneratedDecisions, readBaseline } from "../src/generate.ts";
 import type { Conversation } from "../src/prompts/conversation.ts";
-import { chooseResolution } from "../src/prompts/generate.ts";
+import { chooseResolution, promptDecisions } from "../src/prompts/generate.ts";
 
 const namespace = (name: string) => ({ identity: { name }, name, options: {} });
 const emptyModel: DatabaseSchema = { namespaces: [namespace("app")], tables: [] };
@@ -173,7 +174,7 @@ test("the interactive prompt offers drop_if_empty first only when the dialect se
   assert.deepEqual(await answerRemoval(pendingDrop, true, supported.ui), {
     action: "drop_if_empty",
   });
-  assert.match(supported.transcript(), /Choose 1-3 /);
+  assert.match(supported.transcript(), /Choose 1-4 /);
   assert.match(supported.transcript(), /1\) Drop only if the table is empty/);
   assert.match(supported.transcript(), /2\) .*Drop and discard/);
 
@@ -181,7 +182,7 @@ test("the interactive prompt offers drop_if_empty first only when the dialect se
   assert.deepEqual(await answerRemoval(pendingDrop, false, unsupported.ui), {
     action: "drop",
   });
-  assert.match(unsupported.transcript(), /Choose 1-2 /);
+  assert.match(unsupported.transcript(), /Choose 1-3 /);
   assert.doesNotMatch(unsupported.transcript(), /Drop only if/);
   assert.match(unsupported.transcript(), /1\) .*Drop and discard/);
 });
@@ -371,5 +372,144 @@ test("type-change answers survive decision files, generation and rebase", async 
     assert.equal(rebase.status, 1, rebase.stdout);
     assert.match(rebase.stderr, /unresolved statements \(count as every table\)/);
     assert.equal(line("migrations/000002.up.sql"), metadata);
+  });
+});
+
+const migratePromise =
+  "You promise to carry this data. Finalize checks that a statement writes something read from it, not that nothing is lost.";
+
+for (const name of ["sqlite", "postgresql"]) {
+  test(`${name}: a migrate answer writes a draft that finalize accepts`, async () => {
+    await withDirectory(async (directory) => {
+      const put = (file: string, value: string) => writeFileSync(join(directory, file), value);
+      const read = (file: string) => readFileSync(join(directory, file), "utf8");
+      const source = new URL(`../../${name}/src/index.ts`, import.meta.url).href;
+      put("dialect.mjs", `export { dialect as default } from ${JSON.stringify(source)};`);
+      put(
+        "uncutsql.config.json",
+        JSON.stringify({ dialect: "./dialect.mjs", schema: "schema.sql" }),
+      );
+      const run = (args: string[], input?: string) => {
+        const result = spawnSync(
+          process.execPath,
+          [fileURLToPath(new URL("../src/index.ts", import.meta.url)), ...args],
+          { cwd: directory, encoding: "utf8", input },
+        );
+        assert.equal(result.status, 0, result.stderr);
+        return result;
+      };
+      const generate = ["generate", "schema.sql", "migrations"];
+      put(
+        "schema.sql",
+        "CREATE TABLE users (id bigint, full_name text, age bigint);\nCREATE TABLE orders (id bigint);",
+      );
+      run(generate);
+      const lock = read("migrations/uncutsql.lock.json");
+      put("schema.sql", "CREATE TABLE users (id bigint, age integer);");
+      run([...generate, "--write-decisions", "choices.json"]);
+      const document = JSON.parse(read("choices.json"));
+      const typeChanges = document.decisions.filter((item: MigrationDecision) => "kind" in item);
+      assert.ok(typeChanges.length);
+      for (const item of document.decisions) {
+        item.resolution = { action: "migrate" };
+      }
+      put("choices.json", JSON.stringify(document));
+
+      const drafted = run([...generate, "--decisions", "choices.json"]);
+      assert.match(drafted.stdout, /Drafted .*draft\.up\.sql and .*draft\.down\.sql\n/);
+      assert.match(drafted.stdout, /^table (public\.|main\.)?orders \(removed, migrate\)$/m);
+      assert.match(drafted.stdout, /^(public\.|main\.)?users\.full_name \(removed, migrate\)$/m);
+      assert.match(drafted.stdout, /^(public\.|main\.)?users\.age \(type change, migrate\)$/m);
+      assert.match(drafted.stdout, /uncutsql finalize/);
+      assert.equal(read("migrations/uncutsql.lock.json"), lock);
+      assert.equal(existsSync(join(directory, "migrations/000002.up.sql")), false);
+      const up = read("migrations/draft.up.sql");
+      assert.match(up, /"action":"migrate"/);
+      // The plain conversion: neither a guard nor a fallback.
+      assert.match(
+        up,
+        name === "sqlite" ? /CAST\("age" AS INTEGER\)/ : /ALTER COLUMN "?age"? .*TYPE/i,
+      );
+      assert.doesNotMatch(up, /WHERE [^\n]*"age"|RAISE/);
+
+      run(["finalize", "migrations"]);
+      assert.equal(read("migrations/000002.up.sql"), up);
+    });
+  });
+
+  test(`${name}: the prompt states the migrate promise and skips the sibling question`, async () => {
+    const { dialect } = (await import(`../../${name}/src/index.ts`)) as {
+      dialect: Dialect<unknown, unknown, Error>;
+    };
+    const parse = async (sql: string) =>
+      Effect.runPromise(
+        dialect.toDatabaseSchema(await Effect.runPromise(dialect.parse(sql)), "after"),
+      );
+    // SQLite asks both questions of the column, PostgreSQL may ask only one.
+    const [from, to] =
+      name === "sqlite"
+        ? ["CREATE TABLE t (a INTEGER);", "CREATE TABLE t (a ANY) STRICT;"]
+        : ["CREATE TABLE t (a bigint);", "CREATE TABLE t (a integer);"];
+    const before = await parse(from!);
+    const after = await parse(to!);
+    const pending = await Effect.runPromise(
+      prepareMigrationDecisions(before, after, dialect.typeChange),
+    );
+    assert.ok(pending.decisions.length);
+    const first = scriptedConversation(["3"]);
+    const reviewed = await Effect.runPromise(
+      promptDecisions(pending, true, first.ui, dialect.typeChange),
+    );
+    assert.deepEqual(
+      reviewed.decisions.map((item) => item.resolution),
+      pending.decisions.map(() => ({ action: "migrate" })),
+    );
+    assert.ok(first.transcript().includes(migratePromise));
+    assert.equal(first.transcript().match(/Choose 1-3 /g)?.length, 1);
+    // Chosen on the second question, it replaces the answer to the first one.
+    if (pending.decisions.length === 2) {
+      const second = scriptedConversation(["1", "3"]);
+      const replaced = await Effect.runPromise(
+        promptDecisions(pending, true, second.ui, dialect.typeChange),
+      );
+      assert.deepEqual(
+        replaced.decisions.map((item) => item.resolution),
+        [{ action: "migrate" }, { action: "migrate" }],
+      );
+    }
+  });
+}
+
+test("an experimental dialect refuses a migrate answer", async () => {
+  await withDirectory(async (directory) => {
+    const model = (columns: string[]): DatabaseSchema => ({
+      tables: [
+        {
+          columns: columns.map((name) => ({ constraints: [], dataType: "text", key: name, name })),
+          constraints: [],
+          identity: { name: "t" },
+          indexes: [],
+          name: "t",
+          options: {},
+        },
+      ],
+    });
+    const dialect: Dialect<DatabaseSchema, DatabaseMigration, never> = {
+      ...fixture(model(["a", "b"])),
+      encodeMigration: () => Effect.succeed("SELECT 1;\n"),
+      experimental: true,
+    };
+    const pending = await Effect.runPromise(
+      prepareGeneratedDecisions(dialect, model(["a"]), directory),
+    );
+    const reviewed = {
+      ...pending,
+      decisions: pending.decisions.map((item) => ({ ...item, resolution: { action: "migrate" } })),
+    };
+    await assert.rejects(
+      Effect.runPromise(generateMigration(dialect, model(["a"]), directory, reviewed)),
+      /data statements are not supported yet for fixture: answer the question another way/,
+    );
+    assert.deepEqual(readdirSync(directory), []);
   });
 });

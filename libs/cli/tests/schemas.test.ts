@@ -115,6 +115,7 @@ test("decisions schema validates generated snapshots and editable resolutions", 
   for (const resolution of [
     { action: "drop_if_empty" },
     { action: "drop" },
+    { action: "migrate" },
     { action: "rename", target: "new" },
   ]) {
     const answered = {
@@ -134,6 +135,7 @@ test("decisions schema validates generated snapshots and editable resolutions", 
     { action: "pending", target: "new" },
     { action: "rename", target: 1 },
     { action: "drop", extra: true },
+    { action: "migrate", target: "new" },
   ]) {
     assert.equal(
       validate({
@@ -182,6 +184,8 @@ test("decisions schema validates enum and value questions", () => {
     assert.equal(validate(answered(resolution, { value: "a" })), true);
   }
   assert.equal(validate(answered({ action: "drop_if_empty" })), false);
+  assert.equal(validate(answered({ action: "migrate" })), false);
+  assert.equal(validate(answered({ action: "migrate" }, { value: "a" })), false);
   assert.equal(validate(answered({ action: "drop" }, { table: { name: "t" } })), false);
   assert.equal(validate(answered({ action: "drop" }, { column: "a" })), false);
 });
@@ -202,6 +206,9 @@ test("decisions schema enforces type-change kind and resolution pairs", () => {
     [loss, { action: "pending" }, true],
     [loss, { action: "guard" }, true],
     [loss, { action: "accept_loss" }, true],
+    [loss, { action: "migrate" }, true],
+    [failure, { action: "migrate" }, true],
+    [failure, { action: "migrate", fallback: { literal: 7 } }, false],
     [failure, { action: "pending" }, true],
     [failure, { action: "accept_failure" }, true],
     ...[null, true, 7, "unknown", [7], { key: "value" }].map(
@@ -275,7 +282,7 @@ test("action completion offers column choices before a target exists and offers 
         service.parseJSONDocument(document),
       );
       const labels = completion!.items.map((item) => item.label);
-      for (const action of ["pending", "drop_if_empty", "drop"]) {
+      for (const action of ["pending", "drop_if_empty", "drop", "migrate"]) {
         assert.ok(labels.includes(JSON.stringify(action)), JSON.stringify(labels));
       }
       assert.equal(labels.includes('"rename"'), candidates.length > 0, JSON.stringify(labels));
