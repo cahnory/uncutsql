@@ -61,6 +61,18 @@ With at least one `migrate`, the draft's up is laid out in three phases inside t
 
 Defaults on generated columns, primary-key changes and foreign keys pointing at changed columns are listed with native probes in the PostgreSQL milestone and added to this table as an amendment.
 
+**Amendment (2026-12-07, DMG-10 probes).** PostgreSQL 18.7, probes in `libs/postgresql/tests/native/expand-contract.ts`. The table's rows are extended as follows.
+
+| Phase    | Added change kinds                                                                                                                                                                                                                                                                       |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Expand   | new generated column, with its expression (relaxed: no `NOT NULL`)                                                                                                                                                                                                                       |
+| Contract | `SET EXPRESSION` of an existing generated column, including one that reads a temporary or dropped column; drop of a primary key, then `DROP NOT NULL` on its columns, then the new key; drop of a foreign key on or referencing a changed column, then its re-creation after the new key |
+
+- **New generated column.** Added before the fill over a relaxed column it holds `NULL`, and the fill's `UPDATE` recomputes it, so the fill can read it. With `NOT NULL` it cannot be added over unfilled rows. A stored expression that raises on the unfilled values (kept defaults included) aborts at expand; nothing is lost.
+- **Existing generated column** (`STORED` or `VIRTUAL`). It follows a temporary rename, so it keeps computing from the old values and the old column cannot be dropped. `SET EXPRESSION` before the fill fails its `NOT NULL`; after the fill it rebinds to the new column. Contract therefore writes it even when its definition did not change, before the old column's drop.
+- **Primary key.** Adding one makes its columns `NOT NULL`, so it cannot exist over a relaxed column, and a new table created with it is not relaxed. An existing key follows a temporary rename, does not hinder the fill's `UPDATE`, and refuses a second key until dropped. Dropping it keeps `NOT NULL`, which cannot be dropped while the key exists. Dropping one column of a composite key silently drops the whole key.
+- **Foreign key.** It follows the rename of its referenced or referencing column, so one whose definition did not change is still dropped and re-created. The referenced old key and column cannot be dropped while it exists, and the new one cannot be created before the new key. Dropping the referencing column drops it. It stays enforced during the fill: a fill that remaps referencing values needs the author to move the drop to expand, as for `UNIQUE`.
+
 **Triggers and foreign keys during the fill.** Existing triggers fire on the fill's `UPDATE` (an `updated_at` trigger runs); triggers created in contract do not. UncutSQL never disables triggers; the cost preview ([ADR 0049](0049-fit-guards-and-cost-preview.md)) reports them. SQLite rebuilds keep foreign keys off around the rebuild, as today.
 
 ## Decision 3 — Temporary names

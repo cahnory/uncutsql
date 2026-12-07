@@ -1752,6 +1752,30 @@ JOIN`. A top-level `SELECT` is not a PostgreSQL migration statement yet.
   name, the form before a guard) is a `StructureFlow` with no step; any other lock is a `write:
   none` data flow.
 
+## Expand and contract probes (ADR 0047 Decision 2)
+
+`tests/native/expand-contract.ts`, PostgreSQL 18.7. Placements are in the
+[ADR amendment](../../docs/adr/0047-migrate-answer-and-expand-fill-contract.md#decision-2--draft-layout).
+
+| Probe                                                      | Result                                    |
+| ---------------------------------------------------------- | ----------------------------------------- |
+| Stored generated column added over a relaxed column        | `NULL`, recomputed by the fill's `UPDATE` |
+| The same with `NOT NULL`, or an expression that raises     | `23502`, `22012`                          |
+| Existing generated column (stored, virtual), input renamed | follows the rename                        |
+| `SET EXPRESSION` to a still empty column, `NOT NULL`       | `23502`                                   |
+| Drop of a column a generated column reads                  | `2BP01`                                   |
+| `PRIMARY KEY` over an unfilled column                      | `23502`                                   |
+| Second primary key                                         | `42P16`                                   |
+| `DROP NOT NULL` on a primary key column                    | `42P16`                                   |
+| After `DROP CONSTRAINT` of a primary key                   | columns stay `NOT NULL`                   |
+| Drop of one column of a composite primary key              | the key is dropped without `CASCADE`      |
+| Foreign key, referenced or referencing column renamed      | follows the rename                        |
+| New foreign key to a column without a key                  | `42830`                                   |
+| Fill remapping values under the old foreign key            | `23503`                                   |
+| Drop of the referenced key or column                       | `2BP01`                                   |
+| New foreign key under the old one's name                   | `42710`                                   |
+| Drop of the referencing column                             | the foreign key is dropped with it        |
+
 ## Roadmap
 
 See [docs/roadmaps/dialects.md](../../docs/roadmaps/dialects.md), section DIA-04, for the status of the
