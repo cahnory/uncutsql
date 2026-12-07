@@ -58,6 +58,14 @@ An answer is keyed by **(file, hash of the statement's canonical print, occurren
 6. **When questions go away.** Syntactic guards (`WHERE col IS NULL`, `WHERE col = <its default literal>`) stop asking with the overwrite check of ADR 0048; general implications need value domains (ADR 0048 slice 4). Nobody should expect fewer questions earlier.
 7. **Question budget (exit criterion).** Answer fatigue is the main usability risk: habitual "yes" defeats "no guessing". The milestone that introduces these questions measures how many finalize asks on a corpus of realistic data migrations (seeds, backfills, cleanups, fills, in both dialects; the PostgreSQL adoption corpus is mostly DDL, so the corpus is assembled if needed), sets a cap per migration from that first measurement, and is not done while the corpus exceeds it.
 
+   **Measurement (2026-12-07).** Questions per migration, up and down together, on [the corpus](../../libs/cli/tests/fixtures/data-corpus), as asserted by `libs/cli/tests/data-corpus.test.ts`.
+   - SQLite, 13 cases: median 1, max 7. PostgreSQL, 14 cases: median 1, max 7.
+   - `cleanup-normalize-values`, 7 in both: seven `UPDATE`s of parent columns (trim, lowercase, empty to `NULL`, recode), one question each.
+   - `mixed-purge-before-index`, 5 in both: three `DELETE`s and two `UPDATE`s of a parent column.
+   - `cleanup-rename-status-values`, 4 in both: two recoding `UPDATE`s in up and their two reverses in down.
+   - `backfill-conditional` (3: every fill of a new column after the first, each guarded by `IS NULL`) and `seed-on-conflict-update` (3: the upsert, then a `DELETE` and an `UPDATE` in down) come next. Seeds into new tables, single backfills, `UPDATE … FROM`, `NOT NULL` fills and the table extraction ask nothing.
+   - Proposed cap: 7 per migration — pending the maintainer's decision.
+
 ## Decision 5 — Down
 
 1. Down is a real SQL file the author edits like up. A data-aware down (re-joining split columns, refilling a removed column) is authored SQL with its own questions: a column added in up is a possible loss in down.

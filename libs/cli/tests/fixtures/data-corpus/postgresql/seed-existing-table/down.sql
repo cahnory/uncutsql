@@ -1,0 +1,3 @@
+BEGIN;
+DELETE FROM roles WHERE id IN (10, 11);
+COMMIT;

@@ -1,0 +1,4 @@
+BEGIN;
+DROP INDEX sessions_token;
+ALTER TABLE api_keys ALTER COLUMN revoked DROP NOT NULL;
+COMMIT;
