@@ -57,6 +57,8 @@ uncutsql discard              # removes the draft pair and draft.decisions.json
 4. **`discard` is a command** so the removal takes the directory writer lock and removes the three draft files together. Deleting them by hand is equivalent and supported.
 5. All three take the existing migration directory writer lock. Finalize publishes through `publishMigrationPairs`: stage the pair and the lock, link up then down, rename the lock, then remove the draft files. An interruption after the lock rename leaves a finalized migration and a leftover draft whose parent is now stale: finalize refuses it (Decision 4.1) and `discard` cleans it up.
 
+**Externals (decided 2026-12-07).** `finalize` reads no schema file, so it seeds its replay with the parent lock's externals and writes them unchanged into the new lock. `generate --draft` refuses a diff that adds or changes externals, saying to generate that change without `--draft` first, where `--confirm-externals` applies. A draft whose statements need an external the parent lock does not hold fails finalize's replay at that statement.
+
 ## Decision 3 — Drafts are ordinary files
 
 1. **Fixed names, no ID.** The draft is always `draft.up.sql` + `draft.down.sql` in the migrations directory. The ID is a guess until finalize because the tip can move; the chain header already records the parent. [ADR 0041](0041-up-down-migration-files.md#names-and-contents) is amended: the reserved draft names are `draft.up.sql` and `draft.down.sql`, not `NNNNNN-draft.*`.
@@ -81,6 +83,8 @@ The checks run in this order and stop at the first failure. Each failure names t
 
    SQLite's `PRAGMA foreign_keys=OFF|ON` around a rebuild stays allowed where the generator places it (before `BEGIN`, after `COMMIT`).
 
+   **Mechanism (decided 2026-12-07).** The dialects enforce this check as replay diagnostics located at the statement, so finalize's strict replay, `check` and the editor report it alike, and core and the CLI read no SQL text. The rules apply only inside a document that has a `BEGIN … COMMIT` envelope, so schema files and SQLite scripts written without an envelope are unaffected; generated history never triggers them. PostgreSQL reports `CREATE INDEX CONCURRENTLY` and `DROP INDEX CONCURRENTLY` between `BEGIN` and `COMMIT` (the engine refuses them in a transaction block), a data statement after `COMMIT` (the driver refuses it), and a data statement that uses an enum label added by `ALTER TYPE … ADD VALUE` earlier in the same transaction (the engine refuses the use; the message names the type rebuild of ADR 0047 and splitting into two migrations). SQLite reports a `PRAGMA` statement between `BEGIN` and `COMMIT` (SQLite ignores `foreign_keys` inside a transaction) and a data statement outside the envelope. Anything else that cannot run in a transaction is outside the parsed subset, which strict replay already refuses. These rules hold whether or not the migration holds data statements: each one is an engine or driver refusal, or a silent no-op, in any migration.
+
 4. Later slices add the loss checks ([0046](0046-data-statements-in-migrations.md), [0047](0047-migrate-answer-and-expand-fill-contract.md)), fit guards and the cost preview ([0049](0049-fit-guards-and-cost-preview.md)).
 
 ## Decision 5 — Answering finalize's questions
@@ -99,6 +103,8 @@ Two decision files, never mixed:
 | `draft.decisions.json`                   | finalize's statement-keyed answers | `finalize` | Part of the draft: removed by finalize once recorded in the migration, and by `discard`. |
 
 Both carry a format version and a `kind` field; a command given the other kind refuses it by name. The finalize file is written one answer per line, sorted by key, so two branches answering different statements merge line by line. Answers are recorded on the decisions lines of the up and down files before hashing.
+
+**File shapes (decided 2026-12-07).** `uncutsql.decisions.json` gains `"kind": "generate"`; `draft.decisions.json` is `{ "$schema", "kind": "finalize", "version": 1, "decisions": […] }`. `kind` lives in the files only: the CLI's decision-file layer writes it and refuses a file whose `kind` is missing or is the other one, naming the file and the kind it expected; the core decision types and the migrations' decisions lines do not carry it. There is no upgrade path: a generate decision file without `kind` is refused like any wrong kind. Each finalize entry is `{ "file": "up" | "down", "key", "question", "resolution" }`, pending as in the generate file; entries are sorted by `file` then `key` and each is written on one line, so the file merges line by line. On a decisions line, finalize's answers are a `statements` array of `{ "key", "resolution" }` sorted by key, next to `decisions` and `version`: an up line keeps generate's answers in `decisions`; a down line has the same shape and is written only when it holds an answer. A draft's line holding `statements` is refused (Decision 3.4).
 
 ## Decision 6 — Other commands while a draft exists
 

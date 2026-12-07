@@ -100,6 +100,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class M1 done
+    class M2 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -133,6 +134,8 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 **Design:** [ADR 0045](../adr/0045-migration-drafts-and-finalize.md).
 
+**Decisions:** recorded 2026-12-07 in ADR 0045 Decisions 2, 4 and 5 and ADR 0046 Decisions 1–4.
+
 ### DMG-03 — Data statement parsing, resolution and allowlists
 
 - [ ] SQLite: `DELETE`, `INSERT … VALUES` / `DEFAULT VALUES`, `UPDATE … FROM`, `INSERT … ON CONFLICT` ([ADR 0046 Decision 1](../adr/0046-data-statements-in-migrations.md#decision-1--parser-coverage)), with name checks and the language service.
@@ -147,6 +150,8 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 **Depends on:** DMG-01
 
 **Design:** [ADR 0046](../adr/0046-data-statements-in-migrations.md), [ADR 0036](../adr/0036-script-semantics.md).
+
+**Decisions:** recorded 2026-12-07 in ADR 0045 Decisions 2, 4 and 5 and ADR 0046 Decisions 1–4.
 
 ### DMG-04 — Disjoint-tables path for rebase and stale drafts
 
@@ -174,6 +179,8 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 **Depends on:** DMG-02, DMG-03
 
 **Design:** [ADR 0046](../adr/0046-data-statements-in-migrations.md).
+
+**Decisions:** recorded 2026-12-07 in ADR 0045 Decisions 2, 4 and 5 and ADR 0046 Decisions 1–4.
 
 ### DMG-06 — Down analysis
 
