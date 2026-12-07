@@ -1863,9 +1863,10 @@ comments go. Helpers are in `src/migration/phases.ts`.
   dropped tables too), `CHECK`, indexes, views, triggers and comments on it are dropped and created
   again. No ADR 0042 guard. Conversions that are refused without `migrate` (no assignment cast, or
   a generated column reading the column) ask no question, so they stay refused.
-- **Declare last** (ADR 0004 amendment). A retyped column must follow every other kept column, else
-  `UnsupportedColumnPosition`. The column order check ignores it; it may interleave with added
-  columns.
+- **Position** (ADR 0004 amendment). A retyped column keeps its declared position through the
+  [tail re-creation](#tail-re-creation-adr-0047-decisions-3-and-6). The column order check lets only
+  retyped and rebuilt columns move. An added column must still follow the last kept column, else
+  `UnsupportedColumnPosition`.
 - **Temporary names.** A retyped column is renamed to `__uncutsql_old_<name>` when the desired table
   reuses its name; a column also renamed otherwise keeps its old name until contract. A removed
   column's name cannot be reused. A removed table is renamed when a relation or type of the desired
@@ -1883,7 +1884,7 @@ comments go. Helpers are in `src/migration/phases.ts`.
 - **Enum type rebuild** (Decision 4). A removed label answered `migrate` rebuilds its type: `RENAME
   TO __uncutsql_old_<type>` and `CREATE TYPE` with the desired labels in expand (no `ADD VALUE` or
   `RENAME VALUE`), `DROP TYPE` of the old one in contract. Every column of a kept table that stays of
-  the enum or its array is added again as a retyped column is, declare-last rule included. A column
+  the enum or its array is added again as a retyped column is, position included. A column
   that changes to another type is converted in place. The type always takes the temporary name.
 - **Rebuild refusals** (`UnsatisfiableOrder`, naming the dependent): a function whose signature
   uses the type or whose body mentions its name (a word match, so a column of that name counts); a
@@ -1898,13 +1899,15 @@ comments go. Helpers are in `src/migration/phases.ts`.
 Tests: `tests/expand-fill-contract.test.ts`, `tests/native/expand-fill-contract.ts` (cases in
 `tests/fixtures/expand-cases.ts`).
 
-### Down tail re-creation (ADR 0047 Decision 6)
+### Tail re-creation (ADR 0047 Decisions 3 and 6)
 
 A down (`DatabaseMigration.down`) is laid out in phases when it re-creates something or retypes with
 `migrate`; a re-created enum label rebuilds its type, never `ADD VALUE`. The fill comment lists
 `… is re-created empty.` (a label as `public.mood value 'sad'`) before the retyped columns. There is
-no down when up renames an enum type that a column uses: core reads it as a type change. Instead of `UnsupportedColumnPosition` / `UnsupportedColumnOrder`, every
-column from the first one that appending would misplace is added again, in the parent's order
+no down when up renames an enum type that a column uses: core reads it as a type change.
+
+In a down, for every table, and in an up, for a table with a retyped or rebuilt column, every column
+from the first one that appending would misplace is added again, in the declared order
 (`src/migration/tail.ts`). They go through the retype path (constraints, indexes, foreign keys, views,
 triggers and comments are dropped and created again), with these differences:
 
@@ -1918,7 +1921,11 @@ triggers and comments are dropped and created again), with these differences:
 - The old `NOT NULL` is dropped first so the copy gets the default name. An identity cannot drop it,
   so its constraint is renamed to `__uncutsql_old_<constraint>`.
 - Identity: the old sequence is renamed in expand, and `setval` copies its position (Decision 6 (j)).
-- `ColumnNumberLimit` warns when the table's columns plus those the down adds reach 1400.
+- `ColumnNumberLimit` warns when the table's columns plus those the migration adds reach 1400.
+- Up only: a kept column of the tail that changes type or stops being generated is
+  `UnsatisfiableOrder`. Both run after the fill, and finalize's net flow check refuses a conversion
+  made by or on a copy, or the drop of a column whose generation expand ended. A collation change is
+  made by the copy.
 
 Tests: `tests/tail-recreation.test.ts`, `tests/native/expand-fill-contract.ts` (cases in
 `tests/fixtures/tail-cases.ts`).

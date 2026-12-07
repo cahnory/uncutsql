@@ -41,28 +41,28 @@ Terms:
 
 ## Milestones
 
-| ID     | Owner                      | Depends on             | Deliverable                                       | Relative effort | Status         |
-| ------ | -------------------------- | ---------------------- | ------------------------------------------------- | --------------- | -------------- |
-| DMG-01 | Docs                       | —                      | ADRs 0045–0050 accepted                           | Low             | ✅ Done        |
-| DMG-02 | Core / CLI                 | DMG-01                 | Drafts, `finalize`, `discard`, `--ignore-draft`   | Medium–high     | ✅ Done        |
-| DMG-03 | SQLite / PostgreSQL        | DMG-01                 | Data statement parsing, resolution and allowlists | High            | ✅ Done        |
-| DMG-04 | CLI                        | DMG-02, DMG-03         | Disjoint-tables path for rebase and stale drafts  | Medium          | ✅ Done        |
-| DMG-05 | Core / CLI / dialects      | DMG-02, DMG-03         | Statement keys and author-loss questions          | High            | ✅ Done        |
-| DMG-06 | CLI / VS Code              | DMG-02                 | Down analysis                                     | Medium          | ✅ Done        |
-| DMG-07 | Drivers / CLI              | DMG-03                 | Data in `compact` and `adopt`                     | Medium          | ✅ Done        |
-| DMG-08 | All                        | DMG-04 … DMG-07        | Phase A documentation and release                 | Low             | ✅ Done        |
-| DMG-09 | Core / CLI                 | DMG-05                 | "Migrate" answer and structural loss check        | Medium          | ✅ Done        |
-| DMG-10 | PostgreSQL                 | DMG-09                 | PostgreSQL expand, fill, contract                 | High            | 🟡 In progress |
-| DMG-11 | SQLite                     | DMG-09                 | SQLite expand, fill, contract                     | Medium–high     | ✅ Done        |
-| DMG-12 | All                        | DMG-08, DMG-10, DMG-11 | Phase B documentation and release                 | Low             | ⬜ To do       |
-| DMG-13 | Core / SQLite / PostgreSQL | DMG-05                 | Data flow vocabulary and classification           | High            | ✅ Done        |
-| DMG-14 | Core                       | DMG-13, DMG-09         | Composition, correspondence and migrate-carried   | High            | ✅ Done        |
-| DMG-15 | Core / SQLite / PostgreSQL | DMG-14                 | Same-row fills and the overwrite check            | Medium–high     | ⬜ To do       |
-| DMG-16 | Core / SQLite / PostgreSQL | DMG-14                 | Value domains and fit guards                      | High            | ⬜ To do       |
-| DMG-17 | Core / CLI                 | DMG-14                 | Cost preview                                      | Medium          | ⬜ To do       |
-| DMG-18 | Core / SQLite / PostgreSQL | DMG-13                 | Trigger and foreign-key side writes               | Medium          | ✅ Done        |
-| DMG-19 | CLI / Core                 | DMG-15, DMG-16, DMG-18 | Rebase of data migrations                         | High            | ⬜ To do       |
-| DMG-20 | All                        | DMG-12, DMG-17, DMG-19 | Phase C documentation and release                 | Low             | ⬜ To do       |
+| ID     | Owner                      | Depends on             | Deliverable                                       | Relative effort | Status   |
+| ------ | -------------------------- | ---------------------- | ------------------------------------------------- | --------------- | -------- |
+| DMG-01 | Docs                       | —                      | ADRs 0045–0050 accepted                           | Low             | ✅ Done  |
+| DMG-02 | Core / CLI                 | DMG-01                 | Drafts, `finalize`, `discard`, `--ignore-draft`   | Medium–high     | ✅ Done  |
+| DMG-03 | SQLite / PostgreSQL        | DMG-01                 | Data statement parsing, resolution and allowlists | High            | ✅ Done  |
+| DMG-04 | CLI                        | DMG-02, DMG-03         | Disjoint-tables path for rebase and stale drafts  | Medium          | ✅ Done  |
+| DMG-05 | Core / CLI / dialects      | DMG-02, DMG-03         | Statement keys and author-loss questions          | High            | ✅ Done  |
+| DMG-06 | CLI / VS Code              | DMG-02                 | Down analysis                                     | Medium          | ✅ Done  |
+| DMG-07 | Drivers / CLI              | DMG-03                 | Data in `compact` and `adopt`                     | Medium          | ✅ Done  |
+| DMG-08 | All                        | DMG-04 … DMG-07        | Phase A documentation and release                 | Low             | ✅ Done  |
+| DMG-09 | Core / CLI                 | DMG-05                 | "Migrate" answer and structural loss check        | Medium          | ✅ Done  |
+| DMG-10 | PostgreSQL                 | DMG-09                 | PostgreSQL expand, fill, contract                 | High            | ✅ Done  |
+| DMG-11 | SQLite                     | DMG-09                 | SQLite expand, fill, contract                     | Medium–high     | ✅ Done  |
+| DMG-12 | All                        | DMG-08, DMG-10, DMG-11 | Phase B documentation and release                 | Low             | ⬜ To do |
+| DMG-13 | Core / SQLite / PostgreSQL | DMG-05                 | Data flow vocabulary and classification           | High            | ✅ Done  |
+| DMG-14 | Core                       | DMG-13, DMG-09         | Composition, correspondence and migrate-carried   | High            | ✅ Done  |
+| DMG-15 | Core / SQLite / PostgreSQL | DMG-14                 | Same-row fills and the overwrite check            | Medium–high     | ⬜ To do |
+| DMG-16 | Core / SQLite / PostgreSQL | DMG-14                 | Value domains and fit guards                      | High            | ⬜ To do |
+| DMG-17 | Core / CLI                 | DMG-14                 | Cost preview                                      | Medium          | ⬜ To do |
+| DMG-18 | Core / SQLite / PostgreSQL | DMG-13                 | Trigger and foreign-key side writes               | Medium          | ✅ Done  |
+| DMG-19 | CLI / Core                 | DMG-15, DMG-16, DMG-18 | Rebase of data migrations                         | High            | ⬜ To do |
+| DMG-20 | All                        | DMG-12, DMG-17, DMG-19 | Phase C documentation and release                 | Low             | ⬜ To do |
 
 ```mermaid
 flowchart TD
@@ -99,8 +99,7 @@ flowchart TD
     M19 --> M20
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class M1,M2,M3,M4,M5,M6,M7,M8,M9,M11,M13,M14,M18 done
-    class M10 active
+    class M1,M2,M3,M4,M5,M6,M7,M8,M9,M10,M11,M13,M14,M18 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -244,8 +243,8 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] Retype with migrate and the enum rebuild. A retyped column (and a column re-added by the enum rebuild) is declared last in its table (decided 2026-12-07, ADR 0004, ADR 0047 Decision 3). Done (DMG-10-5, DMG-10-6, DMG-10-7). Replaced by the tail re-creation in up (see below).
 - [x] Enum type rebuild; the enum value removal question with `migrate`, replacing `UnsupportedEnumValueRemoval` when answered. The question is asked for every removed label. Done (DMG-10-5, DMG-10-6, DMG-10-7).
 - [x] Native probes for defaults on generated columns, primary-key changes and foreign keys to changed columns, added to the classification table as an ADR 0047 amendment. Done (DMG-10-1): [probe results](../../libs/postgresql/DEVELOPMENT.md#expand-and-contract-probes-adr-0047-decision-2).
-- [x] Mirror down. Done (DMG-10-8 to DMG-10-14): [tail re-creation](../../libs/postgresql/DEVELOPMENT.md#down-tail-re-creation-adr-0047-decision-6).
-- [ ] Up keeps a retyped or rebuilt column's declared position through the tail re-creation (decided 2026-12-07, ADR 0047 Decision 3, ADR 0004); the declare-last rule is removed.
+- [x] Mirror down. Done (DMG-10-8 to DMG-10-14): [tail re-creation](../../libs/postgresql/DEVELOPMENT.md#tail-re-creation-adr-0047-decisions-3-and-6).
+- [x] Up keeps a retyped or rebuilt column's declared position through the tail re-creation (decided 2026-12-07, ADR 0047 Decision 3, ADR 0004); the declare-last rule is removed. Done (DMG-10-17); a tail column that also changes type or stops being generated is [refused](../../libs/postgresql/DEVELOPMENT.md#tail-re-creation-adr-0047-decisions-3-and-6).
 
 **Decisions:** column position of a retyped column: declared last, 2026-12-07 (DMG-10-4, ADR 0004 and ADR 0047 Decision 3), replaced 2026-12-07 by the tail re-creation in up (ADR 0047 Decision 3, DMG-10-16). Mirror down decided 2026-12-07 (ADR 0047 Decision 6, ADR 0004, ADR 0048 Decision 2) (DMG-10-8). Identity continuation in the tail re-creation (rename of the old sequence, `setval` copy form): planner, 2026-12-07 (DMG-10-13-a, ADR 0047 Decision 6 (j)).
 **Acceptance:** `pnpm verify` passes. Native tests: a split with a filled `NOT NULL` column; an unfilled `NOT NULL` column rolling back at `SET NOT NULL`; a type change with an authored conversion; an enum value removal with a remapping fill; a table without a primary key; a temporary-name collision refused; an `ADD VALUE` followed by a backfill refused at finalize with the type-rebuild message.

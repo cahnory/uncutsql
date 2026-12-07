@@ -1,4 +1,4 @@
-// The tail re-creation of downs (ADR 0047 Decision 6). Native execution is in
+// The tail re-creation (ADR 0047 Decisions 3 and 6), downs mostly. Native execution is in
 // `native/expand-fill-contract.ts`.
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -178,22 +178,15 @@ test("a column that appending puts back needs no tail", () => {
   assert.match(down, /-- public\.t\.gone is re-created empty\./);
 });
 
-test("up still requires a re-added column to be declared last", () => {
-  const before = modelOf("CREATE TABLE t (a numeric, b text);");
-  const after = modelOf("CREATE TABLE t (a integer, b text);");
-  const result = Effect.runSync(
-    Effect.result(
-      script(
-        upMigration(before, after, { "type_change_loss:public.t.a": { action: "migrate" } }),
-        before,
-        after,
-      ),
-    ),
-  );
-  assert.ok(Result.isFailure(result) && result.failure._tag === "MigrationPlanError");
-  assert.deepEqual(
-    result.failure.diagnostics.map((item) => item.code),
-    ["UnsupportedColumnPosition"],
+test("up re-creates the tail of a retyped column declared before the end", () => {
+  const up = upOf({
+    after: "CREATE TABLE t (a integer, b text);",
+    before: "CREATE TABLE t (a numeric, b text);",
+    resolutions: { "type_change_loss:public.t.a": { action: "migrate" } },
+  });
+  assert.match(
+    up,
+    /ADD COLUMN a INTEGER;\nALTER TABLE public\.t ADD COLUMN b TEXT GENERATED ALWAYS AS \(__uncutsql_old_b\)/,
   );
 });
 

@@ -1,6 +1,7 @@
 // Drafts with removals and type changes answered `migrate`, shared by the static and native
 // expand, fill and contract tests (ADR 0047).
 import type { Resolutions } from "../workflow.ts";
+import type { TailCase } from "./tail-cases.ts";
 
 export interface ExpandCase {
   readonly after: string;
@@ -46,9 +47,61 @@ const referenced = (type: string, first: string, last: string) => `
   COMMENT ON COLUMN parents.code IS 'a code';
   COMMENT ON INDEX parents_code IS 'by code';`;
 
+const logged = (total: string) => `
+  CREATE FUNCTION record() RETURNS trigger LANGUAGE plpgsql
+    AS 'BEGIN INSERT INTO log VALUES (TG_NAME); RETURN NEW; END';
+  CREATE TABLE log (event text);
+  CREATE TABLE orders (
+    id integer PRIMARY KEY,
+    total ${total} NOT NULL,
+    note text NOT NULL DEFAULT 'none',
+    number integer GENERATED ALWAYS AS IDENTITY (START 10 INCREMENT 5)
+  );
+  CREATE TRIGGER updated BEFORE UPDATE ON orders FOR EACH ROW EXECUTE FUNCTION record();`;
+
+/** A retype before kept columns, which up copies; the third row's number is used up. */
+export const middleRetype: TailCase = {
+  after: logged("integer"),
+  before: logged("numeric"),
+  downFill: "UPDATE public.orders SET total = __uncutsql_old_total;",
+  fill: "UPDATE public.orders SET total = floor(__uncutsql_old_total)::integer;",
+  name: "a retype in the middle, before an identity",
+  resolutions: { "type_change_loss:public.orders.total": migrate },
+  seed: `INSERT INTO orders (id, total, note) VALUES (1, 10, 'a'), (2, 20, 'b'), (3, 30, 'c');
+    DELETE FROM orders WHERE id = 3;`,
+};
+
+const feelings = (labels: string) =>
+  `CREATE TYPE mood AS ENUM (${labels});
+  CREATE TABLE people (id integer PRIMARY KEY, mood mood NOT NULL, name text);`;
+
+export const middleEnum: TailCase = {
+  after: feelings("'ok', 'meh'"),
+  before: feelings("'ok', 'sad'"),
+  downFill:
+    "UPDATE public.people SET mood = (CASE __uncutsql_old_mood::text WHEN 'meh' THEN 'sad' ELSE __uncutsql_old_mood::text END)::public.mood;",
+  fill: "UPDATE public.people SET mood = (CASE __uncutsql_old_mood::text WHEN 'sad' THEN 'meh' ELSE __uncutsql_old_mood::text END)::public.mood;",
+  name: "an enum rebuild of a column in the middle",
+  resolutions: { "public.mood.sad": migrate },
+  seed: "INSERT INTO people VALUES (1, 'ok', 'a'), (2, 'sad', NULL);",
+};
+
+/** A kept column of a tail whose collation changes: the copy takes the new one. */
+export const collatedTail: ExpandCase = {
+  after: 'CREATE TABLE t (a integer, name text COLLATE "POSIX");',
+  before: "CREATE TABLE t (a numeric, name text);",
+  fill: "UPDATE public.t SET a = floor(__uncutsql_old_a)::integer;",
+  name: "a tail column whose collation changes",
+  resolutions: { "type_change_loss:public.t.a": migrate },
+  seed: "INSERT INTO t VALUES (1.5, 'b');",
+};
+
 export const expandCases: readonly ExpandCase[] = [
   split,
   retype,
+  middleRetype,
+  middleEnum,
+  collatedTail,
   {
     after: referenced("character varying(5)", "id integer, ", ""),
     before: referenced("text", "", ", id integer"),

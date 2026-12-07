@@ -760,8 +760,8 @@ const rebuiltColumn = (
 
 /**
  * Whether a reordering only moves columns that expand adds again for a type change answered
- * `migrate` or an enum rebuild (ADR 0004 amendment): the other kept columns stay in order. Their position at the end
- * is checked with the added columns.
+ * `migrate` or an enum rebuild (ADR 0004 amendment): the other kept columns stay in order. The tail
+ * re-creation then gives each one its declared position.
  */
 const movesOnlyMigrated = (
   {
@@ -1439,7 +1439,7 @@ export const lowerMigration = (
     const readded = new Map<string, Set<string>>();
     const replaced = new Map<string, Set<string>>();
     const retypedColumns: RetypedColumn[] = [];
-    /** The tail re-creation of a down: its columns, the identity names it moves aside, its end. */
+    /** The tail re-creation: its columns, the identity names it moves aside, its end. */
     const tailColumns: RetypedColumn[] = [];
     const identityNames: {
       readonly kind: "constraint" | "sequence";
@@ -1521,25 +1521,55 @@ export const lowerMigration = (
           : rebuiltColumn(pair.renamed, pair.after, rebuiltAfter);
       });
       const splitNames = new Set(split.map((pair) => pair.after.name));
-      // ADR 0047 Decision 6: in a down, the kept columns from the first one out of place are added
-      // again too, as copies or, for generated columns, with their expression.
-      const tail = restoresOrder
-        ? tailNames(
-            afterTable,
-            renamed.columns
-              .map((column) => column.name)
-              .filter(
-                (name) => !splitNames.has(name) && !removed.some((column) => column.name === name),
-              ),
-          )
-        : new Set<string>();
+      /** The same names without those of the columns that the tail adds again. */
+      const changedNames: ReadonlySet<string> = new Set(splitNames);
+      // ADR 0047 Decisions 3 and 6: in a down, and in an up that adds a column again, the kept
+      // columns from the first one out of place are added again too, as copies or, for generated
+      // columns, with their expression.
+      const tail =
+        restoresOrder || split.length
+          ? tailNames(
+              afterTable,
+              renamed.columns
+                .map((column) => column.name)
+                .filter(
+                  (name) =>
+                    !splitNames.has(name) && !removed.some((column) => column.name === name),
+                ),
+            )
+          : new Set<string>();
       const moved = keptPairs.filter(
         (pair) =>
           tail.has(pair.after.name) &&
           !splitNames.has(pair.after.name) &&
-          (findKind(pair.renamed, "Generated") === undefined) ===
-            (findKind(pair.after, "Generated") === undefined),
+          findKind(pair.renamed, "Generated")?.properties["storage"] ===
+            findKind(pair.after, "Generated")?.properties["storage"],
       );
+      // An up converts and ends generations after the fill, on the column itself: the copy that
+      // expand makes cannot carry either, and finalize refuses a conversion made by or on a copy.
+      for (const pair of restoresOrder ? [] : keptPairs) {
+        const name = pair.after.name;
+        if (
+          !tail.has(name) ||
+          splitNames.has(name) ||
+          findKind(pair.after, "Generated") !== undefined
+        ) {
+          continue;
+        }
+        const change =
+          findKind(pair.renamed, "Generated")?.properties["storage"] === "STORED"
+            ? "stops being generated"
+            : conversionOf(pair.renamed, pair.after).typeChanged
+              ? "changes type"
+              : undefined;
+        if (change !== undefined) {
+          report(
+            "UnsatisfiableOrder",
+            `Column ${name} of ${label(newId)} ${change} after the fill, but it follows a column that migrate adds again, so expand copies it; make the two changes in separate migrations`,
+            name,
+          );
+        }
+      }
       const movedNames = new Set(moved.map((pair) => pair.after.name));
       for (const name of movedNames) {
         splitNames.add(name);
@@ -1745,7 +1775,7 @@ export const lowerMigration = (
 
       // Column positions: PostgreSQL appends columns and never reorders them.
       const lastExisting = afterTable.columns.findLastIndex(
-        (column) => !addedNames.has(column.name) && !splitNames.has(column.name),
+        (column) => !addedNames.has(column.name) && !changedNames.has(column.name),
       );
       for (const [position, column] of afterTable.columns.entries()) {
         if (restoresOrder || position >= lastExisting) {
@@ -1757,22 +1787,16 @@ export const lowerMigration = (
             `PostgreSQL appends columns; declare ${column.name} after the last existing column of ${label(newId)}`,
             column.name,
           );
-        } else if (splitNames.has(column.name)) {
-          const cause = rebuiltNames.has(column.name)
-            ? "whose enum type is rebuilt"
-            : "retyped with migrate";
-          report(
-            "UnsupportedColumnPosition",
-            `PostgreSQL re-adds column ${column.name}, ${cause}, at the end of ${label(newId)}; declare ${column.name} last in ${label(newId)}, after ${afterTable.columns[lastExisting]!.name}`,
-            column.name,
-          );
         }
       }
       const keptOrder = renamed.columns
-        .filter((column) => !removedNames.has(column.name))
+        .filter(
+          (column) =>
+            !changedNames.has(column.name) && !removed.some((item) => item.name === column.name),
+        )
         .map((column) => column.name);
       const afterOrder = afterTable.columns
-        .filter((column) => !addedNames.has(column.name) && !splitNames.has(column.name))
+        .filter((column) => !addedNames.has(column.name) && !changedNames.has(column.name))
         .map((column) => column.name);
       if (
         !restoresOrder &&
@@ -1817,6 +1841,43 @@ export const lowerMigration = (
       const enumRetyped = new Set<string>();
       /** Before names of the defaults phase 6a drops for such a retype. */
       const releasedTypeDefaults = new Set<string>();
+      /** A sequence default switched to an identity (P4b), or an identity added to values. */
+      const identityAdded = (column: DatabaseColumn, restarts: boolean): MigrationWarning => {
+        const identity = findKind(column, "Identity")!;
+        return restarts
+          ? {
+              code: "SequenceRestarted",
+              column: column.name,
+              message: `Column ${label(newId)}.${column.name} switches from a sequence default to an identity: numbering restarts at START (${identitySequence(identity.properties, column.dataType)?.start}); declare START WITH above the current maximum in the identity options to continue it.`,
+              table: newId,
+            }
+          : {
+              code: "RowsMayFail",
+              column: column.name,
+              message: `Adding an identity to ${label(newId)}.${column.name} does not move its sequence past existing values; inserts may fail on a unique key until the sequence is restarted.`,
+              table: newId,
+            };
+      };
+      /** An identity switched to a created sequence's default (P4e): numbering starts over. */
+      const identityReplaced = (column: DatabaseColumn): readonly MigrationWarning[] => {
+        const read = nextValueOf(column);
+        const created =
+          read === undefined || !createdSequenceKeys.has(resolvedTableKey(read))
+            ? undefined
+            : createdSequences.find(
+                (sequence) => resolvedTableKey(sequence.identity) === resolvedTableKey(read),
+              );
+        return created === undefined
+          ? []
+          : [
+              {
+                code: "SequenceRestarted",
+                column: column.name,
+                message: `Column ${label(newId)}.${column.name} switches from an identity to sequence ${label(created.identity)}: numbering restarts at START (${resolvedSequence(created.definition)?.start}); declare START WITH above the current maximum in CREATE SEQUENCE to continue it.`,
+                table: newId,
+              },
+            ];
+      };
       for (const pair of pairs) {
         const name = pair.after.name;
         for (const kind of ["Default", "Generated"]) {
@@ -2013,41 +2074,10 @@ export const lowerMigration = (
               options: syntax.options ?? [],
             }),
           );
-          // A sequence default switched to an identity (P4b): the identity starts over.
-          const start = identitySequence(afterIdentity.properties, pair.after.dataType)?.start;
-          alterationWarnings.push(
-            releasedDefault
-              ? {
-                  code: "SequenceRestarted",
-                  column: name,
-                  message: `Column ${label(newId)}.${name} switches from a sequence default to an identity: numbering restarts at START (${start}); declare START WITH above the current maximum in the identity options to continue it.`,
-                  table: newId,
-                }
-              : {
-                  code: "RowsMayFail",
-                  column: name,
-                  message: `Adding an identity to ${label(newId)}.${name} does not move its sequence past existing values; inserts may fail on a unique key until the sequence is restarted.`,
-                  table: newId,
-                },
-          );
+          alterationWarnings.push(identityAdded(pair.after, releasedDefault));
         } else if (identityRemoved) {
           identityDrops.push(on(oldId, { _tag: "DropIdentity", column: pair.before.name }));
-          // An identity switched to a created sequence's default (P4e): numbering starts over.
-          const read = nextValueOf(pair.after);
-          const created =
-            read === undefined || !createdSequenceKeys.has(resolvedTableKey(read))
-              ? undefined
-              : createdSequences.find(
-                  (sequence) => resolvedTableKey(sequence.identity) === resolvedTableKey(read),
-                );
-          if (created !== undefined) {
-            alterationWarnings.push({
-              code: "SequenceRestarted",
-              column: name,
-              message: `Column ${label(newId)}.${name} switches from an identity to sequence ${label(created.identity)}: numbering restarts at START (${resolvedSequence(created.definition)?.start}); declare START WITH above the current maximum in CREATE SEQUENCE to continue it.`,
-              table: newId,
-            });
-          }
+          alterationWarnings.push(...identityReplaced(pair.after));
         } else if (
           beforeIdentity !== undefined &&
           afterIdentity !== undefined &&
@@ -2109,7 +2139,7 @@ export const lowerMigration = (
           );
           // A generation reading a column added again follows the old one until it is rebound.
           const rebinds =
-            restoresOrder &&
+            (restoresOrder || tail.size > 0) &&
             expressionColumns(afterGenerated.properties["expression"]).some((column) =>
               splitNames.has(column),
             );
@@ -2563,7 +2593,9 @@ export const lowerMigration = (
                 );
               }
             }
-            for (const read of tail.size ? [] : expressionColumns(generation)) {
+            // A down and a tail column are checked as column changes, not as additions.
+            const unchecked = (restoresOrder && tail.size > 0) || movedNames.has(column.name);
+            for (const read of unchecked ? [] : expressionColumns(generation)) {
               if (retyped.get(newKey)?.has(read)) {
                 report(
                   "UnsatisfiableOrder",
@@ -2571,6 +2603,8 @@ export const lowerMigration = (
                   column.name,
                 );
               } else if (
+                // A tail defers such a generation instead.
+                !tail.size &&
                 splitNames.has(read) &&
                 added.findIndex((item) => item.name === read) > added.indexOf(column)
               ) {
@@ -2586,7 +2620,7 @@ export const lowerMigration = (
               (tail.size ? tailRestrictions : nulls).push(
                 ...setNotNull(newId, column.name, resolvedNotNull(afterNames, column.name)),
               );
-              if (copy === undefined) {
+              if (copy === undefined || (!restoresOrder && !notNullOf(copy.renamed, beforeKeys))) {
                 warnings.push({
                   code: "RowsMayFail",
                   column: column.name,
@@ -2628,12 +2662,9 @@ export const lowerMigration = (
                   target: sequence,
                 });
               } else {
-                warnings.push({
-                  code: "RowsMayFail",
-                  column: column.name,
-                  message: `Adding an identity to ${label(newId)}.${column.name} does not move its sequence past existing values; inserts may fail on a unique key until the sequence is restarted.`,
-                  table: newId,
-                });
+                const restarts =
+                  !restoresOrder && released.has(JSON.stringify([oldKey, copy.before.name]));
+                warnings.push(identityAdded(column, restarts));
               }
             }
           } else {
@@ -2652,6 +2683,16 @@ export const lowerMigration = (
               message: `Adding NOT NULL column ${column.name} without a default to ${label(newId)} fails if the table has rows.`,
               table: newId,
             });
+          }
+        }
+      }
+      if (!restoresOrder) {
+        for (const pair of moved) {
+          if (
+            findKind(pair.renamed, "Identity") !== undefined &&
+            findKind(pair.after, "Identity") === undefined
+          ) {
+            warnings.push(...identityReplaced(pair.after));
           }
         }
       }

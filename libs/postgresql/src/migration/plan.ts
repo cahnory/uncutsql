@@ -109,7 +109,7 @@ export type MigrationOperation =
       readonly action: AlterSequenceAction;
       readonly sequence: TableIdentity;
     }
-  /** The identity position copy of a down tail re-creation (ADR 0047 Decision 6 (j)). */
+  /** The identity position copy of a tail re-creation (ADR 0047 Decision 6 (j)). */
   | {
       readonly _tag: "CopySequencePosition";
       readonly source: TableIdentity;

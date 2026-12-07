@@ -1,5 +1,5 @@
-// The tail re-creation of a down (ADR 0047 Decision 6 item 2): PostgreSQL appends columns, so the
-// parent's order comes back by adding again every column from the first one out of place.
+// The tail re-creation (ADR 0047 Decision 3, and Decision 6 item 2 for downs): PostgreSQL appends
+// columns, so an order comes by adding again every column from the first one out of place.
 
 import type { DatabaseColumn, DatabaseTable, TableIdentity } from "@uncutsql/core";
 
@@ -7,7 +7,7 @@ import { collateKind } from "../model/constraints.ts";
 import type { MigrationWarning } from "./plan.ts";
 
 /**
- * The names, in the parent's order, of the columns to add again: those from the first position
+ * The names, in the order of `after`, of the columns to add again: those from the first position
  * where keeping `stayers` and appending the others does not give `after`. Empty when it does.
  */
 export const tailNames = (
