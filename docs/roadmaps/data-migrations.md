@@ -134,7 +134,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 **Design:** [ADR 0045](../adr/0045-migration-drafts-and-finalize.md).
 
-**Decisions:** recorded 2026-12-07 in ADR 0045 Decisions 2, 4 and 5 and ADR 0046 Decisions 1–4.
+**Decisions:** recorded 2026-12-07 in ADR 0045 Decisions 2, 4 and 5 and ADR 0046 Decisions 1–4. Function replacement in the PostgreSQL migration replay recorded 2026-12-07 in ADR 0023 Decision 3 (DMG-02-4).
 
 **Status:** In progress. Draft names, the down decisions line and the ADR 0041 amendment are done; `generate --draft`, `finalize` and `discard` are not.
 
