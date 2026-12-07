@@ -128,6 +128,7 @@ const withProject = (before: string, seed: string, body: (project: Project) => v
       rows,
       run,
       schema,
+      write,
     });
   } finally {
     rmSync(cwd, { force: true, recursive: true });
@@ -145,6 +146,7 @@ interface Project {
   readonly rows: (sql: string) => Record<string, unknown>[];
   readonly run: (...args: string[]) => string;
   readonly schema: () => Record<string, unknown>[];
+  readonly write: (file: string, value: string) => void;
 }
 
 /** The tables that a script rebuilds, one entry per rebuild. */
@@ -213,8 +215,30 @@ test("sqlite: a new NOT NULL column is filled from existing data", withSqliteDri
 });
 
 test("sqlite: an unfilled NOT NULL column aborts apply and rolls back", withSqliteDriver, () => {
-  withProject(priced.before, priced.seed, ({ cmd, draft, finalize, rows, schema }) => {
+  withProject(priced.before, priced.seed, ({ cmd, draft, finalize, read, rows, schema, write }) => {
     draft(priced.after, "");
+    // An empty fill, or one reading the column only in a `WHERE`, does not pass finalize.
+    const empty = read("migrations/draft.up.sql");
+    for (const fill of ["", "UPDATE items SET cents = 0 WHERE price IS NOT NULL;"]) {
+      write(
+        "migrations/draft.up.sql",
+        empty.replace(/^-- Contract$/m, () => `${fill}\n-- Contract`),
+      );
+      const refused = cmd("finalize");
+      assert.equal(refused.status, 1, refused.stdout);
+      assert.match(
+        refused.stderr,
+        /statement \d+ drops table main\.items \(no answer\), but no earlier statement assigns a value read from main\.items\.price/,
+      );
+    }
+    // Carries `price`, but not into every row.
+    write(
+      "migrations/draft.up.sql",
+      empty.replace(
+        /^-- Contract$/m,
+        "UPDATE items SET cents = CAST(price * 100 AS INTEGER) WHERE price > 10;\n-- Contract",
+      ),
+    );
     finalize();
     const state = () => ({
       history: rows("SELECT * FROM __uncutsql_migrations ORDER BY id"),

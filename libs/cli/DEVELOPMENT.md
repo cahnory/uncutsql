@@ -121,7 +121,8 @@ instead of the count. `uncutsql verify` requires a dialect.
 
 ## Migration pair validation and strict replay
 
-`validateMigrationPair(dialect, directory, parent, pair, generated?)` (`src/finalize.ts`) is the one
+`validateMigrationPair(dialect, directory, parent, pair, generated?, onDataStatement?, checkLoss?)`
+(`src/finalize.ts`) is the one
 definition of a valid migration ([ADR 0045](../../docs/adr/0045-migration-drafts-and-finalize.md)
 Decisions 3 and 4). `generateMigration` runs it on the rendered pair before publishing (a failure
 there is reported as a generator bug); `finalize` runs it on a draft. `parent` is what
@@ -135,6 +136,12 @@ failure, which names the file and, for a statement, `path: statement N: message`
 3. Up's decisions line, if any, goes through `resolveMigrationDecisions`; pending questions refuse.
 4. Unless down is the unavailable record, strict replay of chain, up and down must return to the
    parent (`diffStructures`).
+5. With `checkLoss` (finalize and the direct path; `false` when `generate` writes a draft), core
+   `checkStructuralLoss` runs on up (parent schema) and, when available, down (replayed target),
+   each with its decisions line
+   ([ADR 0047](../../docs/adr/0047-migrate-answer-and-expand-fill-contract.md) Decision 5). The
+   flows come from `collectPairFlows`, whose `chain` flows tell which columns are generated. The
+   first finding fails as `path: statement N <message>`.
 
 Strict replay is the `strict` mode of `replayChain` / `parseDocuments` (`src/chain.ts`, split from `apply.ts` so `generate` can import it without a cycle): a file
 that does not parse fails with `ApplicationError` naming `file:line`; `verify` keeps the warning.
@@ -151,7 +158,7 @@ validation and the questions check, on the direct and draft paths, `generateMigr
 the pair with core `classifyFlows` unless up holds a `migrate` answer:
 
 - `collectPairFlows` (`src/data-tables.ts`) replays chain, up and down through `dialect.toDataFlow`,
-  with the generated schema's externals, as validation does. An unavailable down has no flows; a
+  with the generated schema's externals, as validation does, and also returns the chain's flows. An unavailable down has no flows; a
   dialect without `toDataFlow` is not checked.
 - Up is classified parent → target with its decisions. Down is classified target → parent with up's
   table and column renames inverted and no type-change answer.

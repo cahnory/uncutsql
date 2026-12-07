@@ -160,9 +160,9 @@ export const collectDataUses = <Ast, Plan, E extends Error, R>(
   });
 
 /**
- * The data flows of a pair (ADR 0048 Decision 3), replayed over `chain`: the documents of the pair
- * are selected as `collectDataUses` does. `down` is omitted when it is the unavailable record.
- * Undefined when the dialect has no `toDataFlow`.
+ * The data flows of a pair (ADR 0048 Decision 3), replayed over `chain`, whose own flows are
+ * returned as `chain`. `down` is omitted when it is the unavailable record. Undefined when the
+ * dialect has no `toDataFlow`.
  */
 export const collectPairFlows = <Ast, Plan, E extends Error, R>(
   dialect: Dialect<Ast, Plan, E, R>,
@@ -189,7 +189,11 @@ export const collectPairFlows = <Ast, Plan, E extends Error, R>(
     );
     const of = (document: number): readonly StatementFlow[] =>
       flows.filter((flow) => (flow.document ?? 0) === document);
-    return { down: pair.down ? of(chain.length + 1) : [], up: of(chain.length) };
+    return {
+      chain: flows.filter((flow) => (flow.document ?? 0) < chain.length),
+      down: pair.down ? of(chain.length + 1) : [],
+      up: of(chain.length),
+    };
   });
 
 /**

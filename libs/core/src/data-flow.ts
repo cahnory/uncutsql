@@ -174,10 +174,10 @@ export interface ClassifyFlowsInput {
 
 const sameTable = (a: TableIdentity, b: TableIdentity) => tableKey(a) === tableKey(b);
 
-const findTable = (schema: DatabaseSchema, identity: TableIdentity) =>
+export const findTable = (schema: DatabaseSchema, identity: TableIdentity) =>
   schema.tables.find((table) => sameTable(table.identity, identity));
 
-const findColumn = (table: DatabaseTable, name: string) =>
+export const findColumn = (table: DatabaseTable, name: string) =>
   table.columns.find((column) => column.key === name || column.name === name);
 
 const structureSteps = (flows: readonly StatementFlow[]): readonly StructureStep[] =>
@@ -259,7 +259,7 @@ export const generatedColumns = (
 };
 
 /** Follows a column back through earlier steps: its name before the file, or what created it. */
-const traceBack = (
+export const traceBack = (
   earlier: readonly StructureStep[],
   start: ColumnRef,
 ): ColumnRef | { readonly content: ValueExpression | undefined } => {
@@ -381,7 +381,7 @@ const conditionValues = (condition: Condition): readonly ValueExpression[] => {
   }
 };
 
-const columnsRead = (value: ValueExpression): readonly ColumnRef[] => {
+export const columnsRead = (value: ValueExpression): readonly ColumnRef[] => {
   switch (value._tag) {
     case "Column": {
       return [value];

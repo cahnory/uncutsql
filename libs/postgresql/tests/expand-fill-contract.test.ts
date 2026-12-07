@@ -5,7 +5,12 @@ import { test } from "node:test";
 
 import { Effect, Result } from "effect";
 
-import { diffStructures, planDatabaseMigration, SchemaDiffError } from "@uncutsql/core";
+import {
+  checkStructuralLoss,
+  diffStructures,
+  planDatabaseMigration,
+  SchemaDiffError,
+} from "@uncutsql/core";
 
 import { dialect } from "../src/index.ts";
 import { expandCases, split } from "./fixtures/expand-cases.ts";
@@ -26,6 +31,25 @@ const replay = (text: string) => Effect.flatMap(dialect.parse(text), dialect.toD
 const filled = (draft: string, fill: string) =>
   draft.replace("-- Contract", `${fill}\n-- Contract`);
 
+/** What finalize's structural loss check (ADR 0047 Decision 5) refuses in `up`. */
+const losses = ({ before, resolutions }: ExpandCase, up: string) => {
+  const parts = [before, up].map((text) => Effect.runSync(dialect.parse(text)));
+  const flows = Effect.runSync(dialect.toDataFlow!(dialect.combineSchemas!(parts)));
+  return checkStructuralLoss({
+    answers: Object.entries(resolutions).map(([key, resolution]) => {
+      const [schema, name, column] = key.split(".");
+      return {
+        ...(column === undefined ? {} : { column }),
+        resolution: resolution!,
+        table: { name: name!, schema: schema! },
+      };
+    }),
+    before: flows.filter((flow) => flow.document === 0),
+    flows: flows.filter((flow) => flow.document === 1),
+    schema: modelOf(before),
+  });
+};
+
 const refusals = (item: Omit<ExpandCase, "fill" | "name" | "seed">) => {
   const before = modelOf(item.before);
   const after = modelOf(item.after);
@@ -44,6 +68,11 @@ for (const item of expandCases) {
     // The comparison finalize makes.
     const diff = Effect.runSync(diffStructures(dialect, replayed, modelOf(item.after)));
     assert.deepEqual(planDatabaseMigration(diff).procedures, []);
+  });
+
+  test(`finalize accepts the filled draft and refuses the unfilled one: ${item.name}`, () => {
+    assert.deepEqual(losses(item, filled(draftOf(item), item.fill)), []);
+    assert.notDeepEqual(losses(item, draftOf(item)), []);
   });
 }
 

@@ -389,13 +389,13 @@ for (const name of ["sqlite", "postgresql"]) {
         "uncutsql.config.json",
         JSON.stringify({ dialect: "./dialect.mjs", schema: "schema.sql" }),
       );
-      const run = (args: string[], input?: string) => {
+      const run = (args: string[], input?: string, status = 0) => {
         const result = spawnSync(
           process.execPath,
           [fileURLToPath(new URL("../src/index.ts", import.meta.url)), ...args],
           { cwd: directory, encoding: "utf8", input },
         );
-        assert.equal(result.status, 0, result.stderr);
+        assert.equal(result.status, status, result.stderr);
         return result;
       };
       const generate = ["generate", "schema.sql", "migrations"];
@@ -438,8 +438,79 @@ for (const name of ["sqlite", "postgresql"]) {
       }
       assert.doesNotMatch(up, /WHERE [^\n]*"age"|RAISE/);
 
+      // The structural loss check (ADR 0047 Decision 5) refuses the draft until it is filled.
+      const unfilled = run(["finalize", "migrations"], undefined, 1);
+      assert.match(
+        unfilled.stderr,
+        /draft\.up\.sql: statement \d+ drops table (public|main)\.orders \(answered migrate\), but no earlier statement assigns a value read from/,
+      );
+      const age = name === "sqlite" ? "__uncutsql_old_age" : "age";
+      const filled = up.replace(
+        /^-- Contract$/m,
+        `INSERT INTO users (id, age)
+SELECT o.id, CAST(u.full_name AS integer) + u.${age} FROM orders AS o CROSS JOIN users AS u;
+-- Contract`,
+      );
+      put("migrations/draft.up.sql", filled);
       run(["finalize", "migrations"]);
-      assert.equal(read("migrations/000002.up.sql"), up);
+      assert.equal(read("migrations/000002.up.sql"), filled);
+    });
+  });
+
+  test(`${name}: finalize checks down, and knows the chain's generated columns`, async () => {
+    await withDirectory(async (directory) => {
+      const put = (file: string, value: string) => writeFileSync(join(directory, file), value);
+      const read = (file: string) => readFileSync(join(directory, file), "utf8");
+      const source = new URL(`../../${name}/src/index.ts`, import.meta.url).href;
+      put("dialect.mjs", `export { dialect as default } from ${JSON.stringify(source)};`);
+      put(
+        "uncutsql.config.json",
+        JSON.stringify({ dialect: "./dialect.mjs", schema: "schema.sql" }),
+      );
+      const run = (args: string[], status = 0) => {
+        const result = spawnSync(
+          process.execPath,
+          [fileURLToPath(new URL("../src/index.ts", import.meta.url)), ...args],
+          { cwd: directory, encoding: "utf8" },
+        );
+        assert.equal(result.status, status, result.stderr);
+        return result;
+      };
+      const generate = ["generate", "schema.sql", "migrations"];
+      const parent = "CREATE TABLE p (a text, g text GENERATED ALWAYS AS (a) STORED);";
+      put("schema.sql", parent);
+      run(generate);
+      put("schema.sql", "CREATE TABLE n (x text);");
+      run([...generate, "--write-decisions", "choices.json"]);
+      const document = JSON.parse(read("choices.json"));
+      for (const item of document.decisions) {
+        item.resolution = { action: "migrate" };
+      }
+      put("choices.json", JSON.stringify(document));
+      run([...generate, "--decisions", "choices.json"]);
+      // `g` is computed: reading `a` is enough to drop `p`.
+      put(
+        "migrations/draft.up.sql",
+        read("migrations/draft.up.sql").replace(
+          /^-- Contract$/m,
+          "INSERT INTO n (x) SELECT a FROM p;\n-- Contract",
+        ),
+      );
+      const down = `BEGIN;\nDROP TABLE n;\n${parent}\nCOMMIT;\n`;
+      put("migrations/draft.down.sql", down);
+      assert.match(
+        run(["finalize", "migrations"], 1).stderr,
+        /draft\.down\.sql: statement 2 drops table (public|main)\.n \(no answer\)/,
+      );
+      const table =
+        name === "sqlite" ? { catalog: "main", name: "n" } : { name: "n", schema: "public" };
+      const decisions = [{ resolution: { action: "drop" }, table }];
+      put(
+        "migrations/draft.down.sql",
+        `-- uncutsql-decisions: ${JSON.stringify({ decisions, version: 1 })}\n${down}`,
+      );
+      run(["finalize", "migrations"]);
+      assert.ok(existsSync(join(directory, "migrations/000002.up.sql")));
     });
   });
 

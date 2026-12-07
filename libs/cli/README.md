@@ -417,10 +417,35 @@ and needs no database. It stops at the first failure:
   there but not where it ends;
 - the down file returns to the previous schema, unless it is the
   `-- uncutsql-down unavailable: <reason>` line;
+- neither file [loses data unnoticed](#data-that-a-file-destroys);
 - every [question](#questions-about-data-statements) is answered.
 
 It then renames the pair to the next number (the latest migration plus one), records your answers
 in the files, updates the lock and removes the draft files.
+
+### Data that a file destroys
+
+In each file, a statement that drops a table or column, or changes a column's type in a way that can
+lose values, needs one of:
+
+- an answer on the file's `-- uncutsql-decisions` line (drop, accept, guard or rename);
+- an earlier guard in the file, such as those `generate` writes;
+- an earlier statement that writes a value read from the old data (`UPDATE … SET`,
+  `INSERT … SELECT`, `INSERT … VALUES`). Reading it only in a `WHERE` does not count.
+
+Generated columns need none of these. Otherwise `finalize` names the statement, for example
+`draft.up.sql: statement 4 drops public.users.full_name (answered migrate), but no earlier statement
+assigns a value read from it: write the fill, or answer drop`. A draft written for a `migrate`
+answer is therefore refused until you fill it. This only checks that the data is read, not that
+nothing is lost.
+
+To change an up answer, `discard` the draft and generate again. A down file that you write has no
+decisions line: to accept a loss there, add one as its first line (leave out `column` for a table;
+SQLite names the table `{"catalog":"main","name":"users"}`):
+
+```sql
+-- uncutsql-decisions: {"decisions":[{"table":{"schema":"public","name":"users"},"column":"slug","resolution":{"action":"drop"}}],"version":1}
+```
 
 ### Questions about data statements
 
@@ -446,8 +471,8 @@ it keep them, while editing it asks again. The file has `"kind": "finalize"`; `g
 ### Down files
 
 Edit `draft.down.sql` like the up file. It is not derived from your data statements: write what
-undoes them, if anything can. Its statements get the same questions, so dropping or overwriting
-what the up added is asked about. [`check`](#commands) and the
+undoes them, if anything can. Its data statements get the same questions, and dropping what the up
+added is [checked](#data-that-a-file-destroys) like any other drop. [`check`](#commands) and the
 [VS Code extension](../../apps/vscode/README.md) check a down file against the schema after its up.
 
 ### Drafts and other commands

@@ -42,6 +42,8 @@ export type {
   StructureStep,
   ValueExpression,
 } from "./data-flow.ts";
+export { checkStructuralLoss } from "./structural-loss.ts";
+export type { LossAnswer, StructuralLossInput } from "./structural-loss.ts";
 export { StatementEditError } from "./dialect.ts";
 export { statementEditor } from "./statement-edits.ts";
 export type { StatementEditing } from "./statement-edits.ts";

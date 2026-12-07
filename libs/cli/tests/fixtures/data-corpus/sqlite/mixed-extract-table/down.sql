@@ -1,3 +1,4 @@
+-- uncutsql-decisions: {"decisions":[{"column":"department_id","resolution":{"action":"drop"},"table":{"catalog":"main","name":"employees"}},{"resolution":{"action":"drop"},"table":{"catalog":"main","name":"departments"}}],"version":1}
 BEGIN;
 ALTER TABLE employees ADD COLUMN department text;
 UPDATE employees SET department = d.name FROM departments AS d WHERE d.id = employees.department_id;

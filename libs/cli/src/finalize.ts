@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 
 import {
+  checkStructuralLoss,
   diffStructures,
   MigrationDecisionError,
   prepareStatementDecisions,
@@ -20,6 +21,7 @@ import { ApplicationError, describeChanges, loadRange, replayChain, replayFile }
 import type { ReplayFile } from "./chain.ts";
 import {
   collectDataUses,
+  collectPairFlows,
   dataConflict,
   dataTables,
   holdsDataStatements,
@@ -167,7 +169,9 @@ export const parentChain = (directory: string, parent: ParentState) =>
  * 3. up's decisions line, if any, validates against the parent and that schema, with no pending
  *    question;
  * 4. unless down is the unavailable record, strict replay of chain, up and down returns to the
- *    parent schema.
+ *    parent schema;
+ * 5. with `checkLoss`, up and down each pass the interim structural loss check (ADR 0047
+ *    Decision 5).
  *
  * The replay is seeded with the parent's externals. Returns the replayed target schema.
  */
@@ -190,6 +194,8 @@ export const validateMigrationPair = <Ast, Plan, E extends Error, R>(
     readonly statement: number;
     readonly use: DataStatementUse;
   }) => void,
+  /** `false` for a draft being written, which fails the check by design until it is filled. */
+  checkLoss = true,
 ): Effect.Effect<DatabaseSchema, ApplicationError, R> =>
   Effect.gen(function* () {
     const metadata = checkMetadata(pair);
@@ -274,20 +280,57 @@ export const validateMigrationPair = <Ast, Plan, E extends Error, R>(
         `${pair.downPath}: ${cause instanceof Error ? cause.message : String(cause)}`,
       );
     }
-    if (!("sql" in down)) {
+    const downFile = "sql" in down ? { path: pair.downPath, sql: pair.down } : undefined;
+    if (downFile) {
+      if ("sql" in down && down.decisions && holdsStatements(lineJson(down.decisions))) {
+        return yield* fail(
+          `${pair.downPath}: line 1: a draft's decisions line holds no \`statements\`; finalize records them`,
+        );
+      }
+      const returned = yield* replay(1, upFile, downFile);
+      const diff = yield* structureDiff(parent.database, returned);
+      if (diff.changes.length) {
+        return yield* fail(
+          `${pair.downPath}: the down does not return to the parent schema: ${describeChanges(diff)}`,
+        );
+      }
+    }
+    if (!checkLoss) {
       return target;
     }
-    if (down.decisions !== undefined && holdsStatements(lineJson(down.decisions))) {
-      return yield* fail(
-        `${pair.downPath}: line 1: a draft's decisions line holds no \`statements\`; finalize records them`,
-      );
-    }
-    const returned = yield* replay(1, upFile, { path: pair.downPath, sql: pair.down });
-    const diff = yield* structureDiff(parent.database, returned);
-    if (diff.changes.length) {
-      return yield* fail(
-        `${pair.downPath}: the down does not return to the parent schema: ${describeChanges(diff)}`,
-      );
+    const flows = yield* collectPairFlows(
+      dialect,
+      chain,
+      { down: downFile, up: upFile },
+      externals,
+    ).pipe(Effect.mapError((error) => new ApplicationError({ message: error.message })));
+    const lines = decisionLines(pair);
+    const checked = [
+      {
+        answers: lineAnswers(lines.up),
+        before: flows?.chain,
+        flows: flows?.up,
+        path: pair.upPath,
+        schema: parent.database,
+      },
+      ...(downFile
+        ? [
+            {
+              answers: lineAnswers(lines.down),
+              before: flows && [...flows.chain, ...flows.up],
+              flows: flows?.down,
+              path: pair.downPath,
+              schema: target,
+            },
+          ]
+        : []),
+    ];
+    for (const { before = [], path, ...file } of checked) {
+      const [finding] = checkStructuralLoss({ ...file, before });
+      if (finding) {
+        const at = finding.statement === undefined ? "" : `statement ${finding.statement + 1} `;
+        return yield* fail(`${path}: ${at}${finding.message}`);
+      }
     }
     return target;
   });
@@ -300,8 +343,21 @@ const lineJson = (json: string): unknown => {
   }
 };
 
-/** The `rename` answers of a decisions line's JSON, as the statement questions read them. */
-const lineRenames = (json: string | undefined): StatementRenameAnswer[] => {
+/** The JSON of each file's decisions line. */
+const decisionLines = (pair: MigrationPairText) => {
+  const line = pair.up.split("\n")[1];
+  const down = parseDown(pair.down);
+  return {
+    down: "sql" in down ? down.decisions : undefined,
+    up: line?.startsWith(decisionsPrefix) ? line.slice(decisionsPrefix.length) : undefined,
+  };
+};
+
+/**
+ * The table and column answers of a decisions line's JSON, as the statement questions (renames) and
+ * the structural loss check read them.
+ */
+const lineAnswers = (json: string | undefined): StatementRenameAnswer[] => {
   const decisions = (lineJson(json ?? "") as { decisions?: unknown } | undefined)?.decisions;
   return Array.isArray(decisions)
     ? decisions.filter(
@@ -322,6 +378,7 @@ export const validatePairWithQuestions = <Ast, Plan, E extends Error, R>(
   parent: ParentState,
   pair: MigrationPairText,
   generated?: DatabaseSchema,
+  checkLoss?: boolean,
 ) =>
   Effect.gen(function* () {
     const found: { path: string; statement: number; use: DataStatementUse }[] = [];
@@ -334,6 +391,7 @@ export const validatePairWithQuestions = <Ast, Plan, E extends Error, R>(
       (use) => {
         found.push(use);
       },
+      checkLoss,
     );
     // An experimental dialect resolves no data statement: finalize refuses its drafts' data
     // statements (ADR 0046 Decision 2.3), and the ones its generator writes are not asked about.
@@ -341,20 +399,17 @@ export const validatePairWithQuestions = <Ast, Plan, E extends Error, R>(
       dialect.experimental === true
         ? []
         : found.filter((item) => item.path === path).map((item) => item.use);
-    const upLine = pair.up.split("\n")[1];
-    const down = parseDown(pair.down);
+    const lines = decisionLines(pair);
     const questions = prepareStatementDecisions([
       {
         file: "up",
-        renames: lineRenames(
-          upLine?.startsWith(decisionsPrefix) ? upLine.slice(decisionsPrefix.length) : undefined,
-        ),
+        renames: lineAnswers(lines.up),
         schema: parent.database,
         uses: usesOf(pair.upPath),
       },
       {
         file: "down",
-        renames: lineRenames("sql" in down ? down.decisions : undefined),
+        renames: lineAnswers(lines.down),
         schema: target,
         uses: usesOf(pair.downPath),
       },

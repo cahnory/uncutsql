@@ -561,6 +561,24 @@ reads only these values.
   `table key → column → reads`: renames apply to reads too, `TableCreated` and `ColumnAdded`
   replace an entry, `Opaque` leaves entries as they are.
 
+### Interim structural loss check
+
+`checkStructuralLoss({ answers, before, flows, schema })` (`src/structural-loss.ts`,
+[ADR 0047](../../docs/adr/0047-migrate-answer-and-expand-fill-contract.md) Decision 5) returns one
+`DiffDiagnostic` per refused step of one file. `schema` is what the file starts from, `before` the
+flows of the earlier files.
+
+- Destructive: `TableDropped` (each remaining column), `ColumnDropped`, and `ColumnConverted` unless
+  `lossless` or the value is the column itself (a collation change). Names are traced back through
+  the file's renames; objects the file created are not checked.
+- Passes: an accepting answer (`drop`, `drop_if_empty`, `accept_loss`, `guard`, `accept_failure`,
+  `rename`, a `fallback`), an earlier `drop` or `type_change` guard flow, a read inside an earlier
+  assigned value, or a column that `generatedColumns` lists at that step.
+- `Opaque` structure steps are refused. Without flows (a dialect lacking `toDataFlow`), each
+  `migrate` answer is.
+- Codes: `UncarriedTable`, `UncarriedColumn`, `UncarriedConversion`, `UnmodeledStructure`,
+  `StructuralLossUnchecked`. Tests: `tests/structural-loss.test.ts`.
+
 ## Language service contract
 
 `LanguageService<Ast>.analyze` returns a `SchemaAnalysis<Ast>`. The optional `ast` equals

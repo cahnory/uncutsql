@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { Effect } from "effect";
 
 import {
+  checkStructuralLoss,
   planDatabaseMigration,
   prepareMigrationDecisions,
   resolveMigrationDecisions,
@@ -45,10 +46,29 @@ const lowered = (before: string, after: string) =>
 const script = (before: string, after: string): string =>
   Effect.runSync(Effect.flatMap(lowered(before, after), dialect.encodeMigration));
 
-/** The script with `fill` written after its `-- Fill: …` lines. */
-const filled = (draft: string, fill: string): string => {
+/** What finalize's structural loss check (ADR 0047 Decision 5) refuses in `up`. */
+const losses = (before: string, up: string) =>
+  Effect.runSync(
+    Effect.gen(function* () {
+      const parts = [yield* dialect.parse(before), yield* dialect.parse(up)];
+      const flows = yield* dialect.toDataFlow!(dialect.combineSchemas!(parts));
+      return checkStructuralLoss({
+        answers: [],
+        flows: flows.filter((flow) => flow.document === 1),
+        schema: yield* dialect.toDatabaseSchema(parts[0]!),
+      });
+    }),
+  );
+
+/**
+ * The script with `fill` written after its `-- Fill: …` lines, which finalize accepts unless the
+ * fill is empty.
+ */
+const filled = (before: string, draft: string, fill: string): string => {
   assert.match(draft, /^-- Fill: write the data step here\.$[^]*^-- Contract$/m);
-  return draft.replace(/^-- Contract$/m, () => `${fill}\n-- Contract`);
+  const up = draft.replace(/^-- Contract$/m, () => `${fill}\n-- Contract`);
+  assert.equal(losses(before, up).length === 0, fill !== "", JSON.stringify(losses(before, up)));
+  return up;
 };
 
 const rows = (database: LibsqlDatabase, sql: string): unknown[] =>
@@ -95,6 +115,7 @@ native("a split column carries its data", () =>
     assert.deepEqual(rebuilt(draft), ["users"]);
     database.exec(
       filled(
+        before,
         draft,
         `UPDATE users SET
   first_name = substr(full_name, 1, instr(full_name, ' ') - 1),
@@ -131,7 +152,9 @@ native("a new NOT NULL column is filled from existing data", () =>
     // Relaxed until the contract rebuild.
     assert.match(draft, /^ALTER TABLE "main"\."items" ADD COLUMN "cents" INTEGER;$/m);
     assert.deepEqual(rebuilt(draft), ["items"]);
-    database.exec(filled(draft, "UPDATE items SET cents = CAST(price * 100 AS INTEGER);"));
+    database.exec(
+      filled(priced.before, draft, "UPDATE items SET cents = CAST(price * 100 AS INTEGER);"),
+    );
     assert.deepEqual(rows(database, "SELECT * FROM items ORDER BY id"), [
       { cents: 150, id: 1 },
       { cents: 2025, id: 2 },
@@ -153,7 +176,7 @@ native("an unfilled NOT NULL column aborts and rolls back", () =>
     });
     const previous = state();
     assert.throws(
-      () => database.exec(filled(script(priced.before, priced.after), "")),
+      () => database.exec(filled(priced.before, script(priced.before, priced.after), "")),
       /NOT NULL constraint failed/,
     );
     assert.equal(database.inTransaction, false);
@@ -177,6 +200,7 @@ for (const [mode, options] of [
       assert.deepEqual(rebuilt(draft), ["people"]);
       database.exec(
         filled(
+          table("TEXT"),
           draft,
           "UPDATE people SET age = CAST(replace(__uncutsql_old_age, ' years', '') AS INTEGER);",
         ),
@@ -215,6 +239,7 @@ CREATE TABLE orders (id INTEGER PRIMARY KEY, total INTEGER NOT NULL, label TEXT 
     assert.deepEqual(rebuilt(draft), ["orders", "users"]);
     database.exec(
       filled(
+        before,
         draft,
         `UPDATE users SET name = full_name, age = CAST(__uncutsql_old_age AS INTEGER);
 UPDATE orders SET total = CAST(__uncutsql_old_total AS INTEGER), label = note;`,

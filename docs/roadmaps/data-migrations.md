@@ -51,7 +51,7 @@ Terms:
 | DMG-06 | CLI / VS Code              | DMG-02                 | Down analysis                                     | Medium          | ✅ Done        |
 | DMG-07 | Drivers / CLI              | DMG-03                 | Data in `compact` and `adopt`                     | Medium          | ✅ Done        |
 | DMG-08 | All                        | DMG-04 … DMG-07        | Phase A documentation and release                 | Low             | ✅ Done        |
-| DMG-09 | Core / CLI                 | DMG-05                 | "Migrate" answer and structural loss check        | Medium          | 🟨 In progress |
+| DMG-09 | Core / CLI                 | DMG-05                 | "Migrate" answer and structural loss check        | Medium          | ✅ Done        |
 | DMG-10 | PostgreSQL                 | DMG-09                 | PostgreSQL expand, fill, contract                 | High            | 🟨 In progress |
 | DMG-11 | SQLite                     | DMG-09                 | SQLite expand, fill, contract                     | Medium–high     | 🟨 In progress |
 | DMG-12 | All                        | DMG-08, DMG-10, DMG-11 | Phase B documentation and release                 | Low             | ⬜ To do       |
@@ -99,8 +99,8 @@ flowchart TD
     M19 --> M20
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class M1,M2,M3,M4,M5,M6,M7,M8,M13,M18 done
-    class M9,M10,M11 active
+    class M1,M2,M3,M4,M5,M6,M7,M8,M9,M13,M18 done
+    class M10,M11 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -230,8 +230,8 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 - [x] `{ "action": "migrate" }` on the drop questions (tables, columns) and the type-change questions (one answer covers loss and failure, and suppresses ADR 0042's guards for that column) in `libs/core/src/decisions.ts`, the prompt, the decision file schema and the decisions line ([ADR 0047 Decision 1](../adr/0047-migrate-answer-and-expand-fill-contract.md#decision-1--three-answers)).
 - [x] At least one `migrate` makes `generate` write a draft and name what to fill. Done (DMG-09-2, DMG-09-3).
-- [ ] Interim structural loss check in finalize: every destructive structural statement matches an answer or its old data is read in an assignment before it is destroyed ([ADR 0047 Decision 5](../adr/0047-migrate-answer-and-expand-fill-contract.md#decision-5--interim-structural-loss-check)), in up and down.
-- [ ] Generated columns decided 2026-12-07 (option A2, ADR 0047 Decision 5, ADR 0048 Decision 2); implementation DMG-09-6 to DMG-09-8, work in progress in stash 9f6d6e08. DMG-09-6 done (flow vocabulary and SQLite/PostgreSQL lowering).
+- [x] Interim structural loss check in finalize: every destructive structural statement matches an answer or its old data is read in an assignment before it is destroyed ([ADR 0047 Decision 5](../adr/0047-migrate-answer-and-expand-fill-contract.md#decision-5--interim-structural-loss-check)), in up and down.
+- [x] Generated columns decided 2026-12-07 (option A2, ADR 0047 Decision 5, ADR 0048 Decision 2); implementation DMG-09-6 to DMG-09-8. Flow lowering and the check are done (DMG-09-6, DMG-09-7: [check](../../libs/core/DEVELOPMENT.md#interim-structural-loss-check)); the question wording of DMG-09-8 is information only.
 
 **Decisions:** recorded 2026-12-07 in ADR 0047 Decisions 1 and 5 (answer shape, carrying to the dialect, generate, implementation of the interim check on the data flows of DMG-13); generated columns (A2) and their vocabulary, 2026-12-07 (DMG-09-5).
 
@@ -243,7 +243,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### DMG-10 — PostgreSQL expand, fill, contract
 
-- [x] Draft layout by phase, with relaxed columns, the fill comment and the classification table of [ADR 0047 Decision 2](../adr/0047-migrate-answer-and-expand-fill-contract.md#decision-2--draft-layout); an impossible order is a `generate` error. Done for removals (DMG-10-2): [layout](../../libs/postgresql/DEVELOPMENT.md#expand-fill-and-contract-layout-adr-0047).
+- [x] Draft layout by phase, with relaxed columns, the fill comment and the classification table of [ADR 0047 Decision 2](../adr/0047-migrate-answer-and-expand-fill-contract.md#decision-2--draft-layout); an impossible order is a `generate` error. Done for removals (DMG-10-2): [layout](../../libs/postgresql/DEVELOPMENT.md#expand-fill-and-contract-layout-adr-0047). Finalize's structural loss check accepts the filled drafts (DMG-09-7).
 - [x] Temporary names `__uncutsql_old_<name>` on the old side for columns, tables and enum types; collision and 63-byte errors. Done for tables (DMG-10-2); column and enum type names arise only with the item below.
 - [ ] Retype with migrate and the enum rebuild: open, awaiting the maintainer's decision on the retyped column's position (PostgreSQL appends columns; ADR 0004 `UnsupportedColumnOrder`).
 - [ ] Enum type rebuild; the enum value removal question with `migrate`, replacing `UnsupportedEnumValueRemoval` when answered.
@@ -265,7 +265,7 @@ RENAME COLUMN in the SQLite grammar: done (DMG-11-1-b). Up file layout: done (DM
 
 Native tests: full generate/finalize/apply workflow on bundled SQLite (libs/cli/tests/expand-fill-contract.test.ts); libSQL is experimental and refuses migrate at generate (ADR 0047 Generate), so its native tests lower with migrate decisions through the libSQL dialect and run the filled script on the pinned engine (libs/libsql/tests/native/expand-fill-contract.test.ts).
 
-Tests needing the interim structural loss check are left out until DMG-09 lands it.
+The tests needing the interim structural loss check now run (DMG-09-7).
 
 **Decisions:** recorded 2026-12-07 in ADR 0047 Decision 4 (SQLite `RENAME COLUMN` in the migration grammar, kept renames in expand, relaxed new tables rebuilt once, generate errors).
 
