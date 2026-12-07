@@ -59,6 +59,16 @@ test("shows each precondition failure at its statement", () => {
   assert.equal(analyze(source).diagnostics[1]!.start, source.lastIndexOf("DROP TABLE"));
 });
 
+test("reports nothing on INSERT … OVERRIDING … VALUE", () => {
+  const table = "CREATE TABLE t (a int GENERATED ALWAYS AS IDENTITY);";
+  for (const kind of ["SYSTEM", "USER"]) {
+    assert.deepEqual(
+      failures(`${table}\nINSERT INTO t (a) OVERRIDING ${kind} VALUE VALUES (1);`),
+      [],
+    );
+  }
+});
+
 test("does not report statements on objects the document never declares", () => {
   for (const source of [
     "CREATE INDEX i ON t (a);",

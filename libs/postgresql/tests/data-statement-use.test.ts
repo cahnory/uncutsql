@@ -325,3 +325,19 @@ test("a data statement after COMMIT is diagnosed in every form", () => {
     );
   }
 });
+
+test("OVERRIDING changes no read or write set", () => {
+  const facts = (clause: string, source: string) => {
+    const { print: _print, ...use } = one(`INSERT INTO t (id, a) ${clause} ${source};`);
+    return use;
+  };
+  for (const source of [
+    "VALUES (1, 2)",
+    "SELECT x, y FROM u",
+    "VALUES (1, 2) ON CONFLICT (id) DO UPDATE SET a = excluded.a",
+  ]) {
+    for (const kind of ["SYSTEM", "USER"]) {
+      assert.deepEqual(facts(`OVERRIDING ${kind} VALUE`, source), facts("", source), source);
+    }
+  }
+});

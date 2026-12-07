@@ -110,6 +110,7 @@ To apply those migrations, also install
   - `UPDATE [ONLY] t [[AS] a] SET … [FROM item] [WHERE …]`;
   - `DELETE FROM [ONLY] t [[AS] a] [USING item] [WHERE …]`;
   - `INSERT INTO t [(columns)] <query> | VALUES (…), … | DEFAULT VALUES`, with an optional
+    `OVERRIDING { SYSTEM | USER } VALUE` before a query or `VALUES`, an optional
     `ON CONFLICT [(columns) [WHERE …]] DO NOTHING | DO UPDATE SET … [WHERE …]`, and `DEFAULT` allowed as a value;
   - `TRUNCATE [TABLE] t, …`.
 
@@ -118,7 +119,7 @@ To apply those migrations, also install
 
 - **Not supported yet**: other statements on a temporary table, its foreign keys, other lock modes,
   other session statements (`SAVEPOINT`, `ROLLBACK`, `SET`, `BEGIN` or `COMMIT` with options),
-  `RETURNING`, `WITH`, `MERGE`, `OVERRIDING`, `ON CONFLICT ON CONSTRAINT`, `SET (columns) = …`,
+  `RETURNING`, `WITH`, `MERGE`, `ON CONFLICT ON CONSTRAINT`, `SET (columns) = …`,
   `FROM` or `USING` lists with commas, `TRUNCATE ONLY`, `RESTART IDENTITY` and `CASCADE`, and
   `DO` blocks, refused with "DO blocks are not supported yet: their body is PL/pgSQL, so write the
   statements directly".

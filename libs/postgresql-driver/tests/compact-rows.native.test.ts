@@ -248,9 +248,12 @@ native("point 3: generated and identity columns, and positions after loading", a
 
     const overriding = "INSERT INTO public.t (a, d, s) OVERRIDING SYSTEM VALUE VALUES (7, 8, 9)";
     await run(client, overriding);
-    assert.equal(await parses(`${overriding};`), false);
-    // The driver's token allowlist alone would let it through.
+    assert.equal(await parses(`${overriding};`), true);
     assert.equal(await accepted(overriding), true);
+    // PostgreSQL has no OVERRIDING before DEFAULT VALUES, and neither does the dialect.
+    const defaults = "INSERT INTO public.t OVERRIDING SYSTEM VALUE DEFAULT VALUES";
+    await assert.rejects(client.query(defaults), { code: "42601" });
+    assert.equal(await parses(`${defaults};`), false);
 
     // Explicit values advance no sequence.
     for (const sequence of ["t_a_seq", "t_d_seq", "t_s_seq"]) {

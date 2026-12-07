@@ -17,6 +17,7 @@ import {
   reader,
   take,
 } from "./create-table/clauses.ts";
+import type { Reader } from "./create-table/clauses.ts";
 import {
   assignmentsRule,
   notYet,
@@ -50,9 +51,10 @@ export interface LockTable {
 }
 
 /**
- * `INSERT INTO [schema.]name [(column, …)] source [ON CONFLICT …]`, where the source is a query,
- * `VALUES (…), …` or `DEFAULT VALUES`. Exactly one of `query`, `values` and `defaultValues` is
- * present.
+ * `INSERT INTO [schema.]name [(column, …)] [OVERRIDING { SYSTEM | USER } VALUE] source
+ * [ON CONFLICT …]`, where the source is a query, `VALUES (…), …` or `DEFAULT VALUES`. Exactly one of
+ * `query`, `values` and `defaultValues` is present. As in PostgreSQL, `OVERRIDING` does not go with
+ * `DEFAULT VALUES`.
  */
 export interface Insert {
   readonly _tag: "Insert";
@@ -61,6 +63,7 @@ export interface Insert {
   readonly defaultValues?: true;
   readonly name: string;
   readonly onConflict?: OnConflict;
+  readonly overriding?: "system" | "user";
   readonly query?: Query;
   readonly schema?: string;
   /** At least one row, each with at least one value. */
@@ -115,7 +118,10 @@ const words = {
   nowait: keyword("NOWAIT"),
   on: keyword("ON"),
   only: keyword("ONLY"),
+  overriding: keyword("OVERRIDING"),
+  systemValue: phrase("SYSTEM VALUE"),
   table: keyword("TABLE"),
+  userValue: phrase("USER VALUE"),
   values: keyword("VALUES"),
 };
 
@@ -155,6 +161,21 @@ export const lockTableRule = (names: PostgresNames): Codec<LockTable> =>
     }),
   );
 
+/** The optional `OVERRIDING { SYSTEM | USER } VALUE` of an `INSERT`. */
+const decodeOverriding = (state: Reader) =>
+  Effect.gen(function* () {
+    if ((yield* take(state, words.overriding)) === undefined) {
+      return undefined;
+    }
+    if ((yield* take(state, words.systemValue)) !== undefined) {
+      return "system" as const;
+    }
+    if ((yield* take(state, words.userValue)) !== undefined) {
+      return "user" as const;
+    }
+    return yield* rejectAt(state.cursor, "SYSTEM VALUE or USER VALUE");
+  });
+
 export const insertRule = ({
   expression,
   names,
@@ -187,7 +208,10 @@ export const insertRule = ({
           const target = yield* decodeQualifiedName(names, state);
           yield* rejectWords(state, "INSERT …", ["AS"]);
           const list = (yield* peek(state, openParen)) ? yield* need(state, columns) : undefined;
-          yield* rejectWords(state, "INSERT …", ["OVERRIDING"]);
+          const overriding = yield* decodeOverriding(state);
+          if (overriding !== undefined && (yield* peek(state, words.defaultValues))) {
+            return yield* rejectAt(state.cursor, "VALUES or a query after OVERRIDING … VALUE");
+          }
           const source =
             (yield* take(state, words.defaultValues)) !== undefined
               ? { defaultValues: true as const }
@@ -202,6 +226,7 @@ export const insertRule = ({
             _tag: "Insert" as const,
             ...target,
             ...(list === undefined ? {} : { columns: list }),
+            ...(overriding === undefined ? {} : { overriding }),
             ...source,
             ...onConflict,
           });
@@ -217,6 +242,13 @@ export const insertRule = ({
           if (sources.length !== 1) {
             return yield* encodeError("Expected exactly one of query, values and defaultValues");
           }
+          if (value.overriding !== undefined && value.defaultValues === true) {
+            return yield* encodeError("OVERRIDING does not go with DEFAULT VALUES");
+          }
+          const overriding =
+            value.overriding === undefined
+              ? ""
+              : ` OVERRIDING ${value.overriding.toUpperCase()} VALUE`;
           const source =
             value.defaultValues === true
               ? "DEFAULT VALUES"
@@ -225,7 +257,7 @@ export const insertRule = ({
                 : yield* query.encode(value.query!);
           const onConflict =
             value.onConflict === undefined ? "" : ` ${yield* conflict.encode(value.onConflict)}`;
-          return `INSERT INTO ${target}${list} ${source}${onConflict}`;
+          return `INSERT INTO ${target}${list}${overriding} ${source}${onConflict}`;
         }),
     }),
   );

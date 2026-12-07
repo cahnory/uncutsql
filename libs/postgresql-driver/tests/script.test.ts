@@ -490,3 +490,13 @@ test("every expected migration fixture of the dialect passes the protocol", () =
     assert.ok(body(sql).length > 0, entry.name);
   }
 });
+
+test("INSERT … OVERRIDING … VALUE runs inside the migration transaction", () => {
+  for (const kind of ["SYSTEM", "USER"]) {
+    const insert = `INSERT INTO public.t (a) OVERRIDING ${kind} VALUE VALUES (1)`;
+    assert.deepEqual(
+      Effect.runSync(parseScript(wrap(`${insert};`))).body.map(({ sql }) => sql),
+      [insert],
+    );
+  }
+});

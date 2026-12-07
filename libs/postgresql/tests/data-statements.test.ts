@@ -41,6 +41,8 @@ const roundTrips: readonly (readonly [string, string, string?])[] = [
   ["Insert", "INSERT INTO t VALUES (1)"],
   ["Insert", "INSERT INTO s.t (a, b) VALUES (1, DEFAULT), ('x', 2 + 3)"],
   ["Insert", "INSERT INTO t DEFAULT VALUES"],
+  ["Insert", "INSERT INTO t OVERRIDING SYSTEM VALUE VALUES (1)"],
+  ["Insert", "INSERT INTO s.t (a, b) OVERRIDING USER VALUE SELECT 1, 2 ON CONFLICT DO NOTHING"],
   ["Insert", "INSERT INTO t (a) SELECT 1 ON CONFLICT DO NOTHING"],
   ["Insert", "INSERT INTO t VALUES (1) ON CONFLICT (a) WHERE a > 0 DO NOTHING"],
   [
@@ -69,7 +71,6 @@ test("the written variants stay not supported yet", () => {
     ["UPDATE t SET (a, b) = (1, 2)", "SET (columns)"],
     ["DELETE FROM t RETURNING a", "RETURNING"],
     ["INSERT INTO t VALUES (1) RETURNING a", "RETURNING"],
-    ["INSERT INTO t OVERRIDING SYSTEM VALUE VALUES (1)", "OVERRIDING"],
     ["INSERT INTO t VALUES (1) ON CONFLICT ON CONSTRAINT c DO NOTHING", "ON CONFLICT ON"],
     ["TRUNCATE ONLY t", "TRUNCATE ONLY"],
     ["TRUNCATE t RESTART IDENTITY", "TRUNCATE RESTART"],
@@ -82,6 +83,22 @@ test("the written variants stay not supported yet", () => {
     assert.ok(message.includes("not supported yet"), `${source}: ${message}`);
     assert.ok(message.includes(form), `${source}: ${message}`);
   }
+});
+
+test("an incomplete OVERRIDING clause is a parse error at the statement", () => {
+  for (const source of [
+    "INSERT INTO t OVERRIDING VALUE VALUES (1)",
+    "INSERT INTO t OVERRIDING SYSTEM VALUES (1)",
+    "INSERT INTO t (a) OVERRIDING SYSTEM SELECT 1",
+    "INSERT INTO t OVERRIDING USER VALUES (1)",
+  ]) {
+    assert.match(refusal(source), /SYSTEM VALUE or USER VALUE/, source);
+  }
+  // PostgreSQL has no such form.
+  assert.match(
+    refusal("INSERT INTO t OVERRIDING SYSTEM VALUE DEFAULT VALUES"),
+    /VALUES or a query/,
+  );
 });
 
 test("a DO block is refused, saying to write the statements directly", () => {

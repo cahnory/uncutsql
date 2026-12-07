@@ -41,6 +41,15 @@ const groups: Record<string, string[]> = {
     "INSERT INTO t (id, a) VALUES (1, 2) ON CONFLICT DO NOTHING;",
     "insert into t (id,a) values (1,2) on conflict do nothing",
   ],
+  "insert overriding system value": [
+    "INSERT INTO t (id, a) OVERRIDING SYSTEM VALUE VALUES (1, 2);",
+    "insert into t(id,a) overriding  system value values(1,2)",
+    "INSERT INTO t (id, a) OVERRIDING /* c */ SYSTEM VALUE VALUES (1, 2);",
+  ],
+  "insert overriding user value": [
+    "INSERT INTO t (id, a) OVERRIDING USER VALUE SELECT x, y FROM u;",
+    "insert into t (id,a) overriding user\nvalue select x,y from u",
+  ],
   "insert query": [
     "INSERT INTO t (a, b) SELECT x, 'k' FROM u WHERE x > 1;",
     "insert into t (a,b) select x,'k' from u where x>1",
@@ -86,6 +95,12 @@ test("spellings the AST distinguishes print differently", () => {
     ["DELETE FROM t", "DELETE FROM public.t"],
     ["UPDATE t SET a = 1", "UPDATE public.t SET a = 1"],
     ["DELETE FROM t", "DELETE FROM ONLY t"],
+    ["INSERT INTO t VALUES (1)", "INSERT INTO t OVERRIDING SYSTEM VALUE VALUES (1)"],
+    ["INSERT INTO t VALUES (1)", "INSERT INTO t OVERRIDING USER VALUE VALUES (1)"],
+    [
+      "INSERT INTO t OVERRIDING SYSTEM VALUE VALUES (1)",
+      "INSERT INTO t OVERRIDING USER VALUE VALUES (1)",
+    ],
   ] as const;
   for (const [left, right] of pairs) {
     const [a, b] = [prints(left)[0]!, prints(right)[0]!];

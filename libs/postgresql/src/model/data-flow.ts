@@ -497,7 +497,10 @@ const queryRows = (query: Query, resolution: Resolution, state: ReplayState): Da
   };
 };
 
-/** Every column of an insert: the written ones are `Opaque`, the omitted ones their default. */
+/**
+ * Every column of an insert: the written ones are `Opaque`, the omitted ones their default. With
+ * `OVERRIDING USER VALUE`, PostgreSQL ignores what is supplied for identity columns.
+ */
 const insertAssignments = (
   statement: Insert,
   table: DatabaseTable | undefined,
@@ -526,11 +529,16 @@ const insertAssignments = (
   const generated = new Set(
     table?.columns.filter((item) => constraintOf(item, "Generated")).map((item) => item.name),
   );
+  const ignored = new Set(
+    statement.overriding === "user"
+      ? table?.columns.filter((item) => constraintOf(item, "Identity")).map((item) => item.name)
+      : [],
+  );
   const columns = new Set([...listed, ...names, ...updates.map((item) => item.column)]);
   return [...columns]
     .filter((column) => !generated.has(column))
     .map((column) => {
-      const index = listed.indexOf(column);
+      const index = ignored.has(column) ? -1 : listed.indexOf(column);
       const updated = updates.filter((item) => item.column === column);
       if (index < 0 && !updated.length) {
         const definition = columnOf(table, column);

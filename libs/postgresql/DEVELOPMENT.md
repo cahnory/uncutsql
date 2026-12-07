@@ -1642,7 +1642,9 @@ replaces the first.
 
 ## Static replay: session, data and normal form (ADR 0036, S5-6)
 
-`codecs/session-data.ts` reads `BEGIN`, `COMMIT`, `LOCK TABLE` and `INSERT … query`,
+`codecs/session-data.ts` reads `BEGIN`, `COMMIT`, `LOCK TABLE` and `INSERT` (with
+`OVERRIDING { SYSTEM | USER } VALUE` before a query or `VALUES`; before `DEFAULT VALUES` it is a
+syntax error, as in PostgreSQL),
 `temporaryTableRule` (`codecs/create-table`) reads temporary tables, and `model/temporary-tables.ts`
 holds their lifetimes and the name checks of data statements.
 
@@ -1719,8 +1721,8 @@ constraints (`physicalConstraints`, referenced columns resolved), sorted by name
 statement key. Keyword case, whitespace, comments, `TABLE` in `TRUNCATE` and `LOCK`, `AS` before an
 alias and parentheses the AST does not keep do not change it, and `encode(decode(print)) === print`
 (`tests/data-statement-print.test.ts`, one spelling table per form: `INSERT` values, query, `DEFAULT
-VALUES`, `ON CONFLICT`, `UPDATE [FROM]`, `DELETE [USING]`, `TRUNCATE`, `LOCK TABLE`). Spellings the
-AST keeps print differently: a schema qualifier (`t` vs `public.t`), `ONLY`, and `JOIN` vs `INNER
+VALUES`, `OVERRIDING`, `ON CONFLICT`, `UPDATE [FROM]`, `DELETE [USING]`, `TRUNCATE`, `LOCK TABLE`). Spellings the
+AST keeps print differently: a schema qualifier (`t` vs `public.t`), `ONLY`, `OVERRIDING`, and `JOIN` vs `INNER
 JOIN`. A top-level `SELECT` is not a PostgreSQL migration statement yet.
 
 ## Data flow lowering (ADR 0048)
@@ -1732,7 +1734,8 @@ JOIN`. A top-level `SELECT` is not a PostgreSQL migration statement yet.
   `ON COMMIT DROP`), `TableRenamed`, `ColumnAdded`, `ColumnRenamed`, `ColumnDropped`,
   `ColumnConverted`, `TypeDropped`, and `Opaque` for `SET EXPRESSION`. Other statements have no
   step. Columns hold their literal default or `Null`; expression, serial, identity and generated
-  values are `Opaque`.
+  values are `Opaque`. With `OVERRIDING USER VALUE`, identity columns of an `INSERT` hold their
+  default whatever is supplied.
 - `ALTER COLUMN … TYPE`: `Column` when the type is unchanged, `Convert` for no `USING`, `c::T` or
   the enum form `c::text::T`, the ADR 0042 fallback `Case` only as `typeChangeAction` writes it,
   else `Opaque`.

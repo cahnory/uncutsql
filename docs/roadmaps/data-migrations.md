@@ -201,7 +201,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 ### DMG-07 — Data in `compact` and `adopt`
 
 - [ ] PostgreSQL `compact` writes the rows its replay leaves; settle the row form, literal fidelity, generated and identity columns, foreign-key order and trigger suppression with native probes, as an amendment to [ADR 0033 Decision 2](../adr/0033-postgresql-compact.md#decision-2--data).
-      Probes done (DMG-07-1); the [amendment](../adr/0033-postgresql-compact.md#amendment-2026-12-07-data-migrations-dmg-07) was accepted 2026-12-07 (2A, 3A, 3A, 4A, 5A); implementation in DMG-07-4 to DMG-07-6.
+      Probes done (DMG-07-1); the [amendment](../adr/0033-postgresql-compact.md#amendment-2026-12-07-data-migrations-dmg-07) was accepted 2026-12-07 (2A, 3A, 3A, 4A, 5A); implementation in DMG-07-4 to DMG-07-6. DMG-07-4 done: the dialect parses `INSERT … OVERRIDING { SYSTEM | USER } VALUE` before a query or `VALUES`.
 - [x] `adopt` requires `--confirm-data` when the adopted range holds data statements, listing those migrations. Done in DMG-07-2 ([DEVELOPMENT](../../libs/cli/DEVELOPMENT.md)). Tested through the SQLite CLI only; no PostgreSQL CLI adopt test yet.
 
 **Acceptance:** `pnpm verify` passes. Native tests: a PostgreSQL history with seed rows compacts, and a database from the baseline equals one from the full history, rows included; SQLite's existing behavior is covered for the same history; `adopt` refuses without the flag and adopts with it.
