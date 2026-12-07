@@ -1443,6 +1443,9 @@ export const typeChange: TypeChangeSupport = {
     schemaValueEqual(change.before.column.dataType, change.after.column.dataType)
       ? undefined
       : typeConversion(change)?.classification,
+  // `typeChangeAction` writes `USING` exactly when the conversion is not an assignment one.
+  conversionKind: (change) =>
+    typeConversion(change)?.assignment === false ? "explicit" : "implicit",
   displayTypes: ({ after, before }) => ({
     source: typeLabel(typeOf(before.column)),
     target: typeLabel(typeOf(after.column)),

@@ -451,6 +451,7 @@ answer, so callers that skip `dialect.typeChange` cannot emit an unguarded cast 
 
 Rebuilds cast retyped writable columns to the destination affinity and use `CAST(value AS ANY)`
 for STRICT ANY. NUMERIC copies explicitly normalize integral REAL results per ADR 0042 P2.
+`typeChange.conversionKind` is therefore always `explicit`: a copy without the cast is authored.
 An `accept_failure` answer counts unconvertible values from the mapped old column in a
 scratch table before copying. The named CHECK reports `type_change_failure` with the target
 column and type. D1 runs the check inside the closure's transactional batch.

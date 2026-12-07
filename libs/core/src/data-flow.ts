@@ -351,8 +351,10 @@ const isConversion = (
   value: ValueExpression,
   source: ColumnRef,
   types: { source: string; target: string },
+  kind: "explicit" | "implicit",
 ) =>
   value._tag === "Convert" &&
+  value.kind === kind &&
   value.from === types.source &&
   value.to === types.target &&
   isColumn(value.value, source);
@@ -370,6 +372,7 @@ const isFallback = (
   value: ValueExpression,
   source: ColumnRef,
   types: { source: string; target: string },
+  kind: "explicit" | "implicit",
   literal: SchemaValue,
 ) => {
   if (value._tag !== "Case") {
@@ -390,7 +393,7 @@ const isFallback = (
   return (
     isLiteral(otherwise, literal) &&
     converting.length === 1 &&
-    isConversion(branch!.then, source, types) &&
+    isConversion(branch!.then, source, types, kind) &&
     conditionValues(branch!.when)
       .flatMap(columnsRead)
       .every((read) => read.column === source.column && sameTable(read.table, source.table))
@@ -428,11 +431,13 @@ const isExpected = (
     return false;
   }
   const types = input.typeChange!.displayTypes(change);
+  const kind = input.typeChange!.conversionKind(change);
   return (
-    isConversion(value, source, types) ||
+    isConversion(value, source, types, kind) ||
     answers.some(
       ({ resolution }) =>
-        "fallback" in resolution && isFallback(value, source, types, resolution.fallback.literal),
+        "fallback" in resolution &&
+        isFallback(value, source, types, kind, resolution.fallback.literal),
     )
   );
 };

@@ -290,6 +290,7 @@ const enumTypeChanges: TypeChangeSupport = {
     }
     return change.enumRenames?.enums.get(sourceKey)?.name === "state" ? "may_fail" : "may_lose";
   },
+  conversionKind: () => "explicit",
   displayTypes: () => ({ source: "source", target: "target" }),
   validateFallback: (change, literal) =>
     change.enumRenames?.enums.get(sourceKey)?.name === "state" && literal === renamedLabel(change)

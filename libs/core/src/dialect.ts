@@ -105,6 +105,11 @@ export interface TypeChange {
 export interface TypeChangeSupport {
   /** Returns undefined when there is no conversion to classify. */
   readonly classify: (change: TypeChange) => TypeChangeClassification | undefined;
+  /**
+   * The `Convert.kind` of the conversion the dialect's generated migrations write: `explicit` when
+   * they cast, `implicit` when they leave it to the engine. Only asked of a change `classify` knows.
+   */
+  readonly conversionKind: (change: TypeChange) => "explicit" | "implicit";
   readonly displayTypes: (change: TypeChange) => { source: string; target: string };
   /** Returns undefined when the literal fits, or the reason it is refused. */
   readonly validateFallback: (change: TypeChange, literal: TypeChangeLiteral) => string | undefined;

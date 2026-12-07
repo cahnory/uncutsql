@@ -40,6 +40,7 @@ const after = schema(
 const typeChange: TypeChangeSupport = {
   classify: ({ after: to, before: from }) =>
     from.column.dataType === to.column.dataType ? undefined : "both",
+  conversionKind: () => "explicit",
   displayTypes: ({ after: to, before: from }) => ({
     source: String(from.column.dataType),
     target: String(to.column.dataType),
@@ -178,6 +179,39 @@ test("the fallback Case around the conversion is plumbing when answered", () => 
 
 test("the conversion of a column answered migrate is authored", () => {
   assert.equal(classify(copy(), [renameName, typeAnswer({ action: "migrate" })]), "authored");
+});
+
+test("the expected conversion includes the kind the dialect states", () => {
+  const implicit = (value: ValueExpression): ValueExpression => ({
+    ...(convert(value) as Extract<ValueExpression, { _tag: "Convert" }>),
+    kind: "implicit",
+  });
+  const run = (kind: "explicit" | "implicit", value: ValueExpression) =>
+    classifyFlows({
+      after,
+      before,
+      decisions: [renameName],
+      flows: [create, copy({ age: value }), swap],
+      typeChange: { ...typeChange, conversionKind: () => kind },
+    })[0]!.class;
+  assert.equal(run("explicit", convert(column("age"))), "plumbing");
+  assert.equal(run("implicit", implicit(column("age"))), "plumbing");
+  assert.equal(run("explicit", implicit(column("age"))), "authored");
+  assert.equal(run("implicit", convert(column("age"))), "authored");
+});
+
+test("a fallback Case around a conversion of the wrong kind is authored", () => {
+  const decisions = [renameName, typeAnswer({ fallback: { literal: 0 } })];
+  assert.equal(
+    classifyFlows({
+      after,
+      before,
+      decisions,
+      flows: [create, copy({ age: fallback(zero) }), swap],
+      typeChange: { ...typeChange, conversionKind: () => "implicit" },
+    })[0]!.class,
+    "authored",
+  );
 });
 
 test("semantic changes to a copy are authored", () => {

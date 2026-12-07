@@ -455,7 +455,8 @@ change fields. The desired schema remains authoritative: rename decisions do not
 rewrite desired CHECK expressions or foreign-key references. Custom transformations, similarity ranking and automatic approval are not provided.
 
 Pass the optional `Dialect.typeChange` hook to prepare, merge and resolve to enable type-change
-questions. Its pure synchronous methods classify a paired column, display its types and validate
+questions. Its pure synchronous methods classify a paired column, state the kind of the conversion
+generated migrations write (`conversionKind`, for flow classification), display its types and validate
 fallback JSON literals using both columns, tables and schema snapshots. Core delegates conversion
 semantics to the dialect. See [ADR 0042](../../docs/adr/0042-type-change-guards.md).
 
@@ -544,6 +545,8 @@ reads only these values.
     relation, `update` of its own) from the target's own predecessor, with no side writes, where
     every assignment is expected: identity or answered rename, the pair's `Convert` or fallback
     `Case`, or a new column's `content` from the step that created it.
+  - The pair's `Convert`, inside the fallback `Case` too, has the kind
+    `typeChange.conversionKind` states, so adding or removing a cast makes it authored.
   - The fallback `Case`'s test is only checked to read the converted column alone.
   - `Opaque` is authored, an unmodeled default included.
 - `superficiallyEqual` is structural equality ignoring location and assignment order. `reads`,

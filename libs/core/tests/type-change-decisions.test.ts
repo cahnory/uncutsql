@@ -49,6 +49,7 @@ const hook: TypeChangeSupport = {
         return undefined;
     }
   },
+  conversionKind: () => "explicit",
   displayTypes: ({ after, before }) => ({
     source: `[${String(before.column.dataType)}]`,
     target: `[${String(after.column.dataType)}]`,

@@ -9,7 +9,7 @@ import {
   prepareMigrationDecisions,
   resolveMigrationDecisions,
 } from "@uncutsql/core";
-import type { MigrationDecision } from "@uncutsql/core";
+import type { MigrationDecision, StatementFlow } from "@uncutsql/core";
 
 import { dialect } from "../src/index.ts";
 
@@ -47,20 +47,21 @@ const generate = (before: string, after: string, column: object = {}) => {
     ),
   );
   const prefix = Effect.runSync(dialect.parse(before)).length;
-  const lower = (edited: string) => {
-    const flows = Effect.runSync(
-      Effect.flatMap(dialect.parse(`${before};\n${edited}`), (ast) => dialect.toDataFlow!(ast)),
-    ).slice(prefix);
-    const classes = classifyFlows({
+  const classify = (flows: readonly StatementFlow[]) =>
+    classifyFlows({
       after: pending.after,
       before: pending.before,
       decisions,
       flows,
       typeChange: dialect.typeChange,
     });
-    return { classes, flows };
+  const lower = (edited: string) => {
+    const flows = Effect.runSync(
+      Effect.flatMap(dialect.parse(`${before};\n${edited}`), (ast) => dialect.toDataFlow!(ast)),
+    ).slice(prefix);
+    return { classes: classify(flows), flows };
   };
-  return { lower, prefix, sql };
+  return { classify, lower, prefix, sql };
 };
 
 /** Edits `sql` outside its strings, quoted names and comments. */
@@ -112,18 +113,57 @@ for (const { lower, name, sql } of [conversion, rename]) {
   });
 }
 
-// Cast mutations wait for the expected `Convert` kind (roadmap DMG-13).
-test("a USING conversion reading another column is authored", () => {
-  const { lower, prefix, sql } = conversion;
-  const using = "USING c::INTEGER";
-  assert.ok(sql.includes(using), sql);
+/** Asserts that replacing `written` by `edited` makes the `ALTER TABLE`, and it alone, authored. */
+const assertAuthored = (
+  { lower, prefix, sql }: ReturnType<typeof generate>,
+  written: string,
+  edited: string,
+) => {
+  assert.ok(sql.includes(written), sql);
   const altered = Effect.runSync(dialect.parse(sql)).findIndex(
     (statement) => statement._tag === "AlterTable",
   );
   assert.deepEqual(
-    lower(sql.replace(using, "USING d::INTEGER")).classes.filter(
-      (item) => item.class === "authored",
-    ),
+    lower(sql.replace(written, edited)).classes.filter((item) => item.class === "authored"),
     [{ class: "authored", statement: prefix + altered }],
+    edited,
+  );
+};
+
+test("a USING conversion reading another column is authored", () => {
+  assertAuthored(conversion, "USING c::INTEGER", "USING d::INTEGER");
+});
+
+test("removing the cast of a generated USING is authored", () => {
+  for (const edited of ["USING c", ""]) {
+    assertAuthored(conversion, "USING c::INTEGER", edited);
+  }
+});
+
+// Generated columns are the only retypes `generate` writes without `USING`, and replay refuses a
+// `USING` added to one: the explicit conversion it would give is set on the flow instead.
+test("a cast added to a conversion generated without USING is refused or authored", () => {
+  const table = (type: string) =>
+    `CREATE TABLE t (a integer, c ${type} GENERATED ALWAYS AS (a) STORED)`;
+  const { classify, lower, sql } = generate(table("integer"), table("bigint"));
+  assert.ok(!sql.includes("USING"), sql);
+  const { classes, flows } = lower(sql);
+  assert.ok(classes.length > 0 && classes.every((item) => item.class === "plumbing"), sql);
+  assert.throws(() => lower(sql.replace("TYPE BIGINT", "TYPE BIGINT USING c::BIGINT")));
+  const cast: StatementFlow[] = flows.map((flow) =>
+    flow._tag === "StructureFlow"
+      ? {
+          ...flow,
+          steps: flow.steps.map((step) =>
+            step._tag === "ColumnConverted" && step.value._tag === "Convert"
+              ? { ...step, value: { ...step.value, kind: "explicit" as const } }
+              : step,
+          ),
+        }
+      : flow,
+  );
+  assert.deepEqual(
+    classify(cast).map((item) => item.class),
+    ["authored"],
   );
 });

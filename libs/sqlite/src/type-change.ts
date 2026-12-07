@@ -653,6 +653,8 @@ export const typeChange: TypeChangeSupport = {
     converts(change) && !unsupportedTypeChange(change)
       ? classifications[sourceDomain(change.before)][affinity(change.after)]
       : undefined,
+  // The rebuild copy always casts.
+  conversionKind: () => "explicit",
   displayTypes,
   validateFallback,
 };

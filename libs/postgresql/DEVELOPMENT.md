@@ -1742,7 +1742,9 @@ JOIN`. A top-level `SELECT` is not a PostgreSQL migration statement yet.
   default whatever is supplied.
 - `ALTER COLUMN … TYPE`: `Column` when the type is unchanged, `Convert` for no `USING`, `c::T` or
   the enum form `c::text::T`, the ADR 0042 fallback `Case` only as `typeChangeAction` writes it,
-  else `Opaque`.
+  else `Opaque`. `Convert` is `implicit` for no or a bare `USING`, `explicit` for a cast.
+  `typeChange.conversionKind` expects `explicit` exactly when `typeChangeAction` writes `USING`, and
+  `implicit` otherwise (generated columns).
 - Data statements: each written column is `Opaque` over the reads of its value; an insert's omitted
   columns hold their default. Rows are `Filtered` by a `WHERE` and `MayMultiply` with `FROM`,
   `USING` or a join. They are `Opaque` for `ON CONFLICT`, `DISTINCT`, grouping, `LIMIT`, `WITH`,

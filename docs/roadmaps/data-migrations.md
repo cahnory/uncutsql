@@ -55,7 +55,7 @@ Terms:
 | DMG-10 | PostgreSQL                 | DMG-09                 | PostgreSQL expand, fill, contract                 | High            | 🟨 In progress |
 | DMG-11 | SQLite                     | DMG-09                 | SQLite expand, fill, contract                     | Medium–high     | 🟨 In progress |
 | DMG-12 | All                        | DMG-08, DMG-10, DMG-11 | Phase B documentation and release                 | Low             | ⬜ To do       |
-| DMG-13 | Core / SQLite / PostgreSQL | DMG-05                 | Data flow vocabulary and classification           | High            | 🟨 In progress |
+| DMG-13 | Core / SQLite / PostgreSQL | DMG-05                 | Data flow vocabulary and classification           | High            | ✅ Done        |
 | DMG-14 | Core                       | DMG-13, DMG-09         | Composition, correspondence and migrate-carried   | High            | ⬜ To do       |
 | DMG-15 | Core / SQLite / PostgreSQL | DMG-14                 | Same-row fills and the overwrite check            | Medium–high     | ⬜ To do       |
 | DMG-16 | Core / SQLite / PostgreSQL | DMG-14                 | Value domains and fit guards                      | High            | ⬜ To do       |
@@ -99,8 +99,8 @@ flowchart TD
     M19 --> M20
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class M1,M2,M3,M4,M5,M6,M7,M8,M18 done
-    class M9,M10,M11,M13 active
+    class M1,M2,M3,M4,M5,M6,M7,M8,M13,M18 done
+    class M9,M10,M11 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -297,8 +297,8 @@ Decision (DMG-11-1-b-a): RENAME COLUMN parses in SQLite schema files and migrati
       Core only, tested on hand-built flows ([notes](../../libs/core/DEVELOPMENT.md#data-flow-model)).
 - [x] Findings through `DiffDiagnostic`.
       Core `flowDiagnostic` builds them; `generate` fails when its migration holds an authored flow ([notes](../../libs/cli/DEVELOPMENT.md)).
-- [ ] PostgreSQL cast-kind mutation tests (the other mutations of ADR 0048 Decision 9 are tested on both dialects).
-      Decided 2026-12-07 (ADR 0048 Decision 6, expected conversion kind); implementation in DMG-13-7.
+- [x] PostgreSQL cast-kind mutation tests (the other mutations of ADR 0048 Decision 9 are tested on both dialects).
+      The expected conversion includes the kind `TypeChangeSupport.conversionKind` states ([ADR 0048 Decision 6](../adr/0048-data-flow-model.md)).
 
 **Decisions:** recorded 2026-12-07 in ADR 0048 Decisions 2, 3, 6 and 9 (types, hook shape, first classification, generated migrations), and the generated SQLite forms (amendment to Decisions 2 and 3, 2026-12-07); the generated PostgreSQL lock, SQLite row identity and the down of a generated pair (amendment to Decisions 3 and 9, 2026-12-07); the source of the SQLite rowid pair (amendment to Decision 3, 2026-12-07); the expected conversion kind (amendment to Decisions 6 and 9, 2026-12-07).
 
