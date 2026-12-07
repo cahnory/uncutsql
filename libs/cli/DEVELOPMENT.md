@@ -671,6 +671,13 @@ followed by the optional `-- uncutsql-decisions: <JSON>` line and the encoded up
 The down file contains the dialect's exact output or one `-- uncutsql-down unavailable: <reason>` line ending in LF.
 A down may instead start with one `-- uncutsql-decisions: <JSON>` line, which `parseDown` returns as `decisions`; the whole text stays the executed SQL. An unavailable record never has one.
 
+Down's line ([ADR 0047](../../docs/adr/0047-migrate-answer-and-expand-fill-contract.md#decision-6--down)):
+`{"decisions":[{id, table|enum, column?|value?, kind?, resolution}],"version":1}`, plus finalize's
+`statements`. `renderMigrationFile` writes it (`prepareDownDecisions`) only when up holds a `migrate`
+answer and down is not the unavailable record. `validateMigrationPair` validates any down line
+(`resolveDownDecisions`), failing as `<down path>: line 1: <message>`; the checks on down's net flow
+use the validated entries and up's renames inverted.
+
 Drafts use the fixed names `draft.up.sql`, `draft.down.sql` and `draft.decisions.json` (`draftNames` in `src/migration-pair.ts`). Listing ignores them, so they never take a migration ID.
 
 Lock format 3 records the core pair digest in `lastMigrationSha256`. The same digest links the

@@ -5,6 +5,7 @@ import {
   MigrationDecisionError,
   planDatabaseMigration,
   planDownMigration,
+  prepareDownDecisions,
   resolveMigrationDecisions,
   SchemaDiffError,
 } from "@uncutsql/core";
@@ -129,9 +130,11 @@ export const renderMigrationFile = <Ast, Plan, E extends Error, R>(
         up: up.sql,
       };
     }
-    // No dialect lays a down out in expand, fill and contract yet (ADR 0047 Decision 6), so the
-    // `migrate` answers are withheld and nothing is mirrored.
-    const down = planDownMigration({ procedures: up.procedures.procedures });
+    const { typeChange } = dialect;
+    const down = planDownMigration(
+      up.procedures,
+      typeChange && { after: comparison.after, before: comparison.before, typeChange },
+    );
     const sql = chained(parent, comparison.after, up.sql);
     const unavailable = (reason: string) => ({
       decisions: up.decisions,
@@ -157,9 +160,21 @@ export const renderMigrationFile = <Ast, Plan, E extends Error, R>(
     if (!result.success.trim()) {
       return unavailable("The dialect returned empty down SQL.");
     }
+    // ADR 0047 Decision 6: only the down of a `migrate` draft is generated with a decisions line.
+    const metadata = up.decisions.some((item) => item.resolution.action === "migrate")
+      ? decisionsLine({
+          decisions: yield* prepareDownDecisions(
+            comparison.before,
+            comparison.after,
+            decisions,
+            typeChange,
+          ),
+          version: 1,
+        })
+      : "";
     return {
       decisions: up.decisions,
-      down: result.success,
+      down: metadata + result.success,
       procedures: up.procedures,
       up: sql,
     };

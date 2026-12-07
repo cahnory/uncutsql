@@ -445,13 +445,19 @@ the new type). A data statement that changes them gets a
 [question](#questions-about-data-statements); a structure statement that does, such as
 `ALTER COLUMN … TYPE … USING` with another expression, is refused.
 
-To change an up answer, `discard` the draft and generate again. A down file that you write has no
-decisions line: to accept a loss there, add one as its first line (leave out `column` for a table;
-SQLite names the table `{"catalog":"main","name":"users"}`):
+To change an up answer, `discard` the draft and generate again. To accept a loss in the down file,
+answer it on the decisions line that is its first line (add the line if there is none). Each entry
+has an `id`, the `table`, the `column` (left out for a table) and the `resolution`; SQLite names the
+table `{"catalog":"main","name":"users"}`:
 
 ```sql
--- uncutsql-decisions: {"decisions":[{"table":{"schema":"public","name":"users"},"column":"slug","resolution":{"action":"drop"}}],"version":1}
+-- uncutsql-decisions: {"decisions":[{"id":"[\"[null,\\\"public\\\",\\\"users\\\"]\",\"slug\"]","table":{"schema":"public","name":"users"},"column":"slug","resolution":{"action":"drop"}}],"version":1}
 ```
+
+`finalize` refuses an entry with a missing, unknown or repeated `id`, another `table`, `column` or
+`kind` than the `id` stands for, or an answer that does not apply. For a missing or unknown `id` it
+lists the valid ones with what they stand for, so you can copy it from the message. The ids follow
+the renames answered for the up file.
 
 ### Questions about data statements
 
@@ -490,6 +496,13 @@ Edit `draft.down.sql` like the up file. It is not derived from your data stateme
 undoes them, if anything can. Its data statements get the same questions, and dropping what the up
 added is [checked](#data-that-a-file-destroys) like any other drop. [`check`](#commands) and the
 [VS Code extension](../../apps/vscode/README.md) check a down file against the schema after its up.
+
+For a draft with a `migrate` answer, the down file brings back what the up removed, empty, and
+converts retyped columns back (or is unavailable when that cannot be written); it never restores
+values. A column converted back needs its own fill, and a re-created `NOT NULL` column without a
+default makes `down` fail on a table with rows unless you fill it. `generate` pre-fills its [decisions line](#data-that-a-file-destroys): `drop_if_empty` for the tables
+and columns that the up added, matching the guards in the file, and `migrate` for retypes. To accept
+a loss instead, set the entry to `drop` (or `accept_loss` for a retype) and remove its guard or fill.
 
 ### Drafts and other commands
 

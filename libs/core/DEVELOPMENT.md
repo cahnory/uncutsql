@@ -512,8 +512,8 @@ Both functions resolve up from its decisions document, then ask about the resolv
   removals and type changes still return why there is no down. Every plan has `down.recreated` (the
   re-created subjects, parent names). `conversions` (up's schemas and the type-change hook) sets the
   `classification` of down's `migrate` answers, which may be `lossless` or absent.
-- Not wired yet: the CLI passes only the procedures, so `generate` mirrors nothing until the dialects
-  lay out a down.
+- The CLI uses all three. No dialect reads `down.recreated` yet: re-created subjects are lowered as
+  plain additions, without expand, fill and contract.
 
 Core has no prompts or persistence. `planDatabaseMigration` remains a low-level
 primitive for caller-approved intent; user-facing workflows should resolve

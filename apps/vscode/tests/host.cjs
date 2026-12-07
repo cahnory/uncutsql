@@ -1144,7 +1144,8 @@ async function projectChecks({ broken, column, duplicate, unresolved }) {
   await waitForMessages(unresolved.doc.uri, Information, relative, 1);
   assert.deepEqual(severityOf(unresolved.doc.uri, Warning), []);
   assert.deepEqual(severityOf(unresolved.doc.uri, Err), []);
-  assert.equal(severityOf(broken.uri, Err).length, 1, "the parser error is still reported");
+  // The parser error is still reported; each file is published on its own, so `broken` may lag.
+  await waitForMessages(broken.uri, Err, "", 1);
   await replaceText(broken, eof, eof + "CREATE TABLE".length, "");
   await waitForMessages(unresolved.doc.uri, Information, relative, 0);
   await waitForMessages(unresolved.doc.uri, Warning, unresolved.name, 1);

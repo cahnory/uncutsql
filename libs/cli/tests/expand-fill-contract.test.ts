@@ -90,7 +90,7 @@ const withProject = (before: string, seed: string, body: (project: Project) => v
      * counts as a column of the parent, ADR 0046 Decision 4), then finalizes and returns the
      * migration.
      */
-    const finalize = (...overwritten: string[]) => {
+    const finalize = (...overwritten: (string | undefined)[]) => {
       if (overwritten.length) {
         run("finalize", "--write-decisions");
         const answers = read("migrations/draft.decisions.json");
@@ -140,7 +140,7 @@ interface Project {
   readonly columns: (table: string) => Record<string, unknown>[];
   readonly draft: (after: string, fill: string) => string;
   readonly exists: (file: string) => boolean;
-  readonly finalize: (...overwritten: string[]) => string;
+  readonly finalize: (...overwritten: (string | undefined)[]) => string;
   readonly migrate: (after: string) => SpawnSyncReturns<string>;
   readonly read: (file: string) => string;
   readonly rows: (sql: string) => Record<string, unknown>[];
@@ -264,14 +264,31 @@ for (const [mode, options] of [
     withProject(
       table("TEXT"),
       "INSERT INTO people VALUES (1, '36 years'), (2, '41 years'), (3, NULL)",
-      ({ columns, draft, finalize, rows, run, schema }) => {
+      ({ columns, draft, finalize, read, rows, run, schema, write }) => {
         const up = draft(
           table("INTEGER"),
           "UPDATE people SET age = CAST(replace(__uncutsql_old_age, ' years', '') AS INTEGER);",
         );
         assert.match(up, /RENAME COLUMN "age" TO "__uncutsql_old_age";/);
         assert.match(up, /^-- main\.people\.__uncutsql_old_age still holds the old values\.$/m);
-        assert.deepEqual(rebuilt(finalize("main.people.age")), ["people"]);
+        // A STRICT table's conversion back has its own fill; a non-STRICT one has no down.
+        const down = read("migrations/draft.down.sql");
+        const questions: (string | undefined)[] = ["main.people.age"];
+        if (mode === "STRICT") {
+          write(
+            "migrations/draft.down.sql",
+            down.replace(
+              /^-- Contract$/m,
+              "UPDATE people SET age = __uncutsql_old_age;\n-- Contract",
+            ),
+          );
+          // Down's fill and the contract copy, which changes the kept column: the conversion back
+          // is lossless, so down has no `migrate` answer for it.
+          questions.unshift("main.people.age", undefined);
+        } else {
+          assert.match(down, /^-- uncutsql-down unavailable: /);
+        }
+        assert.deepEqual(rebuilt(finalize(...questions)), ["people"]);
         run("apply", "target.sqlite");
         assert.deepEqual(rows("SELECT id, age, typeof(age) AS stored FROM people ORDER BY id"), [
           { age: 36, id: 1, stored: "integer" },
@@ -322,5 +339,86 @@ test("sqlite: generate refuses a temporary name collision", withSqliteDriver, ()
       assert.equal(exists(`migrations/${file}`), false, file);
     }
     assert.equal(read("migrations/uncutsql.lock.json"), lock);
+  });
+});
+
+test("sqlite: generate pre-fills down's line for a migrate draft only", withSqliteDriver, () => {
+  const table = (columns: string) => `CREATE TABLE users (id INTEGER PRIMARY KEY, ${columns});`;
+  withProject(table("full_name TEXT"), "SELECT 1", ({ read, run, write }) => {
+    write("schema.sql", table("full_name TEXT, note TEXT"));
+    run("generate");
+    assert.doesNotMatch(read("migrations/000002.down.sql"), /uncutsql-/);
+  });
+  withProject(table("full_name TEXT"), "SELECT 1", ({ migrate, read }) => {
+    assert.equal(migrate(table("name TEXT")).status, 0);
+    const [line] = read("migrations/draft.down.sql").split("\n");
+    assert.deepEqual(JSON.parse(line!.slice("-- uncutsql-decisions: ".length)), {
+      decisions: [
+        {
+          column: "name",
+          id: JSON.stringify([JSON.stringify(["main", null, "users"]), "name"]),
+          resolution: { action: "drop_if_empty" },
+          table: { catalog: "main", name: "users" },
+        },
+      ],
+      version: 1,
+    });
+  });
+});
+
+test("sqlite: finalize validates down's decisions line", withSqliteDriver, () => {
+  const table = (columns: string) => `CREATE TABLE users (id INTEGER PRIMARY KEY, ${columns});`;
+  withProject(table("full_name TEXT"), "SELECT 1", ({ cmd, draft, read, write }) => {
+    draft(table("name TEXT"), "UPDATE users SET name = full_name;");
+    const up = read("migrations/draft.up.sql");
+    const down = read("migrations/draft.down.sql");
+    const [line, ...sql] = down.split("\n");
+    const prefix = "-- uncutsql-decisions: ";
+    const [entry] = JSON.parse(line!.slice(prefix.length)).decisions;
+    const refused = (...decisions: object[]) => {
+      write(
+        "migrations/draft.down.sql",
+        [`${prefix}${JSON.stringify({ decisions, version: 1 })}`, ...sql].join("\n"),
+      );
+      const result = cmd("finalize");
+      assert.equal(result.status, 1, result.stdout);
+      assert.match(result.stderr, /draft\.down\.sql: line 1: /);
+      return result.stderr;
+    };
+    const listed = `Down's decision ids are: ${entry.id} (column main.users.name).`;
+    const { id, ...anonymous } = entry;
+    const missing = refused(anonymous);
+    assert.ok(missing.includes(`Each down decision needs an id. ${listed}`), missing);
+    const unknown = refused({ ...entry, id: "nope" });
+    assert.ok(unknown.includes(`Unknown down decision: nope. ${listed}`), unknown);
+    assert.ok(refused(entry, entry).includes(`Duplicate down decision: ${id}`));
+    assert.ok(refused({ ...entry, column: "other" }).includes(id));
+    assert.ok(refused({ ...entry, resolution: { action: "accept_loss" } }).includes(id));
+
+    // Down's ids follow up's renames: a column up renames is no longer one up added.
+    write("migrations/draft.down.sql", down);
+    write(
+      "migrations/draft.up.sql",
+      up.replace('{"action":"migrate"}', '{"action":"rename","target":"name"}'),
+    );
+    const renamed = cmd("finalize");
+    assert.equal(renamed.status, 1, renamed.stdout);
+    assert.match(
+      renamed.stderr,
+      /draft\.down\.sql: line 1: Unknown down decision: .*Down's ids follow up's renames: column main\.users\.full_name to name\./,
+    );
+  });
+});
+
+test("sqlite: a down that accepts the loss finalizes", withSqliteDriver, () => {
+  const table = (columns: string) => `CREATE TABLE users (id INTEGER PRIMARY KEY, ${columns});`;
+  withProject(table("full_name TEXT"), "SELECT 1", ({ draft, finalize, read, write }) => {
+    draft(table("name TEXT"), "UPDATE users SET name = full_name;");
+    const down = read("migrations/draft.down.sql");
+    const guard = /^INSERT OR ROLLBACK INTO .* FROM "main"\."users" WHERE .*"name".*\n/m;
+    assert.match(down, guard);
+    write("migrations/draft.down.sql", down.replace("drop_if_empty", "drop").replace(guard, ""));
+    finalize();
+    assert.match(read("migrations/000002.down.sql"), /"action":"drop"/);
   });
 });

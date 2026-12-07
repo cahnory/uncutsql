@@ -544,6 +544,16 @@ for (const item of [
         );
 
         fill(item.fill);
+        // The mirrored down of a retype has its own fill (ADR 0047 Decision 6).
+        if (item.name === "retype") {
+          write(
+            "migrations/draft.down.sql",
+            read("migrations/draft.down.sql").replace(
+              /^-- Contract$/m,
+              "UPDATE public.t SET total = __uncutsql_old_total;\n-- Contract",
+            ),
+          );
+        }
         // The fill overwrites every row of the new column, which finalize asks about (ADR 0046).
         succeed("finalize", "--write-decisions");
         write(

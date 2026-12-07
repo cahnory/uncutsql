@@ -6,6 +6,7 @@ import {
   invertRenameDecisions,
   MigrationDecisionError,
   prepareStatementDecisions,
+  resolveDownDecisions,
   resolveMigrationDecisions,
 } from "@uncutsql/core";
 import type {
@@ -13,6 +14,7 @@ import type {
   DatabaseSchema,
   DataStatementUse,
   Dialect,
+  DownDecision,
   LossAnswer,
   MigrationDecision,
   StatementFile,
@@ -183,7 +185,7 @@ export const parentChain = (directory: string, parent: ParentState) =>
  * 1. the metadata lines are single and at their places;
  * 2. strict replay of the chain and up reaches the schema digest of up's chain header;
  * 3. up's decisions line, if any, validates against the parent and that schema, with no pending
- *    question;
+ *    question; down's line, if any, validates against down's questions (ADR 0047 Decision 6);
  * 4. unless down is the unavailable record, strict replay of chain, up and down returns to the
  *    parent schema;
  * 5. with `checkLoss`, up and down each pass the checks on their net flow (ADR 0048 Decision 7).
@@ -297,12 +299,31 @@ export const validateMigrationPair = <Ast, Plan, E extends Error, R>(
       );
     }
     const downFile = "sql" in down ? { path: pair.downPath, sql: pair.down } : undefined;
-    if (downFile) {
-      if ("sql" in down && down.decisions && holdsStatements(lineJson(down.decisions))) {
+    let downAnswers: readonly DownDecision[] = [];
+    if ("sql" in down && down.decisions) {
+      const document = lineJson(down.decisions);
+      if (document === undefined) {
+        return yield* fail(`${pair.downPath}: line 1: the decisions line is not valid JSON`);
+      }
+      if (holdsStatements(document)) {
         return yield* fail(
           `${pair.downPath}: line 1: a draft's decisions line holds no \`statements\`; finalize records them`,
         );
       }
+      downAnswers = yield* resolveDownDecisions(
+        parent.database,
+        generated ?? target,
+        supplied,
+        document,
+        dialect.typeChange,
+      ).pipe(
+        Effect.mapError(
+          (error) =>
+            new ApplicationError({ message: `${pair.downPath}: line 1: ${error.message}` }),
+        ),
+      );
+    }
+    if (downFile) {
       const returned = yield* replay(1, upFile, downFile);
       const diff = yield* structureDiff(parent.database, returned);
       if (diff.changes.length) {
@@ -337,9 +358,9 @@ export const validateMigrationPair = <Ast, Plan, E extends Error, R>(
         ? [
             {
               after: parent.database,
-              // Down's line is not validated, and up's renames hold in reverse (Decision 8).
+              // Up's renames hold in reverse (ADR 0048 Decision 8).
               answers: [
-                ...lineEntries(lines.down),
+                ...(downAnswers as unknown as ReturnType<typeof lineEntries>),
                 ...invertRenameDecisions(upAnswers as unknown as readonly MigrationDecision[]),
               ],
               before: flows && [...flows.chain, ...flows.up],

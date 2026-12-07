@@ -437,7 +437,17 @@ for (const name of ["sqlite", "postgresql"]) {
         up,
         /^-- Fill: write the data step here\.\n-- table (main|public)\.orders still holds the old values\.\n-- (main|public)\.users\.full_name still holds the old values\.\n-- (main|public)\.users\.__uncutsql_old_age still holds the old values\.\n-- Contract$/m,
       );
-      assert.match(read("migrations/draft.down.sql"), /unavailable/);
+      // Down mirrors up (ADR 0047 Decision 6): a pre-filled line, and the retype back to fill.
+      const down = read("migrations/draft.down.sql");
+      assert.match(down, /^-- uncutsql-decisions: \{"decisions":\[/);
+      assert.match(
+        down,
+        /^-- (main|public)\.users\.__uncutsql_old_age still holds the old values\.$/m,
+      );
+      put(
+        "migrations/draft.down.sql",
+        down.replace(/^-- Contract$/m, "UPDATE users SET age = __uncutsql_old_age;\n-- Contract"),
+      );
       assert.doesNotMatch(up, /WHERE [^\n]*"age"|RAISE/);
 
       // The carried check (ADR 0048 Decision 7) refuses the draft until it is filled.
@@ -515,7 +525,9 @@ SELECT o.id, CAST(u.full_name AS integer) + u.__uncutsql_old_age FROM orders AS 
       );
       const table =
         name === "sqlite" ? { catalog: "main", name: "n" } : { name: "n", schema: "public" };
-      const decisions = [{ resolution: { action: "drop" }, table }];
+      const key = name === "sqlite" ? ["main", null, "n"] : [null, "public", "n"];
+      const id = JSON.stringify([JSON.stringify(key), null]);
+      const decisions = [{ id, resolution: { action: "drop" }, table }];
       put(
         "migrations/draft.down.sql",
         `-- uncutsql-decisions: ${JSON.stringify({ decisions, version: 1 })}\n${down}`,
