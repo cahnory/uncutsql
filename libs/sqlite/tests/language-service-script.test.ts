@@ -53,6 +53,8 @@ test("does not report statements on objects the document never declares", () => 
     "DROP TABLE t; DROP INDEX i; DROP VIEW v; DROP TRIGGER g;",
     "CREATE TRIGGER g AFTER INSERT ON t BEGIN SELECT 1; END;",
     "INSERT INTO t (a) SELECT 1; SELECT * FROM v; UPDATE t SET a = 1;",
+    "DELETE FROM t WHERE a = 1; INSERT INTO t DEFAULT VALUES; INSERT INTO t (a) VALUES (1);",
+    "INSERT INTO t (a) VALUES (1) ON CONFLICT (a) DO UPDATE SET a = excluded.a; UPDATE t SET a = u.b FROM u;",
     "CREATE TABLE a (x); CREATE VIEW v AS SELECT * FROM other; ALTER TABLE a RENAME TO b;",
   ]) {
     assert.deepEqual(failures(source), [], source);
@@ -276,4 +278,36 @@ test("maps returned declarations to offsets of the document", () => {
       .toSorted(),
     ["bb", "c", "x", "y"],
   );
+});
+
+test("reports the new data forms at their statement, and gives them no symbol", () => {
+  const source = [
+    "CREATE TABLE t (a, b);",
+    "CREATE TABLE u (x);",
+    "DELETE FROM t WHERE y = 1;",
+    "INSERT INTO t (y) VALUES (1);",
+    "INSERT INTO t DEFAULT VALUES ON CONFLICT DO NOTHING;",
+    "INSERT INTO t (a) VALUES (1) ON CONFLICT (a) DO UPDATE SET b = excluded.y;",
+    "UPDATE t SET a = u.y FROM u;",
+    "DELETE FROM t;",
+  ].join("\n");
+  assert.deepEqual(failures(source), [
+    ["DELETE FROM t WHERE y = 1;", "DELETE FROM t: column y is not declared"],
+    ["INSERT INTO t (y) VALUES (1);", "INSERT INTO t: column y is not declared"],
+    [
+      "INSERT INTO t (a) VALUES (1) ON CONFLICT (a) DO UPDATE SET b = excluded.y;",
+      "INSERT INTO t: column excluded.y is not declared",
+    ],
+    ["UPDATE t SET a = u.y FROM u;", "UPDATE t: column u.y is not declared"],
+  ]);
+  assert.deepEqual(
+    analyze(source).symbols.map((item) => item.name),
+    ["t", "u"],
+  );
+});
+
+test("a syntax error in a new data form is reported at the form", () => {
+  const source = "CREATE TABLE t (a); DELETE FROM t RETURNING a;";
+  const [item] = analyze(source).diagnostics;
+  assert.match(item!.message, /not supported yet$/);
 });

@@ -55,6 +55,7 @@ const renameRelation = (statement: Statement, missing: Missing, to: string): Sta
         statement,
         denotes(missing, statement.target.name, statement.target.schema),
       );
+    case "Delete":
     case "Insert":
     case "Update": {
       const written = denotes(missing, statement.name, statement.schema);
@@ -187,12 +188,59 @@ const renameColumn = (statement: Statement, rename: ColumnRename): Statement => 
       return walk(statement, []) as Statement;
     case "Insert": {
       const written = denotes(rename.table, statement.name, statement.schema);
-      const next = walk(statement, []) as typeof statement;
-      return written && next.columns ? { ...next, columns: next.columns.map(name) } : next;
+      const { upsert, ...rest } = statement;
+      const next = walk(rest, []) as typeof rest;
+      const own = { isTarget: written, name: foldIdentifier(statement.name) };
+      // `excluded` names the row proposed for insertion, which has the target's columns.
+      const upserts = upsert?.map((clause) => {
+        const done = walk(clause, [[own, { ...own, name: "excluded" }]]) as typeof clause;
+        if (!written) {
+          return done;
+        }
+        return {
+          ...done,
+          action:
+            done.action._tag === "DoUpdate"
+              ? {
+                  ...done.action,
+                  assignments: done.action.assignments.map((item) => ({
+                    ...item,
+                    column: name(item.column),
+                  })),
+                }
+              : done.action,
+          ...(done.target === undefined
+            ? {}
+            : {
+                target: {
+                  ...done.target,
+                  columns: done.target.columns.map((item) => ({
+                    ...item,
+                    column: name(item.column),
+                  })),
+                },
+              }),
+        };
+      });
+      return {
+        ...(written && next.columns ? { ...next, columns: next.columns.map(name) } : next),
+        ...(upserts === undefined ? {} : { upsert: upserts }),
+      };
+    }
+    case "Delete": {
+      const written = denotes(rename.table, statement.name, statement.schema);
+      return walk(statement, [
+        [{ isTarget: written, name: foldIdentifier(statement.name) }],
+      ]) as typeof statement;
     }
     case "Update": {
       const written = denotes(rename.table, statement.name, statement.schema);
-      const levels = [[{ isTarget: written, name: foldIdentifier(statement.name) }]];
+      const levels = [
+        [
+          { isTarget: written, name: foldIdentifier(statement.name) },
+          ...sources(rename, statement.from, new Set()),
+        ],
+      ];
       const next = walk(statement, levels) as typeof statement;
       return written
         ? {

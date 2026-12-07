@@ -409,6 +409,7 @@ const walk = (source: string, parsed = parse(source)) => {
     if (
       statement._tag === "Begin" ||
       statement._tag === "Commit" ||
+      statement._tag === "Delete" ||
       statement._tag === "Insert" ||
       statement._tag === "PragmaForeignKeys" ||
       statement._tag === "Select" ||

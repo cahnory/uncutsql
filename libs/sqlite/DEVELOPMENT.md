@@ -266,6 +266,15 @@ Tests: `tests/alter-table.test.ts`.
       without `WITHOUT ROWID`. `sqlite_schema` exists in `main`, `temp` and any schema that has
       held an object; `sqlite_sequence` per schema, while it has an `AUTOINCREMENT` table.
 - [x] The SQLite, D1 and libSQL lists of fixtures not replayable yet are empty.
+- [x] Authored forms (ADR 0046 Decision 1, DMG-03-1): `DELETE FROM t [WHERE]` (member `DELETE`),
+      `INSERT [OR verb] … VALUES | DEFAULT VALUES`, `INSERT … ON CONFLICT … DO NOTHING | DO UPDATE`
+      (repeatable) and `UPDATE … SET … FROM … [WHERE]`. `Insert.or` replaces `orRollback`; an
+      `Insert` without `query` is `DEFAULT VALUES`. Resolution: `excluded.<column>` reads the
+      target's columns; `UPDATE … FROM` sources resolve like `SELECT` sources; conflict-target
+      columns and `SET` columns are checked against the target. `RETURNING`, `WITH`,
+      `UPDATE OR <verb>`, `REPLACE INTO`, a target alias and `SET (a, b) = …` stay not supported yet.
+      The language service reports their diagnostics and offers no symbols, as for `INSERT`/`UPDATE`.
+      Native checks: `sqlite-driver`, `libsql-driver` and `d1-driver` apply every form.
 - [ ] Not checked: ambiguous names, column counts, whether a view target has an `INSTEAD OF`
       trigger, and the columns of table-valued functions other than `pragma_foreign_key_check`.
 - [ ] Stricter than SQLite: an unresolved double-quoted name is not read as a string, and
@@ -277,7 +286,7 @@ Tests: `tests/data-statements.test.ts`.
 that has a `BEGIN … COMMIT` envelope, `toDatabaseSchema` reports, located at the statement:
 `PragmaInTransaction` for `PRAGMA foreign_keys` between `BEGIN` and `COMMIT` (SQLite ignores it in a
 transaction; before `BEGIN` and after `COMMIT` it stays valid, as the generator writes it) and
-`DataStatementOutsideTransaction` for `INSERT`, `UPDATE` or `SELECT` before `BEGIN` or after
+`DataStatementOutsideTransaction` for `INSERT`, `UPDATE`, `DELETE` or `SELECT` before `BEGIN` or after
 `COMMIT`. Scripts without an envelope (no-envelope mode, D1) are unaffected. Only
 `PRAGMA foreign_keys` is parsed; other pragmas are already refused as unsupported. Tests:
 `tests/transaction-rules.test.ts`.
@@ -286,11 +295,11 @@ transaction; before `BEGIN` and after `COMMIT` it stays valid, as the generator 
 
 `dialect.editStatements` is `sqliteStatementEditor(grammar)`: D1 inherits the SQLite record, and libSQL builds its own from its grammar. `skip` removes the statement and its `;`. `retarget` writes the statement in encoded form, so comments inside it are lost; the target is one unqualified name, and the written schema stays.
 
-| Failure                                | Renamed in the statement                                                             |
-| -------------------------------------- | ------------------------------------------------------------------------------------ |
-| `UndeclaredTable`, `UndeclaredView`    | table sources and qualifiers, statement targets, foreign-key parents                 |
-| `UndeclaredColumn` (data statements)   | `INSERT` columns, `UPDATE` assignments and column references that the table can hold |
-| `UndeclaredIndex`, `UndeclaredTrigger` | the `DROP` name; `INDEXED BY` for an index                                           |
+| Failure                                | Renamed in the statement                                                                                                                       |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `UndeclaredTable`, `UndeclaredView`    | table sources and qualifiers, statement targets, foreign-key parents                                                                           |
+| `UndeclaredColumn` (data statements)   | `INSERT` columns, `UPDATE` and `ON CONFLICT` assignments, conflict targets and column references that the table can hold (`excluded` included) |
+| `UndeclaredIndex`, `UndeclaredTrigger` | the `DROP` name; `INDEXED BY` for an index                                                                                                     |
 
 Without a catalog, an unqualified column belongs to the innermost query level that has sources, and is renamed only when the table is one of them. A statement in which nothing is renamed, and any other code, is refused as `UnsupportedRetarget`; replaying the result is the caller's check.
 

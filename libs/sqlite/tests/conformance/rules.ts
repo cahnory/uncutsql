@@ -85,6 +85,10 @@ export const shared: RuleCorpus = {
     ],
     rejected: ["1 +", "CASE END", "(1, "],
   },
+  from: {
+    accepted: [`"t"`, `"t", "u" AS "v"`, `"t" LEFT JOIN "u" ON "t"."a" = "u"."a"`],
+    rejected: ["", "FROM t", `"t" JOIN`],
+  },
   "lexical.aliases.resultAlias": {
     accepted: ["AS x", "x", `AS "x"`],
     rejected: ["AS", "AS select", "FROM"],
@@ -219,6 +223,10 @@ export const shared: RuleCorpus = {
     rejected: ["BEGIN;", "BEGIN EXCLUSIVE", "COMMIT"],
   },
   "statements.COMMIT.codec": { accepted: ["COMMIT"], rejected: ["COMMIT;", "ROLLBACK"] },
+  "statements.DELETE.codec": {
+    accepted: [`DELETE FROM "main"."t" WHERE "a" > 0`, "delete from t"],
+    rejected: [`DELETE FROM "t";`, "DELETE FROM", "DELETE FROM t RETURNING a"],
+  },
   "statements.DROP.codec": {
     accepted: [
       `DROP TABLE "t"`,
@@ -237,8 +245,16 @@ export const shared: RuleCorpus = {
     accepted: [
       `INSERT OR ROLLBACK INTO "main"."u" ("a", "b") SELECT "a", "b" FROM "main"."t"`,
       "insert into t select 1 union select 2",
+      `INSERT OR REPLACE INTO "t" ("a") VALUES (1), (2)`,
+      `INSERT INTO "t" DEFAULT VALUES`,
+      `INSERT INTO "t" ("a") VALUES (1) ON CONFLICT ("a") DO UPDATE SET "a" = "excluded"."a"`,
     ],
-    rejected: [`INSERT INTO "t" SELECT 1;`, `INSERT INTO "t" VALUES (1)`, "INSERT INTO t"],
+    rejected: [
+      `INSERT INTO "t" SELECT 1;`,
+      "INSERT INTO t",
+      "INSERT INTO t VALUES (1) RETURNING a",
+      "INSERT OR NOTHING INTO t VALUES (1)",
+    ],
   },
   "statements.PRAGMA.codec": {
     accepted: ["PRAGMA foreign_keys=ON", "pragma FOREIGN_KEYS = off"],
@@ -257,8 +273,17 @@ export const shared: RuleCorpus = {
     rejected: [`CREATE TRIGGER "g" AFTER INSERT ON "t" BEGIN END`, createTableSource],
   },
   "statements.UPDATE.codec": {
-    accepted: [`UPDATE "main"."t" SET "a" = 1, "b" = "a" WHERE "a" > 0`, "update t set a = 1"],
-    rejected: [`UPDATE "t" SET "a" = 1;`, "UPDATE t", "UPDATE t SET (a) = 1"],
+    accepted: [
+      `UPDATE "main"."t" SET "a" = 1, "b" = "a" WHERE "a" > 0`,
+      "update t set a = 1",
+      `UPDATE "t" SET "a" = "u"."x" FROM "u" WHERE "u"."x" = "t"."a"`,
+    ],
+    rejected: [
+      `UPDATE "t" SET "a" = 1;`,
+      "UPDATE t",
+      "UPDATE t SET (a) = 1",
+      "UPDATE OR ROLLBACK t SET a = 1",
+    ],
   },
   "statements.VIEW.codec": {
     accepted: [`CREATE VIEW "v" AS SELECT "a" FROM "t"`],

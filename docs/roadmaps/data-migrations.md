@@ -45,7 +45,7 @@ Terms:
 | ------ | -------------------------- | ---------------------- | ------------------------------------------------- | --------------- | -------------- |
 | DMG-01 | Docs                       | —                      | ADRs 0045–0050 accepted                           | Low             | ✅ Done        |
 | DMG-02 | Core / CLI                 | DMG-01                 | Drafts, `finalize`, `discard`, `--ignore-draft`   | Medium–high     | 🟨 In progress |
-| DMG-03 | SQLite / PostgreSQL        | DMG-01                 | Data statement parsing, resolution and allowlists | High            | ⬜ To do       |
+| DMG-03 | SQLite / PostgreSQL        | DMG-01                 | Data statement parsing, resolution and allowlists | High            | 🟨 In progress |
 | DMG-04 | CLI                        | DMG-02, DMG-03         | Disjoint-tables path for rebase and stale drafts  | Medium          | ⬜ To do       |
 | DMG-05 | Core / CLI / dialects      | DMG-02, DMG-03         | Statement keys and author-loss questions          | High            | ⬜ To do       |
 | DMG-06 | CLI / VS Code              | DMG-02                 | Down analysis                                     | Medium          | ⬜ To do       |
@@ -100,7 +100,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class M1 done
-    class M2 active
+    class M2,M3 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -140,7 +140,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### DMG-03 — Data statement parsing, resolution and allowlists
 
-- [ ] SQLite: `DELETE`, `INSERT … VALUES` / `DEFAULT VALUES`, `UPDATE … FROM`, `INSERT … ON CONFLICT` ([ADR 0046 Decision 1](../adr/0046-data-statements-in-migrations.md#decision-1--parser-coverage)), with name checks and the language service.
+- [x] SQLite: `DELETE`, `INSERT … VALUES` / `DEFAULT VALUES`, `UPDATE … FROM`, `INSERT … ON CONFLICT` ([ADR 0046 Decision 1](../adr/0046-data-statements-in-migrations.md#decision-1--parser-coverage)), with name checks and the language service. Parsed, resolved and applied natively on SQLite, libSQL and D1 ([DEVELOPMENT](../../libs/sqlite/DEVELOPMENT.md#static-replay-data-statements-adr-0036-s3-4)).
 - [ ] PostgreSQL: `UPDATE [… FROM]`, `DELETE [… USING]`, `INSERT … VALUES` / `DEFAULT VALUES`, `INSERT … ON CONFLICT`, `TRUNCATE`, with data-statement name resolution equivalent to SQLite's `resolveDataStatement`. `DO` blocks refused with the ADR's message.
 - [ ] Both dialects expose per-statement read and write sets (tables and columns), "every table" when unresolved.
 - [ ] PostgreSQL driver allowlist accepts the parsed forms inside the transaction; a native SQLite test confirms the authorizer lets DML through (D1 and libSQL included).

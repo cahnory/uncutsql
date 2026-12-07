@@ -129,6 +129,25 @@ describe("editStatements retarget", () => {
     assert.ok(!result.includes("old"), result);
   });
 
+  it("renames a missing column in DELETE, UPDATE … FROM and ON CONFLICT", () => {
+    const base =
+      "CREATE TABLE t (id INTEGER PRIMARY KEY, renamed INTEGER); CREATE TABLE u (old INTEGER);";
+    const cases: readonly (readonly [string, readonly string[]])[] = [
+      ["DELETE FROM t WHERE old > 0;", ['"renamed" > 0']],
+      ["UPDATE t SET old = u.old FROM u;", ['"renamed" = "u"."old"']],
+      [
+        "INSERT INTO t (id) VALUES (1) ON CONFLICT (id) DO UPDATE SET old = excluded.old WHERE t.old > 0;",
+        ['"renamed" = "excluded"."renamed"', '"t"."renamed" > 0'],
+      ],
+    ];
+    for (const [sql, expected] of cases) {
+      const result = retarget(base, sql, "renamed");
+      for (const part of expected) {
+        assert.ok(result.includes(part), `${part} in ${result}`);
+      }
+    }
+  });
+
   it("renames a missing index of DROP INDEX", () => {
     const base = "CREATE TABLE t (id INTEGER); CREATE INDEX renamed ON t (id);";
     assert.equal(retarget(base, "DROP INDEX old;", "renamed"), 'DROP INDEX "renamed";');

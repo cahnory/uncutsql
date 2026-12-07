@@ -1238,6 +1238,7 @@ const structureBuilder = (
       case "DropView": {
         return Effect.sync(() => drop(statement));
       }
+      case "Delete":
       case "Insert":
       case "Select":
       case "Update": {
@@ -1314,7 +1315,10 @@ const transactionRules = (
     ];
   }
   if (
-    (statement._tag === "Insert" || statement._tag === "Update" || statement._tag === "Select") &&
+    (statement._tag === "Delete" ||
+      statement._tag === "Insert" ||
+      statement._tag === "Update" ||
+      statement._tag === "Select") &&
     place !== "inside"
   ) {
     const verb = statement._tag.toUpperCase();

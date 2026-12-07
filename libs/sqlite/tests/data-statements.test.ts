@@ -47,14 +47,57 @@ test("the emitted data forms resolve and leave the structure unchanged", () => {
   assert.deepEqual(model(`${structure}${emitted.join(";")};`), model(structure));
 });
 
+/** The authored forms of ADR 0046 Decision 1. */
+const authored = [
+  "DELETE FROM t",
+  "DELETE FROM main.t WHERE a > 1 AND b IS NULL",
+  "INSERT INTO t VALUES (1, 2, 3)",
+  'INSERT INTO t ("a", "b") VALUES (1, 2), (3, 4)',
+  "INSERT OR ROLLBACK INTO t (a) VALUES (1)",
+  "INSERT OR ABORT INTO t (a) VALUES (1)",
+  "INSERT OR FAIL INTO t (a) VALUES (1)",
+  "INSERT OR IGNORE INTO t (a) VALUES (1)",
+  "INSERT OR REPLACE INTO t (a) SELECT 1",
+  "INSERT INTO t DEFAULT VALUES",
+  "INSERT INTO t (a) VALUES (1) UNION ALL SELECT 2",
+  "UPDATE t SET a = 1, b = a + 1 WHERE id = 3",
+  "UPDATE t SET a = u.x FROM u WHERE u.x = t.id",
+  "UPDATE t SET a = d.x FROM (SELECT x FROM u) AS d JOIN u ON u.x = d.x WHERE d.x > 0",
+  "INSERT INTO t (id, a) VALUES (1, 2) ON CONFLICT DO NOTHING",
+  "INSERT INTO t (id, a) VALUES (1, 2) ON CONFLICT (id) DO NOTHING",
+  "INSERT INTO t (id, a) VALUES (1, 2) ON CONFLICT (id) WHERE a > 0 DO NOTHING",
+  "INSERT INTO t (id, a) VALUES (1, 2) ON CONFLICT (id COLLATE NOCASE) DO UPDATE SET a = excluded.a",
+  "INSERT INTO t (id, a) SELECT 1, 2 ON CONFLICT (id) DO UPDATE SET a = excluded.a, b = t.b WHERE t.a < excluded.a",
+  "INSERT INTO t (id, a) VALUES (1, 2) ON CONFLICT (id) DO NOTHING ON CONFLICT DO UPDATE SET a = 0",
+];
+
+test("each authored data form round-trips through parse and format", () => {
+  for (const sql of authored) {
+    const ast = parse(`${sql};`);
+    const formatted = Effect.runSync(schema.encode(ast));
+    assert.deepEqual(parse(formatted), ast, sql);
+    assert.equal(Effect.runSync(schema.encode(parse(formatted))), formatted, sql);
+  }
+});
+
+test("the authored data forms resolve and leave the structure unchanged", () => {
+  assert.deepEqual(model(`${tables}${authored.join(";")};`), model(tables));
+});
+
 test("other data forms are not supported yet", () => {
   for (const sql of [
-    "INSERT INTO t VALUES (1)",
-    "INSERT OR REPLACE INTO t SELECT 1",
-    "INSERT INTO t DEFAULT VALUES",
     "INSERT INTO t WITH w AS (SELECT 1) SELECT * FROM w",
+    "INSERT INTO t VALUES (1) RETURNING a",
+    "INSERT INTO t DEFAULT VALUES RETURNING *",
+    "INSERT INTO t (a) VALUES (1) ON CONFLICT DO NOTHING RETURNING a",
+    "REPLACE INTO t VALUES (1)",
     "UPDATE OR ROLLBACK t SET a = 1",
-    "DELETE FROM t",
+    "UPDATE OR REPLACE t SET a = 1",
+    "UPDATE t SET a = 1 RETURNING a",
+    "DELETE FROM t RETURNING a",
+    "WITH w AS (SELECT 1) DELETE FROM t",
+    "WITH w AS (SELECT 1) UPDATE t SET a = 1",
+    "WITH w AS (SELECT 1) INSERT INTO t SELECT * FROM w",
     "VALUES (1)",
     "WITH w AS (SELECT 1) SELECT * FROM w",
   ]) {
@@ -209,5 +252,94 @@ test("a data statement after a failed declaration reports nothing more", () => {
   assert.deepEqual(
     diagnosticsOf("SELECT * FROM nope; UPDATE nope SET a = 1;").map((item) => item.statement),
     [0],
+  );
+});
+
+test("the authored forms report an undeclared table or column at the statement", () => {
+  for (const [sql, code, message] of [
+    ["DELETE FROM nope", "UndeclaredTable", "DELETE FROM nope: table nope is not declared"],
+    ["DELETE FROM t WHERE y = 1", "UndeclaredColumn", "DELETE FROM t: column y is not declared"],
+    [
+      "DELETE FROM t WHERE a IN (SELECT y FROM u)",
+      "UndeclaredColumn",
+      "DELETE FROM t: column y is not declared",
+    ],
+    [
+      "INSERT INTO nope VALUES (1)",
+      "UndeclaredTable",
+      "INSERT INTO nope: table nope is not declared",
+    ],
+    [
+      "INSERT INTO nope DEFAULT VALUES",
+      "UndeclaredTable",
+      "INSERT INTO nope: table nope is not declared",
+    ],
+    ["INSERT INTO u (y) VALUES (1)", "UndeclaredColumn", "INSERT INTO u: column y is not declared"],
+    [
+      "INSERT INTO u VALUES ((SELECT y FROM t))",
+      "UndeclaredColumn",
+      "INSERT INTO u: column y is not declared",
+    ],
+    [
+      "INSERT INTO t (a) VALUES (1) ON CONFLICT (y) DO NOTHING",
+      "UndeclaredColumn",
+      "INSERT INTO t: column y is not declared",
+    ],
+    [
+      "INSERT INTO t (a) VALUES (1) ON CONFLICT (id) WHERE y > 0 DO NOTHING",
+      "UndeclaredColumn",
+      "INSERT INTO t: column y is not declared",
+    ],
+    [
+      "INSERT INTO t (a) VALUES (1) ON CONFLICT (id) DO UPDATE SET y = 1",
+      "UndeclaredColumn",
+      "INSERT INTO t: column y is not declared",
+    ],
+    [
+      "INSERT INTO t (a) VALUES (1) ON CONFLICT (id) DO UPDATE SET a = excluded.y",
+      "UndeclaredColumn",
+      "INSERT INTO t: column excluded.y is not declared",
+    ],
+    [
+      "INSERT INTO t (a) VALUES (1) ON CONFLICT (id) DO UPDATE SET a = 1 WHERE t.y > excluded.a",
+      "UndeclaredColumn",
+      "INSERT INTO t: column t.y is not declared",
+    ],
+    [
+      "INSERT INTO t (a) VALUES (1) ON CONFLICT (id) DO UPDATE SET a = nope.a",
+      "UndeclaredTable",
+      "INSERT INTO t: table nope is not named by the query",
+    ],
+    ["UPDATE t SET a = 1 FROM nope", "UndeclaredTable", "UPDATE t: table nope is not declared"],
+    ["UPDATE t SET a = u.y FROM u", "UndeclaredColumn", "UPDATE t: column u.y is not declared"],
+    ["UPDATE t SET y = u.x FROM u", "UndeclaredColumn", "UPDATE t: column y is not declared"],
+    [
+      "UPDATE t SET a = x FROM u JOIN nope ON nope.k = u.x",
+      "UndeclaredTable",
+      "UPDATE t: table nope is not declared",
+    ],
+    ["UPDATE t SET a = 1 WHERE y = 1", "UndeclaredColumn", "UPDATE t: column y is not declared"],
+  ] as const) {
+    assert.deepEqual(found(`${tables}${sql};`), [{ code, message, statement: 3 }], sql);
+  }
+});
+
+test("excluded and UPDATE … FROM sources resolve", () => {
+  const sql = `INSERT INTO t (id, a) VALUES (1, 2) ON CONFLICT (id) DO UPDATE SET a = excluded.a, b = excluded.rowid WHERE excluded.b IS NULL;
+    UPDATE t SET a = u.x FROM u WHERE u.x = t.id;
+    UPDATE t SET a = x FROM u AS w WHERE w.x = 1;`;
+  assert.deepEqual(model(`${tables}${sql}`), model(tables));
+});
+
+test("a data statement of a form that changes names is checked at its place in the script", () => {
+  assert.deepEqual(
+    found("CREATE TABLE t (a); DELETE FROM t WHERE b = 1; ALTER TABLE t ADD COLUMN b;"),
+    [
+      {
+        code: "UndeclaredColumn",
+        message: "DELETE FROM t: column b is not declared",
+        statement: 1,
+      },
+    ],
   );
 });

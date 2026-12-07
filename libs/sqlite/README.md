@@ -65,10 +65,12 @@ and comparison operators, function calls (including aggregates with `FILTER` and
 `CASE`, `CAST`, `IN`, `BETWEEN`, `LIKE` / `GLOB`, `EXISTS`, JSON `->` / `->>`, `COLLATE` and
 row values.
 
-The data statements **`INSERT [OR ROLLBACK] INTO … [(columns)] SELECT …`**,
-**`UPDATE … SET … [WHERE …]`** and **`SELECT …`** are accepted and checked, but have no effect:
+The data statements **`INSERT [OR <verb>] INTO … [(columns)]`** with `SELECT …`, `VALUES (…), …` or
+`DEFAULT VALUES` and any number of `ON CONFLICT [(columns) [WHERE …]] DO NOTHING | DO UPDATE SET …
+[WHERE …]` clauses, **`UPDATE … SET … [FROM …] [WHERE …]`**, **`DELETE FROM … [WHERE …]`** and
+**`SELECT …`** are accepted and checked, but have no effect:
 migrations and code generation never run them. Every table and column they name, including those
-of a view they read, must exist at that point (`UndeclaredTable`, `UndeclaredColumn`, or
+of a view they read and `excluded.<column>` in `DO UPDATE`, must exist at that point (`UndeclaredTable`, `UndeclaredColumn`, or
 `UndeclaredIndex` after `INDEXED BY`). `sqlite_schema`, `temp.sqlite_schema`, `sqlite_sequence`
 (while an `AUTOINCREMENT` table exists) and `pragma_foreign_key_check(…)` exist too. A
 double-quoted name that matches no column is an error, although SQLite would read it as a string.
@@ -78,8 +80,8 @@ These statements include everything `uncutsql generate` writes for SQLite, table
 drop guards included: a migration's up script, read after the schema it starts from, gives the
 schema it targets.
 
-Other statements (other `ALTER TABLE`, `DROP`, `INSERT` and `UPDATE` forms, `DELETE`, a query
-that starts with `WITH` or `VALUES`, `SAVEPOINT`, `ROLLBACK`, other pragmas, …) are not supported
+Other statements (other `ALTER TABLE`, `DROP`, `REPLACE INTO`, `UPDATE OR …`, `RETURNING`,
+`WITH` before `INSERT`, `UPDATE` or `DELETE`, a query that starts with `WITH` or `VALUES`, `SAVEPOINT`, `ROLLBACK`, other pragmas, …) are not supported
 yet: they are rejected with the file, line and column. `CREATE TABLE … AS SELECT` can be parsed
 but not used for migrations: tables need explicit columns.
 

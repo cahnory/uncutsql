@@ -458,32 +458,62 @@ const resolver = (catalog: Catalog) => {
     const verb =
       value._tag === "Select"
         ? "SELECT"
-        : `${value._tag === "Insert" ? "INSERT INTO" : "UPDATE"} ${written(value.schema, value.name)}`;
+        : `${{ Delete: "DELETE FROM", Insert: "INSERT INTO", Update: "UPDATE" }[value._tag]} ${written(value.schema, value.name)}`;
     const env: Environment = { ctes: new Map(), home: undefined, verb, views: new Set() };
     if (value._tag === "Select") {
       query(value.query, undefined, env);
       return;
     }
     const target = named(value.name, value.schema, env)?.source;
-    const columns =
-      value._tag === "Insert"
-        ? (value.columns ?? [])
-        : value.assignments.map((item) => item.column);
-    for (const name of columns) {
-      if (target !== undefined && !has(target, foldIdentifier(name))) {
-        noColumn(env, [name]);
+    const own = target ?? { columns: undefined, name: foldIdentifier(value.name), rowid: false };
+    const scopeOf = (sources: readonly Source[]): Scope => ({
+      aliases: new Set(),
+      parent: undefined,
+      sources,
+    });
+    /** Reports the columns that the target table does not have. */
+    const check = (names: readonly string[]) => {
+      for (const name of names) {
+        if (target !== undefined && !has(target, foldIdentifier(name))) {
+          noColumn(env, [name]);
+        }
       }
-    }
-    if (value._tag === "Insert") {
-      query(value.query, undefined, env);
+    };
+    if (value._tag === "Delete") {
+      walk(value.where, scopeOf([own]), env);
       return;
     }
-    const source = target ?? { columns: undefined, name: foldIdentifier(value.name), rowid: false };
-    walk(
-      [value.assignments.map((item) => item.value), value.where],
-      { aliases: new Set(), parent: undefined, sources: [source] },
-      env,
-    );
+    if (value._tag === "Update") {
+      check(value.assignments.map((item) => item.column));
+      const deferred: unknown[] = [];
+      const joined = value.from === undefined ? [] : from(value.from, undefined, env, deferred);
+      walk(
+        [deferred, value.assignments.map((item) => item.value), value.where],
+        scopeOf([own, ...joined]),
+        env,
+      );
+      return;
+    }
+    check(value.columns ?? []);
+    if (value.query !== undefined) {
+      query(value.query, undefined, env);
+    }
+    for (const { action, target: conflict } of value.upsert ?? []) {
+      if (conflict !== undefined) {
+        check(conflict.columns.map((item) => item.column));
+        walk(conflict.where, scopeOf([own]), env);
+      }
+      if (action._tag === "DoUpdate") {
+        check(action.assignments.map((item) => item.column));
+        // `excluded` is the row proposed for insertion, with the target's columns.
+        const excluded: Source = { ...own, name: "excluded" };
+        walk(
+          [action.assignments.map((item) => item.value), action.where],
+          scopeOf([own, excluded]),
+          env,
+        );
+      }
+    }
   };
 
   return { failures, relations, statement };
