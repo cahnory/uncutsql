@@ -227,6 +227,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] `{ "action": "migrate" }` on the drop questions (tables, columns) and the type-change questions (one answer covers loss and failure, and suppresses ADR 0042's guards for that column) in `libs/core/src/decisions.ts`, the prompt, the decision file schema and the decisions line ([ADR 0047 Decision 1](../adr/0047-migrate-answer-and-expand-fill-contract.md#decision-1--three-answers)).
 - [x] At least one `migrate` makes `generate` write a draft and name what to fill. Done (DMG-09-2, DMG-09-3).
 - [ ] Interim structural loss check in finalize: every destructive structural statement matches an answer or its old data is read in an assignment before it is destroyed ([ADR 0047 Decision 5](../adr/0047-migrate-answer-and-expand-fill-contract.md#decision-5--interim-structural-loss-check)), in up and down.
+- [ ] Interim structural loss check: open, awaiting the maintainer's decision on generated columns (destroyed with their table, rebuilt, `SET EXPRESSION`); work in progress kept in stash 9f6d6e08.
 
 **Decisions:** recorded 2026-12-07 in ADR 0047 Decisions 1 and 5 (answer shape, carrying to the dialect, generate, implementation of the interim check on the data flows of DMG-13).
 
