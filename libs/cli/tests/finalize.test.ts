@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import type { SpawnSyncReturns } from "node:child_process";
 import {
   appendFileSync,
   cpSync,
@@ -441,62 +442,130 @@ test("postgresql: generate --draft refuses a diff that adds or changes externals
   }
 });
 
-test("postgresql: finalize accepts a filled retype draft and refuses it unfilled", () => {
-  const cwd = mkdtempSync(join(tmpdir(), "uncutsql-draft-retype-"));
+/** A PostgreSQL project whose change from `before` to `after` is drafted with `migrate`. */
+const withMigrateDraft = (
+  before: string,
+  after: string,
+  body: (project: {
+    readonly cmd: (...args: string[]) => SpawnSyncReturns<string>;
+    readonly draft: string;
+    /** Writes `statements` at the end of the Fill phase. */
+    readonly fill: (statements: string) => void;
+    /** What the drafting `generate` printed. */
+    readonly output: string;
+    readonly read: (file: string) => string;
+    readonly succeed: (...args: string[]) => void;
+    readonly write: (file: string, value: string) => void;
+  }) => void,
+) => {
+  const cwd = mkdtempSync(join(tmpdir(), "uncutsql-draft-migrate-"));
   try {
     const path = (file: string) => join(cwd, file);
     const read = (file: string) => readFileSync(path(file), "utf8");
+    const write = (file: string, value: string) => writeFileSync(path(file), value);
     const cmd = (...args: string[]) =>
       spawnSync(process.execPath, [cli, ...args], { cwd, encoding: "utf8" });
     const succeed = (...args: string[]) => {
       const result = cmd(...args);
       assert.equal(result.status, 0, result.stderr);
     };
-    writeFileSync(
-      path("uncutsql.config.json"),
+    write(
+      "uncutsql.config.json",
       JSON.stringify({ dialect: postgresqlDialect, schema: "schema.sql" }),
     );
-    writeFileSync(path("schema.sql"), "CREATE TABLE t (id integer, total numeric NOT NULL);");
+    write("schema.sql", before);
     succeed("generate");
-    writeFileSync(path("schema.sql"), "CREATE TABLE t (id integer, total integer NOT NULL);");
+    write("schema.sql", after);
     succeed("generate", "--write-decisions", "choices.json");
     const document = JSON.parse(read("choices.json"));
     for (const item of document.decisions) {
       item.resolution = { action: "migrate" };
     }
-    writeFileSync(path("choices.json"), JSON.stringify(document));
-    succeed("generate", "--decisions", "choices.json");
+    write("choices.json", JSON.stringify(document));
+    const generated = cmd("generate", "--decisions", "choices.json");
+    assert.equal(generated.status, 0, generated.stderr);
     const draft = read("migrations/draft.up.sql");
-    assert.match(draft, /^-- public\.t\.__uncutsql_old_total still holds the old values\.$/m);
-
-    const unfilled = cmd("finalize");
-    assert.equal(unfilled.status, 1, unfilled.stdout);
-    assert.match(
-      unfilled.stderr,
-      /drops public\.t\.total \(answered migrate\), but no earlier statement assigns a value read from it/,
-    );
-
-    writeFileSync(
-      path("migrations/draft.up.sql"),
-      draft.replace(
-        /^-- Contract$/m,
-        "UPDATE public.t SET total = floor(__uncutsql_old_total)::integer;\n-- Contract",
-      ),
-    );
-    // The fill overwrites every row of the new column, which finalize asks about (ADR 0046).
-    succeed("finalize", "--write-decisions");
-    writeFileSync(
-      path("migrations/draft.decisions.json"),
-      read("migrations/draft.decisions.json").replaceAll(
-        '{"action":"pending"}',
-        '{"action":"accept"}',
-      ),
-    );
-    succeed("finalize");
-    assert.match(read("migrations/000002.up.sql"), /DROP COLUMN __uncutsql_old_total;/);
+    const fill = (statements: string) =>
+      write(
+        "migrations/draft.up.sql",
+        draft.replace(/^-- Contract$/m, () => `${statements}\n-- Contract`),
+      );
+    body({ cmd, draft, fill, output: generated.stdout, read, succeed, write });
   } finally {
     rmSync(cwd, { force: true, recursive: true });
   }
+};
+
+const mood = (labels: string) => `CREATE TYPE mood AS ENUM (${labels});`;
+
+for (const item of [
+  {
+    after: "CREATE TABLE t (id integer, total integer NOT NULL);",
+    answered: "answered migrate",
+    before: "CREATE TABLE t (id integer, total numeric NOT NULL);",
+    column: "total",
+    fill: "UPDATE public.t SET total = floor(__uncutsql_old_total)::integer;",
+    name: "retype",
+    subject: "public.t.total (type change, migrate)",
+  },
+  {
+    after: `${mood("'ok', 'meh'")} CREATE TABLE t (id integer, state mood NOT NULL);`,
+    // The answer is about the enum label, not the column.
+    answered: "no answer",
+    before: `${mood("'ok', 'sad'")} CREATE TABLE t (id integer, state mood NOT NULL);`,
+    column: "state",
+    fill: "UPDATE public.t SET state = (CASE __uncutsql_old_state::text WHEN 'sad' THEN 'meh' ELSE __uncutsql_old_state::text END)::public.mood;",
+    name: "enum rebuild",
+    subject: 'enum public.mood value "sad" (removed, migrate)',
+  },
+]) {
+  test(`postgresql: finalize accepts a filled ${item.name} draft and refuses it unfilled`, () => {
+    withMigrateDraft(
+      item.before,
+      item.after,
+      ({ cmd, draft, fill, output, read, succeed, write }) => {
+        assert.ok(output.includes(item.subject), output);
+        const old = `__uncutsql_old_${item.column}`;
+        assert.ok(draft.includes(`\n-- public.t.${old} still holds the old values.\n`), draft);
+
+        const unfilled = cmd("finalize");
+        assert.equal(unfilled.status, 1, unfilled.stdout);
+        assert.ok(
+          unfilled.stderr.includes(
+            `drops public.t.${item.column} (${item.answered}), but no earlier statement assigns a value read from it`,
+          ),
+          unfilled.stderr,
+        );
+
+        fill(item.fill);
+        // The fill overwrites every row of the new column, which finalize asks about (ADR 0046).
+        succeed("finalize", "--write-decisions");
+        write(
+          "migrations/draft.decisions.json",
+          read("migrations/draft.decisions.json").replaceAll(
+            '{"action":"pending"}',
+            '{"action":"accept"}',
+          ),
+        );
+        succeed("finalize");
+        assert.ok(read("migrations/000002.up.sql").includes(`DROP COLUMN ${old};`));
+      },
+    );
+  });
+}
+
+test("postgresql: finalize refuses a backfill of a label that ADD VALUE adds", () => {
+  withMigrateDraft(
+    `${mood("'ok'")} CREATE TABLE t (note text, state mood);`,
+    `${mood("'ok', 'sad'")} CREATE TABLE t (state mood);`,
+    ({ cmd, draft, fill }) => {
+      assert.match(draft, /ADD VALUE 'sad'/);
+      fill("UPDATE public.t SET state = 'sad';");
+      const refused = cmd("finalize");
+      assert.equal(refused.status, 1, refused.stdout);
+      assert.match(refused.stderr, /Rebuild the type instead/);
+    },
+  );
 });
 
 // ADR 0046 Decision 2.3: finalize refuses a draft holding a data statement in an experimental

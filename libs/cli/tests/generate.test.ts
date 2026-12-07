@@ -613,7 +613,7 @@ SELECT o.id, CAST(u.full_name AS integer) + u.__uncutsql_old_age FROM orders AS 
   });
 }
 
-test("postgresql still refuses a removed enum value answered migrate", async () => {
+test("postgresql drafts the type rebuild for a removed enum value answered migrate", async () => {
   assert.equal(
     describeMigrated({ change: "removed", enum: { name: "status", schema: "app" }, value: "b" }),
     'enum app.status value "b" (removed, migrate)',
@@ -626,20 +626,19 @@ test("postgresql still refuses a removed enum value answered migrate", async () 
     const after = await parse("CREATE TYPE status AS ENUM ('a');");
     const pending = await Effect.runPromise(prepareGeneratedDecisions(dialect, after, directory));
     assert.equal(pending.decisions.length, 1);
-    const files = readdirSync(directory);
-    await assert.rejects(
-      Effect.runPromise(
-        generateMigration(dialect, after, directory, {
-          ...pending,
-          decisions: pending.decisions.map((item) => ({
-            ...item,
-            resolution: { action: "migrate" },
-          })),
-        }),
-      ),
-      /cannot remove or reorder the values/,
+    await Effect.runPromise(
+      generateMigration(dialect, after, directory, {
+        ...pending,
+        decisions: pending.decisions.map((item) => ({
+          ...item,
+          resolution: { action: "migrate" },
+        })),
+      }),
     );
-    assert.deepEqual(readdirSync(directory), files);
+    assert.match(
+      readFileSync(join(directory, "draft.up.sql"), "utf8"),
+      /RENAME TO __uncutsql_old_status;[^]*DROP TYPE public\.__uncutsql_old_status;/,
+    );
   });
 });
 

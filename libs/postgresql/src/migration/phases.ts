@@ -115,7 +115,10 @@ export const takenNames = (operations: readonly MigrationOperation[]): readonly 
     }
   });
 
-/** A column of a kept table that expand adds again with its new type (ADR 0047 Decision 3). */
+/**
+ * A column of a kept table that expand adds again, with its new type or its rebuilt enum (ADR 0047
+ * Decisions 3 and 4).
+ */
 export interface RetypedColumn {
   readonly after: DatabaseTable;
   readonly before: DatabaseTable;
@@ -138,8 +141,9 @@ export interface TemporaryNames {
 
 /**
  * Renames out of the way each removed table answered `migrate` whose name the desired schema
- * reuses and each retyped column that keeps its name, and refuses the names that expand needs
- * while another object still holds them.
+ * reuses and each re-added column that keeps its name, checks the temporary names of rebuilt enum
+ * types (renamed with the other enum changes), and refuses the names that expand needs while
+ * another object still holds them.
  */
 export const temporaryNames = ({
   after,
@@ -149,6 +153,7 @@ export const temporaryNames = ({
   droppedTables,
   droppedViews,
   migrated,
+  rebuiltTypes,
   retyped,
   taken,
 }: {
@@ -159,6 +164,8 @@ export const temporaryNames = ({
   readonly droppedTables: readonly TableIdentity[];
   readonly droppedViews: readonly TableIdentity[];
   readonly migrated: readonly MigratedSubject[];
+  /** The old identities of the rebuilt enum types. */
+  readonly rebuiltTypes: readonly TableIdentity[];
   readonly retyped: readonly RetypedColumn[];
   readonly taken: readonly TakenName[];
 }): TemporaryNames => {
@@ -193,6 +200,10 @@ export const temporaryNames = ({
     }
     return name;
   };
+
+  for (const identity of rebuiltTypes.map(identityOf)) {
+    temporary("type", identity, identity);
+  }
 
   const columnRenames = retyped.flatMap((item): readonly MigrationOperation[] => {
     if (item.old === item.column) {
@@ -376,7 +387,7 @@ export const fillSubjects = (
   tables: ReadonlyMap<string, string>,
 ): readonly string[] =>
   migrated.flatMap((subject) => {
-    // A removed enum label is not laid out yet: lowering refuses the removal.
+    // The rows holding a removed label are in the re-added columns, listed on their own.
     if ("enum" in subject) {
       return [];
     }

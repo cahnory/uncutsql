@@ -2,8 +2,18 @@
 import { Effect } from "effect";
 
 import { functionKey, schemaValueEqual, tableKey } from "@uncutsql/core";
-import type { Constraint, DatabaseSchema, MigrationProcedure, TableIdentity } from "@uncutsql/core";
+import type {
+  Constraint,
+  DatabaseEnum,
+  DatabaseFunction,
+  DatabaseSchema,
+  MigratedSubject,
+  MigrationProcedure,
+  TableIdentity,
+} from "@uncutsql/core";
+import { escapeRegExp } from "@uncutsql/core/utils";
 
+import { isEnumDataType } from "../model/data-type.ts";
 import { mapEnumLiterals } from "../model/enum-literals.ts";
 import type { EnumLiteralOwner } from "../model/enum-literals.ts";
 import type { EnumRenameMaps } from "../model/enum-renames.ts";
@@ -33,6 +43,94 @@ export const enumRenames = (
     }
   }
   return { enums, values };
+};
+
+/** An enum that a migration rebuilds under a new type (ADR 0047 Decision 4). */
+export interface RebuiltEnum {
+  readonly after: DatabaseEnum;
+  readonly before: DatabaseEnum;
+}
+
+/** The kept enums with a removed label answered `migrate`, by `resolvedTableKey` of the old one. */
+export const rebuiltEnums = (
+  procedures: readonly MigrationProcedure[],
+  migrated: readonly MigratedSubject[],
+): ReadonlyMap<string, RebuiltEnum> => {
+  const subjects = new Set(
+    migrated.flatMap((subject) => ("enum" in subject ? [resolvedTableKey(subject.enum)] : [])),
+  );
+  return new Map(
+    procedures.flatMap((procedure) => {
+      if (procedure._tag !== "AlterEnum" && procedure._tag !== "RenameEnum") {
+        return [];
+      }
+      const key = resolvedTableKey(procedure.before.identity);
+      return subjects.has(key) ? [[key, procedure] as const] : [];
+    }),
+  );
+};
+
+/** The `resolvedTableKey` of the enum that a column type is, or is an array of. */
+export const enumKeyOf = (type: object): string | undefined =>
+  isEnumDataType(type) ? resolvedTableKey(type) : undefined;
+
+/** Whether a model value names one of the enums, as a column type, cast or signature. */
+export const usesEnum = (node: unknown, keys: ReadonlySet<string>): boolean => {
+  if (keys.size === 0 || typeof node !== "object" || node === null) {
+    return false;
+  }
+  return !Array.isArray(node) && isEnumDataType(node)
+    ? keys.has(resolvedTableKey(node))
+    : Object.values(node).some((item) => usesEnum(item, keys));
+};
+
+/**
+ * Whether a function body mentions a type name. Bodies are text, so this matches the word, and a
+ * column of the same name counts too.
+ */
+export const bodyNames = (fn: DatabaseFunction, names: readonly string[]): boolean => {
+  const body = fn.definition["body"];
+  return (
+    typeof body === "string" &&
+    names.some((name) =>
+      new RegExp(`(?<![\\p{L}\\p{N}_$])${escapeRegExp(name)}(?![\\p{L}\\p{N}_$])`, "iu").test(body),
+    )
+  );
+};
+
+/**
+ * `UnsatisfiableOrder` for each default and CHECK constraint of a kept table that uses a label the
+ * rebuilt type no longer has. `before` is the model with the renames carried.
+ */
+export const removedLabelDiagnostics = (
+  before: DatabaseSchema,
+  rebuilt: ReadonlyMap<string, RebuiltEnum>,
+  kept: (table: TableIdentity, column: string | undefined) => boolean,
+): readonly MigrationDiagnostic[] => {
+  const labels = new Map(
+    [...rebuilt.values()].map(({ after }) => [resolvedTableKey(after.identity), after.values]),
+  );
+  const found = new Map<string, MigrationDiagnostic>();
+  mapEnumLiterals(before, (value, type, { column, identity, place, source }) => {
+    const after = labels.get(resolvedTableKey(type));
+    const { kind } = source as Partial<Constraint>;
+    if (
+      after !== undefined &&
+      !after.includes(value) &&
+      (kind === "Default" || kind === "Check") &&
+      kept(identity, column)
+    ) {
+      const message = `Cannot rebuild ${type.schema}.${type.name}: ${place} uses the removed value '${value.replaceAll("'", "''")}'; change it in a separate migration`;
+      found.set(message, {
+        code: "UnsatisfiableOrder",
+        ...(column === undefined ? {} : { column }),
+        message,
+        table: identity,
+      });
+    }
+    return value;
+  });
+  return [...found.values()];
 };
 
 /**

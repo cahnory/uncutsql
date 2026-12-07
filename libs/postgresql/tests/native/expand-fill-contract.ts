@@ -8,7 +8,7 @@ import { Effect } from "effect";
 import { diffStructures, planDatabaseMigration } from "@uncutsql/core";
 
 import { dialect } from "../../src/dialect.ts";
-import { expandCases, retype, split } from "../fixtures/expand-cases.ts";
+import { enumCases, enumRemoval, expandCases, retype, split } from "../fixtures/expand-cases.ts";
 import type { ExpandCase } from "../fixtures/expand-cases.ts";
 import { modelOf, script, upMigration } from "../workflow.ts";
 import { catalogSnapshot } from "./catalog.ts";
@@ -35,7 +35,7 @@ const finalized = ({ after, before, fill, resolutions }: ExpandCase): string => 
 };
 
 export const expandFillContractTests = (native: Native, server: NativeServer): void => {
-  for (const item of expandCases) {
+  for (const item of [...expandCases, ...enumCases]) {
     native(`expand, fill, contract: ${item.name}`, async () => {
       const up = finalized(item);
       const expected = await server.withDatabase(async (client) => {
@@ -61,6 +61,16 @@ export const expandFillContractTests = (native: Native, server: NativeServer): v
         { first_name: "Ada", last_name: "Lovelace" },
         { first_name: "Alan", last_name: "Turing" },
       ]);
+    }),
+  );
+
+  native("expand, fill, contract: removed enum values are remapped", () =>
+    server.withDatabase(async (client) => {
+      await client.query(enumRemoval.before);
+      await client.query(enumRemoval.seed);
+      await client.query(finalized(enumRemoval));
+      const { rows } = await client.query("SELECT mood FROM people ORDER BY id");
+      assert.deepEqual(rows, [{ mood: "ok" }, { mood: "meh" }]);
     }),
   );
 

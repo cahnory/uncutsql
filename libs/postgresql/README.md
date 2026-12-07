@@ -591,13 +591,13 @@ Some changes are refused with an explanation and a way forward, before any SQL i
 | Make an existing column generated, or switch `STORED` / `VIRTUAL`  | Add a new generated column at the end of the table.                |
 | Drop `public`                                                      | Keep `public`.                                                     |
 | Keep a sequence named like an identity column's (`t_id_seq`)       | Drop or rename the sequence.                                       |
-| Remove or reorder enum labels                                      | Declare the values under a new type name.                          |
+| Remove or reorder enum labels                                      | Answer `migrate`, or declare the values under a new type name.     |
 
 As with every dialect, removing or renaming a table or column needs your
 [explicit decision](../cli/README.md#review-removals-and-renames).
 
-When you answer `migrate` to the removal of a table or column, or to a type change, the draft is
-split into `-- Expand`, a `-- Fill: write the data step here.` slot and `-- Contract`:
+When you answer `migrate` to the removal of a table, column or enum label, or to a type change, the
+draft is split into `-- Expand`, a `-- Fill: write the data step here.` slot and `-- Contract`:
 
 - before your statements, new columns and tables exist without `NOT NULL`, `CHECK`, keys or foreign
   keys (defaults are kept), and the removed data is still there;
@@ -607,6 +607,14 @@ split into `-- Expand`, a `-- Fill: write the data step here.` slot and `-- Cont
   `__uncutsql_old_<name>` during the fill; your statements convert the old values into the new
   column;
 - a retyped column is added again, so declare it last in its table;
+- a removed enum label rebuilds its type: the old type is renamed to `__uncutsql_old_<type>`, the
+  type is created with the desired labels, and each column of it is added again (declare them last).
+  Your statements convert the old values, for example
+  `SET mood = (CASE __uncutsql_old_mood::text WHEN 'sad' THEN 'meh' ELSE __uncutsql_old_mood::text END)::public.mood`;
+- `generate` refuses the rebuild, naming the object to change in a separate migration, for: a function
+  taking or returning the type or naming it in its body (a column of the same name counts); a default
+  or `CHECK` using a removed label; a generated column reading a column of the type; an external
+  table, or another object that casts to the type and does not read such a column;
 - `generate` refuses `migrate` for a retype of a column that owns a kept sequence, or that becomes an
   identity column which is `GENERATED ALWAYS` or replaces a `NOT NULL` column;
 - `generate` fails when the temporary name already exists or exceeds 63 bytes, or when a change
@@ -658,8 +666,9 @@ function body is not detected: such a migration fails when applied and changes n
 same two steps solve it. Existing labels, renamed labels and the labels of a new type can be used
 at once.
 
-PostgreSQL cannot remove or reorder labels, so both are refused (`UnsupportedEnumValueRemoval`,
-`UnsupportedEnumValueOrder`). The way forward: declare the wanted values under a new type name,
+PostgreSQL cannot remove or reorder labels. Answering `migrate` to a removed label
+[rebuilds the type](#how-migrations-are-generated); otherwise both are refused
+(`UnsupportedEnumValueRemoval`, `UnsupportedEnumValueOrder`). The other way forward: declare the wanted values under a new type name,
 so that the migration creates it, converts the columns through text and drops the old type.
 The failure question covers rows holding removed labels. A later migration can rename the new
 type back. A migration that adds a label has no down migration because PostgreSQL cannot remove it.

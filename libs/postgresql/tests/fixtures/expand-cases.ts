@@ -171,3 +171,51 @@ INSERT INTO public.codes (code) SELECT code FROM public.orders;`,
     seed: "INSERT INTO accounts VALUES (1, 'hello');",
   },
 ];
+
+const moods = (labels: string) => `CREATE TYPE mood AS ENUM (${labels});`;
+
+const remap = (table: string) =>
+  `UPDATE public.${table} SET mood = (CASE __uncutsql_old_mood::text WHEN 'sad' THEN 'meh' ELSE __uncutsql_old_mood::text END)::public.mood;`;
+
+const sadRemoved = { "public.mood.sad": migrate } as const;
+
+/** A removed enum label whose rows the author remaps; the type is rebuilt. */
+export const enumRemoval: ExpandCase = {
+  after: `${moods("'ok', 'meh'")} CREATE TABLE people (id integer PRIMARY KEY, mood mood NOT NULL);`,
+  before: `${moods("'ok', 'sad'")} CREATE TABLE people (id integer PRIMARY KEY, mood mood NOT NULL);`,
+  fill: remap("people"),
+  name: "an enum value removal with a remapping fill",
+  resolutions: sadRemoved,
+  seed: "INSERT INTO people VALUES (1, 'ok'), (2, 'sad');",
+};
+
+export const enumCases: readonly ExpandCase[] = [
+  enumRemoval,
+  {
+    after: `${moods("'meh', 'ok'")}
+      CREATE TABLE a (id integer, mood mood DEFAULT 'ok');
+      CREATE TABLE b (history mood[] NOT NULL);
+      CREATE TABLE c (added mood);
+      CREATE INDEX a_mood ON a (mood) WHERE mood <> 'ok';
+      CREATE VIEW moods AS SELECT mood FROM a WHERE mood = 'ok';`,
+    before: `${moods("'ok', 'sad', 'meh'")}
+      CREATE TABLE a (id integer, mood mood DEFAULT 'ok');
+      CREATE TABLE b (history mood[] NOT NULL);
+      CREATE TABLE gone (mood mood);
+      CREATE INDEX a_mood ON a (mood) WHERE mood <> 'ok';
+      CREATE VIEW moods AS SELECT mood FROM a WHERE mood = 'ok';`,
+    fill: `${remap("a")}
+UPDATE public.b SET history = array_replace(__uncutsql_old_history::text[], 'sad', 'meh')::public.mood[];`,
+    name: "an enum rebuild over two tables, an array column, a view and a dropped table",
+    resolutions: { ...sadRemoved, "public.gone": { action: "drop" } },
+    seed: "INSERT INTO a VALUES (1, 'sad'); INSERT INTO b VALUES ('{ok,sad}');",
+  },
+  {
+    after: "CREATE TYPE feeling AS ENUM ('ok', 'meh'); CREATE TABLE people (mood feeling);",
+    before: `${moods("'ok', 'sad'")} CREATE TABLE people (mood mood);`,
+    fill: remap("people").replace("public.mood", "public.feeling"),
+    name: "a renamed and rebuilt enum on a table without a primary key",
+    resolutions: { "public.mood": { action: "rename", target: "feeling" }, ...sadRemoved },
+    seed: "INSERT INTO people VALUES ('sad');",
+  },
+];

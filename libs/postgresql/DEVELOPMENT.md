@@ -1794,13 +1794,13 @@ JOIN`. A top-level `SELECT` is not a PostgreSQL migration statement yet.
 
 ## Expand, fill and contract layout (ADR 0047)
 
-A migration with `DatabaseMigration.migrations` (a table or column removal answered `migrate`) or a
+A migration with `DatabaseMigration.migrations` (a table, column or enum label removal answered `migrate`) or a
 `TypeChangeAnswer` with `migrate` is split in two lists inside `lowerMigration`; without them both are
 the same list and the output is unchanged. `MigrationPlan.phases` tells `encodeMigration` where the
 comments go. Helpers are in `src/migration/phases.ts`.
 
-- **Expand**, in this order: drop guards, schemas, extensions, temporary table renames, enum
-  changes, renames of tables, temporary column renames, renames of columns and sequences, new
+- **Expand**, in this order: drop guards, schemas, extensions, temporary table renames, temporary
+  type renames, enum changes, renames of tables, temporary column renames, renames of columns and sequences, new
   sequences, new and replaced functions, relaxed columns, relaxed tables, new views.
 - **Contract**: everything else, in the usual order. Statements usually written before the renames
   use the new names. Constraint renames, sequence parameter changes and recreated functions are
@@ -1833,8 +1833,21 @@ comments go. Helpers are in `src/migration/phases.ts`.
 - **Retypes refused** (checked natively): a new identity over a `NOT NULL` old column (constraint and
   sequence names collide), a new `GENERATED ALWAYS` identity (the fill cannot write it), and a column
   owning a sequence that the migration keeps (dropping the old column would take it).
-- **Not split yet.** The enum rebuild is missing, so `ADD VALUE` stays in expand and finalize refuses
-  a fill that uses the value (`NewEnumValueUsed`). Down is unchanged.
+- **Enum type rebuild** (Decision 4). A removed label answered `migrate` rebuilds its type: `RENAME
+  TO __uncutsql_old_<type>` and `CREATE TYPE` with the desired labels in expand (no `ADD VALUE` or
+  `RENAME VALUE`), `DROP TYPE` of the old one in contract. Every column of a kept table that stays of
+  the enum or its array is added again as a retyped column is, declare-last rule included. A column
+  that changes to another type is converted in place. The type always takes the temporary name.
+- **Rebuild refusals** (`UnsatisfiableOrder`, naming the dependent): a function whose signature
+  uses the type or whose body mentions its name (a word match, so a column of that name counts); a
+  default or `CHECK` of a kept table using a removed label; a kept generated column reading a
+  rebuilt column; an external table, or an unchanged default, generation, `CHECK`, index, view or
+  trigger casting to the type that the rebuild does not otherwise write again. The dialect has no
+  domains or composite types.
+- **Not split yet.** An enum without a removed label answered `migrate` still uses `ADD VALUE`, so
+  finalize refuses a fill that uses the value (`NewEnumValueUsed`). Down is unchanged. The loss
+  check reads enum answers through no column, so an unfilled rebuilt column is reported as
+  `(no answer)`.
 
 Tests: `tests/expand-fill-contract.test.ts`, `tests/native/expand-fill-contract.ts` (cases in
 `tests/fixtures/expand-cases.ts`).
