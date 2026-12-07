@@ -356,7 +356,7 @@ Decision (DMG-11-1-b-a): RENAME COLUMN parses in SQLite schema files and migrati
 
 - [x] Settle D2 as an ADR 0048 amendment; at least, statements carry `Opaque` side writes on the tables their triggers and foreign-key actions write.
 
-  Done: SQLite (with D1 and libSQL) and PostgreSQL flows fill `sideWrites`.
+  Done: SQLite, D1, libSQL and PostgreSQL flows fill `sideWrites`.
 
 **Decisions:** D2 settled 2026-12-07 in ADR 0048 Open questions: Opaque side writes.
 
