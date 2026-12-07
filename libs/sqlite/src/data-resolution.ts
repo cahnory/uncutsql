@@ -64,6 +64,8 @@ export interface Access {
 export interface Resolution {
   readonly access: Access;
   readonly failures: readonly ResolutionFailure[];
+  /** The columns read inside one of the `tracked` expressions. */
+  readonly readsOf: (expression: unknown) => Access["readColumns"];
   /** Every declared or missing relation that the statement names, view bodies included. */
   readonly relations: readonly { readonly name: string; readonly schema?: string }[];
 }
@@ -136,11 +138,14 @@ const columnName = (column: Extract<ResultColumn, { _tag: "ExpressionColumn" }>)
   return "";
 };
 
-const resolver = (catalog: Catalog) => {
+const resolver = (catalog: Catalog, tracked: ReadonlySet<unknown> = new Set()) => {
   const failures: ResolutionFailure[] = [];
   const relations: { name: string; schema?: string }[] = [];
   const readTables = new Map<string, TableIdentity>();
   const readColumns = new Map<string, { column: string; table: TableIdentity }>();
+  const trackedReads = new Map<unknown, typeof readColumns>();
+  /** The reads of the tracked expressions being walked. */
+  const collecting: (typeof readColumns)[] = [];
   let opaque = false;
   let write: Access["write"];
 
@@ -160,7 +165,9 @@ const resolver = (catalog: Catalog) => {
       return;
     }
     const table = identityOf(source.table);
-    readColumns.set(`${table.catalog}.${table.name}.${column}`, { column, table });
+    for (const reads of [readColumns, ...collecting]) {
+      reads.set(`${table.catalog}.${table.name}.${column}`, { column, table });
+    }
   };
 
   const fail = (failure: ResolutionFailure) => {
@@ -282,6 +289,14 @@ const resolver = (catalog: Catalog) => {
 
   /** Walks expressions, resolving their columns, subqueries and `IN table` targets. */
   const walk = (value: unknown, scope: Scope | undefined, env: Environment): void => {
+    if (value !== undefined && tracked.has(value) && !trackedReads.has(value)) {
+      const reads: typeof readColumns = new Map();
+      trackedReads.set(value, reads);
+      collecting.push(reads);
+      walk(value, scope, env);
+      collecting.pop();
+      return;
+    }
     if (Array.isArray(value)) {
       for (const item of value) {
         walk(item, scope, env);
@@ -644,7 +659,11 @@ const resolver = (catalog: Catalog) => {
     ...(write === undefined ? {} : { write }),
   });
 
-  return { access, failures, index, relations, statement };
+  const readsOf = (expression: unknown): Access["readColumns"] => [
+    ...(trackedReads.get(expression)?.values() ?? []),
+  ];
+
+  return { access, failures, index, readsOf, relations, statement };
 };
 
 interface IndexExpressions {
@@ -678,8 +697,10 @@ export const unresolvedIndexColumns = (
 export const resolveDataStatement = (
   statement: DataStatement<Expression>,
   catalog: Catalog,
+  tracked?: ReadonlySet<unknown>,
 ): Resolution => {
-  const { access, failures, relations, statement: resolve } = resolver(catalog);
-  resolve(statement);
-  return { access: access(), failures, relations };
+  const resolving = resolver(catalog, tracked);
+  const { access, failures, readsOf, relations } = resolving;
+  resolving.statement(statement);
+  return { access: access(), failures, readsOf, relations };
 };

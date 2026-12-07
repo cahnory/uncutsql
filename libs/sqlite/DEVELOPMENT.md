@@ -955,6 +955,37 @@ spelling table per form: `INSERT` values, query, `DEFAULT VALUES`, `ON CONFLICT`
 `INNER JOIN`. SQLite has no `TRUNCATE` or `LOCK`, and its grammar has no alias on `UPDATE` or
 `DELETE`.
 
+## Data flow lowering (ADR 0048)
+
+`toDataFlow` replays a script with `toDatabaseSchema`'s loop and lowers each statement from the
+structure before it (`src/data-flow.ts`). `sqliteModel` provides it, so libSQL and D1 share it.
+
+- Structure: `TableCreated`, `TableDropped`, `TableRenamed` and `ColumnAdded`; other structural
+  statements have no step. Columns hold their default or `Null`; expression defaults are `Opaque`.
+- Data statements: each written column is `Opaque` over the reads of its value; an insert's omitted
+  columns hold their default. Rows are `Filtered` by a `WHERE`, `MayMultiply` with joins or
+  `UPDATE … FROM`, and `Opaque` for conflict clauses, aggregates, grouping, `LIMIT`, compounds,
+  derived sources and reads the resolver cannot enumerate. `sideWrites` is `[]` until DMG-18.
+
+Generated forms are recognized by parsed shape, with either guard verb. Their SQL comes from the
+functions in `src/rebuild.ts` that the lowering writes with; anything else is an ordinary flow.
+
+| Form                                                                  | Flow                                 |
+| --------------------------------------------------------------------- | ------------------------------------ |
+| Rebuild copy into `__uncutsql_rebuild…`                               | `Column`, `Convert`, fallback `Case` |
+| `__uncutsql_drop_guard…`                                              | `drop` guard                         |
+| `__uncutsql_type_change_guard…`                                       | `type_change` guard                  |
+| `__uncutsql_migration_guard…`: catalog preflights, foreign-key checks | `integrity` guard                    |
+| `SELECT * FROM view LIMIT 0`                                          | `integrity` guard on the view        |
+| The two `sqlite_sequence` statements of an AUTOINCREMENT rebuild      | `StructureFlow` with no step         |
+
+The catalog preflights are matched by their select list, their catalog source and a `WHERE` made
+only of the conditions the lowering writes, whatever their combination.
+
+Open: a copy that carries a hidden rowid (`rowid` to `rowid`, to a new `INTEGER PRIMARY KEY`, or
+from a removed one) assigns or reads `rowid`, which core's correspondence does not know, so it
+classifies as authored. This needs a decision before `generate` checks its own output.
+
 ## Roadmap
 
 - [x] Dialect-neutral column facts and key resolution from structural schemas. See the [code generation milestones](../../docs/roadmaps/codegen.md).

@@ -84,11 +84,14 @@ export interface DataFlow extends FlowLocation {
   /** An `insert` lists every target column; omitted ones are assigned their default. */
   readonly assignments: readonly { readonly column: string; readonly value: ValueExpression }[];
   /** Set by the dialect on its own scratch guard forms only. */
-  readonly guard?: {
-    readonly column?: string;
-    readonly kind: "drop" | "type_change";
-    readonly table: TableIdentity;
-  };
+  readonly guard?:
+    | {
+        readonly column?: string;
+        readonly kind: "drop" | "type_change";
+        readonly table: TableIdentity;
+      }
+    /** A check of the generated migration on the database, not on one column's data. */
+    | { readonly kind: "integrity"; readonly table?: TableIdentity };
   readonly mayAbort: boolean;
   /** Every column read, conditions included. */
   readonly reads: "every table" | readonly ColumnRef[];

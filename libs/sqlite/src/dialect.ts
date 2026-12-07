@@ -1,7 +1,7 @@
 import type { EncodeError, ParseError } from "@uncutsql/codec";
 import type { Dialect, SchemaDiffError, StatementEditError } from "@uncutsql/core";
 
-import { toDatabaseSchema } from "./database.ts";
+import { toDatabaseSchema, toDataFlow } from "./database.ts";
 import { combineDocuments } from "./documents.ts";
 import { sqliteStatementEditor } from "./edit-statements.ts";
 import { grammar } from "./grammar.ts";
@@ -33,5 +33,6 @@ export const dialect: Dialect<
   resolveSemanticSchema,
   supportsDropGuards: true,
   toDatabaseSchema,
+  toDataFlow,
   typeChange,
 };

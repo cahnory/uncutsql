@@ -1,0 +1,986 @@
+// The data flow lowering (ADR 0048 Decisions 2 and 3): what each statement of a replayed script
+// does to values and rows, from the structure at the statement. The forms `generate` writes are
+// recognized by their parsed shape; anything else is an ordinary, `Opaque` flow.
+import { Effect, Option } from "effect";
+
+import { document } from "@uncutsql/codec";
+import type { Codec, EncodeError } from "@uncutsql/codec";
+import { schemaValueEqual } from "@uncutsql/core";
+import type {
+  ColumnRef,
+  DatabaseTable,
+  DataFlow,
+  RowShape,
+  StatementFlow,
+  StructureStep,
+  TableIdentity,
+  TypeChange,
+  ValueExpression,
+} from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
+
+import type { ColumnDefinition } from "./codecs/column-definition.ts";
+import type { DataStatement, Insert } from "./codecs/data-statements.ts";
+import type { Expression } from "./codecs/expression/types.ts";
+import type { FromClause, Query, TableSource } from "./codecs/query/types.ts";
+import type { CreateTable } from "./create-table.ts";
+import { resolveDataStatement } from "./data-resolution.ts";
+import type { Catalog } from "./data-resolution.ts";
+import { trivia } from "./operators/trivia.ts";
+import type { ProfileCodecs } from "./profile-codecs.ts";
+import {
+  dropGuardSelect,
+  foreignKeyCheckSelect,
+  generated,
+  integerPrimaryKey,
+  lossPredicate,
+  sequenceStatements,
+  sqlString,
+  typeChangeSelect,
+  viewCheckSelect,
+} from "./rebuild.ts";
+import { foldIdentifier, tableIdentity } from "./schema-identity.ts";
+import { semanticValue } from "./schema-value.ts";
+import type { Statement } from "./schema.ts";
+import { conversionCast, conversionDomain, convertible, typeChange } from "./type-change.ts";
+
+/** A table of the structure, with the statement that declares it. */
+interface DeclaredTable {
+  readonly model: DatabaseTable;
+  readonly statement: CreateTable;
+}
+
+/** The replay's structure before a statement applies. Names are folded. */
+export interface StatementStructure {
+  readonly catalog: Catalog;
+  readonly table: (schema: string, name: string) => DeclaredTable | undefined;
+}
+
+interface Location {
+  readonly document?: number;
+  readonly statement: number;
+}
+
+type Flow = Omit<DataFlow, "document" | "statement">;
+type NamedSource = Extract<TableSource, { readonly table: unknown }>;
+type Reads = (expression: unknown) => readonly ColumnRef[];
+
+const opaque = (reads: readonly ColumnRef[] = []): ValueExpression => ({ _tag: "Opaque", reads });
+
+/** Deduplicated and ordered by name: core compares reads in order. */
+const ordered = <A>(items: readonly A[], key: (item: A) => string): readonly A[] =>
+  [...new Map(items.map((item) => [key(item), item]))]
+    .sort(([a], [b]) => (a < b ? -1 : 1))
+    .map(([, item]) => item);
+const tableName = ({ catalog, name }: TableIdentity) => JSON.stringify([catalog, name]);
+const columnRefs = (reads: readonly ColumnRef[]) =>
+  ordered(reads, ({ column, table }) => JSON.stringify([table.catalog, table.name, column]));
+const tables = (items: readonly TableIdentity[]) => ordered(items, tableName);
+
+/**
+ * `value` without the names the parser gives unaliased result columns: their source text, which
+ * layout changes. Written aliases are identifiers, and stay.
+ */
+const unnamed = (value: unknown): unknown => {
+  if (Array.isArray(value)) {
+    return value.map(unnamed);
+  }
+  if (!isRecord(value)) {
+    return value;
+  }
+  const implicit =
+    value["_tag"] === "ExpressionColumn" &&
+    !/^[A-Za-z_]\w*$/.test((value["alias"] as string | undefined) ?? "");
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([key]) => !implicit || (key !== "alias" && key !== "implicitBooleanSource"))
+      .map(([key, item]) => [key, unnamed(item)]),
+  );
+};
+
+const same = (left: unknown, right: unknown) =>
+  schemaValueEqual(semanticValue(unnamed(left)), semanticValue(unnamed(right)));
+
+/** The nodes with the tag `tag` inside `value`, in order. */
+const nodes = (value: unknown, tag: string): readonly Record<string, unknown>[] => {
+  if (Array.isArray(value)) {
+    return value.flatMap((item) => nodes(item, tag));
+  }
+  if (!isRecord(value)) {
+    return [];
+  }
+  return value["_tag"] === tag ? [value] : Object.values(value).flatMap((item) => nodes(item, tag));
+};
+
+const firstColumn = (value: unknown): string | undefined =>
+  (nodes(value, "ColumnReference")[0]?.["parts"] as readonly string[] | undefined)?.at(-1);
+
+/** A string literal, NUL characters included as the generator writes them. */
+const text = (value: Expression): string | undefined => {
+  if (value._tag === "StringLiteral") {
+    return value.value;
+  }
+  if (value._tag === "FunctionCall") {
+    const [code, ...rest] = value.arguments;
+    return foldIdentifier(value.name) === "char" &&
+      rest.length === 0 &&
+      code?._tag === "NumericLiteral" &&
+      code.value === "0"
+      ? "\0"
+      : undefined;
+  }
+  if (value._tag !== "BinaryExpression" || value.operator !== "||") {
+    return undefined;
+  }
+  const left = text(value.left);
+  const right = text(value.right);
+  return left === undefined || right === undefined ? undefined : left + right;
+};
+
+/** A number only when it keeps the spelling, so that `1` and `1.0` stay different. */
+const number = (spelling: string, node: Expression): ValueExpression => ({
+  _tag: "Literal",
+  value: String(Number(spelling)) === spelling ? Number(spelling) : semanticValue(node),
+});
+
+/** A constant; `undefined` for any other expression, `CURRENT_TIMESTAMP` and its kin included. */
+const literal = (value: Expression): ValueExpression | undefined => {
+  switch (value._tag) {
+    case "NullLiteral": {
+      return { _tag: "Null" };
+    }
+    case "NumericLiteral": {
+      return number(value.value, value);
+    }
+    case "BlobLiteral": {
+      return { _tag: "Literal", value: semanticValue(value) };
+    }
+    case "KeywordLiteral": {
+      return value.value === "TRUE" || value.value === "FALSE"
+        ? { _tag: "Literal", value: semanticValue(value) }
+        : undefined;
+    }
+    case "UnaryExpression": {
+      return value.operator === "-" && value.operand._tag === "NumericLiteral"
+        ? number(`-${value.operand.value}`, value)
+        : undefined;
+    }
+    default: {
+      const string = text(value);
+      return string === undefined ? undefined : { _tag: "Literal", value: string };
+    }
+  }
+};
+
+/** What a new row holds in a column that no statement assigns. */
+const defaultContent = (column: ColumnDefinition): ValueExpression => {
+  const found = column.constraints.find((item) => item._tag === "Default");
+  return found === undefined ? { _tag: "Null" } : (literal(found.value) ?? opaque());
+};
+
+/** What existing or defaulted rows hold in a column; a generated one may use any other. */
+const content = (
+  column: ColumnDefinition,
+  columns: readonly ColumnDefinition[],
+  table: TableIdentity,
+): ValueExpression =>
+  generated(column)
+    ? opaque(
+        columnRefs(
+          columns
+            .filter((item) => item !== column)
+            .map((item) => ({ column: foldIdentifier(item.name), table })),
+        ),
+      )
+    : defaultContent(column);
+
+const structureSteps = (statement: Statement, at: StatementStructure): readonly StructureStep[] => {
+  const declared = (name: string, schema: string | undefined) => {
+    const found = at.catalog.relation(
+      foldIdentifier(name),
+      schema === undefined ? undefined : foldIdentifier(schema),
+    );
+    return found?.kind === "table" && found.schema !== undefined
+      ? at.table(found.schema, foldIdentifier(name))
+      : undefined;
+  };
+  switch (statement._tag) {
+    case "CreateTable": {
+      const { name, schema } = tableIdentity(statement);
+      // IF NOT EXISTS over an existing table has no effect.
+      if (at.table(schema, name)) {
+        return [];
+      }
+      const table = { catalog: schema, name };
+      return [
+        {
+          _tag: "TableCreated",
+          columns: statement.columns.map((column) => ({
+            column: foldIdentifier(column.name),
+            content: content(column, statement.columns, table),
+          })),
+          table,
+        },
+      ];
+    }
+    case "CreateTableAs": {
+      return [{ _tag: "Opaque", tables: "every table" }];
+    }
+    case "DropTable": {
+      const table = declared(statement.name, statement.schema);
+      return table ? [{ _tag: "TableDropped", table: table.model.identity }] : [];
+    }
+    case "AlterTableRename": {
+      const table = declared(statement.name, statement.schema);
+      if (!table) {
+        return [];
+      }
+      const from = table.model.identity;
+      return [
+        { _tag: "TableRenamed", from, to: { ...from, name: foldIdentifier(statement.newName) } },
+      ];
+    }
+    case "AlterTableAddColumn": {
+      const table = declared(statement.name, statement.schema);
+      return table
+        ? [
+            {
+              _tag: "ColumnAdded",
+              column: foldIdentifier(statement.column.name),
+              content: content(statement.column, table.statement.columns, table.model.identity),
+              table: table.model.identity,
+            },
+          ]
+        : [];
+    }
+    default: {
+      return [];
+    }
+  }
+};
+
+/** The source when a FROM clause is one table named alone. */
+const singleTable = (from: FromClause | undefined): NamedSource | undefined => {
+  if (from === undefined || "_tag" in from || from.length !== 1) {
+    return undefined;
+  }
+  const [source] = from;
+  return !source ||
+    "_tag" in source ||
+    source.alias !== undefined ||
+    source.arguments !== undefined ||
+    source.indexHint !== undefined
+    ? undefined
+    : source;
+};
+
+/** The named relations of a FROM clause; `joined` and `derived` describe its other forms. */
+const fromSources = (from: FromClause | undefined, catalog: Catalog) => {
+  const sources: TableIdentity[] = [];
+  let derived = false;
+  let joined = false;
+  const source = (item: TableSource) => {
+    if ("_tag" in item) {
+      if (item._tag === "GroupedSource") {
+        clause(item.from);
+      } else {
+        derived = true;
+      }
+      return;
+    }
+    const name = foldIdentifier(item.table.name);
+    const found = catalog.relation(
+      name,
+      item.table.schema === undefined ? undefined : foldIdentifier(item.table.schema),
+    );
+    // A view, a table-valued function or a common table expression has rows of its own.
+    derived ||= item.arguments !== undefined || found?.kind !== "table";
+    if (found) {
+      sources.push({ catalog: found.schema ?? "main", name });
+    }
+  };
+  const clause = (value: FromClause) => {
+    if ("_tag" in value) {
+      joined = true;
+      source(value.head);
+      for (const join of value.joins) {
+        source(join.right);
+      }
+      return;
+    }
+    joined ||= value.length > 1;
+    for (const item of value) {
+      source(item);
+    }
+  };
+  if (from !== undefined) {
+    clause(from);
+  }
+  return { derived, joined, sources };
+};
+
+const aggregates = new Set([
+  "avg",
+  "count",
+  "group_concat",
+  "json_group_array",
+  "json_group_object",
+  "jsonb_group_array",
+  "jsonb_group_object",
+  "string_agg",
+  "sum",
+  "total",
+]);
+
+/** `min` and `max` aggregate with one argument only. */
+const aggregated = (value: unknown) =>
+  nodes(value, "FunctionCall").some((call) => {
+    const name = foldIdentifier(call["name"] as string);
+    return (
+      call["over"] === undefined &&
+      (aggregates.has(name) ||
+        ((name === "min" || name === "max") && (call["arguments"] as unknown[]).length === 1))
+    );
+  });
+
+const filtered = (where: Expression | undefined, reads: Reads): RowShape =>
+  where === undefined
+    ? { _tag: "Total" }
+    : { _tag: "Filtered", condition: { _tag: "OpaqueCondition", reads: reads(where) } };
+
+const queryRows = (
+  query: Query,
+  catalog: Catalog,
+  reads: Reads,
+  readTables: readonly TableIdentity[],
+): DataFlow["rows"] => {
+  if (query.with !== undefined || query._tag === "CompoundQuery") {
+    return { shape: { _tag: "Opaque" }, sources: tables(readTables) };
+  }
+  if (query._tag === "ValuesQuery") {
+    return { shape: { _tag: "Total" }, sources: [] };
+  }
+  const { derived, joined, sources } = fromSources(query.from, catalog);
+  const unknown =
+    derived ||
+    query.groupBy !== undefined ||
+    query.having !== undefined ||
+    query.limit !== undefined ||
+    query.modifier === "DISTINCT" ||
+    aggregated(query.columns);
+  return {
+    shape: unknown
+      ? { _tag: "Opaque" }
+      : joined
+        ? { _tag: "MayMultiply" }
+        : filtered(query.where, reads),
+    sources: tables(derived ? readTables : sources),
+  };
+};
+
+/** The expressions whose own reads a flow reports apart from the statement's. */
+const trackedExpressions = (statement: DataStatement): ReadonlySet<unknown> => {
+  const cores = (query: Query) =>
+    query._tag === "CompoundQuery"
+      ? [query.head, ...query.rest.map((item) => item.query)]
+      : [query];
+  const ofQuery = (query: Query) =>
+    cores(query).flatMap((core): unknown[] =>
+      core._tag === "ValuesQuery"
+        ? core.rows.flat()
+        : [
+            core.where,
+            ...core.columns.map((item) =>
+              item._tag === "ExpressionColumn" ? item.expression : undefined,
+            ),
+          ],
+    );
+  switch (statement._tag) {
+    case "Select": {
+      return new Set(ofQuery(statement.query));
+    }
+    case "Delete": {
+      return new Set([statement.where]);
+    }
+    case "Update": {
+      return new Set([statement.where, ...statement.assignments.map((item) => item.value)]);
+    }
+    case "Insert": {
+      return new Set([
+        ...(statement.query ? ofQuery(statement.query) : []),
+        ...(statement.upsert ?? []).flatMap(({ action }) =>
+          action._tag === "DoUpdate" ? action.assignments.map((item) => item.value) : [],
+        ),
+      ]);
+    }
+  }
+};
+
+/** What an insert that omits a column stores in it. */
+const omittedValue = (table: DeclaredTable, column: string): ValueExpression => {
+  const definition = table.statement.columns.find((item) => foldIdentifier(item.name) === column);
+  const rowid = integerPrimaryKey(table.statement);
+  // An omitted INTEGER PRIMARY KEY is the rowid that SQLite picks.
+  return !definition || (rowid !== undefined && foldIdentifier(rowid) === column)
+    ? opaque()
+    : defaultContent(definition);
+};
+
+/** Every column of an insert: the listed ones are `Opaque`, the omitted ones their default. */
+const insertAssignments = (
+  statement: Insert,
+  table: DeclaredTable | undefined,
+  written: readonly string[],
+  reads: Reads,
+  every: readonly ColumnRef[],
+): DataFlow["assignments"] => {
+  const writable = table
+    ? table.statement.columns
+        .filter((column) => !generated(column))
+        .map((column) => foldIdentifier(column.name))
+    : written;
+  const { query } = statement;
+  const listed =
+    query === undefined ? [] : (statement.columns?.map(foldIdentifier) ?? [...writable]);
+  const inserted = (index: number): readonly ColumnRef[] => {
+    if (query?.with === undefined && query?._tag === "ValuesQuery") {
+      return query.rows.flatMap((row) => reads(row[index]));
+    }
+    if (
+      query?.with === undefined &&
+      query?._tag === "SelectQuery" &&
+      query.columns.every((item) => item._tag === "ExpressionColumn")
+    ) {
+      const item = query.columns[index];
+      return item?._tag === "ExpressionColumn" ? reads(item.expression) : [];
+    }
+    return every;
+  };
+  const updates = (statement.upsert ?? []).flatMap(({ action }) =>
+    action._tag === "DoUpdate" ? action.assignments : [],
+  );
+  const columns = new Set([
+    ...listed,
+    ...writable,
+    ...updates.map((u) => foldIdentifier(u.column)),
+  ]);
+  return [...columns].map((column) => {
+    const index = listed.indexOf(column);
+    const updated = updates.filter((item) => foldIdentifier(item.column) === column);
+    if (index >= 0 || updated.length) {
+      return {
+        column,
+        value: opaque(
+          columnRefs([
+            ...(index >= 0 ? inserted(index) : []),
+            ...updated.flatMap((item) => reads(item.value)),
+          ]),
+        ),
+      };
+    }
+    return { column, value: table ? omittedValue(table, column) : opaque() };
+  });
+};
+
+/** The flow of a data statement that is not a generated form. */
+const ordinaryFlow = (statement: DataStatement, at: StatementStructure): Flow => {
+  const { access, failures, readsOf } = resolveDataStatement(
+    statement,
+    at.catalog,
+    trackedExpressions(statement),
+  );
+  const reads: Reads = (expression) => columnRefs(readsOf(expression));
+  const unresolved = access.opaque || failures.length > 0;
+  const every = columnRefs(access.readColumns);
+  const target = access.write?.target;
+  const base = {
+    mayAbort: true,
+    reads: unresolved ? ("every table" as const) : every,
+    sideWrites: [],
+  };
+  const shaped = (rows: DataFlow["rows"]): DataFlow["rows"] =>
+    unresolved ? { ...rows, shape: { _tag: "Opaque" } } : rows;
+  switch (statement._tag) {
+    case "Select": {
+      return {
+        ...base,
+        _tag: "DataFlow",
+        assignments: [],
+        rows: shaped(queryRows(statement.query, at.catalog, reads, access.readTables)),
+        write: "none",
+      };
+    }
+    case "Delete": {
+      return {
+        ...base,
+        _tag: "DataFlow",
+        assignments: [],
+        rows: shaped({ shape: filtered(statement.where, reads), sources: [target!] }),
+        target: target!,
+        write: "delete",
+      };
+    }
+    case "Update": {
+      const { sources } = fromSources(statement.from, at.catalog);
+      return {
+        ...base,
+        _tag: "DataFlow",
+        assignments: statement.assignments.map(({ column, value }) => ({
+          column: foldIdentifier(column),
+          value: opaque(reads(value)),
+        })),
+        rows: shaped({
+          shape:
+            statement.from === undefined
+              ? filtered(statement.where, reads)
+              : { _tag: "MayMultiply" },
+          sources: tables([target!, ...sources]),
+        }),
+        target: target!,
+        write: "update",
+      };
+    }
+    case "Insert": {
+      const rows: DataFlow["rows"] =
+        statement.query === undefined
+          ? { shape: { _tag: "Total" }, sources: [] }
+          : queryRows(statement.query, at.catalog, reads, access.readTables);
+      // Conflicting rows are skipped, replaced or updated instead.
+      const conflicts =
+        statement.upsert !== undefined || statement.or === "IGNORE" || statement.or === "REPLACE";
+      return {
+        ...base,
+        _tag: "DataFlow",
+        assignments: insertAssignments(
+          statement,
+          at.table(target!.catalog!, target!.name),
+          access.write!.columns,
+          reads,
+          every,
+        ),
+        rows: shaped(conflicts ? { ...rows, shape: { _tag: "Opaque" } } : rows),
+        target: target!,
+        write: "insert",
+      };
+    }
+  }
+};
+
+/** Whether `name` is one of the generator's `__uncutsql_<prefix>` names. */
+const scratch = (name: string, prefix: string) =>
+  new RegExp(`^__uncutsql_${prefix}(?:_[0-9]+)?$`).test(foldIdentifier(name));
+
+const recognizer = (codecs: ProfileCodecs) => {
+  const parse = <A>(codec: Codec<A>, source: string) =>
+    Effect.option(document(codec, trivia).decode(source));
+  /** Whether `statement` reads as `source` does. */
+  const written = (statement: DataStatement, source: string) =>
+    Effect.map(Effect.option(codecs.parseDataStatement(source)), (parsed) =>
+      Option.exists(parsed, (value) => same(value, statement)),
+    );
+  const expression = (value: unknown, source: string) =>
+    Effect.map(parse(codecs.expression, source), (parsed) =>
+      Option.exists(parsed, (item) => same(item, value)),
+    );
+  const name = (value: string) => codecs.identifier.encode(value);
+  const qualified = (table: { readonly name: string; readonly schema?: string }) =>
+    Effect.gen(function* () {
+      const own = yield* name(table.name);
+      return table.schema === undefined ? own : `${yield* name(table.schema)}.${own}`;
+    });
+
+  /** The declared table a source names with its schema, as the generator writes it. */
+  const declared = (source: NamedSource | undefined, at: StatementStructure) =>
+    source?.table.schema === undefined
+      ? undefined
+      : at.table(foldIdentifier(source.table.schema), foldIdentifier(source.table.name));
+
+  const sideOf = (table: DeclaredTable, column: string): TypeChange["before"] | undefined => {
+    const found = table.model.columns.find((item) => item.key === foldIdentifier(column));
+    return found && { column: found, schema: { tables: [table.model] }, table: table.model };
+  };
+
+  /** What a rebuild copy writes from one result column; `undefined` for another expression. */
+  const copyValue = (
+    value: Expression,
+    source: DeclaredTable,
+    target: DeclaredTable,
+    targetColumn: string,
+  ) =>
+    Effect.gen(function* () {
+      const read = (column: string): ValueExpression => ({
+        _tag: "Column",
+        column: foldIdentifier(column),
+        table: source.model.identity,
+      });
+      if (value._tag === "ColumnReference") {
+        return value.parts.length === 1 ? read(value.parts[0]) : undefined;
+      }
+      const constant = literal(value);
+      if (constant) {
+        return constant;
+      }
+      const column = firstColumn(value);
+      const before = column === undefined ? undefined : sideOf(source, column);
+      const after = sideOf(target, targetColumn);
+      if (!before || !after) {
+        return undefined;
+      }
+      const change = { after, before };
+      const domain = conversionDomain(change);
+      const operand = yield* name(column!);
+      const cast = conversionCast(operand, domain.target);
+      const types = typeChange.displayTypes(change);
+      const converted: ValueExpression = {
+        _tag: "Convert",
+        // SQLite's CAST never fails: what it cannot convert becomes another value.
+        failure: "garbage",
+        from: types.source,
+        kind: "explicit",
+        mayError: false,
+        to: types.target,
+        value: read(column!),
+      };
+      if (yield* expression(value, cast)) {
+        return converted;
+      }
+      // ADR 0042's fallback: the conversion under its test, the answered literal otherwise.
+      if (value._tag !== "CaseExpression" || value.base || value.branches.length !== 1) {
+        return undefined;
+      }
+      const [branch] = value.branches;
+      const otherwise = value.else && literal(value.else);
+      const predicate = convertible(operand, domain);
+      if (
+        !otherwise ||
+        !(yield* expression(branch!.result, cast)) ||
+        !(yield* expression(branch!.condition, predicate))
+      ) {
+        return undefined;
+      }
+      const when = nodes(branch!.condition, "ColumnReference").length ? [read(column!)] : [];
+      return {
+        _tag: "Case",
+        branches: [
+          // oxlint-disable-next-line unicorn/no-thenable -- ADR 0048 names the field.
+          { then: converted, when: { _tag: "OpaqueCondition", reads: when as ColumnRef[] } },
+        ],
+        else: otherwise,
+      } satisfies ValueExpression;
+    });
+
+  /** The assignments of a rebuild copy, `undefined` when `statement` is not one. */
+  const rebuildAssignments = (statement: Insert, at: StatementStructure) =>
+    Effect.gen(function* () {
+      const { columns, query } = statement;
+      if (
+        statement.schema === undefined ||
+        !columns ||
+        query?._tag !== "SelectQuery" ||
+        Object.entries(query).some(
+          ([key, item]) => item !== undefined && !["_tag", "columns", "from"].includes(key),
+        ) ||
+        query.columns.length !== columns.length
+      ) {
+        return undefined;
+      }
+      const source = declared(singleTable(query.from), at);
+      const target = at.table(foldIdentifier(statement.schema), foldIdentifier(statement.name));
+      if (!source || !target) {
+        return undefined;
+      }
+      const assignments: { column: string; value: ValueExpression }[] = [];
+      for (const [index, item] of query.columns.entries()) {
+        // An insert ignores the names of its source's columns.
+        if (item._tag !== "ExpressionColumn") {
+          return undefined;
+        }
+        const column = foldIdentifier(columns[index]!);
+        const value = yield* copyValue(item.expression, source, target, column);
+        if (!value) {
+          return undefined;
+        }
+        assignments.push({ column, value });
+      }
+      const listed = new Set(assignments.map((item) => item.column));
+      for (const definition of target.statement.columns) {
+        const column = foldIdentifier(definition.name);
+        if (!listed.has(column) && !generated(definition)) {
+          assignments.push({ column, value: omittedValue(target, column) });
+        }
+      }
+      return assignments;
+    });
+
+  /** What a guard counts: one declared table, and the column its condition names first. */
+  const guarded = (statement: Insert, at: StatementStructure) =>
+    Effect.gen(function* () {
+      const query = statement.query;
+      const source = query?._tag === "SelectQuery" ? singleTable(query.from) : undefined;
+      const table = declared(source, at);
+      return query?._tag === "SelectQuery" && table
+        ? {
+            column: firstColumn(query.where),
+            from: yield* qualified(source!.table),
+            table,
+            where: query.where,
+          }
+        : undefined;
+    });
+
+  const dropGuard = (statement: Insert, into: string, at: StatementStructure) =>
+    Effect.gen(function* () {
+      const counted = yield* guarded(statement, at);
+      if (!counted) {
+        return undefined;
+      }
+      const { column, from, table } = counted;
+      const reference = column === undefined ? undefined : `${from}.${yield* name(column)}`;
+      return (yield* written(statement, into + dropGuardSelect(from, reference)))
+        ? {
+            kind: "drop" as const,
+            table: table.model.identity,
+            ...(column === undefined ? {} : { column: foldIdentifier(column) }),
+          }
+        : undefined;
+    });
+
+  const typeChangeGuard = (statement: Insert, into: string, at: StatementStructure) =>
+    Effect.gen(function* () {
+      const counted = yield* guarded(statement, at);
+      const column = counted?.column;
+      const side = column === undefined ? undefined : sideOf(counted!.table, column);
+      if (!side) {
+        return undefined;
+      }
+      const { from, table, where } = counted!;
+      const value = yield* name(column!);
+      const domain = conversionDomain({ after: side, before: side }).source;
+      // The replacement does not exist yet: the guard may test for any destination.
+      const predicates = new Set(
+        (["any", "blob", "integer", "numeric", "real", "text"] as const).flatMap((target) => {
+          const conversion = { source: domain, target };
+          return [
+            `NOT (${convertible(value, conversion)})`,
+            lossPredicate(value, conversionCast(value, target), conversion),
+          ];
+        }),
+      );
+      const negated = where?._tag === "UnaryExpression";
+      // The lossy predicates are long to read: only try the family the condition belongs to.
+      for (const predicate of [...predicates].filter(
+        (item) => item.startsWith("NOT") === negated,
+      )) {
+        if (yield* written(statement, into + typeChangeSelect(from, predicate))) {
+          return {
+            column: foldIdentifier(column!),
+            kind: "type_change" as const,
+            table: table.model.identity,
+          };
+        }
+      }
+      return undefined;
+    });
+
+  /** The conditions the catalog preflights are made of, with `'x'` for any name. */
+  const atoms = [
+    "type = 'x'",
+    "tbl_name = 'x' COLLATE NOCASE",
+    "name COLLATE NOCASE IN ('x')",
+    "name COLLATE NOCASE NOT IN ('x')",
+    "sql IS NOT NULL",
+  ];
+  const anonymous = (value: unknown): unknown => {
+    if (Array.isArray(value)) {
+      return value.map(anonymous);
+    }
+    if (!isRecord(value)) {
+      return value;
+    }
+    if (value["_tag"] === "StringLiteral") {
+      return { ...value, value: "x" };
+    }
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [
+        key,
+        value["_tag"] === "InExpression" && key === "values"
+          ? anonymous((item as unknown[]).slice(0, 1))
+          : anonymous(item),
+      ]),
+    );
+  };
+  const preflightCondition = (value: Expression): Effect.Effect<boolean> =>
+    Effect.gen(function* () {
+      if (
+        value._tag === "BinaryExpression" &&
+        (value.operator === "AND" || value.operator === "OR")
+      ) {
+        return (yield* preflightCondition(value.left)) && (yield* preflightCondition(value.right));
+      }
+      const normalized = anonymous(value);
+      for (const atom of atoms) {
+        if (yield* expression(normalized, atom)) {
+          return true;
+        }
+      }
+      return false;
+    });
+
+  /** A catalog preflight or a foreign-key check of a rebuild or view drop. */
+  const migrationGuard = (statement: Insert, into: string) =>
+    Effect.gen(function* () {
+      const query = statement.query;
+      if (query?._tag !== "SelectQuery" || !query.from || "_tag" in query.from) {
+        return false;
+      }
+      const [source] = query.from;
+      if (!source || "_tag" in source) {
+        return false;
+      }
+      if (foldIdentifier(source.table.name) === "pragma_foreign_key_check") {
+        const schema = source.arguments?.[1];
+        return (
+          schema?._tag === "StringLiteral" &&
+          (yield* written(statement, into + foreignKeyCheckSelect(yield* sqlString(schema.value))))
+        );
+      }
+      const [result] = query.columns;
+      if (
+        statement.columns ||
+        statement.upsert ||
+        (statement.or !== undefined && statement.or !== "ROLLBACK") ||
+        foldIdentifier(source.table.name) !== "sqlite_schema" ||
+        source.table.schema === undefined ||
+        singleTable(query.from) === undefined ||
+        Object.entries(query).some(
+          ([key, item]) =>
+            item !== undefined && !["_tag", "columns", "from", "where"].includes(key),
+        ) ||
+        query.columns.length !== 1 ||
+        result?._tag !== "ExpressionColumn" ||
+        !query.where
+      ) {
+        return false;
+      }
+      const count = nodes(result.expression, "NumericLiteral")[0]?.["value"];
+      return (
+        ((yield* expression(result.expression, "count(*)")) ||
+          (typeof count === "string" &&
+            (yield* expression(result.expression, `abs(count(*) - ${count})`)))) &&
+        (yield* preflightCondition(query.where))
+      );
+    });
+
+  /** The two statements that carry an AUTOINCREMENT sequence to a replacement table. */
+  const sequence = (statement: DataStatement) =>
+    Effect.gen(function* () {
+      if (
+        (statement._tag !== "Insert" && statement._tag !== "Update") ||
+        foldIdentifier(statement.name) !== "sqlite_sequence" ||
+        statement.schema === undefined
+      ) {
+        return false;
+      }
+      const table = yield* qualified({ name: statement.name, schema: statement.schema });
+      const strings = [
+        ...new Set(nodes(statement, "StringLiteral").map((item) => item["value"] as string)),
+      ];
+      for (const fresh of strings.filter((item) => scratch(item, "rebuild"))) {
+        for (const old of strings) {
+          const [update, insert] = sequenceStatements(
+            table,
+            yield* sqlString(old),
+            yield* sqlString(fresh),
+          );
+          if (yield* written(statement, statement._tag === "Update" ? update : insert)) {
+            return true;
+          }
+        }
+      }
+      return false;
+    });
+
+  const viewCheck = (statement: DataStatement, at: StatementStructure) =>
+    Effect.gen(function* () {
+      if (statement._tag !== "Select" || statement.query._tag !== "SelectQuery") {
+        return undefined;
+      }
+      const source = singleTable(statement.query.from);
+      if (source?.table.schema === undefined) {
+        return undefined;
+      }
+      const view = {
+        catalog: foldIdentifier(source.table.schema),
+        name: foldIdentifier(source.table.name),
+      };
+      return at.catalog.relation(view.name, view.catalog)?.kind === "view" &&
+        (yield* written(statement, viewCheckSelect(yield* qualified(source.table))))
+        ? { kind: "integrity" as const, table: view }
+        : undefined;
+    });
+
+  const guard = (statement: DataStatement, at: StatementStructure) =>
+    Effect.gen(function* () {
+      if (statement._tag !== "Insert" || statement.schema === undefined) {
+        return yield* viewCheck(statement, at);
+      }
+      const verb = statement.or === "ROLLBACK" ? "INSERT OR ROLLBACK" : "INSERT";
+      const into = `${verb} INTO ${yield* qualified({ name: statement.name, schema: statement.schema })} `;
+      if (scratch(statement.name, "drop_guard")) {
+        return yield* dropGuard(statement, into, at);
+      }
+      if (scratch(statement.name, "type_change_guard")) {
+        return yield* typeChangeGuard(statement, into, at);
+      }
+      return scratch(statement.name, "migration_guard") && (yield* migrationGuard(statement, into))
+        ? { kind: "integrity" as const }
+        : undefined;
+    });
+
+  const data = (statement: DataStatement, at: StatementStructure) =>
+    Effect.gen(function* () {
+      if (yield* sequence(statement)) {
+        return { _tag: "StructureFlow" as const, steps: [] };
+      }
+      const flow = ordinaryFlow(statement, at);
+      if (
+        statement._tag === "Insert" &&
+        scratch(statement.name, "rebuild") &&
+        !statement.upsert &&
+        (statement.or === undefined || statement.or === "ROLLBACK")
+      ) {
+        const assignments = yield* rebuildAssignments(statement, at);
+        return assignments ? { ...flow, assignments } : flow;
+      }
+      const found = yield* guard(statement, at);
+      return found ? { ...flow, guard: found } : flow;
+    });
+
+  return data;
+};
+
+/** The flow of each statement, given the structure before it applies. */
+export const flowLowering = (codecs: ProfileCodecs) => {
+  const data = recognizer(codecs);
+  return (
+    statement: Statement,
+    location: Location,
+    at: StatementStructure,
+  ): Effect.Effect<StatementFlow, EncodeError> => {
+    switch (statement._tag) {
+      case "Delete":
+      case "Insert":
+      case "Select":
+      case "Update": {
+        return Effect.map(data(statement, at), (flow) => ({ ...flow, ...location }));
+      }
+      default: {
+        return Effect.sync(() => ({
+          _tag: "StructureFlow",
+          steps: structureSteps(statement, at),
+          ...location,
+        }));
+      }
+    }
+  };
+};

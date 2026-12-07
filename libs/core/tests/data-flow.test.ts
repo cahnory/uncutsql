@@ -263,6 +263,10 @@ test("guard flows are plumbing and Opaque statements are authored", () => {
     sideWrites: "every table",
   });
   assert.equal(classify(guard), "plumbing");
+  assert.equal(
+    classify(flow({ guard: { kind: "integrity" }, reads: "every table", write: "none" })),
+    "plumbing",
+  );
   assert.equal(classify(opaque), "authored");
   assert.equal(classify(copy({ age: { _tag: "Opaque", reads: [] } })), "authored");
 });

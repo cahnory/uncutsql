@@ -25,7 +25,16 @@ import { planDeclarations } from "./plan-declarations.ts";
 import { resolveProcedures } from "./procedures.ts";
 import { codecsOf, defaultCodecs } from "./profile-codecs.ts";
 import type { ProfileCodecs, SqliteProfileGrammar } from "./profile-codecs.ts";
-import { encodeRebuild, qualifiedTable, rebuildCopy, rebuildSteps, sqlString } from "./rebuild.ts";
+import {
+  dropGuardSelect,
+  encodeRebuild,
+  foreignKeyCheckSelect,
+  qualifiedTable,
+  rebuildCopy,
+  rebuildSteps,
+  sqlString,
+  viewCheckSelect,
+} from "./rebuild.ts";
 import type { RebuildConversion, RebuildTableOperation } from "./rebuild.ts";
 import type { TableIdentity } from "./schema-identity.ts";
 import { foldIdentifier, tableIdentity, tableKey } from "./schema-identity.ts";
@@ -1018,10 +1027,9 @@ const encodeMigrationOf = (
                 : yield* identifier.encode(operation.column);
             const source = column === undefined ? table : `${table}.${column}`;
             const constraint = yield* identifier.encode(`drop_if_empty: ${source} contains data`);
-            const predicate = column === undefined ? "" : ` WHERE ${source} IS NOT NULL`;
             return [
               `CREATE TABLE ${scratch} (violation INTEGER CONSTRAINT ${constraint} CHECK (violation = 0));`,
-              `${abort} INTO ${scratch} SELECT 1 FROM ${table}${predicate} LIMIT 1;`,
+              `${abort} INTO ${scratch} ${dropGuardSelect(table, column && source)};`,
               `DROP TABLE ${scratch};`,
             ].join("\n");
           }
@@ -1034,7 +1042,7 @@ const encodeMigrationOf = (
           case "DropView":
             return `DROP VIEW ${yield* qualified(operation.table)};`;
           case "VerifyView":
-            return `SELECT * FROM ${yield* qualified(operation.table)} LIMIT 0;`;
+            return `${viewCheckSelect(yield* qualified(operation.table))};`;
           case "CreateIndex":
             return yield* codecs.createIndex.encode(operation.definition);
           case "DropIndex":
@@ -1160,8 +1168,7 @@ const encodeMigrationOf = (
     const checks = yield* Effect.forEach([...schemas], (schema) =>
       Effect.map(
         sqlString(schema),
-        (name) =>
-          `${abort} INTO ${guard} SELECT count(*) FROM pragma_foreign_key_check(NULL, ${name});`,
+        (name) => `${abort} INTO ${guard} ${foreignKeyCheckSelect(name)};`,
       ),
     );
     const body = [createGuard, ...preflight, ...statements, ...checks, `DROP TABLE ${guard};`];

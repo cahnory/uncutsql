@@ -531,6 +531,8 @@ reads only these values.
 - `classifyFlows({ before, after, decisions, flows, typeChange })` takes the flows of one file and
   returns `plumbing` or `authored` per data flow and per `ColumnConverted` step. Names are traced
   back to `before` and forward to `after` through the file's structure steps.
+  - A guard is of kind `drop` or `type_change` (one table's or column's data) or `integrity` (a
+    check on the database, with an optional table).
   - A write is plumbing when it is a guard, or a total, single-source copy (`insert` into another
     relation, `update` of its own) from the target's own predecessor, with no side writes, where
     every assignment is expected: identity or answered rename, the pair's `Convert` or fallback

@@ -21,6 +21,7 @@ import type {
   DataStatementUse,
   DiffDiagnostic,
   SchemaValue,
+  StatementFlow,
   TableIdentity,
 } from "@uncutsql/core";
 
@@ -35,6 +36,8 @@ import type { Expression } from "./codecs/expression/types.ts";
 import type { TableDefinition } from "./codecs/table-definition.ts";
 import type { TableOption } from "./codecs/table-options.ts";
 import type { CreateTable, CreateTableStatement } from "./create-table.ts";
+import { flowLowering } from "./data-flow.ts";
+import type { StatementStructure } from "./data-flow.ts";
 import { resolveDataStatement, unresolvedIndexColumns } from "./data-resolution.ts";
 import type { Access } from "./data-resolution.ts";
 import type { Catalog, Relation } from "./data-resolution.ts";
@@ -123,6 +126,13 @@ export interface SqliteModel<Option extends string = TableOption> {
     side?: DiffDiagnostic["side"],
     options?: { readonly onDataStatement?: (use: DataStatementUse) => void },
   ) => Effect.Effect<DatabaseSchema, SchemaDiffError | EncodeError>;
+  /**
+   * Replays `statements` as `toDatabaseSchema` does and returns the data flow of each, in order
+   * (ADR 0048 Decision 3).
+   */
+  readonly toDataFlow: (
+    statements: readonly SqliteModelStatement<Option>[],
+  ) => Effect.Effect<readonly StatementFlow[], SchemaDiffError | EncodeError>;
 }
 
 /** Option words by model key, of a complete profile. */
@@ -1350,7 +1360,9 @@ const structureBuilder = (
     return facts;
   };
 
-  return { apply, database, takeDataUse, unresolved };
+  const table = (schema: string, name: string) => tables.get(key(schema, name));
+
+  return { apply, catalog, database, table, takeDataUse, unresolved };
 };
 
 /** Where a statement stands against the `BEGIN … COMMIT` envelope of its document. */
@@ -1438,7 +1450,18 @@ const toDatabaseSchemaOf = (
   statements: readonly Statement[],
   side: DiffDiagnostic["side"] = "after",
   rule?: SqliteStatementRule,
-  onDataStatement?: (use: DataStatementUse) => void,
+  {
+    onDataStatement,
+    onStatement,
+  }: {
+    readonly onDataStatement?: ((use: DataStatementUse) => void) | undefined;
+    /** Told each statement with the structure before it applies. */
+    readonly onStatement?: (
+      statement: Statement,
+      index: number,
+      structure: StatementStructure,
+    ) => Effect.Effect<void, EncodeError>;
+  } = {},
 ): Effect.Effect<DatabaseSchema, SchemaDiffError | EncodeError> =>
   Effect.gen(function* () {
     const structure = structureBuilder(tableOptions, side, rule);
@@ -1446,6 +1469,9 @@ const toDatabaseSchemaOf = (
     let failures = 0;
     const envelopes = transactionEnvelopes(statements);
     for (const [index, statement] of statements.entries()) {
+      if (onStatement !== undefined) {
+        yield* onStatement(statement, index, structure);
+      }
       const found = [
         ...transactionRules(statement, side, envelopes.get(index)),
         ...(yield* structure.apply(statement, index)),
@@ -1717,14 +1743,25 @@ export function sqliteModel(
   const model: SqliteModel<string> = {
     fromDatabaseSchema: (database) => fromDatabaseSchemaOf(codecs, tableOptions, database),
     toDatabaseSchema: (statements, side, options) =>
-      toDatabaseSchemaOf(
-        codecs,
-        tableOptions,
-        statements as readonly Statement[],
-        side,
-        rule,
-        options?.onDataStatement,
-      ),
+      toDatabaseSchemaOf(codecs, tableOptions, statements as readonly Statement[], side, rule, {
+        onDataStatement: options?.onDataStatement,
+      }),
+    toDataFlow: (statements) =>
+      Effect.suspend(() => {
+        const source = statements as readonly Statement[];
+        const lower = flowLowering(codecs);
+        const flows: StatementFlow[] = [];
+        return Effect.as(
+          toDatabaseSchemaOf(codecs, tableOptions, source, "after", rule, {
+            onStatement: (statement, index, structure) =>
+              Effect.map(
+                lower(statement, statementLocation(source, index), structure),
+                (flow) => void flows.push(flow),
+              ),
+          }),
+          flows,
+        );
+      }),
   };
   return model;
 }
@@ -1733,6 +1770,9 @@ const defaultModel = sqliteModel();
 
 /** Resolves identifiers, placement and vendor options with the default model. */
 export const toDatabaseSchema: SqliteModel["toDatabaseSchema"] = defaultModel.toDatabaseSchema;
+
+/** The data flow of each statement, with the default model (ADR 0048). */
+export const toDataFlow: SqliteModel["toDataFlow"] = defaultModel.toDataFlow;
 
 /** Materializes a model with the default model, including a JSON-restored baseline. */
 export const fromDatabaseSchema: SqliteModel["fromDatabaseSchema"] =

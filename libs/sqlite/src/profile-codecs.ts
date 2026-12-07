@@ -1,7 +1,7 @@
-import type { Effect } from "effect";
+import { Effect } from "effect";
 
 import { document, followedBy } from "@uncutsql/codec";
-import type { Codec, EncodeError } from "@uncutsql/codec";
+import type { Codec, EncodeError, ParseError } from "@uncutsql/codec";
 
 import type { SqliteColumnConstraintMembers } from "./codecs/column-constraint.ts";
 import { columnDefinition } from "./codecs/column-definition.ts";
@@ -49,6 +49,8 @@ export interface ProfileCodecs {
   readonly expression: Codec<Expression>;
   /** Writes names as the grammar quotes them. */
   readonly identifier: Codec<string>;
+  /** Reads one data statement, without terminator. */
+  readonly parseDataStatement: (source: string) => Effect.Effect<DataStatement, ParseError>;
 }
 
 /** Writes a data statement with the statement member of its kind. */
@@ -61,6 +63,17 @@ const dataStatementOf =
     return (grammar.statements[key]!.codec as Codec<DataStatement>).encode(statement);
   };
 
+/** Reads a data statement with the statement member of its first word. */
+const parseDataStatementOf =
+  (grammar: SqliteProfileGrammar) =>
+  (source: string): Effect.Effect<DataStatement, ParseError> =>
+    Effect.suspend(() => {
+      const key = source.slice(0, source.indexOf(" "));
+      return document(grammar.statements[key]!.codec as Codec<DataStatement>, trivia).decode(
+        source,
+      );
+    });
+
 /** The default grammar's codecs: the published ones. */
 export const defaultCodecs: ProfileCodecs = {
   columnDefinition,
@@ -71,6 +84,7 @@ export const defaultCodecs: ProfileCodecs = {
   dataStatement: dataStatementOf(defaultGrammar),
   expression: defaultGrammar.expression,
   identifier: defaultGrammar.lexical.names.identifier,
+  parseDataStatement: parseDataStatementOf(defaultGrammar),
 };
 
 /** A statement member's codec, read from CREATE, as a whole-source statement with terminator. */
@@ -93,4 +107,5 @@ export const codecsOf = <Option extends string>(
         dataStatement: dataStatementOf(grammar as unknown as SqliteProfileGrammar),
         expression: grammar.expression as unknown as Codec<Expression>,
         identifier: grammar.lexical.names.identifier,
+        parseDataStatement: parseDataStatementOf(grammar as unknown as SqliteProfileGrammar),
       };

@@ -276,6 +276,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 - [x] Core vocabulary ([ADR 0048 Decision 2](../adr/0048-data-flow-model.md#decision-2--vocabulary)) and the optional `Dialect.toDataFlow`.
 - [ ] SQLite and PostgreSQL lowering of the shapes `generate` writes: rebuild copies, drop and type-change guards, `USING`.
+      SQLite done, PostgreSQL pending. Copies that carry a hidden rowid still classify as authored ([notes](../../libs/sqlite/DEVELOPMENT.md#data-flow-lowering-adr-0048)).
 - [x] Minimal per-statement correspondence (identity, rename, the diff's conversion), classification, superficial normalization, and the same-relation overlap rule.
       Core only, tested on hand-built flows ([notes](../../libs/core/DEVELOPMENT.md#data-flow-model)); no dialect produces flows yet.
 - [ ] Findings through `DiffDiagnostic`.

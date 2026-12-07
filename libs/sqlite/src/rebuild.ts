@@ -79,7 +79,7 @@ export const qualifiedTable = (
   });
 export const sqlString = (value: string) => stringLiteral.encode({ _tag: "StringLiteral", value });
 const hasRowid = (table: CreateTable) => !table.options?.includes("WITHOUT ROWID");
-const generated = (column: CreateTable["columns"][number]) =>
+export const generated = (column: CreateTable["columns"][number]) =>
   column.constraints.some((item) => item._tag === "Generated");
 const rowidAlias = (table: CreateTable) =>
   ["rowid", "_rowid_", "oid"].find(
@@ -88,7 +88,7 @@ const rowidAlias = (table: CreateTable) =>
 
 // Only the exact INTEGER type aliases the rowid. SQLite treats inline
 // PRIMARY KEY DESC differently from DESC in a table-level primary key.
-const integerPrimaryKey = (table: CreateTable) =>
+export const integerPrimaryKey = (table: CreateTable) =>
   table.columns.find((column) => {
     if (!/^(?:integer|'integer'|"integer"|`integer`|\[integer\])$/i.test(column.typeName ?? "")) {
       return false;
@@ -207,6 +207,35 @@ const fallbackSql = (literal: TypeChangeLiteral): Effect.Effect<string, EncodeEr
   return Effect.fail(new EncodeError({ message: "Invalid SQLite type change fallback" }));
 };
 
+// The statements below are written by the lowering and recognized by the data flow lowering,
+// which reads them back from these functions. Names and strings are already written as SQL.
+
+export const dropGuardSelect = (table: string, column?: string) =>
+  `SELECT 1 FROM ${table}${column === undefined ? "" : ` WHERE ${column} IS NOT NULL`} LIMIT 1`;
+
+export const typeChangeSelect = (table: string, predicate: string) =>
+  `SELECT count(*) FROM ${table} WHERE ${predicate}`;
+
+/** Holds for a convertible value that its conversion would change. */
+export const lossPredicate = (
+  value: string,
+  cast: string,
+  domain: ReturnType<typeof conversionDomain>,
+) =>
+  `CASE WHEN ${value} IS NOT NULL AND (${convertible(value, domain)}) THEN ${lossy(value, cast, domain)} ELSE 0 END`;
+
+export const foreignKeyCheckSelect = (schema: string) =>
+  `SELECT count(*) FROM pragma_foreign_key_check(NULL, ${schema})`;
+
+export const viewCheckSelect = (view: string) => `SELECT * FROM ${view} LIMIT 0`;
+
+/** Carries the AUTOINCREMENT sequence of table `old` to its replacement `fresh`. */
+export const sequenceStatements = (sequence: string, old: string, fresh: string) =>
+  [
+    `UPDATE ${sequence} SET seq = max(seq, coalesce((SELECT seq FROM ${sequence} WHERE name = ${old} COLLATE NOCASE), 0)) WHERE name = ${fresh}`,
+    `INSERT INTO ${sequence} (name, seq) SELECT ${fresh}, seq FROM ${sequence} WHERE name = ${old} COLLATE NOCASE AND NOT EXISTS (SELECT 1 FROM ${sequence} WHERE name = ${fresh})`,
+  ] as const;
+
 export const rebuildSteps = (
   operation: RebuildTableOperation,
   abortStatement: "INSERT OR ROLLBACK" | "INSERT",
@@ -242,7 +271,7 @@ export const rebuildSteps = (
         const label = yield* identifier.encode(constraint);
         return [
           `CREATE TABLE ${name} (violations INTEGER CONSTRAINT ${label} CHECK (violations = 0));`,
-          `${abortStatement} INTO ${name} SELECT count(*) FROM ${table} WHERE ${predicate};`,
+          `${abortStatement} INTO ${name} ${typeChangeSelect(table, predicate)};`,
           `DROP TABLE ${name};`,
         ];
       });
@@ -263,13 +292,7 @@ export const rebuildSteps = (
           checks.push(...(yield* guard(failure, `NOT (${predicate})`)));
         }
         if (loss) {
-          const differs = lossy(value, cast, conversion);
-          lossChecks.push(
-            ...(yield* guard(
-              loss,
-              `CASE WHEN ${value} IS NOT NULL AND (${predicate}) THEN ${differs} ELSE 0 END`,
-            )),
-          );
+          lossChecks.push(...(yield* guard(loss, lossPredicate(value, cast, conversion))));
         }
         if (failure && "literal" in failure) {
           return `CASE WHEN ${predicate} THEN ${cast} ELSE ${yield* fallbackSql(failure.literal)} END`;
@@ -288,10 +311,7 @@ export const rebuildSteps = (
       );
       const old = yield* sqlString(operation.after.name);
       const fresh = yield* sqlString(operation.temporaryName);
-      statements.push(
-        `UPDATE ${sequence} SET seq = max(seq, coalesce((SELECT seq FROM ${sequence} WHERE name = ${old} COLLATE NOCASE), 0)) WHERE name = ${fresh};`,
-        `INSERT INTO ${sequence} (name, seq) SELECT ${fresh}, seq FROM ${sequence} WHERE name = ${old} COLLATE NOCASE AND NOT EXISTS (SELECT 1 FROM ${sequence} WHERE name = ${fresh});`,
-      );
+      statements.push(...sequenceStatements(sequence, old, fresh).map((item) => `${item};`));
     }
     return {
       checks: [...checks, ...lossChecks],
