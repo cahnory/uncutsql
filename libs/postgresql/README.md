@@ -626,8 +626,15 @@ draft is split into `-- Expand`, a `-- Fill: write the data step here.` slot and
 - `generate` fails when the temporary name already exists or exceeds 63 bytes, or when a change
   needed before the fill depends on one that can only run after it (make two migrations).
 
-The down file is not split. `finalize` does not check the fill of a column that is both renamed and
-retyped: an empty fill loses its values.
+The down file of such a migration is split the same way: what up removed comes back empty, and a
+retype or removed label is reverted with your own fill. Down also restores the column order.
+PostgreSQL only appends columns, so every column from the first misplaced one is added again, with
+its values, identity position and attached objects, without firing triggers. Grants on those columns
+are lost, and a row-level security policy naming one makes down fail without changing anything.
+PostgreSQL never reuses column numbers and stops at 1600 per table; from 1400 the script warns.
+
+`finalize` does not check the fill of a column that is both renamed and retyped: an empty fill loses
+its values.
 
 ### Concurrent indexes
 

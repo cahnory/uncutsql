@@ -1892,12 +1892,38 @@ comments go. Helpers are in `src/migration/phases.ts`.
   trigger casting to the type that the rebuild does not otherwise write again. The dialect has no
   domains or composite types.
 - **Not split yet.** An enum without a removed label answered `migrate` still uses `ADD VALUE`, so
-  finalize refuses a fill that uses the value (`NewEnumValueUsed`). Down is unchanged. The loss
-  check reads enum answers through no column, so an unfilled rebuilt column is reported as
-  `(no answer)`.
+  finalize refuses a fill that uses the value (`NewEnumValueUsed`). The loss check reads enum
+  answers through no column, so an unfilled rebuilt column is reported as `(no answer)`.
 
 Tests: `tests/expand-fill-contract.test.ts`, `tests/native/expand-fill-contract.ts` (cases in
 `tests/fixtures/expand-cases.ts`).
+
+### Down tail re-creation (ADR 0047 Decision 6)
+
+A down (`DatabaseMigration.down`) is laid out in phases when it re-creates something or retypes with
+`migrate`; a re-created enum label rebuilds its type. The fill comment lists `… is re-created empty.`
+before the retyped columns. Instead of `UnsupportedColumnPosition` / `UnsupportedColumnOrder`, every
+column from the first one that appending would misplace is added again, in the parent's order
+(`src/migration/tail.ts`). They go through the retype path (constraints, indexes, foreign keys, views,
+triggers and comments are dropped and created again), with these differences:
+
+- A kept column is renamed back, renamed aside, copied by a stored generation and `DROP EXPRESSION`.
+  Its default is set in contract.
+- A generated column is added with its expression, or with `NULL::type` and `SET EXPRESSION` when it
+  reads a column added after it. A generated column before the tail that reads it is rebound with
+  `SET EXPRESSION`.
+- Contract ends with `SET NOT NULL`, identities, sequence ownership (`OWNED BY NONE`, then the new
+  column), then the old columns, then the type and extension drops they were holding.
+- The old `NOT NULL` is dropped first so the copy gets the default name. An identity cannot drop it,
+  so its constraint is renamed to `__uncutsql_old_<constraint>`.
+- Identity: the old sequence is renamed in expand, and `setval` copies its position (Decision 6 (j)).
+- `ColumnNumberLimit` warns when the table's columns plus those the down adds reach 1400.
+
+Tests: `tests/tail-recreation.test.ts`, `tests/native/expand-fill-contract.ts` (cases in
+`tests/fixtures/tail-cases.ts`).
+
+**Known problem:** `finalize` refuses a `migrate` draft of a table with a primary key or an identity
+column as `Stale migration decisions`, so those downs are covered by the dialect tests only.
 
 ## Roadmap
 

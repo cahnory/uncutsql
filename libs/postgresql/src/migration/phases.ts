@@ -137,6 +137,8 @@ export interface TemporaryNames {
   readonly renames: readonly MigrationOperation[];
   /** The temporary name of each renamed removed table, by `resolvedTableKey` of its old name. */
   readonly tables: ReadonlyMap<string, string>;
+  /** The temporary renames of a tail re-creation, after the renames back to the parent names. */
+  readonly tailRenames: readonly MigrationOperation[];
 }
 
 /**
@@ -152,9 +154,11 @@ export const temporaryNames = ({
   droppedSequences,
   droppedTables,
   droppedViews,
+  identityNames,
   migrated,
   rebuiltTypes,
   retyped,
+  tail,
   taken,
 }: {
   readonly after: DatabaseSchema;
@@ -163,10 +167,18 @@ export const temporaryNames = ({
   readonly droppedSequences: readonly TableIdentity[];
   readonly droppedTables: readonly TableIdentity[];
   readonly droppedViews: readonly TableIdentity[];
+  /** The identity sequences and NOT NULL constraints that a tail re-creation renames. */
+  readonly identityNames: readonly {
+    readonly kind: "constraint" | "sequence";
+    readonly name: string;
+    readonly table: TableIdentity;
+  }[];
   readonly migrated: readonly MigratedSubject[];
   /** The old identities of the rebuilt enum types. */
   readonly rebuiltTypes: readonly TableIdentity[];
   readonly retyped: readonly RetypedColumn[];
+  /** The columns of a tail re-creation, `column` being the name the parent gives them. */
+  readonly tail: readonly RetypedColumn[];
   readonly taken: readonly TakenName[];
 }): TemporaryNames => {
   const diagnostics: MigrationDiagnostic[] = [];
@@ -205,7 +217,12 @@ export const temporaryNames = ({
     temporary("type", identity, identity);
   }
 
-  const columnRenames = retyped.flatMap((item): readonly MigrationOperation[] => {
+  for (const item of identityNames) {
+    const table = identityOf(item.table);
+    temporary(item.kind, { name: item.name, schema: table.schema }, table);
+  }
+
+  const renameAside = (item: RetypedColumn): readonly MigrationOperation[] => {
     if (item.old === item.column) {
       return [];
     }
@@ -223,7 +240,9 @@ export const temporaryNames = ({
         table,
       },
     ];
-  });
+  };
+  const columnRenames = retyped.flatMap(renameAside);
+  const tailRenames = tail.flatMap(renameAside);
 
   const migratedTables = new Set(
     migrated.flatMap((subject) =>
@@ -333,6 +352,7 @@ export const temporaryNames = ({
     held: new Set([...relations.keys(), ...types.keys()]),
     renames,
     tables,
+    tailRenames,
   };
 };
 

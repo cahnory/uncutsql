@@ -252,6 +252,18 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
         const sequence = yield* qualified(operation.sequence);
         return `ALTER SEQUENCE ${sequence} ${yield* encodeSequenceAction(operation.action, sequence)}`;
       }
+      case "CopySequencePosition": {
+        // Qualified outside `public`, as `nextval` defaults are written.
+        const written = ({ name, schema }: TableIdentity) => ({
+          name,
+          ...(schema === undefined || schema === defaultNamespace ? {} : { schema }),
+        });
+        return yield* grammar.sequencePositionCopy.encode({
+          _tag: "SequencePositionCopy",
+          source: written(operation.source),
+          target: written(operation.target),
+        });
+      }
       case "CreateFunction":
         return yield* grammar.createFunction.encode(operation.definition);
       case "DropFunctions": {
@@ -387,6 +399,9 @@ export const encodeMigration = (
         contract ?? body.length,
         0,
         "-- Fill: write the data step here.",
+        ...(plan.phases.recreated ?? []).map(
+          (subject) => `-- ${subject.replace(/[\r\n]+/g, " ")} is re-created empty.`,
+        ),
         ...plan.phases.subjects.map(
           (subject) => `-- ${subject.replace(/[\r\n]+/g, " ")} still holds the old values.`,
         ),

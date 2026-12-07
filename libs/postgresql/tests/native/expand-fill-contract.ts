@@ -10,7 +10,9 @@ import { diffStructures, planDatabaseMigration } from "@uncutsql/core";
 import { dialect } from "../../src/dialect.ts";
 import { enumCases, enumRemoval, expandCases, retype, split } from "../fixtures/expand-cases.ts";
 import type { ExpandCase } from "../fixtures/expand-cases.ts";
-import { modelOf, script, upMigration } from "../workflow.ts";
+import { attachments, reverseRetype, tailCases } from "../fixtures/tail-cases.ts";
+import type { TailCase } from "../fixtures/tail-cases.ts";
+import { downMigration, modelOf, script, upMigration } from "../workflow.ts";
 import { catalogSnapshot } from "./catalog.ts";
 import type { NativeServer } from "./server.ts";
 
@@ -34,7 +36,97 @@ const finalized = ({ after, before, fill, resolutions }: ExpandCase): string => 
   return up;
 };
 
+/** The filled up and down of a case, as `generate` writes them. */
+const pair = (item: TailCase) => {
+  const parent = modelOf(item.before);
+  const target = modelOf(item.after);
+  const up = upMigration(parent, target, item.resolutions);
+  const down = downMigration(up);
+  assert.ok(typeof down !== "string", String(down));
+  const fill = (draft: string, text: string) =>
+    draft.replace("-- Contract", `${text}\n-- Contract`);
+  return {
+    down: fill(Effect.runSync(script(down, target, parent)), item.downFill),
+    up: fill(Effect.runSync(script(up, parent, target)), item.fill),
+  };
+};
+
+const tailTests = (native: Native, server: NativeServer): void => {
+  for (const item of tailCases) {
+    native(`mirrored down restores the parent: ${item.name}`, async () => {
+      const { down, up } = pair(item);
+      const expected = await server.withDatabase(async (client) => {
+        await client.query(item.before);
+        return catalogSnapshot(client);
+      });
+      await server.withDatabase(async (client) => {
+        await client.query(item.before);
+        await client.query(item.seed);
+        await client.query(up);
+        await client.query(down);
+        assert.deepEqual(await catalogSnapshot(client), expected);
+      });
+    });
+  }
+
+  native("mirrored down keeps the tail values and positions without firing a trigger", () =>
+    server.withDatabase(async (client) => {
+      const { down, up } = pair(attachments);
+      const rows = `SELECT id, shout, always_id, default_id, number, code, owner, note, upper_code
+        FROM items ORDER BY id`;
+      await client.query(attachments.before);
+      await client.query(attachments.seed);
+      const before = (await client.query(rows)).rows;
+      await client.query(up);
+      await client.query("DELETE FROM log");
+      await client.query(down);
+      assert.deepEqual((await client.query(rows)).rows, before);
+      assert.deepEqual((await client.query("SELECT * FROM log")).rows, []);
+      // The deleted third row took a value of each sequence: numbering goes on after it.
+      const next = await client.query(`INSERT INTO items (id, code, owner) VALUES (4, 'd', 1)
+        RETURNING always_id, default_id, number,
+          pg_get_serial_sequence('items', 'always_id') AS always_sequence,
+          pg_get_serial_sequence('items', 'default_id') AS default_sequence,
+          pg_get_serial_sequence('items', 'number') AS number_sequence`);
+      assert.deepEqual(next.rows, [
+        {
+          always_id: 25,
+          always_sequence: "public.items_always_id_seq",
+          default_id: "4",
+          default_sequence: "public.items_default_id_seq",
+          number: 4,
+          number_sequence: "public.items_number_seq",
+        },
+      ]);
+      const order = await client.query(`SELECT attname FROM pg_attribute
+        WHERE attrelid = 'items'::regclass AND attnum > 0 AND NOT attisdropped ORDER BY attnum`);
+      assert.deepEqual(
+        order.rows.map((row: { attname: string }) => row.attname),
+        modelOf(attachments.before)
+          .tables.find((table) => table.name === "items")!
+          .columns.map((column) => column.name),
+      );
+    }),
+  );
+
+  native("mirrored down keeps the values of a retype in the middle", () =>
+    server.withDatabase(async (client) => {
+      const { down, up } = pair(reverseRetype);
+      await client.query(reverseRetype.before);
+      await client.query(reverseRetype.seed);
+      await client.query(up);
+      await client.query(down);
+      assert.deepEqual((await client.query("SELECT * FROM orders ORDER BY id")).rows, [
+        { id: 1, note: "a", total: "10" },
+        { id: 2, note: "b", total: "20" },
+      ]);
+    }),
+  );
+};
+
 export const expandFillContractTests = (native: Native, server: NativeServer): void => {
+  tailTests(native, server);
+
   for (const item of [...expandCases, ...enumCases]) {
     native(`expand, fill, contract: ${item.name}`, async () => {
       const up = finalized(item);

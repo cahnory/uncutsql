@@ -18,8 +18,8 @@ import { fileURLToPath } from "node:url";
 
 import { Effect } from "effect";
 
-import type { DatabaseSchema } from "@uncutsql/core";
-import { hashMigrationPair } from "@uncutsql/core";
+import type { ClassifyFlowsInput, DatabaseSchema } from "@uncutsql/core";
+import { classifyFlows, hashMigrationPair } from "@uncutsql/core";
 
 import { verifyGenerated } from "../src/apply.ts";
 import { discardDraft, finalizeDraft } from "../src/draft.ts";
@@ -510,6 +510,7 @@ for (const item of [
     answered: "answered migrate",
     before: "CREATE TABLE t (id integer, total numeric NOT NULL);",
     column: "total",
+    downFill: "UPDATE public.t SET total = __uncutsql_old_total;",
     fill: "UPDATE public.t SET total = floor(__uncutsql_old_total)::integer;",
     name: "retype",
     subject: "public.t.total (type change, migrate)",
@@ -520,6 +521,8 @@ for (const item of [
     answered: "no answer",
     before: `${mood("'ok', 'sad'")} CREATE TABLE t (id integer, state mood NOT NULL);`,
     column: "state",
+    downFill:
+      "UPDATE public.t SET state = (CASE __uncutsql_old_state::text WHEN 'meh' THEN 'sad' ELSE __uncutsql_old_state::text END)::public.mood;",
     fill: "UPDATE public.t SET state = (CASE __uncutsql_old_state::text WHEN 'sad' THEN 'meh' ELSE __uncutsql_old_state::text END)::public.mood;",
     name: "enum rebuild",
     subject: 'enum public.mood value "sad" (removed, migrate)',
@@ -544,16 +547,14 @@ for (const item of [
         );
 
         fill(item.fill);
-        // The mirrored down of a retype has its own fill (ADR 0047 Decision 6).
-        if (item.name === "retype") {
-          write(
-            "migrations/draft.down.sql",
-            read("migrations/draft.down.sql").replace(
-              /^-- Contract$/m,
-              "UPDATE public.t SET total = __uncutsql_old_total;\n-- Contract",
-            ),
-          );
-        }
+        // The mirrored down has its own fill (ADR 0047 Decision 6).
+        write(
+          "migrations/draft.down.sql",
+          read("migrations/draft.down.sql").replace(
+            /^-- Contract$/m,
+            () => `${item.downFill}\n-- Contract`,
+          ),
+        );
         // The fill overwrites every row of the new column, which finalize asks about (ADR 0046).
         succeed("finalize", "--write-decisions");
         write(
@@ -569,6 +570,57 @@ for (const item of [
     );
   });
 }
+
+// ADR 0047 Decision 6: the down restores the parent's order by tail re-creation.
+test("postgresql: finalize accepts a filled mirrored down whose copies are plumbing", async () => {
+  const table = (columns: string) => `CREATE TABLE t (${columns});`;
+  const before = table("id integer, total numeric NOT NULL, note text");
+  const after = table("id integer, note text, total integer NOT NULL");
+  const { dialect } = (await loaders.postgresql()) as { dialect: any };
+  const model = (sql: string) =>
+    Effect.runSync(
+      Effect.flatMap(dialect.parse(sql), dialect.toDatabaseSchema) as Effect.Effect<DatabaseSchema>,
+    );
+  withMigrateDraft(before, after, ({ draft, fill, read, succeed, write }) => {
+    const down = read("migrations/draft.down.sql");
+    assert.match(down, /ADD COLUMN note TEXT GENERATED ALWAYS AS \(__uncutsql_old_note\) STORED;/);
+    /** The statements of down that `generate` would not call plumbing. */
+    const authored = (sql: string) => {
+      const documents = [before, draft, sql].map((text) => Effect.runSync(dialect.parse(text)));
+      const flows = Effect.runSync(
+        dialect.toDataFlow(dialect.combineSchemas(documents)) as Effect.Effect<
+          ClassifyFlowsInput["flows"]
+        >,
+      );
+      return classifyFlows({
+        after: model(before),
+        before: model(after),
+        decisions: [],
+        flows: flows.filter((flow) => flow.document === 2),
+        typeChange: dialect.typeChange,
+      }).filter((item) => item.class === "authored").length;
+    };
+    assert.equal(authored(down), 0);
+    const filled = down.replace(
+      /^-- Contract$/m,
+      "UPDATE public.t SET total = __uncutsql_old_total;\n-- Contract",
+    );
+    assert.equal(authored(filled), 1);
+
+    fill("UPDATE public.t SET total = floor(__uncutsql_old_total)::integer;");
+    write("migrations/draft.down.sql", filled);
+    succeed("finalize", "--write-decisions");
+    write(
+      "migrations/draft.decisions.json",
+      read("migrations/draft.decisions.json").replaceAll(
+        '{"action":"pending"}',
+        '{"action":"accept"}',
+      ),
+    );
+    succeed("finalize");
+    assert.match(read("migrations/000002.down.sql"), /DROP COLUMN __uncutsql_old_note;/);
+  });
+});
 
 test("postgresql: finalize refuses a backfill of a label that ADD VALUE adds", () => {
   withMigrateDraft(
