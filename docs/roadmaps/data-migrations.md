@@ -258,15 +258,9 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] Expand with `RENAME COLUMN` and relaxed `ADD COLUMN`; contract as the single rebuild, whose copy carries filled columns and leaves temporary ones out ([ADR 0047 Decision 4](../adr/0047-migrate-answer-and-expand-fill-contract.md#decision-4--dialects)). Done (DMG-11-1-b to DMG-11-1-d-b).
 - [x] Mirror down. Done (DMG-11-2, [notes](../../libs/sqlite/DEVELOPMENT.md#draft-layout-adr-0047)). Review fix DMG-11-3: a migrated non-STRICT type change mirrors back too; the migrate answer skips the ADR 0042 support check.
 
-RENAME COLUMN in the SQLite grammar: done (DMG-11-1-b). Up file layout: done (DMG-11-1-c, [notes](../../libs/sqlite/DEVELOPMENT.md#draft-layout-adr-0047)).
-
-Native tests: full generate/finalize/apply workflow on bundled SQLite (libs/cli/tests/expand-fill-contract.test.ts); libSQL is experimental and refuses migrate at generate (ADR 0047 Generate), so its native tests lower with migrate decisions through the libSQL dialect and run the filled script on the pinned engine (libs/libsql/tests/native/expand-fill-contract.test.ts).
-
-The tests needing the interim structural loss check now run (DMG-09-7).
+`RENAME COLUMN` parses in SQLite schema files and migrations alike (DMG-11-1-b-a); up file layout done (DMG-11-1-c). Native tests: bundled SQLite in libs/cli/tests/expand-fill-contract.test.ts; libSQL (refuses migrate at generate) lowers through its dialect in libs/libsql/tests/native/expand-fill-contract.test.ts.
 
 **Decisions:** recorded 2026-12-07 in ADR 0047 Decision 4 (SQLite `RENAME COLUMN` in the migration grammar, kept renames in expand, relaxed new tables rebuilt once, generate errors). Mirror down decided 2026-12-07 (ADR 0047 Decision 6, ADR 0004, ADR 0048 Decision 2) (DMG-10-8).
-
-Decision (DMG-11-1-b-a): RENAME COLUMN parses in SQLite schema files and migrations alike (ADR 0047 Decision 4, SQLite item 1).
 
 **Acceptance:** `pnpm verify` passes. Native tests on bundled SQLite and libSQL: a split, a `NOT NULL` fill, an authored type conversion in STRICT and non-STRICT tables, exactly one rebuild per table.
 
