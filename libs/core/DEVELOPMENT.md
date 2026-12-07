@@ -577,12 +577,37 @@ starting schema's column keys.
 - A statement's reads see the contents from before it. An unknown read is `Opaque` with no reads.
 - A change of a column's content applies to the added rows too, from each row's own assignments.
 - A single-source, non-`Opaque` insert into an empty table is a copy: it takes the source's
-  `origin`, rows and added rows. Any other insert goes to `added`.
+  `origin`, rows and added rows, and each column takes the writers of the source columns it reads.
+  Any other insert goes to `added`.
 - Not modeled (other updates, side writes, writes with no target, `Opaque` steps, upserts on a table
   with rows) gives `Opaque` contents or rows.
 - `valueReads(value)` is `columnsRead` without `Case` conditions.
 
 Tests: `tests/net-flow.test.ts`.
+
+### Checks on the net flow
+
+`checkDataFlows({ schema, after, answers, before, flows, typeChange })` (`src/data-checks.ts`,
+[ADR 0048](../../docs/adr/0048-data-flow-model.md#decision-7--the-checks-it-enables) Decisions 5
+and 7) checks one file and returns `refusals` (`DiffDiagnostic`, in statement order) and `risks`
+(`{ document?, statement, text }`). `statementQuestions` takes the risks and puts them in the
+statement's question. `invertRenameDecisions` gives the rename answers a down is checked with.
+
+- Correspondence: a column of `after` with a source in `schema` (through the renames) must hold it,
+  or its expected conversion. Not checked: a type change answered `migrate`, an enum column with a
+  label removal answered `migrate`, and generated columns. A column's type names an enum as
+  `{ kind: "enum", name, schema }`.
+- A divergence is a risk on each authored data flow among the column's writers; with none, and for an
+  authored `ColumnConverted` not answered `migrate`, it is refused.
+- Carried: removed data, `migrate` columns and unanswered lossy conversions must be read by an
+  assignment before the destructive step and still be on the value side of a surviving column or
+  added row. A converted column does not carry itself.
+- Row loss: a risk on an authored insert from a source whose rows are not `Total`.
+- A kept table refilled by an insert that is not a copy (several sources, `Opaque` rows) is refused:
+  the net flow gives its columns no data writer.
+- Codes: `UncarriedTable`, `UncarriedColumn`, `UncarriedConversion`, `UnexpectedContent`,
+  `UnmodeledStructure`, `StructuralLossUnchecked` (a `migrate` answer without flows). Tests:
+  `tests/data-checks.test.ts`.
 
 ### Interim structural loss check
 

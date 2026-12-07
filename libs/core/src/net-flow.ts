@@ -183,6 +183,12 @@ const written = (writers: readonly Location[], location: Location): readonly Loc
     : [...writers, location];
 };
 
+/** Each location once, in file order. */
+const inOrder = (writers: readonly Location[]): readonly Location[] =>
+  writers
+    .toSorted((a, b) => (a.document ?? 0) - (b.document ?? 0) || a.statement - b.statement)
+    .reduce(written, []);
+
 /** Gives `column` the value of `value`, in the carried rows and in each added row. */
 const assign = (
   state: TableState,
@@ -385,10 +391,18 @@ const applyInsert = (
         values: values(read),
       };
     });
-    for (const [column, content] of values(carriedRead(before))) {
+    const contents = values(carriedRead(before));
+    for (const { column, value } of assignments) {
       const found = state.columns.get(column);
       if (found) {
-        state.columns.set(column, { content, writers: written(found.writers, location) });
+        // What changed the values the copy reads changed this column's content too.
+        const read = columnsRead(value).flatMap(
+          (ref) => before.get(tableKey(ref.table))?.columns.get(ref.column)?.writers ?? [],
+        );
+        state.columns.set(column, {
+          content: contents.get(column)!,
+          writers: written(inOrder([...found.writers, ...read]), location),
+        });
       }
     }
     return;

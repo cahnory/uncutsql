@@ -58,6 +58,8 @@ export interface StatementQuestionInput {
   readonly file: StatementFile;
   /** The `rename` answers (and any others) of the file's decisions line. */
   readonly renames?: readonly StatementRenameAnswer[];
+  /** What `checkDataFlows` found risky, matched to a use by its statement. */
+  readonly risks?: readonly { readonly statement: number; readonly text: string }[];
   /** The schema before the file: the parent for `up`, the post-up schema for `down`. */
   readonly schema: DatabaseSchema;
   /** The file's data statements, in order. */
@@ -84,8 +86,14 @@ const list = (items: readonly string[]) => items.map((item) => `\`${item}\``).jo
  * the risky ones become questions, in file order.
  */
 export function statementQuestions(input: StatementQuestionInput): StatementDecision[] {
-  const { file, renames = [], schema, uses } = input;
+  const { file, renames = [], risks = [], schema, uses } = input;
   const keys = dataStatementKeys(uses);
+  const unmatched = risks.find((risk) => !uses.some((use) => use.statement === risk.statement));
+  if (unmatched) {
+    throw new Error(
+      `A risk names statement ${unmatched.statement + 1} of draft.${file}.sql, which is not one of its data statements`,
+    );
+  }
   const tableRenames = new Map<string, TableIdentity>();
   for (const answer of renames) {
     if (answer.column === undefined && answer.resolution.action === "rename") {
@@ -149,6 +157,11 @@ export function statementQuestions(input: StatementQuestionInput): StatementDeci
       }
     }
     const key = keys[index]!;
+    const found = risks.filter((risk) => risk.statement === use.statement);
+    if (found.length) {
+      const texts = [...new Set(found.map((risk) => risk.text))].join("; ");
+      question = question === undefined ? `${head} ${texts}` : `${question}; it also ${texts}`;
+    }
     if (question !== undefined) {
       result.push({ file, key, question });
     }

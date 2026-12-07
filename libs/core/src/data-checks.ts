@@ -1,0 +1,691 @@
+/**
+ * The checks on a file's net flow (ADR 0048 Decision 7): removed data is carried, kept columns hold
+ * their expected source (Decision 5) and authored copies keep the rows. Reads only data flows,
+ * never SQL text. The answer helpers are shared with the interim check (`structural-loss.ts`).
+ */
+import {
+  classifyFlows,
+  columnsRead,
+  findColumn,
+  findTable,
+  flowDiagnostic,
+  generatedColumns,
+  isExpected,
+  sameTable,
+  sourceColumn,
+  sourceTable,
+  traceBack,
+  valueReads,
+} from "./data-flow.ts";
+import type {
+  ClassifyFlowsInput,
+  ColumnRef,
+  DataFlow,
+  StatementFlow,
+  StructureStep,
+} from "./data-flow.ts";
+import type { MigrationDecision } from "./decisions.ts";
+import type { TypeChange, TypeChangeSupport } from "./dialect.ts";
+import type { DiffDiagnostic } from "./diff.ts";
+import { tableKey } from "./model.ts";
+import type {
+  DatabaseColumn,
+  DatabaseSchema,
+  DatabaseTable,
+  SchemaValue,
+  TableIdentity,
+} from "./model.ts";
+import { composeFlows } from "./net-flow.ts";
+import { isRecord } from "./values.ts";
+
+/** An entry of a decisions line: the resolved decisions of up, or what a down's line holds. */
+export interface LossAnswer {
+  readonly column?: string;
+  readonly resolution: {
+    readonly action?: string;
+    readonly fallback?: unknown;
+    readonly target?: string;
+  };
+  readonly table: TableIdentity;
+}
+
+/** An enum entry of a decisions line; a removed label when `value` is set. */
+export interface EnumAnswer {
+  readonly enum: TableIdentity;
+  readonly resolution: { readonly action?: string; readonly target?: string };
+  readonly value?: string;
+}
+
+export interface DataChecksInput {
+  /** The schema the file ends with. */
+  readonly after: DatabaseSchema;
+  readonly answers: readonly (EnumAnswer | LossAnswer | MigrationDecision)[];
+  /** The flows of the files before this one, in order: they say which columns are generated. */
+  readonly before?: readonly StatementFlow[];
+  /** The flows of one file, in order; undefined when the dialect derives none. */
+  readonly flows: readonly StatementFlow[] | undefined;
+  /** The schema the file starts from. */
+  readonly schema: DatabaseSchema;
+  /** The dialect's; without it no conversion is expected. */
+  readonly typeChange?: TypeChangeSupport | undefined;
+}
+
+/** Something an authored data statement does that the user has to accept. */
+export interface StatementRisk {
+  readonly document?: number;
+  readonly statement: number;
+  readonly text: string;
+}
+
+export interface DataChecks {
+  /** In statement order. */
+  readonly refusals: readonly DiffDiagnostic[];
+  readonly risks: readonly StatementRisk[];
+}
+
+export const label = (table: TableIdentity, column?: string) =>
+  [table.catalog, table.schema, table.name, column].filter((part) => part !== undefined).join(".");
+
+export const columnKey = (table: DatabaseTable, column: DatabaseColumn) =>
+  JSON.stringify([tableKey(table.identity), column.key]);
+
+const namesColumn = (answer: LossAnswer, column: DatabaseColumn) =>
+  answer.column === column.key || answer.column === column.name;
+
+/** The answers about a starting table (no `column`) or one of its columns. */
+export const answersFor = (
+  answers: readonly LossAnswer[],
+  table: DatabaseTable,
+  column?: DatabaseColumn,
+) => {
+  // A column question of a renamed table names it by either identity.
+  const renamed = answers.flatMap((answer) =>
+    answer.column === undefined &&
+    answer.resolution.action === "rename" &&
+    sameTable(answer.table, table.identity)
+      ? [{ ...answer.table, name: answer.resolution.target! }]
+      : [],
+  );
+  return answers.filter(
+    (answer) =>
+      (column ? namesColumn(answer, column) : answer.column === undefined) &&
+      [table.identity, ...renamed].some((identity) => sameTable(answer.table, identity)),
+  );
+};
+
+/** Accept loss, guard and rename. A down's line is not validated, so anything else is no answer. */
+const acceptedActions: ReadonlySet<string> = new Set([
+  "accept_failure",
+  "accept_loss",
+  "drop",
+  "drop_if_empty",
+  "guard",
+  "rename",
+]);
+
+export const accepts = ({ resolution }: LossAnswer) =>
+  resolution.action === undefined
+    ? resolution.fallback !== undefined
+    : acceptedActions.has(resolution.action);
+
+const isMigrate = (answer: { readonly resolution: { readonly action?: string } }) =>
+  answer.resolution.action === "migrate";
+
+export const answerText = (answers: readonly LossAnswer[]) =>
+  answers.some(isMigrate) ? "answered migrate" : "no answer";
+
+/** The table and column answers; enum entries name no table. */
+export const tableAnswers = (answers: DataChecksInput["answers"]) =>
+  answers.filter((answer): answer is LossAnswer => "table" in answer);
+
+export const uncheckedMigrations = (answers: DataChecksInput["answers"]) =>
+  answers.filter(isMigrate).map((answer): DiffDiagnostic => {
+    const table = "enum" in answer ? answer.enum : answer.table;
+    const column = "enum" in answer ? undefined : answer.column;
+    const subject =
+      "enum" in answer ? `${label(table)} value '${answer.value}'` : label(table, column);
+    return {
+      code: "StructuralLossUnchecked",
+      ...(column === undefined ? {} : { column }),
+      message: `${subject} is answered migrate, but this dialect cannot check that its data is carried`,
+      side: "after",
+      table,
+    };
+  });
+
+/** What names refer to after the steps in `earlier`, which the caller grows while it walks. */
+export const startingNames = (
+  schema: DatabaseSchema,
+  before: readonly StatementFlow[],
+  earlier: readonly StructureStep[],
+) => {
+  /** The starting column a name refers to now; undefined for one the file created. */
+  const startingColumn = (ref: ColumnRef) => {
+    const traced = traceBack(earlier, ref);
+    if ("content" in traced) {
+      return undefined;
+    }
+    const table = findTable(schema, traced.table);
+    const column = table && findColumn(table, traced.column);
+    return column && { column, table };
+  };
+  const startingTable = (identity: TableIdentity) => {
+    // No column has an empty name, so only the table steps apply.
+    const traced = traceBack(earlier, { column: "", table: identity });
+    return "content" in traced ? undefined : findTable(schema, traced.table);
+  };
+  /** The generated columns of a table at this point, by their current names. */
+  const generatedOf = (table: TableIdentity) => [
+    ...(generatedColumns([...before, { _tag: "StructureFlow", statement: 0, steps: earlier }])
+      .get(tableKey(table))
+      ?.keys() ?? []),
+  ];
+  return { generatedOf, startingColumn, startingTable };
+};
+
+/** A conversion after which the column still holds its own values. */
+export const keepsValues = (step: Extract<StructureStep, { _tag: "ColumnConverted" }>) =>
+  step.classification === "lossless" ||
+  // Only the collation changes.
+  (step.value._tag === "Column" && step.value.column === step.column);
+
+/**
+ * The decisions a generated down is classified with: up's table and column renames, inverted. Type
+ * changes are not carried, and classification reads no enum decision.
+ */
+export const invertRenameDecisions = (
+  decisions: readonly MigrationDecision[],
+): readonly MigrationDecision[] =>
+  decisions.flatMap((decision) => {
+    if ("enum" in decision || "kind" in decision || decision.resolution.action !== "rename") {
+      return [];
+    }
+    const { column, resolution, table } = decision;
+    return [
+      column === undefined
+        ? {
+            ...decision,
+            resolution: { action: "rename" as const, target: table.name },
+            table: { ...table, name: resolution.target },
+          }
+        : {
+            ...decision,
+            column: resolution.target,
+            resolution: { action: "rename" as const, target: column },
+          },
+    ];
+  });
+
+/**
+ * The answers as `classifyFlows` reads them: a column answer other than a rename is a type-change
+ * one. A removed column has no conversion, so marking its answer the same way changes nothing.
+ */
+const classifiable = (answers: readonly LossAnswer[]) =>
+  answers.map(({ column, resolution, table }) => ({
+    ...(column === undefined ? {} : { column }),
+    ...(column === undefined || resolution.action === "rename" ? {} : { kind: "type_change_loss" }),
+    // A down's line is not validated.
+    resolution:
+      "fallback" in resolution && !isRecord(resolution.fallback)
+        ? { action: resolution.action }
+        : resolution,
+    table,
+  })) as unknown as readonly MigrationDecision[];
+
+/** A column of `after` and the starting column it comes from. */
+interface Successor {
+  readonly change: TypeChange;
+  /** Whether the net content must be the expected source (ADR 0048 Decision 5). */
+  readonly expected: boolean;
+}
+
+const successors = (
+  input: DataChecksInput,
+  classification: ClassifyFlowsInput,
+  answers: readonly LossAnswer[],
+): readonly Successor[] => {
+  const rebuilt = new Set(
+    input.answers.flatMap((answer) =>
+      "enum" in answer && answer.value !== undefined && isMigrate(answer)
+        ? [tableKey(answer.enum)]
+        : [],
+    ),
+  );
+  /** A model type that refers to an enum, or to an array of one, names it. */
+  const isRebuilt = (type: SchemaValue) => {
+    if (!isRecord(type) || type["kind"] !== "enum") {
+      return false;
+    }
+    return rebuilt.has(tableKey(type as unknown as TableIdentity));
+  };
+  const generatedBefore = generatedColumns(input.before ?? []);
+  const generatedAfter = generatedColumns([...(input.before ?? []), ...(input.flows ?? [])]);
+  const isGenerated = (
+    generated: ReturnType<typeof generatedColumns>,
+    table: DatabaseTable,
+    column: DatabaseColumn,
+  ) => {
+    const columns = generated.get(tableKey(table.identity));
+    return columns?.has(column.key) === true || columns?.has(column.name) === true;
+  };
+  return input.after.tables.flatMap((target) => {
+    const source = sourceTable(classification, target);
+    if (!source) {
+      return [];
+    }
+    return target.columns.flatMap((column): Successor[] => {
+      const previous = sourceColumn(classification, source, target, column);
+      if (!previous) {
+        return [];
+      }
+      return [
+        {
+          change: {
+            after: { column, schema: input.after, table: target },
+            before: { column: previous, schema: input.schema, table: source },
+          },
+          expected:
+            !isGenerated(generatedAfter, target, column) &&
+            !isGenerated(generatedBefore, source, previous) &&
+            !isRebuilt(previous.dataType) &&
+            !answersFor(answers, source, previous).some(isMigrate),
+        },
+      ];
+    });
+  });
+};
+
+const location = ({ document, statement }: { document?: number; statement: number }) =>
+  JSON.stringify([document ?? null, statement]);
+
+/** A starting column read on the value side of what the file leaves in `into`. */
+interface Carrier {
+  readonly into: ColumnRef;
+  readonly read: ColumnRef;
+}
+
+const carriersOf = (
+  net: ReturnType<typeof composeFlows>,
+  generated: ReturnType<typeof generatedColumns>,
+): readonly Carrier[] =>
+  net.flatMap(({ added, columns, table }) =>
+    [
+      ...columns.map(({ column, content }) => ({ column, value: content })),
+      ...added.flatMap((row) => row.assignments),
+    ].flatMap(({ column, value }) =>
+      generated.get(tableKey(table))?.has(column)
+        ? []
+        : valueReads(value).map((read) => ({ into: { column, table }, read })),
+    ),
+  );
+
+const isColumnOf = (ref: ColumnRef, table: DatabaseTable, column: DatabaseColumn) =>
+  sameTable(ref.table, table.identity) && (ref.column === column.key || ref.column === column.name);
+
+/** The refusals of destroyed data that nothing carries, and of unmodeled structure. */
+const carriedRefusals = (
+  input: DataChecksInput,
+  flows: readonly StatementFlow[],
+  answers: readonly LossAnswer[],
+  columns: readonly Successor[],
+): readonly DiffDiagnostic[] => {
+  const carriers = carriersOf(
+    composeFlows({ flows, schema: input.schema }),
+    generatedColumns([...(input.before ?? []), ...flows]),
+  );
+  const findings: DiffDiagnostic[] = [];
+  /** Starting columns an assignment has read so far: a later read comes too late. */
+  const read = new Set<string>();
+  const dropGuarded = new Set<string>();
+  const typeGuarded = new Set<string>();
+  const dropped = new Set<string>();
+  const earlier: StructureStep[] = [];
+  const { generatedOf, startingColumn, startingTable } = startingNames(
+    input.schema,
+    input.before ?? [],
+    earlier,
+  );
+
+  const successorsOf = (table: DatabaseTable, column: DatabaseColumn) =>
+    columns.filter(
+      ({ change }) => change.before.table === table && change.before.column === column,
+    );
+  const carried = (
+    table: DatabaseTable,
+    column: DatabaseColumn,
+    excluded: readonly Successor[] = [],
+  ) =>
+    read.has(columnKey(table, column)) &&
+    carriers.some(
+      (carrier) =>
+        isColumnOf(carrier.read, table, column) &&
+        !excluded.some(({ change: { after } }) =>
+          isColumnOf(carrier.into, after.table, after.column),
+        ),
+    );
+  /** Whether dropping the starting column needs nothing more. */
+  const dropPasses = (table: DatabaseTable, column: DatabaseColumn) => {
+    const survivors = successorsOf(table, column);
+    return (
+      // The correspondence checks what the surviving column holds.
+      survivors.some((successor) => successor.expected) ||
+      dropGuarded.has(tableKey(table.identity)) ||
+      dropGuarded.has(columnKey(table, column)) ||
+      answersFor(answers, table, column).some(
+        (answer) =>
+          accepts(answer) && !(survivors.length > 0 && answer.resolution.action === "rename"),
+      ) ||
+      carried(table, column)
+    );
+  };
+  const guard = ({ guard }: DataFlow) => {
+    if (!guard || guard.kind === "integrity") {
+      return;
+    }
+    const guarded = guard.kind === "drop" ? dropGuarded : typeGuarded;
+    if (guard.column === undefined) {
+      const table = startingTable(guard.table);
+      if (table) {
+        guarded.add(tableKey(table.identity));
+      }
+      return;
+    }
+    const found = startingColumn({ column: guard.column, table: guard.table });
+    if (found) {
+      guarded.add(columnKey(found.table, found.column));
+    }
+  };
+
+  for (const flow of flows) {
+    if (flow._tag === "DataFlow") {
+      if (flow.guard) {
+        guard(flow);
+        continue;
+      }
+      for (const { value } of flow.assignments) {
+        for (const ref of columnsRead(value)) {
+          const found = startingColumn(ref);
+          if (found) {
+            read.add(columnKey(found.table, found.column));
+          }
+        }
+      }
+      continue;
+    }
+    for (const step of flow.steps) {
+      const refuse = (
+        code: string,
+        message: string,
+        subject?: { column?: string; table: TableIdentity },
+      ) => findings.push(flowDiagnostic(flow, { code, message, ...subject }));
+      switch (step._tag) {
+        case "Opaque": {
+          refuse(
+            "UnmodeledStructure",
+            "changes the structure in a way whose effect on data is not modeled",
+          );
+          break;
+        }
+        case "TableDropped": {
+          const table = startingTable(step.table);
+          if (
+            !table ||
+            answersFor(answers, table).some(
+              (answer) => accepts(answer) && answer.resolution.action !== "rename",
+            )
+          ) {
+            break;
+          }
+          const computed = new Set(
+            generatedOf(step.table).map(
+              (column) => startingColumn({ column, table: step.table })?.column,
+            ),
+          );
+          const lost = table.columns.find(
+            (column) =>
+              !dropped.has(columnKey(table, column)) &&
+              !computed.has(column) &&
+              !dropPasses(table, column),
+          );
+          if (lost) {
+            const name = label(table.identity);
+            refuse(
+              "UncarriedTable",
+              `drops table ${name} (${answerText(answersFor(answers, table))}), but no surviving column's content reads ${name}.${lost.name}: write the fill, or answer drop`,
+              { table: table.identity },
+            );
+          }
+          break;
+        }
+        case "ColumnDropped":
+        case "ColumnConverted": {
+          const found = startingColumn(step);
+          if (!found) {
+            break;
+          }
+          const { column, table } = found;
+          const converted = step._tag === "ColumnConverted";
+          let passes: boolean;
+          if (converted) {
+            passes =
+              keepsValues(step) ||
+              typeGuarded.has(tableKey(table.identity)) ||
+              typeGuarded.has(columnKey(table, column)) ||
+              answersFor(answers, table, column).some(accepts) ||
+              // Its own converted content does not count.
+              carried(table, column, successorsOf(table, column));
+          } else {
+            dropped.add(columnKey(table, column));
+            passes = dropPasses(table, column);
+          }
+          if (!passes && !generatedOf(step.table).includes(step.column)) {
+            refuse(
+              converted ? "UncarriedConversion" : "UncarriedColumn",
+              `${converted ? "converts" : "drops"} ${label(table.identity, column.name)} (${answerText(answersFor(answers, table, column))}), but no surviving column's content reads it: write the fill, or answer ${converted ? "the type change another way" : "drop"}`,
+              { column: column.name, table: table.identity },
+            );
+          }
+          break;
+        }
+        default: {
+          break;
+        }
+      }
+      earlier.push(step);
+    }
+  }
+  return findings;
+};
+
+const unexpected = (
+  at: { readonly document?: number; readonly statement?: number } | undefined,
+  { after, before }: TypeChange,
+  source: string,
+): DiffDiagnostic => ({
+  code: "UnexpectedContent",
+  column: after.column.name,
+  ...(at?.document === undefined ? {} : { document: at.document }),
+  message: `changes ${label(after.table.identity, after.column.name)}, which the schema change keeps as ${source}: write the change as a data statement, or answer the type change of ${label(before.table.identity, before.column.name)} migrate`,
+  side: "after",
+  ...(at?.statement === undefined ? {} : { statement: at.statement }),
+  table: after.table.identity,
+});
+
+/** The expected source of a surviving column, as messages name it. */
+const expectedSource = (change: TypeChange, typeChange: TypeChangeSupport | undefined) => {
+  const source = `\`${label(change.before.table.identity, change.before.column.name)}\``;
+  if (typeChange?.classify(change) === undefined) {
+    return source;
+  }
+  const types = typeChange.displayTypes(change);
+  return `${source} converted from ${types.source} to ${types.target}`;
+};
+
+/** The kept columns whose content is not their expected source, and the authored conversions. */
+const correspondence = (
+  input: DataChecksInput,
+  classification: ClassifyFlowsInput,
+  columns: readonly Successor[],
+  authored: ReadonlySet<string>,
+  unmodeled: ReadonlySet<string>,
+): DataChecks => {
+  const refusals: DiffDiagnostic[] = [];
+  const risks: StatementRisk[] = [];
+  const { flows } = classification;
+  /** Starting columns already refused at the conversion that changes them. */
+  const refused = new Set<string>();
+  const classes = classifyFlows(classification).values();
+  const earlier: StructureStep[] = [];
+  const { startingColumn } = startingNames(input.schema, input.before ?? [], earlier);
+  for (const flow of flows) {
+    // `classifyFlows` lists one entry per data flow and per conversion, in this order.
+    if (flow._tag === "DataFlow") {
+      classes.next();
+      continue;
+    }
+    for (const step of flow.steps) {
+      if (step._tag === "ColumnConverted" && classes.next().value!.class === "authored") {
+        const found = startingColumn(step);
+        const successor = columns.find(
+          ({ change }) =>
+            change.before.table === found?.table && change.before.column === found?.column,
+        );
+        const migrated =
+          found &&
+          answersFor(tableAnswers(input.answers), found.table, found.column).some(isMigrate);
+        if (!migrated) {
+          if (found) {
+            refused.add(columnKey(found.table, found.column));
+          }
+          refusals.push(
+            successor
+              ? unexpected(
+                  flow,
+                  successor.change,
+                  expectedSource(successor.change, input.typeChange),
+                )
+              : flowDiagnostic(flow, {
+                  code: "UnexpectedContent",
+                  column: step.column,
+                  message: `converts ${label(step.table, step.column)} in a way the schema change does not expect: write the change as a data statement, or answer the type change migrate`,
+                  table: step.table,
+                }),
+          );
+        }
+      }
+      earlier.push(step);
+    }
+  }
+
+  const dataFlows = new Set(
+    flows.flatMap((flow) => (flow._tag === "DataFlow" ? [location(flow)] : [])),
+  );
+  const net = composeFlows({ flows, schema: input.schema });
+  for (const { change, expected } of columns) {
+    const { after, before } = change;
+    const content = expected
+      ? net
+          .find((table) => sameTable(table.table, after.table.identity))
+          ?.columns.find(
+            ({ column }) => column === after.column.key || column === after.column.name,
+          )
+      : undefined;
+    if (
+      !content ||
+      isExpected(classification, change, content.content, {
+        column: before.column.key,
+        table: before.table.identity,
+      })
+    ) {
+      continue;
+    }
+    const source = expectedSource(change, input.typeChange);
+    const writers = content.writers.filter(
+      (writer) => dataFlows.has(location(writer)) && authored.has(location(writer)),
+    );
+    for (const writer of writers) {
+      risks.push({
+        ...writer,
+        text: `changes \`${label(after.table.identity, after.column.name)}\`, which the schema change keeps as ${source}`,
+      });
+    }
+    if (
+      writers.length === 0 &&
+      !refused.has(columnKey(before.table, before.column)) &&
+      !content.writers.some((writer) => unmodeled.has(location(writer)))
+    ) {
+      refusals.push(unexpected(content.writers.at(-1), change, source));
+    }
+  }
+  return { refusals, risks };
+};
+
+const rowRisk = ({ rows: { shape, sources }, write }: DataFlow): string | undefined => {
+  if (write !== "insert" || sources.length === 0) {
+    return undefined;
+  }
+  const source = sources.map((table) => `\`${label(table)}\``).join(", ");
+  switch (shape._tag) {
+    case "Filtered": {
+      return `copies only the rows of ${source} matching its condition`;
+    }
+    case "MayMultiply": {
+      return `may copy a row of ${source} more than once`;
+    }
+    case "Opaque": {
+      return `copies an unmodeled selection of the rows of ${source}`;
+    }
+    case "Total": {
+      return undefined;
+    }
+  }
+};
+
+const byStatement = (a: { statement?: number }, b: { statement?: number }) =>
+  (a.statement ?? Number.MAX_SAFE_INTEGER) - (b.statement ?? Number.MAX_SAFE_INTEGER);
+
+/** The checks of one file. */
+export const checkDataFlows = (input: DataChecksInput): DataChecks => {
+  const { flows } = input;
+  if (!flows) {
+    return { refusals: uncheckedMigrations(input.answers), risks: [] };
+  }
+  const answers = tableAnswers(input.answers);
+  const classification: ClassifyFlowsInput = {
+    after: input.after,
+    before: input.schema,
+    decisions: classifiable(answers),
+    flows,
+    typeChange: input.typeChange,
+  };
+  const columns = successors(input, classification, answers);
+  const authored = new Set(
+    classifyFlows(classification)
+      .filter((item) => item.class === "authored")
+      .map(location),
+  );
+  const carried = carriedRefusals(input, flows, answers, columns);
+  const unmodeled = new Set(
+    carried.flatMap((finding) =>
+      finding.code === "UnmodeledStructure" ? [location(finding as { statement: number })] : [],
+    ),
+  );
+  const kept = correspondence(input, classification, columns, authored, unmodeled);
+  const rows = flows.flatMap((flow): StatementRisk[] => {
+    const text =
+      flow._tag === "DataFlow" && authored.has(location(flow)) ? rowRisk(flow) : undefined;
+    return text === undefined
+      ? []
+      : [
+          {
+            ...(flow.document === undefined ? {} : { document: flow.document }),
+            statement: flow.statement,
+            text,
+          },
+        ];
+  });
+  return {
+    refusals: [...carried, ...kept.refusals].toSorted(byStatement),
+    risks: [...kept.risks, ...rows].toSorted(byStatement),
+  };
+};

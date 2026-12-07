@@ -45,8 +45,16 @@ export type {
 } from "./data-flow.ts";
 export { composeFlows } from "./net-flow.ts";
 export type { NetFlow, NetTable } from "./net-flow.ts";
+export { checkDataFlows, invertRenameDecisions } from "./data-checks.ts";
+export type {
+  DataChecks,
+  DataChecksInput,
+  EnumAnswer,
+  LossAnswer,
+  StatementRisk,
+} from "./data-checks.ts";
 export { checkStructuralLoss } from "./structural-loss.ts";
-export type { LossAnswer, StructuralLossInput } from "./structural-loss.ts";
+export type { StructuralLossInput } from "./structural-loss.ts";
 export { StatementEditError } from "./dialect.ts";
 export { statementEditor } from "./statement-edits.ts";
 export type { StatementEditing } from "./statement-edits.ts";

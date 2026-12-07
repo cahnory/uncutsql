@@ -172,7 +172,7 @@ export interface ClassifyFlowsInput {
   readonly typeChange?: TypeChangeSupport | undefined;
 }
 
-const sameTable = (a: TableIdentity, b: TableIdentity) => tableKey(a) === tableKey(b);
+export const sameTable = (a: TableIdentity, b: TableIdentity) => tableKey(a) === tableKey(b);
 
 export const findTable = (schema: DatabaseSchema, identity: TableIdentity) =>
   schema.tables.find((table) => sameTable(table.identity, identity));
@@ -314,7 +314,7 @@ const traceForward = (later: readonly StructureStep[], start: ColumnRef): Column
 };
 
 /** The table of `before` a table of `after` comes from, through the answered renames. */
-const sourceTable = (
+export const sourceTable = (
   input: ClassifyFlowsInput,
   target: DatabaseTable,
 ): DatabaseTable | undefined => {
@@ -334,7 +334,7 @@ const sourceTable = (
 };
 
 /** The column of `source` a column of `target` comes from; `undefined` for a new column. */
-const sourceColumn = (
+export const sourceColumn = (
   input: ClassifyFlowsInput,
   source: DatabaseTable,
   target: DatabaseTable,
@@ -504,7 +504,7 @@ const isFallback = (
 };
 
 /** Whether `value` is what the diff expects when `source` fills the column of `change.after`. */
-const isExpected = (
+export const isExpected = (
   input: ClassifyFlowsInput,
   change: TypeChange,
   value: ValueExpression,

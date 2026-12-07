@@ -11,6 +11,7 @@ import {
   functionLabel,
   generatedColumns,
   hashMigrationPair,
+  invertRenameDecisions,
   prepareMigrationDecisions,
 } from "@uncutsql/core";
 import type {
@@ -169,31 +170,6 @@ export const describeExternalChange = (item: ExternalChange) => {
 };
 
 /**
- * The decisions a generated down is classified with: up's table and column renames, inverted. Type
- * changes are not carried, and classification reads no enum decision.
- */
-const invertedRenames = (decisions: readonly MigrationDecision[]): readonly MigrationDecision[] =>
-  decisions.flatMap((decision) => {
-    if ("enum" in decision || "kind" in decision || decision.resolution.action !== "rename") {
-      return [];
-    }
-    const { column, resolution, table } = decision;
-    return [
-      column === undefined
-        ? {
-            ...decision,
-            resolution: { action: "rename" as const, target: table.name },
-            table: { ...table, name: resolution.target },
-          }
-        : {
-            ...decision,
-            column: resolution.target,
-            resolution: { action: "rename" as const, target: column },
-          },
-    ];
-  });
-
-/**
  * ADR 0048 Decision 9: the statements of a generated pair whose data flows are not plumbing, as
  * `file: statement N`. Up is read from the parent to `after` with its decisions, down back with its
  * renames inverted. Empty for a dialect without `toDataFlow`.
@@ -231,7 +207,7 @@ const authoredStatements = <Ast, Plan, E extends Error, R>(
           {
             after: before,
             before: after,
-            decisions: invertedRenames(decisions),
+            decisions: invertRenameDecisions(decisions),
             flows: flows.down,
             typeChange,
           },

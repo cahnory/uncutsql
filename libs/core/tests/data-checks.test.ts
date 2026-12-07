@@ -1,0 +1,569 @@
+// The checks on the net flow (ADR 0048 Decision 7), on hand-written flows.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { checkDataFlows, invertRenameDecisions } from "../src/index.ts";
+import type {
+  DatabaseSchema,
+  DataChecksInput,
+  DataFlow,
+  LossAnswer,
+  MigrationDecision,
+  RowShape,
+  StatementFlow,
+  StructureStep,
+  TableIdentity,
+  TypeChangeSupport,
+  ValueExpression,
+} from "../src/index.ts";
+
+const table = (
+  name: string,
+  columns: readonly string[],
+  types: Readonly<Record<string, unknown>> = {},
+) => ({
+  columns: columns.map((column) => ({
+    constraints: [],
+    dataType: types[column] ?? "text",
+    key: column,
+    name: column,
+  })),
+  constraints: [],
+  identity: { name },
+  name,
+  options: {},
+});
+const database = (...tables: ReturnType<typeof table>[]) =>
+  ({ tables }) as unknown as DatabaseSchema;
+
+const users = { name: "users" };
+const archive = { name: "archive" };
+const temporary = { name: "__uncutsql_rebuild" };
+/** The ported cases fill another table, so that dropping `users` keeps what was carried. */
+const archived = table("archive", ["target0", "target1"]);
+const schema = database(table("users", ["first", "id", "full"]), archived);
+const keeping = (...columns: string[]) => database(table("users", columns), archived);
+const withoutFull = keeping("first", "id");
+const withoutUsers = database(archived);
+const intFull = database(table("users", ["first", "id", "full"], { full: "int" }), archived);
+
+const column = (name: string, from: TableIdentity = users): ValueExpression => ({
+  _tag: "Column",
+  column: name,
+  table: from,
+});
+const literal: ValueExpression = { _tag: "Literal", value: "x" };
+const empty: ValueExpression = { _tag: "Null" };
+const total: RowShape = { _tag: "Total" };
+const whereFull: RowShape = {
+  _tag: "Filtered",
+  condition: { _tag: "IsNull", negated: true, value: column("full") },
+};
+
+const data = (values: readonly ValueExpression[], extra: Partial<DataFlow> = {}): DataFlow => ({
+  _tag: "DataFlow",
+  assignments: values.map((value, index) => ({ column: `target${index}`, value })),
+  mayAbort: false,
+  reads: [],
+  rows: { shape: total, sources: [users] },
+  sideWrites: [],
+  statement: 0,
+  target: archive,
+  write: "update",
+  ...extra,
+});
+const update = (name: string, value: ValueExpression, shape: RowShape = total) =>
+  data([], {
+    assignments: [{ column: name, value }],
+    rows: { shape, sources: [users] },
+    target: users,
+  });
+const structure = (...steps: StructureStep[]): StatementFlow => ({
+  _tag: "StructureFlow",
+  statement: 0,
+  steps,
+});
+const drop = (name: string): StructureStep => ({
+  _tag: "ColumnDropped",
+  column: name,
+  table: users,
+});
+const add = (name: string): StatementFlow =>
+  structure({ _tag: "ColumnAdded", column: name, content: empty, table: users });
+const rename = (from: string, to: string): StatementFlow =>
+  structure({ _tag: "ColumnRenamed", from, table: users, to });
+const dropTable: StructureStep = { _tag: "TableDropped", table: users };
+
+/** A rebuild of `into`'s name: create, copy `columns` from `users`, drop, rename. */
+const create = (columns: readonly string[], into = temporary): StatementFlow =>
+  structure({
+    _tag: "TableCreated",
+    columns: columns.map((name) => ({ column: name, content: empty })),
+    table: into,
+  });
+const copy = (columns: readonly string[], shape: RowShape = total, into = temporary) =>
+  data([], {
+    assignments: columns.map((name) => ({ column: name, value: column(name) })),
+    rows: { shape, sources: [users] },
+    target: into,
+    write: "insert",
+  });
+const swap = [
+  structure(dropTable),
+  structure({ _tag: "TableRenamed", from: temporary, to: users }),
+];
+const all = ["first", "id", "full"];
+
+type Extra = Partial<Pick<DataChecksInput, "after" | "before" | "schema" | "typeChange">>;
+/** The checks of a file whose statements are `flows`, numbered in order. */
+const check = (
+  flows: readonly StatementFlow[],
+  answers: DataChecksInput["answers"] = [],
+  extra: Extra = {},
+) =>
+  checkDataFlows({
+    after: withoutFull,
+    answers,
+    flows: flows.map((flow, statement) => ({ ...flow, statement })),
+    schema,
+    ...extra,
+  });
+const codes = (...args: Parameters<typeof check>) =>
+  check(...args).refusals.map((item) => item.code);
+const found = (...args: Parameters<typeof check>) =>
+  check(...args).refusals.map((item) => [item.code, item.statement, item.column]);
+const risks = (...args: Parameters<typeof check>) =>
+  check(...args).risks.map((item) => [item.statement, item.text]);
+
+const answer = (resolution: LossAnswer["resolution"], name?: string): LossAnswer => ({
+  ...(name === undefined ? {} : { column: name }),
+  resolution,
+  table: users,
+});
+const migrate = answer({ action: "migrate" }, "full");
+
+const typeChange: TypeChangeSupport = {
+  classify: ({ after, before }) =>
+    after.column.dataType === before.column.dataType ? undefined : "may_lose",
+  conversionKind: () => "explicit",
+  displayTypes: ({ after, before }) => ({
+    source: String(before.column.dataType),
+    target: String(after.column.dataType),
+  }),
+  validateFallback: () => undefined,
+};
+
+// The cases of the interim check, with the same codes and statements.
+
+test("an empty fill is refused at the destructive statement", () => {
+  const [finding, ...others] = check([structure(), structure(drop("full"))], [migrate]).refusals;
+  assert.deepEqual(others, []);
+  assert.equal(finding!.code, "UncarriedColumn");
+  assert.equal(finding!.statement, 1);
+  assert.equal(
+    finding!.message,
+    "drops users.full (answered migrate), but no surviving column's content reads it: write the fill, or answer drop",
+  );
+  assert.match(check([structure(drop("full"))]).refusals[0]!.message, /\(no answer\)/);
+});
+
+test("a read outside an assigned value does not count", () => {
+  const filtered = data([literal], {
+    reads: [{ column: "full", table: users }],
+    rows: { shape: whereFull, sources: [users] },
+  });
+  assert.deepEqual(codes([filtered, structure(drop("full"))]), ["UncarriedColumn"]);
+});
+
+test("an assignment reading the column passes, only when it comes first", () => {
+  assert.deepEqual(codes([data([column("full")]), structure(drop("full"))]), []);
+  const opaque: ValueExpression = { _tag: "Opaque", reads: [{ column: "full", table: users }] };
+  assert.deepEqual(codes([data([opaque]), structure(drop("full"))]), []);
+  assert.deepEqual(codes([structure(drop("full")), data([column("full")])]), ["UncarriedColumn"]);
+});
+
+test("accept loss, guard and rename answers pass; others do not", () => {
+  const accepted: LossAnswer["resolution"][] = [
+    { action: "drop" },
+    { action: "drop_if_empty" },
+    { action: "accept_loss" },
+    { action: "guard" },
+    { action: "accept_failure" },
+    { action: "rename", target: "other" },
+    { fallback: { literal: "x" } },
+  ];
+  for (const resolution of accepted) {
+    assert.deepEqual(codes([structure(drop("full"))], [answer(resolution, "full")]), []);
+  }
+  for (const action of ["pending", "migrate", "unknown"]) {
+    assert.deepEqual(codes([structure(drop("full"))], [answer({ action }, "full")]), [
+      "UncarriedColumn",
+    ]);
+  }
+});
+
+test("an earlier guard flow covers its column or table", () => {
+  const guard = (name?: string) =>
+    data([], {
+      guard: { ...(name === undefined ? {} : { column: name }), kind: "drop", table: users },
+    });
+  assert.deepEqual(codes([guard("full"), structure(drop("full"))]), []);
+  assert.deepEqual(
+    codes([guard(), structure(drop("full")), structure(dropTable)], [], { after: withoutUsers }),
+    [],
+  );
+  assert.deepEqual(
+    codes([data([column("full")], { guard: { kind: "integrity" } }), structure(drop("full"))]),
+    ["UncarriedColumn"],
+  );
+});
+
+test("renames, temporary ones included, are followed back to the starting column", () => {
+  const old = "__uncutsql_old_full";
+  const start = [rename("full", old), add("full")];
+  const flows = [...start, structure(drop(old))];
+  assert.match(
+    check(flows, [migrate], { after: schema }).refusals[0]!.message,
+    /^drops users\.full /,
+  );
+  assert.deepEqual(codes([...start, data([column(old)]), flows[2]!, structure(drop("full"))]), []);
+  // The new column of the same name is not the old data.
+  assert.deepEqual(
+    codes([...start, data([column("full")]), flows[2]!], [migrate], { after: schema }),
+    ["UncarriedColumn"],
+  );
+});
+
+test("a dropped table passes only when each of its columns does", () => {
+  const some = data([column("first"), column("id")]);
+  const after = { after: withoutUsers };
+  const [finding] = check([some, structure(dropTable)], [], after).refusals;
+  assert.deepEqual([finding!.code, finding!.statement], ["UncarriedTable", 1]);
+  assert.match(finding!.message, /content reads users\.full:/);
+  assert.deepEqual(codes([some, data([column("full")]), structure(dropTable)], [], after), []);
+  assert.deepEqual(
+    codes([some, structure(dropTable)], [answer({ action: "drop" }, "full")], after),
+    [],
+  );
+  assert.deepEqual(codes([structure(dropTable)], [answer({ action: "drop" })], after), []);
+});
+
+/** `full` is generated by the files before the checked one. */
+const generatedBefore = [
+  structure({
+    _tag: "TableCreated",
+    columns: [
+      { column: "first", content: empty },
+      { column: "id", content: empty },
+      { column: "full", content: empty, generated: { reads: ["first"] } },
+    ],
+    table: users,
+  }),
+];
+
+test("a generated column needs no answer or read: with its table, rebuilt, dropped by hand", () => {
+  const filled = data([column("first"), column("id")]);
+  const gone = { after: withoutUsers, before: generatedBefore };
+  assert.deepEqual(codes([filled, structure(dropTable)], [], gone), []);
+  const rebuild = [create(["full"]), filled, ...swap];
+  assert.deepEqual(codes(rebuild, [], { after: keeping("full"), before: generatedBefore }), []);
+  assert.deepEqual(codes([structure(drop("full"))], [], { before: generatedBefore }), []);
+  assert.deepEqual(codes([rename("full", "label"), filled, structure(dropTable)], [], gone), []);
+  // Once materialized it holds its own data.
+  const materialized = structure({ _tag: "ColumnMaterialized", column: "full", table: users });
+  assert.deepEqual(
+    codes([materialized, structure(drop("full"))], [], { before: generatedBefore }),
+    ["UncarriedColumn"],
+  );
+});
+
+const converted = (
+  value: ValueExpression,
+  classification?: "lossless" | "may_lose",
+): StatementFlow =>
+  structure({
+    _tag: "ColumnConverted",
+    column: "full",
+    table: users,
+    value,
+    ...(classification === undefined ? {} : { classification }),
+  });
+const cast: ValueExpression = {
+  _tag: "Convert",
+  failure: "error",
+  from: "text",
+  kind: "explicit",
+  mayError: true,
+  to: "int",
+  value: column("full"),
+};
+
+test("only a conversion that can change values is destructive", () => {
+  const changed = { after: intFull, typeChange };
+  // A collation change keeps the column's own values.
+  assert.deepEqual(codes([converted(column("full"))], [], { after: schema, typeChange }), []);
+  assert.deepEqual(
+    codes([converted(cast, "lossless")], [], {
+      after: intFull,
+      typeChange: { ...typeChange, classify: () => "lossless" },
+    }),
+    [],
+  );
+  assert.deepEqual(found([converted(cast, "may_lose")], [], changed), [
+    ["UncarriedConversion", 0, "full"],
+  ]);
+  assert.deepEqual(codes([converted(cast)], [], changed), ["UncarriedConversion"]);
+  // Its own converted content does not carry it; a copy in another column does.
+  assert.deepEqual(codes([data([column("full")]), converted(cast)], [], changed), []);
+});
+
+test("steps on objects the file created are not checked", () => {
+  assert.deepEqual(codes([add("scratch"), structure(drop("scratch"))], [], { after: schema }), []);
+});
+
+test("an unmodeled structural statement is refused", () => {
+  assert.deepEqual(
+    found([structure(), structure({ _tag: "Opaque", tables: "every table" })], [], {
+      after: schema,
+    }),
+    [["UnmodeledStructure", 1, undefined]],
+  );
+});
+
+test("down is checked against the post-up schema and the generated columns of up", () => {
+  // Up added a generated column and a data column; down drops both.
+  const before = [
+    structure(
+      {
+        _tag: "ColumnAdded",
+        column: "id",
+        content: empty,
+        generated: { reads: ["first"] },
+        table: users,
+      },
+      { _tag: "ColumnAdded", column: "full", content: empty, table: users },
+    ),
+  ];
+  assert.deepEqual(
+    check([structure(drop("id")), structure(drop("full"))], [], {
+      after: keeping("first"),
+      before,
+    }).refusals.map((item) => item.column),
+    ["full"],
+  );
+});
+
+const mood = { name: "mood", schema: "public" };
+const sad = { enum: mood, resolution: { action: "migrate" }, value: "sad" };
+
+test("without data flows every migrate answer is refused", () => {
+  const { refusals } = checkDataFlows({
+    after: schema,
+    answers: [migrate, answer({ action: "drop" }, "id"), sad],
+    flows: undefined,
+    schema,
+  });
+  assert.deepEqual(
+    refusals.map((item) => item.code),
+    ["StructuralLossUnchecked", "StructuralLossUnchecked"],
+  );
+});
+
+// What the net flow adds.
+
+test("a fill into a temporary column dropped later carries nothing", () => {
+  const flows = [
+    add("scratch"),
+    update("scratch", column("full")),
+    structure(drop("full")),
+    structure(drop("scratch")),
+  ];
+  assert.deepEqual(found(flows, [migrate]), [["UncarriedColumn", 2, "full"]]);
+});
+
+test("a read in a WHERE or a Case condition carries nothing", () => {
+  const after = { after: keeping("first", "id", "label") };
+  const when: ValueExpression = {
+    _tag: "Case",
+    // oxlint-disable-next-line unicorn/no-thenable -- ADR 0048 names the field.
+    branches: [{ then: literal, when: { _tag: "IsNull", negated: false, value: column("full") } }],
+    else: empty,
+  };
+  for (const fill of [update("label", literal, whereFull), update("label", when)]) {
+    assert.deepEqual(codes([add("label"), fill, structure(drop("full"))], [migrate], after), [
+      "UncarriedColumn",
+    ]);
+  }
+});
+
+test("a migrate fill into a surviving column passes", () => {
+  const flows = [add("label"), update("label", column("full")), structure(drop("full"))];
+  assert.deepEqual(check(flows, [migrate], { after: keeping("first", "id", "label") }), {
+    refusals: [],
+    risks: [],
+  });
+});
+
+test("a type change answered migrate is carried by its own new content", () => {
+  const flows = [
+    rename("full", "old"),
+    add("full"),
+    update("full", column("old")),
+    structure(drop("old")),
+  ];
+  assert.deepEqual(check(flows, [migrate], { after: intFull, typeChange }), {
+    refusals: [],
+    risks: [],
+  });
+});
+
+test("a column of an enum with a migrated label removal is carried, not corresponded", () => {
+  const moods = database(table("users", all, { full: { kind: "enum", ...mood } }), archived);
+  const extra = { after: moods, schema: moods };
+  const remap: ValueExpression = {
+    _tag: "Case",
+    branches: [
+      {
+        // oxlint-disable-next-line unicorn/no-thenable -- ADR 0048 names the field.
+        then: literal,
+        when: { _tag: "Compare", left: column("old"), op: "=", right: literal },
+      },
+    ],
+    else: column("old"),
+  };
+  const start = [rename("full", "old"), add("full")];
+  const dropOld = structure(drop("old"));
+  assert.deepEqual(check([...start, update("full", remap), dropOld], [sad], extra), {
+    refusals: [],
+    risks: [],
+  });
+  assert.deepEqual(found([...start, dropOld], [sad], extra), [["UncarriedColumn", 2, "full"]]);
+});
+
+test("an authored copy that may lose or repeat rows is a risk", () => {
+  const shapes: [RowShape, string][] = [
+    [whereFull, "copies only the rows of `users` matching its condition"],
+    [{ _tag: "MayMultiply" }, "may copy a row of `users` more than once"],
+  ];
+  for (const [shape, text] of shapes) {
+    assert.deepEqual(check([create(all), copy(all, shape), ...swap], [], { after: schema }), {
+      refusals: [],
+      risks: [{ statement: 1, text }],
+    });
+  }
+  const people = { name: "people" };
+  assert.deepEqual(
+    check([create(["id"], people), copy(["id"], { _tag: "Opaque" }, people)], [], {
+      after: database(table("users", all), table("people", ["id"]), archived),
+    }),
+    {
+      refusals: [],
+      risks: [{ statement: 1, text: "copies an unmodeled selection of the rows of `users`" }],
+    },
+  );
+  assert.deepEqual(check([create(all), copy(all), ...swap], [], { after: schema }), {
+    refusals: [],
+    risks: [],
+  });
+});
+
+const keptFirst = "changes `users.first`, which the schema change keeps as `users.first`";
+
+test("an UPDATE of a kept column is a risk at its statement, before a rebuild too", () => {
+  const changed = update("first", literal);
+  const after = { after: schema };
+  assert.deepEqual(check([structure(), changed], [], after), {
+    refusals: [],
+    risks: [{ statement: 1, text: keptFirst }],
+  });
+  assert.deepEqual(check([changed, create(all), copy(all), ...swap], [], after), {
+    refusals: [],
+    risks: [{ statement: 0, text: keptFirst }],
+  });
+});
+
+test("a kept column dropped and added again is unexpected content", () => {
+  const [finding, ...others] = check([structure(drop("full")), add("full")], [], {
+    after: schema,
+  }).refusals;
+  assert.deepEqual(others, []);
+  assert.deepEqual([finding!.code, finding!.statement], ["UnexpectedContent", 1]);
+  assert.equal(
+    finding!.message,
+    "changes users.full, which the schema change keeps as `users.full`: write the change as a data statement, or answer the type change of users.full migrate",
+  );
+});
+
+test("an authored conversion is unexpected content, whatever the loss answer", () => {
+  const authored: ValueExpression = { _tag: "Opaque", reads: [{ column: "full", table: users }] };
+  assert.deepEqual(
+    found([converted(authored, "may_lose")], [answer({ action: "accept_loss" }, "full")], {
+      after: intFull,
+      typeChange,
+    }),
+    [["UnexpectedContent", 0, "full"]],
+  );
+});
+
+test("a side write on a kept table is a risk on the firing flow", () => {
+  const firing = data([literal], { sideWrites: [users] });
+  const result = check([firing], [], { after: schema });
+  assert.deepEqual(result.refusals, []);
+  assert.deepEqual(
+    risks([firing], [], { after: schema }).filter(([, text]) => String(text).includes("users.")),
+    all.map((name) => [
+      0,
+      `changes \`users.${name}\`, which the schema change keeps as \`users.${name}\``,
+    ]),
+  );
+});
+
+test("generated columns are not corresponded", () => {
+  const regenerate = structure({
+    _tag: "ColumnAdded",
+    column: "full",
+    content: empty,
+    generated: { reads: ["first"] },
+    table: users,
+  });
+  assert.deepEqual(
+    check([structure(drop("full")), regenerate], [], { after: schema, before: generatedBefore }),
+    { refusals: [], risks: [] },
+  );
+  // A data column that becomes generated loses its data.
+  assert.deepEqual(codes([structure(drop("full")), regenerate], [], { after: schema }), [
+    "UncarriedColumn",
+  ]);
+});
+
+test("a down checked with inverted renames treats an inverted rename as identity", () => {
+  const up = [
+    {
+      candidates: ["label"],
+      column: "full",
+      id: "full",
+      question: "",
+      resolution: { action: "rename", target: "label" },
+      table: users,
+    },
+  ] satisfies MigrationDecision[];
+  const down = { after: schema, schema: keeping("first", "id", "label") };
+  const answers = invertRenameDecisions(up);
+  assert.deepEqual(check([rename("label", "full")], answers, down), { refusals: [], risks: [] });
+  assert.deepEqual(codes([add("full"), structure(drop("label"))], answers, down), [
+    "UnexpectedContent",
+  ]);
+  assert.deepEqual(codes([add("full"), structure(drop("label"))], [], down), ["UncarriedColumn"]);
+});
+
+test("refusals are in statement order", () => {
+  assert.deepEqual(
+    found([add("full2"), structure(drop("first")), structure(drop("full"))], [], {
+      after: keeping("id", "full2"),
+    }),
+    [
+      ["UncarriedColumn", 1, "first"],
+      ["UncarriedColumn", 2, "full"],
+    ],
+  );
+});

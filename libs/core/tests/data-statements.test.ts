@@ -210,3 +210,39 @@ test("documents are sorted and resolve, merge and record work", async () => {
   );
   assert.equal(statementDecisionsRecord(fewer.decisions, "up").length, 0);
 });
+
+test("risks join a statement's question or form one, without changing keys", () => {
+  const overwrite = update("UPDATE users SET email = ''", ["email"], undefined, 1);
+  const filled = update("UPDATE users SET age = 1", ["age"], undefined, 3);
+  const uses = [overwrite, filled];
+  const risks = [
+    { statement: 1, text: "changes `users.email`" },
+    { statement: 3, text: "copies only some rows" },
+    { statement: 3, text: "changes `users.id`" },
+  ];
+  const plain = statementQuestions({ file: "up", schema: parent, uses });
+  const risky = statementQuestions({ file: "up", risks, schema: parent, uses });
+  const [first, second] = dataStatementKeys(uses);
+  assert.deepEqual(
+    risky.map((item) => item.key),
+    [first, second],
+  );
+  assert.equal(risky[0]!.question, `${plain[0]!.question}; it also changes \`users.email\``);
+  assert.equal(
+    risky[1]!.question,
+    "statement 4 of draft.up.sql (`UPDATE users SET age = 1`) copies only some rows; changes `users.id`",
+  );
+});
+
+test("a risk on a statement without a use is a caller bug", () => {
+  assert.throws(
+    () =>
+      statementQuestions({
+        file: "down",
+        risks: [{ statement: 4, text: "x" }],
+        schema: parent,
+        uses: [],
+      }),
+    /statement 5 of draft\.down\.sql/,
+  );
+});
