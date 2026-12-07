@@ -245,9 +245,9 @@ compares baselines on the replay session.
 diff is listed as `<change> <identity>`, and a difference neither names still gives `changed
 catalog entry <entry>` or `changed canonical model`. Data lines follow, "actual instead of
 expected": `changed rows of table public.log: 2 rows instead of 1`, `…: contents`, `changed
-position of sequence public.counter: 100 instead of 1` (`(called)` marks a side with `is_called`
-when only that side has it), `changed population of materialized view public.mv: not populated
-instead of populated`. An object on one side only is a schema line, not a data line.
+position of sequence public.counter: 100 instead of 1` (next values), `changed population of
+materialized view public.mv: not populated instead of populated`. An object on one side only is a
+schema line, not a data line.
 
 **Reading.** `renderBaseline(session, scope, scripts)` takes the prefix as `checkPrefix` returns
 it, and runs in the caller's transaction, such as `replay`'s `use`. It calls `extractSchema` over
@@ -255,8 +255,9 @@ it, and runs in the caller's transaction, such as `replay`'s `use`. It calls `ex
 
 **Refusals.** It fails before writing any text with "Cannot compact migrations 1 to N: the
 replayed schema holds objects a baseline cannot write:" and one `formatExtractOmissions` line per
-omission and per advanced sequence: "unsupported sequence position <schema>.<name> (nextval was
-called by the migrations)" (`is_called`). There is no opt-in.
+omission and per sequence that was called and whose `last_value + increment` passes its bound:
+"unsupported sequence position <schema>.<name> (sequence exhausted)" without `CYCLE`, "…
+(cycling sequence at its bound)" with it. There is no opt-in.
 
 **Writing.** The extracted parts are parsed, mapped with `toDatabaseSchema` (`partsModel`) and
 written as the first migration of that model (`firstMigration`). No row, external object or
@@ -266,17 +267,18 @@ written as the first migration of that model (`firstMigration`). No row, externa
   prefix did not pin is removed before planning. `pinnedExtensions` (`src/script.ts`) reads the
   script bodies in order: the last `CREATE EXTENSION` of a name has `VERSION`, or an `ALTER
   EXTENSION … UPDATE TO` follows it. `DROP EXTENSION` clears the pin.
-- **Position statements.** A managed sequence (standalone, serial-owned or identity) with
-  `is_called` false and `last_value` other than its start gets `ALTER SEQUENCE s.n RESTART WITH v`,
-  or `ALTER TABLE s.t ALTER COLUMN c RESTART WITH v` for an identity column. They are the last
-  statements before `COMMIT`.
+- **Position statements.** A sequence's position is its next value: `last_value` when `is_called`
+  is false, else `last_value + increment`, in bigint arithmetic. A managed sequence (standalone,
+  serial-owned or identity) whose next value is not its start gets `ALTER SEQUENCE s.n RESTART
+  WITH v`, or `ALTER TABLE s.t ALTER COLUMN c RESTART WITH v` for an identity column. They are the
+  last statements before `COMMIT`.
 - **Text.** The baseline up SQL only: the script with the lowering's warning comments and a final
   newline. No chain header and no down record; the CLI writes both. A tip without objects gives an
   empty transaction.
 
 **Data.** `readData(session, scope)` returns, ordered by name: per table that no extension owns,
-the row count and the MD5 of the rows' text forms in `C` order; per sequence, `last_value` and
-`is_called`; per materialized view, `relispopulated`. An identity sequence is named
+the row count and the MD5 of the rows' text forms in `C` order; per sequence, the next value; per
+materialized view, `relispopulated`. An identity sequence is named
 `schema.table.column`, since its own name follows the table's history. History tables are left
 out. Row text depends on session settings, so compare reads made under the same ones.
 
@@ -288,6 +290,8 @@ out. Row text depends on session settings, so compare reads made under the same 
 - PGA-13-3: `uncutsql compact` with PostgreSQL no longer fails with "Driver does not support
   compaction". It requires `--replay-database` and writes a baseline.
 - UDF-04: `executor.compact` returns the baseline up SQL without a down record.
+- DMG-07-5: `compact` accepts advanced sequences and refuses only exhausted and cycling-at-bound
+  ones; the restore check compares next values.
 
 ## Object differences (ADR 0032 Decision 4)
 

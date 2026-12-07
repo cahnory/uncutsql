@@ -269,15 +269,16 @@ Everything replayed there is rolled back. It must provide the extensions your mi
 untrusted ones need a superuser. External objects your schema files declare are replaced by empty
 stand-ins.
 
-**The baseline** creates the schema as migration N left it. It holds no rows, keeps sequence
-positions, pins extension versions only where your migrations did, and builds every index without
+**The baseline** creates the schema as migration N left it. It holds no rows, keeps each
+sequence's next value, pins extension versions only where your migrations did, and builds every index without
 `CONCURRENTLY`, inside its transaction.
 
 **What fails it.** Nothing is written when:
 
 - a migration fails to replay;
 - the resulting schema holds objects a baseline cannot write (they are listed);
-- the migrations advanced a sequence with `nextval`;
+- the migrations left a sequence exhausted, or a `CYCLE` sequence at its bound (about to wrap
+  around);
 - the baseline, replayed in turn, differs from the migrations in schema, table rows, sequence
   positions or materialized view population. For example, a row holding the current time, inserted
   by a function that a materialized view calls, cannot be reproduced.

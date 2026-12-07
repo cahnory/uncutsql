@@ -68,7 +68,7 @@ const compactFailure = async (migrations: readonly MigrationSource[]): Promise<s
   return message;
 };
 
-native("today: seed rows fail compaction by table, advanced sequences by name", async () => {
+native("today: seed rows fail compaction by table", async () => {
   const explicit = await compactFailure([
     script(
       1,
@@ -80,7 +80,7 @@ native("today: seed rows fail compaction by table, advanced sequences by name", 
     explicit,
     "Restored baseline differs from the replayed prefix:\n  changed rows of table public.role: 0 rows instead of 2",
   );
-  // The refusal comes from rendering, before the restore check.
+  // The advanced sequence is restarted, so only the rows differ.
   for (const column of ["id serial", "id integer GENERATED ALWAYS AS IDENTITY"]) {
     const message = await compactFailure([
       script(
@@ -89,7 +89,10 @@ native("today: seed rows fail compaction by table, advanced sequences by name", 
         "INSERT INTO public.role (name) VALUES ('admin')",
       ),
     ]);
-    assert.match(message, /unsupported sequence position public\.role_id_seq \(nextval was called/);
+    assert.equal(
+      message,
+      "Restored baseline differs from the replayed prefix:\n  changed rows of table public.role: 0 rows instead of 1",
+    );
   }
 });
 

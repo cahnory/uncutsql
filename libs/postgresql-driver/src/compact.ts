@@ -60,6 +60,10 @@ export const firstMigration = (desired: DatabaseSchema) => {
 interface Sequence {
   /** The column of an identity sequence. */
   readonly column: string | null;
+  readonly cycle: boolean;
+  readonly increment: string;
+  readonly max: string;
+  readonly min: string;
   readonly name: string;
   readonly schema: string;
   readonly start: string;
@@ -68,18 +72,31 @@ interface Sequence {
 }
 
 interface Position extends Sequence {
-  readonly isCalled: boolean;
-  readonly lastValue: string;
+  /** What `nextval` returns next; meaningless when `pastBound`. */
+  readonly next: string;
+  /** `nextval` was called and one more increment leaves the bounds. */
+  readonly pastBound: boolean;
 }
 
-/** The current value of every managed sequence: standalone, serial-owned and identity. */
+/** The position of a sequence from its `last_value` and `is_called`, in bigint arithmetic. */
+const positionOf = (sequence: Sequence, lastValue: string, isCalled: boolean): Position => {
+  const next = BigInt(lastValue) + (isCalled ? BigInt(sequence.increment) : BigInt(0));
+  return {
+    ...sequence,
+    next: String(next),
+    pastBound: next > BigInt(sequence.max) || next < BigInt(sequence.min),
+  };
+};
+
+/** The next value of every managed sequence: standalone, serial-owned and identity. */
 const readPositions = (session: PostgresSession, scope: readonly string[]) =>
   Effect.gen(function* () {
     const sequences = (yield* catalogQuery(
       session,
       "sequence positions",
       `SELECT n.nspname AS schema, c.relname AS name, s.seqstart::text AS start,
-        o."table", o."column"
+        s.seqincrement::text AS increment, s.seqmin::text AS min, s.seqmax::text AS max,
+        s.seqcycle AS cycle, o."table", o."column"
       FROM pg_class c
       JOIN pg_namespace n ON n.oid = c.relnamespace
       JOIN pg_sequence s ON s.seqrelid = c.oid
@@ -104,23 +121,19 @@ const readPositions = (session: PostgresSession, scope: readonly string[]) =>
           `SELECT last_value::text AS "lastValue", is_called AS "isCalled"
           FROM ${qualified(sequence.schema, sequence.name)}`,
         ),
-        ([row]): Position => ({
-          ...sequence,
-          isCalled: row!["isCalled"] === true,
-          lastValue: String(row!["lastValue"]),
-        }),
+        ([row]) => positionOf(sequence, String(row!["lastValue"]), row!["isCalled"] === true),
       ),
     );
   });
 
-/** `RESTART` for each sequence that is not at the start the baseline creates it with. */
+/** `RESTART` for each sequence whose next value is not the start the baseline creates it with. */
 const restartStatements = (positions: readonly Position[]): readonly string[] =>
   positions
-    .filter(({ lastValue, start }) => lastValue !== start)
-    .map(({ column, lastValue, name, schema, table }) =>
+    .filter(({ next, start }) => next !== start)
+    .map(({ column, name, next, schema, table }) =>
       table === null || column === null
-        ? `ALTER SEQUENCE ${qualified(schema, name)} RESTART WITH ${lastValue}`
-        : `ALTER TABLE ${qualified(schema, table)} ALTER COLUMN ${quoteIdent(column)} RESTART WITH ${lastValue}`,
+        ? `ALTER SEQUENCE ${qualified(schema, name)} RESTART WITH ${next}`
+        : `ALTER TABLE ${qualified(schema, table)} ALTER COLUMN ${quoteIdent(column)} RESTART WITH ${next}`,
     );
 
 /** Removes the version of every managed extension that is not in `pinned`. */
@@ -157,7 +170,7 @@ export interface PrefixScript {
  * ADR 0033 Decisions 1 and 2: the baseline of the schema that `scripts` left in `scope`, read on
  * `session`. Must run in a transaction with the settings of migration transactions; it leaves
  * `search_path` changed. It fails, before writing any text, for objects extract omits and for
- * sequences that `nextval` advanced.
+ * sequences that have no next value to restart with, or only by cycling.
  */
 export const renderBaseline = (
   session: PostgresSession,
@@ -170,10 +183,10 @@ export const renderBaseline = (
     const unwritable: readonly ExtractOmission[] = [
       ...omitted,
       ...positions
-        .filter(({ isCalled }) => isCalled)
-        .map(({ name, schema }) => ({
+        .filter(({ pastBound }) => pastBound)
+        .map(({ cycle, name, schema }) => ({
           category: "unsupported" as const,
-          detail: "nextval was called by the migrations",
+          detail: cycle ? "cycling sequence at its bound" : "sequence exhausted",
           kind: "sequence position",
           name: `${schema}.${name}`,
         })),
@@ -202,10 +215,9 @@ interface TableData {
 }
 
 interface SequenceData {
-  readonly isCalled: boolean;
-  readonly lastValue: string;
   /** `schema.table.column` for an identity sequence, whose own name follows the table's history. */
   readonly name: string;
+  readonly next: string;
 }
 
 interface MaterializedViewData {
@@ -261,10 +273,9 @@ export const readData = (
       },
     );
     const sequences = (yield* readPositions(session, scope)).map(
-      ({ column, isCalled, lastValue, name, schema, table }): SequenceData => ({
-        isCalled,
-        lastValue,
+      ({ column, name, next, schema, table }): SequenceData => ({
         name: table === null ? `${schema}.${name}` : `${schema}.${table}.${column}`,
+        next,
       }),
     );
     const materializedViews = relations
@@ -331,9 +342,6 @@ const changed = <A extends { readonly name: string }>(
 
 const rowCount = (rows: string) => `${rows} ${rows === "1" ? "row" : "rows"}`;
 
-const position = ({ isCalled, lastValue }: SequenceData, other: SequenceData) =>
-  isCalled && !other.isCalled ? `${lastValue} (called)` : lastValue;
-
 const population = (populated: boolean) => (populated ? "populated" : "not populated");
 
 const dataDifferences = (expected: BaselineData, actual: BaselineData): readonly string[] => [
@@ -346,9 +354,9 @@ const dataDifferences = (expected: BaselineData, actual: BaselineData): readonly
       : `changed rows of table ${before.name}: contents`;
   }),
   ...changed(expected.sequences, actual.sequences, (before, after) =>
-    before.lastValue === after.lastValue && before.isCalled === after.isCalled
+    before.next === after.next
       ? undefined
-      : `changed position of sequence ${before.name}: ${position(after, before)} instead of ${position(before, after)}`,
+      : `changed position of sequence ${before.name}: ${after.next} instead of ${before.next}`,
   ),
   ...changed(expected.materializedViews, actual.materializedViews, (before, after) =>
     before.populated === after.populated
