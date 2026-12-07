@@ -51,7 +51,7 @@ Terms:
 | DMG-06 | CLI / VS Code              | DMG-02                 | Down analysis                                     | Medium          | ✅ Done        |
 | DMG-07 | Drivers / CLI              | DMG-03                 | Data in `compact` and `adopt`                     | Medium          | 🟨 In progress |
 | DMG-08 | All                        | DMG-04 … DMG-07        | Phase A documentation and release                 | Low             | ⬜ To do       |
-| DMG-09 | Core / CLI                 | DMG-05                 | "Migrate" answer and structural loss check        | Medium          | ⬜ To do       |
+| DMG-09 | Core / CLI                 | DMG-05                 | "Migrate" answer and structural loss check        | Medium          | 🟨 In progress |
 | DMG-10 | PostgreSQL                 | DMG-09                 | PostgreSQL expand, fill, contract                 | High            | ⬜ To do       |
 | DMG-11 | SQLite                     | DMG-09                 | SQLite expand, fill, contract                     | Medium–high     | ⬜ To do       |
 | DMG-12 | All                        | DMG-08, DMG-10, DMG-11 | Phase B documentation and release                 | Low             | ⬜ To do       |
@@ -100,7 +100,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class M1,M2,M3,M4,M6 done
-    class M5,M7 active
+    class M5,M7,M9 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -227,6 +227,8 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [ ] `{ "action": "migrate" }` on the drop questions (tables, columns) and the type-change questions (one answer covers loss and failure, and suppresses ADR 0042's guards for that column) in `libs/core/src/decisions.ts`, the prompt, the decision file schema and the decisions line ([ADR 0047 Decision 1](../adr/0047-migrate-answer-and-expand-fill-contract.md#decision-1--three-answers)).
 - [ ] At least one `migrate` makes `generate` write a draft and name what to fill.
 - [ ] Interim structural loss check in finalize: every destructive structural statement matches an answer or its old data is read in an assignment before it is destroyed ([ADR 0047 Decision 5](../adr/0047-migrate-answer-and-expand-fill-contract.md#decision-5--interim-structural-loss-check)), in up and down.
+
+**Decisions:** recorded 2026-12-07 in ADR 0047 Decisions 1 and 5 (answer shape, carrying to the dialect, generate, implementation of the interim check on the data flows of DMG-13).
 
 **Acceptance:** `pnpm verify` passes. Tests: an empty fill is refused; a fill that only reads the column in a `WHERE` is refused; an assignment from the column passes; the prompt states the presence-check promise.
 
