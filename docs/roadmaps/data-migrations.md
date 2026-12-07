@@ -171,6 +171,8 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 **Design:** [ADR 0045](../adr/0045-migration-drafts-and-finalize.md).
 
+**Review fixes (DMG-04-3):** [x] finalize stops on an unresolved statement on either side; rebase regeneration with migration decisions is tested again, over a failing index (replay now refuses unknown index columns, DMG-04-3-a).
+
 ### DMG-05 — Statement keys and author-loss questions
 
 - [x] Statement key: dialect canonical print hash plus occurrence; confirm every supported statement prints canonically, fixing codecs that do not ([ADR 0046 Decision 3](../adr/0046-data-statements-in-migrations.md#decision-3--statement-identity)). Done (DMG-05-1): `dataStatementKeys` in core; every form already printed canonically, tests in both dialects, kept-apart spellings in each `DEVELOPMENT.md`.

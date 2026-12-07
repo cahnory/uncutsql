@@ -468,6 +468,80 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
     f.refusesWith(() => f.interact("3\n1\n"), /regenerate would drop data statements/);
   });
 
+  test(`${dialect}: rebase regenerates a failing index and records the migration decisions`, (t) => {
+    const f = renamedColumn(t, dialect);
+    // The branch adds a table and indexes x, then adds another table. The index fails once x is
+    // renamed and is not a data statement, so regenerate is allowed.
+    const index = "CREATE INDEX a_x ON a (x);";
+    f.generate("migrations", [f.before, b, index], [f.before, b, index, c]);
+    // The schema sources drop the renamed column, which the generated migration has to ask about.
+    const dropped = "CREATE TABLE a (id integer);";
+    f.writeSchema(dropped, b, c);
+    f.write("--write-decisions");
+    assert.equal(f.decisions().migration, undefined);
+    assert.deepEqual(
+      f.decisions().decisions.map((item: { code: string }) => item.code),
+      ["UndeclaredColumn"],
+    );
+    f.answer({ action: "regenerate" });
+    f.stops(/Unresolved migration decisions/, /--merge-decisions/);
+    f.write("--merge-decisions");
+    const document = f.decisions();
+    assert.deepEqual(f.resolutions(), [{ action: "regenerate" }]);
+    assert.equal(document.migration.decisions.length, 1);
+    assert.deepEqual(document.migration.decisions[0].resolution, { action: "pending" });
+    f.stops(/Unresolved decision/, /--merge-decisions/);
+    document.migration.decisions[0].resolution = { action: "drop" };
+    writeFileSync(f.path("uncutsql.rebase.json"), JSON.stringify(document));
+    f.write("--merge-decisions");
+    assert.deepEqual(f.decisions().migration.decisions[0].resolution, { action: "drop" });
+
+    const result = f.apply();
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(
+      result.stdout,
+      "Copied 000002.up.sql from target\nRegenerated 000002.up.sql–000003.up.sql as 000003.up.sql\nUpdated migrations/uncutsql.lock.json\n",
+    );
+    assert.deepEqual(Object.keys(f.snapshot("migrations")), [
+      "000001.down.sql",
+      "000001.up.sql",
+      "000002.down.sql",
+      "000002.up.sql",
+      "000003.down.sql",
+      "000003.up.sql",
+      "uncutsql.lock.json",
+    ]);
+    const sql = f.read("migrations", "000003.up.sql");
+    assert.match(sql, /^-- uncutsql-decisions: /m);
+    assert.ok(f.read("migrations", "000003.down.sql").trim());
+    // The index on x is gone.
+    assert.doesNotMatch(sql.replaceAll(/^--.*$/gm, ""), /\ba_x\b|\bx\b/);
+    assert.equal(
+      header(sql)[0],
+      hashMigrationPair(
+        f.read("migrations", "000002.up.sql"),
+        f.read("migrations", "000002.down.sql"),
+      ),
+    );
+    assert.equal(header(sql)[1], schemaDigest(f.lock("migrations").database));
+    const verify = f.run("verify");
+    assert.equal(verify.status, 0, verify.stderr);
+    assert.equal(f.run("generate").stdout, "No schema changes.\n");
+  });
+
+  test(`${dialect}: rebase --interactive regenerates a failing index and asks the decisions`, (t) => {
+    const f = renamedColumn(t, dialect);
+    f.generate("migrations", [f.before, b, "CREATE INDEX a_x ON a (x);"]);
+    f.writeSchema("CREATE TABLE a (id integer);", b);
+    f.refusesWith(() => f.interact("3\nq\n"), /cancelled/);
+    // Regenerate, then the first resolution of the dropped column.
+    const result = f.interact("3\n1\n");
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Regenerated 000002\.up\.sql as 000003\.up\.sql/);
+    assert.doesNotMatch(f.read("migrations", "000003.up.sql"), /\ba_x\b/);
+    assert.equal(f.run("verify").status, 0);
+  });
+
   test(`${dialect}: a failing final check is resolved by regenerate with from`, (t) => {
     const f = project(t, dialect);
     f.generate("migrations", [a]);

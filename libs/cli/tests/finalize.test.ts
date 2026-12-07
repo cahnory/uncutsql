@@ -411,50 +411,83 @@ for (const [name, dialect] of Object.entries(experimentalDialects)) {
   });
 }
 
+/** Writes `statement` inside the transaction, before its last COMMIT when there is one. */
+const addStatement = (file: string, statement: string) => {
+  const sql = readFileSync(file, "utf8");
+  const commit = sql.lastIndexOf("COMMIT;");
+  writeFileSync(
+    file,
+    commit < 0
+      ? `${sql}${statement}\n`
+      : `${sql.slice(0, commit)}${statement}\n${sql.slice(commit)}`,
+  );
+};
+
+/**
+ * `main` at migration 1 (`base`) with a draft reaching `drafted`, then a migration 2 reaching
+ * `pulled`, pulled in from `other`. The statements are handwritten into the draft and into the
+ * pulled migration.
+ */
+const staleDraft = async (
+  dialect: AnyDialect,
+  directory: string,
+  schemas: { base: string; drafted: string; pulled: string },
+  statements: { draft?: string | undefined; pulled?: string } = {},
+) => {
+  const path = (...file: string[]) => join(directory, ...file);
+  const parse = (sql: string) => run<never>(dialect.parse(sql));
+  rmSync(directory, { force: true, recursive: true });
+  await run(generateMigration(dialect, await parse(schemas.base), path("main")));
+  cpSync(path("main"), path("other"), { recursive: true });
+  await run(
+    generateMigration(
+      dialect,
+      await parse(schemas.drafted),
+      path("main"),
+      undefined,
+      undefined,
+      undefined,
+      true,
+    ),
+  );
+  await run(generateMigration(dialect, await parse(schemas.pulled), path("other")));
+  if (statements.draft !== undefined) {
+    addStatement(path("main", "draft.up.sql"), statements.draft);
+  }
+  if (statements.pulled !== undefined) {
+    addStatement(path("other", "000002.up.sql"), statements.pulled);
+    const lock = JSON.parse(readFileSync(path("other", "uncutsql.lock.json"), "utf8"));
+    lock.lastMigrationSha256 = hashMigrationPair(
+      readFileSync(path("other", "000002.up.sql"), "utf8"),
+      readFileSync(path("other", "000002.down.sql"), "utf8"),
+    );
+    writeFileSync(path("other", "uncutsql.lock.json"), JSON.stringify(lock));
+  }
+  for (const file of ["000002.up.sql", "000002.down.sql", "uncutsql.lock.json"]) {
+    cpSync(path("other", file), path("main", file));
+  }
+};
+
 // ADR 0045 Decision 7: a stale draft is re-parented when what came after its parent touched none
 // of its data tables.
 for (const name of ["sqlite", "postgresql"] as const) {
   test(`${name}: a stale draft is re-parented, or stops on a shared table`, async () => {
     const { dialect } = (await loaders[name]()) as { dialect: AnyDialect };
     const directory = mkdtempSync(join(tmpdir(), "uncutsql-stale-"));
-    const parse = (sql: string) => run<never>(dialect.parse(sql));
     const path = (...file: string[]) => join(directory, ...file);
     const table = (extra: string, ...names: string[]) =>
       [
         `CREATE TABLE a (id integer${extra});`,
         ...names.map((n) => `CREATE TABLE ${n} (id integer);`),
       ].join("\n");
-    /** A directory at migration 1 with a draft adding b, then a migration 2 pulled in from `other`. */
-    const stale = async (pulled: string, statement?: string) => {
-      rmSync(directory, { force: true, recursive: true });
-      await run(generateMigration(dialect, await parse(table("")), path("main")));
-      cpSync(path("main"), path("other"), { recursive: true });
-      await run(
-        generateMigration(
-          dialect,
-          await parse(table("", "b")),
-          path("main"),
-          undefined,
-          undefined,
-          undefined,
-          true,
-        ),
+    /** The draft adds b. */
+    const stale = (pulled: string, draft?: string) =>
+      staleDraft(
+        dialect,
+        directory,
+        { base: table(""), drafted: table("", "b"), pulled },
+        { draft },
       );
-      await run(generateMigration(dialect, await parse(pulled), path("other")));
-      if (statement !== undefined) {
-        const up = readFileSync(path("main", "draft.up.sql"), "utf8");
-        const commit = up.lastIndexOf("COMMIT;");
-        writeFileSync(
-          path("main", "draft.up.sql"),
-          commit < 0
-            ? `${up}${statement}\n`
-            : `${up.slice(0, commit)}${statement}\n${up.slice(commit)}`,
-        );
-      }
-      for (const file of ["000002.up.sql", "000002.down.sql", "uncutsql.lock.json"]) {
-        cpSync(path("other", file), path("main", file));
-      }
-    };
     try {
       // Without data statements, the draft is disjoint from anything.
       await stale(table("", "c"));
@@ -493,3 +526,37 @@ for (const name of ["sqlite", "postgresql"] as const) {
     }
   });
 }
+
+test("sqlite: a stale draft stops on an unresolved statement on either side", async () => {
+  const { dialect } = (await loaders.sqlite()) as { dialect: AnyDialect };
+  const directory = mkdtempSync(join(tmpdir(), "uncutsql-stale-unresolved-"));
+  const path = (...file: string[]) => join(directory, ...file);
+  // A write to a view (whose triggers write elsewhere) counts as every table.
+  const base = [
+    "CREATE TABLE a (id integer);",
+    "CREATE VIEW v AS SELECT id FROM a;",
+    "CREATE TRIGGER v_insert INSTEAD OF INSERT ON v BEGIN INSERT INTO a (id) VALUES (new.id); END;",
+  ].join("\n");
+  const schemas = {
+    base,
+    drafted: `${base}\nCREATE TABLE b (id integer);`,
+    pulled: `${base}\nCREATE TABLE c (id integer);`,
+  };
+  const intoView = "INSERT INTO v (id) VALUES (1);";
+  try {
+    for (const statements of [
+      { draft: intoView },
+      { draft: "INSERT INTO b (id) VALUES (1);", pulled: intoView },
+    ]) {
+      await staleDraft(dialect, directory, schemas, statements);
+      await fails(
+        finalizeDraft(dialect, path("main")),
+        /stale draft holding data statements.*unresolved statements \(count as every table\)/,
+      );
+      assert.equal(existsSync(path("main", "draft.up.sql")), true);
+      assert.equal(existsSync(path("main", "000003.up.sql")), false);
+    }
+  } finally {
+    rmSync(directory, { force: true, recursive: true });
+  }
+});
