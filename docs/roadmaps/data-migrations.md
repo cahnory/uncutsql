@@ -55,7 +55,7 @@ Terms:
 | DMG-10 | PostgreSQL                 | DMG-09                 | PostgreSQL expand, fill, contract                 | High            | ⬜ To do       |
 | DMG-11 | SQLite                     | DMG-09                 | SQLite expand, fill, contract                     | Medium–high     | ⬜ To do       |
 | DMG-12 | All                        | DMG-08, DMG-10, DMG-11 | Phase B documentation and release                 | Low             | ⬜ To do       |
-| DMG-13 | Core / SQLite / PostgreSQL | DMG-05                 | Data flow vocabulary and classification           | High            | ⬜ To do       |
+| DMG-13 | Core / SQLite / PostgreSQL | DMG-05                 | Data flow vocabulary and classification           | High            | 🟨 In progress |
 | DMG-14 | Core                       | DMG-13, DMG-09         | Composition, correspondence and migrate-carried   | High            | ⬜ To do       |
 | DMG-15 | Core / SQLite / PostgreSQL | DMG-14                 | Same-row fills and the overwrite check            | Medium–high     | ⬜ To do       |
 | DMG-16 | Core / SQLite / PostgreSQL | DMG-14                 | Value domains and fit guards                      | High            | ⬜ To do       |
@@ -100,7 +100,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class M1,M2,M3,M4,M6 done
-    class M5,M7,M9 active
+    class M5,M7,M9,M13 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -279,6 +279,8 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [ ] Minimal per-statement correspondence (identity, rename, the diff's conversion), classification, superficial normalization, and the same-relation overlap rule.
 - [ ] Findings through `DiffDiagnostic`.
 
+**Decisions:** recorded 2026-12-07 in ADR 0048 Decisions 2, 3, 6 and 9 (types, hook shape, first classification, generated migrations).
+
 **Acceptance:** `pnpm verify` passes. Every migration the generator writes in the test suites classifies as plumbing only. Property tests: a superficial mutation of plumbing keeps its classification; a semantic one (a filter, swapped columns, `CAST(x AS INTEGER)` versus `x` under affinity) makes it authored.
 
 **Depends on:** DMG-05
@@ -336,6 +338,8 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 ### DMG-18 — Trigger and foreign-key side writes
 
 - [ ] Settle D2 as an ADR 0048 amendment; at least, statements carry `Opaque` side writes on the tables their triggers and foreign-key actions write.
+
+**Decisions:** D2 settled 2026-12-07 in ADR 0048 Open questions: Opaque side writes.
 
 **Acceptance:** `pnpm verify` passes. Tests: a fill on a table with an audit trigger reports the side write; an `ON UPDATE CASCADE` reports the child table.
 

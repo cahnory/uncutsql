@@ -57,6 +57,40 @@ age     ← Convert(users.age, text → integer, sqlite)  may not fit: 'abc' →
 - **Erroring is an effect, not a value.** `Convert` and `Call` carry a `may error` flag aggregated into the statement's `may abort`, never into value domains.
 - **Volatile values** (`now()`, `random()`, sequences, identity) are `Call` nodes marked volatile: equal to themselves for classification, never "provably lossless".
 
+**Types (decided 2026-12-07).** In `libs/core/src/data-flow.ts`, exported by core: `StatementFlow = DataFlow | StructureFlow`.
+
+- `DataFlow` has:
+  - `document?` and `statement`;
+  - `write`: `insert` | `update` | `delete` | `truncate` | `none`;
+  - `target?: TableIdentity`;
+  - `rows: { sources: TableIdentity[]; shape }`, where `shape` is `total` | `filtered` (with a `Condition`) | `may multiply` | `opaque`;
+  - `mayAbort: boolean`;
+  - `assignments: { column; value: ValueExpression }[]`; an `INSERT` lists every target column, and omitted ones are assigned their default;
+  - `reads: "every table" | ColumnRef[]`, conditions included;
+  - `sideWrites: "every table" | TableIdentity[]`;
+  - `guard?: { kind: "drop" | "type_change"; table: TableIdentity; column?: string }`, set only by the dialect for its own scratch guard forms, which it recognizes by their parsed shape as it would any statement.
+- `ValueExpression` is one of:
+  - `Column { table; column; version? }`;
+  - `Literal { value: SchemaValue }` and `Null`;
+  - `Convert { kind: explicit | guarded | implicit; from; to; failure: error | null | garbage; mayError; value }`, with `from` / `to` printed as the dialect's `typeChange.displayTypes` prints types;
+  - `Call { function; args; volatile; mayError }`, where `function` is a neutral name core knows (`substr`, `lower`, `upper`, `trim`, `coalesce`, `concat` for `||`, …); any other function is `Opaque`;
+  - `Case { branches: { when: Condition; then }[]; else }`;
+  - `Opaque { reads: ColumnRef[] }`.
+- `Condition` is one of: `IsNull { value; negated }`, `Compare { op; left; right }`, `And`, `Or`, `Not`, `OpaqueCondition { reads }`.
+- `ColumnRef = { table: TableIdentity; column: string }`, with names as they are at the statement.
+- Structural statements reach composition (Decision 4) as `StructureFlow { document?; statement; steps }`. The steps are:
+  - `TableCreated { table; columns: { column; content }[] }`;
+  - `TableRenamed { from; to }` and `TableDropped { table }`;
+  - `ColumnAdded { table; column; content }`, where `content` is its default or `Null`;
+  - `ColumnRenamed { table; from; to }` and `ColumnDropped { table; column }`;
+  - `ColumnConverted { table; column; value; classification? }`, for `USING` or the dialect's in-place conversion, with `classification` from the dialect's `typeChange.classify`;
+  - `TypeDropped { type }`;
+  - `Opaque { tables: "every table" | TableIdentity[] }`, for a structural statement whose effect on content is not modeled.
+
+  A statement with no effect on content (index, comment, trigger, view, grant…) has no step.
+
+Reason: Decision 4 composes ADD, RENAME, DROP, rebuild copies and `USING` statement by statement; carrying them as steps keeps core free of SQL.
+
 ## Decision 3 — Core and dialects
 
 | Core                                        | Dialect                                                                          |
@@ -69,6 +103,8 @@ age     ← Convert(users.age, text → integer, sqlite)  may not fit: 'abc' →
 `Dialect.toDataFlow?` is optional, like `editStatements`. Without it every data statement is `Opaque` with `opaque` rows: still sound, since it only makes everything authored and checked. **Sound over precise**: an unmodeled form is `Opaque`, never a guess; an unknown function returns "anything", never its argument's domain.
 
 Findings use the existing diagnostics channel (`DiffDiagnostic`), located at the statement, so the CLI and the editor show them without a parallel channel.
+
+**Hook shape (decided 2026-12-07).** `Dialect.toDataFlow?: (ast: Ast, options?: { readonly externals?: DatabaseExternals }) => Effect.Effect<readonly StatementFlow[], E, R>`. It replays `ast` as `toDatabaseSchema` does, with the same externals semantics and combined documents. It returns one flow per statement of every document, in order, located by `document` and `statement` as in `DataStatementUse`. A document that does not replay fails as it does in `toDatabaseSchema`. The structure at each statement is the dialect's replay state, which only the replay has (the reason ADR 0046 Decision 1 gives for `onDataStatement`). The member therefore replays its input itself, and finalize and `generate` pay for a second replay. D1 and libSQL expose SQLite's. The experimental dialects do not implement it.
 
 ## Decision 4 — Composition
 
@@ -104,6 +140,15 @@ Computed from (parent schema, target schema, decisions), all in the files; nothi
 
 Classification looks at meaning, not text or origin. An edited rebuild copy (a filter, two columns swapped) is authored. **Equivalence is conservative**: two flows are equal only if their normalized expressions are structurally equal; an equivalence that cannot be proven is a difference, so the flow is classified authored and gets more checks, never fewer. Normalization starts **superficial**: two statements are superficially equal when the canonical printer ([ADR 0046 Decision 3](0046-data-statements-in-migrations.md#decision-3--statement-identity)) prints them identically, up to column-list order. Not every rewording is superficial: `CAST(age AS INTEGER)` and a bare `age` into an `INTEGER` column differ under SQLite affinity. Deeper normalization (commutativity, `COALESCE` vs `CASE`, `||` vs `concat`) only removes questions and comes when measured noise asks for it.
 
+**First classification (decided 2026-12-07).** Core's `classifyFlows({ before, after, decisions, flows })` classifies each data flow and each `ColumnConverted` step as `plumbing` or `authored`, using a minimal per-statement correspondence. A guard flow is plumbing. A write is plumbing when its rows are `total` from one source and every assignment is the expected source of its target column. The expected source is one of:
+
+- identity: the same column, through the file's table and column renames, with a rebuild's temporary table counting as the table it is later renamed to;
+- a rename answered `rename`;
+- for a type-changed column, unless it is answered `migrate`: the diff's conversion, that is a `Convert` of that column with the pair's display types (or ADR 0042's fallback `Case` around it when the answer is a fallback), or identity when the dialect classifies the pair lossless or not a conversion;
+- for a new column, its default.
+
+Everything else is authored. `superficiallyEqual(a, b)` is structural equality after sorting assignments by column. `overlappingWrites(a, b)` holds when both write the same target and their assigned columns intersect, or either is a `delete` or `truncate`, or either writes `every table`. Findings are `DiffDiagnostic`s located at the statement, built by one core helper.
+
 ## Decision 7 — The checks it enables
 
 | Check                      | Rule on the net flow                                                                                                                                                                                                                                                                                                                      | Replaces              |
@@ -128,11 +173,20 @@ Down's net flow is computed over the post-up schema, against the reverse corresp
 - **Property tests**: a superficial mutation of plumbing never changes its classification; a semantic mutation always does.
 - **Traps as tests**: each trap below is a regression test in the slice that makes it reachable.
 
+**Generated migrations (decided 2026-12-07).** `generate` classifies the flows of every pair it writes whose decisions hold no `migrate`. An authored flow is a generator bug (`Generator bug: …`, nothing written), like a finalize question on generated SQL. Running the whole test suite through this check is the exit test "every migration the generator writes classifies as plumbing only". Property tests are table-driven mutations of generated migrations and add no dependency. Superficial mutations: whitespace, comments, keyword case, an `INSERT … SELECT` column list reordered together with its select list. Semantic mutations: a filter, two columns swapped, a `CAST` added or removed.
+
 ## Open questions
 
 Each is settled, as an amendment here, by the milestone named.
 
 - **D2, triggers and foreign-key actions** (before rebase): lower declared triggers and `ON UPDATE CASCADE` into flows, or keep them as `Opaque` side writes. Side writes must be visible at least as `Opaque` before the rebase overlap pass, which an invisible write would silently break.
+
+  **Settled 2026-12-07: `Opaque` side writes.** Declared triggers and foreign-key actions are not lowered into flows. A data flow's `sideWrites` lists:
+  - the tables written by the triggers that fire on its write kind and target: the tables a trigger body writes when the dialect resolves them, else `every table`;
+  - the child tables whose foreign keys to the written table have `ON DELETE` actions (for `delete` and `truncate`) or `ON UPDATE` actions (for `update`) other than `NO ACTION` and `RESTRICT`.
+
+  Reason: invariant 7 (sound over precise) and the roadmap's minimum; lowering trigger bodies is deeper modeling nothing needs yet.
+
 - **D5, collations** (value domains milestone): do conditions need collation-aware domains?
 - **Data statements in schema files** stay checked and without effect ([ADR 0046 Decision 7.4](0046-data-statements-in-migrations.md#decision-7--compact-adopt-and-schema-files)); whether they should mean something is out of scope.
 
