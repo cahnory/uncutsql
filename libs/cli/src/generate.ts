@@ -30,7 +30,7 @@ import {
   writeNew,
 } from "./publication.ts";
 import { toDesiredSchema } from "./schema-input.ts";
-import { renderMigrationFile } from "./workflow.ts";
+import { renderEmptyDraft, renderMigrationFile } from "./workflow.ts";
 
 export { writeNew } from "./publication.ts";
 
@@ -180,7 +180,16 @@ export const generateMigration = <Ast, Plan, E extends Error, R, E2 = never, R2 
           }
         }
         const diff = yield* diffDatabases(baseline.database, after);
-        if (!diff.changes.length && decisions === undefined) {
+        // Without a structural change, only a draft has something to write: data statements.
+        const unchanged = !diff.changes.length;
+        if (unchanged && draft && dialect.experimental) {
+          return yield* Effect.fail(
+            new GenerationError({
+              message: `data statements are not supported yet for ${dialect.name}: a draft without a structural change has nothing to hold.`,
+            }),
+          );
+        }
+        if (unchanged && !draft && decisions === undefined) {
           return {} satisfies GenerationResult;
         }
         const id = baseline.lastMigrationId + 1;
@@ -189,20 +198,16 @@ export const generateMigration = <Ast, Plan, E extends Error, R, E2 = never, R2 
             new GenerationError({ message: "Migration ID range exhausted" }),
           );
         }
-        const rendered = yield* renderMigrationFile(
-          dialect,
-          {
-            after,
-            before: baseline.database,
-            diff,
-          },
-          baseline.lastMigrationSha256 ?? "root",
-          decisions,
-        );
-        if (!diff.changes.length) {
-          return {} satisfies GenerationResult;
-        }
-        if (!rendered.up.trim()) {
+        const comparison = { after, before: baseline.database, diff };
+        const parent = baseline.lastMigrationSha256 ?? "root";
+        // Also validates the supplied decisions, whatever the diff holds.
+        let rendered = yield* renderMigrationFile(dialect, comparison, parent, decisions);
+        if (unchanged) {
+          if (!draft) {
+            return {} satisfies GenerationResult;
+          }
+          rendered = yield* renderEmptyDraft(dialect, comparison, parent);
+        } else if (!rendered.up.trim()) {
           return yield* Effect.fail(
             new GenerationError({
               message: "The dialect returned empty SQL for a nonempty schema diff",

@@ -1219,7 +1219,8 @@ The pgvector migration tests skipped with `extension vector is not available on 
 
 `encodeMigration` writes a script that `@uncutsql/postgresql-driver` executes and that a second
 driver would read. It is `-- WARNING:` lines (when the plan has warnings), then exactly `BEGIN;`
-and exactly `COMMIT;`, with `;`-terminated statements between them. An empty plan encodes to `""`.
+and exactly `COMMIT;`, with `;`-terminated statements between them. An empty plan encodes to
+`BEGIN;`, `COMMIT;`, with no comment.
 
 Only [concurrent index steps](#concurrent-index-steps) follow `COMMIT;`, one `;`-terminated
 statement per line: `DROP INDEX CONCURRENTLY schema.name`, `CREATE [UNIQUE] INDEX CONCURRENTLY name

@@ -1063,7 +1063,8 @@ const encodeMigrationOf = (
       }),
     );
     const statements = closure ? written.filter((statement) => statement !== "") : written;
-    if (!statements.length) {
+    // An empty plan is the empty envelope; operations whose statements were all filtered out are not.
+    if (!statements.length && plan.operations.length) {
       return "";
     }
     const warnings = plan.warnings.map(

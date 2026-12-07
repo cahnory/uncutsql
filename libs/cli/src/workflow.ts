@@ -79,14 +79,38 @@ const renderUp = <Ast, Plan, E extends Error, R>(
         }),
       );
     }
+    // No change is told by the diff: a dialect encodes an empty plan to its empty envelope.
+    if (!procedures.procedures.length) {
+      return { procedures, sql: "" };
+    }
     const plan = yield* dialect.lowerMigration(procedures, comparison.before, comparison.after);
     const sql = yield* dialect.encodeMigration(plan);
+    // Left empty, without metadata, for the callers that refuse it for a nonempty diff.
     if (!sql.trim()) {
       return { procedures, sql };
     }
     // Persist the validated choices inside the hashed migration, using a single JSON comment.
     const metadata = resolved.decisions.decisions.length ? decisionsLine(resolved.decisions) : "";
     return { procedures, sql: metadata + sql };
+  });
+
+const chained = (parent: string, after: DatabaseSchema, sql: string) =>
+  `-- uncutsql-chain v1 ${parent} ${schemaDigest(after)}\n${sql}${sql.endsWith("\n") ? "" : "\n"}`;
+
+/** The pair of a draft without a structural change (ADR 0045 Decision 2): up and down are empty. */
+export const renderEmptyDraft = <Ast, Plan, E extends Error, R>(
+  dialect: Dialect<Ast, Plan, E, R>,
+  comparison: Comparison,
+  parent: string,
+) =>
+  Effect.gen(function* () {
+    const plan = yield* dialect.lowerMigration(
+      planDatabaseMigration(comparison.diff),
+      comparison.before,
+      comparison.after,
+    );
+    const sql = yield* dialect.encodeMigration(plan);
+    return { down: sql, up: chained(parent, comparison.after, sql) };
   });
 
 export const renderMigrationFile = <Ast, Plan, E extends Error, R>(
@@ -101,7 +125,7 @@ export const renderMigrationFile = <Ast, Plan, E extends Error, R>(
       return { down: unavailableDown("Empty migration."), up: up.sql };
     }
     const down = planDownMigration(up.procedures);
-    const sql = `-- uncutsql-chain v1 ${parent} ${schemaDigest(comparison.after)}\n${up.sql}${up.sql.endsWith("\n") ? "" : "\n"}`;
+    const sql = chained(parent, comparison.after, up.sql);
     const unavailable = (reason: string) => ({ down: unavailableDown(reason), up: sql });
     if (typeof down === "string") {
       return unavailable(down);

@@ -363,30 +363,32 @@ test("postgresql: verify replays a compacted baseline and needs only the externa
   }
 });
 
-test("sqlite: verify refuses a draft unless --ignore-draft", () => {
-  const f = project("sqlite", "CREATE TABLE a (id integer);");
-  try {
-    f.writeSchema("CREATE TABLE a (id integer);\nCREATE TABLE b (id integer);");
-    const drafted = f.run("generate", "--draft");
-    assert.equal(drafted.status, 0, drafted.stderr);
-    const refused = f.run("verify");
-    assert.equal(refused.status, 1);
-    assert.match(
-      refused.stderr,
-      /A draft exists: .*draft\.up\.sql\. Finalize or discard it, or pass --ignore-draft to skip it\./,
-    );
-    const skipped = f.run("verify", "--ignore-draft");
-    assert.equal(skipped.status, 0, skipped.stderr);
-    assert.equal(skipped.stdout, "Verified 1 migration(s).\n");
-    // A decisions file gates nothing.
-    assert.equal(f.run("discard").status, 0);
-    writeFileSync(f.path("migrations/draft.decisions.json"), "{}");
-    const decisions = f.run("verify");
-    assert.equal(decisions.status, 0, decisions.stderr);
-  } finally {
-    f.close();
-  }
-});
+for (const dialect of ["sqlite", "postgresql"] as const) {
+  test(`${dialect}: verify refuses a draft unless --ignore-draft`, () => {
+    const f = project(dialect, "CREATE TABLE a (id integer);");
+    try {
+      f.writeSchema("CREATE TABLE a (id integer);\nCREATE TABLE b (id integer);");
+      const drafted = f.run("generate", "--draft");
+      assert.equal(drafted.status, 0, drafted.stderr);
+      const refused = f.run("verify");
+      assert.equal(refused.status, 1);
+      assert.match(
+        refused.stderr,
+        /A draft exists: .*draft\.up\.sql\. Finalize or discard it, or pass --ignore-draft to skip it\./,
+      );
+      const skipped = f.run("verify", "--ignore-draft");
+      assert.equal(skipped.status, 0, skipped.stderr);
+      assert.equal(skipped.stdout, "Verified 1 migration(s).\n");
+      // A decisions file gates nothing.
+      assert.equal(f.run("discard").status, 0);
+      writeFileSync(f.path("migrations/draft.decisions.json"), "{}");
+      const decisions = f.run("verify");
+      assert.equal(decisions.status, 0, decisions.stderr);
+    } finally {
+      f.close();
+    }
+  });
+}
 
 test("verify needs a dialect", () => {
   const f = project("sqlite", "CREATE TABLE a (id integer);");

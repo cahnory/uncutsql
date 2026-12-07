@@ -290,6 +290,75 @@ for (const name of ["sqlite", "postgresql"] as const) {
   });
 }
 
+// ADR 0045 Decision 2, "Empty draft".
+for (const name of ["sqlite", "postgresql"] as const) {
+  test(`${name}: generate --draft without a structural change writes the empty draft`, async () => {
+    const { dialect } = (await loaders[name]()) as { dialect: AnyDialect };
+    const directory = mkdtempSync(join(tmpdir(), "uncutsql-empty-draft-"));
+    const path = (file: string) => join(directory, file);
+    const read = (file: string) => readFileSync(path(file), "utf8");
+    try {
+      const ast = await run<never>(dialect.parse(schema));
+      const draft = () =>
+        generateMigration(dialect, ast, directory, undefined, undefined, undefined, true);
+      await run(generateMigration(dialect, ast, directory));
+
+      // Without --draft, no change writes nothing.
+      assert.deepEqual(await run(generateMigration(dialect, ast, directory)), {});
+      assert.equal(existsSync(path("draft.up.sql")), false);
+      assert.equal(existsSync(path("000002.up.sql")), false);
+
+      for (const [id, statement] of [
+        [2, undefined],
+        [3, "INSERT INTO a (id) VALUES (1);"],
+      ] as const) {
+        const parent = JSON.parse(read("uncutsql.lock.json")).lastMigrationSha256;
+        await run(draft());
+        const [header, ...body] = read("draft.up.sql").split("\n");
+        assert.match(header!, new RegExp(`^-- uncutsql-chain v1 ${parent} [a-f0-9]{64}$`));
+        assert.equal(body.join("\n"), "BEGIN;\nCOMMIT;\n");
+        assert.equal(read("draft.down.sql"), "BEGIN;\nCOMMIT;");
+        if (statement !== undefined) {
+          addStatement(path("draft.up.sql"), statement);
+        }
+        const up = read("draft.up.sql");
+        await run(finalizeDraft(dialect, directory));
+        assert.equal(read(`00000${id}.up.sql`), up);
+        assert.equal(JSON.parse(read("uncutsql.lock.json")).lastMigrationId, id);
+        assert.equal(existsSync(path("draft.up.sql")), false);
+        assert.equal((await run<{ count: number }>(verifyGenerated(directory, dialect))).count, id);
+      }
+    } finally {
+      rmSync(directory, { force: true, recursive: true });
+    }
+  });
+
+  test(`${name}: without a change, generate and migration print no SQL`, () => {
+    const cwd = mkdtempSync(join(tmpdir(), "uncutsql-no-change-"));
+    try {
+      const cmd = (...args: string[]) =>
+        spawnSync(process.execPath, [cli, ...args], { cwd, encoding: "utf8" });
+      writeFileSync(
+        join(cwd, "uncutsql.config.json"),
+        JSON.stringify({
+          dialect: name === "sqlite" ? sqliteDialect : postgresqlDialect,
+          schema: "schema.sql",
+        }),
+      );
+      writeFileSync(join(cwd, "schema.sql"), schema);
+      assert.equal(cmd("generate").status, 0);
+      let result = cmd("generate");
+      assert.equal(result.stdout, "No schema changes.\n", result.stderr);
+      assert.equal(existsSync(join(cwd, "migrations/000002.up.sql")), false);
+      result = cmd("migration", "schema.sql", "schema.sql");
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stdout, "");
+    } finally {
+      rmSync(cwd, { force: true, recursive: true });
+    }
+  });
+}
+
 const cli = fileURLToPath(new URL("../src/index.ts", import.meta.url));
 const sqliteDialect = new URL("../../sqlite/src/index.ts", import.meta.url).href;
 const sqliteDriver = new URL("../../sqlite-driver/src/index.ts", import.meta.url).href;
@@ -337,6 +406,12 @@ test("sqlite: the draft, finalize and discard commands, then apply", withSqliteD
     } finally {
       db.close();
     }
+    // The empty draft is finalized and applies too.
+    result = cmd("generate", "--draft");
+    assert.match(result.stdout, /Drafted .*draft\.up\.sql/, result.stderr);
+    assert.equal(cmd("finalize").status, 0);
+    result = cmd("apply", "target.sqlite");
+    assert.equal(result.stdout, "Applied 000003.up.sql.\n", result.stderr);
   } finally {
     rmSync(cwd, { force: true, recursive: true });
   }
@@ -387,6 +462,17 @@ for (const [name, dialect] of Object.entries(experimentalDialects)) {
       writeFileSync(path("schema.sql"), schema);
       let result = cmd("generate");
       assert.equal(result.status, 0, result.stderr);
+      // Without a structural change, an experimental dialect has no draft to write.
+      result = cmd("generate", "--draft");
+      assert.equal(result.status, 1, result.stdout);
+      assert.ok(
+        result.stderr.includes(
+          `data statements are not supported yet for ${name}: a draft without a structural change has nothing to hold.`,
+        ),
+        result.stderr,
+      );
+      assert.equal(existsSync(path("migrations/draft.up.sql")), false);
+      assert.equal(existsSync(path("migrations/draft.down.sql")), false);
       writeFileSync(path("schema.sql"), `${schema}\nCREATE TABLE b (id integer NOT NULL);`);
       result = cmd("generate", "--draft");
       assert.equal(result.status, 0, result.stderr);

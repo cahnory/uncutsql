@@ -305,17 +305,14 @@ const stepsComment =
 const optInComment = "-- Only the CONCURRENTLY opt-in of an index changes: no statement to run.";
 
 /**
- * Writes a plan as a script: `""` for an empty plan, otherwise its `-- WARNING:` lines, `BEGIN;`,
- * one statement per operation, `COMMIT;` and one statement per step. Every name is
+ * Writes a plan as a script: its `-- WARNING:` lines, `BEGIN;`, one statement per operation,
+ * `COMMIT;` and one statement per step. An empty plan is `BEGIN;` and `COMMIT;`. Every name is
  * schema-qualified.
  */
 export const encodeMigration = (plan: MigrationPlan): Effect.Effect<string, EncodeError> =>
   Effect.gen(function* () {
     const steps = plan.steps ?? [];
-    const unchanged = !plan.operations.length && !steps.length;
-    if (unchanged && plan.optInChanged !== true) {
-      return "";
-    }
+    const onlyOptIn = !plan.operations.length && !steps.length && plan.optInChanged === true;
     // Consecutive `CheckEmpty` operations share one guard table, created before the first and
     // dropped after the last.
     const statements: string[] = [];
@@ -350,7 +347,7 @@ export const encodeMigration = (plan: MigrationPlan): Effect.Effect<string, Enco
     const later = yield* Effect.forEach(steps, encodeOperation);
     return [
       ...warnings,
-      ...(steps.length ? [stepsComment] : unchanged ? [optInComment] : []),
+      ...(steps.length ? [stepsComment] : onlyOptIn ? [optInComment] : []),
       "BEGIN;",
       ...statements.map((statement) => `${statement};`),
       "COMMIT;",

@@ -44,7 +44,7 @@ Terms:
 | ID     | Owner                      | Depends on             | Deliverable                                       | Relative effort | Status         |
 | ------ | -------------------------- | ---------------------- | ------------------------------------------------- | --------------- | -------------- |
 | DMG-01 | Docs                       | —                      | ADRs 0045–0050 accepted                           | Low             | ✅ Done        |
-| DMG-02 | Core / CLI                 | DMG-01                 | Drafts, `finalize`, `discard`, `--ignore-draft`   | Medium–high     | 🟨 In progress |
+| DMG-02 | Core / CLI                 | DMG-01                 | Drafts, `finalize`, `discard`, `--ignore-draft`   | Medium–high     | ✅ Done        |
 | DMG-03 | SQLite / PostgreSQL        | DMG-01                 | Data statement parsing, resolution and allowlists | High            | ✅ Done        |
 | DMG-04 | CLI                        | DMG-02, DMG-03         | Disjoint-tables path for rebase and stale drafts  | Medium          | ✅ Done        |
 | DMG-05 | Core / CLI / dialects      | DMG-02, DMG-03         | Statement keys and author-loss questions          | High            | 🟨 In progress |
@@ -99,8 +99,8 @@ flowchart TD
     M19 --> M20
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class M1,M3,M4,M6 done
-    class M2,M5,M7 active
+    class M1,M2,M3,M4,M6 done
+    class M5,M7 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -121,7 +121,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### DMG-02 — Drafts, `finalize`, `discard`, `--ignore-draft`
 
-- [ ] `generate --draft` writes the draft pair, an empty one (chain header, transaction envelope) when the structure did not change; `generate` refuses to overwrite an existing draft ([ADR 0045 Decisions 2, 6](../adr/0045-migration-drafts-and-finalize.md#decision-2--commands)).
+- [x] `generate --draft` writes the draft pair, an empty one (chain header, transaction envelope) when the structure did not change; `generate` refuses to overwrite an existing draft ([ADR 0045 Decisions 2, 6](../adr/0045-migration-drafts-and-finalize.md#decision-2--commands)).
 - [x] `finalize`: well-formed and current, single metadata lines, validation of the draft's schema decisions line, strict replay of up from the parent and of down back to the parent, refusal of statements that cannot run in the transaction, assignment of `tip + 1`, staged publication and removal of the draft ([ADR 0045 Decision 4](../adr/0045-migration-drafts-and-finalize.md#decision-4--finalize-checks-in-this-roadmaps-first-slice)).
 - [x] The direct `generate` path runs the same validation function as `finalize`. `validateMigrationPair` (`libs/cli/src/finalize.ts`, [DEVELOPMENT](../../libs/cli/DEVELOPMENT.md#migration-pair-validation-and-strict-replay)) validates the rendered pair before publication; the direct path passes the schema it generated for.
 - [x] `discard` removes the draft pair and `draft.decisions.json` under the writer lock.
@@ -136,7 +136,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 **Decisions:** recorded 2026-12-07 in ADR 0045 Decisions 2, 4 and 5 and ADR 0046 Decisions 1–4. Function replacement in the PostgreSQL migration replay recorded 2026-12-07 in ADR 0023 Decision 3 (DMG-02-4). Empty draft recorded 2026-12-07 in ADR 0045 Decision 2 (DMG-02-7).
 
-**Status:** In progress. Draft names, the down decisions line, the ADR 0041 amendment, `finalize`, `discard` and `generate --draft` for structural changes are done (see [DEVELOPMENT](../../libs/cli/DEVELOPMENT.md#drafts-generate---draft-finalize-discard)); the empty draft is not.
+**Status:** Done, including the empty draft of a data-only migration (see [DEVELOPMENT](../../libs/cli/DEVELOPMENT.md#drafts-generate---draft-finalize-discard)).
 
 ### DMG-03 — Data statement parsing, resolution and allowlists
 

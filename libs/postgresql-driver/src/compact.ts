@@ -190,8 +190,7 @@ export const renderBaseline = (
     }
     const pinned = yield* pinnedExtensions(scripts.map(({ script }) => script));
     const encoded = yield* firstMigration(unpin(yield* partsModel(parts), pinned));
-    // An empty schema plans nothing.
-    const script = yield* beforeCommit(encoded || "BEGIN;\nCOMMIT;", restartStatements(positions));
+    const script = yield* beforeCommit(encoded, restartStatements(positions));
     return `${script}\n`;
   });
 

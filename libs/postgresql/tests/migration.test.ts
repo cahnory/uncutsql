@@ -72,6 +72,9 @@ const reviewedMigration = (before: DatabaseSchema, after: DatabaseSchema): Datab
 const sqlOf = (beforeSql: string, afterSql: string): string =>
   Effect.runSync(encodeMigration(planOf(beforeSql, afterSql)));
 
+/** The script of a plan that changes nothing. */
+const emptyScript = "BEGIN;\nCOMMIT;";
+
 /** The statements of a script, without the envelope and warnings. */
 const statements = (text: string): readonly string[] =>
   text
@@ -219,7 +222,7 @@ test("phase 2 creates namespaces first and phase 13 drops them last", () => {
 });
 
 test("a predefined namespace is never created", () => {
-  assert.equal(sqlOf("", "CREATE SCHEMA IF NOT EXISTS public"), "");
+  assert.equal(sqlOf("", "CREATE SCHEMA IF NOT EXISTS public"), emptyScript);
 });
 
 const dropCase = (beforeSql: string, afterSql: string, drops: readonly string[]) => {
@@ -1290,7 +1293,7 @@ test("a changed access method drops and creates the index, a btree spelling chan
   );
   assert.equal(
     sqlOf(`${table}; CREATE INDEX i ON t (a)`, `${table}; CREATE INDEX i ON t USING btree (a)`),
-    "",
+    emptyScript,
   );
   // A column rename keeps an index whose method is unchanged, and recreates one whose method changes.
   const rename = { "public.t.a": { action: "rename", target: "b" } } as const;
@@ -1336,7 +1339,7 @@ test("a changed operator class drops and creates the index, a default spelling c
       `${table}; CREATE INDEX i ON t (a, u)`,
       `${table}; CREATE INDEX i ON t (a pg_catalog.text_ops, u uuid_ops)`,
     ),
-    "",
+    emptyScript,
   );
   // A column rename keeps an index whose class is unchanged.
   assert.deepEqual(
@@ -1405,7 +1408,7 @@ test("names of DEFAULT and NULL only change nothing", () => {
       "CREATE TABLE t (a integer CONSTRAINT d DEFAULT 1 CONSTRAINT n NULL)",
       "CREATE TABLE t (a integer CONSTRAINT e DEFAULT 1 CONSTRAINT m NULL)",
     ),
-    "",
+    emptyScript,
   );
 });
 
@@ -1436,7 +1439,7 @@ test("constraints: equal definitions are kept or renamed, others dropped and add
       "CREATE TABLE t (a integer CHECK (a > 0), b text, UNIQUE (b))",
       "CREATE TABLE t (a integer, b text UNIQUE, CHECK (a > 0))",
     ),
-    "",
+    emptyScript,
   );
   assert.deepEqual(
     statements(
@@ -1565,7 +1568,7 @@ test("identity: changed generation and options are set, defaults spelled out cha
       "CREATE TABLE t (a bigint GENERATED ALWAYS AS IDENTITY)",
       "CREATE TABLE t (a bigint GENERATED ALWAYS AS IDENTITY (START 1 INCREMENT 1 MINVALUE 1 CACHE 1 NO CYCLE))",
     ),
-    "",
+    emptyScript,
   );
 });
 
@@ -1596,7 +1599,7 @@ test("names of DEFAULT, NULL, GENERATED and identity only change nothing", () =>
       `CREATE TABLE t (a integer CONSTRAINT j GENERATED ALWAYS AS IDENTITY,
          b integer CONSTRAINT h GENERATED ALWAYS AS (a) STORED)`,
     ),
-    "",
+    emptyScript,
   );
 });
 
@@ -1640,9 +1643,9 @@ test("the guard reason is a string literal", () => {
 // ---------------------------------------------------------------------------
 // Encoding (Decision 3).
 
-test("an empty plan encodes to an empty string", () => {
-  assert.equal(Effect.runSync(encodeMigration({ operations: [], warnings: [] })), "");
-  assert.equal(sqlOf("CREATE TABLE t (a integer)", "CREATE TABLE t (a integer)"), "");
+test("an empty plan encodes to an empty transaction", () => {
+  assert.equal(Effect.runSync(encodeMigration({ operations: [], warnings: [] })), emptyScript);
+  assert.equal(sqlOf("CREATE TABLE t (a integer)", "CREATE TABLE t (a integer)"), emptyScript);
 });
 
 test("warnings are rendered before the transaction, one line each", () => {
@@ -1751,7 +1754,7 @@ test("a materialized view is created WITH DATA by default and dropped by its kin
   // WITH [NO] DATA and IF NOT EXISTS have no model value: nothing changes.
   assert.equal(
     sqlOf(materialized, `${table}; CREATE MATERIALIZED VIEW IF NOT EXISTS m AS SELECT a FROM t`),
-    "",
+    emptyScript,
   );
 });
 

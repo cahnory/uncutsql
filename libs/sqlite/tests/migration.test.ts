@@ -11,7 +11,13 @@ import {
   resolveMigrationDecisions,
 } from "@uncutsql/core";
 
-import { dialect, encodeMigration, MigrationPlanError, schema } from "../src/index.ts";
+import {
+  dialect,
+  encodeMigration,
+  MigrationPlanError,
+  schema,
+  sqliteLowering,
+} from "../src/index.ts";
 import type { MigrationPlan } from "../src/index.ts";
 import { diffSchemas, planMigration } from "./workflow.ts";
 
@@ -263,8 +269,16 @@ test("migration rejects retained references to removed parents and cyclic drops"
   }
 });
 
-test("no-op migrations are empty and unknown operations fail encoding", () => {
-  assert.equal(sql("CREATE TABLE t (a)", "CREATE TABLE t (a)"), "");
+test("an empty plan is the empty envelope, or nothing without an envelope", () => {
+  assert.equal(sql("CREATE TABLE t (a)", "CREATE TABLE t (a)"), "BEGIN;\nCOMMIT;");
+  const empty: MigrationPlan = { operations: [], warnings: [] };
+  assert.equal(Effect.runSync(encodeMigration(empty)), "BEGIN;\nCOMMIT;");
+  // A profile without an envelope.
+  const bare = sqliteLowering({ envelope: "none", referencedRebuild: "closure" });
+  assert.equal(Effect.runSync(bare.encodeMigration(empty)), "");
+});
+
+test("unknown operations fail encoding", () => {
   const invalid = { operations: [{ _tag: "Unknown" }], warnings: [] } as unknown as MigrationPlan;
   assert.ok(Result.isFailure(Effect.runSync(Effect.result(encodeMigration(invalid)))));
 });

@@ -481,6 +481,8 @@ would read. It has this shape, in order:
 4. For a rebuild only, `PRAGMA foreign_keys=ON;` after `COMMIT`. Nothing else appears outside the
    envelope.
 
+A plan with no operation is `BEGIN;`, `COMMIT;`, or `""` in a profile without an envelope.
+
 Inside the envelope, the scratch tables live in `temp`: `temp.__uncutsql_drop_guard` for a drop
 guard (`CREATE TABLE`, `INSERT OR ROLLBACK INTO`, `DROP TABLE`) and `temp.__uncutsql_migration_guard`
 for a rebuild or view drop. The driver accepts `main` and `temp` names only and no ATTACH,
@@ -573,6 +575,11 @@ transaction envelope and with `envelope: "none"` inside a caller transaction.
 Changes to the published entry points (`index.ts`, `tokens.ts`, `create-table.ts`,
 `language-service.ts`) made while the grammar is assembled from factories
 ([ADR 0002](../../docs/adr/0002-multi-dialect-grammar-composition.md), Decision 11).
+
+### Empty plan (DMG-02-8)
+
+- `encodeMigration` writes a plan with no operation as `BEGIN;`, `COMMIT;` instead of `""` in a
+  profile with a transaction envelope.
 
 ### Model and lowering profiles (DIA-13-5, additive)
 

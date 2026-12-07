@@ -33,9 +33,12 @@ writer lock (`withMigrationDirectoryLock`). Draft names are `draftNames` (`src/m
 - `generate --draft` renders as usual, validates the pair, then writes `draft.up.sql` and
   `draft.down.sql` with exclusive create (no lock change, no ID). Finalize holds no schema file, so
   the draft's header carries the digest of the _replayed_ schema, not of the schema files. A diff
-  that adds or changes externals is refused. Without a structural change it still says "No schema
-  changes."; the empty draft is not implemented. Every generate mode that writes refuses while
-  `draft.up.sql` or `draft.down.sql` exists.
+  that adds or changes externals is refused. Without a structural change it writes the empty draft
+  (`renderEmptyDraft`, `src/workflow.ts`): the header and the dialect's empty-plan encoding in up,
+  that encoding alone in down. An experimental dialect refuses instead, writing nothing: `data
+  statements are not supported yet for <dialect>: a draft without a structural change has nothing
+  to hold.` Without `--draft`, no change still says "No schema changes.". Every generate mode that
+  writes refuses while `draft.up.sql` or `draft.down.sql` exists.
 - `finalizeDraft(dialect, directory, review?)` (`src/draft.ts`, apart from `finalize.ts` to avoid an import cycle with `generate.ts`): both files present, header parent equal to
   the tip (otherwise `reparentDraft`, `finalize.ts`, below), `validatePairWithQuestions`, the
   answers (below), ID `tip + 1`. The lock keeps the parent lock's externals and hashes the bytes as
