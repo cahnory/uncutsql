@@ -288,13 +288,12 @@ Decision (DMG-11-1-b-a): RENAME COLUMN parses in SQLite schema files and migrati
 
 - [x] Core vocabulary ([ADR 0048 Decision 2](../adr/0048-data-flow-model.md#decision-2--vocabulary)) and the optional `Dialect.toDataFlow`.
 - [x] SQLite and PostgreSQL lowering of the shapes `generate` writes: rebuild copies, drop and type-change guards, `USING`.
-      The generated SQLite rowid copies and PostgreSQL `LOCK TABLE` classify as plumbing ([ADR 0048](../adr/0048-data-flow-model.md), 2026-12-07 amendment).
+      Generated SQLite rowid copies and PostgreSQL `LOCK TABLE` classify as plumbing.
 - [x] Minimal per-statement correspondence (identity, rename, the diff's conversion), classification, superficial normalization, and the same-relation overlap rule.
-      Core only, tested on hand-built flows ([notes](../../libs/core/DEVELOPMENT.md#data-flow-model)).
+      Core only ([notes](../../libs/core/DEVELOPMENT.md#data-flow-model)).
 - [x] Findings through `DiffDiagnostic`.
-      Core `flowDiagnostic` builds them; `generate` fails when its migration holds an authored flow ([notes](../../libs/cli/DEVELOPMENT.md)).
+      `generate` fails on an authored flow in its migration ([notes](../../libs/cli/DEVELOPMENT.md)).
 - [x] PostgreSQL cast-kind mutation tests (the other mutations of ADR 0048 Decision 9 are tested on both dialects).
-      The expected conversion includes the kind `TypeChangeSupport.conversionKind` states ([ADR 0048 Decision 6](../adr/0048-data-flow-model.md)).
 
 **Decisions:** recorded 2026-12-07 in ADR 0048 Decisions 2, 3, 6 and 9 (types, hook shape, first classification, generated migrations), and the generated SQLite forms (amendment to Decisions 2 and 3, 2026-12-07); the generated PostgreSQL lock, SQLite row identity and the down of a generated pair (amendment to Decisions 3 and 9, 2026-12-07); the source of the SQLite rowid pair (amendment to Decision 3, 2026-12-07); the expected conversion kind (amendment to Decisions 6 and 9, 2026-12-07).
 
