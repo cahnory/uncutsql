@@ -19,6 +19,11 @@ const inputs = {
     Flag.withDescription("Confirm new or changed externals before they are written to the lock."),
     Flag.withDefault(false),
   ),
+  draft: Flag.Boolean("draft").pipe(
+    Flag.withoutNegation,
+    Flag.withDescription("Write draft.up.sql and draft.down.sql to edit, then run finalize."),
+    Flag.withDefault(false),
+  ),
   interactive: Flag.Boolean("interactive").pipe(
     Flag.withoutNegation,
     Flag.withDescription("Review migration choices interactively."),
@@ -93,11 +98,14 @@ export const generate = Command.make("generate", inputs, (input) =>
           reviewed,
           managedSchemas,
           input.confirmExternals ? () => Effect.succeed(true) : confirm,
+          input.draft,
         ),
         (result) =>
-          result.migrationPath
-            ? `${style("green", "Generated", process.stdout)} ${result.migrationPath}\n${style("cyan", "Updated", process.stdout)} ${result.lockPath}`
-            : "No schema changes.",
+          result.draftPaths
+            ? `${style("green", "Drafted", process.stdout)} ${result.draftPaths.join(" and ")}\nEdit them, then run \`uncutsql finalize\` to publish the migration, or \`uncutsql discard\` to drop the draft.`
+            : result.migrationPath
+              ? `${style("green", "Generated", process.stdout)} ${result.migrationPath}\n${style("cyan", "Updated", process.stdout)} ${result.lockPath}`
+              : "No schema changes.",
       );
     yield* reportCommand(
       review.mode === "interactive" ? "Generate migration" : undefined,

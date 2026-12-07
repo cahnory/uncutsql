@@ -28,7 +28,7 @@ export interface MigrationPairText {
 const chainPrefix = "-- uncutsql-chain";
 const rerun = "delete them and rerun `finalize --write-decisions`";
 
-const fail = (message: string) => Effect.fail(new ApplicationError({ message }));
+export const fail = (message: string) => Effect.fail(new ApplicationError({ message }));
 
 /** 1-based numbers of the lines starting with `prefix`. */
 const lineNumbers = (text: string, prefix: string) =>

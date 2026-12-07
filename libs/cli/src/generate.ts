@@ -14,13 +14,20 @@ import {
 import type { Dialect, ExternalChange } from "@uncutsql/core";
 
 import { validateMigrationPair } from "./finalize.ts";
-import { decodeLock, GenerationError, readCompactedBaseline, readMigrationFile } from "./lock.ts";
+import {
+  decodeLock,
+  GenerationError,
+  readCompactedBaseline,
+  readMigrationFile,
+  schemaDigest,
+} from "./lock.ts";
 import type { SchemaLock } from "./lock.ts";
-import { listMigrationPairs, pairNames } from "./migration-pair.ts";
+import { draftNames, listMigrationPairs, pairNames } from "./migration-pair.ts";
 import {
   checkPublicationStage,
   publishMigrationPairs,
   removeIfPresent as remove,
+  writeNew,
 } from "./publication.ts";
 import { toDesiredSchema } from "./schema-input.ts";
 import { renderMigrationFile } from "./workflow.ts";
@@ -114,6 +121,7 @@ export const readBaseline = (directory: string, dialect: BaselineDialect) =>
   });
 
 interface GenerationResult {
+  readonly draftPaths?: readonly [string, string];
   readonly lockPath?: string;
   readonly migrationPath?: string;
 }
@@ -148,6 +156,8 @@ export const generateMigration = <Ast, Plan, E extends Error, R, E2 = never, R2 
   decisions?: unknown,
   managedSchemas?: readonly string[],
   confirmExternals?: ConfirmExternals<E2, R2>,
+  /** Write `draft.up.sql` and `draft.down.sql` instead of publishing (ADR 0045 Decision 2). */
+  draft = false,
 ) =>
   Effect.gen(function* () {
     const after = yield* toDesiredSchema(dialect, ast, managedSchemas);
@@ -159,6 +169,16 @@ export const generateMigration = <Ast, Plan, E extends Error, R, E2 = never, R2 
       true,
       Effect.gen(function* () {
         const baseline = yield* readBaseline(directory, dialect);
+        for (const name of [draftNames.up, draftNames.down]) {
+          const path = join(directory, name);
+          if ((yield* io(path, () => readOptional(path))) !== undefined) {
+            return yield* Effect.fail(
+              new GenerationError({
+                message: `A draft exists (${path}): finalize or discard the draft first.`,
+              }),
+            );
+          }
+        }
         const diff = yield* diffDatabases(baseline.database, after);
         if (!diff.changes.length && decisions === undefined) {
           return {} satisfies GenerationResult;
@@ -191,17 +211,14 @@ export const generateMigration = <Ast, Plan, E extends Error, R, E2 = never, R2 
         }
         // One definition of a valid migration, shared with finalize: a failure here is a bug of
         // the generator, not of the user's input.
-        const upPath = join(directory, pairNames(id).up);
-        yield* validateMigrationPair(
+        const names = draft ? draftNames : pairNames(id);
+        const upPath = join(directory, names.up);
+        const downPath = join(directory, names.down);
+        const target = yield* validateMigrationPair(
           dialect,
           directory,
           baseline,
-          {
-            down: rendered.down,
-            downPath: join(directory, pairNames(id).down),
-            up: rendered.up,
-            upPath,
-          },
+          { down: rendered.down, downPath, up: rendered.up, upPath },
           after,
         ).pipe(
           Effect.mapError(
@@ -213,6 +230,34 @@ export const generateMigration = <Ast, Plan, E extends Error, R, E2 = never, R2 
         );
         // The lock's externals are confirmed; asked under the writer lock, against this baseline.
         const externals = changedExternals(baseline.database.externals, after.externals);
+        if (draft) {
+          if (externals.length) {
+            return yield* Effect.fail(
+              new GenerationError({
+                message: [
+                  "A draft cannot add or change externals:",
+                  ...externals.map((item) => `  ${describeExternalChange(item)}`),
+                  "Generate that change without --draft first, with --confirm-externals, then generate the draft.",
+                ].join("\n"),
+              }),
+            );
+          }
+          // Finalize holds no schema file: a draft's header carries the replay's digest.
+          const draftUp = rendered.up.replace(
+            /^(-- uncutsql-chain v1 \S+ )[a-f0-9]{64}/,
+            `$1${schemaDigest(target)}`,
+          );
+          yield* io(directory, async () => {
+            await writeNew(upPath, draftUp);
+            try {
+              await writeNew(downPath, rendered.down);
+            } catch (cause) {
+              await remove(upPath);
+              throw cause;
+            }
+          });
+          return { draftPaths: [upPath, downPath] } satisfies GenerationResult;
+        }
         if (externals.length && !(confirmExternals && (yield* confirmExternals(externals)))) {
           return yield* Effect.fail(
             new GenerationError({

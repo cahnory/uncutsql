@@ -21,9 +21,34 @@ explicitly declares its selected dialect and driver.
 `publishMigrationPairs` expects the caller to hold the destination writer lock.
 Call `checkPublicationStage` before reading the lock or listing migrations. A retained
 stage requires manual recovery. See [ADR 0041](../../docs/adr/0041-up-down-migration-files.md#publication-and-interruption).
-`generate` calls `publishMigrationPairs`; `rebase` and `compact` call
+`generate` and `finalize` (mode `finalize`) call `publishMigrationPairs`; `rebase` and `compact` call
 `publishMigrationPairsOrReport`, which adds the recovery instructions to a failure that keeps the
 stage. Tests: `tests/publication.test.ts`, `tests/compact.test.ts`, `tests/rebase.test.ts`.
+
+## Drafts: `generate --draft`, `finalize`, `discard`
+
+[ADR 0045](../../docs/adr/0045-migration-drafts-and-finalize.md) Decisions 2 to 4. All three take the
+writer lock (`withMigrationDirectoryLock`). Draft names are `draftNames` (`src/migration-pair.ts`).
+
+- `generate --draft` renders as usual, validates the pair, then writes `draft.up.sql` and
+  `draft.down.sql` with exclusive create (no lock change, no ID). Finalize holds no schema file, so
+  the draft's header carries the digest of the _replayed_ schema, not of the schema files. A diff
+  that adds or changes externals is refused. Without a structural change it still says "No schema
+  changes."; the empty draft is not implemented. Every generate mode that writes refuses while
+  `draft.up.sql` or `draft.down.sql` exists.
+- `finalizeDraft(dialect, directory)` (`src/draft.ts`, apart from `finalize.ts` to avoid an import cycle with `generate.ts`): both files present, header parent equal to
+  the tip (`stale draft` otherwise; re-parenting is DMG-04), `validateMigrationPair`, ID `tip + 1`.
+  The lock keeps the parent lock's externals and hashes the bytes as published. It reads neither
+  schema files nor `uncutsql.decisions.json`.
+- `publishMigrationPairs` mode `finalize` is `generate`'s publication, then removes the stage, then
+  the three draft files. An interruption in that last step leaves a finalized migration, no stage
+  and a stale draft: finalize refuses it, `discard` removes it. An interruption before the lock
+  rename rolls back like `generate` and keeps the draft.
+- `discardDraft(directory)` removes whichever draft files exist and returns their paths; the command
+  prints "No draft." when there were none.
+
+Tests: `tests/finalize.test.ts` (SQLite and PostgreSQL, no database needed: finalize does not
+apply), `tests/publication.test.ts`.
 
 ## Static replay in `verify`
 
@@ -53,7 +78,7 @@ instead of the count. `uncutsql verify` requires a dialect.
 `validateMigrationPair(dialect, directory, parent, pair, generated?)` (`src/finalize.ts`) is the one
 definition of a valid migration ([ADR 0045](../../docs/adr/0045-migration-drafts-and-finalize.md)
 Decisions 3 and 4). `generateMigration` runs it on the rendered pair before publishing (a failure
-there is reported as a generator bug); `finalize` will run it on a draft. `parent` is what
+there is reported as a generator bug); `finalize` runs it on a draft. `parent` is what
 `readBaseline` returns; `pair` is the up and down text with their paths. Checks stop at the first
 failure, which names the file and, for a statement, `path: statement N: message`:
 

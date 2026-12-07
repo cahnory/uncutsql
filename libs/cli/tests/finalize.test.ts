@@ -1,14 +1,18 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import { Effect } from "effect";
 
 import type { DatabaseSchema } from "@uncutsql/core";
 
 import { verifyGenerated } from "../src/apply.ts";
+import { discardDraft, finalizeDraft } from "../src/draft.ts";
 import { validateMigrationPair } from "../src/finalize.ts";
 import type { MigrationPairText } from "../src/finalize.ts";
 import { generateMigration, readBaseline } from "../src/generate.ts";
@@ -168,5 +172,187 @@ test("postgresql: a chain whose second migration changes a function body passes 
     assert.equal(verified.count, 2);
   } finally {
     rmSync(directory, { force: true, recursive: true });
+  }
+});
+
+type AnyDialect = Parameters<typeof generateMigration>[0];
+const run = <T>(effect: unknown) => Effect.runPromise(effect as Effect.Effect<T, Error>);
+const fails = async (effect: unknown, pattern: RegExp) => {
+  const result = await Effect.runPromise(Effect.result(effect as Effect.Effect<unknown, Error>));
+  assert.equal(result._tag, "Failure", "expected a refusal");
+  assert.match((result as { failure: Error }).failure.message, pattern);
+};
+
+for (const name of ["sqlite", "postgresql"] as const) {
+  test(`${name}: drafts are generated, finalized and discarded`, async () => {
+    const { dialect } = (await loaders[name]()) as { dialect: AnyDialect };
+    const directory = mkdtempSync(join(tmpdir(), "uncutsql-draft-"));
+    const parse = (sql: string) => run<never>(dialect.parse(sql));
+    const draft = (ast: never) =>
+      generateMigration(dialect, ast, directory, undefined, undefined, undefined, true);
+    const path = (file: string) => join(directory, file);
+    const exists = (file: string) => existsSync(path(file));
+    const draftFiles = ["draft.up.sql", "draft.down.sql"];
+    try {
+      await run(generateMigration(dialect, await parse(schema), directory));
+      const second = await parse(`${schema}\nCREATE TABLE b (id integer NOT NULL PRIMARY KEY);`);
+      const made = await run<{ draftPaths?: string[]; lockPath?: string }>(draft(second));
+      assert.deepEqual(made.draftPaths, draftFiles.map(path));
+      assert.equal(exists("000002.up.sql"), false);
+      const original = draftFiles.map((file) => readFileSync(path(file), "utf8")) as [
+        string,
+        string,
+      ];
+      assert.match(original[0], /^-- uncutsql-chain v1 [a-f0-9]{64} [a-f0-9]{64}\n/);
+
+      // Generate refuses to overwrite a draft, in every mode that writes.
+      await fails(draft(second), /A draft exists \(.*draft\.up\.sql\): finalize or discard/);
+      await fails(
+        generateMigration(dialect, second, directory),
+        /A draft exists \(.*draft\.up\.sql\): finalize or discard/,
+      );
+      assert.deepEqual(
+        draftFiles.map((file) => readFileSync(path(file), "utf8")),
+        original,
+      );
+
+      // A half draft is refused, naming the present file.
+      rmSync(path("draft.down.sql"));
+      await fails(finalizeDraft(dialect, directory), /Incomplete draft.*only .*draft\.up\.sql/s);
+      writeFileSync(path("draft.down.sql"), original[1]);
+
+      // Statements the dialect does not parse, or that cannot run in the transaction.
+      const edit = (up: string, down = original[1]) => {
+        writeFileSync(path("draft.up.sql"), up);
+        writeFileSync(path("draft.down.sql"), down);
+      };
+      edit(`${original[0]}SELEKT nothing;\n`);
+      await fails(finalizeDraft(dialect, directory), /draft\.up\.sql(:\d+)?: /);
+      if (name === "postgresql") {
+        edit(original[0].replace(/COMMIT;/, "CREATE INDEX CONCURRENTLY b_id ON b (id);\nCOMMIT;"));
+        await fails(finalizeDraft(dialect, directory), /CONCURRENTLY/i);
+      }
+      // Up that does not reach the header's schema.
+      edit(original[0].replace(/CREATE TABLE [^;]*\bb\b[^;]*;/, "CREATE TABLE c (id integer);"));
+      await fails(finalizeDraft(dialect, directory), /does not reach the schema of its chain/);
+      // Two decisions lines, naming both.
+      const lines = original[0].split("\n");
+      const decisions = `-- uncutsql-decisions: {"decisions":[],"version":1}`;
+      edit([lines[0], decisions, decisions, ...lines.slice(1)].join("\n"));
+      await fails(finalizeDraft(dialect, directory), /decisions lines 2 and 3/);
+      // A stale draft names its parent and the tip.
+      const parent = "a".repeat(64);
+      edit(original[0].replace(/^(-- uncutsql-chain v1 )[a-f0-9]{64}/, `$1${parent}`));
+      await fails(
+        finalizeDraft(dialect, directory),
+        /stale draft: its parent is aaaaaaaaaaaa but the migration tip is [a-f0-9]{12}/,
+      );
+      assert.equal(exists("000002.up.sql"), false);
+
+      // A hand-tuned plan reaching the same schema is finalized.
+      const tuned = original[0].replace(
+        /COMMIT;/,
+        "CREATE INDEX tuned ON b (id);\nDROP INDEX tuned;\nCOMMIT;",
+      );
+      edit(tuned);
+      const done = await run<{ lockPath: string; migrationPath: string }>(
+        finalizeDraft(dialect, directory),
+      );
+      assert.equal(done.migrationPath, path("000002.up.sql"));
+      assert.equal(readFileSync(done.migrationPath, "utf8"), tuned);
+      for (const file of [...draftFiles, "draft.decisions.json"]) {
+        assert.equal(exists(file), false, file);
+      }
+      assert.equal((await run<{ count: number }>(verifyGenerated(directory, dialect))).count, 2);
+
+      // An interrupted finalize leaves a finalized migration and a stale draft.
+      edit(original[0]);
+      await fails(finalizeDraft(dialect, directory), /stale draft/);
+      writeFileSync(path("draft.decisions.json"), "{}");
+      assert.equal((await run<string[]>(discardDraft(directory))).length, 3);
+      for (const file of [...draftFiles, "draft.decisions.json"]) {
+        assert.equal(exists(file), false, file);
+      }
+      assert.deepEqual(await run<string[]>(discardDraft(directory)), []);
+      assert.equal((await run<{ count: number }>(verifyGenerated(directory, dialect))).count, 2);
+    } finally {
+      rmSync(directory, { force: true, recursive: true });
+    }
+  });
+}
+
+const cli = fileURLToPath(new URL("../src/index.ts", import.meta.url));
+const sqliteDialect = new URL("../../sqlite/src/index.ts", import.meta.url).href;
+const sqliteDriver = new URL("../../sqlite-driver/src/index.ts", import.meta.url).href;
+const postgresqlDialect = new URL("../../postgresql/src/index.ts", import.meta.url).href;
+
+// The SQLite driver needs `DatabaseSync.setAuthorizer`, which Node.js has since 24.10.
+const withSqliteDriver =
+  typeof DatabaseSync.prototype.setAuthorizer === "function"
+    ? {}
+    : { skip: "the SQLite driver needs Node.js 24.10 or later" };
+
+test("sqlite: the draft, finalize and discard commands, then apply", withSqliteDriver, () => {
+  const cwd = mkdtempSync(join(tmpdir(), "uncutsql-draft-cli-"));
+  try {
+    const cmd = (...args: string[]) =>
+      spawnSync(process.execPath, [cli, ...args], { cwd, encoding: "utf8" });
+    const path = (file: string) => join(cwd, file);
+    writeFileSync(
+      path("uncutsql.config.json"),
+      JSON.stringify({ dialect: sqliteDialect, driver: sqliteDriver, schema: "schema.sql" }),
+    );
+    writeFileSync(path("schema.sql"), schema);
+    let result = cmd("generate");
+    assert.equal(result.status, 0, result.stderr);
+    writeFileSync(path("schema.sql"), `${schema}\nCREATE TABLE b (id integer NOT NULL);`);
+    result = cmd("generate", "--draft");
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /draft\.up\.sql.*draft\.down\.sql.*uncutsql finalize/s);
+    result = cmd("generate");
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /A draft exists \(.*draft\.up\.sql\): finalize or discard/);
+    result = cmd("discard");
+    assert.match(result.stdout, /Removed .*draft\.up\.sql/);
+    assert.equal(existsSync(path("migrations/draft.down.sql")), false);
+    assert.equal(cmd("discard").stdout.trim(), "No draft.");
+    assert.equal(cmd("generate", "--draft").status, 0);
+    result = cmd("finalize");
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Finalized .*000002\.up\.sql\nUpdated .*uncutsql\.lock\.json/);
+    result = cmd("apply", "target.sqlite");
+    assert.equal(result.status, 0, result.stderr);
+    const db = new DatabaseSync(path("target.sqlite"));
+    try {
+      assert.ok(db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'b'").get());
+    } finally {
+      db.close();
+    }
+  } finally {
+    rmSync(cwd, { force: true, recursive: true });
+  }
+});
+
+test("postgresql: generate --draft refuses a diff that adds or changes externals", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "uncutsql-draft-externals-"));
+  try {
+    writeFileSync(
+      join(cwd, "uncutsql.config.json"),
+      JSON.stringify({ dialect: postgresqlDialect, schema: "schema.sql" }),
+    );
+    writeFileSync(
+      join(cwd, "schema.sql"),
+      "DECLARE EXTERNAL TABLE auth.users (id uuid NOT NULL PRIMARY KEY);\nCREATE TABLE posts (author uuid REFERENCES auth.users (id));",
+    );
+    const result = spawnSync(process.execPath, [cli, "generate", "--draft"], {
+      cwd,
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /cannot add or change externals[\s\S]*new table auth\.users/);
+    assert.match(result.stderr, /without --draft first/);
+    assert.equal(existsSync(join(cwd, "migrations/draft.up.sql")), false);
+  } finally {
+    rmSync(cwd, { force: true, recursive: true });
   }
 });

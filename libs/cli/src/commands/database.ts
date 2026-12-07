@@ -14,7 +14,7 @@ import { confirmCompaction } from "../prompts/compact.ts";
 import { reportCommand } from "../prompts/conversation.ts";
 import { InputError, loadConfiguredDialect } from "../schema-input.ts";
 import { style } from "../terminal.ts";
-import { outputDirectory, root } from "./shared.ts";
+import { migrationDirectory, outputDirectory, root } from "./shared.ts";
 
 const databaseTarget = Argument.String("database-target").pipe(
   Argument.withDescription("Database target to open with the selected driver."),
@@ -40,11 +40,10 @@ const replayDatabase = Flag.String("replay-database").pipe(
 
 const migrationContext = (outputDirectory: string | undefined) =>
   Effect.gen(function* () {
-    const config = yield* resolveConfig(yield* root, process.cwd());
-    const directory = outputDirectory ?? config.migrations ?? "migrations";
-    if (directory.startsWith("-")) {
-      return yield* new UsageError({ message: "Expected a migration directory." });
-    }
+    const { config, directory } = yield* migrationDirectory(
+      outputDirectory,
+      "Expected a migration directory.",
+    );
     const driver = yield* loadDriver(config.driver);
     return { config, directory, driver };
   });
