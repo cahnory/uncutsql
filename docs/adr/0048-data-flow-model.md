@@ -68,7 +68,9 @@ age     ← Convert(users.age, text → integer, sqlite)  may not fit: 'abc' →
   - `assignments: { column; value: ValueExpression }[]`; an `INSERT` lists every target column, and omitted ones are assigned their default;
   - `reads: "every table" | ColumnRef[]`, conditions included;
   - `sideWrites: "every table" | TableIdentity[]`;
-  - `guard?: { kind: "drop" | "type_change"; table: TableIdentity; column?: string }`, set only by the dialect for its own scratch guard forms, which it recognizes by their parsed shape as it would any statement.
+  - `guard?`, set only by the dialect for its own generated check forms, which it recognizes by their exact parsed shape as it would any statement. It is one of:
+    - `{ kind: "drop" | "type_change"; table: TableIdentity; column?: string }`, a guard on one table's or column's data;
+    - `{ kind: "integrity"; table?: TableIdentity }`, a check the generated migration runs on the database as a whole rather than on one column's data (amended 2026-12-07, see "Generated SQLite forms").
 - `ValueExpression` is one of:
   - `Column { table; column; version? }`;
   - `Literal { value: SchemaValue }` and `Null`;
@@ -105,6 +107,14 @@ Reason: Decision 4 composes ADD, RENAME, DROP, rebuild copies and `USING` statem
 Findings use the existing diagnostics channel (`DiffDiagnostic`), located at the statement, so the CLI and the editor show them without a parallel channel.
 
 **Hook shape (decided 2026-12-07).** `Dialect.toDataFlow?: (ast: Ast, options?: { readonly externals?: DatabaseExternals }) => Effect.Effect<readonly StatementFlow[], E, R>`. It replays `ast` as `toDatabaseSchema` does, with the same externals semantics and combined documents. It returns one flow per statement of every document, in order, located by `document` and `statement` as in `DataStatementUse`. A document that does not replay fails as it does in `toDatabaseSchema`. The structure at each statement is the dialect's replay state, which only the replay has (the reason ADR 0046 Decision 1 gives for `onDataStatement`). The member therefore replays its input itself, and finalize and `generate` pay for a second replay. D1 and libSQL expose SQLite's. The experimental dialects do not implement it.
+
+**Generated SQLite forms (decided 2026-12-07).** Three statements that `generate` writes for SQLite are neither copies nor data guards. Each is recognized only by its exact generated shape. A statement that differs in any way is an ordinary flow and is classified like any other.
+
+- **Migration guard inserts.** These are the inserts into the scratch `__uncutsql_migration_guard` table (`INSERT OR ROLLBACK`, or the profile's plain `INSERT`). They are the catalog preflights over `sqlite_schema` and `temp.sqlite_schema` and the `SELECT count(*) FROM pragma_foreign_key_check(NULL, schema)` checks. They are guard flows of kind `integrity` with no table. They are recognized only when they read nothing but those catalog relations; an insert into that table that reads a user table is not this form.
+- **AUTOINCREMENT rebuild bookkeeping.** These are the `UPDATE` and `INSERT` on `sqlite_sequence` that a rebuild writes to carry the sequence to the replacement table. They give a `StructureFlow` with no step: they change engine bookkeeping, not content, and rowid behavior is a dialect fact (Decision 3). Any other statement that writes `sqlite_sequence` is an ordinary data flow.
+- **View verification.** `SELECT * FROM v LIMIT 0`, where `v` is a view at the statement, is a guard flow of kind `integrity` with `v` as its table: it aborts the migration when the view no longer resolves.
+
+Reason: classification must stay by meaning (Decision 6), so these generated forms need flows that the correspondence explains, without core seeing SQL. The option of classifying every `write: none` flow as plumbing was rejected: a PostgreSQL `SELECT` can call a function that writes, and `LOCK TABLE` is also `write: none`. The option of labeling the foreign-key checks as `drop` guards was rejected because no table is drop-guarded. Other dialects follow the same rule for their own generated checks. SQLite's grammar has no `RENAME COLUMN` and no `DROP COLUMN`, so the SQLite lowering never produces `ColumnRenamed` or `ColumnDropped`; renames and drops of columns arrive as rebuilds.
 
 ## Decision 4 — Composition
 

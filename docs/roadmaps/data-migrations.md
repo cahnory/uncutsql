@@ -280,7 +280,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
       Core only, tested on hand-built flows ([notes](../../libs/core/DEVELOPMENT.md#data-flow-model)); no dialect produces flows yet.
 - [ ] Findings through `DiffDiagnostic`.
 
-**Decisions:** recorded 2026-12-07 in ADR 0048 Decisions 2, 3, 6 and 9 (types, hook shape, first classification, generated migrations).
+**Decisions:** recorded 2026-12-07 in ADR 0048 Decisions 2, 3, 6 and 9 (types, hook shape, first classification, generated migrations), and the generated SQLite forms (amendment to Decisions 2 and 3, 2026-12-07).
 
 **Acceptance:** `pnpm verify` passes. Every migration the generator writes in the test suites classifies as plumbing only. Property tests: a superficial mutation of plumbing keeps its classification; a semantic one (a filter, swapped columns, `CAST(x AS INTEGER)` versus `x` under affinity) makes it authored.
 
