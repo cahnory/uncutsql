@@ -276,10 +276,13 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 - [x] Core vocabulary ([ADR 0048 Decision 2](../adr/0048-data-flow-model.md#decision-2--vocabulary)) and the optional `Dialect.toDataFlow`.
 - [x] SQLite and PostgreSQL lowering of the shapes `generate` writes: rebuild copies, drop and type-change guards, `USING`.
-      Still classified as authored: SQLite copies that carry a hidden rowid ([notes](../../libs/sqlite/DEVELOPMENT.md#data-flow-lowering-adr-0048)) and PostgreSQL's generated `LOCK TABLE` ([notes](../../libs/postgresql/DEVELOPMENT.md#data-flow-lowering-adr-0048)).
+      The generated SQLite rowid copies and PostgreSQL `LOCK TABLE` classify as plumbing ([ADR 0048](../adr/0048-data-flow-model.md), 2026-12-07 amendment).
 - [x] Minimal per-statement correspondence (identity, rename, the diff's conversion), classification, superficial normalization, and the same-relation overlap rule.
-      Core only, tested on hand-built flows ([notes](../../libs/core/DEVELOPMENT.md#data-flow-model)); no dialect produces flows yet.
-- [ ] Findings through `DiffDiagnostic`.
+      Core only, tested on hand-built flows ([notes](../../libs/core/DEVELOPMENT.md#data-flow-model)).
+- [x] Findings through `DiffDiagnostic`.
+      Core `flowDiagnostic` builds them; `generate` fails when its migration holds an authored flow ([notes](../../libs/cli/DEVELOPMENT.md)).
+- [ ] PostgreSQL cast-kind mutation tests (the other mutations of ADR 0048 Decision 9 are tested on both dialects).
+      Open, awaiting the maintainer: PostgreSQL cast-kind mutations (`USING c::T` vs bare/missing `USING`) — expected `Convert` kind not yet decided.
 
 **Decisions:** recorded 2026-12-07 in ADR 0048 Decisions 2, 3, 6 and 9 (types, hook shape, first classification, generated migrations), and the generated SQLite forms (amendment to Decisions 2 and 3, 2026-12-07); the generated PostgreSQL lock, SQLite row identity and the down of a generated pair (amendment to Decisions 3 and 9, 2026-12-07); the source of the SQLite rowid pair (amendment to Decision 3, 2026-12-07).
 
