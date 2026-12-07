@@ -47,7 +47,7 @@ Terms:
 | DMG-02 | Core / CLI                 | DMG-01                 | Drafts, `finalize`, `discard`, `--ignore-draft`   | Medium–high     | ✅ Done        |
 | DMG-03 | SQLite / PostgreSQL        | DMG-01                 | Data statement parsing, resolution and allowlists | High            | ✅ Done        |
 | DMG-04 | CLI                        | DMG-02, DMG-03         | Disjoint-tables path for rebase and stale drafts  | Medium          | ✅ Done        |
-| DMG-05 | Core / CLI / dialects      | DMG-02, DMG-03         | Statement keys and author-loss questions          | High            | 🟨 In progress |
+| DMG-05 | Core / CLI / dialects      | DMG-02, DMG-03         | Statement keys and author-loss questions          | High            | ✅ Done        |
 | DMG-06 | CLI / VS Code              | DMG-02                 | Down analysis                                     | Medium          | ✅ Done        |
 | DMG-07 | Drivers / CLI              | DMG-03                 | Data in `compact` and `adopt`                     | Medium          | 🟨 In progress |
 | DMG-08 | All                        | DMG-04 … DMG-07        | Phase A documentation and release                 | Low             | ⬜ To do       |
@@ -99,8 +99,8 @@ flowchart TD
     M19 --> M20
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class M1,M2,M3,M4,M6,M18 done
-    class M5,M7,M9,M10,M11,M13 active
+    class M1,M2,M3,M4,M5,M6,M18 done
+    class M7,M9,M10,M11,M13 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -175,7 +175,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] `DELETE`, `TRUNCATE` and overwriting `UPDATE` / `ON CONFLICT DO UPDATE` ask, with the first-write exemption for columns created in the migration ([ADR 0046 Decision 4](../adr/0046-data-statements-in-migrations.md#decision-4--loss-caused-by-the-authors-statements)). Done (DMG-05-2, DMG-05-3): core derives the questions; finalize and the direct generate path run them.
 - [x] `draft.decisions.json` with its `kind` and version, one answer per line sorted by key; `finalize --interactive`, `--decisions`, `--write-decisions`, `--merge-decisions`, `--rewrite-decisions` ([ADR 0045 Decision 5](../adr/0045-migration-drafts-and-finalize.md#decision-5--answering-finalizes-questions)). Answers recorded on the up and down decisions lines before hashing. Done (DMG-05-3): [CLI DEVELOPMENT.md](../../libs/cli/DEVELOPMENT.md#drafts-generate---draft-finalize-discard).
 - [x] Concrete question wording naming the statement, column and row condition. Done (DMG-05-2): questions name the statement, table, column and row condition.
-- [ ] Assemble the data-migration corpus (seeds, backfills, cleanups, fills; both dialects), measure the questions per migration, and record the cap in ADR 0046. Measured (DMG-05-4, [ADR 0046 Decision 4.7](../adr/0046-data-statements-in-migrations.md#decision-4--loss-caused-by-the-authors-statements)); the proposed cap awaits the maintainer.
+- [x] Assemble the data-migration corpus (seeds, backfills, cleanups, fills; both dialects), measure the questions per migration, and record the cap in ADR 0046. Measured (DMG-05-4); cap: 7 questions per migration, up and down together, decided 2026-12-07 and asserted by `libs/cli/tests/data-corpus.test.ts` ([ADR 0046 Decision 4.7](../adr/0046-data-statements-in-migrations.md#decision-4--loss-caused-by-the-authors-statements)).
 
 **Acceptance:** `pnpm verify` passes. Tests: whitespace, comments and moving a statement keep its answer; an edit re-asks; two identical statements get distinct keys; a second write to an expand-created column asks; each decision file refuses the other kind; two branches answering different statements merge without conflict. The corpus is under its cap.
 
@@ -183,7 +183,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 **Design:** [ADR 0046](../adr/0046-data-statements-in-migrations.md).
 
-**Decisions:** recorded 2026-12-07 in ADR 0045 Decisions 2, 4 and 5 and ADR 0046 Decisions 1–4.
+**Decisions:** recorded 2026-12-07 in ADR 0045 Decisions 2, 4 and 5 and ADR 0046 Decisions 1–4. Question cap decided 2026-12-07 in ADR 0046 Decision 4.7 (DMG-05-5).
 
 ### DMG-06 — Down analysis
 

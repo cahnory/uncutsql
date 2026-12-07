@@ -64,7 +64,8 @@ An answer is keyed by **(file, hash of the statement's canonical print, occurren
    - `mixed-purge-before-index`, 5 in both: three `DELETE`s and two `UPDATE`s of a parent column.
    - `cleanup-rename-status-values`, 4 in both: two recoding `UPDATE`s in up and their two reverses in down.
    - `backfill-conditional` (3: every fill of a new column after the first, each guarded by `IS NULL`) and `seed-on-conflict-update` (3: the upsert, then a `DELETE` and an `UPDATE` in down) come next. Seeds into new tables, single backfills, `UPDATE … FROM`, `NOT NULL` fills and the table extraction ask nothing.
-   - Proposed cap: 7 per migration — pending the maintainer's decision.
+   - Cap (decided 2026-12-07): 7 questions per migration, up and down together.
+   - The cap is an exit criterion of the test corpus, not finalize behavior: finalize has no threshold, warning or grouping of questions for users.
 
 ## Decision 5 — Down
 

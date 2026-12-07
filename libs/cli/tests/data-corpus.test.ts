@@ -119,8 +119,18 @@ const expected = {
   sqlite: shared,
 };
 
+// ADR 0046 Decision 4.7: the cap is a corpus exit criterion, up and down together.
+const cap = 7;
+
 for (const name of ["sqlite", "postgresql"] as const) {
   test(`${name}: finalize questions per data migration`, async () => {
-    assert.deepEqual(await measure(name), expected[name]);
+    const counts = await measure(name);
+    assert.deepEqual(counts, expected[name]);
+    for (const [fixture, text] of Object.entries(counts)) {
+      const match = /^(\d+) up \+ (\d+) down$/.exec(text);
+      assert.ok(match, `${name}/${fixture}: unparsed question count "${text}"`);
+      const total = Number(match[1]) + Number(match[2]);
+      assert.ok(total <= cap, `${name}/${fixture}: ${total} questions, cap is ${cap}`);
+    }
   });
 }
