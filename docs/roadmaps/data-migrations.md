@@ -129,13 +129,9 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] Amend [ADR 0041](../adr/0041-up-down-migration-files.md#names-and-contents): reserved draft names are `draft.up.sql` / `draft.down.sql`; down may start with one decisions line. `parseDown`, readers and the pair checksum accept it.
 
 **Acceptance:** `pnpm verify` passes. CLI tests, for SQLite and PostgreSQL: a hand-tuned structural draft finalized and applied; an empty draft with no data statement finalized; a stale draft refused; a draft with an unparsed statement refused (where `verify` would only warn); a draft whose up does not reach the header's schema refused; two decisions lines refused, naming both; `apply` and `verify` refusing a draft and passing with `--ignore-draft` without running it; `generate` refusing to overwrite; an interrupted finalize leaving a recoverable state.
-
 **Depends on:** DMG-01
-
 **Design:** [ADR 0045](../adr/0045-migration-drafts-and-finalize.md).
-
 **Decisions:** recorded 2026-12-07 in ADR 0045 Decisions 2, 4 and 5 and ADR 0046 Decisions 1–4. Function replacement in the PostgreSQL migration replay recorded 2026-12-07 in ADR 0023 Decision 3 (DMG-02-4). Empty draft recorded 2026-12-07 in ADR 0045 Decision 2 (DMG-02-7).
-
 **Status:** Done, including the empty draft of a data-only migration (see [DEVELOPMENT](../../libs/cli/DEVELOPMENT.md#drafts-generate---draft-finalize-discard)).
 
 ### DMG-03 — Data statement parsing, resolution and allowlists
