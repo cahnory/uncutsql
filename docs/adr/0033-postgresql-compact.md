@@ -61,6 +61,8 @@
 
 ## Decision 2 — Data
 
+Superseded in part by the amendment below: rows are written, and sequences advanced by `nextval` are written as next values.
+
 - **No rows are written.** The script protocol has no data statement (P2), and the generator writes none, so migrations insert no row into a managed table. A row can only come from a function with side effects that DDL calls: a materialized view whose query calls a function that inserts (P4). The same baseline statement calls the same function again, so the row is reproduced rather than written. The restore check (Decision 3) compares the rows, and a difference fails compaction by table name.
 - **Consequently not decided here:** the `INSERT` or `COPY` form, literal type fidelity, generated and identity columns in rows, foreign-key order and trigger suppression while loading. Writing rows would need data statements in the script protocol. Data migrations are outside this roadmap ("Out of scope"), and no migration that UncutSQL accepts could produce such rows. When the protocol admits data statements, a later ADR decides these points. They are not refused permanently.
 - **Sequence positions are written.** Generated migrations change `START` without `RESTART` (`lower.ts:2588`). After the prefix, a sequence is therefore at its original start, while the baseline creates it at the new one (P3, P5: `public.counter` at 1 after the prefix and at 100 from the first migration).
@@ -69,9 +71,9 @@
   - When `is_called` is true, `nextval` ran during the prefix, which is again a side effect. `RESTART` cannot reproduce that state (P3), so compaction fails with the omission-style line `unsupported sequence position public.s (nextval was called by the migrations)`, in the same list as the omissions.
 - **Materialized views** are created populated, as the generator creates them. Their contents are computed by their query in the baseline's transaction, and are not compared. Their populated flag (`relispopulated`) is compared, because neither the model nor the fingerprint holds it (P4).
 
-### Proposed amendment (2026-12-07, data migrations DMG-07)
+### Amendment (2026-12-07, data migrations DMG-07)
 
-**Proposed, pending the maintainer.** Nothing here is implemented. [ADR 0046 Decision 7.2](0046-data-statements-in-migrations.md#decision-7--compact-adopt-and-schema-files) decides that the baseline holds the rows the replay leaves. Facts are asserted on PostgreSQL 18.7 by `libs/postgresql-driver/tests/compact-rows.native.test.ts`.
+**Accepted (2026-12-07), decided by the maintainer.** Implemented by data-migrations tasks DMG-07-4 to DMG-07-6. [ADR 0046 Decision 7.2](0046-data-statements-in-migrations.md#decision-7--compact-adopt-and-schema-files) decides that the baseline holds the rows the replay leaves. Facts are asserted on PostgreSQL 18.7 by `libs/postgresql-driver/tests/compact-rows.native.test.ts`.
 
 **Today.** Seed rows with explicit keys fail the restore check by table name. Seed rows that take a serial or identity default fail earlier, at rendering, with `unsupported sequence position … (nextval was called by the migrations)`.
 
@@ -85,40 +87,32 @@
 - Facts: the text output of a value, written as `'…'::type`, restores the same row text for `numeric`, `real` and `double precision` (with `NaN`, `±Infinity`), `timestamptz` (read under another `TimeZone`), `bytea`, `json`, `jsonb`, arrays, enums, domains, `interval` and `text`, under the default `DateStyle`, `IntervalStyle` and `extra_float_digits`. A SQL null is written `NULL`.
 - Facts: that text also reads the same on a target with `DateStyle = 'SQL, DMY'`, `IntervalStyle = 'sql_standard'` and `extra_float_digits = 0`, so the baseline needs no setting of its own.
 - Facts: values change when **written** with one of those three settings and read with the defaults. Migration transactions pin none of them (`connection.ts` `scriptSettings`), and a database or role of the replay server can set them. The restore check reads both sides under the same settings, so it can miss rounded floats.
-- Open:
-  - **A. Pin the three in the replay**, for the row read and the restore digest.
-  - **B. Read under the replay server's settings.** Values can change silently, against invariant 4.
+- Decided: A. The compact replay pins `DateStyle = 'ISO, MDY'`, `IntervalStyle = 'postgres'` and `extra_float_digits = 1` (the server defaults the literal-fidelity facts were asserted under). The pin covers both replay transactions, before any migration runs, so rows are written, read for the baseline and digested by the restore check under the same settings. B is rejected (invariant 4).
 - Not probed: `money`, `xml`, `reg*` types, ranges, composite and extension types. The restore check covers a mismatch only as far as the digest does.
 
 **3. Generated and identity columns, sequence positions.**
 
 - Facts: a stored or virtual generated column refuses a value, so the `INSERT` lists the other columns. This is settled by the engine.
 - Facts: `GENERATED ALWAYS AS IDENTITY` refuses a value without `OVERRIDING SYSTEM VALUE`. The dialect does not parse that clause (the driver's token allowlist alone would accept it).
-- Open, for `ALWAYS` identity columns:
-  - **A. Parse `OVERRIDING SYSTEM VALUE`.** A dialect extension, also usable in authored migrations, which finalize and the data statement reports must then cover.
-  - **B. Create the column `BY DEFAULT`, load, then `ALTER COLUMN … SET GENERATED ALWAYS`.** Already parsed and keeps the sequence position. The baseline is no longer the plain first migration of the tip.
-  - **C. Refuse to compact** a prefix that leaves rows in such a table.
 - Facts: explicit values advance no sequence. After `nextval`, `RESTART` gives the same next value with `is_called` false instead of true, and fails on an exhausted sequence. `setval` is a `SELECT`, which a migration cannot hold (P2, invariant 2).
-- Open, for sequences the seed rows advanced:
-  - **A. Write `RESTART WITH <next value>` and compare next values** instead of `(last_value, is_called)`. This replaces the refusal above. An exhausted sequence, and a cycling one at its bound, need their own rule.
-  - **B. Keep the refusal.** No history that seeds through a serial or identity default can be compacted.
+- Decided: A, replacing the suggested B. The PostgreSQL dialect parses `INSERT … OVERRIDING { SYSTEM | USER } VALUE`: an optional field of `Insert` in `libs/postgresql/src/codecs/session-data.ts`, replacing the current `rejectWords` on `OVERRIDING`, with a checked canonical print.
+- The baseline writes `OVERRIDING SYSTEM VALUE` in the rows of every table that has a `GENERATED ALWAYS AS IDENTITY` column. The column is created as it is, with no `BY DEFAULT` detour.
+- Finalize questions do not change: an `INSERT` without `ON CONFLICT DO UPDATE` asks nothing. Data statement reports stay identical.
+- Decided: A. The baseline writes `RESTART WITH <next value>`. The next value is `last_value` when `is_called` is false, else `last_value + increment`.
+- The restore check compares each sequence's next value instead of `(last_value, is_called)`. This replaces Decision 2's refusal `nextval was called by the migrations`.
+- Separate rule: an exhausted sequence (called, no `CYCLE`, `last_value + increment` beyond its bound) fails compaction with the line `unsupported sequence position <schema>.<name> (sequence exhausted)`. A cycling sequence at its bound fails with `unsupported sequence position <schema>.<name> (cycling sequence at its bound)`. Both lines go in the omissions list.
 
 **4. Foreign-key order.**
 
 - Facts: a child before its parent fails; so does either side of a cycle of `NOT NULL` keys, in any order. One multi-row `INSERT` satisfies a self-reference in any row order. Rows loaded before `ADD CONSTRAINT … FOREIGN KEY` are validated by it. Decision 1's order already adds every foreign key after all tables.
-- Open:
-  - **A. Insert the rows after the tables and before the foreign keys.** No ordering, and cycles work. The lowering must expose that boundary. Unique indexes and materialized views are then created over the rows.
-  - **B. Insert at the end, in topological order.** Cycles cannot be loaded and would be refused.
+- Decided: A. Rows are inserted after the tables are created and before the foreign keys. The PostgreSQL lowering exposes that boundary; the driver does not search the encoded text for it.
 
 **5. Triggers.**
 
 - Facts: user triggers fire on `INSERT`, changing rows and writing other tables. `session_replication_role = replica` needs superuser or a `SET` grant, also skips foreign-key checks (the constraint stays marked valid), does not stop `ENABLE ALWAYS` triggers, and is refused in a migration. `ALTER TABLE … DISABLE TRIGGER USER` needs table ownership (`ALL` needs superuser), is DDL, and is not parsed by the dialect. Decision 1's order creates triggers after tables.
-- Open:
-  - **A. Insert the rows before the triggers** (point 4's option A does). No suppression, no privilege.
-  - **B. `DISABLE TRIGGER USER` around the rows.** The dialect must parse `DISABLE` and `ENABLE TRIGGER`.
-  - `session_replication_role` is excluded by invariant 2.
+- Decided: A. Rows are inserted before the triggers (point 4's position precedes them). No `DISABLE TRIGGER`, no `session_replication_role`.
 
-Suggested: 2A, 3B for `ALWAYS` columns, 3A for positions, 4A, 5A.
+Decided by the maintainer 2026-12-07: 2A; 3A for `ALWAYS` identity columns (replacing the suggested 3B); 3A for sequence positions; 4A; 5A.
 
 ## Decision 3 — Restore check
 
