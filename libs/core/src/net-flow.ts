@@ -2,7 +2,7 @@
  * The net flow of a file (ADR 0048 Decision 4): what each surviving column and row set holds, as
  * expressions over the schema the file starts from. It reads only flow values, never SQL text.
  */
-import { columnsRead, conditionValues } from "./data-flow.ts";
+import { columnsRead, conditionValues, generatedColumns } from "./data-flow.ts";
 import type {
   ColumnRef,
   Condition,
@@ -463,6 +463,39 @@ const applyData = (tables: Tables, location: Location, flow: DataFlow) => {
   blur(tables, location, write !== "none" && !target ? "every table" : sideWrites);
 };
 
+/**
+ * Makes each still-generated column `Opaque` over its current reads when the statement that took
+ * `before` wrote one of them.
+ */
+const recompute = (
+  tables: Tables,
+  before: Tables,
+  generated: ReturnType<typeof generatedColumns>,
+  location: Location,
+  flow: StatementFlow,
+) => {
+  const after = snapshot(tables);
+  // An insert writes its added rows only, which leaves the target's column entries as they were.
+  const insert = flow._tag === "DataFlow" && flow.write === "insert" && !flow.guard;
+  const inserted = new Set(insert ? flow.assignments.map(({ column }) => column) : []);
+  for (const [key, state] of tables) {
+    const previous = before.get(key)?.columns;
+    const written = (name: string) =>
+      (insert && flow.target && tableKey(flow.target) === key && inserted.has(name)) ||
+      (previous !== undefined &&
+        state.columns.has(name) &&
+        state.columns.get(name) !== previous.get(name));
+    for (const [column, reads] of generated.get(key) ?? []) {
+      if (reads.some(written)) {
+        assign(state, after, location, column, {
+          _tag: "Opaque",
+          reads: reads.map((name) => self(state, name)),
+        });
+      }
+    }
+  }
+};
+
 const toNetTable = ({ added, columns, origin, rows, table }: TableState): NetTable => ({
   added: added.map(({ location, rows, values }) => ({
     ...location,
@@ -503,19 +536,20 @@ export const composeFlows = ({
       },
     ]),
   );
-  for (const flow of flows) {
+  for (const [index, flow] of flows.entries()) {
     const location: Location = {
       ...(flow.document === undefined ? {} : { document: flow.document }),
       statement: flow.statement,
     };
+    const before = snapshot(tables);
     if (flow._tag === "DataFlow") {
       applyData(tables, location, flow);
-      continue;
+    } else {
+      for (const step of flow.steps) {
+        applyStep(tables, before, location, step);
+      }
     }
-    const before = snapshot(tables);
-    for (const step of flow.steps) {
-      applyStep(tables, before, location, step);
-    }
+    recompute(tables, before, generatedColumns(flows.slice(0, index + 1)), location, flow);
   }
   return [...tables.values()].map(toNetTable);
 };

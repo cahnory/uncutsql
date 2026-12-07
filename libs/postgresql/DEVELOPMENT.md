@@ -1738,7 +1738,9 @@ JOIN`. A top-level `SELECT` is not a PostgreSQL migration statement yet.
   `ON COMMIT DROP`), `TableRenamed`, `ColumnAdded`, `ColumnRenamed`, `ColumnDropped`,
   `ColumnConverted`, `TypeDropped`, `ColumnRecomputed` for `SET EXPRESSION` and
   `ColumnMaterialized` for `DROP EXPRESSION`. Other statements have no step. Columns hold their
-  literal default or `Null`; expression, serial, identity and generated values are `Opaque`. With
+  literal default or `Null`; expression, serial, identity and generated values are `Opaque`, except a
+  generation that is an unqualified reference to another column of the same type, which is that
+  `Column` (the tail copy of ADR 0047 Decision 6; across types the assignment cast stays `Opaque`). With
   `OVERRIDING USER VALUE`, identity columns of an `INSERT` hold their default whatever is supplied.
 - Generated columns are marked in `TableCreated` and `ColumnAdded` with the table's columns their
   expression reads (`generatedReads`, `src/migration/type-change.ts`); `ColumnRecomputed` carries

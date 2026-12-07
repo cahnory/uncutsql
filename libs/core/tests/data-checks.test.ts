@@ -556,6 +556,35 @@ test("a down checked with inverted renames treats an inverted rename as identity
   assert.deepEqual(codes([add("full"), structure(drop("label"))], [], down), ["UncarriedColumn"]);
 });
 
+/** `into` generated from `full` renamed away, `between`, then materialized and the old dropped. */
+const copied = (into: string, ...between: StatementFlow[]) => [
+  rename("full", "__uncutsql_old_full"),
+  structure({
+    _tag: "ColumnAdded",
+    column: into,
+    content: column("__uncutsql_old_full"),
+    generated: { reads: ["__uncutsql_old_full"] },
+    table: users,
+  }),
+  ...between,
+  structure({ _tag: "ColumnMaterialized", column: into, table: users }),
+  structure(drop("__uncutsql_old_full")),
+];
+const overwrite = update("__uncutsql_old_full", literal);
+
+test("a materialized copy under the same name keeps the column without an answer", () => {
+  assert.deepEqual(check(copied("full"), [], { after: schema }), { refusals: [], risks: [] });
+  // A write to the source before the materialization is asked about.
+  assert.deepEqual(risks(copied("full", overwrite), [], { after: schema }), [
+    [2, "changes `users.full`, which the schema change keeps as `users.full`"],
+  ]);
+  // The copy is no successor under another name: the overwritten source is lost with the drop.
+  assert.deepEqual(
+    codes(copied("label", overwrite), [], { after: keeping("first", "id", "label") }),
+    ["UncarriedColumn"],
+  );
+});
+
 test("refusals are in statement order", () => {
   assert.deepEqual(
     found([add("full2"), structure(drop("first")), structure(drop("full"))], [], {

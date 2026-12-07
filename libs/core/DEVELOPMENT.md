@@ -576,6 +576,10 @@ starting schema's column keys.
 
 - A statement's reads see the contents from before it. An unknown read is `Opaque` with no reads.
 - A change of a column's content applies to the added rows too, from each row's own assignments.
+- A column the file generates (`generatedColumns`) holds the dialect's `content`. A later write to a
+  column it reads, inserts included, makes it `Opaque` over their current contents.
+  `ColumnMaterialized` ends this and keeps the content, so a materialized copy of a renamed column
+  is that column's identity.
 - A single-source, non-`Opaque` insert into an empty table is a copy: it takes the source's
   `origin`, rows and added rows, and each column takes the writers of the source columns it reads.
   Any other insert goes to `added`.

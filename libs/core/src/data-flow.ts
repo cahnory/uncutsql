@@ -124,7 +124,7 @@ export type StructureStep =
   | { readonly _tag: "TableDropped"; readonly table: TableIdentity }
   | (ColumnRef & {
       readonly _tag: "ColumnAdded";
-      /** Its default, or `Null`. */
+      /** Its default, or `Null`; of a generated column, its expression as the dialect lowers it. */
       readonly content: ValueExpression;
       readonly generated?: Generation;
     })

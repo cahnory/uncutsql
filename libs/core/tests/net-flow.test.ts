@@ -435,6 +435,84 @@ test("column reuse and expand/fill/contract give the same net content", () => {
   assert.deepEqual(content(reuse, "first_name"), content(expand, "first_name"));
 });
 
+const generatedFrom = (name: string, source: string): StatementFlow =>
+  structure({
+    _tag: "ColumnAdded",
+    column: name,
+    content: column(source),
+    generated: { reads: [source] },
+    table: users,
+  });
+const renamed = (from: string, to: string) =>
+  structure({ _tag: "ColumnRenamed", from, table: users, to });
+const materialized = (name: string) =>
+  structure({ _tag: "ColumnMaterialized", column: name, table: users });
+const dropped = (name: string) => structure({ _tag: "ColumnDropped", column: name, table: users });
+const old = "__uncutsql_old_nick";
+/** The tail copy of `nick` (ADR 0047 Decision 6), with `between` before the materialization. */
+const tailCopy = (...between: StatementFlow[]) =>
+  usersAfter(
+    renamed("nick", old),
+    generatedFrom("nick", old),
+    ...between,
+    materialized("nick"),
+    dropped(old),
+  );
+
+test("a materialized copy of a renamed column composes to its identity", () => {
+  const net = tailCopy();
+  assert.deepEqual(content(net, "nick"), column("nick"));
+  assert.deepEqual(writers(net, "nick"), [1]);
+});
+
+test("a write to what a generated column reads makes its content unknown", () => {
+  const written = tailCopy(update({ [old]: literal("x") }));
+  assert.deepEqual(content(written, "nick"), opaque());
+  assert.deepEqual(writers(written, "nick"), [1, 2]);
+  for (const flow of [
+    insert({ [old]: literal("x") }),
+    structure({ _tag: "ColumnConverted", column: old, table: users, value: lower(column(old)) }),
+    structure({ _tag: "ColumnRecomputed", column: old, reads: [], table: users }),
+    structure({ _tag: "Opaque", tables: [users] }),
+  ]) {
+    const net = tailCopy(flow);
+    assert.equal(content(net, "nick")._tag, "Opaque");
+    assert.deepEqual(writers(net, "nick"), [1, 2]);
+  }
+  // Once materialized it follows nothing.
+  const later = usersAfter(
+    generatedFrom("copy", "nick"),
+    materialized("copy"),
+    update({ nick: literal("x") }),
+  );
+  assert.deepEqual(content(later, "copy"), column("nick"));
+});
+
+test("a generated column never materialized follows renames and writes", () => {
+  const net = usersAfter(
+    generatedFrom("copy", "nick"),
+    renamed("nick", "alias"),
+    renamed("copy", "twin"),
+    insert({ alias: literal("a") }),
+    update({ full_name: literal("x") }),
+  );
+  assert.deepEqual(content(net, "twin"), opaque(ref("nick")));
+  assert.deepEqual(writers(net, "twin"), [0, 3]);
+  assert.deepEqual(values(net).twin, opaque());
+  const rebuilt = compose(
+    structure({
+      _tag: "TableCreated",
+      columns: [
+        { column: "a", content: empty },
+        { column: "g", content: opaque(), generated: { reads: ["a"] } },
+      ],
+      table: fresh,
+    }),
+    insert({ a: column("nick") }, fresh, [users]),
+  );
+  assert.deepEqual(content(find(rebuilt, fresh.name), "g"), opaque(ref("nick")));
+});
+
 test("valueReads leaves case conditions out", () => {
   const value = when(isNull(column("id")), lower(column("full_name")), {
     _tag: "Convert",

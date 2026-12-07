@@ -138,20 +138,34 @@ const defaultContent = (column: DatabaseColumn): ValueExpression => {
       : { _tag: "Literal", value };
 };
 
-/** What existing or defaulted rows hold in a column; a generated one may use any other. */
-const content = (column: DatabaseColumn, table: DatabaseTable): ValueExpression =>
-  constraintOf(column, "Generated")
-    ? opaque(
+const columnOf = (table: DatabaseTable | undefined, name: string) =>
+  table?.columns.find((item) => item.name === name);
+
+/**
+ * What existing or defaulted rows hold in a column. A generated one that copies another column of
+ * the same type is that column; any other may use every other column.
+ */
+const content = (column: DatabaseColumn, table: DatabaseTable): ValueExpression => {
+  const generation = constraintOf(column, "Generated");
+  if (!generation) {
+    return defaultContent(column);
+  }
+  const expression = generation.properties["expression"] as unknown as Expression;
+  const source =
+    expression._tag === "ColumnReference" && expression.table === undefined
+      ? columnOf(table, expression.column)
+      : undefined;
+  // Across types PostgreSQL applies an assignment cast, which may change the value.
+  return source && source !== column && same(source.dataType, column.dataType)
+    ? { _tag: "Column", column: source.name, table: table.identity }
+    : opaque(
         columnRefs(
           table.columns
             .filter((item) => item.name !== column.name)
             .map((item) => ({ column: item.name, table: table.identity })),
         ),
-      )
-    : defaultContent(column);
-
-const columnOf = (table: DatabaseTable | undefined, name: string) =>
-  table?.columns.find((item) => item.name === name);
+      );
+};
 
 /** The other columns of `table` that the generation of `column` reads, sorted. */
 const readsOf = (column: DatabaseColumn, table: DatabaseTable) => {

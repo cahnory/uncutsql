@@ -433,6 +433,37 @@ ALTER TABLE t ALTER COLUMN h DROP EXPRESSION;`),
   ]);
 });
 
+test("a generation that copies a column of the same type is that column", () => {
+  const [, , add, materialized, dropped] = steps(
+    flows(`CREATE TABLE t (c text);
+ALTER TABLE t RENAME COLUMN c TO __uncutsql_old_c;
+ALTER TABLE t ADD COLUMN c text GENERATED ALWAYS AS (__uncutsql_old_c) STORED;
+ALTER TABLE t ALTER COLUMN c DROP EXPRESSION;
+ALTER TABLE t DROP COLUMN __uncutsql_old_c;`),
+  );
+  const old = column("__uncutsql_old_c");
+  assert.deepEqual(add, {
+    _tag: "ColumnAdded",
+    ...column("c"),
+    content: { _tag: "Column", ...old },
+    generated: { reads: [old.column] },
+  });
+  assert.deepEqual(materialized, { _tag: "ColumnMaterialized", ...column("c") });
+  assert.deepEqual(dropped, { _tag: "ColumnDropped", ...old });
+});
+
+test("any other generation stays unknown, a copy across types too", () => {
+  const [, ...added] = steps(
+    flows(`CREATE TABLE t (n numeric);
+ALTER TABLE t ADD COLUMN i integer GENERATED ALWAYS AS (n) STORED;
+ALTER TABLE t ADD COLUMN m numeric GENERATED ALWAYS AS (n + 1) STORED;`),
+  );
+  assert.deepEqual(
+    added.map((step) => step._tag === "ColumnAdded" && step.content._tag),
+    ["Opaque", "Opaque"],
+  );
+});
+
 test("the generated phase 6a release is a recomputation that reads nothing", () => {
   const declared = (returns: string) =>
     `CREATE FUNCTION k(integer) RETURNS ${returns} LANGUAGE sql IMMUTABLE AS $$ SELECT $1 $$;
