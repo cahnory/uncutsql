@@ -410,6 +410,74 @@ test("sqlite: finalize validates down's decisions line", withSqliteDriver, () =>
   });
 });
 
+const split = {
+  after:
+    "CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT, first_name TEXT, last_name TEXT);",
+  before: "CREATE TABLE users (id INTEGER PRIMARY KEY, full_name TEXT NOT NULL, email TEXT);",
+  fill: `UPDATE users SET
+  first_name = substr(full_name, 1, instr(full_name, ' ') - 1),
+  last_name = substr(full_name, instr(full_name, ' ') + 1);`,
+  seed: "INSERT INTO users VALUES (1, 'Ada Lovelace', 'ada@example.com')",
+};
+
+/** Answers `resolution` on down's line for what up added, removes the guards and writes `fill`. */
+const editDown = (down: string, resolution: string, fill: string) => {
+  // Each guard creates, checks and drops its scratch table.
+  const guard = /^.*"__uncutsql_drop_guard\w*".*\n/gm;
+  assert.equal(down.match(guard)?.length, 6, down);
+  return down
+    .replaceAll("drop_if_empty", resolution)
+    .replace(guard, "")
+    .replace(/^-- Contract$/m, () => `${fill}\n-- Contract`);
+};
+
+test("sqlite: a mirrored down restores values and the parent's order", withSqliteDriver, () => {
+  withProject(split.before, split.seed, ({ columns, draft, finalize, read, rows, run, write }) => {
+    draft(split.after, split.fill);
+    const down = read("migrations/draft.down.sql");
+    assert.match(down, /^-- main\.users\.full_name is re-created empty\.$/m);
+    write(
+      "migrations/draft.down.sql",
+      editDown(down, "migrate", "UPDATE users SET full_name = first_name || ' ' || last_name;"),
+    );
+    finalize();
+    assert.deepEqual(rebuilt(read("migrations/000002.down.sql")), ["users"]);
+    const previous = rows("SELECT * FROM users");
+    const parent = columns("users");
+    run("apply", "target.sqlite");
+    run("down", "target.sqlite");
+    assert.deepEqual(rows("SELECT * FROM users"), previous);
+    assert.deepEqual(columns("users"), parent);
+    assert.deepEqual(
+      parent.map(({ name }) => name),
+      ["id", "full_name", "email"],
+    );
+  });
+});
+
+test("sqlite: an unfilled re-created NOT NULL column rolls down back", withSqliteDriver, () => {
+  withProject(
+    split.before,
+    split.seed,
+    ({ cmd, draft, finalize, read, rows, run, schema, write }) => {
+      draft(split.after, split.fill);
+      write("migrations/draft.down.sql", editDown(read("migrations/draft.down.sql"), "drop", ""));
+      finalize();
+      run("apply", "target.sqlite");
+      const state = () => ({
+        history: rows("SELECT * FROM __uncutsql_migrations ORDER BY id"),
+        rows: rows("SELECT * FROM users"),
+        schema: schema(),
+      });
+      const applied = state();
+      const result = cmd("down", "target.sqlite");
+      assert.equal(result.status, 1, result.stdout);
+      assert.match(result.stderr, /NOT NULL constraint failed/);
+      assert.deepEqual(state(), applied);
+    },
+  );
+});
+
 test("sqlite: a down that accepts the loss finalizes", withSqliteDriver, () => {
   const table = (columns: string) => `CREATE TABLE users (id INTEGER PRIMARY KEY, ${columns});`;
   withProject(table("full_name TEXT"), "SELECT 1", ({ draft, finalize, read, write }) => {

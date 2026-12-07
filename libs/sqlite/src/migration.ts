@@ -1115,19 +1115,22 @@ const lowerMigrationOf = (
       : undefined;
     const fill = migrated && {
       expand: expand.length,
-      subjects: migrated.subjects.map(({ column, table }) => {
-        const key = tableKey(table);
-        const target = renamed.get(key);
-        const current =
-          stashed.get(key) ??
-          (target === undefined ? table : { ...table, name: foldIdentifier(target) });
-        return fillLine(
-          current,
-          column === undefined
-            ? undefined
-            : (expansions.get(tableKey(current))?.temporary.get(foldIdentifier(column)) ?? column),
-        );
-      }),
+      subjects: [
+        ...migrated.recreated.map((subject) => fillLine(subject, "is re-created empty")),
+        ...migrated.subjects.map(({ column, table }) => {
+          const key = tableKey(table);
+          const target = renamed.get(key);
+          const current =
+            stashed.get(key) ??
+            (target === undefined ? table : { ...table, name: foldIdentifier(target) });
+          const temporary =
+            column && expansions.get(tableKey(current))?.temporary.get(foldIdentifier(column));
+          return fillLine(
+            { ...(column === undefined ? {} : { column: temporary ?? column }), table: current },
+            "still holds the old values",
+          );
+        }),
+      ],
     };
     return {
       operations,

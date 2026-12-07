@@ -519,8 +519,15 @@ under [Breaking changes](#breaking-changes).
 
 ### Draft layout (ADR 0047)
 
-With at least one `migrate` answer, `MigrationPlan.fill` is set and the body is written in phases
-(`src/phases.ts`). Without one, nothing below applies.
+With at least one `migrate` answer, or for a down (`DatabaseMigration.down`) that re-creates
+something, `MigrationPlan.fill` is set and the body is written in phases (`src/phases.ts`).
+Otherwise nothing below applies.
+
+A down uses the same layout (ADR 0047 Decision 6): what up removed is a new table or an added
+column, relaxed, and a retyped column is migrated back. Its fill lines start with one
+`-- main.t.c is re-created empty.` (or `-- table main.t …`) per re-created subject. The contract
+rebuild restores the parent's column order and constraints. Guards on what up added are unchanged.
+A down that cannot be laid out is written as the unavailable record, with the error as reason.
 
 | Position      | Content                                                                                                           |
 | ------------- | ----------------------------------------------------------------------------------------------------------------- |

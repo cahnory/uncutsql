@@ -15,25 +15,47 @@ import type { TableIdentity } from "./schema-identity.ts";
 
 export const temporaryName = (name: string) => `__uncutsql_old_${name}`;
 
+interface Subject {
+  readonly column?: string;
+  readonly table: TableIdentity;
+}
+
 /** The removed tables and the carried columns of the previous schema, by source identity. */
 export interface Migrated {
   /** Folded source column names by `tableKey` of the previous table. */
   readonly columns: ReadonlyMap<string, ReadonlySet<string>>;
-  readonly subjects: readonly { readonly column?: string; readonly table: TableIdentity }[];
+  /** What a down creates again, empty, by its names in the next schema. */
+  readonly recreated: readonly Subject[];
+  readonly subjects: readonly Subject[];
   readonly tables: ReadonlySet<string>;
 }
 
-/** Removals answered `migrate`, then type changes; `undefined` without any. */
-export const migratedOf = (migration: DatabaseMigration): Migrated | undefined => {
-  const subjects = [
+const subjectsOf = (
+  items: readonly NonNullable<DatabaseMigration["migrations"]>[number][],
+): Subject[] =>
+  items.flatMap((item) =>
     // SQLite has no enums, so no label is ever migrated.
-    ...(migration.migrations ?? []).flatMap((subject) => ("enum" in subject ? [] : [subject])),
+    "enum" in item
+      ? []
+      : [
+          {
+            ...(item.column === undefined ? {} : { column: item.column }),
+            table: { name: item.table.name, schema: item.table.catalog ?? "main" },
+          },
+        ],
+  );
+
+/**
+ * Removals answered `migrate`, then type changes, and what a down re-creates; `undefined` without
+ * any.
+ */
+export const migratedOf = (migration: DatabaseMigration): Migrated | undefined => {
+  const subjects = subjectsOf([
+    ...(migration.migrations ?? []),
     ...(migration.typeChanges ?? []).filter((answer) => answer.migrate),
-  ].map(({ column, table }) => ({
-    ...(column === undefined ? {} : { column }),
-    table: { name: table.name, schema: table.catalog ?? "main" },
-  }));
-  if (!subjects.length) {
+  ]);
+  const recreated = subjectsOf(migration.down?.recreated ?? []);
+  if (!subjects.length && !recreated.length) {
     return undefined;
   }
   const columns = new Map<string, Set<string>>();
@@ -46,16 +68,19 @@ export const migratedOf = (migration: DatabaseMigration): Migrated | undefined =
       columns.set(key, (columns.get(key) ?? new Set()).add(foldIdentifier(column)));
     }
   }
-  return { columns, subjects, tables };
+  return { columns, recreated, subjects, tables };
 };
 
 /** `-- main.users.full_name still holds the old values.`, as `generate` names the subject. */
-export const fillLine = (table: TableIdentity, column?: string) => {
+export const fillLine = (
+  { column, table }: Subject,
+  state: "is re-created empty" | "still holds the old values",
+) => {
   const subject =
     column === undefined
       ? `table ${table.schema}.${table.name}`
       : `${table.schema}.${table.name}.${column}`;
-  return `-- ${subject.replace(/[\r\n]/g, " ")} still holds the old values.`;
+  return `-- ${subject.replace(/[\r\n]/g, " ")} ${state}.`;
 };
 
 /** A column without the restrictions that the fill's data must satisfy afterwards. */

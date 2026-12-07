@@ -7,6 +7,7 @@ import { Effect, Result } from "effect";
 import {
   mergeMigrationDecisions,
   planDatabaseMigration,
+  planDownMigration,
   prepareMigrationDecisions,
   resolveMigrationDecisions,
 } from "@uncutsql/core";
@@ -320,10 +321,39 @@ const draft = (
         { ...pending, decisions },
         dialect.typeChange,
       );
-      const plan = yield* lowering.lowerMigration(planDatabaseMigration(diff), previous, next);
-      return { plan, sql: yield* lowering.encodeMigration(plan) };
+      const migration = planDatabaseMigration(diff);
+      const plan = yield* lowering.lowerMigration(migration, previous, next);
+      return { migration, next, plan, previous, sql: yield* lowering.encodeMigration(plan) };
     }),
   );
+
+/** The up draft of the change, and the down that mirrors it. */
+const mirrored = (before: string, after: string, answers: Record<string, object> = {}) => {
+  const up = draft(before, after, answers);
+  const down = planDownMigration(up.migration, {
+    after: up.next,
+    before: up.previous,
+    typeChange: dialect.typeChange!,
+  });
+  assert.ok(typeof down !== "string", String(down));
+  return {
+    down,
+    ...Effect.runSync(
+      Effect.gen(function* () {
+        const plan = yield* sqliteLowering().lowerMigration(down, up.next, up.previous);
+        return { plan, sql: yield* sqliteLowering().encodeMigration(plan) };
+      }),
+    ),
+    next: up.next,
+    previous: up.previous,
+    up: up.sql,
+  };
+};
+const columnsOf = (database: DatabaseSync, table: string) =>
+  database
+    .prepare(`SELECT name FROM pragma_table_info('${table}') ORDER BY cid`)
+    .all()
+    .map((row) => row["name"]);
 
 /** The lines of a phase, without the catalog checks. */
 const phase = (script: string, from: string, to: string) =>
@@ -547,6 +577,94 @@ test("a closure draft keeps foreign keys on", () => {
     "UPDATE p SET w = v; INSERT INTO n SELECT p FROM c;",
   );
   assert.deepEqual(rowsOf(database, "SELECT * FROM n"), [{ p: 1 }]);
+});
+
+test("the down of a removed column re-creates it relaxed, in the parent's order", () => {
+  const before = "CREATE TABLE users (id INTEGER PRIMARY KEY, full_name TEXT NOT NULL, email TEXT)";
+  const after = "CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT, name TEXT)";
+  const { plan, sql: script, up } = mirrored(before, after);
+  assert.deepEqual(expandOf(script), [`ALTER TABLE "main"."users" ADD COLUMN "full_name" TEXT;`]);
+  assert.deepEqual(phase(script, "-- Fill", "-- Contract"), [
+    "-- Fill: write the data step here.",
+    "-- main.users.full_name is re-created empty.",
+  ]);
+  // The guard on what up added stays, in contract.
+  assert.match(script, /-- Contract\n[^]*drop_if_empty/);
+  assert.deepEqual(rebuiltTables(plan), ["users"]);
+  const database = applied(
+    before,
+    "INSERT INTO users VALUES (1, \x27Ada\x27, \x27a@b\x27)",
+    up,
+    "UPDATE users SET name = full_name;",
+  );
+  database.exec(
+    script.replace("-- Contract", "UPDATE users SET full_name = name, name = NULL;\n-- Contract"),
+  );
+  assert.deepEqual(columnsOf(database, "users"), ["id", "full_name", "email"]);
+  assert.deepEqual(rowsOf(database, "SELECT * FROM users"), [
+    { email: "a@b", full_name: "Ada", id: 1 },
+  ]);
+});
+
+test("the down of a removed table re-creates it relaxed and rebuilds it once", () => {
+  const before = `CREATE TABLE orders (id INTEGER PRIMARY KEY, total INTEGER NOT NULL CHECK (total > 0));
+    CREATE INDEX orders_total ON orders (total);
+    CREATE TABLE t (a)`;
+  const { plan, sql: script, up } = mirrored(before, "CREATE TABLE t (a)");
+  assert.deepEqual(expandOf(script), [
+    `CREATE TABLE "main"."orders" ("id" INTEGER, "total" INTEGER);`,
+  ]);
+  assert.match(script, /^-- table main\.orders is re-created empty\.$/m);
+  assert.match(script, /-- Contract\n[^]*CREATE INDEX/);
+  assert.deepEqual(rebuiltTables(plan), ["orders"]);
+  const database = applied(
+    before,
+    "INSERT INTO orders VALUES (3, 5)",
+    up,
+    "INSERT INTO t SELECT total FROM orders;",
+  );
+  database.exec(
+    script.replace("-- Contract", "INSERT INTO orders SELECT 3, a FROM t;\n-- Contract"),
+  );
+  assert.deepEqual(rowsOf(database, "SELECT * FROM orders"), [{ id: 3, total: 5 }]);
+});
+
+test("the down of a migrated type change stashes the new column", () => {
+  const table = (type: string) =>
+    `CREATE TABLE t (id INTEGER PRIMARY KEY, age ${type} NOT NULL, z TEXT) STRICT`;
+  const { plan, sql: script, up } = mirrored(table("TEXT"), table("INTEGER"));
+  assert.deepEqual(expandOf(script), [
+    `ALTER TABLE "main"."t" RENAME COLUMN "age" TO "__uncutsql_old_age";`,
+    `ALTER TABLE "main"."t" ADD COLUMN "age" TEXT;`,
+  ]);
+  assert.match(script, /^-- main\.t\.__uncutsql_old_age still holds the old values\.$/m);
+  assert.deepEqual(rebuiltTables(plan), ["t"]);
+  const database = applied(
+    table("TEXT"),
+    "INSERT INTO t VALUES (1, \x2736\x27, NULL)",
+    up,
+    "UPDATE t SET age = __uncutsql_old_age;",
+  );
+  database.exec(
+    script.replace("-- Contract", "UPDATE t SET age = __uncutsql_old_age;\n-- Contract"),
+  );
+  assert.deepEqual(columnsOf(database, "t"), ["id", "age", "z"]);
+  assert.deepEqual(rowsOf(database, "SELECT * FROM t"), [{ age: "36", id: 1, z: null }]);
+});
+
+test("a down that re-creates nothing is unchanged", () => {
+  const before = "CREATE TABLE t (a)";
+  const { down, next, previous, sql: script } = mirrored(before, "CREATE TABLE t (a, b)");
+  const { down: _, ...unmarked } = down;
+  assert.equal(
+    script,
+    Effect.runSync(
+      Effect.flatMap(sqliteLowering().lowerMigration(unmarked, next, previous), (plan) =>
+        sqliteLowering().encodeMigration(plan),
+      ),
+    ),
+  );
+  assert.doesNotMatch(script, /-- Expand/);
 });
 
 test("a migration without a migrate answer has no phases", () => {
