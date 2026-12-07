@@ -362,7 +362,11 @@ test("type-change answers survive decision files, generation and rebase", async 
     put("schema.sql", `${original}\n${extra}`);
     succeeds("generate", "schema.sql", "target");
     put("schema.sql", `${changed}\n${extra}`);
-    succeeds("rebase", "--onto", "target");
-    assert.equal(line("migrations/000003.up.sql"), metadata);
+    // ADR 0045 Decision 7.4: the generated rebuild holds data statements, one of them unresolved
+    // (the foreign key check), so the interim rule stops the rebase until classification lands.
+    const rebase = run(["rebase", "--onto", "target"]);
+    assert.equal(rebase.status, 1, rebase.stdout);
+    assert.match(rebase.stderr, /unresolved statements \(count as every table\)/);
+    assert.equal(line("migrations/000002.up.sql"), metadata);
   });
 });

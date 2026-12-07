@@ -7,7 +7,7 @@ import { hashMigrationPair } from "@uncutsql/core";
 import type { Dialect } from "@uncutsql/core";
 
 import { ApplicationError } from "./chain.ts";
-import { fail, validateMigrationPair } from "./finalize.ts";
+import { fail, reparentDraft, validateMigrationPair } from "./finalize.ts";
 import type { MigrationPairText } from "./finalize.ts";
 import { readBaseline, withMigrationDirectoryLock } from "./generate.ts";
 import { chainHeaderPattern } from "./lock.ts";
@@ -62,7 +62,7 @@ export const finalizeDraft = <Ast, Plan, E extends Error, R>(
       const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
       const decode = (path: string, bytes: Uint8Array) =>
         Effect.try({ catch: ioFailure(path), try: () => decoder.decode(bytes) });
-      const pair: MigrationPairText = {
+      let pair: MigrationPairText = {
         down: yield* decode(downPath, downBytes),
         downPath,
         up: yield* decode(upPath, upBytes),
@@ -74,9 +74,7 @@ export const finalizeDraft = <Ast, Plan, E extends Error, R>(
       const tip = parent.lastMigrationSha256 ?? "root";
       const header = chainHeaderPattern.exec(pair.up.split("\n", 1)[0]!);
       if (header && header[1] !== tip) {
-        return yield* fail(
-          `${upPath}: stale draft: its parent is ${header[1]!.slice(0, 12)} but the migration tip is ${tip.slice(0, 12)}. Discard the draft and generate it again.`,
-        );
+        pair = yield* reparentDraft(dialect, directory, parent, pair, header[1]!, tip);
       }
       const id = parent.lastMigrationId + 1;
       if (!Number.isSafeInteger(id)) {

@@ -46,7 +46,7 @@ Terms:
 | DMG-01 | Docs                       | —                      | ADRs 0045–0050 accepted                           | Low             | ✅ Done        |
 | DMG-02 | Core / CLI                 | DMG-01                 | Drafts, `finalize`, `discard`, `--ignore-draft`   | Medium–high     | 🟨 In progress |
 | DMG-03 | SQLite / PostgreSQL        | DMG-01                 | Data statement parsing, resolution and allowlists | High            | ✅ Done        |
-| DMG-04 | CLI                        | DMG-02, DMG-03         | Disjoint-tables path for rebase and stale drafts  | Medium          | ⬜ To do       |
+| DMG-04 | CLI                        | DMG-02, DMG-03         | Disjoint-tables path for rebase and stale drafts  | Medium          | ✅ Done        |
 | DMG-05 | Core / CLI / dialects      | DMG-02, DMG-03         | Statement keys and author-loss questions          | High            | ⬜ To do       |
 | DMG-06 | CLI / VS Code              | DMG-02                 | Down analysis                                     | Medium          | ⬜ To do       |
 | DMG-07 | Drivers / CLI              | DMG-03                 | Data in `compact` and `adopt`                     | Medium          | ⬜ To do       |
@@ -99,7 +99,7 @@ flowchart TD
     M19 --> M20
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class M1,M3 done
+    class M1,M3,M4 done
     class M2 active
 ```
 
@@ -157,10 +157,10 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### DMG-04 — Disjoint-tables path for rebase and stale drafts
 
-- [ ] Rebase keeps a migration holding data statements byte for byte when the target touched none of its tables since the fork; otherwise it stops, naming the shared tables ([ADR 0045 Decision 7](../adr/0045-migration-drafts-and-finalize.md#decision-7--stale-drafts-and-the-disjoint-tables-path)).
-- [ ] `regenerate` over a migration holding data statements is refused, naming them.
-- [ ] `finalize` re-parents a stale draft under the same condition, then runs every check.
-- [ ] Unresolved statements count as touching every table, on either side.
+- [x] Rebase keeps a migration holding data statements byte for byte when the target touched none of its tables since the fork; otherwise it stops, naming the shared tables ([ADR 0045 Decision 7](../adr/0045-migration-drafts-and-finalize.md#decision-7--stale-drafts-and-the-disjoint-tables-path)). Done in `libs/cli/src/data-tables.ts` and `rebase.ts`; the check runs after the decisions (a skipped statement no longer counts, a retargeted one counts with its new names).
+- [x] `regenerate` over a migration holding data statements is refused, naming them. The rebase tests that regenerated over an authored `INSERT` now assert the refusal.
+- [x] `finalize` re-parents a stale draft under the same condition, then runs every check. A draft whose parent is not in the chain is refused.
+- [x] Unresolved statements count as touching every table, on either side.
 
 **Acceptance:** `pnpm verify` passes. Tests: disjoint tables kept and re-chained; a shared table stops rebase and finalize with its name; an unresolved statement on either side stops them; `regenerate` refused; a stale draft re-parented and finalized.
 

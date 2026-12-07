@@ -433,6 +433,14 @@ migration, then answer them. Rebase proposes no answers.
 `skip` and `retarget` are not supported yet for MySQL, MariaDB and DuckDB. There, only `regenerate`
 is offered, and a decision file with `skip` or `retarget` stops rebase.
 
+A branch migration that holds data statements (any `INSERT`, `UPDATE`, `DELETE` or `TRUNCATE`,
+generated ones included) is kept as is only when the target did not touch any table it reads or
+writes since the fork. Otherwise rebase stops, naming the shared tables (or the statement that does
+not resolve, which counts as every table), and you resolve it by hand. `regenerate` over such a
+migration is refused: `skip` its statements first to drop them knowingly. `finalize` re-parents a
+draft whose parent is no longer the tip under the same condition, and otherwise asks you to
+regenerate the draft and carry its data statements over by hand.
+
 A branch migration that does not parse gets a decision with an id `<sha256>/parse`. Its answer is
 `{ "action": "pending" }` or `{ "action": "regenerate" }` only.
 

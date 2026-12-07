@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
   appendFileSync,
+  cpSync,
   existsSync,
   mkdtempSync,
   readFileSync,
@@ -17,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { Effect } from "effect";
 
 import type { DatabaseSchema } from "@uncutsql/core";
+import { hashMigrationPair } from "@uncutsql/core";
 
 import { verifyGenerated } from "../src/apply.ts";
 import { discardDraft, finalizeDraft } from "../src/draft.ts";
@@ -247,12 +249,12 @@ for (const name of ["sqlite", "postgresql"] as const) {
       const decisions = `-- uncutsql-decisions: {"decisions":[],"version":1}`;
       edit([lines[0], decisions, decisions, ...lines.slice(1)].join("\n"));
       await fails(finalizeDraft(dialect, directory), /decisions lines 2 and 3/);
-      // A stale draft names its parent and the tip.
+      // A draft whose parent is not in the history is refused.
       const parent = "a".repeat(64);
       edit(original[0].replace(/^(-- uncutsql-chain v1 )[a-f0-9]{64}/, `$1${parent}`));
       await fails(
         finalizeDraft(dialect, directory),
-        /stale draft: its parent is aaaaaaaaaaaa but the migration tip is [a-f0-9]{12}/,
+        /its parent aaaaaaaaaaaa is not in the migration history\. Regenerate the draft/,
       );
       assert.equal(exists("000002.up.sql"), false);
 
@@ -405,6 +407,89 @@ for (const [name, dialect] of Object.entries(experimentalDialects)) {
       }
     } finally {
       rmSync(cwd, { force: true, recursive: true });
+    }
+  });
+}
+
+// ADR 0045 Decision 7: a stale draft is re-parented when what came after its parent touched none
+// of its data tables.
+for (const name of ["sqlite", "postgresql"] as const) {
+  test(`${name}: a stale draft is re-parented, or stops on a shared table`, async () => {
+    const { dialect } = (await loaders[name]()) as { dialect: AnyDialect };
+    const directory = mkdtempSync(join(tmpdir(), "uncutsql-stale-"));
+    const parse = (sql: string) => run<never>(dialect.parse(sql));
+    const path = (...file: string[]) => join(directory, ...file);
+    const table = (extra: string, ...names: string[]) =>
+      [
+        `CREATE TABLE a (id integer${extra});`,
+        ...names.map((n) => `CREATE TABLE ${n} (id integer);`),
+      ].join("\n");
+    /** A directory at migration 1 with a draft adding b, then a migration 2 pulled in from `other`. */
+    const stale = async (pulled: string, statement?: string) => {
+      rmSync(directory, { force: true, recursive: true });
+      await run(generateMigration(dialect, await parse(table("")), path("main")));
+      cpSync(path("main"), path("other"), { recursive: true });
+      await run(
+        generateMigration(
+          dialect,
+          await parse(table("", "b")),
+          path("main"),
+          undefined,
+          undefined,
+          undefined,
+          true,
+        ),
+      );
+      await run(generateMigration(dialect, await parse(pulled), path("other")));
+      if (statement !== undefined) {
+        const up = readFileSync(path("main", "draft.up.sql"), "utf8");
+        const commit = up.lastIndexOf("COMMIT;");
+        writeFileSync(
+          path("main", "draft.up.sql"),
+          commit < 0
+            ? `${up}${statement}\n`
+            : `${up.slice(0, commit)}${statement}\n${up.slice(commit)}`,
+        );
+      }
+      for (const file of ["000002.up.sql", "000002.down.sql", "uncutsql.lock.json"]) {
+        cpSync(path("other", file), path("main", file));
+      }
+    };
+    try {
+      // Without data statements, the draft is disjoint from anything.
+      await stale(table("", "c"));
+      const done = await run<{ migrationPath: string }>(finalizeDraft(dialect, path("main")));
+      const sql = readFileSync(done.migrationPath, "utf8");
+      const lines = sql.split("\n", 1)[0]!.split(" ");
+      assert.equal(done.migrationPath, path("main", "000003.up.sql"));
+      assert.equal(
+        lines[3],
+        hashMigrationPair(
+          readFileSync(path("main", "000002.up.sql"), "utf8"),
+          readFileSync(path("main", "000002.down.sql"), "utf8"),
+        ),
+      );
+      assert.equal((await run<{ count: number }>(verifyGenerated(path("main"), dialect))).count, 3);
+
+      // A data statement on a table that the pulled migration did not touch.
+      await stale(table("", "c"), "INSERT INTO b (id) VALUES (1);");
+      await run(finalizeDraft(dialect, path("main")));
+      assert.equal((await run<{ count: number }>(verifyGenerated(path("main"), dialect))).count, 3);
+
+      // A shared table stops finalize and leaves the draft.
+      await stale(table(", x integer"), "INSERT INTO a (id) VALUES (1);");
+      await fails(
+        finalizeDraft(dialect, path("main")),
+        /stale draft holding data statements.*shared tables: [\w".]*\ba\b/,
+      );
+      assert.equal(existsSync(path("main", "draft.up.sql")), true);
+      assert.equal(existsSync(path("main", "000003.up.sql")), false);
+
+      // The same draft without the data statement is re-parented.
+      await stale(table(", x integer"));
+      await run(finalizeDraft(dialect, path("main")));
+    } finally {
+      rmSync(directory, { force: true, recursive: true });
     }
   });
 }

@@ -37,7 +37,7 @@ writer lock (`withMigrationDirectoryLock`). Draft names are `draftNames` (`src/m
   changes."; the empty draft is not implemented. Every generate mode that writes refuses while
   `draft.up.sql` or `draft.down.sql` exists.
 - `finalizeDraft(dialect, directory)` (`src/draft.ts`, apart from `finalize.ts` to avoid an import cycle with `generate.ts`): both files present, header parent equal to
-  the tip (`stale draft` otherwise; re-parenting is DMG-04), `validateMigrationPair`, ID `tip + 1`.
+  the tip (otherwise `reparentDraft`, `finalize.ts`, below), `validateMigrationPair`, ID `tip + 1`.
   The lock keeps the parent lock's externals and hashes the bytes as published. It reads neither
   schema files nor `uncutsql.decisions.json`.
 - `publishMigrationPairs` mode `finalize` is `generate`'s publication, then removes the stage, then
@@ -141,6 +141,36 @@ callers pass `options.dialect`.
 - `checkpoint` runs outside the migration directory lock. The lock file and dialect checks run
   under it before the call, and again after it, since `generate` may have run meanwhile; the
   migration files are loaded then.
+
+## Disjoint-tables path (interim)
+
+[ADR 0045](../../docs/adr/0045-migration-drafts-and-finalize.md) Decision 7, from name resolution
+alone, until classification-based rebase ([ADR 0050](../../docs/adr/0050-rebase-of-data-migrations.md)).
+`src/data-tables.ts` holds the helpers: `collectDataUses` (strict replay with `onDataStatement`;
+`tolerant` keeps the uses of a replay that fails), `holdsDataStatements` (insert, update, delete or
+truncate, generated ones included), `dataTables` (read and write tables of a migration's uses;
+an unresolved use makes `unresolved` nonempty, i.e. every table), `rangeTouchedTables` (tables
+whose structure differs between the replays of the range's start and end, both names of a rename,
+plus the data tables of the range's migrations) and `dataConflict` (shared tables, and unresolved
+statements on either side).
+
+- Rebase (`checkDataStatements`, run after the replay and before anything is written, also by
+  `--write-decisions`): a branch migration holding data statements is kept only when its data tables
+  are disjoint from what the target touched since the fork. The check runs after the decisions
+  (a skipped statement no longer counts, a retargeted one counts with its new names). `regenerate` over
+  a migration holding data statements is refused, before and regardless of the tables.
+- Finalize (`reparentDraft`): a draft whose parent is in the chain but not the tip is re-parented
+  when the migrations after the parent touched none of the draft's data tables (up and down; a
+  draft without data statements is disjoint). The chain header is rewritten to the tip and the
+  schema the up reaches over the current chain, then `validateMigrationPair` runs every check. A
+  parent not in the chain is refused ("regenerate the draft"). The draft's uses are collected over
+  the chain up to its parent, where it was written.
+- A stale draft that an interrupted finalize left (its parent is in the chain, and the migration
+  after it is the draft's own) is re-parented too and fails the replay of its up over the chain.
+
+Tests: `tests/data-tables.test.ts`, `tests/rebase.test.ts` (kept and re-chained, shared table on
+either side, unresolved statement, `regenerate` refused), `tests/finalize.test.ts` (re-parented,
+shared table, parent not in history). Users see the limitation in the README's rebase section.
 
 ## Rebase
 

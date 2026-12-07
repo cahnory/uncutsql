@@ -5,6 +5,13 @@ import type { DatabaseDiff, DatabaseSchema, Dialect } from "@uncutsql/core";
 
 import { ApplicationError, describeChanges, loadRange, replayChain, replayFile } from "./chain.ts";
 import type { ReplayFile } from "./chain.ts";
+import {
+  collectDataUses,
+  dataConflict,
+  dataTables,
+  holdsDataStatements,
+  rangeTouchedTables,
+} from "./data-tables.ts";
 import { chainHeaderPattern, schemaDigest } from "./lock.ts";
 import type { SchemaLock } from "./lock.ts";
 import { decisionsPrefix, parseDown } from "./migration-pair.ts";
@@ -57,6 +64,77 @@ const checkMetadata = ({ down, downPath, up, upPath }: MigrationPairText) => {
   }
   return undefined;
 };
+
+/**
+ * ADR 0045 Decision 7: a draft generated on `parentHash`, which is not the tip, is re-parented
+ * when the parent is in the chain and the migrations after it touched no table of the draft's data
+ * tables (a draft without data statements is disjoint): the chain header names `tip` and the
+ * schema the up reaches over the current chain. Returns the rewritten pair; `validateMigrationPair`
+ * then runs every check. Otherwise it stops, naming the shared tables.
+ */
+export const reparentDraft = <Ast, Plan, E extends Error, R>(
+  dialect: Dialect<Ast, Plan, E, R>,
+  directory: string,
+  parent: ParentState,
+  pair: MigrationPairText,
+  parentHash: string,
+  tip: string,
+) =>
+  Effect.gen(function* () {
+    const unknown = () =>
+      fail(
+        `${pair.upPath}: stale draft: its parent ${parentHash.slice(0, 12)} is not in the migration history. Regenerate the draft.`,
+      );
+    if (!("formatVersion" in parent)) {
+      return yield* unknown();
+    }
+    const sources = yield* loadRange(directory, parent, { id: 0, sha256: null }, "verify");
+    const files = sources.map((file) => replayFile(directory, file));
+    const found = sources.findIndex(
+      (file) => file.sha256 === parentHash || file.baselineCheckpoint === parentHash,
+    );
+    const position = parentHash === "root" && !parent.baseline ? 0 : found + 1;
+    if (position === 0 && parentHash !== "root") {
+      return yield* unknown();
+    }
+    const down = (() => {
+      try {
+        return parseDown(pair.down);
+      } catch {
+        return undefined;
+      }
+    })();
+    const draft: ReplayFile[] = [
+      { path: pair.upPath, sql: pair.up },
+      ...(down !== undefined && "sql" in down ? [{ path: pair.downPath, sql: pair.down }] : []),
+    ];
+    const externals = parent.database.externals;
+    const prefix = files.slice(0, position);
+    const { uses } = yield* collectDataUses(dialect, [...prefix, ...draft], externals, {
+      from: prefix.length,
+    });
+    if (holdsDataStatements(uses)) {
+      const touched = yield* rangeTouchedTables(dialect, files, position, externals);
+      const conflict = dataConflict(dataTables(uses), touched);
+      if (conflict !== undefined) {
+        return yield* fail(
+          `${pair.upPath}: stale draft holding data statements: the migrations after its parent touched what they use (${conflict}). Regenerate the draft and carry its data statements over by hand.`,
+        );
+      }
+    }
+    const { replayed } = yield* replayChain(
+      directory,
+      [...files, draft[0]!],
+      dialect,
+      externals,
+      true,
+    );
+    const rest = pair.up.slice(pair.up.indexOf("\n"));
+    return {
+      ...pair,
+      up: `-- uncutsql-chain v1 ${tip} ${schemaDigest(replayed!)}${rest}`,
+    } satisfies MigrationPairText;
+  });
 
 /**
  * ADR 0045 Decisions 3 and 4: the one definition of a valid migration, used by `generate`'s direct
