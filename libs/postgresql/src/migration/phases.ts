@@ -1,0 +1,336 @@
+// The expand, fill and contract layout of a draft with a removal answered `migrate` (ADR 0047
+// Decisions 2 and 3). Nothing here applies to a migration without one.
+
+import type {
+  DatabaseColumn,
+  DatabaseSchema,
+  DatabaseTable,
+  MigratedSubject,
+  TableIdentity,
+} from "@uncutsql/core";
+
+import { defaultNamespace, nameTooLong } from "../model/identity.ts";
+import { resolvedTableKey, tableConstraintNames } from "./names.ts";
+import type { MigrationDiagnostic, MigrationOperation } from "./plan.ts";
+
+const temporaryName = (name: string): string => `__uncutsql_old_${name}`;
+
+/**
+ * A column without the restrictions that the fill's data must satisfy afterwards. The default, the
+ * generation and the identity stay, and so does the `NOT NULL` that an identity cannot be without.
+ */
+export const relaxedColumn = (column: DatabaseColumn): DatabaseColumn => {
+  const identity = column.constraints.some((item) => item.kind === "Identity");
+  return {
+    ...column,
+    constraints: column.constraints.filter(
+      ({ kind }) =>
+        !["Check", "PrimaryKey", "References", "Unique"].includes(kind) &&
+        (kind !== "NotNull" || identity),
+    ),
+  };
+};
+
+type Identity = { readonly name: string; readonly schema: string };
+
+const identityOf = (identity: TableIdentity): Identity => ({
+  name: identity.name,
+  schema: identity.schema ?? defaultNamespace,
+});
+
+const text = ({ name, schema }: Identity) => `${schema}.${name}`;
+
+/** The indexes and key constraints of a table: relations of its schema besides itself. */
+const attached = (table: DatabaseTable) => {
+  const { schema } = identityOf(table.identity);
+  return [
+    ...(table.indexes ?? []).map((index) => ({
+      identity: { name: index.name, schema },
+      kind: "index" as const,
+    })),
+    ...tableConstraintNames(table)
+      .filter((item) => item.kind === "PrimaryKey" || item.kind === "Unique")
+      .map((item) => ({ identity: { name: item.name, schema }, kind: "constraint" as const })),
+  ];
+};
+
+/** Every relation and type name of a model, by `resolvedTableKey`. */
+const namesOf = (model: DatabaseSchema): ReadonlySet<string> =>
+  new Set(
+    [
+      ...[
+        ...model.tables,
+        ...(model.views ?? []),
+        ...(model.sequences ?? []),
+        ...(model.enums ?? []),
+      ].map((item) => identityOf(item.identity)),
+      ...model.tables.flatMap((table) => attached(table).map((item) => item.identity)),
+    ].map(resolvedTableKey),
+  );
+
+/** A name that expand takes, with the change that takes it. */
+export interface TakenName {
+  readonly change: string;
+  readonly identity: TableIdentity;
+  readonly namespaces: readonly ("relation" | "type")[];
+}
+
+/** The names that expand takes through its operations (views are placed where theirs is free). */
+export const takenNames = (operations: readonly MigrationOperation[]): readonly TakenName[] =>
+  operations.flatMap((operation): readonly TakenName[] => {
+    const take = (
+      verb: string,
+      identity: Identity,
+      namespaces: TakenName["namespaces"],
+    ): readonly TakenName[] => [{ change: `${verb} ${text(identity)}`, identity, namespaces }];
+    switch (operation._tag) {
+      case "CreateTable":
+        return take("creating table", identityOf(operation.definition), ["relation", "type"]);
+      case "CreateSequence":
+        return take("creating sequence", identityOf(operation.definition), ["relation"]);
+      case "CreateType":
+        return take("creating type", identityOf(operation.definition), ["type"]);
+      case "RenameType":
+        return take(
+          "renaming a type to",
+          { ...identityOf(operation.type), name: operation.target },
+          ["type"],
+        );
+      case "RenameTable":
+        return take(
+          "renaming a table to",
+          { ...identityOf(operation.table), name: operation.target },
+          ["relation", "type"],
+        );
+      case "AlterSequence":
+        return operation.action._tag === "Rename"
+          ? take(
+              "renaming a sequence to",
+              { ...identityOf(operation.sequence), name: operation.action.target },
+              ["relation"],
+            )
+          : [];
+      default:
+        return [];
+    }
+  });
+
+export interface TemporaryNames {
+  readonly diagnostics: readonly MigrationDiagnostic[];
+  /** The `resolvedTableKey`s of the names that an object holds until contract. */
+  readonly held: ReadonlySet<string>;
+  /** The temporary renames, which open expand. */
+  readonly renames: readonly MigrationOperation[];
+  /** The temporary name of each renamed removed table, by `resolvedTableKey` of its old name. */
+  readonly tables: ReadonlyMap<string, string>;
+}
+
+/**
+ * Renames out of the way each removed table answered `migrate` whose name the desired schema
+ * reuses, and refuses the names that expand needs while another object still holds them.
+ */
+export const temporaryNames = ({
+  after,
+  before,
+  droppedEnums,
+  droppedSequences,
+  droppedTables,
+  droppedViews,
+  migrated,
+  taken,
+}: {
+  readonly after: DatabaseSchema;
+  readonly before: DatabaseSchema;
+  readonly droppedEnums: readonly TableIdentity[];
+  readonly droppedSequences: readonly TableIdentity[];
+  readonly droppedTables: readonly TableIdentity[];
+  readonly droppedViews: readonly TableIdentity[];
+  readonly migrated: readonly MigratedSubject[];
+  readonly taken: readonly TakenName[];
+}): TemporaryNames => {
+  const diagnostics: MigrationDiagnostic[] = [];
+  const renames: MigrationOperation[] = [];
+  const tables = new Map<string, string>();
+  const existing = new Set([...namesOf(before), ...namesOf(after)]);
+  const reused = namesOf(after);
+  /** The temporary name of an object, with its diagnostic when PostgreSQL cannot use it. */
+  const temporary = (kind: string, identity: Identity, table: Identity): string => {
+    const name = temporaryName(identity.name);
+    const refuse = (code: "TemporaryNameCollision" | "TemporaryNameTooLong", reason: string) =>
+      diagnostics.push({
+        code,
+        message: `Cannot rename ${kind} ${text(identity)} out of the way to ${JSON.stringify(name)}: ${reason}`,
+        table,
+      });
+    if (nameTooLong(name)) {
+      refuse(
+        "TemporaryNameTooLong",
+        "the name is longer than PostgreSQL's 63 bytes; rename the object in an earlier migration",
+      );
+    } else if (existing.has(resolvedTableKey({ name, schema: identity.schema }))) {
+      refuse("TemporaryNameCollision", "that name already exists; rename or drop its object first");
+    }
+    return name;
+  };
+
+  const migratedTables = new Set(
+    migrated.flatMap((subject) =>
+      subject.column === undefined ? [resolvedTableKey(identityOf(subject.table))] : [],
+    ),
+  );
+  const dropped = new Set(droppedTables.map(resolvedTableKey));
+  for (const identity of droppedTables.map(identityOf)) {
+    const key = resolvedTableKey(identity);
+    if (migratedTables.has(key) && reused.has(key)) {
+      const target = temporary("table", identity, identity);
+      tables.set(key, target);
+      renames.push({ _tag: "RenameTable", table: identity, target });
+    }
+  }
+
+  interface Holder {
+    readonly change: string;
+    /** A key constraint of a renamed table, which can be renamed too. */
+    readonly constraint?: { readonly name: string; readonly table: Identity };
+  }
+  const relations = new Map<string, Holder>();
+  const types = new Map<string, Holder>();
+  const hold = (map: Map<string, Holder>, identity: TableIdentity, holder: Holder) =>
+    map.set(resolvedTableKey(identityOf(identity)), holder);
+  const survivingNames = new Set(
+    after.tables.flatMap((table) => attached(table).map((item) => resolvedTableKey(item.identity))),
+  );
+  for (const table of before.tables) {
+    const identity = identityOf(table.identity);
+    const key = resolvedTableKey(identity);
+    const removed = dropped.has(key);
+    const temporaryTable = tables.get(key);
+    const change = `dropping table ${text(identity)}`;
+    if (removed && temporaryTable === undefined) {
+      hold(relations, identity, { change });
+      hold(types, identity, { change });
+    }
+    for (const item of attached(table)) {
+      if (!removed && survivingNames.has(resolvedTableKey(item.identity))) {
+        continue;
+      }
+      hold(relations, item.identity, {
+        change: removed ? change : `dropping or renaming ${item.kind} ${text(item.identity)}`,
+        ...(temporaryTable !== undefined && item.kind === "constraint"
+          ? {
+              constraint: {
+                name: item.identity.name,
+                table: { name: temporaryTable, schema: identity.schema },
+              },
+            }
+          : {}),
+      });
+    }
+  }
+  for (const view of droppedViews) {
+    const change = `dropping view ${text(identityOf(view))}`;
+    hold(relations, view, { change });
+    hold(types, view, { change });
+  }
+  for (const sequence of droppedSequences) {
+    hold(relations, sequence, { change: `dropping sequence ${text(identityOf(sequence))}` });
+  }
+  for (const type of droppedEnums) {
+    hold(types, type, { change: `dropping type ${text(identityOf(type))}` });
+  }
+
+  const renamedConstraints = new Set<string>();
+  for (const name of taken) {
+    const identity = identityOf(name.identity);
+    const key = resolvedTableKey(identity);
+    const holder = name.namespaces
+      .map((namespace) => (namespace === "relation" ? relations : types).get(key))
+      .find((item) => item !== undefined);
+    if (holder === undefined) {
+      continue;
+    }
+    if (holder.constraint === undefined) {
+      diagnostics.push({
+        code: "UnsatisfiableOrder",
+        message: `${name.change} runs before the fill, but ${holder.change} runs after it and holds the name until then; make the two changes in separate migrations`,
+        table: identity,
+      });
+    } else if (!renamedConstraints.has(key)) {
+      renamedConstraints.add(key);
+      const { constraint } = holder;
+      renames.push({
+        _tag: "AlterTable",
+        action: {
+          _tag: "RenameConstraint",
+          name: constraint.name,
+          target: temporary(
+            "constraint",
+            { name: constraint.name, schema: constraint.table.schema },
+            constraint.table,
+          ),
+        },
+        table: constraint.table,
+      });
+    }
+  }
+  return { diagnostics, held: new Set([...relations.keys(), ...types.keys()]), renames, tables };
+};
+
+/**
+ * A contract operation planned to run before the renames, with the names that expand gave the
+ * objects it works on.
+ */
+export const afterRenames =
+  ({
+    columns,
+    sequences,
+    tables,
+  }: {
+    /** Old column name → new one, by `resolvedTableKey` of the old table. */
+    readonly columns: ReadonlyMap<string, ReadonlyMap<string, string>>;
+    /** New name by `resolvedTableKey` of the old one. */
+    readonly sequences: ReadonlyMap<string, string>;
+    readonly tables: ReadonlyMap<string, string>;
+  }) =>
+  (operation: MigrationOperation): MigrationOperation => {
+    const moved = (identity: TableIdentity, renames = tables): TableIdentity => {
+      const name = renames.get(resolvedTableKey(identity));
+      return name === undefined ? identity : { ...identity, name };
+    };
+    switch (operation._tag) {
+      case "DropTables":
+        return { ...operation, tables: operation.tables.map((table) => moved(table)) };
+      case "DropTrigger":
+        return { ...operation, table: moved(operation.table) };
+      case "AlterSequence":
+        return { ...operation, sequence: moved(operation.sequence, sequences) };
+      case "AlterTable": {
+        const { action } = operation;
+        const column =
+          "column" in action && typeof action.column === "string"
+            ? columns.get(resolvedTableKey(operation.table))?.get(action.column)
+            : undefined;
+        return {
+          ...operation,
+          action: column === undefined ? action : ({ ...action, column } as typeof action),
+          table: moved(operation.table),
+        };
+      }
+      default:
+        return operation;
+    }
+  };
+
+/** Where the old values of each migrated subject are during the fill. */
+export const fillSubjects = (
+  migrated: readonly MigratedSubject[],
+  tables: ReadonlyMap<string, string>,
+): readonly string[] =>
+  migrated.map((subject) => {
+    const identity = identityOf(subject.table);
+    const table = text({
+      ...identity,
+      name: tables.get(resolvedTableKey(identity)) ?? identity.name,
+    });
+    return subject.column === undefined ? `table ${table}` : `${table}.${subject.column}`;
+  });

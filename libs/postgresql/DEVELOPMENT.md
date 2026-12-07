@@ -1776,6 +1776,40 @@ JOIN`. A top-level `SELECT` is not a PostgreSQL migration statement yet.
 | New foreign key under the old one's name                   | `42710`                                   |
 | Drop of the referencing column                             | the foreign key is dropped with it        |
 
+## Expand, fill and contract layout (ADR 0047)
+
+A migration with `DatabaseMigration.migrations` (a table or column removal answered `migrate`) is
+split in two lists inside `lowerMigration`; without it both are the same list and the output is
+unchanged. `MigrationPlan.phases` tells `encodeMigration` where the comments go. Helpers are in
+`src/migration/phases.ts`.
+
+- **Expand**, in this order: drop guards, schemas, extensions, temporary renames, enum changes,
+  renames of tables, columns and sequences, new sequences, new and replaced functions, relaxed
+  columns, relaxed tables, new views.
+- **Contract**: everything else, in the usual order. Statements usually written before the renames
+  use the new names. Constraint renames, sequence parameter changes and recreated functions are
+  here. `SET EXPRESSION` of a generation that read a removed column comes before the column drops.
+- **Relaxed** columns keep default, generation and identity (with its `NOT NULL`). `SET NOT NULL`,
+  keys, `CHECK` and foreign keys follow in contract, for new tables too.
+- **Views.** A new view is in expand unless it is materialized, re-created, calls a recreated
+  function, or reads a relation whose columns contract drops or retypes, that gets its primary key
+  in contract, or that is a contract view.
+- **Temporary names.** Only removed tables get one. A removed column's name cannot be reused, and a
+  retype is not split. A table is renamed when a relation or type of the desired schema takes its
+  name. Its primary key and unique constraints are renamed only when expand takes their name; new
+  indexes and constraints are created after the old table is dropped. A plain index cannot be
+  renamed (the dialect has no `ALTER INDEX`), so an expand statement that needs its name is an
+  order error. The PostgreSQL driver accepts `__uncutsql_old_` identifiers.
+- **Codes.** `TemporaryNameCollision`, `TemporaryNameTooLong` and `UnsatisfiableOrder`: a name held
+  until contract, a generated column added over a retyped column, or an expand definition calling a
+  recreated function.
+- **Not split yet.** A type change answered `migrate` (alone or beside a removal) is the plain
+  conversion and has no fill line; the enum rebuild is missing, so `ADD VALUE` stays in expand and
+  finalize refuses a fill that uses the value (`NewEnumValueUsed`). Down is unchanged.
+
+Tests: `tests/expand-fill-contract.test.ts`, `tests/native/expand-fill-contract.ts` (cases in
+`tests/fixtures/expand-cases.ts`).
+
 ## Roadmap
 
 See [docs/roadmaps/dialects.md](../../docs/roadmaps/dialects.md), section DIA-04, for the status of the

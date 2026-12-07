@@ -336,7 +336,12 @@ export const encodeMigration = (plan: MigrationPlan): Effect.Effect<string, Enco
     // Consecutive `CheckEmpty` operations share one guard table, created before the first and
     // dropped after the last.
     const statements: string[] = [];
+    /** The position in `statements` of the first statement of contract. */
+    let contract: number | undefined;
     for (const [index, operation] of plan.operations.entries()) {
+      if (index === plan.phases?.contract) {
+        contract = statements.length;
+      }
       const guard = operation._tag === "CheckEmpty";
       if (guard && plan.operations[index - 1]?._tag !== "CheckEmpty") {
         statements.push(createGuard);
@@ -367,11 +372,24 @@ export const encodeMigration = (plan: MigrationPlan): Effect.Effect<string, Enco
       (warning) => `-- WARNING: ${warning.message.replace(/[\r\n]+/g, " ")}`,
     );
     const later = yield* Effect.forEach(steps, encodeOperation);
+    const body = statements.map((statement) => `${statement};`);
+    if (plan.phases !== undefined) {
+      body.splice(
+        contract ?? body.length,
+        0,
+        "-- Fill: write the data step here.",
+        ...plan.phases.subjects.map(
+          (subject) => `-- ${subject.replace(/[\r\n]+/g, " ")} still holds the old values.`,
+        ),
+        "-- Contract",
+      );
+      body.unshift("-- Expand");
+    }
     return [
       ...warnings,
       ...(steps.length ? [stepsComment] : onlyOptIn ? [optInComment] : []),
       "BEGIN;",
-      ...statements.map((statement) => `${statement};`),
+      ...body,
       "COMMIT;",
       ...later.map((statement) => `${statement};`),
     ].join("\n");

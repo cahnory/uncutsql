@@ -322,6 +322,7 @@ test("reserved names are refused outside the exact guard forms", () => {
   }
   for (const statement of [
     "CREATE TABLE app.__uncutsql_other (a int)",
+    "ALTER TABLE app.t RENAME TO __uncutsql_progress",
     'CREATE TEMPORARY TABLE "__uncutsql_other" (a int)',
     "CREATE TEMPORARY TABLE __uncutsql_drop_guard (a int)",
     "INSERT INTO \"__uncutsql_drop_guard\" (reason, violation) VALUES ('x', 1)",
@@ -342,6 +343,15 @@ test("reserved names are refused outside the exact guard forms", () => {
   assert.equal(
     body(wrap("CREATE VIEW app.v AS SELECT '__uncutsql_migrations' AS a; -- __uncutsql_x")).length,
     1,
+  );
+  // The temporary names of ADR 0047 Decision 3.
+  assert.equal(
+    body(
+      wrap(`ALTER TABLE app.users RENAME TO __uncutsql_old_users;
+INSERT INTO app.people SELECT name FROM app.__uncutsql_old_users;
+DROP TABLE app.__uncutsql_old_users;`),
+    ).length,
+    3,
   );
 });
 

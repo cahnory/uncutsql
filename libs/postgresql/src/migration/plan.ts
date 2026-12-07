@@ -36,6 +36,11 @@ export interface MigrationPlan {
   readonly operations: readonly MigrationOperation[];
   /** A kept index only gains or loses `CONCURRENTLY`: the plan is not empty without statements. */
   readonly optInChanged?: true;
+  /**
+   * The expand, fill and contract layout of a removal answered `migrate` (ADR 0047 Decision 2):
+   * the first operation of contract, and where the old values are during the fill.
+   */
+  readonly phases?: { readonly contract: number; readonly subjects: readonly string[] };
   /** The statements after `COMMIT`, in execution order (ADR 0030 Decision 3). Absent when empty. */
   readonly steps?: readonly MigrationStep[];
   readonly warnings: readonly MigrationWarning[];
@@ -172,8 +177,11 @@ export type MigrationDiagnosticCode =
   | "RetainedForeignKey"
   | "SequenceOwnerNotTable"
   | "SequenceOwnerSchema"
+  | "TemporaryNameCollision"
+  | "TemporaryNameTooLong"
   | "UnresolvedReference"
   | "UnresolvedTypeChange"
+  | "UnsatisfiableOrder"
   | "UnsupportedColumnOrder"
   | "UnsupportedColumnPosition"
   | "UnsupportedEnumValueOrder"

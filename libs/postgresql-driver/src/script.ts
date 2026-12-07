@@ -138,6 +138,8 @@ const split = (source: string): readonly Statement[] => {
 const guardTable = "__uncutsql_drop_guard";
 const historyTable = "__uncutsql_migrations";
 const reservedPrefix = "__uncutsql_";
+/** The temporary names of a migration's old objects (ADR 0047 Decision 3). */
+const temporaryPrefix = "__uncutsql_old_";
 
 const wordAt = (tokens: readonly Token[], index: number): string | undefined => {
   const token = tokens[index];
@@ -462,7 +464,7 @@ const checkNames = (statement: Statement, guard?: number): void => {
         `statement ${statement.number} cannot access the applied-history table ${historyTable}: ${excerpt(statement.sql)}`,
       );
     }
-    if (name.startsWith(reservedPrefix) && index !== guard) {
+    if (name.startsWith(reservedPrefix) && !name.startsWith(temporaryPrefix) && index !== guard) {
       throw new ScriptError(
         `statement ${statement.number} uses the reserved identifier ${JSON.stringify(token.value)}: ${excerpt(statement.sql)}`,
       );

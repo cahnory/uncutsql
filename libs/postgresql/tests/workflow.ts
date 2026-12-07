@@ -118,7 +118,9 @@ export const upMigration = (
       });
       // Merge accepted renames before answering the enum value or type-change questions they reveal.
       const asked =
-        typeChange || pending.decisions.some((decision) => "enum" in decision)
+        typeChange ||
+        pending.decisions.some((decision) => "enum" in decision) ||
+        Object.values(resolutions).some((resolution) => resolution?.action === "rename")
           ? yield* mergeMigrationDecisions(pending, answer(pending), typeChange)
           : pending;
       const { diff } = yield* resolveMigrationDecisions(before, after, answer(asked), typeChange);

@@ -121,8 +121,11 @@ const diagnosticCodes: { readonly [Code in MigrationDiagnosticCode]: true } = {
   RetainedForeignKey: true,
   SequenceOwnerNotTable: true,
   SequenceOwnerSchema: true,
+  TemporaryNameCollision: true,
+  TemporaryNameTooLong: true,
   UnresolvedReference: true,
   UnresolvedTypeChange: true,
+  UnsatisfiableOrder: true,
   UnsupportedColumnOrder: true,
   UnsupportedColumnPosition: true,
   UnsupportedEnumValueOrder: true,
@@ -141,11 +144,15 @@ const diagnosticCodes: { readonly [Code in MigrationDiagnosticCode]: true } = {
 
 /**
  * Codes covered by direct lowering tests. Core rejects a sequence owned by a view, and missing
- * type-change answers are tested with both an unanswered plan and partial answers.
+ * type-change answers are tested with both an unanswered plan and partial answers. The temporary
+ * name and order codes need a `migrate` answer: `expand-fill-contract.test.ts` covers them.
  */
 const directCodes: readonly MigrationDiagnosticCode[] = [
   "SequenceOwnerNotTable",
+  "TemporaryNameCollision",
+  "TemporaryNameTooLong",
   "UnresolvedTypeChange",
+  "UnsatisfiableOrder",
 ];
 
 test("every diagnostic code of Decision 1 has an unsupported fixture", () => {

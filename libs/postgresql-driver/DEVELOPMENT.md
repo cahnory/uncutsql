@@ -752,8 +752,9 @@ Decision 2.1: exactly the forms the parser reads, so no `RETURNING`, `TRUNCATE O
 `RESTRICT` or identity options; `DO`, `MERGE` and a leading `WITH` stay refused; checked on key words
 only, finalize's parse is the full check; tests in `tests/data-statements.native.test.ts`) and the
 drop-guard forms; not `CREATE OR REPLACE TRIGGER` or `ALTER TRIGGER`), never `CONCURRENTLY`, and
-must not name `__uncutsql_migrations` or another `__uncutsql_` identifier. This protocol targets
-trusted, generated migrations; it is not a sandbox.
+must not name `__uncutsql_migrations` or another `__uncutsql_` identifier, except the temporary
+names `__uncutsql_old_…` (ADR 0047 Decision 3). This protocol targets trusted, generated migrations;
+it is not a sandbox.
 
 Steps (ADR 0030 Decision 4) are exactly `CREATE [UNIQUE] INDEX CONCURRENTLY name ON …` without
 `IF NOT EXISTS`, `DROP INDEX CONCURRENTLY schema.name` (one name, no `IF EXISTS`, `CASCADE` or
