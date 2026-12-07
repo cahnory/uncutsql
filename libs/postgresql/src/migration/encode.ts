@@ -14,6 +14,7 @@ import type {
   MigrationOperation,
   MigrationPlan,
 } from "./plan.ts";
+import type { TypeChangeAction } from "./type-change.ts";
 
 /*
  * The script of ADR 0004 Decision 3: `-- WARNING:` lines, then one transaction with one statement
@@ -272,20 +273,33 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
       }
       case "LockTable":
         return `LOCK TABLE ${yield* qualified(operation.table)} IN ACCESS EXCLUSIVE MODE`;
-      case "CheckEmpty": {
-        const table = operation.table;
-        const source = `${table.schema ?? defaultNamespace}.${table.name}${operation.column === undefined ? "" : `.${operation.column}`}`;
-        const reason = yield* grammar.expression.encode({
-          _tag: "StringLiteral",
-          value: `drop_if_empty: ${source} contains data`,
-        });
-        const where =
-          operation.column === undefined
-            ? ""
-            : ` WHERE ${yield* name(operation.column)} IS NOT NULL`;
-        return `INSERT INTO ${guardTable} (reason, violation) SELECT ${reason}, 1 FROM ${yield* qualified(table)}${where} LIMIT 1`;
-      }
+      case "CheckEmpty":
+        return yield* dropGuardInsert(operation.table, operation.column);
     }
+  });
+
+/** The drop guard of a table or column: it inserts its violation when data is there. */
+export const dropGuardInsert = (table: TableIdentity, column?: string) =>
+  Effect.gen(function* () {
+    const source = `${table.schema ?? defaultNamespace}.${table.name}${column === undefined ? "" : `.${column}`}`;
+    const reason = yield* grammar.expression.encode({
+      _tag: "StringLiteral",
+      value: `drop_if_empty: ${source} contains data`,
+    });
+    const where = column === undefined ? "" : ` WHERE ${yield* name(column)} IS NOT NULL`;
+    return `INSERT INTO ${guardTable} (reason, violation) SELECT ${reason}, 1 FROM ${yield* qualified(table)}${where} LIMIT 1`;
+  });
+
+/** One counted guard of a type change; `label` names the column in the reason. */
+export const typeChangeGuardInsert = (
+  table: TableIdentity,
+  column: string,
+  label: string,
+  { kind, predicate }: TypeChangeAction["guards"][number],
+) =>
+  Effect.gen(function* () {
+    const reason = yield* enumLabel(`${kind}: ${label} count=`);
+    return `INSERT INTO ${guardTable} (reason, violation) SELECT ${reason} || count(*), 1 FROM ${yield* qualified(table)} WHERE ${predicate(yield* name(column))} HAVING count(*) > 0`;
   });
 
 /**
@@ -325,12 +339,15 @@ export const encodeMigration = (plan: MigrationPlan): Effect.Effect<string, Enco
         const change = operation.action.typeChange;
         if (change?.guards.length) {
           const table = yield* qualified(operation.table);
-          const column = yield* name(operation.action.column);
           statements.push(`LOCK TABLE ${table} IN ACCESS EXCLUSIVE MODE`, createGuard);
-          for (const { kind, predicate } of change.guards) {
-            const reason = yield* enumLabel(`${kind}: ${change.label} count=`);
+          for (const guard of change.guards) {
             statements.push(
-              `INSERT INTO ${guardTable} (reason, violation) SELECT ${reason} || count(*), 1 FROM ${table} WHERE ${predicate(column)} HAVING count(*) > 0`,
+              yield* typeChangeGuardInsert(
+                operation.table,
+                operation.action.column,
+                change.label,
+                guard,
+              ),
             );
           }
           statements.push(dropGuard);

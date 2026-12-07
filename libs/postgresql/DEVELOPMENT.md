@@ -1723,6 +1723,34 @@ VALUES`, `ON CONFLICT`, `UPDATE [FROM]`, `DELETE [USING]`, `TRUNCATE`, `LOCK TAB
 AST keeps print differently: a schema qualifier (`t` vs `public.t`), `ONLY`, and `JOIN` vs `INNER
 JOIN`. A top-level `SELECT` is not a PostgreSQL migration statement yet.
 
+## Data flow lowering (ADR 0048)
+
+`toDataFlow` runs `toDatabaseSchema`'s replay and lowers each statement from the structure at it
+(`src/model/data-flow.ts`).
+
+- Structure: `TableCreated`, `TableDropped` (also temporary tables at `COMMIT` with
+  `ON COMMIT DROP`), `TableRenamed`, `ColumnAdded`, `ColumnRenamed`, `ColumnDropped`,
+  `ColumnConverted`, `TypeDropped`, and `Opaque` for `SET EXPRESSION`. Other statements have no
+  step. Columns hold their literal default or `Null`; expression, serial, identity and generated
+  values are `Opaque`.
+- `ALTER COLUMN … TYPE`: `Column` when the type is unchanged, `Convert` for no `USING`, `c::T` or
+  the enum form `c::text::T`, the ADR 0042 fallback `Case` only as `typeChangeAction` writes it,
+  else `Opaque`.
+- Data statements: each written column is `Opaque` over the reads of its value; an insert's omitted
+  columns hold their default. Rows are `Filtered` by a `WHERE` and `MayMultiply` with `FROM`,
+  `USING` or a join. They are `Opaque` for `ON CONFLICT`, `DISTINCT`, grouping, `LIMIT`, `WITH`,
+  compounds, views as sources, and result columns calling a function that is not known to be scalar.
+- `reads` is `every table` and rows `Opaque` when columns cannot be enumerated or a declared
+  function is called. `sideWrites` is `[]` until DMG-18.
+- `TRUNCATE` of several tables has no `target`, which core reads as every table. PostgreSQL parses
+  no standalone query.
+- Guards: an insert into `pg_temp."__uncutsql_drop_guard"` is a `drop` or `type_change` guard only
+  when `dropGuardInsert` or `typeChangeGuardInsert` (`src/migration/encode.ts`) writes the same
+  statement. A type-change guard is matched against the next retype of its column.
+
+Open: the generated `LOCK TABLE` is a `write: none` flow without a guard, so core classifies it as
+authored. This needs a decision before `generate` checks its own output.
+
 ## Roadmap
 
 See [docs/roadmaps/dialects.md](../../docs/roadmaps/dialects.md), section DIA-04, for the status of the

@@ -46,7 +46,19 @@ export interface DataFacts {
 }
 
 export interface DataResolution {
+  /** The scope entries of a `FROM` item, for `readsOf`. */
+  readonly entriesOf: (item: unknown) => readonly Entry[];
   readonly facts: DataFacts;
+  /** Whether a read cannot be enumerated: every column of a relation whose columns are unknown. */
+  readonly opaque: boolean;
+  /**
+   * The columns `node` alone reads. `entries` are the relations in its scope: by default the
+   * written table and the `FROM` or `USING` item (for an `INSERT`, the table and `excluded`).
+   */
+  readonly readsOf: (
+    node: unknown,
+    entries?: readonly Entry[],
+  ) => readonly { readonly column: string; readonly table: TableIdentity }[];
   readonly refusals: readonly DataRefusal[];
 }
 
@@ -83,8 +95,16 @@ export const resolveDataStatement = (
   onRead?: (identity: TableIdentity) => void,
 ): DataResolution => {
   const refusals: DataRefusal[] = [];
-  const readTables = new Map<string, TableIdentity>();
-  const readColumns = new Map<string, { column: string; table: TableIdentity }>();
+  const collector = () => ({
+    columns: new Map<string, { column: string; table: TableIdentity }>(),
+    tables: new Map<string, TableIdentity>(),
+    /** The views already followed. */
+    views: new Set<string>(),
+  });
+  const statementReads = collector();
+  const { columns: readColumns, tables: readTables } = statementReads;
+  let opaque = false;
+  let scope: readonly Entry[] = [];
   const read = columnsOf(state);
   const columns: ColumnsOf = (schema, name) =>
     schema === temporarySchema
@@ -103,25 +123,23 @@ export const resolveDataStatement = (
     );
   };
 
-  const addColumn = (table: TableIdentity, column: string) =>
-    readColumns.set(JSON.stringify([tableKey(table), column]), { column, table });
-  const onColumn = (entry: Entry, column: string | undefined) => {
+  const onColumn = (into: ReturnType<typeof collector>, entry: Entry, column?: string) => {
     if (entry.relation === undefined) {
       return;
     }
     const table = relationOfKey(entry.relation);
-    for (const name of column === undefined
-      ? (columns(table.schema, table.name) ?? [])
-      : [column]) {
-      addColumn(table, name);
+    const every = column === undefined ? columns(table.schema, table.name) : [column];
+    opaque ||= every === undefined;
+    for (const name of every ?? []) {
+      into.columns.set(JSON.stringify([entry.relation, name]), { column: name, table });
     }
   };
   /** The relations and columns of `node`, and a view's own reads, recursively. */
-  const visited = new Set<string>();
   const reads = (
     node: unknown,
     entries: readonly Entry[],
     outer: boolean,
+    into = statementReads,
   ): readonly UnresolvedName[] =>
     unresolvedNames(
       node,
@@ -134,13 +152,13 @@ export const resolveDataStatement = (
       columns,
       {
         entries,
-        onColumn,
+        onColumn: (entry, column) => onColumn(into, entry, column),
         onTable: (relation) => {
-          readTables.set(tableKey(relation), relation);
+          into.tables.set(tableKey(relation), relation);
           const view = state.views.get(tableKey(relation));
-          if (view !== undefined && !visited.has(tableKey(relation))) {
-            visited.add(tableKey(relation));
-            reads(view.query, [], false);
+          if (view !== undefined && !into.views.has(tableKey(relation))) {
+            into.views.add(tableKey(relation));
+            reads(view.query, [], false, into);
           }
         },
       },
@@ -260,6 +278,7 @@ export const resolveDataStatement = (
       );
       const own = entryOf(place, undefined);
       const excluded = own.map((entry) => ({ columns: entry.columns, name: "excluded" }));
+      scope = [...own, ...excluded];
       if (statement.query !== undefined) {
         resolveNodes(place, where, [statement.query], []);
       }
@@ -307,6 +326,7 @@ export const resolveDataStatement = (
         ...entryOf(place, statement.alias),
         ...fromItemEntries(qualifiedItem, columns),
       ];
+      scope = entries;
       if (place.table !== undefined) {
         resolveNodes(
           place,
@@ -352,6 +372,7 @@ export const resolveDataStatement = (
   }
   const unknown = refusals.length > 0;
   return {
+    entriesOf: (item) => fromItemEntries(qualified(item, temporaries), columns),
     facts: {
       kind,
       overwrites: unknown && statement._tag !== "LockTable" ? "every column" : overwrites,
@@ -360,6 +381,13 @@ export const resolveDataStatement = (
         : { columns: [...readColumns.values()], tables: [...readTables.values()] },
       ...(target === undefined ? {} : { target }),
       writes: unknown ? "every table" : { columns: written, tables: writes },
+    },
+    // The statement's own walk above has met every read `readsOf` can.
+    opaque,
+    readsOf: (node, entries = scope) => {
+      const into = collector();
+      reads(qualified(node, temporaries), entries, false, into);
+      return [...into.columns.values()];
     },
     refusals,
   };

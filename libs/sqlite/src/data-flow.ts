@@ -17,7 +17,7 @@ import type {
   TypeChange,
   ValueExpression,
 } from "@uncutsql/core";
-import { isRecord } from "@uncutsql/core/utils";
+import { isRecord, taggedNodes, uniqueSorted } from "@uncutsql/core/utils";
 
 import type { ColumnDefinition } from "./codecs/column-definition.ts";
 import type { DataStatement, Insert } from "./codecs/data-statements.ts";
@@ -67,15 +67,11 @@ type Reads = (expression: unknown) => readonly ColumnRef[];
 
 const opaque = (reads: readonly ColumnRef[] = []): ValueExpression => ({ _tag: "Opaque", reads });
 
-/** Deduplicated and ordered by name: core compares reads in order. */
-const ordered = <A>(items: readonly A[], key: (item: A) => string): readonly A[] =>
-  [...new Map(items.map((item) => [key(item), item]))]
-    .sort(([a], [b]) => (a < b ? -1 : 1))
-    .map(([, item]) => item);
+// Reads are deduplicated and ordered by name: core compares them in order.
 const tableName = ({ catalog, name }: TableIdentity) => JSON.stringify([catalog, name]);
 const columnRefs = (reads: readonly ColumnRef[]) =>
-  ordered(reads, ({ column, table }) => JSON.stringify([table.catalog, table.name, column]));
-const tables = (items: readonly TableIdentity[]) => ordered(items, tableName);
+  uniqueSorted(reads, ({ column, table }) => JSON.stringify([table.catalog, table.name, column]));
+const tables = (items: readonly TableIdentity[]) => uniqueSorted(items, tableName);
 
 /**
  * `value` without the names the parser gives unaliased result columns: their source text, which
@@ -101,19 +97,8 @@ const unnamed = (value: unknown): unknown => {
 const same = (left: unknown, right: unknown) =>
   schemaValueEqual(semanticValue(unnamed(left)), semanticValue(unnamed(right)));
 
-/** The nodes with the tag `tag` inside `value`, in order. */
-const nodes = (value: unknown, tag: string): readonly Record<string, unknown>[] => {
-  if (Array.isArray(value)) {
-    return value.flatMap((item) => nodes(item, tag));
-  }
-  if (!isRecord(value)) {
-    return [];
-  }
-  return value["_tag"] === tag ? [value] : Object.values(value).flatMap((item) => nodes(item, tag));
-};
-
 const firstColumn = (value: unknown): string | undefined =>
-  (nodes(value, "ColumnReference")[0]?.["parts"] as readonly string[] | undefined)?.at(-1);
+  (taggedNodes(value, "ColumnReference")[0]?.["parts"] as readonly string[] | undefined)?.at(-1);
 
 /** A string literal, NUL characters included as the generator writes them. */
 const text = (value: Expression): string | undefined => {
@@ -334,7 +319,7 @@ const aggregates = new Set([
 
 /** `min` and `max` aggregate with one argument only. */
 const aggregated = (value: unknown) =>
-  nodes(value, "FunctionCall").some((call) => {
+  taggedNodes(value, "FunctionCall").some((call) => {
     const name = foldIdentifier(call["name"] as string);
     return (
       call["over"] === undefined &&
@@ -658,7 +643,7 @@ const recognizer = (codecs: ProfileCodecs) => {
       ) {
         return undefined;
       }
-      const when = nodes(branch!.condition, "ColumnReference").length ? [read(column!)] : [];
+      const when = taggedNodes(branch!.condition, "ColumnReference").length ? [read(column!)] : [];
       return {
         _tag: "Case",
         branches: [
@@ -862,7 +847,7 @@ const recognizer = (codecs: ProfileCodecs) => {
       ) {
         return false;
       }
-      const count = nodes(result.expression, "NumericLiteral")[0]?.["value"];
+      const count = taggedNodes(result.expression, "NumericLiteral")[0]?.["value"];
       return (
         ((yield* expression(result.expression, "count(*)")) ||
           (typeof count === "string" &&
@@ -883,7 +868,7 @@ const recognizer = (codecs: ProfileCodecs) => {
       }
       const table = yield* qualified({ name: statement.name, schema: statement.schema });
       const strings = [
-        ...new Set(nodes(statement, "StringLiteral").map((item) => item["value"] as string)),
+        ...new Set(taggedNodes(statement, "StringLiteral").map((item) => item["value"] as string)),
       ];
       for (const fresh of strings.filter((item) => scratch(item, "rebuild"))) {
         for (const old of strings) {

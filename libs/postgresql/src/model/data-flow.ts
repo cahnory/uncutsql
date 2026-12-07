@@ -1,0 +1,733 @@
+// The data flow lowering (ADR 0048 Decisions 2 and 3): what each statement of a replayed script
+// does to values and rows, from the structure at the statement. The forms `generate` writes are
+// recognized by their parsed shape; anything else is an ordinary, `Opaque` flow.
+import { Effect, Option, Result } from "effect";
+
+import { document } from "@uncutsql/codec";
+import type { Codec } from "@uncutsql/codec";
+import { schemaValueEqual, tableKey } from "@uncutsql/core";
+import type {
+  ColumnRef,
+  DatabaseColumn,
+  DatabaseSchema,
+  DatabaseTable,
+  DataFlow,
+  RowShape,
+  SchemaValue,
+  StatementFlow,
+  StructureStep,
+  TableIdentity,
+  TypeChange,
+  ValueExpression,
+} from "@uncutsql/core";
+import { taggedNodes, uniqueSorted } from "@uncutsql/core/utils";
+
+import type { AlterTable, AlterTableColumnType } from "../codecs/alter-table.ts";
+import type { Expression } from "../codecs/expression/types.ts";
+import type { FromItem, Query } from "../codecs/query/types.ts";
+import type { Statement } from "../codecs/schema.ts";
+import type { Insert } from "../codecs/session-data.ts";
+import { statementLocation } from "../documents.ts";
+import { grammar } from "../grammar.ts";
+import { enumRetype } from "../migration/casts.ts";
+import { dropGuardInsert, typeChangeGuardInsert } from "../migration/encode.ts";
+import { typeChange, typeChangeAction, typeConversion } from "../migration/type-change.ts";
+import { trivia } from "../tokens.ts";
+import { resolveDataStatement } from "./data-resolution.ts";
+import type { DataStatement } from "./data-resolution.ts";
+import { toDataType } from "./data-type.ts";
+import type { DataType } from "./data-type.ts";
+import { defaultNamespace, relationIdentity } from "./identity.ts";
+import { externalTable, temporaryOf, temporarySchema } from "./temporary-tables.ts";
+import type { Temporaries } from "./temporary-tables.ts";
+import type { TypeStructure } from "./type-changes.ts";
+
+/** The replay's state. It is the structure before the statement until the statement applies. */
+export interface ReplayState {
+  /** A statement as the replay reads it, with its type names resolved. */
+  readonly resolve: (statement: Statement) => Statement;
+  readonly structure: TypeStructure;
+  readonly temporaries: Temporaries;
+}
+
+type Flow = Omit<DataFlow, "document" | "statement">;
+type Resolution = ReturnType<typeof resolveDataStatement>;
+type Reads = (node: unknown) => readonly ColumnRef[];
+
+/** The scratch table of the generated drop and type-change guards. */
+const guardName = "__uncutsql_drop_guard";
+
+const opaque = (reads: readonly ColumnRef[] = []): ValueExpression => ({ _tag: "Opaque", reads });
+
+// Reads are deduplicated and ordered by name: core compares them in order.
+const columnRefs = (reads: readonly ColumnRef[]) =>
+  uniqueSorted(reads, ({ column, table }) => JSON.stringify([tableKey(table), column]));
+const tables = (items: readonly TableIdentity[]) => uniqueSorted(items, tableKey);
+
+const same = (left: unknown, right: unknown) =>
+  schemaValueEqual(left as SchemaValue, right as SchemaValue);
+
+const parsed = <A>(codec: Codec<A>, source: string): A | undefined =>
+  Option.getOrUndefined(
+    Effect.runSync(Effect.option(document(codec, trivia).decode(source))) as Option.Option<A>,
+  );
+
+// A name or a value that parsed encodes: a failure here is a defect.
+const printed = <A, E>(effect: Effect.Effect<A, E>): A => Effect.runSync(Effect.orDie(effect));
+
+/** The value of a constant as a fallback answer holds it; `undefined` for any other expression. */
+const constant = (value: Expression): SchemaValue | undefined => {
+  switch (value._tag) {
+    case "BooleanLiteral":
+    case "StringLiteral": {
+      return value.value;
+    }
+    case "NullLiteral": {
+      return null;
+    }
+    case "NumericLiteral":
+    case "UnaryExpression": {
+      const spelling =
+        value._tag === "NumericLiteral"
+          ? value.value
+          : value.operator === "-" && value.operand._tag === "NumericLiteral"
+            ? `-${value.operand.value}`
+            : undefined;
+      if (spelling === undefined) {
+        return undefined;
+      }
+      // A number only when it keeps the spelling, so that `1` and `1.0` stay different.
+      return String(Number(spelling)) === spelling
+        ? Number(spelling)
+        : (value as unknown as SchemaValue);
+    }
+    case "ArrayExpression": {
+      const items = value.elements.map(constant);
+      return items.includes(undefined) ? undefined : (items as SchemaValue);
+    }
+    default: {
+      return undefined;
+    }
+  }
+};
+
+const constraintOf = (column: DatabaseColumn, kind: string) =>
+  column.constraints.find((item) => item.kind === kind);
+
+/** What a new row holds in a column that no statement assigns. */
+const defaultContent = (column: DatabaseColumn): ValueExpression => {
+  if (constraintOf(column, "Identity")) {
+    return opaque();
+  }
+  const found = constraintOf(column, "Default");
+  if (!found) {
+    return { _tag: "Null" };
+  }
+  const value = constant(found.properties["expression"] as unknown as Expression);
+  return value === undefined
+    ? opaque()
+    : value === null
+      ? { _tag: "Null" }
+      : { _tag: "Literal", value };
+};
+
+/** What existing or defaulted rows hold in a column; a generated one may use any other. */
+const content = (column: DatabaseColumn, table: DatabaseTable): ValueExpression =>
+  constraintOf(column, "Generated")
+    ? opaque(
+        columnRefs(
+          table.columns
+            .filter((item) => item.name !== column.name)
+            .map((item) => ({ column: item.name, table: table.identity })),
+        ),
+      )
+    : defaultContent(column);
+
+const columnOf = (table: DatabaseTable | undefined, name: string) =>
+  table?.columns.find((item) => item.name === name);
+
+/** The pair `typeChange` reads, from the table at the statement and the column's new type. */
+const changeOf = (
+  { structure }: ReplayState,
+  table: DatabaseTable,
+  before: DatabaseColumn,
+  after: DatabaseColumn,
+): TypeChange => {
+  const schema = (own: DatabaseTable): DatabaseSchema => ({
+    enums: [...structure.enums.values()],
+    externals: { enums: structure.externalEnums },
+    tables: [own],
+  });
+  const changed = {
+    ...table,
+    columns: table.columns.map((item) => (item.name === before.name ? after : item)),
+  };
+  return {
+    after: { column: after, schema: schema(changed), table: changed },
+    before: { column: before, schema: schema(table), table },
+  };
+};
+
+const dataTypeOf = (type: unknown): DataType | undefined =>
+  Result.getOrUndefined(toDataType(type as Parameters<typeof toDataType>[0]));
+
+/**
+ * What `ALTER COLUMN … TYPE` writes into the column: the conversion, ADR 0042's fallback around
+ * it, or `Opaque` for any other `USING`. `written` is the action before its types resolve.
+ */
+const conversionValue = (
+  change: TypeChange,
+  action: AlterTableColumnType,
+  written: AlterTableColumnType,
+): ValueExpression => {
+  const { column, table } = change.before;
+  const identity = table.identity;
+  const read: ValueExpression = { _tag: "Column", column: column.name, table: identity };
+  const source = column.dataType as unknown as DataType;
+  const target = change.after.column.dataType as unknown as DataType;
+  const unchanged = same(source, target);
+  const classification = typeChange.classify(change);
+  const types = typeChange.displayTypes(change);
+  const converted = (kind: "explicit" | "implicit"): ValueExpression =>
+    unchanged
+      ? read
+      : {
+          _tag: "Convert",
+          failure: "error",
+          from: types.source,
+          kind,
+          mayError: classification !== "lossless" && classification !== "may_lose",
+          to: types.target,
+          value: read,
+        };
+  const isRead = (value: Expression) =>
+    value._tag === "ColumnReference" && value.column === column.name && value.table === undefined;
+  /** `c::T`, or `c::text::e`: no cast leads to an enum from another type. */
+  const isCast = (value: Expression) => {
+    if (value._tag !== "CastExpression" || !same(dataTypeOf(value.type), target)) {
+      return false;
+    }
+    const inner = value.expression;
+    if (isRead(inner)) {
+      return true;
+    }
+    if (inner._tag !== "CastExpression" || enumRetype(source, target) !== "using") {
+      return false;
+    }
+    const through = dataTypeOf(inner.type);
+    return (
+      through?.name === "text" &&
+      (through.dimensions ?? 0) === (source.dimensions ?? 0) &&
+      isRead(inner.expression)
+    );
+  };
+  const { using } = action;
+  if (using === undefined || isRead(using)) {
+    return converted("implicit");
+  }
+  if (isCast(using)) {
+    return converted("explicit");
+  }
+  const fallback = (): ValueExpression | undefined => {
+    const conversion = typeConversion(change);
+    if (using._tag !== "CaseExpression" || using.branches.length !== 2 || !conversion) {
+      return undefined;
+    }
+    const own = written.using as typeof using;
+    const result = using.branches[1]!.result;
+    const otherwise = using.else?._tag === "CastExpression" ? using.else.expression : undefined;
+    const literal = otherwise && constant(otherwise);
+    if (literal === undefined || !isCast(result)) {
+      return undefined;
+    }
+    const generated = typeChangeAction(conversion, "", {
+      failure: { fallback: { literal } },
+    } as Parameters<typeof typeChangeAction>[2]).using?.(
+      printed(grammar.names.columnId.encode(column.name)),
+      printed(grammar.typeName.encode(written.type)),
+      printed(grammar.expression.encode(own.branches[1]!.result)),
+    );
+    if (generated === undefined || !same(parsed(grammar.expression, generated), own)) {
+      return undefined;
+    }
+    return {
+      _tag: "Case",
+      branches: [
+        // oxlint-disable-next-line unicorn/no-thenable -- ADR 0048 names the field.
+        { then: { _tag: "Null" }, when: { _tag: "IsNull", negated: false, value: read } },
+        {
+          // oxlint-disable-next-line unicorn/no-thenable -- ADR 0048 names the field.
+          then: converted("explicit"),
+          when: { _tag: "OpaqueCondition", reads: [{ column: column.name, table: identity }] },
+        },
+      ],
+      else: literal === null ? { _tag: "Null" } : { _tag: "Literal", value: literal },
+    };
+  };
+  const references = taggedNodes(using, "ColumnReference").map((item) => item["column"] as string);
+  // A bare table name reads the whole row.
+  const every = references.includes(table.name);
+  return (
+    fallback() ??
+    opaque(
+      columnRefs(
+        table.columns
+          .filter((item) => every || references.includes(item.name))
+          .map((item) => ({ column: item.name, table: identity })),
+      ),
+    )
+  );
+};
+
+const alterSteps = (
+  statement: AlterTable,
+  written: AlterTable,
+  state: ReplayState,
+): (() => readonly StructureStep[]) => {
+  const key = tableKey(relationIdentity(statement.schema, statement.table));
+  const before = state.structure.relations.get(key);
+  const { action } = statement;
+  return () => {
+    if (!before) {
+      return [];
+    }
+    const table = before.identity;
+    switch (action._tag) {
+      case "RenameTable": {
+        return [{ _tag: "TableRenamed", from: table, to: { ...table, name: action.target } }];
+      }
+      case "RenameColumn": {
+        return [{ _tag: "ColumnRenamed", from: action.column, table, to: action.target }];
+      }
+      case "DropColumn": {
+        return [{ _tag: "ColumnDropped", column: action.column, table }];
+      }
+      case "AddColumn": {
+        const after = state.structure.relations.get(key)!;
+        const column = columnOf(after, action.column.name);
+        return column
+          ? [{ _tag: "ColumnAdded", column: column.name, content: content(column, after), table }]
+          : [];
+      }
+      case "AlterColumnType": {
+        const column = columnOf(before, action.column);
+        const after = columnOf(state.structure.relations.get(key), action.column);
+        if (!column || !after) {
+          return [];
+        }
+        const change = changeOf(state, before, column, after);
+        const classification = typeChange.classify(change);
+        return [
+          {
+            _tag: "ColumnConverted",
+            column: column.name,
+            table,
+            value: conversionValue(change, action, written.action as AlterTableColumnType),
+            ...(classification === undefined ? {} : { classification }),
+          },
+        ];
+      }
+      // The generated values are computed again.
+      case "SetExpression": {
+        return [{ _tag: "Opaque", tables: [table] }];
+      }
+      default: {
+        return [];
+      }
+    }
+  };
+};
+
+/** The content steps of a structural statement, to call once it applied. */
+const structureSteps = (
+  statement: Statement,
+  written: Statement,
+  state: ReplayState,
+): (() => readonly StructureStep[]) => {
+  const { structure, temporaries } = state;
+  const created = (table: DatabaseTable, identity: TableIdentity): StructureStep => {
+    const own = { ...table, identity };
+    return {
+      _tag: "TableCreated",
+      columns: own.columns.map((column) => ({
+        column: column.name,
+        content: content(column, own),
+      })),
+      table: identity,
+    };
+  };
+  switch (statement._tag) {
+    case "CreateTable": {
+      const key = tableKey(relationIdentity(statement.schema, statement.name));
+      // IF NOT EXISTS over an existing table has no effect.
+      const existed = structure.relations.has(key);
+      return () => {
+        const table = structure.relations.get(key);
+        return existed || !table ? [] : [created(table, table.identity)];
+      };
+    }
+    case "CreateTemporaryTable": {
+      const { name } = statement.table;
+      const existed = temporaries.has(name);
+      return () => {
+        const table = temporaries.get(name)?.table;
+        return existed || !table ? [] : [created(table, { name, schema: temporarySchema })];
+      };
+    }
+    case "Commit": {
+      const dropped = [...temporaries].filter(([, item]) => item.onCommitDrop);
+      return () =>
+        dropped.map(([name]) => ({
+          _tag: "TableDropped",
+          table: { name, schema: temporarySchema },
+        }));
+    }
+    case "DropTable": {
+      const steps = statement.tables.flatMap(({ name, schema }): StructureStep[] => {
+        if (temporaryOf(temporaries, schema, name)) {
+          return [{ _tag: "TableDropped", table: { name, schema: temporarySchema } }];
+        }
+        const table = structure.relations.get(tableKey(relationIdentity(schema, name)));
+        return table ? [{ _tag: "TableDropped", table: table.identity }] : [];
+      });
+      return () => steps;
+    }
+    case "DropType": {
+      const type = relationIdentity(statement.schema, statement.name);
+      return () => [{ _tag: "TypeDropped", type }];
+    }
+    case "AlterTable": {
+      return alterSteps(statement, written as AlterTable, state);
+    }
+    default: {
+      return () => [];
+    }
+  }
+};
+
+/** Functions of one row, one value: a result column calling another may aggregate or multiply. */
+const scalarFunctions = new Set([
+  "btrim",
+  "concat",
+  "length",
+  "lower",
+  "substr",
+  "substring",
+  "upper",
+]);
+
+/** Whether `node` calls a function the document declares, whose body is not modeled. */
+const callsDeclared = (node: unknown, { structure }: ReplayState) => {
+  const declared = [...structure.functions.values(), ...structure.declaredExternalFunctions];
+  return taggedNodes(node, "FunctionCall").some((call) =>
+    declared.some(
+      ({ identity }) =>
+        identity.name === call["name"] && identity.schema === (call["schema"] ?? defaultNamespace),
+    ),
+  );
+};
+
+/** The relations of a `FROM` item; `derived` when one has rows of its own, such as a view. */
+const fromSources = (item: FromItem | undefined, { structure, temporaries }: ReplayState) => {
+  const sources: TableIdentity[] = [];
+  let derived = false;
+  const visit = (from: FromItem) => {
+    if (from._tag === "Join") {
+      visit(from.left);
+      visit(from.right);
+      return;
+    }
+    const temporary = temporaryOf(temporaries, from.schema, from.table);
+    const identity = temporary
+      ? { name: from.table, schema: temporarySchema }
+      : relationIdentity(from.schema, from.table);
+    const key = tableKey(identity);
+    derived ||= !temporary && !structure.relations.has(key) && !externalTable(structure, key);
+    sources.push(identity);
+  };
+  if (item) {
+    visit(item);
+  }
+  return { derived, sources };
+};
+
+const filtered = (where: Expression | undefined, reads: Reads): RowShape =>
+  where === undefined
+    ? { _tag: "Total" }
+    : { _tag: "Filtered", condition: { _tag: "OpaqueCondition", reads: reads(where) } };
+
+/** The select core of a query without `WITH`, `LIMIT`, `OFFSET` or a set operator. */
+const plainCore = (query: Query) =>
+  query.with === undefined &&
+  query.limit === undefined &&
+  query.offset === undefined &&
+  query.body._tag === "SelectCore"
+    ? query.body
+    : undefined;
+
+const queryRows = (query: Query, resolution: Resolution, state: ReplayState): DataFlow["rows"] => {
+  const core = plainCore(query);
+  if (!core) {
+    const read = resolution.facts.reads;
+    return {
+      shape: { _tag: "Opaque" },
+      sources: read === "every table" ? [] : tables(read.tables),
+    };
+  }
+  const { derived, sources } = fromSources(core.from, state);
+  const unknown =
+    derived ||
+    core.distinct ||
+    core.groupBy !== undefined ||
+    core.having !== undefined ||
+    taggedNodes(core.columns, "FunctionCall").some(
+      (call) => call["schema"] !== undefined || !scalarFunctions.has(call["name"] as string),
+    );
+  return {
+    shape: unknown
+      ? { _tag: "Opaque" }
+      : core.from?._tag === "Join"
+        ? { _tag: "MayMultiply" }
+        : filtered(core.where, (node) =>
+            columnRefs(resolution.readsOf(node, resolution.entriesOf(core.from))),
+          ),
+    sources: tables(sources),
+  };
+};
+
+/** Every column of an insert: the written ones are `Opaque`, the omitted ones their default. */
+const insertAssignments = (
+  statement: Insert,
+  table: DatabaseTable | undefined,
+  resolution: Resolution,
+  every: readonly ColumnRef[],
+): DataFlow["assignments"] => {
+  const { onConflict, query, values } = statement;
+  const core = query && plainCore(query);
+  const results = core?.columns.every((item) => item._tag === "ExpressionColumn")
+    ? core.columns
+    : undefined;
+  const names = table?.columns.map((column) => column.name) ?? [];
+  const listed = statement.defaultValues
+    ? []
+    : (statement.columns ?? names.slice(0, values?.[0]?.length ?? results?.length));
+  const inserted = (index: number): readonly ColumnRef[] => {
+    if (values) {
+      return values.flatMap((row) => resolution.readsOf(row[index]));
+    }
+    const item = results?.[index];
+    return item?._tag === "ExpressionColumn"
+      ? resolution.readsOf(item.expression, resolution.entriesOf(core!.from))
+      : every;
+  };
+  const updates = onConflict?.update?.assignments ?? [];
+  const generated = new Set(
+    table?.columns.filter((item) => constraintOf(item, "Generated")).map((item) => item.name),
+  );
+  const columns = new Set([...listed, ...names, ...updates.map((item) => item.column)]);
+  return [...columns]
+    .filter((column) => !generated.has(column))
+    .map((column) => {
+      const index = listed.indexOf(column);
+      const updated = updates.filter((item) => item.column === column);
+      if (index < 0 && !updated.length) {
+        const definition = columnOf(table, column);
+        return { column, value: definition ? defaultContent(definition) : opaque() };
+      }
+      // `excluded` stands for the inserted row, so reading it reads what the row came from.
+      const excluded = updated.some((item) =>
+        taggedNodes(item.value, "ColumnReference").some((node) => node["table"] === "excluded"),
+      );
+      return {
+        column,
+        value: opaque(
+          columnRefs([
+            ...(index >= 0 ? inserted(index) : []),
+            ...(excluded ? listed.flatMap((_, at) => inserted(at)) : []),
+            ...updated.flatMap((item) => resolution.readsOf(item.value)),
+          ]),
+        ),
+      };
+    });
+};
+
+/** The flow of a data statement, guards apart. */
+const dataFlow = (statement: DataStatement, state: ReplayState): Flow => {
+  const resolution = resolveDataStatement(state.structure, state.temporaries, statement);
+  const { facts } = resolution;
+  const unresolved =
+    facts.reads === "every table" || resolution.opaque || callsDeclared(statement, state);
+  const every = facts.reads === "every table" ? [] : columnRefs(facts.reads.columns);
+  const reads: Reads = (node) => columnRefs(resolution.readsOf(node));
+  const base = {
+    _tag: "DataFlow" as const,
+    assignments: [],
+    mayAbort: true,
+    reads: unresolved ? ("every table" as const) : every,
+    sideWrites: [],
+  };
+  const shaped = (rows: DataFlow["rows"]): DataFlow["rows"] =>
+    unresolved ? { ...rows, shape: { _tag: "Opaque" } } : rows;
+  const target = facts.target;
+  const targetTable = () => {
+    const key = tableKey(target!);
+    return target!.schema === temporarySchema
+      ? state.temporaries.get(target!.name)?.table
+      : (state.structure.relations.get(key) ?? externalTable(state.structure, key));
+  };
+  switch (statement._tag) {
+    case "LockTable": {
+      return { ...base, rows: { shape: { _tag: "Total" }, sources: [] }, write: "none" };
+    }
+    case "Truncate": {
+      const sources = statement.tables.map(({ name, schema }) =>
+        temporaryOf(state.temporaries, schema, name)
+          ? { name, schema: temporarySchema }
+          : relationIdentity(schema, name),
+      );
+      return {
+        ...base,
+        rows: shaped({ shape: { _tag: "Total" }, sources: tables(sources) }),
+        // A flow has one target: several tables leave it absent, which stands for every table.
+        ...(sources.length === 1 ? { target: sources[0]! } : {}),
+        write: "truncate",
+      };
+    }
+    case "Delete":
+    case "Update": {
+      const item = statement._tag === "Delete" ? statement.using : statement.from;
+      return {
+        ...base,
+        assignments:
+          statement._tag === "Update"
+            ? statement.assignments.map(({ column, value }) => ({
+                column,
+                value: opaque(reads(value)),
+              }))
+            : [],
+        rows: shaped({
+          shape: item ? { _tag: "MayMultiply" } : filtered(statement.where, reads),
+          sources: tables([target!, ...fromSources(item, state).sources]),
+        }),
+        target: target!,
+        write: statement._tag === "Delete" ? "delete" : "update",
+      };
+    }
+    case "Insert": {
+      const rows: DataFlow["rows"] = statement.query
+        ? queryRows(statement.query, resolution, state)
+        : { shape: { _tag: "Total" }, sources: [] };
+      return {
+        ...base,
+        assignments: insertAssignments(statement, targetTable(), resolution, every),
+        // Conflicting rows are skipped or updated instead.
+        rows: shaped(statement.onConflict ? { ...rows, shape: { _tag: "Opaque" } } : rows),
+        target: target!,
+        write: "insert",
+      };
+    }
+  }
+};
+
+export const flowLowering = (statements: readonly Statement[]) => {
+  /** The type change a guard precedes: the next retype of the column in its document. */
+  const retype = (position: number, key: string, column: string, state: ReplayState) => {
+    const { document: own } = statementLocation(statements, position);
+    for (let at = position + 1; at < statements.length; at += 1) {
+      if (statementLocation(statements, at).document !== own) {
+        break;
+      }
+      const statement = statements[at]!;
+      if (
+        statement._tag === "AlterTable" &&
+        statement.action._tag === "AlterColumnType" &&
+        statement.action.column === column &&
+        tableKey(relationIdentity(statement.schema, statement.table)) === key
+      ) {
+        return (state.resolve(statement) as AlterTable).action as AlterTableColumnType;
+      }
+    }
+    return undefined;
+  };
+
+  /** The subject of a generated guard, recognized by writing it again. */
+  const guardOf = (
+    statement: Statement,
+    position: number,
+    state: ReplayState,
+  ): DataFlow["guard"] => {
+    if (
+      statement._tag !== "Insert" ||
+      statement.schema !== temporarySchema ||
+      statement.name !== guardName
+    ) {
+      return undefined;
+    }
+    const core = statement.query?.body;
+    if (core?._tag !== "SelectCore" || core.from?._tag !== "TableReference") {
+      return undefined;
+    }
+    const { schema, table: name } = core.from;
+    const key = tableKey(relationIdentity(schema, name));
+    const table = state.structure.relations.get(key);
+    if (!table || schema === undefined) {
+      return undefined;
+    }
+    const written = (source: string) => same(parsed(grammar.statement, source), statement);
+    const column = taggedNodes(core.where, "ColumnReference")[0]?.["column"] as string | undefined;
+    if (written(printed(dropGuardInsert(table.identity, column)))) {
+      return {
+        kind: "drop",
+        table: table.identity,
+        ...(column === undefined ? {} : { column }),
+      };
+    }
+    const before = column === undefined ? undefined : columnOf(table, column);
+    const action = before && retype(position, key, before.name, state);
+    const dataType = action && dataTypeOf(action.type);
+    if (!before || !dataType) {
+      return undefined;
+    }
+    const conversion = typeConversion(
+      changeOf(state, table, before, {
+        ...before,
+        dataType: dataType as unknown as DatabaseColumn["dataType"],
+      }),
+    );
+    if (!conversion) {
+      return undefined;
+    }
+    const label = `${table.identity.schema}.${table.identity.name}.${before.name}`;
+    const { guards } = typeChangeAction(conversion, label, {
+      failure: { action: "accept_failure" },
+      loss: "guard",
+    } as Parameters<typeof typeChangeAction>[2]);
+    return guards.some((guard) =>
+      written(printed(typeChangeGuardInsert(table.identity, before.name, label, guard))),
+    )
+      ? { column: before.name, kind: "type_change", table: table.identity }
+      : undefined;
+  };
+
+  /**
+   * Reads `statement` before it applies; the returned function gives its flow once it applied.
+   */
+  return (position: number, statement: Statement, state: ReplayState): (() => StatementFlow) => {
+    const location = statementLocation(statements, position);
+    switch (statement._tag) {
+      case "Delete":
+      case "Insert":
+      case "LockTable":
+      case "Truncate":
+      case "Update": {
+        const guard = guardOf(statements[position]!, position, state);
+        const flow = { ...dataFlow(statement, state), ...(guard ? { guard } : {}), ...location };
+        return () => flow;
+      }
+      default: {
+        const steps = structureSteps(statement, statements[position]!, state);
+        return () => ({ _tag: "StructureFlow", steps: steps(), ...location });
+      }
+    }
+  };
+};

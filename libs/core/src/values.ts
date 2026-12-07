@@ -4,6 +4,28 @@
 export const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+/** The outermost nodes tagged `tag` inside `value`, in order. */
+export const taggedNodes = (
+  value: unknown,
+  tag: string,
+): readonly Readonly<Record<string, unknown>>[] => {
+  if (Array.isArray(value)) {
+    return value.flatMap((item) => taggedNodes(item, tag));
+  }
+  if (!isRecord(value)) {
+    return [];
+  }
+  return value["_tag"] === tag
+    ? [value]
+    : Object.values(value).flatMap((item) => taggedNodes(item, tag));
+};
+
+/** `items` deduplicated by `key` and ordered by it. */
+export const uniqueSorted = <A>(items: readonly A[], key: (item: A) => string): readonly A[] =>
+  [...new Map(items.map((item) => [key(item), item]))]
+    .sort(([a], [b]) => (a < b ? -1 : 1))
+    .map(([, item]) => item);
+
 /** The strings of `value` when it is an array, in order; anything else gives none. */
 export const stringList = (value: unknown): readonly string[] =>
   Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];

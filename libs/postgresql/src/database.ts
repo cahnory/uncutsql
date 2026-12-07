@@ -29,6 +29,7 @@ import type {
   ExternalUse,
   MissingObject,
   SchemaValue,
+  StatementFlow,
   TableIdentity,
 } from "@uncutsql/core";
 import { compareCodePoints } from "@uncutsql/core/utils";
@@ -121,6 +122,8 @@ import {
   foreignKeyReferences,
   tableConstraintModel,
 } from "./model/constraints.ts";
+import { flowLowering } from "./model/data-flow.ts";
+import type { ReplayState } from "./model/data-flow.ts";
 import { resolveDataStatement } from "./model/data-resolution.ts";
 import type { DataFacts, DataStatement } from "./model/data-resolution.ts";
 import { toDataType } from "./model/data-type.ts";
@@ -626,11 +629,41 @@ const sameDeclaration = (left: unknown, right: unknown): boolean =>
 export const toDatabaseSchema = (
   statements: readonly Statement[],
   side: Side = "after",
-  options: {
-    readonly externals?: DatabaseExternals;
-    readonly onDataStatement?: (use: DataStatementUse) => void;
-    readonly onExternalUse?: (use: ExternalUse) => void;
-  } = {},
+  options: ReplayOptions = {},
+): Effect.Effect<DatabaseSchema, SchemaDiffError> => replay(statements, side, options);
+
+/**
+ * The data flow of each statement (ADR 0048), from the same replay as `toDatabaseSchema`, which
+ * fails as it does there.
+ */
+export const toDataFlow = (
+  statements: readonly Statement[],
+  options: { readonly externals?: DatabaseExternals } = {},
+): Effect.Effect<readonly StatementFlow[], SchemaDiffError> =>
+  Effect.suspend(() => {
+    const lower = flowLowering(statements);
+    const flows: StatementFlow[] = [];
+    return Effect.as(
+      replay(statements, "after", options, (position, statement, state) => {
+        const flow = lower(position, statement, state);
+        return () => void flows.push(flow());
+      }),
+      flows,
+    );
+  });
+
+interface ReplayOptions {
+  readonly externals?: DatabaseExternals;
+  readonly onDataStatement?: (use: DataStatementUse) => void;
+  readonly onExternalUse?: (use: ExternalUse) => void;
+}
+
+/** `onStatement` sees each statement before it applies, and returns what to run after it. */
+const replay = (
+  statements: readonly Statement[],
+  side: Side,
+  options: ReplayOptions,
+  onStatement?: (position: number, statement: Statement, state: ReplayState) => () => void,
 ): Effect.Effect<DatabaseSchema, SchemaDiffError> =>
   Effect.suspend(() => {
     const diagnostics: DiffDiagnostic[] = [];
@@ -2258,6 +2291,16 @@ export const toDatabaseSchema = (
         addedLabels.add(`${tableKey(type)}\u0000${statement.label}`);
       }
     };
+    const replayState: ReplayState = {
+      resolve: (item) =>
+        resolveUserTypes(
+          resolveExtensionTypes(item, extensionScope).statement,
+          statementIdentity(item),
+          enumTypes,
+        ).statement,
+      structure,
+      temporaries,
+    };
     for (const [position, written] of statements.entries()) {
       seed.sync();
       const before = diagnostics.length;
@@ -2291,6 +2334,7 @@ export const toDatabaseSchema = (
         locate(before, position);
         continue;
       }
+      const applied = onStatement?.(position, statement, replayState);
       switch (statement._tag) {
         case "Begin":
           break;
@@ -2399,6 +2443,7 @@ export const toDatabaseSchema = (
           origin.set(key, position);
         }
       }
+      applied?.();
       locate(before, position);
     }
     seed.sync();

@@ -6,6 +6,8 @@ export {
   lowercaseAscii,
   stableJson,
   stringList,
+  taggedNodes,
+  uniqueSorted,
   uppercaseAscii,
 } from "./values.ts";
 export { redactUrlMessage, redactUrlTarget } from "./redaction.ts";

@@ -70,6 +70,7 @@ test("the dialect record exposes migration hooks and the semantic resolver", asy
     "supportsDropGuards",
     "supportsExternals",
     "supportsManagedSchemas",
+    "toDataFlow",
     "toDatabaseSchema",
     "typeChange",
   ]);

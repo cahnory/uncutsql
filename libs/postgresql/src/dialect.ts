@@ -3,7 +3,7 @@ import type { EncodeError, ParseError } from "@uncutsql/codec";
 import type { Dialect, SchemaDiffError, StatementEditError } from "@uncutsql/core";
 
 import type { Statement } from "./codecs/schema.ts";
-import { toDatabaseSchema } from "./database.ts";
+import { toDatabaseSchema, toDataFlow } from "./database.ts";
 import { combineDocuments } from "./documents.ts";
 import { editStatements } from "./edit-statements.ts";
 import { schema } from "./grammar.ts";
@@ -48,5 +48,6 @@ export const dialect: Dialect<
   supportsExternals: true,
   supportsManagedSchemas: true,
   toDatabaseSchema,
+  toDataFlow,
   typeChange,
 };
