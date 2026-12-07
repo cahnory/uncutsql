@@ -190,7 +190,9 @@ callers pass `options.dialect`.
 [ADR 0045](../../docs/adr/0045-migration-drafts-and-finalize.md) Decision 7, from name resolution
 alone, until classification-based rebase ([ADR 0050](../../docs/adr/0050-rebase-of-data-migrations.md)).
 `src/data-tables.ts` holds the helpers: `collectDataUses` (strict replay with `onDataStatement`;
-`tolerant` keeps the uses of a replay that fails), `holdsDataStatements` (insert, update, delete or
+`tolerant` parses each file on its own, replays the parseable ones, keeps the uses of a replay that
+fails and returns the `unparsed` paths, so `regenerate` is still refused for parseable migrations
+after an unparsed one), `holdsDataStatements` (insert, update, delete or
 truncate, generated ones included), `dataTables` (read and write tables of a migration's uses;
 an unresolved use makes `unresolved` nonempty, i.e. every table), `rangeTouchedTables` (tables
 whose structure differs between the replays of the range's start and end, both names of a rename,

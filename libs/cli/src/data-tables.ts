@@ -79,22 +79,54 @@ export const dataTables = (uses: readonly LocatedUse[]): TableSet => {
   return { tables, unresolved };
 };
 
-/** Replays `files` strictly, telling the uses of the documents from index `from` on. */
+/**
+ * Parses each file on its own: `parts[i]` comes from `files[indices[i]]`. Strict, the first file
+ * that does not parse fails; tolerant, it is left out and listed in `unparsed`.
+ */
+const parseForUses = <Ast, Plan, E extends Error, R>(
+  dialect: Dialect<Ast, Plan, E, R>,
+  files: readonly ReplayFile[],
+  tolerant: boolean,
+) =>
+  Effect.gen(function* () {
+    const parts: Ast[] = [];
+    const indices: number[] = [];
+    const unparsed: string[] = [];
+    for (const [index, file] of files.entries()) {
+      const parsed = yield* parseDocuments(dialect, [file], !tolerant);
+      if (parsed.unparsed === undefined) {
+        parts.push(...parsed.parts);
+        indices.push(index);
+      } else {
+        unparsed.push(file.path);
+      }
+    }
+    return { indices, parts, unparsed };
+  });
+
+/** Replays `files`, telling the uses of the documents from index `from` on. */
 export const collectDataUses = <Ast, Plan, E extends Error, R>(
   dialect: Dialect<Ast, Plan, E, R>,
   files: readonly ReplayFile[],
   externals: DatabaseSchema["externals"],
   options: {
     readonly from?: number;
-    /** A replay that fails or a file that does not parse ends the collection instead of failing. */
+    /**
+     * Instead of failing, a file that does not parse is left out of the replay and a replay that
+     * fails ends the collection.
+     */
     readonly tolerant?: boolean;
   } = {},
 ) =>
   Effect.gen(function* () {
-    const { parts } = yield* parseDocuments(dialect, files, options.tolerant !== true);
+    const { indices, parts, unparsed } = yield* parseForUses(
+      dialect,
+      files,
+      options.tolerant === true,
+    );
     const uses: LocatedUse[] = [];
     const replay = replayDocuments(dialect, parts, externals, undefined, (use) => {
-      const index = use.document ?? 0;
+      const index = indices[use.document ?? 0]!;
       if (index >= (options.from ?? 0)) {
         uses.push({
           path: files[index]!.path,
@@ -104,12 +136,13 @@ export const collectDataUses = <Ast, Plan, E extends Error, R>(
       }
     });
     if (parts.length === 0) {
-      return { schema: undefined, uses };
+      return { schema: undefined, unparsed, uses };
     }
     if (options.tolerant === true) {
       const result = yield* Effect.result(replay);
       return {
         schema: result._tag === "Success" ? result.success : undefined,
+        unparsed,
         uses,
       };
     }
@@ -122,7 +155,7 @@ export const collectDataUses = <Ast, Plan, E extends Error, R>(
             }),
       ),
     );
-    return { schema, uses };
+    return { schema, unparsed, uses };
   });
 
 /**

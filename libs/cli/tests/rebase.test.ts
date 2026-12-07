@@ -851,6 +851,39 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
       /Skip them first/,
     );
   });
+
+  test(`${dialect}: regenerate keeps data statements after a migration that does not parse`, (t) => {
+    const f = project(t, dialect);
+    f.generate("migrations", [a]);
+    f.fork();
+    f.generate("target", [a, b]);
+    f.generate("migrations", [a, c], [a, c, d]);
+    addStatement(f, "migrations", "INSERT INTO d (id) VALUES (1);");
+    const broken = `${f.read("migrations", "000002.up.sql")}NOT SQL;\n`;
+    writeFileSync(f.path("migrations", "000002.up.sql"), broken);
+    const parent = hashMigrationPair(broken, f.read("migrations", "000002.down.sql"));
+    const next = f
+      .read("migrations", "000003.up.sql")
+      .replace(/^(-- uncutsql-chain v1 )\S+/, `$1${parent}`);
+    writeFileSync(f.path("migrations", "000003.up.sql"), next);
+    writeFileSync(
+      f.path("migrations", "uncutsql.lock.json"),
+      JSON.stringify({
+        ...f.lock("migrations"),
+        lastMigrationSha256: hashMigrationPair(next, f.read("migrations", "000003.down.sql")),
+      }),
+    );
+    f.writeSchema(a, b, c, d);
+    assert.equal(f.rebase("--write-decisions").status, 0);
+    const document = JSON.parse(f.read(".", "uncutsql.rebase.json"));
+    assert.equal(document.decisions[0].id, `${parent}/parse`);
+    document.decisions[0].resolution = { action: "regenerate" };
+    writeFileSync(f.path("uncutsql.rebase.json"), JSON.stringify(document));
+    f.refusesWith(
+      () => f.rebase("--decisions", "uncutsql.rebase.json"),
+      /regenerate would drop data statements: .*000003\.up\.sql/,
+    );
+  });
 }
 
 test("sqlite: an unresolved data statement on either side stops rebase", (t) => {
