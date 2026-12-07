@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -356,3 +363,48 @@ test("postgresql: generate --draft refuses a diff that adds or changes externals
     rmSync(cwd, { force: true, recursive: true });
   }
 });
+
+// ADR 0046 Decision 2.3: finalize refuses a draft holding a data statement in an experimental
+// dialect. The draft is generated, then an authored INSERT is appended to draft.up.sql.
+const experimentalDialects = {
+  duckdb: new URL("../../duckdb/src/index.ts", import.meta.url).href,
+  mysql: new URL("../../mysql/src/index.ts", import.meta.url).href,
+};
+
+for (const [name, dialect] of Object.entries(experimentalDialects)) {
+  test(`${name}: finalize refuses a draft holding an authored INSERT`, () => {
+    const cwd = mkdtempSync(join(tmpdir(), `uncutsql-experimental-${name}-`));
+    try {
+      const cmd = (...args: string[]) =>
+        spawnSync(process.execPath, [cli, ...args], { cwd, encoding: "utf8" });
+      const path = (file: string) => join(cwd, file);
+      writeFileSync(
+        path("uncutsql.config.json"),
+        JSON.stringify({ dialect, experimentalDialect: name, schema: "schema.sql" }),
+      );
+      writeFileSync(path("schema.sql"), schema);
+      let result = cmd("generate");
+      assert.equal(result.status, 0, result.stderr);
+      writeFileSync(path("schema.sql"), `${schema}\nCREATE TABLE b (id integer NOT NULL);`);
+      result = cmd("generate", "--draft");
+      assert.equal(result.status, 0, result.stderr);
+      appendFileSync(path("migrations/draft.up.sql"), "INSERT INTO a (id) SELECT id FROM b;\n");
+      result = cmd("finalize");
+      assert.equal(result.status, 1, result.stdout);
+      assert.equal(existsSync(path("migrations/000002.up.sql")), false);
+      assert.equal(existsSync(path("migrations/draft.up.sql")), true);
+      if (name === "duckdb") {
+        assert.match(
+          result.stderr,
+          /draft\.up\.sql: statement \d+: data statements are not supported yet for duckdb/,
+        );
+      } else {
+        // MySQL parses no data statement: strict replay refuses it as unparsed.
+        assert.match(result.stderr, /draft\.up\.sql:\d+: /);
+        assert.doesNotMatch(result.stderr, /data statements are not supported yet/);
+      }
+    } finally {
+      rmSync(cwd, { force: true, recursive: true });
+    }
+  });
+}

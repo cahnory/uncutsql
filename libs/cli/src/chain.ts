@@ -212,12 +212,13 @@ export const replayChain = <Ast, Plan, E extends Error, R>(
   dialect: Dialect<Ast, Plan, E, R>,
   externals: DatabaseSchema["externals"],
   strict = false,
+  onDataStatement?: (use: DataStatementUse) => void,
 ) =>
   Effect.gen(function* () {
     const { parts, unparsed } = yield* parseDocuments(dialect, files, strict);
     let replayed: DatabaseSchema | undefined;
     if (parts.length) {
-      replayed = yield* replayDocuments(dialect, parts, externals).pipe(
+      replayed = yield* replayDocuments(dialect, parts, externals, undefined, onDataStatement).pipe(
         Effect.mapError((error) =>
           error instanceof ApplicationError
             ? error

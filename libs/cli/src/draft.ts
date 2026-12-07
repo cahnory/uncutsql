@@ -82,7 +82,26 @@ export const finalizeDraft = <Ast, Plan, E extends Error, R>(
       if (!Number.isSafeInteger(id)) {
         return yield* fail("Migration ID range exhausted");
       }
-      const target = yield* validateMigrationPair(dialect, directory, parent, pair);
+      // ADR 0046 Decision 2.3: an experimental dialect refuses a draft holding any data statement.
+      const dataStatements: { path: string; statement: number }[] = [];
+      const target = yield* validateMigrationPair(
+        dialect,
+        directory,
+        parent,
+        pair,
+        undefined,
+        dialect.experimental === true
+          ? (found) => {
+              dataStatements.push(found);
+            }
+          : undefined,
+      );
+      const [dataStatement] = dataStatements;
+      if (dataStatement !== undefined) {
+        return yield* fail(
+          `${dataStatement.path}: statement ${dataStatement.statement + 1}: data statements are not supported yet for ${dialect.name}`,
+        );
+      }
       const lock: SchemaLock = {
         ...("baseline" in parent && { baseline: parent.baseline }),
         database: {

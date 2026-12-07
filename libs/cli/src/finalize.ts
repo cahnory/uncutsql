@@ -85,6 +85,8 @@ export const validateMigrationPair = <Ast, Plan, E extends Error, R>(
    * resolves against instead of the parent's. Finalize passes neither: it holds no schema file.
    */
   generated?: DatabaseSchema,
+  /** Told each data statement of up and down, by file and statement (ADR 0046 Decision 2.3). */
+  onDataStatement?: (found: { readonly path: string; readonly statement: number }) => void,
 ): Effect.Effect<DatabaseSchema, ApplicationError, R> =>
   Effect.gen(function* () {
     const metadata = checkMetadata(pair);
@@ -103,10 +105,22 @@ export const validateMigrationPair = <Ast, Plan, E extends Error, R>(
             replayFile(directory, file),
           )
         : [];
+    // Only the documents of `files` are told; the chain's are finalized migrations.
     const replay = (...files: ReplayFile[]) =>
-      replayChain(directory, [...chain, ...files], dialect, externals, true).pipe(
-        Effect.map(({ replayed }) => replayed!),
-      );
+      replayChain(
+        directory,
+        [...chain, ...files],
+        dialect,
+        externals,
+        true,
+        onDataStatement &&
+          ((use) => {
+            const index = (use.document ?? 0) - chain.length;
+            if (index >= 0) {
+              onDataStatement({ path: files[index]!.path, statement: use.statement });
+            }
+          }),
+      ).pipe(Effect.map(({ replayed }) => replayed!));
     const upFile = { path: pair.upPath, sql: pair.up };
     const target = yield* replay(upFile);
     const reached = (diff: DatabaseDiff) =>
