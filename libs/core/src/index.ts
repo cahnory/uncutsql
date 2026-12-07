@@ -27,6 +27,7 @@ export {
   generatedColumns,
   overlappingWrites,
   superficiallyEqual,
+  valueReads,
 } from "./data-flow.ts";
 export type {
   ClassifyFlowsInput,
@@ -42,6 +43,8 @@ export type {
   StructureStep,
   ValueExpression,
 } from "./data-flow.ts";
+export { composeFlows } from "./net-flow.ts";
+export type { NetFlow, NetTable } from "./net-flow.ts";
 export { checkStructuralLoss } from "./structural-loss.ts";
 export type { LossAnswer, StructuralLossInput } from "./structural-loss.ts";
 export { StatementEditError } from "./dialect.ts";

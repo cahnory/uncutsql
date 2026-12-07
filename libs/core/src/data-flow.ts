@@ -360,7 +360,7 @@ const sourceColumn = (
   return renamedAway ? undefined : source.columns.find((item) => item.key === column.key);
 };
 
-const conditionValues = (condition: Condition): readonly ValueExpression[] => {
+export const conditionValues = (condition: Condition): readonly ValueExpression[] => {
   switch (condition._tag) {
     case "IsNull": {
       return [condition.value];
@@ -381,7 +381,12 @@ const conditionValues = (condition: Condition): readonly ValueExpression[] => {
   }
 };
 
-export const columnsRead = (value: ValueExpression): readonly ColumnRef[] => {
+/** The columns `value` reads; `whenReads` says what a `Case` condition contributes. */
+const readsOf = (
+  value: ValueExpression,
+  whenReads: (condition: Condition) => readonly ColumnRef[],
+): readonly ColumnRef[] => {
+  const of = (item: ValueExpression) => readsOf(item, whenReads);
   switch (value._tag) {
     case "Column": {
       return [value];
@@ -390,18 +395,15 @@ export const columnsRead = (value: ValueExpression): readonly ColumnRef[] => {
       return value.reads;
     }
     case "Convert": {
-      return columnsRead(value.value);
+      return of(value.value);
     }
     case "Call": {
-      return value.args.flatMap(columnsRead);
+      return value.args.flatMap(of);
     }
     case "Case": {
       return [
-        ...value.branches.flatMap((branch) => [
-          ...conditionValues(branch.when).flatMap(columnsRead),
-          ...columnsRead(branch.then),
-        ]),
-        ...columnsRead(value.else),
+        ...value.branches.flatMap((branch) => [...whenReads(branch.when), ...of(branch.then)]),
+        ...of(value.else),
       ];
     }
     default: {
@@ -409,6 +411,14 @@ export const columnsRead = (value: ValueExpression): readonly ColumnRef[] => {
     }
   }
 };
+
+/** Every column read, `Case` conditions included. */
+export const columnsRead = (value: ValueExpression): readonly ColumnRef[] =>
+  readsOf(value, (condition) => conditionValues(condition).flatMap(columnsRead));
+
+/** The columns whose values may end up in `value`: `Case` conditions excluded. */
+export const valueReads = (value: ValueExpression): readonly ColumnRef[] =>
+  readsOf(value, () => []);
 
 const conditionHasOpaque = (condition: Condition): boolean =>
   conditionValues(condition).some(hasOpaque);

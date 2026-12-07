@@ -1,0 +1,452 @@
+// Net flow by composition (ADR 0048 Decision 4), on hand-written flows.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { composeFlows, valueReads } from "../src/index.ts";
+import type {
+  ColumnRef,
+  Condition,
+  DatabaseSchema,
+  DataFlow,
+  NetTable,
+  RowShape,
+  StatementFlow,
+  StructureStep,
+  TableIdentity,
+  ValueExpression,
+} from "../src/index.ts";
+
+const table = (name: string, columns: readonly string[]) => ({
+  columns: columns.map((column) => ({
+    constraints: [],
+    dataType: "text",
+    key: column,
+    name: column,
+  })),
+  constraints: [],
+  identity: { name },
+  name,
+  options: {},
+});
+const schema = {
+  tables: [table("users", ["id", "full_name", "nick"]), table("log", ["line"])],
+} as unknown as DatabaseSchema;
+
+const users = { name: "users" };
+const log = { name: "log" };
+const fresh = { name: "__new_users" };
+
+const ref = (column: string, from: TableIdentity = users): ColumnRef => ({ column, table: from });
+const column = (name: string, from: TableIdentity = users): ValueExpression => ({
+  _tag: "Column",
+  ...ref(name, from),
+});
+const opaque = (...reads: ColumnRef[]): ValueExpression => ({ _tag: "Opaque", reads });
+const literal = (value: string): ValueExpression => ({ _tag: "Literal", value });
+const empty: ValueExpression = { _tag: "Null" };
+const lower = (value: ValueExpression): ValueExpression => ({
+  _tag: "Call",
+  args: [value],
+  function: "lower",
+  mayError: false,
+  volatile: false,
+});
+const isNull = (value: ValueExpression): Condition => ({ _tag: "IsNull", negated: false, value });
+const when = (
+  condition: Condition,
+  value: ValueExpression,
+  otherwise: ValueExpression,
+): ValueExpression => ({
+  _tag: "Case",
+  // oxlint-disable-next-line unicorn/no-thenable -- ADR 0048 names the field.
+  branches: [{ then: value, when: condition }],
+  else: otherwise,
+});
+const total: RowShape = { _tag: "Total" };
+const opaqueRows: RowShape = { _tag: "Opaque" };
+const filtered = (condition: Condition): RowShape => ({ _tag: "Filtered", condition });
+const not = (condition: Condition): Condition => ({ _tag: "Not", condition });
+const and = (...conditions: Condition[]): Condition => ({ _tag: "And", conditions });
+
+const data = (extra: Partial<DataFlow>): DataFlow => ({
+  _tag: "DataFlow",
+  assignments: [],
+  mayAbort: false,
+  reads: [],
+  rows: { shape: total, sources: [users] },
+  sideWrites: [],
+  statement: 0,
+  target: users,
+  write: "update",
+  ...extra,
+});
+const assigned = (values: Record<string, ValueExpression>) =>
+  Object.entries(values).map(([name, value]) => ({ column: name, value }));
+const update = (values: Record<string, ValueExpression>, shape: RowShape = total) =>
+  data({ assignments: assigned(values), rows: { shape, sources: [users] } });
+const insert = (
+  values: Record<string, ValueExpression>,
+  into: TableIdentity = users,
+  sources: readonly TableIdentity[] = [],
+  shape: RowShape = total,
+) =>
+  data({
+    assignments: assigned(values),
+    rows: { shape, sources },
+    target: into,
+    write: "insert",
+  });
+const remove = (shape: RowShape, write: "delete" | "truncate" = "delete") =>
+  data({ rows: { shape, sources: [users] }, write });
+const structure = (...steps: StructureStep[]): StatementFlow => ({
+  _tag: "StructureFlow",
+  statement: 0,
+  steps,
+});
+
+/** The net flow of a file whose statements are `flows`, numbered in order. */
+const compose = (...flows: StatementFlow[]) =>
+  composeFlows({ flows: flows.map((flow, statement) => ({ ...flow, statement })), schema });
+const find = (net: readonly NetTable[], name: string) =>
+  net.find((item) => item.table.name === name)!;
+const usersAfter = (...flows: StatementFlow[]) => find(compose(...flows), "users");
+const entry = (net: NetTable, name: string) => net.columns.find((item) => item.column === name)!;
+const content = (net: NetTable, name: string) => entry(net, name).content;
+const writers = (net: NetTable, name: string) =>
+  entry(net, name).writers.map((writer) => writer.statement);
+const values = (net: NetTable, row = 0) =>
+  Object.fromEntries(net.added[row]!.assignments.map((item) => [item.column, item.value]));
+
+test("each table starts as itself", () => {
+  const net = compose();
+  assert.deepEqual(
+    net.map((item) => item.table),
+    [users, log],
+  );
+  assert.deepEqual(find(net, "log"), {
+    added: [],
+    columns: [{ column: "line", content: column("line", log), writers: [] }],
+    origin: log,
+    rows: total,
+    table: log,
+  });
+});
+
+test("created, renamed and dropped tables", () => {
+  const created = structure({
+    _tag: "TableCreated",
+    columns: [
+      { column: "a", content: empty },
+      { column: "b", content: opaque(ref("a", fresh)) },
+    ],
+    table: fresh,
+  });
+  const net = compose(
+    created,
+    structure({ _tag: "TableRenamed", from: users, to: { name: "people" } }),
+    structure({ _tag: "TableDropped", table: log }),
+  );
+  const made = find(net, "__new_users");
+  assert.equal(made.origin, undefined);
+  assert.deepEqual(content(made, "a"), empty);
+  // A read of a table the net flow does not know yet.
+  assert.deepEqual(content(made, "b"), opaque());
+  assert.deepEqual(writers(made, "a"), [0]);
+  const people = find(net, "people");
+  assert.deepEqual(people.origin, users);
+  assert.deepEqual(content(people, "id"), column("id"));
+  assert.deepEqual(writers(people, "id"), []);
+  assert.equal(net.length, 2);
+});
+
+test("added, renamed and dropped columns, in carried and added rows", () => {
+  const net = usersAfter(
+    insert({ full_name: literal("a"), id: literal("1"), nick: empty }),
+    structure({ _tag: "ColumnAdded", column: "tag", content: literal("t"), table: users }),
+    structure({ _tag: "ColumnRenamed", from: "full_name", table: users, to: "name" }),
+    structure({ _tag: "ColumnDropped", column: "nick", table: users }),
+  );
+  assert.deepEqual(
+    net.columns.map((item) => item.column),
+    ["id", "name", "tag"],
+  );
+  assert.deepEqual(content(net, "name"), column("full_name"));
+  assert.deepEqual(writers(net, "name"), []);
+  assert.deepEqual(content(net, "tag"), literal("t"));
+  assert.deepEqual(writers(net, "tag"), [1]);
+  assert.deepEqual(values(net), { id: literal("1"), name: literal("a"), tag: literal("t") });
+});
+
+test("converted, recomputed, materialized and dropped types", () => {
+  const net = usersAfter(
+    insert({ full_name: literal("A"), nick: literal("B") }),
+    structure({
+      _tag: "ColumnConverted",
+      column: "full_name",
+      table: users,
+      value: lower(column("full_name")),
+    }),
+    structure({ _tag: "ColumnRecomputed", column: "nick", reads: ["full_name"], table: users }),
+    structure(
+      { _tag: "ColumnMaterialized", column: "id", table: users },
+      { _tag: "TypeDropped", type: { name: "mood" } },
+    ),
+  );
+  assert.deepEqual(content(net, "full_name"), lower(column("full_name")));
+  assert.deepEqual(content(net, "nick"), opaque(ref("full_name")));
+  assert.deepEqual(writers(net, "nick"), [2]);
+  assert.deepEqual(writers(net, "id"), []);
+  assert.deepEqual(values(net).full_name, lower(literal("A")));
+  assert.deepEqual(values(net).nick, opaque());
+});
+
+test("conversions of one statement read the row before the statement", () => {
+  const converted = (name: string, from: string): StructureStep => ({
+    _tag: "ColumnConverted",
+    column: name,
+    table: users,
+    value: column(from),
+  });
+  const net = usersAfter(structure(converted("full_name", "nick"), converted("nick", "full_name")));
+  assert.deepEqual(content(net, "full_name"), column("nick"));
+  assert.deepEqual(content(net, "nick"), column("full_name"));
+});
+
+test("an unmodeled structural statement blurs the tables it names", () => {
+  const net = compose(structure({ _tag: "Opaque", tables: [users] }));
+  const after = find(net, "users");
+  assert.deepEqual(content(after, "id"), opaque(ref("id")));
+  assert.deepEqual(writers(after, "id"), [0]);
+  assert.deepEqual(after.rows, opaqueRows);
+  assert.deepEqual(find(net, "log").rows, total);
+  const every = compose(structure({ _tag: "Opaque", tables: "every table" }));
+  assert.deepEqual(find(every, "log").rows, opaqueRows);
+});
+
+test("reads see the content before the statement, without versions", () => {
+  const swapped = usersAfter(
+    update({
+      full_name: { _tag: "Column", ...ref("nick"), version: 0 },
+      nick: column("full_name"),
+    }),
+  );
+  assert.deepEqual(content(swapped, "full_name"), column("nick"));
+  assert.deepEqual(content(swapped, "nick"), column("full_name"));
+  const chained = usersAfter(
+    update({ full_name: lower(column("full_name")) }),
+    update({ nick: lower(column("full_name")) }),
+    update({ id: opaque(ref("nick"), ref("full_name"), ref("x", { name: "elsewhere" })) }),
+  );
+  assert.deepEqual(content(chained, "nick"), lower(lower(column("full_name"))));
+  assert.deepEqual(content(chained, "id"), opaque(ref("full_name")));
+  assert.deepEqual(writers(chained, "full_name"), [0]);
+  assert.deepEqual(writers(chained, "nick"), [1]);
+  const unknown = usersAfter(update({ nick: column("x", { name: "elsewhere" }) }));
+  assert.deepEqual(content(unknown, "nick"), opaque());
+});
+
+test("a filtered update is a case over the previous content", () => {
+  const net = usersAfter(
+    insert({ full_name: literal("A"), nick: empty }),
+    update({ nick: column("full_name") }, filtered(isNull(column("nick")))),
+  );
+  assert.deepEqual(
+    content(net, "nick"),
+    when(isNull(column("nick")), column("full_name"), column("nick")),
+  );
+  assert.deepEqual(net.rows, total);
+  assert.deepEqual(values(net).nick, when(isNull(empty), literal("A"), empty));
+});
+
+test("any other update is opaque over the value, the condition and the previous content", () => {
+  const assignments = assigned({ nick: column("full_name") });
+  for (const rows of [
+    { shape: total, sources: [users, log] },
+    { shape: total, sources: [log] },
+    { shape: { _tag: "MayMultiply" } as const, sources: [users] },
+    { shape: opaqueRows, sources: [users] },
+  ]) {
+    const net = usersAfter(data({ assignments, rows }));
+    assert.deepEqual(content(net, "nick"), opaque(ref("full_name"), ref("nick")));
+    assert.deepEqual(net.rows, total);
+  }
+  const joined = usersAfter(
+    data({
+      assignments,
+      rows: { shape: filtered(isNull(column("id"))), sources: [users, log] },
+    }),
+  );
+  assert.deepEqual(content(joined, "nick"), opaque(ref("full_name"), ref("id"), ref("nick")));
+});
+
+test("guards and reads change nothing", () => {
+  const net = usersAfter(
+    data({ guard: { kind: "integrity" }, sideWrites: "every table", write: "delete" }),
+    data({ write: "none" }),
+  );
+  assert.deepEqual(net, usersAfter());
+});
+
+test("a SQLite-style rebuild carries the rows and the copy's contents", () => {
+  const net = compose(
+    structure({
+      _tag: "TableCreated",
+      columns: [
+        { column: "id", content: empty },
+        { column: "name", content: empty },
+      ],
+      table: fresh,
+    }),
+    insert({ id: column("id"), name: lower(column("full_name")) }, fresh, [users]),
+    structure({ _tag: "TableDropped", table: users }),
+    structure({ _tag: "TableRenamed", from: fresh, to: users }),
+  );
+  assert.equal(net.length, 2);
+  const after = find(net, "users");
+  assert.deepEqual(after.origin, users);
+  assert.deepEqual(after.rows, total);
+  assert.deepEqual(after.added, []);
+  assert.deepEqual(content(after, "id"), column("id"));
+  assert.deepEqual(content(after, "name"), lower(column("full_name")));
+  assert.deepEqual(writers(after, "name"), [0, 1]);
+});
+
+test("a copy keeps the source's added rows and composes the row shapes", () => {
+  const created = structure({
+    _tag: "TableCreated",
+    columns: [{ column: "name", content: empty }],
+    table: fresh,
+  });
+  const net = find(
+    compose(
+      insert({ full_name: literal("A") }),
+      remove(filtered(isNull(column("nick")))),
+      created,
+      insert({ name: lower(column("full_name")) }, fresh, [users], filtered(isNull(column("id")))),
+    ),
+    "__new_users",
+  );
+  assert.deepEqual(net.origin, users);
+  assert.deepEqual(net.rows, filtered(and(not(isNull(column("nick"))), isNull(column("id")))));
+  assert.equal(net.added[0]!.statement, 0);
+  assert.deepEqual(values(net), { name: lower(literal("A")) });
+});
+
+test("other inserts are added rows over the starting columns", () => {
+  const net = compose(
+    update({ nick: lower(column("nick")) }),
+    insert({ line: column("nick") }, log, [users]),
+    insert({ id: literal("1") }),
+    insert({ id: column("id") }, users, [users, log]),
+  );
+  const logged = find(net, "log");
+  assert.deepEqual(logged.origin, log);
+  assert.deepEqual(content(logged, "line"), column("line", log));
+  assert.deepEqual(writers(logged, "line"), []);
+  assert.deepEqual(logged.added, [
+    {
+      assignments: [{ column: "line", value: lower(column("nick")) }],
+      rows: { shape: total, sources: [users] },
+      statement: 1,
+    },
+  ]);
+  assert.deepEqual(
+    find(net, "users").added.map((row) => row.statement),
+    [2, 3],
+  );
+});
+
+test("an opaque insert into a table with rows is also a side write on it", () => {
+  const upsert = insert({ id: literal("1") }, users, [], opaqueRows);
+  const net = usersAfter(upsert);
+  assert.deepEqual(net.rows, opaqueRows);
+  assert.deepEqual(content(net, "id"), opaque(ref("id")));
+  assert.deepEqual(writers(net, "id"), [0]);
+  assert.deepEqual(values(net), { id: literal("1") });
+  // An empty table has nothing to conflict with, and an opaque insert is no copy.
+  const emptied = usersAfter(
+    remove(total),
+    insert({ id: column("line", log) }, users, [log], opaqueRows),
+  );
+  assert.equal(emptied.origin, undefined);
+  assert.deepEqual(content(emptied, "id"), column("id"));
+  assert.equal(emptied.added.length, 1);
+});
+
+test("deletes and truncate", () => {
+  for (const flow of [remove(total), remove(total, "truncate")]) {
+    const net = usersAfter(insert({ id: literal("1") }), flow);
+    assert.equal(net.origin, undefined);
+    assert.deepEqual(net.added, []);
+  }
+  const partial = usersAfter(insert({ id: literal("1") }), remove(filtered(isNull(column("id")))));
+  assert.deepEqual(partial.origin, users);
+  assert.deepEqual(partial.rows, filtered(not(isNull(column("id")))));
+  assert.deepEqual(partial.added[0]!.rows.shape, filtered(not(isNull(literal("1")))));
+  const unmodeled = usersAfter(insert({ id: literal("1") }), remove(opaqueRows));
+  assert.deepEqual(unmodeled.rows, opaqueRows);
+  assert.deepEqual(unmodeled.added[0]!.rows.shape, opaqueRows);
+});
+
+test("row shapes compose", () => {
+  const first = isNull(column("id"));
+  const second = isNull(column("nick"));
+  assert.deepEqual(
+    usersAfter(remove(filtered(first)), remove(filtered(second))).rows,
+    filtered(and(not(first), not(second))),
+  );
+  assert.deepEqual(usersAfter(remove(filtered(first)), remove(opaqueRows)).rows, opaqueRows);
+  assert.deepEqual(usersAfter(remove(opaqueRows), remove(filtered(first))).rows, opaqueRows);
+});
+
+test("side writes and writes with no known target blur whole tables", () => {
+  const side = compose(data({ sideWrites: [log], write: "none" }));
+  assert.deepEqual(content(find(side, "log"), "line"), opaque(ref("line", log)));
+  assert.deepEqual(find(side, "log").rows, opaqueRows);
+  assert.deepEqual(writers(find(side, "log"), "line"), [0]);
+  assert.deepEqual(find(side, "users").rows, total);
+  // The side write comes after the statement's own write.
+  const own = usersAfter(
+    data({ assignments: assigned({ nick: column("full_name") }), sideWrites: [users] }),
+  );
+  assert.deepEqual(content(own, "nick"), opaque(ref("full_name")));
+  assert.deepEqual(writers(own, "nick"), [0]);
+  const unknown: DataFlow = data({ write: "delete" });
+  delete (unknown as { target?: TableIdentity }).target;
+  for (const flow of [data({ sideWrites: "every table", write: "none" }), unknown]) {
+    assert.deepEqual(
+      compose(flow).map((item) => item.rows),
+      [opaqueRows, opaqueRows],
+    );
+  }
+});
+
+test("column reuse and expand/fill/contract give the same net content", () => {
+  const reuse = usersAfter(
+    structure({ _tag: "ColumnRenamed", from: "full_name", table: users, to: "first_name" }),
+    update({ first_name: lower(column("first_name")) }),
+  );
+  const expand = usersAfter(
+    structure({ _tag: "ColumnAdded", column: "first_name", content: empty, table: users }),
+    update({ first_name: lower(column("full_name")) }),
+    structure({ _tag: "ColumnDropped", column: "full_name", table: users }),
+  );
+  assert.deepEqual(content(reuse, "first_name"), lower(column("full_name")));
+  assert.deepEqual(content(reuse, "first_name"), content(expand, "first_name"));
+});
+
+test("valueReads leaves case conditions out", () => {
+  const value = when(isNull(column("id")), lower(column("full_name")), {
+    _tag: "Convert",
+    failure: "error",
+    from: "text",
+    kind: "explicit",
+    mayError: true,
+    to: "integer",
+    value: opaque(ref("nick")),
+  });
+  assert.deepEqual(
+    valueReads(value).map((item) => item.column),
+    ["full_name", "nick"],
+  );
+});

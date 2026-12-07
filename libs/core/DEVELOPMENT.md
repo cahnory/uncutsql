@@ -566,6 +566,24 @@ reads only these values.
   `table key → column → reads`: renames apply to reads too, `TableCreated` and `ColumnAdded`
   replace an entry, `Opaque` leaves entries as they are.
 
+### Net flow
+
+`composeFlows({ schema, flows })` (`src/net-flow.ts`,
+[ADR 0048](../../docs/adr/0048-data-flow-model.md#decision-4--composition) Decision 4) folds the
+flows of one file from the schema it starts from. `NetFlow` is one `NetTable` per surviving table:
+`{ table, origin?, rows, columns: [{ column, content, writers }], added }`. Contents are over the
+starting schema's column keys.
+
+- A statement's reads see the contents from before it. An unknown read is `Opaque` with no reads.
+- A change of a column's content applies to the added rows too, from each row's own assignments.
+- A single-source, non-`Opaque` insert into an empty table is a copy: it takes the source's
+  `origin`, rows and added rows. Any other insert goes to `added`.
+- Not modeled (other updates, side writes, writes with no target, `Opaque` steps, upserts on a table
+  with rows) gives `Opaque` contents or rows.
+- `valueReads(value)` is `columnsRead` without `Case` conditions.
+
+Tests: `tests/net-flow.test.ts`.
+
 ### Interim structural loss check
 
 `checkStructuralLoss({ answers, before, flows, schema })` (`src/structural-loss.ts`,
