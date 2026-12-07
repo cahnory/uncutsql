@@ -1258,6 +1258,81 @@ const structureBuilder = (
   return { apply, database, unresolved };
 };
 
+/** Where a statement stands against the `BEGIN … COMMIT` envelope of its document. */
+type EnvelopePlace = "before" | "inside" | "after";
+
+/**
+ * The place of each statement of a document that has a `BEGIN … COMMIT` envelope, by index in the
+ * combined statements. Documents without an envelope have no entry.
+ */
+const transactionEnvelopes = (
+  statements: readonly Statement[],
+): ReadonlyMap<number, EnvelopePlace> => {
+  const places = new Map<number, EnvelopePlace>();
+  const documents = new Map<number, number[]>();
+  for (const index of statements.keys()) {
+    const { document = 0 } = statementLocation(statements, index);
+    documents.set(document, [...(documents.get(document) ?? []), index]);
+  }
+  for (const indexes of documents.values()) {
+    const begin = indexes.find((index) => statements[index]!._tag === "Begin");
+    const commit =
+      begin === undefined
+        ? undefined
+        : indexes.find((index) => index > begin && statements[index]!._tag === "Commit");
+    if (begin === undefined || commit === undefined) {
+      continue;
+    }
+    for (const index of indexes) {
+      places.set(index, index < begin ? "before" : index > commit ? "after" : "inside");
+    }
+  }
+  return places;
+};
+
+/**
+ * ADR 0045 Decision 4.3: statements that cannot run in the migration's transaction. They apply
+ * only in a document with an envelope, so scripts written without one are unaffected.
+ */
+const transactionRules = (
+  statement: Statement,
+  side: DiffDiagnostic["side"],
+  place: EnvelopePlace | undefined,
+): readonly DiffDiagnostic[] => {
+  if (place === undefined) {
+    return [];
+  }
+  if (statement._tag === "PragmaForeignKeys" && place === "inside") {
+    return [
+      {
+        code: "PragmaInTransaction",
+        message:
+          "PRAGMA foreign_keys inside BEGIN … COMMIT has no effect: SQLite ignores it in a transaction. Write it before BEGIN or after COMMIT, as generated migrations do",
+        side,
+        table: { catalog: "main", name: "PRAGMA" },
+      },
+    ];
+  }
+  if (
+    (statement._tag === "Insert" || statement._tag === "Update" || statement._tag === "Select") &&
+    place !== "inside"
+  ) {
+    const verb = statement._tag.toUpperCase();
+    return [
+      {
+        code: "DataStatementOutsideTransaction",
+        message: `${verb} ${place === "before" ? "before BEGIN" : "after COMMIT"} runs outside the migration's transaction, so a failure would leave it applied: write data statements between BEGIN and COMMIT`,
+        side,
+        table: {
+          catalog: ("schema" in statement ? statement.schema : undefined) ?? "main",
+          name: "name" in statement ? statement.name : verb,
+        },
+      },
+    ];
+  }
+  return [];
+};
+
 /** SQLite resolves identifiers, placement and vendor options; core receives normalized keys. */
 const toDatabaseSchemaOf = (
   codecs: ProfileCodecs,
@@ -1270,8 +1345,12 @@ const toDatabaseSchemaOf = (
     const structure = structureBuilder(tableOptions, side, rule);
     const diagnostics: DiffDiagnostic[] = [];
     let failures = 0;
+    const envelopes = transactionEnvelopes(statements);
     for (const [index, statement] of statements.entries()) {
-      const found = yield* structure.apply(statement, index);
+      const found = [
+        ...transactionRules(statement, side, envelopes.get(index)),
+        ...(yield* structure.apply(statement, index)),
+      ];
       for (const diagnostic of found) {
         diagnostics.push({ ...diagnostic, ...statementLocation(statements, index) });
       }

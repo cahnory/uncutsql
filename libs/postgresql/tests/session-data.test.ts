@@ -50,7 +50,9 @@ test("session, data and temporary statements format and read back", () => {
 test("a temporary table lasts until its DROP, its COMMIT or the end of the script", () => {
   const temporary = "CREATE TEMPORARY TABLE x (a integer)";
   const read = "INSERT INTO x (a) SELECT a FROM pg_temp.x";
-  assert.deepEqual(model(`BEGIN; ${temporary}; COMMIT; ${read};`), model(""));
+  // The read resolves: the only diagnostic is the data statement outside the envelope.
+  assert.deepEqual(codes(`BEGIN; ${temporary}; COMMIT; ${read};`), ["DataStatementAfterCommit@3"]);
+  assert.deepEqual(model(`${temporary}; COMMIT; ${read};`), model(""));
   assert.deepEqual(codes(`${temporary} ON COMMIT DROP; COMMIT; ${read};`), [
     "UndeclaredTable@2",
     "UndeclaredTable@2",

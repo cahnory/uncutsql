@@ -273,6 +273,15 @@ Tests: `tests/alter-table.test.ts`.
 
 Tests: `tests/data-statements.test.ts`.
 
+**Statements that cannot run in the transaction (ADR 0045 Decision 4.3, DMG-02-3).** In a document
+that has a `BEGIN … COMMIT` envelope, `toDatabaseSchema` reports, located at the statement:
+`PragmaInTransaction` for `PRAGMA foreign_keys` between `BEGIN` and `COMMIT` (SQLite ignores it in a
+transaction; before `BEGIN` and after `COMMIT` it stays valid, as the generator writes it) and
+`DataStatementOutsideTransaction` for `INSERT`, `UPDATE` or `SELECT` before `BEGIN` or after
+`COMMIT`. Scripts without an envelope (no-envelope mode, D1) are unaffected. Only
+`PRAGMA foreign_keys` is parsed; other pragmas are already refused as unsupported. Tests:
+`tests/transaction-rules.test.ts`.
+
 ### Statement edits (ADR 0037, SCR-11-2)
 
 `dialect.editStatements` is `sqliteStatementEditor(grammar)`: D1 inherits the SQLite record, and libSQL builds its own from its grammar. `skip` removes the statement and its `;`. `retarget` writes the statement in encoded form, so comments inside it are lost; the target is one unqualified name, and the written schema stays.

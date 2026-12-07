@@ -121,7 +121,7 @@ import {
 } from "./model/constraints.ts";
 import { toDataType } from "./model/data-type.ts";
 import type { DataType } from "./model/data-type.ts";
-import { unknownEnumValues } from "./model/enum-literals.ts";
+import { unknownEnumValues, visitInsertEnumLiterals } from "./model/enum-literals.ts";
 import {
   addEnumValue,
   createEnumStatements,
@@ -444,6 +444,27 @@ const commentIdentity = ({ target }: CommentOn): TableIdentity => {
     default:
       return relationIdentity(target.schema, target.name);
   }
+};
+
+/**
+ * The `BEGIN … COMMIT` envelope of each document that has one, by document index: the positions
+ * of its first `BEGIN` and the first `COMMIT` after it, within the document, and the document's
+ * offset in the combined statements.
+ */
+const transactionEnvelopes = (
+  statements: readonly Statement[],
+): ReadonlyMap<number, { begin: number; commit: number; offset: number }> => {
+  const found = new Map<number, { begin: number; commit: number; offset: number }>();
+  const open = new Map<number, { begin: number; offset: number }>();
+  for (const [position, statement] of statements.entries()) {
+    const { document = 0, statement: at } = statementLocation(statements, position);
+    if (statement._tag === "Begin" && !open.has(document) && !found.has(document)) {
+      open.set(document, { begin: at, offset: position - at });
+    } else if (statement._tag === "Commit" && open.has(document) && !found.has(document)) {
+      found.set(document, { ...open.get(document)!, commit: at });
+    }
+  }
+  return found;
 };
 
 /** The object a statement's diagnostics are reported on. */
@@ -2022,6 +2043,78 @@ export const toDatabaseSchema = (
         diagnostics[at] = { ...diagnostics[at]!, ...statementLocation(statements, position) };
       }
     };
+    // ADR 0045 Decision 4.3: statements that cannot run in the migration's transaction, in a
+    // document that has a BEGIN … COMMIT envelope.
+    const envelopes = transactionEnvelopes(statements);
+    const addedLabels = new Set<string>();
+    const transactionRules = (statement: Statement, position: number) => {
+      const envelope = envelopes.get(statementLocation(statements, position).document ?? 0);
+      if (envelope === undefined) {
+        return;
+      }
+      const at = position - envelope.offset;
+      const inside = at > envelope.begin && at < envelope.commit;
+      if (!inside) {
+        addedLabels.clear();
+      }
+      if (statement._tag === "Insert" || statement._tag === "LockTable") {
+        const identity = relationIdentity(statement.schema, statement.name);
+        const verb = statement._tag === "Insert" ? "INSERT" : "LOCK TABLE";
+        if (at > envelope.commit) {
+          report(
+            identity,
+            "DataStatementAfterCommit",
+            `${verb} ${identity.schema}.${identity.name} comes after COMMIT: the migration runner refuses a data statement outside the transaction, so it must be written between BEGIN and COMMIT`,
+          );
+        } else if (inside && statement._tag === "Insert" && addedLabels.size > 0) {
+          const table = relations.get(tableKey(identity));
+          const used = new Set<string>();
+          visitInsertEnumLiterals(
+            modelUserTypes(statement.query),
+            [...relations.values()],
+            (statement.columns ?? (table?.columns ?? []).map((column) => column.name)).map(
+              (name) =>
+                table?.columns?.find((column) => column.name === name) ?? { dataType: null },
+            ),
+            (label, type) => {
+              if (addedLabels.has(`${tableKey(type)}\u0000${label}`)) {
+                used.add(`${type.schema}.${type.name}\u0000${label}`);
+              }
+              return label;
+            },
+            {
+              identity,
+              place: `INSERT INTO ${identity.schema}.${identity.name}`,
+              source: statement,
+            },
+          );
+          for (const entry of used) {
+            const [type, label] = entry.split("\u0000");
+            report(
+              identity,
+              "NewEnumValueUsed",
+              `INSERT INTO ${identity.schema}.${identity.name} uses the label '${label!.replaceAll("'", "''")}' added to ${type} earlier in the same transaction: PostgreSQL requires the new value to be committed first. Rebuild the type instead (ADR 0047, a transactional alternative), or split the change into two migrations: one that adds the value, then one that uses it`,
+            );
+          }
+        }
+      }
+      if (
+        inside &&
+        (statement._tag === "CreateIndex" || statement._tag === "DropIndex") &&
+        statement.concurrently === true
+      ) {
+        const identity = statementIdentity(statement);
+        report(
+          identity,
+          "ConcurrentlyInTransaction",
+          `${statement._tag === "CreateIndex" ? "CREATE INDEX" : "DROP INDEX"} CONCURRENTLY cannot run inside a transaction block: PostgreSQL refuses it between BEGIN and COMMIT. Write it after COMMIT, as generated migrations do`,
+        );
+      }
+      if (inside && statement._tag === "AlterTypeAddValue") {
+        const type = relationIdentity(statement.schema, statement.name);
+        addedLabels.add(`${tableKey(type)}\u0000${statement.label}`);
+      }
+    };
     for (const [position, written] of statements.entries()) {
       seed.sync();
       const before = diagnostics.length;
@@ -2044,6 +2137,7 @@ export const toDatabaseSchema = (
         uses.enum,
       );
       problems.forEach(reportEnum);
+      transactionRules(statement, position);
       const onTemporary = temporaryTarget(temporaries, statement);
       if (onTemporary !== undefined) {
         report(

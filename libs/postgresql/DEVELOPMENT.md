@@ -1643,6 +1643,20 @@ holds their lifetimes and the name checks of data statements.
 - Data statements check relations and columns only. A column of a relation whose columns are not
   all known is taken as declared. `INSERT` into a view is not supported yet.
 
+**Statements that cannot run in the transaction (ADR 0045 Decision 4.3, DMG-02-3).** In a document
+that has a `BEGIN … COMMIT` envelope, `toDatabaseSchema` reports, located at the statement (tests:
+`tests/transaction-rules.test.ts`):
+
+- `ConcurrentlyInTransaction`: `CREATE [UNIQUE] INDEX CONCURRENTLY` or `DROP INDEX CONCURRENTLY`
+  between `BEGIN` and `COMMIT` (the engine refuses it in a transaction block). The ADR 0030 steps
+  after `COMMIT` stay valid.
+- `DataStatementAfterCommit`: `INSERT` or `LOCK TABLE` after `COMMIT` (the driver refuses it).
+- `NewEnumValueUsed`: an `INSERT` that reads an enum label added by `ALTER TYPE … ADD VALUE` earlier
+  in the transaction (casts, comparisons and a bare literal at an enum target column;
+  `visitInsertEnumLiterals`). The message names the type rebuild (ADR 0047) and two migrations.
+
+Documents without an envelope are unaffected; generated history never triggers a rule.
+
 **H9, confirmed** (the list of fixtures not replayable yet is empty): `model/normal-form.ts` folds
 column and table forms of `CHECK`, `PRIMARY KEY`, `UNIQUE` and foreign keys into named table
 constraints (`physicalConstraints`, referenced columns resolved), sorted by name; drops `NULL`,

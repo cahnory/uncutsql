@@ -624,3 +624,41 @@ export const unknownEnumValues = (
   });
   return found;
 };
+
+/**
+ * Calls `visit` for each string literal of an `INSERT … SELECT` query that PostgreSQL reads as an
+ * enum label: the positions of {@link mapEnumLiterals}, and a bare literal in the select list at
+ * the position of a target column of enum type. `target` names the columns of the written table,
+ * in the order the query supplies them.
+ */
+export const visitInsertEnumLiterals = (
+  query: unknown,
+  tables: readonly {
+    readonly columns?: readonly { readonly dataType: unknown; readonly name: string }[];
+    readonly identity: TableIdentity;
+  }[],
+  target: readonly { readonly dataType: unknown }[],
+  visit: VisitEnumLiteral,
+  owner: EnumLiteralOwner,
+): void => {
+  const byKey = new Map(tables.map((table) => [tableKey(table.identity), table]));
+  const relation = (schema: string, name: string): Columns | undefined => {
+    const table = byKey.get(tableKey({ name, schema }));
+    return table === undefined ? undefined : tableColumns(table.columns ?? []);
+  };
+  const environment: Environment = { ctes: new Map(), relation };
+  const { typed, walk } = walker(visit, owner);
+  walk(query, environment);
+  const body = isRecord(query) ? query["body"] : undefined;
+  const items =
+    isRecord(body) && body["_tag"] === "SelectCore" ? (body["columns"] as readonly Record_[]) : [];
+  // A `*` shifts the positions: only a list of expressions maps onto the target columns.
+  if (!items.some((item) => item["_tag"] === "AllColumns")) {
+    for (const [at, item] of items.entries()) {
+      const type = scalarEnum(target[at]?.dataType);
+      if (type !== undefined && isRecord(item["expression"])) {
+        typed(item["expression"], type, false, environment);
+      }
+    }
+  }
+};

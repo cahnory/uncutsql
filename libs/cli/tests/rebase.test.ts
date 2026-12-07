@@ -260,7 +260,13 @@ const renamedColumn = (t: TestContext, dialect: keyof typeof dialects) => {
     f.generate("migrations", schemas);
     const lock = f.lock("migrations");
     const name = `${String(lock.lastMigrationId).padStart(6, "0")}.up.sql`;
-    const sql = `${f.read("migrations", name)}\n${statement}\n`;
+    // Written inside the transaction, before its last COMMIT, where a data statement belongs.
+    const text = f.read("migrations", name);
+    const commit = text.lastIndexOf("COMMIT;");
+    const sql =
+      commit < 0
+        ? `${text}\n${statement}\n`
+        : `${text.slice(0, commit)}${statement}\n${text.slice(commit)}`;
     writeFileSync(f.path("migrations", name), sql);
     writeFileSync(
       f.path("migrations", "uncutsql.lock.json"),
