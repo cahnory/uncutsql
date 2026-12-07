@@ -9,6 +9,7 @@ import {
   decodeDatabaseSchema,
   diffDatabases,
   functionLabel,
+  generatedColumns,
   hashMigrationPair,
   prepareMigrationDecisions,
 } from "@uncutsql/core";
@@ -21,7 +22,7 @@ import type {
   TableIdentity,
 } from "@uncutsql/core";
 
-import { collectPairFlows } from "./data-tables.ts";
+import { collectFlows, collectPairFlows } from "./data-tables.ts";
 import { parentChain, validatePairWithQuestions } from "./finalize.ts";
 import type { MigrationPairText } from "./finalize.ts";
 import {
@@ -483,8 +484,38 @@ export const withMigrationDirectoryLock = <A, E, R>(
   );
 };
 
+/**
+ * The parent's generated columns, for the drop-column questions to name those reading the column
+ * (ADR 0047 Decision 5). Undefined, without replaying, when no column can be removed.
+ */
+const parentGeneratedColumns = <Ast, Plan, E extends Error, R>(
+  dialect: Dialect<Ast, Plan, E, R>,
+  directory: string,
+  parent: Parameters<typeof parentChain>[1],
+  after: DatabaseSchema,
+) =>
+  Effect.gen(function* () {
+    if (!dialect.toDataFlow) {
+      return undefined;
+    }
+    const { changes } = yield* diffDatabases(parent.database, after);
+    // A removed table answered as a rename removes the columns its target does not have.
+    const renamable = changes.some((change) => change._tag === "TableAdded");
+    const removes = changes.some((change) =>
+      "changes" in change
+        ? change.changes.some((item) => item._tag === "ColumnRemoved")
+        : renamable && change._tag === "TableRemoved",
+    );
+    if (!removes) {
+      return undefined;
+    }
+    const chain = yield* parentChain(directory, parent);
+    const flows = yield* collectFlows(dialect, chain, parent.database.externals);
+    return flows && generatedColumns(flows);
+  });
+
 /** Prepare questions against the same locked baseline used by generation. */
-export const prepareGeneratedDecisions = <Ast, Plan, E extends Error, R>(
+export const reviewGeneratedDecisions = <Ast, Plan, E extends Error, R>(
   dialect: Dialect<Ast, Plan, E, R>,
   ast: Ast,
   directory: string,
@@ -497,10 +528,22 @@ export const prepareGeneratedDecisions = <Ast, Plan, E extends Error, R>(
       true,
       Effect.gen(function* () {
         const baseline = yield* readBaseline(directory, dialect);
-        return yield* prepareMigrationDecisions(baseline.database, after, dialect.typeChange);
+        const generated = yield* parentGeneratedColumns(dialect, directory, baseline, after);
+        const fresh = yield* prepareMigrationDecisions(
+          baseline.database,
+          after,
+          dialect.typeChange,
+          generated,
+        );
+        // Merging rebuilds the questions, so it needs the generated columns again.
+        return { fresh, generated };
       }),
     );
   });
+
+export const prepareGeneratedDecisions = <Ast, Plan, E extends Error, R>(
+  ...input: Parameters<typeof reviewGeneratedDecisions<Ast, Plan, E, R>>
+) => Effect.map(reviewGeneratedDecisions(...input), ({ fresh }) => fresh);
 
 /** Read-only comparison against the saved migration baseline; never creates output. */
 export const compareGeneratedSchema = <Ast, Plan, E extends Error, R>(

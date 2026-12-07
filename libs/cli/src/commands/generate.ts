@@ -3,7 +3,7 @@ import { Command, Flag } from "effect/cli";
 
 import { resolveConfig, UsageError } from "../config.ts";
 import { migrationDecisionFile, readDecisions, writeDecisions } from "../decision-file.ts";
-import { generateMigration, prepareGeneratedDecisions } from "../generate.ts";
+import { generateMigration, reviewGeneratedDecisions } from "../generate.ts";
 import type { ConfirmExternals, MigratedChange } from "../generate.ts";
 import { reportCommand, withConversation } from "../prompts/conversation.ts";
 import { confirmExternals, promptDecisions } from "../prompts/generate.ts";
@@ -89,12 +89,17 @@ export const generate = Command.make("generate", inputs, (input) =>
     const { managedSchemas } = selected.config;
     const ast = yield* readSchemaWith(dialect, path, process.stdin);
     if (review.mode === "write") {
-      const fresh = yield* prepareGeneratedDecisions(dialect, ast, directory, managedSchemas);
+      const { fresh, generated } = yield* reviewGeneratedDecisions(
+        dialect,
+        ast,
+        directory,
+        managedSchemas,
+      );
       const message = yield* writeDecisions(
         fresh,
         review.path,
         review.flag,
-        migrationDecisionFile(dialect.typeChange),
+        migrationDecisionFile(dialect.typeChange, generated),
       );
       return yield* Console.log(message.trimEnd());
     }
@@ -126,11 +131,18 @@ export const generate = Command.make("generate", inputs, (input) =>
         ? // One conversation, so that piped answers are read by a single reader.
           withConversation("Generation cancelled.", (ui) =>
             Effect.gen(function* () {
+              const { fresh, generated } = yield* reviewGeneratedDecisions(
+                dialect,
+                ast,
+                directory,
+                managedSchemas,
+              );
               const reviewed = yield* promptDecisions(
-                yield* prepareGeneratedDecisions(dialect, ast, directory, managedSchemas),
+                fresh,
                 dialect.supportsDropGuards === true,
                 ui,
                 dialect.typeChange,
+                generated,
               );
               return yield* write(reviewed, (changes) => confirmExternals(changes, ui));
             }),

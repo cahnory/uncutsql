@@ -1,5 +1,6 @@
 import { Data, Effect, Result, Schema } from "effect";
 
+import type { generatedColumns } from "./data-flow.ts";
 import { decodeDatabaseSchema } from "./decode.ts";
 import type { SchemaModelError } from "./decode.ts";
 import type { TypeChange, TypeChangeLiteral, TypeChangeSupport } from "./dialect.ts";
@@ -277,7 +278,31 @@ const enumQuestions = (change: EnumChange, diff: DatabaseDiff): EnumMigrationDec
       }))
     : [];
 };
-const questions = (diff: DatabaseDiff): readonly RemovalDecision[] =>
+/** The parent schema and its generated columns, as `generatedColumns` returns them. */
+interface GeneratedParent {
+  readonly generated: ReturnType<typeof generatedColumns> | undefined;
+  readonly schema: DatabaseSchema;
+}
+
+/** ADR 0047 Decision 5 (9): names the generated columns that read a dropped column. */
+const readersSentence = (table: TableIdentity, column: string, parent?: GeneratedParent) => {
+  const key = tableKey(table);
+  const columns = parent?.schema.tables.find((item) => tableKey(item.identity) === key)?.columns;
+  const names = [...(parent?.generated?.get(key) ?? [])]
+    .filter(([, reads]) => reads.includes(column))
+    // The flows may spell a column by its key; questions show the declared name.
+    .map(([reader]) => columns?.find((item) => item.key === reader)?.name ?? reader)
+    .toSorted()
+    .map((name) => JSON.stringify(name));
+  if (!names.length) {
+    return "";
+  }
+  return names.length === 1
+    ? ` Generated column ${names[0]} reads it.`
+    : ` Generated columns ${names.join(", ")} read it.`;
+};
+
+const questions = (diff: DatabaseDiff, parent?: GeneratedParent): readonly RemovalDecision[] =>
   diff.changes.flatMap<RemovalDecision>((change) => {
     if (
       change._tag === "EnumAdded" ||
@@ -319,9 +344,11 @@ const questions = (diff: DatabaseDiff): readonly RemovalDecision[] =>
         candidates,
         column: item.column.key,
         id: columnId(change, item.column.key),
-        question: candidates.length
-          ? `Drop column ${JSON.stringify(item.column.name)} in ${tableKey(change.table)}, or rename it to an added column?`
-          : `Drop column ${JSON.stringify(item.column.name)} in ${tableKey(change.table)}?`,
+        question:
+          (candidates.length
+            ? `Drop column ${JSON.stringify(item.column.name)} in ${tableKey(change.table)}, or rename it to an added column?`
+            : `Drop column ${JSON.stringify(item.column.name)} in ${tableKey(change.table)}?`) +
+          readersSentence(change.table, item.column.key, parent),
         resolution: { action: "pending" },
         table: change.table,
       }));
@@ -334,8 +361,9 @@ const rootReview = (
   before: DatabaseSchema,
   after: DatabaseSchema,
   typeChange?: TypeChangeSupport,
+  generated?: ReturnType<typeof generatedColumns>,
 ) => {
-  const removals = questions(diff);
+  const removals = questions(diff, { generated, schema: before });
   const typeChanges = defersTypeChanges(removals)
     ? []
     : typeChangeReviews(diff, { after, before }, typeChange, "root");
@@ -356,15 +384,18 @@ export function prepareMigrationDecisions(
   before: DatabaseSchema,
   after: DatabaseSchema,
   typeChange?: TypeChangeSupport,
+  /** `before`'s generated columns, named by the drop-column questions that they read. */
+  generated?: ReturnType<typeof generatedColumns>,
 ): Effect.Effect<MigrationDecisions, SchemaDiffError>;
 export function prepareMigrationDecisions(
   before: DatabaseSchema,
   after: DatabaseSchema,
   typeChange?: TypeChangeSupport,
+  generated?: ReturnType<typeof generatedColumns>,
 ) {
   return Effect.map(
     diffDatabases(before, after),
-    (diff) => rootReview(diff, before, after, typeChange).document,
+    (diff) => rootReview(diff, before, after, typeChange, generated).document,
   );
 }
 
@@ -530,7 +561,11 @@ const readAnswers = (
   });
 
 // Pair tables and enums first. Only then can their removed columns and labels become questions.
-const expandRenames = (diff: DatabaseDiff, answers: ReadonlyMap<string, MigrationDecision>) => {
+const expandRenames = (
+  diff: DatabaseDiff,
+  answers: ReadonlyMap<string, MigrationDecision>,
+  parent?: GeneratedParent,
+) => {
   const tables = new Map(
     diff.changes
       .filter((item) => item._tag === "TableAdded")
@@ -572,7 +607,10 @@ const expandRenames = (diff: DatabaseDiff, answers: ReadonlyMap<string, Migratio
     }
   }
   const changes = diff.changes.filter((item) => !consumed.has(item));
-  return { diff: { changes: [...changes, ...renames] }, nested: questions({ changes: renames }) };
+  return {
+    diff: { changes: [...changes, ...renames] },
+    nested: questions({ changes: renames }, parent),
+  };
 };
 
 const pairColumns = (diff: DatabaseDiff, resolutionFor: (id: string) => unknown): DatabaseDiff => ({
@@ -864,11 +902,13 @@ export function mergeMigrationDecisions(
   fresh: MigrationDecisions,
   previous: unknown,
   typeChange?: TypeChangeSupport,
+  generated?: ReturnType<typeof generatedColumns>,
 ): Effect.Effect<MigrationDecisions, MigrationDecisionError | SchemaDiffError | SchemaModelError>;
 export function mergeMigrationDecisions(
   fresh: MigrationDecisions,
   previous: unknown,
   typeChange?: TypeChangeSupport,
+  generated?: ReturnType<typeof generatedColumns>,
 ): Effect.Effect<MigrationDecisions, MigrationDecisionError | SchemaDiffError | SchemaModelError> {
   return Effect.gen(function* () {
     if (!isRecord(previous) || previous.version !== 1 || !Array.isArray(previous.decisions)) {
@@ -925,8 +965,12 @@ export function mergeMigrationDecisions(
       fresh.before,
       fresh.after,
       typeChange,
+      generated,
     ).document.decisions.map((question) => carry(question));
-    const expanded = expandRenames(freshDiff, new Map(roots.map((item) => [item.id, item])));
+    const expanded = expandRenames(freshDiff, new Map(roots.map((item) => [item.id, item])), {
+      generated,
+      schema: fresh.before,
+    });
     const decisions = [...roots, ...expanded.nested.map((question) => carry(question))];
     const deferred = defersTypeChanges(roots);
     if (typeChange && (!deferred || enumsAnswered(decisions))) {

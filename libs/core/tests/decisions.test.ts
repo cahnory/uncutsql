@@ -285,3 +285,42 @@ test("enum type and label questions refuse migrate", () => {
     );
   }
 });
+
+test("drop-column questions name the generated columns that read the column", () => {
+  const source = model(["a", "b", "x", "y"]);
+  const target = model(["x", "y"]);
+  const ask = (generated?: Parameters<typeof prepareMigrationDecisions>[3]) =>
+    Effect.runSync(prepareMigrationDecisions(source, target, undefined, generated));
+  const plain = ask();
+  const key = '["main",null,"t"]';
+  const hinted = ask(
+    new Map([
+      [
+        key,
+        new Map([
+          ["y", ["a"]],
+          ["x", ["a"]],
+        ]),
+      ],
+    ]),
+  );
+  const [first, second] = plain.decisions.map((item) => item.question);
+  assert.equal(first, `Drop column "a" in ${key}?`);
+  assert.deepEqual(
+    hinted.decisions.map((item) => item.question),
+    [`${first} Generated columns "x", "y" read it.`, second],
+  );
+  assert.deepEqual(
+    hinted.decisions.map(({ question: _, ...item }) => item),
+    plain.decisions.map(({ question: _, ...item }) => item),
+  );
+  const single = new Map([[key, new Map([["x", ["b"]]])]]);
+  assert.deepEqual(
+    ask(single).decisions.map((item) => item.question),
+    [first, `${second} Generated column "x" reads it.`],
+  );
+  assert.deepEqual(
+    Effect.runSync(mergeMigrationDecisions(ask(single), plain, undefined, single)).decisions,
+    ask(single).decisions,
+  );
+});

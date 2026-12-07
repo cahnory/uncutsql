@@ -467,6 +467,13 @@ the generated SQL. That comment is covered by the existing migration hash and
 atomic SQL/lock publication. Apply executes the reviewed script without resolving
 intent again. No dialect or driver dependency was added to the CLI.
 
+Drop-column questions of `generate` end with the generated columns that read the column
+(ADR 0047 Decision 5). `reviewGeneratedDecisions` gets them by folding the parent chain's
+data flows with core's `generatedColumns`, only when the dialect has `toDataFlow` and the diff
+removes a column, or has a removed and an added table (a possible rename). Merging rebuilds the
+questions, so `--merge-decisions` and the prompt pass the same map again. The `decisions`,
+`migration` and `rebase` reviews do not carry the sentence.
+
 Public API: `prepareGeneratedDecisions(dialect, ast, directory)` prepares a review
 against the locked saved baseline. `generateMigration` and `renderMigration`
 accept an optional decision document as their final argument.

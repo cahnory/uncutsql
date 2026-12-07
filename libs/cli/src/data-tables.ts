@@ -160,21 +160,21 @@ export const collectDataUses = <Ast, Plan, E extends Error, R>(
   });
 
 /**
- * The data flows of a pair (ADR 0048 Decision 3), replayed over `chain`, whose own flows are
- * returned as `chain`. `down` is omitted when it is the unavailable record. Undefined when the
- * dialect has no `toDataFlow`.
+ * The data flows of `files` replayed in order (ADR 0048 Decision 3). Undefined when the dialect
+ * has no `toDataFlow`.
  */
-export const collectPairFlows = <Ast, Plan, E extends Error, R>(
+export const collectFlows = <Ast, Plan, E extends Error, R>(
   dialect: Dialect<Ast, Plan, E, R>,
-  chain: readonly ReplayFile[],
-  pair: { readonly down?: ReplayFile | undefined; readonly up: ReplayFile },
+  files: readonly ReplayFile[],
   externals: DatabaseSchema["externals"],
 ) =>
   Effect.gen(function* () {
     if (!dialect.toDataFlow) {
       return undefined;
     }
-    const files = [...chain, pair.up, ...(pair.down ? [pair.down] : [])];
+    if (files.length === 0) {
+      return [];
+    }
     const { parts } = yield* parseDocuments(dialect, files, true);
     if (parts.length > 1 && !dialect.combineSchemas) {
       return yield* Effect.fail(
@@ -183,10 +183,29 @@ export const collectPairFlows = <Ast, Plan, E extends Error, R>(
         }),
       );
     }
-    const flows = yield* dialect.toDataFlow(
+    return yield* dialect.toDataFlow(
       parts.length > 1 ? dialect.combineSchemas!(parts) : parts[0]!,
       externals && { externals },
     );
+  });
+
+/**
+ * The data flows of a pair, replayed over `chain`, whose own flows are returned as `chain`.
+ * `down` is omitted when it is the unavailable record. Undefined when the dialect has no
+ * `toDataFlow`.
+ */
+export const collectPairFlows = <Ast, Plan, E extends Error, R>(
+  dialect: Dialect<Ast, Plan, E, R>,
+  chain: readonly ReplayFile[],
+  pair: { readonly down?: ReplayFile | undefined; readonly up: ReplayFile },
+  externals: DatabaseSchema["externals"],
+) =>
+  Effect.gen(function* () {
+    const files = [...chain, pair.up, ...(pair.down ? [pair.down] : [])];
+    const flows = yield* collectFlows(dialect, files, externals);
+    if (!flows) {
+      return undefined;
+    }
     const of = (document: number): readonly StatementFlow[] =>
       flows.filter((flow) => (flow.document ?? 0) === document);
     return {

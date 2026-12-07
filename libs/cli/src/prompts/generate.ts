@@ -216,6 +216,7 @@ export const promptDecisions = (
   supportsDropGuards: boolean,
   ui: Conversation,
   typeChange?: TypeChangeSupport,
+  generated?: Parameters<typeof mergeMigrationDecisions>[3],
 ) =>
   Effect.gen(function* () {
     const claimed = new Set<string>();
@@ -255,6 +256,7 @@ export const promptDecisions = (
         fresh,
         { ...review, decisions: recorded },
         typeChange,
+        generated,
       );
     }
     return review;

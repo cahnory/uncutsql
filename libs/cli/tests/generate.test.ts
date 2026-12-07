@@ -514,6 +514,61 @@ SELECT o.id, CAST(u.full_name AS integer) + u.${age} FROM orders AS o CROSS JOIN
     });
   });
 
+  test(`${name}: the drop-column question names the generated columns reading it`, async () => {
+    await withDirectory(async (directory) => {
+      const put = (file: string, value: string) => writeFileSync(join(directory, file), value);
+      const read = (file: string): MigrationDecision[] =>
+        JSON.parse(readFileSync(join(directory, file), "utf8")).decisions;
+      const source = new URL(`../../${name}/src/index.ts`, import.meta.url).href;
+      put("dialect.mjs", `export { dialect as default } from ${JSON.stringify(source)};`);
+      put(
+        "uncutsql.config.json",
+        JSON.stringify({ dialect: "./dialect.mjs", schema: "schema.sql" }),
+      );
+      const generate = ["generate", "schema.sql", "migrations"];
+      const run = (args: string[], input?: string, status = 0) => {
+        const result = spawnSync(
+          process.execPath,
+          [fileURLToPath(new URL("../src/index.ts", import.meta.url)), ...generate, ...args],
+          { cwd: directory, encoding: "utf8", input },
+        );
+        assert.equal(result.status, status, result.stderr);
+        return result;
+      };
+      const table = (table: string, columns: string, expression: string) =>
+        `CREATE TABLE ${table} (${columns}, "full" text GENERATED ALWAYS AS (${expression}) STORED);`;
+      put("schema.sql", table("person", "first text, last text", "first || last"));
+      run([]);
+
+      const hint = ' Generated column "full" reads it.';
+      const key = name === "sqlite" ? '["main",null,"person"]' : '[null,"public","person"]';
+      const question = `Drop column "first" in ${key}?${hint}`;
+      put("schema.sql", table("person", "last text", "last"));
+      for (const flag of ["--write-decisions", "--merge-decisions"]) {
+        run([flag, "choices.json"]);
+        assert.deepEqual(
+          read("choices.json").map((item) => item.question),
+          [question],
+        );
+      }
+
+      // The question of a renamed table's column is only issued by merging.
+      put("schema.sql", table("human", "last text", "last"));
+      run(["--write-decisions", "renamed.json"]);
+      const document = JSON.parse(readFileSync(join(directory, "renamed.json"), "utf8"));
+      document.decisions[0].resolution = { action: "rename", target: "human" };
+      put("renamed.json", JSON.stringify(document));
+      run(["--merge-decisions", "renamed.json"]);
+      const nested = read("renamed.json")[1]!.question;
+      assert.ok(nested.startsWith('Drop column "first" in ') && nested.endsWith(hint), nested);
+
+      put("schema.sql", table("person", "last text", "last"));
+      // Cancelled: only the wording is under test.
+      const prompted = run(["--interactive"], "q\n", 1);
+      assert.ok(prompted.stderr.includes(question), prompted.stderr);
+    });
+  });
+
   test(`${name}: the prompt states the migrate promise and skips the sibling question`, async () => {
     const { dialect } = (await import(`../../${name}/src/index.ts`)) as {
       dialect: Dialect<unknown, unknown, Error>;

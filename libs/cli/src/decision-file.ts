@@ -45,10 +45,13 @@ const checkDecisionKind = (document: unknown, kind: DecisionKind) => {
   }
 };
 
-export const migrationDecisionFile = (typeChange?: TypeChangeSupport) => ({
+export const migrationDecisionFile = (
+  typeChange?: TypeChangeSupport,
+  generated?: Parameters<typeof mergeMigrationDecisions>[3],
+) => ({
   kind: "generate" as const,
   merge: (fresh: MigrationDecisions, previous: unknown) =>
-    mergeMigrationDecisions(fresh, previous, typeChange),
+    mergeMigrationDecisions(fresh, previous, typeChange, generated),
   schema: "decisions.schema.json",
   written: (document: MigrationDecisions, path: string, flag: DecisionWriterFlag) => {
     const hint = (parent: string, nested: string) =>
