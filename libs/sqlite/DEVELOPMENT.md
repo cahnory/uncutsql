@@ -973,6 +973,7 @@ functions in `src/rebuild.ts` that the lowering writes with; anything else is an
 | Form                                                                  | Flow                                 |
 | --------------------------------------------------------------------- | ------------------------------------ |
 | Rebuild copy into `__uncutsql_rebuild…`                               | `Column`, `Convert`, fallback `Case` |
+| Its rowid pair, read from a hidden alias                              | `identity` call or no assignment     |
 | `__uncutsql_drop_guard…`                                              | `drop` guard                         |
 | `__uncutsql_type_change_guard…`                                       | `type_change` guard                  |
 | `__uncutsql_migration_guard…`: catalog preflights, foreign-key checks | `integrity` guard                    |
@@ -982,9 +983,11 @@ functions in `src/rebuild.ts` that the lowering writes with; anything else is an
 The catalog preflights are matched by their select list, their catalog source and a `WHERE` made
 only of the conditions the lowering writes, whatever their combination.
 
-Open: a copy that carries a hidden rowid (`rowid` to `rowid`, to a new `INTEGER PRIMARY KEY`, or
-from a removed one) assigns or reads `rowid`, which core's correspondence does not know, so it
-classifies as authored. This needs a decision before `generate` checks its own output.
+Row identity: in a rowid table the `INTEGER PRIMARY KEY` holds the volatile call `identity`, in
+`TableCreated` and as an omitted insert value. The source of the rowid pair `rebuildCopy` prepends is
+always a hidden alias of the old table, so the pair lowers to `identity` (new `INTEGER PRIMARY KEY`
+target) or to no assignment (hidden target), and stays in `reads`. An old key copied by name is an
+ordinary column copy; any other use of a rowid is an ordinary flow.
 
 ## Roadmap
 

@@ -32,6 +32,8 @@ import {
   dropGuardSelect,
   foreignKeyCheckSelect,
   generated,
+  hasRowid,
+  hiddenRowid,
   integerPrimaryKey,
   lossPredicate,
   sequenceStatements,
@@ -163,6 +165,27 @@ const defaultContent = (column: ColumnDefinition): ValueExpression => {
   return found === undefined ? { _tag: "Null" } : (literal(found.value) ?? opaque());
 };
 
+/** The content of a rowid table's INTEGER PRIMARY KEY: the identity SQLite gives the row. */
+const identity: ValueExpression = {
+  _tag: "Call",
+  args: [],
+  function: "identity",
+  mayError: false,
+  volatile: true,
+};
+
+const isIntegerPrimaryKey = (table: CreateTable, column: string) => {
+  const key = integerPrimaryKey(table);
+  return key !== undefined && foldIdentifier(key) === column;
+};
+
+/** Whether a rebuild copy of `source` into `target` is the rowid pair `rebuildCopy` prepends. */
+const carriesRowid = (before: CreateTable, after: CreateTable, source: string, target: string) =>
+  hasRowid(before) &&
+  hasRowid(after) &&
+  hiddenRowid(before, source) &&
+  (hiddenRowid(after, target) || isIntegerPrimaryKey(after, target));
+
 /** What existing or defaulted rows hold in a column; a generated one may use any other. */
 const content = (
   column: ColumnDefinition,
@@ -202,7 +225,10 @@ const structureSteps = (statement: Statement, at: StatementStructure): readonly 
           _tag: "TableCreated",
           columns: statement.columns.map((column) => ({
             column: foldIdentifier(column.name),
-            content: content(column, statement.columns, table),
+            content:
+              hasRowid(statement) && isIntegerPrimaryKey(statement, foldIdentifier(column.name))
+                ? identity
+                : content(column, statement.columns, table),
           })),
           table,
         },
@@ -404,11 +430,14 @@ const trackedExpressions = (statement: DataStatement): ReadonlySet<unknown> => {
 /** What an insert that omits a column stores in it. */
 const omittedValue = (table: DeclaredTable, column: string): ValueExpression => {
   const definition = table.statement.columns.find((item) => foldIdentifier(item.name) === column);
-  const rowid = integerPrimaryKey(table.statement);
+  if (!definition) {
+    return opaque();
+  }
+  if (!isIntegerPrimaryKey(table.statement, column)) {
+    return defaultContent(definition);
+  }
   // An omitted INTEGER PRIMARY KEY is the rowid that SQLite picks.
-  return !definition || (rowid !== undefined && foldIdentifier(rowid) === column)
-    ? opaque()
-    : defaultContent(definition);
+  return hasRowid(table.statement) ? identity : opaque();
 };
 
 /** Every column of an insert: the listed ones are `Opaque`, the omitted ones their default. */
@@ -684,6 +713,16 @@ const recognizer = (codecs: ProfileCodecs) => {
         const value = yield* copyValue(item.expression, source, target, column);
         if (!value) {
           return undefined;
+        }
+        if (
+          value._tag === "Column" &&
+          carriesRowid(source.statement, target.statement, value.column, column)
+        ) {
+          // A hidden rowid is not a column of the model: only a declared key is assigned.
+          if (isIntegerPrimaryKey(target.statement, column)) {
+            assignments.push({ column, value: identity });
+          }
+          continue;
         }
         assignments.push({ column, value });
       }

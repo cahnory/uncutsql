@@ -19,7 +19,7 @@ const model = (sql: string) =>
   Effect.runSync(Effect.flatMap(dialect.parse(sql), dialect.toDatabaseSchema));
 
 const answers = {
-  column: { action: "accept_loss" },
+  column: { action: "drop" },
   type_change_failure: { action: "accept_failure" },
   type_change_loss: { action: "guard" },
 } as const;
@@ -77,6 +77,13 @@ const allPlumbing = ({ classes, sql }: ReturnType<typeof generated>) =>
     sql,
   );
 
+const identity = {
+  _tag: "Call",
+  args: [],
+  function: "identity",
+  mayError: false,
+  volatile: true,
+} as const;
 const id = (name: string) => ({ catalog: "main", name });
 const ref = (table: string, column: string) => ({ column, table: id(table) });
 
@@ -265,7 +272,7 @@ test("inserts list every column, with defaults for the omitted ones", () => {
     a: { _tag: "Opaque", reads: [] },
     b: { _tag: "Opaque", reads: [ref("u", "x")] },
     c: { _tag: "Literal", value: 3 },
-    id: { _tag: "Opaque", reads: [] },
+    id: identity,
   });
   assert.deepEqual(values.rows, { shape: { _tag: "Total" }, sources: [] });
   assert.deepEqual(authored("INSERT INTO t DEFAULT VALUES;").assignments[1], {
@@ -356,4 +363,115 @@ test("a script that does not replay fails as in toDatabaseSchema", () => {
     Effect.runSync(Effect.flip(dialect.toDataFlow!(ast))),
     Effect.runSync(Effect.flip(dialect.toDatabaseSchema(ast))),
   );
+});
+
+test("rebuilds that carry the rowid are plumbing", () => {
+  const keyed = "CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT)";
+  for (const [before, after, source, assigned] of [
+    // rowid to rowid
+    ["CREATE TABLE t (a TEXT)", "CREATE TABLE t (a INTEGER)", "rowid", ["a"]],
+    // to a new INTEGER PRIMARY KEY
+    ["CREATE TABLE t (a TEXT)", keyed, "rowid", ["id", "a"]],
+    // from a removed INTEGER PRIMARY KEY
+    [keyed, "CREATE TABLE t (a TEXT)", "rowid", ["a"]],
+    // from an INTEGER PRIMARY KEY that stays an ordinary column
+    [keyed, "CREATE TABLE t (id INTEGER, a TEXT)", "rowid", ["id", "a"]],
+    // from a dropped INTEGER PRIMARY KEY to a new one
+    [keyed, "CREATE TABLE t (key INTEGER PRIMARY KEY, a TEXT)", "rowid", ["key", "a"]],
+  ] as const) {
+    const result = generated(before, after);
+    allPlumbing(result);
+    const copy = copyOf(result.own);
+    assert.deepEqual(
+      copy.assignments.map((item) => item.column),
+      assigned,
+      result.sql,
+    );
+    assert.ok(copy.reads !== "every table", result.sql);
+    assert.ok(
+      copy.reads.some((item) => item.column === source),
+      JSON.stringify(copy.reads),
+    );
+  }
+});
+
+test("a renamed INTEGER PRIMARY KEY is copied as a column", () => {
+  const result = generated(
+    "CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT)",
+    "CREATE TABLE t (key INTEGER PRIMARY KEY, a INTEGER)",
+    { column: { action: "rename", target: "key" } },
+  );
+  allPlumbing(result);
+  assert.ok(result.sql.includes('SELECT "id", '), result.sql);
+  assert.deepEqual(copyOf(result.own).assignments[0], {
+    column: "key",
+    value: { _tag: "Column", ...ref("t", "id") },
+  });
+});
+
+test("a dropped INTEGER PRIMARY KEY replaced by a new one carries the rowid, not the column", () => {
+  const result = generated(
+    "CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT)",
+    "CREATE TABLE t (key INTEGER PRIMARY KEY, a TEXT)",
+  );
+  allPlumbing(result);
+  assert.ok(result.sql.includes('("key", "a") SELECT "rowid", "a"'), result.sql);
+  assert.deepEqual(copyOf(result.own).assignments[0], { column: "key", value: identity });
+});
+
+test("a WITHOUT ROWID table keeps its key as an ordinary column", () => {
+  const before = "CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT) WITHOUT ROWID";
+  const result = generated(
+    before,
+    "CREATE TABLE t (id INTEGER PRIMARY KEY, a INTEGER) WITHOUT ROWID",
+  );
+  allPlumbing(result);
+  assert.deepEqual(copyOf(result.own).assignments[0]!.value, {
+    _tag: "Column",
+    ...ref("t", "id"),
+  });
+  const [created] = flows(before) as StructureFlow[];
+  assert.deepEqual(created!.steps, [
+    {
+      _tag: "TableCreated",
+      columns: ["id", "a"].map((column) => ({ column, content: { _tag: "Null" } })),
+      table: id("t"),
+    },
+  ]);
+  const inserted = flows(`${before}; INSERT INTO t (a) VALUES (1)`).at(-1) as DataFlow;
+  assert.deepEqual(inserted.assignments.find((item) => item.column === "id")?.value, {
+    _tag: "Opaque",
+    reads: [],
+  });
+});
+
+test("the INTEGER PRIMARY KEY of a rowid table holds the identity call", () => {
+  const [created] = flows("CREATE TABLE t (id INTEGER PRIMARY KEY)") as StructureFlow[];
+  assert.deepEqual(created!.steps, [
+    { _tag: "TableCreated", columns: [{ column: "id", content: identity }], table: id("t") },
+  ]);
+  const inserted = authored("INSERT INTO t (a) VALUES (1);");
+  assert.deepEqual(inserted.assignments.find((item) => item.column === "id")?.value, identity);
+});
+
+test("an edited rowid assignment is authored", () => {
+  const before = "CREATE TABLE t (a TEXT, b INTEGER)";
+  const after = "CREATE TABLE t (a INTEGER, b INTEGER)";
+  const { sql } = generated(before, after);
+  const columns = '("rowid", "a", "b") SELECT "rowid", ';
+  assert.ok(sql.includes(columns), sql);
+  const prefix = Effect.runSync(dialect.parse(before)).length;
+  for (const edited of [
+    '("rowid", "a", "b") SELECT "rowid" + 1, ',
+    '("rowid", "a", "b") SELECT "b", ',
+  ]) {
+    const classes = classifyFlows({
+      after: model(after),
+      before: model(before),
+      decisions: [],
+      flows: flows(`${before};\n${sql.replace(columns, edited)}`).slice(prefix),
+      typeChange: dialect.typeChange,
+    });
+    assert.equal(classes.filter((item) => item.class === "authored").length, 1, edited);
+  }
 });

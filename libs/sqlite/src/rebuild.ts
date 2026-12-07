@@ -78,13 +78,15 @@ export const qualifiedTable = (
     return `${schema}.${name}`;
   });
 export const sqlString = (value: string) => stringLiteral.encode({ _tag: "StringLiteral", value });
-const hasRowid = (table: CreateTable) => !table.options?.includes("WITHOUT ROWID");
+export const hasRowid = (table: CreateTable) => !table.options?.includes("WITHOUT ROWID");
 export const generated = (column: CreateTable["columns"][number]) =>
   column.constraints.some((item) => item._tag === "Generated");
-const rowidAlias = (table: CreateTable) =>
-  ["rowid", "_rowid_", "oid"].find(
-    (name) => !table.columns.some((column) => foldIdentifier(column.name) === name),
-  );
+const rowidAliases = ["rowid", "_rowid_", "oid"];
+/** Whether the folded `name` reads the rowid of `table` because no column takes it. */
+export const hiddenRowid = (table: CreateTable, name: string) =>
+  rowidAliases.includes(name) &&
+  !table.columns.some((column) => foldIdentifier(column.name) === name);
+const rowidAlias = (table: CreateTable) => rowidAliases.find((name) => hiddenRowid(table, name));
 
 // Only the exact INTEGER type aliases the rowid. SQLite treats inline
 // PRIMARY KEY DESC differently from DESC in a table-level primary key.
@@ -156,7 +158,8 @@ export const rebuildCopy = (
       }
       return columns;
     }
-    const source = oldKey ?? rowidAlias(before);
+    // Never the old key by name: that would read as a rename of it into the new one.
+    const source = rowidAlias(before);
     const target = newKey ?? rowidAlias(after);
     if (!source || !target) {
       return "Cannot preserve rowids when all rowid aliases are shadowed";
