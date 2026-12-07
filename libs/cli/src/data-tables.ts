@@ -6,6 +6,7 @@ import type {
   DataStatementSet,
   DataStatementUse,
   Dialect,
+  StatementFlow,
   TableIdentity,
 } from "@uncutsql/core";
 
@@ -156,6 +157,39 @@ export const collectDataUses = <Ast, Plan, E extends Error, R>(
       ),
     );
     return { schema, unparsed, uses };
+  });
+
+/**
+ * The data flows of a pair (ADR 0048 Decision 3), replayed over `chain`: the documents of the pair
+ * are selected as `collectDataUses` does. `down` is omitted when it is the unavailable record.
+ * Undefined when the dialect has no `toDataFlow`.
+ */
+export const collectPairFlows = <Ast, Plan, E extends Error, R>(
+  dialect: Dialect<Ast, Plan, E, R>,
+  chain: readonly ReplayFile[],
+  pair: { readonly down?: ReplayFile | undefined; readonly up: ReplayFile },
+  externals: DatabaseSchema["externals"],
+) =>
+  Effect.gen(function* () {
+    if (!dialect.toDataFlow) {
+      return undefined;
+    }
+    const files = [...chain, pair.up, ...(pair.down ? [pair.down] : [])];
+    const { parts } = yield* parseDocuments(dialect, files, true);
+    if (parts.length > 1 && !dialect.combineSchemas) {
+      return yield* Effect.fail(
+        new ApplicationError({
+          message: `Dialect ${dialect.name} does not support multipart schemas`,
+        }),
+      );
+    }
+    const flows = yield* dialect.toDataFlow(
+      parts.length > 1 ? dialect.combineSchemas!(parts) : parts[0]!,
+      externals && { externals },
+    );
+    const of = (document: number): readonly StatementFlow[] =>
+      flows.filter((flow) => (flow.document ?? 0) === document);
+    return { down: pair.down ? of(chain.length + 1) : [], up: of(chain.length) };
   });
 
 /**

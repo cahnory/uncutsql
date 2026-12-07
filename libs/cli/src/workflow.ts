@@ -81,17 +81,17 @@ const renderUp = <Ast, Plan, E extends Error, R>(
     }
     // No change is told by the diff: a dialect encodes an empty plan to its empty envelope.
     if (!procedures.procedures.length) {
-      return { procedures, sql: "" };
+      return { decisions: resolved.decisions.decisions, procedures, sql: "" };
     }
     const plan = yield* dialect.lowerMigration(procedures, comparison.before, comparison.after);
     const sql = yield* dialect.encodeMigration(plan);
     // Left empty, without metadata, for the callers that refuse it for a nonempty diff.
     if (!sql.trim()) {
-      return { procedures, sql };
+      return { decisions: resolved.decisions.decisions, procedures, sql };
     }
     // Persist the validated choices inside the hashed migration, using a single JSON comment.
     const metadata = resolved.decisions.decisions.length ? decisionsLine(resolved.decisions) : "";
-    return { procedures, sql: metadata + sql };
+    return { decisions: resolved.decisions.decisions, procedures, sql: metadata + sql };
   });
 
 const chained = (parent: string, after: DatabaseSchema, sql: string) =>
@@ -123,6 +123,7 @@ export const renderMigrationFile = <Ast, Plan, E extends Error, R>(
     const up = yield* renderUp(dialect, comparison, decisions);
     if (!up.sql.trim()) {
       return {
+        decisions: up.decisions,
         down: unavailableDown("Empty migration."),
         procedures: up.procedures,
         up: up.sql,
@@ -131,6 +132,7 @@ export const renderMigrationFile = <Ast, Plan, E extends Error, R>(
     const down = planDownMigration(up.procedures);
     const sql = chained(parent, comparison.after, up.sql);
     const unavailable = (reason: string) => ({
+      decisions: up.decisions,
       down: unavailableDown(reason),
       procedures: up.procedures,
       up: sql,
@@ -153,5 +155,10 @@ export const renderMigrationFile = <Ast, Plan, E extends Error, R>(
     if (!result.success.trim()) {
       return unavailable("The dialect returned empty down SQL.");
     }
-    return { down: result.success, procedures: up.procedures, up: sql };
+    return {
+      decisions: up.decisions,
+      down: result.success,
+      procedures: up.procedures,
+      up: sql,
+    };
   });

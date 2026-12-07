@@ -5,15 +5,25 @@ import { Effect } from "effect";
 
 import {
   changedExternals,
+  classifyFlows,
   decodeDatabaseSchema,
   diffDatabases,
   functionLabel,
   hashMigrationPair,
   prepareMigrationDecisions,
 } from "@uncutsql/core";
-import type { DatabaseMigration, Dialect, ExternalChange, TableIdentity } from "@uncutsql/core";
+import type {
+  DatabaseMigration,
+  DatabaseSchema,
+  Dialect,
+  ExternalChange,
+  MigrationDecision,
+  TableIdentity,
+} from "@uncutsql/core";
 
-import { validatePairWithQuestions } from "./finalize.ts";
+import { collectPairFlows } from "./data-tables.ts";
+import { parentChain, validatePairWithQuestions } from "./finalize.ts";
+import type { MigrationPairText } from "./finalize.ts";
 import {
   decodeLock,
   GenerationError,
@@ -22,7 +32,7 @@ import {
   schemaDigest,
 } from "./lock.ts";
 import type { SchemaLock } from "./lock.ts";
-import { draftNames, listMigrationPairs, pairNames } from "./migration-pair.ts";
+import { draftNames, listMigrationPairs, pairNames, parseDown } from "./migration-pair.ts";
 import {
   checkPublicationStage,
   publishMigrationPairs,
@@ -163,6 +173,82 @@ export const describeExternalChange = (item: ExternalChange) => {
 };
 
 /**
+ * The decisions a generated down is classified with: up's table and column renames, inverted. Type
+ * changes are not carried, and classification reads no enum decision.
+ */
+const invertedRenames = (decisions: readonly MigrationDecision[]): readonly MigrationDecision[] =>
+  decisions.flatMap((decision) => {
+    if ("enum" in decision || "kind" in decision || decision.resolution.action !== "rename") {
+      return [];
+    }
+    const { column, resolution, table } = decision;
+    return [
+      column === undefined
+        ? {
+            ...decision,
+            resolution: { action: "rename" as const, target: table.name },
+            table: { ...table, name: resolution.target },
+          }
+        : {
+            ...decision,
+            column: resolution.target,
+            resolution: { action: "rename" as const, target: column },
+          },
+    ];
+  });
+
+/**
+ * ADR 0048 Decision 9: the statements of a generated pair whose data flows are not plumbing, as
+ * `file: statement N`. Up is read from the parent to `after` with its decisions, down back with its
+ * renames inverted. Empty for a dialect without `toDataFlow`.
+ */
+const authoredStatements = <Ast, Plan, E extends Error, R>(
+  dialect: Dialect<Ast, Plan, E, R>,
+  directory: string,
+  parent: Parameters<typeof parentChain>[1],
+  pair: MigrationPairText,
+  after: DatabaseSchema,
+  decisions: readonly MigrationDecision[],
+) =>
+  Effect.gen(function* () {
+    const chain = yield* parentChain(directory, parent);
+    const flows = yield* collectPairFlows(
+      dialect,
+      chain,
+      {
+        down: "sql" in parseDown(pair.down) ? { path: pair.downPath, sql: pair.down } : undefined,
+        up: { path: pair.upPath, sql: pair.up },
+      },
+      // As validation replays it: the externals of the generated schema.
+      after.externals,
+    );
+    if (!flows) {
+      return [];
+    }
+    const before = parent.database;
+    const typeChange = dialect.typeChange;
+    return (
+      [
+        [pair.upPath, { after, before, decisions, flows: flows.up, typeChange }],
+        [
+          pair.downPath,
+          {
+            after: before,
+            before: after,
+            decisions: invertedRenames(decisions),
+            flows: flows.down,
+            typeChange,
+          },
+        ],
+      ] as const
+    ).flatMap(([path, input]) =>
+      classifyFlows(input)
+        .filter((item) => item.class === "authored")
+        .map((item) => `${path}: statement ${item.statement + 1}`),
+    );
+  });
+
+/**
  * Application-owned generation; no database is opened and no SQL is executed. A migration whose
  * lock gets a new or changed external is written only when `confirmExternals` returns `true`.
  */
@@ -270,6 +356,24 @@ export const generateMigration = <Ast, Plan, E extends Error, R, E2 = never, R2 
               message: `Generator bug: the migration it produced raises finalize questions, nothing was written. Please report it.\n${questions.decisions.map((item) => `  ${item.question}`).join("\n")}`,
             }),
           );
+        }
+        // Without a `migrate` answer the generator only moves data as the schema change calls for.
+        if (!migrated.length) {
+          const authored = yield* authoredStatements(
+            dialect,
+            directory,
+            baseline,
+            { down: rendered.down, downPath, up: rendered.up, upPath },
+            after,
+            file.decisions,
+          );
+          if (authored.length) {
+            return yield* Effect.fail(
+              new GenerationError({
+                message: `Generator bug: the migration it produced holds authored data flows, nothing was written. Please report it.\n${authored.map((item) => `  ${item}`).join("\n")}`,
+              }),
+            );
+          }
         }
         // The lock's externals are confirmed; asked under the writer lock, against this baseline.
         const externals = changedExternals(baseline.database.externals, after.externals);

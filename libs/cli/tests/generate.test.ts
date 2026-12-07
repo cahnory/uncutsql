@@ -513,3 +513,259 @@ test("an experimental dialect refuses a migrate answer", async () => {
     assert.deepEqual(readdirSync(directory), []);
   });
 });
+
+type RealDialect = Dialect<unknown, unknown, Error>;
+
+const loadDialect = async (name: string) => {
+  const loaded = (await import(`../../${name}/src/index.ts`)) as { dialect: RealDialect };
+  return loaded.dialect;
+};
+
+test("an authored flow in up or down is a generator bug and nothing is written", async () => {
+  const dialect = await loadDialect("sqlite");
+  const ast = await Effect.runPromise(dialect.parse("CREATE TABLE t (a INTEGER);"));
+  // The first migration has no chain: up is document 0 and down is document 1.
+  for (const [document, file] of ["up", "down"].entries()) {
+    for (const draft of [false, true]) {
+      const authoring: RealDialect = {
+        ...dialect,
+        toDataFlow: (source, options) =>
+          dialect.toDataFlow!(source, options).pipe(
+            Effect.map((flows) => [
+              ...flows,
+              {
+                _tag: "DataFlow" as const,
+                assignments: [],
+                document,
+                mayAbort: false,
+                reads: [],
+                rows: { shape: { _tag: "Opaque" as const }, sources: [] },
+                sideWrites: [],
+                statement: 6,
+                write: "delete" as const,
+              },
+            ]),
+          ),
+      };
+      await withDirectory(async (directory) => {
+        await assert.rejects(
+          Effect.runPromise(
+            generateMigration(
+              authoring,
+              ast,
+              directory,
+              undefined,
+              undefined,
+              undefined,
+              draft,
+            ) as Effect.Effect<unknown, Error>,
+          ),
+          new RegExp(
+            `^GenerationError: Generator bug: the migration it produced holds authored data flows, nothing was written\\. Please report it\\.\\n  .*${draft ? "draft" : "000001"}\\.${file}\\.sql: statement 7$`,
+          ),
+        );
+        assert.deepEqual(readdirSync(directory), []);
+      });
+    }
+  }
+});
+
+type Answer = (question: MigrationDecision) => unknown;
+
+/** Renames what can be renamed, drops the rest, and answers type changes as `typed` says. */
+const answering =
+  (typed: Partial<Record<"type_change_failure" | "type_change_loss", unknown>> = {}): Answer =>
+  (question) => {
+    if ("kind" in question) {
+      return (
+        typed[question.kind] ?? {
+          action: question.kind === "type_change_loss" ? "guard" : "accept_failure",
+        }
+      );
+    }
+    const [target] = question.candidates;
+    return target === undefined ? { action: "drop" } : { action: "rename", target };
+  };
+
+/** Generates `from`, then `to`, answering every question; returns the second pair. */
+const generatePair = async (
+  name: string,
+  from: string,
+  to: string,
+  answer: Answer = answering(),
+) => {
+  const dialect = await loadDialect(name);
+  let pair = { down: "", up: "" };
+  await withDirectory(async (directory) => {
+    const generate = async (sql: string, decisions?: unknown) =>
+      Effect.runPromise(
+        Effect.result(
+          generateMigration(
+            dialect,
+            await Effect.runPromise(dialect.parse(sql)),
+            directory,
+            decisions,
+          ) as Effect.Effect<unknown, Error>,
+        ),
+      );
+    const first = await generate(from);
+    assert.ok(Result.isSuccess(first), Result.isFailure(first) ? first.failure.message : "");
+    let decisions: unknown;
+    // A rename can raise nested questions, so answer until none is left.
+    for (let round = 0; ; round += 1) {
+      const result = await generate(to, decisions);
+      if (Result.isSuccess(result)) {
+        break;
+      }
+      const { pending } = result.failure as Error & {
+        pending?: { decisions: MigrationDecision[] };
+      };
+      assert.ok(pending && round < 3, result.failure.message);
+      decisions = {
+        ...pending,
+        decisions: pending.decisions.map((item) => ({ ...item, resolution: answer(item) })),
+      };
+    }
+    pair = {
+      down: readFileSync(join(directory, "000002.down.sql"), "utf8"),
+      up: readFileSync(join(directory, "000002.up.sql"), "utf8"),
+    };
+  });
+  return pair;
+};
+
+test("a generated column rename passes classification in both files", async () => {
+  const from = "CREATE TABLE t (id bigint, a text);";
+  const to = "CREATE TABLE t (id bigint, b text);";
+  const sqlite = await generatePair("sqlite", from, to);
+  assert.match(sqlite.up, /INSERT[^;]*"b"[^;]*SELECT[^;]*"a"/);
+  assert.match(sqlite.down, /INSERT[^;]*"a"[^;]*SELECT[^;]*"b"/);
+  const postgresql = await generatePair("postgresql", from, to);
+  assert.match(postgresql.up, /RENAME COLUMN "?a"? TO "?b"?/);
+  assert.match(postgresql.down, /RENAME COLUMN "?b"? TO "?a"?/);
+});
+
+const shared: readonly (readonly [string, string, string])[] = [
+  [
+    "table and column rename",
+    "CREATE TABLE t (id bigint, a text);",
+    "CREATE TABLE u (id bigint, b text);",
+  ],
+  [
+    "column rename with a type change",
+    "CREATE TABLE t (id bigint, a integer);",
+    "CREATE TABLE t (id bigint, b bigint);",
+  ],
+  [
+    "table rename with a type change",
+    "CREATE TABLE t (id bigint, a integer);",
+    "CREATE TABLE u (id bigint, a bigint);",
+  ],
+  ["dropped column", "CREATE TABLE t (id bigint, a text);", "CREATE TABLE t (id bigint);"],
+  [
+    "dropped table",
+    "CREATE TABLE t (id bigint); CREATE TABLE u (id bigint);",
+    "CREATE TABLE t (id bigint);",
+  ],
+  [
+    "added columns",
+    "CREATE TABLE t (id bigint);",
+    "CREATE TABLE t (id bigint, a text, b integer NOT NULL DEFAULT 1, c text DEFAULT 'x');",
+  ],
+  [
+    "narrowed type",
+    "CREATE TABLE t (id bigint, a bigint);",
+    "CREATE TABLE t (id bigint, a integer);",
+  ],
+  [
+    "primary key change",
+    "CREATE TABLE t (id integer PRIMARY KEY, a text);",
+    "CREATE TABLE t (key integer PRIMARY KEY, a text NOT NULL);",
+  ],
+  [
+    "generated column",
+    "CREATE TABLE t (a integer, g integer GENERATED ALWAYS AS (a + 1) STORED);",
+    "CREATE TABLE t (a integer NOT NULL, g integer GENERATED ALWAYS AS (a + 2) STORED);",
+  ],
+  [
+    "default and nullability",
+    "CREATE TABLE t (a integer DEFAULT 1, b text);",
+    "CREATE TABLE t (a integer NOT NULL DEFAULT 2, b text DEFAULT 'y' NOT NULL);",
+  ],
+  [
+    "composite key and self reference",
+    "CREATE TABLE t (a integer, b integer, parent integer, PRIMARY KEY (a, b));",
+    "CREATE TABLE t (a integer, b integer, parent integer UNIQUE, PRIMARY KEY (b, a));",
+  ],
+  [
+    "foreign keys",
+    "CREATE TABLE p (id integer PRIMARY KEY); CREATE TABLE c (p integer REFERENCES p);",
+    "CREATE TABLE p (id integer PRIMARY KEY, a text); CREATE TABLE c (p integer NOT NULL REFERENCES p ON DELETE CASCADE);",
+  ],
+];
+
+const matrix: Record<string, readonly (readonly [string, string, string, Answer?])[]> = {
+  postgresql: [
+    ...shared,
+    [
+      "type change with a fallback",
+      "CREATE TABLE t (a bigint);",
+      "CREATE TABLE t (a integer);",
+      answering({
+        type_change_failure: { fallback: { literal: 0 } },
+        type_change_loss: { action: "accept_loss" },
+      }),
+    ],
+    [
+      "text to enum",
+      "CREATE TYPE e AS ENUM ('a'); CREATE TABLE t (v text);",
+      "CREATE TYPE e AS ENUM ('a'); CREATE TABLE t (v e);",
+    ],
+    [
+      "identity column",
+      "CREATE TABLE t (id integer NOT NULL, a text);",
+      "CREATE TABLE t (id integer NOT NULL GENERATED ALWAYS AS IDENTITY, a text);",
+    ],
+    [
+      "enum label change",
+      "CREATE TYPE e AS ENUM ('a', 'b'); CREATE TABLE t (v e);",
+      "CREATE TYPE e AS ENUM ('a', 'c'); CREATE TABLE t (v e);",
+    ],
+  ],
+  sqlite: [
+    ...shared,
+    [
+      "type change with a guard",
+      "CREATE TABLE t (a INTEGER);",
+      "CREATE TABLE t (a ANY) STRICT;",
+      answering(),
+    ],
+    [
+      "type change with a fallback",
+      "CREATE TABLE t (a TEXT);",
+      "CREATE TABLE t (a INTEGER) STRICT;",
+      answering({
+        type_change_failure: { fallback: { literal: 0 } },
+        type_change_loss: { action: "accept_loss" },
+      }),
+    ],
+    [
+      "AUTOINCREMENT rebuild with a view",
+      "CREATE TABLE t (id INTEGER PRIMARY KEY AUTOINCREMENT, a TEXT); CREATE VIEW v AS SELECT id FROM t;",
+      "CREATE TABLE t (id INTEGER PRIMARY KEY AUTOINCREMENT, a TEXT NOT NULL); CREATE VIEW v AS SELECT id FROM t;",
+    ],
+    [
+      "WITHOUT ROWID",
+      "CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT);",
+      "CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT) WITHOUT ROWID;",
+    ],
+  ],
+};
+
+for (const [name, cases] of Object.entries(matrix)) {
+  for (const [label, from, to, answer] of cases) {
+    test(`${name}: generated pairs classify as plumbing (${label})`, async () => {
+      await generatePair(name, from, to, answer);
+    });
+  }
+}

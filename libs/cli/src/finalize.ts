@@ -149,6 +149,14 @@ export const reparentDraft = <Ast, Plan, E extends Error, R>(
     } satisfies MigrationPairText;
   });
 
+/** The finalized migrations up to `parent`, as the documents a replay starts from. */
+export const parentChain = (directory: string, parent: ParentState) =>
+  "formatVersion" in parent
+    ? loadRange(directory, parent, { id: 0, sha256: null }, "verify").pipe(
+        Effect.map((files) => files.map((file) => replayFile(directory, file))),
+      )
+    : Effect.succeed<ReplayFile[]>([]);
+
 /**
  * ADR 0045 Decisions 3 and 4: the one definition of a valid migration, used by `generate`'s direct
  * path and by `finalize`. The checks stop at the first failure, which names the file and, where
@@ -194,12 +202,7 @@ export const validateMigrationPair = <Ast, Plan, E extends Error, R>(
         Effect.mapError((error) => new ApplicationError({ message: error.message })),
       );
     const externals = (generated ?? parent.database).externals;
-    const chain: ReplayFile[] =
-      "formatVersion" in parent
-        ? (yield* loadRange(directory, parent, { id: 0, sha256: null }, "verify")).map((file) =>
-            replayFile(directory, file),
-          )
-        : [];
+    const chain = yield* parentChain(directory, parent);
     // Only the documents of `files` from `told` on are told; the chain's are finalized migrations.
     const replay = (told: number, ...files: ReplayFile[]) =>
       replayChain(

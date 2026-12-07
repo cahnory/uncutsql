@@ -146,6 +146,20 @@ externals, which `generate` has just confirmed. Finalize passes none: its header
 replay's. Tests: `tests/finalize.test.ts`. The fixture dialects of `generate`, `compact` and
 `rebase` tests must parse their own SQL, since generation replays the history strictly.
 
+**Generated flows** ([ADR 0048](../../docs/adr/0048-data-flow-model.md) Decision 9). After
+validation and the questions check, on the direct and draft paths, `generateMigration` classifies
+the pair with core `classifyFlows` unless up holds a `migrate` answer:
+
+- `collectPairFlows` (`src/data-tables.ts`) replays chain, up and down through `dialect.toDataFlow`,
+  with the generated schema's externals, as validation does. An unavailable down has no flows; a
+  dialect without `toDataFlow` is not checked.
+- Up is classified parent → target with its decisions. Down is classified target → parent with up's
+  table and column renames inverted and no type-change answer.
+- Any authored flow fails with `Generator bug: the migration it produced holds authored data flows,
+  nothing was written. Please report it.`, then one `path: statement N` line each.
+
+Tests: `tests/generate.test.ts`.
+
 ## Down analysis
 
 `downContext(dialect, path, source)` (`src/down-context.ts`, exported by `src/api.ts` for the editor;
