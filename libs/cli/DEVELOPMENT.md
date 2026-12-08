@@ -148,6 +148,11 @@ failure, which names the file and, for a statement, `path: statement N: message`
    returned, and `validatePairWithQuestions` derives the questions from both; a risk at a statement that is
    not a data statement fails. Experimental dialects get no question.
 
+**Fit checks** ([ADR 0048](../../docs/adr/0048-data-flow-model.md) Decision 7). Step 5 refuses
+`NeverFits` and `AlteredLiteral` assignments. A `NULL` into `NOT NULL` that fails only on a written
+row is a preview line instead. `MayNotFit` adds no guard yet, so finalize adds no statement to up.
+CLI tests: `tests/finalize-decisions.test.ts`.
+
 **Cost preview** ([ADR 0049](../../docs/adr/0049-fit-guards-and-cost-preview.md) Decision 7).
 `validateMigrationPair` returns core `costPreview` of the up flows of step 5; `previewLines`
 (`src/commands/shared.ts`) prints it for `finalize` and the direct `generate` path. Tests:

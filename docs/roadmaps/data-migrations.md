@@ -331,6 +331,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] Extend `SemanticValueDomain` with text length bounds and three-state NULL; "fits into" in core; dialect implicit conversions and cast failure behavior.
       Done in core ([notes](../../libs/core/DEVELOPMENT.md#value-domains-and-fit-verdicts)), PostgreSQL ([notes](../../libs/postgresql/DEVELOPMENT.md#data-flow-lowering-adr-0048)) and SQLite ([notes](../../libs/sqlite/DEVELOPMENT.md#values-and-domains)); PostgreSQL sets the 2026-12-08 labels and fractional digits (DMG-16-13).
 - [ ] Fit guards right after authored writes, lossless guards only for plumbing conversions, never-fits refused; guards written before hashing and re-derived on re-finalize ([ADR 0049](../adr/0049-fit-guards-and-cost-preview.md)).
+      CLI acceptance for the refusals and general implications is done (DMG-16-16); guards are not written yet.
 - [x] Abort form for guards folded into a generated copy, settled by native probe.
       Settled 2026-12-08 (maintainer): never fold; every guard is a separate scan ([ADR 0049 Decision 5](../adr/0049-fit-guards-and-cost-preview.md#decision-5--guard-cost-and-folding)). Probe facts recorded (DMG-16-1).
 - [x] General implications for the overwrite check; settle D5 (collations) as an ADR 0048 amendment.

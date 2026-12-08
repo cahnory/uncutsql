@@ -74,6 +74,7 @@ An answer is keyed by **(file, hash of the statement's canonical print, occurren
      - Kinds DMG-05 counted (overwrites, deletes and truncates): SQLite 26 → 23, PostgreSQL 27 → 24. The only case whose count went down is `backfill-conditional` (3 → 0 in both): its fills are guarded by `IS NULL` and no longer ask. `mixed-purge-before-index`'s `UPDATE` of `revoked` after an earlier overwrite now reads "changes" but is still an `UPDATE` of a parent column, so it stays in this group.
      - Kinds added since: SQLite 4, PostgreSQL 5. SQLite: one row-loss question (DMG-14, `SELECT DISTINCT`), one update-multiplicity question (DMG-15, `mixed-extract-table`), two unmodeled conflict-clause inserts (`seed-on-conflict-ignore`). PostgreSQL: two row-loss questions (DMG-14, `mixed-extract-table` and `cleanup-rebuild-derived-table`), one update-multiplicity question (DMG-15, `mixed-extract-table`), two unmodeled conflict-clause inserts (`seed-on-conflict-ignore`). DMG-05 did not count the conflict-clause inserts (its `seed-on-conflict-ignore` was 1), so they are in this group.
      - Totals: SQLite 26 → 27 (23 + 4), PostgreSQL 27 → 29 (24 + 5); median 1 → 2 in both. The DMG-05 kinds went down; the totals are above DMG-05 because of the added kinds.
+   - **Re-measured with the fit verdicts and general implications (2026-12-08, DMG-16-16):** every case is unchanged. SQLite 27, PostgreSQL 29; median 2, max 7 in both.
 
 ## Decision 5 — Down
 

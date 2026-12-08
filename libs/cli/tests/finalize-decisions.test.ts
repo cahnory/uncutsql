@@ -413,3 +413,103 @@ for (const name of ["sqlite", "postgresql"] as const) {
     );
   });
 }
+
+// ADR 0048 Decision 7 and ADR 0049 Decisions 2 and 7: the fit checks that need no fit guard.
+const fitSchema = `CREATE TABLE a (id integer NOT NULL PRIMARY KEY, label text, c integer NOT NULL DEFAULT 0);
+CREATE TABLE b (id integer NOT NULL);`;
+
+for (const name of ["sqlite", "postgresql"] as const) {
+  const table = (t: string) => `${name === "sqlite" ? "main" : "public"}.${t}`;
+
+  test(`${name}: finalize refuses a value that never fits, naming the column`, () => {
+    using p = project(name, fitSchema);
+    p.draft(fitSchema, ["INSERT INTO b (id) VALUES (NULL);"]);
+    const result = p.cmd(undefined, "finalize");
+    assert.equal(result.status, 1);
+    assert.ok(
+      result.stderr.includes(
+        `draft.up.sql: statement 2 writes a value that never fits ${table("b.id")}: it is always NULL`,
+      ),
+      result.stderr,
+    );
+    assert.equal(existsSync(p.path("000002.up.sql")), false);
+  });
+
+  test(`${name}: NULL from a select or update into NOT NULL is previewed, not refused`, () => {
+    using p = project(name, fitSchema);
+    p.draft(fitSchema, ["INSERT INTO b (id) SELECT NULL FROM a;", "UPDATE a SET c = NULL;"]);
+    p.ok("finalize", "--write-decisions");
+    p.accept();
+    const { stdout } = p.ok("finalize");
+    for (const statement of [2, 3]) {
+      assert.ok(
+        stdout.includes(`statement ${statement}: succeeds only if ${table("a")} is empty`),
+        stdout,
+      );
+    }
+  });
+
+  test(`${name}: integer fills of a new column ask nothing`, () => {
+    using p = project(name, fitSchema);
+    p.draft(fitSchema.replace("DEFAULT 0", "DEFAULT 0, d integer DEFAULT 0"), [
+      "UPDATE a SET d = id WHERE d IS NULL OR d = 0;",
+      // A second write of `d` is harmless only through the implication.
+      "UPDATE a SET d = 1 WHERE NOT (d IS NOT NULL);",
+    ]);
+    p.ok("finalize");
+  });
+
+  test(`${name}: implied writes of a kept column are not asked as overwrites`, () => {
+    using p = project(name, fitSchema);
+    p.draft(fitSchema, [
+      "UPDATE a SET c = 2 WHERE c IS NULL OR c = 0;",
+      "UPDATE a SET label = 'x' WHERE NOT (label IS NOT NULL);",
+      "UPDATE a SET c = 3 WHERE c = 1;",
+    ]);
+    // ADR 0048, "Same-row fills" item 7: the correspondence question stays.
+    const { stderr } = p.cmd(undefined, "finalize");
+    const question = (statement: number) =>
+      stderr.split("pending: ").find((text) => text.startsWith(`statement ${statement} `))!;
+    for (const statement of [2, 3]) {
+      assert.match(question(statement), /which the schema change keeps/);
+      assert.doesNotMatch(question(statement), /overwrites/);
+    }
+    assert.match(question(4), /overwrites/);
+  });
+
+  test(`${name}: finalizing a generated type change adds no statement or guard`, () => {
+    const type = name === "sqlite" ? "TEXT" : "numeric";
+    using p = project(name, `CREATE TABLE t (v ${type});`);
+    writeFileSync(join(p.cwd, "schema.sql"), "CREATE TABLE t (v integer);");
+    p.ok("generate", "--write-decisions=choices.json");
+    const choices = JSON.parse(readFileSync(join(p.cwd, "choices.json"), "utf8"));
+    for (const item of choices.decisions) {
+      item.resolution = {
+        action: item.kind === "type_change_loss" ? "guard" : "accept_failure",
+      };
+    }
+    writeFileSync(join(p.cwd, "choices.json"), JSON.stringify(choices));
+    p.ok("generate", "--draft", "--decisions", "choices.json");
+    const sql = (file: string) =>
+      p
+        .read(file)
+        .split("\n")
+        .filter((line) => !line.startsWith("-- uncutsql-"));
+    const draft = sql("draft.up.sql");
+    assert.ok(draft.some((line) => line.includes("type_change_loss")));
+    p.ok("finalize");
+    assert.deepEqual(sql("000002.up.sql"), draft);
+  });
+}
+
+test("sqlite: finalize refuses a literal the column would store altered", () => {
+  using p = project("sqlite", fitSchema);
+  p.draft(fitSchema, ["UPDATE a SET c = '0012';"]);
+  const result = p.cmd(undefined, "finalize");
+  assert.equal(result.status, 1);
+  assert.match(
+    result.stderr,
+    /draft\.up\.sql: statement 2 writes '0012' into main\.a\.c, which would store 12, not '0012'/,
+  );
+  assert.equal(existsSync(p.path("000002.up.sql")), false);
+});
