@@ -382,13 +382,13 @@ Fit guard writing awaits the maintainer (what a guard after the write can detect
 ### DMG-19 — Rebase of data migrations
 
 - [x] Classification-based rebase, the overlap question, the analysis and overlap passes, and the new decision kinds in `uncutsql.rebase.json` ([ADR 0050](../adr/0050-rebase-of-data-migrations.md)).
-      Done: overlap pass (DMG-19-12), retyped-column rule and its analysis with the Decision 7 acceptance test (DMG-19-13-a, DMG-19-13-b); `keep_carried` on a PostgreSQL conversion under a `migrate` answer: decided 2026-12-08 (maintainer), implementation pending (DMG-19-17).
+      Done: overlap pass (DMG-19-12), retyped-column rule and its analysis with the Decision 7 acceptance test (DMG-19-13-a, DMG-19-13-b); `keep_carried` on a PostgreSQL conversion under a `migrate` answer: decided 2026-12-08 (maintainer), finalize and down treatment recorded (DMG-19-18), implementation pending (DMG-19-19).
 - [x] `regenerate` carries authored flows; stale drafts use the same mechanism. Amend [ADR 0037 Decision 5](../adr/0037-rebase.md#decision-5--regenerate).
       Done: core `carry`/`carryStatements` with SQLite and PostgreSQL implementations (DMG-19-2, DMG-19-3); regenerate (DMG-19-4) and stale drafts (DMG-19-9) carry authored statements.
 - [x] Remove the disjoint-tables path and its documented limitation.
       Done (DMG-19-14): kept migrations go through the concurrent and analysis passes; stale drafts with data statements are always regenerated.
 
-**Decisions:** carried statements and forced expand/contract split, maintainer, 2026-12-08 (ADR 0050 Decisions 1 and 5, ADR 0045 Decision 1); hook shape, regenerate carrying, decision ids, analysis and concurrent outcomes, planner, 2026-12-08 (ADR 0050); rebase passes and stale drafts, planner, 2026-12-08 (ADR 0050 encodings g, h). Structural carried statements (`keep_carried` in place), maintainer, 2026-12-08 (ADR 0050 Decision 1); structural key, in-place carry, pass order, kept migrations and stale drafts without the disjoint-tables path, planner, 2026-12-08 (ADR 0050 encoding i). Carried PostgreSQL conversion under a `migrate` answer (replaces the whole `migrate` group), maintainer, 2026-12-08 (ADR 0050 Decision 1); group, refusal and anchor, planner, 2026-12-08 (ADR 0050 encoding i (7)).
+**Decisions:** carried statements and forced expand/contract split, maintainer, 2026-12-08 (ADR 0050 Decisions 1 and 5, ADR 0045 Decision 1); hook shape, regenerate carrying, decision ids, analysis and concurrent outcomes, planner, 2026-12-08 (ADR 0050); rebase passes and stale drafts, planner, 2026-12-08 (ADR 0050 encodings g, h). Structural carried statements (`keep_carried` in place), maintainer, 2026-12-08 (ADR 0050 Decision 1); structural key, in-place carry, pass order, kept migrations and stale drafts without the disjoint-tables path, planner, 2026-12-08 (ADR 0050 encoding i). Carried PostgreSQL conversion under a `migrate` answer (replaces the whole `migrate` group), maintainer, 2026-12-08 (ADR 0050 Decision 1); group, refusal and anchor, planner, 2026-12-08 (ADR 0050 encoding i (7)). Kept conversion under `migrate` counts as T.c's fill, down converts back plainly, maintainer, 2026-12-08 (ADR 0050 Decision 1, ADR 0047 Decision 5); core check and down encoding, planner, 2026-12-08 (ADR 0050 encoding i (7)) (DMG-19-18).
 
 **Acceptance:** `pnpm verify` passes, including the acceptance test of [ADR 0050 Decision 7](../adr/0050-rebase-of-data-migrations.md#decision-7--acceptance-test) and its variants.
 
@@ -403,7 +403,7 @@ Fit guard writing awaits the maintainer (what a guard after the write can detect
 - [x] Root `README.md`: a Features bullet, a Supported databases row (experimental: not yet) and a short data migrations section linking to the CLI README.
 - [ ] Close the project: every milestone status in this roadmap is done.
 
-"Close the project" waits for the maintainer's decision on the PostgreSQL carried conversion under `migrate` (DMG-19-17).
+"Close the project" waits for the implementation of the PostgreSQL carried conversion under `migrate` (DMG-19-19) and for DMG-16 (fit guard writing awaits the maintainer).
 
 **Acceptance:** `pnpm verify` passes, the changesets are in the branch, and no README still states a limitation this phase removed.
 
