@@ -19,6 +19,7 @@ import {
   SchemaDiffError,
   statementDecisionsRecord,
   structuralKey,
+  tableStatements,
 } from "@uncutsql/core";
 import type {
   DatabaseSchema,
@@ -33,6 +34,7 @@ import type {
   StatementFile,
   StatementFlow,
   StatementRecord,
+  StructuralKey,
 } from "@uncutsql/core";
 import { hashMigrationPair } from "@uncutsql/core";
 
@@ -75,12 +77,13 @@ import {
 import { publishMigrationPairsOrReport } from "./publication.ts";
 import {
   analyzeCarried,
+  answersMigrate,
   carriedFile,
   carriedOrder,
   carryInto,
   changedFindings,
   describeStep,
-  expandsColumn,
+  otherChange,
   overlappedStatements,
   pairFindings,
   recordedStatements,
@@ -88,11 +91,13 @@ import {
   statementAt,
   statementId,
   statementPrint,
+  statementsBeforeFill,
 } from "./rebase-carried.ts";
 import type {
   CarriedFile,
   CarriedSide,
   CarriedStatement,
+  ConversionKey,
   Placement,
   Rebased,
 } from "./rebase-carried.ts";
@@ -554,6 +559,8 @@ interface Carry {
   }[];
   /** The carried data statements in the order each regenerated file holds them. */
   readonly named: Record<StatementFile, readonly CarriedName[]>;
+  /** The columns the regenerated down converts back plainly (ADR 0050 encoding i (7)). */
+  readonly plain: readonly ConversionKey[];
   /** In chain order. */
   readonly up: CarriedFile;
 }
@@ -743,6 +750,7 @@ const carryOf = (
   left: readonly CarriedSide[],
   placement: Placement,
   named: Carry["named"],
+  plain: Carry["plain"],
 ): Carry => ({
   answers: left.flatMap((side) => side.answers),
   down: carriedFile(left, "down", placement),
@@ -752,6 +760,7 @@ const carryOf = (
     statements: statements.map(({ number }) => number),
   })),
   named,
+  plain,
   up: carriedFile(left, "up", placement),
 });
 
@@ -775,7 +784,8 @@ export const settleCarried = <Ast, Plan, E extends Error, R, E2, R2, E3, R3>(
   fork: number,
   externals: DatabaseSchema["externals"],
   sides: readonly CarriedSide[],
-  rebased: Effect.Effect<Rebased | undefined, E3, R3>,
+  /** The rebased pair; its down converts the `plain` columns back plainly. */
+  rebased: (plain: readonly ConversionKey[]) => Effect.Effect<Rebased | undefined, E3, R3>,
   answer: Answer<E2, R2>,
   strict: boolean,
 ) =>
@@ -800,7 +810,16 @@ export const settleCarried = <Ast, Plan, E extends Error, R, E2, R2, E3, R3>(
     const inPlace = new Map<string, number>();
     const overlapped = new Map<string, readonly number[]>();
     const placement: Placement = { inPlace, overlapped };
-    const pairOnce = yield* Effect.cached(rebased);
+    /** The columns whose `migrate` group in up a carried conversion replaces. */
+    const plain: ConversionKey[] = [];
+    // One rendering per set of plain columns, which only grows.
+    const rendered = new Map<number, Rebased | undefined>();
+    const currentPair = Effect.suspend(() => {
+      const count = plain.length;
+      return rendered.has(count)
+        ? Effect.succeed(rendered.get(count))
+        : Effect.tap(rebased([...plain]), (pair) => Effect.sync(() => rendered.set(count, pair)));
+    });
 
     /** The carried statements not skipped. */
     const statements = () =>
@@ -866,28 +885,73 @@ export const settleCarried = <Ast, Plan, E extends Error, R, E2, R2, E3, R3>(
         }
       });
 
-    /** Asks about a carried statement that the regenerated file `flows` overlaps. */
+    /**
+     * The `migrate` group of the file `name` that the carried conversion `key` replaces, as the
+     * statement it is written in place of and the others (ADR 0050 encoding i (7)). Undefined when
+     * that file does not answer the column `migrate`; fails when the group changes something else.
+     */
+    const migrateGroup = (
+      pair: Rebased,
+      name: StatementFile,
+      flows: readonly StatementFlow[],
+      key: StructuralKey,
+      where: string,
+    ) =>
+      Effect.gen(function* () {
+        if (key.kind !== "convert") {
+          return undefined;
+        }
+        const file = pair[name]!;
+        const down = name === "down" ? parseDown(file.sql) : undefined;
+        const line = down
+          ? "sql" in down
+            ? down.decisions
+            : undefined
+          : upDecisionsJson(file.sql);
+        const group = answersMigrate(line, key) ? tableStatements(flows, key.table) : [];
+        if (!group.length) {
+          return undefined;
+        }
+        // Both schemas are already in the dialect's normal form (`regeneration`).
+        const diff = yield* name === "up"
+          ? diffDatabases(pair.before, pair.after)
+          : diffDatabases(pair.after, pair.before);
+        const also = otherChange(diff, key);
+        if (also !== undefined) {
+          return yield* fail(
+            `${where}: the regenerated migration's statements for ${describeStep(key).name} also change ${also}; rewrite the conversion as a fill\nNothing was written.`,
+          );
+        }
+        const fill = yield* statementsBeforeFill(dialect, file.sql);
+        const at = group.find((index) => index >= fill) ?? group.at(-1)!;
+        return { at, others: group.filter((index) => index !== at) };
+      });
+
+    /** Asks about a carried statement that the file `side.file` of the regenerated pair overlaps. */
     const overlap = (
       item: ReturnType<typeof statements>[number],
       flows: readonly StatementFlow[],
-      up: string,
+      pair: Rebased,
     ) =>
       Effect.gen(function* () {
         const { of, side, statement } = item;
         const { structural } = statement;
         const id = `${of}/overlap`;
         const step = structural && describeStep(structural);
-        const at = structural && regeneratedStep(flows, structural);
+        let at = structural && regeneratedStep(flows, structural);
+        let others: readonly number[] = step ? [] : overlappedStatements(flows, statement);
+        let group = false;
         const where = `${join(directory, side.from)} statement ${statement.number}`;
         if (step && at === undefined) {
-          // Interim, see DEVELOPMENT.md: an expanded column has no conversion to replace.
-          const reason =
-            structural.kind === "convert" && expandsColumn(up, structural)
-              ? `the regenerated migration converts ${tableLabel(structural.table)}.${structural.column} through expand and contract; rewrite the conversion as a fill`
-              : `the carried statement edits ${step.name}, which the regenerated migration no longer ${step.verb}`;
-          return yield* fail(`${where}: ${reason}\nNothing was written.`);
+          const found = yield* migrateGroup(pair, side.file, flows, structural, where);
+          if (!found) {
+            return yield* fail(
+              `${where}: the carried statement edits ${step.name}, which the regenerated migration no longer ${step.verb}\nNothing was written.`,
+            );
+          }
+          ({ at, others } = found);
+          group = true;
         }
-        const others = step ? [] : overlappedStatements(flows, statement);
         if (asked.has(id) || (!step && !others.length)) {
           return;
         }
@@ -905,6 +969,15 @@ export const settleCarried = <Ast, Plan, E extends Error, R, E2, R2, E3, R3>(
           ![...inPlace].some(([other, index]) => index === at && other.split("/")[1] === side.file)
         ) {
           inPlace.set(of, at);
+          overlapped.set(of, others);
+          if (group && side.file === "up" && structural!.kind === "convert") {
+            plain.push(structural!);
+            if (pair.down && !(yield* currentPair)?.down) {
+              return yield* fail(
+                `${where}: the regenerated down cannot convert ${tableLabel(structural!.table)}.${structural!.column} back plainly; rewrite the conversion as a fill\nNothing was written.`,
+              );
+            }
+          }
         } else if (strict) {
           return yield* fail(
             `${where}: another carried statement already replaces ${step!.name}; answer keep_regenerated for one of them. Nothing was written.`,
@@ -926,17 +999,22 @@ export const settleCarried = <Ast, Plan, E extends Error, R, E2, R2, E3, R3>(
         }
       }
 
-      const pair = statements().length ? yield* pairOnce : undefined;
-      const flows =
-        pair && !pair.kept
-          ? Result.getOrUndefined(
-              yield* Effect.result(collectPairFlows(dialect, pair.chain, pair, externals)),
-            )
-          : undefined;
-      for (const item of flows ? statements() : []) {
-        // The unavailable down record takes no statement.
-        if (item.side.file === "up" || pair!.down) {
-          yield* overlap(item, flows![item.side.file], pair!.up.sql);
+      let pair: Rebased | undefined;
+      let flows: Record<StatementFile, readonly StatementFlow[]> | undefined;
+      // Every up first: a conversion it keeps changes the down that the others are matched in.
+      for (const file of ["up", "down"] as const) {
+        pair = statements().length ? yield* currentPair : undefined;
+        flows =
+          pair && !pair.kept
+            ? Result.getOrUndefined(
+                yield* Effect.result(collectPairFlows(dialect, pair.chain, pair, externals)),
+              )
+            : undefined;
+        for (const item of flows ? statements() : []) {
+          // The unavailable down record takes no statement.
+          if (item.side.file === file && (file === "up" || pair!.down)) {
+            yield* overlap(item, flows![file], pair!);
+          }
         }
       }
 
@@ -1003,7 +1081,7 @@ export const settleCarried = <Ast, Plan, E extends Error, R, E2, R2, E3, R3>(
         );
         return {
           analyzed: !left.length || (items.length ? found !== undefined : flows !== undefined),
-          carry: carryOf(left, placement, { down: names("down"), up: names("up") }),
+          carry: carryOf(left, placement, { down: names("down"), up: names("up") }, plain),
           decisions,
           dropped: skipped,
           retargeted,
@@ -1026,10 +1104,18 @@ const regeneratedPair = <Ast, Plan, E extends Error, R, E2, R2>(
   rebased: readonly BranchFile[],
   schemas: Effect.Success<ReturnType<typeof regeneration<Ast, Plan, E, R>>>,
   supplied: Effect.Effect<unknown, E2, R2>,
+  plain: readonly ConversionKey[],
 ) =>
   Effect.gen(function* () {
     const rendered = yield* Effect.result(
-      renderMigrationFile(dialect, schemas, target.lock.lastMigrationSha256, yield* supplied, true),
+      renderMigrationFile(
+        dialect,
+        schemas,
+        target.lock.lastMigrationSha256,
+        yield* supplied,
+        true,
+        plain,
+      ),
     );
     if (Result.isFailure(rendered)) {
       return undefined;
@@ -1090,19 +1176,20 @@ const settleKept = <Ast, Plan, E extends Error, R, E2, R2>(
         target.files.filter((item) => item.id <= common).length,
         externals,
         sides.filter((side) => side.file === "up" || reversible),
-        Effect.succeed({
-          after: replayed.structures[index]!,
-          before: index ? replayed.structures[index - 1]! : replayed.base,
-          chain: [
-            ...replayFiles(target),
-            ...replayed.rebased
-              .slice(0, index)
-              .map((item) => ({ path: join(directory, item.file.name), sql: item.sql })),
-          ],
-          down: reversible ? { path: downName(path), sql: file.down } : undefined,
-          kept: true as const,
-          up: { path, sql },
-        }),
+        () =>
+          Effect.succeed({
+            after: replayed.structures[index]!,
+            before: index ? replayed.structures[index - 1]! : replayed.base,
+            chain: [
+              ...replayFiles(target),
+              ...replayed.rebased
+                .slice(0, index)
+                .map((item) => ({ path: join(directory, item.file.name), sql: item.sql })),
+            ],
+            down: reversible ? { path: downName(path), sql: file.down } : undefined,
+            kept: true as const,
+            up: { path, sql },
+          }),
         answer,
         strict,
       );
@@ -1564,14 +1651,16 @@ export const prepareRebaseDecisions = <Ast, Plan, E extends Error, R>(
                 target.files.filter((file) => file.id <= common).length,
                 externals,
                 data.sources,
-                regeneratedPair(
-                  dialect,
-                  directory,
-                  target,
-                  files,
-                  regenerated!,
-                  Effect.succeed(migration),
-                ),
+                (plain) =>
+                  regeneratedPair(
+                    dialect,
+                    directory,
+                    target,
+                    files,
+                    regenerated!,
+                    Effect.succeed(migration),
+                    plain,
+                  ),
                 keep,
                 false,
               );
@@ -1771,7 +1860,16 @@ export const rebaseGenerated = <
                 target.files.filter((file) => file.id <= common).length,
                 externalsOfSources,
                 data.sources,
-                regeneratedPair(dialect, directory, target, keptFiles, regenerated!, supplied),
+                (plain) =>
+                  regeneratedPair(
+                    dialect,
+                    directory,
+                    target,
+                    keptFiles,
+                    regenerated!,
+                    supplied,
+                    plain,
+                  ),
                 answer,
                 true,
               )
@@ -1846,6 +1944,7 @@ export const rebaseGenerated = <
                 target.lock.lastMigrationSha256,
                 yield* supplied,
                 carrying,
+                carry?.plain,
               ).pipe(
                 Effect.mapError((error) =>
                   answers && "path" in answers && error instanceof MigrationDecisionError

@@ -34,6 +34,7 @@ import { statementLocation } from "../documents.ts";
 import { grammar } from "../grammar.ts";
 import { enumRetype } from "../migration/casts.ts";
 import { dropGuardInsert, lockTableSql, typeChangeGuardInsert } from "../migration/encode.ts";
+import { identitySequenceOf } from "../migration/names.ts";
 import {
   generatedReads,
   typeChange,
@@ -1064,6 +1065,44 @@ export const flowLowering = (statements: readonly Statement[]) => {
   };
 
   /**
+   * The tables that a statement without a content step alters, or whose sequences it alters or
+   * copies (ADR 0050 encoding i (7)).
+   */
+  const touched = (statement: Statement, { structure }: ReplayState): TableIdentity[] => {
+    const ownerOf = ({ name, schema }: { readonly name: string; readonly schema?: string }) => {
+      const key = tableKey(relationIdentity(schema, name));
+      const owner =
+        structure.sequences.get(key)?.owner?.table ??
+        identitySequenceOf(structure.relations.values(), key)?.table;
+      return owner ? [owner] : [];
+    };
+    switch (statement._tag) {
+      case "AlterTable": {
+        const key = tableKey(relationIdentity(statement.schema, statement.table));
+        const table = structure.relations.get(key);
+        return table ? [table.identity] : [];
+      }
+      case "AlterSequence": {
+        const { owner } = statement;
+        const named =
+          owner === undefined || owner === "NONE"
+            ? []
+            : [relationIdentity(owner.schema, owner.table)];
+        return [...ownerOf(statement), ...named];
+      }
+      case "AlterSequenceRename": {
+        return ownerOf(statement);
+      }
+      case "SequencePositionCopy": {
+        return [...ownerOf(statement.target), ...ownerOf(statement.source)];
+      }
+      default: {
+        return [];
+      }
+    }
+  };
+
+  /**
    * Reads `statement` before it applies; the returned function gives its flow once it applied.
    */
   return (position: number, statement: Statement, state: ReplayState): (() => StatementFlow) => {
@@ -1071,7 +1110,13 @@ export const flowLowering = (statements: readonly Statement[]) => {
     // A lock changes no content inside the transaction (ADR 0048 Decision 3), and sequence
     // positions are not modeled (ADR 0047 Decision 6 (j)).
     if (statement._tag === "SequencePositionCopy") {
-      return () => ({ _tag: "StructureFlow", steps: [], ...location });
+      const touches = touched(statement, state);
+      return () => ({
+        _tag: "StructureFlow",
+        steps: [],
+        ...(touches.length ? { touches } : {}),
+        ...location,
+      });
     }
     if (statement._tag === "LockTable" && generatedLock(statements[position]!)) {
       const costs = tableLock(relationIdentity(statement.schema, statement.name));
@@ -1093,6 +1138,7 @@ export const flowLowering = (statements: readonly Statement[]) => {
       default: {
         const steps = structureSteps(statement, statements[position]!, state);
         const costs = structureCosts(statement, state.structure, state.temporaries);
+        const touches = touched(statement, state);
         return () => {
           const own = steps();
           const found = costs(own);
@@ -1100,6 +1146,7 @@ export const flowLowering = (statements: readonly Statement[]) => {
             _tag: "StructureFlow",
             ...(found.length ? { costs: found } : {}),
             steps: own,
+            ...(!own.length && touches.length ? { touches } : {}),
             ...location,
           };
         };

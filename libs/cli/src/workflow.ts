@@ -8,8 +8,16 @@ import {
   prepareDownDecisions,
   resolveMigrationDecisions,
   SchemaDiffError,
+  tableKey,
 } from "@uncutsql/core";
-import type { DatabaseDiff, DatabaseSchema, Dialect, DiffDiagnostic } from "@uncutsql/core";
+import type {
+  DatabaseDiff,
+  DatabaseSchema,
+  Dialect,
+  DiffDiagnostic,
+  TableIdentity,
+  TypeChangeAnswer,
+} from "@uncutsql/core";
 
 import { schemaDigest } from "./lock.ts";
 import { decisionsLine, unavailableDown } from "./migration-pair.ts";
@@ -126,6 +134,11 @@ export const renderMigrationFile = <Ast, Plan, E extends Error, R>(
   decisions?: unknown,
   /** Splits up and down around a fill point for `Dialect.carryStatements` (ADR 0050). */
   carry?: boolean,
+  /**
+   * Columns answered `migrate` that down converts back plainly, with the ADR 0042 guards, because
+   * up holds the author's conversion (ADR 0050 encoding i (7)).
+   */
+  plain: readonly { readonly column: string; readonly table: TableIdentity }[] = [],
 ) =>
   Effect.gen(function* () {
     const up = yield* renderUp(dialect, comparison, decisions, carry);
@@ -155,9 +168,33 @@ export const renderMigrationFile = <Ast, Plan, E extends Error, R>(
     if (down.dropGuards?.length && !dialect.supportsDropGuards) {
       return unavailable(`Dialect ${dialect.name} cannot guard destructive drops.`);
     }
+    const isPlain = (table: TableIdentity, column: string) =>
+      plain.some((item) => item.column === column && tableKey(item.table) === tableKey(table));
+    const reversed = down.typeChanges && {
+      ...down,
+      typeChanges: down.typeChanges.map((answer): TypeChangeAnswer => {
+        if (!isPlain(answer.table, answer.column)) {
+          return answer;
+        }
+        const { classification, column, table } = answer;
+        return {
+          ...(classification && { classification }),
+          column,
+          ...((classification === "may_fail" || classification === "both") && {
+            failure: { action: "accept_failure" },
+          }),
+          ...((classification === "may_lose" || classification === "both") && { loss: "guard" }),
+          table,
+        };
+      }),
+    };
     const result = yield* Effect.result(
       Effect.gen(function* () {
-        const plan = yield* dialect.lowerMigration(down, comparison.after, comparison.before);
+        const plan = yield* dialect.lowerMigration(
+          reversed ?? down,
+          comparison.after,
+          comparison.before,
+        );
         return yield* dialect.encodeMigration(plan);
       }),
     );
@@ -168,13 +205,21 @@ export const renderMigrationFile = <Ast, Plan, E extends Error, R>(
       return unavailable("The dialect returned empty down SQL.");
     }
     // ADR 0047 Decision 6: only the down of a `migrate` draft is generated with a decisions line.
-    const metadata = up.decisions.some((item) => item.resolution.action === "migrate")
+    const defaults = up.decisions.some((item) => item.resolution.action === "migrate")
+      ? yield* prepareDownDecisions(comparison.before, comparison.after, decisions, typeChange)
+      : undefined;
+    const metadata = defaults
       ? decisionsLine({
-          decisions: yield* prepareDownDecisions(
-            comparison.before,
-            comparison.after,
-            decisions,
-            typeChange,
+          // A plain conversion's entry is the answer its SQL matches.
+          decisions: defaults.map((item) =>
+            "table" in item && "kind" in item && isPlain(item.table, item.column!)
+              ? {
+                  ...item,
+                  resolution: {
+                    action: item.kind === "type_change_loss" ? "guard" : "accept_failure",
+                  },
+                }
+              : item,
           ),
           version: 1,
         })

@@ -486,7 +486,10 @@ const carriedRefusals = (
               keepsValues(step) ||
               typeGuarded.has(tableKey(table.identity)) ||
               typeGuarded.has(columnKey(table, column)) ||
-              answersFor(answers, table, column).some(accepts) ||
+              // Under `migrate` the conversion is the column's fill (ADR 0050 encoding i (7)).
+              answersFor(answers, table, column).some(
+                (answer) => accepts(answer) || isMigrate(answer),
+              ) ||
               // Its own converted content does not count.
               carried(table, column, successorsOf(table, column));
           } else {

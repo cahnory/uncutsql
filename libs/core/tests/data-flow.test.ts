@@ -11,6 +11,7 @@ import {
   structuralKey,
   superficiallyEqual,
   tableKey,
+  tableStatements,
 } from "../src/index.ts";
 import type {
   DatabaseSchema,
@@ -564,6 +565,33 @@ test("a column conversion is keyed by its table and column", () => {
   ] as const) {
     assert.ok(!sameStructuralKey(found!, other));
   }
+});
+
+test("the statements of a table are those with a step or a write on it", () => {
+  const other = { name: "other" };
+  const at = (statement: number, found: StatementFlow): StatementFlow => ({ ...found, statement });
+  const flows = [
+    at(0, structure({ _tag: "ColumnRenamed", from: "age", table: users, to: "old" })),
+    at(1, structure({ _tag: "ColumnAdded", column: "age", content: nothing, table: users })),
+    // A statement without a step, one on another table and a dropped type.
+    at(2, structure()),
+    at(3, structure({ _tag: "ColumnDropped", column: "age", table: other })),
+    at(4, structure({ _tag: "TypeDropped", type: users })),
+    at(5, flow({ target: users, write: "update" })),
+    // A guard writes nothing, and reading the table is not enough.
+    at(6, flow({ target: users, write: "none" })),
+    at(7, flow({ target: other, write: "insert" })),
+    at(8, structure({ _tag: "TableRenamed", from: temporary, to: users })),
+    at(9, structure({ _tag: "Opaque", tables: "every table" })),
+    at(10, structure({ _tag: "Opaque", tables: [other] })),
+    // Listed once.
+    at(11, structure({ _tag: "TableDropped", table: users })),
+    at(11, structure({ _tag: "TableCreated", columns: [], table: users })),
+    // Altered without a step, as its NOT NULL or a sequence it owns.
+    at(12, { _tag: "StructureFlow", statement: 0, steps: [], touches: [users] }),
+    at(13, { _tag: "StructureFlow", statement: 0, steps: [], touches: [other] }),
+  ];
+  assert.deepEqual(tableStatements(flows, users), [0, 1, 5, 8, 9, 11, 12]);
 });
 
 test("only the copy of a rebuild is keyed, by the rebuilt table", () => {

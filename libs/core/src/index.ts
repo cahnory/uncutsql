@@ -31,6 +31,7 @@ export {
   sameStructuralKey,
   structuralKey,
   superficiallyEqual,
+  tableStatements,
   valueReads,
 } from "./data-flow.ts";
 export type {

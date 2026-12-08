@@ -381,10 +381,19 @@ for the answers a merge keeps (same id; a `retarget` only while the failure, or 
   temporary tables, so only its mechanics are tested.
 - A column conversion is no data statement: its key hashes the dialect's `format` of the statement
   alone.
-- Pending a maintainer decision: `keep_carried` on a PostgreSQL conversion never passes
-  `checkCarried`, because a hand-written conversion needs a `migrate` answer, whose layout has no
-  `ALTER COLUMN … TYPE` to replace. Interim: when the regenerated up line answers the column
-  `migrate` (`expandsColumn`), rebase and stale drafts refuse without a question.
+- A conversion with no regenerated step whose column that file's line answers `migrate`
+  (`answersMigrate`) replaces the column's group (encoding i (7)): the statements `tableStatements`
+  finds from flows. It is written in place of the first one after the fill point, else the last; the
+  rest are `removed`. The group's comment lines stay.
+  - Rebase fails without a question when the file's schema diff changes anything else on the table
+    (`otherChange`). Core does not know what a view reads, so any changed view counts.
+  - Kept in up, the regenerated down plans the reverse change without `migrate`
+    (`renderMigrationFile`'s `plain`): the dialect's conversion, with `guard` and `accept_failure` on
+    down's line where the reverse change is not lossless. Rebase fails if that leaves no down. All up
+    files are matched before any down.
+  - A down's own carried conversion then replaces that plain step, and is refused by down's checks
+    unless it is the expected conversion.
+  - `checkDataFlows` counts a conversion of a column answered `migrate` as its fill.
 
 Tests: `tests/rebase.test.ts`, `tests/schemas.test.ts`.
 

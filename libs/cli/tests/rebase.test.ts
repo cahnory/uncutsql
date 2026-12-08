@@ -1734,8 +1734,7 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
       }
       writeFileSync(f.path("uncutsql.rebase.json"), JSON.stringify(document));
       if (dialect === "postgresql" && action === "keep_carried") {
-        // The conversion is carried, then refused: only a migrate answer takes a hand-written one,
-        // and its layout has no conversion to replace.
+        // The conversion is carried, then refused: only a migrate answer takes a hand-written one.
         f.refusesWith(apply, /answer the type change of public\.t\.x migrate/);
         return;
       }
@@ -1773,22 +1772,205 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
   });
 }
 
-test("postgresql: a carried conversion of a column answered migrate is refused", (t) => {
-  const { after, author, before } = structuralCases.postgresql;
-  const f = project(t, "postgresql");
-  f.generate("migrations", [before]);
-  f.fork();
-  // From the target's numeric the column's type change is asked about.
-  f.generate("target", ["CREATE TABLE t (id integer, x numeric);", b]);
-  author(f);
-  f.writeSchema(after, b, e);
-  const apply = regenerate(f, "000002.up.sql");
-  answerRegenerated(f, { action: "migrate" });
-  const refusal =
-    /migrations\/000002\.up\.sql statement \d+: the regenerated migration converts public\.t\.x through expand and contract; rewrite the conversion as a fill\nNothing was written\./;
-  f.refusesWith(apply, refusal);
-  // No overlap question is asked first.
-  f.refusesWith(() => f.rebase("--merge-decisions"), refusal);
+// ADR 0050 encoding i (7): a carried conversion of a column answered `migrate`.
+describe("postgresql: a carried conversion under a migrate answer", () => {
+  const conversion = 'ALTER TABLE "public"."t" ALTER COLUMN "x" TYPE bigint USING x * 2;';
+  const table = (columns: string) => `CREATE TABLE t (${columns});`;
+
+  /**
+   * The branch converts x with its own expression. The target turns x numeric, from which the
+   * change of x is asked about, and the branch is rebased onto `schema`.
+   */
+  const converted = (
+    t: TestContext,
+    {
+      added = [b],
+      rest = "",
+      schema,
+      x = "",
+    }: { added?: readonly string[]; rest?: string; schema?: string; x?: string } = {},
+  ) => {
+    const f = project(t, "postgresql");
+    const of = (type: string) => table(`id integer, x ${type}${x}${rest}`);
+    f.generate("migrations", [of("integer")]);
+    f.fork();
+    f.generate("target", [of("numeric"), ...added]);
+    f.generate("migrations", [of("bigint")]);
+    editCommitted(f, (up) => up.replace(/^ALTER TABLE .*TYPE bigint[^;]*;$/im, conversion));
+    f.writeSchema(schema ?? of("bigint"), ...added, e);
+    const apply = regenerate(f, "000002.up.sql");
+    answerRegenerated(f, { action: "migrate" });
+    return { apply, f };
+  };
+
+  const answerOverlap = (f: ReturnType<typeof project>, action: string) => {
+    const [decision, ...others] = overlaps(f);
+    assert.deepEqual(others, []);
+    assert.match(
+      decision.message,
+      /edits the conversion of public\.t\.x, which the regenerated migration converts too/,
+    );
+    const document = JSON.parse(f.read(".", "uncutsql.rebase.json"));
+    for (const item of document.decisions) {
+      if (item.code === "Overlap") {
+        item.resolution = { action };
+      }
+    }
+    writeFileSync(f.path("uncutsql.rebase.json"), JSON.stringify(document));
+  };
+
+  for (const [name, options] of [
+    ["the last column", {}],
+    ["an unrelated target change", { added: [b, "CREATE TABLE u (k integer);"] }],
+    // The columns after x are re-created with it.
+    ["a column before others", { rest: ", y text, z integer" }],
+    ["a NOT NULL column", { rest: ", y text NOT NULL", x: " NOT NULL" }],
+    ["a default and a constraint", { rest: ", y text, UNIQUE (x)", x: " DEFAULT 1" }],
+    ["an index", { rest: ", y text); CREATE INDEX t_x ON t (x" }],
+    ["a later identity column", { rest: ", n integer GENERATED ALWAYS AS IDENTITY" }],
+    ["a later serial column", { rest: ", n serial" }],
+  ] as const) {
+    test(`keep_carried replaces the group and down converts back, ${name}`, (t) => {
+      const { apply, f } = converted(t, options);
+      answerOverlap(f, "keep_carried");
+      const result = apply();
+      assert.equal(result.status, 0, result.stderr);
+      const up = f.read("migrations", "000003.up.sql");
+      assert.equal(occurrences(up, "USING x * 2"), 1, up);
+      // No statement of the group is left; its comments are.
+      const statements = (sql: string) => sql.replaceAll(/^--.*$/gm, "");
+      assert.doesNotMatch(statements(up), /__uncutsql_old|(RENAME|ADD|DROP) COLUMN/);
+      const down = f.read("migrations", "000003.down.sql");
+      assert.match(down, /ALTER COLUMN "?x"? [^;]*TYPE numeric/i);
+      assert.doesNotMatch(statements(down), /__uncutsql_old|(RENAME|ADD|DROP) COLUMN/);
+      assert.doesNotMatch(down, /"migrate"/);
+      verified(f);
+    });
+  }
+
+  test("keep_regenerated drops the carried conversion, which leaves the fill to write", (t) => {
+    const { apply, f } = converted(t);
+    answerOverlap(f, "keep_regenerated");
+    f.refusesWith(
+      apply,
+      /drops public\.t\.x \(answered migrate\), but no surviving column's content reads it/,
+      /Nothing was written/,
+    );
+  });
+
+  for (const [name, schema, changed] of [
+    ["an added column", table("id integer, x bigint, n integer"), "public\\.t\\.n"],
+    ["another retyped column", table("id bigint, x bigint"), "public\\.t\\.id"],
+    ["a new NOT NULL", table("id integer, x bigint NOT NULL"), "public\\.t\\.x"],
+  ] as const) {
+    test(`another change of the table is refused: ${name}`, (t) => {
+      const { apply, f } = converted(t, { schema });
+      // Other columns' own questions are answered first.
+      const document = JSON.parse(f.read(".", "uncutsql.rebase.json"));
+      for (const item of document.migration.decisions) {
+        item.resolution = { action: "migrate" };
+      }
+      writeFileSync(f.path("uncutsql.rebase.json"), JSON.stringify(document));
+      f.refusesWith(
+        apply,
+        new RegExp(
+          `migrations/000002\\.up\\.sql statement \\d+: the regenerated migration's statements for the conversion of public\\.t\\.x also change ${changed}; rewrite the conversion as a fill\\nNothing was written\\.`,
+        ),
+      );
+    });
+  }
+
+  /** Replaces the expand and contract of a `migrate` draft file with the author's conversion. */
+  const convertDraft = (f: ReturnType<typeof project>, name: string, statement: string) => {
+    const draft = f.read("migrations", name);
+    const edited = draft
+      .replace(/^ALTER TABLE [^;]*(RENAME COLUMN|ADD COLUMN|DROP COLUMN)[^;]*;\n/gm, "")
+      .replace(/COMMIT;|$/, (end) => `${statement}\n${end}`);
+    writeFileSync(f.path("migrations", name), edited);
+  };
+
+  /** Drafts the change of x to bigint, answered `migrate`, with the other tables `schema`. */
+  const migrateDraft = (f: ReturnType<typeof project>, ...schema: string[]) => {
+    f.writeSchema(table("id integer, x bigint"), ...schema);
+    const generate = ["generate", "schema.sql", "migrations"];
+    assert.equal(f.run(...generate, "--write-decisions=review.json").status, 0);
+    const review = JSON.parse(f.read(".", "review.json"));
+    review.decisions[0].resolution = { action: "migrate" };
+    writeFileSync(f.path("review.json"), JSON.stringify(review));
+    const drafted = f.run(...generate, "--draft", "--decisions", "review.json");
+    assert.equal(drafted.status, 0, drafted.stderr);
+  };
+
+  for (const down of ["keep_carried", "keep_regenerated"] as const) {
+    test(`a finalized conversion of down is matched to the plain one, ${down}`, (t) => {
+      const f = project(t, "postgresql");
+      // bigint may not fit back into double precision, so down is answered `migrate` too.
+      const before = table("id integer, x double precision");
+      f.generate("migrations", [before]);
+      f.fork();
+      f.generate("target", [before, b]);
+      migrateDraft(f);
+      convertDraft(f, "draft.up.sql", conversion);
+      convertDraft(
+        f,
+        "draft.down.sql",
+        'ALTER TABLE "public"."t" ALTER COLUMN "x" TYPE double precision USING x / 2;',
+      );
+      const finalized = f.run("finalize", "migrations");
+      assert.equal(finalized.status, 0, finalized.stderr);
+      f.writeSchema(table("id integer, x bigint"), b, e);
+      const apply = regenerate(f, "000002.up.sql");
+      answerRegenerated(f, { action: "migrate" });
+      const asked = overlaps(f);
+      assert.equal(asked.length, 2);
+      const document = JSON.parse(f.read(".", "uncutsql.rebase.json"));
+      for (const item of document.decisions) {
+        if (item.code === "Overlap") {
+          item.resolution = { action: item.id.includes("/down/") ? down : "keep_carried" };
+        }
+      }
+      writeFileSync(f.path("uncutsql.rebase.json"), JSON.stringify(document));
+      if (down === "keep_carried") {
+        // Down's line no longer answers x `migrate`, so its usual checks refuse the expression.
+        f.refusesWith(apply, /000003\.down\.sql: statement \d+ changes public\.t\.x/);
+        return;
+      }
+      const result = apply();
+      assert.equal(result.status, 0, result.stderr);
+      // The plain conversion is guarded, and down's line says so.
+      const written = f.read("migrations", "000003.down.sql");
+      assert.doesNotMatch(written, /USING x \/ 2|"migrate"/);
+      assert.match(written, /__uncutsql_drop_guard/);
+      assert.match(written, /"action":"guard"/);
+      verified(f);
+    });
+  }
+
+  test("a stale draft refuses finalize with the overlap question", (t) => {
+    const f = project(t, "postgresql");
+    const before = table("id integer, x numeric");
+    const log = "CREATE TABLE log (id integer);";
+    const after = table("id integer, x bigint");
+    f.generate("migrations", [before, log]);
+    f.fork();
+    f.generate("target", [before, log, b]);
+    migrateDraft(f, log);
+    // The author converts in place of the expand and contract, and writes a data statement.
+    convertDraft(f, "draft.up.sql", conversion);
+    const draft = f.read("migrations", "draft.up.sql");
+    writeFileSync(
+      f.path("migrations", "draft.up.sql"),
+      draft.replace("-- Fill: write the data step here.", "INSERT INTO log (id) VALUES (1);"),
+    );
+    for (const name of ["000002.up.sql", "000002.down.sql", "uncutsql.lock.json"]) {
+      cpSync(f.path("target", name), f.path("migrations", name));
+    }
+    f.writeSchema(after, log, b);
+    f.refusesWith(
+      () => f.run("finalize", "migrations"),
+      /draft\.up\.sql: stale draft: .*\ncarried statement \d+ of draft\.up\.sql edits the conversion of public\.t\.x, which the regenerated migration converts too/,
+    );
+  });
 });
 
 test("sqlite: two carried statements cannot both replace one step", (t) => {

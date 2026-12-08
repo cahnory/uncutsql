@@ -14,6 +14,7 @@ import {
 } from "@uncutsql/core";
 import type {
   CarriedSource,
+  DatabaseDiff,
   DatabaseSchema,
   DataChecks,
   DataFlow,
@@ -26,6 +27,8 @@ import type {
   StatementFlow,
   StatementRecord,
   StructuralKey,
+  TableAlteration,
+  TableIdentity,
 } from "@uncutsql/core";
 
 import { parseDocuments, replayDocuments } from "./chain.ts";
@@ -89,7 +92,10 @@ export const carriedOrder = (sides: readonly CarriedSide[], file: StatementFile)
 export interface Placement {
   /** The regenerated statement that a structural carried statement replaces. */
   readonly inPlace: ReadonlyMap<string, number>;
-  /** The regenerated statements that a kept fill statement overlaps, which are removed. */
+  /**
+   * The regenerated statements that are removed for a kept statement: those a fill statement
+   * overlaps, or the rest of the `migrate` group that a conversion replaces.
+   */
   readonly overlapped: ReadonlyMap<string, readonly number[]>;
 }
 
@@ -190,15 +196,15 @@ export const describeStep = (key: StructuralKey) =>
     ? { name: `the rebuild copy of ${tableLabel(key.table)}`, verb: "rebuilds" }
     : { name: `the conversion of ${tableLabel(key.table)}.${key.column}`, verb: "converts" };
 
+export type ConversionKey = StructuralKey & { readonly kind: "convert" };
+
 /**
- * Whether the regenerated up file `up` answers the type change of the converted column `migrate`,
- * so it holds no conversion to replace. Up names the column as before the migration and down's
- * statements may too, so both names of a renamed one match.
+ * Whether a regenerated file's decisions line, `json`, answers the type change of the converted
+ * column `migrate`, so it holds no conversion to replace. Up names the column as before the
+ * migration and down's statements may too, so both names of a renamed one match.
  */
-export const expandsColumn = (up: string, key: StructuralKey & { readonly kind: "convert" }) => {
-  const answers = lineEntries(upDecisionsJson(up)).flatMap((answer) =>
-    "table" in answer ? [answer] : [],
-  );
+export const answersMigrate = (json: string | undefined, key: ConversionKey) => {
+  const answers = lineEntries(json).flatMap((answer) => ("table" in answer ? [answer] : []));
   const renamed = (table: string, column?: string) =>
     answers.find(
       (answer) =>
@@ -224,8 +230,155 @@ export const expandsColumn = (up: string, key: StructuralKey & { readonly kind: 
   });
 };
 
+/** The column or object that an alteration of the table `name` changes, besides `column`'s type. */
+const alteredBesides = (item: TableAlteration, name: string, column: string) => {
+  switch (item._tag) {
+    case "ColumnAdded":
+    case "ColumnRemoved": {
+      return `${name}.${item.column.name}`;
+    }
+    case "ColumnChanged":
+    case "ColumnRenamed": {
+      const typeOnly =
+        item._tag === "ColumnChanged" &&
+        item.after.name === column &&
+        item.fields.every((field) => field === "dataType");
+      return typeOnly ? undefined : `${name}.${item.after.name}`;
+    }
+    case "IndexAdded":
+    case "IndexRemoved": {
+      return item.index.name;
+    }
+    case "IndexChanged": {
+      return item.after.name;
+    }
+    case "TableConstraintsChanged": {
+      return `a constraint of ${name}`;
+    }
+    default: {
+      return name;
+    }
+  }
+};
+
+/**
+ * What `diff` changes on the table of the conversion `key` besides the column's type (ADR 0050
+ * encoding i (7)), as messages name it. Core does not know what a view reads, so any view counts.
+ */
+export const otherChange = ({ changes }: DatabaseDiff, { column, table }: ConversionKey) => {
+  const name = tableLabel(table);
+  const on = (other: TableIdentity | undefined) =>
+    other !== undefined && tableLabel(other) === name;
+  for (const change of changes) {
+    switch (change._tag) {
+      case "TableAdded":
+      case "TableRemoved": {
+        if (on(change.table)) {
+          return name;
+        }
+        break;
+      }
+      case "TableChanged":
+      case "TableRenamed": {
+        if (on(change.before.identity) || on(change.after.identity)) {
+          const found = change.changes
+            .map((item) => alteredBesides(item, name, column))
+            .find((item) => item !== undefined);
+          if (found !== undefined || change._tag === "TableRenamed") {
+            return found ?? name;
+          }
+        }
+        break;
+      }
+      case "ViewAdded":
+      case "ViewRemoved": {
+        return tableLabel(change.view.identity);
+      }
+      case "ViewChanged": {
+        return tableLabel(change.after.identity);
+      }
+      case "TriggerAdded":
+      case "TriggerRemoved": {
+        if (on(change.trigger.target)) {
+          return change.trigger.name;
+        }
+        break;
+      }
+      case "TriggerChanged": {
+        if (on(change.after.target)) {
+          return change.after.name;
+        }
+        break;
+      }
+      case "SequenceAdded":
+      case "SequenceRemoved": {
+        if (on(change.sequence.owner?.table)) {
+          return tableLabel(change.sequence.identity);
+        }
+        break;
+      }
+      case "SequenceChanged":
+      case "SequenceRenamed": {
+        if (on(change.before.owner?.table) || on(change.after.owner?.table)) {
+          return tableLabel(change.after.identity);
+        }
+        break;
+      }
+      case "CommentChanged": {
+        const { target } = change;
+        if (target.kind === "trigger" && on(target.target)) {
+          return target.name;
+        }
+        if ("table" in target && on(target.table)) {
+          return target.kind === "column" ? `${name}.${target.column}` : name;
+        }
+        if (target.kind === "table" && on(target.identity)) {
+          return name;
+        }
+        break;
+      }
+    }
+  }
+  return undefined;
+};
+
 // The placeholder line of ADR 0050 encoding a.
 const fillPoint = "-- Fill: write the data step here.";
+
+/** Whether `sql` holds a statement at `index`; a failed removal of it says so. */
+const withoutStatement = <Ast, Plan, E extends Error, R>(
+  dialect: Dialect<Ast, Plan, E, R>,
+  sql: string,
+  statement: number,
+) =>
+  Effect.gen(function* () {
+    const shorter = yield* Effect.result(
+      dialect.editStatements!(sql, [{ action: "skip", statement }]),
+    );
+    if (Result.isSuccess(shorter)) {
+      return shorter.success;
+    }
+    const error: Error = shorter.failure;
+    if (error instanceof StatementEditError && error.reason === "OutOfRange") {
+      return undefined;
+    }
+    return yield* Effect.fail(shorter.failure);
+  });
+
+/** How many statements of the regenerated file `sql` come before its fill point. */
+export const statementsBeforeFill = <Ast, Plan, E extends Error, R>(
+  dialect: Dialect<Ast, Plan, E, R>,
+  sql: string,
+) =>
+  Effect.gen(function* () {
+    const lines = sql.split("\n");
+    const before = lines.slice(0, lines.indexOf(fillPoint)).join("\n");
+    let count = 0;
+    while ((yield* withoutStatement(dialect, before, count)) !== undefined) {
+      count++;
+    }
+    return count;
+  });
 
 /** The dialect's encoding of the statement at `index` of `source`, which its key hashes. */
 export const statementPrint = <Ast, Plan, E extends Error, R>(
@@ -332,18 +485,11 @@ export const statementAt = <Ast, Plan, E extends Error, R>(
     // Removes the statement at `statement` until the file holds none there.
     let sql = file.sql;
     for (;;) {
-      const shorter = yield* Effect.result(
-        dialect.editStatements(sql, [{ action: "skip", statement }]),
-      );
-      if (Result.isSuccess(shorter)) {
-        sql = shorter.success;
-        continue;
-      }
-      const error: Error = shorter.failure;
-      if (error instanceof StatementEditError && error.reason === "OutOfRange") {
+      const shorter = yield* withoutStatement(dialect, sql, statement);
+      if (shorter === undefined) {
         break;
       }
-      return yield* Effect.fail(shorter.failure);
+      sql = shorter;
     }
     const { parts } = yield* parseDocuments(dialect, [...parent, { path: file.path, sql }], true);
     const schema = yield* replayDocuments(dialect, parts, externals);

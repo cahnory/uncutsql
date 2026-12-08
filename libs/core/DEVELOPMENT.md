@@ -331,6 +331,7 @@ Decided by [ADR 0032](../../docs/adr/0032-postgresql-adopt.md) Decision 1.
 
 - `DatabaseMigration.carry` asks the dialect for its expand, fill and contract layout even without a `migrate` subject. The caller sets it; `planDownMigration` copies it.
 - `structuralKey(flows, statement)` keys, from one file's flows, a column conversion (`ColumnConverted`) or a rebuild copy (an `insert` into a table created earlier and renamed to a table dropped in between); `sameStructuralKey` matches keys (encoding i).
+- `tableStatements(flows, table)` lists the statements of one file with a structure step or a write on `table`, or naming it in `StructureFlow.touches`: a dialect lists there the tables that a statement without a step alters, owners of its sequences included (PostgreSQL does; encoding i (7)).
 - `retypedColumns(original, current)` takes a data statement and the schema before it (`StatementAt`) in two places, and returns a `TypeChange` per column it reads or writes in both whose `dataType` differs, as the schema diff compares it (encoding e).
 - `Dialect.carryStatements?(up, carried, inPlace?)` first replaces each `InPlaceCarry.replaces` statement of `up` with the carried one (`StatementEditing.intoTargetOf` aligns a temporary target name; a repeated `replaces` is `DuplicateEdit`), then replaces the fill placeholder line of `up` with the original text of the `CarriedSource` statements, first token through terminator. `statementCarrier(editing, fillPoint)` implements it over the same `StatementEditing` as `statementEditor`; a bad index is `StatementEditError` `OutOfRange`.
 
@@ -666,7 +667,8 @@ and 7) checks one file and returns `refusals` (`DiffDiagnostic`, in statement or
   authored `ColumnConverted` not answered `migrate`, it is refused.
 - Carried: removed data, `migrate` columns and unanswered lossy conversions must be read by an
   assignment before the destructive step and still be on the value side of a surviving column or
-  added row. A converted column does not carry itself.
+  added row. A converted column does not carry itself, except that a `ColumnConverted` of a column
+  answered `migrate` on that file's line is its fill (ADR 0050 encoding i (7)).
 - Row loss: a risk on an authored insert from a source whose rows are not `Total`.
 - Update multiplicity: a risk on an authored update with `MayMultiply` rows.
 - Harmless writes are the columns a data flow writes that need no answer, read on the `composeFlows`

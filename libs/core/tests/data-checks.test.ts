@@ -323,6 +323,19 @@ test("only a conversion that can change values is destructive", () => {
   assert.deepEqual(codes([data([column("full")]), converted(cast)], [], changed), []);
 });
 
+test("a conversion of a column answered migrate is its fill", () => {
+  const changed = { after: intFull, typeChange };
+  assert.deepEqual(codes([converted(cast)], [migrate], changed), []);
+  // The answer of another column does not count.
+  assert.deepEqual(codes([converted(cast)], [answer({ action: "migrate" }, "id")], changed), [
+    "UncarriedConversion",
+  ]);
+  // Dropping the column is still destructive.
+  assert.deepEqual(codes([structure(drop("full"))], [migrate], { after: keeping("first", "id") }), [
+    "UncarriedColumn",
+  ]);
+});
+
 test("steps on objects the file created are not checked", () => {
   assert.deepEqual(codes([add("scratch"), structure(drop("scratch"))], [], { after: schema }), []);
 });

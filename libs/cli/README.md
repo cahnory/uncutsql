@@ -746,9 +746,13 @@ PostgreSQL `ALTER COLUMN … TYPE … USING`), or that writes what a generated s
 
 An edited step is only ever used in the place of the same generated step: when the new migration no
 longer rebuilds the table or converts the column, rebase stops and names the statement.
-`keep_carried` on a PostgreSQL conversion is currently always refused by finalize's checks. When the
-new migration answers that column's type change `migrate`, rebase stops without asking: it converts
-the column through expand and contract, so rewrite the conversion as a fill.
+A PostgreSQL conversion of your own passes finalize's checks only when the column's type change is
+answered `migrate`. `keep_carried` then uses your conversion instead of the generated expand, fill
+and contract of that column, and the down file converts it back directly, with guards that abort when
+a value cannot convert or would lose information. A conversion you wrote in the down file is refused
+unless it is that same conversion: answer `keep_regenerated` for it. Rebase stops without asking when
+the new migration also changes something else on that table, or any view: rewrite the conversion as a
+fill.
 
 A carried data statement that finalize would judge differently than over its original schema (other
 refusals or questions), or that no longer applies, gets an `Analysis` decision. Its message lists

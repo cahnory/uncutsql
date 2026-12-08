@@ -214,6 +214,11 @@ export type StructureStep =
 export interface StructureFlow extends FlowBase {
   readonly _tag: "StructureFlow";
   readonly steps: readonly StructureStep[];
+  /**
+   * The tables a statement without a content step alters, those that own a sequence it alters
+   * included (ADR 0050 encoding i (7)).
+   */
+  readonly touches?: readonly TableIdentity[];
 }
 
 export type StatementFlow = DataFlow | StructureFlow;
@@ -938,6 +943,45 @@ export const sameStructuralKey = (a: StructuralKey, b: StructuralKey): boolean =
   a.kind === b.kind &&
   sameTable(a.table, b.table) &&
   (a.kind === "convert" ? a.column : undefined) === (b.kind === "convert" ? b.column : undefined);
+
+const stepTouches = (step: StructureStep, table: TableIdentity): boolean => {
+  switch (step._tag) {
+    case "TableRenamed": {
+      return sameTable(step.from, table) || sameTable(step.to, table);
+    }
+    case "TypeDropped": {
+      return false;
+    }
+    case "Opaque": {
+      return step.tables === "every table" || step.tables.some((item) => sameTable(item, table));
+    }
+    default: {
+      return sameTable(step.table, table);
+    }
+  }
+};
+
+/**
+ * The statements, among the flows of one file, that hold a structure step or a write on `table`, or
+ * alter it or a sequence it owns without a step (ADR 0050 encoding i (7)).
+ */
+export const tableStatements = (
+  flows: readonly StatementFlow[],
+  table: TableIdentity,
+): readonly number[] => [
+  ...new Set(
+    flows.flatMap((flow) =>
+      (
+        flow._tag === "StructureFlow"
+          ? flow.steps.some((step) => stepTouches(step, table)) ||
+            flow.touches?.some((item) => sameTable(item, table))
+          : flow.write !== "none" && flow.target !== undefined && sameTable(flow.target, table)
+      )
+        ? [flow.statement]
+        : [],
+    ),
+  ),
+];
 
 /** A finding about a statement, in the diagnostics channel (ADR 0048 Decision 3). */
 export const flowDiagnostic = (

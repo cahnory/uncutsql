@@ -131,13 +131,15 @@ export const regenerateDraft = <Ast, Plan, E extends Error, R, E2, R2>(
       position,
       externals,
       sides,
-      Effect.succeed({
-        after: { ...schemas.after, ...(externals && { externals }) },
-        before: schemas.before,
-        chain: files,
-        down: reversible ? { path: pair.downPath, sql: rendered.down } : undefined,
-        up: { path: pair.upPath, sql: rendered.up },
-      }),
+      // No question is answered here, so no down converts a column back plainly.
+      () =>
+        Effect.succeed({
+          after: { ...schemas.after, ...(externals && { externals }) },
+          before: schemas.before,
+          chain: files,
+          down: reversible ? { path: pair.downPath, sql: rendered.down } : undefined,
+          up: { path: pair.upPath, sql: rendered.up },
+        }),
       // There is no decision document: every question stays pending.
       (question) => Effect.succeed(question.resolution),
       true,

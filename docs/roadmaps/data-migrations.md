@@ -382,7 +382,7 @@ Fit guard writing awaits the maintainer (what a guard after the write can detect
 ### DMG-19 — Rebase of data migrations
 
 - [x] Classification-based rebase, the overlap question, the analysis and overlap passes, and the new decision kinds in `uncutsql.rebase.json` ([ADR 0050](../adr/0050-rebase-of-data-migrations.md)).
-      Done: overlap pass (DMG-19-12), retyped-column rule and its analysis with the Decision 7 acceptance test (DMG-19-13-a, DMG-19-13-b); `keep_carried` on a PostgreSQL conversion under a `migrate` answer: decided 2026-12-08 (maintainer), finalize and down treatment recorded (DMG-19-18), implementation pending (DMG-19-19).
+      Done: overlap pass (DMG-19-12), retyped-column rule and its analysis with the Decision 7 acceptance test (DMG-19-13-a, DMG-19-13-b); `keep_carried` on a PostgreSQL conversion under a `migrate` answer: decided 2026-12-08 (maintainer), finalize and down treatment recorded (DMG-19-18), done (DMG-19-19).
 - [x] `regenerate` carries authored flows; stale drafts use the same mechanism. Amend [ADR 0037 Decision 5](../adr/0037-rebase.md#decision-5--regenerate).
       Done: core `carry`/`carryStatements` with SQLite and PostgreSQL implementations (DMG-19-2, DMG-19-3); regenerate (DMG-19-4) and stale drafts (DMG-19-9) carry authored statements.
 - [x] Remove the disjoint-tables path and its documented limitation.
