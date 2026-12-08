@@ -128,8 +128,8 @@ back; rows are never skipped or replaced to make it succeed.
 
 - Removing a table or column, or reading it as a rename, needs your
   [explicit decision](../cli/README.md#review-removals-and-renames). Renames are never
-  guessed, and custom data transformations are not supported: write a separate data migration
-  for those.
+  guessed. To transform data, answer `migrate` or edit a
+  [draft](../cli/README.md#drafts-and-data-migrations).
 - Turning an existing column into a generated column is refused, because its stored values
   would be lost.
 - Declared type changes that may lose information or fail conversion require explicit decisions

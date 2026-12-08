@@ -376,7 +376,10 @@ uncutsql generate --draft    # writes draft.up.sql and draft.down.sql in the mig
 uncutsql finalize            # checks them and publishes the next numbered migration
 ```
 
-Three limits apply to data migrations today:
+When another migration lands first, see [Stale drafts](#stale-drafts) for a draft and
+[Rebase migrations](#rebase-migrations) for published ones.
+
+Two limits apply to data migrations today:
 
 - **Your writes are only partly checked to fit their columns.** On PostgreSQL and SQLite, `finalize`
   refuses a value that can never fit, such as an over-long PostgreSQL string, and on SQLite a literal
@@ -475,7 +478,8 @@ It reads your schema files only to regenerate a [stale draft](#stale-drafts). It
   there but not where it ends;
 - the down file returns to the previous schema, unless it is the
   `-- uncutsql-down unavailable: <reason>` line;
-- neither file [loses data unnoticed](#data-that-a-file-destroys);
+- neither file [loses data unnoticed](#data-that-a-file-destroys), or writes a value that
+  [`finalize` refuses to store](#drafts-and-data-migrations);
 - every [question](#questions-about-data-statements) is answered.
 
 It then renames the pair to the next number (the latest migration plus one), records your answers
@@ -498,7 +502,7 @@ Cost preview of 000002.up.sql:
 It lists table rewrites, rows possibly written, validation scans, index builds, locks held until
 commit and triggers that fire, with the number of the statement in the file. It gives shapes, not
 numbers: UncutSQL has no statistics about your data. It is information and never fails a command.
-Nothing is printed when there is no item, and the experimental dialects print none.
+Nothing is printed when there is no item, and MySQL, MariaDB and DuckDB print none.
 
 ### Data that a file destroys
 

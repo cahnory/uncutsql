@@ -62,7 +62,7 @@ Terms:
 | DMG-17 | Core / CLI                 | DMG-14                 | Cost preview                                      | Medium          | ✅ Done        |
 | DMG-18 | Core / SQLite / PostgreSQL | DMG-13                 | Trigger and foreign-key side writes               | Medium          | ✅ Done        |
 | DMG-19 | CLI / Core                 | DMG-15, DMG-16, DMG-18 | Rebase of data migrations                         | High            | ✅ Done        |
-| DMG-20 | All                        | DMG-12, DMG-17, DMG-19 | Phase C documentation and release                 | Low             | ⬜ To do       |
+| DMG-20 | All                        | DMG-12, DMG-17, DMG-19 | Phase C documentation and release                 | Low             | 🟡 In progress |
 
 ```mermaid
 flowchart TD
@@ -100,7 +100,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class M1,M2,M3,M4,M5,M6,M7,M8,M9,M10,M11,M12,M13,M14,M15,M17,M18,M19 done
-    class M16 active
+    class M16,M20 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -398,9 +398,11 @@ Fit guard writing awaits the maintainer (what a guard after the write can detect
 
 ### DMG-20 — Phase C documentation and release
 
-- [ ] `libs/cli/README.md`: fit guards, the cost preview, rebase of data migrations; remove the phase A and B limitations.
-- [ ] Changesets.
+- [x] `libs/cli/README.md`: fit guards, the cost preview, rebase of data migrations; remove the phase A and B limitations.
+- [x] Changesets.
 - [ ] Close the project: every milestone status in this roadmap is done.
+
+"Close the project" waits for the maintainer's decision on the PostgreSQL carried conversion under `migrate` (DMG-19-17).
 
 **Acceptance:** `pnpm verify` passes, the changesets are in the branch, and no README still states a limitation this phase removed.
 
