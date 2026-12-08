@@ -61,7 +61,7 @@ Terms:
 | DMG-16 | Core / SQLite / PostgreSQL | DMG-14                 | Value domains and fit guards                      | High            | 🟡 In progress |
 | DMG-17 | Core / CLI                 | DMG-14                 | Cost preview                                      | Medium          | ✅ Done        |
 | DMG-18 | Core / SQLite / PostgreSQL | DMG-13                 | Trigger and foreign-key side writes               | Medium          | ✅ Done        |
-| DMG-19 | CLI / Core                 | DMG-15, DMG-16, DMG-18 | Rebase of data migrations                         | High            | 🟡 In progress |
+| DMG-19 | CLI / Core                 | DMG-15, DMG-16, DMG-18 | Rebase of data migrations                         | High            | ✅ Done        |
 | DMG-20 | All                        | DMG-12, DMG-17, DMG-19 | Phase C documentation and release                 | Low             | ⬜ To do       |
 
 ```mermaid
@@ -99,8 +99,8 @@ flowchart TD
     M19 --> M20
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class M1,M2,M3,M4,M5,M6,M7,M8,M9,M10,M11,M12,M13,M14,M15,M17,M18 done
-    class M16,M19 active
+    class M1,M2,M3,M4,M5,M6,M7,M8,M9,M10,M11,M12,M13,M14,M15,M17,M18,M19 done
+    class M16 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -387,7 +387,8 @@ Fit guard writing awaits the maintainer (what a guard after the write can detect
       Done: overlap pass (DMG-19-12), retyped-column rule (DMG-19-13-a) and its analysis with the Decision 7 acceptance test (DMG-19-13-b). `keep_carried` on a PostgreSQL conversion awaits a maintainer decision ([interim](../../libs/cli/DEVELOPMENT.md)).
 - [x] `regenerate` carries authored flows; stale drafts use the same mechanism. Amend [ADR 0037 Decision 5](../adr/0037-rebase.md#decision-5--regenerate).
       Core `carry` and `carryStatements` and the SQLite and PostgreSQL implementations are done (DMG-19-2, DMG-19-3); regenerate carries authored statements (DMG-19-4); stale drafts carry them too (DMG-19-9).
-- [ ] Remove the disjoint-tables path and its documented limitation.
+- [x] Remove the disjoint-tables path and its documented limitation.
+      Kept migrations go through the concurrent and analysis passes, and stale drafts with data statements (generated ones included) are always regenerated (DMG-19-14).
 
 **Decisions:** carried statements and forced expand/contract split, maintainer, 2026-12-08 (ADR 0050 Decisions 1 and 5, ADR 0045 Decision 1); hook shape, regenerate carrying, decision ids, analysis and concurrent outcomes, planner, 2026-12-08 (ADR 0050); rebase passes and stale drafts, planner, 2026-12-08 (ADR 0050 encodings g, h). Structural carried statements (`keep_carried` in place), maintainer, 2026-12-08 (ADR 0050 Decision 1); structural key, in-place carry, pass order, kept migrations and stale drafts without the disjoint-tables path, planner, 2026-12-08 (ADR 0050 encoding i).
 

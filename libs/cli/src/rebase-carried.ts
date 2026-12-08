@@ -1,5 +1,6 @@
-// What `regenerate` carries, and the analysis of its statements (ADR 0050 Decision 3): the findings
-// of each carried data statement over its original parent and in the regenerated pair.
+// The authored statements of a branch migration, and their analysis (ADR 0050 Decision 3): the
+// findings of each over its original parent and in the rebased pair, which is the pair `regenerate`
+// writes or a kept migration.
 import { Effect, Result } from "effect";
 
 import {
@@ -37,6 +38,8 @@ import { lineEntries, lineJson, parseDown, upDecisionsJson } from "./migration-p
 /** `key` identifies the finding; `text` is how messages name it. */
 interface Finding {
   readonly key: string;
+  /** A finalize question, which only a recorded answer settles. */
+  readonly question?: true;
   readonly text: string;
 }
 
@@ -58,7 +61,7 @@ export interface CarriedStatement {
   readonly structural: StructuralKey | undefined;
 }
 
-/** The authored statements of one file of a replaced branch migration. */
+/** The authored statements of one file of a branch migration. */
 export interface CarriedSide {
   /** The finalize answers recorded for them. */
   readonly answers: readonly (StatementRecord & { readonly file: StatementFile })[];
@@ -259,13 +262,14 @@ const findingsOf = (
     ...checks.refusals
       .filter((refusal) => refusal.statement === statement)
       .map((refusal) => diagnosticFinding(refusal)),
-    ...(question === undefined ? [] : [{ key: question, text: question }]),
+    ...(question === undefined ? [] : [{ key: question, question: true as const, text: question }]),
   ];
 };
 
 /**
  * The data statements of a pair replayed over `chain`, from `before` to `after`, with the findings
- * of `checkDataFlows` and the finalize questions for each.
+ * of `checkDataFlows` and the finalize questions for each; `refusals` are all of `checkDataFlows`,
+ * those about no statement included.
  */
 export const pairFindings = <Ast, Plan, E extends Error, R>(
   dialect: Dialect<Ast, Plan, E, R>,
@@ -304,7 +308,10 @@ export const pairFindings = <Ast, Plan, E extends Error, R>(
           use: use.use,
         }));
     };
-    return { down: of("down"), flows, up: of("up") };
+    const refusals = checked.flatMap(({ file, found }) =>
+      found.refusals.map((refusal) => ({ ...refusal, file })),
+    );
+    return { down: of("down"), flows, refusals, up: of("up") };
   });
 
 /**
@@ -363,32 +370,38 @@ const retypedFindings = <Ast, Plan, E extends Error, R>(
 export const recordedStatements = (json: string | undefined): readonly StatementRecord[] =>
   (lineJson(json ?? "") as { statements?: StatementRecord[] } | undefined)?.statements ?? [];
 
-/** A carried data statement in the regenerated pair. */
+/** A carried data statement in the rebased pair. */
 type Analyzed =
   /** It replays there: `print` is the statement's, as that pair holds it. */
   | { readonly findings: readonly Finding[]; readonly print: string }
   /** It does not replay: `diagnostics` say why. */
   | { readonly diagnostics: readonly DiffDiagnostic[]; readonly findings: readonly Finding[] };
 
-/** The regenerated pair, its fill points still empty, and what it is checked against. */
-export interface Regenerated {
+/**
+ * The pair the statements are analyzed in, and what it is checked against: the regenerated one, its
+ * fill points still empty, or with `kept` a branch migration that holds them in place.
+ */
+export interface Rebased {
   readonly after: DatabaseSchema;
   readonly before: DatabaseSchema;
   readonly chain: readonly ReplayFile[];
   /** Absent for the unavailable record, which holds no statement. */
   readonly down: ReplayFile | undefined;
+  readonly kept?: true;
   readonly up: ReplayFile;
 }
 
 /**
- * Each carried data statement of `sides` in the regenerated pair, by `statementId`. Undefined when
- * the pair does not replay even without them: writing it reports why.
+ * Each carried data statement of `sides` but the `skipped` ones in the rebased pair, by
+ * `statementId`. Undefined when the up file does not replay even without them: writing it reports
+ * why. So does a regenerated down; a kept one that does not is the finding of its statements.
  */
 export const analyzeCarried = <Ast, Plan, E extends Error, R>(
   dialect: Dialect<Ast, Plan, E, R>,
   sides: readonly CarriedSide[],
-  { after, before, chain, down, up }: Regenerated,
+  { after, before, chain, down, kept, up }: Rebased,
   placement: Placement,
+  skipped: ReadonlySet<string>,
 ) =>
   Effect.gen(function* () {
     const externals = dialect.supportsExternals ? after.externals : undefined;
@@ -397,22 +410,51 @@ export const analyzeCarried = <Ast, Plan, E extends Error, R>(
     /** One file's carried statements, each tried alone, and the file holding those that replay. */
     const fill = (file: StatementFile, target: ReplayFile, parent: readonly ReplayFile[]) =>
       Effect.gen(function* () {
+        // A structural statement is regenerated only in place of its step.
+        const placed = (id: string, structural: StructuralKey | undefined) =>
+          kept === true || !structural || placement.inPlace.has(id);
+        /** The kept file without the data statements that are not `included`. */
+        const keeping = (included: (id: string) => boolean) => {
+          const side = sides.find((item) => item.file === file);
+          const removed = (side?.statements ?? []).flatMap(({ data, index, key }) => {
+            const id = statementId(side!, key);
+            return data && (skipped.has(id) || !included(id))
+              ? [{ action: "skip" as const, statement: index }]
+              : [];
+          });
+          return removed.length
+            ? dialect.editStatements!(side!.source, removed)
+            : Effect.succeed(side?.source ?? target.sql);
+        };
         const carry = (included: (id: string) => boolean) =>
           Effect.map(
-            carryInto(
-              dialect,
-              target.sql,
-              // A structural statement is carried only in place of its step.
-              carriedFile(
-                sides,
-                file,
-                placement,
-                (id, { data, structural }) =>
-                  (!structural || placement.inPlace.has(id)) && (!data || included(id)),
-              ),
-            ),
+            kept
+              ? keeping(included)
+              : carryInto(
+                  dialect,
+                  target.sql,
+                  carriedFile(
+                    sides,
+                    file,
+                    placement,
+                    (id, { data, structural }) => placed(id, structural) && (!data || included(id)),
+                  ),
+                ),
             (sql) => ({ path: target.path, sql }),
           );
+        /** The data statements of the file that are analyzed, in order. */
+        const analyzable = carriedOrder(sides, file).flatMap((side) =>
+          side.statements.flatMap(({ data, key, structural }) => {
+            const id = statementId(side, key);
+            return data && !skipped.has(id) && placed(id, structural) ? [id] : [];
+          }),
+        );
+        const unreplayable = (id: string, error: SchemaDiffError) => {
+          analyzed.set(id, {
+            diagnostics: error.diagnostics,
+            findings: error.diagnostics.map((item) => diagnosticFinding(item, item.message)),
+          });
+        };
         const replay = (own: ReplayFile) =>
           Effect.gen(function* () {
             const uses: DataStatementUse[] = [];
@@ -430,51 +472,53 @@ export const analyzeCarried = <Ast, Plan, E extends Error, R>(
         // Column conversions stay in every probe.
         const bare = yield* carry(() => false);
         const base = yield* replay(bare);
-        if (Result.isFailure(base.result)) {
-          return undefined;
-        }
         const replaying = new Map<string, string>();
-        for (const side of carriedOrder(sides, file)) {
-          for (const { data, key, structural } of side.statements) {
-            const id = statementId(side, key);
-            if (!data || (structural && !placement.inPlace.has(id))) {
-              continue;
-            }
-            const probe = yield* replay(yield* carry((other) => other === id));
-            if (Result.isFailure(probe.result)) {
-              const error: Error = probe.result.failure;
-              if (!(error instanceof SchemaDiffError)) {
-                return yield* Effect.fail(error);
-              }
-              analyzed.set(id, {
-                diagnostics: error.diagnostics,
-                findings: error.diagnostics.map((item) => diagnosticFinding(item, item.message)),
-              });
-              continue;
-            }
-            const others = base.uses.map(({ print }) => print);
-            const added = probe.uses.find(({ print }) => {
-              const at = others.indexOf(print);
-              if (at < 0) {
-                return true;
-              }
-              others.splice(at, 1);
-              return false;
-            });
-            // A statement the generated file already holds prints as that one does: the one it
-            // replaces, when carried in place.
-            const replaced = base.uses.find(
-              ({ statement }) => statement === placement.inPlace.get(id),
-            );
-            replaying.set(id, (added ?? replaced ?? probe.uses[0]!).print);
+        if (Result.isFailure(base.result)) {
+          const error: Error = base.result.failure;
+          if (!(kept && file === "down" && error instanceof SchemaDiffError)) {
+            return undefined;
           }
+          // A retarget answers a failure of the statement itself, which this is not.
+          for (const id of analyzable) {
+            analyzed.set(id, {
+              diagnostics: [],
+              findings: error.diagnostics.map((item) => diagnosticFinding(item, item.message)),
+            });
+          }
+          return { bare, joint: undefined, replaying };
+        }
+        for (const id of analyzable) {
+          const probe = yield* replay(yield* carry((other) => other === id));
+          if (Result.isFailure(probe.result)) {
+            const error: Error = probe.result.failure;
+            if (!(error instanceof SchemaDiffError)) {
+              return yield* Effect.fail(error);
+            }
+            unreplayable(id, error);
+            continue;
+          }
+          const others = base.uses.map(({ print }) => print);
+          const added = probe.uses.find(({ print }) => {
+            const at = others.indexOf(print);
+            if (at < 0) {
+              return true;
+            }
+            others.splice(at, 1);
+            return false;
+          });
+          // A statement the file already holds prints as that one does: the one it replaces, when
+          // carried in place.
+          const replaced = base.uses.find(
+            ({ statement }) => statement === placement.inPlace.get(id),
+          );
+          replaying.set(id, (added ?? replaced ?? probe.uses[0]!).print);
         }
         const joint = yield* carry((id) => replaying.has(id));
         return { bare, joint, replaying };
       });
 
     const filledUp = yield* fill("up", up, chain);
-    if (!filledUp) {
+    if (!filledUp?.joint) {
       return undefined;
     }
     const filledDown = down && (yield* fill("down", down, [...chain, filledUp.bare]));
@@ -502,7 +546,7 @@ export const analyzeCarried = <Ast, Plan, E extends Error, R>(
         // Equal statements are matched in the order they are carried.
         const at = left.findIndex((item) => item.print === print);
         const [match] = left.splice(at, 1);
-        const now = yield* statementAt(dialect, parent, filled!.joint, match!, externals);
+        const now = yield* statementAt(dialect, parent, filled!.joint!, match!, externals);
         analyzed.set(id, {
           findings: [...match!.findings, ...retypedFindings(dialect, originals.get(id), now)],
           print,

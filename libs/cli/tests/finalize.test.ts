@@ -875,10 +875,9 @@ const staleDraft = async (
   }
 };
 
-// ADR 0045 Decision 7: a stale draft is re-parented when what came after its parent touched none
-// of its data tables.
+// ADR 0050 encoding i (6): only a stale draft without data statements is re-parented.
 for (const name of ["sqlite", "postgresql"] as const) {
-  test(`${name}: a stale draft is re-parented, or stops on a shared table`, async () => {
+  test(`${name}: a stale draft is re-parented, or regenerated for its data statements`, async () => {
     const { dialect } = (await loaders[name]()) as { dialect: AnyDialect };
     const directory = mkdtempSync(join(tmpdir(), "uncutsql-stale-"));
     const path = (...file: string[]) => join(directory, ...file);
@@ -887,17 +886,12 @@ for (const name of ["sqlite", "postgresql"] as const) {
         `CREATE TABLE a (id integer${extra});`,
         ...names.map((n) => `CREATE TABLE ${n} (id integer);`),
       ].join("\n");
-    /** The draft adds b. */
-    const stale = (pulled: string, draft?: string) =>
-      staleDraft(
-        dialect,
-        directory,
-        { base: table(""), drafted: table("", "b"), pulled },
-        { draft },
-      );
+    /** The draft adds b, unless `drafted` says otherwise. */
+    const stale = (pulled: string, draft?: string, drafted = table("", "b")) =>
+      staleDraft(dialect, directory, { base: table(""), drafted, pulled }, { draft });
     try {
-      // Without data statements, the draft is disjoint from anything.
-      await stale(table("", "c"));
+      // Without data statements the draft is re-parented. A new index has no guard in down.
+      await stale(table("", "c"), undefined, `${table("")}\nCREATE INDEX i ON a (id);`);
       const done = await run<{ migrationPath: string }>(finalizeDraft(dialect, path("main")));
       const sql = readFileSync(done.migrationPath, "utf8");
       const lines = sql.split("\n", 1)[0]!.split(" ");
@@ -911,65 +905,37 @@ for (const name of ["sqlite", "postgresql"] as const) {
       );
       assert.equal((await run<{ count: number }>(verifyGenerated(path("main"), dialect))).count, 3);
 
-      // A data statement on a table that the pulled migration did not touch.
-      await stale(table("", "c"), "INSERT INTO b (id) VALUES (1);");
-      await run(finalizeDraft(dialect, path("main")));
-      assert.equal((await run<{ count: number }>(verifyGenerated(path("main"), dialect))).count, 3);
-
-      // A shared table stops finalize and leaves the draft.
-      await stale(table(", x integer"), "INSERT INTO a (id) VALUES (1);");
+      // With one, even on a table the pulled migration did not touch, the draft is regenerated,
+      // which takes the schema sources.
+      const insert = "INSERT INTO b (id) VALUES (1);";
+      await stale(table("", "c"), insert);
       await fails(
         finalizeDraft(dialect, path("main")),
-        /stale draft holding data statements.*shared tables: [\w".]*\ba\b/,
+        /stale draft holding data statements\. Regenerate the draft/,
       );
-      assert.equal(existsSync(path("main", "draft.up.sql")), true);
       assert.equal(existsSync(path("main", "000003.up.sql")), false);
 
-      // The same draft without the data statement is re-parented.
-      await stale(table(", x integer"));
-      await run(finalizeDraft(dialect, path("main")));
+      const sources = await run<never>(dialect.parse(table("", "b", "c")));
+      await run(
+        finalizeDraft(
+          dialect,
+          path("main"),
+          undefined,
+          dialect.toDatabaseSchema(sources, "after") as never,
+        ),
+      );
+      const up = readFileSync(path("main", "000003.up.sql"), "utf8");
+      assert.equal(up.split(insert).length, 2, up);
+      assert.ok(up.indexOf("-- Expand") < up.indexOf(insert), up);
+      assert.equal((await run<{ count: number }>(verifyGenerated(path("main"), dialect))).count, 3);
     } finally {
       rmSync(directory, { force: true, recursive: true });
     }
   });
 }
 
-test("sqlite: a stale draft stops on an unresolved statement on either side", async () => {
-  const { dialect } = (await loaders.sqlite()) as { dialect: AnyDialect };
-  const directory = mkdtempSync(join(tmpdir(), "uncutsql-stale-unresolved-"));
-  const path = (...file: string[]) => join(directory, ...file);
-  // A write to a view (whose triggers write elsewhere) counts as every table.
-  const base = [
-    "CREATE TABLE a (id integer);",
-    "CREATE VIEW v AS SELECT id FROM a;",
-    "CREATE TRIGGER v_insert INSTEAD OF INSERT ON v BEGIN INSERT INTO a (id) VALUES (new.id); END;",
-  ].join("\n");
-  const schemas = {
-    base,
-    drafted: `${base}\nCREATE TABLE b (id integer);`,
-    pulled: `${base}\nCREATE TABLE c (id integer);`,
-  };
-  const intoView = "INSERT INTO v (id) VALUES (1);";
-  try {
-    for (const statements of [
-      { draft: intoView },
-      { draft: "INSERT INTO b (id) VALUES (1);", pulled: intoView },
-    ]) {
-      await staleDraft(dialect, directory, schemas, statements);
-      await fails(
-        finalizeDraft(dialect, path("main")),
-        /stale draft holding data statements.*unresolved statements \(count as every table\)/,
-      );
-      assert.equal(existsSync(path("main", "draft.up.sql")), true);
-      assert.equal(existsSync(path("main", "000003.up.sql")), false);
-    }
-  } finally {
-    rmSync(directory, { force: true, recursive: true });
-  }
-});
-
-// ADR 0050 Decision 5.2: a stale draft sharing data tables with the later migrations is regenerated
-// over the tip, with its authored statements carried.
+// ADR 0050 Decision 5.2: a stale draft holding data statements is regenerated over the tip, with its
+// authored statements carried.
 for (const name of ["sqlite", "postgresql"] as const) {
   test(`${name}: a stale draft is regenerated with its data statements, or refused`, async () => {
     const { dialect } = (await loaders[name]()) as { dialect: AnyDialect };

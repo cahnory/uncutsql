@@ -126,6 +126,8 @@ Both carry a format version and a `kind` field; a command given the other kind r
 
 A draft is stale when the tip moved since it was generated (a pull, a rebase, someone else's finalize, a draft merged in). Two people finalizing the same ID from the same tip on two machines is the existing divergence case: git shows it and `uncutsql rebase` renumbers the loser's migration. Finalize adds no retry semantics.
 
+**Replaced (2026-12-08):** the interim path below is replaced by [ADR 0050](0050-rebase-of-data-migrations.md) encoding i (5) and (6).
+
 Until classification-based rebase lands ([ADR 0050](0050-rebase-of-data-migrations.md)), one interim rule, computable from name resolution alone, serves both rebase and stale drafts:
 
 1. **Rebase** keeps a migration that holds data statements byte for byte (renumbered, re-chained, replayed and checked as today) when, since the fork, the target branch touched **no table** that migration reads or writes. Otherwise it stops, naming the shared tables, and the user resolves by hand. `regenerate` over a migration holding data statements is refused until [ADR 0050](0050-rebase-of-data-migrations.md#decision-5--regenerate-and-stale-drafts) lands, because it would drop them; the user `skip`s them first to drop them knowingly.

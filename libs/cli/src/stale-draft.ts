@@ -1,6 +1,6 @@
-// ADR 0050 Decision 5.2 and encoding h: a stale draft whose data tables were touched after its
-// parent is regenerated over the tip, carrying its authored statements as `rebase`'s `regenerate`
-// does. Nothing is written here: finalize checks and publishes the returned pair as any draft.
+// ADR 0050 Decision 5.2 and encodings h and i: a stale draft holding data statements is regenerated
+// over the tip, carrying its authored statements as `rebase`'s `regenerate` does. Nothing is written
+// here: finalize checks and publishes the returned pair as any draft.
 import { basename } from "node:path";
 
 import { Effect } from "effect";

@@ -387,8 +387,6 @@ Three limits apply to data migrations today:
   succeeds only if it writes no row, as the cost preview says.
 - **The carried check is a presence check.** `finalize` proves that the old column is read into a
   surviving column. It does not prove that the values are right or that nothing is lost.
-- **Rebase stops on shared tables, and stale drafts sharing tables are carried or refused.** See
-  [Stale drafts](#stale-drafts).
 
 ### Write a draft
 
@@ -604,8 +602,9 @@ drafts.
 ### Stale drafts
 
 A draft is stale when another migration was published after it was generated. `finalize` moves it
-onto the latest migration when it has no data statements, or when the newer migrations touched no
-table it reads or writes (a statement that does not resolve counts as every table).
+onto the latest migration when it has no data statements: no `INSERT`, `UPDATE`, `DELETE` or
+`TRUNCATE` in up or down, generated ones included. A generated down file that drops a table or column
+has some in its guard.
 
 Otherwise, on SQLite and PostgreSQL with a `schema` path in the configuration, `finalize`
 regenerates the draft from the latest migration to your schema files, with the answers of the draft's
@@ -621,7 +620,7 @@ finalized migration is the regenerated one. `finalize` writes nothing and keeps 
 - the latest migration already matches your schema files and there is nothing to carry.
 
 Then run `uncutsql discard` and `generate --draft`, and copy your statements over. Without a
-`schema` path, and on the other dialects, `finalize` names the shared tables and stops.
+`schema` path, and on the other dialects, `finalize` stops on a stale draft with data statements.
 
 ## External objects at `apply` and `down`
 
@@ -705,10 +704,12 @@ migration, then answer them. Rebase proposes no answers.
 `skip` and `retarget` are not supported yet for MySQL, MariaDB and DuckDB. There, only `regenerate`
 is offered, and a decision file with `skip` or `retarget` stops rebase.
 
-A branch migration that holds data statements (any `INSERT`, `UPDATE`, `DELETE` or `TRUNCATE`,
-generated ones included) is kept as is only when the target did not touch any table it reads or
-writes since the fork. Otherwise rebase stops, naming the shared tables (or the statement that does
-not resolve, which counts as every table), and you resolve it by hand.
+A branch migration that rebase keeps is checked in place: a data statement you wrote in its up or down
+file gets the `Concurrent` and `Analysis` decisions below, where `skip` removes it from the file and
+`retarget` edits it. Generated statements are not asked about. After a decision, rebase writes nothing
+if the migration then fails a check of finalize that it passed before, or gains a finalize question
+without a recorded answer. On MySQL, MariaDB and DuckDB, rebase stops on a kept migration whose up
+file holds data statements: `skip` them first.
 
 On SQLite and PostgreSQL, `regenerate` carries the data statements you wrote in the migrations it
 replaces. Generated ones (table copies, guards) are written afresh. The new migration is split into
@@ -756,11 +757,11 @@ what was added and removed. Its answer is one of:
 | `{ "action": "skip" }`                      | Drop it from the new migration. Rebase still stops if values would then be lost unanswered.         |
 | `{ "action": "retarget", "target": "<n>" }` | Use the name `<n>` instead. Only for an `Undeclared…` finding; the edited statement has to apply.   |
 
-A type change of a column that a statement only reads usually changes no finding, so it raises no
-question: review such statements. Authored column conversions get no `Analysis` decision.
+A column the statement reads or writes that has another type is a finding too. Authored column
+conversions get no `Analysis` decision.
 
-`Concurrent`, `Overlap` and `Analysis` decisions appear once `regenerate` is chosen and its migration questions
-are answered: run `--merge-decisions` to get them.
+For the migrations that `regenerate` replaces, `Concurrent`, `Overlap` and `Analysis` decisions appear
+once its migration questions are answered: run `--merge-decisions` to get them.
 
 On the other dialects, `regenerate` over a migration holding data statements is refused: `skip` its
 statements first to drop them knowingly.
@@ -779,9 +780,10 @@ and lists the differences in its message. Its answer is one of:
 `from` is the up file name, as rebase lists it (for example `000006.up.sql`), of the first branch
 migration to replace.
 
-After `skip` or `retarget`, the migration's down file is replaced by
+After `skip` or `retarget` in an up file, the migration's down file is replaced by
 `-- uncutsql-down unavailable: rebase edited statements <n, …> of the up SQL.` That migration can
-no longer be rolled back. A kept migration keeps its down file byte for byte.
+no longer be rolled back. A `skip` or `retarget` in a down file edits only that statement. A kept
+migration otherwise keeps its down file byte for byte.
 
 ### Git recipe
 

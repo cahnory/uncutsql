@@ -233,42 +233,37 @@ callers pass `options.dialect`.
   under it before the call, and again after it, since `generate` may have run meanwhile; the
   migration files are loaded then.
 
-## Disjoint-tables path (interim)
+## Kept migrations and stale drafts
 
-[ADR 0045](../../docs/adr/0045-migration-drafts-and-finalize.md) Decision 7, from name resolution
-alone, until classification-based rebase ([ADR 0050](../../docs/adr/0050-rebase-of-data-migrations.md)).
-`src/data-tables.ts` holds the helpers: `collectDataUses` (strict replay with `onDataStatement`;
-`tolerant` parses each file on its own, replays the parseable ones, keeps the uses of a replay that
-fails and returns the `unparsed` paths, so data statements after an unparsed migration are still
-seen), `holdsDataStatements` (insert, update, delete or
-truncate, generated ones included), `dataTables` (read and write tables of a migration's uses;
-an unresolved use makes `unresolved` nonempty, i.e. every table), `rangeTouchedTables` (tables
-whose structure differs between the replays of the range's start and end, both names of a rename,
-plus the data tables of the range's migrations) and `dataConflict` (shared tables, and unresolved
-statements on either side).
+[ADR 0050](../../docs/adr/0050-rebase-of-data-migrations.md) encoding i (5) and (6), which replaced
+the disjoint-tables path of [ADR 0045](../../docs/adr/0045-migration-drafts-and-finalize.md).
+`src/data-tables.ts` holds `collectDataUses` (strict replay with `onDataStatement`; `tolerant` parses
+each file on its own, replays the parseable ones, keeps the uses of a replay that fails and returns
+the `unparsed` paths, so data statements after an unparsed migration are still seen) and
+`holdsDataStatements` (insert, update, delete or truncate, generated ones included).
 
-- Rebase (`checkDataStatements`, run after the replay and before anything is written, also by
-  `--write-decisions`): a kept branch migration holding data statements is kept only when its data
-  tables are disjoint from what the target touched since the fork. The check runs after the decisions
-  (a skipped statement no longer counts, a retargeted one counts with its new names). Migrations that
-  `regenerate` replaces are not checked this way: their statements are
-  [carried](#carried-statements), or, for a dialect without `carryStatements`, `regenerate` is
-  refused.
+- `checkDataStatements` (`rebase.ts`, also run by `--write-decisions`) takes the authored statements
+  of each kept migration with `authoredOf`. `settleKept` runs them through `settleCarried` with
+  `kept` set: concurrent and analysis, no overlap, ids and messages as for
+  [carried statements](#carried-statements). The analysis checks the file in place, removing the other
+  authored statements to try one alone.
+- A down file that no longer replays even without its authored statements gives each of them that
+  failure as its finding. A migration whose up was edited loses its down, which is not asked about.
+- `editKept` applies `skip` and `retarget`. `checkKept` runs only for a migration that was asked
+  about: it refuses a gained finalize question without a recorded answer, and a `checkDataFlows`
+  refusal the original pair did not have (compared by file, code and column).
+- Only up statements make a migration refused when it cannot be checked (no `toDataFlow`, or a branch
+  chain that does not replay): generated down files hold guard inserts.
 - Finalize (`reparentDraft`): a draft whose parent is in the chain but not the tip is re-parented
-  when the migrations after the parent touched none of the draft's data tables (up and down; a
-  draft without data statements is disjoint). The chain header is rewritten to the tip and the
-  schema the up reaches over the current chain, then `validateMigrationPair` runs every check. A
-  parent not in the chain is refused ("regenerate the draft"). The draft's uses are collected over
-  the chain up to its parent, where it was written. Shared tables
-  [regenerate the draft](#stale-drafts), or are refused without a schema path, `carryStatements` or
-  `toDataFlow`.
+  when up and down hold no data statement (the chain header names the tip and the schema the up
+  reaches there, then `validateMigrationPair` runs every check). Otherwise it is
+  [regenerated](#stale-drafts), or refused without a schema path, `carryStatements` or `toDataFlow`.
+  A guard of a generated down counts, so most drafts that add a table or column are regenerated. A
+  parent not in the chain is refused.
 - A stale draft that an interrupted finalize left (its parent is in the chain, and the migration
-  after it is the draft's own) is re-parented too and fails the replay of its up over the chain.
+  after it is the draft's own) fails, in the replay of its up over the chain or in regeneration.
 
-Tests: `tests/data-tables.test.ts`, `tests/rebase.test.ts` (kept and re-chained, shared table on
-either side, unresolved statement, carried statements, `regenerate` refused without
-`carryStatements`), `tests/finalize.test.ts` (re-parented,
-shared table, parent not in history). Users see the limitation in the README's rebase section.
+Tests: `tests/data-tables.test.ts`, `tests/rebase.test.ts`, `tests/finalize.test.ts`.
 
 ## Rebase
 
@@ -395,8 +390,8 @@ Tests: `tests/rebase.test.ts`, `tests/schemas.test.ts`.
 
 ### Stale drafts
 
-[ADR 0050](../../docs/adr/0050-rebase-of-data-migrations.md) Decision 5.2 and encoding h:
-`regenerateDraft` (`src/stale-draft.ts`), called by `reparentDraft` on shared tables. It uses
+[ADR 0050](../../docs/adr/0050-rebase-of-data-migrations.md) Decision 5.2 and encodings h and i (6):
+`regenerateDraft` (`src/stale-draft.ts`), called by `reparentDraft` for data statements. It uses
 rebase's `authoredOf`, `regeneration` and `settleCarried`, and returns a pair that `finalizeDraft`
 checks, asks about and publishes as any draft; the draft files are untouched until publication.
 

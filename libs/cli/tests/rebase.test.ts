@@ -438,9 +438,8 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
     f.answer({ action: "retarget", target: "missing" });
     f.stops(/000002\.up\.sql statement \d+: .*missing/, /retargeted statement still fails/);
     f.answer({ action: "retarget", target: "y" });
-    // The retargeted statement counts with its new names: it still writes `a`, which the target
-    // altered, so the interim rule stops (ADR 0045 Decision 7).
-    f.stops(/000002\.up\.sql: shared tables: [\w".]*\ba\b/);
+    // The target renamed the column but wrote no data, so the kept statement is asked nothing more.
+    assert.match(f.rebased(f.apply(), "retargeted"), /\(\s*"?y"?\s*\)/);
   });
 
   test(`${dialect}: rebase skips a statement on a renamed column`, (t) => {
@@ -461,7 +460,6 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
     f.refusesWith(() => f.interact("q\n"), /Rebase cancelled/);
     f.refusesWith(() => f.interact(""), /Rebase cancelled/);
     f.refusesWith(() => f.interact("2\nmissing\n"), /retargeted statement still fails/);
-    f.refusesWith(() => f.interact("2\ny\n"), /000002\.up\.sql: shared tables: [\w".]*\ba\b/);
     f.rebased(f.interact("1\n"), "skipped");
   });
 
@@ -886,8 +884,99 @@ const addStatement = (f: ReturnType<typeof project>, directory: string, statemen
   );
 };
 
-// ADR 0045 Decision 7: the interim disjoint-tables rule.
+// ADR 0050 encoding i (5): kept migrations go through the concurrent and analysis passes in place.
 for (const dialect of ["sqlite", "postgresql"] as const) {
+  /** The target writes x; the kept branch migration reads it, in up and in down. */
+  const keptFill = (t: TestContext) => {
+    const f = project(t, dialect);
+    f.generate("migrations", [filled]);
+    f.fork();
+    f.generate("target", [filled, b]);
+    addStatement(f, "target", "UPDATE a SET x = 0;");
+    const up = "UPDATE a SET n = x;";
+    const down = "UPDATE a SET id = x;";
+    dataMigration(f, [filled, c], { down, up });
+    f.writeSchema(filled, b, c);
+    const branch = f.snapshot("migrations") as Record<string, string>;
+    assert.equal(f.rebase("--write-decisions").status, 0);
+    const document = JSON.parse(f.read(".", "uncutsql.rebase.json"));
+    const sha256 = hashMigrationPair(branch["000002.up.sql"]!, branch["000002.down.sql"]!);
+    assert.equal(document.decisions.length, 2, JSON.stringify(document.decisions));
+    for (const [at, file] of ["up", "down"].entries()) {
+      const decision = document.decisions[at];
+      assert.match(decision.id, new RegExp(`^${sha256}/${file}/[^/]+/concurrent$`));
+      assert.match(
+        decision.message,
+        new RegExp(`statement ${decision.statement} of 000002\\.${file}\\.sql .*target/000002`),
+      );
+    }
+    f.refuses(/000002\.up\.sql statement \d+: carried statement/, /--write-decisions/);
+    const apply = (...actions: string[]) => {
+      actions.forEach((action, at) => (document.decisions[at].resolution = { action }));
+      writeFileSync(f.path("uncutsql.rebase.json"), JSON.stringify(document));
+      const result = f.rebase("--decisions", "uncutsql.rebase.json");
+      assert.equal(result.status, 0, result.stderr);
+      verified(f);
+      return result.stdout;
+    };
+    return { ...f, apply, branch, down, up };
+  };
+
+  test(`${dialect}: keep leaves a concurrent kept migration byte for byte`, (t) => {
+    const f = keptFill(t);
+    assert.match(f.apply("keep", "keep"), /Kept 000002\.up\.sql as 000003\.up\.sql/);
+    assert.equal(body(f.read("migrations", "000003.up.sql")), body(f.branch["000002.up.sql"]!));
+    assert.equal(f.read("migrations", "000003.down.sql"), f.branch["000002.down.sql"]);
+  });
+
+  test(`${dialect}: skip removes a concurrent statement from the kept up file`, (t) => {
+    const f = keptFill(t);
+    assert.match(f.apply("skip", "keep"), /Edited 000002\.up\.sql as 000003\.up\.sql: skipped/);
+    assert.equal(occurrences(f.read("migrations", "000003.up.sql"), f.up), 0);
+    assert.match(f.read("migrations", "000003.down.sql"), /^-- uncutsql-down unavailable:/);
+  });
+
+  test(`${dialect}: skip removes a concurrent statement from the kept down file`, (t) => {
+    const f = keptFill(t);
+    assert.match(f.apply("keep", "skip"), /Edited 000002\.down\.sql as 000003\.down\.sql: skipped/);
+    assert.equal(body(f.read("migrations", "000003.up.sql")), body(f.branch["000002.up.sql"]!));
+    assert.equal(occurrences(f.read("migrations", "000003.down.sql"), f.down), 0);
+  });
+
+  test(`${dialect}: skipping a concurrent kept fill leaves its loss check`, (t) => {
+    const f = project(t, dialect);
+    f.generate("migrations", [filled]);
+    f.fork();
+    f.generate("target", [filled, b]);
+    addStatement(f, "target", "UPDATE a SET n = 0;");
+    const removed = "CREATE TABLE a (id integer, n integer);";
+    dataMigration(f, [removed], { up: "UPDATE a SET n = x;" }, { removal: { action: "migrate" } });
+    f.writeSchema(removed, b);
+    assert.equal(f.rebase("--write-decisions").status, 0);
+    const document = JSON.parse(f.read(".", "uncutsql.rebase.json"));
+    for (const item of document.decisions) {
+      item.resolution = { action: "skip" };
+    }
+    writeFileSync(f.path("uncutsql.rebase.json"), JSON.stringify(document));
+    f.refusesWith(
+      () => f.rebase("--decisions", "uncutsql.rebase.json"),
+      /The kept migration .*000002\.up\.sql is refused:\n.*\bx\b/,
+      /Nothing was written/,
+    );
+  });
+
+  test(`${dialect}: a dialect without toDataFlow keeps no data statement`, (t) => {
+    const f = project(t, dialect);
+    f.generate("migrations", [a]);
+    f.fork();
+    f.generate("target", [a, b]);
+    f.generate("migrations", [a, c]);
+    addStatement(f, "migrations", "INSERT INTO c (id) VALUES (1);");
+    f.writeSchema(a, b, c);
+    withoutHooks(f, dialect, "toDataFlow");
+    f.refuses(/cannot be checked .*000002\.up\.sql: statement \d+. Skip them first/);
+  });
+
   test(`${dialect}: rebase keeps a data migration whose tables the target did not touch`, (t) => {
     const f = project(t, dialect);
     f.generate("migrations", [a]);
@@ -910,32 +999,6 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
       ),
     );
     assert.equal(f.run("verify").status, 0);
-  });
-
-  test(`${dialect}: rebase stops on a table that the target changed and the branch writes`, (t) => {
-    const f = project(t, dialect);
-    f.generate("migrations", [a]);
-    f.fork();
-    const wider = "CREATE TABLE a (id integer, x integer);";
-    f.generate("target", [wider]);
-    f.generate("migrations", [a, c]);
-    addStatement(f, "migrations", "INSERT INTO a (id) VALUES (1);");
-    f.writeSchema(wider, c);
-    f.refuses(
-      /migrations\/000002\.up\.sql: shared tables: [\w".]*\ba\b/,
-      /Resolve by hand/,
-      /Nothing was written/,
-    );
-    // The target's data statements count too.
-    const g = project(t, dialect);
-    g.generate("migrations", [a]);
-    g.fork();
-    g.generate("target", [a, b]);
-    addStatement(g, "target", "INSERT INTO a (id) VALUES (2);");
-    g.generate("migrations", [a, c]);
-    addStatement(g, "migrations", "INSERT INTO a (id) VALUES (1);");
-    g.writeSchema(a, b, c);
-    g.refuses(/migrations\/000002\.up\.sql: shared tables: [\w".]*\ba\b/);
   });
 
   test(`${dialect}: regenerate is refused for a dialect without carryStatements`, (t) => {
@@ -1486,33 +1549,57 @@ test("sqlite: a rename of a column a carried statement names is retargeted", (t)
   verified(f);
 });
 
-test("sqlite: an unresolved data statement on either side stops rebase", (t) => {
+// ADR 0050 encodings e and i (5): the retype of a column that a kept fill reads is asked.
+for (const dialect of ["sqlite", "postgresql"] as const) {
+  test(`${dialect}: a retype of a column a kept fill reads is asked`, (t) => {
+    const f = project(t, dialect);
+    const step = "UPDATE a SET n = x;";
+    const retyped = dialect === "sqlite" ? "real" : "bigint";
+    f.generate("migrations", [base]);
+    f.fork();
+    guarded(f, "target", [`CREATE TABLE a (id integer, x ${retyped});`]);
+    dataMigration(f, [filled], { up: step });
+    f.writeSchema(`CREATE TABLE a (id integer, x ${retyped}, n integer);`);
+    const branch = f.read("migrations", "000002.up.sql");
+    assert.equal(f.rebase("--write-decisions").status, 0);
+    const [decision, ...others] = analyses(f);
+    assert.deepEqual(others, []);
+    assert.match(decision.id, /\/up\/[^/]+\/analysis$/);
+    assert.match(decision.message, /in the rebased migration.*retyped [\w.]*a\.x from integer/i);
+    f.refuses(/000002\.up\.sql statement \d+: carried statement/);
+    answerCarried(f, { action: "keep" });
+    const result = f.rebase("--decisions", "uncutsql.rebase.json");
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(body(f.read("migrations", "000003.up.sql")), body(branch));
+    verified(f);
+  });
+}
+
+test("sqlite: a concurrent write through a view's trigger is asked", (t) => {
   const view = "CREATE VIEW v AS SELECT id FROM a;";
   const trigger =
     "CREATE TRIGGER v_insert INSTEAD OF INSERT ON v BEGIN INSERT INTO a (id) VALUES (new.id); END;";
   const f = project(t, "sqlite");
   f.generate("migrations", [a]);
   f.fork();
-  // A write to a view (whose triggers write elsewhere) counts as every table.
+  // The target writes `a` through the view; the branch reads it.
   f.generate("target", [a, view, trigger]);
   addStatement(f, "target", "INSERT INTO v (id) VALUES (2);");
   f.generate("migrations", [a, c]);
-  addStatement(f, "migrations", "INSERT INTO c (id) VALUES (1);");
+  addStatement(f, "migrations", "INSERT INTO c (id) SELECT id FROM a;");
   f.writeSchema(a, view, trigger, c);
-  f.refuses(
-    /migrations\/000002\.up\.sql: unresolved statements .*target\/000002\.up\.sql: statement \d+/,
-  );
+  const asked = /000002\.up\.sql statement \d+: carried statement .*what .*target\/000002/;
+  f.refuses(asked);
 
   const g = project(t, "sqlite");
   g.generate("migrations", [a]);
   g.fork();
   g.generate("target", [a, b]);
+  addStatement(g, "target", "INSERT INTO a (id) VALUES (2);");
   g.generate("migrations", [a, view, trigger]);
   addStatement(g, "migrations", "INSERT INTO v (id) VALUES (1);");
   g.writeSchema(a, b, view, trigger);
-  g.refuses(
-    /migrations\/000002\.up\.sql: unresolved statements .*migrations\/000002\.up\.sql: statement \d+/,
-  );
+  g.refuses(asked);
 });
 
 // ADR 0050 Decision 2 and encoding i: an edited structural step, as each dialect writes it.
