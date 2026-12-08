@@ -5,7 +5,7 @@ import { describe, it } from "node:test";
 
 import { Effect } from "effect";
 
-import { planDownMigration, StatementEditError } from "@uncutsql/core";
+import { planDownMigration, StatementEditError, structuralKey } from "@uncutsql/core";
 import type { CarriedSource, DatabaseMigration } from "@uncutsql/core";
 
 import { dialect } from "../src/index.ts";
@@ -144,6 +144,33 @@ describe("a carry plan", () => {
     assert.equal(
       result,
       "DELETE FROM u;\nDELETE FROM t;\n-- public.t.a still holds the old values.",
+    );
+  });
+
+  it("replaces a column conversion in place by an edited USING", () => {
+    const flows = Effect.runSync(
+      Effect.flatMap(dialect.parse(`${carryBefore}\n${script}`), (ast) => dialect.toDataFlow!(ast)),
+    );
+    const found = flows.flatMap(({ statement }) => {
+      const key = structuralKey(flows, statement);
+      return key ? [{ key, statement }] : [];
+    });
+    assert.deepEqual(
+      found.map(({ key }) => key),
+      [{ column: "b", kind: "convert", table: { name: "t", schema: "public" } }],
+    );
+    const original = /ALTER TABLE [^;]*ALTER COLUMN b TYPE[^;]*;/i.exec(script);
+    assert.ok(original, script);
+    const edited =
+      "alter table public.t alter column b type bigint\n  USING coalesce(b, 0) -- no NULL\n;";
+    // `carryBefore` is the statement before those of the migration.
+    const inPlace = { replaces: found[0]!.statement - 1, source: edited, statement: 0 };
+    const result = Effect.runSync(
+      dialect.carryStatements!(script, [{ source: carryFill, statements: [0] }], [inPlace]),
+    );
+    assert.equal(
+      result,
+      script.replace("-- Fill: write the data step here.", carryFill).replace(original[0], edited),
     );
   });
 

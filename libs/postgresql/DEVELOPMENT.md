@@ -2056,7 +2056,8 @@ Tests: `tests/expand-fill-contract.test.ts`, `tests/native/expand-fill-contract.
   and, like any phased down, restores the column order. The layout's order refusals apply: for
   example, a removed table keeps its name until contract unless it is answered `migrate`.
 - `dialect.carryStatements` is core `statementCarrier` over the delimitation of `editStatements`:
-  the carried text replaces the `-- Fill: write the data step here.` line.
+  the carried text replaces the `-- Fill: write the data step here.` line. `inPlace` statements (an
+  edited `ALTER COLUMN … TYPE … USING`) are copied verbatim over the regenerated ones.
 
 Tests: `tests/carry-statements.test.ts`, and one apply in `tests/native/expand-fill-contract.ts`.
 

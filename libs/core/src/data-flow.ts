@@ -872,6 +872,68 @@ export const readsAfterWrite = (earlier: DataFlow, later: DataFlow): boolean => 
   );
 };
 
+/** The structural step a statement is part of (ADR 0050 encoding i). */
+export type StructuralKey =
+  | { readonly column: string; readonly kind: "convert"; readonly table: TableIdentity }
+  | { readonly kind: "rebuild"; readonly table: TableIdentity };
+
+/** The table that the insert `flows[at]` into `copy` rebuilds: `copy` takes its name once dropped. */
+const rebuiltTable = (
+  flows: readonly StatementFlow[],
+  at: number,
+  copy: TableIdentity,
+): TableIdentity | undefined => {
+  const created = structureSteps(flows.slice(0, at)).some(
+    (step) => step._tag === "TableCreated" && sameTable(step.table, copy),
+  );
+  if (!created) {
+    return undefined;
+  }
+  const later = structureSteps(flows.slice(at + 1));
+  const renamed = later.findIndex(
+    (step) => step._tag === "TableRenamed" && sameTable(step.from, copy),
+  );
+  const rename = later[renamed];
+  return rename?._tag === "TableRenamed" &&
+    later
+      .slice(0, renamed)
+      .some((step) => step._tag === "TableDropped" && sameTable(step.table, rename.to))
+    ? rename.to
+    : undefined;
+};
+
+/**
+ * The key of the statement at index `statement` among the flows of one file: a column conversion,
+ * or the copy of a table rebuild, which writes every column and so is keyed by its table.
+ */
+export const structuralKey = (
+  flows: readonly StatementFlow[],
+  statement: number,
+): StructuralKey | undefined => {
+  for (const [at, flow] of flows.entries()) {
+    if (flow.statement !== statement) {
+      continue;
+    }
+    if (flow._tag === "StructureFlow") {
+      const converted = flow.steps.find((step) => step._tag === "ColumnConverted");
+      if (converted) {
+        return { column: converted.column, kind: "convert", table: converted.table };
+      }
+    } else if (flow.write === "insert" && flow.target) {
+      const table = rebuiltTable(flows, at, flow.target);
+      if (table) {
+        return { kind: "rebuild", table };
+      }
+    }
+  }
+  return undefined;
+};
+
+export const sameStructuralKey = (a: StructuralKey, b: StructuralKey): boolean =>
+  a.kind === b.kind &&
+  sameTable(a.table, b.table) &&
+  (a.kind === "convert" ? a.column : undefined) === (b.kind === "convert" ? b.column : undefined);
+
 /** A finding about a statement, in the diagnostics channel (ADR 0048 Decision 3). */
 export const flowDiagnostic = (
   flow: StatementFlow,

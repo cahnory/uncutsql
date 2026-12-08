@@ -7,6 +7,8 @@ import {
   generatedColumns,
   overlappingWrites,
   readsAfterWrite,
+  sameStructuralKey,
+  structuralKey,
   superficiallyEqual,
   tableKey,
 } from "../src/index.ts";
@@ -525,4 +527,40 @@ test("domains do not change what the correspondence expects", () => {
   const typed = { ...convert(column("age")), domain: { kind: "integer" } } as ValueExpression;
   assert.equal(classify(copy({ score: stated })), "plumbing");
   assert.equal(classify(copy({ age: typed })), "plumbing");
+});
+
+test("a column conversion is keyed by its table and column", () => {
+  const converted = structure({
+    _tag: "ColumnConverted",
+    column: "age",
+    table: users,
+    value: convert(column("age")),
+  });
+  const found = structuralKey([converted], 0);
+  assert.deepEqual(found, { column: "age", kind: "convert", table: users });
+  assert.ok(sameStructuralKey(found!, { column: "age", kind: "convert", table: { ...users } }));
+  for (const other of [
+    { column: "id", kind: "convert", table: users },
+    { column: "age", kind: "convert", table: temporary },
+    { kind: "rebuild", table: users },
+  ] as const) {
+    assert.ok(!sameStructuralKey(found!, other));
+  }
+});
+
+test("only the copy of a rebuild is keyed, by the rebuilt table", () => {
+  const flows = [create, copy(), swap];
+  assert.deepEqual(structuralKey(flows, 1), { kind: "rebuild", table: users });
+  assert.equal(structuralKey(flows, 0), undefined);
+  assert.equal(structuralKey(flows, 2), undefined);
+  const keyed = (...found: StatementFlow[]) => structuralKey(found, 1);
+  // A fill, a create and insert without rename, and a rename without drop.
+  assert.equal(keyed(create, flow({ target: users, write: "update" }), swap), undefined);
+  assert.equal(keyed(create, copy()), undefined);
+  const renamed: StatementFlow = {
+    ...structure({ _tag: "TableRenamed", from: temporary, to: users }),
+    statement: 2,
+  };
+  assert.equal(keyed(create, copy(), renamed), undefined);
+  assert.equal(keyed(copy(), swap), undefined);
 });

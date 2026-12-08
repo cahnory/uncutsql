@@ -362,7 +362,7 @@ Tests: `tests/data-statement-use.test.ts`.
 
 Without a catalog, an unqualified column belongs to the innermost query level that has sources, and is renamed only when the table is one of them. A statement in which nothing is renamed, and any other code, is refused as `UnsupportedRetarget`; replaying the result is the caller's check.
 
-`dialect.carryStatements` (ADR 0050) is core `statementCarrier` over the same delimitation: the carried text replaces the `-- Fill: write the data step here.` line. D1 removes it from the inherited record, and libSQL does not set it.
+`dialect.carryStatements` (ADR 0050) is core `statementCarrier` over the same delimitation: the carried text replaces the `-- Fill: write the data step here.` line. An `inPlace` `INSERT` takes the replaced one's target name (`__uncutsql_rebuild` numbers differ) and is then re-encoded. D1 removes the member from the inherited record, and libSQL does not set it.
 
 ### Static replay: native comparison (ADR 0036, S3-5)
 

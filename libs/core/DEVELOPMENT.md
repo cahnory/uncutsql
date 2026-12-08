@@ -330,7 +330,8 @@ Decided by [ADR 0032](../../docs/adr/0032-postgresql-adopt.md) Decision 1.
 [ADR 0050](../../docs/adr/0050-rebase-of-data-migrations.md) Decision 1:
 
 - `DatabaseMigration.carry` asks the dialect for its expand, fill and contract layout even without a `migrate` subject. The caller sets it; `planDownMigration` copies it.
-- `Dialect.carryStatements?(up, carried)` replaces the fill placeholder line of `up` with the original text of the `CarriedSource` statements, first token through terminator. `statementCarrier(editing, fillPoint)` implements it over the same `StatementEditing` as `statementEditor`; a bad index is `StatementEditError` `OutOfRange`.
+- `structuralKey(flows, statement)` keys, from one file's flows, a column conversion (`ColumnConverted`) or a rebuild copy (an `insert` into a table created earlier and renamed to a table dropped in between); `sameStructuralKey` matches keys (encoding i).
+- `Dialect.carryStatements?(up, carried, inPlace?)` first replaces each `InPlaceCarry.replaces` statement of `up` with the carried one (`StatementEditing.intoTargetOf` aligns a temporary target name; a repeated `replaces` is `DuplicateEdit`), then replaces the fill placeholder line of `up` with the original text of the `CarriedSource` statements, first token through terminator. `statementCarrier(editing, fillPoint)` implements it over the same `StatementEditing` as `statementEditor`; a bad index is `StatementEditError` `OutOfRange`.
 
 `DiffDiagnostic.missing` names the object an `Undeclared<Kind>` failure misses when `table` and `column` do not (for example a foreign key's parent, reported on the referencing table). The dialect sets and reads it, so a `retarget` edit takes the diagnostic as replay reported it. SQLite, D1, libSQL and PostgreSQL implement the member; MySQL, MariaDB and DuckDB do not yet.
 

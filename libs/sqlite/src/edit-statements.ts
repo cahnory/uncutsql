@@ -9,6 +9,7 @@ import type { StatementEditing } from "@uncutsql/core";
 import { skipSqliteTrivia } from "./operators/trivia.ts";
 import { fillPoint } from "./phases.ts";
 import { retargetStatement } from "./retarget.ts";
+import { foldIdentifier } from "./schema-identity.ts";
 import { statementBodyRule } from "./schema-rule.ts";
 import type { Statement, StatementMembers } from "./schema-rule.ts";
 
@@ -34,6 +35,13 @@ const sqliteStatementEditing = (grammar: EditableGrammar) => {
   const editing: StatementEditing<Statement, ParseError | EncodeError, EncodeError> = {
     dialect: "SQLite",
     encode: statement.encode,
+    // A rebuild's temporary table is numbered per migration (ADR 0050 encoding i).
+    intoTargetOf: (carried, replaced) =>
+      carried._tag === "Insert" &&
+      replaced._tag === "Insert" &&
+      foldIdentifier(carried.name) !== foldIdentifier(replaced.name)
+        ? { ...carried, name: replaced.name }
+        : undefined,
     name: (text) =>
       Effect.map(Effect.option(nameIdentifier.decode({ offset: 0, source: text })), (read) =>
         read._tag === "Some" && read.value.next.offset === text.length

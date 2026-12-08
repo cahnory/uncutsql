@@ -46,6 +46,19 @@ export interface CarriedSource {
 }
 
 /**
+ * A carried statement that takes the place of a regenerated one (ADR 0050 encoding i). Both
+ * indexes are 0-based and numbered as `StatementEdit.statement`.
+ */
+export interface InPlaceCarry {
+  /** The regenerated statement in `up`. */
+  readonly replaces: number;
+  /** The text of one migration file. */
+  readonly source: string;
+  /** The carried statement in `source`. */
+  readonly statement: number;
+}
+
+/**
  * What a statement resolved against externals (ADR 0038 Decision 1), told to the
  * `onExternalUse` option of `Dialect.toDatabaseSchema`.
  */
@@ -135,12 +148,17 @@ export interface Dialect<
   /**
    * Inserts each carried statement's original text, in the order given, at the fill point of `up`,
    * the script of a `DatabaseMigration.carry` plan: it replaces the placeholder line and keeps the
-   * fill's subject lines (ADR 0050 Decision 1). Fails when `up` has no fill point. Absent when the
-   * dialect cannot carry statements.
+   * fill's subject lines (ADR 0050 Decision 1). In the same pass, each `inPlace` statement of `up`,
+   * first token through terminator, is replaced with the carried statement's original text; when
+   * that writes into another generated temporary table than the replaced statement, only the target
+   * name is rewritten, and the statement is written in its encoded form. Fails when `up` has no
+   * fill point, and with `StatementEditError` on an index out of range or a statement replaced
+   * twice. Absent when the dialect cannot carry statements.
    */
   readonly carryStatements?: (
     up: string,
     carried: readonly CarriedSource[],
+    inPlace?: readonly InPlaceCarry[],
   ) => Effect.Effect<string, E | Error, R>;
   /** Combine independently parsed schema documents in source order. */
   readonly combineSchemas?: (parts: readonly Ast[]) => Ast;
