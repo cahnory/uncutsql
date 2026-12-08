@@ -336,7 +336,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] General implications for the overwrite check; settle D5 (collations) as an ADR 0048 amendment.
       Implications done in core (DMG-16-4, [notes](../../libs/core/DEVELOPMENT.md#checks-on-the-net-flow)) and D5 settled; PostgreSQL collation probes done ([results](../../libs/postgresql/DEVELOPMENT.md#collations-adr-0048-d5)); SQLite ones done ([results](../../libs/sqlite/DEVELOPMENT.md#collations-adr-0048-d5)).
 - [ ] Differential tests on both engines with the false-positive cases of ADR 0049 Decision 6.
-      PostgreSQL fit verdicts are checked against the engine under two session settings (DMG-16-9, [notes and open cases](../../libs/postgresql/DEVELOPMENT.md#fit-differential-tests-adr-0048-decision-9)); SQLite half and the new PostgreSQL distinctions decided 2026-12-08; guard false-positive cases wait for guard writing.
+      PostgreSQL fit verdicts, including precision, time zone, `jsonb` and `uuid`, are checked against the engine under two session settings (DMG-16-9, DMG-16-14, [notes](../../libs/postgresql/DEVELOPMENT.md#fit-differential-tests-adr-0048-decision-9)); SQLite half decided 2026-12-08; guard false-positive cases wait for guard writing.
 - [x] SQLite value domains: one domain per affinity, non-numeric text labelled, literal round trip (decided 2026-12-08).
       Done (DMG-16-12, [notes](../../libs/sqlite/DEVELOPMENT.md#values-and-domains)).
 

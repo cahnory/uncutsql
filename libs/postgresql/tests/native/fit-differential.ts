@@ -42,6 +42,7 @@ const collation =
 const inside = "the cast alters inside the expression, before the value that is compared";
 const x = (count: number) => `'${"x".repeat(count)}'`;
 const required = "text NOT NULL DEFAULT 'x'";
+const uuid = "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11";
 
 // oxfmt-ignore
 const families: Readonly<Record<string, readonly Case[]>> = {
@@ -90,6 +91,18 @@ const families: Readonly<Record<string, readonly Case[]>> = {
     { expression: "1.5", outcomes: ["kept"], target: "real", verdict: "Fits" },
     { expression: "123456.78125", outcomes: ["changed"], target: "real", verdict: "MayNotFit" },
   ],
+  "fractional seconds": [
+    { expression: "v", outcomes: ["kept", "changed"], seeds: ["'2026-02-03 04:05:06'", "'2026-02-03 04:05:06.123456'"], source: "timestamp(6)", target: "timestamp(0)", verdict: "MayNotFit" },
+    { expression: "v", outcomes: ["kept"], seeds: ["'2026-02-03 04:05:06'"], source: "timestamp(0)", target: "timestamp(6)", verdict: "Fits" },
+    { expression: "v", outcomes: ["kept", "changed"], seeds: ["'04:05:06'", "'04:05:06.123456'"], source: "time(6)", target: "time(0)", verdict: "MayNotFit" },
+    { expression: "v", outcomes: ["kept"], seeds: ["'04:05:06'"], source: "time(0)", target: "time(6)", verdict: "Fits" },
+    { expression: "v", outcomes: ["kept", "changed"], seeds: ["'1 day 04:05:06'", "'1 day 04:05:06.123456'"], source: "interval(6)", target: "interval(0)", verdict: "MayNotFit" },
+    { expression: "v", outcomes: ["kept"], seeds: ["'1 day 04:05:06'"], source: "interval(0)", target: "interval(6)", verdict: "Fits" },
+  ],
+  jsonb: [
+    // `jsonb` keeps the last of duplicate keys. The first row is already in the form it prints.
+    { expression: "v", outcomes: ["kept", "changed"], seeds: [`'{"a": 2}'`, `'{"a": 1, "a": 2}'`], source: "json", target: "jsonb", verdict: "MayNotFit" },
+  ],
   "NULL handling": [
     { expression: "v", outcomes: ["kept", "23502"], seeds: ["'a'", "NULL"], source: "text", target: required, verdict: "MayNotFit" },
     { expression: "NULL", outcomes: ["23502"], target: required, verdict: "NeverFits" },
@@ -117,6 +130,21 @@ const families: Readonly<Record<string, readonly Case[]>> = {
     { expression: "v", outcomes: ["kept", "changed"], seeds: ["'2026-02-03 00:00:00'", "'2026-02-03 04:05:06'"], source: "timestamp", target: "date", verdict: "MayNotFit" },
     { expression: "v", outcomes: ["kept", "kept"], seeds: ["'2026-02-03'", "'infinity'"], source: "date", target: "timestamp", verdict: "Fits" },
   ],
+  "time zones": [
+    // The stored local time follows the session's TimeZone, and the same session reads it back.
+    { conservative: "another session's TimeZone, or a repeated local hour, would read another instant", expression: "v", outcomes: ["kept"], seeds: ["'2026-02-03 04:05:06+00'"], source: "timestamptz", target: "timestamp", verdict: "MayNotFit" },
+    // The offset is dropped. No TimeZone has +15, so reading back never restores it.
+    { expression: "v", outcomes: ["changed"], seeds: ["'04:05:06+15'"], source: "timetz", target: "time", verdict: "MayNotFit" },
+  ],
+  uuid: [
+    // There is no assignment cast from `text` to `uuid`.
+    { expression: "v", outcomes: ["42804", "42804"], seeds: ["'not a uuid'", `'${uuid.toUpperCase()}'`], source: "text", target: "uuid", verdict: "MayNotFit" },
+    { expression: "'not a uuid'", outcomes: ["22P02"], target: "uuid", verdict: "MayNotFit" },
+    { expression: `'${uuid.toUpperCase()}'`, outcomes: ["changed"], target: "uuid", verdict: "MayNotFit" },
+    { expression: `'${uuid}'`, outcomes: ["kept"], target: "uuid", verdict: "Fits" },
+    // The cast rewrites a non-canonical text inside the expression, before the value that is compared.
+    { expression: "v::uuid", outcomes: ["kept", "22P02"], seeds: [`'${uuid.toUpperCase()}'`, "'not a uuid'"], source: "text", target: "uuid", verdict: "Fits" },
+  ],
   "varchar widening and narrowing": [
     { expression: "v", outcomes: ["kept", "kept"], seeds: [x(50), "NULL"], source: "varchar(50)", target: "varchar(255)", verdict: "Fits" },
     { expression: "v", outcomes: ["kept", "22001"], seeds: [x(50), x(51)], source: "varchar(255)", target: "varchar(50)", verdict: "MayNotFit" },
@@ -139,9 +167,11 @@ const comparison = async (client: Client, { target }: Case) => {
   );
   const [type, collatable] = row as [string, boolean];
   const bounded = target.startsWith("character(");
-  const compared = bounded ? "bpchar" : type;
+  // `json` has no equality: its text is compared.
+  const asText = type === "json";
+  const compared = bounded ? "bpchar" : asText ? "text" : type;
   // Byte for byte, whatever the collation of either side.
-  const bytes = bounded || collatable ? ' COLLATE "C"' : "";
+  const bytes = bounded || asText || collatable ? ' COLLATE "C"' : "";
   return `SELECT (t.w::${compared})${bytes} IS NOT DISTINCT FROM (before.v::${compared})${bytes}
     FROM t JOIN before USING (id)`;
 };

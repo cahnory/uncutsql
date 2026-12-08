@@ -1894,9 +1894,14 @@ Costs (ADR 0049 Decision 7, `src/model/data-flow-costs.ts`). Temporary tables co
   `IntervalStyle` and `extra_float_digits`: `ISO, MDY`, `postgres`, `1` and `SQL, DMY`,
   `sql_standard`, `0`.
 - A row is an error (its SQLSTATE), `kept` (the stored value, cast back to the type of the
-  expression, is the expression's value; `bpchar` for a `character(n)` target) or `changed`.
+  expression, is the expression's value; `bpchar` for a `character(n)` target, the text for `json`)
+  or `changed`.
 - `Fits` changes no row, `NeverFits` keeps none, and `MayNotFit` has a row not kept unless the case
-  is marked conservative. A loss inside the expression (`v::numeric(6,2)`) is not observed.
+  is marked conservative. A loss inside the expression (`v::numeric(6,2)`, `v::uuid` of an uppercase
+  text) is not observed.
+- The sets leave `TimeZone` at the server's default. `timestamp with time zone` into
+  `timestamp without time zone` stores the session's local time, which the same session reads back
+  as the same instant (except in a repeated hour), so that case is conservative.
 
 | Family              | Example                                   | Verdict, outcome          |
 | ------------------- | ----------------------------------------- | ------------------------- |
@@ -1908,19 +1913,10 @@ Costs (ADR 0049 Decision 7, `src/model/data-flow-costs.ts`). Temporary tables co
 | Enums               | `'maybe'` into an enum                    | may not fit, `22P02`      |
 | `character(n)`      | `'abc'` into `character(2)`               | never fits, `22001`       |
 | `varchar`           | 51 characters of `varchar(255)` into 50   | may not fit, `22001`      |
-
-Open: the cases below are judged to fit, yet PostgreSQL changes the value. The cause is that the
-target's domain also holds the input's, so the values that `garbage` adds change nothing (for
-`interval` the column domain is `anything`). They have no case until the maintainer decides the
-design (it amends ADR 0048 Decision 7 or a public core type). There is no user effect today,
-because `MayNotFit` has no effect yet (ADR 0048 Decision 7 item 6); the false `Fits` matters once
-fit guards land.
-
-| Assignment                                                    | Stored                   |
-| ------------------------------------------------------------- | ------------------------ |
-| `timestamp`, `time`, `interval` into a lower precision        | rounded                  |
-| `timestamp with time zone` into `timestamp without time zone` | the session's local time |
-| `json` into `jsonb`                                           | duplicate keys are lost  |
+| Fractional seconds  | `timestamp(6)` into `timestamp(0)`        | may not fit, changed      |
+| Time zones          | `time with time zone` into `time`         | may not fit, changed      |
+| `jsonb`             | `json` with duplicate keys into `jsonb`   | may not fit, changed      |
+| `uuid`              | an uppercase literal into `uuid`          | may not fit, changed      |
 
 ## Expand and contract probes (ADR 0047 Decision 2)
 
