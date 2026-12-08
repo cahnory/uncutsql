@@ -8,6 +8,7 @@ import type { Codec } from "@uncutsql/codec";
 import { firedSideWrites, schemaValueEqual, tableKey } from "@uncutsql/core";
 import type {
   ColumnRef,
+  CostItem,
   DatabaseColumn,
   DatabaseSchema,
   DatabaseTable,
@@ -41,6 +42,7 @@ import {
 } from "../migration/type-change.ts";
 import { trivia } from "../tokens.ts";
 import { foreignKeyReferences } from "./constraints.ts";
+import { structureCosts, tableLock } from "./data-flow-costs.ts";
 import {
   assignedValue,
   constant,
@@ -717,11 +719,19 @@ const firedTriggers = ({ structure }: ReplayState, { columns, kind, table }: Fir
   });
 
 /**
- * What the declared triggers and foreign-key actions write when a statement writes (ADR 0048, D2).
- * Trigger functions are not modeled: one that fires writes every table.
+ * What the declared triggers and foreign-key actions write when a statement writes (ADR 0048, D2),
+ * and the triggers that fire on each table on the way. Trigger functions are not modeled: one that
+ * fires writes every table.
  */
-const sideWrites = (state: ReplayState, writes: readonly FiringWrite[]): DataFlow["sideWrites"] => {
+const sideWrites = (
+  state: ReplayState,
+  writes: readonly FiringWrite[],
+): { readonly tables: DataFlow["sideWrites"]; readonly triggers: readonly CostItem[] } => {
   const { structure } = state;
+  const firing = new Map<string, { readonly names: Set<string>; readonly table: TableIdentity }>();
+  // TRUNCATE runs no foreign-key action, so it fires no trigger of a referencing table.
+  const truncates = writes.some((write) => write.kind === "truncate");
+  let triggered = false;
   const cascaded = ({ kind, table }: FiringWrite): FiringWrite[] =>
     kind === "insert"
       ? []
@@ -740,9 +750,27 @@ const sideWrites = (state: ReplayState, writes: readonly FiringWrite[]): DataFlo
               : [{ columns: key.columns, kind: "update", table: child.identity }];
           }),
         );
-  return firedSideWrites(writes, (write) =>
-    firedTriggers(state, write).length ? "every table" : cascaded(write),
-  );
+  const found = firedSideWrites(writes, (write) => {
+    const fired = firedTriggers(state, write);
+    if (fired.length && (!truncates || write.kind === "truncate")) {
+      triggered = true;
+      const key = tableKey(write.table);
+      const on = firing.get(key) ?? { names: new Set<string>(), table: write.table };
+      firing.set(key, on);
+      for (const { identity } of fired) {
+        on.names.add(identity.name);
+      }
+    }
+    return cascaded(write);
+  });
+  return {
+    tables: triggered ? "every table" : found,
+    triggers: [...firing.values()].map(({ names, table }) => ({
+      _tag: "TriggersFire",
+      table,
+      triggers: [...names].toSorted(),
+    })),
+  };
 };
 
 /** Whether a column refuses `NULL`. */
@@ -838,7 +866,14 @@ const dataFlow = (statement: DataStatement, state: ReplayState): Flow => {
     flow: Omit<Flow, "_tag" | "mayAbort" | "reads" | "sideWrites" | "write">,
   ): Flow => {
     const writes = firing(kind, targets);
-    const own: Flow = { ...base, ...flow, sideWrites: sideWrites(state, writes), write: kind };
+    const fired = sideWrites(state, writes);
+    const own: Flow = {
+      ...base,
+      ...flow,
+      ...(fired.triggers.length ? { costs: fired.triggers } : {}),
+      sideWrites: fired.tables,
+      write: kind,
+    };
     // A BEFORE row trigger may replace what the statement writes.
     const replaced = writes.some((write) =>
       firedTriggers(state, write).some(({ definition }) => {
@@ -1040,8 +1075,12 @@ export const flowLowering = (statements: readonly Statement[]) => {
     const location = statementLocation(statements, position);
     // A lock changes no content inside the transaction (ADR 0048 Decision 3), and sequence
     // positions are not modeled (ADR 0047 Decision 6 (j)).
-    if (statement._tag === "SequencePositionCopy" || generatedLock(statements[position]!)) {
+    if (statement._tag === "SequencePositionCopy") {
       return () => ({ _tag: "StructureFlow", steps: [], ...location });
+    }
+    if (statement._tag === "LockTable" && generatedLock(statements[position]!)) {
+      const costs = tableLock(relationIdentity(statement.schema, statement.name));
+      return () => ({ _tag: "StructureFlow", costs, steps: [], ...location });
     }
     switch (statement._tag) {
       case "Delete":
@@ -1050,12 +1089,25 @@ export const flowLowering = (statements: readonly Statement[]) => {
       case "Truncate":
       case "Update": {
         const guard = guardOf(statements[position]!, position, state);
-        const flow = { ...dataFlow(statement, state), ...(guard ? { guard } : {}), ...location };
+        const guarded: Pick<DataFlow, "costs" | "guard"> = guard
+          ? { costs: [{ _tag: "Scan", reason: "guard", table: guard.table! }], guard }
+          : {};
+        const flow = { ...dataFlow(statement, state), ...guarded, ...location };
         return () => flow;
       }
       default: {
         const steps = structureSteps(statement, statements[position]!, state);
-        return () => ({ _tag: "StructureFlow", steps: steps(), ...location });
+        const costs = structureCosts(statement, state.structure, state.temporaries);
+        return () => {
+          const own = steps();
+          const found = costs(own);
+          return {
+            _tag: "StructureFlow",
+            ...(found.length ? { costs: found } : {}),
+            steps: own,
+            ...location,
+          };
+        };
       }
     }
   };

@@ -1839,6 +1839,26 @@ without spaces, quoted only where needed.
   name, the form before a guard) is a `StructureFlow` with no step; any other lock is a `write:
   none` data flow.
 
+Costs (ADR 0049 Decision 7, `src/model/data-flow-costs.ts`). Temporary tables cost nothing.
+
+- `Rewrite`: `ALTER COLUMN … TYPE`, unless the type is unchanged, or the conversion has no `USING`
+  beyond the column or its cast and is `binaryCoercible` (`varchar(n)` to a wider `varchar` or
+  `text`, `text` to unbounded `varchar`); `SET EXPRESSION`; `ADD COLUMN` with an identity, a stored
+  generation or a volatile default (`serial` included). A default is volatile when it calls a
+  function other than a short list of built-ins (`now`, `lower`, …) or a declared `IMMUTABLE` or
+  `STABLE` one.
+- `Scan`: `not null` for `SET NOT NULL` and for an added `NOT NULL` column without a default;
+  `check`, `unique` (also `CREATE UNIQUE INDEX`) and `foreign key` for added constraints (`NOT
+  VALID` does not parse); `guard` for the generated guards.
+- `IndexBuild`: `CREATE INDEX` and added primary keys and `UNIQUE`s.
+- `Lock`, one per table at its strongest mode: `ACCESS EXCLUSIVE` for `ALTER TABLE`, `DROP TABLE`,
+  `DROP INDEX`, `DROP TRIGGER`, the generated `LOCK TABLE`, and on the table referenced by a dropped
+  foreign key; `SHARE ROW EXCLUSIVE` for `ADD FOREIGN KEY` (both tables), the table referenced by a
+  new foreign key and `CREATE TRIGGER`; `SHARE` for `CREATE INDEX`. `CONCURRENTLY` forms and data
+  statements, an authored `LOCK TABLE` included, report none.
+- `TriggersFire`: the declared triggers behind `sideWrites`, also on tables reached through
+  foreign-key actions; `TRUNCATE` fires only truncate triggers.
+
 ## Collations (ADR 0048 D5)
 
 `tests/native/collations.ts`, PostgreSQL 18.7.

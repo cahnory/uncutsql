@@ -133,6 +133,23 @@ export const enumRetype = (
 export const retypableWithoutUsing = (before: DataType, after: DataType): boolean =>
   castable(before, after) || enumRetype(before, after) === "automatic";
 
+/**
+ * Whether `ALTER COLUMN TYPE` keeps the stored values as they are, so PostgreSQL rewrites nothing:
+ * `varchar(n)` to a wider `varchar` or to `text`, and `text` to an unbounded `varchar`.
+ */
+export const binaryCoercible = (before: DataType, after: DataType): boolean => {
+  const plain = (type: DataType) =>
+    type.schema === undefined &&
+    type.dimensions === undefined &&
+    (type.name === "text" || type.name === "character varying");
+  if (!plain(before) || !plain(after)) {
+    return false;
+  }
+  const limit = after.modifiers?.[0];
+  const held = before.modifiers?.[0];
+  return limit === undefined || (held !== undefined && limit >= held);
+};
+
 /** Types whose every value the target type holds exactly, by base name. */
 const wideningTargets: Readonly<Partial<Record<DataTypeName, readonly DataTypeName[]>>> = {
   bigint: ["numeric"],

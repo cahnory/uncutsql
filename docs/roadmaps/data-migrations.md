@@ -350,7 +350,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 - [ ] Preview shapes from the net flow and the plan: rewrites, rows possibly updated, validation scans, index rebuilds, locks until commit, firing triggers ([ADR 0049 Decision 7](../adr/0049-fit-guards-and-cost-preview.md#decision-7--cost-preview)), in `finalize` and the direct `generate` path.
 
-  Status: core has `CostItem` and `costPreview` ([record](../../libs/core/DEVELOPMENT.md#cost-preview)) and SQLite sets its costs ([record](../../libs/sqlite/DEVELOPMENT.md#data-flow-lowering-adr-0048)); PostgreSQL's costs and the CLI output remain.
+  Status: core has `CostItem` and `costPreview` ([record](../../libs/core/DEVELOPMENT.md#cost-preview)) and SQLite ([record](../../libs/sqlite/DEVELOPMENT.md#data-flow-lowering-adr-0048)) and PostgreSQL ([record](../../libs/postgresql/DEVELOPMENT.md#data-flow-lowering-adr-0048)) set their costs; the CLI output remains.
 
 **Decisions:** preview shapes, planner, 2026-12-08 (ADR 0049 Decision 7).
 
