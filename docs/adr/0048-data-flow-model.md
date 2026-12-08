@@ -204,7 +204,7 @@ Classification looks at meaning, not text or origin. An edited rebuild copy (a f
 
 **First classification (decided 2026-12-07).** Core's `classifyFlows({ before, after, decisions, flows })` classifies each data flow and each `ColumnConverted` step as `plumbing` or `authored`, using a minimal per-statement correspondence. A guard flow is plumbing. A write is plumbing when its rows are `total` from one source and every assignment is the expected source of its target column. The expected source is one of:
 
-- identity: the same column, through the file's table and column renames, with a rebuild's temporary table counting as the table it is later renamed to;
+- identity: the same column, through the file's table and column renames, with a rebuild's temporary table counting as the table it is later renamed to; a column the same file added before a rebuild copy is that same column in the copy, so an unedited rebuild copy of it is identity (planner, 2026-12-08, found while testing ADR 0050 Decision 7);
 - a rename answered `rename`;
 - for a type-changed column, unless it is answered `migrate`: the diff's conversion, that is a `Convert` of that column with the pair's display types (or ADR 0042's fallback `Case` around it when the answer is a fallback), or identity when the dialect classifies the pair lossless or not a conversion;
 - for a new column, its default.
