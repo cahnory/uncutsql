@@ -30,6 +30,8 @@ For each assignment, the data flow model compares the expression's value domain 
 
 Value domains extend `SemanticValueDomain` with text length bounds and a three-state NULL (never, maybe, always). An `Opaque` value written into a column narrower than "anything" may not fit.
 
+**First slice (decided 2026-12-08, planner, DMG-16).** Domains and `fitsInto` are in [ADR 0048 Decision 7, "Value domains and fit outcomes"](0048-data-flow-model.md#decision-7--the-checks-it-enables). Never fits is refused by finalize and the direct `generate` path (`NeverFits`). May not fit derives no guard yet: the member through which a dialect writes a guard's SQL is a public `Dialect` change the ADRs do not describe and awaits the maintainer, as does the folded abort form (Decision 5). Until then, releases state that authored writes are not fit-checked beyond the never-fits refusal.
+
 ## Decision 3 — Placement
 
 - A **fit** guard reads only the written value, so it goes **right after the write**, on the written rows of the target.

@@ -289,6 +289,67 @@ Reason:
 - Leaving such values `Opaque` keeps every read: sound, and still enough for the carried check.
 - A unique key equated to the target row is the only cheap proof that a `FROM` source matches at most once.
 
+**Value domains and fit outcomes (decided 2026-12-08, planner, DMG-16).**
+
+1. `SemanticValueDomain`'s `text` variant gains `maxLength?: number`: the most characters (code points) a value may hold, a positive integer. PostgreSQL sets it for `character varying(n)` and `character(n)`; `text` and `varchar` without length have none. SQLite never sets it: SQLite stores any length, so a declared length is not part of a column's valid values. The experimental dialects do not set it.
+2. `libs/core/src/value-domain.ts`, exported by core:
+   - `ValueDomain = { null: "never" | "maybe" | "always"; values: "anything" | readonly SemanticValueDomain[] }`: the three-state NULL of ADR 0049 Decision 2 and the possible non-null values.
+   - `ColumnDomain = { nullable: boolean; values: "anything" | SemanticValueDomain }`: a column's valid values, its declared domain when the dialect's semantic type knows a non-null one (an `opaque` kind counts as `anything`), else `anything`; `nullable` is false under `NOT NULL` or a primary key.
+   - `domainOf(value, lookup)`:
+     - `Column` → the flow's `holds` for that column, else `{ null: maybe, values: anything }`;
+     - `Null` → `{ null: always, values: [] }`;
+     - `Literal` → `{ null: never, values: [domain] }`, anything when it has no `domain`;
+     - `Convert` → its `domain` (anything when absent), plus the input's values when `failure` is `garbage`, with the input's null state, at least `maybe` when `failure` is `null`;
+     - `Call` → item 5;
+     - `Case` → union of branches and `else`;
+     - `Opaque` → anything, maybe.
+
+     Core never derives a domain from the JavaScript type of a `SchemaValue` (a PostgreSQL date literal is a string).
+
+   - `fitsInto(value: ValueDomain, column: ColumnDomain)` returns `Fits`, `MayNotFit { reason }` or `NeverFits { reason }`.
+     - NULL: `always` into a non-nullable column never fits; `maybe` into one may not fit.
+     - Non-null values fit when each value domain is contained in the column's: same kind, or `integer` into `decimal`; numeric bounds and decimal precision and scale within the column's (a bound or precision the column has and the value lacks is not contained); real precision digits not above the column's; text `values` a subset of the column's `values`, text without `values` never contained in a column with `values`; text `maxLength`, or the length of every listed value, not above the column's; `list`, `struct`, `map` and `opaque` values contained only by `anything` or a structurally equal domain.
+     - `anything` values may not fit a column that is not `anything`.
+     - Never fits only on proof: no possible value fits, that is NULL is `never` (or the column is not nullable) and every value domain is disjoint from the column's (different kinds other than the numeric family; text `values` none of which the column accepts or all longer than its `maxLength`; disjoint numeric bounds), or the value is always NULL into a non-nullable column. Anything else that is not contained may not fit.
+3. Flows carry domains, set by the dialect in `toDataFlow`:
+   - `Literal.domain?: SemanticValueDomain`: exactly the literal's value in the type the dialect states it in (numbers: their kind with `minimum` = `maximum` = the decimal; text: `values: [the text]`; other kinds: the kind).
+   - `Convert.domain?: SemanticValueDomain`: the domain of the conversion's target type. The dialect states `failure` (Decision 3); core adds the input's values for `garbage`, so a value the engine silently altered or left unconverted never counts as fitting. Silent truncation (PostgreSQL trailing spaces into `varchar(n)`, `character(n)`) and rounding (`numeric(p,s)`, `numeric` into `integer`) are `garbage`; SQLite affinity is `garbage`; SQLite `CAST` is `garbage` (`CAST('abc' AS INTEGER)` is 0); a PostgreSQL cast that raises on invalid input is `error`.
+   - `DataFlow.domains?: { reads: { column: ColumnRef; holds: ValueDomain }[]; targets: { column: string; accepts: ColumnDomain }[] }`, at the statement: the values each column the flow reads may hold (the dialect's possible values; NULL `never` under `NOT NULL`, else `maybe`) and the valid values of each target column. Absent: no fit verdict for the flow. PostgreSQL leaves it out when a `BEFORE` row trigger fires on the write, since the trigger may replace the written values.
+4. Value lowering (extends DMG-15 item 2). Wherever the dialect lowers values (assignments of an `UPDATE` without `FROM`, rows of `INSERT … VALUES`, `INSERT … SELECT` from one relation, omitted-column defaults), it lowers:
+   - a bare column;
+   - `NULL`;
+   - a literal, which for an assignment is the value the column stores after the engine's conversion, when the dialect evaluates it exactly (SQLite `'12'` into `INTEGER` is the integer 12; `'12abc'` stays the text `'12abc'`), with its `domain`;
+   - an explicit cast as an `explicit` `Convert` with the dialect's failure;
+   - `CASE` as `Case` with lowered conditions (an unlowerable condition is an `OpaqueCondition`);
+   - the core functions of item 5 when the engine's function has exactly that semantics on the argument types (otherwise `Opaque`).
+
+   At the assignment, a non-literal value whose type or storage class may differ from the column's is wrapped in an `implicit` `Convert` (SQLite: the column's affinity; PostgreSQL: the assignment cast). Values of `UPDATE … FROM` stay `Opaque`.
+
+5. Core function table for `Call`:
+   - `lower`, `upper`, `trim`, `ltrim`, `rtrim`: text, `maxLength` at most the argument's;
+   - `substr(s, start[, len])`: text, `maxLength` at most the argument's and at most `len` when it is a non-negative integer literal;
+   - `length`: integer, minimum 0;
+   - `concat` (`||` only): text, `maxLength` the sum when all are known, NULL `always` when any argument is, `never` when all are;
+   - `coalesce`: union of the arguments' values, NULL `never` when any argument is never NULL, `always` when all are;
+   - `nullif(a, b)`: `a`'s values, NULL `maybe`;
+   - `identity` (volatile): anything, NULL `never`.
+
+   For the others in this list, NULL follows the arguments (`always` if any is, `never` if all are, else `maybe`). Any other name: anything, maybe. A dialect lowers a function only when its semantics match on those argument types (SQLite `length` and `substr` only on text; PostgreSQL `concat()` ignores NULLs and is not `concat`; `||` only between text operands).
+
+6. Fit verdicts. `checkDataFlows` computes, for each data flow that is not a guard and has `domains`, `fitsInto(domainOf(value), accepts)` for each assignment. `NeverFits` is a refusal with code `NeverFits` at the statement, naming the table, the column and the reason. `MayNotFit` has no effect yet (see ADR 0049 Decision 2). `ColumnConverted` steps are not fit-checked in this slice.
+7. General implications for the overwrite check (replaces the syntactic recognition of "Same-row fills and the overwrite check" item 5, third bullet; the rest of item 5 and item 7 are unchanged). For a `Filtered` `update` of its own table and a column `c`, core computes the values of `c` for which the condition may be TRUE (`T`) and FALSE (`F`), each a set of `{NULL, literals, any}`:
+   - `IsNull(c)`: T = {NULL}, F = any non-null; negated swaps them;
+   - `Compare(c = lit)`: T = {lit}, F = any non-null;
+   - `Compare(c != lit)`: T = any non-null, F = {lit};
+   - `And`: T = intersection of T, F = union of F;
+   - `Or`: T = union, F = intersection;
+   - `Not(x)`: T = F(x), F = T(x);
+   - anything else, including comparisons of other columns, other operators and `OpaqueCondition`: any; inside `And` it constrains nothing.
+
+   The write to `c` needs no answer when T is a subset of {NULL} ∪ {c's default literal}, with the default rule of item 5 unchanged (a default counts only when no earlier flow wrote `c` or inserted into its table; otherwise only {NULL}).
+
+Reason: core reads no SQL, so the dialect states literals, conversion targets, failures and column domains; core combines them (ADR 0048 Decision 3). `garbage` keeps the input's values, so silent coercion never proves fit (invariant 4). Never fits is refused only on proof; may not fit waits for guards. Without `domains` nothing is claimed (sound over precise). The truth sets cover `IS NULL OR = default`, nested `AND` and `NOT` with SQL's three-valued logic.
+
 ## Decision 8 — Down
 
 Down's net flow is computed over the post-up schema, against the reverse correspondence (the reverse diff and down's answers). The same checks apply.
@@ -318,6 +379,7 @@ Each is settled, as an amendment here, by the milestone named.
   Reason: invariant 7 (sound over precise) and the roadmap's minimum; lowering trigger bodies is deeper modeling nothing needs yet.
 
 - **D5, collations** (value domains milestone): do conditions need collation-aware domains?
+  **Settled 2026-12-08 (planner, DMG-16): no collation-aware domains.** A comparison whose truth may depend on a collation stays an `OpaqueCondition`, as both lowerings already do: SQLite lowers comparisons only under `BINARY`; PostgreSQL only under `C`, `POSIX` and `default`, which are deterministic, so `=` there is byte equality. `maxLength` counts characters and does not depend on collations. Native probes record the facts in each dialect's DEVELOPMENT.md (DMG-16-5, DMG-16-6). Reason: invariant 7; no check needs a collation-dependent ordering.
 - **Data statements in schema files** stay checked and without effect ([ADR 0046 Decision 7.4](0046-data-statements-in-migrations.md#decision-7--compact-adopt-and-schema-files)); whether they should mean something is out of scope.
 
 ## Traps
