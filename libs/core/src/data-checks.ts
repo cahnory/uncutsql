@@ -702,10 +702,15 @@ const harmlessColumns = (flow: DataFlow, tables: FoldState): HarmlessWrites["col
     if (content?.fresh && !state.inserted) {
       return [column];
     }
-    const known = [
-      ...(defaults?.filter((item) => item.column === column).map((item) => item.value) ?? []),
-      ...(content?.fresh ? [content.content] : []),
-    ];
+    // A default holds only where no earlier statement of the file wrote the column or inserted into its table.
+    const unwritten =
+      !state.inserted && (content === undefined || content.fresh || content.writers.length === 0);
+    const known = unwritten
+      ? [
+          ...(defaults?.filter((item) => item.column === column).map((item) => item.value) ?? []),
+          ...(content?.fresh ? [content.content] : []),
+        ]
+      : [];
     const isColumn = (value: ValueExpression) =>
       value._tag === "Column" && value.column === column && sameTable(value.table, target!);
     return condition && selectsUnset(condition, isColumn, known) ? [column] : [];

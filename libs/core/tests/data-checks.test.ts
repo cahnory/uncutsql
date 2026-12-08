@@ -680,12 +680,13 @@ test("a fill of the rows where a column IS NULL is harmless for that column only
   assert.deepEqual(harmless([update("full", literal, conjunct)]), [[0, ["full"]]]);
 });
 
+const other: ValueExpression = { _tag: "Literal", value: "y" };
+const defaulted = (condition: Condition) => ({
+  ...update("full", other, where(condition)),
+  defaults: [{ column: "full", value: literal }],
+});
+
 test("a fill of the rows holding the default is harmless", () => {
-  const other: ValueExpression = { _tag: "Literal", value: "y" };
-  const defaulted = (condition: Condition) => ({
-    ...update("full", other, where(condition)),
-    defaults: [{ column: "full", value: literal }],
-  });
   assert.deepEqual(harmless([defaulted(eq(column("full"), literal))]), [[0, ["full"]]]);
   assert.deepEqual(harmless([defaulted(eq(literal, column("full")))]), [[0, ["full"]]]);
   assert.deepEqual(harmless([defaulted(eq(column("full"), other))]), [[0, []]]);
@@ -694,7 +695,30 @@ test("a fill of the rows holding the default is harmless", () => {
   ]);
 });
 
+test("a default-guarded update after a write to the column is asked about", () => {
+  assert.deepEqual(harmless([update("full", other), defaulted(eq(column("full"), literal))]), [
+    [0, []],
+    [1, []],
+  ]);
+});
+
+test("a default-guarded update after an insert into the table is asked about", () => {
+  const insert = data([], {
+    assignments: [{ column: "id", value: literal }],
+    rows: { shape: total, sources: [] },
+    target: users,
+    write: "insert",
+  });
+  assert.deepEqual(harmless([insert, defaulted(eq(column("full"), literal))]).at(-1), [1, []]);
+});
+
 test("the creation content of an unwritten column is a default", () => {
+  const fill = update("age", empty, where(eq(column("age"), literal)));
+  assert.deepEqual(harmless([added("age", literal), fill]).at(-1), [1, ["age"]]);
+  assert.deepEqual(harmless([added("age", literal), fill, fill]).at(-1), [2, []]);
+});
+
+test("the creation content is no default once the table was inserted into", () => {
   const insert = data([], {
     assignments: [{ column: "id", value: literal }],
     rows: { shape: total, sources: [] },
@@ -702,8 +726,7 @@ test("the creation content of an unwritten column is a default", () => {
     write: "insert",
   });
   const fill = update("age", empty, where(eq(column("age"), literal)));
-  assert.deepEqual(harmless([added("age", literal), insert, fill]).at(-1), [2, ["age"]]);
-  assert.deepEqual(harmless([added("age", literal), insert, fill, fill]).at(-1), [3, []]);
+  assert.deepEqual(harmless([added("age", literal), insert, fill]).at(-1), [2, []]);
 });
 
 test("a disjunction, a negation or a nested conjunct proves nothing", () => {
