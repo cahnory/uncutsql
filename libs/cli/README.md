@@ -190,7 +190,7 @@ each driver's README for details and how to pass passwords.
 1. Edit the schema files.
 2. `uncutsql diff` to see the changes UncutSQL detects.
 3. `uncutsql generate` to write the next migration, for example `migrations/000002.up.sql` and `migrations/000002.down.sql`.
-4. Read the generated SQL. Warnings about data loss appear as `-- WARNING:` comments at the top.
+4. Read the generated SQL and the printed [cost preview](#cost-preview). Warnings about data loss appear as `-- WARNING:` comments at the top.
 5. `uncutsql apply <database>` on each database.
 6. Commit the schema, the new migration and `uncutsql.lock.json` together.
 
@@ -479,7 +479,26 @@ and needs no database. It stops at the first failure:
 - every [question](#questions-about-data-statements) is answered.
 
 It then renames the pair to the next number (the latest migration plus one), records your answers
-in the files, updates the lock and removes the draft files.
+in the files, updates the lock, removes the draft files and prints the
+[cost preview](#cost-preview).
+
+### Cost preview
+
+`finalize`, and `generate` when it writes a migration rather than a draft, print what the up file
+may cost on a database that holds data:
+
+```text
+Cost preview of 000002.up.sql:
+  statement 2: ACCESS EXCLUSIVE lock: reads and writes of public.person wait until commit, through statement 3
+  statement 3: may update every row of public.person
+  statement 3: fires trigger seen on public.person
+  statement 5: scans public.person to check NOT NULL
+```
+
+It lists table rewrites, rows possibly written, validation scans, index builds, locks held until
+commit and triggers that fire, with the number of the statement in the file. It gives shapes, not
+numbers: UncutSQL has no statistics about your data. It is information and never fails a command.
+Nothing is printed when there is no item, and the experimental dialects print none.
 
 ### Data that a file destroys
 

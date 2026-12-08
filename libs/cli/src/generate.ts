@@ -15,6 +15,7 @@ import {
   prepareMigrationDecisions,
 } from "@uncutsql/core";
 import type {
+  CostLine,
   DatabaseMigration,
   DatabaseSchema,
   Dialect,
@@ -155,6 +156,8 @@ interface GenerationResult {
   /** Present with `draftPaths`; empty when no `migrate` answer made the draft. */
   readonly migrated?: readonly MigratedChange[];
   readonly migrationPath?: string;
+  /** Present with `migrationPath`: the cost preview of that up file. */
+  readonly preview?: readonly CostLine[];
 }
 
 /** Asked before new or changed externals are written to the lock; `true` confirms them. */
@@ -329,7 +332,7 @@ export const generateMigration = <Ast, Plan, E extends Error, R, E2 = never, R2 
         const names = drafting ? draftNames : pairNames(id);
         const upPath = join(directory, names.up);
         const downPath = join(directory, names.down);
-        const { questions, target } = yield* validatePairWithQuestions(
+        const { preview, questions, target } = yield* validatePairWithQuestions(
           dialect,
           directory,
           baseline,
@@ -429,6 +432,7 @@ export const generateMigration = <Ast, Plan, E extends Error, R, E2 = never, R2 
         return {
           lockPath: join(directory, lockName),
           migrationPath: join(directory, pairNames(id).up),
+          preview,
         } satisfies GenerationResult;
       }),
     );

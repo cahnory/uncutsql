@@ -2,6 +2,7 @@ import { Effect } from "effect";
 
 import {
   checkDataFlows,
+  costPreview,
   diffStructures,
   invertRenameDecisions,
   MigrationDecisionError,
@@ -10,6 +11,7 @@ import {
   resolveMigrationDecisions,
 } from "@uncutsql/core";
 import type {
+  CostLine,
   DatabaseDiff,
   DatabaseSchema,
   DataStatementUse,
@@ -54,6 +56,8 @@ type ParentState =
 
 interface ValidatedPair {
   readonly harmlessWrites: Record<StatementFile, readonly HarmlessWrites[]>;
+  /** The cost preview of up (ADR 0049 Decision 7). */
+  readonly preview: readonly CostLine[];
   readonly risks: Record<StatementFile, readonly StatementRisk[]>;
   readonly target: DatabaseSchema;
 }
@@ -386,7 +390,7 @@ export const validateMigrationPair = <Ast, Plan, E extends Error, R>(
       }
       risks[file] = found.risks;
     }
-    return { harmlessWrites, risks, target };
+    return { harmlessWrites, preview: costPreview(flows?.up ?? []), risks, target };
   });
 
 /** The JSON of each file's decisions line. */
@@ -413,7 +417,7 @@ export const validatePairWithQuestions = <Ast, Plan, E extends Error, R>(
 ) =>
   Effect.gen(function* () {
     const found: { path: string; statement: number; use: DataStatementUse }[] = [];
-    const { harmlessWrites, risks, target } = yield* validateMigrationPair(
+    const { harmlessWrites, preview, risks, target } = yield* validateMigrationPair(
       dialect,
       directory,
       parent,
@@ -443,7 +447,7 @@ export const validatePairWithQuestions = <Ast, Plan, E extends Error, R>(
           { ...asked("down", pair.downPath), file: "down" },
         ]),
     });
-    return { found, questions, target };
+    return { found, preview, questions, target };
   });
 
 /**

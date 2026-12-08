@@ -112,7 +112,7 @@ export const finalizeDraft = <Ast, Plan, E extends Error, R, E2 = never, R2 = ne
         return yield* fail("Migration ID range exhausted");
       }
       // ADR 0046 Decision 2.3: an experimental dialect refuses a draft holding any data statement.
-      const { found, questions, target } = yield* validatePairWithQuestions(
+      const { found, preview, questions, target } = yield* validatePairWithQuestions(
         dialect,
         directory,
         parent,
@@ -175,6 +175,7 @@ export const finalizeDraft = <Ast, Plan, E extends Error, R, E2 = never, R2 = ne
       return {
         lockPath: join(directory, lockName),
         migrationPath: join(directory, pairNames(id).up),
+        preview,
       };
     }),
   );

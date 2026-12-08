@@ -148,6 +148,11 @@ failure, which names the file and, for a statement, `path: statement N: message`
    returned, and `validatePairWithQuestions` derives the questions from both; a risk at a statement that is
    not a data statement fails. Experimental dialects get no question.
 
+**Cost preview** ([ADR 0049](../../docs/adr/0049-fit-guards-and-cost-preview.md) Decision 7).
+`validateMigrationPair` returns core `costPreview` of the up flows of step 5; `previewLines`
+(`src/commands/shared.ts`) prints it for `finalize` and the direct `generate` path. Tests:
+`tests/cost-preview.test.ts`.
+
 Strict replay is the `strict` mode of `replayChain` / `parseDocuments` (`src/chain.ts`, split from `apply.ts` so `generate` can import it without a cycle): a file
 that does not parse fails with `ApplicationError` naming `file:line`; `verify` keeps the warning.
 
