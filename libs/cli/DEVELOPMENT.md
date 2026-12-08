@@ -328,6 +328,10 @@ for the answers a merge keeps (same id; a `retarget` only while the code is `Und
 - An edited migration's down file records why rollback is unavailable (ADR 0037 Decision 3 item 5),
   with statement numbers of the original file. Skipping every statement leaves a migration without
   statements.
+- Questions about [carried statements](#carried-statements) have ids
+  `<sha256>/<up|down>/<statement key>/<kind>`, with the key of the branch's original file, and carry
+  `migration` (the up file name) and `statement`. The only kind so far is `concurrent` (code
+  `Concurrent`; `pending`, `keep` or `skip`).
 - `writeDecisions` and `decisionDocument` (`decision-file.ts`) take the document's merge function,
   schema file and closing message (`DecisionFile`).
 
@@ -348,8 +352,16 @@ for the answers a merge keeps (same id; a `retarget` only while the code is `Und
 - A data statement whose migration cannot be classified (the branch's own chain does not parse or
   replay up to it) stops `regenerate`. A replaced migration that does not parse itself is dropped
   with the parse decision that chose `regenerate`.
-- Not done yet: the overlap, analysis and concurrent questions. Carried statements are not compared
-  with the target's data steps or with the regenerated plumbing.
+- `settleCarried` runs the concurrent pass (Decision 3, encodings f and g) before the pair is
+  rendered: each carried data statement's flows, taken from the branch's original chain, against
+  the data flows of every target migration after the fork (`overlappingWrites`, `readsAfterWrite`).
+  Down statements are asked even when the regenerated down turns out unavailable. `skip` removes the
+  statement and its finalize answers; `checkCarried` then runs even when nothing is left to carry.
+- A statement that an earlier `retarget` edited is compared by its original names.
+- A generated statement classified authored is carried and asked like any other; the SQLite down
+  rebuild copy of a removed column is one, and keeping it is refused because it cannot replay.
+- Not done yet: the overlap and analysis questions. Carried statements are not compared with type
+  changes or with the regenerated plumbing.
 
 Tests: `tests/rebase.test.ts`, `tests/schemas.test.ts`.
 

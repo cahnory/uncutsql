@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import {
   cpSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -989,7 +990,7 @@ const dataMigration = (
     const result = f.run(...args);
     assert.equal(result.status, 0, result.stderr);
   };
-  const answer = (names: string[], resolve: (question: { kind: string }) => object) => {
+  const answer = (names: string[], resolve: (question: { kind?: string }) => object) => {
     const document = JSON.parse(f.read(names[0]!, names[1]!));
     for (const question of document.decisions) {
       question.resolution = resolve(question);
@@ -1000,17 +1001,21 @@ const dataMigration = (
   const generate = ["generate", "schema.sql", "migrations"];
   if (decisions) {
     succeeds(...generate, "--write-decisions=review.json");
-    answer([".", "review.json"], ({ kind }) => decisions[kind]!);
+    // A removal question has no kind.
+    answer([".", "review.json"], ({ kind = "removal" }) => decisions[kind]!);
   }
   succeeds(...generate, "--draft", ...(decisions ? ["--decisions", "review.json"] : []));
   for (const [side, statement] of Object.entries(statements)) {
     const sql = f.read("migrations", `draft.${side}.sql`);
     const commit = sql.lastIndexOf("COMMIT;");
+    const fillPoint = "-- Fill: write the data step here.";
     writeFileSync(
       f.path("migrations", `draft.${side}.sql`),
-      commit < 0
-        ? `${sql}${statement}\n`
-        : `${sql.slice(0, commit)}${statement}\n${sql.slice(commit)}`,
+      sql.includes(fillPoint)
+        ? sql.replace(fillPoint, statement)
+        : commit < 0
+          ? `${sql}${statement}\n`
+          : `${sql.slice(0, commit)}${statement}\n${sql.slice(commit)}`,
     );
   }
   succeeds("finalize", "migrations", "--write-decisions");
@@ -1202,6 +1207,131 @@ for (const [dialect, before, after, plumbing] of [
     assert.match(result.stdout, new RegExp(`Carried statement ${number} of 000003\\.up\\.sql`));
     assert.equal(occurrences(f.read("migrations", "000004.up.sql"), "VALUES (1)"), 1);
     verified(f);
+  });
+}
+
+/**
+ * The target writes `written` after the fork; the branch fills n from `value`, in a migration that
+ * `regenerate` replaces.
+ */
+const concurrentSteps = (
+  t: TestContext,
+  dialect: keyof typeof dialects,
+  written: string,
+  value = "id",
+) => {
+  const f = project(t, dialect);
+  f.generate("migrations", [filled]);
+  f.fork();
+  f.generate("target", [filled, b]);
+  addStatement(f, "target", `UPDATE a SET ${written} = 0;`);
+  const step = `UPDATE a SET n = ${value};`;
+  dataMigration(f, [filled, c], { up: step });
+  f.writeSchema(filled, b, c, e);
+  const apply = regenerate(f, "000002.up.sql");
+  const document = () => JSON.parse(f.read(".", "uncutsql.rebase.json"));
+  const merge = () => {
+    const merged = f.rebase("--merge-decisions");
+    assert.equal(merged.status, 0, merged.stderr);
+    return document().decisions.filter((item: { code: string }) => item.code === "Concurrent");
+  };
+  const answer = (action: string) => {
+    merge();
+    const value = document();
+    value.decisions.at(-1).resolution = { action };
+    writeFileSync(f.path("uncutsql.rebase.json"), JSON.stringify(value));
+  };
+  return { ...f, answer, apply, merge, step };
+};
+
+// ADR 0050 Decision 3: carried statements are compared with the target's data steps.
+for (const dialect of ["sqlite", "postgresql"] as const) {
+  for (const action of ["keep", "skip"] as const) {
+    test(`${dialect}: a concurrent write of a carried fill is asked, ${action}`, (t) => {
+      const f = concurrentSteps(t, dialect, "n");
+      const sha256 = hashMigrationPair(
+        f.read("migrations", "000002.up.sql"),
+        f.read("migrations", "000002.down.sql"),
+      );
+      const [decision, ...others] = f.merge();
+      assert.deepEqual(others, []);
+      assert.match(decision.id, new RegExp(`^${sha256}/up/[^/]+/concurrent$`));
+      assert.equal(decision.migration, "000002.up.sql");
+      assert.match(
+        decision.message,
+        new RegExp(
+          `statement ${decision.statement} of 000002\\.up\\.sql .*target/000002\\.up\\.sql`,
+        ),
+      );
+      assert.deepEqual(decision.resolution, { action: "pending" });
+      f.refusesWith(f.apply, /000002\.up\.sql statement \d+: the decision is pending/);
+
+      f.answer(action);
+      const branch = f.snapshot("migrations");
+      const run = () => {
+        const result = f.apply();
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(result.stdout.includes("Carried statement"), action === "keep");
+        return f.snapshot("migrations");
+      };
+      const rebased = run();
+      assert.equal(occurrences(rebased["000003.up.sql"]!, f.step), action === "keep" ? 1 : 0);
+      verified(f);
+
+      rmSync(f.path("migrations"), { recursive: true });
+      mkdirSync(f.path("migrations"));
+      for (const [name, text] of Object.entries(branch)) {
+        writeFileSync(f.path("migrations", name), text);
+      }
+      assert.deepEqual(run(), rebased);
+    });
+  }
+
+  test(`${dialect}: a carried read of what the target writes is asked`, (t) => {
+    const f = concurrentSteps(t, dialect, "x", "x");
+    f.refusesWith(f.apply, /000002\.up\.sql statement \d+: no decision: carried statement/);
+    f.refusesWith(
+      () => f.interact("q\n"),
+      /Rebase cancelled|writes or reads what target\/000002\.up\.sql writes/,
+    );
+    assert.equal(f.merge().length, 1);
+  });
+
+  test(`${dialect}: a target step on other columns asks nothing`, (t) => {
+    const f = concurrentSteps(t, dialect, "id", "x");
+    assert.deepEqual(f.merge(), []);
+    const result = f.apply();
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(occurrences(f.read("migrations", "000003.up.sql"), f.step), 1);
+  });
+
+  test(`${dialect}: skipping a concurrent fill leaves its loss check`, (t) => {
+    const f = project(t, dialect);
+    f.generate("migrations", [filled]);
+    f.fork();
+    f.generate("target", [filled, b]);
+    addStatement(f, "target", "UPDATE a SET n = 0;");
+    // The fill is what keeps the values of x, which the branch removes.
+    dataMigration(
+      f,
+      ["CREATE TABLE a (id integer, n integer);"],
+      { up: "UPDATE a SET n = x;" },
+      { removal: { action: "migrate" } },
+    );
+    f.writeSchema("CREATE TABLE a (id integer, n integer);", b, e);
+    const apply = regenerate(f, "000002.up.sql");
+    answerRegenerated(f, { action: "migrate" });
+    const document = JSON.parse(f.read(".", "uncutsql.rebase.json"));
+    const asked = document.decisions.filter((item: { code: string }) => item.code === "Concurrent");
+    for (const item of asked) {
+      item.resolution = { action: "skip" };
+    }
+    writeFileSync(f.path("uncutsql.rebase.json"), JSON.stringify(document));
+    f.refusesWith(
+      apply,
+      /without the skipped statements, is refused:\n.*\bx\b/,
+      /Nothing was written/,
+    );
   });
 }
 

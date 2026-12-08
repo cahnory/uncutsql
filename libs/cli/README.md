@@ -705,7 +705,18 @@ for unchanged statements.
 Rebase writes nothing when the new migration fails [finalize's checks](#finalize), a
 carried statement needs an answer it does not have, or a carried statement no longer applies. A down
 file that cannot be generated is recorded as unavailable and carries nothing. Review carried
-statements: rebase does not yet compare them with the target's data statements or type changes.
+statements: rebase does not yet compare them with the target's type changes.
+
+A carried statement that writes or reads what a data statement of the target wrote since the fork
+gets a `Concurrent` decision, one per statement of an up or down file. Its answer is one of:
+
+| Answer                    | Effect                                                                                      |
+| ------------------------- | ------------------------------------------------------------------------------------------- |
+| `{ "action": "pending" }` | Unanswered. Rebase stops.                                                                   |
+| `{ "action": "keep" }`    | Carry the statement as is. It runs after the target's statements.                           |
+| `{ "action": "skip" }`    | Drop it from the new migration. Rebase still stops if values would then be lost unanswered. |
+
+These decisions appear once `regenerate` is chosen: run `--merge-decisions` to get them.
 
 On the other dialects, `regenerate` over a migration holding data statements is refused: `skip` its
 statements first to drop them knowingly.

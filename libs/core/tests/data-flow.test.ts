@@ -6,6 +6,7 @@ import {
   flowDiagnostic,
   generatedColumns,
   overlappingWrites,
+  readsAfterWrite,
   superficiallyEqual,
   tableKey,
 } from "../src/index.ts";
@@ -387,6 +388,40 @@ test("writes overlap on the same target and columns", () => {
   }
   for (const [a, b] of disjoint) {
     assert.ok(!overlappingWrites(a, b) && !overlappingWrites(b, a));
+  }
+});
+
+test("a later flow reads what an earlier one wrote", () => {
+  const audit = { name: "audit" };
+  const write = flow({
+    assignments: [{ column: "age", value: zero }],
+    target: users,
+    write: "update",
+  });
+  const query = (over: Partial<DataFlow> = {}) => flow({ write: "none", ...over });
+  const reading = (column: string, table = users) => query({ reads: [{ column, table }] });
+  const everyRead = query({ reads: "every table" });
+  const after: [DataFlow, DataFlow][] = [
+    [write, reading("age")],
+    [flow({ target: users, write: "delete" }), reading("id")],
+    [query({ sideWrites: [audit] }), reading("id", audit)],
+    [query({ sideWrites: "every table" }), reading("id", audit)],
+    [write, everyRead],
+    [query({ sideWrites: [audit] }), everyRead],
+  ];
+  const apart: [DataFlow, DataFlow][] = [
+    [write, reading("id")],
+    [write, reading("age", audit)],
+    [write, query()],
+    [query(), everyRead],
+    // The order matters: the earlier flow only reads.
+    [reading("age"), write],
+  ];
+  for (const [earlier, later] of after) {
+    assert.ok(readsAfterWrite(earlier, later));
+  }
+  for (const [earlier, later] of apart) {
+    assert.ok(!readsAfterWrite(earlier, later));
   }
 });
 

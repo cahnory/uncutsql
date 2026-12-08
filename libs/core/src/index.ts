@@ -25,6 +25,7 @@ export {
   flowDiagnostic,
   generatedColumns,
   overlappingWrites,
+  readsAfterWrite,
   superficiallyEqual,
   valueReads,
 } from "./data-flow.ts";

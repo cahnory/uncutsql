@@ -102,23 +102,40 @@
           },
           "if": {
             "properties": {
-              "code": {
+              "id": {
                 "type": "string",
-                "pattern": "^Undeclared[A-Z]"
+                "pattern": "^[^/]+/(up|down)/[^/]+/concurrent$"
               }
             }
           },
           "then": {
             "properties": {
               "resolution": {
-                "$ref": "#/definitions/retargetResolution"
+                "$ref": "#/definitions/concurrentResolution"
               }
             }
           },
           "else": {
-            "properties": {
-              "resolution": {
-                "$ref": "#/definitions/skipResolution"
+            "if": {
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "pattern": "^Undeclared[A-Z]"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "resolution": {
+                  "$ref": "#/definitions/retargetResolution"
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "resolution": {
+                  "$ref": "#/definitions/skipResolution"
+                }
               }
             }
           }
@@ -168,6 +185,18 @@
           "type": "string",
           "enum": ["pending", "skip", "regenerate"],
           "description": "skip removes the statement. regenerate replaces this migration and the later ones with one generated from the schema. Pending stops rebase."
+        }
+      },
+      "required": ["action"],
+      "additionalProperties": false
+    },
+    "concurrentResolution": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": ["pending", "keep", "skip"],
+          "description": "keep carries the statement as is. skip drops it from the regenerated migration. Pending stops rebase."
         }
       },
       "required": ["action"],

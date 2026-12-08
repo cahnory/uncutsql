@@ -361,6 +361,34 @@ test("rebase decisions schema agrees with the decoder", () => {
   assert.equal(validate(document("DuplicateTable", { action: "retarget", target: "y" })), false);
 
   const from = "000002.up.sql";
+  for (const side of ["up", "down"]) {
+    const concurrent = {
+      code: "Concurrent",
+      id: `abc/${side}/def.1/concurrent`,
+      message: "m",
+      migration: from,
+      statement: 1,
+    };
+    for (const [resolution, valid] of [
+      [{ action: "pending" }, true],
+      [{ action: "keep" }, true],
+      [{ action: "skip" }, true],
+      [{ action: "regenerate" }, false],
+      [{ action: "retarget", target: "y" }, false],
+      [{ action: "keep", target: "y" }, false],
+    ] as const) {
+      const value = { decisions: [{ ...concurrent, resolution }], onto: "def", version: 1 };
+      assert.equal(validate(value), valid, JSON.stringify(value));
+      if (valid) {
+        assert.doesNotThrow(() => decodeRebaseDecisions(value));
+      } else {
+        assert.throws(() => decodeRebaseDecisions(value));
+      }
+    }
+  }
+  assert.equal(validate(document("DuplicateTable", { action: "keep" })), false);
+  assert.throws(() => decodeRebaseDecisions(document("DuplicateTable", { action: "keep" })));
+
   const parse = { code: "ParseError", id: "abc/parse", message: "m", migration: from };
   const final = { code: "FinalCheck", id: "final", message: "m" };
   for (const [decision, resolution, valid] of [

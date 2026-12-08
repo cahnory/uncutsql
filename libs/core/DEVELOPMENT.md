@@ -584,6 +584,8 @@ reads only these values.
   dialect must not order them by the statement's column list.
 - `overlappingWrites`: same target with intersecting columns, a `delete` or `truncate`, a side
   write on a table the other writes, or a write to `every table` (or to no known target).
+- `readsAfterWrite(earlier, later)`: `later` reads a column that `earlier` writes or side-writes
+  (same column rules), or reads `every table` while `earlier` writes anything.
 - `flowDiagnostic` builds the `DiffDiagnostic` of a finding at a flow's statement.
 - Generated columns: `TableCreated` columns and `ColumnAdded` carry `generated: { reads }`,
   `ColumnRecomputed` gives one a new expression and `ColumnMaterialized` makes it hold its own data.

@@ -829,6 +829,10 @@ const touchesSideWrites = (a: DataFlow, b: DataFlow) =>
       (b.write !== "none" && b.target && sameTable(b.target, table)) || sideWritesTo(b, table),
   );
 
+/** Rows removed, or a write whose columns are not listed: every column. */
+const writesEveryColumn = (flow: DataFlow) =>
+  flow.write === "delete" || flow.write === "truncate" || flow.assignments.length === 0;
+
 /** Whether two data flows may write the same values (the same-relation overlap rule). */
 export const overlappingWrites = (a: DataFlow, b: DataFlow): boolean => {
   if (writesEveryTable(a) || writesEveryTable(b)) {
@@ -840,12 +844,31 @@ export const overlappingWrites = (a: DataFlow, b: DataFlow): boolean => {
   if (a.write === "none" || b.write === "none" || !sameTable(a.target!, b.target!)) {
     return false;
   }
-  // Rows removed, or a write whose columns are not listed: every column.
-  const everyColumn = (flow: DataFlow) =>
-    flow.write === "delete" || flow.write === "truncate" || flow.assignments.length === 0;
   const columns = new Set(a.assignments.map((assignment) => assignment.column));
   return (
-    everyColumn(a) || everyColumn(b) || b.assignments.some(({ column }) => columns.has(column))
+    writesEveryColumn(a) ||
+    writesEveryColumn(b) ||
+    b.assignments.some(({ column }) => columns.has(column))
+  );
+};
+
+/**
+ * Whether `later` may read what `earlier` wrote: a column it writes or side-writes, or every table
+ * when it writes anything.
+ */
+export const readsAfterWrite = (earlier: DataFlow, later: DataFlow): boolean => {
+  const everything = writesEveryTable(earlier);
+  if (later.reads === "every table") {
+    return everything || earlier.write !== "none" || earlier.sideWrites.length > 0;
+  }
+  return later.reads.some(
+    ({ column, table }) =>
+      everything ||
+      sideWritesTo(earlier, table) ||
+      (earlier.write !== "none" &&
+        sameTable(earlier.target!, table) &&
+        (writesEveryColumn(earlier) ||
+          earlier.assignments.some((assignment) => assignment.column === column))),
   );
 };
 
