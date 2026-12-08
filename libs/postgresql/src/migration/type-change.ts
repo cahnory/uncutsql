@@ -1062,7 +1062,10 @@ export const statesValue = (type: DataType, value: Expression, schema: DatabaseS
     const number = Number(written);
     // Outside these magnitudes PostgreSQL prints an exponent.
     const upper = type.name === "real" ? 1e6 : 1e15;
+    // `extra_float_digits = 0` prints no more significant digits than these.
+    const significant = written.replace(/[-.]/gu, "").replace(/^0+|0+$/gu, "").length;
     return (
+      significant <= (type.name === "real" ? 6 : 15) &&
       String(number) === written &&
       (number === 0 || (Math.abs(number) >= 1e-4 && Math.abs(number) < upper)) &&
       (type.name !== "real" || Math.fround(number) === number)

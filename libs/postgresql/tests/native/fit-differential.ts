@@ -1,0 +1,238 @@
+// Fit verdicts against the engine (ADR 0048 Decision 9), described in `DEVELOPMENT.md`. Registered
+// by `native.test.ts`.
+import assert from "node:assert/strict";
+
+import type { FitOutcome } from "@uncutsql/core";
+
+import { lastFlow, verdict } from "../fit-verdict.ts";
+import { values } from "./expand-contract.ts";
+import type { Client, Native } from "./expand-contract.ts";
+import type { NativeServer } from "./server.ts";
+
+/** `DateStyle`, `IntervalStyle` and `extra_float_digits`. */
+const settings = [
+  ["ISO, MDY", "postgres", 1],
+  ["SQL, DMY", "sql_standard", 0],
+] as const;
+
+/** `kept`, `changed`, or the SQLSTATE of the failed statement. */
+type Outcome = string;
+
+interface Case {
+  /** Why a `MayNotFit` case has no row that is not kept. */
+  readonly conservative?: string;
+  /** `UPDATE t SET w = <expression>`. */
+  readonly expression: string;
+  /** Per seed, under both settings sets unless `second` gives those of the second one. */
+  readonly outcomes: readonly Outcome[];
+  readonly second?: readonly Outcome[];
+  /** One row each, as the SQL value of `v`; a constant expression has one row without it. */
+  readonly seeds?: readonly string[];
+  /** The type and constraints of the source column `v`; absent for a constant expression. */
+  readonly source?: string;
+  /** The type and constraints of the target column `w`. */
+  readonly target: string;
+  readonly verdict: FitOutcome["_tag"];
+}
+
+/** What the parser does not read: created in the engine only. */
+const collation =
+  "CREATE COLLATION nd (provider = icu, locale = 'und-u-ks-level2', deterministic = false)";
+
+const inside = "the cast alters inside the expression, before the value that is compared";
+const x = (count: number) => `'${"x".repeat(count)}'`;
+const required = "text NOT NULL DEFAULT 'x'";
+
+// oxfmt-ignore
+const families: Readonly<Record<string, readonly Case[]>> = {
+  "character(n)": [
+    // Trailing spaces are not part of a `character` value.
+    { expression: "v", outcomes: ["kept"], seeds: ["'a'"], source: "character(4)", target: "text", verdict: "Fits" },
+    { expression: "v", outcomes: ["kept"], seeds: ["'ab  '"], source: "character(4)", target: "varchar(4)", verdict: "Fits" },
+    { expression: "v", outcomes: ["kept", "kept", "22001"], seeds: ["'a '", "'a   '", "'abc'"], source: "text", target: "character(2)", verdict: "MayNotFit" },
+    { conservative: "a literal with trailing spaces is not stated", expression: "'a '", outcomes: ["kept"], target: "character(2)", verdict: "MayNotFit" },
+    { expression: "'ab'", outcomes: ["kept"], target: "character(2)", verdict: "Fits" },
+    { expression: "'abc'", outcomes: ["22001"], target: "character(2)", verdict: "NeverFits" },
+  ],
+  "collations and multibyte": [
+    { expression: "v", outcomes: ["kept", "22001"], seeds: ["'é€😀'", "'é€😀é'"], source: "text", target: "varchar(3)", verdict: "MayNotFit" },
+    { expression: "'é€😀'", outcomes: ["kept"], target: "varchar(3)", verdict: "Fits" },
+    { expression: "'é€😀é'", outcomes: ["22001"], target: "varchar(3)", verdict: "NeverFits" },
+    { expression: "upper(v)", outcomes: ["kept", "22001"], seeds: ["'abc'", "'ßß'"], source: 'varchar(3) COLLATE "und-x-icu"', target: "varchar(3)", verdict: "MayNotFit" },
+    { conservative: "the database's C collation does not lengthen ß", expression: "upper('ß')", outcomes: ["kept"], target: "varchar(1)", verdict: "MayNotFit" },
+    { expression: "v", outcomes: ["kept", "kept"], seeds: ["'A'", "U&'e\\0301'"], source: "text COLLATE nd", target: "text", verdict: "Fits" },
+    // The collation equates `A` with `a`.
+    { expression: "nullif(v, 'a')", outcomes: ["kept", "23502"], seeds: ["'b'", "'A'"], source: "text COLLATE nd NOT NULL", target: required, verdict: "MayNotFit" },
+  ],
+  enums: [
+    { expression: "'off'", outcomes: ["kept"], target: "e", verdict: "Fits" },
+    { expression: "'maybe'", outcomes: ["22P02"], target: "e", verdict: "MayNotFit" },
+    { expression: "v", outcomes: ["42804"], seeds: ["'on'"], source: "text", target: "e", verdict: "MayNotFit" },
+    { expression: "v::e", outcomes: ["kept", "22P02"], seeds: ["'on'", "'maybe'"], source: "text", target: "e", verdict: "Fits" },
+    { expression: "v", outcomes: ["kept"], seeds: ["'on'"], source: "e", target: "text", verdict: "Fits" },
+  ],
+  formatting: [
+    { expression: "v", outcomes: ["kept", "kept", "kept"], seeds: ["1.50", "'NaN'", "-0.00001"], source: "numeric", target: "text", verdict: "Fits" },
+    { expression: "v", outcomes: ["kept", "kept"], seeds: ["true", "false"], source: "boolean", target: "text", verdict: "Fits" },
+    { expression: "v", outcomes: ["kept", "22001"], seeds: ["true", "false"], source: "boolean", target: "varchar(4)", verdict: "Fits" },
+    // The text follows DateStyle, and the same session reads it back.
+    { expression: "v", outcomes: ["kept"], seeds: ["'2026-02-03 04:05:06.789'"], source: "timestamp", target: "text", verdict: "Fits" },
+    { expression: "v", outcomes: ["kept", "22001"], seeds: ["'2026-02-03'", "'10000-01-01'"], source: "date", target: "varchar(10)", verdict: "Fits" },
+    { expression: "v::text", outcomes: ["kept"], seeds: ["'2026-02-03'"], source: "date", target: "text", verdict: "Fits" },
+    { expression: "v::text", outcomes: ["kept", "22001"], seeds: ["'2026-02-03 04:05:06'", "'2026-02-03 04:05:06.5'"], source: "timestamp", target: "varchar(19)", verdict: "MayNotFit" },
+    { expression: "v", outcomes: ["kept"], seeds: ["'1 year -2 days 03:04:05'"], source: "interval", target: "text", verdict: "Fits" },
+    // `extra_float_digits = 0` rounds the text of a float.
+    { expression: "v", outcomes: ["kept", "kept"], second: ["changed", "kept"], seeds: ["0.30000000000000004", "1.5"], source: "double precision", target: "text", verdict: "MayNotFit" },
+    { expression: "v", outcomes: ["kept"], second: ["changed"], seeds: ["123456.78"], source: "real", target: "varchar(50)", verdict: "MayNotFit" },
+    { expression: "v", outcomes: ["kept"], second: ["changed"], seeds: ["'{123456.78}'"], source: "real[]", target: "text", verdict: "MayNotFit" },
+    { conservative: inside, expression: "v::text", outcomes: ["kept"], seeds: ["0.30000000000000004"], source: "double precision", target: "text", verdict: "MayNotFit" },
+    // A float literal is stated only with digits that every setting prints.
+    { expression: "1.5", outcomes: ["kept"], target: "real", verdict: "Fits" },
+    { expression: "123456.78125", outcomes: ["changed"], target: "real", verdict: "MayNotFit" },
+  ],
+  "NULL handling": [
+    { expression: "v", outcomes: ["kept", "23502"], seeds: ["'a'", "NULL"], source: "text", target: required, verdict: "MayNotFit" },
+    { expression: "NULL", outcomes: ["23502"], target: required, verdict: "NeverFits" },
+    { expression: "coalesce(v, 'x')", outcomes: ["kept", "kept"], seeds: ["'a'", "NULL"], source: "text", target: required, verdict: "Fits" },
+    { expression: "nullif(v, '')", outcomes: ["kept", "23502"], seeds: ["'a'", "''"], source: "text NOT NULL", target: required, verdict: "MayNotFit" },
+    { expression: "nullif(v, '')", outcomes: ["kept", "kept"], seeds: ["''", "NULL"], source: "text", target: "text", verdict: "Fits" },
+  ],
+  "numeric edges": [
+    { expression: "v", outcomes: ["kept", "kept"], seeds: ["-2147483648", "2147483647"], source: "integer", target: "bigint", verdict: "Fits" },
+    // An assignment out of range raises.
+    { expression: "v", outcomes: ["kept", "22003", "22003"], seeds: ["2147483647", "2147483648", "-9223372036854775808"], source: "bigint", target: "integer", verdict: "Fits" },
+    { expression: "9223372036854775807", outcomes: ["kept"], target: "bigint", verdict: "Fits" },
+    { expression: "v", outcomes: ["kept", "changed", "0A000", "0A000"], seeds: ["2", "2.5", "'NaN'", "'Infinity'"], source: "numeric", target: "integer", verdict: "MayNotFit" },
+    { expression: "v", outcomes: ["kept", "changed", "22003", "kept", "22003"], seeds: ["1.25", "1.005", "10000", "'NaN'", "'Infinity'"], source: "numeric", target: "numeric(6,2)", verdict: "MayNotFit" },
+    { conservative: inside, expression: "v::numeric(6,2)", outcomes: ["kept"], seeds: ["1.005"], source: "numeric", target: "numeric(6,2)", verdict: "MayNotFit" },
+    { expression: "v", outcomes: ["kept", "kept", "kept"], seeds: ["'NaN'", "'Infinity'", "'-Infinity'"], source: "numeric", target: "numeric", verdict: "Fits" },
+    { expression: "v", outcomes: ["kept", "changed"], seeds: ["16777216", "9007199254740993"], source: "bigint", target: "real", verdict: "MayNotFit" },
+    { expression: "v", outcomes: ["changed", "kept", "kept", "kept"], seeds: ["0.30000000000000004", "'NaN'", "'Infinity'", "'-0'"], source: "double precision", target: "numeric", verdict: "MayNotFit" },
+    { expression: "v", outcomes: ["kept", "kept", "kept"], seeds: ["'-0'", "'NaN'", "'Infinity'"], source: "double precision", target: "double precision", verdict: "Fits" },
+    { expression: "v", outcomes: ["kept", "kept"], seeds: ["'-0'", "123456.78"], source: "real", target: "double precision", verdict: "Fits" },
+    // There is no assignment cast from `integer` to `boolean`.
+    { expression: "v", outcomes: ["42804"], seeds: ["1"], source: "integer", target: "boolean", verdict: "MayNotFit" },
+  ],
+  "timestamp into date": [
+    { expression: "v", outcomes: ["kept", "changed"], seeds: ["'2026-02-03 00:00:00'", "'2026-02-03 04:05:06'"], source: "timestamp", target: "date", verdict: "MayNotFit" },
+    { expression: "v", outcomes: ["kept", "kept"], seeds: ["'2026-02-03'", "'infinity'"], source: "date", target: "timestamp", verdict: "Fits" },
+  ],
+  "varchar widening and narrowing": [
+    { expression: "v", outcomes: ["kept", "kept"], seeds: [x(50), "NULL"], source: "varchar(50)", target: "varchar(255)", verdict: "Fits" },
+    { expression: "v", outcomes: ["kept", "22001"], seeds: [x(50), x(51)], source: "varchar(255)", target: "varchar(50)", verdict: "MayNotFit" },
+    // Excess trailing spaces are truncated without an error.
+    { expression: `'a${" ".repeat(60)}'`, outcomes: ["changed"], target: "varchar(50)", verdict: "MayNotFit" },
+  ],
+};
+
+const structureOf = ({ source, target }: Case) =>
+  `CREATE TYPE e AS ENUM ('on', 'off');
+CREATE TABLE t (id integer PRIMARY KEY${source ? `, v ${source}` : ""}, w ${target});`;
+
+/** Whether the value stored in `w` is the one the expression had before the assignment. */
+const comparison = async (client: Client, { target }: Case) => {
+  const [row] = await values(
+    client,
+    `SELECT format_type(a.atttypid, -1), t.typcollation <> 0
+     FROM pg_attribute a JOIN pg_type t ON t.oid = a.atttypid
+     WHERE a.attrelid = 'before'::regclass AND a.attname = 'v'`,
+  );
+  const [type, collatable] = row as [string, boolean];
+  const bounded = target.startsWith("character(");
+  const compared = bounded ? "bpchar" : type;
+  // Byte for byte, whatever the collation of either side.
+  const bytes = bounded || collatable ? ' COLLATE "C"' : "";
+  return `SELECT (t.w::${compared})${bytes} IS NOT DISTINCT FROM (before.v::${compared})${bytes}
+    FROM t JOIN before USING (id)`;
+};
+
+const sqlState = (cause: unknown): string => {
+  const { code } = cause as { readonly code?: string };
+  assert.ok(code, String(cause));
+  return code;
+};
+
+/** The outcome of one seed row, in a transaction that is rolled back. */
+const outcomeOf = async (
+  client: Client,
+  item: Case,
+  seed: string | undefined,
+  [dateStyle, intervalStyle, floatDigits]: (typeof settings)[number],
+): Promise<Outcome> => {
+  await client.query("BEGIN");
+  try {
+    await client.query(`${collation}; ${structureOf(item)}`);
+    await client.query(
+      seed === undefined
+        ? "INSERT INTO t (id) VALUES (1)"
+        : `INSERT INTO t (id, v) VALUES (1, ${seed})`,
+    );
+    await client.query(
+      `SET LOCAL DateStyle = '${dateStyle}'; SET LOCAL IntervalStyle = '${intervalStyle}';
+       SET LOCAL extra_float_digits = ${floatDigits}; SAVEPOINT seeded`,
+    );
+    const update = `UPDATE t SET w = ${item.expression}`;
+    try {
+      await client.query(`CREATE TEMP TABLE before AS SELECT id, (${item.expression}) AS v FROM t`);
+    } catch (cause) {
+      // The expression itself raises, so the statement does too.
+      await client.query("ROLLBACK TO seeded");
+      await assert.rejects(client.query(update));
+      return sqlState(cause);
+    }
+    try {
+      await client.query(update);
+    } catch (cause) {
+      return sqlState(cause);
+    }
+    const rows = await values(client, await comparison(client, item));
+    assert.equal(rows.length, 1);
+    return rows[0]![0] ? "kept" : "changed";
+  } finally {
+    await client.query("ROLLBACK");
+  }
+};
+
+const check = async (client: Client, item: Case) => {
+  const label = `${item.source ?? "constant"}: ${item.expression} into ${item.target}`;
+  const found = verdict(
+    lastFlow(`${structureOf(item)}\nUPDATE t SET w = ${item.expression};`),
+    "w",
+  );
+  assert.equal(found, item.verdict, label);
+
+  const outcomes: Outcome[][] = [];
+  for (const set of settings) {
+    const rows: Outcome[] = [];
+    for (const seed of item.seeds ?? [undefined]) {
+      rows.push(await outcomeOf(client, item, seed, set));
+    }
+    outcomes.push(rows);
+  }
+  assert.deepEqual(outcomes, [item.outcomes, item.second ?? item.outcomes], label);
+
+  const all = outcomes.flat();
+  if (found === "Fits") {
+    assert.ok(!all.includes("changed"), `${label}: fits, yet a row changed`);
+  } else if (found === "NeverFits") {
+    assert.ok(!all.includes("kept"), `${label}: never fits, yet a row is kept`);
+  } else {
+    assert.equal(
+      all.every((outcome) => outcome === "kept"),
+      item.conservative !== undefined,
+      `${label}: every row is kept exactly when the verdict is documented as conservative`,
+    );
+  }
+};
+
+export const fitDifferentialTests = (native: Native, server: NativeServer): void => {
+  for (const [family, cases] of Object.entries(families)) {
+    native(`fit verdicts against the engine: ${family}`, () =>
+      server.withDatabase(async (client) => {
+        for (const item of cases) {
+          await check(client, item);
+        }
+      }),
+    );
+  }
+};

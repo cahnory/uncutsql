@@ -1786,8 +1786,13 @@ without spaces, quoted only where needed.
 - Casts: `CAST` and `::` are explicit `Convert`s. An assigned non-constant of another type is an
   implicit one when an assignment cast exists (`assignable`, `src/migration/casts.ts`), else `Opaque`
   (text into an enum). The failure is `garbage` when `silentlyAlters` says the conversion may
-  truncate, round or drop a part (also `timestamp` into `date`, an integer into `boolean`), else
-  `error`.
+  truncate, round or drop a part (also `timestamp` into `date`, an integer into `boolean`, a float or
+  float array into text, which `extra_float_digits = 0` rounds), else `error`.
+- A bare `character` is `character(1)`: the parser canonicalizes it, so `'abc'::character` truncates
+  silently (`garbage`, domain `maxLength` 1) and a column declared `character` holds one character.
+  A bare `bpchar` is refused by the parser, so no unbounded `character` reaches the lowering. `json`
+  into `jsonb` is `garbage`, since `jsonb` drops duplicate keys and reorders keys; `mayError` is set
+  because `lossless` is false.
 - Domains: a `Literal` states exactly its value and a `Convert` its target type's domain
   (`resolveColumnType`; `varchar(n)` and `character(n)` have `maxLength`). A string longer than its
   column beyond trailing spaces stays that text, which never fits. Writing flows with a target carry
@@ -1811,7 +1816,8 @@ without spaces, quoted only where needed.
   lengthen a value ([probes](#collations-adr-0048-d5)); the result of `length` and `char_length` is
   converted to `integer`, which gives it that domain.
 - A literal is stated only when the column type prints it back as written (`statesValue`,
-  `src/migration/type-change.ts`): integers, floats and `numeric` (at its scale) as plain decimals,
+  `src/migration/type-change.ts`): integers, floats (at most 6 significant digits for `real`, 15 for
+  `double precision`) and `numeric` (at its scale) as plain decimals,
   `boolean`, text types (`character` at its full length), enum labels, `json`, and `date`, `time`
   and `timestamp` in ISO output form. Arrays, `jsonb`, zoned times, `interval` and extension types
   are never stated.
@@ -1871,6 +1877,43 @@ Costs (ADR 0049 Decision 7, `src/model/data-flow-costs.ts`). Temporary tables co
 | `varchar(3)`, 3 then 4 multibyte characters, under each collation        | accepted, `22001`           |
 | `upper('ß')`, `lower('İ')` under `und-x-icu`                             | 2 characters each           |
 | `upper('ß')` under `C`                                                   | 1 character                 |
+
+## Fit differential tests (ADR 0048 Decision 9)
+
+`tests/native/fit-differential.ts` compares `domainOf` + `fitsInto` of the lowering
+(`tests/fit-verdict.ts`) with PostgreSQL for `UPDATE t SET w = <expression>`.
+
+- Each seed row runs alone in a rolled-back transaction, under two settings sets of `DateStyle`,
+  `IntervalStyle` and `extra_float_digits`: `ISO, MDY`, `postgres`, `1` and `SQL, DMY`,
+  `sql_standard`, `0`.
+- A row is an error (its SQLSTATE), `kept` (the stored value, cast back to the type of the
+  expression, is the expression's value; `bpchar` for a `character(n)` target) or `changed`.
+- `Fits` changes no row, `NeverFits` keeps none, and `MayNotFit` has a row not kept unless the case
+  is marked conservative. A loss inside the expression (`v::numeric(6,2)`) is not observed.
+
+| Family              | Example                                   | Verdict, outcome          |
+| ------------------- | ----------------------------------------- | ------------------------- |
+| Formatting          | `double precision` into `text`            | may not fit, changed at 0 |
+| Collations          | `upper(v)` of `ßß` into `varchar(3)`, ICU | may not fit, `22001`      |
+| `NULL`              | `NULL` into `NOT NULL`                    | never fits, `23502`       |
+| Numeric edges       | `bigint` out of range into `integer`      | fits, `22003`             |
+| Timestamp into date | `04:05:06` into `date`                    | may not fit, changed      |
+| Enums               | `'maybe'` into an enum                    | may not fit, `22P02`      |
+| `character(n)`      | `'abc'` into `character(2)`               | never fits, `22001`       |
+| `varchar`           | 51 characters of `varchar(255)` into 50   | may not fit, `22001`      |
+
+Open: the cases below are judged to fit, yet PostgreSQL changes the value. The cause is that the
+target's domain also holds the input's, so the values that `garbage` adds change nothing (for
+`interval` the column domain is `anything`). They have no case until the maintainer decides the
+design (it amends ADR 0048 Decision 7 or a public core type). There is no user effect today,
+because `MayNotFit` has no effect yet (ADR 0048 Decision 7 item 6); the false `Fits` matters once
+fit guards land.
+
+| Assignment                                                    | Stored                   |
+| ------------------------------------------------------------- | ------------------------ |
+| `timestamp`, `time`, `interval` into a lower precision        | rounded                  |
+| `timestamp with time zone` into `timestamp without time zone` | the session's local time |
+| `json` into `jsonb`                                           | duplicate keys are lost  |
 
 ## Expand and contract probes (ADR 0047 Decision 2)
 

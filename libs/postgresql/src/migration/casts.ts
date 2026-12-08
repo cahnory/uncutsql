@@ -243,7 +243,8 @@ export const assignable = (source: DataType, target: DataType): boolean =>
 /**
  * Whether the conversion may truncate, round or drop part of a value without an error (ADR 0048
  * Decision 7). An explicit cast truncates to a length that an assignment refuses to exceed, except
- * for trailing spaces.
+ * for trailing spaces. The text of a float, or of an array of floats, is rounded when
+ * `extra_float_digits` is 0 or less.
  */
 export const silentlyAlters = (
   source: DataType,
@@ -252,12 +253,19 @@ export const silentlyAlters = (
 ): boolean => {
   const explicit = kind === "explicit";
   if (textLike(target)) {
+    if (source.schema === undefined && ["real", "double precision"].includes(source.name)) {
+      return true;
+    }
     return (
       target.modifiers !== undefined && (explicit || textLike(source) || isEnumDataType(source))
     );
   }
   if (source.schema !== undefined || target.schema !== undefined) {
     return false;
+  }
+  // `jsonb` drops duplicate keys and normalizes key order and whitespace.
+  if (source.name === "json" && target.name === "jsonb") {
+    return true;
   }
   if (integers.includes(target.name)) {
     return fractions.includes(source.name);

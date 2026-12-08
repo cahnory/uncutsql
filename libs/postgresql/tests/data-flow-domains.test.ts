@@ -3,12 +3,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { Effect } from "effect";
+import type { ValueExpression } from "@uncutsql/core";
 
-import { domainOf, fitsInto } from "@uncutsql/core";
-import type { DataFlow, ValueExpression } from "@uncutsql/core";
-
-import { dialect } from "../src/index.ts";
+import { lastFlow, verdict } from "./fit-verdict.ts";
 
 const structure = `CREATE TYPE e AS ENUM ('on', 'off');
   CREATE TABLE t (
@@ -17,32 +14,11 @@ const structure = `CREATE TYPE e AS ENUM ('on', 'off');
     seen timestamp, day date, must text NOT NULL DEFAULT 'x');
 `;
 
-const flow = (sql: string) =>
-  Effect.runSync(
-    Effect.flatMap(dialect.parse(`${structure}${sql};`), (ast) => dialect.toDataFlow!(ast)),
-  ).at(-1) as DataFlow;
+const flow = (sql: string) => lastFlow(`${structure}${sql};`);
 
 const valueOf = (expression: string, into: string) =>
   flow(`UPDATE t SET ${into} = ${expression}`).assignments[0]!.value;
 
-/** What core concludes about one assigned column of a statement. */
-const verdict = (statement: DataFlow, column: string) => {
-  const { domains } = statement;
-  assert.ok(domains);
-  const { value } = statement.assignments.find((item) => item.column === column)!;
-  const { accepts } = domains.targets.find((item) => item.column === column)!;
-  return fitsInto(
-    domainOf(
-      value,
-      (read) =>
-        domains.reads.find(
-          (item) =>
-            item.column.column === read.column && item.column.table.name === read.table.name,
-        )?.holds,
-    ),
-    accepts,
-  )._tag;
-};
 const fit = (expression: string, into: string) =>
   verdict(flow(`UPDATE t SET ${into} = ${expression}`), into);
 
@@ -83,6 +59,47 @@ test("a rounding assignment may not fit; a raising one fits", () => {
     "date",
   ]);
   assert.equal(fit("seen", "day"), "MayNotFit");
+});
+
+test("a float's text may be rounded, and a float literal keeps only digits always printed", () => {
+  assert.deepEqual(conversion(valueOf("r", "name")), ["implicit", "garbage", "real", "text"]);
+  assert.equal(fit("r", "name"), "MayNotFit");
+  assert.equal(conversion(valueOf("r::text", "name"))[1], "garbage");
+  assert.equal(fit("1.5", "r"), "Fits");
+  assert.equal(fit("100000", "r"), "Fits");
+  // Exact as a real, but printed with at most 6 digits when `extra_float_digits` is 0.
+  assert.equal(fit("123456.78125", "r"), "MayNotFit");
+  const double = (literal: string) =>
+    verdict(flow(`CREATE TABLE u (d double precision); UPDATE u SET d = ${literal}`), "d");
+  assert.equal(double("0.123456789012345"), "Fits");
+  assert.equal(double("0.30000000000000004"), "MayNotFit");
+});
+
+test("a bare character is character(1) and truncates silently when cast to", () => {
+  const sql = "CREATE TABLE u (c character); UPDATE u SET c = ";
+  // The cast's target is `character(1)`, so its domain holds one character.
+  const cast = lastFlow(`${sql}'abc'::character`).assignments[0]!.value;
+  assert.deepEqual(conversion(cast), ["explicit", "garbage", "text", "character(1)"]);
+  assert.deepEqual((cast as Extract<ValueExpression, { _tag: "Convert" }>).domain, {
+    kind: "text",
+    maxLength: 1,
+  });
+  // A column declared `character` holds one character too.
+  assert.equal(verdict(lastFlow(`${sql}'ab'`), "c"), "NeverFits");
+  assert.equal(verdict(lastFlow(`${sql}'a'`), "c"), "Fits");
+  assert.equal(verdict(lastFlow(`${sql}'a'::character`), "c"), "Fits");
+});
+
+test("json into jsonb may drop duplicate keys, so its failure is garbage", () => {
+  const sql = "CREATE TABLE u (j json, jb jsonb); UPDATE u SET jb = ";
+  for (const [expression, kind] of [
+    ["j", "implicit"],
+    ["j::jsonb", "explicit"],
+  ] as const) {
+    const value = lastFlow(`${sql}${expression}`).assignments[0]!.value;
+    assert.deepEqual(conversion(value), [kind, "garbage", "json", "jsonb"], expression);
+    assert.equal((value as Extract<ValueExpression, { _tag: "Convert" }>).mayError, true);
+  }
 });
 
 test("number and enum literals fit; a text column into an enum column may not", () => {
