@@ -49,6 +49,8 @@ import {
 type ParentState =
   | SchemaLock
   | {
+      /** The migrations before the pair when the directory does not hold them yet (rebase). */
+      readonly chain?: readonly ReplayFile[];
       readonly database: DatabaseSchema;
       readonly lastMigrationId: number;
       readonly lastMigrationSha256: undefined;
@@ -179,7 +181,7 @@ export const parentChain = (directory: string, parent: ParentState) =>
     ? loadRange(directory, parent, { id: 0, sha256: null }, "verify").pipe(
         Effect.map((files) => files.map((file) => replayFile(directory, file))),
       )
-    : Effect.succeed<ReplayFile[]>([]);
+    : Effect.succeed<ReplayFile[]>([...(parent.chain ?? [])]);
 
 /**
  * ADR 0045 Decisions 3 and 4: the one definition of a valid migration, used by `generate`'s direct

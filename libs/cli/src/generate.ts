@@ -5,13 +5,11 @@ import { Effect } from "effect";
 
 import {
   changedExternals,
-  classifyFlows,
   decodeDatabaseSchema,
   diffDatabases,
   functionLabel,
   generatedColumns,
   hashMigrationPair,
-  invertRenameDecisions,
   prepareMigrationDecisions,
 } from "@uncutsql/core";
 import type {
@@ -24,7 +22,7 @@ import type {
   MigrationDecision,
 } from "@uncutsql/core";
 
-import { collectFlows, collectPairFlows } from "./data-tables.ts";
+import { authoredPairStatements, collectFlows, collectPairFlows } from "./data-tables.ts";
 import { parentChain, validatePairWithQuestions } from "./finalize.ts";
 import type { MigrationPairText } from "./finalize.ts";
 import {
@@ -207,26 +205,16 @@ const authoredStatements = <Ast, Plan, E extends Error, R>(
     if (!flows) {
       return [];
     }
-    const before = parent.database;
-    const typeChange = dialect.typeChange;
-    return (
-      [
-        [pair.upPath, { after, before, decisions, flows: flows.up, typeChange }],
-        [
-          pair.downPath,
-          {
-            after: before,
-            before: after,
-            decisions: invertRenameDecisions(decisions),
-            flows: flows.down,
-            typeChange,
-          },
-        ],
-      ] as const
-    ).flatMap(([path, input]) =>
-      classifyFlows(input)
-        .filter((item) => item.class === "authored")
-        .map((item) => `${path}: statement ${item.statement + 1}`),
+    const authored = authoredPairStatements(flows, {
+      after,
+      before: parent.database,
+      decisions,
+      typeChange: dialect.typeChange,
+    });
+    return (["up", "down"] as const).flatMap((file) =>
+      authored[file].map(
+        (statement) => `${file === "up" ? pair.upPath : pair.downPath}: statement ${statement + 1}`,
+      ),
     );
   });
 

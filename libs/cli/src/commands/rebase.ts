@@ -46,6 +46,10 @@ const describeResult = (result: RebaseResult, directory: string, onto: string) =
   const span = (names: readonly string[]) =>
     names.length > 1 ? `${names[0]}–${names.at(-1)}` : names[0];
   const range = span(copied);
+  const statements = (verb: string, numbers: readonly number[]) =>
+    numbers.length
+      ? [`${verb} statement${numbers.length > 1 ? "s" : ""} ${numbers.join(", ")}`]
+      : [];
   // The generated migration follows every kept and edited one.
   const replaced =
     regenerated === undefined
@@ -54,11 +58,11 @@ const describeResult = (result: RebaseResult, directory: string, onto: string) =
           regenerated.to === undefined
             ? `${style("yellow", "Removed", process.stdout)} ${span(regenerated.from)}: no change is left to generate`
             : `${style("yellow", "Regenerated", process.stdout)} ${span(regenerated.from)} as ${regenerated.to}`,
+          ...regenerated.carried.map(
+            ({ from, statements: numbers }) =>
+              `${statements(style("green", "Carried", process.stdout), numbers)[0]} of ${from}`,
+          ),
         ];
-  const statements = (verb: string, numbers: readonly number[]) =>
-    numbers.length
-      ? [`${verb} statement${numbers.length > 1 ? "s" : ""} ${numbers.join(", ")}`]
-      : [];
   const migrations = [
     ...kept.map(({ from, to }) => ({
       line: `${style("green", "Kept", process.stdout)} ${from} as ${to}`,

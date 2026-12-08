@@ -6,34 +6,52 @@ import { Effect, Result } from "effect";
 import { ParseError } from "@uncutsql/codec";
 import {
   changedExternals,
+  dataStatementKeys,
   decodeDatabaseSchema,
   diffDatabases,
   diffStructures,
   mergeMigrationDecisions,
+  mergeStatementDecisions,
   MigrationDecisionError,
   prepareMigrationDecisions,
   SchemaDiffError,
+  statementDecisionsRecord,
 } from "@uncutsql/core";
 import type {
+  CarriedSource,
   DatabaseSchema,
   Dialect,
   DiffDiagnostic,
   ExternalChange,
+  MigrationDecision,
   MigrationDecisions,
   MigrationSource,
   StatementEdit,
+  StatementFile,
+  StatementRecord,
 } from "@uncutsql/core";
 import { hashMigrationPair } from "@uncutsql/core";
 
-import { ApplicationError, describeChanges, loadRange, replayDocuments } from "./chain.ts";
 import {
+  ApplicationError,
+  describeChanges,
+  loadRange,
+  parseDocuments,
+  preconditionMessage,
+  replayDocuments,
+} from "./chain.ts";
+import {
+  authoredPairStatements,
   collectDataUses,
+  collectPairFlows,
   dataConflict,
   dataTables,
   describeDataStatements,
   holdsDataStatements,
   rangeTouchedTables,
 } from "./data-tables.ts";
+import { recordStatementDecisions, validatePairWithQuestions } from "./finalize.ts";
+import type { MigrationPairText } from "./finalize.ts";
 import {
   checkMigrationFiles,
   describeExternalChange,
@@ -43,7 +61,15 @@ import {
 import type { ConfirmExternals } from "./generate.ts";
 import { schemaDigest } from "./lock.ts";
 import type { SchemaLock } from "./lock.ts";
-import { baselinePairNames, pairNames, unavailableDown } from "./migration-pair.ts";
+import {
+  baselinePairNames,
+  lineEntries,
+  lineJson,
+  pairNames,
+  parseDown,
+  unavailableDown,
+  upDecisionsJson,
+} from "./migration-pair.ts";
 import { publishMigrationPairsOrReport } from "./publication.ts";
 import {
   decisionSubject,
@@ -462,15 +488,127 @@ const replayRebased = <Ast, Plan, E extends Error, R, E2, R2>(
     };
   });
 
+/** What `regenerate` takes from the migrations it replaces (ADR 0050 Decision 1c). */
+interface Carry {
+  /** The finalize answers recorded for the carried statements. */
+  readonly answers: readonly (StatementRecord & { readonly file: StatementFile })[];
+  /** In reverse chain order. */
+  readonly down: readonly CarriedSource[];
+  /** Each original file with carried statements, in chain order; numbers are 1-based. */
+  readonly listed: readonly {
+    readonly file: StatementFile;
+    readonly from: string;
+    readonly statements: readonly number[];
+  }[];
+  /** In chain order. */
+  readonly up: readonly CarriedSource[];
+}
+
+/** The `statements` of a decisions line's JSON. */
+const recordedStatements = (json: string | undefined): readonly StatementRecord[] =>
+  (lineJson(json ?? "") as { statements?: StatementRecord[] } | undefined)?.statements ?? [];
+
+/**
+ * The authored statements of the branch migration at `position` of the branch's original chain,
+ * classified there, with their finalize answers. `source` of up is the text after the earlier
+ * `skip` and `retarget` edits; the numbers stay those of the original file.
+ */
+const authoredOf = <Ast, Plan, E extends Error, R>(
+  dialect: Dialect<Ast, Plan, E, R>,
+  branch: Chain,
+  position: number,
+  { edits, sql }: BranchFile,
+) =>
+  Effect.gen(function* () {
+    const file = branch.files[position]!;
+    const externals = dialect.supportsExternals ? branch.lock.database.externals : undefined;
+    const chain = branch.files.slice(0, position).map((item) => ({
+      path: join(branch.directory, item.name),
+      sql: item.sql,
+    }));
+    const down = parseDown(file.down);
+    const up = { path: join(branch.directory, file.name), sql: file.sql };
+    const pair = {
+      down:
+        "sql" in down
+          ? { path: `${up.path.slice(0, -"up.sql".length)}down.sql`, sql: file.down }
+          : undefined,
+      up,
+    };
+    const flows = (yield* collectPairFlows(dialect, chain, pair, externals))!;
+    const schema = (files: readonly { readonly path: string; readonly sql: string }[]) =>
+      Effect.flatMap(parseDocuments(dialect, files, true), ({ parts }) =>
+        replayDocuments(dialect, parts, externals),
+      );
+    const authored = authoredPairStatements(flows, {
+      after: yield* schema([...chain, up]),
+      before: chain.length ? yield* schema(chain) : (dialect.emptyDatabaseSchema ?? { tables: [] }),
+      // The line of a finalized migration holds its resolved decisions.
+      decisions: lineEntries(upDecisionsJson(file.sql)) as unknown as MigrationDecision[],
+      typeChange: dialect.typeChange,
+    });
+    const { uses } = yield* collectDataUses(
+      dialect,
+      [...chain, up, ...(pair.down ? [pair.down] : [])],
+      externals,
+      { from: chain.length },
+    );
+    const answers = (side: StatementFile, path: string, records: readonly StatementRecord[]) => {
+      const own = uses.filter((use) => use.path === path);
+      const keys = dataStatementKeys(own.map(({ use }) => use));
+      const carried = new Set(
+        keys.filter((_, index) => authored[side].includes(own[index]!.statement)),
+      );
+      return records.flatMap((record) =>
+        carried.has(record.key) ? [{ ...record, file: side }] : [],
+      );
+    };
+    const skipped = edits.flatMap((edit) => (edit.action === "skip" ? [edit.statement] : []));
+    const kept = authored.up.filter((statement) => !skipped.includes(statement));
+    const entry = (side: StatementFile, name: string, statements: readonly number[]) =>
+      statements.length
+        ? [{ file: side, from: name, statements: statements.map((statement) => statement + 1) }]
+        : [];
+    return {
+      answers: [
+        ...answers("up", up.path, recordedStatements(upDecisionsJson(file.sql))),
+        ...(pair.down
+          ? answers(
+              "down",
+              pair.down.path,
+              recordedStatements("sql" in down ? down.decisions : undefined),
+            )
+          : []),
+      ],
+      down: authored.down.length ? [{ source: file.down, statements: authored.down }] : [],
+      listed: [
+        ...entry("up", file.name, kept),
+        ...entry("down", `${file.name.slice(0, -"up.sql".length)}down.sql`, authored.down),
+      ],
+      up: kept.length
+        ? [
+            {
+              source: sql,
+              // The index once the skipped statements before it are removed.
+              statements: kept.map(
+                (statement) => statement - skipped.filter((index) => index < statement).length,
+              ),
+            },
+          ]
+        : [],
+    } satisfies Carry;
+  });
+
 /**
  * ADR 0045 Decision 7, the interim rule: a branch migration that holds data statements is kept
- * only when the target touched none of its tables since the fork, and `regenerate` never drops
- * one. A failure names the shared tables or the unresolved statements.
+ * only when the target touched none of its tables since the fork. A failure names the shared tables
+ * or the unresolved statements. Returns what `regenerate` carries from the migrations it replaces
+ * (ADR 0050 Decision 5.1); it never drops a data statement, so one that cannot be carried fails.
  */
 const checkDataStatements = <Ast, Plan, E extends Error, R>(
   dialect: Dialect<Ast, Plan, E, R>,
   target: Chain,
-  branch: string,
+  branch: Chain,
   common: number,
   replayed: {
     readonly all: readonly BranchFile[];
@@ -484,7 +622,7 @@ const checkDataStatements = <Ast, Plan, E extends Error, R>(
       sql: file.sql,
     }));
     const ownFiles = replayed.all.map(({ file, sql }) => ({
-      path: join(branch, file.name),
+      path: join(branch.directory, file.name),
       sql,
     }));
     const { uses } = yield* collectDataUses(dialect, [...targetFiles, ...ownFiles], externals, {
@@ -495,8 +633,10 @@ const checkDataStatements = <Ast, Plan, E extends Error, R>(
       const own = uses.filter((use) => use.path === path);
       return holdsDataStatements(own) ? [{ index, own, path }] : [];
     });
-    const dropped = held.filter(({ index }) => index >= (replayed.regenerate ?? Infinity));
-    if (dropped.length) {
+    const regenerate = replayed.regenerate ?? Infinity;
+    const dropped = held.filter(({ index }) => index >= regenerate);
+    const carries = dialect.carryStatements !== undefined && dialect.toDataFlow !== undefined;
+    if (!carries && dropped.length) {
       return yield* fail(
         `regenerate would drop data statements: ${dropped
           .flatMap(({ own }) => describeDataStatements(own))
@@ -505,28 +645,128 @@ const checkDataStatements = <Ast, Plan, E extends Error, R>(
     }
     // Checked after the decisions: a skipped statement no longer counts, a retargeted one counts
     // with its new names.
-    if (!held.length) {
-      return;
+    const keptData = held.filter(({ index }) => index < regenerate);
+    if (keptData.length) {
+      const touched = yield* rangeTouchedTables(
+        dialect,
+        targetFiles,
+        target.files.filter((file) => file.id <= common).length,
+        externals,
+      );
+      const conflicts = keptData.flatMap(({ own, path }) => {
+        const conflict = dataConflict(dataTables(own), touched);
+        return conflict === undefined ? [] : [`${path}: ${conflict}`];
+      });
+      if (conflicts.length) {
+        return yield* fail(
+          [
+            `Migrations holding data statements are kept only when ${target.directory} touched none of their tables since the fork. Resolve by hand.`,
+            ...conflicts,
+            "Nothing was written.",
+          ].join("\n"),
+        );
+      }
     }
-    const touched = yield* rangeTouchedTables(
+    if (!carries || replayed.regenerate === undefined) {
+      return undefined;
+    }
+    const first = branch.files.length - replayed.all.length;
+    // Found on the branch's own chain too: the replay over the target may end before them.
+    const original = yield* collectDataUses(
       dialect,
-      targetFiles,
-      target.files.filter((file) => file.id <= common).length,
-      externals,
+      branch.files.map((file) => ({ path: join(branch.directory, file.name), sql: file.sql })),
+      dialect.supportsExternals ? branch.lock.database.externals : undefined,
+      { from: first + replayed.regenerate, tolerant: true },
     );
-    const conflicts = held.flatMap(({ own, path }) => {
-      const conflict = dataConflict(dataTables(own), touched);
-      return conflict === undefined ? [] : [`${path}: ${conflict}`];
-    });
-    if (conflicts.length) {
-      return yield* fail(
-        [
-          `Migrations holding data statements are kept only when ${target.directory} touched none of their tables since the fork. Resolve by hand.`,
-          ...conflicts,
-          "Nothing was written.",
-        ].join("\n"),
+    const sources: Carry[] = [];
+    for (let index = replayed.regenerate; index < replayed.all.length; index++) {
+      const result = yield* Effect.result(
+        authoredOf(dialect, branch, first + index, replayed.all[index]!),
+      );
+      if (Result.isSuccess(result)) {
+        sources.push(result.success);
+        continue;
+      }
+      const { path } = ownFiles[index]!;
+      const found = [original.uses, uses]
+        .map((items) => describeDataStatements(items.filter((use) => use.path === path)))
+        .find((items) => items.length);
+      if (found) {
+        const error: Error = result.failure;
+        return yield* fail(
+          `regenerate would drop data statements: ${found.join(", ")}. They cannot be carried, since the branch's own chain does not replay: ${error.message}\nNothing was written.`,
+        );
+      }
+    }
+    return {
+      answers: sources.flatMap((item) => item.answers),
+      down: sources.toReversed().flatMap((item) => item.down),
+      listed: sources.flatMap((item) => item.listed),
+      up: sources.flatMap((item) => item.up),
+    } satisfies Carry;
+  });
+
+/**
+ * Inserts the carried statements into the regenerated pair, which is then checked as finalize
+ * checks a draft, loss checks included, over `chain` and `before`. The carried finalize answers
+ * are recorded for the questions that keep their file and statement key; a question without one
+ * fails (ADR 0050 Decision 1c).
+ */
+const checkCarried = <Ast, Plan, E extends Error, R>(
+  dialect: Dialect<Ast, Plan, E, R>,
+  directory: string,
+  sides: { readonly after: DatabaseSchema; readonly before: DatabaseSchema },
+  chain: readonly { readonly path: string; readonly sql: string }[],
+  pair: MigrationPairText,
+  carry: Carry,
+) =>
+  Effect.gen(function* () {
+    const refused = (text: string) => {
+      const from = carry.listed
+        .map((item) => `${join(directory, item.from)} (${item.statements.join(", ")})`)
+        .join(", ");
+      return fail(
+        `The regenerated migration, carrying statements of ${from}, is refused:\n${text}\nNothing was written.`,
+      );
+    };
+    const checked = yield* Effect.result(
+      validatePairWithQuestions(
+        dialect,
+        directory,
+        {
+          chain,
+          database: sides.before,
+          lastMigrationId: 0,
+          lastMigrationSha256: undefined,
+        },
+        pair,
+        sides.after,
+      ),
+    );
+    if (Result.isFailure(checked)) {
+      const error: Error = checked.failure;
+      return yield* refused(error.message);
+    }
+    const { found, questions } = checked.success;
+    const { decisions } = mergeStatementDecisions(questions, { decisions: carry.answers });
+    const pending = decisions.filter((item) => !item.resolution);
+    if (pending.length) {
+      return yield* refused(
+        pending
+          .map(({ file, key, question }) => {
+            const path = file === "up" ? pair.upPath : pair.downPath;
+            const own = found.filter((item) => item.path === path);
+            const at =
+              own[dataStatementKeys(own.map((item) => item.use)).indexOf(key)]!.statement + 1;
+            return `${path}: ${question.replace(`statement ${at} of draft.${file}.sql`, `statement ${at}`)}`;
+          })
+          .join("\n"),
       );
     }
+    return recordStatementDecisions(pair, {
+      down: statementDecisionsRecord(decisions, "down"),
+      up: statementDecisionsRecord(decisions, "up"),
+    });
   });
 
 /**
@@ -625,7 +865,7 @@ export const prepareRebaseDecisions = <Ast, Plan, E extends Error, R>(
       directory,
       onto,
       managedSchemas,
-      ({ after, common, own, target }) =>
+      ({ after, branch, common, own, target }) =>
         Effect.gen(function* () {
           const replayed = yield* replayRebased(
             dialect,
@@ -643,7 +883,7 @@ export const prepareRebaseDecisions = <Ast, Plan, E extends Error, R>(
             yield* checkDataStatements(
               dialect,
               target,
-              directory,
+              branch,
               common,
               replayed,
               dialect.supportsExternals ? after.externals : undefined,
@@ -727,7 +967,12 @@ export interface RebaseResult {
    * The branch migrations that `regenerate` replaced, and the name of the generated one; `to` is
    * absent when no change was left to generate.
    */
-  readonly regenerated?: { readonly from: readonly string[]; readonly to?: string };
+  readonly regenerated?: {
+    /** The original files whose statements the generated one holds; 1-based numbers in them. */
+    readonly carried: readonly { readonly from: string; readonly statements: readonly number[] }[];
+    readonly from: readonly string[];
+    readonly to?: string;
+  };
 }
 
 /**
@@ -818,21 +1063,23 @@ export const rebaseGenerated = <
             );
           }
           const { parts, rebased: files, regenerate, structures, tip } = replayed;
-          if (rewrites) {
-            yield* checkDataStatements(
-              dialect,
-              target,
-              directory,
-              common,
-              replayed,
-              dialect.supportsExternals ? after.externals : undefined,
-            );
-          }
+          const carry = rewrites
+            ? yield* checkDataStatements(
+                dialect,
+                target,
+                branch,
+                common,
+                replayed,
+                dialect.supportsExternals ? after.externals : undefined,
+              )
+            : undefined;
+          const carrying = carry !== undefined && carry.listed.length > 0;
 
           let generated: { down: string; up: string } | undefined;
+          let carried: NonNullable<RebaseResult["regenerated"]>["carried"] = [];
           if (regenerate !== undefined) {
             const sides = yield* regeneration(dialect, tip!, after);
-            if (sides.diff.changes.length) {
+            if (sides.diff.changes.length || carrying) {
               let supplied: unknown = reviewed?.migration;
               if (answers && "ask" in answers) {
                 const fresh = yield* prepareMigrationDecisions(
@@ -847,6 +1094,7 @@ export const rebaseGenerated = <
                 sides,
                 target.lock.lastMigrationSha256,
                 supplied,
+                carrying,
               ).pipe(
                 Effect.mapError((error) =>
                   answers && "path" in answers && error instanceof MigrationDecisionError
@@ -859,12 +1107,36 @@ export const rebaseGenerated = <
               if (!rendered.up.trim()) {
                 return yield* fail("The dialect returned empty SQL for a nonempty schema diff");
               }
-              generated = rendered;
+              let { down, up } = rendered;
+              // An unavailable down record has no place for statements.
+              const reversible = "sql" in parseDown(down);
+              if (carrying) {
+                up = yield* dialect.carryStatements!(up, carry.up);
+                if (reversible) {
+                  down = yield* dialect.carryStatements!(down, carry.down);
+                }
+              }
               // The chain must still replay statically to the schema sources.
+              const id = target.lock.lastMigrationId + files!.length + 1;
+              const upPath = join(directory, pairNames(id).up);
+              const chain = [
+                ...target.files.map((file) => ({
+                  path: join(target.directory, file.name),
+                  sql: file.sql,
+                })),
+                ...files!.map(({ file, sql }) => ({ path: join(directory, file.name), sql })),
+              ];
               const replay = yield* replayDocuments(
                 dialect,
-                [...parts!, yield* dialect.parse(generated.up)],
+                [...parts!, yield* dialect.parse(up)],
                 dialect.supportsExternals ? after.externals : undefined,
+              ).pipe(
+                Effect.mapError(
+                  (error) =>
+                    new ApplicationError({
+                      message: `${preconditionMessage([...chain, { path: upPath, sql: up }], error, directory)}\nNothing was written.`,
+                    }),
+                ),
               );
               const left = yield* diffStructures(dialect, replay, after);
               if (left.changes.length) {
@@ -872,6 +1144,20 @@ export const rebaseGenerated = <
                   `The regenerated migration does not give the schema sources: ${describeChanges(left)}\nNothing was written.`,
                 );
               }
+              if (carrying) {
+                ({ down, up } = yield* checkCarried(
+                  dialect,
+                  directory,
+                  sides,
+                  chain,
+                  { down, downPath: join(directory, pairNames(id).down), up, upPath },
+                  carry,
+                ));
+                carried = carry.listed
+                  .filter((item) => item.file === "up" || reversible)
+                  .map(({ from, statements }) => ({ from, statements }));
+              }
+              generated = { down, up };
             }
           }
           if (!rewrites) {
@@ -972,24 +1258,25 @@ export const rebaseGenerated = <
             ),
           );
           // The migrations that come from a branch migration, as opposed to the generated one.
-          const carried = numbered.flatMap(({ from, ...item }) =>
+          const retained = numbered.flatMap(({ from, ...item }) =>
             from === undefined ? [] : [{ ...item, from }],
           );
-          const changed = ({ retargeted, skipped }: (typeof carried)[number]) =>
+          const changed = ({ retargeted, skipped }: (typeof retained)[number]) =>
             retargeted.length + skipped.length > 0;
           return {
             copied: target.files.filter(differs).map((file) => file.name),
-            edited: carried.filter(changed).map(({ from, name, retargeted, skipped }) => ({
+            edited: retained.filter(changed).map(({ from, name, retargeted, skipped }) => ({
               from,
               retargeted,
               skipped,
               to: name,
             })),
-            kept: carried
+            kept: retained
               .filter((item) => !changed(item))
               .map(({ from, name }) => ({ from, to: name })),
             ...(regenerate !== undefined && {
               regenerated: {
+                carried,
                 from: own.slice(regenerate).map((file) => file.name),
                 ...(generated !== undefined && { to: last!.name }),
               },

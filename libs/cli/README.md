@@ -693,9 +693,22 @@ is offered, and a decision file with `skip` or `retarget` stops rebase.
 A branch migration that holds data statements (any `INSERT`, `UPDATE`, `DELETE` or `TRUNCATE`,
 generated ones included) is kept as is only when the target did not touch any table it reads or
 writes since the fork. Otherwise rebase stops, naming the shared tables (or the statement that does
-not resolve, which counts as every table), and you resolve it by hand. `regenerate` over such a
-migration is refused: `skip` its statements first to drop them knowingly.
+not resolve, which counts as every table), and you resolve it by hand.
 [Stale drafts](#stale-drafts) follow the same rule.
+
+On SQLite and PostgreSQL, `regenerate` carries the data statements you wrote in the migrations it
+replaces. Generated ones (table copies, guards) are written afresh. The new migration is split into
+expand and contract, with your statements between them: up statements in migration order, down
+statements in reverse order. A `Carried statement` line lists each one. Finalize answers are kept
+for unchanged statements.
+
+Rebase writes nothing when the new migration fails [finalize's checks](#finalize), a
+carried statement needs an answer it does not have, or a carried statement no longer applies. A down
+file that cannot be generated is recorded as unavailable and carries nothing. Review carried
+statements: rebase does not yet compare them with the target's data statements or type changes.
+
+On the other dialects, `regenerate` over a migration holding data statements is refused: `skip` its
+statements first to drop them knowingly.
 
 A branch migration that does not parse gets a decision with an id `<sha256>/parse`. Its answer is
 `{ "action": "pending" }` or `{ "action": "regenerate" }` only.

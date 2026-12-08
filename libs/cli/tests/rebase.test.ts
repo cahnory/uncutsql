@@ -40,6 +40,7 @@ const a = "CREATE TABLE a (id integer);";
 const b = "CREATE TABLE b (id integer);";
 const c = "CREATE TABLE c (id integer);";
 const d = "CREATE TABLE d (id integer);";
+const e = "CREATE TABLE e (id integer);";
 
 /** A project whose `migrations` (the branch) and `target` directories share the first migration. */
 const project = (t: TestContext, dialect: keyof typeof dialects) => {
@@ -103,6 +104,22 @@ const project = (t: TestContext, dialect: keyof typeof dialects) => {
     snapshot,
     writeSchema,
   };
+};
+
+/** Configures the project's dialect without some of its optional hooks. */
+const withoutHooks = (
+  f: ReturnType<typeof project>,
+  dialect: keyof typeof dialects,
+  ...hooks: string[]
+) => {
+  writeFileSync(
+    f.path("dialect.ts"),
+    `import { dialect as base } from "${dialects[dialect]}";\nconst { ${hooks.join(", ")}, ...dialect } = base;\nexport { dialect };\n`,
+  );
+  writeFileSync(
+    f.path("uncutsql.config.json"),
+    JSON.stringify({ dialect: "./dialect.ts", schema: "schema.sql" }),
+  );
 };
 
 const header = (sql: string) => sql.slice(0, sql.indexOf("\n")).split(" ").slice(3);
@@ -453,19 +470,20 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
     f.write("--write-decisions");
     assert.equal(f.decisions().migration, undefined);
     f.answer({ action: "regenerate" });
-    // ADR 0045 Decision 7: regenerate would drop the handwritten statement on x.
-    f.stops(
-      /regenerate would drop data statements: .*000002\.up\.sql: statement \d+/,
-      /Skip them first/,
-    );
+    f.write("--merge-decisions");
+    const document = f.decisions();
+    document.migration.decisions[0].resolution = { action: "drop" };
+    writeFileSync(f.path("uncutsql.rebase.json"), JSON.stringify(document));
+    // The carried statement writes x, which no longer exists.
+    f.stops(/000003\.up\.sql: statement \d+: .*\bx\b/, /Nothing was written/);
   });
 
   test(`${dialect}: rebase --interactive regenerates and asks the migration decisions`, (t) => {
     const f = renamedColumn(t, dialect);
     f.branch();
     f.writeSchema("CREATE TABLE a (id integer);", b);
-    // Regenerate would drop the handwritten statement on x (ADR 0045 Decision 7).
-    f.refusesWith(() => f.interact("3\n1\n"), /regenerate would drop data statements/);
+    // The carried statement writes x, which the answered drop removes.
+    f.refusesWith(() => f.interact("3\n1\n"), /000003\.up\.sql: statement \d+: .*\bx\b/);
   });
 
   test(`${dialect}: rebase regenerates a failing index and records the migration decisions`, (t) => {
@@ -751,14 +769,7 @@ test("rebase refuses skip and retarget for a dialect without editStatements", (t
   f.writeSchema(f.renamed, b);
   f.write("--write-decisions");
   f.answer({ action: "skip" });
-  writeFileSync(
-    f.path("dialect.ts"),
-    `import { dialect as base } from "${dialects.sqlite}";\nconst { editStatements, ...dialect } = base;\nexport { dialect };\n`,
-  );
-  writeFileSync(
-    f.path("uncutsql.config.json"),
-    JSON.stringify({ dialect: "./dialect.ts", schema: "schema.sql" }),
-  );
+  withoutHooks(f, "sqlite", "editStatements", "carryStatements");
   f.stops(/skip and retarget are not supported yet for the sqlite dialect/);
   // Regenerate is the only choice without editStatements, and is refused over a data statement.
   f.refusesWith(() => f.interact("1\n"), /regenerate would drop data statements/);
@@ -916,23 +927,18 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
     g.refuses(/migrations\/000002\.up\.sql: shared tables: [\w".]*\ba\b/);
   });
 
-  test(`${dialect}: rebase refuses regenerate over a migration holding data statements`, (t) => {
+  test(`${dialect}: regenerate is refused for a dialect without carryStatements`, (t) => {
     const f = project(t, dialect);
     f.generate("migrations", [a]);
     f.fork();
     f.generate("target", [a, b]);
     f.generate("migrations", [a, c], [a, c, d]);
     addStatement(f, "migrations", "INSERT INTO d (id) VALUES (1);");
-    f.writeSchema(a, b, c, d, "CREATE TABLE e (id integer);");
-    assert.equal(f.rebase("--write-decisions").status, 0);
-    const document = JSON.parse(f.read(".", "uncutsql.rebase.json"));
-    document.decisions[0].resolution = {
-      action: "regenerate",
-      from: "000003.up.sql",
-    };
-    writeFileSync(f.path("uncutsql.rebase.json"), JSON.stringify(document));
+    f.writeSchema(a, b, c, d, e);
+    const apply = regenerate(f, "000003.up.sql");
+    withoutHooks(f, dialect, "carryStatements");
     f.refusesWith(
-      () => f.rebase("--decisions", "uncutsql.rebase.json"),
+      apply,
       /regenerate would drop data statements: .*migrations\/000003\.up\.sql: statement \d+/,
       /Skip them first/,
     );
@@ -969,6 +975,233 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
       () => f.rebase("--decisions", "uncutsql.rebase.json"),
       /regenerate would drop data statements: .*000003\.up\.sql/,
     );
+  });
+}
+
+/** Writes data statements into a draft generated for `schema`, then finalizes it, accepting all. */
+const dataMigration = (
+  f: ReturnType<typeof project>,
+  schema: string[],
+  statements: { down?: string; up: string },
+  decisions?: Record<string, object>,
+) => {
+  const succeeds = (...args: string[]) => {
+    const result = f.run(...args);
+    assert.equal(result.status, 0, result.stderr);
+  };
+  const answer = (names: string[], resolve: (question: { kind: string }) => object) => {
+    const document = JSON.parse(f.read(names[0]!, names[1]!));
+    for (const question of document.decisions) {
+      question.resolution = resolve(question);
+    }
+    writeFileSync(f.path(...names), JSON.stringify(document));
+  };
+  f.writeSchema(...schema);
+  const generate = ["generate", "schema.sql", "migrations"];
+  if (decisions) {
+    succeeds(...generate, "--write-decisions=review.json");
+    answer([".", "review.json"], ({ kind }) => decisions[kind]!);
+  }
+  succeeds(...generate, "--draft", ...(decisions ? ["--decisions", "review.json"] : []));
+  for (const [side, statement] of Object.entries(statements)) {
+    const sql = f.read("migrations", `draft.${side}.sql`);
+    const commit = sql.lastIndexOf("COMMIT;");
+    writeFileSync(
+      f.path("migrations", `draft.${side}.sql`),
+      commit < 0
+        ? `${sql}${statement}\n`
+        : `${sql.slice(0, commit)}${statement}\n${sql.slice(commit)}`,
+    );
+  }
+  succeeds("finalize", "migrations", "--write-decisions");
+  if (existsSync(f.path("migrations", "draft.decisions.json"))) {
+    answer(["migrations", "draft.decisions.json"], () => ({ action: "accept" }));
+  }
+  succeeds("finalize", "migrations");
+};
+
+/** Answers the last decision, the final check or a statement, with `regenerate`. */
+const regenerate = (f: ReturnType<typeof project>, from?: string) => {
+  const written = f.rebase(
+    existsSync(f.path("uncutsql.rebase.json")) ? "--merge-decisions" : "--write-decisions",
+  );
+  assert.equal(written.status, 0, written.stderr);
+  const document = JSON.parse(f.read(".", "uncutsql.rebase.json"));
+  document.decisions.at(-1).resolution = { action: "regenerate", ...(from && { from }) };
+  writeFileSync(f.path("uncutsql.rebase.json"), JSON.stringify(document));
+  return () => f.rebase("--decisions", "uncutsql.rebase.json");
+};
+
+/** Answers the first question about the regenerated migration. */
+const answerRegenerated = (f: ReturnType<typeof project>, resolution: object) => {
+  const merged = f.rebase("--merge-decisions");
+  assert.equal(merged.status, 0, merged.stderr);
+  const document = JSON.parse(f.read(".", "uncutsql.rebase.json"));
+  document.migration.decisions[0].resolution = resolution;
+  writeFileSync(f.path("uncutsql.rebase.json"), JSON.stringify(document));
+};
+
+const occurrences = (text: string, part: string) => text.split(part).length - 1;
+const verified = (f: ReturnType<typeof project>) => {
+  const verify = f.run("verify");
+  assert.equal(verify.status, 0, verify.stderr);
+};
+
+const base = "CREATE TABLE a (id integer, x integer);";
+const filled = "CREATE TABLE a (id integer, x integer, n integer);";
+const fill = "UPDATE a SET n = id;";
+
+// ADR 0050 Decision 5.1: regenerate carries the authored statements.
+for (const [dialect, before, after, plumbing] of [
+  [
+    "sqlite",
+    base,
+    "CREATE TABLE a (id integer, x integer, n integer, CHECK (x > 0));",
+    /INTO "main"\."__uncutsql_rebuild"[^;]*SELECT/g,
+  ],
+  [
+    "postgresql",
+    "CREATE TABLE a (id integer, x numeric(10,2));",
+    "CREATE TABLE a (id integer, x numeric(10,0), n integer);",
+    /ALTER COLUMN "?x"? [^;]*TYPE/g,
+  ],
+] as const) {
+  test(`${dialect}: regenerate carries a fill once into a split migration`, (t) => {
+    const f = project(t, dialect);
+    const guard = { action: "guard" };
+    f.generate("migrations", [before]);
+    f.fork();
+    f.generate("target", [before, b]);
+    dataMigration(
+      f,
+      [after],
+      { up: fill },
+      dialect === "postgresql" ? { type_change_loss: guard } : undefined,
+    );
+    f.writeSchema(after, b, e);
+    const apply = regenerate(f, "000002.up.sql");
+    if (dialect === "postgresql") {
+      answerRegenerated(f, guard);
+    }
+    const result = apply();
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(
+      result.stdout,
+      /Regenerated 000002\.up\.sql as 000003\.up\.sql\nCarried statement \d+ of 000002\.up\.sql\n/,
+    );
+    const up = f.read("migrations", "000003.up.sql");
+    assert.equal(occurrences(up, fill), 1);
+    assert.doesNotMatch(up, /-- Fill:/);
+    assert.equal(up.match(plumbing)?.length, 1, up);
+    const at = up.indexOf(fill);
+    assert.ok(up.search(/ADD (COLUMN )?"?n"?/) < at && at < up.search(plumbing), up);
+    assert.doesNotMatch(f.read("migrations", "000003.down.sql"), /-- Fill:|UPDATE a SET n/);
+    verified(f);
+  });
+
+  test(`${dialect}: regenerate carries two migrations, down in reverse order`, (t) => {
+    const f = project(t, dialect);
+    const log = "CREATE TABLE log (id integer);";
+    const insert = (value: number) => `INSERT INTO log (id) VALUES (${value});`;
+    f.generate("migrations", [a, log]);
+    f.fork();
+    f.generate("target", [a, log, b]);
+    dataMigration(f, [a, log, c], { down: insert(12), up: insert(2) });
+    dataMigration(f, [a, log, c, d], { down: insert(13), up: insert(3) });
+    f.writeSchema(a, log, b, c, d, e);
+    const result = regenerate(f, "000002.up.sql")();
+    assert.equal(result.status, 0, result.stderr);
+    for (const name of ["000002.up", "000003.up", "000002.down", "000003.down"]) {
+      assert.match(result.stdout, new RegExp(`Carried statement \\d+ of ${name}\\.sql\\n`));
+    }
+    const values = (name: string) =>
+      [...f.read("migrations", name).matchAll(/VALUES \((\d+)\)/g)].map((match) => match[1]);
+    assert.deepEqual(values("000003.up.sql"), ["2", "3"]);
+    assert.deepEqual(values("000003.down.sql"), ["13", "12"]);
+    verified(f);
+  });
+
+  test(`${dialect}: regenerate keeps the finalize answer of a carried statement`, (t) => {
+    const f = project(t, dialect);
+    f.generate("migrations", [base]);
+    f.fork();
+    f.generate("target", [base, b]);
+    dataMigration(f, [base, c], { up: "UPDATE a SET x = 0;" });
+    const answers = (name: string) =>
+      JSON.parse(/^-- uncutsql-decisions: (.*)$/m.exec(f.read("migrations", name))![1]!).statements;
+    const recorded = answers("000002.up.sql");
+    assert.equal(recorded.length, 1);
+    f.writeSchema(base, b, c, e);
+    const result = regenerate(f, "000002.up.sql")();
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(answers("000003.up.sql"), recorded);
+    verified(f);
+  });
+
+  test(`${dialect}: regenerate stops on a carried statement with an unanswered question`, (t) => {
+    const f = project(t, dialect);
+    f.generate("migrations", [base]);
+    f.fork();
+    f.generate("target", [base, b]);
+    f.generate("migrations", [base, c]);
+    addStatement(f, "migrations", "DELETE FROM a;");
+    f.writeSchema(base, b, c, e);
+    f.refusesWith(
+      regenerate(f, "000002.up.sql"),
+      /000003\.up\.sql: statement \d+ \(.*\) deletes rows of/,
+      /Nothing was written/,
+    );
+  });
+
+  test(`${dialect}: regenerate stops on a carried fill that fails the loss check`, (t) => {
+    const f = project(t, dialect);
+    f.generate("migrations", [base]);
+    f.fork();
+    f.generate("target", [base, b]);
+    dataMigration(f, [filled], { up: fill });
+    // The schema sources also remove x, which the carried fill does not read.
+    f.writeSchema("CREATE TABLE a (id integer, n integer);", b);
+    const apply = regenerate(f, "000002.up.sql");
+    answerRegenerated(f, { action: "migrate" });
+    f.refusesWith(apply, /is refused:\n.*000003\.up\.sql: .*\bx\b/, /Nothing was written/);
+  });
+
+  test(`${dialect}: regenerate without a structural change left keeps the data statements`, (t) => {
+    const f = project(t, dialect);
+    const log = "CREATE TABLE log (id integer);";
+    f.generate("migrations", [a, log]);
+    f.fork();
+    // Both sides create c, so only the data statement is left.
+    f.generate("target", [a, log, c]);
+    dataMigration(f, [a, log, c], { up: "INSERT INTO log (id) VALUES (1);" });
+    f.writeSchema(a, log, c);
+    const result = regenerate(f)();
+    assert.equal(result.status, 0, result.stderr);
+    const up = f.read("migrations", "000003.up.sql");
+    assert.equal(occurrences(up, "VALUES (1)"), 1);
+    assert.doesNotMatch(up, /CREATE TABLE/);
+    verified(f);
+  });
+
+  test(`${dialect}: regenerate after a skip carries by the original statement numbers`, (t) => {
+    const f = renamedColumn(t, dialect);
+    const log = "CREATE TABLE log (id integer);";
+    f.generate("migrations", [f.before, log], [f.before, log, "CREATE INDEX a_x ON a (x);"]);
+    addStatement(f, "migrations", "INSERT INTO log (id) VALUES (1);");
+    const number =
+      f
+        .read("migrations", "000003.up.sql")
+        .replaceAll(/^--.*$/gm, "")
+        .split(";")
+        .findIndex((part) => part.includes("VALUES (1)")) + 1;
+    f.writeSchema(f.renamed, log, e);
+    f.write("--write-decisions");
+    f.answer({ action: "skip" });
+    const result = regenerate(f, "000003.up.sql")();
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, new RegExp(`Carried statement ${number} of 000003\\.up\\.sql`));
+    assert.equal(occurrences(f.read("migrations", "000004.up.sql"), "VALUES (1)"), 1);
+    verified(f);
   });
 }
 

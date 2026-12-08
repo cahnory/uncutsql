@@ -63,6 +63,7 @@ const renderUp = <Ast, Plan, E extends Error, R>(
   dialect: Dialect<Ast, Plan, E, R>,
   comparison: Comparison,
   decisions?: unknown,
+  carry = false,
 ) =>
   Effect.gen(function* () {
     const resolved = yield* resolveMigrationDecisions(
@@ -71,7 +72,10 @@ const renderUp = <Ast, Plan, E extends Error, R>(
       decisions,
       dialect.typeChange,
     );
-    const procedures = planDatabaseMigration(resolved.diff);
+    const procedures = {
+      ...planDatabaseMigration(resolved.diff),
+      ...(carry && { carry: true as const }),
+    };
     if (procedures.dropGuards?.length && dialect.supportsDropGuards !== true) {
       return yield* Effect.fail(
         new MigrationDecisionError({
@@ -80,8 +84,9 @@ const renderUp = <Ast, Plan, E extends Error, R>(
         }),
       );
     }
-    // No change is told by the diff: a dialect encodes an empty plan to its empty envelope.
-    if (!procedures.procedures.length) {
+    // No change is told by the diff: a dialect encodes an empty plan to its empty envelope, which
+    // only carried statements need.
+    if (!procedures.procedures.length && !carry) {
       return { decisions: resolved.decisions.decisions, procedures, sql: "" };
     }
     const plan = yield* dialect.lowerMigration(procedures, comparison.before, comparison.after);
@@ -119,9 +124,11 @@ export const renderMigrationFile = <Ast, Plan, E extends Error, R>(
   comparison: Comparison,
   parent: string,
   decisions?: unknown,
+  /** Splits up and down around a fill point for `Dialect.carryStatements` (ADR 0050). */
+  carry?: boolean,
 ) =>
   Effect.gen(function* () {
-    const up = yield* renderUp(dialect, comparison, decisions);
+    const up = yield* renderUp(dialect, comparison, decisions, carry);
     if (!up.sql.trim()) {
       return {
         decisions: up.decisions,

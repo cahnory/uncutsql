@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 
-import { classifyFlows, diffStructures, tableKey } from "@uncutsql/core";
+import { classifyFlows, diffStructures, invertRenameDecisions, tableKey } from "@uncutsql/core";
 import type {
   DatabaseSchema,
   DataStatementSet,
@@ -283,6 +283,39 @@ export const collectPairFlows = <Ast, Plan, E extends Error, R>(
       up: of(chain.length),
     };
   });
+
+/**
+ * The 0-based statements of each file of a pair whose data flows are not plumbing (ADR 0048
+ * Decision 6), in order. Up is read from `before` to `after` with its decisions, down back with its
+ * renames inverted.
+ */
+export const authoredPairStatements = (
+  flows: { readonly down: readonly StatementFlow[]; readonly up: readonly StatementFlow[] },
+  {
+    after,
+    before,
+    decisions,
+    typeChange,
+  }: Omit<Parameters<typeof classifyFlows>[0], "decisions" | "flows"> & {
+    readonly decisions: readonly MigrationDecision[];
+  },
+) => {
+  const authored = (input: Parameters<typeof classifyFlows>[0]) => [
+    ...new Set(
+      classifyFlows(input).flatMap((item) => (item.class === "authored" ? [item.statement] : [])),
+    ),
+  ];
+  return {
+    down: authored({
+      after: before,
+      before: after,
+      decisions: invertRenameDecisions(decisions),
+      flows: flows.down,
+      typeChange,
+    }),
+    up: authored({ after, before, decisions, flows: flows.up, typeChange }),
+  };
+};
 
 /**
  * Decision 7: the tables the migrations `files[fork:]` touched: those whose structure differs

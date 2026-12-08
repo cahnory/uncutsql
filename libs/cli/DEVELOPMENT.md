@@ -238,8 +238,8 @@ callers pass `options.dialect`.
 alone, until classification-based rebase ([ADR 0050](../../docs/adr/0050-rebase-of-data-migrations.md)).
 `src/data-tables.ts` holds the helpers: `collectDataUses` (strict replay with `onDataStatement`;
 `tolerant` parses each file on its own, replays the parseable ones, keeps the uses of a replay that
-fails and returns the `unparsed` paths, so `regenerate` is still refused for parseable migrations
-after an unparsed one), `holdsDataStatements` (insert, update, delete or
+fails and returns the `unparsed` paths, so data statements after an unparsed migration are still
+seen), `holdsDataStatements` (insert, update, delete or
 truncate, generated ones included), `dataTables` (read and write tables of a migration's uses;
 an unresolved use makes `unresolved` nonempty, i.e. every table), `rangeTouchedTables` (tables
 whose structure differs between the replays of the range's start and end, both names of a rename,
@@ -247,10 +247,12 @@ plus the data tables of the range's migrations) and `dataConflict` (shared table
 statements on either side).
 
 - Rebase (`checkDataStatements`, run after the replay and before anything is written, also by
-  `--write-decisions`): a branch migration holding data statements is kept only when its data tables
-  are disjoint from what the target touched since the fork. The check runs after the decisions
-  (a skipped statement no longer counts, a retargeted one counts with its new names). `regenerate` over
-  a migration holding data statements is refused, before and regardless of the tables.
+  `--write-decisions`): a kept branch migration holding data statements is kept only when its data
+  tables are disjoint from what the target touched since the fork. The check runs after the decisions
+  (a skipped statement no longer counts, a retargeted one counts with its new names). Migrations that
+  `regenerate` replaces are not checked this way: their statements are
+  [carried](#carried-statements), or, for a dialect without `carryStatements`, `regenerate` is
+  refused.
 - Finalize (`reparentDraft`): a draft whose parent is in the chain but not the tip is re-parented
   when the migrations after the parent touched none of the draft's data tables (up and down; a
   draft without data statements is disjoint). The chain header is rewritten to the tip and the
@@ -261,7 +263,8 @@ statements on either side).
   after it is the draft's own) is re-parented too and fails the replay of its up over the chain.
 
 Tests: `tests/data-tables.test.ts`, `tests/rebase.test.ts` (kept and re-chained, shared table on
-either side, unresolved statement, `regenerate` refused), `tests/finalize.test.ts` (re-parented,
+either side, unresolved statement, carried statements, `regenerate` refused without
+`carryStatements`), `tests/finalize.test.ts` (re-parented,
 shared table, parent not in history). Users see the limitation in the README's rebase section.
 
 ## Rebase
@@ -315,8 +318,8 @@ for the answers a merge keeps (same id; a `retarget` only while the code is `Und
   `regenerate`, `--merge-decisions` adds the questions. `ask` callers also pass `askMigration`.
 - The generated migration comes from `renderMigrationFile`, both sides through `normalizeSchema`,
   and is replayed once more against the schema sources before publication. When the normal forms
-  do not differ, the replaced migrations are removed and nothing is generated
-  (`RebaseResult.regenerated` has no `to`).
+  do not differ and nothing is [carried](#carried-statements), the replaced migrations are removed
+  and nothing is generated (`RebaseResult.regenerated` has no `to`).
 - H1 (ADR 0037 Decision 5) was false for MySQL and MariaDB: their normal form sorted `CHECK`s and
   foreign keys before the primary key, an order lowering refused. With the primary key first,
   lowering accepts the normal forms of every dialect's schema fixtures and equivalence and
@@ -327,6 +330,26 @@ for the answers a merge keeps (same id; a `retarget` only while the code is `Und
   statements.
 - `writeDecisions` and `decisionDocument` (`decision-file.ts`) take the document's merge function,
   schema file and closing message (`DecisionFile`).
+
+### Carried statements
+
+[ADR 0050](../../docs/adr/0050-rebase-of-data-migrations.md) Decisions 1c and 5.1, for dialects with
+`carryStatements` and `toDataFlow` (SQLite, PostgreSQL).
+
+- `authoredOf` classifies each replaced migration on the branch's original chain, from the original
+  files, so statement numbers are the original ones even when `skip` or `retarget` edited the file.
+  Up statements are taken from the edited text, down statements from the original down.
+- With anything to carry, the plan has `carry`, and a migration is generated even without a
+  structural change. An unavailable regenerated down takes no statements; they are not listed in
+  `RebaseResult.regenerated.carried`.
+- `checkCarried` runs `validatePairWithQuestions` over the target and kept migrations (the
+  `chain` of `ParentState`), then records the carried finalize answers whose file and statement key
+  have a question. A refusal or an unanswered question stops rebase.
+- A data statement whose migration cannot be classified (the branch's own chain does not parse or
+  replay up to it) stops `regenerate`. A replaced migration that does not parse itself is dropped
+  with the parse decision that chose `regenerate`.
+- Not done yet: the overlap, analysis and concurrent questions. Carried statements are not compared
+  with the target's data steps or with the regenerated plumbing.
 
 Tests: `tests/rebase.test.ts`, `tests/schemas.test.ts`.
 
