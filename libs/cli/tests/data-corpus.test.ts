@@ -122,11 +122,11 @@ const expected = {
   // The cases that rebuild a table by hand also ask about each copy.
   sqlite: {
     ...shared,
-    "backfill-conditional": "3 up + 1 down",
+    "backfill-conditional": "0 up + 1 down",
     "backfill-from-columns": "0 up + 1 down",
-    "backfill-update-from": "1 up + 1 down",
+    "backfill-update-from": "0 up + 1 down",
     "fill-not-null-column": "1 up + 1 down",
-    "mixed-extract-table": "3 up + 2 down",
+    "mixed-extract-table": "3 up + 1 down",
   },
 };
 

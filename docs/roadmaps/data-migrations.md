@@ -319,7 +319,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [ ] Overwrite check on content, with syntactic recognition of `WHERE col IS NULL` and `col = <default literal>`, replacing ADR 0046's first-write approximation.
 - [ ] Re-measure the corpus question count against the cap.
 
-**Status:** core and CLI check writes on content and ask about `MayMultiply` updates (DMG-15-2); the dialects do not lower conditions or `defaults` yet.
+**Status:** core and CLI check writes on content and ask about `MayMultiply` updates (DMG-15-2); SQLite lowers conditions, same-row values, `defaults` and keyed `UPDATE … FROM` rows (DMG-15-3, [DEVELOPMENT](../../libs/sqlite/DEVELOPMENT.md#data-flow-lowering-adr-0048)); PostgreSQL does not yet.
 
 **Decisions:** same-row fills, `UPDATE … FROM` rows, defaults and the overwrite check, planner, 2026-12-08 (ADR 0048 Decision 7).
 

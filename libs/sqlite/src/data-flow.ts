@@ -8,6 +8,7 @@ import type { Codec, EncodeError } from "@uncutsql/codec";
 import { firedSideWrites, schemaValueEqual } from "@uncutsql/core";
 import type {
   ColumnRef,
+  Condition,
   DatabaseTable,
   DatabaseTrigger,
   DataFlow,
@@ -22,13 +23,15 @@ import type {
 import { isRecord, taggedNodes, uniqueSorted } from "@uncutsql/core/utils";
 
 import type { ColumnDefinition } from "./codecs/column-definition.ts";
+import type { CreateIndex } from "./codecs/create-index.ts";
 import type { CreateTrigger } from "./codecs/create-trigger.ts";
-import type { DataStatement, Insert } from "./codecs/data-statements.ts";
+import type { DataStatement, Insert, Update } from "./codecs/data-statements.ts";
 import type { Expression } from "./codecs/expression/types.ts";
 import type { FromClause, Query, TableSource } from "./codecs/query/types.ts";
 import type { CreateTable } from "./create-table.ts";
 import { resolveDataStatement } from "./data-resolution.ts";
 import type { Catalog } from "./data-resolution.ts";
+import { indexModel } from "./indexes.ts";
 import { trivia } from "./operators/trivia.ts";
 import { generatedReads } from "./phases.ts";
 import type { ProfileCodecs } from "./profile-codecs.ts";
@@ -48,10 +51,14 @@ import {
 import { foldIdentifier, tableIdentity } from "./schema-identity.ts";
 import { semanticValue } from "./schema-value.ts";
 import type { Statement } from "./schema.ts";
+import { columnAffinity } from "./semantic-column-type.ts";
+import { deriveTableKeys } from "./semantic-keys.ts";
 import { conversionCast, conversionDomain, convertible, typeChange } from "./type-change.ts";
 
 /** A table of the structure, with the statement that declares it. */
 interface DeclaredTable {
+  readonly indexes: readonly CreateIndex[];
+  /** Without the indexes. */
   readonly model: DatabaseTable;
   readonly statement: CreateTable;
 }
@@ -395,16 +402,360 @@ const aggregated = (value: unknown) =>
     );
   });
 
-const filtered = (where: Expression | undefined, reads: Reads): RowShape =>
+type Side = TypeChange["before"];
+
+const sideOf = (table: DeclaredTable, column: string): TypeChange["before"] | undefined => {
+  const found = table.model.columns.find((item) => item.key === foldIdentifier(column));
+  return found && { column: found, schema: { tables: [table.model] }, table: table.model };
+};
+
+/** A table whose rows an expression reads, under the alias the statement gives it. */
+interface ScopedTable {
+  readonly alias?: string | undefined;
+  readonly table: DeclaredTable;
+}
+
+/** The one scoped table that a column reference names, a hidden rowid included. */
+const bind = (value: Expression, scope: readonly ScopedTable[]) => {
+  if (value._tag !== "ColumnReference") {
+    return undefined;
+  }
+  const parts = value.parts.map(foldIdentifier);
+  const name = parts.at(-1)!;
+  const qualifier = parts.at(-2);
+  const schema = parts.length === 3 ? parts[0] : undefined;
+  const found = scope.filter(
+    ({ alias, table }) =>
+      (qualifier === undefined || qualifier === (alias ?? table.model.identity.name)) &&
+      (schema === undefined || (alias === undefined && schema === table.model.identity.catalog)) &&
+      (sideOf(table, name) !== undefined ||
+        (hasRowid(table.statement) && hiddenRowid(table.statement, name))),
+  );
+  return found.length === 1 ? { name, scoped: found[0]! } : undefined;
+};
+
+/** A bare declared column of the scope, with its value; a hidden rowid is not one. */
+const boundColumn = (value: Expression, scope: readonly ScopedTable[]) => {
+  const found = bind(value, scope);
+  const side = found && sideOf(found.scoped.table, found.name);
+  return side === undefined
+    ? undefined
+    : {
+        side,
+        value: {
+          _tag: "Column",
+          column: found!.name,
+          table: found!.scoped.table.model.identity,
+        } satisfies ValueExpression,
+      };
+};
+
+const affinityOf = (side: Side) => conversionDomain({ after: side, before: side }).target;
+
+const sameType = (source: Side, target: Side) => {
+  const types = typeChange.displayTypes({ after: target, before: source });
+  return types.source === types.target;
+};
+
+const numericClass = (spelling: string, negative: boolean) => {
+  const digits = spelling.replaceAll("_", "");
+  return /^0x/i.test(digits) ||
+    (/^[0-9]+$/.test(digits) && BigInt(digits) < 2n ** 63n + (negative ? 1n : 0n))
+    ? "integer"
+    : "real";
+};
+
+/** The storage class of a literal written as one. */
+const storageClass = (value: Expression) => {
+  switch (value._tag) {
+    case "StringLiteral": {
+      return "text";
+    }
+    case "BlobLiteral": {
+      return "blob";
+    }
+    case "KeywordLiteral": {
+      return value.value === "TRUE" || value.value === "FALSE" ? "integer" : undefined;
+    }
+    case "NumericLiteral": {
+      return numericClass(value.value, false);
+    }
+    case "UnaryExpression": {
+      return value.operator === "-" && value.operand._tag === "NumericLiteral"
+        ? numericClass(value.operand.value, true)
+        : undefined;
+    }
+    default: {
+      return undefined;
+    }
+  }
+};
+
+/** Whether the column stores the literal without converting it. */
+const keeps = (side: Side, value: Expression) => {
+  const found = storageClass(value);
+  // A column named `true` or `false` takes the keyword.
+  if (
+    found === undefined ||
+    (value._tag === "KeywordLiteral" &&
+      side.table.columns.some((column) => column.key === foldIdentifier(value.value)))
+  ) {
+    return false;
+  }
+  const affinity = affinityOf(side);
+  switch (affinity) {
+    case "any": {
+      return true;
+    }
+    case "blob": {
+      return side.table.options["sqlite:STRICT"] !== true || found === "blob";
+    }
+    case "numeric": {
+      // NUMERIC stores an integral REAL as an INTEGER.
+      return (
+        found === "integer" ||
+        (value._tag === "NumericLiteral" &&
+          !Number.isInteger(Number(value.value.replaceAll("_", ""))))
+      );
+    }
+    default: {
+      return found === affinity;
+    }
+  }
+};
+
+/** The value of an operand or assignment of the column `side`; `undefined` when not modeled. */
+const typedValue = (
+  value: Expression,
+  side: Side,
+  scope: readonly ScopedTable[],
+): ValueExpression | undefined => {
+  if (value._tag === "NullLiteral") {
+    return { _tag: "Null" };
+  }
+  const column = boundColumn(value, scope);
+  if (column) {
+    return sameType(column.side, side) ? column.value : undefined;
+  }
+  return keeps(side, value) ? literal(value) : undefined;
+};
+
+const collationOf = (side: Side) =>
+  deriveTableKeys(side.table).columns.get(side.column.key)?.collation ?? "binary";
+
+const comparisons = new Set(["=", "!=", "<", "<=", ">", ">="] as const);
+type Comparison = Extract<Condition, { readonly _tag: "Compare" }>["op"];
+
+/** The operands of nested `operator` expressions. */
+const operands = (value: Expression, operator: "AND" | "OR"): readonly Expression[] =>
+  value._tag === "BinaryExpression" && value.operator === operator
+    ? [...operands(value.left, operator), ...operands(value.right, operator)]
+    : [value];
+
+/** A `WHERE` over the rows of `scope` (ADR 0048 Decision 7). */
+const loweredCondition = (
+  value: Expression,
+  scope: readonly ScopedTable[],
+  reads: Reads,
+): Condition => {
+  const lowered = (item: Expression) => loweredCondition(item, scope, reads);
+  const unmodeled: Condition = { _tag: "OpaqueCondition", reads: reads(value) };
+  const isNull = (operand: Expression, negated: boolean): Condition => {
+    const column = boundColumn(operand, scope);
+    return column ? { _tag: "IsNull", negated, value: column.value } : unmodeled;
+  };
+  const compare = (op: Comparison, left: Expression, right: Expression): Condition => {
+    const columns = [boundColumn(left, scope), boundColumn(right, scope)] as const;
+    const side = (columns[0] ?? columns[1])?.side;
+    // Collations are not modeled.
+    if (!side || columns.some((item) => item && collationOf(item.side) !== "binary")) {
+      return unmodeled;
+    }
+    const first = columns[0]?.value ?? typedValue(left, side, scope);
+    const second = typedValue(right, side, scope);
+    return first && second ? { _tag: "Compare", left: first, op, right: second } : unmodeled;
+  };
+  switch (value._tag) {
+    case "NullTestExpression": {
+      return isNull(value.operand, value.operator === "NOTNULL");
+    }
+    case "UnaryExpression": {
+      return value.operator === "NOT"
+        ? { _tag: "Not", condition: lowered(value.operand) }
+        : unmodeled;
+    }
+    case "BinaryExpression": {
+      const { left, operator, right } = value;
+      if (operator === "AND" || operator === "OR") {
+        return {
+          _tag: operator === "AND" ? "And" : "Or",
+          conditions: operands(value, operator).map(lowered),
+        };
+      }
+      if (operator === "IS" || operator === "IS NOT") {
+        return right._tag === "NullLiteral" ? isNull(left, operator === "IS NOT") : unmodeled;
+      }
+      return comparisons.has(operator as Comparison)
+        ? compare(operator as Comparison, left, right)
+        : unmodeled;
+    }
+    default: {
+      return unmodeled;
+    }
+  }
+};
+
+/** Every node of a syntax tree. */
+const nodes = (value: unknown): readonly unknown[] => {
+  if (Array.isArray(value)) {
+    return value.flatMap(nodes);
+  }
+  return isRecord(value) ? [value, ...Object.values(value).flatMap(nodes)] : [];
+};
+
+/** The table of a FROM clause that names exactly one declared table. */
+const fromTable = (
+  from: FromClause | undefined,
+  at: StatementStructure,
+): ScopedTable | undefined => {
+  if (from === undefined || "_tag" in from || from.length !== 1) {
+    return undefined;
+  }
+  const [source] = from;
+  if (!source || "_tag" in source || source.arguments !== undefined) {
+    return undefined;
+  }
+  const name = foldIdentifier(source.table.name);
+  const found = at.catalog.relation(
+    name,
+    source.table.schema === undefined ? undefined : foldIdentifier(source.table.schema),
+  );
+  const table =
+    found?.kind === "table" && found.schema !== undefined
+      ? at.table(found.schema, name)
+      : undefined;
+  return table && { alias: source.alias && foldIdentifier(source.alias), table };
+};
+
+const subqueries = new Set([
+  "ExistsExpression",
+  "InQueryExpression",
+  "InTableExpression",
+  "SubqueryExpression",
+]);
+
+const readsOnly = (value: Expression, target: ScopedTable, scope: readonly ScopedTable[]) =>
+  (nodes(value) as readonly Expression[]).every((node) => {
+    switch (node._tag) {
+      case "ColumnReference": {
+        return bind(node, scope)?.scoped === target;
+      }
+      case "FunctionCall": {
+        return !["random", "randomblob"].includes(foldIdentifier(node.name));
+      }
+      default: {
+        return !subqueries.has(node._tag);
+      }
+    }
+  });
+
+/** An operand without its `COLLATE`, with the collation that one names. */
+const uncollated = (value: Expression): { collation?: string; operand: Expression } =>
+  value._tag === "CollateExpression"
+    ? { collation: foldIdentifier(value.collation), operand: uncollated(value.operand).operand }
+    : { operand: value };
+
+const numericAffinities = new Set(["integer", "numeric", "real"]);
+
+/** The affinity an expression brings to a comparison. */
+const comparisonAffinity = (value: Expression, scope: readonly ScopedTable[]) => {
+  if (value._tag === "CastExpression") {
+    return columnAffinity(value.typeName);
+  }
+  const found = bind(value, scope);
+  const side = found && sideOf(found.scoped.table, found.name);
+  // A hidden rowid is an INTEGER.
+  return side ? affinityOf(side) : found && "integer";
+};
+
+/**
+ * Whether each target row matches at most one row of the `FROM` table: the `WHERE` equates every
+ * column of one of its keys with the target row, as the key compares them.
+ */
+const matchesOnce = (statement: Update, target: DeclaredTable, at: StatementStructure) => {
+  const source = fromTable(statement.from, at);
+  if (!source || !statement.where) {
+    return false;
+  }
+  const own: ScopedTable = { table: target };
+  const scope = [own, source];
+  const { columns, keys } = deriveTableKeys({
+    ...source.table.model,
+    indexes: source.table.indexes.map(indexModel),
+  });
+  const rowidKey = integerPrimaryKey(source.table.statement);
+  const equated = new Set<string>();
+  for (const conjunct of operands(statement.where, "AND")) {
+    if (conjunct._tag !== "BinaryExpression" || conjunct.operator !== "=") {
+      continue;
+    }
+    const left = uncollated(conjunct.left);
+    const right = uncollated(conjunct.right);
+    // SQLite takes an explicit collation first, then a column's, the left one before the right.
+    const implicit = [left, right].flatMap(({ operand }) => {
+      const found = boundColumn(operand, scope);
+      return found ? [collationOf(found.side)] : [];
+    });
+    const collation = left.collation ?? right.collation ?? implicit[0] ?? "binary";
+    for (const [key, other] of [
+      [left.operand, right.operand],
+      [right.operand, left.operand],
+    ] as const) {
+      const found = bind(key, scope);
+      if (found?.scoped !== source || !readsOnly(other, own, scope)) {
+        continue;
+      }
+      const hidden = !sideOf(source.table, found.name);
+      const name = hidden ? rowidKey && foldIdentifier(rowidKey) : found.name;
+      const side = name === undefined ? undefined : sideOf(source.table, name);
+      // A numeric operand converts a key of another affinity, so that `1` and `01` both match.
+      if (
+        side &&
+        (collation === "binary" || collation === columns.get(name!)?.collation) &&
+        (numericAffinities.has(affinityOf(side)) ||
+          !numericAffinities.has(comparisonAffinity(other, scope) ?? ""))
+      ) {
+        equated.add(name!);
+      }
+    }
+  }
+  return keys.some(
+    ({ key, usesColumnCollations }) =>
+      usesColumnCollations && key.columns.every((column) => equated.has(column)),
+  );
+};
+
+/** `scope` is the table whose rows the condition reads, when it is modeled. */
+const filtered = (
+  where: Expression | undefined,
+  reads: Reads,
+  scope: ScopedTable | undefined,
+): RowShape =>
   where === undefined
     ? { _tag: "Total" }
-    : { _tag: "Filtered", condition: { _tag: "OpaqueCondition", reads: reads(where) } };
+    : {
+        _tag: "Filtered",
+        condition: scope
+          ? loweredCondition(where, [scope], reads)
+          : { _tag: "OpaqueCondition", reads: reads(where) },
+      };
 
 const queryRows = (
   query: Query,
   catalog: Catalog,
   reads: Reads,
   readTables: readonly TableIdentity[],
+  lowered?: StatementStructure,
 ): DataFlow["rows"] => {
   if (query.with !== undefined || query._tag === "CompoundQuery") {
     return { shape: { _tag: "Opaque" }, sources: tables(readTables) };
@@ -425,13 +776,13 @@ const queryRows = (
       ? { _tag: "Opaque" }
       : joined
         ? { _tag: "MayMultiply" }
-        : filtered(query.where, reads),
+        : filtered(query.where, reads, lowered && fromTable(query.from, lowered)),
     sources: tables(derived ? readTables : sources),
   };
 };
 
 /** The expressions whose own reads a flow reports apart from the statement's. */
-const trackedExpressions = (statement: DataStatement): ReadonlySet<unknown> => {
+const trackedExpressions = (statement: DataStatement): readonly unknown[] => {
   const cores = (query: Query) =>
     query._tag === "CompoundQuery"
       ? [query.head, ...query.rest.map((item) => item.query)]
@@ -449,21 +800,21 @@ const trackedExpressions = (statement: DataStatement): ReadonlySet<unknown> => {
     );
   switch (statement._tag) {
     case "Select": {
-      return new Set(ofQuery(statement.query));
+      return ofQuery(statement.query);
     }
     case "Delete": {
-      return new Set([statement.where]);
+      return [statement.where];
     }
     case "Update": {
-      return new Set([statement.where, ...statement.assignments.map((item) => item.value)]);
+      return [statement.where, ...statement.assignments.map((item) => item.value)];
     }
     case "Insert": {
-      return new Set([
+      return [
         ...(statement.query ? ofQuery(statement.query) : []),
         ...(statement.upsert ?? []).flatMap(({ action }) =>
           action._tag === "DoUpdate" ? action.assignments.map((item) => item.value) : [],
         ),
-      ]);
+      ];
     }
   }
 };
@@ -480,6 +831,17 @@ const omittedValue = (table: DeclaredTable, column: string): ValueExpression => 
   // An omitted INTEGER PRIMARY KEY is the rowid that SQLite picks.
   return hasRowid(table.statement) ? identity : opaque();
 };
+
+/** The declared defaults of a table, as an insert that omits their columns stores them. */
+const columnDefaults = (table: DeclaredTable): NonNullable<DataFlow["defaults"]> =>
+  table.statement.columns
+    .filter(
+      (column) => !generated(column) && column.constraints.some((item) => item._tag === "Default"),
+    )
+    .map((column) => {
+      const name = foldIdentifier(column.name);
+      return { column: name, value: omittedValue(table, name) };
+    });
 
 /** Every column of an insert: the listed ones are `Opaque`, the omitted ones their default. */
 const insertAssignments = (
@@ -706,7 +1068,7 @@ const ordinaryFlow = (statement: DataStatement, at: StatementStructure): Flow =>
   const { access, failures, readsOf } = resolveDataStatement(
     statement,
     at.catalog,
-    trackedExpressions(statement),
+    new Set(trackedExpressions(statement).flatMap(nodes)),
   );
   const reads: Reads = (expression) => columnRefs(readsOf(expression));
   const unresolved = access.opaque || failures.length > 0;
@@ -723,6 +1085,9 @@ const ordinaryFlow = (statement: DataStatement, at: StatementStructure): Flow =>
         )
       : [],
   };
+  const own = target && at.table(target.catalog!, target.name);
+  // Nothing of an unresolved statement is modeled.
+  const modeled = unresolved || !own ? undefined : { table: own };
   const shaped = (rows: DataFlow["rows"]): DataFlow["rows"] =>
     unresolved ? { ...rows, shape: { _tag: "Opaque" } } : rows;
   switch (statement._tag) {
@@ -740,25 +1105,34 @@ const ordinaryFlow = (statement: DataStatement, at: StatementStructure): Flow =>
         ...base,
         _tag: "DataFlow",
         assignments: [],
-        rows: shaped({ shape: filtered(statement.where, reads), sources: [target!] }),
+        rows: shaped({ shape: filtered(statement.where, reads, modeled), sources: [target!] }),
         target: target!,
         write: "delete",
       };
     }
     case "Update": {
       const { sources } = fromSources(statement.from, at.catalog);
+      // Values of an UPDATE … FROM are not modeled.
+      const sameRow = statement.from === undefined ? modeled : undefined;
+      const assigned = (column: string, value: Expression) => {
+        const side = sameRow && sideOf(sameRow.table, column);
+        return (side && typedValue(value, side, [sameRow!])) ?? opaque(reads(value));
+      };
       return {
         ...base,
         _tag: "DataFlow",
         assignments: statement.assignments.map(({ column, value }) => ({
           column: foldIdentifier(column),
-          value: opaque(reads(value)),
+          value: assigned(foldIdentifier(column), value),
         })),
+        ...(own ? { defaults: columnDefaults(own) } : {}),
         rows: shaped({
           shape:
             statement.from === undefined
-              ? filtered(statement.where, reads)
-              : { _tag: "MayMultiply" },
+              ? filtered(statement.where, reads, modeled)
+              : own && matchesOnce(statement, own, at)
+                ? filtered(statement.where, reads, undefined)
+                : { _tag: "MayMultiply" },
           sources: tables([target!, ...sources]),
         }),
         target: target!,
@@ -769,20 +1143,14 @@ const ordinaryFlow = (statement: DataStatement, at: StatementStructure): Flow =>
       const rows: DataFlow["rows"] =
         statement.query === undefined
           ? { shape: { _tag: "Total" }, sources: [] }
-          : queryRows(statement.query, at.catalog, reads, access.readTables);
+          : queryRows(statement.query, at.catalog, reads, access.readTables, at);
       // Conflicting rows are skipped, replaced or updated instead.
       const conflicts =
         statement.upsert !== undefined || statement.or === "IGNORE" || statement.or === "REPLACE";
       return {
         ...base,
         _tag: "DataFlow",
-        assignments: insertAssignments(
-          statement,
-          at.table(target!.catalog!, target!.name),
-          access.write!.columns,
-          reads,
-          every,
-        ),
+        assignments: insertAssignments(statement, own, access.write!.columns, reads, every),
         rows: shaped(conflicts ? { ...rows, shape: { _tag: "Opaque" } } : rows),
         target: target!,
         write: "insert",
@@ -819,11 +1187,6 @@ const recognizer = (codecs: ProfileCodecs) => {
     source?.table.schema === undefined
       ? undefined
       : at.table(foldIdentifier(source.table.schema), foldIdentifier(source.table.name));
-
-  const sideOf = (table: DeclaredTable, column: string): TypeChange["before"] | undefined => {
-    const found = table.model.columns.find((item) => item.key === foldIdentifier(column));
-    return found && { column: found, schema: { tables: [table.model] }, table: table.model };
-  };
 
   /** What a rebuild copy writes from one result column; `undefined` for another expression. */
   const copyValue = (

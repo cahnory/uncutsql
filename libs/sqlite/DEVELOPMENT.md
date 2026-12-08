@@ -1042,10 +1042,24 @@ structure before it (`src/data-flow.ts`). `sqliteModel` provides it, so libSQL a
   defaults and generated values are `Opaque`.
 - Generated columns are marked with the table's columns their expression reads (`generatedReads`,
   `src/phases.ts`, which also orders added columns).
-- Data statements: each written column is `Opaque` over the reads of its value; an insert's omitted
-  columns hold their default. Rows are `Filtered` by a `WHERE`, `MayMultiply` with joins or
-  `UPDATE … FROM`, and `Opaque` for conflict clauses, aggregates, grouping, `LIMIT`, compounds,
-  derived sources and reads the resolver cannot enumerate.
+- Data statements: a written column is `Opaque` over the reads of its value, except as below; an
+  insert's omitted columns hold their default. Rows are `Filtered` by a `WHERE`, `MayMultiply` with
+  joins, and `Opaque` for conflict clauses, aggregates, grouping, `LIMIT`, compounds, derived
+  sources and reads the resolver cannot enumerate.
+- Conditions (ADR 0048 Decision 7): the `WHERE` of `UPDATE` without `FROM`, `DELETE` and
+  `INSERT … SELECT` from one table lowers to `IsNull`, `Compare`, `And`, `Or` and `Not`; any other
+  predicate is an `OpaqueCondition`.
+- Values of an `UPDATE` without `FROM`: a column of the same displayed type, `NULL`, or a literal.
+- A literal is stated only in the storage class the column keeps: TEXT takes text, INTEGER integers,
+  REAL reals, NUMERIC integers and non-integral reals, `BLOB`, untyped and `ANY` columns anything
+  (`STRICT` `BLOB` only blobs).
+- Collations are not modeled: a comparison with a non-`BINARY` column is an `OpaqueCondition`.
+- `update` flows carry the declared `defaults`, lowered as omitted insert values.
+- `UPDATE … FROM` is `Filtered` when the `FROM` is one table and `=` conjuncts equate every column of
+  its primary key, a unique constraint or a unique index (not partial, on expressions or under
+  another collation) with the target row; otherwise `MayMultiply`. An equality does not count when
+  SQLite compares otherwise than the key: a numeric operand against a non-numeric key (`'1'` and
+  `'01'` both equal 1), or a collation that is neither `BINARY` nor the key's.
 - `sideWrites` (ADR 0048, D2): the tables written by the declared triggers the statement fires
   (`UPDATE OF` by assigned column, rowid names being one) and by `ON DELETE` and `ON UPDATE` actions
   other than `NO ACTION` and `RESTRICT`, followed through what those writes fire. An upsert also

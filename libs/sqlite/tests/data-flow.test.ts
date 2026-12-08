@@ -260,7 +260,7 @@ test("an assignment reads its value only, and the flow reads the condition too",
   assert.deepEqual(flow.rows, {
     shape: {
       _tag: "Filtered",
-      condition: { _tag: "OpaqueCondition", reads: [ref("t", "c")] },
+      condition: { _tag: "IsNull", negated: false, value: { _tag: "Column", ...ref("t", "c") } },
     },
     sources: [id("t")],
   });

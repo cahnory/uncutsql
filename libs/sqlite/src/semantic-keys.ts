@@ -79,7 +79,8 @@ const indexTerm = (value: SchemaValue) => {
   return undefined;
 };
 
-const deriveTableKeys = (table: DatabaseTable): TableKeys => {
+/** The columns of a table and the primary and unique keys over them. */
+export const deriveTableKeys = (table: DatabaseTable): TableKeys => {
   const columns = new Map<string, KeyTerm | null>();
   for (const column of table.columns) {
     addByIdentity(columns, column.key, { collation: columnCollation(column), column });
