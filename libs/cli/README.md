@@ -522,7 +522,8 @@ and every `UPDATE`, `ON CONFLICT DO UPDATE` or `INSERT OR REPLACE` that overwrit
 into a table that holds no rows yet are not asked about, nor is the first write to a column that the
 migration creates (unless the migration inserted into its table before), nor is a plain `INSERT`.
 In SQLite, D1, libSQL and PostgreSQL, neither is a fill: an `UPDATE` of a column whose `WHERE`
-requires, alone or with `AND`, that the column `IS NULL` or equals its constant default. The default
+can only be true when the column `IS NULL` or equals its constant default, as in `c IS NULL AND …`
+or `c IS NULL OR c = 0` for a column `c` with default `0`. The default
 test asks anyway on a column with a collation that may equate different values and, in PostgreSQL,
 unless the value is written as the column type prints it (`1.50` for `numeric(6, 2)`); arrays,
 `jsonb`, time zone types, intervals and extension types always ask. Such an `UPDATE` of a column that the schema change keeps is still asked about as a change of that column's content (first item of the list below).

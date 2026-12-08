@@ -660,23 +660,105 @@ const rowRisk = ({ rows: { shape, sources }, target, write }: DataFlow): string 
   }
 };
 
-/** Whether the condition only selects rows whose `column` is NULL or holds one of `defaults`. */
+/** A set of values of one column: whether it holds NULL, and which non-null values. */
+interface ColumnValues {
+  readonly null: boolean;
+  readonly values: "any" | readonly SchemaValue[];
+}
+
+/** The values of a column for which a condition may be TRUE, and may be FALSE. */
+interface TruthSets {
+  readonly whenFalse: ColumnValues;
+  readonly whenTrue: ColumnValues;
+}
+
+const noValue: ColumnValues = { null: false, values: [] };
+const onlyNull: ColumnValues = { null: true, values: [] };
+const nonNull: ColumnValues = { null: false, values: "any" };
+const anyValue: ColumnValues = { null: true, values: "any" };
+const unconstrained: TruthSets = { whenFalse: anyValue, whenTrue: anyValue };
+
+const includesValue = (values: readonly SchemaValue[], value: SchemaValue) =>
+  values.some((item) => schemaValueEqual(item, value));
+
+const union = (a: ColumnValues, b: ColumnValues): ColumnValues => ({
+  null: a.null || b.null,
+  values: a.values === "any" || b.values === "any" ? "any" : [...a.values, ...b.values],
+});
+
+const intersection = (a: ColumnValues, b: ColumnValues): ColumnValues => {
+  const first = a.values;
+  const second = b.values;
+  return {
+    null: a.null && b.null,
+    values:
+      first === "any"
+        ? second
+        : second === "any"
+          ? first
+          : first.filter((value) => includesValue(second, value)),
+  };
+};
+
+/** SQL's three-valued logic over the one column `isColumn` accepts (ADR 0048 Decision 7). */
+const truthSets = (
+  condition: Condition,
+  isColumn: (value: ValueExpression) => boolean,
+): TruthSets => {
+  switch (condition._tag) {
+    case "IsNull": {
+      if (!isColumn(condition.value)) {
+        return unconstrained;
+      }
+      return condition.negated
+        ? { whenFalse: onlyNull, whenTrue: nonNull }
+        : { whenFalse: nonNull, whenTrue: onlyNull };
+    }
+    case "Compare": {
+      const { left, op, right } = condition;
+      const other = isColumn(left) ? right : isColumn(right) ? left : undefined;
+      if (other?._tag !== "Literal" || (op !== "=" && op !== "!=")) {
+        return unconstrained;
+      }
+      const literal: ColumnValues = { null: false, values: [other.value] };
+      return op === "="
+        ? { whenFalse: nonNull, whenTrue: literal }
+        : { whenFalse: literal, whenTrue: nonNull };
+    }
+    case "And":
+    case "Or": {
+      const parts = condition.conditions.map((item) => truthSets(item, isColumn));
+      const whenTrue = parts.map((item) => item.whenTrue);
+      const whenFalse = parts.map((item) => item.whenFalse);
+      return condition._tag === "And"
+        ? {
+            whenFalse: whenFalse.reduce(union, noValue),
+            whenTrue: whenTrue.reduce(intersection, anyValue),
+          }
+        : {
+            whenFalse: whenFalse.reduce(intersection, anyValue),
+            whenTrue: whenTrue.reduce(union, noValue),
+          };
+    }
+    case "Not": {
+      const { whenFalse, whenTrue } = truthSets(condition.condition, isColumn);
+      return { whenFalse: whenTrue, whenTrue: whenFalse };
+    }
+    case "OpaqueCondition": {
+      return unconstrained;
+    }
+  }
+};
+
+/** Whether the condition only selects rows whose column is NULL or holds one of `defaults`. */
 const selectsUnset = (
   condition: Condition,
   isColumn: (value: ValueExpression) => boolean,
   defaults: readonly ValueExpression[],
 ): boolean => {
-  const isDefault = (value: ValueExpression) =>
-    value._tag === "Literal" &&
-    defaults.some((item) => item._tag === "Literal" && schemaValueEqual(item.value, value.value));
-  const matches = (item: Condition) =>
-    item._tag === "IsNull"
-      ? !item.negated && isColumn(item.value)
-      : item._tag === "Compare" &&
-        item.op === "=" &&
-        ((isColumn(item.left) && isDefault(item.right)) ||
-          (isColumn(item.right) && isDefault(item.left)));
-  return condition._tag === "And" ? condition.conditions.some(matches) : matches(condition);
+  const literals = defaults.flatMap((item) => (item._tag === "Literal" ? [item.value] : []));
+  const { values } = truthSets(condition, isColumn).whenTrue;
+  return values !== "any" && values.every((value) => includesValue(literals, value));
 };
 
 /** What `flow` writes without destroying anything, `tables` being the content before it. */

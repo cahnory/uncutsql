@@ -11,6 +11,7 @@ import type {
   LossAnswer,
   MigrationDecision,
   RowShape,
+  SchemaValue,
   StatementFlow,
   StructureStep,
   TableIdentity,
@@ -729,18 +730,56 @@ test("the creation content is no default once the table was inserted into", () =
   assert.deepEqual(harmless([added("age", literal), insert, fill]).at(-1), [2, []]);
 });
 
-test("a disjunction, a negation or a nested conjunct proves nothing", () => {
+test("a disjunction with another column or a negation of IS NULL proves nothing", () => {
   for (const condition of [
     { _tag: "Or", conditions: [isNull("full"), isNull("id")] },
     { _tag: "Not", condition: isNull("full") },
-    {
-      _tag: "And",
-      conditions: [{ _tag: "And", conditions: [isNull("full")] }],
-    },
     { _tag: "IsNull", negated: true, value: column("full") },
     isNull("id"),
   ] satisfies Condition[]) {
     assert.deepEqual(harmless([update("full", literal, where(condition))]), [[0, []]]);
+  }
+});
+
+const compare = (
+  op: "=" | "!=" | ">",
+  value: SchemaValue,
+  name = "full",
+): Extract<Condition, { _tag: "Compare" }> => ({
+  _tag: "Compare",
+  left: column(name),
+  op,
+  right: { _tag: "Literal", value },
+});
+const not = (condition: Condition): Condition => ({ _tag: "Not", condition });
+const and = (...conditions: Condition[]): Condition => ({ _tag: "And", conditions });
+const or = (...conditions: Condition[]): Condition => ({ _tag: "Or", conditions });
+const opaque: Condition = { _tag: "OpaqueCondition", reads: [] };
+
+test("a condition true only for NULL or the default needs no answer", () => {
+  for (const condition of [
+    or(isNull("full"), compare("=", "x")),
+    not({ _tag: "IsNull", negated: true, value: column("full") }),
+    and(isNull("full"), compare(">", 3, "id")),
+    and(and(isNull("full"))),
+    not(compare("!=", "x")),
+    not(or(not(isNull("full")), compare("=", "y"))),
+    and(opaque, isNull("full")),
+  ]) {
+    assert.deepEqual(harmless([defaulted(condition)]), [[0, ["full"]]]);
+  }
+});
+
+test("a condition that may be true for another value is asked about", () => {
+  for (const condition of [
+    or(isNull("full"), isNull("id")),
+    not(compare("=", 0)),
+    or(compare("=", "x"), compare("=", "y")),
+    or(opaque, isNull("full")),
+    not(and(isNull("full"), opaque)),
+    compare(">", "x"),
+  ]) {
+    assert.deepEqual(harmless([defaulted(condition)]), [[0, []]]);
   }
 });
 

@@ -653,10 +653,14 @@ and 7) checks one file and returns `refusals` (`DiffDiagnostic`, in statement or
   - `"every column"` when the target has no origin, no added rows and no unmodeled effect (`Opaque`
     rows), and for a flow without steps (SQLite's sequence carry);
   - a column the file created that nothing wrote since, in a table no data flow inserted into;
-  - on an update of its own table with `Filtered` rows, a column whose condition is, or directly
-    conjoins, `column IS NULL` or `column = <default>`. The default is the flow's `defaults` entry,
-    or the creation content of a created column nothing wrote, and it counts only while no earlier
-    flow of the file wrote the column or inserted into its table. `IS NULL` needs no such condition.
+  - on an update of its own table with `Filtered` rows, a column whose condition may be TRUE only
+    when it is NULL or holds its default (`truthSets`, ADR 0048 Decision 7 item 7). Only
+    `IS [NOT] NULL` and `=` / `!=` with a literal on that column constrain it, combined through
+    `And`, `Or` and `Not`; everything else may be true for any value. The default is the flow's
+    `defaults` entry, or the creation content of a created column nothing wrote, and it counts only
+    while no earlier flow of the file wrote the column or inserted into its table. NULL needs no
+    such condition. Literals are the same only if `schemaValueEqual`, so a dialect's two spellings
+    of one value (`c = 1.5 AND c = 1.50`) intersect to nothing and are not asked about.
   - A target the fold does not hold (an external or engine table) has none.
 - A kept table refilled by an insert that is not a copy (several sources, `Opaque` rows) is refused:
   the net flow gives its columns no data writer.

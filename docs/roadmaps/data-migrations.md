@@ -334,6 +334,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [ ] Abort form for guards folded into a generated copy, settled by native probe.
       Folded guard abort form: probe facts recorded (DMG-16-1), choice pending the DMG-16 design.
 - [ ] General implications for the overwrite check; settle D5 (collations) as an ADR 0048 amendment.
+      Implications done in core (DMG-16-4, [notes](../../libs/core/DEVELOPMENT.md#checks-on-the-net-flow)) and D5 settled; the native collation probes remain.
 - [ ] Differential tests on both engines with the false-positive cases of ADR 0049 Decision 6.
 
 **Decisions:** value domains, fit outcomes, value lowering, general implications and D5, planner, 2026-12-08 (ADR 0048 Decision 7 and Open questions, ADR 0049 Decision 2). Guard writing and the folded abort form await the maintainer.
