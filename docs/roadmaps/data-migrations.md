@@ -381,14 +381,12 @@ Fit guard writing awaits the maintainer (what a guard after the write can detect
 
 ### DMG-19 — Rebase of data migrations
 
-2026-12-08: ADR 0050 encoding e also asks when a column a carried statement reads or writes was retyped (planner); ADR 0048 identity covers rebuild copies of columns added earlier in the file.
-
 - [x] Classification-based rebase, the overlap question, the analysis and overlap passes, and the new decision kinds in `uncutsql.rebase.json` ([ADR 0050](../adr/0050-rebase-of-data-migrations.md)).
-      Done: overlap pass (DMG-19-12), retyped-column rule (DMG-19-13-a) and its analysis with the Decision 7 acceptance test (DMG-19-13-b). `keep_carried` on a PostgreSQL conversion awaits a maintainer decision ([interim](../../libs/cli/DEVELOPMENT.md)).
+      Done: overlap pass (DMG-19-12), retyped-column rule and its analysis with the Decision 7 acceptance test (DMG-19-13-a, DMG-19-13-b); `keep_carried` on a PostgreSQL conversion awaits a maintainer decision ([interim](../../libs/cli/DEVELOPMENT.md)).
 - [x] `regenerate` carries authored flows; stale drafts use the same mechanism. Amend [ADR 0037 Decision 5](../adr/0037-rebase.md#decision-5--regenerate).
-      Core `carry` and `carryStatements` and the SQLite and PostgreSQL implementations are done (DMG-19-2, DMG-19-3); regenerate carries authored statements (DMG-19-4); stale drafts carry them too (DMG-19-9).
+      Done: core `carry`/`carryStatements` with SQLite and PostgreSQL implementations (DMG-19-2, DMG-19-3); regenerate (DMG-19-4) and stale drafts (DMG-19-9) carry authored statements.
 - [x] Remove the disjoint-tables path and its documented limitation.
-      Kept migrations go through the concurrent and analysis passes, and stale drafts with data statements (generated ones included) are always regenerated (DMG-19-14).
+      Done (DMG-19-14): kept migrations go through the concurrent and analysis passes; stale drafts with data statements are always regenerated.
 
 **Decisions:** carried statements and forced expand/contract split, maintainer, 2026-12-08 (ADR 0050 Decisions 1 and 5, ADR 0045 Decision 1); hook shape, regenerate carrying, decision ids, analysis and concurrent outcomes, planner, 2026-12-08 (ADR 0050); rebase passes and stale drafts, planner, 2026-12-08 (ADR 0050 encodings g, h). Structural carried statements (`keep_carried` in place), maintainer, 2026-12-08 (ADR 0050 Decision 1); structural key, in-place carry, pass order, kept migrations and stale drafts without the disjoint-tables path, planner, 2026-12-08 (ADR 0050 encoding i).
 
