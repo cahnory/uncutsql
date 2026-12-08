@@ -226,7 +226,7 @@ test("domains state what columns hold and accept", () => {
         holds: { null: "maybe", values: [{ kind: "text", maxLength: 50 }] },
       },
     ],
-    targets: [{ accepts: { nullable: false, values: { kind: "text" } }, column: "must" }],
+    targets: [{ accepts: { nullable: false, values: [{ kind: "text" }] }, column: "must" }],
   });
   assert.deepEqual(flow("DELETE FROM t").domains, { reads: [], targets: [] });
 });

@@ -1,3 +1,4 @@
+import type { CostLine } from "./cost-preview.ts";
 /**
  * The checks on a file's net flow (ADR 0048 Decision 7): removed data is carried, kept columns hold
  * their expected source (Decision 5), authored copies keep the rows and no write is of values that
@@ -89,6 +90,10 @@ export interface HarmlessWrites {
 }
 
 export interface DataChecks {
+  /**
+   * Writes of NULL into `NOT NULL` that succeed only if they write no row, for the cost preview.
+   */
+  readonly emptyOnly: readonly CostLine[];
   /** One entry per data flow with a known target and per flow without steps. */
   readonly harmlessWrites: readonly HarmlessWrites[];
   /** In statement order. */
@@ -816,31 +821,89 @@ const harmlessWritesOf = (
   return found;
 };
 
-/** The assignments whose value can never be valid in the column written. */
-const neverFits = (flows: readonly StatementFlow[]): readonly DiffDiagnostic[] =>
-  flows.flatMap((flow) => {
+const lineAt = ({ document, statement }: StatementFlow, text: string) => ({
+  ...(document === undefined ? {} : { document }),
+  statement,
+  text,
+});
+
+/** The altered literal the assigned value is, or may be through a `CASE`. */
+const alteredIn = (
+  value: ValueExpression,
+): Extract<ValueExpression, { _tag: "Literal" }>["altered"] => {
+  if (value._tag === "Literal") {
+    return value.altered;
+  }
+  if (value._tag !== "Case") {
+    return undefined;
+  }
+  return [...value.branches.map((branch) => branch.then), value.else]
+    .map(alteredIn)
+    .find((altered) => altered !== undefined);
+};
+
+/**
+ * The condition on which a write of NULL into `NOT NULL` still succeeds; `undefined` when the
+ * statement writes rows whatever the data, as `INSERT … VALUES` does.
+ */
+const emptyOnlyReason = ({ rows: { shape, sources }, target, write }: DataFlow) => {
+  const from = write === "update" ? [target!] : write === "insert" ? sources : [];
+  if (from.length === 0) {
+    return undefined;
+  }
+  const tables = from.map((table) => label(table)).join(" and ");
+  return shape._tag === "Total" && (write === "update" || from.length === 1)
+    ? `succeeds only if ${tables} is empty`
+    : `succeeds only if no row of ${tables} is written`;
+};
+
+/**
+ * The assignments the column would store altered, and those whose value can never be valid in it,
+ * apart from the NULLs that only fail on a written row (ADR 0048 Decision 7).
+ */
+const fitVerdicts = (
+  flows: readonly StatementFlow[],
+): Pick<DataChecks, "emptyOnly" | "refusals"> => {
+  const emptyOnly: CostLine[] = [];
+  const refusals: DiffDiagnostic[] = [];
+  for (const flow of flows) {
     if (flow._tag !== "DataFlow" || flow.guard || !flow.domains || !flow.target) {
-      return [];
+      continue;
     }
     const { assignments, domains, target } = flow;
     const lookup = (ref: ColumnRef) =>
       domains.reads.find(
         ({ column }) => column.column === ref.column && sameTable(column.table, ref.table),
       )?.holds;
-    return assignments.flatMap(({ column, value }) => {
+    for (const { column, value } of assignments) {
+      const altered = alteredIn(value);
+      if (altered) {
+        const { stored, written } = altered;
+        const message = `writes ${written} into ${label(target, column)}, which would store ${stored}, not ${written}. Write the value as the column stores it.`;
+        refusals.push(flowDiagnostic(flow, { code: "AlteredLiteral", column, message }));
+        continue;
+      }
       const into = domains.targets.find((item) => item.column === column);
-      const outcome = into && fitsInto(domainOf(value, lookup), into.accepts);
-      return outcome?._tag === "NeverFits"
-        ? [
-            flowDiagnostic(flow, {
-              code: "NeverFits",
-              column,
-              message: `writes a value that never fits ${label(target, column)}: ${outcome.reason}`,
-            }),
-          ]
-        : [];
-    });
-  });
+      if (!into) {
+        continue;
+      }
+      const domain = domainOf(value, lookup);
+      const outcome = fitsInto(domain, into.accepts);
+      if (outcome._tag !== "NeverFits") {
+        continue;
+      }
+      const onlyNull = domain.null === "always" || domain.values.length === 0;
+      const reason = onlyNull && !into.accepts.nullable ? emptyOnlyReason(flow) : undefined;
+      if (reason === undefined) {
+        const message = `writes a value that never fits ${label(target, column)}: ${outcome.reason}`;
+        refusals.push(flowDiagnostic(flow, { code: "NeverFits", column, message }));
+      } else {
+        emptyOnly.push(lineAt(flow, reason));
+      }
+    }
+  }
+  return { emptyOnly, refusals };
+};
 
 const byStatement = (a: { statement?: number }, b: { statement?: number }) =>
   (a.statement ?? Number.MAX_SAFE_INTEGER) - (b.statement ?? Number.MAX_SAFE_INTEGER);
@@ -849,7 +912,8 @@ const byStatement = (a: { statement?: number }, b: { statement?: number }) =>
 export const checkDataFlows = (input: DataChecksInput): DataChecks => {
   const { flows } = input;
   if (!flows) {
-    return { harmlessWrites: [], refusals: uncheckedMigrations(input.answers), risks: [] };
+    const refusals = uncheckedMigrations(input.answers);
+    return { emptyOnly: [], harmlessWrites: [], refusals, risks: [] };
   }
   const answers = tableAnswers(input.answers);
   const classification: ClassifyFlowsInput = {
@@ -875,19 +939,13 @@ export const checkDataFlows = (input: DataChecksInput): DataChecks => {
   const rows = flows.flatMap((flow): StatementRisk[] => {
     const text =
       flow._tag === "DataFlow" && authored.has(location(flow)) ? rowRisk(flow) : undefined;
-    return text === undefined
-      ? []
-      : [
-          {
-            ...(flow.document === undefined ? {} : { document: flow.document }),
-            statement: flow.statement,
-            text,
-          },
-        ];
+    return text === undefined ? [] : [lineAt(flow, text)];
   });
+  const fit = fitVerdicts(flows);
   return {
+    emptyOnly: fit.emptyOnly,
     harmlessWrites: harmlessWritesOf(input.schema, flows),
-    refusals: [...carried, ...kept.refusals, ...neverFits(flows)].toSorted(byStatement),
+    refusals: [...carried, ...kept.refusals, ...fit.refusals].toSorted(byStatement),
     risks: [...kept.risks, ...rows].toSorted(byStatement),
   };
 };

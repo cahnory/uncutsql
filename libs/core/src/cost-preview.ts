@@ -199,12 +199,16 @@ const rowsText = (flow: DataFlow): string | undefined => {
 /**
  * The preview lines of the flows of one file, in statement order. A lock is reported once per table
  * or database, and not for a table the file created: no other session sees it before commit.
+ * `notes` are lines the checks found, placed after the other lines of their statement.
  */
-export const costPreview = (flows: readonly StatementFlow[]): readonly CostLine[] => {
+export const costPreview = (
+  flows: readonly StatementFlow[],
+  notes: readonly CostLine[] = [],
+): readonly CostLine[] => {
   const effects = effectsOf(flows);
   const reported = reportedLocks(effects);
   const later = flows.map((flow, index) => ({ effects: effects[index]!, flow }));
-  return flows.flatMap((flow, index) => {
+  const lines = flows.flatMap((flow, index) => {
     const rows = flow._tag === "DataFlow" ? rowsText(flow) : undefined;
     const items = (flow.costs ?? []).flatMap((item) => {
       if (item._tag !== "Lock") {
@@ -223,4 +227,7 @@ export const costPreview = (flows: readonly StatementFlow[]): readonly CostLine[
       text,
     }));
   });
+  return [...lines, ...notes].toSorted(
+    (a, b) => (a.document ?? 0) - (b.document ?? 0) || a.statement - b.statement,
+  );
 };

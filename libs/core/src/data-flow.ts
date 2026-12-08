@@ -31,6 +31,11 @@ export type ValueExpression =
     })
   | {
       readonly _tag: "Literal";
+      /**
+       * Set by the dialect when the column would store another value than the one written; both are
+       * printed as the refusal shows them. `checkDataFlows` refuses such an assignment.
+       */
+      readonly altered?: { readonly stored: string; readonly written: string };
       /** Exactly this value, in the type the dialect states it in. Absent: no fit is proven. */
       readonly domain?: SemanticValueDomain;
       readonly value: SchemaValue;
@@ -605,7 +610,10 @@ export const isExpected = (
   );
 };
 
-/** `value` without the domains of its literals and conversions, which say nothing about it. */
+/**
+ * `value` without the domains of its literals and conversions and the alteration of its literals,
+ * which say nothing about it.
+ */
 const withoutDomains = (value: unknown): SchemaValue => {
   if (Array.isArray(value)) {
     return value.map(withoutDomains);
@@ -616,7 +624,8 @@ const withoutDomains = (value: unknown): SchemaValue => {
   const tag = value["_tag"];
   return Object.fromEntries(
     Object.entries(value).flatMap(([key, member]) =>
-      key === "domain" && (tag === "Literal" || tag === "Convert")
+      (key === "domain" && (tag === "Literal" || tag === "Convert")) ||
+      (key === "altered" && tag === "Literal")
         ? []
         : // A literal's value is data, not an expression.
           [[key, key === "value" && tag === "Literal" ? member : withoutDomains(member)]],

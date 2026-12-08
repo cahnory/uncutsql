@@ -330,6 +330,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 - [ ] Extend `SemanticValueDomain` with text length bounds and three-state NULL; "fits into" in core; dialect implicit conversions and cast failure behavior.
       Core done (DMG-16-3): domains, `fitsInto` and the `NeverFits` refusal ([notes](../../libs/core/DEVELOPMENT.md#value-domains-and-fit-verdicts)); PostgreSQL sets domains (DMG-16-6, [notes](../../libs/postgresql/DEVELOPMENT.md#data-flow-lowering-adr-0048)); SQLite: see the value domains item.
+      Core has the 2026-12-08 labels, fractional digits, list column domains, `AlteredLiteral` and the empty-only `NOT NULL` verdict (DMG-16-11); the dialects do not set the new fields yet.
 - [ ] Fit guards right after authored writes, lossless guards only for plumbing conversions, never-fits refused; guards written before hashing and re-derived on re-finalize ([ADR 0049](../adr/0049-fit-guards-and-cost-preview.md)).
 - [x] Abort form for guards folded into a generated copy, settled by native probe.
       Settled 2026-12-08 (maintainer): never fold; every guard is a separate scan ([ADR 0049 Decision 5](../adr/0049-fit-guards-and-cost-preview.md#decision-5--guard-cost-and-folding)). Probe facts recorded (DMG-16-1).

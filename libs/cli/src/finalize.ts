@@ -341,6 +341,7 @@ export const validateMigrationPair = <Ast, Plan, E extends Error, R>(
     }
     const risks: Record<StatementFile, readonly StatementRisk[]> = { down: [], up: [] };
     const harmlessWrites: Record<StatementFile, readonly HarmlessWrites[]> = { down: [], up: [] };
+    let emptyOnly: readonly CostLine[] = [];
     const flows = yield* collectPairFlows(
       dialect,
       chain,
@@ -380,6 +381,9 @@ export const validateMigrationPair = <Ast, Plan, E extends Error, R>(
     for (const { before = [], file, path, ...input } of checked) {
       const found = checkDataFlows({ ...input, before, typeChange: dialect.typeChange });
       harmlessWrites[file] = found.harmlessWrites;
+      if (file === "up") {
+        emptyOnly = found.emptyOnly;
+      }
       if (!checkLoss) {
         continue;
       }
@@ -390,7 +394,7 @@ export const validateMigrationPair = <Ast, Plan, E extends Error, R>(
       }
       risks[file] = found.risks;
     }
-    return { harmlessWrites, preview: costPreview(flows?.up ?? []), risks, target };
+    return { harmlessWrites, preview: costPreview(flows?.up ?? [], emptyOnly), risks, target };
   });
 
 /** The JSON of each file's decisions line. */

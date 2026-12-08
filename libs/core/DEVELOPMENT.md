@@ -617,6 +617,10 @@ domains and fit outcomes"): `domainOf(value, lookup)` gives a `ValueDomain`,
 
 A dialect states in `toDataFlow`:
 
+- `Literal.altered`: `{ written, stored }`, printed verbatim in the refusal, when the column would
+  store another value than the literal written.
+- `class` (text and scalar domains): a nominal label. `fractionalDigits` (scalar domains): the most
+  fractional-second digits kept.
 - `Literal.domain`: exactly the literal's value (numbers: `minimum` = `maximum`; text:
   `values: [text]`; else the kind). Core derives nothing from the JavaScript value, and a `substr`
   length counts only as an `integer` domain.
@@ -627,15 +631,21 @@ A dialect states in `toDataFlow`:
 - A `Call` only when the engine's function has the table's semantics on those argument types.
 
 Without a domain the value is "anything". An `opaque` value domain is never proof of `NeverFits`.
-`superficiallyEqual` and classification ignore all three fields.
+`superficiallyEqual` and classification ignore `domain`, `altered` and `domains`.
+
+A column's `values` is "anything" or a list; a list holding an unlabelled `opaque` domain counts as
+"anything". A value domain fits when one listed domain contains it, and is disjoint when disjoint
+from all of them. Containment also requires the column's `class`, if any, to be the value's, and the
+column's `fractionalDigits`, if any, to be at least the value's stated ones. A labelled `opaque`
+column domain contains `opaque` values of its label; a class difference never proves disjointness.
 
 ### Checks on the net flow
 
 `checkDataFlows({ schema, after, answers, before, flows, typeChange })` (`src/data-checks.ts`,
 [ADR 0048](../../docs/adr/0048-data-flow-model.md#decision-7--the-checks-it-enables) Decisions 5
 and 7) checks one file and returns `refusals` (`DiffDiagnostic`, in statement order), `risks`
-(`{ document?, statement, text }`) and `harmlessWrites` (`{ statement, columns }`).
-`statementQuestions` takes the last two. `invertRenameDecisions` gives the rename answers a down is checked with.
+(`{ document?, statement, text }`), `harmlessWrites` (`{ statement, columns }`) and `emptyOnly`
+(cost preview lines). `statementQuestions` takes `risks` and `harmlessWrites`. `invertRenameDecisions` gives the rename answers a down is checked with.
 
 - Correspondence: a column of `after` with a source in `schema` (through the renames) must hold it,
   or its expected conversion. Not checked: a type change answered `migrate`, an enum column with a
@@ -666,8 +676,12 @@ and 7) checks one file and returns `refusals` (`DiffDiagnostic`, in statement or
   the net flow gives its columns no data writer.
 - Codes: `UncarriedTable`, `UncarriedColumn`, `UncarriedConversion`, `UnexpectedContent`,
   `UnmodeledStructure`, `StructuralLossUnchecked` (a `migrate` answer without flows), `NeverFits`
-  (an assignment of a non-guard flow with `domains` that no value can satisfy). Tests:
+  (an assignment of a non-guard flow with `domains` that no value can satisfy), `AlteredLiteral`
+  (such an assignment of an `altered` literal, directly or as a `CASE` result). Tests:
   `tests/data-checks.test.ts`.
+- A value that is only NULL, into a `NOT NULL` column, by an `update` or an `insert` with row
+  sources, is not refused: it is an `emptyOnly` line, one per assignment ("succeeds only if t is
+  empty" for `Total` rows, else "succeeds only if no row of t is written").
 
 ## Cost preview
 
@@ -679,10 +693,11 @@ A dialect states in `toDataFlow` the `costs` of each `DataFlow` and `StructureFl
 (`Rewrite`, `Scan`, `IndexBuild`, `Lock`, `TriggersFire`) naming tables as at the statement.
 `superficiallyEqual`, classification, composition and the checks ignore them.
 
-`costPreview(flows)` takes the flows of one file and returns `{ document?, statement, text }[]` in
+`costPreview(flows, notes?)` takes the flows of one file and returns `{ document?, statement, text }[]` in
 statement order. `statement` is 0-based as in the flow; numbers inside `text` are 1-based.
 
-- Per statement: the rows line first, then one line per item in `costs` order.
+- Per statement: the rows line first, then one line per item in `costs` order, then its `notes`
+  (finalize passes the up file's `emptyOnly`).
 - Rows line: data flows that write, are no guard and have no `Rewrite`.
 - Locks: one per table (followed across renames) or database, at the first statement taking its
   strongest `blocks`. None for a table the file created.

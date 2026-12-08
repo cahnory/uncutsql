@@ -806,7 +806,7 @@ const numberText: ValueExpression = {
   value: "12abc",
 };
 const into = (target: string, nullable = true) => ({
-  accepts: { nullable, values: { kind: "integer" as const } },
+  accepts: { nullable, values: [{ kind: "integer" as const }] },
   column: target,
 });
 const fitting = (value: ValueExpression, extra: Partial<DataFlow> = {}) =>
@@ -838,8 +838,76 @@ test("may not fit, no domains, no target entry and guards are not refused", () =
   const required = { reads: [], targets: [into("target0", false)] };
   const maybe: ValueExpression = { _tag: "Opaque", reads: [] };
   assert.deepEqual(fitRefusals(fitting(maybe, { domains: required })), []);
-  assert.equal(fitRefusals(fitting(empty, { domains: required })).length, 1);
   assert.deepEqual(fitRefusals(data([numberText])), []);
   assert.deepEqual(fitRefusals(fitting(numberText, { domains: { reads: [], targets: [] } })), []);
   assert.deepEqual(fitRefusals(fitting(numberText, { guard: { kind: "integrity" } })), []);
+});
+
+const requiredTarget = { reads: [], targets: [into("target0", false)] };
+const writing = (value: ValueExpression, extra: Partial<DataFlow> = {}) =>
+  run([fitting(value, { domains: requiredTarget, ...extra })], [], { after: schema });
+const nullChecks = (extra: Partial<DataFlow>) => {
+  const { emptyOnly, refusals } = writing({ _tag: "Null" }, extra);
+  return [
+    emptyOnly.map(({ text }) => text),
+    refusals.filter(({ code }) => code === "NeverFits").length,
+  ];
+};
+
+test("an altered literal is refused, also as a CASE result", () => {
+  const altered: ValueExpression = {
+    _tag: "Literal",
+    altered: { stored: "12", written: "'0012'" },
+    value: 12,
+  };
+  const choice: ValueExpression = {
+    _tag: "Case",
+    // oxlint-disable-next-line unicorn/no-thenable -- ADR 0048 names the field.
+    branches: [{ then: altered, when: { _tag: "OpaqueCondition", reads: [] } }],
+    else: { _tag: "Null" },
+  };
+  for (const value of [altered, choice]) {
+    const [finding, ...others] = writing(value, {
+      domains: { reads: [], targets: [] },
+    }).refusals.filter(({ code }) => code === "AlteredLiteral");
+    assert.deepEqual(others, []);
+    assert.equal(
+      finding!.message,
+      "writes '0012' into archive.target0, which would store 12, not '0012'. Write the value as the column stores it.",
+    );
+  }
+  assert.deepEqual(
+    writing(altered, { guard: { kind: "integrity" } }).refusals.filter(
+      ({ code }) => code === "AlteredLiteral",
+    ),
+    [],
+  );
+});
+
+test("NULL into NOT NULL succeeds only if no row is written, unless rows come from VALUES", () => {
+  const rows = (shape: "Total" | "Opaque", ...sources: (typeof users)[]) => ({
+    shape: { _tag: shape },
+    sources,
+  });
+  assert.deepEqual(nullChecks({ rows: rows("Total", users), write: "insert" }), [
+    ["succeeds only if users is empty"],
+    0,
+  ]);
+  assert.deepEqual(nullChecks({ rows: rows("Opaque", users), write: "insert" }), [
+    ["succeeds only if no row of users is written"],
+    0,
+  ]);
+  assert.deepEqual(nullChecks({ rows: rows("Total"), write: "update" }), [
+    ["succeeds only if archive is empty"],
+    0,
+  ]);
+  assert.deepEqual(nullChecks({ rows: rows("Opaque"), write: "update" }), [
+    ["succeeds only if no row of archive is written"],
+    0,
+  ]);
+  assert.deepEqual(nullChecks({ rows: rows("Total"), write: "insert" }), [[], 1]);
+  // Only the NULL verdict depends on the rows.
+  const text = writing(numberText, { rows: rows("Total", users), write: "insert" });
+  assert.deepEqual(text.emptyOnly, []);
+  assert.equal(text.refusals.filter(({ code }) => code === "NeverFits").length, 1);
 });

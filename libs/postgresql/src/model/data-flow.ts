@@ -790,12 +790,14 @@ const valueDomains = (
   const columnDomain = ({ column, table }: ColumnRef) => {
     const scoped = scopedTable(state, table);
     const found = columnOf(scoped?.table, column);
-    return (
-      found && {
-        nullable: !notNull(scoped!.table, found),
-        values: typeDomain(found.dataType as unknown as DataType, scoped!.schema),
-      }
-    );
+    if (!found) {
+      return undefined;
+    }
+    const domain = typeDomain(found.dataType as unknown as DataType, scoped!.schema);
+    return {
+      nullable: !notNull(scoped!.table, found),
+      values: domain ? [domain] : ("anything" as const),
+    };
   };
   return {
     reads: (reads === "every table" ? [] : reads).flatMap((column) => {
@@ -806,7 +808,7 @@ const valueDomains = (
               column,
               holds: {
                 null: found.nullable ? ("maybe" as const) : ("never" as const),
-                values: found.values ? [found.values] : ("anything" as const),
+                values: found.values,
               },
             },
           ]
@@ -814,14 +816,7 @@ const valueDomains = (
     }),
     targets: assignments.flatMap(({ column }) => {
       const found = columnDomain({ column, table: target! });
-      return found
-        ? [
-            {
-              accepts: { nullable: found.nullable, values: found.values ?? "anything" },
-              column,
-            },
-          ]
-        : [];
+      return found ? [{ accepts: found, column }] : [];
     }),
   };
 };

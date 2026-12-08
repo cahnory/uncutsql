@@ -18,8 +18,11 @@ export interface ValueDomain {
 export interface ColumnDomain {
   /** False under `NOT NULL` or a primary key. */
   readonly nullable: boolean;
-  /** The declared domain, or `anything` when none is known; `opaque` counts as `anything`. */
-  readonly values: "anything" | SemanticValueDomain;
+  /**
+   * The domains the column keeps intact, or `anything` when none is known. A list holding an
+   * `opaque` domain without a `class` counts as `anything`.
+   */
+  readonly values: "anything" | readonly SemanticValueDomain[];
 }
 
 export type FitOutcome =
@@ -265,10 +268,29 @@ const accepted = (value: string, column: TextDomain) =>
   (column.values?.includes(value) ?? true) &&
   length(value) <= (column.maxLength ?? Number.POSITIVE_INFINITY);
 
+const classOf = (domain: SemanticValueDomain) => ("class" in domain ? domain.class : undefined);
+
+const fractionalDigitsOf = (domain: SemanticValueDomain) =>
+  "fractionalDigits" in domain ? domain.fractionalDigits : undefined;
+
+/** Whether the value's label and fractional digits are ones the column keeps. */
+const keptBy = (value: SemanticValueDomain, column: SemanticValueDomain) => {
+  const label = classOf(column);
+  const limit = fractionalDigitsOf(column);
+  const digits = fractionalDigitsOf(value);
+  return (
+    (label === undefined || classOf(value) === label) &&
+    (limit === undefined || (digits !== undefined && digits <= limit))
+  );
+};
+
 /** Whether every value of `value` is one of `column`'s. */
 const contained = (value: SemanticValueDomain, column: SemanticValueDomain): boolean => {
   if (schemaValueEqual(value as unknown as SchemaValue, column as unknown as SchemaValue)) {
     return true;
+  }
+  if (!keptBy(value, column)) {
+    return false;
   }
   if (isNumeric(value) && isNumeric(column)) {
     return (
@@ -288,13 +310,13 @@ const contained = (value: SemanticValueDomain, column: SemanticValueDomain): boo
         (value.maxLength !== undefined && value.maxLength <= column.maxLength))
     );
   }
-  // `list`, `struct`, `map` and `opaque` are contained only by an equal domain.
+  // `list`, `struct`, `map` and unlabelled `opaque` are contained only by an equal domain.
   return (
     value.kind === column.kind &&
     value.kind !== "list" &&
     value.kind !== "struct" &&
     value.kind !== "map" &&
-    value.kind !== "opaque"
+    (value.kind !== "opaque" || classOf(column) !== undefined)
   );
 };
 
@@ -316,6 +338,16 @@ const disjoint = (value: SemanticValueDomain, column: SemanticValueDomain): bool
 const quoted = (value: string) => `'${value.replaceAll("'", "''")}'`;
 
 const describe = (domain: SemanticValueDomain): string => {
+  const digits = fractionalDigitsOf(domain);
+  const label = classOf(domain);
+  return [
+    describeValues(domain),
+    ...(digits === undefined ? [] : [`with at most ${digits} fractional digits`]),
+    ...(label === undefined ? [] : [`(${label})`]),
+  ].join(" ");
+};
+
+const describeValues = (domain: SemanticValueDomain): string => {
   if (domain.kind === "text") {
     if (domain.values) {
       return domain.values.length > 0
@@ -351,22 +383,25 @@ export const fitsInto = (value: ValueDomain, column: ColumnDomain): FitOutcome =
       : { _tag: "NeverFits", reason: "it is always NULL, and the column does not accept NULL" };
   }
   const target =
-    column.values === "anything" || column.values.kind === "opaque" ? undefined : column.values;
+    column.values === "anything" ||
+    column.values.some((domain) => domain.kind === "opaque" && domain.class === undefined)
+      ? undefined
+      : column.values;
   const { values } = value;
   const outside =
     target === undefined
       ? []
       : values === "anything"
         ? values
-        : values.filter((domain) => !contained(domain, target));
+        : values.filter((domain) => !target.some((into) => contained(domain, into)));
   if (outside.length === 0 && !rejectsNull) {
     return fits;
   }
-  const holds = target && `the column holds ${describe(target)}`;
+  const holds = target && `the column holds ${target.map(describe).join(" or ")}`;
   if (
     (value.null === "never" || !column.nullable) &&
     values !== "anything" &&
-    values.every((domain) => target !== undefined && disjoint(domain, target))
+    values.every((domain) => target?.every((into) => disjoint(domain, into)) ?? false)
   ) {
     return {
       _tag: "NeverFits",

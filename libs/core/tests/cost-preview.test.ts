@@ -213,3 +213,12 @@ test("a line keeps its flow's document, and equality ignores costs", () => {
   ]);
   assert.equal(superficiallyEqual(data(0), data(1, { costs: [lock(person)] })), true);
 });
+
+test("a note is a line of its statement, in statement order", () => {
+  const note = { statement: 0, text: "succeeds only if public.person is empty" };
+  assert.deepEqual(costPreview([data(0), data(1, { target: city })], [note]), [
+    { statement: 0, text: "may update every row of public.person" },
+    note,
+    { statement: 1, text: "may update every row of public.city" },
+  ]);
+});

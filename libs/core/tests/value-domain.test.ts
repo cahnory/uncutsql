@@ -29,12 +29,12 @@ const short = (maxLength: number): SemanticValueDomain => ({ kind: "text", maxLe
 const labels = (...values: string[]): SemanticValueDomain => ({ kind: "text", values });
 
 const of = (...values: SemanticValueDomain[]): ValueDomain => ({ null: "never", values });
-const column = (values: ColumnDomain["values"], nullable = true): ColumnDomain => ({
+type Into = "anything" | SemanticValueDomain | readonly SemanticValueDomain[];
+const column = (into: Into, nullable = true): ColumnDomain => ({
   nullable,
-  values,
+  values: into === "anything" ? into : [into].flat(),
 });
-const fit = (value: SemanticValueDomain, into: ColumnDomain["values"]) =>
-  fitsInto(of(value), column(into))._tag;
+const fit = (value: SemanticValueDomain, into: Into) => fitsInto(of(value), column(into))._tag;
 
 const cases = (
   list: readonly (readonly [SemanticValueDomain, SemanticValueDomain, string])[],
@@ -279,4 +279,64 @@ test("domains do not make two flows differ", () => {
       flow({ _tag: "Literal", value: "a" }),
     ),
   );
+});
+
+test("a labelled domain fits the same label or none, and labels prove no disjointness", () => {
+  const jsonb: SemanticValueDomain = { class: "pg:jsonb", kind: "json" };
+  const uuid: SemanticValueDomain = { class: "pg:uuid", kind: "text", maxLength: 36 };
+  cases([
+    [jsonb, { kind: "json" }, "Fits"],
+    [{ kind: "json" }, jsonb, "MayNotFit"],
+    [jsonb, jsonb, "Fits"],
+    [{ class: "other", kind: "json" }, jsonb, "MayNotFit"],
+    [uuid, anyText, "Fits"],
+    [anyText, uuid, "MayNotFit"],
+    [{ class: "pg:uuid", kind: "text", values: ["a"] }, uuid, "Fits"],
+    [labels("a"), uuid, "MayNotFit"],
+  ]);
+});
+
+test("finer fractional digits may not fit a coarser column", () => {
+  const time = (fractionalDigits?: number): SemanticValueDomain => ({
+    kind: "time",
+    ...(fractionalDigits === undefined ? {} : { fractionalDigits }),
+  });
+  cases([
+    [time(6), time(3), "MayNotFit"],
+    [time(3), time(6), "Fits"],
+    [time(3), time(), "Fits"],
+    [time(), time(3), "MayNotFit"],
+  ]);
+});
+
+test("a labelled opaque column is a nominal domain", () => {
+  const interval = (fractionalDigits: number, label = "pg:interval"): SemanticValueDomain => ({
+    class: label,
+    fractionalDigits,
+    kind: "opaque",
+  });
+  cases([
+    [interval(3), interval(6), "Fits"],
+    [interval(6), interval(3), "MayNotFit"],
+    [interval(3, "other"), interval(6), "MayNotFit"],
+    [{ kind: "opaque" }, interval(6), "MayNotFit"],
+    [anyText, interval(6), "NeverFits"],
+  ]);
+  assert.deepEqual(fitsInto(of(interval(6)), column(interval(3))), {
+    _tag: "MayNotFit",
+    reason:
+      "it may be opaque with at most 6 fractional digits (pg:interval), and the column holds opaque with at most 3 fractional digits (pg:interval)",
+  });
+});
+
+test("a column may list several domains", () => {
+  const listed = [integer(), short(3)];
+  assert.equal(fit(integer("1"), listed), "Fits");
+  assert.equal(fit(short(2), listed), "Fits");
+  assert.equal(fit(short(9), listed), "MayNotFit");
+  assert.equal(fit({ kind: "boolean" }, listed), "NeverFits");
+  assert.equal(fit(labels("long"), listed), "NeverFits");
+  assert.equal(fitsInto(of(integer("1"), short(2)), column(listed))._tag, "Fits");
+  // An unlabelled opaque domain in the list makes it anything.
+  assert.equal(fit({ kind: "boolean" }, [integer(), { kind: "opaque" }]), "Fits");
 });
