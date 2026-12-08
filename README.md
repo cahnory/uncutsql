@@ -35,6 +35,9 @@ npx uncutsql apply app.sqlite
   recorded in the migration.
 - **Reversible.** Every migration carries its down script. `uncutsql down` rolls back the last
   one, refusing when that would lose data.
+- **Data migrations.** Write data steps in plain SQL in a draft migration. `uncutsql finalize`
+  refuses values that can never fit their column and prints a cost preview of rewrites, scans and
+  locks. `uncutsql rebase` carries your data steps onto another branch.
 - **Tamper-evident history.** Migrations are chained by SHA-256 digests. `uncutsql verify`
   catches an edited, missing or reordered file, and `apply` refuses a database whose live
   schema drifted from the recorded one.
@@ -57,6 +60,7 @@ column, never ignored.
 | Schemas as namespaces                      | `main`, `temp` | ✓             |
 | Check, format, diff                        | ✓              | ✓             |
 | Generate, apply and roll back migrations   | ✓              | ✓             |
+| Data migrations (drafts, `finalize`)       | ✓              | ✓             |
 | Extract the schema of an existing database | ✓              | ✓             |
 | Adopt an existing database, compact        | ✓              | ✓             |
 | Kysely and Effect SQL code generation      | ✓              | ✓             |
@@ -78,6 +82,7 @@ Each README lists exactly what it accepts today: [SQLite](libs/sqlite/README.md)
 | ---------------------------------------- | ------------- | ---------------- | ---------- | ------------- | ---------- |
 | Schema SQL                               | partial       | MySQL's          | partial    | SQLite's      | SQLite's ¹ |
 | Generate, apply and roll back migrations | ✓             | ✓                | ✓          | ✓             | ✓          |
+| Data migrations (drafts, `finalize`)     | not yet       | not yet          | not yet    | not yet       | not yet    |
 | Extract, adopt an existing database      | not yet       | not yet          | not yet    | ✓             | ✓          |
 | Compact                                  | not yet       | not yet          | not yet    | not yet       | ✓          |
 | Kysely and Effect SQL code generation    | ✓             | not yet          | ✓          | ✓             | ✓          |
@@ -177,6 +182,30 @@ npx uncutsql generate
 ```
 
 See [Review removals and renames](libs/cli/README.md#review-removals-and-renames).
+
+## Data migrations
+
+Data steps (a seed, a backfill, a cleanup) go in a draft migration. `generate --draft` writes the
+draft pair, you edit it, and `finalize` checks it and publishes it:
+
+```sh
+npx uncutsql generate --draft   # writes draft.up.sql and draft.down.sql
+# Edit the fill in draft.up.sql (and draft.down.sql).
+npx uncutsql finalize           # checks them and publishes the next numbered migration
+```
+
+When a type change must move data, answer `migrate`: `generate` writes expand, fill and contract,
+and the fill reads the old column as `__uncutsql_old_<column>`:
+
+```sql
+-- Fill: write the data step here.
+-- main.people.__uncutsql_old_age still holds the old values.
+UPDATE people SET age = CAST(replace(__uncutsql_old_age, ' years', '') AS INTEGER);
+```
+
+Data statements work on SQLite and PostgreSQL; the experimental dialects refuse them. See
+[Drafts and data migrations](libs/cli/README.md#drafts-and-data-migrations) and
+[Migrate: expand, fill and contract](libs/cli/README.md#migrate-expand-fill-and-contract).
 
 ## Generate TypeScript code
 

@@ -400,6 +400,7 @@ Fit guard writing awaits the maintainer (what a guard after the write can detect
 
 - [x] `libs/cli/README.md`: fit guards, the cost preview, rebase of data migrations; remove the phase A and B limitations.
 - [x] Changesets.
+- [x] Root `README.md`: a Features bullet, a Supported databases row (experimental: not yet) and a short data migrations section linking to the CLI README.
 - [ ] Close the project: every milestone status in this roadmap is done.
 
 "Close the project" waits for the maintainer's decision on the PostgreSQL carried conversion under `migrate` (DMG-19-17).
