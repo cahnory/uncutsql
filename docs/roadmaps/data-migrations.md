@@ -54,7 +54,7 @@ Terms:
 | DMG-09 | Core / CLI                 | DMG-05                 | "Migrate" answer and structural loss check        | Medium          | ✅ Done  |
 | DMG-10 | PostgreSQL                 | DMG-09                 | PostgreSQL expand, fill, contract                 | High            | ✅ Done  |
 | DMG-11 | SQLite                     | DMG-09                 | SQLite expand, fill, contract                     | Medium–high     | ✅ Done  |
-| DMG-12 | All                        | DMG-08, DMG-10, DMG-11 | Phase B documentation and release                 | Low             | ⬜ To do |
+| DMG-12 | All                        | DMG-08, DMG-10, DMG-11 | Phase B documentation and release                 | Low             | ✅ Done  |
 | DMG-13 | Core / SQLite / PostgreSQL | DMG-05                 | Data flow vocabulary and classification           | High            | ✅ Done  |
 | DMG-14 | Core                       | DMG-13, DMG-09         | Composition, correspondence and migrate-carried   | High            | ✅ Done  |
 | DMG-15 | Core / SQLite / PostgreSQL | DMG-14                 | Same-row fills and the overwrite check            | Medium–high     | ⬜ To do |
@@ -99,7 +99,7 @@ flowchart TD
     M19 --> M20
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class M1,M2,M3,M4,M5,M6,M7,M8,M9,M10,M11,M13,M14,M18 done
+    class M1,M2,M3,M4,M5,M6,M7,M8,M9,M10,M11,M12,M13,M14,M18 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -268,8 +268,8 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### DMG-12 — Phase B documentation and release
 
-- [ ] `libs/cli/README.md`: the `migrate` answer, the expand / fill / contract draft, temporary names, column reuse as an authored plan, the presence-check limitation and the absence of fit checks on authored writes.
-- [ ] Changesets.
+- [x] `libs/cli/README.md`: the `migrate` answer, the expand / fill / contract draft, temporary names, column reuse as an authored plan, the presence-check limitation and the absence of fit checks on authored writes. Done (DMG-12-1).
+- [x] Changesets: `core-migrate-answer`, `sqlite-expand-fill-contract` added; `cli-drafts-finalize`, `postgresql-expand-fill-contract`, `experimental-data-statements` extended. Done (DMG-12-1).
 
 **Acceptance:** `pnpm verify` passes and the changesets are in the branch.
 

@@ -246,17 +246,19 @@ When a table or column present in the last migration is missing from your schema
 does not guess whether you removed it or renamed it. `generate` stops until each case has an
 answer:
 
-| Answer                                    | Effect                                                                            |
-| ----------------------------------------- | --------------------------------------------------------------------------------- |
-| `{ "action": "drop_if_empty" }`           | Drop the table only if it has no rows, or the column only if every value is NULL. |
-| `{ "action": "drop" }`                    | Drop it even if it contains data.                                                 |
-| `{ "action": "rename", "target": "new" }` | It was renamed: keep the data. `target` must be one of the listed `candidates`.   |
+| Answer                                    | Effect                                                                                                      |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `{ "action": "drop_if_empty" }`           | Drop the table only if it has no rows, or the column only if every value is NULL.                           |
+| `{ "action": "drop" }`                    | Drop it even if it contains data.                                                                           |
+| `{ "action": "rename", "target": "new" }` | It was renamed: keep the data. `target` must be one of the listed `candidates`.                             |
+| `{ "action": "migrate" }`                 | The data moves to a new shape: you carry it in the draft. See [Migrate](#migrate-expand-fill-and-contract). |
 
 Enum types have questions too:
 
 - a removed type, when its namespace has added types: drop it, or rename it to one of them;
-- every removed value: remove it, migrate its data, or rename it to an added value of the same type
-  when there is one. PostgreSQL still refuses the removal, whether answered `drop` or `migrate`.
+- every removed value: `drop` is refused, because PostgreSQL cannot remove a label. `migrate`
+  rebuilds the enum type (see the [PostgreSQL README](../postgresql/README.md)), or rename it to an
+  added value of the same type when there is one.
 
 Their answers are `drop` or `rename`, and `migrate` for a value; `drop_if_empty` does not apply.
 Breaking: an older CLI refuses a decision file that holds an enum question.
@@ -297,12 +299,13 @@ succeeds without loss asks nothing.
 | `type_change_loss`    | How should the migration handle values that would lose information when converting {column} from {sourceType} to {targetType}? |
 | `type_change_failure` | How should the migration handle values that cannot convert when changing {column} from {sourceType} to {targetType}?           |
 
-| Question           | `resolution`                       | Effect                                                         |
-| ------------------ | ---------------------------------- | -------------------------------------------------------------- |
-| Conversion loss    | `{ "action": "accept_loss" }`      | Allow convertible values to lose information.                  |
-| Conversion loss    | `{ "action": "guard" }`            | Abort if any convertible value would lose information.         |
-| Conversion failure | `{ "action": "accept_failure" }`   | Abort if any value cannot convert.                             |
-| Conversion failure | `{ "fallback": { "literal": 7 } }` | Replace each value that cannot convert with the given literal. |
+| Question           | `resolution`                       | Effect                                                                                                                                                            |
+| ------------------ | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Conversion loss    | `{ "action": "accept_loss" }`      | Allow convertible values to lose information.                                                                                                                     |
+| Conversion loss    | `{ "action": "guard" }`            | Abort if any convertible value would lose information.                                                                                                            |
+| Conversion failure | `{ "action": "accept_failure" }`   | Abort if any value cannot convert.                                                                                                                                |
+| Conversion failure | `{ "fallback": { "literal": 7 } }` | Replace each value that cannot convert with the given literal.                                                                                                    |
+| Either             | `{ "action": "migrate" }`          | You carry the values in the draft, which `generate` writes. One `migrate` answers both questions of the column; see [Migrate](#migrate-expand-fill-and-contract). |
 
 `generate` checks the fallback literal against the target type, `NOT NULL`, length limits and
 any `CHECK` constraints it can evaluate for that literal. Convertible values still follow the
@@ -373,11 +376,14 @@ uncutsql generate --draft    # writes draft.up.sql and draft.down.sql in the mig
 uncutsql finalize            # checks them and publishes the next numbered migration
 ```
 
-Two limits apply to data migrations today:
+Three limits apply to data migrations today:
 
 - **Your writes are not checked to fit their columns.** Only the engine's own enforcement applies,
   such as PostgreSQL column types or SQLite `STRICT` tables. A SQLite table without `STRICT` stores
-  a value of the wrong type without an error.
+  a value of the wrong type without an error. No guard protects the values of a fill beyond the
+  target column's own enforcement, and a migrated type change has no conversion guard.
+- **The carried check is a presence check.** `finalize` proves that the old column is read into a
+  surviving column. It does not prove that the values are right or that nothing is lost.
 - **Rebase and stale drafts stop on shared tables.** See [Stale drafts](#stale-drafts).
 
 ### Write a draft
@@ -402,6 +408,51 @@ table and column they name must exist at that point.
 
 The experimental dialects do not support data statements yet: `finalize` refuses a draft that holds
 one, generated ones included, and `generate --draft` needs a schema change.
+
+### Migrate: expand, fill and contract
+
+Answer `migrate` when the data must move rather than go: a removed table or column, a column
+retyped (either type-change question), or a removed enum value. `generate` then writes the draft
+pair, as with `--draft`, and prints one line per subject, such as `users.full_name (removed, migrate)`,
+then the `finalize` hint. The up file has three parts, in one transaction:
+
+1. **Expand** adds what the new schema needs: tables, types, sequences and columns. A new column is
+   added relaxed (nullable, with no `CHECK` or foreign key; its default is kept).
+2. **Fill** is the slot you write. It starts with `-- Fill: write the data step here.`, then one
+   comment per migrated object saying where its old values are. Write the statements that carry the
+   data: an `UPDATE` that sets new columns from old ones, or an `INSERT … SELECT` into a new table.
+   The comments are guidance, not markers. An empty fill is refused.
+3. **Contract** adds the restrictions (`NOT NULL`, `CHECK`, keys, indexes) and drops the old objects.
+   An unfilled `NOT NULL` column fails here, and the migration rolls back.
+
+For example, `people.age` is retyped from text, and the new schema reuses its name. The fill reads
+the old column under its temporary name:
+
+```sql
+-- Fill: write the data step here.
+-- people.age still holds the old values.
+UPDATE people SET age = CAST(replace(__uncutsql_old_age, ' years', '') AS INTEGER);
+```
+
+**Temporary names.** When the new schema reuses the name of a migrated table, column or enum type,
+expand renames the old object to `__uncutsql_old_<name>`, and the fill reads it. A removed column
+whose name the new schema does not reuse keeps its name until contract. `generate` refuses a
+temporary name that already exists (`TemporaryNameCollision`, `rename or drop its object first`).
+In PostgreSQL it also refuses a name longer than 63 bytes (`TemporaryNameTooLong`): with the 15-byte
+prefix, the object's name can be at most 48 bytes. Rename the object in an earlier migration.
+
+**Column reuse is your plan, not an expand/fill/contract.** To rename `full_name` to `first_name`
+and update it in place, answer the rename: the rename covers the drop. Write the in-place `UPDATE`
+in the draft yourself. `finalize` asks its overwrite question like any other.
+
+**PostgreSQL column position.** A column retyped by `migrate`, or re-added by an enum rebuild, keeps
+its declared position. When it is not the last column, the table's tail is re-created: the columns
+after it are copied and added back in order, and their indexes, constraints and views are re-created
+with them. This rewrites the whole table under an exclusive lock held until the migration commits.
+A column that is already last adds nothing. The down file restores the parent's order the same
+way. When a table reaches 1400 column numbers, the file gets a `-- WARNING:` line
+(`ColumnNumberLimit`): PostgreSQL never reuses the number of a dropped column and stops at 1600, so
+the table then needs a full rebuild, started on purpose.
 
 ### Finalize
 
