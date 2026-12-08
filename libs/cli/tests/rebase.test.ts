@@ -20,11 +20,15 @@ import { Effect } from "effect";
 
 import type { DatabaseSchema, MigrationExecutor } from "@uncutsql/core";
 import { hashMigrationPair } from "@uncutsql/core";
+import type { DataFlow } from "@uncutsql/core";
 
 import { compactGenerated } from "../src/compact.ts";
 import { schemaDigest } from "../src/lock.ts";
+import { carriedFile, overlappedStatements, statementId } from "../src/rebase-carried.ts";
+import type { CarriedSide } from "../src/rebase-carried.ts";
 
 // The CLI does not depend on the dialects, so they are loaded from their source.
+
 const dialects = {
   postgresql: new URL("../../postgresql/src/index.ts", import.meta.url).href,
   sqlite: new URL("../../sqlite/src/index.ts", import.meta.url).href,
@@ -984,11 +988,14 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
   });
 }
 
-/** Writes data statements into a draft generated for `schema`, then finalizes it, accepting all. */
+/**
+ * Writes data statements into a draft generated for `schema`, or edits it with a function, then
+ * finalizes it, accepting all.
+ */
 const dataMigration = (
   f: ReturnType<typeof project>,
   schema: string[],
-  statements: { down?: string; up: string },
+  statements: { down?: string; up: string | ((draft: string) => string) },
   decisions?: Record<string, object>,
 ) => {
   const succeeds = (...args: string[]) => {
@@ -1014,14 +1021,16 @@ const dataMigration = (
     const sql = f.read("migrations", `draft.${side}.sql`);
     const commit = sql.lastIndexOf("COMMIT;");
     const fillPoint = "-- Fill: write the data step here.";
-    writeFileSync(
-      f.path("migrations", `draft.${side}.sql`),
-      sql.includes(fillPoint)
-        ? sql.replace(fillPoint, statement)
-        : commit < 0
-          ? `${sql}${statement}\n`
-          : `${sql.slice(0, commit)}${statement}\n${sql.slice(commit)}`,
-    );
+    const written =
+      typeof statement === "function"
+        ? statement(sql)
+        : sql.includes(fillPoint)
+          ? sql.replace(fillPoint, statement)
+          : commit < 0
+            ? `${sql}${statement}\n`
+            : `${sql.slice(0, commit)}${statement}\n${sql.slice(commit)}`;
+    assert.notEqual(written, sql, sql);
+    writeFileSync(f.path("migrations", `draft.${side}.sql`), written);
   }
   succeeds("finalize", "migrations", "--write-decisions");
   if (existsSync(f.path("migrations", "draft.decisions.json"))) {
@@ -1494,4 +1503,226 @@ test("sqlite: an unresolved data statement on either side stops rebase", (t) => 
   g.refuses(
     /migrations\/000002\.up\.sql: unresolved statements .*migrations\/000002\.up\.sql: statement \d+/,
   );
+});
+
+// ADR 0050 Decision 2 and encoding i: an edited structural step, as each dialect writes it.
+const filterCopy = (draft: string) =>
+  draft.replace(
+    /^(INSERT [^\n]*INTO "main"\."__uncutsql_rebuild".* FROM "main"\."t");$/m,
+    `$1 WHERE "x" IS NOT NULL;`,
+  );
+
+const structuralCases = {
+  postgresql: {
+    after: "CREATE TABLE t (id integer, x bigint);",
+    // finalize takes no hand-written conversion here, so the committed file is edited.
+    author: (f: ReturnType<typeof project>) => {
+      f.generate("migrations", ["CREATE TABLE t (id integer, x bigint);"]);
+      const up = f.read("migrations", "000002.up.sql");
+      const edited = up.replace(/(TYPE bigint)[^;]*;/i, "$1 USING x * 2;");
+      assert.notEqual(edited, up, up);
+      writeFileSync(f.path("migrations", "000002.up.sql"), edited);
+      writeFileSync(
+        f.path("migrations", "uncutsql.lock.json"),
+        JSON.stringify({
+          ...f.lock("migrations"),
+          lastMigrationSha256: hashMigrationPair(edited, f.read("migrations", "000002.down.sql")),
+        }),
+      );
+    },
+    before: "CREATE TABLE t (id integer, x integer);",
+    edited: "USING x * 2",
+    gone: "no longer converts",
+    step: "the conversion of public.t.x",
+    steps: /ALTER COLUMN "?x"? [^;]*TYPE/g,
+  },
+  sqlite: {
+    after: "CREATE TABLE t (id integer, x integer NOT NULL);",
+    author: (f: ReturnType<typeof project>) =>
+      dataMigration(f, ["CREATE TABLE t (id integer, x integer NOT NULL);"], { up: filterCopy }),
+    before: "CREATE TABLE t (id integer, x integer);",
+    edited: 'WHERE "x" IS NOT NULL',
+    gone: "no longer rebuilds",
+    step: "the rebuild copy of main.t",
+    steps: /INTO "main"\."__uncutsql_rebuild"[^;]*SELECT/g,
+  },
+} as const;
+
+const overlaps = (f: ReturnType<typeof project>) => {
+  const merged = f.rebase("--merge-decisions");
+  assert.equal(merged.status, 0, merged.stderr);
+  return JSON.parse(f.read(".", "uncutsql.rebase.json")).decisions.filter(
+    (item: { code: string }) => item.code === "Overlap",
+  );
+};
+
+for (const dialect of ["sqlite", "postgresql"] as const) {
+  const { after, author, before, edited, gone, step, steps } = structuralCases[dialect];
+
+  for (const action of ["keep_carried", "keep_regenerated"] as const) {
+    test(`${dialect}: an edited structural step is asked as an overlap, ${action}`, (t) => {
+      const f = project(t, dialect);
+      f.generate("migrations", [before]);
+      f.fork();
+      f.generate("target", [before, b]);
+      author(f);
+      const sha256 = hashMigrationPair(
+        f.read("migrations", "000002.up.sql"),
+        f.read("migrations", "000002.down.sql"),
+      );
+      f.writeSchema(after, b, e);
+      const apply = regenerate(f, "000002.up.sql");
+      const [decision, ...others] = overlaps(f);
+      assert.deepEqual(
+        others.filter((item: { id: string }) => item.id.includes("/up/")),
+        [],
+      );
+      assert.match(decision.id, new RegExp(`^${sha256}/up/[0-9a-f]{64}\\.1/overlap$`));
+      assert.equal(decision.migration, "000002.up.sql");
+      assert.ok(decision.message.includes(`statement ${decision.statement} of 000002.up.sql`));
+      assert.ok(decision.message.includes(step), decision.message);
+      f.refusesWith(apply, /000002\.up\.sql statement \d+: the decision is pending/);
+
+      // Only an overlap takes these actions, and it takes no other.
+      const document = JSON.parse(f.read(".", "uncutsql.rebase.json"));
+      const at = document.decisions.findIndex((item: { id: string }) => item.id === decision.id);
+      for (const [index, wrong, expected] of [
+        [at, "keep", /must be pending, keep_carried or keep_regenerated/],
+        [0, action, /must be pending, or regenerate/],
+      ] as const) {
+        const copy = structuredClone(document);
+        copy.decisions[index].resolution = { action: wrong };
+        writeFileSync(f.path("wrong.json"), JSON.stringify(copy));
+        f.refusesWith(() => f.rebase("--decisions", "wrong.json"), expected);
+      }
+
+      for (const item of document.decisions) {
+        if (item.code === "Overlap") {
+          item.resolution = { action };
+        }
+      }
+      writeFileSync(f.path("uncutsql.rebase.json"), JSON.stringify(document));
+      if (dialect === "postgresql" && action === "keep_carried") {
+        // The conversion is carried, then refused: only a migrate answer takes a hand-written one,
+        // and its layout has no conversion to replace.
+        f.refusesWith(apply, /answer the type change of public\.t\.x migrate/);
+        return;
+      }
+      const result = apply();
+      assert.equal(result.status, 0, result.stderr);
+      const up = f.read("migrations", "000003.up.sql");
+      assert.equal(up.match(steps)?.length, 1, up);
+      assert.equal(occurrences(up, edited), action === "keep_carried" ? 1 : 0, up);
+      assert.doesNotMatch(up, /-- Fill:/);
+      verified(f);
+    });
+  }
+
+  test(`${dialect}: an edited structural step that the target made needless is refused`, (t) => {
+    const f = project(t, dialect);
+    f.generate("migrations", [before]);
+    f.fork();
+    // The target already rebuilt the table (SQLite), or the sources give up the type change.
+    const same = dialect === "sqlite";
+    f.generate("target", same ? [after] : [before, b]);
+    author(f);
+    f.writeSchema(...(same ? [after, e] : [before, b, e]));
+    f.refusesWith(
+      () => {
+        assert.equal(f.rebase("--write-decisions").status, 0);
+        const document = JSON.parse(f.read(".", "uncutsql.rebase.json"));
+        document.decisions.at(-1).resolution = { action: "regenerate", from: "000002.up.sql" };
+        writeFileSync(f.path("uncutsql.rebase.json"), JSON.stringify(document));
+        return f.rebase("--decisions", "uncutsql.rebase.json");
+      },
+      new RegExp(
+        `migrations/000002\\.up\\.sql statement \\d+: the carried statement edits ${step}, which the regenerated migration ${gone}\\nNothing was written\\.`,
+      ),
+    );
+  });
+}
+
+test("postgresql: a carried conversion of a column answered migrate is refused", (t) => {
+  const { after, author, before } = structuralCases.postgresql;
+  const f = project(t, "postgresql");
+  f.generate("migrations", [before]);
+  f.fork();
+  // From the target's numeric the column's type change is asked about.
+  f.generate("target", ["CREATE TABLE t (id integer, x numeric);", b]);
+  author(f);
+  f.writeSchema(after, b, e);
+  const apply = regenerate(f, "000002.up.sql");
+  answerRegenerated(f, { action: "migrate" });
+  const refusal =
+    /migrations\/000002\.up\.sql statement \d+: the regenerated migration converts public\.t\.x through expand and contract; rewrite the conversion as a fill\nNothing was written\./;
+  f.refusesWith(apply, refusal);
+  // No overlap question is asked first.
+  f.refusesWith(() => f.rebase("--merge-decisions"), refusal);
+});
+
+test("sqlite: two carried statements cannot both replace one step", (t) => {
+  const f = project(t, "sqlite");
+  const { before } = structuralCases.sqlite;
+  const first = "CREATE TABLE t (id integer, x integer NOT NULL);";
+  const second = "CREATE TABLE t (id integer NOT NULL, x integer NOT NULL);";
+  f.generate("migrations", [before]);
+  f.fork();
+  f.generate("target", [before, b]);
+  dataMigration(f, [first], { up: filterCopy });
+  dataMigration(f, [second], { up: filterCopy });
+  f.writeSchema(second, b, e);
+  const apply = regenerate(f, "000002.up.sql");
+  assert.equal(f.rebase("--merge-decisions").status, 0);
+  const document = JSON.parse(f.read(".", "uncutsql.rebase.json"));
+  for (const item of document.decisions) {
+    if (item.code === "Overlap") {
+      item.resolution = { action: "keep_carried" };
+    }
+  }
+  writeFileSync(f.path("uncutsql.rebase.json"), JSON.stringify(document));
+  f.refusesWith(apply, /another carried statement already replaces the rebuild copy of main\.t/);
+});
+
+// The generators write data only in rebuild copies, into a temporary table no authored statement
+// names, so no rebase produces a fill statement that overlaps one: only the mechanics are tested.
+test("a fill statement overlapping a regenerated one replaces it when kept", () => {
+  const flow = (statement: number, table: string, write: "insert" | "none" = "insert") =>
+    ({
+      _tag: "DataFlow",
+      assignments: [{ column: "id" }],
+      reads: [],
+      sideWrites: [],
+      statement,
+      target: { name: table },
+      write,
+    }) as unknown as DataFlow;
+  const statement = {
+    data: true,
+    findings: [],
+    flows: [flow(0, "t")],
+    index: 4,
+    key: "k.1",
+    number: 5,
+    structural: undefined,
+  };
+  assert.deepEqual(
+    overlappedStatements([flow(1, "other"), flow(2, "t"), flow(3, "t", "none")], statement),
+    [2],
+  );
+  const side: CarriedSide = {
+    answers: [],
+    file: "up",
+    from: "000002.up.sql",
+    migration: "000002.up.sql",
+    sha256: "s",
+    source: "source",
+    statements: [statement],
+  };
+  const placement = { inPlace: new Map(), overlapped: new Map([[statementId(side, "k.1"), [2]]]) };
+  assert.deepEqual(carriedFile([side], "up", placement), {
+    inPlace: [],
+    removed: [2],
+    sources: [{ source: "source", statements: [4] }],
+  });
+  assert.deepEqual(carriedFile([side], "up", placement, () => false).removed, []);
 });

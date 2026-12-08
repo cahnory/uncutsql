@@ -8,13 +8,16 @@ export type RebaseResolution =
   /** `from`, a branch migration's up file name, answers the final decision only. */
   | { readonly action: "regenerate"; readonly from?: string }
   /** Carries the statement as is; answers a decision about a carried statement. */
-  | { readonly action: "keep" };
+  | { readonly action: "keep" }
+  /** Answer an `overlap`: the carried statement, or the regenerated one. */
+  | { readonly action: "keep_carried" }
+  | { readonly action: "keep_regenerated" };
 
 export interface RebaseDecision {
   readonly code: string;
   /**
    * `<branch file sha256>/<statement>`, `<branch file sha256>/parse` or `final`; about a carried
-   * statement, `<branch file sha256>/<up|down>/<statement key>/<concurrent|analysis>` (ADR 0050).
+   * statement, `<branch file sha256>/<up|down>/<statement key>/<concurrent|overlap|analysis>` (ADR 0050).
    */
   readonly id: string;
   readonly message: string;
@@ -26,14 +29,15 @@ export interface RebaseDecision {
 }
 
 /** The ids of the questions about carried statements end with their kind. */
-const carriedId = /^[^/]+\/(up|down)\/[^/]+\/(concurrent|analysis)$/;
+const carriedId = /^[^/]+\/(up|down)\/[^/]+\/(concurrent|overlap|analysis)$/;
 
 export const decisionKind = (id: string) =>
   id === "final"
     ? "final"
     : id.endsWith("/parse")
       ? "parse"
-      : ((carriedId.exec(id)?.[2] as "analysis" | "concurrent" | undefined) ?? "statement");
+      : ((carriedId.exec(id)?.[2] as "analysis" | "concurrent" | "overlap" | undefined) ??
+        "statement");
 
 /** How messages name what a decision is about. */
 export const decisionSubject = ({ id, migration, statement }: RebaseDecision) =>
@@ -67,6 +71,7 @@ const expected = {
   analysis: "pending, keep, skip, or retarget with a target",
   concurrent: "pending, keep or skip",
   final: "pending, or regenerate with from",
+  overlap: "pending, keep_carried or keep_regenerated",
   parse: "pending or regenerate",
   statement: "pending, skip, retarget with a target, or regenerate",
 };
@@ -85,6 +90,13 @@ const decodeResolution = (value: unknown, id: string): RebaseResolution => {
       if (kind === "final" && text(from) && onlyKeys(value, ["action", "from"])) {
         return { action, from };
       }
+    }
+    if (
+      (action === "keep_carried" || action === "keep_regenerated") &&
+      kind === "overlap" &&
+      onlyKeys(value, ["action"])
+    ) {
+      return { action };
     }
     const carried = kind === "analysis" || kind === "concurrent";
     if (action === "skip" && (carried || kind === "statement") && onlyKeys(value, ["action"])) {

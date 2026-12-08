@@ -8,7 +8,7 @@ import type { Conversation } from "./conversation.ts";
 
 const cancelled = "Rebase cancelled.";
 
-type Action = "keep" | "skip" | "retarget" | "regenerate";
+type Action = "keep" | "keep_carried" | "keep_regenerated" | "skip" | "retarget" | "regenerate";
 
 const chooseAction = async (
   failure: RebaseDecision,
@@ -48,7 +48,19 @@ const chooseAction = async (
       value: "regenerate",
     },
   ];
-  const choices = kind === "concurrent" || kind === "analysis" ? carried : replayed;
+  const overlap: { label: string; value: Action }[] = [
+    { label: "Keep carried: use the branch's statement", value: "keep_carried" },
+    {
+      label: style("red", "Keep regenerated: drop the branch's statement"),
+      value: "keep_regenerated",
+    },
+  ];
+  const choices =
+    kind === "overlap"
+      ? overlap
+      : kind === "concurrent" || kind === "analysis"
+        ? carried
+        : replayed;
   if (!ui.line) {
     const selected = ui.answer(
       await select<Action | "cancel">({

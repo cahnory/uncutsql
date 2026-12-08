@@ -43,7 +43,7 @@ export const describeDataStatements = (uses: readonly LocatedUse[]) =>
     .filter(({ use }) => dataKinds.has(use.kind))
     .map(({ path, statement }) => `${path}: statement ${statement + 1}`);
 
-const tableLabel = (table: TableIdentity) =>
+export const tableLabel = (table: TableIdentity) =>
   [table.catalog, table.schema, table.name].filter((part) => part !== undefined).join(".");
 
 const addTable = (tables: Map<string, string>, table: TableIdentity) => {

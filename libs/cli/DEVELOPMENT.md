@@ -335,7 +335,8 @@ for the answers a merge keeps (same id; a `retarget` only while the failure, or 
 - Questions about [carried statements](#carried-statements) have ids
   `<sha256>/<up|down>/<statement key>/<kind>`, with the key of the branch's original file, and carry
   `migration` (the up file name) and `statement`. Kinds: `concurrent` (code `Concurrent`;
-  `pending`, `keep` or `skip`) and `analysis` (code `Analysis`; also `retarget`). The document does
+  `pending`, `keep` or `skip`), `overlap` (code `Overlap`; `pending`, `keep_carried` or
+  `keep_regenerated`) and `analysis` (code `Analysis`; also `retarget`). The document does
   not hold the findings, so the schema and decoder accept `retarget` on any `analysis` decision and
   rebase refuses it without an `Undeclared<Kind>` finding.
 - `writeDecisions` and `decisionDocument` (`decision-file.ts`) take the document's merge function,
@@ -358,14 +359,14 @@ for the answers a merge keeps (same id; a `retarget` only while the failure, or 
 - A data statement whose migration cannot be classified (the branch's own chain does not parse or
   replay up to it) stops `regenerate`. A replaced migration that does not parse itself is dropped
   with the parse decision that chose `regenerate`.
-- `settleCarried` repeats the concurrent pass then the analysis pass (Decision 3, encodings e to g)
-  until neither asks. Concurrent: each carried data statement's flows, taken from the branch's original chain, against
+- `settleCarried` repeats the concurrent, overlap and analysis passes, in that order (Decisions 2
+  and 3, encodings e to i), until none asks. Concurrent: each carried data statement's flows, taken from the branch's original chain, against
   the data flows of every target migration after the fork (`overlappingWrites`, `readsAfterWrite`).
   Down statements are asked even when the regenerated down turns out unavailable. `skip` removes the
   statement and its finalize answers; `checkCarried` then runs even when nothing is left to carry.
 - A statement that an earlier `retarget` edited is compared by its original names.
 - A generated statement classified authored is carried and asked like any other; the SQLite down
-  rebuild copy of a removed column is one, and keeping it is refused because it cannot replay.
+  rebuild copy of a removed column is one.
 - Analysis (`rebase-carried.ts`), data statements only: the findings of `authoredOf` (original
   parent) against those in the regenerated pair. A finding is a `checkDataFlows` refusal (code and
   column) or the finalize question without its statement number and print; risks have no code. Each
@@ -377,8 +378,18 @@ for the answers a merge keeps (same id; a `retarget` only while the failure, or 
   `analysis` question, and writing the migration reports the error.
 - A retype of a column a statement only reads changes no finding on PostgreSQL (the assignment is a
   conversion or unmodeled), so ADR 0050 Decision 7's retype variant is not covered by this pass.
-- Not done yet: the overlap question. Carried statements are not compared with the regenerated
-  plumbing.
+- Overlap: a statement with a `structuralKey` over its original file is never carried at the fill
+  point. `keep_carried` carries it in place of the regenerated statement with the same key; without
+  one, rebase fails. Two statements kept for one step fail too. Any other statement is compared with
+  the regenerated file's data statements that write (`overlappingWrites`); `keep_carried` removes
+  those. No rebase reaches this last case today: the generators write data only into rebuild
+  temporary tables, so only its mechanics are tested.
+- A column conversion is no data statement: its key hashes the dialect's `format` of the statement
+  alone.
+- Pending a maintainer decision: `keep_carried` on a PostgreSQL conversion never passes
+  `checkCarried`, because a hand-written conversion needs a `migrate` answer, whose layout has no
+  `ALTER COLUMN … TYPE` to replace. Interim: when the regenerated up line answers the column
+  `migrate` (`expandsColumn`), rebase and stale drafts refuse without a question.
 
 Tests: `tests/rebase.test.ts`, `tests/schemas.test.ts`.
 
@@ -393,12 +404,13 @@ checks, asks about and publishes as any draft; the draft files are untouched unt
   configured `schema` path (none, or `-`: no regeneration).
 - The up line's answers are revalidated with the new `before` and `after` snapshots. Down's line is
   generated afresh.
-- `settleCarried` gets no answers, so every `concurrent` or `analysis` question is a refusal.
+- `settleCarried` gets no answers, so every `concurrent`, `overlap` or `analysis` question is a
+  refusal.
 - The header digest and the line's `after` are of the replayed schema, and its `before` is the parent
   lock's (`recordReplayedTarget`). The replay keeps the parent lock's externals.
 - No change and nothing to carry is refused, as `regenerate` writes no migration then.
-- The SQLite rebuild copy after a fill is classified authored and cannot replay at the fill point
-  (encoding g), so such a draft is refused.
+- The SQLite rebuild copy after a fill is classified authored: it is an `overlap` with the
+  regenerated copy, so such a draft is refused.
 
 Tests: `tests/finalize.test.ts`.
 

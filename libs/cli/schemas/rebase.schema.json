@@ -120,37 +120,54 @@
               "properties": {
                 "id": {
                   "type": "string",
-                  "pattern": "^[^/]+/(up|down)/[^/]+/analysis$"
+                  "pattern": "^[^/]+/(up|down)/[^/]+/overlap$"
                 }
               }
             },
             "then": {
               "properties": {
                 "resolution": {
-                  "$ref": "#/definitions/analysisResolution"
+                  "$ref": "#/definitions/overlapResolution"
                 }
               }
             },
             "else": {
               "if": {
                 "properties": {
-                  "code": {
+                  "id": {
                     "type": "string",
-                    "pattern": "^Undeclared[A-Z]"
+                    "pattern": "^[^/]+/(up|down)/[^/]+/analysis$"
                   }
                 }
               },
               "then": {
                 "properties": {
                   "resolution": {
-                    "$ref": "#/definitions/retargetResolution"
+                    "$ref": "#/definitions/analysisResolution"
                   }
                 }
               },
               "else": {
-                "properties": {
-                  "resolution": {
-                    "$ref": "#/definitions/skipResolution"
+                "if": {
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "pattern": "^Undeclared[A-Z]"
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "resolution": {
+                      "$ref": "#/definitions/retargetResolution"
+                    }
+                  }
+                },
+                "else": {
+                  "properties": {
+                    "resolution": {
+                      "$ref": "#/definitions/skipResolution"
+                    }
                   }
                 }
               }
@@ -214,6 +231,18 @@
           "type": "string",
           "enum": ["pending", "keep", "skip"],
           "description": "keep carries the statement as is. skip drops it from the regenerated migration. Pending stops rebase."
+        }
+      },
+      "required": ["action"],
+      "additionalProperties": false
+    },
+    "overlapResolution": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": ["pending", "keep_carried", "keep_regenerated"],
+          "description": "keep_carried uses the branch's statement instead of the regenerated one. keep_regenerated drops the branch's statement. Pending stops rebase."
         }
       },
       "required": ["action"],

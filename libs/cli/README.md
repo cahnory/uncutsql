@@ -729,6 +729,22 @@ gets a `Concurrent` decision, one per statement of an up or down file. Its answe
 | `{ "action": "keep" }`    | Carry the statement as is. It runs after the target's statements.                           |
 | `{ "action": "skip" }`    | Drop it from the new migration. Rebase still stops if values would then be lost unanswered. |
 
+A carried statement that edits a step the new migration generates too (a SQLite rebuild copy, a
+PostgreSQL `ALTER COLUMN … TYPE … USING`), or that writes what a generated statement writes, gets an
+`Overlap` decision. Its answer is one of:
+
+| Answer                             | Effect                                                                          |
+| ---------------------------------- | ------------------------------------------------------------------------------- |
+| `{ "action": "pending" }`          | Unanswered. Rebase stops.                                                       |
+| `{ "action": "keep_carried" }`     | Use your statement instead of the generated one. Finalize's checks still apply. |
+| `{ "action": "keep_regenerated" }` | Drop your statement. Re-apply your edits by hand if you still need them.        |
+
+An edited step is only ever used in the place of the same generated step: when the new migration no
+longer rebuilds the table or converts the column, rebase stops and names the statement.
+`keep_carried` on a PostgreSQL conversion is currently always refused by finalize's checks. When the
+new migration answers that column's type change `migrate`, rebase stops without asking: it converts
+the column through expand and contract, so rewrite the conversion as a fill.
+
 A carried data statement that finalize would judge differently than over its original schema (other
 refusals or questions), or that no longer applies, gets an `Analysis` decision. Its message lists
 what was added and removed. Its answer is one of:
@@ -743,7 +759,7 @@ what was added and removed. Its answer is one of:
 A type change of a column that a statement only reads usually changes no finding, so it raises no
 question: review such statements. Authored column conversions get no `Analysis` decision.
 
-`Concurrent` and `Analysis` decisions appear once `regenerate` is chosen and its migration questions
+`Concurrent`, `Overlap` and `Analysis` decisions appear once `regenerate` is chosen and its migration questions
 are answered: run `--merge-decisions` to get them.
 
 On the other dialects, `regenerate` over a migration holding data statements is refused: `skip` its

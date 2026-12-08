@@ -14,6 +14,7 @@ import { checkMetadata, fail, holdsStatements, noStatements } from "./finalize.t
 import type { MigrationPairText } from "./finalize.ts";
 import { recordReplayedTarget } from "./generate.ts";
 import { lineJson, parseDown, upDecisionsJson } from "./migration-pair.ts";
+import { carryInto } from "./rebase-carried.ts";
 import { authoredOf, regeneration, settleCarried } from "./rebase.ts";
 import { renderMigrationFile } from "./workflow.ts";
 
@@ -153,9 +154,9 @@ export const regenerateDraft = <Ast, Plan, E extends Error, R, E2, R2>(
 
     let { down: downSql, up } = rendered;
     if (sides.length) {
-      up = yield* dialect.carryStatements!(up, carry.up);
+      up = yield* carryInto(dialect, up, carry.up);
       if (reversible) {
-        downSql = yield* dialect.carryStatements!(downSql, carry.down);
+        downSql = yield* carryInto(dialect, downSql, carry.down);
       }
     }
     const { replayed } = yield* replayChain(

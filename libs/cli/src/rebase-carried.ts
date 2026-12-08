@@ -2,20 +2,31 @@
 // of each carried data statement over its original parent and in the regenerated pair.
 import { Effect, Result } from "effect";
 
-import { SchemaDiffError, statementQuestions } from "@uncutsql/core";
+import {
+  overlappingWrites,
+  sameStructuralKey,
+  SchemaDiffError,
+  statementQuestions,
+  structuralKey,
+} from "@uncutsql/core";
 import type {
+  CarriedSource,
   DatabaseSchema,
   DataChecks,
   DataFlow,
+  DataStatementUse,
   Dialect,
   DiffDiagnostic,
+  InPlaceCarry,
   StatementFile,
+  StatementFlow,
   StatementRecord,
+  StructuralKey,
 } from "@uncutsql/core";
 
 import { parseDocuments, replayDocuments } from "./chain.ts";
 import type { ReplayFile } from "./chain.ts";
-import { collectDataUses, collectPairFlows } from "./data-tables.ts";
+import { collectDataUses, collectPairFlows, tableLabel } from "./data-tables.ts";
 import type { LocatedUse } from "./data-tables.ts";
 import { checkPairFlows } from "./finalize.ts";
 import { lineEntries, lineJson, parseDown, upDecisionsJson } from "./migration-pair.ts";
@@ -27,15 +38,19 @@ interface Finding {
 }
 
 export interface CarriedStatement {
-  /** Over the original parent; empty for a structural statement. */
+  /** False for a column conversion, which is not a data statement. */
+  readonly data: boolean;
+  /** Over the original parent; empty for a column conversion. */
   readonly findings: readonly Finding[];
   readonly flows: readonly DataFlow[];
   /** 0-based, in the side's `source`. */
   readonly index: number;
-  /** The statement key in the original file; undefined for a structural statement. */
-  readonly key: string | undefined;
+  /** The statement key in the original file. */
+  readonly key: string;
   /** 1-based, in the original file. */
   readonly number: number;
+  /** The structural step it edits; it is then carried in place of that step, never at the fill. */
+  readonly structural: StructuralKey | undefined;
 }
 
 /** The authored statements of one file of a replaced branch migration. */
@@ -61,6 +76,158 @@ export const carriedOrder = (sides: readonly CarriedSide[], file: StatementFile)
   const own = sides.filter((side) => side.file === file);
   return file === "up" ? own : own.toReversed();
 };
+
+/** What the overlap pass settled, by `statementId` (ADR 0050 encodings f and i). */
+export interface Placement {
+  /** The regenerated statement that a structural carried statement replaces. */
+  readonly inPlace: ReadonlyMap<string, number>;
+  /** The regenerated statements that a kept fill statement overlaps, which are removed. */
+  readonly overlapped: ReadonlyMap<string, readonly number[]>;
+}
+
+/** What one regenerated file takes: statements removed from it, then those carried into it. */
+export interface CarriedFile {
+  /** Numbered once `removed` is gone. */
+  readonly inPlace: readonly InPlaceCarry[];
+  readonly removed: readonly number[];
+  readonly sources: readonly CarriedSource[];
+}
+
+export const carriedFile = (
+  sides: readonly CarriedSide[],
+  file: StatementFile,
+  { inPlace, overlapped }: Placement,
+  included: (id: string, statement: CarriedStatement) => boolean = () => true,
+): CarriedFile => {
+  const own = carriedOrder(sides, file).map((side) => ({
+    source: side.source,
+    statements: side.statements.flatMap((statement) => {
+      const id = statementId(side, statement.key);
+      return included(id, statement) ? [{ id, statement }] : [];
+    }),
+  }));
+  const replacing = own.flatMap(({ source, statements }) =>
+    statements.flatMap(({ id, statement }) => {
+      const replaces = inPlace.get(id);
+      return replaces === undefined ? [] : [{ replaces, source, statement: statement.index }];
+    }),
+  );
+  // A step that a carried statement replaces holds no regenerated statement to remove.
+  const removed = [
+    ...new Set(
+      own.flatMap(({ statements }) => statements.flatMap(({ id }) => overlapped.get(id) ?? [])),
+    ),
+  ].filter((index) => !replacing.some(({ replaces }) => replaces === index));
+  return {
+    inPlace: replacing.map((item) => ({
+      ...item,
+      replaces: item.replaces - removed.filter((index) => index < item.replaces).length,
+    })),
+    removed,
+    sources: own.map(({ source, statements }) => ({
+      source,
+      statements: statements.flatMap(({ statement }) =>
+        statement.structural ? [] : [statement.index],
+      ),
+    })),
+  };
+};
+
+/** The regenerated file `sql` with what it takes. */
+export const carryInto = <Ast, Plan, E extends Error, R>(
+  dialect: Dialect<Ast, Plan, E, R>,
+  sql: string,
+  { inPlace, removed, sources }: CarriedFile,
+) =>
+  Effect.gen(function* () {
+    const trimmed = removed.length
+      ? yield* dialect.editStatements!(
+          sql,
+          removed.map((statement) => ({ action: "skip", statement })),
+        )
+      : sql;
+    return yield* dialect.carryStatements!(trimmed, sources, inPlace);
+  });
+
+/** The statement of the regenerated file `flows` that is the step `key`. */
+export const regeneratedStep = (flows: readonly StatementFlow[], key: StructuralKey) =>
+  flows.find(({ statement }) => {
+    const other = structuralKey(flows, statement);
+    return other !== undefined && sameStructuralKey(other, key);
+  })?.statement;
+
+/**
+ * The statements of the regenerated file `flows`, whose data statements are all plumbing, that
+ * write what a carried statement writes (ADR 0050 Decision 2). A guard writes nothing.
+ */
+export const overlappedStatements = (
+  flows: readonly StatementFlow[],
+  carried: CarriedStatement,
+) => [
+  ...new Set(
+    flows.flatMap((flow) =>
+      flow._tag === "DataFlow" &&
+      flow.write !== "none" &&
+      !flow.guard &&
+      carried.flows.some((own) => overlappingWrites(own, flow))
+        ? [flow.statement]
+        : [],
+    ),
+  ),
+];
+
+/** How messages name a structural step, and what the regenerated migration does to have it. */
+export const describeStep = (key: StructuralKey) =>
+  key.kind === "rebuild"
+    ? { name: `the rebuild copy of ${tableLabel(key.table)}`, verb: "rebuilds" }
+    : { name: `the conversion of ${tableLabel(key.table)}.${key.column}`, verb: "converts" };
+
+/**
+ * Whether the regenerated up file `up` answers the type change of the converted column `migrate`,
+ * so it holds no conversion to replace. Up names the column as before the migration and down's
+ * statements may too, so both names of a renamed one match.
+ */
+export const expandsColumn = (up: string, key: StructuralKey & { readonly kind: "convert" }) => {
+  const answers = lineEntries(upDecisionsJson(up)).flatMap((answer) =>
+    "table" in answer ? [answer] : [],
+  );
+  const renamed = (table: string, column?: string) =>
+    answers.find(
+      (answer) =>
+        answer.resolution.action === "rename" &&
+        tableLabel(answer.table) === table &&
+        answer.column === column,
+    )?.resolution.target;
+  return answers.some((answer) => {
+    if (
+      !("kind" in answer) ||
+      answer.resolution.action !== "migrate" ||
+      answer.column === undefined
+    ) {
+      return false;
+    }
+    const before = tableLabel(answer.table);
+    const name = renamed(before);
+    const after = name === undefined ? before : tableLabel({ ...answer.table, name });
+    return (
+      [before, after].includes(tableLabel(key.table)) &&
+      [answer.column, renamed(before, answer.column)].includes(key.column)
+    );
+  });
+};
+
+// The placeholder line of ADR 0050 encoding a.
+const fillPoint = "-- Fill: write the data step here.";
+
+/** The dialect's encoding of the statement at `index` of `source`, which its key hashes. */
+export const statementPrint = <Ast, Plan, E extends Error, R>(
+  dialect: Dialect<Ast, Plan, E, R>,
+  source: string,
+  index: number,
+) =>
+  Effect.flatMap(dialect.carryStatements!(fillPoint, [{ source, statements: [index] }]), (text) =>
+    Effect.flatMap(dialect.parse(text), dialect.format),
+  );
 
 const diagnosticFinding = ({ code, column }: DiffDiagnostic, text?: string): Finding => {
   const key = column === undefined ? code : `${code} ${column}`;
@@ -164,6 +331,7 @@ export const analyzeCarried = <Ast, Plan, E extends Error, R>(
   dialect: Dialect<Ast, Plan, E, R>,
   sides: readonly CarriedSide[],
   { after, before, chain, down, up }: Regenerated,
+  placement: Placement,
 ) =>
   Effect.gen(function* () {
     const externals = dialect.supportsExternals ? after.externals : undefined;
@@ -172,50 +340,50 @@ export const analyzeCarried = <Ast, Plan, E extends Error, R>(
     /** One file's carried statements, each tried alone, and the file holding those that replay. */
     const fill = (file: StatementFile, target: ReplayFile, parent: readonly ReplayFile[]) =>
       Effect.gen(function* () {
-        const ordered = carriedOrder(sides, file);
-        const carry = (included: (id: string | undefined) => boolean) =>
+        const carry = (included: (id: string) => boolean) =>
           Effect.map(
-            dialect.carryStatements!(
+            carryInto(
+              dialect,
               target.sql,
-              ordered.map((side) => ({
-                source: side.source,
-                statements: side.statements.flatMap(({ index, key }) =>
-                  included(key === undefined ? undefined : statementId(side, key)) ? [index] : [],
-                ),
-              })),
+              // A structural statement is carried only in place of its step.
+              carriedFile(
+                sides,
+                file,
+                placement,
+                (id, { data, structural }) =>
+                  (!structural || placement.inPlace.has(id)) && (!data || included(id)),
+              ),
             ),
             (sql) => ({ path: target.path, sql }),
           );
         const replay = (own: ReplayFile) =>
           Effect.gen(function* () {
-            const prints: string[] = [];
+            const uses: DataStatementUse[] = [];
             const { parts } = yield* parseDocuments(dialect, [...parent, own], true);
             const result = yield* Effect.result(
               replayDocuments(dialect, parts, externals, undefined, (use) => {
                 if (use.document === parent.length) {
-                  prints.push(use.print);
+                  uses.push(use);
                 }
               }),
             );
-            return { prints, result };
+            return { result, uses };
           });
 
-        // Structural statements stay in every probe.
-        const bare = yield* carry((id) => id === undefined);
+        // Column conversions stay in every probe.
+        const bare = yield* carry(() => false);
         const base = yield* replay(bare);
         if (Result.isFailure(base.result)) {
           return undefined;
         }
         const replaying = new Map<string, string>();
-        for (const side of ordered) {
-          for (const { key } of side.statements) {
-            if (key === undefined) {
+        for (const side of carriedOrder(sides, file)) {
+          for (const { data, key, structural } of side.statements) {
+            const id = statementId(side, key);
+            if (!data || (structural && !placement.inPlace.has(id))) {
               continue;
             }
-            const id = statementId(side, key);
-            const probe = yield* replay(
-              yield* carry((other) => other === undefined || other === id),
-            );
+            const probe = yield* replay(yield* carry((other) => other === id));
             if (Result.isFailure(probe.result)) {
               const error: Error = probe.result.failure;
               if (!(error instanceof SchemaDiffError)) {
@@ -227,20 +395,24 @@ export const analyzeCarried = <Ast, Plan, E extends Error, R>(
               });
               continue;
             }
-            const others = [...base.prints];
-            const print = probe.prints.find((item) => {
-              const at = others.indexOf(item);
+            const others = base.uses.map(({ print }) => print);
+            const added = probe.uses.find(({ print }) => {
+              const at = others.indexOf(print);
               if (at < 0) {
                 return true;
               }
               others.splice(at, 1);
               return false;
             });
-            // A statement the generated file already holds prints as that one does.
-            replaying.set(id, print ?? probe.prints[0]!);
+            // A statement the generated file already holds prints as that one does: the one it
+            // replaces, when carried in place.
+            const replaced = base.uses.find(
+              ({ statement }) => statement === placement.inPlace.get(id),
+            );
+            replaying.set(id, (added ?? replaced ?? probe.uses[0]!).print);
           }
         }
-        const joint = yield* carry((id) => id === undefined || replaying.has(id));
+        const joint = yield* carry((id) => replaying.has(id));
         return { bare, joint, replaying };
       });
 

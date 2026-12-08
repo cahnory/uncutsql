@@ -18,9 +18,9 @@ import {
   readsAfterWrite,
   SchemaDiffError,
   statementDecisionsRecord,
+  structuralKey,
 } from "@uncutsql/core";
 import type {
-  CarriedSource,
   DatabaseSchema,
   DataFlow,
   Dialect,
@@ -31,6 +31,7 @@ import type {
   MigrationSource,
   StatementEdit,
   StatementFile,
+  StatementFlow,
   StatementRecord,
 } from "@uncutsql/core";
 import { hashMigrationPair } from "@uncutsql/core";
@@ -47,11 +48,13 @@ import {
   authoredPairStatements,
   collectDataUses,
   collectFlows,
+  collectPairFlows,
   dataConflict,
   dataTables,
   describeDataStatements,
   holdsDataStatements,
   rangeTouchedTables,
+  tableLabel,
 } from "./data-tables.ts";
 import { recordStatementDecisions, validatePairWithQuestions } from "./finalize.ts";
 import type { MigrationPairText } from "./finalize.ts";
@@ -75,13 +78,26 @@ import {
 import { publishMigrationPairsOrReport } from "./publication.ts";
 import {
   analyzeCarried,
+  carriedFile,
   carriedOrder,
+  carryInto,
   changedFindings,
+  describeStep,
+  expandsColumn,
+  overlappedStatements,
   pairFindings,
   recordedStatements,
+  regeneratedStep,
   statementId,
+  statementPrint,
 } from "./rebase-carried.ts";
-import type { CarriedSide, CarriedStatement, Regenerated } from "./rebase-carried.ts";
+import type {
+  CarriedFile,
+  CarriedSide,
+  CarriedStatement,
+  Placement,
+  Regenerated,
+} from "./rebase-carried.ts";
 import {
   decisionKind,
   decisionSubject,
@@ -386,8 +402,13 @@ const replayRebased = <Ast, Plan, E extends Error, R, E2, R2>(
         };
         const resolution = yield* answer(pending);
         decisions.push({ ...pending, resolution });
-        // `keep` answers only a question about a carried statement.
-        if (resolution.action === "pending" || resolution.action === "keep") {
+        // The `keep` actions answer only a question about a carried statement.
+        if (
+          resolution.action === "pending" ||
+          resolution.action === "keep" ||
+          resolution.action === "keep_carried" ||
+          resolution.action === "keep_regenerated"
+        ) {
           continue;
         }
         if (resolution.action === "regenerate") {
@@ -516,7 +537,7 @@ interface Carry {
   /** The finalize answers recorded for the carried statements. */
   readonly answers: readonly (StatementRecord & { readonly file: StatementFile })[];
   /** In reverse chain order. */
-  readonly down: readonly CarriedSource[];
+  readonly down: CarriedFile;
   /** Each original file with carried statements, in chain order; numbers are 1-based. */
   readonly listed: readonly {
     readonly file: StatementFile;
@@ -526,7 +547,7 @@ interface Carry {
   /** The carried data statements in the order each regenerated file holds them. */
   readonly named: Record<StatementFile, readonly CarriedName[]>;
   /** In chain order. */
-  readonly up: readonly CarriedSource[];
+  readonly up: CarriedFile;
 }
 
 interface CarriedName {
@@ -590,44 +611,62 @@ export const authoredOf = <Ast, Plan, E extends Error, R>(
       source: string,
       records: readonly StatementRecord[],
       removed: readonly number[],
-    ): CarriedSide[] => {
-      const own = found[name];
-      const keys = dataStatementKeys(own);
-      const at = (statement: number) => own.findIndex((item) => item.statement === statement);
-      const keyOf = (statement: number) => keys[at(statement)];
-      const carried = new Set(authored[name].map(keyOf));
-      const statements = authored[name]
-        .filter((statement) => !removed.includes(statement))
-        .map((statement) => ({
-          findings: own[at(statement)]?.findings ?? [],
-          flows: flows[name].filter(
-            (flow): flow is DataFlow => flow._tag === "DataFlow" && flow.statement === statement,
+    ) =>
+      Effect.gen(function* () {
+        const own = found[name];
+        const keys = dataStatementKeys(own);
+        const at = (statement: number) => own.findIndex((item) => item.statement === statement);
+        // A column conversion is no data statement: its key is made from its own encoding.
+        const conversions = [
+          ...new Set(
+            flows[name].flatMap(({ statement }) =>
+              at(statement) < 0 && structuralKey(flows[name], statement) ? [statement] : [],
+            ),
           ),
-          // The index once the skipped statements before it are removed.
-          index: statement - removed.filter((index) => index < statement).length,
-          key: keyOf(statement),
-          number: statement + 1,
-        }));
-      return statements.length
-        ? [
-            {
-              answers: records.flatMap((record) =>
-                carried.has(record.key) ? [{ ...record, file: name }] : [],
-              ),
-              file: name,
-              from: name === "up" ? file.name : `${file.name.slice(0, -"up.sql".length)}down.sql`,
-              migration: file.name,
-              sha256: file.sha256,
-              source,
-              statements,
-            },
-          ]
-        : [];
-    };
+        ];
+        const prints: { print: string }[] = [];
+        for (const statement of conversions) {
+          const original = name === "up" ? file.sql : file.down;
+          prints.push({ print: yield* statementPrint(dialect, original, statement) });
+        }
+        const conversionKeys = dataStatementKeys(prints);
+        const keyOf = (statement: number) =>
+          keys[at(statement)] ?? conversionKeys[conversions.indexOf(statement)]!;
+        const carried = new Set(authored[name].map(keyOf));
+        const statements = authored[name]
+          .filter((statement) => !removed.includes(statement))
+          .map((statement): CarriedStatement => ({
+            data: at(statement) >= 0,
+            findings: own[at(statement)]?.findings ?? [],
+            flows: flows[name].filter(
+              (flow): flow is DataFlow => flow._tag === "DataFlow" && flow.statement === statement,
+            ),
+            // The index once the skipped statements before it are removed.
+            index: statement - removed.filter((index) => index < statement).length,
+            key: keyOf(statement),
+            number: statement + 1,
+            structural: structuralKey(flows[name], statement),
+          }));
+        return statements.length
+          ? [
+              {
+                answers: records.flatMap((record) =>
+                  carried.has(record.key) ? [{ ...record, file: name }] : [],
+                ),
+                file: name,
+                from: name === "up" ? file.name : `${file.name.slice(0, -"up.sql".length)}down.sql`,
+                migration: file.name,
+                sha256: file.sha256,
+                source,
+                statements,
+              } satisfies CarriedSide,
+            ]
+          : [];
+      });
     return [
-      ...side("up", sql, recordedStatements(upDecisionsJson(file.sql)), skipped),
+      ...(yield* side("up", sql, recordedStatements(upDecisionsJson(file.sql)), skipped)),
       ...(pair.down
-        ? side(
+        ? yield* side(
             "down",
             file.down,
             recordedStatements("sql" in down ? down.decisions : undefined),
@@ -644,40 +683,37 @@ const remainingSides = (
 ): CarriedSide[] =>
   sides.flatMap((side) => {
     const dropped = new Set(
-      side.statements.flatMap(({ key }) =>
-        key !== undefined && skipped.has(statementId(side, key)) ? [key] : [],
-      ),
+      side.statements.flatMap(({ key }) => (skipped.has(statementId(side, key)) ? [key] : [])),
     );
-    const statements = side.statements.filter(({ key }) => !dropped.has(key!));
+    const statements = side.statements.filter(({ key }) => !dropped.has(key));
     return statements.length
       ? [{ ...side, answers: side.answers.filter(({ key }) => !dropped.has(key)), statements }]
       : [];
   });
 
-const carryOf = (left: readonly CarriedSide[], named: Carry["named"]): Carry => {
-  const sources = (file: StatementFile): CarriedSource[] =>
-    carriedOrder(left, file).map(({ source, statements }) => ({
-      source,
-      statements: statements.map(({ index }) => index),
-    }));
-  return {
-    answers: left.flatMap((side) => side.answers),
-    down: sources("down"),
-    listed: left.map(({ file, from, statements }) => ({
-      file,
-      from,
-      statements: statements.map(({ number }) => number),
-    })),
-    named,
-    up: sources("up"),
-  };
-};
+const carryOf = (
+  left: readonly CarriedSide[],
+  placement: Placement,
+  named: Carry["named"],
+): Carry => ({
+  answers: left.flatMap((side) => side.answers),
+  down: carriedFile(left, "down", placement),
+  listed: left.map(({ file, from, statements }) => ({
+    file,
+    from,
+    statements: statements.map(({ number }) => number),
+  })),
+  named,
+  up: carriedFile(left, "up", placement),
+});
 
 /**
- * The questions about what `regenerate` carries (ADR 0050 Decision 3), repeated until a round has
- * none left to ask. Concurrent: a carried statement writes, or reads, what a data statement of a
- * target migration after the fork writes. Analysis: its findings in the regenerated pair differ from
- * those over its original parent. `skip` drops the statement; `retarget` edits its source. With
+ * The questions about what `regenerate` carries (ADR 0050 Decisions 2 and 3), repeated until a
+ * round has none left to ask. Concurrent: a carried statement writes, or reads, what a data
+ * statement of a target migration after the fork writes. Overlap: the regenerated pair holds the
+ * structural step the statement edits, or writes what it writes; a structural statement whose step
+ * is gone fails. Analysis: its findings in the regenerated pair differ from those over its original
+ * parent. `skip` and `keep_regenerated` drop the statement; `retarget` edits its source. With
  * `strict`, as in `replayRebased`, a `retarget` that cannot be applied or still fails stops.
  * `analyzed` is false when there is no regenerated pair to analyze yet.
  */
@@ -711,26 +747,32 @@ export const settleCarried = <Ast, Plan, E extends Error, R, E2, R2, E3, R3>(
     const asked = new Set<string>();
     const skipped = new Set<string>();
     const retargeted = new Set<string>();
+    const inPlace = new Map<string, number>();
+    const overlapped = new Map<string, readonly number[]>();
+    const placement: Placement = { inPlace, overlapped };
+    const pairOnce = yield* Effect.cached(regenerated);
 
-    /** The data statements not skipped. */
-    const dataStatements = () =>
+    /** The carried statements not skipped. */
+    const statements = () =>
       remainingSides(current, skipped).flatMap((side) =>
-        side.statements.flatMap((statement) =>
-          statement.key === undefined
-            ? []
-            : [{ of: statementId(side, statement.key), side, statement }],
-        ),
+        side.statements.map((statement) => ({
+          of: statementId(side, statement.key),
+          side,
+          statement,
+        })),
       );
+    const dataStatements = () => statements().filter(({ statement }) => statement.data);
+    const codes = { analysis: "Analysis", concurrent: "Concurrent", overlap: "Overlap" };
     const ask = (
-      { side, statement }: ReturnType<typeof dataStatements>[number],
-      kind: "analysis" | "concurrent",
+      { side, statement }: ReturnType<typeof statements>[number],
+      kind: keyof typeof codes,
       id: string,
       text: string,
       finding?: string,
     ) =>
       Effect.gen(function* () {
         const pending: RebaseDecision = {
-          code: kind === "analysis" ? "Analysis" : "Concurrent",
+          code: codes[kind],
           id,
           message: `carried statement ${statement.number} of ${side.from} ${text}`,
           migration: side.migration,
@@ -777,6 +819,52 @@ export const settleCarried = <Ast, Plan, E extends Error, R, E2, R2, E3, R3>(
         }
       });
 
+    /** Asks about a carried statement that the regenerated file `flows` overlaps. */
+    const overlap = (
+      item: ReturnType<typeof statements>[number],
+      flows: readonly StatementFlow[],
+      up: string,
+    ) =>
+      Effect.gen(function* () {
+        const { of, side, statement } = item;
+        const { structural } = statement;
+        const id = `${of}/overlap`;
+        const step = structural && describeStep(structural);
+        const at = structural && regeneratedStep(flows, structural);
+        const where = `${join(directory, side.from)} statement ${statement.number}`;
+        if (step && at === undefined) {
+          // Interim, see DEVELOPMENT.md: an expanded column has no conversion to replace.
+          const reason =
+            structural.kind === "convert" && expandsColumn(up, structural)
+              ? `the regenerated migration converts ${tableLabel(structural.table)}.${structural.column} through expand and contract; rewrite the conversion as a fill`
+              : `the carried statement edits ${step.name}, which the regenerated migration no longer ${step.verb}`;
+          return yield* fail(`${where}: ${reason}\nNothing was written.`);
+        }
+        const others = step ? [] : overlappedStatements(flows, statement);
+        if (asked.has(id) || (!step && !others.length)) {
+          return;
+        }
+        const text = step
+          ? `edits ${step.name}, which the regenerated migration ${step.verb} too`
+          : "writes what the regenerated migration writes too";
+        const { action } = yield* ask(item, "overlap", id, text);
+        if (action === "keep_regenerated") {
+          skipped.add(of);
+        } else if (action !== "keep_carried") {
+          return;
+        } else if (at === undefined) {
+          overlapped.set(of, others);
+        } else if (
+          ![...inPlace].some(([other, index]) => index === at && other.split("/")[1] === side.file)
+        ) {
+          inPlace.set(of, at);
+        } else if (strict) {
+          return yield* fail(
+            `${where}: another carried statement already replaces ${step!.name}; answer keep_regenerated for one of them. Nothing was written.`,
+          );
+        }
+      });
+
     for (;;) {
       const count = decisions.length;
       for (const item of dataStatements()) {
@@ -791,10 +879,24 @@ export const settleCarried = <Ast, Plan, E extends Error, R, E2, R2, E3, R3>(
         }
       }
 
+      const pair = statements().length ? yield* pairOnce : undefined;
+      const flows =
+        pair &&
+        Result.getOrUndefined(
+          yield* Effect.result(collectPairFlows(dialect, pair.chain, pair, externals)),
+        );
+      for (const item of flows ? statements() : []) {
+        // The unavailable down record takes no statement.
+        if (item.side.file === "up" || pair!.down) {
+          yield* overlap(item, flows![item.side.file], pair!.up.sql);
+        }
+      }
+
       const items = dataStatements();
-      const pair = items.length ? yield* regenerated : undefined;
       const found =
-        pair && (yield* analyzeCarried(dialect, remainingSides(current, skipped), pair));
+        flows && items.length
+          ? yield* analyzeCarried(dialect, remainingSides(current, skipped), pair!, placement)
+          : undefined;
       for (const item of found ? items : []) {
         const result = found!.get(item.of);
         if (!result) {
@@ -827,15 +929,15 @@ export const settleCarried = <Ast, Plan, E extends Error, R, E2, R2, E3, R3>(
         const names = (file: StatementFile) =>
           carriedOrder(left, file).flatMap((side) =>
             side.statements.flatMap(({ key, number }) => {
-              const result = key === undefined ? undefined : found?.get(statementId(side, key));
+              const result = found?.get(statementId(side, key));
               return result && "print" in result
                 ? [{ from: side.from, number, print: result.print }]
                 : [];
             }),
           );
         return {
-          analyzed: !items.length || found !== undefined,
-          carry: carryOf(left, { down: names("down"), up: names("up") }),
+          analyzed: !left.length || (items.length ? found !== undefined : flows !== undefined),
+          carry: carryOf(left, placement, { down: names("down"), up: names("up") }),
           decisions,
           skipped: skipped.size > 0,
         };
@@ -1401,22 +1503,13 @@ export const rebaseGenerated = <
               true,
             ));
           if (reviewed) {
-            // Without a pair to analyze, the error of writing it comes before stale analyses.
-            const considered =
-              settled?.analyzed === false
-                ? {
-                    ...reviewed,
-                    decisions: reviewed.decisions.filter(
-                      ({ id }) => decisionKind(id) !== "analysis",
-                    ),
-                  }
-                : reviewed;
-            const problems = mismatches(considered, [
-              ...replayed.decisions,
-              ...(settled?.decisions ?? []).filter(
-                ({ id }) => settled?.analyzed !== false || decisionKind(id) !== "analysis",
-              ),
-            ]);
+            // Without a pair to analyze, the error of writing it comes before stale answers.
+            const applies = ({ id }: RebaseDecision) =>
+              settled?.analyzed !== false || !["analysis", "overlap"].includes(decisionKind(id));
+            const problems = mismatches(
+              { ...reviewed, decisions: reviewed.decisions.filter(applies) },
+              [...replayed.decisions, ...(settled?.decisions ?? []).filter(applies)],
+            );
             if (problems.length) {
               return yield* fail([...problems, refresh].join("\n"));
             }
@@ -1477,9 +1570,9 @@ export const rebaseGenerated = <
               // An unavailable down record has no place for statements.
               const reversible = "sql" in parseDown(down);
               if (carrying) {
-                up = yield* dialect.carryStatements!(up, carry.up);
+                up = yield* carryInto(dialect, up, carry.up);
                 if (reversible) {
-                  down = yield* dialect.carryStatements!(down, carry.down);
+                  down = yield* carryInto(dialect, down, carry.down);
                 }
               }
               // The chain must still replay statically to the schema sources.
