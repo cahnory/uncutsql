@@ -1187,7 +1187,9 @@ Date-to-timestamp guards admit infinities and the finite timestamp date range. S
 casts admit only the infinities that survive independently of the session. Timestamp-to-time
 requires finite input and always loses the date. Timetz-to-time always loses the offset.
 Timestamp-to-date checks the finite clock against midnight. Time-to-interval compares exact
-microsecond epochs, including 24:00. Precision narrowing compares values at the target precision.
+microsecond epochs, including 24:00. Precision narrowing compares values at the target precision:
+`timestamp(6)` to `timestamp(0)` is `may_lose`, so a generated change asks about the loss and can
+guard it (pinned by the classification test of `tests/migration.test.ts`).
 Interval loss compares all three binary components. Interval narrowing admits infinities and
 checks the signed microsecond component against the rounding headroom before casting. Array
 failure checks use native scalar bounds with `ALL` or inspect the binary array payload.
@@ -1797,6 +1799,11 @@ without spaces, quoted only where needed.
   (`resolveColumnType`; `varchar(n)` and `character(n)` have `maxLength`). A string longer than its
   column beyond trailing spaces stays that text, which never fits. Writing flows with a target carry
   `domains`, unless a `BEFORE` row trigger fires on the write.
+- Labels (`class`, `columnTypeDomains` in `src/semantic/column-type.ts`) separate types of one kind:
+  `postgresql:time`, `timetz`, `timestamp`, `timestamptz`, `jsonb` (`json` has none), `uuid` (text,
+  `maxLength` 36) and `interval`. Time, timestamp and interval types state `fractionalDigits` (the
+  modifier, else 6). `interval` stays `opaque`, with its codegen warning, but its label makes it a
+  domain here. A time or timestamp literal states its own digits.
 - Functions, as core's function table names them:
 
   | PostgreSQL                             | Core               | Operands        |
@@ -1819,8 +1826,8 @@ without spaces, quoted only where needed.
   `src/migration/type-change.ts`): integers, floats (at most 6 significant digits for `real`, 15 for
   `double precision`) and `numeric` (at its scale) as plain decimals,
   `boolean`, text types (`character` at its full length), enum labels, `json`, and `date`, `time`
-  and `timestamp` in ISO output form. Arrays, `jsonb`, zoned times, `interval` and extension types
-  are never stated.
+  and `timestamp` in ISO output form, and `uuid` in lowercase hyphenated form. Arrays, `jsonb`,
+  zoned times, `interval` and extension types are never stated.
 - `update` flows carry the declared `defaults`, lowered as omitted insert values.
 - `UPDATE … FROM` is `Filtered` when the `FROM` is one table and `=` conjuncts equate every column of
   its primary key, a unique constraint (neither `DEFERRABLE`) or a unique index (not partial, on

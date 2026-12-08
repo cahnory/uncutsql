@@ -20,7 +20,7 @@ import { isEnumDataType, dataTypeLabel as typeLabel } from "../model/data-type.t
 import type { DataType, EnumDataType } from "../model/data-type.ts";
 import { canonicalDecimal } from "../model/functions.ts";
 import { integerLimits } from "../model/sequences.ts";
-import { castable, enumRetype, involvesExtensionType } from "./casts.ts";
+import { castable, enumRetype, involvesExtensionType, precisionOf } from "./casts.ts";
 import { expressionColumns, primaryKeyColumns, resolvedTableKey } from "./names.ts";
 
 const typeOf = (column: DatabaseColumn): DataType => column.dataType as unknown as DataType;
@@ -219,7 +219,6 @@ const temporalNames = [
 const [date, time, timetz, timestamp, timestamptz, interval] = temporalNames;
 const isTemporal = (type: DataType) =>
   type.schema === undefined && temporalNames.some((name) => name === type.name);
-const temporalPrecision = (type: DataType) => type.modifiers?.[0] ?? 6;
 const typeNameCodec = typeName();
 const intervalMin = -(2n ** 63n);
 const intervalMax = 2n ** 63n - 1n;
@@ -297,8 +296,8 @@ const temporalConversion = (
 ): Pick<Conversion, "convertible" | "loss"> & { readonly scalarFits?: Predicate } => {
   const from = source.name;
   const to = target.name;
-  const precision = temporalPrecision(target);
-  const narrows = precision < temporalPrecision(source);
+  const precision = precisionOf(target);
+  const narrows = precision < precisionOf(source);
   const cast = (value: string) => {
     const type = Effect.runSync(
       typeNameCodec.encode({
@@ -941,7 +940,7 @@ const timestampEnd = isoDay("294277-01-01")! * microsPerDay;
 /** Parse the checked input forms without relying on DateStyle, TimeZone or floating point. */
 const temporalValue = (type: DataType, value: string): bigint | undefined => {
   const name = type.name;
-  const precision = temporalPrecision(type);
+  const precision = precisionOf(type);
   if (name !== time && name !== timetz && (value === "infinity" || value === "-infinity")) {
     return value[0] === "-" ? -temporalInfinity : temporalInfinity;
   }
@@ -1013,6 +1012,8 @@ const printedTemporal: Readonly<Record<string, RegExp>> = {
   "time without time zone": /^\d{2}:\d{2}:\d{2}(?:\.\d*[1-9])?$/u,
 };
 
+const canonicalUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
+
 /**
  * Whether the constant `value` is an input of `type` that PostgreSQL prints back as written
  * (ADR 0048 Decision 7). Arrays, `jsonb`, zoned times, intervals and extension types are not.
@@ -1034,6 +1035,9 @@ export const statesValue = (type: DataType, value: Expression, schema: DatabaseS
   }
   if (isEnumDataType(type) || type.schema !== undefined) {
     return false;
+  }
+  if (type.name === "uuid") {
+    return text !== undefined && canonicalUuid.test(text);
   }
   if (isTemporal(type)) {
     return (

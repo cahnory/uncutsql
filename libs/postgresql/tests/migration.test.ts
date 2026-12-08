@@ -763,6 +763,9 @@ test("classification follows numeric modifiers, ranks and generated dependencies
     ["numeric(10,2)", "numeric(5,1)", [failure, loss]],
     ["numeric(2,4)", "numeric(1,1)", [loss]],
     ["numeric", "numeric(5,1)", [failure, loss]],
+    // Rounding to fewer fractional seconds is asked about.
+    ["timestamp(6)", "timestamp(0)", [loss]],
+    ["timestamp(0)", "timestamp(6)", []],
   ] as const) {
     assert.deepEqual(classify(source, target), questions, `${source} to ${target}`);
     assert.deepEqual(classify(`${source}[][]`, `${target}[][]`), questions);

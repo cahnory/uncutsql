@@ -55,8 +55,8 @@ const integer64 = {
 const real24 = { kind: "real", precision: { digits: 24, radix: 2 } } as const;
 const real53 = { kind: "real", precision: { digits: 53, radix: 2 } } as const;
 const text = { kind: "text" } as const;
-const timeDomain = { kind: "time" } as const;
-const timestampDomain = { kind: "timestamp" } as const;
+const temporalDomain = (kind: "time" | "timestamp", label: string, fractionalDigits = 6) =>
+  ({ class: `postgresql:${label}`, fractionalDigits, kind }) as const;
 const json = { kind: "json" } as const;
 
 const expectedResolution = (domain: SemanticValueDomain): ColumnTypeResolution => ({
@@ -83,20 +83,20 @@ const cases: readonly (readonly [string, SemanticValueDomain])[] = [
   ["character varying(20)", { kind: "text", maxLength: 20 }],
   ["character", { kind: "text", maxLength: 1 }],
   ["character(3)", { kind: "text", maxLength: 3 }],
-  ["uuid", text],
+  ["uuid", { class: "postgresql:uuid", kind: "text", maxLength: 36 }],
   ["boolean", { kind: "boolean" }],
   ["bytea", { kind: "binary" }],
   ["date", { kind: "date" }],
-  ["time without time zone", timeDomain],
-  ["time(3) without time zone", timeDomain],
-  ["time with time zone", timeDomain],
-  ["time(6) with time zone", timeDomain],
-  ["timestamp without time zone", timestampDomain],
-  ["timestamp(2) without time zone", timestampDomain],
-  ["timestamp with time zone", timestampDomain],
-  ["timestamp(0) with time zone", timestampDomain],
+  ["time without time zone", temporalDomain("time", "time")],
+  ["time(3) without time zone", temporalDomain("time", "time", 3)],
+  ["time with time zone", temporalDomain("time", "timetz")],
+  ["time(6) with time zone", temporalDomain("time", "timetz")],
+  ["timestamp without time zone", temporalDomain("timestamp", "timestamp")],
+  ["timestamp(2) without time zone", temporalDomain("timestamp", "timestamp", 2)],
+  ["timestamp with time zone", temporalDomain("timestamp", "timestamptz")],
+  ["timestamp(0) with time zone", temporalDomain("timestamp", "timestamptz", 0)],
   ["json", json],
-  ["jsonb", json],
+  ["jsonb", { class: "postgresql:jsonb", kind: "json" }],
 ];
 
 test("every DataTypeName resolves to its ADR 0005 domain, bare and with modifiers", () => {
@@ -110,12 +110,15 @@ test("every DataTypeName resolves to its ADR 0005 domain, bare and with modifier
   }
 });
 
-const intervalSources = ["interval", "interval(3)"] as const;
+const intervalSources = [
+  ["interval", 6],
+  ["interval(3)", 3],
+] as const;
 
 test("the table covers every DataTypeName except float", () => {
   const covered = new Set([
     ...cases.map(([source]) => model(source).name),
-    ...intervalSources.map((source) => model(source).name),
+    ...intervalSources.map(([source]) => model(source).name),
   ]);
   const names: readonly DataTypeName[] = typeNames.filter(
     (name): name is DataTypeName => name !== "float",
@@ -137,13 +140,13 @@ test("float(p) resolves through the normalized model value", () => {
 });
 
 test("interval is opaque with a warning that names the formatted type", () => {
-  for (const source of intervalSources) {
-    const formatted = source;
-    const resolution = resolveColumnType(restored(model(source)));
+  for (const [formatted, fractionalDigits] of intervalSources) {
+    const resolution = resolveColumnType(restored(model(formatted)));
+    const domain = { class: "postgresql:interval", fractionalDigits, kind: "opaque" } as const;
     assert.deepEqual(resolution.type, {
-      declared: known({ kind: "opaque" }),
+      declared: known<SemanticValueDomain>(domain),
       enforcement: known("enforced"),
-      possibleValues: known([{ kind: "opaque" }]),
+      possibleValues: known<readonly SemanticValueDomain[]>([domain]),
     });
     assert.deepEqual(resolution.diagnostics, [
       {

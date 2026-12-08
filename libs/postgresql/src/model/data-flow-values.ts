@@ -106,7 +106,7 @@ const bind = (value: Expression, scope: readonly ScopedTable[]) => {
 const columnValue = ({ column, scoped }: NonNullable<ReturnType<typeof bind>>) =>
   ({ _tag: "Column", column: column.name, table: scoped.identity }) satisfies ValueExpression;
 
-/** The declared domain of a type; `undefined` when it has none. */
+/** The declared domain of a type; `undefined` when it has none: opaque without a label. */
 export const typeDomain = (
   type: DataType,
   schema: DatabaseSchema,
@@ -115,9 +115,8 @@ export const typeDomain = (
     ...(schema.enums ?? []),
     ...(schema.externals?.enums ?? []),
   ]).type;
-  return declared.status === "known" && declared.value && declared.value.kind !== "opaque"
-    ? declared.value
-    : undefined;
+  const domain = declared.status === "known" ? declared.value : undefined;
+  return domain && (domain.kind !== "opaque" || domain.class !== undefined) ? domain : undefined;
 };
 
 /** The value of a comparison operand of `target`; `undefined` when not modeled. */
@@ -239,7 +238,17 @@ const literalDomain = (
   const domain = typeDomain(type, schema);
   switch (domain?.kind) {
     case "text": {
-      return typeof value === "string" ? { kind: "text", values: [value] } : undefined;
+      if (typeof value !== "string") {
+        return undefined;
+      }
+      // The values say more than a length bound; a label stays.
+      const { maxLength: _, ...labelled } = domain;
+      return { ...labelled, values: [value] };
+    }
+    case "time":
+    case "timestamp": {
+      // A stated literal is the printed form, without trailing zeros.
+      return { ...domain, fractionalDigits: String(value).split(".")[1]?.length ?? 0 };
     }
     case "decimal":
     case "integer":

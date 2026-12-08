@@ -244,3 +244,51 @@ test("a BEFORE row trigger on the write leaves the domains out", () => {
     assert.ok(flow(sql).domains, sql);
   }
 });
+
+const pair = (from: string, to: string) =>
+  verdict(lastFlow(`CREATE TABLE u (a ${from}, b ${to}); UPDATE u SET b = a;`), "b");
+
+test("fractional seconds, time zones, jsonb and uuid are distinguished", () => {
+  for (const type of ["timestamp", "time", "interval"]) {
+    assert.equal(pair(`${type}(6)`, `${type}(0)`), "MayNotFit", type);
+    assert.equal(pair(type, `${type}(3)`), "MayNotFit", type);
+    assert.equal(pair(`${type}(0)`, `${type}(6)`), "Fits", type);
+    assert.equal(pair(`${type}(0)`, type), "Fits", type);
+    assert.equal(pair(type, type), "Fits", type);
+  }
+  for (const [from, to] of [
+    ["timestamptz", "timestamp"],
+    ["timetz", "time"],
+  ] as const) {
+    assert.equal(pair(from, to), "MayNotFit", from);
+    assert.equal(pair(to, from), "MayNotFit", to);
+  }
+  assert.equal(pair("json", "jsonb"), "MayNotFit");
+  assert.equal(pair("jsonb", "json"), "Fits");
+  assert.equal(pair("text", "uuid"), "MayNotFit");
+  assert.equal(pair("uuid", "text"), "Fits");
+});
+
+test("time, timestamp and uuid literals state their class and digits", () => {
+  const literal = (type: string, written: string) => {
+    const statement = lastFlow(`CREATE TABLE u (v ${type}); UPDATE u SET v = '${written}';`);
+    const { value } = statement.assignments[0]!;
+    return value._tag === "Literal" ? [value.domain, verdict(statement, "v")] : value._tag;
+  };
+  assert.deepEqual(literal("time", "04:05:06.5"), [
+    { class: "postgresql:time", fractionalDigits: 1, kind: "time" },
+    "Fits",
+  ]);
+  assert.deepEqual(literal("timestamp(0)", "2020-01-02 04:05:06"), [
+    { class: "postgresql:timestamp", fractionalDigits: 0, kind: "timestamp" },
+    "Fits",
+  ]);
+  const uuid = "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11";
+  assert.deepEqual(literal("uuid", uuid), [
+    { class: "postgresql:uuid", kind: "text", values: [uuid] },
+    "Fits",
+  ]);
+  for (const other of [uuid.toUpperCase(), uuid.replaceAll("-", ""), `{${uuid}}`]) {
+    assert.equal(literal("uuid", other), "Opaque", other);
+  }
+});

@@ -8,6 +8,7 @@ import type {
   SemanticValueDomain,
 } from "@uncutsql/core";
 
+import { precisionOf } from "../migration/casts.ts";
 import { dataTypeLabel, fromDataType, isEnumDataType, toDataType } from "../model/data-type.ts";
 import type { BuiltinDataType, DataType, DataTypeName, EnumDataType } from "../model/data-type.ts";
 
@@ -63,14 +64,23 @@ const text = { kind: "text" } as const satisfies SemanticValueDomain;
 const boolean = { kind: "boolean" } as const satisfies SemanticValueDomain;
 const binary = { kind: "binary" } as const satisfies SemanticValueDomain;
 const date = { kind: "date" } as const satisfies SemanticValueDomain;
-const time = { kind: "time" } as const satisfies SemanticValueDomain;
-const timestamp = { kind: "timestamp" } as const satisfies SemanticValueDomain;
 const json = { kind: "json" } as const satisfies SemanticValueDomain;
+const jsonb = { class: "postgresql:jsonb", kind: "json" } as const satisfies SemanticValueDomain;
+const uuid = {
+  class: "postgresql:uuid",
+  kind: "text",
+  maxLength: 36,
+} as const satisfies SemanticValueDomain;
 const opaque = { kind: "opaque" } as const satisfies SemanticValueDomain;
 
+/** A type with fractional seconds, labelled so that none passes for another (ADR 0048). */
+const temporal =
+  (kind: "opaque" | "time" | "timestamp", label: string): DomainOf =>
+  (type) => ({ class: `postgresql:${label}`, fractionalDigits: precisionOf(type), kind });
+
 /**
- * The semantic domain of each base type name (ADR 0005, Decision 1). Modifiers that do not
- * change the domain are dropped. Array types are handled before this table is consulted.
+ * The semantic domain of each base type name (ADR 0005, Decision 1), distinguishing what the engine
+ * distinguishes on write (ADR 0048, Decision 7). Modifiers that do not change the domain are dropped. Array types are handled before this table is consulted.
  */
 export const columnTypeDomains = {
   bigint: fixed(bigint),
@@ -81,9 +91,9 @@ export const columnTypeDomains = {
   date: fixed(date),
   "double precision": fixed(doublePrecision),
   integer: fixed(integer),
-  interval: fixed(opaque),
+  interval: temporal("opaque", "interval"),
   json: fixed(json),
-  jsonb: fixed(json),
+  jsonb: fixed(jsonb),
   numeric: ({ modifiers }) =>
     modifiers === undefined
       ? { kind: "decimal" }
@@ -98,11 +108,11 @@ export const columnTypeDomains = {
   real: fixed(real),
   smallint: fixed(smallint),
   text: fixed(text),
-  "timestamp without time zone": fixed(timestamp),
-  "timestamp with time zone": fixed(timestamp),
-  "time without time zone": fixed(time),
-  "time with time zone": fixed(time),
-  uuid: fixed(text),
+  "timestamp without time zone": temporal("timestamp", "timestamp"),
+  "timestamp with time zone": temporal("timestamp", "timestamptz"),
+  "time without time zone": temporal("time", "time"),
+  "time with time zone": temporal("time", "timetz"),
+  uuid: fixed(uuid),
 } satisfies Record<DataTypeName, DomainOf>;
 
 /**

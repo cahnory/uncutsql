@@ -166,7 +166,7 @@ const wideningTargets: Readonly<Partial<Record<DataTypeName, readonly DataTypeNa
 const lengthOf = (type: DataType): number | undefined => type.modifiers?.[0];
 
 /** The fractional-second precision of a time type, 6 when absent. */
-const precisionOf = (type: DataType): number => type.modifiers?.[0] ?? 6;
+export const precisionOf = (type: DataType): number => type.modifiers?.[0] ?? 6;
 
 /**
  * Conservative widening rules. Migration guards classify casts in `type-change.ts`.
