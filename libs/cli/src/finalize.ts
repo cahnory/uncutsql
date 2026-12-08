@@ -84,7 +84,7 @@ const lineNumbers = (text: string, prefix: string) =>
   text.split("\n").flatMap((line, index) => (line.startsWith(prefix) ? [index + 1] : []));
 
 /** ADR 0045 Decision 3: one chain header on line 1 of up, at most one decisions line, at its fixed line. */
-const checkMetadata = ({ down, downPath, up, upPath }: MigrationPairText) => {
+export const checkMetadata = ({ down, downPath, up, upPath }: MigrationPairText) => {
   const headers = lineNumbers(up, chainPrefix);
   if (headers.length > 1) {
     return `${upPath}: chain header on lines ${headers.join(" and ")}; a migration has one, on line 1`;
@@ -107,20 +107,32 @@ const checkMetadata = ({ down, downPath, up, upPath }: MigrationPairText) => {
   return undefined;
 };
 
+/** ADR 0045 Decision 3.4: finalize records statement answers; a draft holds none. */
+export const holdsStatements = (line: unknown) =>
+  typeof line === "object" && line !== null && "statements" in line;
+
+export const noStatements = "a draft's decisions line holds no `statements`; finalize records them";
+
 /**
  * ADR 0045 Decision 7: a draft generated on `parentHash`, which is not the tip, is re-parented
  * when the parent is in the chain and the migrations after it touched no table of the draft's data
  * tables (a draft without data statements is disjoint): the chain header names `tip` and the
  * schema the up reaches over the current chain. Returns the rewritten pair; `validateMigrationPair`
- * then runs every check. Otherwise it stops, naming the shared tables.
+ * then runs every check. Otherwise `regenerate` rewrites the draft (ADR 0050 Decision 5.2), or,
+ * without it, finalize stops, naming the shared tables.
  */
-export const reparentDraft = <Ast, Plan, E extends Error, R>(
+export const reparentDraft = <Ast, Plan, E extends Error, R, E2 = never, R2 = never>(
   dialect: Dialect<Ast, Plan, E, R>,
   directory: string,
   parent: ParentState,
   pair: MigrationPairText,
   parentHash: string,
   tip: string,
+  /** Given the whole chain, whose first `position` migrations are the draft's parent. */
+  regenerate?: (stale: {
+    readonly files: readonly ReplayFile[];
+    readonly position: number;
+  }) => Effect.Effect<MigrationPairText, E2, R2>,
 ) =>
   Effect.gen(function* () {
     const unknown = () =>
@@ -159,6 +171,9 @@ export const reparentDraft = <Ast, Plan, E extends Error, R>(
       const touched = yield* rangeTouchedTables(dialect, files, position, externals);
       const conflict = dataConflict(dataTables(uses), touched);
       if (conflict !== undefined) {
+        if (regenerate) {
+          return yield* regenerate({ files, position });
+        }
         return yield* fail(
           `${pair.upPath}: stale draft holding data statements: the migrations after its parent touched what they use (${conflict}). Regenerate the draft and carry its data statements over by hand.`,
         );
@@ -280,13 +295,8 @@ export const validateMigrationPair = <Ast, Plan, E extends Error, R>(
         return yield* fail(`${pair.upPath}: line 2: the decisions line is not valid JSON`);
       }
     }
-    // ADR 0045 Decision 3.4: finalize records statement answers; a draft holds none.
-    const holdsStatements = (line: unknown) =>
-      typeof line === "object" && line !== null && "statements" in line;
     if (holdsStatements(supplied)) {
-      return yield* fail(
-        `${pair.upPath}: line 2: a draft's decisions line holds no \`statements\`; finalize records them`,
-      );
+      return yield* fail(`${pair.upPath}: line 2: ${noStatements}`);
     }
     yield* resolveMigrationDecisions(
       parent.database,
@@ -318,9 +328,7 @@ export const validateMigrationPair = <Ast, Plan, E extends Error, R>(
         return yield* fail(`${pair.downPath}: line 1: the decisions line is not valid JSON`);
       }
       if (holdsStatements(document)) {
-        return yield* fail(
-          `${pair.downPath}: line 1: a draft's decisions line holds no \`statements\`; finalize records them`,
-        );
+        return yield* fail(`${pair.downPath}: line 1: ${noStatements}`);
       }
       downAnswers = yield* resolveDownDecisions(
         parent.database,

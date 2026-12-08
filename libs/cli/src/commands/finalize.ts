@@ -9,7 +9,7 @@ import type { FinalizeReview } from "../draft.ts";
 import { draftNames } from "../migration-pair.ts";
 import { reportCommand, withConversation } from "../prompts/conversation.ts";
 import { promptStatementDecisions } from "../prompts/finalize.ts";
-import { loadConfiguredDialect } from "../schema-input.ts";
+import { loadConfiguredDialect, readSchemaWith, toDesiredSchema } from "../schema-input.ts";
 import { style } from "../terminal.ts";
 import { decisionFlags, selectWriter } from "./decision-flags.ts";
 import { migrationDirectory, outputDirectory, previewLines } from "./shared.ts";
@@ -38,8 +38,16 @@ export const finalize = Command.make("finalize", inputs, (input) =>
       "finalize accepts an optional migration directory.",
     );
     const dialect = yield* loadConfiguredDialect(config);
+    const { schema } = config;
+    // Read only for a stale draft that has to be regenerated.
+    const desired =
+      schema === undefined || schema === "-"
+        ? undefined
+        : Effect.flatMap(readSchemaWith(dialect, schema, process.stdin), (ast) =>
+            toDesiredSchema(dialect, ast, config.config.managedSchemas),
+          );
     const run = <E = never, R = never>(review?: FinalizeReview<E, R>) =>
-      Effect.map(finalizeDraft(dialect, directory, review), (result) =>
+      Effect.map(finalizeDraft(dialect, directory, review, desired), (result) =>
         "message" in result
           ? result.message
           : `${style("green", "Finalized", process.stdout)} ${result.migrationPath}\n${style("cyan", "Updated", process.stdout)} ${result.lockPath}${previewLines(result.migrationPath, result.preview)}`,

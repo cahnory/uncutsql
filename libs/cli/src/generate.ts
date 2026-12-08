@@ -223,12 +223,21 @@ const authoredStatements = <Ast, Plan, E extends Error, R>(
  * digest and the decisions line's `after`. A replay spells out what a schema file may leave
  * implicit (PostgreSQL constraint names, a key's `NOT NULL`).
  */
-const recordReplayedTarget = (up: string, target: DatabaseSchema) => {
+export const recordReplayedTarget = (
+  up: string,
+  target: DatabaseSchema,
+  /** Replaces the decisions line's `before` too, for a draft rendered from another form of it. */
+  before?: DatabaseSchema,
+) => {
   const lines = up.split("\n");
   lines[0] = lines[0]!.replace(/[a-f0-9]{64}$/, schemaDigest(target));
   const json = upDecisionsJson(up);
   if (json !== undefined) {
-    lines[1] = decisionsLine({ ...JSON.parse(json), after: target }).trimEnd();
+    lines[1] = decisionsLine({
+      ...JSON.parse(json),
+      ...(before && { before }),
+      after: target,
+    }).trimEnd();
   }
   return lines.join("\n");
 };

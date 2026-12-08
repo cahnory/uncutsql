@@ -387,7 +387,8 @@ Three limits apply to data migrations today:
   succeeds only if it writes no row, as the cost preview says.
 - **The carried check is a presence check.** `finalize` proves that the old column is read into a
   surviving column. It does not prove that the values are right or that nothing is lost.
-- **Rebase and stale drafts stop on shared tables.** See [Stale drafts](#stale-drafts).
+- **Rebase stops on shared tables, and stale drafts sharing tables are carried or refused.** See
+  [Stale drafts](#stale-drafts).
 
 ### Write a draft
 
@@ -464,8 +465,8 @@ the table then needs a full rebuild, started on purpose.
 
 ### Finalize
 
-`uncutsql finalize [migrations]` reads the draft and the migration history, not your schema files,
-and needs no database. It stops at the first failure:
+`uncutsql finalize [migrations]` reads the draft and the migration history, and needs no database.
+It reads your schema files only to regenerate a [stale draft](#stale-drafts). It stops at the first failure:
 
 - both draft files exist;
 - the `-- uncutsql-chain` and `-- uncutsql-decisions` comment lines are well placed: leave them as
@@ -602,11 +603,25 @@ drafts.
 
 ### Stale drafts
 
-A draft is stale when another migration was published after it was generated. A draft without data
-statements is moved onto the latest migration by `finalize`. A draft with data statements is moved
-only when the newer migrations touched no table it reads or writes; otherwise `finalize` names the
-shared tables, and you generate a new draft and carry your statements over by hand. A statement
-that does not resolve counts as every table. [Rebase](#rebase-decisions) follows the same rule.
+A draft is stale when another migration was published after it was generated. `finalize` moves it
+onto the latest migration when it has no data statements, or when the newer migrations touched no
+table it reads or writes (a statement that does not resolve counts as every table).
+
+Otherwise, on SQLite and PostgreSQL with a `schema` path in the configuration, `finalize`
+regenerates the draft from the latest migration to your schema files, with the answers of the draft's
+decisions line, and carries the data statements you wrote, as
+[rebase's `regenerate`](#rebase-decisions) does. Other edits of the draft are not kept, and the
+finalized migration is the regenerated one. `finalize` writes nothing and keeps the draft when:
+
+- a structural question has no answer on the decisions line, or an answer no longer applies;
+- a carried statement writes or reads what a newer migration's data statement wrote;
+- a carried statement no longer applies, or would get other refusals or questions than before (on
+  SQLite this includes a draft that rebuilds a table after your statements, as a `migrate` answer
+  does);
+- the latest migration already matches your schema files and there is nothing to carry.
+
+Then run `uncutsql discard` and `generate --draft`, and copy your statements over. Without a
+`schema` path, and on the other dialects, `finalize` names the shared tables and stops.
 
 ## External objects at `apply` and `down`
 
@@ -694,7 +709,6 @@ A branch migration that holds data statements (any `INSERT`, `UPDATE`, `DELETE` 
 generated ones included) is kept as is only when the target did not touch any table it reads or
 writes since the fork. Otherwise rebase stops, naming the shared tables (or the statement that does
 not resolve, which counts as every table), and you resolve it by hand.
-[Stale drafts](#stale-drafts) follow the same rule.
 
 On SQLite and PostgreSQL, `regenerate` carries the data statements you wrote in the migrations it
 replaces. Generated ones (table copies, guards) are written afresh. The new migration is split into

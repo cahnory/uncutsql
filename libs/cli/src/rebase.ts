@@ -542,11 +542,15 @@ interface CarriedName {
  * classified there, with their finalize answers. `source` of up is the text after the earlier
  * `skip` and `retarget` edits; the numbers stay those of the original file.
  */
-const authoredOf = <Ast, Plan, E extends Error, R>(
+export const authoredOf = <Ast, Plan, E extends Error, R>(
   dialect: Dialect<Ast, Plan, E, R>,
-  branch: Chain,
+  branch: {
+    readonly directory: string;
+    readonly files: readonly Pick<ChainFile, "down" | "name" | "sha256" | "sql">[];
+    readonly lock: Pick<SchemaLock, "database">;
+  },
   position: number,
-  { edits, sql }: BranchFile,
+  { edits, sql }: Pick<BranchFile, "edits" | "sql">,
 ) =>
   Effect.gen(function* () {
     const file = branch.files[position]!;
@@ -677,11 +681,12 @@ const carryOf = (left: readonly CarriedSide[], named: Carry["named"]): Carry => 
  * `strict`, as in `replayRebased`, a `retarget` that cannot be applied or still fails stops.
  * `analyzed` is false when there is no regenerated pair to analyze yet.
  */
-const settleCarried = <Ast, Plan, E extends Error, R, E2, R2, E3, R3>(
+export const settleCarried = <Ast, Plan, E extends Error, R, E2, R2, E3, R3>(
   dialect: Dialect<Ast, Plan, E, R>,
   directory: string,
-  target: Chain,
-  common: number,
+  /** The target chain, whose first `fork` migrations are those before the fork. */
+  target: Readonly<ReturnType<typeof replayFiles>>,
+  fork: number,
   externals: DatabaseSchema["externals"],
   sides: readonly CarriedSide[],
   regenerated: Effect.Effect<Regenerated | undefined, E3, R3>,
@@ -689,8 +694,7 @@ const settleCarried = <Ast, Plan, E extends Error, R, E2, R2, E3, R3>(
   strict: boolean,
 ) =>
   Effect.gen(function* () {
-    const fork = target.files.filter((file) => file.id <= common).length;
-    const later = (yield* collectFlows(dialect, replayFiles(target), externals))!.filter(
+    const later = (yield* collectFlows(dialect, target, externals))!.filter(
       (flow): flow is DataFlow => flow._tag === "DataFlow" && (flow.document ?? 0) >= fork,
     );
     /** The target migrations that a carried statement's flows run concurrently with. */
@@ -700,9 +704,7 @@ const settleCarried = <Ast, Plan, E extends Error, R, E2, R2, E3, R3>(
           flows.some((flow) => overlappingWrites(earlier, flow) || readsAfterWrite(earlier, flow)),
         )
         .map((flow) => flow.document ?? 0);
-      return [...new Set(documents)].map((document) =>
-        join(target.directory, target.files[document]!.name),
-      );
+      return [...new Set(documents)].map((document) => target[document]!.path);
     };
     const current = [...sides];
     const decisions: RebaseDecision[] = [];
@@ -1046,7 +1048,7 @@ const checkCarried = <Ast, Plan, E extends Error, R>(
  * Both sides of a regenerated migration (ADR 0037 Decision 5): in the dialect's normal form, so
  * the migration holds only the changes that the engine stores.
  */
-const regeneration = <Ast, Plan, E extends Error, R>(
+export const regeneration = <Ast, Plan, E extends Error, R>(
   dialect: Dialect<Ast, Plan, E, R>,
   before: DatabaseSchema,
   after: DatabaseSchema,
@@ -1183,8 +1185,8 @@ export const prepareRebaseDecisions = <Ast, Plan, E extends Error, R>(
               const settled = yield* settleCarried(
                 dialect,
                 directory,
-                target,
-                common,
+                replayFiles(target),
+                target.files.filter((file) => file.id <= common).length,
                 externals,
                 sides,
                 regeneratedPair(
@@ -1383,8 +1385,8 @@ export const rebaseGenerated = <
             (yield* settleCarried(
               dialect,
               directory,
-              target,
-              common,
+              replayFiles(target),
+              target.files.filter((file) => file.id <= common).length,
               externalsOfSources,
               sides,
               regeneratedPair(

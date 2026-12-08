@@ -53,7 +53,8 @@ writer lock (`withMigrationDirectoryLock`). Draft names are `draftNames` (`src/m
 - `finalizeDraft(dialect, directory, review?)` (`src/draft.ts`, apart from `finalize.ts` to avoid an import cycle with `generate.ts`): both files present, header parent equal to
   the tip (otherwise `reparentDraft`, `finalize.ts`, below), `validatePairWithQuestions`, the
   answers (below), ID `tip + 1`. The lock keeps the parent lock's externals and hashes the bytes as
-  published, answers included. It reads neither schema files nor `uncutsql.decisions.json`.
+  published, answers included. It reads schema files only to
+  [regenerate a stale draft](#stale-drafts), and never `uncutsql.decisions.json`.
 - Decision flow ([ADR 0045](../../docs/adr/0045-migration-drafts-and-finalize.md) Decision 5, ADR
   0046 Decisions 4.3–4.5). `validatePairWithQuestions` runs `validateMigrationPair`, collects the
   data statements through `onDataStatement` (each file's statements once; up against the parent
@@ -258,7 +259,9 @@ statements on either side).
   draft without data statements is disjoint). The chain header is rewritten to the tip and the
   schema the up reaches over the current chain, then `validateMigrationPair` runs every check. A
   parent not in the chain is refused ("regenerate the draft"). The draft's uses are collected over
-  the chain up to its parent, where it was written.
+  the chain up to its parent, where it was written. Shared tables
+  [regenerate the draft](#stale-drafts), or are refused without a schema path, `carryStatements` or
+  `toDataFlow`.
 - A stale draft that an interrupted finalize left (its parent is in the chain, and the migration
   after it is the draft's own) is re-parented too and fails the replay of its up over the chain.
 
@@ -378,6 +381,26 @@ for the answers a merge keeps (same id; a `retarget` only while the failure, or 
   plumbing.
 
 Tests: `tests/rebase.test.ts`, `tests/schemas.test.ts`.
+
+### Stale drafts
+
+[ADR 0050](../../docs/adr/0050-rebase-of-data-migrations.md) Decision 5.2 and encoding h:
+`regenerateDraft` (`src/stale-draft.ts`), called by `reparentDraft` on shared tables. It uses
+rebase's `authoredOf`, `regeneration` and `settleCarried`, and returns a pair that `finalizeDraft`
+checks, asks about and publishes as any draft; the draft files are untouched until publication.
+
+- The schema sources are the `desired` effect of `finalizeDraft`, which the command builds from the
+  configured `schema` path (none, or `-`: no regeneration).
+- The up line's answers are revalidated with the new `before` and `after` snapshots. Down's line is
+  generated afresh.
+- `settleCarried` gets no answers, so every `concurrent` or `analysis` question is a refusal.
+- The header digest and the line's `after` are of the replayed schema, and its `before` is the parent
+  lock's (`recordReplayedTarget`). The replay keeps the parent lock's externals.
+- No change and nothing to carry is refused, as `regenerate` writes no migration then.
+- The SQLite rebuild copy after a fill is classified authored and cannot replay at the fill point
+  (encoding g), so such a draft is refused.
+
+Tests: `tests/finalize.test.ts`.
 
 ## Initialize a project
 
