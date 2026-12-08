@@ -139,6 +139,9 @@ back; rows are never skipped or replaced to make it succeed.
   This includes columns in non-STRICT tables.
   When using the dialect API, pass `dialect.typeChange` to `resolveMigrationDecisions`.
   Lowering rejects migrations with missing type-change answers.
+- `generate` and `finalize` refuse a write whose value can never fit its column, such as `'abc'`
+  into a `STRICT` `INTEGER` column. They also refuse a text literal or default that a numeric
+  column would store as a differently spelled number, such as `'0012'` (stored as `12`).
 - A database object that the schema does not declare (an index, view or trigger created by
   hand) blocks a rebuild that would affect it, rather than being silently dropped.
 

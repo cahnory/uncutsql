@@ -1042,17 +1042,16 @@ structure before it (`src/data-flow.ts`). `sqliteModel` provides it, so libSQL a
   defaults and generated values are `Opaque`.
 - Generated columns are marked with the table's columns their expression reads (`generatedReads`,
   `src/phases.ts`, which also orders added columns).
-- Data statements: a written column is `Opaque` over the reads of its value, except as below; an
-  insert's omitted columns hold their default. Rows are `Filtered` by a `WHERE`, `MayMultiply` with
+- Data statements: a written column is `Opaque` over the reads of its value, except as under
+  [values](#values-and-domains); an insert's omitted columns hold their default. Rows are `Filtered` by a `WHERE`, `MayMultiply` with
   joins, and `Opaque` for conflict clauses, aggregates, grouping, `LIMIT`, compounds, derived
   sources and reads the resolver cannot enumerate.
 - Conditions (ADR 0048 Decision 7): the `WHERE` of `UPDATE` without `FROM`, `DELETE` and
   `INSERT … SELECT` from one table lowers to `IsNull`, `Compare`, `And`, `Or` and `Not`; any other
   predicate is an `OpaqueCondition`.
-- Values of an `UPDATE` without `FROM`: a column of the same displayed type, `NULL`, or a literal.
-- A literal is stated only in the storage class the column keeps: TEXT takes text, INTEGER integers,
-  REAL reals, NUMERIC integers and non-integral reals, `BLOB`, untyped and `ANY` columns anything
-  (`STRICT` `BLOB` only blobs).
+- A literal compared in a condition is stated only in the storage class the column keeps: TEXT takes
+  text, INTEGER integers, REAL reals, NUMERIC integers and non-integral reals, `BLOB`, untyped and
+  `ANY` columns anything (`STRICT` `BLOB` only blobs).
 - [Collations are not modeled](#collations-adr-0048-d5): a comparison with a non-`BINARY` column is an `OpaqueCondition`.
 - `update` flows carry the declared `defaults`, lowered as omitted insert values.
 - `UPDATE … FROM` is `Filtered` when the `FROM` is one table and `=` conjuncts equate every column of
@@ -1065,6 +1064,43 @@ structure before it (`src/data-flow.ts`). `sqliteModel` provides it, so libSQL a
   other than `NO ACTION` and `RESTRICT`, followed through what those writes fire. An upsert also
   updates; `OR REPLACE` and `ON CONFLICT REPLACE` also delete. A trigger body writing a view or a
   name not declared at the statement gives `every table`.
+
+### Values and domains
+
+Values are lowered in assignments of `UPDATE` without `FROM`, `INSERT … VALUES`, `INSERT … SELECT`
+from one table without aggregates or grouping, and column defaults. Anything not listed is `Opaque`.
+
+- Columns, `NULL` and literals. `VALUES` rows that differ are a `Case` under opaque conditions; `NULL`
+  inserted into the rowid is the `identity` call.
+- `CAST` is an explicit `Convert` with failure `garbage`; `CASE` is a `Case` with lowered conditions.
+- `lower`, `upper`, `trim`, `ltrim`, `rtrim`, `substr`, `length`, `coalesce`, `ifnull`, `nullif` and
+  `||`. `length` and `||` need arguments of text type (a `TEXT` column counts); `substr` needs
+  arguments that can only be text, since the substring of a BLOB is a BLOB.
+- A non-literal value that the column's affinity may convert, or a `STRICT` column refuse, is wrapped
+  in an implicit `Convert` (`garbage`). A column of the same affinity (`INTEGER` and `NUMERIC` being
+  one) is not.
+
+`domains.targets` holds what each column keeps intact, without the bounds and precision that every
+SQLite number satisfies; `domains.reads` holds the column's `possibleValues`. NULL follows
+`resolveTableColumns`, except that an insert takes `NULL` in the rowid. No `maxLength`.
+
+| Column                 | Keeps (`possibleValues`, `src/semantic-column-type.ts`) |
+| ---------------------- | ------------------------------------------------------- |
+| `INTEGER`, `NUMERIC`   | integer, real, binary, non-numeric text                 |
+| `REAL`                 | real, binary, non-numeric text                          |
+| `TEXT`                 | text, binary                                            |
+| `BLOB`, untyped, `ANY` | anything                                                |
+| Other `STRICT`, rowid  | the declared type                                       |
+
+Non-numeric text, which a numeric affinity does not read as a number, has the class
+`sqlite:non-numeric`, on column domains and on every such literal.
+
+An assigned literal, omitted-column defaults included, is what the column stores (`'12'` into
+`INTEGER` is 12). Text stored as a number is `altered` (core refuses it) unless the number's shortest
+decimal spelling is the text: `'0012'`, `' 12 '`, `'1e2'` and `'12.0'` are altered, also into `REAL`.
+A `STRICT INTEGER` refuses text spelling a fraction, which stays text. Conversions that are not
+reproduced exactly (a REAL into `TEXT`, very large numbers) stay as written inside an implicit
+`Convert`. A literal inside `CASE` or a function is not an assigned literal.
 
 Generated forms are recognized by parsed shape, with either guard verb. Their SQL comes from the
 functions in `src/rebuild.ts` that the lowering writes with; anything else is an ordinary flow.

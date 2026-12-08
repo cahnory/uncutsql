@@ -19,14 +19,19 @@ import { resolveTableColumns } from "./semantic-columns.ts";
 import { resolveTableKeys } from "./semantic-keys.ts";
 
 type Side = TypeChange["before"];
-type Affinity = ReturnType<typeof columnAffinity> | "any";
+/** What of a column and its table decides what the column stores. */
+export interface Declaration {
+  readonly column: Pick<DatabaseColumn, "dataType">;
+  readonly table: Pick<Side["table"], "options">;
+}
+export type Affinity = ReturnType<typeof columnAffinity> | "any";
 type Storage = "integer" | "real" | "text" | "binary";
 type Source = Storage | "all";
 
 const generated = (column: DatabaseColumn) =>
   column.constraints.some(({ kind }) => kind === "Generated");
-const strict = ({ table }: Side) => table.options["sqlite:STRICT"] === true;
-const strictType = ({ column, table }: Side): Storage | "any" | undefined => {
+export const strict = ({ table }: Declaration) => table.options["sqlite:STRICT"] === true;
+const strictType = ({ column, table }: Declaration): Storage | "any" | undefined => {
   const { declared, enforcement } = resolveColumnType(column, table.options);
   if (declared.status !== "known" || enforcement.status !== "known") {
     return undefined;
@@ -43,10 +48,10 @@ const strictType = ({ column, table }: Side): Storage | "any" | undefined => {
       return undefined;
   }
 };
-const declaration = ({ column }: Side) =>
+export const declaration = ({ column }: Declaration) =>
   typeof column.dataType === "string" ? column.dataType : null;
 
-const affinity = (side: Side): Affinity =>
+export const affinity = (side: Declaration): Affinity =>
   strict(side) && strictType(side) === "any" ? "any" : columnAffinity(declaration(side));
 
 const sourceDomain = (side: Side): Source => {
@@ -277,7 +282,7 @@ export const lossy = (
 };
 
 type Numeric = number | bigint;
-type CheckValue = Numeric | string | Uint8Array | null;
+export type CheckValue = Numeric | string | Uint8Array | null;
 type Truth = 0 | 1 | null;
 type Operand = { readonly column?: true; readonly value: CheckValue };
 
@@ -298,7 +303,7 @@ const decimal = (spelling: string): Numeric => {
   return Number(spelling);
 };
 
-const numericAffinity = (value: NonNullable<CheckValue>): NonNullable<CheckValue> => {
+export const numericAffinity = (value: NonNullable<CheckValue>): NonNullable<CheckValue> => {
   if (typeof value !== "string") {
     return value;
   }
@@ -428,6 +433,35 @@ const sqlNumber = (spelling: string, negative = false): Operand | undefined => {
   return { value: decimal(negative ? `-${clean}` : clean) };
 };
 
+/** The value a literal states; `undefined` for any other expression. */
+export const literalConstant = (
+  expression: Expression,
+): { readonly value: CheckValue } | undefined => {
+  switch (expression._tag) {
+    case "NullLiteral":
+      return { value: null };
+    case "StringLiteral":
+      return { value: expression.value };
+    case "NumericLiteral":
+      return sqlNumber(expression.value);
+    case "BlobLiteral":
+      return {
+        value: Uint8Array.from(expression.value.match(/../g) ?? [], (byte) => parseInt(byte, 16)),
+      };
+    case "KeywordLiteral":
+      return expression.value === "TRUE" || expression.value === "FALSE"
+        ? { value: expression.value === "TRUE" ? 1n : 0n }
+        : undefined;
+    case "UnaryExpression":
+      return (expression.operator === "-" || expression.operator === "+") &&
+        expression.operand._tag === "NumericLiteral"
+        ? sqlNumber(expression.operand.value, expression.operator === "-")
+        : undefined;
+    default:
+      return undefined;
+  }
+};
+
 /** Evaluates only CHECK expressions whose SQLite result can be reproduced locally. */
 const checkEvaluator = (target: Side, targetAffinity: Affinity, literal: CheckValue) => {
   const column: Operand = { column: true, value: literal };
@@ -467,37 +501,14 @@ const checkEvaluator = (target: Side, targetAffinity: Affinity, literal: CheckVa
       : undefined;
   };
   const constant = (expression: Expression): Operand | undefined => {
-    switch (expression._tag) {
-      case "NullLiteral":
-        return { value: null };
-      case "StringLiteral":
-        return { value: expression.value };
-      case "NumericLiteral":
-        return sqlNumber(expression.value);
-      case "BlobLiteral":
-        return {
-          value: Uint8Array.from(expression.value.match(/../g) ?? [], (byte) => parseInt(byte, 16)),
-        };
-      case "KeywordLiteral": {
-        if (expression.value !== "TRUE" && expression.value !== "FALSE") {
-          return undefined;
-        }
-        const key = foldIdentifier(expression.value);
-        return target.table.columns.some((item) => item.key === key)
-          ? reference([key])
-          : { value: expression.value === "TRUE" ? 1n : 0n };
+    // A column named `true` or `false` takes the keyword.
+    if (expression._tag === "KeywordLiteral") {
+      const key = foldIdentifier(expression.value);
+      if (target.table.columns.some((item) => item.key === key)) {
+        return reference([key]);
       }
-      case "UnaryExpression":
-        if (
-          (expression.operator === "-" || expression.operator === "+") &&
-          expression.operand._tag === "NumericLiteral"
-        ) {
-          return sqlNumber(expression.operand.value, expression.operator === "-");
-        }
-        return undefined;
-      default:
-        return undefined;
     }
+    return literalConstant(expression);
   };
   const evaluate = (expression: Expression): Operand | undefined => {
     switch (expression._tag) {

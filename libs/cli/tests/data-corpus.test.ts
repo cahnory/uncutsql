@@ -119,15 +119,7 @@ const expected = {
     "cleanup-rebuild-derived-table": "2 up + 0 down",
     "mixed-extract-table": "2 up + 0 down",
   },
-  // The cases that rebuild a table by hand also ask about each copy.
-  sqlite: {
-    ...shared,
-    "backfill-conditional": "0 up + 1 down",
-    "backfill-from-columns": "0 up + 1 down",
-    "backfill-update-from": "0 up + 1 down",
-    "fill-not-null-column": "1 up + 1 down",
-    "mixed-extract-table": "3 up + 1 down",
-  },
+  sqlite: { ...shared, "mixed-extract-table": "2 up + 0 down" },
 };
 
 // ADR 0046 Decision 4.7: the cap is a corpus exit criterion, up and down together.

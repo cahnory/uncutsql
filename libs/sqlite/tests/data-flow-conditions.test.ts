@@ -31,6 +31,17 @@ const table = (name: string) => ({ catalog: "main", name });
 const ref = (column: string, name = "t") => ({ column, table: table(name) });
 const column = (name: string, of = "t") => ({ _tag: "Column" as const, ...ref(name, of) });
 const value = (item: unknown) => ({ _tag: "Literal" as const, value: item });
+const integer = (item: number) => ({
+  ...value(item),
+  domain: { kind: "integer", maximum: String(item), minimum: String(item) },
+});
+const call = (name: string, ...args: unknown[]) => ({
+  _tag: "Call",
+  args,
+  function: name,
+  mayError: false,
+  volatile: false,
+});
 const opaque = (...names: string[]) => ({
   _tag: "OpaqueCondition" as const,
   reads: names.map((name) => ref(name)),
@@ -180,11 +191,20 @@ test("an UPDATE lowers same-typed columns, NULL and kept literals", () => {
     [
       column("d"),
       { _tag: "Null" },
-      value(4),
-      { _tag: "Opaque", reads: [ref("n")] },
-      { _tag: "Opaque", reads: [ref("c"), ref("d")] },
-      { _tag: "Opaque", reads: [ref("c")] },
-      { _tag: "Opaque", reads: [] },
+      integer(4),
+      {
+        _tag: "Convert",
+        domain: { kind: "real" },
+        failure: "garbage",
+        from: "INTEGER",
+        kind: "implicit",
+        mayError: false,
+        to: "REAL",
+        value: column("n"),
+      },
+      call("concat", column("c"), column("d")),
+      call("upper", column("c")),
+      integer(1),
     ],
   );
   assert.deepEqual(flow("UPDATE t SET c = u.k FROM u WHERE u.id = t.id;").assignments[0]!.value, {
@@ -195,12 +215,18 @@ test("an UPDATE lowers same-typed columns, NULL and kept literals", () => {
 
 test("an UPDATE carries the declared defaults of its table", () => {
   assert.deepEqual(flow("UPDATE t SET c = NULL;").defaults, [
-    { column: "d", value: value("x") },
-    { column: "n", value: value(-2) },
+    {
+      column: "d",
+      value: {
+        ...value("x"),
+        domain: { class: "sqlite:non-numeric", kind: "text", values: ["x"] },
+      },
+    },
+    { column: "n", value: integer(-2) },
     { column: "e", value: { _tag: "Opaque", reads: [] } },
   ]);
   const added = flow("ALTER TABLE t ADD COLUMN z DEFAULT 5; UPDATE t SET c = NULL;");
-  assert.deepEqual(added.defaults?.at(-1), { column: "z", value: value(5) });
+  assert.deepEqual(added.defaults?.at(-1), { column: "z", value: integer(5) });
 });
 
 const shape = (sql: string) => flow(sql).rows.shape;

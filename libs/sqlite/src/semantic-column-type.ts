@@ -24,6 +24,13 @@ const text = { kind: "text" } as const;
 const binary = { kind: "binary" } as const;
 const allValues = [integer, real, text, binary] as const;
 
+/** The class of the text a numeric affinity does not read as a number, and so keeps. */
+export const nonNumericClass = "sqlite:non-numeric";
+const nonNumericText = { class: nonNumericClass, kind: "text" } as const;
+// What each numeric affinity leaves intact (ADR 0048 Decision 7).
+const numericValues = [integer, real, nonNumericText, binary] as const;
+const realValues = [real, nonNumericText, binary] as const;
+
 const strictDomains = {
   BLOB: binary,
   INT: integer,
@@ -125,7 +132,7 @@ export const resolveColumnType = (
     return {
       declared: known(integer),
       enforcement: known("advisory"),
-      possibleValues: known(allValues),
+      possibleValues: known(numericValues),
     };
   }
   if (resolvedAffinity === "text") {
@@ -146,7 +153,7 @@ export const resolveColumnType = (
     return {
       declared: known(real),
       enforcement: known("advisory"),
-      possibleValues: known([real, text, binary]),
+      possibleValues: known(realValues),
     };
   }
   // NUMERIC affinity prefers integer or approximate real values. Declared dimensions
@@ -154,6 +161,6 @@ export const resolveColumnType = (
   return {
     declared: known({ kind: "real" }),
     enforcement: known("advisory"),
-    possibleValues: known(allValues),
+    possibleValues: known(numericValues),
   };
 };
