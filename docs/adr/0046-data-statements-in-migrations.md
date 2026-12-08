@@ -70,6 +70,10 @@ An answer is keyed by **(file, hash of the statement's canonical print, occurren
    - `mixed-extract-table` (`SELECT DISTINCT`) and `cleanup-rebuild-derived-table` (a grouped copy) ask about the rows copied. Seeds into new tables ask nothing, as do PostgreSQL backfills guarded by `IS NULL`, keyed `UPDATE … FROM` and `NOT NULL` fills.
    - Cap (decided 2026-12-07): 7 questions per migration, up and down together.
    - The cap is an exit criterion of the test corpus, not finalize behavior: finalize has no threshold, warning or grouping of questions for users.
+   - **Comparison with DMG-05 (2026-12-08).** DMG-05 measured median 1; SQLite 26 and PostgreSQL 27 questions. Split by kind, with the current counts from the test:
+     - Kinds DMG-05 counted (overwrites, deletes and truncates): SQLite 26 → 23, PostgreSQL 27 → 24. The only case whose count went down is `backfill-conditional` (3 → 0 in both): its fills are guarded by `IS NULL` and no longer ask. `mixed-purge-before-index`'s `UPDATE` of `revoked` after an earlier overwrite now reads "changes" but is still an `UPDATE` of a parent column, so it stays in this group.
+     - Kinds added since: SQLite 11, PostgreSQL 5. SQLite: 7 hand-written rebuild copies (DMG-14: `backfill-conditional`, `backfill-from-columns`, `backfill-update-from` one each, `fill-not-null-column` two, `mixed-extract-table` two), one row-loss question (DMG-14, `SELECT DISTINCT`), one update-multiplicity question (DMG-15, `mixed-extract-table`), two unmodeled conflict-clause inserts (`seed-on-conflict-ignore`). PostgreSQL: two row-loss questions (DMG-14, `mixed-extract-table` and `cleanup-rebuild-derived-table`), one update-multiplicity question (DMG-15, `mixed-extract-table`), two unmodeled conflict-clause inserts (`seed-on-conflict-ignore`). DMG-05 did not count the conflict-clause inserts (its `seed-on-conflict-ignore` was 1), so they are in this group.
+     - Totals: SQLite 26 → 34 (23 + 11), PostgreSQL 27 → 29 (24 + 5); median 1 → 2 in both. The DMG-05 kinds went down; the totals are above DMG-05 because of the added kinds.
 
 ## Decision 5 — Down
 
