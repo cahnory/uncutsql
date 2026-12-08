@@ -329,19 +329,21 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 ### DMG-16 — Value domains and fit guards
 
 - [ ] Extend `SemanticValueDomain` with text length bounds and three-state NULL; "fits into" in core; dialect implicit conversions and cast failure behavior.
-      Core done (DMG-16-3): domains, `fitsInto` and the `NeverFits` refusal ([notes](../../libs/core/DEVELOPMENT.md#value-domains-and-fit-verdicts)); PostgreSQL sets domains (DMG-16-6, [notes](../../libs/postgresql/DEVELOPMENT.md#data-flow-lowering-adr-0048)); SQLite awaits the maintainer.
+      Core done (DMG-16-3): domains, `fitsInto` and the `NeverFits` refusal ([notes](../../libs/core/DEVELOPMENT.md#value-domains-and-fit-verdicts)); PostgreSQL sets domains (DMG-16-6, [notes](../../libs/postgresql/DEVELOPMENT.md#data-flow-lowering-adr-0048)); SQLite: see the value domains item.
 - [ ] Fit guards right after authored writes, lossless guards only for plumbing conversions, never-fits refused; guards written before hashing and re-derived on re-finalize ([ADR 0049](../adr/0049-fit-guards-and-cost-preview.md)).
-- [ ] Abort form for guards folded into a generated copy, settled by native probe.
-      Folded guard abort form: probe facts recorded (DMG-16-1), choice pending the DMG-16 design.
+- [x] Abort form for guards folded into a generated copy, settled by native probe.
+      Settled 2026-12-08 (maintainer): never fold; every guard is a separate scan ([ADR 0049 Decision 5](../adr/0049-fit-guards-and-cost-preview.md#decision-5--guard-cost-and-folding)). Probe facts recorded (DMG-16-1).
 - [x] General implications for the overwrite check; settle D5 (collations) as an ADR 0048 amendment.
       Implications done in core (DMG-16-4, [notes](../../libs/core/DEVELOPMENT.md#checks-on-the-net-flow)) and D5 settled; PostgreSQL collation probes done ([results](../../libs/postgresql/DEVELOPMENT.md#collations-adr-0048-d5)); SQLite ones done ([results](../../libs/sqlite/DEVELOPMENT.md#collations-adr-0048-d5)).
 - [ ] Differential tests on both engines with the false-positive cases of ADR 0049 Decision 6.
-      PostgreSQL fit verdicts are checked against the engine under two session settings (DMG-16-9, [notes and open cases](../../libs/postgresql/DEVELOPMENT.md#fit-differential-tests-adr-0048-decision-9)); temporal precision, `timestamptz` into `timestamp` and `json` into `jsonb` verdicts are open pending the maintainer. The SQLite half and the guard false-positive cases wait for the maintainer's decisions on SQLite value domains and guard writing.
-- [ ] SQLite value domains: open, awaiting the maintainer's decision on NeverFits for NUMERIC-affinity columns and for the default a rebuild copy leaves out; work in progress kept in stash bc07c328.
+      PostgreSQL fit verdicts are checked against the engine under two session settings (DMG-16-9, [notes and open cases](../../libs/postgresql/DEVELOPMENT.md#fit-differential-tests-adr-0048-decision-9)); SQLite half and the new PostgreSQL distinctions decided 2026-12-08; guard false-positive cases wait for guard writing.
+- [ ] SQLite value domains: one domain per affinity, non-numeric text labelled, literal round trip (decided 2026-12-08); work in progress in stash bc07c328.
 
-**Decisions:** value domains, fit outcomes, value lowering, general implications and D5, planner, 2026-12-08 (ADR 0048 Decision 7 and Open questions, ADR 0049 Decision 2). Guard writing and the folded abort form await the maintainer. PostgreSQL function signatures (`length`, `upper`/`lower`) and cast/VALUES details, planner, 2026-12-08 (ADR 0048 Decision 7 items 4 and 5).
+**Decisions:** value domains, fit outcomes, value lowering, general implications and D5, planner, 2026-12-08 (ADR 0048 Decision 7 and Open questions, ADR 0049 Decision 2). PostgreSQL function signatures (`length`, `upper`/`lower`) and cast/VALUES details, planner, 2026-12-08 (ADR 0048 Decision 7 items 4 and 5). Value domains (labels, affinity domains, PostgreSQL distinctions), case 1 NOT NULL verdict, guard hook and no-guard-possible refusal, never fold: maintainer, 2026-12-08 (ADR 0048 Decisions 3 and 7, ADR 0049 Decisions 2–7); encodings: planner, 2026-12-08.
 
-**Acceptance:** `pnpm verify` passes. Native tests: `'12abc'` written to a non-STRICT `INTEGER` column aborts; a fill writing only integers asks nothing and adds no guard; a `varchar(50)` fill from `varchar(255)` is guarded; ADR 0042's generated guards are unchanged and get no second guard; a folded guard aborts rather than filtering.
+Fit guard writing awaits the maintainer (what a guard after the write can detect).
+
+**Acceptance:** `pnpm verify` passes. Native tests: `'12abc'` written to a non-STRICT `INTEGER` column aborts; a fill writing only integers asks nothing and adds no guard; a `varchar(50)` fill from `varchar(255)` is guarded; ADR 0042's generated guards are unchanged and get no second guard; no fit guard is folded into a generated copy.
 
 **Depends on:** DMG-14
 
@@ -405,5 +407,6 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - **Data statements on experimental dialects**, `MERGE`, CTEs, joins beyond `may multiply`, deep normalization.
 - **A CI tool** stricter than `verify` (rejecting drafts and decision files on `main`, checking that schema files match the lock), and reporting a leftover `uncutsql.decisions.json`.
 - **A meaning for data statements in schema files** (seeds).
+- **Folding a fit guard into a generated copy** (an abort form inside the copy instead of a separate guard scan): an optimization to reopen on measurement.
 - Keeping a retyped column's original position in PostgreSQL (copy to the temporary column, `ALTER COLUMN … TYPE … USING NULL`, fill, drop the copy), selectable by the user against the declare-last rule, with its cost stated: a full table rewrite and extra constraints (views reading the column, `NOT NULL` relaxed first).
 - **Decision id stability:** an id depends on table identities, column keys and the types as the dialect displays them (typeChangeId); a display change between versions would make answers already written in drafts unknown, in up and down. Leads: freeze ids in test vectors (like migration-checksum.test.ts) or make ids independent of display.

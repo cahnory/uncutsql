@@ -30,7 +30,13 @@ For each assignment, the data flow model compares the expression's value domain 
 
 Value domains extend `SemanticValueDomain` with text length bounds and a three-state NULL (never, maybe, always). An `Opaque` value written into a column narrower than "anything" may not fit.
 
-**First slice (decided 2026-12-08, planner, DMG-16).** Domains and `fitsInto` are in [ADR 0048 Decision 7, "Value domains and fit outcomes"](0048-data-flow-model.md#decision-7--the-checks-it-enables). Never fits is refused by finalize and the direct `generate` path (`NeverFits`). May not fit derives no guard yet: the member through which a dialect writes a guard's SQL is a public `Dialect` change the ADRs do not describe and awaits the maintainer, as does the folded abort form (Decision 5). Until then, releases state that authored writes are not fit-checked beyond the never-fits refusal.
+**First slice (decided 2026-12-08, planner, DMG-16).** Domains and `fitsInto` are in [ADR 0048 Decision 7, "Value domains and fit outcomes"](0048-data-flow-model.md#decision-7--the-checks-it-enables). Never fits is refused by finalize and the direct `generate` path (`NeverFits`). May not fit derives no guard yet: the guard hook below is decided, and the folded abort form is not pursued (Decision 5). Until then, releases state that authored writes are not fit-checked beyond the never-fits refusal.
+
+**Guard hook (decided 2026-12-08, maintainer).** An optional `Dialect` hook receives the table, the column, the shape of the written rows, the source domain, the target domain and the `MayNotFit` reason. It returns the guard statement(s); core places them per Decision 3. The ADR 0042 type predicates (`TypeChangeSupport`) are reused inside the hook where they apply. Option (b), reasoning on type pairs, is rejected: it covers neither author expressions nor "the table must be empty". The hook answers one of: "guard" (statements); "no guard needed" (the engine already fails loudly, as in [ADR 0048 Decision 7](0048-data-flow-model.md#decision-7--the-checks-it-enables) item 2, case 1); or "no guard possible".
+
+"No guard possible" is a refusal at generation, and the author must write the conversion explicitly. Known cases: `timestamptz` → `timestamp`, whose meaning depends on the session time zone (the author writes `AT TIME ZONE`); `json` → `jsonb`, if detecting duplicate keys is judged too costly.
+
+Implementing the hook awaits the maintainer on one question: a guard placed after the write reads only the stored value, which cannot show a silent coercion (rounding, trailing-space truncation, SQLite `'0012'` → 12).
 
 ## Decision 3 — Placement
 
@@ -55,9 +61,21 @@ A separate guard after a write is one more full scan. Where the write is a gener
 - SQLite and libSQL: an erroring `ELSE` expression, a `CHECK` on the new table, a temporary trigger with `RAISE` and a `STRICT` target all abort, are lazy, and pass the driver and static replay. `INSERT OR ROLLBACK` itself ends the transaction only for the `CHECK` (and `RAISE(ROLLBACK)` does); otherwise the driver's `ROLLBACK` does. `abs` overflow and `json('x')` cannot name the column. The `CHECK` and `STRICT` stay in the final table.
 - PostgreSQL: a non-constant erroring `ELSE` aborts, is lazy, passes the driver and static replay, and raises nothing for a `NULL` value. A constant erroring `ELSE` fails even with every row fitting. `CHECK … NOT VALID` then `VALIDATE` aborts and costs its own scan; the driver accepts it, static replay does not.
 
+**Decided 2026-12-08 (maintainer): never fold for now.**
+
+- Every fit guard is a separate guard scan, counted in the cost preview.
+- With the corrected domains few guards remain.
+- No abort form leaves a trace in the final schema (CHECK and STRICT rejected).
+- Folding is an optimization to reopen on measurement.
+
 ## Decision 6 — Guard quality
 
 A guard that rejects a legitimate fill teaches users to bypass it. False-positive testing (formatting, collations, NULL handling, numeric edge cases, every storage class a non-STRICT column may hold, per ADR 0042's findings) gets as much budget as the checks themselves, through the differential tests of [ADR 0048 Decision 9](0048-data-flow-model.md#decision-9--testing-against-the-engines).
+
+**Differential cases (decided 2026-12-08, maintainer).**
+
+- SQLite: date default as text; `DEFAULT 1` on BOOLEAN; literal `'0012'`; same-affinity copy; TEXT → NUMERIC copy; NOT NULL copy on an empty table, then on a filled one.
+- PostgreSQL, one per added distinction: timestamp, time and interval precision; `timestamptz` → `timestamp` and `timetz` → `time`; `json` → `jsonb` with duplicate keys; `text` → `uuid`.
 
 ## Decision 7 — Cost preview
 
@@ -85,6 +103,7 @@ The preview is information, not a gate. Its wording names the statement each ite
    - a lock only at the first statement that takes it per table (or the database) at its strongest `blocks`; a lock on a table created earlier in the same file is left out (no other session sees it before commit). The line says the lock is held until commit and lists the later statements that write that table, e.g. 'reads and writes of public.person wait until commit, through statements 5 and 6';
    - no numbers and no estimates.
 3. CLI: `finalize` prints the preview of the up file after its success lines, under a heading naming the file, one line per item starting with `statement N:` (the file's statement number, 1-based). The direct `generate` path prints the same for the up file it writes. `generate` writing a draft prints none. Nothing is printed when there is no item. The preview never fails a command.
+4. Case 1 (decided 2026-12-08, maintainer): a write whose verdict is the case 1 `MayNotFit` of [ADR 0048 Decision 7](0048-data-flow-model.md#decision-7--the-checks-it-enables) item 2 adds its reason line at its statement: "succeeds only if `<t>` is empty" (the reason text of encoding 2d; other row shapes read "succeeds only if no row of `<t>` is written"). Core takes it from the fit check, not from the dialect.
 
 Reason: core reads no SQL, so the dialect, which knows rewrites, scans, locks and triggers from its replay, states them per statement; core only words and orders them. Up only: the preview describes what `apply` runs; rollback is not a planned path.
 

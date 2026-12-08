@@ -119,7 +119,7 @@ Reason: core reads no SQL and its model has no dialect-neutral generated marker.
 | The checks and their findings               | Function semantics it can state; everything else is `Opaque`                     |
 | Normalization and equivalence               | Evaluation order (`SET` reads), default expressions, rowid and identity behavior |
 
-`Dialect.toDataFlow?` is optional, like `editStatements`. Without it every data statement is `Opaque` with `opaque` rows: still sound, since it only makes everything authored and checked. **Sound over precise**: an unmodeled form is `Opaque`, never a guess; an unknown function returns "anything", never its argument's domain.
+`Dialect.toDataFlow?` is optional, like `editStatements`. Without it every data statement is `Opaque` with `opaque` rows: still sound, since it only makes everything authored and checked. **Sound over precise**: an unmodeled form is `Opaque`, never a guess; an unknown function returns "anything", never its argument's domain. Nominal labels follow the same split: the dialect states them, core combines them (decided 2026-12-08, maintainer).
 
 Findings use the existing diagnostics channel (`DiffDiagnostic`), located at the statement, so the CLI and the editor show them without a parallel channel.
 
@@ -294,7 +294,8 @@ Reason:
 1. `SemanticValueDomain`'s `text` variant gains `maxLength?: number`: the most characters (code points) a value may hold, a positive integer. PostgreSQL sets it for `character varying(n)` and `character(n)`; `text` and `varchar` without length have none. SQLite never sets it: SQLite stores any length, so a declared length is not part of a column's valid values. The experimental dialects do not set it.
 2. `libs/core/src/value-domain.ts`, exported by core:
    - `ValueDomain = { null: "never" | "maybe" | "always"; values: "anything" | readonly SemanticValueDomain[] }`: the three-state NULL of ADR 0049 Decision 2 and the possible non-null values.
-   - `ColumnDomain = { nullable: boolean; values: "anything" | SemanticValueDomain }`: a column's valid values, its declared domain when the dialect's semantic type knows a non-null one (an `opaque` kind counts as `anything`), else `anything`; `nullable` is false under `NOT NULL` or a primary key.
+   - `ColumnDomain = { nullable: boolean; values: "anything" | readonly SemanticValueDomain[] }`, like `ValueDomain.values`: a column's valid values, its declared domain when the dialect's semantic type knows a non-null one (an `opaque` kind counts as `anything`), else `anything`; `nullable` is false under `NOT NULL` or a primary key. Common principle (decided 2026-12-08, maintainer): a domain distinguishes everything the engine distinguishes on write. `ColumnDomain` describes what the column keeps intact, not its declared type. SQLite's description was too narrow (false `NeverFits`) and PostgreSQL's too wide (false `Fits`).
+   - Nominal labels (decided 2026-12-08, maintainer): a domain may carry `class?: string`, set by the dialect (for example `class: "sqlite:non-numeric"`). Core compares labels without knowing what they mean. A labelled domain is contained in a domain of the same kind with the same class, or with no class. An unlabelled domain is not contained in a labelled one. Different labels prove nothing about disjointness. The mechanism is generic, not SQLite-specific.
    - `domainOf(value, lookup)`:
      - `Column` → the flow's `holds` for that column, else `{ null: maybe, values: anything }`;
      - `Null` → `{ null: always, values: [] }`;
@@ -306,11 +307,24 @@ Reason:
 
      Core never derives a domain from the JavaScript type of a `SchemaValue` (a PostgreSQL date literal is a string).
 
-   - `fitsInto(value: ValueDomain, column: ColumnDomain)` returns `Fits`, `MayNotFit { reason }` or `NeverFits { reason }`.
-     - NULL: `always` into a non-nullable column never fits; `maybe` into one may not fit.
+   - `fitsInto(value: ValueDomain, column: ColumnDomain)` returns `Fits`, `MayNotFit { reason }` or `NeverFits { reason }`. A value domain is contained when one listed domain of the column contains it; it is disjoint when it is disjoint from every listed domain.
+     - NULL: `always` into a non-nullable column never fits, except in case 1 below; `maybe` into one may not fit.
      - Non-null values fit when each value domain is contained in the column's: same kind, or `integer` into `decimal`; numeric bounds and decimal precision and scale within the column's, integral digits (precision minus scale) included (a bound or precision the column has and the value lacks is not contained); real precision digits not above the column's; text `values` a subset of the column's `values`, text without `values` never contained in a column with `values`; text `maxLength`, or the length of every listed value, not above the column's; `list`, `struct`, `map` and `opaque` values contained only by `anything` or a structurally equal domain.
      - `anything` values may not fit a column that is not `anything`.
-     - Never fits only on proof: no possible value fits, that is NULL is `never` (or the column is not nullable) and every value domain is disjoint from the column's (different kinds other than the numeric family, an `opaque` value proving nothing; text `values` none of which the column accepts or all longer than its `maxLength`; disjoint numeric bounds), or the value is always NULL into a non-nullable column. Anything else that is not contained may not fit.
+     - Never fits only on proof: no possible value fits, that is NULL is `never` (or the column is not nullable) and every value domain is disjoint from the column's (different kinds other than the numeric family, an `opaque` value proving nothing; text `values` none of which the column accepts or all longer than its `maxLength`; disjoint numeric bounds), or the value is always NULL into a non-nullable column in `VALUES` rows (case 1 below). Anything else that is not contained may not fit.
+   - Case 1, NOT NULL without a default through a rebuild (decided 2026-12-08, maintainer): the verdict depends on the shape of the written rows, not on who wrote the statement.
+     - In `INSERT … VALUES`, "always NULL into NOT NULL" stays `NeverFits`.
+     - In `INSERT … SELECT` and `UPDATE`, which can write zero rows, it is `MayNotFit` with the reason "succeeds only if t is empty" (encoding (d)).
+     - The same applies to a hand-written rebuild.
+     - Options B (no check on the omitted default) and C (refusal) are rejected: the NOT NULL violation is loud and rolls the transaction back ([ADR 0047](0047-migrate-answer-and-expand-fill-contract.md), "Contract is itself a guard").
+     - No table-scanning guard for this `MayNotFit`.
+     - Only this always-NULL case is affected; every other `NeverFits` stays a refusal whatever the row shape.
+   - Planner encodings (decided 2026-12-08, planner, DMG-16):
+     - (a) `SemanticValueDomain` (`libs/core/src/semantic.ts`) gains `class?: string` on the `text` variant and on the scalar variant (`binary`, `boolean`, `date`, `json`, `opaque`, `time`, `timestamp`); and `fractionalDigits?: number` on the scalar variant: the most fractional-second digits a value keeps. It is compared like `maxLength`: contained when the column has none, or when the value states it and it is ≤ the column's.
+     - (b) An `opaque` domain with a `class` is a nominal domain. As a column domain it is not `anything`. An `opaque` domain without a `class` still counts as `anything`.
+     - (c) No new `kind`: semantic kinds are keys of the TypeScript generator's `types.byKind` configuration, so a new kind would change codegen for users.
+     - (d) Case 1 reasons: total rows, `'succeeds only if <t> is empty'`, where `<t>` is the insert's single source or the updated table. Other shapes: `'succeeds only if no row of <t> is written'`. The same text becomes a cost preview line ([ADR 0049 Decision 7](0049-fit-guards-and-cost-preview.md#decision-7--cost-preview)).
+     - (e) Altered literals (item 4): `Literal` gains `altered?: { written: string; stored: string }`, set only by the dialect. Core refuses it with code `AlteredLiteral` at the statement, with a message like "Writing '0012' into main.t.n would store 12, not '0012'. Write the value as the column stores it." Classification and `superficiallyEqual` ignore `altered`, as they ignore `domain`.
 3. Flows carry domains, set by the dialect in `toDataFlow`:
    - `Literal.domain?: SemanticValueDomain`: exactly the literal's value in the type the dialect states it in (numbers: their kind with `minimum` = `maximum` = the decimal; text: `values: [the text]`; other kinds: the kind).
    - `Convert.domain?: SemanticValueDomain`: the domain of the conversion's target type. The dialect states `failure` (Decision 3); core adds the input's values for `garbage`, so a value the engine silently altered or left unconverted never counts as fitting. Silent truncation (PostgreSQL trailing spaces into `varchar(n)`, `character(n)`) and rounding (`numeric(p,s)`, `numeric` into `integer`) are `garbage`; SQLite affinity is `garbage`; SQLite `CAST` is `garbage` (`CAST('abc' AS INTEGER)` is 0); a PostgreSQL cast that raises on invalid input is `error`.
@@ -326,6 +340,26 @@ Reason:
    At the assignment, a non-literal value whose type or storage class may differ from the column's is wrapped in an `implicit` `Convert` (SQLite: the column's affinity; PostgreSQL: the assignment cast). Values of `UPDATE … FROM` stay `Opaque`.
 
    PostgreSQL details (decided 2026-12-08, planner, DMG-16-6). Explicit casts that change a value silently are `garbage`. Besides the truncation and rounding of item 3, this covers `timestamp`/`timestamptz` to `date` (the time is dropped) and integer to `boolean` (any non-zero value is true). Rows of `INSERT … VALUES` that differ in a column lower that column to a `Case` whose branch conditions are not lowered (`OpaqueCondition`), as in SQLite. The keyword forms `trim(both … from …)` and `substring(… from … for …)` are not lowered because the PostgreSQL grammar does not parse them. Only the function-call forms are lowered.
+
+SQLite value domains (decided 2026-12-08, maintainer). Non-STRICT SQLite has one domain per affinity. `accepts` = `possibleValues` = what the affinity leaves intact:
+
+- INTEGER, NUMERIC: integer, real, blob, and text SQLite does not read as a number;
+- REAL: real, blob, non-numeric text;
+- TEXT: text, blob;
+- BLOB or no type: anything.
+
+Non-numeric text is marked `class: "sqlite:non-numeric"`. The dialect sets the label on the `possibleValues` of numeric affinities, and on a text literal it evaluated and saw stay text. Literals: if the round trip holds, the value fits. Otherwise (`'0012'`, `' 12 '`, `'1e2'`, `'12.0'` into a numeric affinity) generation refuses it with a message like "SQLite would store 12, not '0012'" (encoding (e)). This applies to assigned literals, omitted-column defaults included. STRICT is unchanged: its declared type is the constraint, and the same round-trip rule applies to literals.
+
+Expected verdicts: `DATETIME DEFAULT '2020-01-01'` Fits; `BOOLEAN DEFAULT 1` and `DECIMAL DEFAULT 0` Fit; a same-affinity copy (DATETIME→DATETIME, INTEGER→INTEGER, TEXT→TEXT) Fits; a TEXT→NUMERIC copy MayNotFit. Implementer choices accepted by the planner (stash bc07c328): `length` and `||`, `substr`, VALUES `Case`, unbounded INTEGER/REAL, rowid NULL = `identity`.
+
+PostgreSQL value domains (decided 2026-12-08, maintainer: option (a), widened; options (b) and (c) rejected). The defect is in `columnTypeDomains` (`libs/postgresql/src/semantic/column-type.ts`). Fixes:
+
+- Precision on time, timestamp and interval: `fractionalDigits` is the modifier, or 6 without one. Finer into coarser is MayNotFit.
+- Time zone: `timestamp with time zone` is `class: "postgresql:timestamptz"`; `timestamp without time zone` is `class: "postgresql:timestamp"`; `time with time zone` is `class: "postgresql:timetz"`; `time without time zone` is `class: "postgresql:time"`; so each pair is distinct both ways.
+- `jsonb` is `{ kind: "json", class: "postgresql:jsonb" }` and `json` stays unlabelled: json → jsonb MayNotFit, jsonb → json Fits.
+- `uuid` is `{ kind: "text", class: "postgresql:uuid", maxLength: 36 }` instead of plain text.
+- `interval` is `{ kind: "opaque", class: "postgresql:interval", fractionalDigits }`.
+- Stated literals of these types carry the same class, and their own number of fractional digits.
 
 5. Core function table for `Call`:
    - `lower`, `upper`, `trim`, `ltrim`, `rtrim`: text, `maxLength` at most the argument's;
