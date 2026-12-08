@@ -1136,6 +1136,45 @@ on the first statement of each document that writes; creating what exists and dr
 write nothing. `TriggersFire` names, per table, the triggers `sideWrites` goes through; past a body
 that does not resolve, the list may be incomplete.
 
+## Fit guard answers (ADR 0049 Decision 2)
+
+`Dialect.fitGuard` (`src/fit-guard.ts`, shared by libSQL and D1) answers each `MayNotFit` write.
+**No reason gets `Guard`**: what SQLite stores as written is already valid in the column, and what it
+alters leaves no trace. So SQLite writes no fit guards and E3's row selection does not arise.
+
+| Column                              | The value may be            | Answer            | Engine                                     |
+| ----------------------------------- | --------------------------- | ----------------- | ------------------------------------------ |
+| `INTEGER`, `NUMERIC`                | text, or any value          | `NoGuardPossible` | `'0012'` is stored as 12, `'1e2'` as 100   |
+| `REAL`                              | text, or any value          | `NoGuardPossible` | `'0012'` is stored as 12.0                 |
+| `REAL`                              | an integer beyond 2^53      | `NoGuardPossible` | rounded                                    |
+| `REAL`                              | an integer within 2^53      | `NoGuardNeeded`   | the same number                            |
+| `TEXT`                              | a number, or any value      | `NoGuardPossible` | stored as its text                         |
+| `STRICT INTEGER`, `INT`             | text, or any value          | `NoGuardPossible` | `'12'` is stored as 12                     |
+| `STRICT REAL`                       | text, integer, or any value | `NoGuardPossible` | converted, rounded beyond 2^53             |
+| `STRICT TEXT`                       | a number, or any value      | `NoGuardPossible` | stored as its text                         |
+| `STRICT INTEGER`                    | real, blob, non-numeric     | `NoGuardNeeded`   | the equal integer, or `cannot store …`     |
+| `STRICT REAL`, `TEXT`               | blob (non-numeric for REAL) | `NoGuardNeeded`   | `cannot store …`                           |
+| `STRICT BLOB`                       | anything but a blob         | `NoGuardNeeded`   | `cannot store …`                           |
+| Rowid                               | text, or any value          | `NoGuardPossible` | as `INTEGER`; the rest as below            |
+| Rowid                               | real, blob, non-numeric     | `NoGuardNeeded`   | the equal integer, or `datatype mismatch`  |
+| Rowid                               | NULL in an `UPDATE`         | `NoGuardNeeded`   | `datatype mismatch`                        |
+| `NOT NULL`                          | NULL                        | `NoGuardNeeded`   | `NOT NULL constraint failed`               |
+| `NOT NULL` under `REPLACE`, default | NULL                        | `NoGuardPossible` | the default is stored                      |
+| `NOT NULL` under `REPLACE`, none    | NULL                        | `NoGuardNeeded`   | `NOT NULL constraint failed`               |
+| `NOT NULL` under `IGNORE`           | NULL                        | `NoGuardPossible` | the row is skipped, or keeps its old value |
+| `BLOB`, untyped, `ANY`, non-null    | anything                    | not asked         | kept                                       |
+
+- `REPLACE` and `IGNORE` are the statement's `INSERT OR` verb, else the constraint's `ON CONFLICT`. The
+  flow passes the verb to the hook as the `sqlite:insert OR` option of `domains.table`.
+- A `CHECK` is not part of a column's domain, so it produces no reason.
+- A rowid SQLite picks (omitted, or an inserted `NULL`) has no target domain and is not checked.
+- `CURRENT_DATE`, `CURRENT_TIME` and `CURRENT_TIMESTAMP` are never NULL, non-numeric text.
+- Core counts the input of a nested `CAST` as a possible result, so only a `CAST` around the whole
+  value silences the refusal.
+
+Tests: `tests/fit-guard-cases.ts`, run by `tests/fit-guard.test.ts` and, on `node:sqlite` and libSQL,
+by `tests/conformance/fit-guard.ts`.
+
 ## Folded fit guard probes (ADR 0049 Decision 5)
 
 Inside a rebuild copy `INSERT OR ROLLBACK INTO "__new_t" … SELECT … FROM t`, with a row that does not

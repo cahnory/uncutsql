@@ -223,7 +223,19 @@ test("an UPDATE carries the declared defaults of its table", () => {
       },
     },
     { column: "n", value: integer(-2) },
-    { column: "e", value: { _tag: "Opaque", reads: [] } },
+    {
+      column: "e",
+      value: {
+        _tag: "Convert",
+        domain: { class: "sqlite:non-numeric", kind: "text" },
+        failure: "error",
+        from: "TEXT",
+        kind: "implicit",
+        mayError: false,
+        to: "TEXT",
+        value: { _tag: "Literal", value: "CURRENT_TIMESTAMP" },
+      },
+    },
   ]);
   const added = flow("ALTER TABLE t ADD COLUMN z DEFAULT 5; UPDATE t SET c = NULL;");
   assert.deepEqual(added.defaults?.at(-1), { column: "z", value: integer(5) });

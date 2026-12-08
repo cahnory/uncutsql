@@ -36,6 +36,7 @@ import type { FromClause, Query, TableSource } from "./codecs/query/types.ts";
 import type { CreateTable } from "./create-table.ts";
 import { resolveDataStatement } from "./data-resolution.ts";
 import type { Catalog } from "./data-resolution.ts";
+import { insertVerbOption } from "./fit-guard.ts";
 import { indexModel } from "./indexes.ts";
 import { trivia } from "./operators/trivia.ts";
 import { generatedReads } from "./phases.ts";
@@ -816,6 +817,19 @@ const resolvedColumns = ({ model }: DeclaredTable) =>
     deriveTableKeys(model).keys.map(({ key }) => key),
   );
 
+/** CURRENT_DATE and its kin: text that no numeric affinity reads as a number, and never NULL. */
+const currentTime = (keyword: string): ValueExpression => ({
+  _tag: "Convert",
+  domain: { class: nonNumericClass, kind: "text" },
+  // Nothing of the input is kept, and no error is possible.
+  failure: "error",
+  from: "TEXT",
+  kind: "implicit",
+  mayError: false,
+  to: "TEXT",
+  value: { _tag: "Literal", value: keyword },
+});
+
 /** A modeled value with what is known of it. */
 interface Lowered {
   /** The storage classes its non-null values may have; `undefined` when unknown. */
@@ -905,6 +919,9 @@ const loweredValue = (
     };
   }
   switch (value._tag) {
+    case "KeywordLiteral": {
+      return value.value.startsWith("CURRENT_") ? textResult(currentTime(value.value)) : undefined;
+    }
     case "ColumnReference": {
       const column = boundColumn(value, scope);
       if (!column) {
@@ -1114,6 +1131,7 @@ const flowDomains = (
       },
     ];
   }),
+  table: target.model,
   targets: resolvedColumns(target).map(({ identity, readNullable, type }) => ({
     accepts: {
       // An insert of NULL into the rowid takes the next one.
@@ -1127,6 +1145,29 @@ const flowDomains = (
     },
     column: identity.key,
   })),
+});
+
+/**
+ * The domains of an insert: a rowid SQLite picks is always valid, so it is not checked, and the
+ * table states the statement's `OR` verb for the fit guard hook.
+ */
+const insertDomains = (
+  domains: NonNullable<DataFlow["domains"]>,
+  assignments: DataFlow["assignments"],
+  verb: Insert["or"],
+): NonNullable<DataFlow["domains"]> => ({
+  ...domains,
+  ...(verb
+    ? {
+        table: {
+          ...domains.table!,
+          options: { ...domains.table!.options, [insertVerbOption]: verb },
+        },
+      }
+    : {}),
+  targets: domains.targets.filter(
+    ({ column }) => !assignments.some((item) => item.column === column && item.value === identity),
+  ),
 });
 
 /** Every node of a syntax tree. */
@@ -1752,18 +1793,27 @@ const ordinaryFlow = (statement: DataStatement, at: StatementStructure): Flow =>
       // Conflicting rows are skipped, replaced or updated instead.
       const conflicts =
         statement.upsert !== undefined || statement.or === "IGNORE" || statement.or === "REPLACE";
+      const assignments = insertAssignments(
+        statement,
+        own,
+        access.write!.columns,
+        reads,
+        every,
+        modeled && insertedValue(statement.query, at, reads),
+      );
       return {
         ...base,
         _tag: "DataFlow",
-        assignments: insertAssignments(
-          statement,
-          own,
-          access.write!.columns,
-          reads,
-          every,
-          modeled && insertedValue(statement.query, at, reads),
-        ),
-        ...domains("insert"),
+        assignments,
+        ...(own
+          ? {
+              domains: insertDomains(
+                flowDomains(own, "insert", every, at),
+                assignments,
+                statement.or,
+              ),
+            }
+          : {}),
         rows: shaped(conflicts ? { ...rows, shape: { _tag: "Opaque" } } : rows),
         target: target!,
         write: "insert",
