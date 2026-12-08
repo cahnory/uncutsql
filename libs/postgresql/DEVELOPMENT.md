@@ -1857,6 +1857,29 @@ without spaces, quoted only where needed.
 | Drop of a temporary column a policy names                            | `2BP01`; the transaction rolls back      |
 | Column grant                                                         | stays on the old column, dropped with it |
 
+## Folded fit guard probes (ADR 0049 Decision 5)
+
+`tests/native/folded-guard.ts`, PostgreSQL 18.7; the allowlist check is
+`libs/postgresql-driver/tests/folded-guard.test.ts`. A `text` column becomes `integer` through
+`ALTER COLUMN … TYPE … USING` and through `ADD COLUMN … GENERATED ALWAYS AS (…) STORED`, with the same
+results.
+
+| Candidate                                                 | With a row that does not fit                                      | Names the column     | With every row fitting | Static replay |
+| --------------------------------------------------------- | ----------------------------------------------------------------- | -------------------- | ---------------------- | ------------- |
+| `ELSE (v::text \|\| 'x')::integer`                        | `22P02` `invalid input syntax for type integer: "12abcx"`         | no (shows the value) | applies                | accepts       |
+| `ELSE (v::text \|\| ' does not fit public.t.v')::integer` | `22P02`, the concatenated text                                    | yes, in that text    | applies                | accepts       |
+| `ELSE 'x'::integer`, `('x'::text)::integer`, `1 / 0`      | `22P02`, `22P02`, `22012`                                         | no                   | fails, empty table too | not probed    |
+| `CHECK … NOT VALID`, `VALIDATE`, then the conversion      | `23514` `check constraint "<name>" of relation "t" is violated …` | yes, in the name     | applies                | refuses       |
+
+- Every error aborts the transaction (`25P02` until `ROLLBACK`), which restores rows and structure.
+  No candidate leaves anything in the final schema; the `CHECK` is dropped before the conversion.
+- The driver's script allowlist accepts the non-constant and `CHECK` scripts.
+- A `NULL` value raises nothing: `NULL || 'x'` is `NULL`, which is written, and a `CHECK` passes.
+- A generation expression must be immutable: `timestamptz::text` is refused (`42P17`).
+- `VALIDATE` is a scan of its own, besides the conversion's.
+- Static replay refuses the `CHECK` form: the parser reads neither `NOT VALID` nor
+  `VALIDATE CONSTRAINT`.
+
 ## Expand, fill and contract layout (ADR 0047)
 
 A migration with `DatabaseMigration.migrations` (a table, column or enum label removal answered `migrate`) or a

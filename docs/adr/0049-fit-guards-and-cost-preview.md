@@ -48,6 +48,11 @@ Value domains extend `SemanticValueDomain` with text length bounds and a three-s
 
 A separate guard after a write is one more full scan. Where the write is a generated copy, the fit predicate may be folded into the copy, so it costs no extra scan, **only as an abort, never as a `WHERE` filter**: a filter silently drops the rows that do not fit, which is the row loss the guard exists to prevent. SQLite has no `RAISE` outside triggers; the abort form (a constraint on the new table that `INSERT OR ROLLBACK` turns into an abort is a candidate) is settled with native probes in the fit milestone. The cost preview counts guards either way.
 
+**Probes (2026-12-08, DMG-16-1).** Tables: [SQLite](../../libs/sqlite/DEVELOPMENT.md#folded-fit-guard-probes-adr-0049-decision-5), [PostgreSQL](../../libs/postgresql/DEVELOPMENT.md#folded-fit-guard-probes-adr-0049-decision-5).
+
+- SQLite and libSQL: an erroring `ELSE` expression, a `CHECK` on the new table, a temporary trigger with `RAISE` and a `STRICT` target all abort, are lazy, and pass the driver and static replay. `INSERT OR ROLLBACK` itself ends the transaction only for the `CHECK` (and `RAISE(ROLLBACK)` does); otherwise the driver's `ROLLBACK` does. `abs` overflow and `json('x')` cannot name the column. The `CHECK` and `STRICT` stay in the final table.
+- PostgreSQL: a non-constant erroring `ELSE` aborts, is lazy, passes the driver and static replay, and raises nothing for a `NULL` value. A constant erroring `ELSE` fails even with every row fitting. `CHECK … NOT VALID` then `VALIDATE` aborts and costs its own scan; the driver accepts it, static replay does not.
+
 ## Decision 6 — Guard quality
 
 A guard that rejects a legitimate fill teaches users to bypass it. False-positive testing (formatting, collations, NULL handling, numeric edge cases, every storage class a non-STRICT column may hold, per ADR 0042's findings) gets as much budget as the checks themselves, through the differential tests of [ADR 0048 Decision 9](0048-data-flow-model.md#decision-9--testing-against-the-engines).

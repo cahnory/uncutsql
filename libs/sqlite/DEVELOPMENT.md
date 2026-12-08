@@ -1088,6 +1088,30 @@ always a hidden alias of the old table, so the pair lowers to `identity` (new `I
 target) or to no assignment (hidden target), and stays in `reads`. An old key copied by name is an
 ordinary column copy; any other use of a rowid is an ordinary flow.
 
+## Folded fit guard probes (ADR 0049 Decision 5)
+
+Inside a rebuild copy `INSERT OR ROLLBACK INTO "__new_t" … SELECT … FROM t`, with a row that does not
+fit an `INTEGER` column. Same results on `node:sqlite` (SQLite 3.54.1) and libSQL (3.45.1):
+`tests/conformance/folded-guard.ts`, run by both drivers.
+
+| Candidate                                         | `OR ROLLBACK` ends the transaction | Error text                                            | Names the column      | Left in the final schema |
+| ------------------------------------------------- | ---------------------------------- | ----------------------------------------------------- | --------------------- | ------------------------ |
+| `ELSE abs(-9223372036854775807 - 1)`              | no                                 | `integer overflow`                                    | no                    | nothing                  |
+| `ELSE json('x')`                                  | no                                 | `malformed JSON`                                      | no                    | nothing                  |
+| `ELSE json_extract('{}', 'main.t.v')`             | no                                 | `bad JSON path: 'main.t.v'`                           | yes, as the path text | nothing                  |
+| Named `CHECK` on the new table                    | yes                                | `CHECK constraint failed: <name>`                     | yes, in the name      | the `CHECK`              |
+| Temporary `BEFORE INSERT` trigger, `RAISE(ABORT)` | no                                 | the `RAISE` message                                   | yes, in the message   | nothing once dropped     |
+| The same with `RAISE(ROLLBACK)`                   | yes                                | the `RAISE` message                                   | yes, in the message   | nothing once dropped     |
+| `STRICT` new table (storage class only)           | no                                 | `cannot store TEXT value in INTEGER column __new_t.v` | yes, with `__new_t`   | `STRICT`                 |
+
+- Every candidate aborts and leaves rows and schema unchanged. Where the transaction stays open, the
+  driver's `ROLLBACK` undoes it.
+- Every candidate raises nothing when all rows fit, the constant `ELSE` expressions included.
+- The `node:sqlite` authorizer, the libSQL script runner and static replay accept every script.
+- The `CHECK`, the trigger and `STRICT` see the value after the column converted it: `'12'` passes as `12`.
+- A predicate that is `NULL` takes the `ELSE` branch, passes a `CHECK` and does not fire a
+  `WHEN NOT …` trigger.
+
 ## Roadmap
 
 - [x] Dialect-neutral column facts and key resolution from structural schemas. See the [code generation milestones](../../docs/roadmaps/codegen.md).

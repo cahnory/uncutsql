@@ -5,6 +5,8 @@ import { globSync, readFileSync } from "node:fs";
 import { scriptPairs } from "@uncutsql/conformance";
 import type { SchemaFixture, ScriptPair } from "@uncutsql/conformance";
 
+export { conversions, validated } from "../native/folded-guard-scripts.ts";
+
 const valid = new URL("../fixtures/schema/valid/", import.meta.url);
 
 /**
