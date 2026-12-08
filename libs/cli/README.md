@@ -520,7 +520,7 @@ In SQLite, D1, libSQL and PostgreSQL, neither is a fill: an `UPDATE` of a column
 requires, alone or with `AND`, that the column `IS NULL` or equals its constant default. The default
 test asks anyway on a column with a collation that may equate different values and, in PostgreSQL,
 unless the value is written as the column type prints it (`1.50` for `numeric(6, 2)`); arrays,
-`jsonb`, time zone types, intervals and extension types always ask.
+`jsonb`, time zone types, intervals and extension types always ask. Such an `UPDATE` of a column that the schema change keeps is still asked about as a change of that column's content (first item of the list below).
 
 It also asks about:
 

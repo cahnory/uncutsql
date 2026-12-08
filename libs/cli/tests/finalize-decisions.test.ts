@@ -31,7 +31,7 @@ const withB = `${base}\nCREATE TABLE b (id integer NOT NULL);`;
 const withC = "CREATE TABLE a (id integer NOT NULL PRIMARY KEY, label text, c integer);";
 const decisionsPrefix = "-- uncutsql-decisions: ";
 
-const project = (name: keyof typeof dialects) => {
+const project = (name: keyof typeof dialects, parent = base) => {
   const cwd = mkdtempSync(join(tmpdir(), `uncutsql-finalize-decisions-${name}-`));
   const path = (...file: string[]) => join(cwd, "migrations", ...file);
   const cmd = (input: string | undefined, ...args: string[]) =>
@@ -45,7 +45,7 @@ const project = (name: keyof typeof dialects) => {
     join(cwd, "uncutsql.config.json"),
     JSON.stringify({ dialect: dialects[name], schema: "schema.sql" }),
   );
-  writeFileSync(join(cwd, "schema.sql"), base);
+  writeFileSync(join(cwd, "schema.sql"), parent);
   ok("generate");
   const insert = (file: string, statements: readonly string[]) => {
     const sql = readFileSync(path(file), "utf8");
@@ -242,6 +242,54 @@ for (const name of ["sqlite", "postgresql"] as const) {
       question!.question,
       new RegExp(`statement ${number} of draft\\.up\\.sql .*overwrites \`[\\w.]*a\\.c\``),
     );
+  });
+
+  // ADR 0048 Decision 7: an IS NULL or default fill of a created column asks nothing.
+  test(`${name}: an IS NULL fill of a created column asks nothing after an earlier fill`, () => {
+    using p = project(name, "CREATE TABLE a (id integer NOT NULL PRIMARY KEY);");
+    p.draft("CREATE TABLE a (id integer NOT NULL PRIMARY KEY, label text);", [
+      "UPDATE a SET label = 'first' WHERE id = 1;",
+      "UPDATE a SET label = 'other' WHERE label IS NULL;",
+    ]);
+    const result = p.ok("finalize", "--write-decisions");
+    assert.match(result.stdout, /0 question\(s\)/);
+  });
+
+  // ADR 0048 Decision 7: an IS NULL or default update of a kept column still asks the correspondence risk.
+  const keptFill = [
+    ["IS NULL", "label text", "label IS NULL"],
+    ["the constant default", "label text DEFAULT 'none'", "label = 'none'"],
+  ] as const;
+  for (const [guard, column, condition] of keptFill) {
+    test(`${name}: an update guarded by ${guard} of a kept column asks only the correspondence risk`, () => {
+      const parent = `CREATE TABLE a (id integer NOT NULL PRIMARY KEY, ${column});`;
+      using p = project(name, parent);
+      p.draft(`${parent}\nCREATE TABLE b (id integer NOT NULL);`, [
+        `UPDATE a SET label = 'x' WHERE ${condition};`,
+      ]);
+      p.ok("finalize", "--write-decisions");
+      const questions = p.entries().map((item) => item.question);
+      assert.equal(questions.length, 1);
+      assert.match(questions[0]!, /which the schema change keeps as/);
+      assert.doesNotMatch(questions[0]!, /overwrites/);
+    });
+  }
+
+  test(`${name}: UPDATE FROM asks about multiplicity unless keyed on the source`, () => {
+    const source =
+      "CREATE TABLE s (id integer NOT NULL PRIMARY KEY, a_id integer NOT NULL, label integer);";
+    using p = project(name, `${base}\n${source}`);
+    // The filled column is new, so no overwrite question hides the multiplicity one.
+    const fill = (key: string) =>
+      p.draft(`${withC}\n${source}`, [`UPDATE a SET c = s.label FROM s WHERE s.${key} = a.id;`]);
+    fill("a_id");
+    assert.match(p.ok("finalize", "--write-decisions").stdout, /1 question\(s\)/);
+    assert.match(
+      p.entries()[0]!.question,
+      /may update a row of `[\w.]*a` from more than one row of `[\w.]*s`, keeping an arbitrary one/,
+    );
+    fill("id");
+    assert.match(p.ok("finalize", "--write-decisions").stdout, /0 question\(s\)/);
   });
 
   test(`${name}: each decision file refuses the other kind`, () => {
