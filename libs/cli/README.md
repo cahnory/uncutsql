@@ -413,7 +413,8 @@ one, generated ones included, and `generate --draft` needs a schema change.
 
 Answer `migrate` when the data must move rather than go: a removed table or column, a column
 retyped (either type-change question), or a removed enum value. `generate` then writes the draft
-pair, as with `--draft`, and prints one line per subject, such as `users.full_name (removed, migrate)`,
+pair, as with `--draft`, and prints one line per subject, such as `main.users.full_name (removed, migrate)`
+(`public.users.full_name` in PostgreSQL),
 then the `finalize` hint. The up file has three parts, in one transaction:
 
 1. **Expand** adds what the new schema needs: tables, types, sequences and columns. A new column is
@@ -430,9 +431,13 @@ the old column under its temporary name:
 
 ```sql
 -- Fill: write the data step here.
--- people.age still holds the old values.
+-- main.people.__uncutsql_old_age still holds the old values.
 UPDATE people SET age = CAST(replace(__uncutsql_old_age, ' years', '') AS INTEGER);
 ```
+
+Subjects are qualified with their schema: PostgreSQL writes `public.` where SQLite writes `main.`.
+A removed table is written `table main.<name>`. An object renamed away is named by its temporary
+name, `__uncutsql_old_<name>`.
 
 **Temporary names.** When the new schema reuses the name of a migrated table, column or enum type,
 expand renames the old object to `__uncutsql_old_<name>`, and the fill reads it. A removed column

@@ -271,6 +271,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 - [x] `libs/cli/README.md`: the `migrate` answer, the expand / fill / contract draft, temporary names, column reuse as an authored plan, the presence-check limitation and the absence of fit checks on authored writes. Done (DMG-12-1).
 - [x] Changesets: `core-migrate-answer`, `sqlite-expand-fill-contract` added; `cli-drafts-finalize`, `postgresql-expand-fill-contract`, `experimental-data-statements` extended. Done (DMG-12-1).
+- [x] README examples: qualified subject names in the migrate output and fill comments. Done (DMG-12-2).
 
 **Acceptance:** `pnpm verify` passes and the changesets are in the branch.
 
