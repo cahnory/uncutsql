@@ -1080,6 +1080,10 @@ export const statesValue = (type: DataType, value: Expression, schema: DatabaseS
   return fraction.length === scale && unscaled < 10n ** BigInt(precision);
 };
 
+/** Whether a bounded text type refuses `value`: it is too long beyond its trailing spaces. */
+export const exceedsLength = (type: DataType, value: string): boolean =>
+  textLike(type) && textLength(trimSpaces(value)) > lengthOf(type);
+
 /**
  * Whether `=` between a key of type `key` and a value of type `other` keeps different key values
  * different: no conversion of the key to a float or to another temporal type, and no blank

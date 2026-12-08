@@ -378,10 +378,12 @@ uncutsql finalize            # checks them and publishes the next numbered migra
 
 Three limits apply to data migrations today:
 
-- **Your writes are not checked to fit their columns.** Only the engine's own enforcement applies,
-  such as PostgreSQL column types or SQLite `STRICT` tables. A SQLite table without `STRICT` stores
-  a value of the wrong type without an error. No guard protects the values of a fill beyond the
-  target column's own enforcement, and a migrated type change has no conversion guard.
+- **Your writes are not checked to fit their columns.** The one exception: on PostgreSQL,
+  `finalize` refuses a value that can never fit, such as an over-long string. Otherwise only the
+  engine's own enforcement applies, such as PostgreSQL column types or SQLite `STRICT` tables. A
+  SQLite table without `STRICT` stores a value of the wrong type without an error. No guard protects
+  the values of a fill beyond the target column's own enforcement, and a migrated type change has no
+  conversion guard.
 - **The carried check is a presence check.** `finalize` proves that the old column is read into a
   surviving column. It does not prove that the values are right or that nothing is lost.
 - **Rebase and stale drafts stop on shared tables.** See [Stale drafts](#stale-drafts).

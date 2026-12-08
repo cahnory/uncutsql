@@ -1779,7 +1779,37 @@ without spaces, quoted only where needed.
   `FROM`, `DELETE` and `INSERT … SELECT` from one table lowers to `IsNull`, `Compare`, `And`, `Or`
   and `Not`; any other predicate is an `OpaqueCondition`. So is a comparison of a column whose
   collation is not `C`, `POSIX` or `default`, which may be nondeterministic.
-- Values of an `UPDATE` without `FROM`: a column of the same displayed type, `NULL`, or a literal.
+- Values (ADR 0048 Decision 7) are lowered for `UPDATE` without `FROM`, `INSERT … VALUES`,
+  `INSERT … SELECT` from one table and column defaults: columns, `NULL`, literals, casts, `CASE` and
+  the functions below; anything else is `Opaque`. Several `VALUES` rows with different values are a
+  `Case` on unknown conditions.
+- Casts: `CAST` and `::` are explicit `Convert`s. An assigned non-constant of another type is an
+  implicit one when an assignment cast exists (`assignable`, `src/migration/casts.ts`), else `Opaque`
+  (text into an enum). The failure is `garbage` when `silentlyAlters` says the conversion may
+  truncate, round or drop a part (also `timestamp` into `date`, an integer into `boolean`), else
+  `error`.
+- Domains: a `Literal` states exactly its value and a `Convert` its target type's domain
+  (`resolveColumnType`; `varchar(n)` and `character(n)` have `maxLength`). A string longer than its
+  column beyond trailing spaces stays that text, which never fits. Writing flows with a target carry
+  `domains`, unless a `BEFORE` row trigger fires on the write.
+- Functions, as core's function table names them:
+
+  | PostgreSQL                             | Core               | Operands        |
+  | -------------------------------------- | ------------------ | --------------- |
+  | `lower`, `upper`                       | the same           | text            |
+  | `btrim`, `ltrim`, `rtrim`              | `trim`, the same   | text            |
+  | `substr`, `"substring"(s, start[, n])` | `substr`           | text, `integer` |
+  | `length`, `char_length`                | `length`           | text            |
+  | `\|\|`                                 | `concat`           | text            |
+  | `CASE`, `COALESCE`, `NULLIF`           | `Case`, the others | one base type   |
+
+  Constants of `CASE`, `COALESCE` and `NULLIF` take the base type, and a length or precision stays
+  only when every result has it. The key-word syntax of `trim(…)` and `substring(…)` does not parse.
+
+- Two signature wrappers add what core's table cannot know, as implicit `Convert`s that cannot fail:
+  the argument of `lower` and `upper` is converted to unbounded `text`, since full case mapping can
+  lengthen a value ([probes](#collations-adr-0048-d5)); the result of `length` and `char_length` is
+  converted to `integer`, which gives it that domain.
 - A literal is stated only when the column type prints it back as written (`statesValue`,
   `src/migration/type-change.ts`): integers, floats and `numeric` (at its scale) as plain decimals,
   `boolean`, text types (`character` at its full length), enum labels, `json`, and `date`, `time`
@@ -1808,6 +1838,19 @@ without spaces, quoted only where needed.
 - `LOCK TABLE <table> IN ACCESS EXCLUSIVE MODE` written as `lockTableSql` writes it (a qualified
   name, the form before a guard) is a `StructureFlow` with no step; any other lock is a `write:
   none` data flow.
+
+## Collations (ADR 0048 D5)
+
+`tests/native/collations.ts`, PostgreSQL 18.7.
+
+| Probe                                                                    | Result                      |
+| ------------------------------------------------------------------------ | --------------------------- |
+| `'a' = 'A'`, precomposed `é` = decomposed, under `default`, `C`, `POSIX` | false, false                |
+| The same under a nondeterministic ICU collation (`und-u-ks-level2`)      | true, true                  |
+| The same under the default of a database with that ICU locale            | false, false: deterministic |
+| `varchar(3)`, 3 then 4 multibyte characters, under each collation        | accepted, `22001`           |
+| `upper('ß')`, `lower('İ')` under `und-x-icu`                             | 2 characters each           |
+| `upper('ß')` under `C`                                                   | 1 character                 |
 
 ## Expand and contract probes (ADR 0047 Decision 2)
 

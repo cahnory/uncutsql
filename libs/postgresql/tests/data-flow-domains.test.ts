@@ -1,0 +1,229 @@
+// ADR 0048 Decision 7, "Value domains and fit outcomes": lowered values, their domains and what
+// core concludes from them.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { Effect } from "effect";
+
+import { domainOf, fitsInto } from "@uncutsql/core";
+import type { DataFlow, ValueExpression } from "@uncutsql/core";
+
+import { dialect } from "../src/index.ts";
+
+const structure = `CREATE TYPE e AS ENUM ('on', 'off');
+  CREATE TABLE t (
+    id integer PRIMARY KEY, name text, long varchar(255), short varchar(50), code character(2),
+    n integer, big bigint, m numeric, price numeric(6, 2), r real, s e, flag boolean,
+    seen timestamp, day date, must text NOT NULL DEFAULT 'x');
+`;
+
+const flow = (sql: string) =>
+  Effect.runSync(
+    Effect.flatMap(dialect.parse(`${structure}${sql};`), (ast) => dialect.toDataFlow!(ast)),
+  ).at(-1) as DataFlow;
+
+const valueOf = (expression: string, into: string) =>
+  flow(`UPDATE t SET ${into} = ${expression}`).assignments[0]!.value;
+
+/** What core concludes about one assigned column of a statement. */
+const verdict = (statement: DataFlow, column: string) => {
+  const { domains } = statement;
+  assert.ok(domains);
+  const { value } = statement.assignments.find((item) => item.column === column)!;
+  const { accepts } = domains.targets.find((item) => item.column === column)!;
+  return fitsInto(
+    domainOf(
+      value,
+      (read) =>
+        domains.reads.find(
+          (item) =>
+            item.column.column === read.column && item.column.table.name === read.table.name,
+        )?.holds,
+    ),
+    accepts,
+  )._tag;
+};
+const fit = (expression: string, into: string) =>
+  verdict(flow(`UPDATE t SET ${into} = ${expression}`), into);
+
+const conversion = (value: ValueExpression) => {
+  assert.equal(value._tag, "Convert");
+  const { failure, from, kind, to } = value as Extract<ValueExpression, { _tag: "Convert" }>;
+  return [kind, failure, from, to];
+};
+
+test("a longer or unbounded text may not fit a bounded column; a longer literal never does", () => {
+  assert.deepEqual(conversion(valueOf("long", "short")), [
+    "implicit",
+    "garbage",
+    "character varying(255)",
+    "character varying(50)",
+  ]);
+  assert.equal(fit("long", "short"), "MayNotFit");
+  assert.equal(fit("name", "short"), "MayNotFit");
+  assert.equal(fit("short", "long"), "Fits");
+  assert.equal(fit(`'${"a".repeat(60)}'`, "short"), "NeverFits");
+  assert.equal(fit(`'${"é".repeat(50)}'`, "short"), "Fits");
+  // PostgreSQL truncates trailing spaces on assignment, so excess spaces prove nothing.
+  assert.equal(fit(`'a${" ".repeat(60)}'`, "short"), "MayNotFit");
+});
+
+test("a rounding assignment may not fit; a raising one fits", () => {
+  assert.deepEqual(conversion(valueOf("m", "n")), ["implicit", "garbage", "numeric", "integer"]);
+  assert.equal(fit("m", "n"), "MayNotFit");
+  assert.equal(fit("m", "price"), "MayNotFit");
+  assert.equal(fit("big", "r"), "MayNotFit");
+  assert.deepEqual(conversion(valueOf("big", "n")), ["implicit", "error", "bigint", "integer"]);
+  assert.equal(fit("big", "n"), "Fits");
+  assert.equal(fit("n", "price"), "Fits");
+  assert.deepEqual(conversion(valueOf("seen", "day")), [
+    "implicit",
+    "garbage",
+    "timestamp without time zone",
+    "date",
+  ]);
+  assert.equal(fit("seen", "day"), "MayNotFit");
+});
+
+test("number and enum literals fit; a text column into an enum column may not", () => {
+  assert.equal(fit("3", "n"), "Fits");
+  assert.equal(fit("-3.50", "price"), "Fits");
+  assert.equal(fit("'off'", "s"), "Fits");
+  // There is no assignment cast from text to an enum.
+  assert.equal(valueOf("name", "s")._tag, "Opaque");
+  assert.equal(fit("name", "s"), "MayNotFit");
+  assert.deepEqual(conversion(valueOf("name::e", "s")), ["explicit", "error", "text", "public.e"]);
+  assert.equal(fit("name::e", "s"), "Fits");
+});
+
+test("explicit casts raise or alter silently", () => {
+  const cast = (expression: string, into: string) => conversion(valueOf(expression, into));
+  assert.deepEqual(cast("CAST(name AS integer)", "n"), ["explicit", "error", "text", "integer"]);
+  for (const [expression, into] of [
+    ["long::varchar(50)", "short"],
+    ["CAST(name AS character(2))", "code"],
+    ["m::numeric(6, 2)", "price"],
+    ["m::integer", "n"],
+    ["r::bigint", "big"],
+  ] as const) {
+    assert.equal(cast(expression, into)[1], "garbage", expression);
+  }
+  assert.equal(fit("name::varchar(50)", "short"), "MayNotFit");
+  assert.deepEqual(valueOf("NULL::integer", "n"), { _tag: "Null" });
+  assert.equal(valueOf("(n + 1)::text", "name")._tag, "Opaque");
+});
+
+test("CASE and the core functions are lowered, anything else is Opaque", () => {
+  const functionOf = (expression: string, into = "name") => {
+    const value = valueOf(expression, into);
+    return value._tag === "Call" ? value.function : value._tag;
+  };
+  for (const [expression, name] of [
+    ["lower(name)", "lower"],
+    ["upper(name)", "upper"],
+    ["btrim(name, ' ')", "trim"],
+    ["ltrim(name)", "ltrim"],
+    ["rtrim(name)", "rtrim"],
+    ["substr(name, 2)", "substr"],
+    [`"substring"(name, 1, 3)`, "substr"],
+    ["coalesce(name, 'x')", "coalesce"],
+    ["nullif(name, '')", "nullif"],
+    ["name || '-' || long::text", "concat"],
+    ["concat(name, 'x')", "Opaque"],
+    ["name || n", "Opaque"],
+    ["greatest(name, 'x')", "Opaque"],
+    ["md5(name)", "Opaque"],
+  ] as const) {
+    assert.equal(functionOf(expression), name, expression);
+  }
+  assert.equal(fit("length(name)", "big"), "Fits");
+  assert.equal(fit("substr(name, 1, 50)", "short"), "Fits");
+  assert.equal(fit("coalesce(short, '')", "short"), "Fits");
+  assert.equal(fit("nullif(name, '')", "must"), "MayNotFit");
+
+  const value = valueOf("CASE WHEN n IS NULL THEN 'a' WHEN md5(name) = 'x' THEN 'b' END", "name");
+  assert.equal(value._tag, "Case");
+  const found = value as Extract<ValueExpression, { _tag: "Case" }>;
+  assert.deepEqual(
+    found.branches.map(({ when }) => when._tag),
+    ["IsNull", "OpaqueCondition"],
+  );
+  assert.deepEqual(found.else, { _tag: "Null" });
+});
+
+test("PostgreSQL's signatures bound length and unbound lower and upper", () => {
+  for (const name of ["length", "char_length"]) {
+    const value = valueOf(`${name}(name)`, "n");
+    assert.deepEqual(conversion(value), ["implicit", "error", "integer", "integer"]);
+    const { mayError, value: inner } = value as Extract<ValueExpression, { _tag: "Convert" }>;
+    assert.equal(mayError, false);
+    assert.equal(inner._tag === "Call" && inner.function, "length");
+    assert.equal(fit(`${name}(name)`, "n"), "Fits");
+  }
+
+  const argument = (expression: string) => {
+    const value = valueOf(expression, "name");
+    assert.equal(value._tag, "Call");
+    return (value as Extract<ValueExpression, { _tag: "Call" }>).args[0]!;
+  };
+  for (const name of ["lower", "upper"]) {
+    const widened = argument(`${name}(short)`);
+    assert.deepEqual(conversion(widened), ["implicit", "error", "character varying(50)", "text"]);
+    assert.equal((widened as Extract<ValueExpression, { _tag: "Convert" }>).mayError, false);
+    assert.equal(fit(`${name}(short)`, "short"), "MayNotFit");
+    assert.equal(fit(`${name}('a')`, "short"), "MayNotFit");
+  }
+  for (const name of ["btrim", "ltrim", "rtrim"]) {
+    assert.equal(argument(`${name}(short)`)._tag, "Column", name);
+    assert.equal(fit(`${name}(short)`, "short"), "Fits", name);
+  }
+  assert.equal(argument("substr(short, 1)")._tag, "Column");
+
+  // "ß" upper-cases to "SS".
+  const narrow = flow("CREATE TABLE u (name varchar(3)); UPDATE u SET name = upper(name)");
+  assert.equal(verdict(narrow, "name"), "MayNotFit");
+});
+
+test("inserted rows, selected columns and defaults are lowered", () => {
+  const values = flow("INSERT INTO t (id, short) VALUES (1, 'a'), (2, 'b')");
+  assert.equal(verdict(values, "id"), "Fits");
+  assert.equal(verdict(values, "short"), "Fits");
+  assert.equal(verdict(values, "must"), "Fits");
+  const long = "a".repeat(60);
+  assert.equal(
+    verdict(flow(`INSERT INTO t (id, short) VALUES (1, 'a'), (2, '${long}')`), "short"),
+    "MayNotFit",
+  );
+  assert.equal(verdict(flow("INSERT INTO t (name) VALUES ('a')"), "id"), "NeverFits");
+
+  const selected = flow("INSERT INTO t (id, short, n) SELECT id, long, length(name) FROM t");
+  assert.equal(verdict(selected, "id"), "Fits");
+  assert.equal(verdict(selected, "short"), "MayNotFit");
+});
+
+test("domains state what columns hold and accept", () => {
+  assert.deepEqual(flow("UPDATE t SET must = short").domains, {
+    reads: [
+      {
+        column: { column: "short", table: { name: "t", schema: "public" } },
+        holds: { null: "maybe", values: [{ kind: "text", maxLength: 50 }] },
+      },
+    ],
+    targets: [{ accepts: { nullable: false, values: { kind: "text" } }, column: "must" }],
+  });
+  assert.deepEqual(flow("DELETE FROM t").domains, { reads: [], targets: [] });
+});
+
+test("a BEFORE row trigger on the write leaves the domains out", () => {
+  const trigger = (timing: string, level: string) =>
+    `CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END';
+     CREATE TRIGGER g ${timing} UPDATE OF name ON t FOR EACH ${level} EXECUTE FUNCTION f();\n`;
+  assert.equal(flow(`${trigger("BEFORE", "ROW")}UPDATE t SET name = 'a'`).domains, undefined);
+  for (const sql of [
+    `${trigger("BEFORE", "ROW")}UPDATE t SET short = 'a'`,
+    `${trigger("AFTER", "ROW")}UPDATE t SET name = 'a'`,
+    `${trigger("BEFORE", "STATEMENT")}UPDATE t SET name = 'a'`,
+  ]) {
+    assert.ok(flow(sql).domains, sql);
+  }
+});

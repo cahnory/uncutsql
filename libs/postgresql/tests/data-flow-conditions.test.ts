@@ -167,9 +167,15 @@ test("UPDATE, DELETE and INSERT … SELECT from one table lower their WHERE", ()
   assert.equal(shapeOf("DELETE FROM t USING u WHERE u.id = t.id")._tag, "MayMultiply");
 });
 
-test("same-typed columns, NULL and stated literals are the only modeled values", () => {
+test("same-typed columns, NULL and stated literals are values; the rest stays unmodeled", () => {
   const values = (assignments: string) =>
-    flow(`UPDATE t SET ${assignments}`).assignments.map((item) => item.value);
+    flow(`UPDATE t SET ${assignments}`).assignments.map((item) => {
+      if (item.value._tag !== "Literal") {
+        return item.value;
+      }
+      const { domain: _, ...value } = item.value;
+      return value;
+    });
   assert.deepEqual(values("c = d, d = NULL, n = 3, s = 'off', at = at"), [
     column("d"),
     { _tag: "Null" },
@@ -181,8 +187,8 @@ test("same-typed columns, NULL and stated literals are the only modeled values",
     _tag: "Opaque",
     reads: names.map((name) => ref(name)),
   });
-  assert.deepEqual(values("c = v, n = 'x', d = lower(c), m = 1, v = DEFAULT, f = n + 1"), [
-    unmodeled("v"),
+  assert.deepEqual(values("c = md5(d), n = 'x', d = initcap(c), m = 1, v = DEFAULT, f = n + 1"), [
+    unmodeled("d"),
     unmodeled(),
     unmodeled("c"),
     unmodeled(),
@@ -195,10 +201,14 @@ test("same-typed columns, NULL and stated literals are the only modeled values",
 });
 
 test("an update carries the column defaults", () => {
-  assert.deepEqual(flow("UPDATE t SET c = 'a'").defaults, [
-    { column: "d", value: literal("x") },
-    { column: "n", value: literal(-2) },
-    { column: "stamp", value: { _tag: "Opaque", reads: [] } },
+  const defaults = flow("UPDATE t SET c = 'a'").defaults!.map(({ column, value }) => [
+    column,
+    value._tag === "Literal" ? value.value : value._tag,
+  ]);
+  assert.deepEqual(defaults, [
+    ["d", "x"],
+    ["n", -2],
+    ["stamp", "Opaque"],
   ]);
   assert.equal(flow("DELETE FROM t").defaults, undefined);
 });

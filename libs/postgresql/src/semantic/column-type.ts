@@ -24,6 +24,10 @@ type DomainOf = (type: BuiltinDataType) => SemanticValueDomain;
 const known = <T>(value: T): SemanticFact<T> => ({ status: "known", value });
 const unknown = { status: "unknown" } as const;
 
+/** `varchar(n)` and `character(n)` hold at most `n` characters (code points). */
+const bounded: DomainOf = ({ modifiers }) =>
+  modifiers?.[0] === undefined ? { kind: "text" } : { kind: "text", maxLength: modifiers[0] };
+
 const fixed =
   (domain: SemanticValueDomain): DomainOf =>
   () =>
@@ -72,8 +76,8 @@ export const columnTypeDomains = {
   bigint: fixed(bigint),
   boolean: fixed(boolean),
   bytea: fixed(binary),
-  character: fixed(text),
-  "character varying": fixed(text),
+  character: bounded,
+  "character varying": bounded,
   date: fixed(date),
   "double precision": fixed(doublePrecision),
   integer: fixed(integer),

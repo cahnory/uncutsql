@@ -42,14 +42,16 @@ import {
 import { trivia } from "../tokens.ts";
 import { foreignKeyReferences } from "./constraints.ts";
 import {
+  assignedValue,
   constant,
+  converted,
   dataTypeOf,
   loweredCondition,
   matchesOnce,
   scalarFunctions,
-  typedValue,
+  typeDomain,
 } from "./data-flow-values.ts";
-import type { ScopedTable } from "./data-flow-values.ts";
+import type { ScopedTable, ValueContext } from "./data-flow-values.ts";
 import { resolveDataStatement } from "./data-resolution.ts";
 import type { DataStatement } from "./data-resolution.ts";
 import type { DataType } from "./data-type.ts";
@@ -94,8 +96,15 @@ const printed = <A, E>(effect: Effect.Effect<A, E>): A => Effect.runSync(Effect.
 const constraintOf = (column: DatabaseColumn, kind: string) =>
   column.constraints.find((item) => item.kind === kind);
 
+/** The enums at the statement, as a schema. */
+const enumSchema = ({ enums, externalEnums }: TypeStructure): DatabaseSchema => ({
+  enums: [...enums.values()],
+  externals: { enums: externalEnums },
+  tables: [],
+});
+
 /** What a new row holds in a column that no statement assigns. */
-const defaultContent = (column: DatabaseColumn): ValueExpression => {
+const defaultContent = (column: DatabaseColumn, schema: DatabaseSchema): ValueExpression => {
   if (constraintOf(column, "Identity")) {
     return opaque();
   }
@@ -103,12 +112,14 @@ const defaultContent = (column: DatabaseColumn): ValueExpression => {
   if (!found) {
     return { _tag: "Null" };
   }
-  const value = constant(found.properties["expression"] as unknown as Expression);
-  return value === undefined
-    ? opaque()
-    : value === null
-      ? { _tag: "Null" }
-      : { _tag: "Literal", value };
+  const expression = found.properties["expression"] as unknown as Expression;
+  const assigned = assignedValue(expression, column, { reads: () => [], schema });
+  if (assigned) {
+    return assigned;
+  }
+  // A constant the type prints otherwise keeps its written value, of no known domain.
+  const value = constant(expression);
+  return value === undefined || value === null ? opaque() : { _tag: "Literal", value };
 };
 
 const columnOf = (table: DatabaseTable | undefined, name: string) =>
@@ -118,10 +129,14 @@ const columnOf = (table: DatabaseTable | undefined, name: string) =>
  * What existing or defaulted rows hold in a column. A generated one that copies another column of
  * the same type is that column; any other may use every other column.
  */
-const content = (column: DatabaseColumn, table: DatabaseTable): ValueExpression => {
+const content = (
+  column: DatabaseColumn,
+  table: DatabaseTable,
+  schema: DatabaseSchema,
+): ValueExpression => {
   const generation = constraintOf(column, "Generated");
   if (!generation) {
-    return defaultContent(column);
+    return defaultContent(column, schema);
   }
   const expression = generation.properties["expression"] as unknown as Expression;
   const source =
@@ -192,17 +207,20 @@ const conversionValue = (
   const unchanged = same(source, target);
   const classification = typeChange.classify(change);
   const types = typeChange.displayTypes(change);
-  const converted = (kind: "explicit" | "implicit"): ValueExpression =>
+  const conversion = (kind: "explicit" | "implicit"): ValueExpression =>
     unchanged
       ? read
       : {
-          _tag: "Convert",
-          failure: "error",
+          ...(converted(
+            read,
+            source,
+            target,
+            kind,
+            change.after.schema,
+            classification !== "lossless" && classification !== "may_lose",
+          ) as Extract<ValueExpression, { readonly _tag: "Convert" }>),
           from: types.source,
-          kind,
-          mayError: classification !== "lossless" && classification !== "may_lose",
           to: types.target,
-          value: read,
         };
   const isRead = (value: Expression) =>
     value._tag === "ColumnReference" && value.column === column.name && value.table === undefined;
@@ -227,14 +245,14 @@ const conversionValue = (
   };
   const { using } = action;
   if (using === undefined || isRead(using)) {
-    return converted("implicit");
+    return conversion("implicit");
   }
   if (isCast(using)) {
-    return converted("explicit");
+    return conversion("explicit");
   }
   const fallback = (): ValueExpression | undefined => {
-    const conversion = typeConversion(change);
-    if (using._tag !== "CaseExpression" || using.branches.length !== 2 || !conversion) {
+    const generatedForm = typeConversion(change);
+    if (using._tag !== "CaseExpression" || using.branches.length !== 2 || !generatedForm) {
       return undefined;
     }
     const own = written.using as typeof using;
@@ -244,7 +262,7 @@ const conversionValue = (
     if (literal === undefined || !isCast(result)) {
       return undefined;
     }
-    const generated = typeChangeAction(conversion, "", {
+    const generated = typeChangeAction(generatedForm, "", {
       failure: { fallback: { literal } },
     } as Parameters<typeof typeChangeAction>[2]).using?.(
       printed(grammar.names.columnId.encode(column.name)),
@@ -261,7 +279,7 @@ const conversionValue = (
         { then: { _tag: "Null" }, when: { _tag: "IsNull", negated: false, value: read } },
         {
           // oxlint-disable-next-line unicorn/no-thenable -- ADR 0048 names the field.
-          then: converted("explicit"),
+          then: conversion("explicit"),
           when: { _tag: "OpaqueCondition", reads: [{ column: column.name, table: identity }] },
         },
       ],
@@ -314,7 +332,7 @@ const alterSteps = (
               {
                 _tag: "ColumnAdded",
                 column: column.name,
-                content: content(column, after),
+                content: content(column, after, enumSchema(state.structure)),
                 table,
                 ...generationMark(column, after),
               },
@@ -376,7 +394,7 @@ const structureSteps = (
       _tag: "TableCreated",
       columns: own.columns.map((column) => ({
         column: column.name,
-        content: content(column, own),
+        content: content(column, own, enumSchema(structure)),
         ...generationMark(column, own),
       })),
       table: identity,
@@ -477,12 +495,7 @@ const scopedTable = (
     identity.schema === temporarySchema
       ? temporaries.get(identity.name)?.table
       : (structure.relations.get(key) ?? externalTable(structure, key));
-  const schema = {
-    enums: [...structure.enums.values()],
-    externals: { enums: structure.externalEnums },
-    tables: [],
-  };
-  return table && { alias, identity, schema, table };
+  return table && { alias, identity, schema: enumSchema(structure), table };
 };
 
 /** `scoped` is the table whose rows the condition reads, when it is modeled. */
@@ -501,10 +514,13 @@ const filtered = (
       };
 
 /** The declared defaults of a table, as an insert that omits their columns stores them. */
-const columnDefaults = (table: DatabaseTable): NonNullable<DataFlow["defaults"]> =>
+const columnDefaults = (
+  table: DatabaseTable,
+  schema: DatabaseSchema,
+): NonNullable<DataFlow["defaults"]> =>
   table.columns
     .filter((column) => constraintOf(column, "Default"))
-    .map((column) => ({ column: column.name, value: defaultContent(column) }));
+    .map((column) => ({ column: column.name, value: defaultContent(column, schema) }));
 
 /** The select core of a query without `WITH`, `LIMIT`, `OFFSET` or a set operator. */
 const plainCore = (query: Query) =>
@@ -548,7 +564,60 @@ const queryRows = (query: Query, resolution: Resolution, state: ReplayState): Da
 };
 
 /**
- * Every column of an insert: the written ones are `Opaque`, the omitted ones their default. With
+ * The value of the listed column at `index` of `VALUES` rows or of a `SELECT` from one table;
+ * `undefined` when not modeled.
+ */
+const insertedValue = (
+  statement: Insert,
+  column: DatabaseColumn,
+  index: number,
+  resolution: Resolution,
+  state: ReplayState,
+): ValueExpression | undefined => {
+  const schema = enumSchema(state.structure);
+  const { query, values } = statement;
+  if (values) {
+    const context: ValueContext = { reads: () => [], schema };
+    const rows = values.map((row) => {
+      const value = row[index];
+      return value?._tag === "DefaultValue"
+        ? defaultContent(column, schema)
+        : value && assignedValue(value, column, context);
+    });
+    if (!rows.every((row) => row !== undefined)) {
+      return undefined;
+    }
+    const [last, ...others] = [...new Map(rows.map((row) => [JSON.stringify(row), row])).values()];
+    // Which row holds which value is not modeled.
+    return others.length
+      ? {
+          _tag: "Case",
+          branches: others.map((value) => ({
+            // oxlint-disable-next-line unicorn/no-thenable -- ADR 0048 names the field.
+            then: value,
+            when: { _tag: "OpaqueCondition", reads: [] },
+          })),
+          else: last!,
+        }
+      : last;
+  }
+  const core = query && plainCore(query);
+  const item = core?.columns[index];
+  if (
+    core?.from?._tag !== "TableReference" ||
+    item?._tag !== "ExpressionColumn" ||
+    core.columns.some((other) => other._tag !== "ExpressionColumn")
+  ) {
+    return undefined;
+  }
+  const scoped = scopedTable(state, fromSources(core.from, state).sources[0]!, core.from.alias);
+  const reads: Reads = (node) =>
+    columnRefs(resolution.readsOf(node, resolution.entriesOf(core.from)));
+  return scoped && assignedValue(item.expression, column, { reads, schema, scoped });
+};
+
+/**
+ * Every column of an insert: the written ones as `insertedValue` lowers them, else `Opaque`, the omitted ones their default. With
  * `OVERRIDING USER VALUE`, PostgreSQL ignores what is supplied for identity columns.
  */
 const insertAssignments = (
@@ -556,7 +625,10 @@ const insertAssignments = (
   table: DatabaseTable | undefined,
   resolution: Resolution,
   every: readonly ColumnRef[],
+  state: ReplayState,
+  modeled: boolean,
 ): DataFlow["assignments"] => {
+  const schema = enumSchema(state.structure);
   const { onConflict, query, values } = statement;
   const core = query && plainCore(query);
   const results = core?.columns.every((item) => item._tag === "ExpressionColumn")
@@ -590,9 +662,16 @@ const insertAssignments = (
     .map((column) => {
       const index = ignored.has(column) ? -1 : listed.indexOf(column);
       const updated = updates.filter((item) => item.column === column);
+      const definition = columnOf(table, column);
       if (index < 0 && !updated.length) {
-        const definition = columnOf(table, column);
-        return { column, value: definition ? defaultContent(definition) : opaque() };
+        return { column, value: definition ? defaultContent(definition, schema) : opaque() };
+      }
+      const value =
+        modeled && definition && !updated.length
+          ? insertedValue(statement, definition, index, resolution, state)
+          : undefined;
+      if (value) {
+        return { column, value };
       }
       // `excluded` stands for the inserted row, so reading it reads what the row came from.
       const excluded = updated.some((item) =>
@@ -623,26 +702,26 @@ const generatedLock = (statement: Statement): boolean => {
   return same(parsed(grammar.statement, printed(lockTableSql(identity))), statement);
 };
 
+/** The declared triggers that a write fires. */
+const firedTriggers = ({ structure }: ReplayState, { columns, kind, table }: FiringWrite) =>
+  [...structure.triggers.values()].filter(({ definition, target }) => {
+    const { columns: listed, events } = definition as {
+      readonly columns?: readonly string[];
+      readonly events: readonly string[];
+    };
+    return (
+      tableKey(target) === tableKey(table) &&
+      events.includes(kind) &&
+      (kind !== "update" || !listed || listed.some((item) => columns?.includes(item)))
+    );
+  });
+
 /**
  * What the declared triggers and foreign-key actions write when a statement writes (ADR 0048, D2).
  * Trigger functions are not modeled: one that fires writes every table.
  */
-const sideWrites = (
-  { structure }: ReplayState,
-  writes: readonly FiringWrite[],
-): DataFlow["sideWrites"] => {
-  const triggered = ({ columns, kind, table }: FiringWrite) =>
-    [...structure.triggers.values()].some(({ definition, target }) => {
-      const { columns: listed, events } = definition as {
-        readonly columns?: readonly string[];
-        readonly events: readonly string[];
-      };
-      return (
-        tableKey(target) === tableKey(table) &&
-        events.includes(kind) &&
-        (kind !== "update" || !listed || listed.some((item) => columns?.includes(item)))
-      );
-    });
+const sideWrites = (state: ReplayState, writes: readonly FiringWrite[]): DataFlow["sideWrites"] => {
+  const { structure } = state;
   const cascaded = ({ kind, table }: FiringWrite): FiringWrite[] =>
     kind === "insert"
       ? []
@@ -661,7 +740,62 @@ const sideWrites = (
               : [{ columns: key.columns, kind: "update", table: child.identity }];
           }),
         );
-  return firedSideWrites(writes, (write) => (triggered(write) ? "every table" : cascaded(write)));
+  return firedSideWrites(writes, (write) =>
+    firedTriggers(state, write).length ? "every table" : cascaded(write),
+  );
+};
+
+/** Whether a column refuses `NULL`. */
+const notNull = (table: DatabaseTable, column: DatabaseColumn) =>
+  ["Identity", "NotNull", "PrimaryKey"].some((kind) => constraintOf(column, kind)) ||
+  table.constraints.some(
+    (item) =>
+      item.kind === "PrimaryKey" &&
+      (item.properties["columns"] as readonly string[]).includes(column.name),
+  );
+
+/** What the columns a flow reads may hold, and what the columns it writes accept. */
+const valueDomains = (
+  state: ReplayState,
+  { assignments, reads, target }: Flow,
+): DataFlow["domains"] => {
+  const columnDomain = ({ column, table }: ColumnRef) => {
+    const scoped = scopedTable(state, table);
+    const found = columnOf(scoped?.table, column);
+    return (
+      found && {
+        nullable: !notNull(scoped!.table, found),
+        values: typeDomain(found.dataType as unknown as DataType, scoped!.schema),
+      }
+    );
+  };
+  return {
+    reads: (reads === "every table" ? [] : reads).flatMap((column) => {
+      const found = columnDomain(column);
+      return found
+        ? [
+            {
+              column,
+              holds: {
+                null: found.nullable ? ("maybe" as const) : ("never" as const),
+                values: found.values ? [found.values] : ("anything" as const),
+              },
+            },
+          ]
+        : [];
+    }),
+    targets: assignments.flatMap(({ column }) => {
+      const found = columnDomain({ column, table: target! });
+      return found
+        ? [
+            {
+              accepts: { nullable: found.nullable, values: found.values ?? "anything" },
+              column,
+            },
+          ]
+        : [];
+    }),
+  };
 };
 
 /** The flow of a data statement, guards apart. */
@@ -679,8 +813,8 @@ const dataFlow = (statement: DataStatement, state: ReplayState): Flow => {
     reads: unresolved ? ("every table" as const) : every,
     sideWrites: [],
   };
-  /** The base of a flow that writes: an upsert also updates. */
-  const writing = (kind: FiringWrite["kind"], targets: readonly TableIdentity[]) => {
+  /** The writes that fire triggers and actions: an upsert also updates. */
+  const firing = (kind: FiringWrite["kind"], targets: readonly TableIdentity[]) => {
     const assignments =
       statement._tag === "Update"
         ? statement.assignments
@@ -688,20 +822,32 @@ const dataFlow = (statement: DataStatement, state: ReplayState): Flow => {
           ? statement.onConflict?.update?.assignments
           : undefined;
     const columns = assignments?.map((item) => item.column);
-    return {
-      ...base,
-      sideWrites: sideWrites(
-        state,
-        targets.flatMap((table): FiringWrite[] =>
-          kind === "insert" && columns
-            ? [
-                { kind, table },
-                { columns, kind: "update", table },
-              ]
-            : [{ kind, table, ...(columns ? { columns } : {}) }],
-        ),
-      ),
-    };
+    return targets.flatMap((table): FiringWrite[] =>
+      kind === "insert" && columns
+        ? [
+            { kind, table },
+            { columns, kind: "update", table },
+          ]
+        : [{ kind, table, ...(columns ? { columns } : {}) }],
+    );
+  };
+  /** A flow that writes, with the domains of what it touches. */
+  const writing = (
+    kind: FiringWrite["kind"],
+    targets: readonly TableIdentity[],
+    flow: Omit<Flow, "_tag" | "mayAbort" | "reads" | "sideWrites" | "write">,
+  ): Flow => {
+    const writes = firing(kind, targets);
+    const own: Flow = { ...base, ...flow, sideWrites: sideWrites(state, writes), write: kind };
+    // A BEFORE row trigger may replace what the statement writes.
+    const replaced = writes.some((write) =>
+      firedTriggers(state, write).some(({ definition }) => {
+        const { level, timing } = definition as Readonly<Record<string, unknown>>;
+        return level === "row" && timing === "before";
+      }),
+    );
+    const domains = own.target && !replaced ? valueDomains(state, own) : undefined;
+    return domains ? { ...own, domains } : own;
   };
   const shaped = (rows: DataFlow["rows"]): DataFlow["rows"] =>
     unresolved ? { ...rows, shape: { _tag: "Opaque" } } : rows;
@@ -721,25 +867,23 @@ const dataFlow = (statement: DataStatement, state: ReplayState): Flow => {
           ? { name, schema: temporarySchema }
           : relationIdentity(schema, name),
       );
-      return {
-        ...writing("truncate", sources),
+      return writing("truncate", sources, {
+        assignments: [],
         rows: shaped({ shape: { _tag: "Total" }, sources: tables(sources) }),
         // A flow has one target: several tables leave it absent, which stands for every table.
         ...(sources.length === 1 ? { target: sources[0]! } : {}),
-        write: "truncate",
-      };
+      });
     }
     case "Delete": {
       const item = statement.using;
-      return {
-        ...writing("delete", [target!]),
+      return writing("delete", [target!], {
+        assignments: [],
         rows: shaped({
           shape: item ? { _tag: "MayMultiply" } : filtered(statement.where, reads, modeled),
           sources: tables([target!, ...fromSources(item, state).sources]),
         }),
         target: target!,
-        write: "delete",
-      };
+      });
     }
     case "Update": {
       const { from, where } = statement;
@@ -766,17 +910,16 @@ const dataFlow = (statement: DataStatement, state: ReplayState): Flow => {
         const column = columnOf(sameRow?.table, name);
         return (
           (column && value._tag !== "DefaultValue"
-            ? typedValue(value, { column, scoped: sameRow! }, [sameRow!])
+            ? assignedValue(value, column, { reads, schema: sameRow!.schema, scoped: sameRow })
             : undefined) ?? opaque(reads(value))
         );
       };
-      return {
-        ...writing("update", [target!]),
+      return writing("update", [target!], {
         assignments: statement.assignments.map(({ column, value }) => ({
           column,
           value: assigned(column, value),
         })),
-        ...(own ? { defaults: columnDefaults(own.table) } : {}),
+        ...(own ? { defaults: columnDefaults(own.table, own.schema) } : {}),
         rows: shaped({
           shape:
             from === undefined
@@ -787,21 +930,25 @@ const dataFlow = (statement: DataStatement, state: ReplayState): Flow => {
           sources: tables([target!, ...sources]),
         }),
         target: target!,
-        write: "update",
-      };
+      });
     }
     case "Insert": {
       const rows: DataFlow["rows"] = statement.query
         ? queryRows(statement.query, resolution, state)
         : { shape: { _tag: "Total" }, sources: [] };
-      return {
-        ...writing("insert", [target!]),
-        assignments: insertAssignments(statement, own?.table, resolution, every),
+      return writing("insert", [target!], {
+        assignments: insertAssignments(
+          statement,
+          own?.table,
+          resolution,
+          every,
+          state,
+          !unresolved,
+        ),
         // Conflicting rows are skipped or updated instead.
         rows: shaped(statement.onConflict ? { ...rows, shape: { _tag: "Opaque" } } : rows),
         target: target!,
-        write: "insert",
-      };
+      });
     }
   }
 };

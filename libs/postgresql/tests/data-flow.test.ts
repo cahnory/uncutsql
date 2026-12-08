@@ -83,6 +83,22 @@ const classOf = (result: ReturnType<typeof generated>, of: (flow: StatementFlow)
     .map((item) => item.class);
 
 const t = { name: "t", schema: "public" };
+const textLiteral = (value: string) => ({
+  _tag: "Literal",
+  domain: { kind: "text", values: [value] },
+  value,
+});
+const integerDomain = {
+  kind: "integer",
+  maximum: "2147483647",
+  minimum: "-2147483648",
+  precision: { digits: 32, radix: 2 },
+} as const;
+const integerLiteral = (value: number) => ({
+  _tag: "Literal",
+  domain: { ...integerDomain, maximum: String(value), minimum: String(value) },
+  value,
+});
 const column = (name: string, table = t) => ({ column: name, table });
 
 test("a generated type change gives a guarded ColumnConverted with its USING conversion", () => {
@@ -95,6 +111,7 @@ test("a generated type change gives a guarded ColumnConverted with its USING con
     table: t,
     value: {
       _tag: "Convert",
+      domain: integerDomain,
       failure: "error",
       from: "bigint",
       kind: "explicit",
@@ -201,7 +218,7 @@ test("structural statements give their content steps, one flow per statement and
           {
             _tag: "TableCreated",
             columns: [
-              { column: "a", content: { _tag: "Literal", value: "x" } },
+              { column: "a", content: textLiteral("x") },
               { column: "b", content: { _tag: "Opaque", reads: [] } },
             ],
             table: t,
@@ -209,7 +226,7 @@ test("structural statements give their content steps, one flow per statement and
         ],
       ],
       [1, 0, []],
-      [1, 1, [{ _tag: "ColumnAdded", ...column("c"), content: { _tag: "Literal", value: 1 } }]],
+      [1, 1, [{ _tag: "ColumnAdded", ...column("c"), content: integerLiteral(1) }]],
       [1, 2, [{ _tag: "ColumnRenamed", from: "c", table: t, to: "d" }]],
       [1, 3, [{ _tag: "ColumnDropped", ...column("d") }]],
       [1, 4, [{ _tag: "TableRenamed", from: t, to: u }]],
@@ -225,7 +242,7 @@ const s = { name: "s", schema: "public" };
 const authored = (statement: string) => data(flows(`${schema}\n${statement}`)).at(-1)!;
 
 test("a fill keeps the WHERE reads out of the assignment's reads", () => {
-  const flow = authored("UPDATE t SET b = lower(a) WHERE id > 0");
+  const flow = authored("UPDATE t SET b = md5(a) WHERE id > 0");
   assert.deepEqual(flow.assignments, [
     { column: "b", value: { _tag: "Opaque", reads: [column("a")] } },
   ]);
@@ -258,9 +275,9 @@ test("UPDATE … FROM and DELETE … USING may multiply", () => {
 test("inserts assign every column", () => {
   const select = authored("INSERT INTO t (id) SELECT id FROM s WHERE v IS NULL");
   assert.deepEqual(select.assignments, [
-    { column: "id", value: { _tag: "Opaque", reads: [column("id", s)] } },
+    { column: "id", value: { _tag: "Column", ...column("id", s) } },
     { column: "a", value: { _tag: "Null" } },
-    { column: "b", value: { _tag: "Literal", value: "d" } },
+    { column: "b", value: textLiteral("d") },
   ]);
   assert.deepEqual(select.rows, {
     shape: {
@@ -291,7 +308,7 @@ test("OVERRIDING SYSTEM VALUE assigns what is supplied, USER VALUE the identity 
     data(
       flows(`${identities}\nINSERT INTO t (a, d, v) ${clause} SELECT id, id, v FROM s${rest}`),
     ).at(-1)!.assignments;
-  const supplied = (name: string) => ({ _tag: "Opaque", reads: [column(name, s)] });
+  const supplied = (name: string) => ({ _tag: "Column", ...column(name, s) });
   const generatedValue = { _tag: "Opaque", reads: [] };
   assert.deepEqual(assignments("OVERRIDING SYSTEM VALUE"), [
     { column: "a", value: supplied("id") },
