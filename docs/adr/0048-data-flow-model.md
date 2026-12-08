@@ -279,10 +279,11 @@ Reason: ADR 0046 Decision 4 already gives the author's statements one statement-
    `DELETE`, `TRUNCATE`, unresolved statements and the question wording are unchanged.
 
 6. Update multiplicity. An authored `update` flow with `MayMultiply` rows gets the risk "may update a row of `<target>` from more than one row of `<source>`, keeping an arbitrary one". This applies this Decision's row-loss rule. Risks are finalize questions on the statement key.
+7. Overwrite and correspondence are independent (decided 2026-12-08, planner, DMG-15). Item 5 decides only whether a write needs an answer as an overwrite. It does not change the correspondence check (item 2 of "Checks on the net flow"). An `UPDATE` of a column that the schema change keeps or renames, guarded by `WHERE c IS NULL` or `WHERE c = <c's default>`, still changes that column's content away from its expected source. So its statement gets the correspondence risk "changes `<table>.<column>`, which the schema change keeps as `<expected source>`" and no overwrite wording. A fill asks nothing when it writes a column that has no expected content: a column the file created, or the new column of a type change or enum label removal answered `migrate`. Reason: dropping the correspondence risk for harmless writes would relax a finalize check, which is the maintainer's call, and the planner keeps the option that asks more questions. The roadmap's acceptance ("a `WHERE col IS NULL` fill asks nothing") is about fills in the expand/fill/contract sense, that is writes to columns without expected content, and it holds there.
 
 Reason:
 
-- The roadmap's acceptance asks that a `WHERE col IS NULL` fill ask nothing, that a second write destroying a fill ask, and that an `UPDATE … FROM` with a possibly duplicating source ask.
+- The roadmap's acceptance asks that a `WHERE col IS NULL` fill of a column without expected content ask nothing (item 7), that a second write destroying a fill ask, and that an `UPDATE … FROM` with a possibly duplicating source ask.
 - Core needs the condition and the default to prove the first two, and it reads no SQL, so the dialect gives both.
 - Values beyond bare same-typed columns need implicit conversions, which are DMG-16's.
 - Leaving such values `Opaque` keeps every read: sound, and still enough for the carried check.
