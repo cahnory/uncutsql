@@ -1832,6 +1832,9 @@ without spaces, quoted only where needed.
   `boolean`, text types (`character` at its full length), enum labels, `json`, and `date`, `time`
   and `timestamp` in ISO output form, and `uuid` in lowercase hyphenated form. Arrays, `jsonb`,
   zoned times, `interval` and extension types are never stated.
+- An explicit cast over an operand that is not lowered is still an explicit `Convert`, over `Opaque`
+  (`from` "unknown", `garbage`, `mayError`). In `UPDATE … FROM` only a top-level cast is lowered, with
+  no row in scope; every other value is `Opaque` (ADR 0048 Decision 7).
 - `update` flows carry the declared `defaults`, lowered as omitted insert values.
 - `UPDATE … FROM` is `Filtered` when the `FROM` is one table and `=` conjuncts equate every column of
   its primary key, a unique constraint (neither `DEFERRABLE`) or a unique index (not partial, on

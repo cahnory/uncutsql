@@ -327,3 +327,66 @@ test("domains say what the target accepts and what the reads hold", () => {
   assert.equal(accepts("DELETE FROM s;")["a"]!.values, "anything");
   assert.deepEqual(accepts("DELETE FROM s;")["b"]!.values, [{ kind: "binary" }]);
 });
+
+const sourced = `CREATE TABLE t (
+    id INTEGER PRIMARY KEY, n NUMERIC, d DECIMAL(10, 2), flag BOOLEAN, i INTEGER, v TEXT);
+  CREATE TABLE s (id INTEGER PRIMARY KEY, t TEXT);
+  CREATE TABLE q (id INTEGER PRIMARY KEY, i INTEGER, v TEXT) STRICT;
+`;
+const sourcedSet = (sql: string) =>
+  (flows(`${sourced}${sql};`).at(-1) as DataFlow).assignments[0]!.value;
+const updateFrom = (value: string, column = "n") =>
+  `UPDATE t SET ${column} = ${value} FROM s WHERE s.id = t.id`;
+const fromSource = { _tag: "Opaque", reads: [{ column: "t", table: ref("t", "s").table }] };
+
+const explicitCasts = [
+  updateFrom("CAST(s.t AS INTEGER)"),
+  updateFrom("(CAST(s.t AS NUMERIC))"),
+  "UPDATE t SET n = CAST(v AS NUMERIC)",
+  "UPDATE t SET d = CAST(v AS NUMERIC)",
+  "UPDATE t SET flag = CAST(v AS NUMERIC)",
+  "UPDATE t SET i = CAST(v AS DECIMAL)",
+];
+
+test("UPDATE … FROM lowers a top-level explicit cast, and no other value", () => {
+  assert.deepEqual(sourcedSet(updateFrom("(CAST(s.t AS INTEGER))")), {
+    _tag: "Convert",
+    domain: { kind: "integer" },
+    failure: "garbage",
+    from: "no type",
+    kind: "explicit",
+    mayError: false,
+    to: "INTEGER",
+    value: fromSource,
+  });
+  const numeric = sourcedSet(updateFrom("CAST(s.t AS NUMERIC)"));
+  assert.equal(kind(numeric), "explicit Convert");
+  assert.deepEqual((numeric as Extract<ValueExpression, { _tag: "Convert" }>).value, fromSource);
+  assert.deepEqual(sourcedSet(updateFrom("s.t")), fromSource);
+});
+
+test("a cast to a number into a numeric column is not converted again", () => {
+  for (const sql of explicitCasts) {
+    assert.equal(kind(sourcedSet(sql)), "explicit Convert", sql);
+  }
+  for (const sql of [
+    updateFrom("CAST(s.t AS TEXT)"),
+    "UPDATE t SET i = CAST(v AS TEXT)",
+    "UPDATE q SET i = CAST(v AS NUMERIC)",
+    "UPDATE t SET n = CASE WHEN id THEN CAST(v AS NUMERIC) END",
+  ]) {
+    assert.equal(kind(sourcedSet(sql)), "implicit Convert", sql);
+  }
+});
+
+test("a top-level explicit cast asks for no fit guard", () => {
+  const refused = (sql: string) =>
+    checked(sourced, `${sql};`, () => ({
+      _tag: "NoGuardPossible",
+      coercion: "test",
+    })).refusals.filter(({ code }) => code === "NoFitGuard").length;
+  for (const sql of explicitCasts) {
+    assert.equal(refused(sql), 0, sql);
+  }
+  assert.equal(refused(updateFrom("s.t")), 1);
+});

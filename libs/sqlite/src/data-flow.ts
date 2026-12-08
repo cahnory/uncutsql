@@ -1043,6 +1043,9 @@ const loweredValue = (
   }
 };
 
+/** `INTEGER` and `NUMERIC` affinity store the same values. */
+const family = (item: Affinity) => (item === "numeric" ? "integer" : item);
+
 /** Whether a column stores a value of these storage classes without converting or refusing it. */
 const keepsStorage = (into: Declaration, { classes, source }: Lowered) => {
   const target = affinityOf(into);
@@ -1050,7 +1053,6 @@ const keepsStorage = (into: Declaration, { classes, source }: Lowered) => {
     return true;
   }
   // A column of the same affinity already holds what that affinity leaves.
-  const family = (item: Affinity) => (item === "numeric" ? "integer" : item);
   if (source && !strict(into) && family(affinityOf(source)) === family(target)) {
     return true;
   }
@@ -1079,8 +1081,15 @@ const assignedValue = (
   if (!lowered) {
     return opaque(reads(value));
   }
+  // A cast to a number keeps its value in a numeric column that is not STRICT
+  // (ADR 0048 Decision 7).
+  const numberCast =
+    value._tag === "CastExpression" &&
+    !strict(into) &&
+    family(affinityOf(into)) === "integer" &&
+    family(columnAffinity(value.typeName)) === "integer";
   // A constant that reaches this point is converted in a way that is not reproduced.
-  return !constant && keepsStorage(into, lowered)
+  return !constant && (numberCast || keepsStorage(into, lowered))
     ? lowered.value
     : {
         _tag: "Convert",
@@ -1757,11 +1766,17 @@ const ordinaryFlow = (statement: DataStatement, at: StatementStructure): Flow =>
     }
     case "Update": {
       const { sources } = fromSources(statement.from, at.catalog);
-      // Values of an UPDATE … FROM are not modeled.
+      // Values of an UPDATE … FROM are not modeled, except a top-level explicit cast, which is
+      // lowered with no row in scope (ADR 0048 Decision 7).
       const sameRow = statement.from === undefined ? modeled : undefined;
       const assigned = (column: string, value: Expression) => {
-        const side = sameRow && sideOf(sameRow.table, column);
-        return side ? assignedValue(value, side, [sameRow!], reads) : opaque(reads(value));
+        const side =
+          modeled && (sameRow || value._tag === "CastExpression")
+            ? sideOf(modeled.table, column)
+            : undefined;
+        return side
+          ? assignedValue(value, side, sameRow ? [sameRow] : [], reads)
+          : opaque(reads(value));
       };
       return {
         ...base,

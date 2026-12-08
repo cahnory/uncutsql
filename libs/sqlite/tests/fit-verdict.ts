@@ -27,12 +27,17 @@ export const fitOf = ({ assignments, domains }: DataFlow, column?: string) => {
 };
 
 /** The checks of `migration` run over `before`. */
-export const checked = (before: string, migration: string) => {
+export const checked = (
+  before: string,
+  migration: string,
+  fitGuard?: Parameters<typeof checkDataFlows>[0]["fitGuard"],
+) => {
   const all = flows(`${before}\n${migration}`);
   const model = (sql: string) => Effect.runSync(dialect.toDatabaseSchema(parse(sql)));
   return checkDataFlows({
     after: model(`${before}\n${migration}`),
     answers: [],
+    ...(fitGuard ? { fitGuard } : {}),
     flows: all.slice(parse(before).length),
     schema: model(before),
     typeChange: dialect.typeChange,

@@ -3,8 +3,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { Effect } from "effect";
+
+import { checkDataFlows } from "@uncutsql/core";
 import type { ValueExpression } from "@uncutsql/core";
 
+import { dialect } from "../src/index.ts";
 import { lastFlow, verdict } from "./fit-verdict.ts";
 
 const structure = `CREATE TYPE e AS ENUM ('on', 'off');
@@ -127,7 +131,12 @@ test("explicit casts raise or alter silently", () => {
   }
   assert.equal(fit("name::varchar(50)", "short"), "MayNotFit");
   assert.deepEqual(valueOf("NULL::integer", "n"), { _tag: "Null" });
-  assert.equal(valueOf("(n + 1)::text", "name")._tag, "Opaque");
+  assert.deepEqual(conversion(valueOf("(n + 1)::text", "name")), [
+    "explicit",
+    "garbage",
+    "unknown",
+    "text",
+  ]);
 });
 
 test("CASE and the core functions are lowered, anything else is Opaque", () => {
@@ -294,4 +303,80 @@ test("time, timestamp and uuid literals state their class and digits", () => {
   for (const other of [uuid.toUpperCase(), uuid.replaceAll("-", ""), `{${uuid}}`]) {
     assert.equal(literal("uuid", other), "Opaque", other);
   }
+});
+
+const sourced = `CREATE TABLE t (id integer PRIMARY KEY, a text, c varchar(50), n integer, x numeric);
+  CREATE TABLE s (id integer PRIMARY KEY, c varchar(255));
+`;
+
+const unknownCast = (to: string, domain: object, ...columns: string[]) => ({
+  _tag: "Convert",
+  domain,
+  failure: "garbage",
+  from: "unknown",
+  kind: "explicit",
+  mayError: true,
+  to,
+  value: {
+    _tag: "Opaque",
+    reads: columns.map((column) => ({ column, table: { name: "t", schema: "public" } })),
+  },
+});
+
+const explicitCasts = [
+  "UPDATE t SET n = floor(x)::integer",
+  "UPDATE t SET a = CAST(split_part(a, ',', 1) AS text)",
+  "UPDATE t SET n = CAST(n + 1 AS integer)",
+  "UPDATE t SET c = CAST(s.c AS varchar(50)) FROM s WHERE s.id = t.id",
+  "UPDATE t SET x = CAST(x + 1 AS numeric)",
+  "UPDATE t SET x = CAST(s.c AS numeric) FROM s WHERE s.id = t.id",
+];
+
+test("an explicit cast over an unmodeled operand is an explicit Convert over Opaque", () => {
+  const values = explicitCasts
+    .slice(0, 3)
+    .map((sql) => lastFlow(`${sourced}${sql};`).assignments[0]!.value);
+  const integer = {
+    kind: "integer",
+    maximum: "2147483647",
+    minimum: "-2147483648",
+    precision: { digits: 32, radix: 2 },
+  };
+  assert.deepEqual(values, [
+    unknownCast("integer", integer, "x"),
+    unknownCast("text", { kind: "text" }, "a"),
+    unknownCast("integer", integer, "n"),
+  ]);
+});
+
+test("UPDATE … FROM lowers a top-level explicit cast, and no other value", () => {
+  const set = (value: string) =>
+    lastFlow(`${sourced}UPDATE t SET c = ${value} FROM s WHERE s.id = t.id;`).assignments[0]!.value;
+  const reads = [{ column: "c", table: { name: "s", schema: "public" } }];
+  assert.deepEqual(set("CAST(s.c AS varchar(50))"), {
+    ...unknownCast("character varying(50)", { kind: "text", maxLength: 50 }),
+    value: { _tag: "Opaque", reads },
+  });
+  assert.deepEqual(set("s.c"), { _tag: "Opaque", reads });
+});
+
+test("a top-level explicit cast asks for no fit guard", () => {
+  const model = (sql: string) =>
+    Effect.runSync(Effect.flatMap(dialect.parse(sql), dialect.toDatabaseSchema));
+  const refused = (sql: string) => {
+    const migration = `${sourced}${sql};`;
+    return checkDataFlows({
+      after: model(migration),
+      answers: [],
+      fitGuard: () => ({ _tag: "NoGuardPossible", coercion: "test" }),
+      flows: [lastFlow(migration)],
+      schema: model(sourced),
+      typeChange: dialect.typeChange,
+    }).refusals.filter(({ code }) => code === "NoFitGuard").length;
+  };
+  assert.deepEqual(
+    explicitCasts.map(refused),
+    explicitCasts.map(() => 0),
+  );
+  assert.equal(refused("UPDATE t SET c = s.c FROM s WHERE s.id = t.id"), 1);
 });

@@ -937,13 +937,14 @@ const dataFlow = (statement: DataStatement, state: ReplayState): Flow => {
           )
         );
       };
-      // Values of an UPDATE … FROM are not modeled.
+      // Values of an UPDATE … FROM are not modeled, except a top-level explicit cast, which is
+      // lowered with no row in scope (ADR 0048 Decision 7).
       const sameRow = from === undefined ? modeled : undefined;
       const assigned = (name: string, value: Update["assignments"][number]["value"]) => {
-        const column = columnOf(sameRow?.table, name);
+        const column = columnOf(modeled?.table, name);
         return (
-          (column && value._tag !== "DefaultValue"
-            ? assignedValue(value, column, { reads, schema: sameRow!.schema, scoped: sameRow })
+          (column && value._tag !== "DefaultValue" && (sameRow || value._tag === "CastExpression")
+            ? assignedValue(value, column, { reads, schema: modeled!.schema, scoped: sameRow })
             : undefined) ?? opaque(reads(value))
         );
       };

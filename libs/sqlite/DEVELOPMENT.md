@@ -1075,13 +1075,16 @@ from one table without aggregates or grouping, and column defaults. Anything not
 
 - Columns, `NULL` and literals. `VALUES` rows that differ are a `Case` under opaque conditions; `NULL`
   inserted into the rowid is the `identity` call.
-- `CAST` is an explicit `Convert` with failure `garbage`; `CASE` is a `Case` with lowered conditions.
+- `CAST` is an explicit `Convert` with failure `garbage`, over `Opaque` when its operand is not
+  lowered; `CASE` is a `Case` with lowered conditions. In `UPDATE … FROM` only a top-level `CAST` is
+  lowered, with no row in scope.
 - `lower`, `upper`, `trim`, `ltrim`, `rtrim`, `substr`, `length`, `coalesce`, `ifnull`, `nullif` and
   `||`. `length` and `||` need arguments of text type (a `TEXT` column counts); `substr` needs
   arguments that can only be text, since the substring of a BLOB is a BLOB.
 - A non-literal value that the column's affinity may convert, or a `STRICT` column refuse, is wrapped
   in an implicit `Convert` (`garbage`). A column of the same affinity (`INTEGER` and `NUMERIC` being
-  one) is not.
+  one) is not, and neither is a top-level `CAST` to `INTEGER` or `NUMERIC` affinity into such a
+  column of a table that is not `STRICT` (ADR 0048 Decision 7).
 
 `domains.targets` holds what each column keeps intact, without the bounds and precision that every
 SQLite number satisfies; `domains.reads` holds the column's `possibleValues`. NULL follows

@@ -466,9 +466,24 @@ const castValue = (
     inner._tag === "StringLiteral"
       ? { type: textType, value: stated(inner, textType, context.schema) }
       : lowered(inner, context);
-  return found?.value
-    ? { type, value: converted(found.value, found.type, type, "explicit", context.schema) }
-    : undefined;
+  if (found?.value) {
+    return { type, value: converted(found.value, found.type, type, "explicit", context.schema) };
+  }
+  // An operand that is not modeled has no known type: the cast may raise or alter any value.
+  const domain = typeDomain(type, context.schema);
+  return {
+    type,
+    value: {
+      _tag: "Convert",
+      ...(domain ? { domain } : {}),
+      failure: "garbage",
+      from: "unknown",
+      kind: "explicit",
+      mayError: true,
+      to: dataTypeLabel(type),
+      value: { _tag: "Opaque", reads: context.reads(inner) },
+    },
+  };
 };
 
 /** A `Convert` with PostgreSQL's failure behavior and the target's domain. */
