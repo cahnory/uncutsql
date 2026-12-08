@@ -1771,10 +1771,28 @@ without spaces, quoted only where needed.
   else `Opaque`. `Convert` is `implicit` for no or a bare `USING`, `explicit` for a cast.
   `typeChange.conversionKind` expects `explicit` exactly when `typeChangeAction` writes `USING`, and
   `implicit` otherwise (generated columns).
-- Data statements: each written column is `Opaque` over the reads of its value; an insert's omitted
-  columns hold their default. Rows are `Filtered` by a `WHERE` and `MayMultiply` with `FROM`,
-  `USING` or a join. They are `Opaque` for `ON CONFLICT`, `DISTINCT`, grouping, `LIMIT`, `WITH`,
+- Data statements: a written column is `Opaque` over the reads of its value, except as below; an
+  insert's omitted columns hold their default. Rows are `Filtered` by a `WHERE` and `MayMultiply`
+  with `USING` or a join. They are `Opaque` for `ON CONFLICT`, `DISTINCT`, grouping, `LIMIT`, `WITH`,
   compounds, views as sources, and result columns calling a function that is not known to be scalar.
+- Conditions (ADR 0048 Decision 7, `src/model/data-flow-values.ts`): the `WHERE` of `UPDATE` without
+  `FROM`, `DELETE` and `INSERT … SELECT` from one table lowers to `IsNull`, `Compare`, `And`, `Or`
+  and `Not`; any other predicate is an `OpaqueCondition`. So is a comparison of a column whose
+  collation is not `C`, `POSIX` or `default`, which may be nondeterministic.
+- Values of an `UPDATE` without `FROM`: a column of the same displayed type, `NULL`, or a literal.
+- A literal is stated only when the column type prints it back as written (`statesValue`,
+  `src/migration/type-change.ts`): integers, floats and `numeric` (at its scale) as plain decimals,
+  `boolean`, text types (`character` at its full length), enum labels, `json`, and `date`, `time`
+  and `timestamp` in ISO output form. Arrays, `jsonb`, zoned times, `interval` and extension types
+  are never stated.
+- `update` flows carry the declared `defaults`, lowered as omitted insert values.
+- `UPDATE … FROM` is `Filtered` when the `FROM` is one table and `=` conjuncts equate every column of
+  its primary key, a unique constraint (neither `DEFERRABLE`) or a unique index (not partial, on
+  expressions, or with a collation or operator class) with the target row; otherwise `MayMultiply`.
+  An equality does not count when PostgreSQL may compare otherwise than the key: a float against a
+  non-float key, `character` against a text key, another type against a temporal key, a collation
+  that may be nondeterministic and is not the key's, a subquery, an SQL value function or a function
+  not known to be scalar.
 - `reads` is `every table` and rows `Opaque` when columns cannot be enumerated or a declared
   function is called.
 - `sideWrites` (ADR 0048, D2): `every table` when a declared trigger fires (functions are not

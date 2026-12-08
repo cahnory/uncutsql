@@ -516,15 +516,19 @@ the renames answered for the up file.
 and every `UPDATE`, `ON CONFLICT DO UPDATE` or `INSERT OR REPLACE` that overwrites values. Writes
 into a table that holds no rows yet are not asked about, nor is the first write to a column that the
 migration creates (unless the migration inserted into its table before), nor is a plain `INSERT`.
-In SQLite, D1 and libSQL, neither is a fill: an `UPDATE` of a column whose `WHERE` requires, alone or
-with `AND`, that the column `IS NULL` or equals its constant default.
+In SQLite, D1, libSQL and PostgreSQL, neither is a fill: an `UPDATE` of a column whose `WHERE`
+requires, alone or with `AND`, that the column `IS NULL` or equals its constant default. The default
+test asks anyway on a column with a collation that may equate different values and, in PostgreSQL,
+unless the value is written as the column type prints it (`1.50` for `numeric(6, 2)`); arrays,
+`jsonb`, time zone types, intervals and extension types always ask.
 
 It also asks about:
 
 - a statement that changes the content of a column that the schema change keeps;
-- an `UPDATE … FROM`, which may update a row from more than one source row. SQLite, D1 and libSQL do
-  not ask when the `FROM` is one table and the `WHERE` equates its primary key or unique columns with
-  the updated row, without a type or collation conversion of those columns;
+- an `UPDATE … FROM`, which may update a row from more than one source row. SQLite, D1, libSQL and
+  PostgreSQL do not ask when the `FROM` is one table and the `WHERE` equates its primary key or unique
+  columns (not `DEFERRABLE`) with the updated row, without a type or collation conversion of those
+  columns;
 - an `INSERT … SELECT` that copies only some rows (a `WHERE`), may copy a row more than once (a
   join), or selects rows in a way UncutSQL does not model (`DISTINCT`, `GROUP BY`, `ON CONFLICT`).
 

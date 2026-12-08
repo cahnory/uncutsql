@@ -1005,6 +1005,91 @@ const fitsLiteral = (
   return fitsNumber(type, literal);
 };
 
+const plainDecimal = /^(?!-0(?:\.0*)?$)-?(?:0|[1-9]\d*)(?:\.\d+)?$/u;
+/** The temporal types whose output does not depend on the session's time zone, as printed. */
+const printedTemporal: Readonly<Record<string, RegExp>> = {
+  date: /^\d{4}-\d{2}-\d{2}$/u,
+  "timestamp without time zone": /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d*[1-9])?$/u,
+  "time without time zone": /^\d{2}:\d{2}:\d{2}(?:\.\d*[1-9])?$/u,
+};
+
+/**
+ * Whether the constant `value` is an input of `type` that PostgreSQL prints back as written
+ * (ADR 0048 Decision 7). Arrays, `jsonb`, zoned times, intervals and extension types are not.
+ */
+export const statesValue = (type: DataType, value: Expression, schema: DatabaseSchema): boolean => {
+  if (type.dimensions) {
+    return false;
+  }
+  if (value._tag === "BooleanLiteral") {
+    return type.name === "boolean" && type.schema === undefined;
+  }
+  const text = value._tag === "StringLiteral" ? value.value : undefined;
+  if (text !== undefined && (isEnumDataType(type) || textLike(type) || type.name === "json")) {
+    // `character` pads to its length.
+    return (
+      fitsLiteral(type, text, isEnumDataType(type) ? enumLabels(schema, type) : undefined) &&
+      (type.name !== "character" || textLength(text) === lengthOf(type))
+    );
+  }
+  if (isEnumDataType(type) || type.schema !== undefined) {
+    return false;
+  }
+  if (isTemporal(type)) {
+    return (
+      text !== undefined &&
+      printedTemporal[type.name]?.test(text) === true &&
+      temporalValue(type, text.replace(" ", "T")) !== undefined
+    );
+  }
+  const written =
+    text ??
+    (value._tag === "NumericLiteral"
+      ? value.value
+      : value._tag === "UnaryExpression" &&
+          value.operator === "-" &&
+          value.operand._tag === "NumericLiteral"
+        ? `-${value.operand.value}`
+        : undefined);
+  if (written === undefined || !plainDecimal.test(written)) {
+    return false;
+  }
+  const limits = limitsOf(type);
+  if (limits) {
+    return !written.includes(".") && BigInt(written) >= limits[0] && BigInt(written) <= limits[1];
+  }
+  if (isFloat(type)) {
+    const number = Number(written);
+    // Outside these magnitudes PostgreSQL prints an exponent.
+    const upper = type.name === "real" ? 1e6 : 1e15;
+    return (
+      String(number) === written &&
+      (number === 0 || (Math.abs(number) >= 1e-4 && Math.abs(number) < upper)) &&
+      (type.name !== "real" || Math.fround(number) === number)
+    );
+  }
+  if (type.name !== "numeric") {
+    return false;
+  }
+  if (!type.modifiers) {
+    return true;
+  }
+  const [precision, scale] = type.modifiers as readonly [number, number];
+  const [, fraction = ""] = written.split(".");
+  const unscaled = BigInt(written.replace(/[-.]/gu, ""));
+  return fraction.length === scale && unscaled < 10n ** BigInt(precision);
+};
+
+/**
+ * Whether `=` between a key of type `key` and a value of type `other` keeps different key values
+ * different: no conversion of the key to a float or to another temporal type, and no blank
+ * trimming of a text key.
+ */
+export const comparesAsKeyType = (key: DataType, other: DataType): boolean =>
+  isTemporal(key)
+    ? other.name === key.name
+    : (isFloat(key) || !isFloat(other)) && (key.name === "character" || other.name !== "character");
+
 /** PostgreSQL arrays must be rectangular. A zero-length array has no stored dimensions. */
 const arrayShape = (
   type: DataType,

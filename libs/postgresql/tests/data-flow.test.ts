@@ -232,7 +232,12 @@ test("a fill keeps the WHERE reads out of the assignment's reads", () => {
   assert.deepEqual(flow.rows, {
     shape: {
       _tag: "Filtered",
-      condition: { _tag: "OpaqueCondition", reads: [column("id")] },
+      condition: {
+        _tag: "Compare",
+        left: { _tag: "Column", ...column("id") },
+        op: ">",
+        right: { _tag: "Literal", value: 0 },
+      },
     },
     sources: [t],
   });
@@ -260,7 +265,7 @@ test("inserts assign every column", () => {
   assert.deepEqual(select.rows, {
     shape: {
       _tag: "Filtered",
-      condition: { _tag: "OpaqueCondition", reads: [column("v", s)] },
+      condition: { _tag: "IsNull", negated: false, value: { _tag: "Column", ...column("v", s) } },
     },
     sources: [s],
   });

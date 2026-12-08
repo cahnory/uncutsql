@@ -100,9 +100,9 @@ const measure = async (name: keyof typeof loaders) => {
 
 // A change here changes the measurement recorded in ADR 0046 Decision 4.7.
 const shared = {
-  "backfill-conditional": "3 up + 0 down",
+  "backfill-conditional": "0 up + 0 down",
   "backfill-from-columns": "0 up + 0 down",
-  "backfill-update-from": "1 up + 0 down",
+  "backfill-update-from": "0 up + 0 down",
   "cleanup-duplicates-before-unique": "2 up + 0 down",
   "cleanup-normalize-values": "7 up + 0 down",
   "cleanup-rename-status-values": "2 up + 2 down",
@@ -117,7 +117,7 @@ const expected = {
   postgresql: {
     ...shared,
     "cleanup-rebuild-derived-table": "2 up + 0 down",
-    "mixed-extract-table": "2 up + 1 down",
+    "mixed-extract-table": "2 up + 0 down",
   },
   // The cases that rebuild a table by hand also ask about each copy.
   sqlite: {
