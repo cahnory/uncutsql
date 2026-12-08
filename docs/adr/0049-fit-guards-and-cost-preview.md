@@ -71,6 +71,23 @@ PostgreSQL specifics:
 
 The preview is information, not a gate. Its wording names the statement each item comes from.
 
+**Preview shapes (decided 2026-12-08, planner, DMG-17).**
+
+1. `DataFlow` and `StructureFlow` gain `costs?: readonly CostItem[]`, set by the dialect in `toDataFlow` from its replay state. Core reads them, never SQL. `CostItem` is one of:
+   - `Rewrite { table }`: the statement writes every row of `table` anew and rebuilds its indexes. SQLite: the rebuild copy, on the table being rebuilt. PostgreSQL: `ALTER COLUMN … TYPE` (with or without `USING`) unless the change is documented as needing no rewrite, `ADD COLUMN` with a volatile default or a stored generation, `SET EXPRESSION`, and any form not documented to avoid a rewrite.
+   - `Scan { table; reason: "guard" | "not null" | "check" | "unique" | "foreign key" }`: a validation scan (a generated guard, `SET NOT NULL`, an added `CHECK` that is not `NOT VALID`, a `UNIQUE` or primary key build, an added foreign key, SQLite's foreign-key check).
+   - `IndexBuild { table; index }`: `CREATE INDEX`, an added primary key or `UNIQUE`.
+   - `Lock { table?; mode; blocks: "reads and writes" | "writes" }`: a lock held until commit, with the dialect's mode name. Without `table`: the whole database (SQLite's write lock, on the first statement that writes). PostgreSQL reports table locks of mode `SHARE` and stronger (`ACCESS EXCLUSIVE` blocks reads and writes); data statements report none.
+   - `TriggersFire { table; triggers: readonly string[] }`: the declared triggers a data statement fires on `table` at the statement (triggers created later do not fire).
+2. Core's `costPreview(flows)` (`libs/core/src/cost-preview.ts`) returns `{ document?; statement; text }[]` in statement order:
+   - one line per item, naming its table;
+   - for each data flow that is not a guard and has no `Rewrite`, the rows it may write: `update` or `delete` with `Total` rows: every row of the target; `Filtered`: the rows matching its condition; `MayMultiply` or `Opaque`: an unmodeled selection of rows; `insert`: rows inserted into the target (from its sources when it has some); `truncate`: every row; `none`: nothing;
+   - a lock only at the first statement that takes it per table (or the database) at its strongest `blocks`; a lock on a table created earlier in the same file is left out (no other session sees it before commit). The line says the lock is held until commit and lists the later statements that write that table, e.g. 'reads and writes of public.person wait until commit, through statements 5 and 6';
+   - no numbers and no estimates.
+3. CLI: `finalize` prints the preview of the up file after its success lines, under a heading naming the file, one line per item starting with `statement N:` (the file's statement number, 1-based). The direct `generate` path prints the same for the up file it writes. `generate` writing a draft prints none. Nothing is printed when there is no item. The preview never fails a command.
+
+Reason: core reads no SQL, so the dialect, which knows rewrites, scans, locks and triggers from its replay, states them per statement; core only words and orders them. Up only: the preview describes what `apply` runs; rollback is not a planned path.
+
 ## Consequences
 
 - Authored writes get the protection generated type changes already have; releases before this ADR lands document that they do not.

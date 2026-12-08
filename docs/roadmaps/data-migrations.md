@@ -59,7 +59,7 @@ Terms:
 | DMG-14 | Core                       | DMG-13, DMG-09         | Composition, correspondence and migrate-carried   | High            | ✅ Done        |
 | DMG-15 | Core / SQLite / PostgreSQL | DMG-14                 | Same-row fills and the overwrite check            | Medium–high     | ✅ Done        |
 | DMG-16 | Core / SQLite / PostgreSQL | DMG-14                 | Value domains and fit guards                      | High            | 🟡 In progress |
-| DMG-17 | Core / CLI                 | DMG-14                 | Cost preview                                      | Medium          | ⬜ To do       |
+| DMG-17 | Core / CLI                 | DMG-14                 | Cost preview                                      | Medium          | 🟡 In progress |
 | DMG-18 | Core / SQLite / PostgreSQL | DMG-13                 | Trigger and foreign-key side writes               | Medium          | ✅ Done        |
 | DMG-19 | CLI / Core                 | DMG-15, DMG-16, DMG-18 | Rebase of data migrations                         | High            | ⬜ To do       |
 | DMG-20 | All                        | DMG-12, DMG-17, DMG-19 | Phase C documentation and release                 | Low             | ⬜ To do       |
@@ -100,7 +100,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class M1,M2,M3,M4,M5,M6,M7,M8,M9,M10,M11,M12,M13,M14,M15,M18 done
-    class M16 active
+    class M16,M17 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -349,6 +349,8 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 ### DMG-17 — Cost preview
 
 - [ ] Preview shapes from the net flow and the plan: rewrites, rows possibly updated, validation scans, index rebuilds, locks until commit, firing triggers ([ADR 0049 Decision 7](../adr/0049-fit-guards-and-cost-preview.md#decision-7--cost-preview)), in `finalize` and the direct `generate` path.
+
+**Decisions:** preview shapes, planner, 2026-12-08 (ADR 0049 Decision 7).
 
 **Acceptance:** `pnpm verify` passes. Snapshot tests of the preview for a PostgreSQL expand / fill / contract (lock held through the fill, trigger firing) and a SQLite rebuild.
 
