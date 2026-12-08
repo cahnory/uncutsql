@@ -513,12 +513,14 @@ the renames answered for the up file.
 ### Questions about data statements
 
 `finalize` asks before a statement of either file destroys data: every `DELETE` and `TRUNCATE`,
-and every `UPDATE`, `ON CONFLICT DO UPDATE` or `INSERT OR REPLACE` that overwrites values. The first
-write to a column that the migration creates is not asked about, and neither is a plain `INSERT`.
+and every `UPDATE`, `ON CONFLICT DO UPDATE` or `INSERT OR REPLACE` that overwrites values. Writes
+into a table that holds no rows yet are not asked about, nor is the first write to a column that the
+migration creates (unless the migration inserted into its table before), nor is a plain `INSERT`.
 
 It also asks about:
 
 - a statement that changes the content of a column that the schema change keeps;
+- an `UPDATE … FROM`, which may update a row from more than one source row;
 - an `INSERT … SELECT` that copies only some rows (a `WHERE`), may copy a row more than once (a
   join), or selects rows in a way UncutSQL does not model (`DISTINCT`, `GROUP BY`, `ON CONFLICT`).
 

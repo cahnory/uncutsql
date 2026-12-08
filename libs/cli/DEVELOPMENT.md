@@ -138,13 +138,14 @@ failure, which names the file and, for a statement, `path: statement N: message`
 3. Up's decisions line, if any, goes through `resolveMigrationDecisions`; pending questions refuse.
 4. Unless down is the unavailable record, strict replay of chain, up and down must return to the
    parent (`diffStructures`).
-5. With `checkLoss` (finalize and the direct path; `false` when `generate` writes a draft), core
+5. Core
    `checkDataFlows` ([ADR 0048](../../docs/adr/0048-data-flow-model.md) Decisions 7 and 8) runs on
    up (parent → replayed target, up's decisions line) and, when available, down (target → parent,
    down's line plus up's renames inverted). The flows come from `collectPairFlows`; the flows of the
-   earlier files tell which columns are generated. The first refusal fails as
-   `path: statement N <message>`. Each file's risks are returned with the target, and
-   `validatePairWithQuestions` puts them in the statement's question; a risk at a statement that is
+   earlier files tell which columns are generated. With `checkLoss` (finalize and the direct path;
+   `false` when `generate` writes a draft), the first refusal fails as
+   `path: statement N <message>` and each file's risks are returned. Its harmless writes are always
+   returned, and `validatePairWithQuestions` derives the questions from both; a risk at a statement that is
    not a data statement fails. Experimental dialects get no question.
 
 Strict replay is the `strict` mode of `replayChain` / `parseDocuments` (`src/chain.ts`, split from `apply.ts` so `generate` can import it without a cycle): a file

@@ -39,6 +39,8 @@ export type NetFlow = readonly NetTable[];
 
 interface NetColumn {
   readonly content: ValueExpression;
+  /** Set while a column the file created still holds its creation content: any write drops it. */
+  readonly fresh?: true;
   readonly writers: readonly Location[];
 }
 
@@ -52,12 +54,17 @@ interface AddedRows {
 interface TableState {
   added: AddedRows[];
   columns: Map<string, NetColumn>;
+  /** Whether a data statement of the file inserted into the table. */
+  inserted: boolean;
   origin: TableIdentity | undefined;
   rows: RowShape;
   table: TableIdentity;
 }
 
 type Tables = Map<string, TableState>;
+
+/** The state of the fold, by table key, as a visitor of `foldFlows` reads it. */
+export type FoldState = ReadonlyMap<string, Readonly<TableState>>;
 
 /** The content of a column a statement reads; `undefined` when the net flow does not know it. */
 type Read = (ref: ColumnRef) => ValueExpression | undefined;
@@ -252,9 +259,10 @@ const applyStep = (tables: Tables, before: Tables, location: Location, step: Str
         columns: new Map(
           step.columns.map(({ column, content }) => [
             column,
-            { content: compose(content, carriedRead(before)), writers: [location] },
+            { content: compose(content, carriedRead(before)), fresh: true, writers: [location] },
           ]),
         ),
+        inserted: false,
         origin: undefined,
         rows: { _tag: "Total" },
         table: step.table,
@@ -313,6 +321,9 @@ const applyStep = (tables: Tables, before: Tables, location: Location, step: Str
               ? step.value
               : { _tag: "Opaque", reads: step.reads.map((column) => self(state, column)) },
         );
+        if (step._tag === "ColumnAdded") {
+          state.columns.set(step.column, { ...state.columns.get(step.column)!, fresh: true });
+        }
       }
       break;
     }
@@ -456,6 +467,7 @@ const applyData = (tables: Tables, location: Location, flow: DataFlow) => {
       applyUpdate(state, before, location, flow);
     } else if (write === "insert") {
       applyInsert(tables, before, state, location, flow);
+      state.inserted = true;
     } else {
       removeRows(state, before, flow);
     }
@@ -508,17 +520,16 @@ const toNetTable = ({ added, columns, origin, rows, table }: TableState): NetTab
   table,
 });
 
-/**
- * Folds the flows of one file, in order, from `schema`, the schema the file starts from. Each read
- * of a statement sees the content from before the statement.
- */
-export const composeFlows = ({
-  flows,
-  schema,
-}: {
+interface FoldInput {
   readonly flows: readonly StatementFlow[];
   readonly schema: DatabaseSchema;
-}): NetFlow => {
+}
+
+/** `composeFlows`, showing `visit` the state before each flow. */
+export const foldFlows = (
+  { flows, schema }: FoldInput,
+  visit?: (flow: StatementFlow, tables: FoldState) => void,
+): NetFlow => {
   const tables: Tables = new Map(
     schema.tables.map(({ columns, identity }) => [
       tableKey(identity),
@@ -530,6 +541,7 @@ export const composeFlows = ({
             { content: { _tag: "Column", column: key, table: identity }, writers: [] },
           ]),
         ),
+        inserted: false,
         origin: identity,
         rows: { _tag: "Total" },
         table: identity,
@@ -541,6 +553,7 @@ export const composeFlows = ({
       ...(flow.document === undefined ? {} : { document: flow.document }),
       statement: flow.statement,
     };
+    visit?.(flow, tables);
     const before = snapshot(tables);
     if (flow._tag === "DataFlow") {
       applyData(tables, location, flow);
@@ -553,3 +566,9 @@ export const composeFlows = ({
   }
   return [...tables.values()].map(toNetTable);
 };
+
+/**
+ * Folds the flows of one file, in order, from `schema`, the schema the file starts from. Each read
+ * of a statement sees the content from before the statement.
+ */
+export const composeFlows = (input: FoldInput): NetFlow => foldFlows(input);

@@ -84,6 +84,11 @@ export interface DataFlow extends FlowLocation {
   readonly _tag: "DataFlow";
   /** An `insert` lists every target column; omitted ones are assigned their default. */
   readonly assignments: readonly { readonly column: string; readonly value: ValueExpression }[];
+  /**
+   * On an `update`, the target's column defaults at the statement, lowered as for an omitted
+   * `INSERT` column. A column without an entry has no default to compare with.
+   */
+  readonly defaults?: readonly { readonly column: string; readonly value: ValueExpression }[];
   /** Set by the dialect on its own scratch guard forms only. */
   readonly guard?:
     | {

@@ -17,7 +17,6 @@ export type {
   StatementFile,
   StatementQuestionInput,
   StatementRecord,
-  StatementRenameAnswer,
   StatementResolution,
 } from "./data-statements.ts";
 export {
@@ -50,6 +49,7 @@ export type {
   DataChecks,
   DataChecksInput,
   EnumAnswer,
+  HarmlessWrites,
   LossAnswer,
   StatementRisk,
 } from "./data-checks.ts";

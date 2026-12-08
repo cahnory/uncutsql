@@ -528,24 +528,18 @@ choices before calling it. The CLI enforces this sequence for migration/generate
 a key survives whitespace, comments and moves, and changes when the parsed statement does. Each
 dialect documents which spellings print alike.
 
-`statementQuestions({ file, uses, schema, renames })` derives the finalize questions of one file
-([ADR 0046 Decision 4](../../docs/adr/0046-data-statements-in-migrations.md)). It reads only
-`DataStatementUse` values and schemas, never SQL text. `schema` is the schema before the file
-(parent for `up`, post-up for `down`); `renames` are the answers of that file's decisions line
-(only `rename` answers matter). Every use gets a key (`dataStatementKeys`, below); risky ones become a
+`statementQuestions({ file, uses, harmlessWrites, risks })` derives the finalize questions of one
+file ([ADR 0046 Decision 4](../../docs/adr/0046-data-statements-in-migrations.md)). It reads only
+these values, never SQL text. Every use gets a key (`dataStatementKeys`, below); risky ones become a
 `StatementDecision` `{ file, key, question, resolution? }` (`resolution` absent while pending; the
 only answer is `{ action: "accept" }`).
 
 - Always ask: `delete`, `truncate`, and any use whose `writes` is `every table` (one question:
   it may write or delete anything).
-- Ask when `overwrites` is non-empty and some overwritten column is not created in this
-  migration, or already holds content from an earlier statement of the file. Created = table and
-  column absent from `schema` (matched by column key or name) and not renamed by a `rename`
-  answer (table or column). A hand rename under a `drop` answer is therefore created.
-- Content from earlier statements: an `UPDATE` / `ON CONFLICT DO UPDATE` assigning the column, any
-  `insert` into its table, a use writing `every table`.
-- `INSERT` without overwrites never asks. `overwrites: "every column"` (`INSERT OR REPLACE`)
-  asks on a table of `schema` or a renamed table, else only after earlier content.
+- Ask about each column of `overwrites` that is not in the statement's
+  [harmless writes](#checks-on-the-net-flow). `overwrites: "every column"` (`INSERT OR REPLACE`)
+  asks unless they are `"every column"`. Without `harmlessWrites` every overwrite asks.
+- `INSERT` without overwrites never asks.
 - Wording names the statement (1-based), `draft.<file>.sql`, the abbreviated `print`, the columns
   and `on every row matching <condition>` or `on every row`.
 
@@ -617,9 +611,9 @@ Tests: `tests/net-flow.test.ts`.
 
 `checkDataFlows({ schema, after, answers, before, flows, typeChange })` (`src/data-checks.ts`,
 [ADR 0048](../../docs/adr/0048-data-flow-model.md#decision-7--the-checks-it-enables) Decisions 5
-and 7) checks one file and returns `refusals` (`DiffDiagnostic`, in statement order) and `risks`
-(`{ document?, statement, text }`). `statementQuestions` takes the risks and puts them in the
-statement's question. `invertRenameDecisions` gives the rename answers a down is checked with.
+and 7) checks one file and returns `refusals` (`DiffDiagnostic`, in statement order), `risks`
+(`{ document?, statement, text }`) and `harmlessWrites` (`{ statement, columns }`).
+`statementQuestions` takes the last two. `invertRenameDecisions` gives the rename answers a down is checked with.
 
 - Correspondence: a column of `after` with a source in `schema` (through the renames) must hold it,
   or its expected conversion. Not checked: a type change answered `migrate`, an enum column with a
@@ -631,6 +625,16 @@ statement's question. `invertRenameDecisions` gives the rename answers a down is
   assignment before the destructive step and still be on the value side of a surviving column or
   added row. A converted column does not carry itself.
 - Row loss: a risk on an authored insert from a source whose rows are not `Total`.
+- Update multiplicity: a risk on an authored update with `MayMultiply` rows.
+- Harmless writes are the columns a data flow writes that need no answer, read on the `composeFlows`
+  state before the flow (`foldFlows`):
+  - `"every column"` when the target has no origin, no added rows and no unmodeled effect (`Opaque`
+    rows), and for a flow without steps (SQLite's sequence carry);
+  - a column the file created that nothing wrote since, in a table no data flow inserted into;
+  - on an update of its own table with `Filtered` rows, a column whose condition is, or directly
+    conjoins, `column IS NULL` or `column = <default>`. The default is the flow's `defaults` entry,
+    or the creation content of a created column nothing wrote.
+  - A target the fold does not hold (an external or engine table) has none.
 - A kept table refilled by an insert that is not a copy (several sources, `Opaque` rows) is refused:
   the net flow gives its columns no data writer.
 - Codes: `UncarriedTable`, `UncarriedColumn`, `UncarriedConversion`, `UnexpectedContent`,

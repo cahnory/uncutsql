@@ -20,14 +20,16 @@ import {
 import type {
   ClassifyFlowsInput,
   ColumnRef,
+  Condition,
   DataFlow,
   StatementFlow,
   StructureStep,
+  ValueExpression,
 } from "./data-flow.ts";
 import type { MigrationDecision } from "./decisions.ts";
 import type { TypeChange, TypeChangeSupport } from "./dialect.ts";
 import type { DiffDiagnostic } from "./diff.ts";
-import { tableKey } from "./model.ts";
+import { schemaValueEqual, tableKey } from "./model.ts";
 import type {
   DatabaseColumn,
   DatabaseSchema,
@@ -35,7 +37,8 @@ import type {
   SchemaValue,
   TableIdentity,
 } from "./model.ts";
-import { composeFlows } from "./net-flow.ts";
+import { composeFlows, foldFlows } from "./net-flow.ts";
+import type { FoldState } from "./net-flow.ts";
 import { isRecord } from "./values.ts";
 
 /** An entry of a decisions line: the resolved decisions of up, or what a down's line holds. */
@@ -77,7 +80,15 @@ export interface StatementRisk {
   readonly text: string;
 }
 
+/** The columns a data statement writes without destroying anything (ADR 0048 Decision 7). */
+export interface HarmlessWrites {
+  readonly columns: "every column" | readonly string[];
+  readonly statement: number;
+}
+
 export interface DataChecks {
+  /** One entry per data flow with a known target and per flow without steps. */
+  readonly harmlessWrites: readonly HarmlessWrites[];
   /** In statement order. */
   readonly refusals: readonly DiffDiagnostic[];
   readonly risks: readonly StatementRisk[];
@@ -528,7 +539,7 @@ const correspondence = (
   columns: readonly Successor[],
   authored: ReadonlySet<string>,
   unmodeled: ReadonlySet<string>,
-): DataChecks => {
+): Pick<DataChecks, "refusals" | "risks"> => {
   const refusals: DiffDiagnostic[] = [];
   const risks: StatementRisk[] = [];
   const { flows } = classification;
@@ -620,11 +631,18 @@ const correspondence = (
   return { refusals, risks };
 };
 
-const rowRisk = ({ rows: { shape, sources }, write }: DataFlow): string | undefined => {
+const tableNames = (tables: readonly TableIdentity[]) =>
+  tables.map((table) => `\`${label(table)}\``).join(", ");
+
+const rowRisk = ({ rows: { shape, sources }, target, write }: DataFlow): string | undefined => {
+  if (write === "update" && target && shape._tag === "MayMultiply") {
+    const others = sources.filter((table) => !sameTable(table, target));
+    return `may update a row of ${tableNames([target])} from more than one row of ${tableNames(others.length ? others : [target])}, keeping an arbitrary one`;
+  }
   if (write !== "insert" || sources.length === 0) {
     return undefined;
   }
-  const source = sources.map((table) => `\`${label(table)}\``).join(", ");
+  const source = tableNames(sources);
   switch (shape._tag) {
     case "Filtered": {
       return `copies only the rows of ${source} matching its condition`;
@@ -641,6 +659,77 @@ const rowRisk = ({ rows: { shape, sources }, write }: DataFlow): string | undefi
   }
 };
 
+/** Whether the condition only selects rows whose `column` is NULL or holds one of `defaults`. */
+const selectsUnset = (
+  condition: Condition,
+  isColumn: (value: ValueExpression) => boolean,
+  defaults: readonly ValueExpression[],
+): boolean => {
+  const isDefault = (value: ValueExpression) =>
+    value._tag === "Literal" &&
+    defaults.some((item) => item._tag === "Literal" && schemaValueEqual(item.value, value.value));
+  const matches = (item: Condition) =>
+    item._tag === "IsNull"
+      ? !item.negated && isColumn(item.value)
+      : item._tag === "Compare" &&
+        item.op === "=" &&
+        ((isColumn(item.left) && isDefault(item.right)) ||
+          (isColumn(item.right) && isDefault(item.left)));
+  return condition._tag === "And" ? condition.conditions.some(matches) : matches(condition);
+};
+
+/** What `flow` writes without destroying anything, `tables` being the content before it. */
+const harmlessColumns = (flow: DataFlow, tables: FoldState): HarmlessWrites["columns"] => {
+  const { assignments, defaults, rows, target, write } = flow;
+  const state = tables.get(tableKey(target!));
+  if (!state) {
+    return [];
+  }
+  // An unmodeled effect leaves the rows `Opaque` and may have added some.
+  if (!state.origin && state.added.length === 0 && state.rows._tag !== "Opaque") {
+    return "every column";
+  }
+  const { shape, sources } = rows;
+  const condition =
+    write === "update" &&
+    shape._tag === "Filtered" &&
+    sources.length === 1 &&
+    sameTable(sources[0]!, target!)
+      ? shape.condition
+      : undefined;
+  return assignments.flatMap(({ column }) => {
+    const content = state.columns.get(column);
+    if (content?.fresh && !state.inserted) {
+      return [column];
+    }
+    const known = [
+      ...(defaults?.filter((item) => item.column === column).map((item) => item.value) ?? []),
+      ...(content?.fresh ? [content.content] : []),
+    ];
+    const isColumn = (value: ValueExpression) =>
+      value._tag === "Column" && value.column === column && sameTable(value.table, target!);
+    return condition && selectsUnset(condition, isColumn, known) ? [column] : [];
+  });
+};
+
+const harmlessWritesOf = (
+  schema: DatabaseSchema,
+  flows: readonly StatementFlow[],
+): readonly HarmlessWrites[] => {
+  const found: HarmlessWrites[] = [];
+  foldFlows({ flows, schema }, (flow, tables) => {
+    if (flow._tag === "DataFlow") {
+      if (flow.target && flow.write !== "none") {
+        found.push({ columns: harmlessColumns(flow, tables), statement: flow.statement });
+      }
+    } else if (flow.steps.length === 0) {
+      // A data statement the dialect lowers this way, as SQLite's sequence carry, changes no content.
+      found.push({ columns: "every column", statement: flow.statement });
+    }
+  });
+  return found;
+};
+
 const byStatement = (a: { statement?: number }, b: { statement?: number }) =>
   (a.statement ?? Number.MAX_SAFE_INTEGER) - (b.statement ?? Number.MAX_SAFE_INTEGER);
 
@@ -648,7 +737,7 @@ const byStatement = (a: { statement?: number }, b: { statement?: number }) =>
 export const checkDataFlows = (input: DataChecksInput): DataChecks => {
   const { flows } = input;
   if (!flows) {
-    return { refusals: uncheckedMigrations(input.answers), risks: [] };
+    return { harmlessWrites: [], refusals: uncheckedMigrations(input.answers), risks: [] };
   }
   const answers = tableAnswers(input.answers);
   const classification: ClassifyFlowsInput = {
@@ -685,6 +774,7 @@ export const checkDataFlows = (input: DataChecksInput): DataChecks => {
         ];
   });
   return {
+    harmlessWrites: harmlessWritesOf(input.schema, flows),
     refusals: [...carried, ...kept.refusals].toSorted(byStatement),
     risks: [...kept.risks, ...rows].toSorted(byStatement),
   };

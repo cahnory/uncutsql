@@ -15,11 +15,10 @@ import type {
   DataStatementUse,
   Dialect,
   DownDecision,
-  LossAnswer,
+  HarmlessWrites,
   MigrationDecision,
   StatementFile,
   StatementRecord,
-  StatementRenameAnswer,
   StatementRisk,
 } from "@uncutsql/core";
 
@@ -54,6 +53,7 @@ type ParentState =
     };
 
 interface ValidatedPair {
+  readonly harmlessWrites: Record<StatementFile, readonly HarmlessWrites[]>;
   readonly risks: Record<StatementFile, readonly StatementRisk[]>;
   readonly target: DatabaseSchema;
 }
@@ -191,7 +191,7 @@ export const parentChain = (directory: string, parent: ParentState) =>
  * 5. with `checkLoss`, up and down each pass the checks on their net flow (ADR 0048 Decision 7).
  *
  * The replay is seeded with the parent's externals. Returns the replayed target schema and the
- * risks of each file, which finalize asks about.
+ * risks of each file, which finalize asks about, with its harmless writes.
  */
 export const validateMigrationPair = <Ast, Plan, E extends Error, R>(
   dialect: Dialect<Ast, Plan, E, R>,
@@ -212,7 +212,10 @@ export const validateMigrationPair = <Ast, Plan, E extends Error, R>(
     readonly statement: number;
     readonly use: DataStatementUse;
   }) => void,
-  /** `false` for a draft being written, which fails the check by design until it is filled. */
+  /**
+   * `false` for a draft being written, which fails the check by design until it is filled: its
+   * refusals and risks are ignored.
+   */
   checkLoss = true,
 ): Effect.Effect<ValidatedPair, ApplicationError, R> =>
   Effect.gen(function* () {
@@ -333,9 +336,7 @@ export const validateMigrationPair = <Ast, Plan, E extends Error, R>(
       }
     }
     const risks: Record<StatementFile, readonly StatementRisk[]> = { down: [], up: [] };
-    if (!checkLoss) {
-      return { risks, target };
-    }
+    const harmlessWrites: Record<StatementFile, readonly HarmlessWrites[]> = { down: [], up: [] };
     const flows = yield* collectPairFlows(
       dialect,
       chain,
@@ -374,6 +375,10 @@ export const validateMigrationPair = <Ast, Plan, E extends Error, R>(
     ];
     for (const { before = [], file, path, ...input } of checked) {
       const found = checkDataFlows({ ...input, before, typeChange: dialect.typeChange });
+      harmlessWrites[file] = found.harmlessWrites;
+      if (!checkLoss) {
+        continue;
+      }
       const [refusal] = found.refusals;
       if (refusal) {
         const at = refusal.statement === undefined ? "" : `statement ${refusal.statement + 1} `;
@@ -381,7 +386,7 @@ export const validateMigrationPair = <Ast, Plan, E extends Error, R>(
       }
       risks[file] = found.risks;
     }
-    return { risks, target };
+    return { harmlessWrites, risks, target };
   });
 
 /** The JSON of each file's decisions line. */
@@ -393,16 +398,10 @@ const decisionLines = (pair: MigrationPairText) => {
   };
 };
 
-/** The table and column answers, as the statement questions read the renames. */
-const lineAnswers = (json: string | undefined) =>
-  lineEntries(json).filter(
-    (item): item is LossAnswer => "table" in item,
-  ) as StatementRenameAnswer[];
-
 /**
  * `validateMigrationPair`, then the finalize questions of up and down (ADR 0046 Decision 4) from
- * the data statements it told and the risks it returned: up is read against the parent schema, down
- * against the schema up reaches. `found` lists the data statements of both files.
+ * the data statements it told and the risks and harmless writes it returned. `found` lists the data
+ * statements of both files.
  */
 export const validatePairWithQuestions = <Ast, Plan, E extends Error, R>(
   dialect: Dialect<Ast, Plan, E, R>,
@@ -414,7 +413,7 @@ export const validatePairWithQuestions = <Ast, Plan, E extends Error, R>(
 ) =>
   Effect.gen(function* () {
     const found: { path: string; statement: number; use: DataStatementUse }[] = [];
-    const { risks, target } = yield* validateMigrationPair(
+    const { harmlessWrites, risks, target } = yield* validateMigrationPair(
       dialect,
       directory,
       parent,
@@ -431,27 +430,17 @@ export const validatePairWithQuestions = <Ast, Plan, E extends Error, R>(
       dialect.experimental === true
         ? { risks: [], uses: [] }
         : {
+            harmlessWrites: harmlessWrites[file],
             risks: risks[file],
             uses: found.filter((item) => item.path === path).map((item) => item.use),
           };
-    const lines = decisionLines(pair);
     // Throws on a risk at a statement that is not a data statement.
     const questions = yield* Effect.try({
       catch: (cause) => new ApplicationError({ message: (cause as Error).message }),
       try: () =>
         prepareStatementDecisions([
-          {
-            ...asked("up", pair.upPath),
-            file: "up",
-            renames: lineAnswers(lines.up),
-            schema: parent.database,
-          },
-          {
-            ...asked("down", pair.downPath),
-            file: "down",
-            renames: lineAnswers(lines.down),
-            schema: target,
-          },
+          { ...asked("up", pair.upPath), file: "up" },
+          { ...asked("down", pair.downPath), file: "down" },
         ]),
     });
     return { found, questions, target };

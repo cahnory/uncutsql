@@ -269,6 +269,8 @@ Reason: ADR 0046 Decision 4 already gives the author's statements one statement-
    - a column the file created (`TableCreated`, `ColumnAdded`; not a column of the starting schema reached through renames) that no earlier flow wrote and whose table no earlier flow inserted into;
    - on an `update` of its own table with `Filtered` rows, a column `c` when the condition is, or is an `And` holding as a direct conjunct, either `IsNull { value: Column(target, c), negated: false }`, or a `Compare` `=` between `Column(target, c)` and a `Literal` equal (`schemaValueEqual`) to `c`'s default. That default is the flow's `defaults` entry, or the creation content of a column the file created and nobody wrote.
 
+   A data statement the dialect lowers to a structure flow without steps (SQLite's `sqlite_sequence` carry) changes no content, so every column it writes needs no answer.
+
    `DataChecks` returns `harmlessWrites: readonly { statement: number; columns: "every column" | readonly string[] }[]`. `statementQuestions` takes it in place of the first-write approximation:
    - a column of `use.overwrites` asks unless it is harmless;
    - `"every column"` overwrites ask unless the statement's harmless writes are `"every column"`;

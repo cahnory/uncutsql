@@ -4,6 +4,7 @@ import { test } from "node:test";
 
 import { checkDataFlows, invertRenameDecisions } from "../src/index.ts";
 import type {
+  Condition,
   DatabaseSchema,
   DataChecksInput,
   DataFlow,
@@ -116,7 +117,7 @@ const all = ["first", "id", "full"];
 
 type Extra = Partial<Pick<DataChecksInput, "after" | "before" | "schema" | "typeChange">>;
 /** The checks of a file whose statements are `flows`, numbered in order. */
-const check = (
+const run = (
   flows: readonly StatementFlow[],
   answers: DataChecksInput["answers"] = [],
   extra: Extra = {},
@@ -128,6 +129,10 @@ const check = (
     schema,
     ...extra,
   });
+const check = (...args: Parameters<typeof run>) => {
+  const { refusals, risks } = run(...args);
+  return { refusals, risks };
+};
 const codes = (...args: Parameters<typeof check>) =>
   check(...args).refusals.map((item) => item.code);
 const found = (...args: Parameters<typeof check>) =>
@@ -593,6 +598,142 @@ test("refusals are in statement order", () => {
     [
       ["UncarriedColumn", 1, "first"],
       ["UncarriedColumn", 2, "full"],
+    ],
+  );
+});
+
+const harmless = (flows: readonly StatementFlow[]) =>
+  run(flows).harmlessWrites.map((item) => [item.statement, item.columns]);
+const eq = (left: ValueExpression, right: ValueExpression): Condition => ({
+  _tag: "Compare",
+  left,
+  op: "=",
+  right,
+});
+const isNull = (name: string): Condition => ({
+  _tag: "IsNull",
+  negated: false,
+  value: column(name),
+});
+const where = (condition: Condition): RowShape => ({ _tag: "Filtered", condition });
+const added = (name: string, content: ValueExpression): StatementFlow =>
+  structure({ _tag: "ColumnAdded", column: name, content, table: users });
+
+test("the first write to a created column is harmless, a second one is not", () => {
+  assert.deepEqual(harmless([add("age"), update("age", literal), update("age", literal)]), [
+    [1, ["age"]],
+    [2, []],
+  ]);
+});
+
+test("a statement lowered to no step writes nothing", () => {
+  assert.deepEqual(harmless([structure()]), [[0, "every column"]]);
+});
+
+test("a starting column is not created, also under a new name", () => {
+  assert.deepEqual(harmless([rename("full", "name"), update("name", literal)]), [[1, []]]);
+});
+
+test("a created column of a table the file inserted into is not harmless", () => {
+  const insert = data([], {
+    assignments: [{ column: "id", value: literal }],
+    rows: { shape: total, sources: [] },
+    target: users,
+    write: "insert",
+  });
+  assert.deepEqual(harmless([add("age"), insert, update("age", literal)]).at(-1), [2, []]);
+});
+
+test("every write into a table without rows is harmless", () => {
+  const into = { name: "fresh" };
+  const insert = copy(["id"], total, into);
+  const wipe = data([], {
+    rows: { shape: total, sources: [into] },
+    target: into,
+    write: "delete",
+  });
+  assert.deepEqual(harmless([create(["id"], into), insert]), [[1, "every column"]]);
+  assert.deepEqual(harmless([create(["id"], into), insert, wipe, insert]).at(-1), [
+    3,
+    "every column",
+  ]);
+  assert.deepEqual(harmless([create(["id"], into), insert, insert]).at(-1), [2, []]);
+});
+
+test("a new table an unmodeled write reached may hold rows", () => {
+  const into = { name: "fresh" };
+  const fires = data([literal], { sideWrites: [into] });
+  assert.deepEqual(harmless([create(["id"], into), fires, copy(["id"], total, into)]).at(-1), [
+    2,
+    [],
+  ]);
+});
+
+test("a fill of the rows where a column IS NULL is harmless for that column only", () => {
+  const fill = data([], {
+    assignments: ["full", "first"].map((name) => ({ column: name, value: literal })),
+    rows: { shape: where(isNull("full")), sources: [users] },
+    target: users,
+  });
+  assert.deepEqual(harmless([fill]), [[0, ["full"]]]);
+  const conjunct = where({ _tag: "And", conditions: [isNull("id"), isNull("full")] });
+  assert.deepEqual(harmless([update("full", literal, conjunct)]), [[0, ["full"]]]);
+});
+
+test("a fill of the rows holding the default is harmless", () => {
+  const other: ValueExpression = { _tag: "Literal", value: "y" };
+  const defaulted = (condition: Condition) => ({
+    ...update("full", other, where(condition)),
+    defaults: [{ column: "full", value: literal }],
+  });
+  assert.deepEqual(harmless([defaulted(eq(column("full"), literal))]), [[0, ["full"]]]);
+  assert.deepEqual(harmless([defaulted(eq(literal, column("full")))]), [[0, ["full"]]]);
+  assert.deepEqual(harmless([defaulted(eq(column("full"), other))]), [[0, []]]);
+  assert.deepEqual(harmless([update("full", other, where(eq(column("full"), literal)))]), [
+    [0, []],
+  ]);
+});
+
+test("the creation content of an unwritten column is a default", () => {
+  const insert = data([], {
+    assignments: [{ column: "id", value: literal }],
+    rows: { shape: total, sources: [] },
+    target: users,
+    write: "insert",
+  });
+  const fill = update("age", empty, where(eq(column("age"), literal)));
+  assert.deepEqual(harmless([added("age", literal), insert, fill]).at(-1), [2, ["age"]]);
+  assert.deepEqual(harmless([added("age", literal), insert, fill, fill]).at(-1), [3, []]);
+});
+
+test("a disjunction, a negation or a nested conjunct proves nothing", () => {
+  for (const condition of [
+    { _tag: "Or", conditions: [isNull("full"), isNull("id")] },
+    { _tag: "Not", condition: isNull("full") },
+    {
+      _tag: "And",
+      conditions: [{ _tag: "And", conditions: [isNull("full")] }],
+    },
+    { _tag: "IsNull", negated: true, value: column("full") },
+    isNull("id"),
+  ] satisfies Condition[]) {
+    assert.deepEqual(harmless([update("full", literal, where(condition))]), [[0, []]]);
+  }
+});
+
+test("an update that may match a row twice is asked about", () => {
+  const joined = data([], {
+    assignments: [{ column: "first", value: { _tag: "Opaque", reads: [] } }],
+    rows: { shape: { _tag: "MayMultiply" }, sources: [users, archive] },
+    target: users,
+  });
+  assert.deepEqual(
+    risks([joined], [], { after: schema }).filter(([, text]) => String(text).startsWith("may")),
+    [
+      [
+        0,
+        "may update a row of `users` from more than one row of `archive`, keeping an arbitrary one",
+      ],
     ],
   );
 });

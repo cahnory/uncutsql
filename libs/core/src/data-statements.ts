@@ -1,9 +1,9 @@
 import { Data, Effect } from "effect";
 
+import type { HarmlessWrites } from "./data-checks.ts";
 import type { DataStatementUse } from "./dialect.ts";
 import { sha256Hex } from "./migration-checksum.ts";
-import { tableKey } from "./model.ts";
-import type { DatabaseSchema, TableIdentity } from "./model.ts";
+import type { TableIdentity } from "./model.ts";
 
 /**
  * The statement keys of the data statements of one file, in file order (ADR 0046 Decision 3):
@@ -47,21 +47,12 @@ export interface StatementRecord {
   readonly resolution: StatementResolution;
 }
 
-/** The `rename` answers of a file's decisions line; other answers are ignored. */
-export interface StatementRenameAnswer {
-  readonly column?: string;
-  readonly resolution: { readonly action: string; readonly target?: string };
-  readonly table: TableIdentity;
-}
-
 export interface StatementQuestionInput {
   readonly file: StatementFile;
-  /** The `rename` answers (and any others) of the file's decisions line. */
-  readonly renames?: readonly StatementRenameAnswer[];
+  /** From `checkDataFlows`; without it every overwrite asks. */
+  readonly harmlessWrites?: readonly HarmlessWrites[];
   /** What `checkDataFlows` found risky, matched to a use by its statement. */
   readonly risks?: readonly { readonly statement: number; readonly text: string }[];
-  /** The schema before the file: the parent for `up`, the post-up schema for `down`. */
-  readonly schema: DatabaseSchema;
   /** The file's data statements, in order. */
   readonly uses: readonly DataStatementUse[];
 }
@@ -86,7 +77,7 @@ const list = (items: readonly string[]) => items.map((item) => `\`${item}\``).jo
  * the risky ones become questions, in file order.
  */
 export function statementQuestions(input: StatementQuestionInput): StatementDecision[] {
-  const { file, renames = [], risks = [], schema, uses } = input;
+  const { file, harmlessWrites = [], risks = [], uses } = input;
   const keys = dataStatementKeys(uses);
   const unmatched = risks.find((risk) => !uses.some((use) => use.statement === risk.statement));
   if (unmatched) {
@@ -94,41 +85,6 @@ export function statementQuestions(input: StatementQuestionInput): StatementDeci
       `A risk names statement ${unmatched.statement + 1} of draft.${file}.sql, which is not one of its data statements`,
     );
   }
-  const tableRenames = new Map<string, TableIdentity>();
-  for (const answer of renames) {
-    if (answer.column === undefined && answer.resolution.action === "rename") {
-      tableRenames.set(tableKey(answer.table), {
-        ...answer.table,
-        name: String(answer.resolution.target),
-      });
-    }
-  }
-  const renamedTables = new Set([...tableRenames.values()].map(tableKey));
-  const renamedColumns = new Set<string>();
-  for (const answer of renames) {
-    if (answer.column !== undefined && answer.resolution.action === "rename") {
-      const table = tableRenames.get(tableKey(answer.table)) ?? answer.table;
-      renamedColumns.add(`${tableKey(table)}\0${answer.resolution.target}`);
-    }
-  }
-  const parent = new Map(schema.tables.map((table) => [tableKey(table.identity), table]));
-  const inParent = (table: TableIdentity, column: string) =>
-    parent
-      .get(tableKey(table))
-      ?.columns.some((item) => item.key === column || item.name === column) ?? false;
-  const created = (table: TableIdentity, column: string) =>
-    !inParent(table, column) &&
-    !renamedTables.has(tableKey(table)) &&
-    !renamedColumns.has(`${tableKey(table)}\0${column}`);
-
-  let everything = false;
-  const tablesWithContent = new Set<string>();
-  const columnsWithContent = new Set<string>();
-  const holdsContent = (table: TableIdentity, column: string) =>
-    everything ||
-    tablesWithContent.has(tableKey(table)) ||
-    columnsWithContent.has(`${tableKey(table)}\0${column}`);
-
   const result: StatementDecision[] = [];
   uses.forEach((use, index) => {
     const where =
@@ -140,20 +96,17 @@ export function statementQuestions(input: StatementQuestionInput): StatementDeci
       question = `${head} could not be resolved and may write or delete anything`;
     } else if (use.kind === "delete" || use.kind === "truncate") {
       question = `${head} deletes rows of \`${target ? qualified(target) : "?"}\` ${where}`;
-    } else if (target && use.overwrites === "every column") {
-      const asks =
-        parent.has(tableKey(target)) || renamedTables.has(tableKey(target))
-          ? true
-          : tablesWithContent.has(tableKey(target)) || everything;
-      if (asks) {
-        question = `${head} replaces existing rows of \`${qualified(target)}\` ${where}`;
-      }
-    } else if (target && use.overwrites !== "every column" && use.overwrites.length) {
-      const risky = use.overwrites.filter(
-        (column) => !created(target, column) || holdsContent(target, column),
-      );
-      if (risky.length) {
-        question = `${head} overwrites ${list(risky.map((column) => `${qualified(target)}.${column}`))} ${where}`;
+    } else if (target) {
+      const harmless = harmlessWrites.find((item) => item.statement === use.statement)?.columns;
+      if (harmless !== "every column") {
+        if (use.overwrites === "every column") {
+          question = `${head} replaces existing rows of \`${qualified(target)}\` ${where}`;
+        } else {
+          const risky = use.overwrites.filter((column) => !harmless?.includes(column));
+          if (risky.length) {
+            question = `${head} overwrites ${list(risky.map((column) => `${qualified(target)}.${column}`))} ${where}`;
+          }
+        }
       }
     }
     const key = keys[index]!;
@@ -164,18 +117,6 @@ export function statementQuestions(input: StatementQuestionInput): StatementDeci
     }
     if (question !== undefined) {
       result.push({ file, key, question });
-    }
-    // Content written by this statement, for the statements after it.
-    if (use.writes === "every table") {
-      everything = true;
-    } else if (target) {
-      if (use.kind === "insert" || use.overwrites === "every column") {
-        tablesWithContent.add(tableKey(target));
-      } else {
-        for (const column of use.overwrites) {
-          columnsWithContent.add(`${tableKey(target)}\0${column}`);
-        }
-      }
     }
   });
   return result;
