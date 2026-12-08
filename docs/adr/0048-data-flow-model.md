@@ -246,6 +246,46 @@ Reason: without the kind, `USING c::T` and a bare `ALTER COLUMN … TYPE` classi
 
 Reason: ADR 0046 Decision 4 already gives the author's statements one statement-keyed question with one answer, so no new answer or decision-file field is needed. Structure statements have no statement key, so a divergence they cause is refused, as the interim check refused it; a type change keeps `migrate` as its answer. Applying row loss to every authored copy follows this Decision's wording and asks more rather than fewer questions.
 
+**Same-row fills and the overwrite check (decided 2026-12-08, planner, DMG-15).**
+
+1. Conditions. SQLite and PostgreSQL lower the `WHERE` of `UPDATE`, of `DELETE`, and of an `INSERT … SELECT` from one relation into `Condition`. Parentheses are transparent.
+   - `x IS NULL` / `x IS NOT NULL` (SQLite also `ISNULL`, `NOTNULL`, `NOT NULL`) become `IsNull`.
+   - `=` (SQLite also `==`), `<>` and `!=` (as `!=`), `<`, `<=`, `>` and `>=` become `Compare`.
+   - `AND`, `OR` and `NOT` become `And`, `Or` and `Not`.
+   - Operands are lowered as values (item 2). A comparison between a column and a literal is lowered only when the dialect can state the literal as a value of that column's type without conversion: in SQLite, the literal's storage class is the one the column's affinity keeps; in PostgreSQL, the literal is a valid input of the column's type and prints back equal. Otherwise the comparison is an `OpaqueCondition` over its reads.
+   - Anything else (`IS` between values, `LIKE`, `IN`, `BETWEEN`, subqueries, calls) is an `OpaqueCondition` over its reads.
+2. Values. An assigned value of an `UPDATE` without `FROM` is lowered only when it is one of:
+   - a bare column of the target row whose type the dialect displays exactly as the target column's (`typeChange.displayTypes`);
+   - `NULL`;
+   - a literal stated by item 1's rule.
+     Any other value stays `Opaque` over the columns it reads. Implicit `Convert`, `Call` and `Case` values come with value domains (DMG-16). Values of an `UPDATE … FROM` stay `Opaque`.
+3. `UPDATE … FROM` rows are `Filtered`, with an `OpaqueCondition` over every column the `WHERE` reads, when both of these hold:
+   - the `FROM` clause names exactly one table (no join, subquery, function or view);
+   - the top-level `AND` conjuncts of the `WHERE` equate each column of one `PRIMARY KEY` or `UNIQUE` constraint of that table with an expression that reads only the target row. Only constraints on plain columns count, not partial or expression indexes. In SQLite, the `INTEGER PRIMARY KEY` counts too.
+     Otherwise they are `MayMultiply`. `DELETE … USING` is unchanged.
+4. Defaults. `DataFlow` gains `defaults?: readonly { column: string; value: ValueExpression }[]`, set by the dialect on `update` flows. It holds the target's column defaults at the statement, lowered as for an omitted `INSERT` column: a `Literal` for a constant default. A column without an entry has no default to compare with.
+5. Overwrite check. `checkDataFlows` lists, for each data flow with a known target, the written columns that need no answer. It computes them on the content before the flow, in the fold of `composeFlows`. A write needs no answer in these cases:
+   - every column, when the target holds no rows before the flow (no origin and nothing added);
+   - a column the file created (`TableCreated`, `ColumnAdded`; not a column of the starting schema reached through renames) that no earlier flow wrote and whose table no earlier flow inserted into;
+   - on an `update` of its own table with `Filtered` rows, a column `c` when the condition is, or is an `And` holding as a direct conjunct, either `IsNull { value: Column(target, c), negated: false }`, or a `Compare` `=` between `Column(target, c)` and a `Literal` equal (`schemaValueEqual`) to `c`'s default. That default is the flow's `defaults` entry, or the creation content of a column the file created and nobody wrote.
+
+   `DataChecks` returns `harmlessWrites: readonly { statement: number; columns: "every column" | readonly string[] }[]`. `statementQuestions` takes it in place of the first-write approximation:
+   - a column of `use.overwrites` asks unless it is harmless;
+   - `"every column"` overwrites ask unless the statement's harmless writes are `"every column"`;
+   - without `harmlessWrites` (a dialect without `toDataFlow`), every overwrite asks.
+
+   `DELETE`, `TRUNCATE`, unresolved statements and the question wording are unchanged.
+
+6. Update multiplicity. An authored `update` flow with `MayMultiply` rows gets the risk "may update a row of `<target>` from more than one row of `<source>`, keeping an arbitrary one". This applies this Decision's row-loss rule. Risks are finalize questions on the statement key.
+
+Reason:
+
+- The roadmap's acceptance asks that a `WHERE col IS NULL` fill ask nothing, that a second write destroying a fill ask, and that an `UPDATE … FROM` with a possibly duplicating source ask.
+- Core needs the condition and the default to prove the first two, and it reads no SQL, so the dialect gives both.
+- Values beyond bare same-typed columns need implicit conversions, which are DMG-16's.
+- Leaving such values `Opaque` keeps every read: sound, and still enough for the carried check.
+- A unique key equated to the target row is the only cheap proof that a `FROM` source matches at most once.
+
 ## Decision 8 — Down
 
 Down's net flow is computed over the post-up schema, against the reverse correspondence (the reverse diff and down's answers). The same checks apply.
