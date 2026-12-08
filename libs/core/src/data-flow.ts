@@ -142,6 +142,8 @@ export interface DataFlow extends FlowBase {
   readonly domains?: {
     /** The values each column the flow reads may hold. */
     readonly reads: readonly { readonly column: ColumnRef; readonly holds: ValueDomain }[];
+    /** The target as at the statement, for the fit guard hook. */
+    readonly table?: DatabaseTable;
     /** The valid values of the target columns; a column without an entry is not checked. */
     readonly targets: readonly { readonly accepts: ColumnDomain; readonly column: string }[];
   };
@@ -152,6 +154,8 @@ export interface DataFlow extends FlowBase {
         readonly kind: "drop" | "type_change";
         readonly table: TableIdentity;
       }
+    /** A check of the values an authored statement stored in a column (ADR 0049). */
+    | { readonly column: string; readonly kind: "fit"; readonly table: TableIdentity }
     /** A check of the generated migration on the database, not on one column's data. */
     | { readonly kind: "integrity"; readonly table?: TableIdentity };
   readonly mayAbort: boolean;

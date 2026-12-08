@@ -651,13 +651,32 @@ from all of them. Containment also requires the column's `class`, if any, to be 
 column's `fractionalDigits`, if any, to be at least the value's stated ones. A labelled `opaque`
 column domain contains `opaque` values of its label; a class difference never proves disjointness.
 
+Fit guard hook
+([ADR 0049](../../docs/adr/0049-fit-guards-and-cost-preview.md#decision-2--deriving-guards), E1–E8):
+`Dialect.fitGuard(request)` is pure and synchronous. `checkDataFlows({ fitGuard })` asks it about
+each assignment that is `MayNotFit` in an authored data flow (not plumbing, no `guard`), unless the
+value is an explicit `Convert` at the top. The request holds `table`, `column`, `write`, `rows`,
+`source`, `target`, `reason`, `model` (the flow's `domains.table`, set by dialects that implement
+the hook) and `select`: `"all"` for an `update` with `Total` rows, or the first data write (side
+writes count) into a table the file created; else `"none"`.
+
+- `Guard`: its statements go in `fitGuards` (`{ document?, statement, statements }`, one entry per
+  statement, in assignment order).
+- `NoGuardNeeded`: nothing.
+- `NoGuardPossible`: refusal `NoFitGuard`, naming the column, the reason and the `coercion`.
+
+Without `fitGuard`, `MayNotFit` is ignored and `fitGuards` is empty. A dialect recognizes the guards
+it writes as `guard: { kind: "fit", table, column }`: plumbing, and no answer to a dropped or
+converted column.
+
 ### Checks on the net flow
 
-`checkDataFlows({ schema, after, answers, before, flows, typeChange })` (`src/data-checks.ts`,
+`checkDataFlows({ schema, after, answers, before, flows, typeChange, fitGuard })`
+(`src/data-checks.ts`,
 [ADR 0048](../../docs/adr/0048-data-flow-model.md#decision-7--the-checks-it-enables) Decisions 5
 and 7) checks one file and returns `refusals` (`DiffDiagnostic`, in statement order), `risks`
-(`{ document?, statement, text }`), `harmlessWrites` (`{ statement, columns }`) and `emptyOnly`
-(cost preview lines). `statementQuestions` takes `risks` and `harmlessWrites`. `invertRenameDecisions` gives the rename answers a down is checked with.
+(`{ document?, statement, text }`), `harmlessWrites` (`{ statement, columns }`), `emptyOnly`
+(cost preview lines) and `fitGuards` ([above](#value-domains-and-fit-verdicts)). `statementQuestions` takes `risks` and `harmlessWrites`. `invertRenameDecisions` gives the rename answers a down is checked with.
 
 - Correspondence: a column of `after` with a source in `schema` (through the renames) must hold it,
   or its expected conversion. Not checked: a type change answered `migrate`, an enum column with a
@@ -690,7 +709,7 @@ and 7) checks one file and returns `refusals` (`DiffDiagnostic`, in statement or
 - Codes: `UncarriedTable`, `UncarriedColumn`, `UncarriedConversion`, `UnexpectedContent`,
   `UnmodeledStructure`, `StructuralLossUnchecked` (a `migrate` answer without flows), `NeverFits`
   (an assignment of a non-guard flow with `domains` that no value can satisfy), `AlteredLiteral`
-  (such an assignment of an `altered` literal, directly or as a `CASE` result). Tests:
+  (such an assignment of an `altered` literal, directly or as a `CASE` result), `NoFitGuard`. Tests:
   `tests/data-checks.test.ts`.
 - A value that is only NULL, into a `NOT NULL` column, by an `update` or an `insert` with row
   sources, is not refused: it is an `emptyOnly` line, one per assignment ("succeeds only if t is

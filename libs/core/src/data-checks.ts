@@ -29,7 +29,7 @@ import type {
   ValueExpression,
 } from "./data-flow.ts";
 import type { MigrationDecision } from "./decisions.ts";
-import type { TypeChange, TypeChangeSupport } from "./dialect.ts";
+import type { Dialect, TypeChange, TypeChangeSupport } from "./dialect.ts";
 import type { DiffDiagnostic } from "./diff.ts";
 import { schemaValueEqual, tableKey } from "./model.ts";
 import type {
@@ -68,6 +68,8 @@ export interface DataChecksInput {
   readonly answers: readonly (EnumAnswer | LossAnswer | MigrationDecision)[];
   /** The flows of the files before this one, in order: they say which columns are generated. */
   readonly before?: readonly StatementFlow[];
+  /** The dialect's; without it a write that may not fit is ignored. */
+  readonly fitGuard?: Dialect<unknown, unknown>["fitGuard"];
   /** The flows of one file, in order; undefined when the dialect derives none. */
   readonly flows: readonly StatementFlow[] | undefined;
   /** The schema the file starts from. */
@@ -94,6 +96,12 @@ export interface DataChecks {
    * Writes of NULL into `NOT NULL` that succeed only if they write no row, for the cost preview.
    */
   readonly emptyOnly: readonly CostLine[];
+  /** The guard statements to write after each statement, in statement order. */
+  readonly fitGuards: readonly {
+    readonly document?: number;
+    readonly statement: number;
+    readonly statements: readonly string[];
+  }[];
   /** One entry per data flow with a known target and per flow without steps. */
   readonly harmlessWrites: readonly HarmlessWrites[];
   /** In statement order. */
@@ -394,7 +402,8 @@ const carriedRefusals = (
     );
   };
   const guard = ({ guard }: DataFlow) => {
-    if (!guard || guard.kind === "integrity") {
+    // Fit and integrity guards protect no data a step destroys.
+    if (!guard || guard.kind === "integrity" || guard.kind === "fit") {
       return;
     }
     const guarded = guard.kind === "drop" ? dropGuarded : typeGuarded;
@@ -824,11 +833,12 @@ const harmlessWritesOf = (
   return found;
 };
 
-const lineAt = ({ document, statement }: StatementFlow, text: string) => ({
+const at = ({ document, statement }: StatementFlow) => ({
   ...(document === undefined ? {} : { document }),
   statement,
-  text,
 });
+
+const lineAt = (flow: StatementFlow, text: string) => ({ ...at(flow), text });
 
 /** The altered literal the assigned value is, or may be through a `CASE`. */
 const alteredIn = (
@@ -860,19 +870,59 @@ const emptyOnlyReason = ({ rows: { shape, sources }, target, write }: DataFlow) 
     : `succeeds only if no row of ${tables} is written`;
 };
 
+/** Updates `empty`, the tables the file created that no data flow wrote since. */
+const trackEmpty = (empty: Set<string>, flow: StatementFlow) => {
+  if (flow._tag === "StructureFlow") {
+    for (const step of flow.steps) {
+      if (step._tag === "TableCreated") {
+        empty.add(tableKey(step.table));
+      } else if (step._tag === "TableDropped") {
+        empty.delete(tableKey(step.table));
+      } else if (step._tag === "TableRenamed" && empty.delete(tableKey(step.from))) {
+        empty.add(tableKey(step.to));
+      }
+    }
+    return;
+  }
+  const { guard, sideWrites, target, write } = flow;
+  if (guard) {
+    return;
+  }
+  // A write without a known target may write any table.
+  if (sideWrites === "every table" || (write !== "none" && !target)) {
+    empty.clear();
+    return;
+  }
+  for (const table of [...sideWrites, ...(write === "none" ? [] : [target!])]) {
+    empty.delete(tableKey(table));
+  }
+};
+
 /**
  * The assignments the column would store altered, and those whose value can never be valid in it,
- * apart from the NULLs that only fail on a written row (ADR 0048 Decision 7).
+ * apart from the NULLs that only fail on a written row (ADR 0048 Decision 7). With `fitGuard`, the
+ * dialect's answer for each authored one that may not fit (ADR 0049 Decision 2).
  */
 const fitVerdicts = (
   flows: readonly StatementFlow[],
-): Pick<DataChecks, "emptyOnly" | "refusals"> => {
+  authored: ReadonlySet<string>,
+  fitGuard: DataChecksInput["fitGuard"],
+): Pick<DataChecks, "emptyOnly" | "fitGuards" | "refusals"> => {
   const emptyOnly: CostLine[] = [];
+  const fitGuards: DataChecks["fitGuards"][number][] = [];
   const refusals: DiffDiagnostic[] = [];
+  const empty = new Set<string>();
   for (const flow of flows) {
+    // Read before this flow's own write is counted.
+    const first = flow._tag === "DataFlow" && flow.target && empty.has(tableKey(flow.target));
+    trackEmpty(empty, flow);
     if (flow._tag !== "DataFlow" || flow.guard || !flow.domains || !flow.target) {
       continue;
     }
+    const guards: string[] = [];
+    const asked = authored.has(location(flow)) ? fitGuard : undefined;
+    const select =
+      first || (flow.write === "update" && flow.rows.shape._tag === "Total") ? "all" : "none";
     const { assignments, domains, target } = flow;
     const lookup = (ref: ColumnRef) =>
       domains.reads.find(
@@ -892,7 +942,31 @@ const fitVerdicts = (
       }
       const domain = domainOf(value, lookup);
       const outcome = fitsInto(domain, into.accepts);
-      if (outcome._tag !== "NeverFits") {
+      if (outcome._tag === "Fits") {
+        continue;
+      }
+      if (outcome._tag === "MayNotFit") {
+        // An explicit conversion is the author's.
+        if (!asked || (value._tag === "Convert" && value.kind === "explicit")) {
+          continue;
+        }
+        const answer = asked({
+          column,
+          ...(domains.table ? { model: domains.table } : {}),
+          reason: outcome.reason,
+          rows: flow.rows,
+          select,
+          source: domain,
+          table: target,
+          target: into.accepts,
+          write: flow.write,
+        });
+        if (answer._tag === "Guard") {
+          guards.push(...answer.statements);
+        } else if (answer._tag === "NoGuardPossible") {
+          const message = `writes a value into ${label(target, column)} that the engine may alter without a trace: ${outcome.reason}; ${answer.coercion}. Write the conversion explicitly, for example with CAST.`;
+          refusals.push(flowDiagnostic(flow, { code: "NoFitGuard", column, message }));
+        }
         continue;
       }
       const onlyNull = domain.null === "always" || domain.values.length === 0;
@@ -904,8 +978,11 @@ const fitVerdicts = (
         emptyOnly.push(lineAt(flow, reason));
       }
     }
+    if (guards.length > 0) {
+      fitGuards.push({ ...at(flow), statements: guards });
+    }
   }
-  return { emptyOnly, refusals };
+  return { emptyOnly, fitGuards, refusals };
 };
 
 const byStatement = (a: { statement?: number }, b: { statement?: number }) =>
@@ -916,7 +993,7 @@ export const checkDataFlows = (input: DataChecksInput): DataChecks => {
   const { flows } = input;
   if (!flows) {
     const refusals = uncheckedMigrations(input.answers);
-    return { emptyOnly: [], harmlessWrites: [], refusals, risks: [] };
+    return { emptyOnly: [], fitGuards: [], harmlessWrites: [], refusals, risks: [] };
   }
   const answers = tableAnswers(input.answers);
   const classification: ClassifyFlowsInput = {
@@ -944,9 +1021,10 @@ export const checkDataFlows = (input: DataChecksInput): DataChecks => {
       flow._tag === "DataFlow" && authored.has(location(flow)) ? rowRisk(flow) : undefined;
     return text === undefined ? [] : [lineAt(flow, text)];
   });
-  const fit = fitVerdicts(flows);
+  const fit = fitVerdicts(flows, authored, input.fitGuard);
   return {
     emptyOnly: fit.emptyOnly,
+    fitGuards: fit.fitGuards,
     harmlessWrites: harmlessWritesOf(input.schema, flows),
     refusals: [...carried, ...kept.refusals, ...fit.refusals].toSorted(byStatement),
     risks: [...kept.risks, ...rows].toSorted(byStatement),

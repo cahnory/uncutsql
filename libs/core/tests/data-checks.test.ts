@@ -8,6 +8,8 @@ import type {
   DatabaseSchema,
   DataChecksInput,
   DataFlow,
+  FitGuardAnswer,
+  FitGuardRequest,
   LossAnswer,
   MigrationDecision,
   RowShape,
@@ -116,7 +118,9 @@ const swap = [
 ];
 const all = ["first", "id", "full"];
 
-type Extra = Partial<Pick<DataChecksInput, "after" | "before" | "schema" | "typeChange">>;
+type Extra = Partial<
+  Pick<DataChecksInput, "after" | "before" | "fitGuard" | "schema" | "typeChange">
+>;
 /** The checks of a file whose statements are `flows`, numbered in order. */
 const run = (
   flows: readonly StatementFlow[],
@@ -923,4 +927,142 @@ test("NULL into NOT NULL succeeds only if no row is written, unless rows come fr
   const text = writing(numberText, { rows: rows("Total", users), write: "insert" });
   assert.deepEqual(text.emptyOnly, []);
   assert.equal(text.refusals.filter(({ code }) => code === "NeverFits").length, 1);
+});
+
+const unknown: ValueExpression = { _tag: "Opaque", reads: [] };
+/** The checks of `flows` with a hook that records its requests and gives `answer`. */
+const hooked = (
+  flows: readonly StatementFlow[],
+  answer: (request: FitGuardRequest) => FitGuardAnswer = ({ column: name }) => ({
+    _tag: "Guard",
+    statements: [`check ${name}`],
+  }),
+) => {
+  const requests: FitGuardRequest[] = [];
+  const result = run(flows, [], {
+    after: schema,
+    fitGuard: (request) => {
+      requests.push(request);
+      return answer(request);
+    },
+  });
+  return { ...result, requests };
+};
+const fitCodes = ({ refusals }: ReturnType<typeof run>) =>
+  refusals.map(({ code }) => code).filter((code) => /Fit|Altered/.test(String(code)));
+
+test("a write that may not fit is guarded as the hook answers, one entry per statement", () => {
+  const targets = [into("target0"), into("target1")];
+  const model = schema.tables[1]!;
+  const flow = data([unknown, unknown], { domains: { reads: [], table: model, targets } });
+  const result = hooked([flow]);
+  assert.deepEqual(result.fitGuards, [
+    { statement: 0, statements: ["check target0", "check target1"] },
+  ]);
+  assert.deepEqual(fitCodes(result), []);
+  const { reason, source, ...request } = result.requests[0]!;
+  assert.deepEqual(request, {
+    column: "target0",
+    model,
+    rows: flow.rows,
+    select: "all",
+    table: archive,
+    target: targets[0]!.accepts,
+    write: "update",
+  });
+  assert.deepEqual(source, { null: "maybe", values: "anything" });
+  assert.ok(reason);
+});
+
+test("no guard needed adds nothing, and no guard possible refuses the statement", () => {
+  const needless = hooked([fitting(unknown)], () => ({ _tag: "NoGuardNeeded" }));
+  assert.deepEqual([needless.fitGuards, fitCodes(needless)], [[], []]);
+  const refused = hooked([fitting(unknown)], () => ({
+    _tag: "NoGuardPossible",
+    coercion: "it rounds",
+  }));
+  assert.deepEqual(refused.fitGuards, []);
+  const [finding] = refused.refusals.filter(({ code }) => code === "NoFitGuard");
+  assert.deepEqual([finding!.statement, finding!.table, finding!.column], [0, archive, "target0"]);
+  assert.equal(
+    finding!.message,
+    `writes a value into archive.target0 that the engine may alter without a trace: ${refused.requests[0]!.reason}; it rounds. Write the conversion explicitly, for example with CAST.`,
+  );
+});
+
+test("without a hook a write that may not fit is ignored", () => {
+  const result = run([fitting(unknown)], [], { after: schema });
+  assert.deepEqual([result.fitGuards, fitCodes(result)], [[], []]);
+});
+
+test("explicit conversions, plumbing, guards and the other verdicts are not asked", () => {
+  const convert = (kind: "explicit" | "implicit"): ValueExpression => ({
+    _tag: "Convert",
+    failure: "garbage",
+    from: "text",
+    kind,
+    mayError: false,
+    to: "int",
+    value: unknown,
+  });
+  const asked = (...flows: StatementFlow[]) => hooked(flows).requests.length;
+  assert.equal(asked(fitting(convert("explicit"))), 0);
+  assert.equal(asked(fitting(convert("implicit"))), 1);
+  assert.equal(asked(fitting(unknown, { guard: { kind: "integrity" } })), 0);
+  assert.equal(
+    asked(fitting(unknown, { guard: { column: "target0", kind: "fit", table: archive } })),
+    0,
+  );
+  const domains = { reads: [], targets: [into("first")] };
+  assert.equal(asked(create(all), { ...copy(all), domains }, ...swap), 0);
+  // The same copy of some rows only is authored.
+  assert.equal(asked(create(all), { ...copy(all, whereFull), domains }, ...swap), 1);
+  const altered: ValueExpression = {
+    _tag: "Literal",
+    altered: { stored: "12", written: "'0012'" },
+    value: 12,
+  };
+  for (const [value, code] of [
+    [numberText, "NeverFits"],
+    [altered, "AlteredLiteral"],
+  ] as const) {
+    const result = hooked([fitting(value)]);
+    assert.deepEqual([result.requests, fitCodes(result)], [[], [code]]);
+  }
+});
+
+test("rows can be selected for a total update and a first write into a created table", () => {
+  const selected = (...flows: StatementFlow[]) => hooked(flows).requests.map((item) => item.select);
+  const insert = fitting(unknown, { write: "insert" });
+  const renamed = { name: "renamed" };
+  assert.deepEqual(selected(fitting(unknown)), ["all"]);
+  assert.deepEqual(selected(fitting(unknown, { rows: { shape: whereFull, sources: [users] } })), [
+    "none",
+  ]);
+  assert.deepEqual(selected(insert), ["none"]);
+  assert.deepEqual(selected(create(["target0"], archive), insert, insert), ["all", "none"]);
+  assert.deepEqual(
+    selected(
+      create(["target0"]),
+      structure({ _tag: "TableRenamed", from: temporary, to: renamed }),
+      { ...insert, target: renamed },
+    ),
+    ["all"],
+  );
+  const triggering = data([], { sideWrites: [archive], target: users });
+  assert.deepEqual(selected(create(["target0"], archive), triggering, insert), ["none"]);
+});
+
+test("a fit guard does not stand for a drop or type change guard", () => {
+  const guard = data([], {
+    guard: { column: "full", kind: "fit", table: users },
+    target: users,
+    write: "none",
+  });
+  assert.deepEqual(codes([guard, structure(drop("full"))]), ["UncarriedColumn"]);
+  assert.ok(
+    codes([guard, converted(cast, "may_lose")], [], { after: intFull, typeChange }).includes(
+      "UncarriedConversion",
+    ),
+  );
 });

@@ -74,6 +74,8 @@ export type {
   DataStatementUse,
   Dialect,
   ExternalUse,
+  FitGuardAnswer,
+  FitGuardRequest,
   InPlaceCarry,
   StatementEdit,
   TypeChange,
