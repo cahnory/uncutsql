@@ -329,6 +329,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 ### DMG-16 — Value domains and fit guards
 
 - [ ] Extend `SemanticValueDomain` with text length bounds and three-state NULL; "fits into" in core; dialect implicit conversions and cast failure behavior.
+      Core done (DMG-16-3): domains, `fitsInto` and the `NeverFits` refusal ([notes](../../libs/core/DEVELOPMENT.md#value-domains-and-fit-verdicts)); the dialects set no domain yet.
 - [ ] Fit guards right after authored writes, lossless guards only for plumbing conversions, never-fits refused; guards written before hashing and re-derived on re-finalize ([ADR 0049](../adr/0049-fit-guards-and-cost-preview.md)).
 - [ ] Abort form for guards folded into a generated copy, settled by native probe.
       Folded guard abort form: probe facts recorded (DMG-16-1), choice pending the DMG-16 design.

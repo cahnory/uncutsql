@@ -1,7 +1,7 @@
 /**
  * The checks on a file's net flow (ADR 0048 Decision 7): removed data is carried, kept columns hold
- * their expected source (Decision 5) and authored copies keep the rows. Reads only data flows,
- * never SQL text.
+ * their expected source (Decision 5), authored copies keep the rows and no write is of values that
+ * never fit. Reads only data flows, never SQL text.
  */
 import {
   classifyFlows,
@@ -39,6 +39,7 @@ import type {
 } from "./model.ts";
 import { composeFlows, foldFlows } from "./net-flow.ts";
 import type { FoldState } from "./net-flow.ts";
+import { domainOf, fitsInto } from "./value-domain.ts";
 import { isRecord } from "./values.ts";
 
 /** An entry of a decisions line: the resolved decisions of up, or what a down's line holds. */
@@ -735,6 +736,32 @@ const harmlessWritesOf = (
   return found;
 };
 
+/** The assignments whose value can never be valid in the column written. */
+const neverFits = (flows: readonly StatementFlow[]): readonly DiffDiagnostic[] =>
+  flows.flatMap((flow) => {
+    if (flow._tag !== "DataFlow" || flow.guard || !flow.domains || !flow.target) {
+      return [];
+    }
+    const { assignments, domains, target } = flow;
+    const lookup = (ref: ColumnRef) =>
+      domains.reads.find(
+        ({ column }) => column.column === ref.column && sameTable(column.table, ref.table),
+      )?.holds;
+    return assignments.flatMap(({ column, value }) => {
+      const into = domains.targets.find((item) => item.column === column);
+      const outcome = into && fitsInto(domainOf(value, lookup), into.accepts);
+      return outcome?._tag === "NeverFits"
+        ? [
+            flowDiagnostic(flow, {
+              code: "NeverFits",
+              column,
+              message: `writes a value that never fits ${label(target, column)}: ${outcome.reason}`,
+            }),
+          ]
+        : [];
+    });
+  });
+
 const byStatement = (a: { statement?: number }, b: { statement?: number }) =>
   (a.statement ?? Number.MAX_SAFE_INTEGER) - (b.statement ?? Number.MAX_SAFE_INTEGER);
 
@@ -780,7 +807,7 @@ export const checkDataFlows = (input: DataChecksInput): DataChecks => {
   });
   return {
     harmlessWrites: harmlessWritesOf(input.schema, flows),
-    refusals: [...carried, ...kept.refusals].toSorted(byStatement),
+    refusals: [...carried, ...kept.refusals, ...neverFits(flows)].toSorted(byStatement),
     risks: [...kept.risks, ...rows].toSorted(byStatement),
   };
 };

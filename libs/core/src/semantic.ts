@@ -50,6 +50,8 @@ export type SemanticValueDomain =
     }
   | {
       readonly kind: "text";
+      /** The most characters (code points) a value may hold, a positive integer. Absent: any. */
+      readonly maxLength?: number;
       /**
        * The only non-null values the type allows, in the type's order: unique, compared exactly,
        * possibly empty. Absent: any text.

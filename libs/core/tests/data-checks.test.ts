@@ -760,3 +760,47 @@ test("an update that may match a row twice is asked about", () => {
     ],
   );
 });
+
+const numberText: ValueExpression = {
+  _tag: "Literal",
+  domain: { kind: "text", values: ["12abc"] },
+  value: "12abc",
+};
+const into = (target: string, nullable = true) => ({
+  accepts: { nullable, values: { kind: "integer" as const } },
+  column: target,
+});
+const fitting = (value: ValueExpression, extra: Partial<DataFlow> = {}) =>
+  data([value], { domains: { reads: [], targets: [into("target0")] }, ...extra });
+const fitRefusals = (flow: DataFlow) =>
+  run([flow], [], { after: schema }).refusals.filter((item) => item.code === "NeverFits");
+
+test("a value that never fits is refused at its statement", () => {
+  const [finding, ...others] = fitRefusals(fitting(numberText));
+  assert.deepEqual(others, []);
+  assert.deepEqual([finding!.statement, finding!.table, finding!.column], [0, archive, "target0"]);
+  assert.equal(
+    finding!.message,
+    "writes a value that never fits archive.target0: it is text '12abc', and the column holds integer",
+  );
+});
+
+test("a column read is judged by what the flow says it holds", () => {
+  const holds = { null: "never" as const, values: [{ kind: "text" as const }] };
+  const domains = {
+    reads: [{ column: { column: "full", table: users }, holds }],
+    targets: [into("target0")],
+  };
+  assert.equal(fitRefusals(fitting(column("full"), { domains })).length, 1);
+  assert.deepEqual(fitRefusals(fitting(column("first"), { domains })), []);
+});
+
+test("may not fit, no domains, no target entry and guards are not refused", () => {
+  const required = { reads: [], targets: [into("target0", false)] };
+  const maybe: ValueExpression = { _tag: "Opaque", reads: [] };
+  assert.deepEqual(fitRefusals(fitting(maybe, { domains: required })), []);
+  assert.equal(fitRefusals(fitting(empty, { domains: required })).length, 1);
+  assert.deepEqual(fitRefusals(data([numberText])), []);
+  assert.deepEqual(fitRefusals(fitting(numberText, { domains: { reads: [], targets: [] } })), []);
+  assert.deepEqual(fitRefusals(fitting(numberText, { guard: { kind: "integrity" } })), []);
+});

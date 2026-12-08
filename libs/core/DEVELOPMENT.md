@@ -607,6 +607,28 @@ starting schema's column keys.
 
 Tests: `tests/net-flow.test.ts`.
 
+### Value domains and fit verdicts
+
+`src/value-domain.ts`
+([ADR 0048](../../docs/adr/0048-data-flow-model.md#decision-7--the-checks-it-enables), "Value
+domains and fit outcomes"): `domainOf(value, lookup)` gives a `ValueDomain`,
+`fitsInto(domain, column)` gives `Fits`, `MayNotFit` or `NeverFits`. Tests:
+`tests/value-domain.test.ts`.
+
+A dialect states in `toDataFlow`:
+
+- `Literal.domain`: exactly the literal's value (numbers: `minimum` = `maximum`; text:
+  `values: [text]`; else the kind). Core derives nothing from the JavaScript value, and a `substr`
+  length counts only as an `integer` domain.
+- `Convert.domain`: the target type's. `failure: "garbage"` (silent truncation, rounding, affinity)
+  makes core add the input's values.
+- `DataFlow.domains`: `reads` (what each column read may hold) and `targets` (each target column's
+  valid values). Omit it when the written values may be replaced, as by a `BEFORE` row trigger.
+- A `Call` only when the engine's function has the table's semantics on those argument types.
+
+Without a domain the value is "anything". An `opaque` value domain is never proof of `NeverFits`.
+`superficiallyEqual` and classification ignore all three fields.
+
 ### Checks on the net flow
 
 `checkDataFlows({ schema, after, answers, before, flows, typeChange })` (`src/data-checks.ts`,
@@ -639,7 +661,8 @@ and 7) checks one file and returns `refusals` (`DiffDiagnostic`, in statement or
 - A kept table refilled by an insert that is not a copy (several sources, `Opaque` rows) is refused:
   the net flow gives its columns no data writer.
 - Codes: `UncarriedTable`, `UncarriedColumn`, `UncarriedConversion`, `UnexpectedContent`,
-  `UnmodeledStructure`, `StructuralLossUnchecked` (a `migrate` answer without flows). Tests:
+  `UnmodeledStructure`, `StructuralLossUnchecked` (a `migrate` answer without flows), `NeverFits`
+  (an assignment of a non-guard flow with `domains` that no value can satisfy). Tests:
   `tests/data-checks.test.ts`.
 
 ## Language service contract

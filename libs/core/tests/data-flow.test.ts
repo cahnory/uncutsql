@@ -484,3 +484,10 @@ test("a finding is located at the statement", () => {
     "age",
   );
 });
+
+test("domains do not change what the correspondence expects", () => {
+  const stated: ValueExpression = { ...zero, domain: { kind: "integer" } } as ValueExpression;
+  const typed = { ...convert(column("age")), domain: { kind: "integer" } } as ValueExpression;
+  assert.equal(classify(copy({ score: stated })), "plumbing");
+  assert.equal(classify(copy({ age: typed })), "plumbing");
+});

@@ -13,7 +13,9 @@ import type {
   SchemaValue,
   TableIdentity,
 } from "./model.ts";
-import { uniqueSorted } from "./values.ts";
+import type { SemanticValueDomain } from "./semantic.ts";
+import type { ColumnDomain, ValueDomain } from "./value-domain.ts";
+import { isRecord, uniqueSorted } from "./values.ts";
 
 /** A column by its names at the statement. */
 export interface ColumnRef {
@@ -27,10 +29,17 @@ export type ValueExpression =
       /** The state of the column the statement reads (ADR 0048 Decision 4). */
       readonly version?: number;
     })
-  | { readonly _tag: "Literal"; readonly value: SchemaValue }
+  | {
+      readonly _tag: "Literal";
+      /** Exactly this value, in the type the dialect states it in. Absent: no fit is proven. */
+      readonly domain?: SemanticValueDomain;
+      readonly value: SchemaValue;
+    }
   | { readonly _tag: "Null" }
   | {
       readonly _tag: "Convert";
+      /** The domain of the target type. Absent: the conversion may produce any value. */
+      readonly domain?: SemanticValueDomain;
       readonly failure: "error" | "null" | "garbage";
       /** Printed as `TypeChangeSupport.displayTypes` prints types, like `to`. */
       readonly from: string;
@@ -89,6 +98,13 @@ export interface DataFlow extends FlowLocation {
    * `INSERT` column. A column without an entry has no default to compare with.
    */
   readonly defaults?: readonly { readonly column: string; readonly value: ValueExpression }[];
+  /** What the fit verdicts compare, at the statement. Absent: no verdict for the flow. */
+  readonly domains?: {
+    /** The values each column the flow reads may hold. */
+    readonly reads: readonly { readonly column: ColumnRef; readonly holds: ValueDomain }[];
+    /** The valid values of the target columns; a column without an entry is not checked. */
+    readonly targets: readonly { readonly accepts: ColumnDomain; readonly column: string }[];
+  };
   /** Set by the dialect on its own scratch guard forms only. */
   readonly guard?:
     | {
@@ -550,6 +566,25 @@ export const isExpected = (
   );
 };
 
+/** `value` without the domains of its literals and conversions, which say nothing about it. */
+const withoutDomains = (value: unknown): SchemaValue => {
+  if (Array.isArray(value)) {
+    return value.map(withoutDomains);
+  }
+  if (!isRecord(value)) {
+    return value as SchemaValue;
+  }
+  const tag = value["_tag"];
+  return Object.fromEntries(
+    Object.entries(value).flatMap(([key, member]) =>
+      key === "domain" && (tag === "Literal" || tag === "Convert")
+        ? []
+        : // A literal's value is data, not an expression.
+          [[key, key === "value" && tag === "Literal" ? member : withoutDomains(member)]],
+    ),
+  ) as SchemaValue;
+};
+
 /**
  * Whether `value`, written into `written` by the statement between `earlier` and `later`, is the
  * expected source of the column `written` ends up as. `from` is the relation the rows come from.
@@ -577,7 +612,7 @@ const isPlumbingAssignment = (
       "content" in created &&
       created.content !== undefined &&
       !hasOpaque(created.content) &&
-      schemaValueEqual(value as unknown as SchemaValue, created.content as unknown as SchemaValue)
+      schemaValueEqual(withoutDomains(value), withoutDomains(created.content))
     );
   }
   const [read] = columnsRead(value);
@@ -711,11 +746,17 @@ const hasUnmodeled = (flow: DataFlow): boolean =>
   (flow.rows.shape._tag === "Filtered" && conditionHasOpaque(flow.rows.shape.condition)) ||
   flow.assignments.some(({ value }) => hasOpaque(value));
 
-const comparable = ({ document: _document, statement: _statement, ...flow }: DataFlow) =>
-  ({
+/** What the statement does: not where it is, nor the domains of what it touches. */
+const comparable = ({
+  document: _document,
+  domains: _domains,
+  statement: _statement,
+  ...flow
+}: DataFlow) =>
+  withoutDomains({
     ...flow,
     assignments: flow.assignments.toSorted((a, b) => (a.column < b.column ? -1 : 1)),
-  }) as unknown as SchemaValue;
+  });
 
 /**
  * Structural equality of two data flows, whatever their location and assignment order. False

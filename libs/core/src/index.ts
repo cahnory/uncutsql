@@ -42,6 +42,8 @@ export type {
   StructureStep,
   ValueExpression,
 } from "./data-flow.ts";
+export { domainOf, fitsInto } from "./value-domain.ts";
+export type { ColumnDomain, FitOutcome, ValueDomain } from "./value-domain.ts";
 export { composeFlows } from "./net-flow.ts";
 export type { NetFlow, NetTable } from "./net-flow.ts";
 export { checkDataFlows, invertRenameDecisions } from "./data-checks.ts";
