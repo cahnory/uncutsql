@@ -29,6 +29,22 @@ Nothing is stored and the generator's old output is never reproduced, so generat
 
 **Hard rule: authored flows are carried, never regenerated.**
 
+**Carried statements (decided 2026-12-08, maintainer).** An optional `Dialect` hook `carryStatements(up, carried)` inserts the original text of the carried statements at the dialect's fill point, after expand and before contract. When statements are carried, the regenerated plan is always split into expand and contract, even without a `migrate` answer; down follows the same layout. For rebase and stale drafts only, the tool places carried statements by this fixed rule and finalize verifies the result; elsewhere ADR 0045's no-placement rule stands.
+
+**Encodings (decided 2026-12-08, planner).**
+
+a. **Hook.** `Dialect.carryStatements?: (up: string, carried: readonly CarriedSource[]) => Effect<string, E, R>`, with `CarriedSource = { readonly source: string; readonly statements: readonly number[] }`: `source` is the text of one migration file and `statements` are 0-based statement indexes in that file, numbered as `StatementEdit.statement` numbers them. The dialect takes each statement's original text, from its first token through its terminator, as `editStatements` delimits statements. It inserts the statements in the order given, sources in order, in place of its fill placeholder line `-- Fill: write the data step here.`, and keeps the fill's subject comment lines. It fails when `up` has no fill point. Core and the CLI read no SQL text. Only SQLite and PostgreSQL implement it. The experimental dialects (D1, libSQL, DuckDB, MySQL, MariaDB) refuse data statements and do not implement it.
+
+b. **Forced split.** Core `DatabaseMigration` gains `carry?: true`. When it is set, the dialect lowers with its expand/fill/contract layout even without a `migrate` subject. That layout has no subject lines and places each operation by the rule the `migrate` layout already applies to non-subject operations: additive changes before the fill, the rest after it. `planDownMigration` copies `carry`, so down has the same layout.
+
+c. **What `regenerate` carries.** Each replaced branch migration is classified with core `classifyFlows` over its original parent and target (the structures the branch's original chain replays before and after it) and with its own decisions line. Up's authored statements are carried onto the regenerated up in chain order. The authored statements of each replaced down are carried onto the regenerated down in reverse chain order. Plumbing is never carried. Finalize answers (`statements` on decisions lines) of carried statements are kept when the same file and statement key appear in the regenerated pair. The regenerated pair then goes through `validateMigrationPair` with the loss checks, as finalize does.
+
+d. **Decision ids of the new kinds.** `<branch pair sha256>/<up|down>/<statement key>/<overlap|analysis|concurrent>`. The file and kind segments keep ids unique when one statement gets several questions, or up and down share a key. `code` is `Overlap`, `Analysis` or `Concurrent`. `retarget` is also accepted on an `analysis` decision whose finding is an `Undeclared<Kind>` name.
+
+e. **Analysis outcome.** For each carried statement, the set of (code, column) findings that `checkDataFlows` and the finalize questions give it over its original parent, compared with the same set in the regenerated pair. Any difference, or a statement that no longer replays, is a changed outcome. A `keep` answer cannot settle a finalize question that has no carried answer: rebase then fails naming the question, and `skip` or `retarget` resolve it.
+
+f. **Concurrent pass.** The data flows of the target's migrations after the fork, compared with each carried statement's flow. A write after write (core `overlappingWrites`), or a carried read of a column a target flow writes, gives a `concurrent` question. The overlap pass (Decision 2) compares carried authored flows with the regenerated plumbing flows of the same file through `overlappingWrites`. `keep_carried` removes the overlapping regenerated statements through `editStatements`; `keep_regenerated` drops the carried statement.
+
 ## Decision 2 — Overlap within one migration
 
 Classification is per flow, but rebase emits whole statements. When a carried authored flow and a regenerated plumbing flow write the **same relation with overlapping columns** (an author's edited rebuild copy and the fresh one), rebase never emits both, since the rows would be written twice. It asks a binary question: keep the carried statement, or keep the regenerated one and re-apply the edits by hand. It never combines them: merging an authored filter into a regenerated column list is semantic surgery. Sources shape the question's wording; they never let both through.
@@ -58,6 +74,7 @@ New decision kinds in `uncutsql.rebase.json`, using the existing modes (`--write
 
 1. [ADR 0037 Decision 5](0037-rebase.md#decision-5--regenerate) is amended: `regenerate` carries the authored flows of the migrations it replaces, through Decision 1, instead of dropping them. Before this ADR lands, `regenerate` over a migration holding data statements is refused with a message naming them; the user `skip`s them first to drop them knowingly.
 2. A stale draft is handled the same way, the draft standing in for the committed migration: `finalize` regenerates the draft's structure against the new tip and carries its authored flows, then runs every check.
+3. Carried statements are placed at the fill point as Decision 1 records (`carryStatements`, the forced expand/contract split).
 
 ## Decision 6 — Generator drift
 

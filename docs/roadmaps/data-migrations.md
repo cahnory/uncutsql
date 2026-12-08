@@ -61,7 +61,7 @@ Terms:
 | DMG-16 | Core / SQLite / PostgreSQL | DMG-14                 | Value domains and fit guards                      | High            | 🟡 In progress |
 | DMG-17 | Core / CLI                 | DMG-14                 | Cost preview                                      | Medium          | ✅ Done        |
 | DMG-18 | Core / SQLite / PostgreSQL | DMG-13                 | Trigger and foreign-key side writes               | Medium          | ✅ Done        |
-| DMG-19 | CLI / Core                 | DMG-15, DMG-16, DMG-18 | Rebase of data migrations                         | High            | ⬜ To do       |
+| DMG-19 | CLI / Core                 | DMG-15, DMG-16, DMG-18 | Rebase of data migrations                         | High            | 🟡 In progress |
 | DMG-20 | All                        | DMG-12, DMG-17, DMG-19 | Phase C documentation and release                 | Low             | ⬜ To do       |
 
 ```mermaid
@@ -100,7 +100,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class M1,M2,M3,M4,M5,M6,M7,M8,M9,M10,M11,M12,M13,M14,M15,M17,M18 done
-    class M16 active
+    class M16,M19 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -384,6 +384,8 @@ Fit guard writing awaits the maintainer (what a guard after the write can detect
 - [ ] Classification-based rebase, the overlap question, the analysis and overlap passes, and the new decision kinds in `uncutsql.rebase.json` ([ADR 0050](../adr/0050-rebase-of-data-migrations.md)).
 - [ ] `regenerate` carries authored flows; stale drafts use the same mechanism. Amend [ADR 0037 Decision 5](../adr/0037-rebase.md#decision-5--regenerate).
 - [ ] Remove the disjoint-tables path and its documented limitation.
+
+**Decisions:** carried statements and forced expand/contract split, maintainer, 2026-12-08 (ADR 0050 Decisions 1 and 5, ADR 0045 Decision 1); hook shape, regenerate carrying, decision ids, analysis and concurrent outcomes, planner, 2026-12-08 (ADR 0050).
 
 **Acceptance:** `pnpm verify` passes, including the acceptance test of [ADR 0050 Decision 7](../adr/0050-rebase-of-data-migrations.md#decision-7--acceptance-test) and its variants.
 
