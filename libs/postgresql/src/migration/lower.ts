@@ -1088,10 +1088,12 @@ export const lowerMigration = (
     const fail = (diagnostics: readonly MigrationDiagnostic[]) =>
       Effect.fail(new MigrationPlanError({ diagnostics }));
     // ADR 0047 Decision 2: a removal or a type change answered `migrate` splits the plan around a
-    // fill, and so does a down that re-creates what up removed (Decision 6).
+    // fill, and so does a down that re-creates what up removed (Decision 6). Carried statements need
+    // the fill too (ADR 0050 Decision 1).
     const migrated = migration.migrations ?? [];
     const recreated = migration.down?.recreated ?? [];
     const phased =
+      migration.carry === true ||
       migrated.length > 0 ||
       recreated.length > 0 ||
       (migration.typeChanges ?? []).some((item) => item.migrate);

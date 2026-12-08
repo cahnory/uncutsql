@@ -57,6 +57,7 @@ test("the dialect record exposes migration hooks and the semantic resolver", asy
   const { dialect, encodeMigration, lowerMigration, resolveSemanticSchema, toDatabaseSchema } =
     await import("@uncutsql/postgresql");
   assert.deepEqual(Object.keys(dialect).toSorted(), [
+    "carryStatements",
     "combineSchemas",
     "editStatements",
     "emptyDatabaseSchema",

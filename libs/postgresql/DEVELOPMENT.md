@@ -2049,6 +2049,17 @@ comments go. Helpers are in `src/migration/phases.ts`.
 Tests: `tests/expand-fill-contract.test.ts`, `tests/native/expand-fill-contract.ts` (cases in
 `tests/fixtures/expand-cases.ts`).
 
+### Carried statements (ADR 0050 Decision 1)
+
+- `DatabaseMigration.carry` splits a plan as above without any `migrate` answer, with no subject
+  lines. A type change without `migrate` stays `ALTER COLUMN … TYPE` in contract. A down is split too
+  and, like any phased down, restores the column order. The layout's order refusals apply: for
+  example, a removed table keeps its name until contract unless it is answered `migrate`.
+- `dialect.carryStatements` is core `statementCarrier` over the delimitation of `editStatements`:
+  the carried text replaces the `-- Fill: write the data step here.` line.
+
+Tests: `tests/carry-statements.test.ts`, and one apply in `tests/native/expand-fill-contract.ts`.
+
 ### Tail re-creation (ADR 0047 Decisions 3 and 6)
 
 A down (`DatabaseMigration.down`) is laid out in phases when it re-creates something or retypes with

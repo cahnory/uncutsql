@@ -37,8 +37,9 @@ export interface MigrationPlan {
   /** A kept index only gains or loses `CONCURRENTLY`: the plan is not empty without statements. */
   readonly optInChanged?: true;
   /**
-   * The expand, fill and contract layout of a removal answered `migrate` (ADR 0047 Decision 2):
-   * the first operation of contract, and where the old values are during the fill.
+   * The expand, fill and contract layout of a removal answered `migrate` (ADR 0047 Decision 2) or
+   * of `DatabaseMigration.carry` (ADR 0050 Decision 1): the first operation of contract, and where
+   * the old values are during the fill.
    */
   readonly phases?: {
     readonly contract: number;

@@ -8,6 +8,7 @@ import { Effect } from "effect";
 import { diffStructures, planDatabaseMigration } from "@uncutsql/core";
 
 import { dialect } from "../../src/dialect.ts";
+import { carryAfter, carryBefore, carryFill, dropping, encoded } from "../fixtures/carry-case.ts";
 import {
   enumCases,
   enumRemoval,
@@ -212,6 +213,27 @@ export const expandFillContractTests = (native: Native, server: NativeServer): v
       assert.deepEqual(rows, [
         { first_name: "Ada", last_name: "Lovelace" },
         { first_name: "Alan", last_name: "Turing" },
+      ]);
+    }),
+  );
+
+  native("expand, fill, contract: a carried UPDATE runs before the contract", () =>
+    server.withDatabase(async (client) => {
+      const draft = encoded(
+        { ...dropping(carryBefore, carryAfter), carry: true },
+        carryBefore,
+        carryAfter,
+      );
+      const up = Effect.runSync(
+        dialect.carryStatements!(draft, [{ source: carryFill, statements: [0] }]),
+      );
+      await client.query(carryBefore);
+      await client.query("INSERT INTO public.t VALUES (1, 'x', 2), (2, NULL, NULL)");
+      await client.query(up);
+      const { rows } = await client.query("SELECT * FROM public.t ORDER BY id");
+      assert.deepEqual(rows, [
+        { b: "2", c: "x", id: 1 },
+        { b: null, c: null, id: 2 },
       ]);
     }),
   );
