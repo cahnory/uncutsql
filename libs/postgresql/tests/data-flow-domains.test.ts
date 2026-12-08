@@ -219,7 +219,9 @@ test("inserted rows, selected columns and defaults are lowered", () => {
 });
 
 test("domains state what columns hold and accept", () => {
-  assert.deepEqual(flow("UPDATE t SET must = short").domains, {
+  const { table, ...domains } = flow("UPDATE t SET must = short").domains!;
+  assert.equal(table?.name, "t");
+  assert.deepEqual(domains, {
     reads: [
       {
         column: { column: "short", table: { name: "t", schema: "public" } },
@@ -228,7 +230,8 @@ test("domains state what columns hold and accept", () => {
     ],
     targets: [{ accepts: { nullable: false, values: [{ kind: "text" }] }, column: "must" }],
   });
-  assert.deepEqual(flow("DELETE FROM t").domains, { reads: [], targets: [] });
+  const deleted = flow("DELETE FROM t").domains!;
+  assert.deepEqual([deleted.reads, deleted.targets], [[], []]);
 });
 
 test("a BEFORE row trigger on the write leaves the domains out", () => {

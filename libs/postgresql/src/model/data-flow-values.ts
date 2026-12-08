@@ -23,7 +23,7 @@ import { comparesAsKeyType, exceedsLength, statesValue } from "../migration/type
 import { resolveColumnType } from "../semantic/column-type.ts";
 import { collateKind } from "./constraints.ts";
 import { dataTypeLabel, toDataType } from "./data-type.ts";
-import type { DataType } from "./data-type.ts";
+import type { DataType, DataTypeName } from "./data-type.ts";
 
 export const dataTypeOf = (type: unknown): DataType | undefined =>
   Result.getOrUndefined(toDataType(type as Parameters<typeof toDataType>[0]));
@@ -375,6 +375,26 @@ const textFunctions: Readonly<Record<string, { core: string; most: number }>> = 
   upper: { core: "upper", most: 1 },
 };
 
+/** The types of the clock values (ADR 0049 encoding E4). */
+const clockTypes: Readonly<Record<string, DataTypeName>> = {
+  CURRENT_DATE: "date",
+  CURRENT_TIME: "time with time zone",
+  CURRENT_TIMESTAMP: "timestamp with time zone",
+};
+
+/** The volatile clock value of `type`: the conversion to its own type states its domain. */
+const clockValue = (name: DataTypeName, schema: DatabaseSchema): Typed => {
+  const type: DataType = { name };
+  const read: ValueExpression = {
+    _tag: "Call",
+    args: [],
+    function: "now",
+    mayError: false,
+    volatile: true,
+  };
+  return { type, value: converted(read, type, type, "implicit", schema, false) };
+};
+
 const functionValue = (
   value: Extract<Expression, { readonly _tag: "FunctionCall" }>,
   context: ValueContext,
@@ -382,6 +402,9 @@ const functionValue = (
   const { arguments: args, distinct, name, schema } = value;
   if (args === "*" || distinct || (schema !== undefined && schema !== "pg_catalog")) {
     return undefined;
+  }
+  if (name === "now" && args.length === 0) {
+    return clockValue("timestamp with time zone", context.schema);
   }
   if (name === "substr" || name === "substring") {
     const [source, start, count, ...rest] = args;
@@ -518,6 +541,10 @@ const lowered = (value: Expression, context: ValueContext): Typed | undefined =>
     }
     case "FunctionCall": {
       return functionValue(value, context);
+    }
+    case "SqlValueFunction": {
+      const type = clockTypes[value.name];
+      return type && clockValue(type, context.schema);
     }
     case "BinaryExpression": {
       return value.operator === "||"

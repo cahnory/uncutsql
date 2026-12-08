@@ -62,6 +62,7 @@ test("the dialect record exposes migration hooks and the semantic resolver", asy
     "editStatements",
     "emptyDatabaseSchema",
     "encodeMigration",
+    "fitGuard",
     "format",
     "lowerMigration",
     "name",

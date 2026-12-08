@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 
 import type { FitOutcome } from "@uncutsql/core";
 
-import { lastFlow, verdict } from "../fit-verdict.ts";
+import { guardAnswer, lastFlow, verdict } from "../fit-verdict.ts";
 import { values } from "./expand-contract.ts";
 import type { Client, Native } from "./expand-contract.ts";
 import type { NativeServer } from "./server.ts";
@@ -25,6 +25,8 @@ interface Case {
   readonly expression: string;
   /** Per seed, under both settings sets unless `second` gives those of the second one. */
   readonly outcomes: readonly Outcome[];
+  /** Why a row reads as changed although the hook answers that no guard is needed. */
+  readonly respelled?: string;
   readonly second?: readonly Outcome[];
   /** One row each, as the SQL value of `v`; a constant expression has one row without it. */
   readonly seeds?: readonly string[];
@@ -32,6 +34,8 @@ interface Case {
   readonly source?: string;
   /** The type and constraints of the target column `w`. */
   readonly target: string;
+  /** Why no row changes although the fit guard hook answers that no guard is possible. */
+  readonly unaltered?: string;
   readonly verdict: FitOutcome["_tag"];
 }
 
@@ -40,6 +44,7 @@ const collation =
   "CREATE COLLATION nd (provider = icu, locale = 'und-u-ks-level2', deterministic = false)";
 
 const inside = "the cast alters inside the expression, before the value that is compared";
+const spaceless = "no seed has trailing spaces to cut";
 const x = (count: number) => `'${"x".repeat(count)}'`;
 const required = "text NOT NULL DEFAULT 'x'";
 const uuid = "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11";
@@ -50,16 +55,23 @@ const families: Readonly<Record<string, readonly Case[]>> = {
     // Trailing spaces are not part of a `character` value.
     { expression: "v", outcomes: ["kept"], seeds: ["'a'"], source: "character(4)", target: "text", verdict: "Fits" },
     { expression: "v", outcomes: ["kept"], seeds: ["'ab  '"], source: "character(4)", target: "varchar(4)", verdict: "Fits" },
-    { expression: "v", outcomes: ["kept", "kept", "22001"], seeds: ["'a '", "'a   '", "'abc'"], source: "text", target: "character(2)", verdict: "MayNotFit" },
+    { expression: "v", outcomes: ["kept", "kept", "22001"], seeds: ["'a '", "'a   '", "'abc'"], source: "text", target: "character(2)", unaltered: "cut spaces are not part of a character value", verdict: "MayNotFit" },
     { conservative: "a literal with trailing spaces is not stated", expression: "'a '", outcomes: ["kept"], target: "character(2)", verdict: "MayNotFit" },
     { expression: "'ab'", outcomes: ["kept"], target: "character(2)", verdict: "Fits" },
     { expression: "'abc'", outcomes: ["22001"], target: "character(2)", verdict: "NeverFits" },
   ],
+  "clock values": [
+    { expression: "CURRENT_DATE", outcomes: ["kept"], target: "date", verdict: "Fits" },
+    { expression: "CURRENT_TIME", outcomes: ["kept"], target: "timetz", verdict: "Fits" },
+    { expression: "CURRENT_TIMESTAMP", outcomes: ["kept"], target: "timestamptz", verdict: "Fits" },
+    { expression: "now()", outcomes: ["changed"], target: "timestamptz(0)", verdict: "MayNotFit" },
+    { conservative: "the clock is never NULL", expression: "now()", outcomes: ["kept"], target: "timestamptz NOT NULL DEFAULT now()", verdict: "MayNotFit" },
+  ],
   "collations and multibyte": [
-    { expression: "v", outcomes: ["kept", "22001"], seeds: ["'é€😀'", "'é€😀é'"], source: "text", target: "varchar(3)", verdict: "MayNotFit" },
+    { expression: "v", outcomes: ["kept", "22001", "changed"], seeds: ["'é€😀'", "'é€😀é'", "'é€😀 '"], source: "text", target: "varchar(3)", verdict: "MayNotFit" },
     { expression: "'é€😀'", outcomes: ["kept"], target: "varchar(3)", verdict: "Fits" },
     { expression: "'é€😀é'", outcomes: ["22001"], target: "varchar(3)", verdict: "NeverFits" },
-    { expression: "upper(v)", outcomes: ["kept", "22001"], seeds: ["'abc'", "'ßß'"], source: 'varchar(3) COLLATE "und-x-icu"', target: "varchar(3)", verdict: "MayNotFit" },
+    { expression: "upper(v)", outcomes: ["kept", "22001"], seeds: ["'abc'", "'ßß'"], source: 'varchar(3) COLLATE "und-x-icu"', target: "varchar(3)", unaltered: spaceless, verdict: "MayNotFit" },
     { conservative: "the database's C collation does not lengthen ß", expression: "upper('ß')", outcomes: ["kept"], target: "varchar(1)", verdict: "MayNotFit" },
     { expression: "v", outcomes: ["kept", "kept"], seeds: ["'A'", "U&'e\\0301'"], source: "text COLLATE nd", target: "text", verdict: "Fits" },
     // The collation equates `A` with `a`.
@@ -80,7 +92,7 @@ const families: Readonly<Record<string, readonly Case[]>> = {
     { expression: "v", outcomes: ["kept"], seeds: ["'2026-02-03 04:05:06.789'"], source: "timestamp", target: "text", verdict: "Fits" },
     { expression: "v", outcomes: ["kept", "22001"], seeds: ["'2026-02-03'", "'10000-01-01'"], source: "date", target: "varchar(10)", verdict: "Fits" },
     { expression: "v::text", outcomes: ["kept"], seeds: ["'2026-02-03'"], source: "date", target: "text", verdict: "Fits" },
-    { expression: "v::text", outcomes: ["kept", "22001"], seeds: ["'2026-02-03 04:05:06'", "'2026-02-03 04:05:06.5'"], source: "timestamp", target: "varchar(19)", verdict: "MayNotFit" },
+    { expression: "v::text", outcomes: ["kept", "22001"], seeds: ["'2026-02-03 04:05:06'", "'2026-02-03 04:05:06.5'"], source: "timestamp", target: "varchar(19)", unaltered: spaceless, verdict: "MayNotFit" },
     { expression: "v", outcomes: ["kept"], seeds: ["'1 year -2 days 03:04:05'"], source: "interval", target: "text", verdict: "Fits" },
     // `extra_float_digits = 0` rounds the text of a float.
     { expression: "v", outcomes: ["kept", "kept"], second: ["changed", "kept"], seeds: ["0.30000000000000004", "1.5"], source: "double precision", target: "text", verdict: "MayNotFit" },
@@ -102,6 +114,10 @@ const families: Readonly<Record<string, readonly Case[]>> = {
   jsonb: [
     // `jsonb` keeps the last of duplicate keys. The first row is already in the form it prints.
     { expression: "v", outcomes: ["kept", "changed"], seeds: [`'{"a": 2}'`, `'{"a": 1, "a": 2}'`], source: "json", target: "jsonb", verdict: "MayNotFit" },
+  ],
+  "loud overflows": [
+    { expression: "v", outcomes: ["kept", "22003"], seeds: ["1.25", "10000.5"], source: "numeric(10,2)", target: "numeric(6,2)", verdict: "MayNotFit" },
+    { expression: "v", outcomes: ["kept", "22003"], seeds: ["2", "3000000000"], source: "numeric(10,0)", target: "integer", verdict: "MayNotFit" },
   ],
   "NULL handling": [
     { expression: "v", outcomes: ["kept", "23502"], seeds: ["'a'", "NULL"], source: "text", target: required, verdict: "MayNotFit" },
@@ -126,6 +142,11 @@ const families: Readonly<Record<string, readonly Case[]>> = {
     // There is no assignment cast from `integer` to `boolean`.
     { expression: "v", outcomes: ["42804"], seeds: ["1"], source: "integer", target: "boolean", verdict: "MayNotFit" },
   ],
+  "temporal conversions": [
+    { expression: "v", outcomes: ["changed"], seeds: ["'1 day 04:05:06'"], source: "interval", target: "time", verdict: "MayNotFit" },
+    // The stored instant follows the session's TimeZone, and the same session reads it back.
+    { conservative: "another session's TimeZone would store another instant", expression: "v", outcomes: ["kept"], seeds: ["'2026-02-03 04:05:06'"], source: "timestamp", target: "timestamptz", verdict: "MayNotFit" },
+  ],
   "timestamp into date": [
     { expression: "v", outcomes: ["kept", "changed"], seeds: ["'2026-02-03 00:00:00'", "'2026-02-03 04:05:06'"], source: "timestamp", target: "date", verdict: "MayNotFit" },
     { expression: "v", outcomes: ["kept", "kept"], seeds: ["'2026-02-03'", "'infinity'"], source: "date", target: "timestamp", verdict: "Fits" },
@@ -140,14 +161,14 @@ const families: Readonly<Record<string, readonly Case[]>> = {
     // There is no assignment cast from `text` to `uuid`.
     { expression: "v", outcomes: ["42804", "42804"], seeds: ["'not a uuid'", `'${uuid.toUpperCase()}'`], source: "text", target: "uuid", verdict: "MayNotFit" },
     { expression: "'not a uuid'", outcomes: ["22P02"], target: "uuid", verdict: "MayNotFit" },
-    { expression: `'${uuid.toUpperCase()}'`, outcomes: ["changed"], target: "uuid", verdict: "MayNotFit" },
+    { expression: `'${uuid.toUpperCase()}'`, outcomes: ["changed"], respelled: "the same uuid, which prints in lowercase", target: "uuid", verdict: "MayNotFit" },
     { expression: `'${uuid}'`, outcomes: ["kept"], target: "uuid", verdict: "Fits" },
     // The cast rewrites a non-canonical text inside the expression, before the value that is compared.
     { expression: "v::uuid", outcomes: ["kept", "22P02"], seeds: [`'${uuid.toUpperCase()}'`, "'not a uuid'"], source: "text", target: "uuid", verdict: "Fits" },
   ],
   "varchar widening and narrowing": [
     { expression: "v", outcomes: ["kept", "kept"], seeds: [x(50), "NULL"], source: "varchar(50)", target: "varchar(255)", verdict: "Fits" },
-    { expression: "v", outcomes: ["kept", "22001"], seeds: [x(50), x(51)], source: "varchar(255)", target: "varchar(50)", verdict: "MayNotFit" },
+    { expression: "v", outcomes: ["kept", "22001", "changed"], seeds: [x(50), x(51), `'a${" ".repeat(60)}'`], source: "varchar(255)", target: "varchar(50)", verdict: "MayNotFit" },
     // Excess trailing spaces are truncated without an error.
     { expression: `'a${" ".repeat(60)}'`, outcomes: ["changed"], target: "varchar(50)", verdict: "MayNotFit" },
   ],
@@ -225,10 +246,8 @@ const outcomeOf = async (
 
 const check = async (client: Client, item: Case) => {
   const label = `${item.source ?? "constant"}: ${item.expression} into ${item.target}`;
-  const found = verdict(
-    lastFlow(`${structureOf(item)}\nUPDATE t SET w = ${item.expression};`),
-    "w",
-  );
+  const flow = lastFlow(`${structureOf(item)}\nUPDATE t SET w = ${item.expression};`);
+  const found = verdict(flow, "w");
   assert.equal(found, item.verdict, label);
 
   const outcomes: Outcome[][] = [];
@@ -242,6 +261,15 @@ const check = async (client: Client, item: Case) => {
   assert.deepEqual(outcomes, [item.outcomes, item.second ?? item.outcomes], label);
 
   const all = outcomes.flat();
+  // The fit guard hook (ADR 0049): it needs no guard only where every row is kept or fails.
+  const answer = guardAnswer(flow, "w")?._tag;
+  if (answer === "NoGuardNeeded") {
+    assert.equal(all.includes("changed"), item.respelled !== undefined, `${label}: ${answer}`);
+  } else if (answer !== undefined) {
+    assert.equal(answer, "NoGuardPossible", label);
+    const reason = item.unaltered ?? item.conservative;
+    assert.equal(all.includes("changed"), reason === undefined, `${label}: ${answer}`);
+  }
   if (found === "Fits") {
     assert.ok(!all.includes("changed"), `${label}: fits, yet a row changed`);
   } else if (found === "NeverFits") {
@@ -255,7 +283,37 @@ const check = async (client: Client, item: Case) => {
   }
 };
 
+/** `w = v` stored under two `TimeZone`s, as text read under one. */
+const storedByZone = async (client: Client, source: string, target: string, seed: string) => {
+  const stored: unknown[] = [];
+  for (const zone of ["UTC", "Asia/Tokyo"]) {
+    await client.query("BEGIN");
+    await client.query(`CREATE TABLE t (v ${source}, w ${target});
+      SET LOCAL TimeZone = 'UTC'; INSERT INTO t (v) VALUES (${seed});
+      SET LOCAL TimeZone = '${zone}'; UPDATE t SET w = v; SET LOCAL TimeZone = 'UTC'`);
+    stored.push((await values(client, "SELECT w::text FROM t"))[0]![0]);
+    await client.query("ROLLBACK");
+  }
+  return stored;
+};
+
 export const fitDifferentialTests = (native: Native, server: NativeServer): void => {
+  native("conversions the hook refuses store what the session's TimeZone says", () =>
+    server.withDatabase(async (client) => {
+      for (const [source, target, seed] of [
+        ["timestamptz", "timestamp", "'2026-02-03 04:05:06'"],
+        ["timestamp", "timestamptz", "'2026-02-03 04:05:06'"],
+        ["date", "timestamptz", "'2026-02-03'"],
+      ] as const) {
+        const [utc, tokyo] = await storedByZone(client, source, target, seed);
+        assert.notEqual(utc, tokyo, `${source} into ${target}`);
+      }
+      // No cast leads back from `time`, so the differential families cannot compare it.
+      const [dropped] = await storedByZone(client, "timestamp", "time", "'2026-02-03 04:05:06'");
+      assert.equal(dropped, "04:05:06");
+    }),
+  );
+
   for (const [family, cases] of Object.entries(families)) {
     native(`fit verdicts against the engine: ${family}`, () =>
       server.withDatabase(async (client) => {

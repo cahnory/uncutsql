@@ -15,21 +15,40 @@ export const lastFlow = (sql: string): DataFlow =>
     -1,
   ) as DataFlow;
 
-/** The fit verdict of one assigned column of a statement. */
-export const verdict = (statement: DataFlow, column: string) => {
+const assigned = (statement: DataFlow, column: string) => {
   const { domains } = statement;
   assert.ok(domains);
   const { value } = statement.assignments.find((item) => item.column === column)!;
   const { accepts } = domains.targets.find((item) => item.column === column)!;
-  return fitsInto(
-    domainOf(
-      value,
-      (read) =>
-        domains.reads.find(
-          (item) =>
-            item.column.column === read.column && item.column.table.name === read.table.name,
-        )?.holds,
-    ),
-    accepts,
-  )._tag;
+  const source = domainOf(
+    value,
+    (read) =>
+      domains.reads.find(
+        (item) => item.column.column === read.column && item.column.table.name === read.table.name,
+      )?.holds,
+  );
+  return { accepts, domains, outcome: fitsInto(source, accepts), source, value };
+};
+
+/** The fit verdict of one assigned column of a statement. */
+export const verdict = (statement: DataFlow, column: string) =>
+  assigned(statement, column).outcome._tag;
+
+/** The dialect's answer where core asks for one (ADR 0049 encoding E2), else `undefined`. */
+export const guardAnswer = (statement: DataFlow, column: string) => {
+  const { accepts, domains, outcome, source, value } = assigned(statement, column);
+  if (outcome._tag !== "MayNotFit" || (value._tag === "Convert" && value.kind === "explicit")) {
+    return undefined;
+  }
+  return dialect.fitGuard!({
+    column,
+    model: domains.table!,
+    reason: outcome.reason,
+    rows: statement.rows,
+    select: "all",
+    source,
+    table: statement.target!,
+    target: accepts,
+    write: statement.write,
+  });
 };

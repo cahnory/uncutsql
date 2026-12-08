@@ -1782,9 +1782,12 @@ without spaces, quoted only where needed.
   and `Not`; any other predicate is an `OpaqueCondition`. So is a comparison of a column whose
   collation is not `C`, `POSIX` or `default`, which may be nondeterministic.
 - Values (ADR 0048 Decision 7) are lowered for `UPDATE` without `FROM`, `INSERT … VALUES`,
-  `INSERT … SELECT` from one table and column defaults: columns, `NULL`, literals, casts, `CASE` and
-  the functions below; anything else is `Opaque`. Several `VALUES` rows with different values are a
-  `Case` on unknown conditions.
+  `INSERT … SELECT` from one table and column defaults: columns, `NULL`, literals, casts, `CASE`, the
+  clock values and the functions below; anything else is `Opaque`. Several `VALUES` rows with
+  different values are a `Case` on unknown conditions.
+- Clock values (ADR 0049 E4): `CURRENT_DATE` (`date`), `CURRENT_TIME` (`timetz`),
+  `CURRENT_TIMESTAMP` and `now()` (`timestamptz`) are a volatile `Call` under a `Convert` to its own
+  type, which states the domain. Core does not know the call, so its NULL is "maybe".
 - Casts: `CAST` and `::` are explicit `Convert`s. An assigned non-constant of another type is an
   implicit one when an assignment cast exists (`assignable`, `src/migration/casts.ts`), else `Opaque`
   (text into an enum). The failure is `garbage` when `silentlyAlters` says the conversion may
@@ -1798,7 +1801,8 @@ without spaces, quoted only where needed.
 - Domains: a `Literal` states exactly its value and a `Convert` its target type's domain
   (`resolveColumnType`; `varchar(n)` and `character(n)` have `maxLength`). A string longer than its
   column beyond trailing spaces stays that text, which never fits. Writing flows with a target carry
-  `domains`, unless a `BEFORE` row trigger fires on the write.
+  `domains`, with the target `table` as at the statement, unless a `BEFORE` row trigger fires on the
+  write.
 - Labels (`class`, `columnTypeDomains` in `src/semantic/column-type.ts`) separate types of one kind:
   `postgresql:time`, `timetz`, `timestamp`, `timestamptz`, `jsonb` (`json` has none), `uuid` (text,
   `maxLength` 36) and `interval`. Time, timestamp and interval types state `fractionalDigits` (the
@@ -1917,6 +1921,52 @@ Costs (ADR 0049 Decision 7, `src/model/data-flow-costs.ts`). Temporary tables co
 | Time zones          | `time with time zone` into `time`         | may not fit, changed      |
 | `jsonb`             | `json` with duplicate keys into `jsonb`   | may not fit, changed      |
 | `uuid`              | an uppercase literal into `uuid`          | may not fit, changed      |
+
+Where core asks the [fit guard hook](#fit-guard-answers-adr-0049-decision-2), the same cases check
+its answer: no row changes under `NoGuardNeeded`, and a row changes under `NoGuardPossible` unless
+the case says why none can.
+
+## Fit guard answers (ADR 0049 Decision 2)
+
+`src/fit-guard.ts`. **No reason gets `Guard`**: PostgreSQL enforces every column domain, so a stored
+value never shows a misfit. No fit guard is written, and `select` is not read.
+
+The reason is NULL or "it may be …, and the column holds …"; the answer follows what assigning the
+value does. `NoGuardPossible` names the coercion.
+
+| Value into column                                                        | Answer   | Engine                                      |
+| ------------------------------------------------------------------------ | -------- | ------------------------------------------- |
+| NULL into `NOT NULL` or a primary key                                    | needed   | `23502`                                     |
+| integer or `numeric` beyond the range or precision                       | needed   | `22003`                                     |
+| text into an enum, `uuid`, `boolean`, `json`, `bytea`; no cast           | needed   | `22P02` for a literal, else `42804`         |
+| text longer than `varchar(n)` or `character(n)`, not by spaces           | needed\* | `22001`                                     |
+| text longer than the length by spaces only                               | possible | cuts them                                   |
+| `numeric` with more fractional digits than the column's scale            | possible | rounds                                      |
+| `numeric` or float into an integer type (not `numeric(p,0)`)             | possible | rounds                                      |
+| integer, `numeric` or float into a float type that does not hold it      | possible | rounds                                      |
+| float into `numeric`                                                     | possible | keeps 6 or 15 significant digits            |
+| time, timestamp or interval with more fractional digits                  | possible | rounds                                      |
+| `timestamptz` into `timestamp`; `timestamp` or `date` into `timestamptz` | possible | follows the session's `TimeZone`            |
+| `timetz` into `time`; `time` into `timetz`                               | possible | drops the offset; adds the session's        |
+| timestamp into `date` or a time type; `interval` into `time`             | possible | drops the date, the time of day or the days |
+| `json` into `jsonb`                                                      | possible | keeps the last duplicate key, reorders      |
+| float, date, timestamp, interval or `bytea` into a text type or `citext` | possible | the text follows session settings           |
+| any value into another extension type                                    | possible | its casts are not modeled                   |
+| a column the flow does not state                                         | possible | unknown                                     |
+
+\* "needed" only when no silent row applies: a bound that allows longer text also allows trailing
+spaces, so `varchar(255)` into `varchar(50)` is `NoGuardPossible`.
+
+- A value of which nothing is known (`anything`) gets every silent row that some built-in type
+  reaches in the column's type (for an array, its element type): `NoGuardNeeded` for enums, `uuid`,
+  `boolean`, `bytea` and `json`.
+- Core asks about arrays and extension types only for NULL, as their columns hold `anything`.
+- The lowering calls date, timestamp, interval and `bytea` into unbounded text `Fits`, so core does
+  not ask about them.
+- Identity and `serial` values are `Opaque`: an authored `INSERT` that omits such a column is asked
+  about an unknown value, which an integer column refuses.
+- A generated `timestamp(6)` → `timestamp(0)` type change is caught by ADR 0042: it is `may_lose`,
+  with the loss guard `at::timestamp(0) <> at` before the `ALTER`.
 
 ## Expand and contract probes (ADR 0047 Decision 2)
 

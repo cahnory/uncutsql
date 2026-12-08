@@ -800,7 +800,9 @@ const valueDomains = (
       values: domain ? [domain] : ("anything" as const),
     };
   };
+  const table = scopedTable(state, target!)?.table;
   return {
+    ...(table ? { table } : {}),
     reads: (reads === "every table" ? [] : reads).flatMap((column) => {
       const found = columnDomain(column);
       return found

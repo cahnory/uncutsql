@@ -208,7 +208,8 @@ test("an update carries the column defaults", () => {
   assert.deepEqual(defaults, [
     ["d", "x"],
     ["n", -2],
-    ["stamp", "Opaque"],
+    // A clock value is a typed conversion of a volatile call.
+    ["stamp", "Convert"],
   ]);
   assert.equal(flow("DELETE FROM t").defaults, undefined);
 });
