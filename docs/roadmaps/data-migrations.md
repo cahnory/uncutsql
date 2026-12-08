@@ -386,7 +386,7 @@ Fit guard writing awaits the maintainer (what a guard after the write can detect
       Core `carry` and `carryStatements` and the SQLite and PostgreSQL implementations are done (DMG-19-2, DMG-19-3); regenerate carries authored statements (DMG-19-4); stale drafts do not yet.
 - [ ] Remove the disjoint-tables path and its documented limitation.
 
-**Decisions:** carried statements and forced expand/contract split, maintainer, 2026-12-08 (ADR 0050 Decisions 1 and 5, ADR 0045 Decision 1); hook shape, regenerate carrying, decision ids, analysis and concurrent outcomes, planner, 2026-12-08 (ADR 0050).
+**Decisions:** carried statements and forced expand/contract split, maintainer, 2026-12-08 (ADR 0050 Decisions 1 and 5, ADR 0045 Decision 1); hook shape, regenerate carrying, decision ids, analysis and concurrent outcomes, planner, 2026-12-08 (ADR 0050); rebase passes and stale drafts, planner, 2026-12-08 (ADR 0050 encodings g, h).
 
 **Acceptance:** `pnpm verify` passes, including the acceptance test of [ADR 0050 Decision 7](../adr/0050-rebase-of-data-migrations.md#decision-7--acceptance-test) and its variants.
 
