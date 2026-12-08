@@ -88,6 +88,7 @@ import {
   pairFindings,
   recordedStatements,
   regeneratedStep,
+  statementAt,
   statementId,
   statementPrint,
 } from "./rebase-carried.ts";
@@ -633,10 +634,20 @@ export const authoredOf = <Ast, Plan, E extends Error, R>(
         const keyOf = (statement: number) =>
           keys[at(statement)] ?? conversionKeys[conversions.indexOf(statement)]!;
         const carried = new Set(authored[name].map(keyOf));
-        const statements = authored[name]
-          .filter((statement) => !removed.includes(statement))
-          .map((statement): CarriedStatement => ({
-            data: at(statement) >= 0,
+        const statements: CarriedStatement[] = [];
+        for (const statement of authored[name].filter((index) => !removed.includes(index))) {
+          const data = own[at(statement)];
+          statements.push({
+            at:
+              data &&
+              (yield* statementAt(
+                dialect,
+                name === "up" ? chain : [...chain, up],
+                pair[name]!,
+                data,
+                externals,
+              )),
+            data: data !== undefined,
             findings: own[at(statement)]?.findings ?? [],
             flows: flows[name].filter(
               (flow): flow is DataFlow => flow._tag === "DataFlow" && flow.statement === statement,
@@ -646,7 +657,8 @@ export const authoredOf = <Ast, Plan, E extends Error, R>(
             key: keyOf(statement),
             number: statement + 1,
             structural: structuralKey(flows[name], statement),
-          }));
+          });
+        }
         return statements.length
           ? [
               {

@@ -12,7 +12,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { DatabaseSync } from "node:sqlite";
+import { describe, test } from "node:test";
 import type { TestContext } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -1371,6 +1372,22 @@ const analyses = (f: ReturnType<typeof project>) =>
     (item: { code: string }) => item.code === "Analysis",
   );
 
+/** Appends a migration whose type change questions are answered, guarding what can be. */
+const guarded = (f: ReturnType<typeof project>, directory: string, schema: string[]) => {
+  f.writeSchema(...schema);
+  const generate = ["generate", "schema.sql", directory];
+  assert.equal(f.run(...generate, "--write-decisions=guarded.json").status, 0);
+  const document = JSON.parse(f.read(".", "guarded.json"));
+  for (const question of document.decisions) {
+    question.resolution = {
+      action: question.kind === "type_change_failure" ? "accept_failure" : "guard",
+    };
+  }
+  writeFileSync(f.path("guarded.json"), JSON.stringify(document));
+  const generated = f.run(...generate, "--decisions", "guarded.json");
+  assert.equal(generated.status, 0, generated.stderr);
+};
+
 /** The target shortens x, which the carried fill reads and writes. */
 const retypedFill = (t: TestContext) => {
   const f = project(t, "postgresql");
@@ -1378,14 +1395,7 @@ const retypedFill = (t: TestContext) => {
     `CREATE TABLE a (id integer, x varchar(${length})${n});`;
   f.generate("migrations", [table(10)]);
   f.fork();
-  f.writeSchema(table(3));
-  const generate = ["generate", "schema.sql", "target"];
-  assert.equal(f.run(...generate, "--write-decisions=review.json").status, 0);
-  const question = JSON.parse(f.read(".", "review.json"));
-  question.decisions[0].resolution = { action: "guard" };
-  writeFileSync(f.path("review.json"), JSON.stringify(question));
-  const generated = f.run(...generate, "--decisions", "review.json");
-  assert.equal(generated.status, 0, generated.stderr);
+  guarded(f, "target", [table(3)]);
   const step = "UPDATE a SET x = 'abcdef' WHERE x = 'z';";
   dataMigration(f, [table(10, ", n integer")], { up: step });
   f.writeSchema(table(3, ", n integer"), e);
@@ -1410,7 +1420,7 @@ for (const action of ["skip", "keep"] as const) {
     assert.match(
       decision.message,
       new RegExp(
-        `statement ${decision.statement} of 000002\\.up\\.sql .*Added: NeverFits x\\. Removed: `,
+        `statement ${decision.statement} of 000002\\.up\\.sql .*Added: NeverFits x; retyped public\\.a\\.x from character varying\\(10\\) to character varying\\(3\\)\\. Removed: `,
       ),
     );
     answerCarried(f, { action: "retarget", target: "id" });
@@ -1512,23 +1522,28 @@ const filterCopy = (draft: string) =>
     `$1 WHERE "x" IS NOT NULL;`,
   );
 
+/** Edits the committed up file of the branch's last migration, 000002, keeping the lock valid. */
+const editCommitted = (f: ReturnType<typeof project>, edit: (up: string) => string) => {
+  const up = f.read("migrations", "000002.up.sql");
+  const edited = edit(up);
+  assert.notEqual(edited, up, up);
+  writeFileSync(f.path("migrations", "000002.up.sql"), edited);
+  writeFileSync(
+    f.path("migrations", "uncutsql.lock.json"),
+    JSON.stringify({
+      ...f.lock("migrations"),
+      lastMigrationSha256: hashMigrationPair(edited, f.read("migrations", "000002.down.sql")),
+    }),
+  );
+};
+
 const structuralCases = {
   postgresql: {
     after: "CREATE TABLE t (id integer, x bigint);",
     // finalize takes no hand-written conversion here, so the committed file is edited.
     author: (f: ReturnType<typeof project>) => {
       f.generate("migrations", ["CREATE TABLE t (id integer, x bigint);"]);
-      const up = f.read("migrations", "000002.up.sql");
-      const edited = up.replace(/(TYPE bigint)[^;]*;/i, "$1 USING x * 2;");
-      assert.notEqual(edited, up, up);
-      writeFileSync(f.path("migrations", "000002.up.sql"), edited);
-      writeFileSync(
-        f.path("migrations", "uncutsql.lock.json"),
-        JSON.stringify({
-          ...f.lock("migrations"),
-          lastMigrationSha256: hashMigrationPair(edited, f.read("migrations", "000002.down.sql")),
-        }),
-      );
+      editCommitted(f, (up) => up.replace(/(TYPE bigint)[^;]*;/i, "$1 USING x * 2;"));
     },
     before: "CREATE TABLE t (id integer, x integer);",
     edited: "USING x * 2",
@@ -1697,6 +1712,7 @@ test("a fill statement overlapping a regenerated one replaces it when kept", () 
       write,
     }) as unknown as DataFlow;
   const statement = {
+    at: undefined,
     data: true,
     findings: [],
     flows: [flow(0, "t")],
@@ -1725,4 +1741,267 @@ test("a fill statement overlapping a regenerated one replaces it when kept", () 
     sources: [{ source: "source", statements: [4] }],
   });
   assert.deepEqual(carriedFile([side], "up", placement, () => false).removed, []);
+});
+
+describe("ADR 0050 Decision 7 acceptance", () => {
+  const step = "UPDATE t SET n = x;";
+  const copies = /INSERT [^;]*INTO "?main"?\."?__uncutsql_rebuild[^;]*;/g;
+  const parent = ["CREATE TABLE t (id integer, x integer);", "CREATE TABLE u (k integer);"];
+  const [, u] = parent as [string, string];
+  const added = (columns: string, options = "") =>
+    `CREATE TABLE t (${columns}, CHECK (id > 0))${options};`;
+
+  /**
+   * The branch moves x into a new column n with a fill, and a CHECK makes SQLite rebuild t. The
+   * target, after the fork, changes the schema to `target`; the branch is rebased onto `schema`.
+   */
+  const branch = (
+    t: TestContext,
+    target: string[],
+    schema: string[],
+    {
+      before = parent,
+      drafted = [added("id integer, n integer"), u],
+      edit = (draft: string) => draft,
+    } = {},
+  ) => {
+    const f = project(t, "sqlite");
+    f.generate("migrations", before);
+    f.fork();
+    guarded(f, "target", target);
+    dataMigration(
+      f,
+      drafted,
+      { up: (draft) => edit(draft.replace("-- Fill: write the data step here.", step)) },
+      { removal: { action: "migrate" } },
+    );
+    const prepare = (removal: "drop" | "migrate" = "migrate") => {
+      f.writeSchema(...schema);
+      const apply = regenerate(f, "000002.up.sql");
+      answerRegenerated(f, { action: removal });
+      return apply;
+    };
+    return { ...f, prepare };
+  };
+
+  /** Writes the rebased migration, which holds the fill and one rebuild copy, once each. */
+  const written = (f: ReturnType<typeof project>, apply: ReturnType<typeof regenerate>) => {
+    const result = apply();
+    assert.equal(result.status, 0, result.stderr);
+    const up = f.read("migrations", "000003.up.sql");
+    assert.equal(occurrences(up, step), 1, up);
+    assert.equal(up.match(copies)?.length, 1, up);
+    assert.ok(up.indexOf(step) < up.search(copies), up);
+    verified(f);
+    return up.match(copies)![0];
+  };
+
+  /** Applies the rebased chain to a database holding rows, and reads t. */
+  const applied = (f: ReturnType<typeof project>, insert: string) => {
+    const db = new DatabaseSync(":memory:");
+    db.exec(f.read("migrations", "000001.up.sql"));
+    db.exec(insert);
+    db.exec(f.read("migrations", "000002.up.sql"));
+    db.exec(f.read("migrations", "000003.up.sql"));
+    const rows = db
+      .prepare("SELECT * FROM t ORDER BY id")
+      .all()
+      .map((row) => ({ ...row }));
+    db.close();
+    return rows;
+  };
+
+  const widened = ["CREATE TABLE t (id integer, x integer, y text);", u];
+  const rebasedWidened = [added("id integer, y text, n integer"), u];
+  const rows = "INSERT INTO t (id, x) VALUES (1, 2), (2, 3);";
+  const moved = [
+    { id: 1, n: 2, y: null },
+    { id: 2, n: 3, y: null },
+  ];
+
+  const superficial = (up: string) =>
+    up.replace(
+      copies,
+      'INSERT OR ROLLBACK INTO main.__uncutsql_rebuild\n  (n, id, "rowid")\nSELECT   n,\n  id, "rowid"\nFROM main.t;',
+    );
+
+  for (const [name, edit] of [
+    ["as generated", undefined],
+    ["reworded superficially", superficial],
+  ] as const) {
+    test(`sqlite: the fill and a rebuild copy ${name} are each written once`, (t) => {
+      const f = branch(t, widened, rebasedWidened);
+      if (edit) {
+        editCommitted(f, edit);
+      }
+      const apply = f.prepare();
+      const asked = JSON.parse(f.read(".", "uncutsql.rebase.json")).decisions;
+      assert.deepEqual(
+        asked.map((item: { code: string }) => item.code),
+        ["FinalCheck"],
+      );
+      // The regenerated copy has the target's column and not the one the branch removes.
+      assert.match(written(f, apply), /\("rowid", "id", "y", "n"\) SELECT "rowid", "id", "y", "n"/);
+      assert.deepEqual(applied(f, rows), moved);
+    });
+  }
+
+  /** Answers every overlap question about the rebuild copy, which was asked first. */
+  const answerOverlaps = (
+    f: ReturnType<typeof project>,
+    apply: ReturnType<typeof regenerate>,
+    action: "keep_carried" | "keep_regenerated",
+  ) => {
+    const asked = overlaps(f);
+    assert.ok(asked.some((item: { id: string }) => item.id.includes("/up/")));
+    f.refusesWith(apply, /000002\.up\.sql statement \d+: the decision is pending/);
+    const document = JSON.parse(f.read(".", "uncutsql.rebase.json"));
+    for (const item of document.decisions) {
+      if (item.code === "Overlap") {
+        item.resolution = { action };
+      }
+    }
+    writeFileSync(f.path("uncutsql.rebase.json"), JSON.stringify(document));
+  };
+  // The target only adds a table; e, new in the schema sources, makes rebase ask to regenerate.
+  const unchanged = [added("id integer, n integer"), u];
+  const values = "INSERT INTO t VALUES (1, 2), (2, 3); INSERT INTO u VALUES (2);";
+  const all = [
+    { id: 1, n: 2 },
+    { id: 2, n: 3 },
+  ];
+
+  for (const action of ["keep_carried", "keep_regenerated"] as const) {
+    test(`sqlite: a filter added to the rebuild copy is asked, ${action}`, (t) => {
+      const f = branch(t, [...parent, b], [...unchanged, b, e], {
+        edit: (draft) => draft.replace(copies, (copy) => copy.replace(/;$/, ' WHERE "id" > 1;')),
+      });
+      const apply = f.prepare();
+      answerOverlaps(f, apply, action);
+      const copy = written(f, apply);
+      assert.equal(copy.includes('WHERE "id" > 1'), action === "keep_carried", copy);
+      assert.deepEqual(applied(f, values), action === "keep_carried" ? all.slice(1) : all);
+    });
+
+    // finalize takes no joined rebuild copy, so the committed file is edited.
+    test(`sqlite: a join added to the rebuild copy is asked, ${action}`, (t) => {
+      const f = branch(t, [...parent, b], [...unchanged, b, e]);
+      editCommitted(f, (up) =>
+        up.replace(
+          copies,
+          'INSERT OR ROLLBACK INTO "main"."__uncutsql_rebuild" ("rowid", "id", "n") SELECT "t"."rowid", "t"."id", "t"."n" FROM "main"."t" JOIN "main"."u" ON "u"."k" = "t"."id";',
+        ),
+      );
+      const apply = f.prepare();
+      answerOverlaps(f, apply, action);
+      if (action === "keep_carried") {
+        // Carried, it is checked as finalize checks it, and refused.
+        f.refusesWith(apply, /Nothing was written/);
+        return;
+      }
+      assert.doesNotMatch(written(f, apply), /JOIN/);
+      assert.deepEqual(applied(f, values), all);
+    });
+  }
+
+  const strict = (x: string) => [`CREATE TABLE t (id integer, x ${x} NOT NULL) STRICT;`, u];
+  const retypes = [
+    {
+      before: parent,
+      drafted: [added("id integer, n integer"), u],
+      from: "integer",
+      target: ["CREATE TABLE t (id integer, x real);", u],
+      to: "real",
+    },
+    {
+      before: strict("integer"),
+      drafted: [added("id integer, n integer", " STRICT"), u],
+      from: "integer",
+      target: strict("blob"),
+      to: "blob",
+    },
+  ];
+  for (const { before, drafted, from, target, to } of retypes) {
+    for (const action of ["keep", "skip"] as const) {
+      test(`sqlite: a retype to ${to} of the column the fill reads is asked, ${action}`, (t) => {
+        const f = branch(t, target, [...drafted, e], { before, drafted });
+        // Without the fill nothing keeps what x holds, so skip needs the removal accepted.
+        const apply = f.prepare(action === "keep" ? "migrate" : "drop");
+        answerCarried(f, { action: "pending" });
+        const [decision, ...others] = analyses(f);
+        assert.deepEqual(others, []);
+        assert.match(
+          decision.message,
+          new RegExp(`retyped main\\.t\\.x from ${from} to ${to}`, "i"),
+        );
+        f.refusesWith(apply, /the decision is pending/);
+        answerCarried(f, { action });
+        const result = apply();
+        assert.equal(result.status, 0, result.stderr);
+        const up = f.read("migrations", "000003.up.sql");
+        assert.equal(occurrences(up, step), action === "keep" ? 1 : 0, up);
+        assert.equal(up.match(copies)?.length, 1, up);
+        // Without a carried statement there is no split, and the rebuild creates n empty.
+        const columns = action === "keep" ? '"rowid", "id", "n"' : '"rowid", "id"';
+        assert.ok(up.match(copies)![0].includes(`(${columns}) SELECT ${columns} FROM`), up);
+        verified(f);
+        // STRICT takes no row through the target's own retype to blob.
+        if (to === "real") {
+          assert.deepEqual(
+            applied(f, values),
+            action === "keep"
+              ? all
+              : [
+                  { id: 1, n: null },
+                  { id: 2, n: null },
+                ],
+          );
+        }
+      });
+    }
+  }
+});
+
+// ADR 0050 encoding e, "Retyped columns", on a PostgreSQL assignment conversion.
+for (const action of ["keep", "skip"] as const) {
+  test(`postgresql: a retype of a column a carried fill only reads is asked, ${action}`, (t) => {
+    const f = project(t, "postgresql");
+    const step = "UPDATE t SET n = x;";
+    const branch = "CREATE TABLE t (id integer, x integer, n integer);";
+    f.generate("migrations", ["CREATE TABLE t (id integer, x integer);"]);
+    f.fork();
+    guarded(f, "target", ["CREATE TABLE t (id integer, x smallint);"]);
+    dataMigration(f, [branch], { up: step });
+    f.writeSchema("CREATE TABLE t (id integer, x smallint, n integer);", e);
+    const apply = regenerate(f, "000002.up.sql");
+    answerCarried(f, { action: "pending" });
+    assert.match(analyses(f)[0].message, /retyped public\.t\.x from integer to smallint/i);
+    answerCarried(f, { action });
+    const result = apply();
+    assert.equal(result.status, 0, result.stderr);
+    const up = f.read("migrations", "000003.up.sql");
+    assert.equal(occurrences(up, step), action === "keep" ? 1 : 0, up);
+    verified(f);
+  });
+}
+
+// ADR 0050 encoding h: a stale draft asks nothing, so the retype refuses finalize.
+test("sqlite: finalize refuses a stale draft that reads a column retyped on the tip", (t) => {
+  const f = project(t, "sqlite");
+  f.generate("migrations", ["CREATE TABLE t (id integer, x integer);"]);
+  f.fork();
+  guarded(f, "target", ["CREATE TABLE t (id integer, x real);"]);
+  f.writeSchema("CREATE TABLE t (id integer, x integer, n integer);");
+  assert.equal(f.run("generate", "schema.sql", "migrations", "--draft").status, 0);
+  const draft = f.read("migrations", "draft.up.sql");
+  const edited = draft.replace(/COMMIT;|$/, (end) => `UPDATE t SET n = x;\n${end}`);
+  writeFileSync(f.path("migrations", "draft.up.sql"), edited);
+  for (const name of ["000002.up.sql", "000002.down.sql", "uncutsql.lock.json"]) {
+    cpSync(f.path("target", name), f.path("migrations", name));
+  }
+  f.writeSchema("CREATE TABLE t (id integer, x real, n integer);");
+  f.refusesWith(
+    () => f.run("finalize", "migrations"),
+    /draft\.up\.sql: stale draft: .*\ncarried statement \d+ of draft\.up\.sql .*retyped main\.t\.x from integer to real/i,
+  );
 });

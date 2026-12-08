@@ -365,8 +365,7 @@ for the answers a merge keeps (same id; a `retarget` only while the failure, or 
   Down statements are asked even when the regenerated down turns out unavailable. `skip` removes the
   statement and its finalize answers; `checkCarried` then runs even when nothing is left to carry.
 - A statement that an earlier `retarget` edited is compared by its original names.
-- A generated statement classified authored is carried and asked like any other; the SQLite down
-  rebuild copy of a removed column is one.
+- A generated statement classified authored is carried and asked like any other.
 - Analysis (`rebase-carried.ts`), data statements only: the findings of `authoredOf` (original
   parent) against those in the regenerated pair. A finding is a `checkDataFlows` refusal (code and
   column) or the finalize question without its statement number and print; risks have no code. Each
@@ -376,8 +375,9 @@ for the answers a merge keeps (same id; a `retarget` only while the failure, or 
   fill point the column is new.
 - The pair is analyzed only once it renders. Until the migration decisions are answered there is no
   `analysis` question, and writing the migration reports the error.
-- A retype of a column a statement only reads changes no finding on PostgreSQL (the assignment is a
-  conversion or unmodeled), so ADR 0050 Decision 7's retype variant is not covered by this pass.
+- Retyped columns: a column the statement reads or writes whose type differs between its original
+  place and its new one is an added finding (`retypedColumns`, core). `statementAt` replays each
+  place, cutting the file there with `editStatements`; a dialect without it is not compared.
 - Overlap: a statement with a `structuralKey` over its original file is never carried at the fill
   point. `keep_carried` carries it in place of the regenerated statement with the same key; without
   one, rebase fails. Two statements kept for one step fail too. Any other statement is compared with
@@ -409,8 +409,6 @@ checks, asks about and publishes as any draft; the draft files are untouched unt
 - The header digest and the line's `after` are of the replayed schema, and its `before` is the parent
   lock's (`recordReplayedTarget`). The replay keeps the parent lock's externals.
 - No change and nothing to carry is refused, as `regenerate` writes no migration then.
-- The SQLite rebuild copy after a fill is classified authored: it is an `overlap` with the
-  regenerated copy, so such a draft is refused.
 
 Tests: `tests/finalize.test.ts`.
 

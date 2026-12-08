@@ -1105,20 +1105,9 @@ for (const name of ["sqlite", "postgresql"] as const) {
         cwd: directory,
         encoding: "utf8",
       });
-      if (name === "sqlite") {
-        // The rebuild copy after the fill is classified authored: it overlaps the regenerated one,
-        // as an edited copy does (ADR 0050 encoding i).
-        assert.equal(result.status, 1, result.stdout);
-        assert.match(
-          result.stderr,
-          /draft\.up\.sql: stale draft: .*\ncarried statement \d+ of draft\.up\.sql edits the rebuild copy of main\.a, which the regenerated migration rebuilds too\n/,
-        );
-        assert.equal(existsSync(path("main", "000003.up.sql")), false);
-        assert.equal(existsSync(path("main", "draft.up.sql")), true);
-      } else {
-        assert.equal(result.status, 0, result.stderr);
-        await finalized(copy);
-      }
+      // SQLite's rebuild copy of the filled column is plumbing: no overlap question.
+      assert.equal(result.status, 0, result.stderr);
+      await finalized(copy);
     } finally {
       rmSync(directory, { force: true, recursive: true });
     }

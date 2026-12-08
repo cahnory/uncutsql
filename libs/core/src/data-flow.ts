@@ -655,6 +655,11 @@ const isPlumbingAssignment = (
   }
   const previous = sourceColumn(input, source, target!, column!);
   if (!previous) {
+    // Identity too: a column the file added earlier, copied as it is by a rebuild.
+    const same = { column: written.column, table: from };
+    if (isColumn(value, same) && "content" in traceBack(earlier, same)) {
+      return true;
+    }
     const created = traceBack(earlier, written);
     return (
       "content" in created &&

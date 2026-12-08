@@ -282,6 +282,24 @@ test("an added column filled with its default in place is plumbing", () => {
   );
 });
 
+test("a rebuild copy of a column the file added earlier is plumbing", () => {
+  const added: StatementFlow = {
+    _tag: "StructureFlow",
+    statement: 0,
+    steps: [{ _tag: "ColumnAdded", column: "score", content: { _tag: "Null" }, table: users }],
+  };
+  const run = (value: ValueExpression) =>
+    classifyFlows({
+      after,
+      before,
+      decisions: [],
+      flows: [added, create, flow({ assignments: [{ column: "score", value }] }), swap],
+      typeChange,
+    })[0]!.class;
+  assert.equal(run(column("score")), "plumbing");
+  assert.equal(run(column("id")), "authored");
+});
+
 test("a conversion step is classified like an assignment", () => {
   const converted = (value: ValueExpression): StatementFlow => ({
     _tag: "StructureFlow",

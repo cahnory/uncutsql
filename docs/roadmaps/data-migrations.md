@@ -383,8 +383,8 @@ Fit guard writing awaits the maintainer (what a guard after the write can detect
 
 2026-12-08: ADR 0050 encoding e also asks when a column a carried statement reads or writes was retyped (planner); ADR 0048 identity covers rebuild copies of columns added earlier in the file.
 
-- [ ] Classification-based rebase, the overlap question, the analysis and overlap passes, and the new decision kinds in `uncutsql.rebase.json` ([ADR 0050](../adr/0050-rebase-of-data-migrations.md)).
-      Done: concurrent pass (DMG-19-7), analysis pass (DMG-19-8), structural key and in-place carry in core, SQLite and PostgreSQL (DMG-19-11), overlap pass (DMG-19-12). `keep_carried` on a PostgreSQL conversion awaits a maintainer decision ([interim](../../libs/cli/DEVELOPMENT.md)).
+- [x] Classification-based rebase, the overlap question, the analysis and overlap passes, and the new decision kinds in `uncutsql.rebase.json` ([ADR 0050](../adr/0050-rebase-of-data-migrations.md)).
+      Done: overlap pass (DMG-19-12), retyped-column rule (DMG-19-13-a) and its analysis with the Decision 7 acceptance test (DMG-19-13-b). `keep_carried` on a PostgreSQL conversion awaits a maintainer decision ([interim](../../libs/cli/DEVELOPMENT.md)).
 - [x] `regenerate` carries authored flows; stale drafts use the same mechanism. Amend [ADR 0037 Decision 5](../adr/0037-rebase.md#decision-5--regenerate).
       Core `carry` and `carryStatements` and the SQLite and PostgreSQL implementations are done (DMG-19-2, DMG-19-3); regenerate carries authored statements (DMG-19-4); stale drafts carry them too (DMG-19-9).
 - [ ] Remove the disjoint-tables path and its documented limitation.

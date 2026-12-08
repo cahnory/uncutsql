@@ -4,8 +4,10 @@ import { Effect, Result } from "effect";
 
 import {
   overlappingWrites,
+  retypedColumns,
   sameStructuralKey,
   SchemaDiffError,
+  StatementEditError,
   statementQuestions,
   structuralKey,
 } from "@uncutsql/core";
@@ -18,6 +20,7 @@ import type {
   Dialect,
   DiffDiagnostic,
   InPlaceCarry,
+  StatementAt,
   StatementFile,
   StatementFlow,
   StatementRecord,
@@ -38,6 +41,8 @@ interface Finding {
 }
 
 export interface CarriedStatement {
+  /** In the original migration; absent for a column conversion. */
+  readonly at: StatementAt | undefined;
   /** False for a column conversion, which is not a data statement. */
   readonly data: boolean;
   /** Over the original parent; empty for a column conversion. */
@@ -302,6 +307,58 @@ export const pairFindings = <Ast, Plan, E extends Error, R>(
     return { down: of("down"), flows, up: of("up") };
   });
 
+/**
+ * The data statement `use` at `statement` of `file`, with the schema `parent` and the statements
+ * before it give. Undefined for a dialect that cannot cut a file there.
+ */
+export const statementAt = <Ast, Plan, E extends Error, R>(
+  dialect: Dialect<Ast, Plan, E, R>,
+  parent: readonly ReplayFile[],
+  file: ReplayFile,
+  { statement, use }: Pick<LocatedUse, "statement" | "use">,
+  externals: DatabaseSchema["externals"],
+) =>
+  Effect.gen(function* () {
+    if (!dialect.editStatements) {
+      return undefined;
+    }
+    // Removes the statement at `statement` until the file holds none there.
+    let sql = file.sql;
+    for (;;) {
+      const shorter = yield* Effect.result(
+        dialect.editStatements(sql, [{ action: "skip", statement }]),
+      );
+      if (Result.isSuccess(shorter)) {
+        sql = shorter.success;
+        continue;
+      }
+      const error: Error = shorter.failure;
+      if (error instanceof StatementEditError && error.reason === "OutOfRange") {
+        break;
+      }
+      return yield* Effect.fail(shorter.failure);
+    }
+    const { parts } = yield* parseDocuments(dialect, [...parent, { path: file.path, sql }], true);
+    const schema = yield* replayDocuments(dialect, parts, externals);
+    return { schema, use } satisfies StatementAt;
+  });
+
+/** The columns a statement uses that have another type `now` than in its original migration. */
+const retypedFindings = <Ast, Plan, E extends Error, R>(
+  dialect: Dialect<Ast, Plan, E, R>,
+  original: StatementAt | undefined,
+  now: StatementAt | undefined,
+): readonly Finding[] =>
+  (original && now ? retypedColumns(original, now) : []).map((change) => {
+    const { source, target } = dialect.typeChange?.displayTypes(change) ?? {
+      source: JSON.stringify(change.before.column.dataType),
+      target: JSON.stringify(change.after.column.dataType),
+    };
+    const column = `${tableLabel(change.after.table.identity)}.${change.after.column.name}`;
+    const text = `retyped ${column} from ${source} to ${target}`;
+    return { key: text, text };
+  });
+
 /** The `statements` of a decisions line's JSON. */
 export const recordedStatements = (json: string | undefined): readonly StatementRecord[] =>
   (lineJson(json ?? "") as { statements?: StatementRecord[] } | undefined)?.statements ?? [];
@@ -431,16 +488,25 @@ export const analyzeCarried = <Ast, Plan, E extends Error, R>(
       externals,
       { after, before },
     );
-    for (const [file, filled] of [
-      ["up", filledUp],
-      ["down", filledDown],
+    const originals = new Map(
+      sides.flatMap((side) =>
+        side.statements.map(({ at, key }) => [statementId(side, key), at] as const),
+      ),
+    );
+    for (const [file, filled, parent] of [
+      ["up", filledUp, chain],
+      ["down", filledDown, [...chain, filledUp.joint]],
     ] as const) {
       const left = [...found[file]];
       for (const [id, print] of filled?.replaying ?? []) {
         // Equal statements are matched in the order they are carried.
         const at = left.findIndex((item) => item.print === print);
         const [match] = left.splice(at, 1);
-        analyzed.set(id, { findings: match!.findings, print });
+        const now = yield* statementAt(dialect, parent, filled!.joint, match!, externals);
+        analyzed.set(id, {
+          findings: [...match!.findings, ...retypedFindings(dialect, originals.get(id), now)],
+          print,
+        });
       }
     }
     return analyzed;

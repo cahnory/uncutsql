@@ -7,11 +7,13 @@ export {
   mergeStatementDecisions,
   prepareStatementDecisions,
   resolveStatementDecisions,
+  retypedColumns,
   StatementDecisionError,
   statementDecisionsRecord,
   statementQuestions,
 } from "./data-statements.ts";
 export type {
+  StatementAt,
   StatementDecision,
   StatementDecisions,
   StatementFile,

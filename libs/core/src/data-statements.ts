@@ -1,9 +1,57 @@
 import { Data, Effect } from "effect";
 
 import type { HarmlessWrites } from "./data-checks.ts";
-import type { DataStatementUse } from "./dialect.ts";
+import { findTable, sameTable } from "./data-flow.ts";
+import type { DataStatementUse, TypeChange } from "./dialect.ts";
 import { sha256Hex } from "./migration-checksum.ts";
-import type { TableIdentity } from "./model.ts";
+import { schemaValueEqual } from "./model.ts";
+import type { DatabaseColumn, DatabaseSchema, DatabaseTable, TableIdentity } from "./model.ts";
+
+/** A data statement and the schema just before it runs. */
+export interface StatementAt {
+  readonly schema: DatabaseSchema;
+  readonly use: Pick<DataStatementUse, "reads" | "writes">;
+}
+
+/** An unresolved set touches every column. */
+const touches = (
+  { reads, writes }: StatementAt["use"],
+  table: DatabaseTable,
+  column: DatabaseColumn,
+) =>
+  [reads, writes].some(
+    (set) =>
+      set === "every table" ||
+      set.columns.some(
+        (ref) =>
+          sameTable(ref.table, table.identity) &&
+          (ref.column === column.key || ref.column === column.name),
+      ),
+  );
+
+/**
+ * The columns that one statement reads or writes in two places and whose type differs between them
+ * (ADR 0050 encoding e, "Retyped columns"). Columns are matched by table identity and name; one that
+ * only one side has is left to the name findings.
+ */
+export const retypedColumns = (original: StatementAt, current: StatementAt): TypeChange[] =>
+  current.schema.tables.flatMap((table) => {
+    const previous = findTable(original.schema, table.identity);
+    return table.columns.flatMap((column) => {
+      const old = previous?.columns.find((item) => item.key === column.key);
+      return old &&
+        !schemaValueEqual(old.dataType, column.dataType) &&
+        touches(original.use, previous!, old) &&
+        touches(current.use, table, column)
+        ? [
+            {
+              after: { column, schema: current.schema, table },
+              before: { column: old, schema: original.schema, table: previous! },
+            },
+          ]
+        : [];
+    });
+  });
 
 /**
  * The statement keys of the data statements of one file, in file order (ADR 0046 Decision 3):

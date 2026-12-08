@@ -8,10 +8,16 @@ import {
   mergeStatementDecisions,
   prepareStatementDecisions,
   resolveStatementDecisions,
+  retypedColumns,
   statementDecisionsRecord,
   statementQuestions,
 } from "../src/index.ts";
-import type { DataStatementUse, HarmlessWrites } from "../src/index.ts";
+import type {
+  DatabaseSchema,
+  DataStatementUse,
+  HarmlessWrites,
+  StatementAt,
+} from "../src/index.ts";
 
 const keys = (...prints: string[]) => dataStatementKeys(prints.map((print) => ({ print })));
 
@@ -191,4 +197,35 @@ test("a risk on a statement without a use is a caller bug", () => {
       }),
     /statement 5 of draft\.down\.sql/,
   );
+});
+
+test("retypedColumns names the used columns whose type differs between two places", () => {
+  const table = { name: "t" };
+  const schema = (...types: [string, string][]): DatabaseSchema => ({
+    tables: [
+      {
+        columns: types.map(([name, dataType]) => ({ constraints: [], dataType, key: name, name })),
+        constraints: [],
+        identity: table,
+        name: "t",
+        options: {},
+      },
+    ],
+  });
+  const use = (...columns: string[]) => ({
+    reads: { columns: columns.map((column) => ({ column, table })), tables: [table] },
+    writes: { columns: [], tables: [] },
+  });
+  const original = schema(["a", "integer"], ["b", "text"], ["gone", "text"], ["unused", "text"]);
+  const now = schema(["a", "real"], ["b", "text"], ["new", "text"], ["unused", "blob"]);
+  const names = (before: StatementAt["use"], after: StatementAt["use"]) =>
+    retypedColumns({ schema: original, use: before }, { schema: now, use: after }).map(
+      (change) => change.after.column.name,
+    );
+  const used = use("a", "b", "gone", "new");
+  assert.deepEqual(names(used, used), ["a"]);
+  // A column that the statement names on one side only is left to the name findings.
+  assert.deepEqual(names(used, use("b")), []);
+  const unresolved = { reads: "every table", writes: "every table" } as const;
+  assert.deepEqual(names(unresolved, unresolved), ["a", "unused"]);
 });
