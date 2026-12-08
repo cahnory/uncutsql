@@ -30,17 +30,44 @@ For each assignment, the data flow model compares the expression's value domain 
 
 Value domains extend `SemanticValueDomain` with text length bounds and a three-state NULL (never, maybe, always). An `Opaque` value written into a column narrower than "anything" may not fit.
 
-**First slice (decided 2026-12-08, planner, DMG-16).** Domains and `fitsInto` are in [ADR 0048 Decision 7, "Value domains and fit outcomes"](0048-data-flow-model.md#decision-7--the-checks-it-enables). Never fits is refused by finalize and the direct `generate` path (`NeverFits`). May not fit derives no guard yet: the guard hook below is decided, and the folded abort form is not pursued (Decision 5). Until then, releases state that authored writes are not fit-checked beyond the never-fits refusal.
+**First slice (decided 2026-12-08, planner, DMG-16).** Domains and `fitsInto` are in [ADR 0048 Decision 7, "Value domains and fit outcomes"](0048-data-flow-model.md#decision-7--the-checks-it-enables). Never fits is refused by finalize and the direct `generate` path (`NeverFits`). May not fit is answered by the guard hook and the encodings below (decided 2026-12-08), and the folded abort form is not pursued (Decision 5). Until guards are written, releases state that authored writes are not fit-checked beyond the never-fits refusal.
 
 **Guard hook (decided 2026-12-08, maintainer).** An optional `Dialect` hook receives the table, the column, the shape of the written rows, the source domain, the target domain and the `MayNotFit` reason. It returns the guard statement(s); core places them per Decision 3. The ADR 0042 type predicates (`TypeChangeSupport`) are reused inside the hook where they apply. Option (b), reasoning on type pairs, is rejected: it covers neither author expressions nor "the table must be empty". The hook answers one of: "guard" (statements); "no guard needed" (the engine already fails loudly, as in [ADR 0048 Decision 7](0048-data-flow-model.md#decision-7--the-checks-it-enables) item 2, case 1); or "no guard possible".
 
 "No guard possible" is a refusal at generation, and the author must write the conversion explicitly. Known cases: `timestamptz` → `timestamp`, whose meaning depends on the session time zone (the author writes `AT TIME ZONE`); `json` → `jsonb`, if detecting duplicate keys is judged too costly.
 
-Implementing the hook awaits the maintainer on one question: a guard placed after the write reads only the stored value, which cannot show a silent coercion (rounding, trailing-space truncation, SQLite `'0012'` → 12).
+**Placement versus silent coercion (decided 2026-12-08, maintainer, option (b)).** A fit guard runs right after the write and reads the stored value. It is offered only where the stored value shows the misfit (a wrong storage class in non-STRICT SQLite, a NULL where none may be, a label or bound check where the engine stores the value as written). Where the MayNotFit reason is a coercion that leaves no trace in the stored value (rounding, trailing-space truncation, numeric-affinity normalization such as '0012' → 12 or '1e2' → 100), the hook answers no guard possible and generation refuses the statement, naming it and the coercion. The author then writes the conversion explicitly (round, rtrim, CAST, a CASE that raises), and the explicit form no longer needs a fit check.
+
+**Encodings (decided 2026-12-08, planner, DMG-16).**
+
+- E1 Hook. `Dialect.fitGuard?: (request: FitGuardRequest) => FitGuardAnswer` in `libs/core/src/dialect.ts`. It is pure and synchronous, like `TypeChangeSupport`.
+  - `FitGuardRequest`: `{ table: TableIdentity; column: string; write; rows; select: "all" | "none"; source: ValueDomain; target: ColumnDomain; reason: string; model?: DatabaseTable }`.
+  - `FitGuardAnswer`: `{ _tag: "Guard"; statements: readonly string[] } | { _tag: "NoGuardNeeded" } | { _tag: "NoGuardPossible"; coercion: string }`.
+  - `DataFlow.domains` gains `table?: DatabaseTable`: the target as at the statement, set by dialects that implement the hook and passed as `model`.
+- E2 Which writes. Core consults the hook for each assignment of an authored data flow (not plumbing, not a guard) whose verdict is MayNotFit, with two exceptions:
+  - An assignment whose value is an explicit `Convert` at the top. It is the author's explicit conversion and gets no fit check beyond NeverFits and AlteredLiteral.
+  - The case 1 empty-only verdict, which keeps its cost line and gets no hook.
+
+  Generated writes keep ADR 0042's guards (Decision 3) and never get a second guard. The lossless guards of plumbing conversions are those ADR 0042 guards, unchanged.
+
+- E3 Rows. `select` is "all" for an `update` with `Total` rows, or for the first write into a table created earlier in the same file. It is "none" otherwise. A guard with "all" reads every row of the target. With "none", a dialect that would need a guard answers NoGuardPossible with the coercion "the rows it writes cannot be told apart from the table's other rows after the write".
+- E4 Unknown values. A source that may be any value (an `Opaque` value, a domain of "anything") gets NoGuardPossible when storing some value in the target column may silently alter it. It gets NoGuardNeeded when every value is either kept or refused loudly. Each dialect gives the domains of CURRENT_DATE, CURRENT_TIME and CURRENT_TIMESTAMP (PostgreSQL also `now()`), to keep false refusals low (Decision 6).
+- E5 Refusal. NoGuardPossible is a refusal (`DiffDiagnostic` code `NoFitGuard`) at the statement: "writes a value into <table.column> that the engine may alter without a trace: <reason>; <coercion>. Write the conversion explicitly, for example with CAST." It refuses wherever refusals refuse: finalize, the direct generate path, rebase and regenerate, stale drafts. A dialect without the hook: every consulted assignment is refused, with the coercion "<dialect> writes no fit guards".
+- E6 Guard form. `DataFlow.guard` gains `{ kind: "fit"; table; column }`. A dialect writes fit guards with its own scratch guard mechanism, recognizes them in `toDataFlow` by parsed shape (as its drop and type_change guards) and sets a `Scan { reason: "guard" }` cost. Guard flows are plumbing.
+- E7 Placement and re-derivation. `StatementEdit` gains `{ action: "insert"; statement; text }`: the text goes on new lines after the statement's terminator. It is implemented once, in core's `statementEditor`. When it checks loss, `validateMigrationPair`:
+  - strips the fit guards of up and down (`skip` on the flows whose guard kind is fit);
+  - derives guards on the stripped pair;
+  - inserts each Guard answer's statements right after its write;
+  - returns the guarded pair.
+
+  finalize, the direct generate path and rebase write the guarded pair before hashing. Validating a guarded pair gives the same pair. Drafts being written get no guards.
+
+- E8 `checkDataFlows` takes `fitGuard?` and returns `fitGuards: { document?; statement; statements }[]` plus the E5 refusals. When `fitGuard` is absent, MayNotFit is ignored (callers that derive no guards). The CLI passes the dialect's hook, or a refuse-all function when the dialect has none.
+- E9 Each dialect lists every MayNotFit reason its domains can produce and its answer for each, in its DEVELOPMENT.md. If no dialect answers Guard, the placement work is reported back before it is built.
 
 ## Decision 3 — Placement
 
-- A **fit** guard reads only the written value, so it goes **right after the write**, on the written rows of the target.
+- A **fit** guard reads only the written value, so it goes **right after the write**, on the written rows of the target. It reads the stored value only (Decision 2, option (b)).
 - A **lossless** guard needs old and new values alive together, so it goes after the write and before the source is destroyed (SQLite: after the copy, before the old table is dropped; PostgreSQL expand/fill/contract: before the contract `DROP COLUMN`).
 - **Generated type changes keep ADR 0042's form**: a predicate over the source, checked before the conversion, which gives both fit and lossless for that conversion without a second scan. The data flow model classifies these guards as plumbing, explained by the type-change correspondence; finalize does not add a second guard for them.
 

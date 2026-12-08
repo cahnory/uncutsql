@@ -331,7 +331,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] Extend `SemanticValueDomain` with text length bounds and three-state NULL; "fits into" in core; dialect implicit conversions and cast failure behavior.
       Done in core ([notes](../../libs/core/DEVELOPMENT.md#value-domains-and-fit-verdicts)), PostgreSQL ([notes](../../libs/postgresql/DEVELOPMENT.md#data-flow-lowering-adr-0048)) and SQLite ([notes](../../libs/sqlite/DEVELOPMENT.md#values-and-domains)); PostgreSQL sets the 2026-12-08 labels and fractional digits (DMG-16-13).
 - [ ] Fit guards right after authored writes, lossless guards only for plumbing conversions, never-fits refused; guards written before hashing and re-derived on re-finalize ([ADR 0049](../adr/0049-fit-guards-and-cost-preview.md)).
-      CLI acceptance for the refusals and general implications is done (DMG-16-16); guards are not written yet.
+      CLI acceptance for the refusals and general implications is done (DMG-16-16); placement decided 2026-12-08 (maintainer, option (b)); implementation in progress.
 - [x] Abort form for guards folded into a generated copy, settled by native probe.
       Settled 2026-12-08 (maintainer): never fold; every guard is a separate scan ([ADR 0049 Decision 5](../adr/0049-fit-guards-and-cost-preview.md#decision-5--guard-cost-and-folding)). Probe facts recorded (DMG-16-1).
 - [x] General implications for the overwrite check; settle D5 (collations) as an ADR 0048 amendment.
@@ -341,11 +341,9 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] SQLite value domains: one domain per affinity, non-numeric text labelled, literal round trip (decided 2026-12-08).
       Done (DMG-16-12, [notes](../../libs/sqlite/DEVELOPMENT.md#values-and-domains)).
 
-**Decisions:** value domains, fit outcomes, value lowering, general implications and D5, planner, 2026-12-08 (ADR 0048 Decision 7 and Open questions, ADR 0049 Decision 2). PostgreSQL function signatures (`length`, `upper`/`lower`) and cast/VALUES details, planner, 2026-12-08 (ADR 0048 Decision 7 items 4 and 5). Value domains (labels, affinity domains, PostgreSQL distinctions), case 1 NOT NULL verdict, guard hook and no-guard-possible refusal, never fold: maintainer, 2026-12-08 (ADR 0048 Decisions 3 and 7, ADR 0049 Decisions 2–7); encodings: planner, 2026-12-08.
+**Decisions:** value domains, fit outcomes, value lowering, general implications and D5, planner, 2026-12-08 (ADR 0048 Decision 7 and Open questions, ADR 0049 Decision 2). PostgreSQL function signatures (`length`, `upper`/`lower`) and cast/VALUES details, planner, 2026-12-08 (ADR 0048 Decision 7 items 4 and 5). Value domains (labels, affinity domains, PostgreSQL distinctions), case 1 NOT NULL verdict, guard hook and no-guard-possible refusal, never fold: maintainer, 2026-12-08 (ADR 0048 Decisions 3 and 7, ADR 0049 Decisions 2–7); encodings: planner, 2026-12-08. Fit guard placement versus silent coercion, option (b), maintainer, 2026-12-08 (ADR 0049 Decisions 2 and 3); hook shape, rows, unknown values, refusal, placement and re-derivation, planner, 2026-12-08 (ADR 0049 Decision 2 encodings).
 
-Fit guard writing awaits the maintainer (what a guard after the write can detect).
-
-**Acceptance:** `pnpm verify` passes. Native tests: `'12abc'` written to a non-STRICT `INTEGER` column aborts; a fill writing only integers asks nothing and adds no guard; a `varchar(50)` fill from `varchar(255)` is guarded; ADR 0042's generated guards are unchanged and get no second guard; no fit guard is folded into a generated copy.
+**Acceptance:** `pnpm verify` passes. Native tests on both engines: each MayNotFit reason a dialect's domains can produce gets the hook answer that matches the engine (a guard only where the stored value shows the misfit, nothing where the engine fails loudly, a refusal at generation where it coerces without a trace). A TEXT → NUMERIC copy in non-STRICT SQLite and a PostgreSQL `varchar(50)` fill from a `varchar(255)` column are refused at generation, naming the statement and the coercion, and accepted once written with an explicit `CAST`. `'12abc'` written to a non-STRICT `INTEGER` column is kept as text, asks nothing and adds no guard. A fill writing only integers asks nothing and adds no guard. A `text` → `uuid` fill adds no guard (the engine fails loudly). ADR 0042's generated guards are unchanged and get no second guard. No fit guard is folded into a generated copy. Where a dialect writes guards, re-finalizing re-derives them.
 
 **Depends on:** DMG-14
 
@@ -403,7 +401,7 @@ Fit guard writing awaits the maintainer (what a guard after the write can detect
 - [x] Root `README.md`: a Features bullet, a Supported databases row (experimental: not yet) and a short data migrations section linking to the CLI README.
 - [ ] Close the project: every milestone status in this roadmap is done.
 
-"Close the project" waits for the implementation of the PostgreSQL carried conversion under `migrate` (DMG-19-19) and for DMG-16 (fit guard writing awaits the maintainer).
+"Close the project" waits for DMG-16 (fit guards, in progress).
 
 **Acceptance:** `pnpm verify` passes, the changesets are in the branch, and no README still states a limitation this phase removed.
 
