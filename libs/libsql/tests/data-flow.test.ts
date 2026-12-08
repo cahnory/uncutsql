@@ -18,4 +18,8 @@ test("toDataFlow replays libSQL scripts with the libSQL model", () => {
     flows.map((flow) => flow._tag),
     ["StructureFlow", "DataFlow"],
   );
+  assert.deepEqual(
+    flows.map((flow) => flow.costs),
+    [[{ _tag: "Lock", blocks: "writes", mode: "write" }], undefined],
+  );
 });

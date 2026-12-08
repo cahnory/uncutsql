@@ -1088,6 +1088,15 @@ always a hidden alias of the old table, so the pair lowers to `identity` (new `I
 target) or to no assignment (hidden target), and stays in `reads`. An old key copied by name is an
 ordinary column copy; any other use of a rowid is an ordinary flow.
 
+Costs (ADR 0049 Decision 7): the rebuild copy has a `Rewrite` of the table it reads. Drop and type
+change guards `Scan` their table (`guard`); a `pragma_foreign_key_check` scans each table of its
+schema that declares a foreign key (`foreign key`). `CREATE INDEX` is an `IndexBuild`, also a
+`unique` scan when unique. `ADD COLUMN` with a `CHECK` is a `check` scan; there is no `not null` scan
+(an added `NOT NULL` needs a default) and none for `CREATE TABLE`. The `write` lock of the database is
+on the first statement of each document that writes; creating what exists and dropping what does not
+write nothing. `TriggersFire` names, per table, the triggers `sideWrites` goes through; past a body
+that does not resolve, the list may be incomplete.
+
 ## Folded fit guard probes (ADR 0049 Decision 5)
 
 Inside a rebuild copy `INSERT OR ROLLBACK INTO "__new_t" … SELECT … FROM t`, with a row that does not

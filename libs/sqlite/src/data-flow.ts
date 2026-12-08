@@ -9,12 +9,14 @@ import { firedSideWrites, schemaValueEqual } from "@uncutsql/core";
 import type {
   ColumnRef,
   Condition,
+  CostItem,
   DatabaseTable,
   DatabaseTrigger,
   DataFlow,
   FiringWrite,
   RowShape,
   StatementFlow,
+  StructureFlow,
   StructureStep,
   TableIdentity,
   TypeChange,
@@ -920,8 +922,9 @@ const declaresReplace = (table: CreateTable) =>
   );
 
 /**
- * What the declared triggers and foreign-key actions write when a statement writes (ADR 0048, D2).
- * `statementOr` is the statement's `OR` verb, which overrides those of the writes it fires.
+ * What the declared triggers and foreign-key actions write when a statement writes (ADR 0048, D2),
+ * and the triggers that fire on each table on the way. `statementOr` is the statement's `OR` verb,
+ * which overrides those of the writes it fires.
  */
 const sideWrites = (
   at: StatementStructure,
@@ -932,7 +935,8 @@ const sideWrites = (
     readonly or?: string | undefined;
     readonly table: TableIdentity;
   }[],
-): DataFlow["sideWrites"] => {
+): { readonly tables: DataFlow["sideWrites"]; readonly triggers: readonly CostItem[] } => {
+  const firing = new Map<string, { readonly names: Set<string>; readonly table: TableIdentity }>();
   const declared = (table: TableIdentity) => at.table(table.catalog!, table.name)?.statement;
   /** A write, with the delete of the rows it replaces on a conflict. */
   const expanded = ({ or, ...write }: (typeof writes)[number]): FiringWrite[] => {
@@ -954,6 +958,7 @@ const sideWrites = (
   };
   const triggered = (write: FiringWrite): "every table" | FiringWrite[] => {
     const found: FiringWrite[] = [];
+    let unresolved = false;
     for (const { model, statement } of at.triggers()) {
       const { event } = statement;
       const assigned = write.columns?.map((column) => columnName(write.table, column));
@@ -968,6 +973,10 @@ const sideWrites = (
       ) {
         continue;
       }
+      const key = tableName(write.table);
+      const on = firing.get(key) ?? { names: new Set<string>(), table: write.table };
+      firing.set(key, on);
+      on.names.add(model.identity.name);
       for (const action of statement.actions) {
         if (action._tag === "TriggerSelect") {
           continue;
@@ -978,7 +987,8 @@ const sideWrites = (
         const relation = at.catalog.relation(name, own === "temp" ? undefined : own);
         // A view's own triggers write elsewhere.
         if (relation?.kind !== "table" || relation.schema === undefined) {
-          return "every table";
+          unresolved = true;
+          continue;
         }
         found.push(
           ...expanded({
@@ -996,7 +1006,7 @@ const sideWrites = (
         );
       }
     }
-    return found;
+    return unresolved ? "every table" : found;
   };
   const cascaded = ({ kind, table }: FiringWrite): FiringWrite[] => {
     if (kind === "insert") {
@@ -1026,10 +1036,17 @@ const sideWrites = (
           }),
     );
   };
-  return firedSideWrites(writes.flatMap(expanded), (write) => {
+  const written = firedSideWrites(writes.flatMap(expanded), (write) => {
     const found = triggered(write);
     return found === "every table" ? found : [...found, ...cascaded(write)];
   });
+  return {
+    tables: written,
+    triggers: uniqueSorted([...firing.keys()], (key) => key).map((key) => {
+      const { names, table } = firing.get(key)!;
+      return { _tag: "TriggersFire", table, triggers: [...names].toSorted() };
+    }),
+  };
 };
 
 /** The writes of a data statement on its target: an upsert also updates. */
@@ -1074,16 +1091,18 @@ const ordinaryFlow = (statement: DataStatement, at: StatementStructure): Flow =>
   const unresolved = access.opaque || failures.length > 0;
   const every = columnRefs(access.readColumns);
   const target = access.write?.target;
+  const fired = target
+    ? sideWrites(
+        at,
+        statement._tag === "Insert" ? statement.or : undefined,
+        statementWrites(statement, target),
+      )
+    : undefined;
   const base = {
+    ...(fired?.triggers.length ? { costs: fired.triggers } : {}),
     mayAbort: true,
     reads: unresolved ? ("every table" as const) : every,
-    sideWrites: target
-      ? sideWrites(
-          at,
-          statement._tag === "Insert" ? statement.or : undefined,
-          statementWrites(statement, target),
-        )
-      : [],
+    sideWrites: fired?.tables ?? [],
   };
   const own = target && at.table(target.catalog!, target.name);
   // Nothing of an unresolved statement is modeled.
@@ -1162,6 +1181,21 @@ const ordinaryFlow = (statement: DataStatement, at: StatementStructure): Flow =>
 /** Whether `name` is one of the generator's `__uncutsql_<prefix>` names. */
 const scratch = (name: string, prefix: string) =>
   new RegExp(`^__uncutsql_${prefix}(?:_[0-9]+)?$`).test(foldIdentifier(name));
+
+/** The schema a `pragma_foreign_key_check` query names, as written. */
+const checkedSchema = (statement: Insert): string | undefined => {
+  const from = statement.query?._tag === "SelectQuery" ? statement.query.from : undefined;
+  const source = from && !("_tag" in from) ? from[0] : undefined;
+  if (
+    !source ||
+    "_tag" in source ||
+    foldIdentifier(source.table.name) !== "pragma_foreign_key_check"
+  ) {
+    return undefined;
+  }
+  const schema = source.arguments?.[1];
+  return schema?._tag === "StringLiteral" ? schema.value : undefined;
+};
 
 const recognizer = (codecs: ProfileCodecs) => {
   const parse = <A>(codec: Codec<A>, source: string) =>
@@ -1257,8 +1291,8 @@ const recognizer = (codecs: ProfileCodecs) => {
       } satisfies ValueExpression;
     });
 
-  /** The assignments of a rebuild copy, `undefined` when `statement` is not one. */
-  const rebuildAssignments = (statement: Insert, at: StatementStructure) =>
+  /** The rebuilt table and the assignments of a rebuild copy, `undefined` for another insert. */
+  const rebuildCopyFlow = (statement: Insert, at: StatementStructure) =>
     Effect.gen(function* () {
       const { columns, query } = statement;
       if (
@@ -1307,7 +1341,7 @@ const recognizer = (codecs: ProfileCodecs) => {
           assignments.push({ column, value: omittedValue(target, column) });
         }
       }
-      return assignments;
+      return { assignments, table: source.model.identity };
     });
 
   /** What a guard counts: one declared table, and the column its condition names first. */
@@ -1436,10 +1470,10 @@ const recognizer = (codecs: ProfileCodecs) => {
         return false;
       }
       if (foldIdentifier(source.table.name) === "pragma_foreign_key_check") {
-        const schema = source.arguments?.[1];
+        const schema = checkedSchema(statement);
         return (
-          schema?._tag === "StringLiteral" &&
-          (yield* written(statement, into + foreignKeyCheckSelect(yield* sqlString(schema.value))))
+          schema !== undefined &&
+          (yield* written(statement, into + foreignKeyCheckSelect(yield* sqlString(schema))))
         );
       }
       const [result] = query.columns;
@@ -1535,49 +1569,192 @@ const recognizer = (codecs: ProfileCodecs) => {
         : undefined;
     });
 
+  /** The scan a guard runs; a foreign-key check reads each table that declares a foreign key. */
+  const guardCosts = (
+    found: NonNullable<DataFlow["guard"]>,
+    statement: DataStatement,
+    at: StatementStructure,
+  ): readonly CostItem[] => {
+    if (found.kind !== "integrity") {
+      return [{ _tag: "Scan", reason: "guard", table: found.table }];
+    }
+    const schema = statement._tag === "Insert" ? checkedSchema(statement) : undefined;
+    return schema === undefined
+      ? []
+      : tables(
+          [...at.tables()]
+            .filter(
+              ({ model, statement: table }) =>
+                model.identity.catalog === foldIdentifier(schema) && foreignKeys(table).length > 0,
+            )
+            .map(({ model }) => model.identity),
+        ).map((table) => ({ _tag: "Scan", reason: "foreign key", table }));
+  };
+
   const data = (statement: DataStatement, at: StatementStructure) =>
     Effect.gen(function* () {
       if (yield* sequence(statement)) {
         return { _tag: "StructureFlow" as const, steps: [] };
       }
       const flow = ordinaryFlow(statement, at);
+      const costs = flow.costs ?? [];
       if (
         statement._tag === "Insert" &&
         scratch(statement.name, "rebuild") &&
         !statement.upsert &&
         (statement.or === undefined || statement.or === "ROLLBACK")
       ) {
-        const assignments = yield* rebuildAssignments(statement, at);
-        return assignments ? { ...flow, assignments } : flow;
+        const copy = yield* rebuildCopyFlow(statement, at);
+        return copy
+          ? {
+              ...flow,
+              assignments: copy.assignments,
+              costs: [{ _tag: "Rewrite" as const, table: copy.table }, ...costs],
+            }
+          : flow;
       }
       const found = yield* guard(statement, at);
-      return found ? { ...flow, guard: found } : flow;
+      return found
+        ? { ...flow, costs: [...guardCosts(found, statement, at), ...costs], guard: found }
+        : flow;
     });
 
   return data;
 };
 
-/** The flow of each statement, given the structure before it applies. */
+/** Whether the structure holds an object of this kind and folded name, in any schema by default. */
+const exists = (
+  kind: "index" | "table" | "trigger" | "view",
+  statement: { readonly name: string; readonly schema?: string },
+  at: StatementStructure,
+): boolean => {
+  const name = foldIdentifier(statement.name);
+  const schema = statement.schema === undefined ? undefined : foldIdentifier(statement.schema);
+  const named = ({ identity }: { readonly identity: TableIdentity }) =>
+    identity.name === name && (schema === undefined || identity.catalog === schema);
+  switch (kind) {
+    case "index": {
+      return [...at.tables()].some(
+        (table) =>
+          (schema === undefined || table.model.identity.catalog === schema) &&
+          table.indexes.some((index) => foldIdentifier(index.name) === name),
+      );
+    }
+    case "trigger": {
+      return [...at.triggers()].some(({ model }) => named(model));
+    }
+    default: {
+      return at.catalog.relation(name, schema)?.kind === kind;
+    }
+  }
+};
+
+/** Whether the statement writes to the database, and so needs its write lock. */
+const writes = (statement: Statement, at: StatementStructure): boolean => {
+  switch (statement._tag) {
+    case "Begin":
+    case "Commit":
+    case "PragmaForeignKeys":
+    case "Select": {
+      return false;
+    }
+    // Creating what exists and dropping what does not have no effect.
+    case "CreateTable": {
+      return !exists("table", tableIdentity(statement), at);
+    }
+    case "CreateView": {
+      return !exists("view", tableIdentity(statement), at);
+    }
+    case "CreateTrigger": {
+      return !exists("trigger", tableIdentity(statement), at);
+    }
+    case "CreateIndex": {
+      return !exists("index", statement, at);
+    }
+    case "DropTable": {
+      return exists("table", statement, at);
+    }
+    case "DropView": {
+      return exists("view", statement, at);
+    }
+    case "DropTrigger": {
+      return exists("trigger", statement, at);
+    }
+    case "DropIndex": {
+      return exists("index", statement, at);
+    }
+    default: {
+      return true;
+    }
+  }
+};
+
+/** The index builds and the validations of existing rows of a structural statement. */
+const structureCosts = (statement: Statement, at: StatementStructure): readonly CostItem[] => {
+  if (statement._tag === "CreateIndex") {
+    const name = foldIdentifier(statement.table);
+    const schema = statement.schema === undefined ? undefined : foldIdentifier(statement.schema);
+    const found = at.catalog.relation(name, schema);
+    if (found?.schema === undefined || exists("index", statement, at)) {
+      return [];
+    }
+    const table = { catalog: found.schema, name };
+    return [
+      { _tag: "IndexBuild", index: foldIdentifier(statement.name), table },
+      ...(statement.unique ? [{ _tag: "Scan", reason: "unique", table } as const] : []),
+    ];
+  }
+  if (statement._tag === "AlterTableAddColumn") {
+    const name = foldIdentifier(statement.name);
+    const schema = statement.schema === undefined ? undefined : foldIdentifier(statement.schema);
+    const found = at.catalog.relation(name, schema);
+    // SQLite 3.37 and later test existing rows against an added CHECK. An added NOT NULL needs a
+    // non-NULL default, which the replay requires, and is not tested.
+    return found?.schema !== undefined &&
+      statement.column.constraints.some((item) => item._tag === "Check")
+      ? [{ _tag: "Scan", reason: "check", table: { catalog: found.schema, name } }]
+      : [];
+  }
+  return [];
+};
+
+/**
+ * The flow of each statement, given the structure before it applies. One lowering serves one
+ * replay: it remembers which documents already hold the write lock.
+ */
 export const flowLowering = (codecs: ProfileCodecs) => {
   const data = recognizer(codecs);
+  const locked = new Set<number | undefined>();
   return (
     statement: Statement,
     location: Location,
     at: StatementStructure,
   ): Effect.Effect<StatementFlow, EncodeError> => {
+    const lock: CostItem[] = [];
+    if (!locked.has(location.document) && writes(statement, at)) {
+      locked.add(location.document);
+      lock.push({ _tag: "Lock", blocks: "writes", mode: "write" });
+    }
+    const located = (lowered: Flow | Omit<StructureFlow, "document" | "statement">) => {
+      const { costs: own = [], ...flow } = lowered;
+      const costs = [...lock, ...own];
+      return { ...flow, ...(costs.length ? { costs } : {}), ...location } as StatementFlow;
+    };
     switch (statement._tag) {
       case "Delete":
       case "Insert":
       case "Select":
       case "Update": {
-        return Effect.map(data(statement, at), (flow) => ({ ...flow, ...location }));
+        return Effect.map(data(statement, at), located);
       }
       default: {
-        return Effect.sync(() => ({
-          _tag: "StructureFlow",
-          steps: structureSteps(statement, at),
-          ...location,
-        }));
+        return Effect.sync(() =>
+          located({
+            _tag: "StructureFlow",
+            costs: structureCosts(statement, at),
+            steps: structureSteps(statement, at),
+          }),
+        );
       }
     }
   };
