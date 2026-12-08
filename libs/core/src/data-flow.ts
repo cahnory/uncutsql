@@ -82,14 +82,49 @@ export type RowShape =
   | { readonly _tag: "MayMultiply" }
   | { readonly _tag: "Opaque" };
 
+/**
+ * What a statement costs when it runs, as a shape and never a number (ADR 0049 Decision 7). Tables
+ * are named as at the statement. Only `costPreview` reads these.
+ */
+export type CostItem =
+  /** Every row of `table` is written anew and its indexes rebuilt. */
+  | { readonly _tag: "Rewrite"; readonly table: TableIdentity }
+  /** A validation scan. */
+  | {
+      readonly _tag: "Scan";
+      readonly reason: "guard" | "not null" | "check" | "unique" | "foreign key";
+      readonly table: TableIdentity;
+    }
+  | { readonly _tag: "IndexBuild"; readonly index: string; readonly table: TableIdentity }
+  /** A lock held until commit. */
+  | {
+      readonly _tag: "Lock";
+      readonly blocks: "reads and writes" | "writes";
+      /** The dialect's name for the lock mode. */
+      readonly mode: string;
+      /** Absent: the whole database. */
+      readonly table?: TableIdentity;
+    }
+  /** The declared triggers a data statement fires on `table`. */
+  | {
+      readonly _tag: "TriggersFire";
+      readonly table: TableIdentity;
+      readonly triggers: readonly string[];
+    };
+
 interface FlowLocation {
   /** Index of the document in a combined schema, as in `DiffDiagnostic`. */
   readonly document?: number;
   readonly statement: number;
 }
 
+interface FlowBase extends FlowLocation {
+  /** Set by the dialect from its replay state; composition and the checks ignore it. */
+  readonly costs?: readonly CostItem[];
+}
+
 /** What one data statement does. */
-export interface DataFlow extends FlowLocation {
+export interface DataFlow extends FlowBase {
   readonly _tag: "DataFlow";
   /** An `insert` lists every target column; omitted ones are assigned their default. */
   readonly assignments: readonly { readonly column: string; readonly value: ValueExpression }[];
@@ -171,7 +206,7 @@ export type StructureStep =
   | { readonly _tag: "Opaque"; readonly tables: "every table" | readonly TableIdentity[] };
 
 /** What one structural statement does to content; no step when it has no effect on it. */
-export interface StructureFlow extends FlowLocation {
+export interface StructureFlow extends FlowBase {
   readonly _tag: "StructureFlow";
   readonly steps: readonly StructureStep[];
 }
@@ -194,6 +229,10 @@ export interface ClassifyFlowsInput {
 }
 
 export const sameTable = (a: TableIdentity, b: TableIdentity) => tableKey(a) === tableKey(b);
+
+/** A table, or one of its columns, as messages print it. */
+export const label = (table: TableIdentity, column?: string) =>
+  [table.catalog, table.schema, table.name, column].filter((part) => part !== undefined).join(".");
 
 export const findTable = (schema: DatabaseSchema, identity: TableIdentity) =>
   schema.tables.find((table) => sameTable(table.identity, identity));
@@ -746,8 +785,9 @@ const hasUnmodeled = (flow: DataFlow): boolean =>
   (flow.rows.shape._tag === "Filtered" && conditionHasOpaque(flow.rows.shape.condition)) ||
   flow.assignments.some(({ value }) => hasOpaque(value));
 
-/** What the statement does: not where it is, nor the domains of what it touches. */
+/** What the statement does: not where it is, its costs, nor the domains of what it touches. */
 const comparable = ({
+  costs: _costs,
   document: _document,
   domains: _domains,
   statement: _statement,

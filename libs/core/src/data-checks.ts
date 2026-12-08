@@ -11,6 +11,7 @@ import {
   flowDiagnostic,
   generatedColumns,
   isExpected,
+  label,
   sameTable,
   sourceColumn,
   sourceTable,
@@ -94,9 +95,6 @@ export interface DataChecks {
   readonly refusals: readonly DiffDiagnostic[];
   readonly risks: readonly StatementRisk[];
 }
-
-const label = (table: TableIdentity, column?: string) =>
-  [table.catalog, table.schema, table.name, column].filter((part) => part !== undefined).join(".");
 
 const columnKey = (table: DatabaseTable, column: DatabaseColumn) =>
   JSON.stringify([tableKey(table.identity), column.key]);

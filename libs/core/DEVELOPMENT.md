@@ -669,6 +669,27 @@ and 7) checks one file and returns `refusals` (`DiffDiagnostic`, in statement or
   (an assignment of a non-guard flow with `domains` that no value can satisfy). Tests:
   `tests/data-checks.test.ts`.
 
+## Cost preview
+
+`src/cost-preview.ts`,
+[ADR 0049](../../docs/adr/0049-fit-guards-and-cost-preview.md#decision-7--cost-preview) Decision 7.
+Tests: `tests/cost-preview.test.ts`.
+
+A dialect states in `toDataFlow` the `costs` of each `DataFlow` and `StructureFlow`: `CostItem`s
+(`Rewrite`, `Scan`, `IndexBuild`, `Lock`, `TriggersFire`) naming tables as at the statement.
+`superficiallyEqual`, classification, composition and the checks ignore them.
+
+`costPreview(flows)` takes the flows of one file and returns `{ document?, statement, text }[]` in
+statement order. `statement` is 0-based as in the flow; numbers inside `text` are 1-based.
+
+- Per statement: the rows line first, then one line per item in `costs` order.
+- Rows line: data flows that write, are no guard and have no `Rewrite`.
+- Locks: one per table (followed across renames) or database, at the first statement taking its
+  strongest `blocks`. None for a table the file created.
+- A lock line lists the later statements that write the table (data writes, side writes, rewrites;
+  guards excluded); a database lock lists those writing any table. A write to an unknown table counts
+  for every lock.
+
 ## Language service contract
 
 `LanguageService<Ast>.analyze` returns a `SchemaAnalysis<Ast>`. The optional `ast` equals

@@ -350,6 +350,8 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 - [ ] Preview shapes from the net flow and the plan: rewrites, rows possibly updated, validation scans, index rebuilds, locks until commit, firing triggers ([ADR 0049 Decision 7](../adr/0049-fit-guards-and-cost-preview.md#decision-7--cost-preview)), in `finalize` and the direct `generate` path.
 
+  Status: core has `CostItem` and `costPreview` ([record](../../libs/core/DEVELOPMENT.md#cost-preview)); the dialects' costs and the CLI output remain.
+
 **Decisions:** preview shapes, planner, 2026-12-08 (ADR 0049 Decision 7).
 
 **Acceptance:** `pnpm verify` passes. Snapshot tests of the preview for a PostgreSQL expand / fill / contract (lock held through the fill, trigger firing) and a SQLite rebuild.
