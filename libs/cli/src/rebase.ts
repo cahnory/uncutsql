@@ -532,6 +532,10 @@ const replayRebased = <Ast, Plan, E extends Error, R, E2, R2>(
 /** What `replayRebased` returns without a failure, as `settleKept` takes it. */
 type Replayed = Parameters<typeof settleKept>[4];
 
+/** The position of the first of the branch's own migrations, `all`, in its original chain. */
+const firstOwn = (branch: Pick<Chain, "files">, all: readonly unknown[]) =>
+  branch.files.length - all.length;
+
 /** The files of `chain` as replay input. */
 const replayFiles = ({ directory, files }: Pick<Chain, "directory" | "files">) =>
   files.map((file) => ({ path: join(directory, file.name), sql: file.sql }));
@@ -1156,6 +1160,8 @@ const checkKept = <Ast, Plan, E extends Error, R>(
   directory: string,
   target: Chain,
   files: readonly BranchFile[],
+  /** The position of `files[0]` in the branch's original chain. */
+  first: number,
   structures: { readonly base: DatabaseSchema; readonly rebased: readonly DatabaseSchema[] },
   asked: readonly SettledKept[],
   externals: DatabaseSchema["externals"],
@@ -1179,8 +1185,7 @@ const checkKept = <Ast, Plan, E extends Error, R>(
           ),
         );
       }
-      const position = branch.files.length - files.length + index;
-      const original = yield* originalFindings(dialect, branch, position);
+      const original = yield* originalFindings(dialect, branch, first + index);
       const up = { path, sql: migration.sql };
       const sql = migration.down?.sql ?? migration.file.down;
       const down =
@@ -1257,7 +1262,7 @@ const checkDataStatements = <Ast, Plan, E extends Error, R>(
           .join(", ")}. Skip them first to drop them knowingly. Nothing was written.`,
       );
     }
-    const first = branch.files.length - replayed.all.length;
+    const first = firstOwn(branch, replayed.all);
     const originalOf = originalPair(dialect, branch);
 
     // Read after the decisions: a skipped statement no longer counts. An edited migration loses its
@@ -1820,6 +1825,7 @@ export const rebaseGenerated = <
             directory,
             target,
             files,
+            firstOwn(branch, replayed.all),
             { base: replayed.base!, rebased: structures! },
             asked,
             externalsOfSources,

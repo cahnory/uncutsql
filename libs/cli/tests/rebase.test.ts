@@ -943,6 +943,35 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
     assert.equal(occurrences(f.read("migrations", "000003.down.sql"), f.down), 0);
   });
 
+  for (const broken of [false, true]) {
+    const later = broken ? "does not parse" : "fails the final check";
+    test(`${dialect}: skip edits a kept migration before one that ${later}`, (t) => {
+      const f = project(t, dialect);
+      f.generate("migrations", [filled]);
+      f.fork();
+      f.generate("target", [filled, b]);
+      addStatement(f, "target", "UPDATE a SET x = 0;");
+      const up = "UPDATE a SET n = x;";
+      dataMigration(f, [filled, c], { up });
+      f.generate("migrations", [filled, c, d]);
+      if (broken) {
+        addStatement(f, "migrations", "NOT SQL;");
+        f.writeSchema(filled, b, c, d);
+      } else {
+        // The schema sources have one more table than both chains.
+        f.writeSchema(filled, b, c, d, e);
+      }
+      const apply = regenerate(f, broken ? undefined : "000003.up.sql");
+      answerCarried(f, { action: "skip" });
+      const result = apply();
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stdout, /Edited 000002\.up\.sql as 000003\.up\.sql: skipped/);
+      assert.match(result.stdout, /Regenerated 000003\.up\.sql as 000004\.up\.sql/);
+      assert.equal(occurrences(f.read("migrations", "000003.up.sql"), up), 0);
+      verified(f);
+    });
+  }
+
   test(`${dialect}: skipping a concurrent kept fill leaves its loss check`, (t) => {
     const f = project(t, dialect);
     f.generate("migrations", [filled]);
