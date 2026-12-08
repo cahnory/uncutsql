@@ -14,7 +14,7 @@ export interface RebaseDecision {
   readonly code: string;
   /**
    * `<branch file sha256>/<statement>`, `<branch file sha256>/parse` or `final`; about a carried
-   * statement, `<branch file sha256>/<up|down>/<statement key>/concurrent` (ADR 0050).
+   * statement, `<branch file sha256>/<up|down>/<statement key>/<concurrent|analysis>` (ADR 0050).
    */
   readonly id: string;
   readonly message: string;
@@ -26,14 +26,14 @@ export interface RebaseDecision {
 }
 
 /** The ids of the questions about carried statements end with their kind. */
-const carriedId = /^[^/]+\/(up|down)\/[^/]+\/(concurrent)$/;
+const carriedId = /^[^/]+\/(up|down)\/[^/]+\/(concurrent|analysis)$/;
 
 export const decisionKind = (id: string) =>
   id === "final"
     ? "final"
     : id.endsWith("/parse")
       ? "parse"
-      : ((carriedId.exec(id)?.[2] as "concurrent" | undefined) ?? "statement");
+      : ((carriedId.exec(id)?.[2] as "analysis" | "concurrent" | undefined) ?? "statement");
 
 /** How messages name what a decision is about. */
 export const decisionSubject = ({ id, migration, statement }: RebaseDecision) =>
@@ -64,6 +64,7 @@ const onlyKeys = (value: Record<string, unknown>, keys: readonly string[]) =>
 const text = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
 
 const expected = {
+  analysis: "pending, keep, skip, or retarget with a target",
   concurrent: "pending, keep or skip",
   final: "pending, or regenerate with from",
   parse: "pending or regenerate",
@@ -85,18 +86,15 @@ const decodeResolution = (value: unknown, id: string): RebaseResolution => {
         return { action, from };
       }
     }
-    if (
-      action === "skip" &&
-      (kind === "statement" || kind === "concurrent") &&
-      onlyKeys(value, ["action"])
-    ) {
+    const carried = kind === "analysis" || kind === "concurrent";
+    if (action === "skip" && (carried || kind === "statement") && onlyKeys(value, ["action"])) {
       return { action };
     }
-    if (action === "keep" && kind === "concurrent" && onlyKeys(value, ["action"])) {
+    if (action === "keep" && carried && onlyKeys(value, ["action"])) {
       return { action };
     }
     if (
-      kind === "statement" &&
+      (kind === "statement" || kind === "analysis") &&
       action === "retarget" &&
       text(target) &&
       onlyKeys(value, ["action", "target"])
@@ -168,15 +166,16 @@ export const decodeRebaseDecisions = (value: unknown): RebaseDecisions => {
 
 /**
  * The resolution that a merge keeps for a failure: the previous answer of the same id. A
- * `retarget` does not outlive a failure that no longer names a missing object.
+ * `retarget` does not outlive a failure that no longer names a missing object; `code` is the one
+ * that names it, the failure's own except on an `analysis` decision.
  */
 export const keptResolution = (
   previous: RebaseDecisions,
   failure: RebaseDecision,
+  code = failure.code,
 ): RebaseResolution => {
   const resolution = previous.decisions.find(({ id }) => id === failure.id)?.resolution;
-  return resolution === undefined ||
-    (resolution.action === "retarget" && !retargetable(failure.code))
+  return resolution === undefined || (resolution.action === "retarget" && !retargetable(code))
     ? failure.resolution
     : resolution;
 };

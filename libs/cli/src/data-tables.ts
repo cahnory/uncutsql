@@ -258,6 +258,11 @@ export const filesToConfirm = <Ast, Plan, E extends Error, R>(
     ),
   );
 
+/** What `collectPairFlows` gives. */
+export type PairFlows =
+  | Readonly<Record<"chain" | "down" | "up", readonly StatementFlow[]>>
+  | undefined;
+
 /**
  * The data flows of a pair, replayed over `chain`, whose own flows are returned as `chain`.
  * `down` is omitted when it is the unavailable record. Undefined when the dialect has no

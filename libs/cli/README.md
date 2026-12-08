@@ -704,8 +704,7 @@ for unchanged statements.
 
 Rebase writes nothing when the new migration fails [finalize's checks](#finalize), a
 carried statement needs an answer it does not have, or a carried statement no longer applies. A down
-file that cannot be generated is recorded as unavailable and carries nothing. Review carried
-statements: rebase does not yet compare them with the target's type changes.
+file that cannot be generated is recorded as unavailable and carries nothing.
 
 A carried statement that writes or reads what a data statement of the target wrote since the fork
 gets a `Concurrent` decision, one per statement of an up or down file. Its answer is one of:
@@ -716,7 +715,22 @@ gets a `Concurrent` decision, one per statement of an up or down file. Its answe
 | `{ "action": "keep" }`    | Carry the statement as is. It runs after the target's statements.                           |
 | `{ "action": "skip" }`    | Drop it from the new migration. Rebase still stops if values would then be lost unanswered. |
 
-These decisions appear once `regenerate` is chosen: run `--merge-decisions` to get them.
+A carried data statement that finalize would judge differently than over its original schema (other
+refusals or questions), or that no longer applies, gets an `Analysis` decision. Its message lists
+what was added and removed. Its answer is one of:
+
+| Answer                                      | Effect                                                                                              |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `{ "action": "pending" }`                   | Unanswered. Rebase stops.                                                                           |
+| `{ "action": "keep" }`                      | Carry the statement as is. Rebase still stops on a refusal, or on a question without a kept answer. |
+| `{ "action": "skip" }`                      | Drop it from the new migration. Rebase still stops if values would then be lost unanswered.         |
+| `{ "action": "retarget", "target": "<n>" }` | Use the name `<n>` instead. Only for an `Undeclared…` finding; the edited statement has to apply.   |
+
+A type change of a column that a statement only reads usually changes no finding, so it raises no
+question: review such statements. Authored column conversions get no `Analysis` decision.
+
+`Concurrent` and `Analysis` decisions appear once `regenerate` is chosen and its migration questions
+are answered: run `--merge-decisions` to get them.
 
 On the other dialects, `regenerate` over a migration holding data statements is refused: `skip` its
 statements first to drop them knowingly.

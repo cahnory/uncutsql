@@ -118,23 +118,40 @@
           "else": {
             "if": {
               "properties": {
-                "code": {
+                "id": {
                   "type": "string",
-                  "pattern": "^Undeclared[A-Z]"
+                  "pattern": "^[^/]+/(up|down)/[^/]+/analysis$"
                 }
               }
             },
             "then": {
               "properties": {
                 "resolution": {
-                  "$ref": "#/definitions/retargetResolution"
+                  "$ref": "#/definitions/analysisResolution"
                 }
               }
             },
             "else": {
-              "properties": {
-                "resolution": {
-                  "$ref": "#/definitions/skipResolution"
+              "if": {
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "pattern": "^Undeclared[A-Z]"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "resolution": {
+                    "$ref": "#/definitions/retargetResolution"
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "resolution": {
+                    "$ref": "#/definitions/skipResolution"
+                  }
                 }
               }
             }
@@ -201,6 +218,41 @@
       },
       "required": ["action"],
       "additionalProperties": false
+    },
+    "analysisResolution": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": ["pending", "keep", "skip", "retarget"],
+          "description": "keep carries the statement as is. skip drops it from the regenerated migration. retarget uses another existing name, only when a finding is Undeclared<Kind>. Pending stops rebase."
+        },
+        "target": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "The name of an existing object of the same kind. Required only for retarget."
+        }
+      },
+      "required": ["action"],
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "action": {
+            "const": "retarget"
+          }
+        }
+      },
+      "then": {
+        "required": ["target"],
+        "properties": {
+          "target": {}
+        }
+      },
+      "else": {
+        "properties": {
+          "target": false
+        }
+      }
     },
     "parseResolution": {
       "type": "object",

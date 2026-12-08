@@ -14,6 +14,7 @@ import type {
   CostLine,
   DatabaseDiff,
   DatabaseSchema,
+  DataChecksInput,
   DataStatementUse,
   Dialect,
   DownDecision,
@@ -22,6 +23,7 @@ import type {
   StatementFile,
   StatementRecord,
   StatementRisk,
+  TypeChangeSupport,
 } from "@uncutsql/core";
 
 import { ApplicationError, describeChanges, loadRange, replayChain, replayFile } from "./chain.ts";
@@ -34,6 +36,7 @@ import {
   holdsDataStatements,
   rangeTouchedTables,
 } from "./data-tables.ts";
+import type { PairFlows } from "./data-tables.ts";
 import { chainHeaderPattern, schemaDigest } from "./lock.ts";
 import type { SchemaLock } from "./lock.ts";
 import {
@@ -350,38 +353,16 @@ export const validateMigrationPair = <Ast, Plan, E extends Error, R>(
       { down: downFile, up: upFile },
       externals,
     ).pipe(Effect.mapError((error) => new ApplicationError({ message: error.message })));
-    const lines = decisionLines(pair);
-    const upAnswers = lineEntries(lines.up);
-    const checked = [
-      {
-        after: target,
-        answers: upAnswers,
-        before: flows?.chain,
-        file: "up" as const,
-        flows: flows?.up,
-        path: pair.upPath,
-        schema: parent.database,
-      },
-      ...(downFile
-        ? [
-            {
-              after: parent.database,
-              // Up's renames hold in reverse (ADR 0048 Decision 8).
-              answers: [
-                ...(downAnswers as unknown as ReturnType<typeof lineEntries>),
-                ...invertRenameDecisions(upAnswers as unknown as readonly MigrationDecision[]),
-              ],
-              before: flows && [...flows.chain, ...flows.up],
-              file: "down" as const,
-              flows: flows?.down,
-              path: pair.downPath,
-              schema: target,
-            },
-          ]
-        : []),
-    ];
-    for (const { before = [], file, path, ...input } of checked) {
-      const found = checkDataFlows({ ...input, before, typeChange: dialect.typeChange });
+    const checked = checkPairFlows(flows, {
+      after: target,
+      before: parent.database,
+      down: downFile !== undefined,
+      downAnswers: downAnswers as unknown as ReturnType<typeof lineEntries>,
+      typeChange: dialect.typeChange,
+      upAnswers: lineEntries(decisionLines(pair).up),
+    });
+    for (const { file, found } of checked) {
+      const path = file === "up" ? pair.upPath : pair.downPath;
       harmlessWrites[file] = found.harmlessWrites;
       if (file === "up") {
         emptyOnly = found.emptyOnly;
@@ -398,6 +379,56 @@ export const validateMigrationPair = <Ast, Plan, E extends Error, R>(
     }
     return { harmlessWrites, preview: costPreview(flows?.up ?? [], emptyOnly), risks, target };
   });
+
+/**
+ * `checkDataFlows` on up, from `before` to `after`, and on down back, when the pair has one (`down`).
+ * Up's renames hold in reverse for down (ADR 0048 Decision 8).
+ */
+export const checkPairFlows = (
+  flows: PairFlows,
+  {
+    after,
+    before,
+    down,
+    downAnswers,
+    typeChange,
+    upAnswers,
+  }: {
+    readonly after: DatabaseSchema;
+    readonly before: DatabaseSchema;
+    readonly down: boolean;
+    readonly downAnswers: ReturnType<typeof lineEntries>;
+    readonly typeChange: TypeChangeSupport | undefined;
+    readonly upAnswers: ReturnType<typeof lineEntries>;
+  },
+) => {
+  const check = (file: StatementFile, input: Omit<DataChecksInput, "typeChange">) => ({
+    file,
+    found: checkDataFlows({ ...input, typeChange }),
+  });
+  const up = check("up", {
+    after,
+    answers: upAnswers,
+    before: flows?.chain ?? [],
+    flows: flows?.up,
+    schema: before,
+  });
+  return down
+    ? [
+        up,
+        check("down", {
+          after: before,
+          answers: [
+            ...downAnswers,
+            ...invertRenameDecisions(upAnswers as unknown as readonly MigrationDecision[]),
+          ],
+          before: flows ? [...flows.chain, ...flows.up] : [],
+          flows: flows?.down,
+          schema: after,
+        }),
+      ]
+    : [up];
+};
 
 /** The JSON of each file's decisions line. */
 const decisionLines = (pair: MigrationPairText) => {

@@ -47,7 +47,6 @@ import {
   authoredPairStatements,
   collectDataUses,
   collectFlows,
-  collectPairFlows,
   dataConflict,
   dataTables,
   describeDataStatements,
@@ -68,13 +67,21 @@ import type { SchemaLock } from "./lock.ts";
 import {
   baselinePairNames,
   lineEntries,
-  lineJson,
   pairNames,
   parseDown,
   unavailableDown,
   upDecisionsJson,
 } from "./migration-pair.ts";
 import { publishMigrationPairsOrReport } from "./publication.ts";
+import {
+  analyzeCarried,
+  carriedOrder,
+  changedFindings,
+  pairFindings,
+  recordedStatements,
+  statementId,
+} from "./rebase-carried.ts";
+import type { CarriedSide, CarriedStatement, Regenerated } from "./rebase-carried.ts";
 import {
   decisionKind,
   decisionSubject,
@@ -234,7 +241,7 @@ const originalIndex = (edits: ReadonlyMap<number, StatementEdit>, index: number)
 /** The source of `file` with `edits` applied, parsed again. A refusal is a message. */
 const editFile = <Ast, Plan, E extends Error, R>(
   dialect: Dialect<Ast, Plan, E, R>,
-  file: ChainFile,
+  file: Pick<ChainFile, "sql">,
   edits: ReadonlyMap<number, StatementEdit>,
 ) =>
   Effect.gen(function* () {
@@ -248,8 +255,14 @@ const editFile = <Ast, Plan, E extends Error, R>(
 const unsupportedEdits = (dialect: string) =>
   `skip and retarget are not supported yet for the ${dialect} dialect`;
 
-/** Answers one failure; `pending` leaves it unanswered. */
-type Answer<E, R> = (failure: RebaseDecision) => Effect.Effect<RebaseResolution, E, R>;
+/**
+ * Answers one failure; `pending` leaves it unanswered. `finding` is the `Undeclared<Kind>` code of an
+ * `analysis` decision that `retarget` can answer.
+ */
+type Answer<E, R> = (
+  failure: RebaseDecision,
+  finding?: string,
+) => Effect.Effect<RebaseResolution, E, R>;
 
 interface BranchFile {
   /** Empty when the migration keeps its SQL. */
@@ -498,28 +511,6 @@ const replayRebased = <Ast, Plan, E extends Error, R, E2, R2>(
 const replayFiles = ({ directory, files }: Pick<Chain, "directory" | "files">) =>
   files.map((file) => ({ path: join(directory, file.name), sql: file.sql }));
 
-/** The authored statements of one file of a replaced branch migration. */
-interface CarriedSide {
-  /** The finalize answers recorded for them. */
-  readonly answers: readonly (StatementRecord & { readonly file: StatementFile })[];
-  readonly file: StatementFile;
-  readonly from: string;
-  /** The branch migration's up file name. */
-  readonly migration: string;
-  readonly sha256: string;
-  /** The text the statements are taken from. */
-  readonly source: string;
-  readonly statements: readonly {
-    readonly flows: readonly DataFlow[];
-    /** 0-based, in `source`. */
-    readonly index: number;
-    /** The statement key in the original file; undefined for a structural statement. */
-    readonly key: string | undefined;
-    /** 1-based, in the original file. */
-    readonly number: number;
-  }[];
-}
-
 /** What `regenerate` takes from the migrations it replaces (ADR 0050 Decision 1c). */
 interface Carry {
   /** The finalize answers recorded for the carried statements. */
@@ -532,13 +523,19 @@ interface Carry {
     readonly from: string;
     readonly statements: readonly number[];
   }[];
+  /** The carried data statements in the order each regenerated file holds them. */
+  readonly named: Record<StatementFile, readonly CarriedName[]>;
   /** In chain order. */
   readonly up: readonly CarriedSource[];
 }
 
-/** The `statements` of a decisions line's JSON. */
-const recordedStatements = (json: string | undefined): readonly StatementRecord[] =>
-  (lineJson(json ?? "") as { statements?: StatementRecord[] } | undefined)?.statements ?? [];
+interface CarriedName {
+  readonly from: string;
+  /** 1-based, in the original file. */
+  readonly number: number;
+  /** As the regenerated file holds it. */
+  readonly print: string;
+}
 
 /**
  * The authored statements of the branch migration at `position` of the branch's original chain,
@@ -567,40 +564,38 @@ const authoredOf = <Ast, Plan, E extends Error, R>(
           : undefined,
       up,
     };
-    const flows = (yield* collectPairFlows(dialect, chain, pair, externals))!;
     const schema = (files: readonly { readonly path: string; readonly sql: string }[]) =>
       Effect.flatMap(parseDocuments(dialect, files, true), ({ parts }) =>
         replayDocuments(dialect, parts, externals),
       );
-    const authored = authoredPairStatements(flows, {
+    const schemas = {
       after: yield* schema([...chain, up]),
       before: chain.length ? yield* schema(chain) : (dialect.emptyDatabaseSchema ?? { tables: [] }),
+    };
+    const found = yield* pairFindings(dialect, chain, pair, externals, schemas);
+    const flows = found.flows!;
+    const authored = authoredPairStatements(flows, {
+      ...schemas,
       // The line of a finalized migration holds its resolved decisions.
       decisions: lineEntries(upDecisionsJson(file.sql)) as unknown as MigrationDecision[],
       typeChange: dialect.typeChange,
     });
-    const { uses } = yield* collectDataUses(
-      dialect,
-      [...chain, up, ...(pair.down ? [pair.down] : [])],
-      externals,
-      { from: chain.length },
-    );
     const skipped = edits.flatMap((edit) => (edit.action === "skip" ? [edit.statement] : []));
     const side = (
       name: StatementFile,
-      path: string,
       source: string,
       records: readonly StatementRecord[],
       removed: readonly number[],
     ): CarriedSide[] => {
-      const own = uses.filter((use) => use.path === path);
-      const keys = dataStatementKeys(own.map(({ use }) => use));
-      const keyOf = (statement: number) =>
-        keys[own.findIndex((use) => use.statement === statement)];
+      const own = found[name];
+      const keys = dataStatementKeys(own);
+      const at = (statement: number) => own.findIndex((item) => item.statement === statement);
+      const keyOf = (statement: number) => keys[at(statement)];
       const carried = new Set(authored[name].map(keyOf));
       const statements = authored[name]
         .filter((statement) => !removed.includes(statement))
         .map((statement) => ({
+          findings: own[at(statement)]?.findings ?? [],
           flows: flows[name].filter(
             (flow): flow is DataFlow => flow._tag === "DataFlow" && flow.statement === statement,
           ),
@@ -626,11 +621,10 @@ const authoredOf = <Ast, Plan, E extends Error, R>(
         : [];
     };
     return [
-      ...side("up", up.path, sql, recordedStatements(upDecisionsJson(file.sql)), skipped),
+      ...side("up", sql, recordedStatements(upDecisionsJson(file.sql)), skipped),
       ...(pair.down
         ? side(
             "down",
-            pair.down.path,
             file.down,
             recordedStatements("sql" in down ? down.decisions : undefined),
             [],
@@ -639,12 +633,12 @@ const authoredOf = <Ast, Plan, E extends Error, R>(
     ];
   });
 
-/** How a carried statement is named in decision ids, before the kind of the question. */
-const statementId = ({ file, sha256 }: CarriedSide, key: string) => `${sha256}/${file}/${key}`;
-
 /** The carried statements without those that `skipped` names, and without their answers. */
-const carryOf = (sides: readonly CarriedSide[], skipped: ReadonlySet<string>): Carry => {
-  const left = sides.flatMap((side) => {
+const remainingSides = (
+  sides: readonly CarriedSide[],
+  skipped: ReadonlySet<string>,
+): CarriedSide[] =>
+  sides.flatMap((side) => {
     const dropped = new Set(
       side.statements.flatMap(({ key }) =>
         key !== undefined && skipped.has(statementId(side, key)) ? [key] : [],
@@ -655,35 +649,44 @@ const carryOf = (sides: readonly CarriedSide[], skipped: ReadonlySet<string>): C
       ? [{ ...side, answers: side.answers.filter(({ key }) => !dropped.has(key)), statements }]
       : [];
   });
-  const sources = (items: typeof left): CarriedSource[] =>
-    items.map(({ source, statements }) => ({
+
+const carryOf = (left: readonly CarriedSide[], named: Carry["named"]): Carry => {
+  const sources = (file: StatementFile): CarriedSource[] =>
+    carriedOrder(left, file).map(({ source, statements }) => ({
       source,
       statements: statements.map(({ index }) => index),
     }));
   return {
     answers: left.flatMap((side) => side.answers),
-    down: sources(left.filter((side) => side.file === "down").toReversed()),
+    down: sources("down"),
     listed: left.map(({ file, from, statements }) => ({
       file,
       from,
       statements: statements.map(({ number }) => number),
     })),
-    up: sources(left.filter((side) => side.file === "up")),
+    named,
+    up: sources("up"),
   };
 };
 
 /**
  * The questions about what `regenerate` carries (ADR 0050 Decision 3), repeated until a round has
  * none left to ask. Concurrent: a carried statement writes, or reads, what a data statement of a
- * target migration after the fork writes. `skip` drops the statement.
+ * target migration after the fork writes. Analysis: its findings in the regenerated pair differ from
+ * those over its original parent. `skip` drops the statement; `retarget` edits its source. With
+ * `strict`, as in `replayRebased`, a `retarget` that cannot be applied or still fails stops.
+ * `analyzed` is false when there is no regenerated pair to analyze yet.
  */
-const settleCarried = <Ast, Plan, E extends Error, R, E2, R2>(
+const settleCarried = <Ast, Plan, E extends Error, R, E2, R2, E3, R3>(
   dialect: Dialect<Ast, Plan, E, R>,
+  directory: string,
   target: Chain,
   common: number,
   externals: DatabaseSchema["externals"],
   sides: readonly CarriedSide[],
+  regenerated: Effect.Effect<Regenerated | undefined, E3, R3>,
   answer: Answer<E2, R2>,
+  strict: boolean,
 ) =>
   Effect.gen(function* () {
     const fork = target.files.filter((file) => file.id <= common).length;
@@ -691,7 +694,7 @@ const settleCarried = <Ast, Plan, E extends Error, R, E2, R2>(
       (flow): flow is DataFlow => flow._tag === "DataFlow" && (flow.document ?? 0) >= fork,
     );
     /** The target migrations that a carried statement's flows run concurrently with. */
-    const concurrent = ({ flows }: CarriedSide["statements"][number]) => {
+    const concurrent = ({ flows }: CarriedStatement) => {
       const documents = later
         .filter((earlier) =>
           flows.some((flow) => overlappingWrites(earlier, flow) || readsAfterWrite(earlier, flow)),
@@ -701,47 +704,174 @@ const settleCarried = <Ast, Plan, E extends Error, R, E2, R2>(
         join(target.directory, target.files[document]!.name),
       );
     };
+    const current = [...sides];
     const decisions: RebaseDecision[] = [];
     const asked = new Set<string>();
     const skipped = new Set<string>();
-    for (;;) {
-      const questions = sides.flatMap((side) =>
-        side.statements.flatMap((statement) => {
-          const { key, number } = statement;
-          if (key === undefined || skipped.has(statementId(side, key))) {
-            return [];
-          }
-          const id = `${statementId(side, key)}/concurrent`;
-          const others = asked.has(id) ? [] : concurrent(statement);
-          return others.length
-            ? [
-                {
-                  of: statementId(side, key),
-                  pending: {
-                    code: "Concurrent",
-                    id,
-                    message: `carried statement ${number} of ${side.from} writes or reads what ${others.join(", ")} writes`,
-                    migration: side.migration,
-                    resolution: { action: "pending" },
-                    statement: number,
-                  } satisfies RebaseDecision,
-                },
-              ]
-            : [];
-        }),
+    const retargeted = new Set<string>();
+
+    /** The data statements not skipped. */
+    const dataStatements = () =>
+      remainingSides(current, skipped).flatMap((side) =>
+        side.statements.flatMap((statement) =>
+          statement.key === undefined
+            ? []
+            : [{ of: statementId(side, statement.key), side, statement }],
+        ),
       );
-      if (!questions.length) {
-        return { carry: carryOf(sides, skipped), decisions, skipped: skipped.size > 0 };
-      }
-      for (const { of, pending } of questions) {
-        asked.add(pending.id);
-        const resolution: RebaseResolution = yield* answer(pending);
+    const ask = (
+      { side, statement }: ReturnType<typeof dataStatements>[number],
+      kind: "analysis" | "concurrent",
+      id: string,
+      text: string,
+      finding?: string,
+    ) =>
+      Effect.gen(function* () {
+        const pending: RebaseDecision = {
+          code: kind === "analysis" ? "Analysis" : "Concurrent",
+          id,
+          message: `carried statement ${statement.number} of ${side.from} ${text}`,
+          migration: side.migration,
+          resolution: { action: "pending" },
+          statement: statement.number,
+        };
+        asked.add(id);
+        const resolution: RebaseResolution = yield* answer(pending, finding);
         decisions.push({ ...pending, resolution });
-        if (resolution.action === "skip") {
-          skipped.add(of);
+        return resolution;
+      });
+    /** Edits the source of the statement's side; statement numbers stay. */
+    const retarget = (
+      { of, side, statement }: ReturnType<typeof dataStatements>[number],
+      diagnostic: DiffDiagnostic | undefined,
+      name: string,
+    ) =>
+      Effect.gen(function* () {
+        const at = current.findIndex(
+          (item) => item.file === side.file && item.sha256 === side.sha256,
+        );
+        const edited = yield* Effect.result(
+          diagnostic === undefined
+            ? fail("retarget answers only an Undeclared<Kind> finding")
+            : editFile(
+                dialect,
+                { sql: current[at]!.source },
+                new Map([
+                  [
+                    statement.index,
+                    { action: "retarget", diagnostic, statement: statement.index, target: name },
+                  ],
+                ]),
+              ),
+        );
+        if (Result.isSuccess(edited)) {
+          current[at] = { ...current[at]!, source: edited.success.sql };
+          retargeted.add(of);
+        } else if (strict) {
+          const error: Error = edited.failure;
+          return yield* fail(
+            `${join(directory, side.from)} statement ${statement.number}: ${error.message}`,
+          );
+        }
+      });
+
+    for (;;) {
+      const count = decisions.length;
+      for (const item of dataStatements()) {
+        const id = `${item.of}/concurrent`;
+        const others = asked.has(id) ? [] : concurrent(item.statement);
+        if (!others.length) {
+          continue;
+        }
+        const text = `writes or reads what ${others.join(", ")} writes`;
+        if ((yield* ask(item, "concurrent", id, text)).action === "skip") {
+          skipped.add(item.of);
         }
       }
+
+      const items = dataStatements();
+      const pair = items.length ? yield* regenerated : undefined;
+      const found =
+        pair && (yield* analyzeCarried(dialect, remainingSides(current, skipped), pair));
+      for (const item of found ? items : []) {
+        const result = found!.get(item.of);
+        if (!result) {
+          continue;
+        }
+        const diagnostics = "diagnostics" in result ? result.diagnostics : [];
+        if (strict && diagnostics.length && retargeted.has(item.of)) {
+          return yield* fail(
+            `${join(directory, item.side.from)} statement ${item.statement.number}: ${diagnostics.map(({ message: text }) => text).join("; ")}\nA retargeted statement still fails. Nothing was written.`,
+          );
+        }
+        const id = `${item.of}/analysis`;
+        const changed = !asked.has(id) && changedFindings(item.statement.findings, result.findings);
+        if (!changed) {
+          continue;
+        }
+        const diagnostic = diagnostics.find(({ code }) => retargetable(code));
+        const listed = (findings: readonly string[]) => findings.join("; ") || "none";
+        const text = `has other findings in the regenerated migration. Added: ${listed(changed.added)}. Removed: ${listed(changed.removed)}`;
+        const resolution = yield* ask(item, "analysis", id, text, diagnostic?.code);
+        if (resolution.action === "skip") {
+          skipped.add(item.of);
+        } else if (resolution.action === "retarget") {
+          yield* retarget(item, diagnostic, resolution.target);
+        }
+      }
+
+      if (decisions.length === count) {
+        const left = remainingSides(current, skipped);
+        const names = (file: StatementFile) =>
+          carriedOrder(left, file).flatMap((side) =>
+            side.statements.flatMap(({ key, number }) => {
+              const result = key === undefined ? undefined : found?.get(statementId(side, key));
+              return result && "print" in result
+                ? [{ from: side.from, number, print: result.print }]
+                : [];
+            }),
+          );
+        return {
+          analyzed: !items.length || found !== undefined,
+          carry: carryOf(left, { down: names("down"), up: names("up") }),
+          decisions,
+          skipped: skipped.size > 0,
+        };
+      }
     }
+  });
+
+/**
+ * The pair that `regenerate` writes, its fill points still empty, for the analysis pass. Undefined
+ * when it cannot be rendered yet, as with an unanswered migration decision: writing it reports why.
+ */
+const regeneratedPair = <Ast, Plan, E extends Error, R, E2, R2>(
+  dialect: Dialect<Ast, Plan, E, R>,
+  directory: string,
+  target: Chain,
+  rebased: readonly BranchFile[],
+  schemas: Effect.Success<ReturnType<typeof regeneration<Ast, Plan, E, R>>>,
+  supplied: Effect.Effect<unknown, E2, R2>,
+) =>
+  Effect.gen(function* () {
+    const rendered = yield* Effect.result(
+      renderMigrationFile(dialect, schemas, target.lock.lastMigrationSha256, yield* supplied, true),
+    );
+    if (Result.isFailure(rendered)) {
+      return undefined;
+    }
+    const { down, up } = rendered.success;
+    const names = pairNames(target.lock.lastMigrationId + rebased.length + 1);
+    return {
+      after: schemas.after,
+      before: schemas.before,
+      chain: [
+        ...replayFiles(target),
+        ...rebased.map(({ file, sql }) => ({ path: join(directory, file.name), sql })),
+      ],
+      down: "sql" in parseDown(down) ? { path: join(directory, names.down), sql: down } : undefined,
+      up: { path: join(directory, names.up), sql: up },
+    } satisfies Regenerated;
   });
 
 /**
@@ -896,7 +1026,12 @@ const checkCarried = <Ast, Plan, E extends Error, R>(
             const own = found.filter((item) => item.path === path);
             const at =
               own[dataStatementKeys(own.map((item) => item.use)).indexOf(key)]!.statement + 1;
-            return `${path}: ${question.replace(`statement ${at} of draft.${file}.sql`, `statement ${at}`)}`;
+            const named = carry.named[file];
+            const source = named[dataStatementKeys(named).indexOf(key)];
+            const of = source
+              ? ` (carried statement ${source.number} of ${join(directory, source.from)})`
+              : "";
+            return `${path}: ${question.replace(`statement ${at} of draft.${file}.sql`, `statement ${at}`)}${of}`;
           })
           .join("\n"),
       );
@@ -1018,6 +1153,22 @@ export const prepareRebaseDecisions = <Ast, Plan, E extends Error, R>(
           );
           let migration: MigrationDecisions | undefined;
           const decisions = [...replayed.decisions];
+          const regenerated =
+            replayed.failure === undefined && replayed.regenerate !== undefined
+              ? yield* regeneration(dialect, replayed.tip!, after)
+              : undefined;
+          if (regenerated) {
+            const fresh = yield* prepareMigrationDecisions(
+              regenerated.before,
+              regenerated.after,
+              dialect.typeChange,
+            );
+            if (fresh.decisions.length) {
+              migration = answered?.migration
+                ? yield* mergeMigrationDecisions(fresh, answered.migration, dialect.typeChange)
+                : fresh;
+            }
+          }
           if (replayed.failure === undefined && common !== target.lock.lastMigrationId) {
             const externals = dialect.supportsExternals ? after.externals : undefined;
             const sides = yield* checkDataStatements(
@@ -1031,27 +1182,26 @@ export const prepareRebaseDecisions = <Ast, Plan, E extends Error, R>(
             if (sides) {
               const settled = yield* settleCarried(
                 dialect,
+                directory,
                 target,
                 common,
                 externals,
                 sides,
-                (failure) =>
-                  Effect.succeed(answered ? keptResolution(answered, failure) : failure.resolution),
+                regeneratedPair(
+                  dialect,
+                  directory,
+                  target,
+                  replayed.rebased!,
+                  regenerated!,
+                  Effect.succeed(migration),
+                ),
+                (failure, finding) =>
+                  Effect.succeed(
+                    answered ? keptResolution(answered, failure, finding) : failure.resolution,
+                  ),
+                false,
               );
               decisions.push(...settled.decisions);
-            }
-          }
-          if (replayed.failure === undefined && replayed.regenerate !== undefined) {
-            const sides = yield* regeneration(dialect, replayed.tip!, after);
-            const fresh = yield* prepareMigrationDecisions(
-              sides.before,
-              sides.after,
-              dialect.typeChange,
-            );
-            if (fresh.decisions.length) {
-              migration = answered?.migration
-                ? yield* mergeMigrationDecisions(fresh, answered.migration, dialect.typeChange)
-                : fresh;
             }
           }
           return {
@@ -1163,14 +1313,14 @@ export const rebaseGenerated = <
       answers && "path" in answers
         ? `Run rebase --merge-decisions=${answers.path} to refresh the file. Nothing was written.`
         : "";
-    const answer: Answer<E3, R3> = (failure) => {
+    const answer: Answer<E3, R3> = (failure, finding) => {
       if (reviewed) {
         return Effect.succeed(
           reviewed.decisions.find(({ id }) => id === failure.id)?.resolution ?? failure.resolution,
         );
       }
       return answers && "ask" in answers
-        ? answers.ask(failure)
+        ? answers.ask(failure, finding)
         : Effect.succeed(failure.resolution);
     };
 
@@ -1210,13 +1360,60 @@ export const rebaseGenerated = <
                   externalsOfSources,
                 )
               : undefined;
+          const regenerated =
+            replayed.failure === undefined && replayed.regenerate !== undefined
+              ? yield* regeneration(dialect, replayed.tip!, after)
+              : undefined;
+          // The migration decisions of the regenerated pair, asked once.
+          const supplied = yield* Effect.cached(
+            Effect.gen(function* () {
+              if (!(answers && "ask" in answers)) {
+                return reviewed?.migration as unknown;
+              }
+              const fresh = yield* prepareMigrationDecisions(
+                regenerated!.before,
+                regenerated!.after,
+                dialect.typeChange,
+              );
+              return fresh.decisions.length ? yield* answers.askMigration(fresh) : undefined;
+            }),
+          );
           const settled =
             sides &&
-            (yield* settleCarried(dialect, target, common, externalsOfSources, sides, answer));
+            (yield* settleCarried(
+              dialect,
+              directory,
+              target,
+              common,
+              externalsOfSources,
+              sides,
+              regeneratedPair(
+                dialect,
+                directory,
+                target,
+                replayed.rebased!,
+                regenerated!,
+                supplied,
+              ),
+              answer,
+              true,
+            ));
           if (reviewed) {
-            const problems = mismatches(reviewed, [
+            // Without a pair to analyze, the error of writing it comes before stale analyses.
+            const considered =
+              settled?.analyzed === false
+                ? {
+                    ...reviewed,
+                    decisions: reviewed.decisions.filter(
+                      ({ id }) => decisionKind(id) !== "analysis",
+                    ),
+                  }
+                : reviewed;
+            const problems = mismatches(considered, [
               ...replayed.decisions,
-              ...(settled?.decisions ?? []),
+              ...(settled?.decisions ?? []).filter(
+                ({ id }) => settled?.analyzed !== false || decisionKind(id) !== "analysis",
+              ),
             ]);
             if (problems.length) {
               return yield* fail([...problems, refresh].join("\n"));
@@ -1245,7 +1442,7 @@ export const rebaseGenerated = <
               ].join("\n"),
             );
           }
-          const { parts, rebased: files, regenerate, structures, tip } = replayed;
+          const { parts, rebased: files, regenerate, structures } = replayed;
           const carry = settled?.carry;
           const carrying = carry !== undefined && carry.listed.length > 0;
           // Statements skipped here leave their loss checks to the regenerated pair.
@@ -1254,22 +1451,13 @@ export const rebaseGenerated = <
           let generated: { down: string; up: string } | undefined;
           let carried: NonNullable<RebaseResult["regenerated"]>["carried"] = [];
           if (regenerate !== undefined) {
-            const sides = yield* regeneration(dialect, tip!, after);
+            const sides = regenerated!;
             if (sides.diff.changes.length || carrying) {
-              let supplied: unknown = reviewed?.migration;
-              if (answers && "ask" in answers) {
-                const fresh = yield* prepareMigrationDecisions(
-                  sides.before,
-                  sides.after,
-                  dialect.typeChange,
-                );
-                supplied = fresh.decisions.length ? yield* answers.askMigration(fresh) : undefined;
-              }
               const rendered = yield* renderMigrationFile(
                 dialect,
                 sides,
                 target.lock.lastMigrationSha256,
-                supplied,
+                yield* supplied,
                 carrying,
               ).pipe(
                 Effect.mapError((error) =>

@@ -158,8 +158,8 @@ export const rebase = Command.make("rebase", inputs, (input) =>
         ? // One conversation, so that piped answers are read by a single reader.
           withConversation("Rebase cancelled.", (ui) =>
             run((changes) => confirmExternals(changes, ui), {
-              ask: (failure) =>
-                promptRebaseDecision(failure, dialect.editStatements !== undefined, ui),
+              ask: (failure, finding) =>
+                promptRebaseDecision(failure, dialect.editStatements !== undefined, ui, finding),
               askMigration: (fresh) =>
                 promptDecisions(fresh, dialect.supportsDropGuards === true, ui, dialect.typeChange),
             }),

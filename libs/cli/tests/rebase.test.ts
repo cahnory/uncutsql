@@ -476,6 +476,11 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
     document.migration.decisions[0].resolution = { action: "drop" };
     writeFileSync(f.path("uncutsql.rebase.json"), JSON.stringify(document));
     // The carried statement writes x, which no longer exists.
+    f.write("--merge-decisions");
+    const asked = f.decisions();
+    assert.match(asked.decisions.at(-1).message, /UndeclaredColumn: .*\bx\b/);
+    asked.decisions.at(-1).resolution = { action: "keep" };
+    writeFileSync(f.path("uncutsql.rebase.json"), JSON.stringify(asked));
     f.stops(/000003\.up\.sql: statement \d+: .*\bx\b/, /Nothing was written/);
   });
 
@@ -484,7 +489,7 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
     f.branch();
     f.writeSchema("CREATE TABLE a (id integer);", b);
     // The carried statement writes x, which the answered drop removes.
-    f.refusesWith(() => f.interact("3\n1\n"), /000003\.up\.sql: statement \d+: .*\bx\b/);
+    f.refusesWith(() => f.interact("3\n1\n1\n"), /000003\.up\.sql: statement \d+: .*\bx\b/);
   });
 
   test(`${dialect}: rebase regenerates a failing index and records the migration decisions`, (t) => {
@@ -1046,6 +1051,28 @@ const answerRegenerated = (f: ReturnType<typeof project>, resolution: object) =>
   writeFileSync(f.path("uncutsql.rebase.json"), JSON.stringify(document));
 };
 
+/** Answers the question about a carried statement that the merged decisions end with. */
+const answerCarried = (f: ReturnType<typeof project>, resolution: object) => {
+  const merged = f.rebase("--merge-decisions");
+  assert.equal(merged.status, 0, merged.stderr);
+  const document = JSON.parse(f.read(".", "uncutsql.rebase.json"));
+  document.decisions.at(-1).resolution = resolution;
+  writeFileSync(f.path("uncutsql.rebase.json"), JSON.stringify(document));
+};
+
+/** Runs `run` twice from the same branch files, expecting the same bytes. */
+const sameBytes = (f: ReturnType<typeof project>, run: () => Record<string, string>) => {
+  const branch = f.snapshot("migrations");
+  const written = run();
+  rmSync(f.path("migrations"), { recursive: true });
+  mkdirSync(f.path("migrations"));
+  for (const [name, text] of Object.entries(branch)) {
+    writeFileSync(f.path("migrations", name), text!);
+  }
+  assert.deepEqual(run(), written);
+  return written;
+};
+
 const occurrences = (text: string, part: string) => text.split(part).length - 1;
 const verified = (f: ReturnType<typeof project>) => {
   const verify = f.run("verify");
@@ -1087,6 +1114,9 @@ for (const [dialect, before, after, plumbing] of [
     const apply = regenerate(f, "000002.up.sql");
     if (dialect === "postgresql") {
       answerRegenerated(f, guard);
+    } else {
+      // Written after the rebuild, the fill overwrote n; at the fill point n is new.
+      answerCarried(f, { action: "keep" });
     }
     const result = apply();
     assert.equal(result.status, 0, result.stderr);
@@ -1267,23 +1297,14 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
       f.refusesWith(f.apply, /000002\.up\.sql statement \d+: the decision is pending/);
 
       f.answer(action);
-      const branch = f.snapshot("migrations");
-      const run = () => {
+      const rebased = sameBytes(f, () => {
         const result = f.apply();
         assert.equal(result.status, 0, result.stderr);
         assert.equal(result.stdout.includes("Carried statement"), action === "keep");
-        return f.snapshot("migrations");
-      };
-      const rebased = run();
+        return f.snapshot("migrations") as Record<string, string>;
+      });
       assert.equal(occurrences(rebased["000003.up.sql"]!, f.step), action === "keep" ? 1 : 0);
       verified(f);
-
-      rmSync(f.path("migrations"), { recursive: true });
-      mkdirSync(f.path("migrations"));
-      for (const [name, text] of Object.entries(branch)) {
-        writeFileSync(f.path("migrations", name), text);
-      }
-      assert.deepEqual(run(), rebased);
     });
   }
 
@@ -1300,6 +1321,7 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
   test(`${dialect}: a target step on other columns asks nothing`, (t) => {
     const f = concurrentSteps(t, dialect, "id", "x");
     assert.deepEqual(f.merge(), []);
+    assert.deepEqual(analyses(f), []);
     const result = f.apply();
     assert.equal(result.status, 0, result.stderr);
     assert.equal(occurrences(f.read("migrations", "000003.up.sql"), f.step), 1);
@@ -1334,6 +1356,116 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
     );
   });
 }
+
+const analyses = (f: ReturnType<typeof project>) =>
+  JSON.parse(f.read(".", "uncutsql.rebase.json")).decisions.filter(
+    (item: { code: string }) => item.code === "Analysis",
+  );
+
+/** The target shortens x, which the carried fill reads and writes. */
+const retypedFill = (t: TestContext) => {
+  const f = project(t, "postgresql");
+  const table = (length: number, n = "") =>
+    `CREATE TABLE a (id integer, x varchar(${length})${n});`;
+  f.generate("migrations", [table(10)]);
+  f.fork();
+  f.writeSchema(table(3));
+  const generate = ["generate", "schema.sql", "target"];
+  assert.equal(f.run(...generate, "--write-decisions=review.json").status, 0);
+  const question = JSON.parse(f.read(".", "review.json"));
+  question.decisions[0].resolution = { action: "guard" };
+  writeFileSync(f.path("review.json"), JSON.stringify(question));
+  const generated = f.run(...generate, "--decisions", "review.json");
+  assert.equal(generated.status, 0, generated.stderr);
+  const step = "UPDATE a SET x = 'abcdef' WHERE x = 'z';";
+  dataMigration(f, [table(10, ", n integer")], { up: step });
+  f.writeSchema(table(3, ", n integer"), e);
+  const apply = regenerate(f, "000002.up.sql");
+  return { ...f, apply, step };
+};
+
+// ADR 0050 Decision 3: carried statements are analyzed again in the regenerated migration.
+for (const action of ["skip", "keep"] as const) {
+  test(`postgresql: a retype of a column a carried fill uses is asked, ${action}`, (t) => {
+    const f = retypedFill(t);
+    const sha256 = hashMigrationPair(
+      f.read("migrations", "000002.up.sql"),
+      f.read("migrations", "000002.down.sql"),
+    );
+    f.refusesWith(f.apply, /000002\.up\.sql statement \d+: no decision: carried statement/);
+    answerCarried(f, { action: "pending" });
+    const [decision, ...others] = analyses(f);
+    assert.deepEqual(others, []);
+    assert.match(decision.id, new RegExp(`^${sha256}/up/[^/]+/analysis$`));
+    assert.equal(decision.migration, "000002.up.sql");
+    assert.match(
+      decision.message,
+      new RegExp(
+        `statement ${decision.statement} of 000002\\.up\\.sql .*Added: NeverFits x\\. Removed: `,
+      ),
+    );
+    answerCarried(f, { action: "retarget", target: "id" });
+    f.refusesWith(f.apply, /retarget answers only an Undeclared<Kind> finding/);
+
+    answerCarried(f, { action });
+    if (action === "keep") {
+      f.refusesWith(
+        f.apply,
+        /carrying statements of migrations\/000002\.up\.sql \(\d+\), is refused/,
+        /000003\.up\.sql: statement \d+ writes a value that never fits/,
+      );
+      return;
+    }
+    const rebased = sameBytes(f, () => {
+      const result = f.apply();
+      assert.equal(result.status, 0, result.stderr);
+      return f.snapshot("migrations") as Record<string, string>;
+    });
+    assert.equal(occurrences(rebased["000003.up.sql"]!, f.step), 0);
+    verified(f);
+  });
+}
+
+test("postgresql: keep cannot settle a finalize question without a carried answer", (t) => {
+  const f = project(t, "postgresql");
+  f.generate("migrations", [base]);
+  f.fork();
+  // The target adds n too, so the carried fill overwrites it.
+  f.generate("target", [filled]);
+  dataMigration(f, [filled, c], { up: fill });
+  f.writeSchema(filled, c, e);
+  // The branch cannot add n again: a statement decision.
+  const apply = regenerate(f);
+  answerCarried(f, { action: "keep" });
+  assert.match(analyses(f)[0].message, /Added: overwrites `public\.a\.n` on every row/);
+  f.refusesWith(
+    apply,
+    /overwrites `public\.a\.n` on every row.*\(carried statement \d+ of migrations\/000002\.up\.sql\)/,
+    /Nothing was written/,
+  );
+});
+
+test("sqlite: a rename of a column a carried statement names is retargeted", (t) => {
+  const f = renamedColumn(t, "sqlite");
+  dataMigration(f, [filled], { up: "UPDATE a SET n = x;" });
+  f.writeSchema("CREATE TABLE a (id integer, y integer, n integer);", e);
+  f.write("--write-decisions");
+  f.answer({ action: "regenerate" });
+  answerCarried(f, { action: "pending" });
+  const [decision] = analyses(f);
+  assert.match(decision.message, /Added: UndeclaredColumn: .*\bx\b/);
+  f.stops(/the decision is pending/);
+  f.refusesWith(() => f.interact("3\n3\nmissing\n"), /A retargeted statement still fails/);
+  answerCarried(f, { action: "retarget", target: "y" });
+  const rebased = sameBytes(f, () => {
+    const result = f.apply();
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Carried statement \d+ of 000002\.up\.sql/);
+    return f.snapshot("migrations") as Record<string, string>;
+  });
+  assert.match(rebased["000003.up.sql"]!, /UPDATE\s+"?a"?\s+SET\s+"?n"?\s*=\s*"?y"?/);
+  verified(f);
+});
 
 test("sqlite: an unresolved data statement on either side stops rebase", (t) => {
   const view = "CREATE VIEW v AS SELECT id FROM a;";

@@ -294,7 +294,8 @@ shared table, parent not in history). Users see the limitation in the README's r
 ### Rebase decisions
 
 `rebase-decisions.ts` holds the document (`schemas/rebase.schema.json`): its decoder and the rule
-for the answers a merge keeps (same id; a `retarget` only while the code is `Undeclared<Kind>`).
+for the answers a merge keeps (same id; a `retarget` only while the failure, or a finding of an
+`analysis` decision, is `Undeclared<Kind>`).
 
 - One decision per failing statement, with its first diagnostic. Statements are answered in chain
   order and each answer is applied through `editStatements` to the original file before the next
@@ -330,8 +331,10 @@ for the answers a merge keeps (same id; a `retarget` only while the code is `Und
   statements.
 - Questions about [carried statements](#carried-statements) have ids
   `<sha256>/<up|down>/<statement key>/<kind>`, with the key of the branch's original file, and carry
-  `migration` (the up file name) and `statement`. The only kind so far is `concurrent` (code
-  `Concurrent`; `pending`, `keep` or `skip`).
+  `migration` (the up file name) and `statement`. Kinds: `concurrent` (code `Concurrent`;
+  `pending`, `keep` or `skip`) and `analysis` (code `Analysis`; also `retarget`). The document does
+  not hold the findings, so the schema and decoder accept `retarget` on any `analysis` decision and
+  rebase refuses it without an `Undeclared<Kind>` finding.
 - `writeDecisions` and `decisionDocument` (`decision-file.ts`) take the document's merge function,
   schema file and closing message (`DecisionFile`).
 
@@ -352,16 +355,27 @@ for the answers a merge keeps (same id; a `retarget` only while the code is `Und
 - A data statement whose migration cannot be classified (the branch's own chain does not parse or
   replay up to it) stops `regenerate`. A replaced migration that does not parse itself is dropped
   with the parse decision that chose `regenerate`.
-- `settleCarried` runs the concurrent pass (Decision 3, encodings f and g) before the pair is
-  rendered: each carried data statement's flows, taken from the branch's original chain, against
+- `settleCarried` repeats the concurrent pass then the analysis pass (Decision 3, encodings e to g)
+  until neither asks. Concurrent: each carried data statement's flows, taken from the branch's original chain, against
   the data flows of every target migration after the fork (`overlappingWrites`, `readsAfterWrite`).
   Down statements are asked even when the regenerated down turns out unavailable. `skip` removes the
   statement and its finalize answers; `checkCarried` then runs even when nothing is left to carry.
 - A statement that an earlier `retarget` edited is compared by its original names.
 - A generated statement classified authored is carried and asked like any other; the SQLite down
   rebuild copy of a removed column is one, and keeping it is refused because it cannot replay.
-- Not done yet: the overlap and analysis questions. Carried statements are not compared with type
-  changes or with the regenerated plumbing.
+- Analysis (`rebase-carried.ts`), data statements only: the findings of `authoredOf` (original
+  parent) against those in the regenerated pair. A finding is a `checkDataFlows` refusal (code and
+  column) or the finalize question without its statement number and print; risks have no code. Each
+  statement is first carried alone, to find those that do not replay (their finding is the replay
+  diagnostic); the others are then checked together.
+- A removed finding asks too: a fill appended after a SQLite rebuild overwrote its column, and at the
+  fill point the column is new.
+- The pair is analyzed only once it renders. Until the migration decisions are answered there is no
+  `analysis` question, and writing the migration reports the error.
+- A retype of a column a statement only reads changes no finding on PostgreSQL (the assignment is a
+  conversion or unmodeled), so ADR 0050 Decision 7's retype variant is not covered by this pass.
+- Not done yet: the overlap question. Carried statements are not compared with the regenerated
+  plumbing.
 
 Tests: `tests/rebase.test.ts`, `tests/schemas.test.ts`.
 
