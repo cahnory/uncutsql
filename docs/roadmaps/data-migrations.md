@@ -338,7 +338,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [ ] Differential tests on both engines with the false-positive cases of ADR 0049 Decision 6.
 - [ ] SQLite value domains: open, awaiting the maintainer's decision on NeverFits for NUMERIC-affinity columns and for the default a rebuild copy leaves out; work in progress kept in stash bc07c328.
 
-**Decisions:** value domains, fit outcomes, value lowering, general implications and D5, planner, 2026-12-08 (ADR 0048 Decision 7 and Open questions, ADR 0049 Decision 2). Guard writing and the folded abort form await the maintainer.
+**Decisions:** value domains, fit outcomes, value lowering, general implications and D5, planner, 2026-12-08 (ADR 0048 Decision 7 and Open questions, ADR 0049 Decision 2). Guard writing and the folded abort form await the maintainer. PostgreSQL function signatures (`length`, `upper`/`lower`) and cast/VALUES details, planner, 2026-12-08 (ADR 0048 Decision 7 items 4 and 5).
 
 **Acceptance:** `pnpm verify` passes. Native tests: `'12abc'` written to a non-STRICT `INTEGER` column aborts; a fill writing only integers asks nothing and adds no guard; a `varchar(50)` fill from `varchar(255)` is guarded; ADR 0042's generated guards are unchanged and get no second guard; a folded guard aborts rather than filtering.
 
