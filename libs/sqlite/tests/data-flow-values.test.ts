@@ -4,12 +4,9 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
-import { Effect } from "effect";
-
-import { checkDataFlows, domainOf, fitsInto } from "@uncutsql/core";
 import type { DataFlow, ValueExpression } from "@uncutsql/core";
 
-import { dialect } from "../src/index.ts";
+import { checked, fitOf, flows } from "./fit-verdict.ts";
 
 const structure = `CREATE TABLE t (
     id INTEGER PRIMARY KEY, name TEXT, i INTEGER, r REAL, n NUMERIC, b BLOB, f,
@@ -18,42 +15,13 @@ const structure = `CREATE TABLE t (
   CREATE TABLE k (code TEXT PRIMARY KEY, other INTEGER);
   CREATE TABLE w (code TEXT PRIMARY KEY, other INTEGER) WITHOUT ROWID;`;
 
-const parse = (sql: string) => Effect.runSync(dialect.parse(sql));
-const flows = (sql: string) => Effect.runSync(dialect.toDataFlow!(parse(sql)));
 const flow = (sql: string) => flows(`${structure}${sql}`).at(-1) as DataFlow;
 
 const assigned = (sql: string) => flow(sql).assignments[0]!.value;
 const set = (column: string, value: string, table = "t") =>
   assigned(`UPDATE ${table} SET ${column} = ${value};`);
 
-/** The fit of the first assignment, or of `column`'s. */
-const fitOf = ({ assignments, domains }: DataFlow, column?: string) => {
-  const found = column ? assignments.find((item) => item.column === column)! : assignments[0]!;
-  return fitsInto(
-    domainOf(
-      found.value,
-      (ref) =>
-        domains!.reads.find(
-          (item) => item.column.column === ref.column && item.column.table.name === ref.table.name,
-        )?.holds,
-    ),
-    domains!.targets.find((item) => item.column === found.column)!.accepts,
-  )._tag;
-};
 const fit = (sql: string, column?: string) => fitOf(flow(sql), column);
-
-/** The checks of `migration` run over `before`. */
-const checked = (before: string, migration: string) => {
-  const all = flows(`${before}\n${migration}`);
-  const model = (sql: string) => Effect.runSync(dialect.toDatabaseSchema(parse(sql)));
-  return checkDataFlows({
-    after: model(`${before}\n${migration}`),
-    answers: [],
-    flows: all.slice(parse(before).length),
-    schema: model(before),
-    typeChange: dialect.typeChange,
-  });
-};
 
 const ref = (column: string, table = "t") => ({
   _tag: "Column" as const,

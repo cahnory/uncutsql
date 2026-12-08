@@ -1173,6 +1173,26 @@ fit an `INTEGER` column. Same results on `node:sqlite` (SQLite 3.54.1) and libSQ
 | `length()` of 3 multibyte characters (9 bytes), any collation        | 3 (`octet_length` 9)                                            |
 | `upper('ß')`, `lower('É')`, `upper('é')`                             | unchanged; `upper('a')` is `'A'`                                |
 
+## Fit differential tests (ADR 0048 Decision 9)
+
+`tests/conformance/fit-differential.ts`, run by both drivers, compares the verdict on the lowering
+(`tests/fit-verdict.ts`) with the engine for `INSERT INTO n (…) SELECT … FROM t`.
+
+- Each seed row runs alone in a rolled-back transaction.
+- A row is an error (its message), `kept` (the stored value and its `typeof` are the written
+  expression's) or `changed`.
+- `Fits` changes no row, `NeverFits` and `AlteredLiteral` keep none, and `MayNotFit` has a row not
+  kept.
+
+| Family             | Example                              | Verdict, outcome                       |
+| ------------------ | ------------------------------------ | -------------------------------------- |
+| Date default       | `'2020-01-01'` into `DATETIME`       | fits, kept                             |
+| Boolean default    | `DEFAULT 1` on `BOOLEAN`             | fits, kept                             |
+| Literal round trip | `'0012'` into `INTEGER`              | altered literal, stored 12             |
+| Same affinity      | text and blob of `INTEGER` into same | fits, kept                             |
+| `TEXT` → `NUMERIC` | `'0012'`, `'abc'`                    | may not fit, changed to 12; kept       |
+| `NOT NULL`         | omitted column of a copy, no default | may not fit, error unless `t` is empty |
+
 ## Roadmap
 
 - [x] Dialect-neutral column facts and key resolution from structural schemas. See the [code generation milestones](../../docs/roadmaps/codegen.md).

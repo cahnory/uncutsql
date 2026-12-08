@@ -4,18 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-/** What the probes use of a driver's connection. */
-interface Connection {
-  readonly all: (sql: string) => readonly Readonly<Record<string, unknown>>[];
-  readonly close: () => void;
-  readonly exec: (sql: string) => void;
-}
-
-interface Engine<C extends Connection> {
-  readonly connector: (target: string, access: "write") => C;
-  readonly name: string;
-  readonly skip?: string | boolean | undefined;
-}
+import type { Connection, Engine } from "./engine.ts";
 
 // Literals are built with `char()` so that the source file holds only ASCII.
 /** `é` precomposed (U+00E9), with its decomposed form (U+0065 U+0301) and `É` (U+00C9). */
