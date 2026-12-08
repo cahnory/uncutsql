@@ -319,13 +319,9 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] Re-measure the corpus question count against the cap.
 
 **Status:** done: core and CLI check content, and SQLite and [PostgreSQL](../../libs/postgresql/DEVELOPMENT.md#data-flow-lowering-adr-0048) lower conditions, values, defaults and keyed `UPDATE … FROM` rows. Counts are in [ADR 0046 Decision 4.7](../adr/0046-data-statements-in-migrations.md).
-
 **Decisions:** same-row fills, `UPDATE … FROM` rows, defaults and the overwrite check, planner, 2026-12-08 (ADR 0048 Decision 7); overwrite and correspondence independent, planner, 2026-12-08 (ADR 0048 Decision 7 item 7).
-
 **Acceptance:** `pnpm verify` passes. Tests: a `WHERE col IS NULL` fill asks nothing; a second write destroying the fill asks; an `UPDATE … FROM` with a possibly duplicating source asks. The corpus is under its cap and below the DMG-05 measurement.
-
 **Depends on:** DMG-14
-
 **Design:** [ADR 0048 Decision 7](../adr/0048-data-flow-model.md#decision-7--the-checks-it-enables).
 
 ### DMG-16 — Value domains and fit guards
