@@ -5,7 +5,13 @@ import { Effect, Option } from "effect";
 
 import { document } from "@uncutsql/codec";
 import type { Codec, EncodeError } from "@uncutsql/codec";
-import { firedSideWrites, schemaValueEqual } from "@uncutsql/core";
+import {
+  anyOfValues,
+  firedSideWrites,
+  identityCall as identity,
+  schemaValueEqual,
+  upsertValue,
+} from "@uncutsql/core";
 import type {
   ColumnDomain,
   ColumnRef,
@@ -204,15 +210,6 @@ const declarationOf = (
   column: ColumnDefinition,
   options: DatabaseTable["options"],
 ): Declaration => ({ column: { dataType: column.typeName ?? null }, table: { options } });
-
-/** The content of a rowid table's INTEGER PRIMARY KEY: the identity SQLite gives the row. */
-const identity: ValueExpression = {
-  _tag: "Call",
-  args: [],
-  function: "identity",
-  mayError: false,
-  volatile: true,
-};
 
 const isIntegerPrimaryKey = (table: CreateTable, column: string) => {
   const key = integerPrimaryKey(table);
@@ -1418,8 +1415,9 @@ const columnDefaults = (table: DeclaredTable): NonNullable<DataFlow["defaults"]>
     });
 
 /**
- * The value of each listed column of `VALUES` rows or of a `SELECT` from one table; `undefined`
- * for any other source of rows.
+ * The value of each listed column of `VALUES` rows or of a single `SELECT`; `undefined` for any
+ * other source of rows. A `SELECT` not from one table lowers only its top-level casts, with no row
+ * in scope (ADR 0048 Decision 7 (4)).
  */
 const insertedValue = (query: Query | undefined, at: StatementStructure, reads: Reads) => {
   if (query === undefined || query.with !== undefined) {
@@ -1428,44 +1426,41 @@ const insertedValue = (query: Query | undefined, at: StatementStructure, reads: 
   if (query._tag === "ValuesQuery") {
     return (index: number, into: Side): ValueExpression => {
       const values = query.rows.map((row) => assignedValue(row[index]!, into, [], reads));
-      const rest = values.slice(0, -1);
       const last = values.at(-1)!;
-      // Which row holds which value is not modeled.
-      return values.every((item) => same(item, last))
-        ? last
-        : {
-            _tag: "Case",
-            branches: rest.map((value) => ({
-              // oxlint-disable-next-line unicorn/no-thenable -- ADR 0048 names the field.
-              then: value,
-              when: { _tag: "OpaqueCondition", reads: [] },
-            })),
-            else: last,
-          };
+      return values.every((item) => same(item, last)) ? last : anyOfValues(values);
     };
   }
   if (
     query._tag !== "SelectQuery" ||
-    query.groupBy !== undefined ||
-    query.having !== undefined ||
-    aggregated(query.columns) ||
     !query.columns.every((item) => item._tag === "ExpressionColumn")
   ) {
     return undefined;
   }
-  const source = fromTable(query.from, at);
-  return (
-    source &&
-    ((index: number, into: Side): ValueExpression => {
-      const item = query.columns[index] as { readonly expression: Expression };
-      return assignedValue(item.expression, into, [source], reads);
-    })
-  );
+  const grouped =
+    query.groupBy !== undefined || query.having !== undefined || aggregated(query.columns);
+  const source = grouped ? undefined : fromTable(query.from, at);
+  return (index: number, into: Side): ValueExpression => {
+    const item = query.columns[index] as { readonly expression: Expression } | undefined;
+    if (!item) {
+      return opaque();
+    }
+    return source || item.expression._tag === "CastExpression"
+      ? assignedValue(item.expression, into, source ? [source] : [], reads)
+      : opaque(reads(item.expression));
+  };
+};
+
+/** The column that `excluded.column` names, in the row an upsert failed to insert. */
+const excludedColumn = (value: unknown): string | undefined => {
+  const parts = isRecord(value) && value["_tag"] === "ColumnReference" && value["parts"];
+  return Array.isArray(parts) && parts.length === 2 && foldIdentifier(parts[0]) === "excluded"
+    ? foldIdentifier(parts[1])
+    : undefined;
 };
 
 /**
  * Every column of an insert: the listed ones as `values` lowers them, else `Opaque`, the omitted
- * ones their default.
+ * ones their default. A column a `DO UPDATE` assigns holds either that or the updated value.
  */
 const insertAssignments = (
   statement: Insert,
@@ -1474,6 +1469,7 @@ const insertAssignments = (
   reads: Reads,
   every: readonly ColumnRef[],
   values: ReturnType<typeof insertedValue>,
+  modeled: boolean,
 ): DataFlow["assignments"] => {
   const writable = table
     ? table.statement.columns
@@ -1505,31 +1501,58 @@ const insertAssignments = (
     ...writable,
     ...updates.map((u) => foldIdentifier(u.column)),
   ]);
-  return [...columns].map((column) => {
+  /** What the new row holds. */
+  const proposed = (column: string): ValueExpression => {
     const index = listed.indexOf(column);
-    const updated = updates.filter((item) => foldIdentifier(item.column) === column);
-    const into = index >= 0 && !updated.length && table ? sideOf(table, column) : undefined;
-    if (values && into) {
-      const value = values(index, into);
-      // A NULL rowid takes the next one.
-      return {
-        column,
-        value:
-          value._tag === "Null" && omittedValue(table!, column) === identity ? identity : value,
-      };
+    if (index < 0) {
+      return table ? omittedValue(table, column) : opaque();
     }
-    if (index >= 0 || updated.length) {
+    const into = table && sideOf(table, column);
+    if (!values || !into) {
+      return opaque(columnRefs(inserted(index)));
+    }
+    const value = values(index, into);
+    // A NULL rowid takes the next one.
+    return value._tag === "Null" && omittedValue(table, column) === identity ? identity : value;
+  };
+  // Reading `excluded.x` reads what the inserted value of `x` reads.
+  const updateReads: Reads = (expression) =>
+    columnRefs([
+      ...reads(expression),
+      ...taggedNodes(expression, "ColumnReference").flatMap((node) => {
+        const name = excludedColumn(node);
+        const index = name === undefined ? -1 : listed.indexOf(name);
+        return index < 0 ? [] : inserted(index);
+      }),
+    ]);
+  return [...columns].map((column) => {
+    const updated = updates.filter((item) => foldIdentifier(item.column) === column);
+    if (!updated.length) {
+      return { column, value: proposed(column) };
+    }
+    const into = modeled && table ? sideOf(table, column) : undefined;
+    if (!into) {
+      const index = listed.indexOf(column);
       return {
         column,
         value: opaque(
           columnRefs([
             ...(index >= 0 ? inserted(index) : []),
-            ...updated.flatMap((item) => reads(item.value)),
+            ...updated.flatMap((item) => updateReads(item.value)),
           ]),
         ),
       };
     }
-    return { column, value: table ? omittedValue(table, column) : opaque() };
+    const changed = updated
+      .map((item) => item.value)
+      // `excluded` of the same column stores what the insert would.
+      .filter((value) => excludedColumn(value) !== column)
+      .map((value) =>
+        value._tag === "CastExpression"
+          ? assignedValue(value, into, [], updateReads)
+          : opaque(updateReads(value)),
+      );
+    return { column, value: upsertValue(proposed(column), changed, "no type") };
   });
 };
 
@@ -1815,6 +1838,7 @@ const ordinaryFlow = (statement: DataStatement, at: StatementStructure): Flow =>
         reads,
         every,
         modeled && insertedValue(statement.query, at, reads),
+        modeled !== undefined,
       );
       return {
         ...base,

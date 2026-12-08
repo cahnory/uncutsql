@@ -100,6 +100,22 @@ const integerLiteral = (value: number) => ({
   value,
 });
 const column = (name: string, table = t) => ({ column: name, table });
+/** What an `integer` identity or serial column holds in a new row. */
+const generatedValue = {
+  _tag: "Convert",
+  domain: {
+    kind: "integer",
+    maximum: "2147483647",
+    minimum: "-2147483648",
+    precision: { digits: 32, radix: 2 },
+  },
+  failure: "error",
+  from: "bigint",
+  kind: "implicit",
+  mayError: true,
+  to: "integer",
+  value: { _tag: "Call", args: [], function: "identity", mayError: false, volatile: true },
+};
 
 test("a generated type change gives a guarded ColumnConverted with its USING conversion", () => {
   const result = generated("CREATE TABLE t (c bigint)", "CREATE TABLE t (c integer)");
@@ -219,7 +235,7 @@ test("structural statements give their content steps, one flow per statement and
             _tag: "TableCreated",
             columns: [
               { column: "a", content: textLiteral("x") },
-              { column: "b", content: { _tag: "Opaque", reads: [] } },
+              { column: "b", content: generatedValue },
             ],
             table: t,
           },
@@ -309,7 +325,6 @@ test("OVERRIDING SYSTEM VALUE assigns what is supplied, USER VALUE the identity 
       flows(`${identities}\nINSERT INTO t (a, d, v) ${clause} SELECT id, id, v FROM s${rest}`),
     ).at(-1)!.assignments;
   const supplied = (name: string) => ({ _tag: "Column", ...column(name, s) });
-  const generatedValue = { _tag: "Opaque", reads: [] };
   assert.deepEqual(assignments("OVERRIDING SYSTEM VALUE"), [
     { column: "a", value: supplied("id") },
     { column: "d", value: supplied("id") },

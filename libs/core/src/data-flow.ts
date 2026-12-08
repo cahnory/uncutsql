@@ -763,6 +763,64 @@ export const classifyFlows = (input: ClassifyFlowsInput): readonly FlowClass[] =
     );
   });
 
+/** The identity the engine gives a new row: a rowid, an identity or a sequence value. */
+export const identityCall: ValueExpression = {
+  _tag: "Call",
+  args: [],
+  function: "identity",
+  mayError: false,
+  volatile: true,
+};
+
+/** One of `values`: which one a row holds is not modeled. */
+export const anyOfValues = (values: readonly ValueExpression[]): ValueExpression => {
+  const last = values.at(-1)!;
+  return values.length === 1
+    ? last
+    : {
+        _tag: "Case",
+        branches: values.slice(0, -1).map((value) => ({
+          // oxlint-disable-next-line unicorn/no-thenable -- ADR 0048 names the field.
+          then: value,
+          when: { _tag: "OpaqueCondition", reads: [] },
+        })),
+        else: last,
+      };
+};
+
+/**
+ * What a column stores when an upsert inserts `inserted` or updates it to one of `updated` (ADR 0048
+ * Decision 7 (4)). Explicit casts to one type are one cast of the chosen operand; `unknownType` is
+ * the dialect's spelling of a source type when theirs differ.
+ */
+export const upsertValue = (
+  inserted: ValueExpression,
+  updated: readonly ValueExpression[],
+  unknownType: string,
+): ValueExpression => {
+  const values = [inserted, ...updated];
+  const casts = values.filter(
+    (value): value is Extract<ValueExpression, { readonly _tag: "Convert" }> =>
+      value._tag === "Convert" && value.kind === "explicit",
+  );
+  const [first] = casts;
+  if (!updated.length || casts.length !== values.length) {
+    return anyOfValues(values);
+  }
+  if (casts.some((cast) => cast.to !== first!.to)) {
+    return anyOfValues(values);
+  }
+  return {
+    ...first!,
+    failure: (["garbage", "null", "error"] as const).find((failure) =>
+      casts.some((cast) => cast.failure === failure),
+    )!,
+    from: casts.every((cast) => cast.from === first!.from) ? first!.from : unknownType,
+    mayError: casts.some((cast) => cast.mayError),
+    value: anyOfValues(casts.map((cast) => cast.value)),
+  };
+};
+
 /** A write that may fire triggers and foreign-key actions; `columns` are those an update assigns. */
 export interface FiringWrite {
   readonly columns?: readonly string[];

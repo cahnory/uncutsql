@@ -1086,6 +1086,11 @@ from one table without aggregates or grouping, and column defaults. Anything not
   one) is not, and neither is a top-level `CAST` to `INTEGER` or `NUMERIC` affinity into such a
   column of a table that is not `STRICT` (ADR 0048 Decision 7).
 
+ADR 0048 Decision 7 (4): a single `SELECT` not from one table lowers only its top-level `CAST`s, with
+no row in scope. A column a `DO UPDATE` assigns is a `Case` of the inserted and updated values
+(`upsertValue` in core): `excluded.c` adds nothing, and casts to one type merge into one explicit
+`Convert`.
+
 `domains.targets` holds what each column keeps intact, without the bounds and precision that every
 SQLite number satisfies; `domains.reads` holds the column's `possibleValues`. NULL follows
 `resolveTableColumns`, except that an insert takes `NULL` in the rowid. No `maxLength`.

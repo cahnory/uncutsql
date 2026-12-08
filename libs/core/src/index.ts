@@ -22,16 +22,19 @@ export type {
   StatementResolution,
 } from "./data-statements.ts";
 export {
+  anyOfValues,
   classifyFlows,
   firedSideWrites,
   flowDiagnostic,
   generatedColumns,
+  identityCall,
   overlappingWrites,
   readsAfterWrite,
   sameStructuralKey,
   structuralKey,
   superficiallyEqual,
   tableStatements,
+  upsertValue,
   valueReads,
 } from "./data-flow.ts";
 export type {

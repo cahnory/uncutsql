@@ -5,7 +5,14 @@ import { Effect, Option } from "effect";
 
 import { document } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
-import { firedSideWrites, schemaValueEqual, tableKey } from "@uncutsql/core";
+import {
+  anyOfValues,
+  firedSideWrites,
+  identityCall,
+  schemaValueEqual,
+  tableKey,
+  upsertValue,
+} from "@uncutsql/core";
 import type {
   ColumnRef,
   CostItem,
@@ -42,6 +49,7 @@ import {
   typeConversion,
 } from "../migration/type-change.ts";
 import { trivia } from "../tokens.ts";
+import { builtinAggregateNames } from "./builtin-functions.ts";
 import { foreignKeyReferences } from "./constraints.ts";
 import { structureCosts, tableLock } from "./data-flow-costs.ts";
 import {
@@ -57,8 +65,10 @@ import {
 import type { ScopedTable, ValueContext } from "./data-flow-values.ts";
 import { resolveDataStatement } from "./data-resolution.ts";
 import type { DataStatement } from "./data-resolution.ts";
+import { dataTypeLabel } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
+import { nextvalDefault } from "./sequences.ts";
 import { externalTable, temporaryOf, temporarySchema } from "./temporary-tables.ts";
 import type { Temporaries } from "./temporary-tables.ts";
 import type { TypeStructure } from "./type-changes.ts";
@@ -106,16 +116,43 @@ const enumSchema = ({ enums, externalEnums }: TypeStructure): DatabaseSchema => 
   tables: [],
 });
 
+/**
+ * A sequence value as the column stores it: `nextval` returns `bigint`, and the assignment raises
+ * on one outside the type (ADR 0048 Decision 7 (4)).
+ */
+const sequenceValue = (column: DatabaseColumn, schema: DatabaseSchema): ValueExpression => {
+  const type = column.dataType as unknown as DataType;
+  const domain = typeDomain(type, schema);
+  const to = dataTypeLabel(type);
+  return {
+    _tag: "Convert",
+    ...(domain ? { domain } : {}),
+    failure: "error",
+    from: "bigint",
+    kind: "implicit",
+    mayError: to !== "bigint",
+    to,
+    value: identityCall,
+  };
+};
+
 /** What a new row holds in a column that no statement assigns. */
 const defaultContent = (column: DatabaseColumn, schema: DatabaseSchema): ValueExpression => {
   if (constraintOf(column, "Identity")) {
-    return opaque();
+    return sequenceValue(column, schema);
   }
   const found = constraintOf(column, "Default");
   if (!found) {
     return { _tag: "Null" };
   }
   const expression = found.properties["expression"] as unknown as Expression;
+  // The replay holds a bare `nextval` call as written, or resolved to `NextValue`.
+  if (
+    (expression as { readonly _tag: string })._tag === "NextValue" ||
+    nextvalDefault(expression).kind !== "other"
+  ) {
+    return sequenceValue(column, schema);
+  }
   const assigned = assignedValue(expression, column, { reads: () => [], schema });
   if (assigned) {
     return assigned;
@@ -522,7 +559,7 @@ const columnDefaults = (
   schema: DatabaseSchema,
 ): NonNullable<DataFlow["defaults"]> =>
   table.columns
-    .filter((column) => constraintOf(column, "Default"))
+    .filter((column) => constraintOf(column, "Default") || constraintOf(column, "Identity"))
     .map((column) => ({ column: column.name, value: defaultContent(column, schema) }));
 
 /** The select core of a query without `WITH`, `LIMIT`, `OFFSET` or a set operator. */
@@ -566,9 +603,18 @@ const queryRows = (query: Query, resolution: Resolution, state: ReplayState): Da
   };
 };
 
+/** Whether the select core groups its rows or aggregates them. */
+const grouped = (core: Extract<Query["body"], { readonly _tag: "SelectCore" }>) =>
+  core.groupBy !== undefined ||
+  core.having !== undefined ||
+  taggedNodes(core.columns, "FunctionCall").some((call) =>
+    builtinAggregateNames.has(call["name"] as string),
+  );
+
 /**
- * The value of the listed column at `index` of `VALUES` rows or of a `SELECT` from one table;
- * `undefined` when not modeled.
+ * The value of the listed column at `index` of `VALUES` rows or of a single `SELECT`; `undefined`
+ * when not modeled. A `SELECT` not from one table models only its top-level casts, with no row in
+ * scope (ADR 0048 Decision 7 (4)).
  */
 const insertedValue = (
   statement: Insert,
@@ -591,37 +637,36 @@ const insertedValue = (
       return undefined;
     }
     const [last, ...others] = [...new Map(rows.map((row) => [JSON.stringify(row), row])).values()];
-    // Which row holds which value is not modeled.
-    return others.length
-      ? {
-          _tag: "Case",
-          branches: others.map((value) => ({
-            // oxlint-disable-next-line unicorn/no-thenable -- ADR 0048 names the field.
-            then: value,
-            when: { _tag: "OpaqueCondition", reads: [] },
-          })),
-          else: last!,
-        }
-      : last;
+    return anyOfValues([...others, last!]);
   }
-  const core = query && plainCore(query);
+  const core =
+    query?.with === undefined && query?.body._tag === "SelectCore" ? query.body : undefined;
   const item = core?.columns[index];
   if (
-    core?.from?._tag !== "TableReference" ||
     item?._tag !== "ExpressionColumn" ||
-    core.columns.some((other) => other._tag !== "ExpressionColumn")
+    core!.columns.some((other) => other._tag !== "ExpressionColumn")
   ) {
     return undefined;
   }
-  const scoped = scopedTable(state, fromSources(core.from, state).sources[0]!, core.from.alias);
-  const reads: Reads = (node) =>
-    columnRefs(resolution.readsOf(node, resolution.entriesOf(core.from)));
-  return scoped && assignedValue(item.expression, column, { reads, schema, scoped });
+  const { from } = core!;
+  const scoped =
+    plainCore(query!) && from?._tag === "TableReference" && !grouped(core!)
+      ? scopedTable(state, fromSources(from, state).sources[0]!, from.alias)
+      : undefined;
+  const reads: Reads = (node) => columnRefs(resolution.readsOf(node, resolution.entriesOf(from)));
+  return scoped || item.expression._tag === "CastExpression"
+    ? assignedValue(item.expression, column, { reads, schema, scoped })
+    : undefined;
 };
 
+/** Whether `node` reads the row an upsert failed to insert. */
+const readsExcluded = (node: unknown) =>
+  taggedNodes(node, "ColumnReference").some((reference) => reference["table"] === "excluded");
+
 /**
- * Every column of an insert: the written ones as `insertedValue` lowers them, else `Opaque`, the omitted ones their default. With
- * `OVERRIDING USER VALUE`, PostgreSQL ignores what is supplied for identity columns.
+ * Every column of an insert: the written ones as `insertedValue` lowers them, else `Opaque`, the
+ * omitted ones their default. A column a `DO UPDATE` assigns holds either that or the updated
+ * value. With `OVERRIDING USER VALUE`, PostgreSQL ignores what is supplied for identity columns.
  */
 const insertAssignments = (
   statement: Insert,
@@ -660,36 +705,59 @@ const insertAssignments = (
       : [],
   );
   const columns = new Set([...listed, ...names, ...updates.map((item) => item.column)]);
+  // `excluded` stands for the inserted row, so reading it reads what the row came from.
+  const updateReads: Reads = (node) =>
+    columnRefs([
+      ...resolution.readsOf(node),
+      ...(readsExcluded(node) ? listed.flatMap((_, at) => inserted(at)) : []),
+    ]);
   return [...columns]
     .filter((column) => !generated.has(column))
     .map((column) => {
       const index = ignored.has(column) ? -1 : listed.indexOf(column);
       const updated = updates.filter((item) => item.column === column);
       const definition = columnOf(table, column);
-      if (index < 0 && !updated.length) {
-        return { column, value: definition ? defaultContent(definition, schema) : opaque() };
-      }
-      const value =
-        modeled && definition && !updated.length
-          ? insertedValue(statement, definition, index, resolution, state)
-          : undefined;
-      if (value) {
-        return { column, value };
-      }
-      // `excluded` stands for the inserted row, so reading it reads what the row came from.
-      const excluded = updated.some((item) =>
-        taggedNodes(item.value, "ColumnReference").some((node) => node["table"] === "excluded"),
-      );
-      return {
-        column,
-        value: opaque(
-          columnRefs([
-            ...(index >= 0 ? inserted(index) : []),
-            ...(excluded ? listed.flatMap((_, at) => inserted(at)) : []),
-            ...updated.flatMap((item) => resolution.readsOf(item.value)),
-          ]),
-        ),
+      /** What the new row holds. */
+      const proposed = (): ValueExpression => {
+        if (index < 0) {
+          return definition ? defaultContent(definition, schema) : opaque();
+        }
+        const value =
+          modeled && definition
+            ? insertedValue(statement, definition, index, resolution, state)
+            : undefined;
+        return value ?? opaque(columnRefs(inserted(index)));
       };
+      if (!updated.length) {
+        return { column, value: proposed() };
+      }
+      if (!modeled || !definition) {
+        return {
+          column,
+          value: opaque(
+            columnRefs([
+              ...(index >= 0 ? inserted(index) : []),
+              ...updated.flatMap((item) => updateReads(item.value)),
+            ]),
+          ),
+        };
+      }
+      const changed = updated
+        .map((item) => item.value)
+        // `excluded` of the same column stores what the insert would.
+        .filter(
+          (value) =>
+            value._tag !== "ColumnReference" ||
+            value.table !== "excluded" ||
+            value.column !== column,
+        )
+        .map(
+          (value) =>
+            (value._tag === "CastExpression"
+              ? assignedValue(value, definition, { reads: updateReads, schema })
+              : undefined) ?? opaque(updateReads(value)),
+        );
+      return { column, value: upsertValue(proposed(), changed, "unknown") };
     });
 };
 

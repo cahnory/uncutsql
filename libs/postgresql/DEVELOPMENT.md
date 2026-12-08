@@ -1761,7 +1761,8 @@ without spaces, quoted only where needed.
   `ON COMMIT DROP`), `TableRenamed`, `ColumnAdded`, `ColumnRenamed`, `ColumnDropped`,
   `ColumnConverted`, `TypeDropped`, `ColumnRecomputed` for `SET EXPRESSION` and
   `ColumnMaterialized` for `DROP EXPRESSION`. Other statements have no step. Columns hold their
-  literal default or `Null`; expression, serial, identity and generated values are `Opaque`, except a
+  literal default or `Null`; identity and bare `nextval` (serial) columns hold an implicit `Convert`
+  of the `identity` call; other expression and generated values are `Opaque`, except a
   generation that is an unqualified reference to another column of the same type, which is that
   `Column` (the tail copy of ADR 0047 Decision 6; across types the assignment cast stays `Opaque`). With
   `OVERRIDING USER VALUE`, identity columns of an `INSERT` hold their default whatever is supplied.
@@ -1777,6 +1778,11 @@ without spaces, quoted only where needed.
   insert's omitted columns hold their default. Rows are `Filtered` by a `WHERE` and `MayMultiply`
   with `USING` or a join. They are `Opaque` for `ON CONFLICT`, `DISTINCT`, grouping, `LIMIT`, `WITH`,
   compounds, views as sources, and result columns calling a function that is not known to be scalar.
+- ADR 0048 Decision 7 (4): a single `SELECT` not from one table (or grouped, aggregated, `LIMIT`ed)
+  lowers only its top-level casts, with no row in scope. A column a `DO UPDATE` assigns is a `Case`
+  of the inserted and updated values (`upsertValue` in core): `excluded.c` adds nothing, and casts to
+  one type merge into one explicit `Convert`. The sequence value above is also the column's
+  `defaults` entry.
 - Conditions (ADR 0048 Decision 7, `src/model/data-flow-values.ts`): the `WHERE` of `UPDATE` without
   `FROM`, `DELETE` and `INSERT … SELECT` from one table lowers to `IsNull`, `Compare`, `And`, `Or`
   and `Not`; any other predicate is an `OpaqueCondition`. So is a comparison of a column whose

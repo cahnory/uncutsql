@@ -390,3 +390,69 @@ test("a top-level explicit cast asks for no fit guard", () => {
   }
   assert.equal(refused(updateFrom("s.t")), 1);
 });
+
+const columnValue = (sql: string, column: string) =>
+  flow(sql).assignments.find((item) => item.column === column)!.value;
+const unmodeled = (...columns: readonly (readonly [string, string])[]) => ({
+  _tag: "Opaque",
+  reads: columns.map(([column, table]) => ({ column, table: { catalog: "main", name: table } })),
+});
+const cast = (to: string, value: unknown, from = "no type") => ({
+  _tag: "Convert",
+  domain: { kind: "text" },
+  failure: "garbage",
+  from,
+  kind: "explicit",
+  mayError: false,
+  to,
+  value,
+});
+const anyOf = (first: unknown, last: unknown) => ({
+  _tag: "Case",
+  branches: [{ then: first, when: { _tag: "OpaqueCondition", reads: [] } }],
+  else: last,
+});
+
+test("INSERT … SELECT not from one table lowers only its top-level casts", () => {
+  const joined =
+    "INSERT INTO t (name, req) SELECT (CAST(k.other AS TEXT)), w.code FROM k JOIN w ON 1;";
+  const converted = columnValue(joined, "name");
+  assert.equal(kind(converted), "explicit Convert");
+  assert.deepEqual((converted as { value: unknown }).value, unmodeled(["other", "k"]));
+  assert.deepEqual(columnValue(joined, "req"), unmodeled(["code", "w"]));
+  assert.equal(flow(joined).rows.shape._tag, "MayMultiply");
+  assert.equal(
+    kind(columnValue("INSERT INTO t (name) SELECT CAST(1 AS TEXT);", "name")),
+    "explicit Convert",
+  );
+  assert.equal(columnValue("INSERT INTO t (name) SELECT 'a';", "name")._tag, "Opaque");
+});
+
+test("an upsert column holds the inserted value or the updated one", () => {
+  const upsert = (value: string, update: string) =>
+    columnValue(
+      `INSERT INTO t (id, name) VALUES (1, ${value}) ON CONFLICT (id) DO UPDATE SET name = ${update};`,
+      "name",
+    );
+  assert.deepEqual(upsert("'a'", "excluded.name"), text("a"));
+  assert.deepEqual(upsert("'a'", '"EXCLUDED".NAME'), text("a"));
+  assert.deepEqual(upsert("'a'", "t.req"), anyOf(text("a"), unmodeled(["req", "t"])));
+  const merged = upsert("CAST(1 AS TEXT)", "CAST(t.req AS TEXT)") as Extract<
+    ValueExpression,
+    { _tag: "Convert" }
+  >;
+  assert.deepEqual(
+    [merged.kind, merged.to, merged.from, merged.value._tag],
+    ["explicit", "TEXT", "no type", "Case"],
+  );
+  assert.equal(upsert("CAST(1 AS TEXT)", "CAST(t.req AS BLOB)")._tag, "Case");
+  // `excluded.x` reads what the inserted value of `x` reads.
+  assert.deepEqual(
+    columnValue(
+      `INSERT INTO t (name, req) SELECT code, 'r' FROM k WHERE 1
+       ON CONFLICT DO UPDATE SET req = CAST(excluded.name AS TEXT);`,
+      "req",
+    ),
+    anyOf(text("r"), cast("TEXT", unmodeled(["code", "k"]))),
+  );
+});

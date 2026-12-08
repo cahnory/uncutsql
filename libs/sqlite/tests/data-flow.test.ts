@@ -310,9 +310,12 @@ test("inserts list every column, with defaults for the omitted ones", () => {
   assert.deepEqual(select.rows.sources, [id("u")]);
   const upsert = authored("INSERT INTO t (id) VALUES (1) ON CONFLICT (id) DO UPDATE SET a = t.b;");
   assert.equal(upsert.rows.shape._tag, "Opaque");
+  // The new row's default, or the conflicting row's update.
   assert.deepEqual(upsert.assignments.find((item) => item.column === "a")?.value, {
-    _tag: "Opaque",
-    reads: [ref("t", "b")],
+    _tag: "Case",
+    // oxlint-disable-next-line unicorn/no-thenable -- ADR 0048 names the field.
+    branches: [{ then: { _tag: "Null" }, when: { _tag: "OpaqueCondition", reads: [] } }],
+    else: { _tag: "Opaque", reads: [ref("t", "b")] },
   });
 });
 
