@@ -6,6 +6,9 @@ import type { MigrationPlan, MigrationPlanError, Statement } from "@uncutsql/sql
 import type { D1PlanError } from "./diagnostics.ts";
 import { encodeMigration, lowerMigration } from "./lowering.ts";
 
+// D1 carries no statements (ADR 0050).
+const { carryStatements: _, ...inherited } = sqlite;
+
 /**
  * The Cloudflare D1 dialect record (ADR 0016 Decision 1): SQLite's parser, formatter, model and
  * semantic resolver, with SQLite's lowering under D1's profile and D1's diagnostics. Its name is
@@ -25,7 +28,7 @@ export const dialect: Dialect<
 > & { readonly resolveSemanticSchema: typeof sqlite.resolveSemanticSchema } = {
   // `parse`, `format`, `combineSchemas`, `toDatabaseSchema`, `toDataFlow` and
   // `resolveSemanticSchema`.
-  ...sqlite,
+  ...inherited,
   encodeMigration,
   // A proof of concept: the CLI loads it only when the project accepts it (ADR 0040).
   experimental: true,

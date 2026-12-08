@@ -3,7 +3,7 @@ import type { Dialect, SchemaDiffError, StatementEditError } from "@uncutsql/cor
 
 import { toDatabaseSchema, toDataFlow } from "./database.ts";
 import { combineDocuments } from "./documents.ts";
-import { sqliteStatementEditor } from "./edit-statements.ts";
+import { sqliteStatementCarrier, sqliteStatementEditor } from "./edit-statements.ts";
 import { grammar } from "./grammar.ts";
 import { encodeMigration, lowerMigration } from "./migration.ts";
 import type { MigrationPlan, MigrationPlanError } from "./migration.ts";
@@ -22,6 +22,7 @@ export const dialect: Dialect<
   readonly resolveSemanticSchema: typeof resolveSemanticSchema;
   readonly typeChange: typeof typeChange;
 } = {
+  carryStatements: sqliteStatementCarrier(grammar),
   // The concatenation, which keeps the document boundaries for the diagnostics.
   combineSchemas: combineDocuments,
   editStatements: sqliteStatementEditor(grammar),

@@ -37,6 +37,14 @@ export class StatementEditError extends Data.TaggedError("StatementEditError")<{
   readonly statement: number;
 }> {}
 
+/** The statements of one migration file that `Dialect.carryStatements` takes (ADR 0050). */
+export interface CarriedSource {
+  /** The text of one migration file. */
+  readonly source: string;
+  /** 0-based indexes of the statements in `source`, numbered as `StatementEdit.statement`. */
+  readonly statements: readonly number[];
+}
+
 /**
  * What a statement resolved against externals (ADR 0038 Decision 1), told to the
  * `onExternalUse` option of `Dialect.toDatabaseSchema`.
@@ -124,6 +132,16 @@ export interface Dialect<
   SemanticError extends Error = E,
   SemanticServices = R,
 > {
+  /**
+   * Inserts each carried statement's original text, in the order given, at the fill point of `up`,
+   * the script of a `DatabaseMigration.carry` plan: it replaces the placeholder line and keeps the
+   * fill's subject lines (ADR 0050 Decision 1). Fails when `up` has no fill point. Absent when the
+   * dialect cannot carry statements.
+   */
+  readonly carryStatements?: (
+    up: string,
+    carried: readonly CarriedSource[],
+  ) => Effect.Effect<string, E | Error, R>;
   /** Combine independently parsed schema documents in source order. */
   readonly combineSchemas?: (parts: readonly Ast[]) => Ast;
   /**

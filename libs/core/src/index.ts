@@ -59,9 +59,10 @@ export type {
   StatementRisk,
 } from "./data-checks.ts";
 export { StatementEditError } from "./dialect.ts";
-export { statementEditor } from "./statement-edits.ts";
+export { statementCarrier, statementEditor } from "./statement-edits.ts";
 export type { StatementEditing } from "./statement-edits.ts";
 export type {
+  CarriedSource,
   DataStatementSet,
   DataStatementUse,
   Dialect,

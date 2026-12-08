@@ -3,7 +3,7 @@
 import { Effect } from "effect";
 
 import { StatementEditError } from "./dialect.ts";
-import type { StatementEdit } from "./dialect.ts";
+import type { CarriedSource, StatementEdit } from "./dialect.ts";
 import type { DiffDiagnostic } from "./diff.ts";
 
 /** What a dialect gives {@link statementEditor}: its parser, codec and retargeting. */
@@ -31,6 +31,61 @@ export interface StatementEditing<Statement, ParseError, EncodeError> {
   readonly starts: (source: string) => Effect.Effect<readonly number[], ParseError>;
 }
 
+const outOfRange = (index: number, starts: readonly number[]) =>
+  Number.isInteger(index) && index >= 0 && index < starts.length
+    ? undefined
+    : new StatementEditError({
+        message: `There is no statement at index ${index}: the source has ${starts.length}`,
+        reason: "OutOfRange",
+        statement: index,
+      });
+
+/** The offset after the terminator of the statement that ends at `end`, or `end` without one. */
+const terminated = (
+  skipTrivia: (source: string, offset: number) => number,
+  source: string,
+  end: number,
+) => {
+  const next = skipTrivia(source, end);
+  return source[next] === ";" ? next + 1 : end;
+};
+
+/**
+ * `Dialect.carryStatements` over a dialect's {@link StatementEditing} (ADR 0050 Decision 1).
+ * `fillPoint` is the placeholder line of the dialect's migrations.
+ */
+export const statementCarrier =
+  <Statement, ParseError, EncodeError>(
+    editing: StatementEditing<Statement, ParseError, EncodeError>,
+    fillPoint: string,
+  ) =>
+  (up: string, carried: readonly CarriedSource[]): Effect.Effect<string, ParseError | Error> =>
+    Effect.gen(function* () {
+      const lines = up.split("\n");
+      const at = lines.indexOf(fillPoint);
+      if (at < 0) {
+        return yield* Effect.fail(
+          new Error(`Cannot carry statements: the migration has no line "${fillPoint}"`),
+        );
+      }
+      const texts: string[] = [];
+      for (const { source, statements } of carried) {
+        const starts = yield* editing.starts(source);
+        for (const index of statements) {
+          const refused = outOfRange(index, starts);
+          if (refused) {
+            return yield* Effect.fail(refused);
+          }
+          const start = starts[index]!;
+          const { end } = yield* editing.read(source, start);
+          const after = terminated(editing.skipTrivia, source, end);
+          // The last statement of a source may have no terminator; the inserted one needs it.
+          texts.push(source.slice(start, after) + (after === end ? "\n;" : ""));
+        }
+      }
+      return lines.toSpliced(at, 1, ...texts).join("\n");
+    });
+
 /** `Dialect.editStatements` over a dialect's {@link StatementEditing}. */
 export const statementEditor =
   <Statement, ParseError, EncodeError>(
@@ -46,11 +101,9 @@ export const statementEditor =
       for (const { statement: index } of edits) {
         const refuse = (reason: StatementEditError["reason"], message: string) =>
           Effect.fail(new StatementEditError({ message, reason, statement: index }));
-        if (!Number.isInteger(index) || index < 0 || index >= starts.length) {
-          return yield* refuse(
-            "OutOfRange",
-            `There is no statement at index ${index}: the source has ${starts.length}`,
-          );
+        const refused = outOfRange(index, starts);
+        if (refused) {
+          return yield* Effect.fail(refused);
         }
         if (seen.has(index)) {
           return yield* refuse("DuplicateEdit", `Statement ${index + 1} is edited twice`);
@@ -62,11 +115,10 @@ export const statementEditor =
       for (const edit of edits.toSorted((a, b) => b.statement - a.statement)) {
         const start = starts[edit.statement]!;
         const read = yield* editing.read(source, start);
-        let end = read.end;
+        const { end } = read;
         if (edit.action === "skip") {
-          const next = editing.skipTrivia(source, end);
-          end = source[next] === ";" ? next + 1 : end;
-          result = result.slice(0, start) + result.slice(end);
+          result =
+            result.slice(0, start) + result.slice(terminated(editing.skipTrivia, source, end));
           continue;
         }
         const refuse = (reason: StatementEditError["reason"], message: string) =>

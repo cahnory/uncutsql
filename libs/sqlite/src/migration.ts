@@ -23,6 +23,7 @@ import type { SqliteModel, SqliteModelObject } from "./database.ts";
 import {
   expandTable,
   fillLine,
+  fillPoint,
   migratedOf,
   placeViews,
   relaxedTable,
@@ -128,8 +129,9 @@ export interface MigrationWarning {
 
 export interface MigrationPlan {
   /**
-   * Present with a `migrate` answer (ADR 0047): the first `expand` operations run before the fill,
-   * the others after it, and `subjects` are the comment lines of the fill.
+   * Present with a `migrate` answer (ADR 0047) or `DatabaseMigration.carry` (ADR 0050): the first
+   * `expand` operations run before the fill, the others after it, and `subjects` are the comment
+   * lines of the fill.
    */
   readonly fill?: { readonly expand: number; readonly subjects: readonly string[] };
   readonly guardTable?: TableIdentity;
@@ -659,7 +661,7 @@ const lowerMigrationOf = (
         conversions.set(tableKey(table), columns);
       }
     }
-    // With a `migrate` answer, additive changes run before the fill; `operations` follow it.
+    // In the fill layout, additive changes run before the fill; `operations` follow it.
     const migrated = migratedOf(procedures);
     const renames: MigrationOperation[] = [];
     const additive: MigrationOperation[] = [];
@@ -1240,7 +1242,7 @@ const encodeMigrationOf = (
             "-- Expand",
             ...preamble,
             ...written.slice(0, fill.expand),
-            "-- Fill: write the data step here.",
+            fillPoint,
             ...fill.subjects,
             "-- Contract",
             ...written.slice(fill.expand),

@@ -3,9 +3,11 @@
 import { Effect } from "effect";
 
 import type { Codec, EncodeError, Parsed, ParseError } from "@uncutsql/codec";
-import { statementEditor } from "@uncutsql/core";
+import { statementCarrier, statementEditor } from "@uncutsql/core";
+import type { StatementEditing } from "@uncutsql/core";
 
 import { skipSqliteTrivia } from "./operators/trivia.ts";
+import { fillPoint } from "./phases.ts";
 import { retargetStatement } from "./retarget.ts";
 import { statementBodyRule } from "./schema-rule.ts";
 import type { Statement, StatementMembers } from "./schema-rule.ts";
@@ -21,15 +23,15 @@ export interface EditableGrammar {
   readonly statements: object;
 }
 
-/** `editStatements` for the statements of `grammar`. */
-export const sqliteStatementEditor = (grammar: EditableGrammar) => {
+/** How the statements of `grammar` are delimited, read and rewritten. */
+const sqliteStatementEditing = (grammar: EditableGrammar) => {
   const statement = statementBodyRule(grammar.statements as StatementMembers) as unknown as Codec<
     Statement,
     EncodeError
   >;
   const { nameIdentifier } = grammar.lexical.names;
 
-  return statementEditor({
+  const editing: StatementEditing<Statement, ParseError | EncodeError, EncodeError> = {
     dialect: "SQLite",
     encode: statement.encode,
     name: (text) =>
@@ -49,5 +51,14 @@ export const sqliteStatementEditor = (grammar: EditableGrammar) => {
       Effect.map(grammar.schema.decodeWithSourceMap(source), ({ sourceMap }) =>
         sourceMap.map(({ start }) => start),
       ),
-  });
+  };
+  return editing;
 };
+
+/** `editStatements` for the statements of `grammar`. */
+export const sqliteStatementEditor = (grammar: EditableGrammar) =>
+  statementEditor(sqliteStatementEditing(grammar));
+
+/** `carryStatements` for the statements of `grammar`. */
+export const sqliteStatementCarrier = (grammar: EditableGrammar) =>
+  statementCarrier(sqliteStatementEditing(grammar), fillPoint);

@@ -362,6 +362,8 @@ Tests: `tests/data-statement-use.test.ts`.
 
 Without a catalog, an unqualified column belongs to the innermost query level that has sources, and is renamed only when the table is one of them. A statement in which nothing is renamed, and any other code, is refused as `UnsupportedRetarget`; replaying the result is the caller's check.
 
+`dialect.carryStatements` (ADR 0050) is core `statementCarrier` over the same delimitation: the carried text replaces the `-- Fill: write the data step here.` line. D1 removes it from the inherited record, and libSQL does not set it.
+
 ### Static replay: native comparison (ADR 0036, S3-5)
 
 - [x] Rebuilds and drop guards replay through their statements' own effects; no pattern is
@@ -519,9 +521,10 @@ under [Breaking changes](#breaking-changes).
 
 ### Draft layout (ADR 0047)
 
-With at least one `migrate` answer, or for a down (`DatabaseMigration.down`) that re-creates
-something, `MigrationPlan.fill` is set and the body is written in phases (`src/phases.ts`).
-Otherwise nothing below applies.
+With at least one `migrate` answer, for a down (`DatabaseMigration.down`) that re-creates
+something, or with `DatabaseMigration.carry` (ADR 0050), `MigrationPlan.fill` is set and the body
+is written in phases (`src/phases.ts`). Otherwise nothing below applies. `carry` alone adds no
+fill lines under the placeholder.
 
 A down uses the same layout (ADR 0047 Decision 6): what up removed is a new table or an added
 column, relaxed, and a retyped column is migrated back. Its fill lines start with one
