@@ -2,7 +2,7 @@ BEGIN;
 CREATE TABLE departments (id integer NOT NULL PRIMARY KEY, name text NOT NULL);
 INSERT INTO departments (name) SELECT DISTINCT department FROM employees WHERE department IS NOT NULL;
 ALTER TABLE employees ADD COLUMN department_id integer;
-UPDATE employees SET department_id = d.id FROM departments AS d WHERE d.name = employees.department;
+UPDATE employees SET department_id = CAST(d.id AS integer) FROM departments AS d WHERE d.name = employees.department;
 CREATE TABLE employees_new (id integer NOT NULL PRIMARY KEY, name text NOT NULL, department_id integer);
 INSERT INTO employees_new (id, name, department_id) SELECT id, name, department_id FROM employees;
 DROP TABLE employees;

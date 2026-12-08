@@ -383,11 +383,14 @@ Two limits apply to data migrations today:
 
 - **Your writes are only partly checked to fit their columns.** On PostgreSQL and SQLite, `finalize`
   refuses a value that can never fit, such as an over-long PostgreSQL string, and on SQLite a literal
-  the column would store differently, such as `'0012'` in an `INTEGER` column. Values that may not fit
-  are not guarded yet, and a migrated type change has no conversion guard: only the engine's own
-  enforcement applies, and a SQLite table without `STRICT` stores a value of the wrong type without an
-  error. A select or update that writes only `NULL` into a `NOT NULL` column is not refused: it
-  succeeds only if it writes no row, as the cost preview says.
+  the column would store differently, such as `'0012'` in an `INTEGER` column. It also refuses a value
+  that the engine may alter without a trace, such as a SQLite `TEXT` column copied into a `NUMERIC`
+  one or a PostgreSQL `varchar(255)` into a `varchar(50)`: write the conversion with `CAST` to the
+  column's type. `generate` and `rebase` apply the same check, and a dialect that cannot judge such a
+  write refuses it. Other values that may not fit get no guard: only the engine's own enforcement
+  applies, and a SQLite table without `STRICT` can keep a value of the wrong type without an error. A
+  migrated type change has no conversion guard. A select or update that writes only `NULL` into a
+  `NOT NULL` column is not refused: it succeeds only if it writes no row, as the cost preview says.
 - **The carried check is a presence check.** `finalize` proves that the old column is read into a
   surviving column. It does not prove that the values are right or that nothing is lost.
 

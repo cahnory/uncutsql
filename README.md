@@ -36,8 +36,8 @@ npx uncutsql apply app.sqlite
 - **Reversible.** Every migration carries its down script. `uncutsql down` rolls back the last
   one, refusing when that would lose data.
 - **Data migrations.** Write data steps in plain SQL in a draft migration. `uncutsql finalize`
-  refuses values that can never fit their column and prints a cost preview of rewrites, scans and
-  locks. `uncutsql rebase` carries your data steps onto another branch.
+  refuses values that can never fit their column or that the engine may silently alter, and prints a
+  cost preview of rewrites, scans and locks. `uncutsql rebase` carries your data steps onto another branch.
 - **Tamper-evident history.** Migrations are chained by SHA-256 digests. `uncutsql verify`
   catches an edited, missing or reordered file, and `apply` refuses a database whose live
   schema drifted from the recorded one.

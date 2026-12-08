@@ -442,11 +442,11 @@ export const pairFindings = <Ast, Plan, E extends Error, R>(
     const down = pair.down && parseDown(pair.down.sql);
     const checked = checkPairFlows(flows, {
       ...schemas,
+      dialect,
       down: pair.down !== undefined,
       downAnswers: lineEntries(
         down && "sql" in down && down.decisions ? down.decisions : undefined,
       ),
-      typeChange: dialect.typeChange,
       upAnswers: lineEntries(upDecisionsJson(pair.up.sql)),
     });
     const of = (file: StatementFile) => {

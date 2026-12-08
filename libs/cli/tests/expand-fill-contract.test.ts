@@ -169,9 +169,7 @@ test("sqlite: a split column carries its data", withSqliteDriver, () => {
     ({ columns, draft, finalize, rows, run, schema }) => {
       const up = draft(
         "CREATE TABLE users (id INTEGER PRIMARY KEY, first_name TEXT, last_name TEXT);",
-        `UPDATE users SET
-  first_name = substr(full_name, 1, instr(full_name, ' ') - 1),
-  last_name = substr(full_name, instr(full_name, ' ') + 1);`,
+        split.fill,
       );
       assert.match(up, /^-- main\.users\.full_name still holds the old values\.$/m);
       assert.deepEqual(rebuilt(finalize()), ["users"]);
@@ -277,7 +275,8 @@ for (const [mode, options] of [
           "migrations/draft.down.sql",
           down.replace(
             /^-- Contract$/m,
-            "UPDATE people SET age = __uncutsql_old_age;\n-- Contract",
+            // `trim` keeps this apart from the generated conversion, which asks nothing.
+            "UPDATE people SET age = CAST(trim(__uncutsql_old_age) AS TEXT);\n-- Contract",
           ),
         );
         assert.deepEqual(rebuilt(finalize("main.people.age", "main.people.age")), ["people"]);
@@ -314,12 +313,12 @@ UPDATE orders SET total = CAST(__uncutsql_old_total AS INTEGER), label = note;`,
         "migrations/draft.down.sql",
         read("migrations/draft.down.sql").replace(
           /^-- Contract$/m,
-          "UPDATE users SET age = __uncutsql_old_age;\nUPDATE orders SET total = __uncutsql_old_total;\n-- Contract",
+          "UPDATE users SET age = CAST(__uncutsql_old_age AS TEXT);\nUPDATE orders SET total = CAST(__uncutsql_old_total AS TEXT);\n-- Contract",
         ),
       );
       assert.deepEqual(
         rebuilt(
-          finalize("main.users.age", "main.orders.total", "main.users.age", "main.orders.total"),
+          finalize("main.orders.total", "main.users.age", "main.orders.total", "main.users.age"),
         ),
         ["orders", "users"],
       );
@@ -417,8 +416,8 @@ const split = {
     "CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT, first_name TEXT, last_name TEXT);",
   before: "CREATE TABLE users (id INTEGER PRIMARY KEY, full_name TEXT NOT NULL, email TEXT);",
   fill: `UPDATE users SET
-  first_name = substr(full_name, 1, instr(full_name, ' ') - 1),
-  last_name = substr(full_name, instr(full_name, ' ') + 1);`,
+  first_name = CAST(substr(full_name, 1, instr(full_name, ' ') - 1) AS TEXT),
+  last_name = CAST(substr(full_name, instr(full_name, ' ') + 1) AS TEXT);`,
   seed: "INSERT INTO users VALUES (1, 'Ada Lovelace', 'ada@example.com')",
 };
 

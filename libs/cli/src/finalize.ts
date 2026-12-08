@@ -23,7 +23,6 @@ import type {
   StatementFile,
   StatementRecord,
   StatementRisk,
-  TypeChangeSupport,
 } from "@uncutsql/core";
 
 import { ApplicationError, describeChanges, loadRange, replayChain, replayFile } from "./chain.ts";
@@ -352,9 +351,9 @@ export const validateMigrationPair = <Ast, Plan, E extends Error, R>(
     const checked = checkPairFlows(flows, {
       after: target,
       before: parent.database,
+      dialect,
       down: downFile !== undefined,
       downAnswers: downAnswers as unknown as ReturnType<typeof lineEntries>,
-      typeChange: dialect.typeChange,
       upAnswers: lineEntries(decisionLines(pair).up),
     });
     for (const { file, found } of checked) {
@@ -385,22 +384,26 @@ export const checkPairFlows = (
   {
     after,
     before,
+    dialect,
     down,
     downAnswers,
-    typeChange,
     upAnswers,
   }: {
     readonly after: DatabaseSchema;
     readonly before: DatabaseSchema;
+    readonly dialect: Pick<Dialect<unknown, unknown>, "fitGuard" | "name" | "typeChange">;
     readonly down: boolean;
     readonly downAnswers: ReturnType<typeof lineEntries>;
-    readonly typeChange: TypeChangeSupport | undefined;
     readonly upAnswers: ReturnType<typeof lineEntries>;
   },
 ) => {
-  const check = (file: StatementFile, input: Omit<DataChecksInput, "typeChange">) => ({
+  const { name, typeChange } = dialect;
+  const fitGuard =
+    dialect.fitGuard ??
+    (() => ({ _tag: "NoGuardPossible" as const, coercion: `${name} writes no fit guards` }));
+  const check = (file: StatementFile, input: Omit<DataChecksInput, "fitGuard" | "typeChange">) => ({
     file,
-    found: checkDataFlows({ ...input, typeChange }),
+    found: checkDataFlows({ ...input, fitGuard, typeChange }),
   });
   const up = check("up", {
     after,

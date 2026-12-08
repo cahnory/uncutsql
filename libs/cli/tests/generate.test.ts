@@ -458,7 +458,8 @@ for (const name of ["sqlite", "postgresql"]) {
       const filled = up.replace(
         /^-- Contract$/m,
         `INSERT INTO users (id, age)
-SELECT o.id, CAST(u.full_name AS integer) + u.__uncutsql_old_age FROM orders AS o CROSS JOIN users AS u;
+SELECT CAST(o.id AS bigint), CAST(CAST(u.full_name AS integer) + u.__uncutsql_old_age AS integer)
+FROM orders AS o CROSS JOIN users AS u;
 -- Contract`,
       );
       put("migrations/draft.up.sql", filled);

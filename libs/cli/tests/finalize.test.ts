@@ -586,7 +586,7 @@ for (const item of [
     after: "CREATE TABLE t (id integer PRIMARY KEY, first text NOT NULL, last text NOT NULL);",
     before: "CREATE TABLE t (id integer PRIMARY KEY, name text NOT NULL);",
     downFill: "UPDATE public.t SET name = first || ' ' || last;",
-    fill: "UPDATE public.t SET first = split_part(name, ' ', 1), last = split_part(name, ' ', 2);",
+    fill: "UPDATE public.t SET first = CAST(split_part(name, ' ', 1) AS text), last = CAST(split_part(name, ' ', 2) AS text);",
     name: "column split with a primary key",
   },
   {

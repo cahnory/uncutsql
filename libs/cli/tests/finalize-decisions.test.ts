@@ -281,7 +281,9 @@ for (const name of ["sqlite", "postgresql"] as const) {
     using p = project(name, `${base}\n${source}`);
     // The filled column is new, so no overwrite question hides the multiplicity one.
     const fill = (key: string) =>
-      p.draft(`${withC}\n${source}`, [`UPDATE a SET c = s.label FROM s WHERE s.${key} = a.id;`]);
+      p.draft(`${withC}\n${source}`, [
+        `UPDATE a SET c = CAST(s.label AS integer) FROM s WHERE s.${key} = a.id;`,
+      ]);
     fill("a_id");
     assert.match(p.ok("finalize", "--write-decisions").stdout, /1 question\(s\)/);
     assert.match(
@@ -499,6 +501,89 @@ for (const name of ["sqlite", "postgresql"] as const) {
     assert.ok(draft.some((line) => line.includes("type_change_loss")));
     p.ok("finalize");
     assert.deepEqual(sql("000002.up.sql"), draft);
+  });
+}
+
+// ADR 0049 Decision 2: a write the engine may alter without a trace is refused until it is explicit.
+const key = "id integer NOT NULL PRIMARY KEY";
+const refusedFills = (["sqlite", "postgresql"] as const).flatMap((name) => {
+  const copy =
+    name === "sqlite"
+      ? { from: "text", title: "a TEXT to NUMERIC copy", to: "numeric" }
+      : { from: "varchar(255)", title: "a varchar(50) fill from varchar(255)", to: "varchar(50)" };
+  // PostgreSQL has no assignment cast from text to integer; numeric rounds.
+  const v = name === "sqlite" ? "text" : "numeric";
+  const source = `CREATE TABLE s (${key}, v ${v});`;
+  const joined = `CREATE TABLE a (${key});\n${source}`;
+  return [
+    {
+      after: `CREATE TABLE a (${key}, v ${copy.from}, n ${copy.to});`,
+      column: "a.n",
+      explicit: `UPDATE a SET n = CAST(v AS ${copy.to});`,
+      name,
+      parent: `CREATE TABLE a (${key}, v ${copy.from});`,
+      refused: "UPDATE a SET n = v;",
+      title: copy.title,
+    },
+    {
+      after: `CREATE TABLE a (${key}, c integer);\n${source}`,
+      column: "a.c",
+      explicit: "UPDATE a SET c = CAST(s.v AS integer) FROM s WHERE s.id = a.id;",
+      name,
+      parent: joined,
+      refused: "UPDATE a SET c = s.v FROM s WHERE s.id = a.id;",
+      title: "an UPDATE FROM fill",
+    },
+    {
+      after: `${joined}\nCREATE TABLE b (id integer, c integer);`,
+      column: "b.id",
+      explicit:
+        "INSERT INTO b (id, c) SELECT CAST(s.id AS integer), CAST(s.v AS integer) FROM s JOIN a ON a.id = s.id;",
+      name,
+      parent: joined,
+      refused: "INSERT INTO b (id, c) SELECT s.id, s.v FROM s JOIN a ON a.id = s.id;",
+      title: "an INSERT SELECT from a join",
+    },
+  ];
+});
+
+for (const { after, column, explicit, name, parent, refused, title } of refusedFills) {
+  test(`${name}: finalize refuses ${title} until it is explicit`, () => {
+    using p = project(name, parent);
+    p.draft(after, [refused]);
+    const result = p.cmd(undefined, "finalize");
+    assert.equal(result.status, 1);
+    const lines = p.read("draft.up.sql").split("\n");
+    const before = lines.slice(0, lines.indexOf(refused)).filter((line) => line.endsWith(";"));
+    const schema = name === "sqlite" ? "main" : "public";
+    assert.match(
+      result.stderr,
+      new RegExp(
+        `draft\\.up\\.sql: statement ${before.length + 1} writes a value into ${schema}\\.${column.replace(".", "\\.")} that the engine may alter without a trace: [^;]+; .+\\. Write the conversion explicitly`,
+      ),
+    );
+    assert.equal(existsSync(p.path("000002.up.sql")), false);
+
+    p.draft(after, [explicit]);
+    p.ok("finalize", "--write-decisions");
+    p.accept();
+    p.ok("finalize");
+    assert.ok(p.read("000002.up.sql").includes(explicit));
+  });
+}
+
+// The hook answers NoGuardNeeded: the engine fails loudly on a value that does not fit.
+for (const [name, type, options] of [
+  ["sqlite", "blob", " STRICT"],
+  ["postgresql", "uuid", ""],
+] as const) {
+  test(`${name}: a text fill of a ${type} column passes without a guard`, () => {
+    const table = (columns: string) => `CREATE TABLE a (${key}, v text${columns})${options};`;
+    using p = project(name, table(""));
+    p.draft(table(`, w ${type}`), ["UPDATE a SET w = v;"]);
+    const draft = p.read("draft.up.sql").split("\n").slice(1);
+    p.ok("finalize");
+    assert.deepEqual(p.read("000002.up.sql").split("\n").slice(1), draft);
   });
 }
 

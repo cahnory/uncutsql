@@ -151,8 +151,10 @@ failure, which names the file and, for a statement, `path: statement N: message`
 
 **Fit checks** ([ADR 0048](../../docs/adr/0048-data-flow-model.md) Decision 7). Step 5 refuses
 `NeverFits` and `AlteredLiteral` assignments. A `NULL` into `NOT NULL` that fails only on a written
-row is a preview line instead. `MayNotFit` adds no guard yet, so finalize adds no statement to up.
-CLI tests: `tests/finalize-decisions.test.ts`.
+row is a preview line instead. The verdict on an authored `MayNotFit` write comes from the dialect's
+`fitGuard` hook, which `checkPairFlows` passes; for a dialect without one it refuses all
+(`NoGuardPossible`). `NoGuardPossible` refuses as `NoFitGuard`, on rebase too. `Guard` answers are not
+written yet, so finalize adds no statement to up. CLI tests: `tests/finalize-decisions.test.ts`.
 
 **Cost preview** ([ADR 0049](../../docs/adr/0049-fit-guards-and-cost-preview.md) Decision 7).
 `validateMigrationPair` returns core `costPreview` of the up flows of step 5; `previewLines`

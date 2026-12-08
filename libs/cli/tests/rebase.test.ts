@@ -1578,6 +1578,23 @@ test("sqlite: a rename of a column a carried statement names is retargeted", (t)
   verified(f);
 });
 
+// ADR 0049 Decision 2: a retype that leaves a kept fill coercing silently adds a refusal.
+test("postgresql: rebase refuses a kept fill that the engine may now alter", (t) => {
+  const f = project(t, "postgresql");
+  f.generate("migrations", [base]);
+  f.fork();
+  guarded(f, "target", ["CREATE TABLE a (id integer, x numeric);"]);
+  dataMigration(f, [filled], { up: "UPDATE a SET n = x;" });
+  f.writeSchema("CREATE TABLE a (id integer, x numeric, n integer);");
+  assert.equal(f.rebase("--write-decisions").status, 0);
+  assert.match(analyses(f)[0].message, /Added: NoFitGuard n\b/);
+  answerCarried(f, { action: "keep" });
+  f.refusesWith(
+    () => f.rebase("--decisions", "uncutsql.rebase.json"),
+    /statement \d+:? writes a value into public\.a\.n that the engine may alter without a trace/,
+  );
+});
+
 // ADR 0050 encodings e and i (5): the retype of a column that a kept fill reads is asked.
 for (const dialect of ["sqlite", "postgresql"] as const) {
   test(`${dialect}: a retype of a column a kept fill reads is asked`, (t) => {
