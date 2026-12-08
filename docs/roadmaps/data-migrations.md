@@ -333,8 +333,8 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [ ] Fit guards right after authored writes, lossless guards only for plumbing conversions, never-fits refused; guards written before hashing and re-derived on re-finalize ([ADR 0049](../adr/0049-fit-guards-and-cost-preview.md)).
 - [ ] Abort form for guards folded into a generated copy, settled by native probe.
       Folded guard abort form: probe facts recorded (DMG-16-1), choice pending the DMG-16 design.
-- [ ] General implications for the overwrite check; settle D5 (collations) as an ADR 0048 amendment.
-      Implications done in core (DMG-16-4, [notes](../../libs/core/DEVELOPMENT.md#checks-on-the-net-flow)) and D5 settled; PostgreSQL collation probes done ([results](../../libs/postgresql/DEVELOPMENT.md#collations-adr-0048-d5)), SQLite ones remain.
+- [x] General implications for the overwrite check; settle D5 (collations) as an ADR 0048 amendment.
+      Implications done in core (DMG-16-4, [notes](../../libs/core/DEVELOPMENT.md#checks-on-the-net-flow)) and D5 settled; PostgreSQL collation probes done ([results](../../libs/postgresql/DEVELOPMENT.md#collations-adr-0048-d5)); SQLite ones done ([results](../../libs/sqlite/DEVELOPMENT.md#collations-adr-0048-d5)).
 - [ ] Differential tests on both engines with the false-positive cases of ADR 0049 Decision 6.
 - [ ] SQLite value domains: open, awaiting the maintainer's decision on NeverFits for NUMERIC-affinity columns and for the default a rebuild copy leaves out; work in progress kept in stash bc07c328.
 

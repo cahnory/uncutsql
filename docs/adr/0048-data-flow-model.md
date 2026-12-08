@@ -383,7 +383,7 @@ Each is settled, as an amendment here, by the milestone named.
   Reason: invariant 7 (sound over precise) and the roadmap's minimum; lowering trigger bodies is deeper modeling nothing needs yet.
 
 - **D5, collations** (value domains milestone): do conditions need collation-aware domains?
-  **Settled 2026-12-08 (planner, DMG-16): no collation-aware domains.** A comparison whose truth may depend on a collation stays an `OpaqueCondition`, as both lowerings already do: SQLite lowers comparisons only under `BINARY`; PostgreSQL only under `C`, `POSIX` and `default`, which are deterministic, so `=` there is byte equality. `maxLength` counts characters and does not depend on collations. Native probes record the facts in each dialect's DEVELOPMENT.md (DMG-16-5, DMG-16-6). Reason: invariant 7; no check needs a collation-dependent ordering.
+  **Settled 2026-12-08 (planner, DMG-16): no collation-aware domains.** A comparison whose truth may depend on a collation stays an `OpaqueCondition`, as both lowerings already do: SQLite lowers comparisons only under `BINARY`; PostgreSQL only under `C`, `POSIX` and `default`, which are deterministic, so `=` there is byte equality. `maxLength` counts characters and does not depend on collations. Native probes record the facts in each dialect's DEVELOPMENT.md (SQLite DMG-16-8, PostgreSQL DMG-16-6). Reason: invariant 7; no check needs a collation-dependent ordering.
 - **Data statements in schema files** stay checked and without effect ([ADR 0046 Decision 7.4](0046-data-statements-in-migrations.md#decision-7--compact-adopt-and-schema-files)); whether they should mean something is out of scope.
 
 ## Traps

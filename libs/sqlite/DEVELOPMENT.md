@@ -1053,7 +1053,7 @@ structure before it (`src/data-flow.ts`). `sqliteModel` provides it, so libSQL a
 - A literal is stated only in the storage class the column keeps: TEXT takes text, INTEGER integers,
   REAL reals, NUMERIC integers and non-integral reals, `BLOB`, untyped and `ANY` columns anything
   (`STRICT` `BLOB` only blobs).
-- Collations are not modeled: a comparison with a non-`BINARY` column is an `OpaqueCondition`.
+- [Collations are not modeled](#collations-adr-0048-d5): a comparison with a non-`BINARY` column is an `OpaqueCondition`.
 - `update` flows carry the declared `defaults`, lowered as omitted insert values.
 - `UPDATE … FROM` is `Filtered` when the `FROM` is one table and `=` conjuncts equate every column of
   its primary key, a unique constraint or a unique index (not partial, on expressions or under
@@ -1120,6 +1120,22 @@ fit an `INTEGER` column. Same results on `node:sqlite` (SQLite 3.54.1) and libSQ
 - The `CHECK`, the trigger and `STRICT` see the value after the column converted it: `'12'` passes as `12`.
 - A predicate that is `NULL` takes the `ELSE` branch, passes a `CHECK` and does not fire a
   `WHEN NOT …` trigger.
+
+## Collations (ADR 0048 D5)
+
+`tests/conformance/collations.ts`, run by both drivers on `node:sqlite` (SQLite 3.54.1) and libSQL
+(3.45.1). Results are the same on both.
+
+| Probe                                                                | Result                                                          |
+| -------------------------------------------------------------------- | --------------------------------------------------------------- |
+| `'a' = 'A'` under `BINARY`, `NOCASE`, `RTRIM`                        | false, true, false                                              |
+| `'a ' = 'a'` under `BINARY`, `RTRIM`                                 | false, true                                                     |
+| `'é' = 'É'` under `NOCASE` (`BINARY`: false)                         | false: `NOCASE` folds ASCII only                                |
+| Precomposed `é` = decomposed `é`, under `BINARY`, `NOCASE`           | false, false                                                    |
+| Column declared `COLLATE NOCASE`: `WHERE c = 'A'`, explicit `BINARY` | 1 row, 0 rows: the column's collation applies unless overridden |
+| `UNIQUE` index on a `NOCASE` column, `'a'` then `'A'`                | `UNIQUE constraint failed`                                      |
+| `length()` of 3 multibyte characters (9 bytes), any collation        | 3 (`octet_length` 9)                                            |
+| `upper('ß')`, `lower('É')`, `upper('é')`                             | unchanged; `upper('a')` is `'A'`                                |
 
 ## Roadmap
 
