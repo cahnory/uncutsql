@@ -3,6 +3,9 @@
 //   would fail. Packages stay private until their milestone ships (docs/releasing.md).
 // - the MIT license: `"license": "MIT"` and a LICENSE file next to package.json, the only place npm and
 //   vsce take it from. The VS Code extension is private (not on npm) but published to its registries.
+// - no CHANGELOG.md before the first version: changesets writes it when a release pull request versions
+//   the package. Release starts on any push to main that changes a CHANGELOG.md, so a hand-made one
+//   merged with a new package starts a release that would publish 0.0.0 (docs/releasing.md).
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
@@ -26,6 +29,9 @@ const licenseProblems = packages
       ? []
       : [`${p.name}: no LICENSE file (copy the root one)`]),
   ]);
+const changelogProblems = packages
+  .filter((p) => p.version === "0.0.0" && existsSync(join(p.dir, "CHANGELOG.md")))
+  .map((p) => `${p.name}: CHANGELOG.md at version 0.0.0 (remove it: changesets writes it)`);
 
 if (dependencyProblems.length) {
   console.error(
@@ -38,6 +44,11 @@ if (licenseProblems.length) {
     `Published packages without their license:\n${licenseProblems.map((p) => `  ${p}`).join("\n")}`,
   );
 }
-if (dependencyProblems.length || licenseProblems.length) {
+if (changelogProblems.length) {
+  console.error(
+    `Unversioned packages with a changelog, which would start the Release workflow:\n${changelogProblems.map((p) => `  ${p}`).join("\n")}`,
+  );
+}
+if (dependencyProblems.length || licenseProblems.length || changelogProblems.length) {
   process.exit(1);
 }

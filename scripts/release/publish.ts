@@ -5,7 +5,8 @@
 // Everything is checked before anything is published, so a release never stops halfway: for each
 // package, npm must accept this workflow as its trusted publisher, and each registry the extension goes
 // to must accept this workflow too. A package that is not on npm yet, or a missing or expired trusted
-// publisher or token, fails the release up front with what to do.
+// publisher or token, fails the release up front with what to do. So does a package still at 0.0.0:
+// no release pull request versioned it, so this run was not started by one.
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -54,7 +55,10 @@ if (!releases.length && !extensionRegistries.length && !extensionTagMissing) {
 
 const refused = [];
 for (const release of releases) {
-  const problem = await trustedPublishingProblem(release.name);
+  const problem =
+    release.version === "0.0.0"
+      ? "still at 0.0.0: run Prepare release and merge its pull request to version it"
+      : await trustedPublishingProblem(release.name);
   if (problem) {
     refused.push(`  ${release.name}: ${problem}`);
   }
