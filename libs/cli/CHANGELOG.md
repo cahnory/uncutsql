@@ -1,5 +1,13 @@
 # @uncutsql/cli
 
+## 0.10.1
+
+### Patch Changes
+
+- 738509c: When a dialect gives a blank reason for a migration without down SQL, the down file records "No reason given." instead of the command crashing.
+- Updated dependencies [738509c]
+  - @uncutsql/core@0.11.0
+
 ## 0.10.0
 
 ### Minor Changes

@@ -1,5 +1,16 @@
 # @uncutsql/mysql
 
+## 0.7.0
+
+### Minor Changes
+
+- 738509c: **Breaking:** `canonicalDatabaseSchema` returns an `Effect<DatabaseSchema, EncodeError>` instead of throwing for a model it cannot write (an unsupported enum or comment), like the PostgreSQL and DuckDB functions of the same name.
+
+### Patch Changes
+
+- Updated dependencies [738509c]
+  - @uncutsql/core@0.11.0
+
 ## 0.6.3
 
 ### Patch Changes

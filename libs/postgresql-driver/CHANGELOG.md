@@ -1,5 +1,14 @@
 # @uncutsql/postgresql-driver
 
+## 0.7.1
+
+### Patch Changes
+
+- Updated dependencies [738509c]
+- Updated dependencies [738509c]
+  - @uncutsql/core@0.11.0
+  - @uncutsql/postgresql@0.7.1
+
 ## 0.7.0
 
 ### Minor Changes
