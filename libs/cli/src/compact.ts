@@ -19,13 +19,6 @@ export interface CompactionPreview {
   readonly removed: readonly string[];
 }
 
-const io = <A>(operation: () => Promise<A>) =>
-  Effect.tryPromise({
-    catch: (cause) =>
-      new GenerationError({ message: cause instanceof Error ? cause.message : String(cause) }),
-    try: operation,
-  });
-
 export const compactGenerated = (
   executor: MigrationExecutor,
   directory: string,
@@ -78,14 +71,12 @@ export const compactGenerated = (
       const down = unavailableDown("Compacted baseline.");
       const baseline = { checkpoint: tip.sha256, id, sha256: hashMigrationPair(sql, down) };
       yield* Effect.uninterruptible(
-        io(() =>
-          publishMigrationPairsOrReport(directory, {
-            lock: JSON.stringify({ ...lock, baseline }, null, 2) + "\n",
-            mode: "compact",
-            pair: { baseline: true, down, id, up: sql },
-            remove: superseded,
-          }),
-        ),
+        publishMigrationPairsOrReport(directory, {
+          lock: JSON.stringify({ ...lock, baseline }, null, 2) + "\n",
+          mode: "compact",
+          pair: { baseline: true, down, id, up: sql },
+          remove: superseded,
+        }).pipe(Effect.mapError((error) => new GenerationError({ message: error.message }))),
       );
       return true;
     }),

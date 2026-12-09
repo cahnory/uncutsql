@@ -105,13 +105,10 @@ export const decisions = Command.make("decisions", paths, ({ source, target }) =
       comparison.after,
       dialect.typeChange,
     );
-    const document = yield* Effect.tryPromise({
-      catch: (cause) => new InputError({ message: String(cause) }),
-      try: () => {
-        const file = migrationDecisionFile(dialect.typeChange);
-        return decisionDocument(fresh, file.schema, undefined, file.kind);
-      },
-    });
+    const file = migrationDecisionFile(dialect.typeChange);
+    const document = yield* decisionDocument(fresh, file.schema, undefined, file.kind).pipe(
+      Effect.mapError((error) => new InputError({ message: String(error.cause) })),
+    );
     yield* Console.log(JSON.stringify(document, null, 2));
   }),
 ).pipe(

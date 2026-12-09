@@ -34,6 +34,8 @@ const moduleUrl = ({ directory, specifier }: PluginSelection): string =>
 
 const experimentalPlugins = "https://github.com/cahnory/uncutsql#experimental-plugins";
 
+const invalid = (message: string) => Effect.fail(new PluginError({ message }));
+
 // ADR 0040: an experimental plugin loads only when the project accepts it by its declared name.
 // A stable plugin ignores the acceptance, whatever it names.
 const checkExperimental = (
@@ -42,21 +44,21 @@ const checkExperimental = (
   accepted: string | undefined,
 ) => {
   if (adapter.experimental === undefined || adapter.experimental === false) {
-    return;
+    return Effect.void;
   }
   if (adapter.experimental !== true) {
-    throw new Error("Adapter experimental must be a boolean");
+    return invalid("Adapter experimental must be a boolean");
   }
   const { name } = adapter;
   if (typeof name !== "string" || !name.trim()) {
-    throw new Error("Adapter declares experimental without a nonempty name");
+    return invalid("Adapter declares experimental without a nonempty name");
   }
   if (accepted === name) {
-    return;
+    return Effect.void;
   }
   const key = kind === "dialect" ? "experimentalDialect" : "experimentalDriver";
   const quoted = JSON.stringify(name);
-  throw new Error(
+  return invalid(
     [
       `the ${quoted} ${kind} is experimental: its coverage is partial and it can break between releases.`,
       ...(accepted === undefined
@@ -68,37 +70,35 @@ const checkExperimental = (
   );
 };
 
+/** Fails with the bare reason; callers say which plugin it is about. */
 const validateExport = (
   module: unknown,
   kind: keyof typeof exportNames,
   selection: PluginSelection,
-) => {
+): Effect.Effect<unknown, PluginError> => {
   const exportName = exportNames[kind];
   const exported = record(module) ? (module[exportName] ?? module.default) : undefined;
   if (kind === "mapper" || kind === "generator") {
-    if (exported === undefined) {
-      throw new Error(`Module must provide a named ${exportName} export or a default export`);
-    }
-    return exported;
+    return exported === undefined
+      ? invalid(`Module must provide a named ${exportName} export or a default export`)
+      : Effect.succeed(exported);
   }
   if (!record(exported)) {
-    throw new Error(`Module must export ${exportName} or a default adapter`);
+    return invalid(`Module must export ${exportName} or a default adapter`);
   }
   const identity = kind === "dialect" ? "name" : "dialect";
   if (typeof exported[identity] !== "string" || !exported[identity].trim()) {
-    throw new Error(`Adapter requires a nonempty ${identity}`);
+    return invalid(`Adapter requires a nonempty ${identity}`);
   }
   const methods =
     kind === "dialect"
       ? ["parse", "format", "toDatabaseSchema", "lowerMigration", "encodeMigration"]
       : ["apply", "checkpoint"];
-  for (const method of methods) {
-    if (typeof exported[method] !== "function") {
-      throw new Error(`Adapter is missing ${method}()`);
-    }
+  const missing = methods.find((method) => typeof exported[method] !== "function");
+  if (missing !== undefined) {
+    return invalid(`Adapter is missing ${missing}()`);
   }
-  checkExperimental(kind, exported, selection.experimental);
-  return exported;
+  return Effect.as(checkExperimental(kind, exported, selection.experimental), exported);
 };
 
 const loadError = (kind: string, selection: PluginSelection | undefined, cause: unknown) =>
@@ -106,17 +106,22 @@ const loadError = (kind: string, selection: PluginSelection | undefined, cause: 
     message: `Cannot load ${kind}${selection ? ` ${JSON.stringify(selection.specifier)}` : ""}: ${errorMessage(cause)}`,
   });
 
-const load = (selection: PluginSelection | undefined, kind: keyof typeof exportNames) =>
+const importModule = (selection: PluginSelection, kind: string) =>
   Effect.tryPromise({
     catch: (cause) => loadError(kind, selection, cause),
-    try: async () => {
-      if (selection === undefined) {
-        throw new Error(`Select a ${kind} with --${kind} or configuration`);
-      }
-      const module: unknown = await import(moduleUrl(selection));
-      return validateExport(module, kind, selection);
-    },
+    try: async (): Promise<unknown> => import(moduleUrl(selection)),
   });
+
+const load = (selection: PluginSelection | undefined, kind: keyof typeof exportNames) =>
+  selection === undefined
+    ? Effect.fail(loadError(kind, selection, `Select a ${kind} with --${kind} or configuration`))
+    : importModule(selection, kind).pipe(
+        Effect.flatMap((module) =>
+          validateExport(module, kind, selection).pipe(
+            Effect.mapError((cause) => loadError(kind, selection, cause)),
+          ),
+        ),
+      );
 
 // The module boundary erases each plugin's private AST/plan types. Both are
 // produced and consumed by that same validated adapter. Plugins supply their
@@ -154,21 +159,19 @@ export const loadDialectModule = (settings: {
 }): Effect.Effect<LoadedDialectModule, PluginError> =>
   Effect.gen(function* () {
     const { dialect: selection } = settings;
-    const { languageService, module } = yield* Effect.tryPromise({
-      catch: (cause) => loadError("language service", selection, cause),
-      try: async () => {
-        const module: unknown = await import(moduleUrl(selection));
-        const service = record(module) ? module.languageService : undefined;
-        if (service !== undefined && (!record(service) || typeof service.analyze !== "function")) {
-          throw new Error("Module must export languageService with an analyze() function");
-        }
-        return { languageService: service as LanguageService | undefined, module };
-      },
-    });
-    return yield* Effect.try({
-      catch: (cause) => loadError("dialect", selection, cause),
-      try: () => validateExport(module, "dialect", selection) as Dialect<unknown, unknown>,
-    }).pipe(
+    const module = yield* importModule(selection, "language service");
+    const service = record(module) ? module.languageService : undefined;
+    if (service !== undefined && (!record(service) || typeof service.analyze !== "function")) {
+      return yield* loadError(
+        "language service",
+        selection,
+        "Module must export languageService with an analyze() function",
+      );
+    }
+    const languageService = service as LanguageService | undefined;
+    return yield* validateExport(module, "dialect", selection).pipe(
+      Effect.mapError((cause) => loadError("dialect", selection, cause)),
+      Effect.map((dialect) => dialect as Dialect<unknown, unknown>),
       Effect.flatMap((dialect) => checkManagedSchemas(dialect, settings.config.managedSchemas)),
       Effect.match({
         onFailure: (dialectError) => ({ dialectError, languageService }),
@@ -192,35 +195,39 @@ const packageName = (specifier: string) =>
  */
 export const pluginPackage = (
   selection: PluginSelection,
-): Effect.Effect<PluginPackage, PluginError> =>
-  Effect.tryPromise({
-    catch: (cause) =>
-      new PluginError({
-        message: `Cannot resolve ${JSON.stringify(selection.specifier)}: ${errorMessage(cause)}`,
-      }),
-    try: async () => {
-      const { specifier } = selection;
-      const url = moduleUrl(selection);
-      const file = fileURLToPath(url);
-      if (specifier.startsWith("file:") || isAbsolute(specifier) || specifier.startsWith(".")) {
-        return { path: relative(selection.directory, file) };
-      }
-      const name = packageName(specifier);
-      for (let directory = dirname(file); ; directory = dirname(directory)) {
-        const manifest = join(directory, "package.json");
-        const text = await readFile(manifest, "utf8").catch(() => undefined);
-        if (text !== undefined) {
-          const parsed: unknown = JSON.parse(text);
-          if (record(parsed) && parsed.name === name) {
-            if (typeof parsed.version !== "string") {
-              throw new Error(`${manifest} has no version`);
-            }
-            return { manifest, name, version: parsed.version };
+): Effect.Effect<PluginPackage, PluginError> => {
+  const failure = (cause: unknown) =>
+    new PluginError({
+      message: `Cannot resolve ${JSON.stringify(selection.specifier)}: ${errorMessage(cause)}`,
+    });
+  return Effect.gen(function* () {
+    const { specifier } = selection;
+    const file = yield* Effect.try({
+      catch: failure,
+      try: () => fileURLToPath(moduleUrl(selection)),
+    });
+    if (specifier.startsWith("file:") || isAbsolute(specifier) || specifier.startsWith(".")) {
+      return { path: relative(selection.directory, file) };
+    }
+    const name = packageName(specifier);
+    for (let directory = dirname(file); ; directory = dirname(directory)) {
+      const manifest = join(directory, "package.json");
+      const text = yield* Effect.promise(() => readFile(manifest, "utf8").catch(() => undefined));
+      if (text !== undefined) {
+        const parsed: unknown = yield* Effect.try({
+          catch: failure,
+          try: () => JSON.parse(text),
+        });
+        if (record(parsed) && parsed.name === name) {
+          if (typeof parsed.version !== "string") {
+            return yield* failure(`${manifest} has no version`);
           }
-        }
-        if (directory === dirname(directory)) {
-          throw new Error(`no package.json named ${name} above ${file}`);
+          return { manifest, name, version: parsed.version };
         }
       }
-    },
+      if (directory === dirname(directory)) {
+        return yield* failure(`no package.json named ${name} above ${file}`);
+      }
+    }
   });
+};

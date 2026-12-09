@@ -3,7 +3,7 @@
 // here: finalize checks and publishes the returned pair as any draft.
 import { basename } from "node:path";
 
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 
 import { diffStructures, hashMigrationPair, MigrationDecisionError } from "@uncutsql/core";
 import type { DatabaseSchema, Dialect } from "@uncutsql/core";
@@ -43,11 +43,11 @@ export const regenerateDraft = <Ast, Plan, E extends Error, R, E2, R2>(
     if (metadata !== undefined) {
       return yield* fail(metadata);
     }
-    const down = yield* Effect.try({
-      catch: (cause) =>
-        new ApplicationError({ message: `${pair.downPath}: ${(cause as Error).message}` }),
-      try: () => parseDown(pair.down),
-    });
+    const parsedDown = parseDown(pair.down);
+    if (Result.isFailure(parsedDown)) {
+      return yield* fail(`${pair.downPath}: ${parsedDown.failure}`);
+    }
+    const down = parsedDown.success;
     const upJson = upDecisionsJson(pair.up);
     const line = upJson === undefined ? undefined : lineJson(upJson);
     if (upJson !== undefined && (typeof line !== "object" || line === null)) {
@@ -123,7 +123,11 @@ export const regenerateDraft = <Ast, Plan, E extends Error, R, E2, R2>(
       return yield* fail("The dialect returned empty SQL for a nonempty schema diff");
     }
 
-    const reversible = "sql" in parseDown(rendered.down);
+    const renderedDown = parseDown(rendered.down);
+    if (Result.isFailure(renderedDown)) {
+      return yield* fail(`${pair.downPath}: ${renderedDown.failure}`);
+    }
+    const reversible = "sql" in renderedDown.success;
     const { carry, decisions } = yield* settleCarried(
       dialect,
       directory,

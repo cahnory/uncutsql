@@ -22,6 +22,10 @@ export class ApplicationError extends Data.TaggedError("ApplicationError")<{
   readonly message: string;
 }> {}
 
+const invalid = (message: string) => Effect.fail(new ApplicationError({ message }));
+const applicationError = ({ message }: { readonly message: string }) =>
+  new ApplicationError({ message });
+
 export const loadRange = (
   directory: string,
   lock: SchemaLock,
@@ -30,81 +34,76 @@ export const loadRange = (
   /** The last migration to load, unless rolling back; the lock's tip when absent. */
   through = lock.lastMigrationId,
 ) =>
-  Effect.tryPromise({
-    catch: (cause) =>
-      new ApplicationError({ message: cause instanceof Error ? cause.message : String(cause) }),
-    try: async () => {
-      if (checkpoint.id > lock.lastMigrationId) {
-        throw new Error("Database checkpoint is ahead of the migration lock");
+  Effect.gen(function* () {
+    if (checkpoint.id > lock.lastMigrationId) {
+      return yield* invalid("Database checkpoint is ahead of the migration lock");
+    }
+    const files: (MigrationSource & { schemaHash: string })[] = [];
+    const down = mode === "down";
+    const baseline = lock.baseline;
+    if (baseline && checkpoint.id > 0 && checkpoint.id < baseline.id) {
+      return yield* invalid(
+        `Database is at migration ${checkpoint.id}. Use the pre-compaction migrations to reach ${baseline.id} before upgrading.`,
+      );
+    }
+    if (baseline && checkpoint.id === baseline.id) {
+      if (checkpoint.sha256 !== baseline.checkpoint) {
+        return yield* invalid("Database checkpoint differs from the compacted prefix");
       }
-      const files: (MigrationSource & { schemaHash: string })[] = [];
-      const down = mode === "down";
-      const baseline = lock.baseline;
-      if (baseline && checkpoint.id > 0 && checkpoint.id < baseline.id) {
-        throw new Error(
-          `Database is at migration ${checkpoint.id}. Use the pre-compaction migrations to reach ${baseline.id} before upgrading.`,
-        );
+      if (down) {
+        return yield* invalid(`Cannot roll back past compacted baseline ${baseline.id}.`);
       }
-      if (baseline && checkpoint.id === baseline.id) {
-        if (checkpoint.sha256 !== baseline.checkpoint) {
-          throw new Error("Database checkpoint differs from the compacted prefix");
-        }
-        if (down) {
-          throw new Error(`Cannot roll back past compacted baseline ${baseline.id}.`);
-        }
+    }
+    let first = down ? Math.max(1, checkpoint.id) : checkpoint.id + 1;
+    const last = down ? checkpoint.id : through;
+    let parent = checkpoint.sha256;
+    if (baseline && !down && checkpoint.id === 0) {
+      const file = yield* readCompactedBaseline(directory, lock).pipe(
+        Effect.mapError(applicationError),
+      );
+      files.push({
+        baselineCheckpoint: baseline.checkpoint,
+        down: file.down,
+        id: baseline.id,
+        schemaHash: file.schemaHash,
+        sha256: file.sha256,
+        sql: file.sql,
+      });
+      parent = baseline.checkpoint;
+      first = baseline.id + 1;
+    }
+    for (let id = first; id <= last; id++) {
+      const path = join(directory, pairNames(id).up);
+      const {
+        down: migrationDown,
+        parent: recordedParent,
+        schemaHash,
+        sha256,
+        sql,
+      } = yield* readMigrationFile(
+        directory,
+        pairNames(id),
+        id === lock.lastMigrationId ? lock : undefined,
+      ).pipe(Effect.mapError(applicationError));
+      if (down && sha256 !== checkpoint.sha256) {
+        return yield* invalid(`${path}: migration hash does not match the recorded digest`);
       }
-      let first = down ? Math.max(1, checkpoint.id) : checkpoint.id + 1;
-      const last = down ? checkpoint.id : through;
-      let parent = checkpoint.sha256;
-      if (baseline && !down && checkpoint.id === 0) {
-        const file = await readCompactedBaseline(directory, lock);
-        files.push({
-          baselineCheckpoint: baseline.checkpoint,
-          down: file.down,
-          id: baseline.id,
-          schemaHash: file.schemaHash,
-          sha256: file.sha256,
-          sql: file.sql,
-        });
-        parent = baseline.checkpoint;
-        first = baseline.id + 1;
+      if (!down && recordedParent !== (parent ?? "root")) {
+        return yield* invalid(`${path}: parent hash does not match migration ${id - 1}`);
       }
-      for (let id = first; id <= last; id++) {
-        const path = join(directory, pairNames(id).up);
-        const {
-          down: migrationDown,
-          parent: recordedParent,
-          schemaHash,
-          sha256,
-          sql,
-        } = await readMigrationFile(
-          directory,
-          pairNames(id),
-          id === lock.lastMigrationId ? lock : undefined,
-        );
-        if (down && sha256 !== checkpoint.sha256) {
-          throw new Error(`${path}: migration hash does not match the recorded digest`);
-        }
-        if (!down && recordedParent !== (parent ?? "root")) {
-          throw new Error(`${path}: parent hash does not match migration ${id - 1}`);
-        }
-        parent = sha256;
-        files.push({
-          down: migrationDown,
-          id,
-          schemaHash,
-          sha256,
-          sql,
-        });
-      }
-      if (
-        checkpoint.id === lock.lastMigrationId &&
-        checkpoint.sha256 !== lock.lastMigrationSha256
-      ) {
-        throw new Error("Database checkpoint does not match the migration lock");
-      }
-      return files;
-    },
+      parent = sha256;
+      files.push({
+        down: migrationDown,
+        id,
+        schemaHash,
+        sha256,
+        sql,
+      });
+    }
+    if (checkpoint.id === lock.lastMigrationId && checkpoint.sha256 !== lock.lastMigrationSha256) {
+      return yield* invalid("Database checkpoint does not match the migration lock");
+    }
+    return files;
   });
 
 export const describeChanges = (diff: DatabaseDiff) => diff.changes.map(describeChange).join(", ");

@@ -2,7 +2,6 @@ import { Effect } from "effect";
 
 import type { StatementDecision, StatementDecisions } from "@uncutsql/core";
 
-import { promptIO } from "./conversation.ts";
 import type { Conversation } from "./conversation.ts";
 import { selectResolution } from "./generate.ts";
 
@@ -15,14 +14,12 @@ export const promptStatementDecisions = (fresh: StatementDecisions, ui: Conversa
         decisions.push(item);
         continue;
       }
-      const resolution = yield* promptIO(() =>
-        selectResolution(
-          item.question,
-          [{ label: "Accept", value: { action: "accept" as const } }],
-          false,
-          ui,
-          { label: "Cancel to edit the draft", message: "Finalize cancelled." },
-        ),
+      const resolution = yield* selectResolution(
+        item.question,
+        [{ label: "Accept", value: { action: "accept" as const } }],
+        false,
+        ui,
+        { label: "Cancel to edit the draft", message: "Finalize cancelled." },
       );
       decisions.push({ ...item, resolution });
     }

@@ -96,7 +96,7 @@ test("package.json codegen settings retain discovery precedence", async (t) => {
   assert.deepEqual(settings.config, config);
   assert.deepEqual(settings.mappers.app?.plugin, { directory: cwd, specifier: "mapper" });
   assert.equal(settings.generators.output?.output, join(cwd, "out"));
-  assert.deepEqual(await discoverInitConfigs(cwd), [
+  assert.deepEqual(await Effect.runPromise(discoverInitConfigs(cwd)), [
     "package.json",
     "uncutsql.config.json",
     "codegen.json",

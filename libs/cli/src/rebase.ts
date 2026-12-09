@@ -575,6 +575,13 @@ interface CarriedName {
 
 const downName = (up: string) => `${up.slice(0, -"up.sql".length)}down.sql`;
 
+/** Whether the down file at `path` holds SQL rather than an unavailable record. */
+const reversibleDown = (path: string, text: string) =>
+  Result.match(parseDown(text), {
+    onFailure: (reason) => fail(`${path}: ${reason}`),
+    onSuccess: (down) => Effect.succeed("sql" in down),
+  });
+
 /** The chain of a branch as `authoredOf` reads it. */
 interface Original {
   readonly directory: string;
@@ -591,10 +598,10 @@ const originalPair = (dialect: { readonly supportsExternals?: boolean }, branch:
       path: join(branch.directory, item.name),
       sql: item.sql,
     }));
-    const down = parseDown(file.down);
+    const down = Result.getOrUndefined(parseDown(file.down));
     const up = { path: join(branch.directory, file.name), sql: file.sql };
     const pair = {
-      down: "sql" in down ? { path: downName(up.path), sql: file.down } : undefined,
+      down: down && "sql" in down ? { path: downName(up.path), sql: file.down } : undefined,
       up,
     };
     return { chain, down, externals, file, pair, up };
@@ -724,7 +731,7 @@ export const authoredOf = <Ast, Plan, E extends Error, R>(
         ? yield* side(
             "down",
             file.down,
-            recordedStatements("sql" in down ? down.decisions : undefined),
+            recordedStatements(down && "sql" in down ? down.decisions : undefined),
             [],
           )
         : []),
@@ -902,12 +909,13 @@ export const settleCarried = <Ast, Plan, E extends Error, R, E2, R2, E3, R3>(
           return undefined;
         }
         const file = pair[name]!;
-        const down = name === "down" ? parseDown(file.sql) : undefined;
-        const line = down
-          ? "sql" in down
-            ? down.decisions
-            : undefined
-          : upDecisionsJson(file.sql);
+        const down = name === "down" ? Result.getOrUndefined(parseDown(file.sql)) : undefined;
+        const line =
+          name === "down"
+            ? down && "sql" in down
+              ? down.decisions
+              : undefined
+            : upDecisionsJson(file.sql);
         const group = answersMigrate(line, key) ? tableStatements(flows, key.table) : [];
         if (!group.length) {
           return undefined;
@@ -1129,7 +1137,9 @@ const regeneratedPair = <Ast, Plan, E extends Error, R, E2, R2>(
         ...replayFiles(target),
         ...rebased.map(({ file, sql }) => ({ path: join(directory, file.name), sql })),
       ],
-      down: "sql" in parseDown(down) ? { path: join(directory, names.down), sql: down } : undefined,
+      down: (yield* reversibleDown(join(directory, names.down), down))
+        ? { path: join(directory, names.down), sql: down }
+        : undefined,
       up: { path: join(directory, names.up), sql: up },
     } satisfies Rebased;
   });
@@ -1168,7 +1178,7 @@ const settleKept = <Ast, Plan, E extends Error, R, E2, R2>(
     Effect.gen(function* () {
       const { edits, file, sql } = replayed.rebased[index]!;
       const path = join(directory, file.name);
-      const reversible = !edits.length && "sql" in parseDown(file.down);
+      const reversible = !edits.length && (yield* reversibleDown(downName(path), file.down));
       const settled = yield* settleCarried(
         dialect,
         directory,
@@ -1276,7 +1286,7 @@ const checkKept = <Ast, Plan, E extends Error, R>(
       const up = { path, sql: migration.sql };
       const sql = migration.down?.sql ?? migration.file.down;
       const down =
-        !migration.edits.length && "sql" in parseDown(sql)
+        !migration.edits.length && (yield* reversibleDown(downName(path), sql))
           ? { path: downName(path), sql }
           : undefined;
       const chain = [
@@ -1562,12 +1572,6 @@ const withChains = <Ast, Plan, E extends Error, R, A, E2, R2>(
     );
   });
 
-const decodeDecisions = (value: unknown) =>
-  Effect.try({
-    catch: (cause) => new ApplicationError({ message: message(cause) }),
-    try: () => decodeRebaseDecisions(value),
-  });
-
 /**
  * The rebase decision document of the current failures, every one pending, or, with the parsed
  * content of an existing file, with the answers of the ids that still fail (ADR 0037 Decision 4).
@@ -1582,7 +1586,7 @@ export const prepareRebaseDecisions = <Ast, Plan, E extends Error, R>(
   previous?: unknown,
 ) =>
   Effect.gen(function* () {
-    const answered = previous === undefined ? undefined : yield* decodeDecisions(previous);
+    const answered = previous === undefined ? undefined : yield* decodeRebaseDecisions(previous);
     return yield* withChains(
       dialect,
       ast,
@@ -1766,7 +1770,7 @@ export const rebaseGenerated = <
   Effect.gen(function* () {
     const reviewed =
       answers && "path" in answers
-        ? yield* decodeDecisions(answers.decisions).pipe(
+        ? yield* decodeRebaseDecisions(answers.decisions).pipe(
             Effect.mapError(
               (error) => new ApplicationError({ message: `${answers.path}: ${error.message}` }),
             ),
@@ -1959,7 +1963,10 @@ export const rebaseGenerated = <
               }
               let { down, up } = rendered;
               // An unavailable down record has no place for statements.
-              const reversible = "sql" in parseDown(down);
+              const reversible = yield* reversibleDown(
+                join(directory, pairNames(target.lock.lastMigrationId + files!.length + 1).down),
+                down,
+              );
               if (carrying) {
                 up = yield* carryInto(dialect, up, carry.up);
                 if (reversible) {
@@ -2101,15 +2108,17 @@ export const rebaseGenerated = <
           const names = new Set(result.map(({ name }) => name));
           // Complete publication before releasing the writer locks on interruption.
           yield* Effect.uninterruptible(
-            io(directory, () =>
-              publishMigrationPairsOrReport(directory, {
-                lock: lock ? `${JSON.stringify(lock, null, 2)}\n` : target.lockSource,
-                mode: "rebase",
-                pairs: result
-                  .filter(differs)
-                  .map(({ baseline, down, id, sql }) => ({ baseline, down, id, up: sql })),
-                remove: branch.files.filter((file) => !names.has(file.name)),
-              }),
+            publishMigrationPairsOrReport(directory, {
+              lock: lock ? `${JSON.stringify(lock, null, 2)}\n` : target.lockSource,
+              mode: "rebase",
+              pairs: result
+                .filter(differs)
+                .map(({ baseline, down, id, sql }) => ({ baseline, down, id, up: sql })),
+              remove: branch.files.filter((file) => !names.has(file.name)),
+            }).pipe(
+              Effect.mapError(
+                (error) => new ApplicationError({ message: `${directory}: ${error.message}` }),
+              ),
             ),
           );
           // The migrations that come from a branch migration, as opposed to the generated one.

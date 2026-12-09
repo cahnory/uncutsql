@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { Ajv } from "ajv";
-import { Effect } from "effect";
+import { Effect, Exit } from "effect";
 
 import { prepareMigrationDecisions, resolveMigrationDecisions } from "@uncutsql/core";
 import type { DatabaseSchema } from "@uncutsql/core";
@@ -353,9 +353,9 @@ test("rebase decisions schema agrees with the decoder", () => {
     const value = document(code, resolution);
     assert.equal(validate(value), valid, JSON.stringify(resolution));
     if (valid) {
-      assert.doesNotThrow(() => decodeRebaseDecisions(value));
+      assert.ok(Exit.isSuccess(Effect.runSyncExit(decodeRebaseDecisions(value))));
     } else {
-      assert.throws(() => decodeRebaseDecisions(value));
+      assert.ok(Exit.isFailure(Effect.runSyncExit(decodeRebaseDecisions(value))));
     }
   }
   assert.equal(validate(document("DuplicateTable", { action: "retarget", target: "y" })), false);
@@ -380,9 +380,9 @@ test("rebase decisions schema agrees with the decoder", () => {
       const value = { decisions: [{ ...concurrent, resolution }], onto: "def", version: 1 };
       assert.equal(validate(value), valid, JSON.stringify(value));
       if (valid) {
-        assert.doesNotThrow(() => decodeRebaseDecisions(value));
+        assert.ok(Exit.isSuccess(Effect.runSyncExit(decodeRebaseDecisions(value))));
       } else {
-        assert.throws(() => decodeRebaseDecisions(value));
+        assert.ok(Exit.isFailure(Effect.runSyncExit(decodeRebaseDecisions(value))));
       }
     }
   }
@@ -407,9 +407,9 @@ test("rebase decisions schema agrees with the decoder", () => {
     const value = { decisions: [analysis], onto: "def", version: 1 };
     assert.equal(validate(value), valid, JSON.stringify(value));
     if (valid) {
-      assert.doesNotThrow(() => decodeRebaseDecisions(value));
+      assert.ok(Exit.isSuccess(Effect.runSyncExit(decodeRebaseDecisions(value))));
     } else {
-      assert.throws(() => decodeRebaseDecisions(value));
+      assert.ok(Exit.isFailure(Effect.runSyncExit(decodeRebaseDecisions(value))));
     }
   }
   const kept = {
@@ -433,7 +433,11 @@ test("rebase decisions schema agrees with the decoder", () => {
   );
   assert.deepEqual(keptResolution(kept, pending), { action: "pending" });
   assert.equal(validate(document("DuplicateTable", { action: "keep" })), false);
-  assert.throws(() => decodeRebaseDecisions(document("DuplicateTable", { action: "keep" })));
+  assert.ok(
+    Exit.isFailure(
+      Effect.runSyncExit(decodeRebaseDecisions(document("DuplicateTable", { action: "keep" }))),
+    ),
+  );
 
   const parse = { code: "ParseError", id: "abc/parse", message: "m", migration: from };
   const final = { code: "FinalCheck", id: "final", message: "m" };
@@ -451,9 +455,9 @@ test("rebase decisions schema agrees with the decoder", () => {
     const value = { decisions: [{ ...decision, resolution }], onto: "def", version: 1 };
     assert.equal(validate(value), valid, JSON.stringify(value));
     if (valid) {
-      assert.doesNotThrow(() => decodeRebaseDecisions(value));
+      assert.ok(Exit.isSuccess(Effect.runSyncExit(decodeRebaseDecisions(value))));
     } else {
-      assert.throws(() => decodeRebaseDecisions(value));
+      assert.ok(Exit.isFailure(Effect.runSyncExit(decodeRebaseDecisions(value))));
     }
   }
 });

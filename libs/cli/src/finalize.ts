@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 
 import {
   checkDataFlows,
@@ -143,13 +143,7 @@ export const reparentDraft = <Ast, Plan, E extends Error, R, E2 = never, R2 = ne
     if (position === 0 && parentHash !== "root") {
       return yield* unknown();
     }
-    const down = (() => {
-      try {
-        return parseDown(pair.down);
-      } catch {
-        return undefined;
-      }
-    })();
+    const down = Result.getOrUndefined(parseDown(pair.down));
     const draft: ReplayFile[] = [
       { path: pair.upPath, sql: pair.up },
       ...(down !== undefined && "sql" in down ? [{ path: pair.downPath, sql: pair.down }] : []),
@@ -300,14 +294,11 @@ export const validateMigrationPair = <Ast, Plan, E extends Error, R>(
           : new ApplicationError({ message: `${pair.upPath}: ${error.message}` }),
       ),
     );
-    let down;
-    try {
-      down = parseDown(pair.down);
-    } catch (cause) {
-      return yield* fail(
-        `${pair.downPath}: ${cause instanceof Error ? cause.message : String(cause)}`,
-      );
+    const parsedDown = parseDown(pair.down);
+    if (Result.isFailure(parsedDown)) {
+      return yield* fail(`${pair.downPath}: ${parsedDown.failure}`);
     }
+    const down = parsedDown.success;
     const downFile = "sql" in down ? { path: pair.downPath, sql: pair.down } : undefined;
     let downAnswers: readonly DownDecision[] = [];
     if ("sql" in down && down.decisions) {
@@ -460,9 +451,9 @@ export const checkPairFlows = (
 
 /** The JSON of each file's decisions line. */
 const decisionLines = (pair: MigrationPairText) => {
-  const down = parseDown(pair.down);
+  const down = Result.getOrUndefined(parseDown(pair.down));
   return {
-    down: "sql" in down ? down.decisions : undefined,
+    down: down && "sql" in down ? down.decisions : undefined,
     up: upDecisionsJson(pair.up),
   };
 };
@@ -503,15 +494,11 @@ export const validatePairWithQuestions = <Ast, Plan, E extends Error, R>(
             risks: risks[file],
             uses: found.filter((item) => item.path === path).map((item) => item.use),
           };
-    // Throws on a risk at a statement that is not a data statement.
-    const questions = yield* Effect.try({
-      catch: (cause) => new ApplicationError({ message: (cause as Error).message }),
-      try: () =>
-        prepareStatementDecisions([
-          { ...asked("up", pair.upPath), file: "up" },
-          { ...asked("down", pair.downPath), file: "down" },
-        ]),
-    });
+    // Fails on a risk at a statement that is not a data statement.
+    const questions = yield* prepareStatementDecisions([
+      { ...asked("up", pair.upPath), file: "up" },
+      { ...asked("down", pair.downPath), file: "down" },
+    ]).pipe(Effect.mapError(({ message }) => new ApplicationError({ message })));
     return { found, preview, questions, target };
   });
 

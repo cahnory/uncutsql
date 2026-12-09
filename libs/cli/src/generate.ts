@@ -23,6 +23,7 @@ import type {
 } from "@uncutsql/core";
 
 import { authoredPairStatements, collectFlows, collectPairFlows } from "./data-tables.ts";
+import { hasCode, tryFileSystem } from "./file-system.ts";
 import { parentChain, validatePairWithQuestions } from "./finalize.ts";
 import type { MigrationPairText } from "./finalize.ts";
 import {
@@ -54,49 +55,37 @@ export { writeNew } from "./publication.ts";
 
 const lockName = "uncutsql.lock.json";
 const writerName = ".uncutsql-generation.lock";
-const message = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
-const hasCode = (cause: unknown, code: string) =>
-  cause !== null && typeof cause === "object" && "code" in cause && cause.code === code;
-const io = <A>(label: string, operation: () => Promise<A>) =>
-  Effect.tryPromise({
-    catch: (cause) => new GenerationError({ message: `${label}: ${message(cause)}` }),
-    try: operation,
-  });
-const readOptional = async (path: string) => {
-  try {
-    return await readFile(path, "utf8");
-  } catch (cause) {
-    if (hasCode(cause, "ENOENT")) {
-      return undefined;
-    }
-    throw cause;
-  }
-};
+const labelled = (label: string) =>
+  Effect.mapError(
+    (error: { readonly message: string }) =>
+      new GenerationError({ message: `${label}: ${error.message}` }),
+  );
+const readOptional = (path: string) =>
+  tryFileSystem(() => readFile(path, "utf8")).pipe(
+    Effect.catchIf(hasCode("ENOENT"), () => Effect.succeed(undefined)),
+    labelled(path),
+  );
 
 export const readMigrationLock = (directory: string, dialect?: string) => {
   const path = join(directory, lockName);
-  return io(path, async () => {
-    try {
-      return await readFile(path, "utf8");
-    } catch (cause) {
-      if (hasCode(cause, "ENOENT")) {
-        await listMigrationPairs(directory);
-      }
-      throw cause;
-    }
-  }).pipe(Effect.flatMap((source) => decodeLock(source, dialect)));
+  return tryFileSystem(() => readFile(path, "utf8")).pipe(
+    Effect.catchIf(hasCode("ENOENT"), (error) =>
+      listMigrationPairs(directory).pipe(Effect.andThen(Effect.fail(error))),
+    ),
+    labelled(path),
+    Effect.flatMap((source) => decodeLock(source, dialect)),
+  );
 };
 
 export const checkMigrationFiles = (directory: string, lock?: SchemaLock) =>
-  io(directory, async () => {
-    try {
-      await listMigrationPairs(directory, lock);
-    } catch (cause) {
-      if (lock || !hasCode(cause, "ENOENT")) {
-        throw cause;
-      }
-    }
-  });
+  listMigrationPairs(directory, lock).pipe(
+    Effect.asVoid,
+    Effect.catchIf(
+      (error) => !lock && hasCode("ENOENT")(error),
+      () => Effect.void,
+    ),
+    labelled(directory),
+  );
 
 /** The dialect fields that the baseline needs; `emptyDatabaseSchema` is optional. */
 interface BaselineDialect {
@@ -107,8 +96,8 @@ interface BaselineDialect {
 export const readBaseline = (directory: string, dialect: BaselineDialect) =>
   Effect.gen(function* () {
     const path = join(directory, lockName);
-    yield* io(directory, () => checkPublicationStage(directory, { writerLockHeld: false }));
-    const source = yield* io(path, () => readOptional(path));
+    yield* checkPublicationStage(directory, { writerLockHeld: false }).pipe(labelled(directory));
+    const source = yield* readOptional(path);
     if (source === undefined) {
       yield* checkMigrationFiles(directory);
       const database =
@@ -129,12 +118,14 @@ export const readBaseline = (directory: string, dialect: BaselineDialect) =>
     );
     yield* checkMigrationFiles(directory, lock);
     if (lock.baseline) {
-      yield* io(directory, () => readCompactedBaseline(directory, lock));
+      yield* readCompactedBaseline(directory, lock).pipe(labelled(directory));
       if (lock.baseline.id === lock.lastMigrationId) {
         return lock;
       }
     }
-    yield* io(directory, () => readMigrationFile(directory, pairNames(lock.lastMigrationId), lock));
+    yield* readMigrationFile(directory, pairNames(lock.lastMigrationId), lock).pipe(
+      labelled(directory),
+    );
     return lock;
   });
 
@@ -192,11 +183,16 @@ const authoredStatements = <Ast, Plan, E extends Error, R>(
 ) =>
   Effect.gen(function* () {
     const chain = yield* parentChain(directory, parent);
+    const down = yield* Effect.fromResult(parseDown(pair.down)).pipe(
+      Effect.mapError(
+        (message) => new GenerationError({ message: `${pair.downPath}: ${message}` }),
+      ),
+    );
     const flows = yield* collectPairFlows(
       dialect,
       chain,
       {
-        down: "sql" in parseDown(pair.down) ? { path: pair.downPath, sql: pair.down } : undefined,
+        down: "sql" in down ? { path: pair.downPath, sql: pair.down } : undefined,
         up: { path: pair.upPath, sql: pair.up },
       },
       // As validation replays it: the externals of the generated schema.
@@ -271,7 +267,7 @@ export const generateMigration = <Ast, Plan, E extends Error, R, E2 = never, R2 
         const baseline = yield* readBaseline(directory, dialect);
         for (const name of [draftNames.up, draftNames.down]) {
           const path = join(directory, name);
-          if ((yield* io(path, () => readOptional(path))) !== undefined) {
+          if ((yield* readOptional(path)) !== undefined) {
             return yield* Effect.fail(
               new GenerationError({
                 message: `A draft exists (${path}): finalize or discard the draft first.`,
@@ -386,15 +382,14 @@ export const generateMigration = <Ast, Plan, E extends Error, R, E2 = never, R2 
             );
           }
           const draftUp = recordReplayedTarget(rendered.up, target);
-          yield* io(directory, async () => {
-            await writeNew(upPath, draftUp);
-            try {
-              await writeNew(downPath, rendered.down);
-            } catch (cause) {
-              await remove(upPath);
-              throw cause;
-            }
-          });
+          yield* writeNew(upPath, draftUp).pipe(
+            Effect.andThen(
+              writeNew(downPath, rendered.down).pipe(
+                Effect.catch((error) => remove(upPath).pipe(Effect.andThen(Effect.fail(error)))),
+              ),
+            ),
+            labelled(directory),
+          );
           return { draftPaths: [upPath, downPath], migrated } satisfies GenerationResult;
         }
         if (externals.length && !(confirmExternals && (yield* confirmExternals(externals)))) {
@@ -418,13 +413,11 @@ export const generateMigration = <Ast, Plan, E extends Error, R, E2 = never, R2 
         };
         // Complete publication/cleanup before releasing the writer lock on interruption.
         yield* Effect.uninterruptible(
-          io(directory, () =>
-            publishMigrationPairs(directory, {
-              lock: JSON.stringify(lock, null, 2) + "\n",
-              mode: "generate",
-              pair: { down: rendered.down, id, up: rendered.up },
-            }),
-          ),
+          publishMigrationPairs(directory, {
+            lock: JSON.stringify(lock, null, 2) + "\n",
+            mode: "generate",
+            pair: { down: rendered.down, id, up: rendered.up },
+          }).pipe(labelled(directory)),
         );
         return {
           lockPath: join(directory, lockName),
@@ -443,34 +436,35 @@ export const withMigrationDirectoryLock = <A, E, R>(
 ) => {
   const writerPath = join(directory, writerName);
   return Effect.acquireUseRelease(
-    io(writerPath, async () => {
+    Effect.gen(function* () {
       if (create) {
-        await mkdir(directory, { recursive: true });
+        yield* tryFileSystem(() => mkdir(directory, { recursive: true }));
       }
-      try {
-        return await open(writerPath, "wx");
-      } catch (cause) {
-        if (hasCode(cause, "EEXIST")) {
-          await checkPublicationStage(directory, { writerLockHeld: false });
-          throw new Error(
-            "Another command is reading or generating migrations, or was interrupted. Inspect the output and remove this writer lock only when no command is using the directory.",
-          );
-        }
-        throw cause;
-      }
-    }),
+      return yield* tryFileSystem(() => open(writerPath, "wx")).pipe(
+        Effect.catchIf(hasCode("EEXIST"), () =>
+          checkPublicationStage(directory, { writerLockHeld: false }).pipe(
+            Effect.andThen(
+              Effect.fail(
+                new GenerationError({
+                  message:
+                    "Another command is reading or generating migrations, or was interrupted. Inspect the output and remove this writer lock only when no command is using the directory.",
+                }),
+              ),
+            ),
+          ),
+        ),
+      );
+    }).pipe(labelled(writerPath)),
     () =>
-      io(directory, () => checkPublicationStage(directory, { writerLockHeld: true })).pipe(
+      checkPublicationStage(directory, { writerLockHeld: true }).pipe(
+        labelled(directory),
         Effect.andThen(use),
       ),
     (handle) =>
-      io(writerPath, async () => {
-        try {
-          await handle.close();
-        } finally {
-          await remove(writerPath);
-        }
-      }),
+      tryFileSystem(() => handle.close()).pipe(
+        Effect.onExit(() => remove(writerPath)),
+        labelled(writerPath),
+      ),
   );
 };
 

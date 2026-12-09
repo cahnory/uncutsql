@@ -44,12 +44,10 @@ export const downSkipReason = (path: string, source: string): string | undefined
   if (!source.trim()) {
     return undefined;
   }
-  try {
-    const down = parseDown(source);
-    return "reason" in down ? `the down is unavailable: ${down.reason}` : undefined;
-  } catch (cause) {
-    return cause instanceof Error ? cause.message : String(cause);
-  }
+  return Result.match(parseDown(source), {
+    onFailure: (reason) => reason,
+    onSuccess: (down) => ("reason" in down ? `the down is unavailable: ${down.reason}` : undefined),
+  });
 };
 
 /**
