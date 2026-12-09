@@ -122,17 +122,12 @@ const list = (items: readonly string[]) => items.map((item) => `\`${item}\``).jo
 
 /**
  * The finalize questions of one file (ADR 0046 Decision 4). Every data statement gets a key; only
- * the risky ones become questions, in file order.
+ * the risky ones become questions, in file order. A risk naming none of `uses` is ignored here;
+ * `prepareStatementDecisions` refuses it.
  */
 export function statementQuestions(input: StatementQuestionInput): StatementDecision[] {
   const { file, harmlessWrites = [], risks = [], uses } = input;
   const keys = dataStatementKeys(uses);
-  const unmatched = risks.find((risk) => !uses.some((use) => use.statement === risk.statement));
-  if (unmatched) {
-    throw new Error(
-      `A risk names statement ${unmatched.statement + 1} of draft.${file}.sql, which is not one of its data statements`,
-    );
-  }
   const result: StatementDecision[] = [];
   uses.forEach((use, index) => {
     const where =
@@ -173,14 +168,29 @@ export function statementQuestions(input: StatementQuestionInput): StatementDeci
 const compareDecisions = (a: StatementDecision, b: StatementDecision) =>
   a.file === b.file ? (a.key < b.key ? -1 : a.key > b.key ? 1 : 0) : a.file < b.file ? -1 : 1;
 
-/** The finalize document for the given files: pending questions sorted by file then key. */
+/**
+ * The finalize document for the given files: pending questions sorted by file then key. Fails when
+ * a risk names a statement that is not one of its file's data statements, a caller bug.
+ */
 export function prepareStatementDecisions(
   files: readonly StatementQuestionInput[],
-): StatementDecisions {
-  return {
+): Effect.Effect<StatementDecisions, StatementDecisionError> {
+  const pending: StatementDecisions = {
     decisions: files.flatMap(statementQuestions).sort(compareDecisions),
     version: 1,
   };
+  for (const { file, risks = [], uses } of files) {
+    const unmatched = risks.find((risk) => !uses.some((use) => use.statement === risk.statement));
+    if (unmatched) {
+      return Effect.fail(
+        new StatementDecisionError({
+          message: `A risk names statement ${unmatched.statement + 1} of draft.${file}.sql, which is not one of its data statements`,
+          pending,
+        }),
+      );
+    }
+  }
+  return Effect.succeed(pending);
 }
 
 const isAccept = (value: unknown): value is StatementResolution =>

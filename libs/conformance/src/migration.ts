@@ -213,7 +213,7 @@ export const registerMigrationConformance = <Ast, Plan, E extends Error>(
 ): void => {
   const { executor, targets } = subject;
   if (targets.skip === "") {
-    throw new Error(`${name}: NativeTargets.skip is an empty string; give the skip reason`);
+    assert.fail(`${name}: NativeTargets.skip is an empty string; give the skip reason`);
   }
   register(`${name}: the executor's dialect is the dialect's name`, { skip: false }, async () => {
     assert.equal(executor.dialect, subject.dialect.name);

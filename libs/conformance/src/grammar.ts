@@ -6,6 +6,7 @@ import { Effect, Result } from "effect";
 import { coverage, rulesOf } from "./rules.ts";
 import type { Enumeration, RuleCorpus } from "./rules.ts";
 
+// oxlint-disable-next-line workspace/no-throw -- test support: a node:test case fails only by throwing, so the effect's error fails the calling test
 const run = <A, E>(effect: Effect.Effect<A, E>): A => Effect.runSync(effect);
 const accepts = <A, E>(effect: Effect.Effect<A, E>): boolean =>
   Result.isSuccess(Effect.runSync(Effect.result(effect)));

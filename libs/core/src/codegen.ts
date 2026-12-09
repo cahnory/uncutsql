@@ -1,5 +1,5 @@
 import { Data } from "effect";
-import type { Effect } from "effect";
+import type { Effect, Result } from "effect";
 
 import type { SemanticDiagnostic, SemanticSubject } from "./semantic.ts";
 
@@ -87,7 +87,7 @@ export interface MapperPlugin<
   readonly describe?: (
     schema: Output,
     subject: SemanticSubject,
-  ) => MapperSubjectDescription | undefined;
+  ) => Result.Result<MapperSubjectDescription | undefined, E>;
   readonly descriptor: MapperDescriptor;
 }
 

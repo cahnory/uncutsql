@@ -6,7 +6,12 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { renderValueTypes, typeScriptApplicationContract } from "@uncutsql/typescript";
+import { Result } from "effect";
+
+import {
+  renderValueTypes as renderValueTypesResult,
+  typeScriptApplicationContract,
+} from "@uncutsql/typescript";
 import type {
   TypeScriptApplicationSchema,
   TypeScriptNamedType,
@@ -14,6 +19,10 @@ import type {
 } from "@uncutsql/typescript";
 
 import { printNode } from "../src/print.ts";
+
+/** Throws the failure, so `assert.throws` sees it. */
+const renderValueTypes = (...args: Parameters<typeof renderValueTypesResult>) =>
+  Result.getOrThrow(renderValueTypesResult(...args));
 
 const print = ({ imports, namedTypes, values }: ReturnType<typeof renderValueTypes>) => ({
   imports: imports.map(printNode),

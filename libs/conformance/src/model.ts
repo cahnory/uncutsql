@@ -22,6 +22,7 @@ export interface DialectUnderTest<Ast, Plan = unknown> {
   readonly schemas: readonly SchemaFixture[];
 }
 
+// oxlint-disable-next-line workspace/no-throw -- test support: a node:test case fails only by throwing, so the effect's error fails the calling test
 const run = <A>(effect: Effect.Effect<A, Error>): A => Effect.runSync(effect);
 
 /** `parse → format → parse` gives an equal AST, and formatting the reparsed AST is stable. */

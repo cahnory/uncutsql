@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 import { z } from "zod";
 
 import { decodeGeneratorPlugin } from "@uncutsql/core";
@@ -280,7 +280,7 @@ test("generation errors carry their code and qualified subjects", () => {
 
   // Input decoding already refuses non-finite numbers, so reach the renderer directly.
   assert.throws(
-    () => renderZodModule(schemaOf([["n", literal(Number.POSITIVE_INFINITY)]])),
+    () => Result.getOrThrow(renderZodModule(schemaOf([["n", literal(Number.POSITIVE_INFINITY)]]))),
     (error: CodegenError) => {
       assert.equal(error.code, "zod-invalid-literal");
       assert.equal(error.message, "Expected a finite numeric literal.");

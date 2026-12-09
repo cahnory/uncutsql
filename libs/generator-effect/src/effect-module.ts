@@ -1,6 +1,7 @@
+import { Result } from "effect";
 import ts from "typescript";
 
-import type { CodegenDiagnostic } from "@uncutsql/core";
+import type { CodegenDiagnostic, CodegenError } from "@uncutsql/core";
 import {
   addJsDocComment,
   computedEntry,
@@ -113,142 +114,157 @@ const primitives = {
   string: "String",
 } as const;
 
-export function renderEffectModule(schema: TypeScriptApplicationSchema): string {
-  let usesBrand = false;
-  const field = (
-    column: TypeScriptColumn,
-    operation: Operation,
-    render: (
-      value: TypeScriptColumn["select"],
-      subjects: CodegenDiagnostic["subjects"],
-    ) => ts.Expression,
-  ): ts.Expression => {
-    const subjects = [{ identity: column.identity, kind: "column" }] as const;
-    if (operation === "select") {
-      return render(column.select, subjects);
-    }
-    const write = column[operation];
-    if (!write.allowed) {
-      return call(member("Schema", "optionalKey"), [member("Schema", "Never")]);
-    }
-    const value = render(write.value, subjects);
-    return write.omission === "allowed" ? call(member("Schema", "optionalKey"), [value]) : value;
-  };
-  const { declarations, tables } = walkMappedModule({
-    /** `export const Alias = ...;` and `export type Alias = typeof Alias.Type;` */
-    declareNamed: (alias, expression) => [
-      constStatement(alias, expression, exported),
-      factory.createTypeAliasDeclaration(
-        exported,
-        alias,
-        undefined,
-        factory.createTypeQueryNode(qualified(alias, "Type")),
-      ),
-    ],
-    prefix: "effect",
-    renderTable: ({ alias, columns, table }, render) => {
-      const fields = columns.map((column) =>
-        addJsDocComment(
-          computedEntry(
-            column.propertyName,
-            call(id("sqlField"), [
-              field(column, "select", render),
-              field(column, "insert", render),
-              field(column, "update", render),
-            ]),
-          ),
-          column.comment,
+type Rendered = Result.Result<ts.Expression, CodegenError>;
+
+export const renderEffectModule = (
+  schema: TypeScriptApplicationSchema,
+): Result.Result<string, CodegenError> =>
+  Result.gen(function* () {
+    let usesBrand = false;
+    const field = (
+      column: TypeScriptColumn,
+      operation: Operation,
+      render: (
+        value: TypeScriptColumn["select"],
+        subjects: CodegenDiagnostic["subjects"],
+      ) => Rendered,
+    ): Rendered => {
+      const subjects = [{ identity: column.identity, kind: "column" }] as const;
+      if (operation === "select") {
+        return render(column.select, subjects);
+      }
+      const write = column[operation];
+      if (!write.allowed) {
+        return Result.succeed(call(member("Schema", "optionalKey"), [member("Schema", "Never")]));
+      }
+      return Result.map(render(write.value, subjects), (value) =>
+        write.omission === "allowed" ? call(member("Schema", "optionalKey"), [value]) : value,
+      );
+    };
+    const { declarations, tables } = yield* walkMappedModule({
+      /** `export const Alias = ...;` and `export type Alias = typeof Alias.Type;` */
+      declareNamed: (alias, expression) => [
+        constStatement(alias, expression, exported),
+        factory.createTypeAliasDeclaration(
+          exported,
+          alias,
+          undefined,
+          factory.createTypeQueryNode(qualified(alias, "Type")),
         ),
-      );
-      // export class Alias extends Model.Class<Alias>("table")({ ...fields }) {}
-      const base = call(
-        call(
-          member("Model", "Class"),
-          [factory.createStringLiteral(table.propertyName)],
-          [type(alias)],
-        ),
-        [objectLiteral(fields)],
-      );
-      const model = factory.createClassDeclaration(
-        exported,
-        alias,
-        undefined,
-        [
-          factory.createHeritageClause(ts.SyntaxKind.ExtendsKeyword, [
-            factory.createExpressionWithTypeArguments(base, undefined),
-          ]),
-        ],
-        [],
-      );
-      return [addJsDocComment(model, table.comment)];
-    },
-    renderValue: (value, subjects, render) => {
-      switch (value.kind) {
-        case "array":
-          return call(member("Schema", "Array"), [render(value.element)]);
-        case "object":
-          return call(member("Schema", "Struct"), [
-            objectLiteral(
-              value.properties.map(({ name, value }) => computedEntry(name, render(value))),
-            ),
-          ]);
-        case "primitive":
-          return member("Schema", primitives[value.name]);
-        case "binary":
-          return member("Schema", "Uint8Array");
-        case "date":
-          return member("Schema", "Date");
-        case "null":
-          return member("Schema", "Null");
-        case "literal":
-          if (typeof value.value === "number" && !Number.isFinite(value.value)) {
-            throw diagnosticError(
-              "effect-invalid-literal",
-              "Expected a finite numeric literal.",
-              subjects,
+      ],
+      prefix: "effect",
+      renderTable: ({ alias, columns, table }, render) =>
+        Result.gen(function* () {
+          const fields = [];
+          for (const column of columns) {
+            const select = yield* field(column, "select", render);
+            const insert = yield* field(column, "insert", render);
+            const update = yield* field(column, "update", render);
+            fields.push(
+              addJsDocComment(
+                computedEntry(column.propertyName, call(id("sqlField"), [select, insert, update])),
+                column.comment,
+              ),
             );
           }
-          return call(member("Schema", "Literal"), [literalExpression(value.value)]);
-        case "union":
-          return call(member("Schema", "Union"), [
-            factory.createArrayLiteralExpression(value.members.map(render)),
-          ]);
-        case "brand":
-          usesBrand = true;
-          return call(id("canonicalBrand"), [
-            render(value.base),
-            factory.createStringLiteral(value.identity),
-          ]);
-        case "external":
-          throw diagnosticError(
-            "effect-opaque-type",
-            `No runtime schema for external type ${quote(value.reference.exportName)} from ${quote(value.reference.moduleSpecifier)}. Configure a runtime-representable mapper type.`,
-            subjects,
+          // export class Alias extends Model.Class<Alias>("table")({ ...fields }) {}
+          const base = call(
+            call(
+              member("Model", "Class"),
+              [factory.createStringLiteral(table.propertyName)],
+              [type(alias)],
+            ),
+            [objectLiteral(fields)],
           );
-      }
-    },
-    reserved: ["Schema", "Brand", "Model"],
-    schema,
+          const model = factory.createClassDeclaration(
+            exported,
+            alias,
+            undefined,
+            [
+              factory.createHeritageClause(ts.SyntaxKind.ExtendsKeyword, [
+                factory.createExpressionWithTypeArguments(base, undefined),
+              ]),
+            ],
+            [],
+          );
+          return [addJsDocComment(model, table.comment)];
+        }),
+      renderValue: (value, subjects, render) =>
+        Result.gen(function* () {
+          switch (value.kind) {
+            case "array":
+              return call(member("Schema", "Array"), [yield* render(value.element)]);
+            case "object":
+              return call(member("Schema", "Struct"), [
+                objectLiteral(
+                  yield* Result.all(
+                    value.properties.map(({ name, value }) =>
+                      Result.map(render(value), (rendered) => computedEntry(name, rendered)),
+                    ),
+                  ),
+                ),
+              ]);
+            case "primitive":
+              return member("Schema", primitives[value.name]);
+            case "binary":
+              return member("Schema", "Uint8Array");
+            case "date":
+              return member("Schema", "Date");
+            case "null":
+              return member("Schema", "Null");
+            case "literal":
+              if (typeof value.value === "number" && !Number.isFinite(value.value)) {
+                return yield* Result.fail(
+                  diagnosticError(
+                    "effect-invalid-literal",
+                    "Expected a finite numeric literal.",
+                    subjects,
+                  ),
+                );
+              }
+              return call(member("Schema", "Literal"), [literalExpression(value.value)]);
+            case "union":
+              return call(member("Schema", "Union"), [
+                factory.createArrayLiteralExpression(yield* Result.all(value.members.map(render))),
+              ]);
+            case "brand":
+              usesBrand = true;
+              return call(id("canonicalBrand"), [
+                yield* render(value.base),
+                factory.createStringLiteral(value.identity),
+              ]);
+            case "external":
+              return yield* Result.fail(
+                diagnosticError(
+                  "effect-opaque-type",
+                  `No runtime schema for external type ${quote(value.reference.exportName)} from ${quote(value.reference.moduleSpecifier)}. Configure a runtime-representable mapper type.`,
+                  subjects,
+                ),
+              );
+          }
+        }),
+      reserved: ["Schema", "Brand", "Model"],
+      schema,
+    });
+    const entries = tables.map(({ alias, table }) =>
+      addJsDocComment(computedEntry(table.propertyName, id(alias)), table.comment),
+    );
+    const hasFields = tables.some(({ table }) => table.columns.length);
+    return printModule([
+      [
+        ...(schema.namedTypes.length || hasFields ? [namedImport("Schema", "effect")] : []),
+        ...(tables.length ? [namedImport("Model", "effect/schema")] : []),
+        ...(usesBrand ? [namedImport("Brand", "@uncutsql/typescript", true)] : []),
+      ],
+      ...(usesBrand ? [[canonicalBrandHelper()]] : []),
+      ...(hasFields ? [[sqlFieldHelper()]] : []),
+      ...declarations,
+      [
+        constStatement(
+          "tables",
+          factory.createAsExpression(objectLiteral(entries), type("const")),
+          exported,
+        ),
+      ],
+    ]);
   });
-  const entries = tables.map(({ alias, table }) =>
-    addJsDocComment(computedEntry(table.propertyName, id(alias)), table.comment),
-  );
-  const hasFields = tables.some(({ table }) => table.columns.length);
-  return printModule([
-    [
-      ...(schema.namedTypes.length || hasFields ? [namedImport("Schema", "effect")] : []),
-      ...(tables.length ? [namedImport("Model", "effect/schema")] : []),
-      ...(usesBrand ? [namedImport("Brand", "@uncutsql/typescript", true)] : []),
-    ],
-    ...(usesBrand ? [[canonicalBrandHelper()]] : []),
-    ...(hasFields ? [[sqlFieldHelper()]] : []),
-    ...declarations,
-    [
-      constStatement(
-        "tables",
-        factory.createAsExpression(objectLiteral(entries), type("const")),
-        exported,
-      ),
-    ],
-  ]);
-}

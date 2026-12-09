@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -46,11 +47,11 @@ export const scriptPairs = (directoryUrl: URL): readonly ScriptPair[] => {
     const match = scriptFile.exec(file);
     const name = match?.[1];
     if (name === undefined) {
-      throw new Error(`${join(directory, file)}: not named <name>.a.sql or <name>.b.sql`);
+      assert.fail(`${join(directory, file)}: not named <name>.a.sql or <name>.b.sql`);
     }
     const other = `${name}.${match?.[2] === "a" ? "b" : "a"}.sql`;
     if (!present.has(other)) {
-      throw new Error(`${join(directory, file)}: unpaired, ${other} is missing`);
+      assert.fail(`${join(directory, file)}: unpaired, ${other} is missing`);
     }
     names.add(name);
   }
@@ -191,7 +192,7 @@ export const registerReplayConformance = <Ast, Plan>(
     const known = new Set(fixtures.map(([fixture]) => fixture));
     const stale = Object.keys(notReplayableYet).filter((key) => !known.has(key));
     if (stale.length) {
-      throw new Error(`${name}: stale notReplayableYet entries: ${stale.join(", ")}`);
+      assert.fail(`${name}: stale notReplayableYet entries: ${stale.join(", ")}`);
     }
   });
   for (const [fixture, check] of fixtures) {
@@ -207,9 +208,10 @@ export const registerReplayConformance = <Ast, Plan>(
         if (error instanceof ReplayFailure) {
           return;
         }
+        // oxlint-disable-next-line workspace/no-throw -- test support: rethrows an unexpected failure so the node:test case fails with it
         throw error;
       }
-      throw new Error(`${name}: ${fixture} passes; remove it from notReplayableYet`);
+      assert.fail(`${name}: ${fixture} passes; remove it from notReplayableYet`);
     });
   }
 };

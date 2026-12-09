@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 
 import type {
   DatabaseSchema,
@@ -445,6 +445,10 @@ const graph = (
   }),
 });
 
+/** The mapper's description, or a thrown failure. */
+const describe = (...args: Parameters<NonNullable<typeof mapper.describe>>) =>
+  Result.getOrThrow(mapper.describe!(...args));
+
 const describeColumn = (
   input: SemanticDatabaseSchema,
   identity: SemanticColumn["identity"],
@@ -452,7 +456,7 @@ const describeColumn = (
 ) => {
   const { schema } = Effect.runSync(mapper.map(input, options));
   assert.ok(mapper.describe);
-  return mapper.describe(schema, { column: structuredClone(identity) });
+  return describe(schema, { column: structuredClone(identity) });
 };
 
 const columnDescription = (
@@ -540,7 +544,7 @@ test("describes a branded primary key, nullable foreign key and table row", () =
   );
   assert.ok(mapper.describe);
   const mapped = Effect.runSync(mapper.map(input, options)).schema;
-  assert.deepEqual(mapper.describe(mapped, { table: { name: "order" } }), {
+  assert.deepEqual(describe(mapped, { table: { name: "order" } }), {
     definitions,
     language: "typescript",
     types: [{ label: "row", text: '{ "Account.ID": AccountID | null; "PART": bigint; }' }],
@@ -607,7 +611,7 @@ test("describes unsupported and unresolved relations and skips unknown subjects"
   const mapped = Effect.runSync(mapper.map(input, {})).schema;
   assert.ok(mapper.describe);
   const unsupported = { ...tableIdentity, name: "summary", schema: "reporting" };
-  assert.deepEqual(mapper.describe(mapped, { table: unsupported }), {
+  assert.deepEqual(describe(mapped, { table: unsupported }), {
     language: "typescript",
     notes: [
       'The view "Tenant"."reporting"."Summary" is unsupported and has no mapped TypeScript properties.',
@@ -615,16 +619,13 @@ test("describes unsupported and unresolved relations and skips unknown subjects"
     types: [],
   });
   const unresolved = { ...tableIdentity, name: "missing" };
-  assert.deepEqual(mapper.describe({ ...mapped, diagnostics: [] }, { table: unresolved }), {
+  assert.deepEqual(describe({ ...mapped, diagnostics: [] }, { table: unresolved }), {
     language: "typescript",
     notes: ["unresolved table"],
     types: [],
   });
-  assert.equal(mapper.describe(mapped, { table: { name: "records" } }), undefined);
-  assert.equal(
-    mapper.describe(mapped, { column: { key: "missing", table: tableIdentity } }),
-    undefined,
-  );
+  assert.equal(describe(mapped, { table: { name: "records" } }), undefined);
+  assert.equal(describe(mapped, { column: { key: "missing", table: tableIdentity } }), undefined);
 });
 
 test("mapper brands transitive shared keys across all permitted operations", () => {

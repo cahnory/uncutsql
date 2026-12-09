@@ -1,6 +1,7 @@
+import { Result } from "effect";
 import ts from "typescript";
 
-import type { CodegenDiagnostic } from "@uncutsql/core";
+import type { CodegenDiagnostic, CodegenError } from "@uncutsql/core";
 import { compareCodePoints } from "@uncutsql/core/utils";
 import {
   addJsDocComment,
@@ -132,7 +133,9 @@ const protoPath = (value: TypeScriptValueType, path: string): string | undefined
 };
 
 /** Refuse keys Zod cannot carry, in deterministic order: tables, columns, then named types. */
-const refuseUnrepresentableKeys = (schema: TypeScriptApplicationSchema) => {
+const refuseUnrepresentableKeys = (
+  schema: TypeScriptApplicationSchema,
+): Result.Result<void, CodegenError> => {
   const tables = schema.relations
     .filter((table) => table.status === "mapped")
     .sort((a, b) => compareCodePoints(a.propertyName, b.propertyName));
@@ -144,7 +147,7 @@ const refuseUnrepresentableKeys = (schema: TypeScriptApplicationSchema) => {
       const subjects: Subjects = [{ identity: column.identity, kind: "column" }];
       const root = quote(column.propertyName);
       if (column.propertyName === "__proto__") {
-        throw unrepresentableKey(`column ${root}`, subjects);
+        return Result.fail(unrepresentableKey(`column ${root}`, subjects));
       }
       const values = [
         column.select,
@@ -154,7 +157,7 @@ const refuseUnrepresentableKeys = (schema: TypeScriptApplicationSchema) => {
       for (const value of values) {
         const path = protoPath(value, root);
         if (path) {
-          throw unrepresentableKey(`the property ${path}`, subjects);
+          return Result.fail(unrepresentableKey(`the property ${path}`, subjects));
         }
       }
     }
@@ -162,129 +165,151 @@ const refuseUnrepresentableKeys = (schema: TypeScriptApplicationSchema) => {
   for (const type of [...schema.namedTypes].sort((a, b) => compareCodePoints(a.id, b.id))) {
     const path = protoPath(type.value, quote(type.id));
     if (path) {
-      throw unrepresentableKey(`the property ${path}`, []);
+      return Result.fail(unrepresentableKey(`the property ${path}`, []));
     }
   }
+  return Result.succeed(undefined);
 };
 
-export function renderZodModule(schema: TypeScriptApplicationSchema): string {
-  refuseUnrepresentableKeys(schema);
-  let usesBrand = false;
-  const { declarations, tables } = walkMappedModule({
-    declareNamed: (alias, expression) => [
-      constStatement(alias, expression, exported),
-      outputType(alias, false),
-    ],
-    prefix: "zod",
-    renderTable: ({ alias, columns, table }, render) => {
-      const schemaOf = (
-        factoryName: "object" | "strictObject",
-        value: (column: TypeScriptColumn, subjects: Subjects) => ts.Expression,
-      ) =>
-        z(factoryName, [
-          objectLiteral(
-            columns.map((column) =>
-              addJsDocComment(
-                computedEntry(
-                  column.propertyName,
-                  value(column, [{ identity: column.identity, kind: "column" }]),
+type Rendered = Result.Result<ts.Expression, CodegenError>;
+
+export const renderZodModule = (
+  schema: TypeScriptApplicationSchema,
+): Result.Result<string, CodegenError> =>
+  Result.gen(function* () {
+    yield* refuseUnrepresentableKeys(schema);
+    let usesBrand = false;
+    const { declarations, tables } = yield* walkMappedModule({
+      declareNamed: (alias, expression) => [
+        constStatement(alias, expression, exported),
+        outputType(alias, false),
+      ],
+      prefix: "zod",
+      renderTable: ({ alias, columns, table }, render) =>
+        Result.gen(function* () {
+          const schemaOf = (
+            factoryName: "object" | "strictObject",
+            value: (column: TypeScriptColumn, subjects: Subjects) => Rendered,
+          ) =>
+            Result.map(
+              Result.all(
+                columns.map((column) =>
+                  Result.map(
+                    value(column, [{ identity: column.identity, kind: "column" }]),
+                    (rendered) =>
+                      addJsDocComment(computedEntry(column.propertyName, rendered), column.comment),
+                  ),
                 ),
-                column.comment,
               ),
-            ),
-          ),
-        ]);
-      const write = (operation: "insert" | "update") =>
-        schemaOf("strictObject", (column, subjects) => {
-          const target = column[operation];
-          if (!target.allowed) {
-            return z("exactOptional", [z("never")]);
-          }
-          const value = render(target.value, subjects);
-          return target.omission === "allowed" ? z("exactOptional", [value]) : value;
-        });
-      const select = schemaOf("object", (column, subjects) => render(column.select, subjects));
-      return [
-        addJsDocComment(
-          constStatement(
-            alias,
-            asConst(
-              objectLiteral([
-                factory.createPropertyAssignment("select", select),
-                factory.createPropertyAssignment("insert", write("insert")),
-                factory.createPropertyAssignment("update", write("update")),
-              ]),
-            ),
-            exported,
-          ),
-          table.comment,
-        ),
-        outputType(alias, true),
-      ];
-    },
-    renderValue: (value, subjects, render) => {
-      switch (value.kind) {
-        case "array":
-          return z("array", [render(value.element)]);
-        case "object":
-          return z("strictObject", [
-            objectLiteral(
-              value.properties.map(({ name, value }) => computedEntry(name, render(value))),
-            ),
-          ]);
-        case "primitive":
-          return z(primitives[value.name]);
-        case "binary":
-          return z("instanceof", [id("Uint8Array")]);
-        case "date":
-          return z("date");
-        case "null":
-          return z("null");
-        case "literal":
-          if (typeof value.value === "number" && !Number.isFinite(value.value)) {
-            throw diagnosticError(
-              "zod-invalid-literal",
-              "Expected a finite numeric literal.",
-              subjects,
+              (entries) => z(factoryName, [objectLiteral(entries)]),
             );
-          }
-          return z("literal", [literalExpression(value.value)]);
-        case "union": {
-          const present = value.members.filter((member) => member.kind !== "null");
-          if (value.members.length === 2 && present.length === 1) {
-            return factory.createCallExpression(
-              factory.createPropertyAccessExpression(render(present[0]!), "nullable"),
-              undefined,
-              [],
-            );
-          }
-          return z("union", [factory.createArrayLiteralExpression(value.members.map(render))]);
-        }
-        case "brand":
-          usesBrand = true;
-          return factory.createCallExpression(id("canonicalBrand"), undefined, [
-            render(value.base),
-            literalExpression(value.identity),
-          ]);
-        case "external":
-          throw diagnosticError(
-            "zod-opaque-type",
-            `No runtime schema for external type ${quote(value.reference.exportName)} from ${quote(value.reference.moduleSpecifier)}. Configure a runtime-representable mapper type.`,
-            subjects,
+          const write = (operation: "insert" | "update") =>
+            schemaOf("strictObject", (column, subjects) => {
+              const target = column[operation];
+              if (!target.allowed) {
+                return Result.succeed(z("exactOptional", [z("never")]));
+              }
+              return Result.map(render(target.value, subjects), (value) =>
+                target.omission === "allowed" ? z("exactOptional", [value]) : value,
+              );
+            });
+          const select = yield* schemaOf("object", (column, subjects) =>
+            render(column.select, subjects),
           );
-      }
-    },
-    reserved: ["z", "Brand", "canonicalBrand", "tables", "Uint8Array"],
-    schema,
+          const insert = yield* write("insert");
+          const update = yield* write("update");
+          return [
+            addJsDocComment(
+              constStatement(
+                alias,
+                asConst(
+                  objectLiteral([
+                    factory.createPropertyAssignment("select", select),
+                    factory.createPropertyAssignment("insert", insert),
+                    factory.createPropertyAssignment("update", update),
+                  ]),
+                ),
+                exported,
+              ),
+              table.comment,
+            ),
+            outputType(alias, true),
+          ];
+        }),
+      renderValue: (value, subjects, render) =>
+        Result.gen(function* () {
+          switch (value.kind) {
+            case "array":
+              return z("array", [yield* render(value.element)]);
+            case "object":
+              return z("strictObject", [
+                objectLiteral(
+                  yield* Result.all(
+                    value.properties.map(({ name, value }) =>
+                      Result.map(render(value), (rendered) => computedEntry(name, rendered)),
+                    ),
+                  ),
+                ),
+              ]);
+            case "primitive":
+              return z(primitives[value.name]);
+            case "binary":
+              return z("instanceof", [id("Uint8Array")]);
+            case "date":
+              return z("date");
+            case "null":
+              return z("null");
+            case "literal":
+              if (typeof value.value === "number" && !Number.isFinite(value.value)) {
+                return yield* Result.fail(
+                  diagnosticError(
+                    "zod-invalid-literal",
+                    "Expected a finite numeric literal.",
+                    subjects,
+                  ),
+                );
+              }
+              return z("literal", [literalExpression(value.value)]);
+            case "union": {
+              const present = value.members.filter((member) => member.kind !== "null");
+              if (value.members.length === 2 && present.length === 1) {
+                return factory.createCallExpression(
+                  factory.createPropertyAccessExpression(yield* render(present[0]!), "nullable"),
+                  undefined,
+                  [],
+                );
+              }
+              return z("union", [
+                factory.createArrayLiteralExpression(yield* Result.all(value.members.map(render))),
+              ]);
+            }
+            case "brand":
+              usesBrand = true;
+              return factory.createCallExpression(id("canonicalBrand"), undefined, [
+                yield* render(value.base),
+                literalExpression(value.identity),
+              ]);
+            case "external":
+              return yield* Result.fail(
+                diagnosticError(
+                  "zod-opaque-type",
+                  `No runtime schema for external type ${quote(value.reference.exportName)} from ${quote(value.reference.moduleSpecifier)}. Configure a runtime-representable mapper type.`,
+                  subjects,
+                ),
+              );
+          }
+        }),
+      reserved: ["z", "Brand", "canonicalBrand", "tables", "Uint8Array"],
+      schema,
+    });
+    const entries = tables.map(({ alias, table }) =>
+      addJsDocComment(computedEntry(table.propertyName, id(alias)), table.comment),
+    );
+    return printModule([
+      schema.namedTypes.length || tables.length ? [namedImport("z", "zod")] : [],
+      usesBrand ? [namedImport("Brand", "@uncutsql/typescript", true)] : [],
+      usesBrand ? [canonicalBrandHelper()] : [],
+      ...declarations,
+      [constStatement("tables", asConst(objectLiteral(entries)), exported)],
+    ]);
   });
-  const entries = tables.map(({ alias, table }) =>
-    addJsDocComment(computedEntry(table.propertyName, id(alias)), table.comment),
-  );
-  return printModule([
-    schema.namedTypes.length || tables.length ? [namedImport("z", "zod")] : [],
-    usesBrand ? [namedImport("Brand", "@uncutsql/typescript", true)] : [],
-    usesBrand ? [canonicalBrandHelper()] : [],
-    ...declarations,
-    [constStatement("tables", asConst(objectLiteral(entries)), exported)],
-  ]);
-}

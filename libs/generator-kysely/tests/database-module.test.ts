@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { Result } from "effect";
+
 import { CodegenError } from "@uncutsql/core";
 import { typeScriptApplicationContract } from "@uncutsql/typescript";
 import type { TypeScriptRelation, TypeScriptTable } from "@uncutsql/typescript";
@@ -26,12 +28,14 @@ const table = (name: string, ...keys: string[]): TypeScriptTable => {
 };
 
 const render = (...relations: TypeScriptRelation[]) =>
-  renderDatabaseModule({
-    contract: typeScriptApplicationContract,
-    diagnostics: [],
-    namedTypes: [],
-    relations,
-  });
+  Result.getOrThrow(
+    renderDatabaseModule({
+      contract: typeScriptApplicationContract,
+      diagnostics: [],
+      namedTypes: [],
+      relations,
+    }),
+  );
 
 test("renders stable DB and table interfaces while preserving literal property keys", () => {
   const view = { identity: { name: "v" }, kind: "view", name: "v", status: "unsupported" } as const;

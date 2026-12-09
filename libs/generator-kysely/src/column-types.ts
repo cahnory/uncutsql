@@ -1,3 +1,4 @@
+import { Result } from "effect";
 import ts from "typescript";
 
 import { CodegenError } from "@uncutsql/core";
@@ -126,67 +127,73 @@ export const renderColumnTypes = (
   namedTypes: readonly TypeScriptNamedType[],
   columns: readonly TypeScriptColumn[],
   reservedNames: readonly string[] = [],
-): RenderedColumnTypes => {
-  const reserved = new Set(reservedNames);
-  const helpers = {
-    ColumnType: allocateAlias("ColumnType", reserved),
-    Generated: allocateAlias("Generated", reserved),
-    GeneratedAlways: allocateAlias("GeneratedAlways", reserved),
-  };
-  const valueTypes = columns.flatMap(({ insert, select, update }) => [
-    select,
-    ...(insert.allowed ? [insert.value] : []),
-    ...(update.allowed ? [update.value] : []),
-  ]);
-  const rendered = renderValueTypes(namedTypes, valueTypes, [...reserved]);
-  const definitions = new Map(namedTypes.map(({ id, value }) => [id, value]));
-  const values = rendered.values.values();
-  const used = new Set<string>();
-  const helper = (name: keyof typeof helpers, args: readonly ts.TypeNode[]) => {
-    used.add(helpers[name]);
-    return factory.createTypeReferenceNode(helpers[name], args);
-  };
-  const never = () => factory.createKeywordTypeNode(ts.SyntaxKind.NeverKeyword);
-  const expressions = columns.map((column) => {
-    const { insert, select, update } = column;
-    const read = values.next().value!;
-    if (!insert.allowed && !update.allowed) {
-      return helper("GeneratedAlways", [read]);
-    }
-
-    const input = insert.allowed ? values.next().value! : never();
-    const change = update.allowed ? values.next().value! : never();
-    const omittable = insert.allowed && insert.omission === "allowed";
-    if (insert.allowed && !omittable) {
-      const domain = insertDomain(insert.value, definitions);
-      if (domain !== "required") {
-        throw requiredInsertError(column, domain);
-      }
-    }
-
-    if (
-      insert.allowed &&
-      update.allowed &&
-      sameValue(select, insert.value) &&
-      sameValue(select, update.value)
-    ) {
-      return omittable ? helper("Generated", [read]) : read;
-    }
-    return helper("ColumnType", [
-      read,
-      omittable
-        ? union([input, factory.createKeywordTypeNode(ts.SyntaxKind.UndefinedKeyword)])
-        : input,
-      change,
+): Result.Result<RenderedColumnTypes, CodegenError> =>
+  Result.gen(function* () {
+    const reserved = new Set(reservedNames);
+    const helpers = {
+      ColumnType: allocateAlias("ColumnType", reserved),
+      Generated: allocateAlias("Generated", reserved),
+      GeneratedAlways: allocateAlias("GeneratedAlways", reserved),
+    };
+    const valueTypes = columns.flatMap(({ insert, select, update }) => [
+      select,
+      ...(insert.allowed ? [insert.value] : []),
+      ...(update.allowed ? [update.value] : []),
     ]);
-  });
+    const rendered = yield* renderValueTypes(namedTypes, valueTypes, [...reserved]);
+    const definitions = new Map(namedTypes.map(({ id, value }) => [id, value]));
+    const values = rendered.values.values();
+    const used = new Set<string>();
+    const helper = (name: keyof typeof helpers, args: readonly ts.TypeNode[]) => {
+      used.add(helpers[name]);
+      return factory.createTypeReferenceNode(helpers[name], args);
+    };
+    const never = () => factory.createKeywordTypeNode(ts.SyntaxKind.NeverKeyword);
+    const expressions: ts.TypeNode[] = [];
+    for (const column of columns) {
+      const { insert, select, update } = column;
+      const read = values.next().value!;
+      if (!insert.allowed && !update.allowed) {
+        expressions.push(helper("GeneratedAlways", [read]));
+        continue;
+      }
 
-  const bindings = Object.entries(helpers)
-    .filter(([, alias]) => used.has(alias))
-    .map(([name, alias]) => ({ alias, name }));
-  return {
-    columns: expressions,
-    imports: [...rendered.imports, ...(bindings.length ? [typeImport("kysely", bindings)] : [])],
-    namedTypes: rendered.namedTypes,
-  };
-};
+      const input = insert.allowed ? values.next().value! : never();
+      const change = update.allowed ? values.next().value! : never();
+      const omittable = insert.allowed && insert.omission === "allowed";
+      if (insert.allowed && !omittable) {
+        const domain = insertDomain(insert.value, definitions);
+        if (domain !== "required") {
+          return yield* Result.fail(requiredInsertError(column, domain));
+        }
+      }
+
+      if (
+        insert.allowed &&
+        update.allowed &&
+        sameValue(select, insert.value) &&
+        sameValue(select, update.value)
+      ) {
+        expressions.push(omittable ? helper("Generated", [read]) : read);
+        continue;
+      }
+      expressions.push(
+        helper("ColumnType", [
+          read,
+          omittable
+            ? union([input, factory.createKeywordTypeNode(ts.SyntaxKind.UndefinedKeyword)])
+            : input,
+          change,
+        ]),
+      );
+    }
+
+    const bindings = Object.entries(helpers)
+      .filter(([, alias]) => used.has(alias))
+      .map(([name, alias]) => ({ alias, name }));
+    return {
+      columns: expressions,
+      imports: [...rendered.imports, ...(bindings.length ? [typeImport("kysely", bindings)] : [])],
+      namedTypes: rendered.namedTypes,
+    };
+  });
