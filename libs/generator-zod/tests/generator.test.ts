@@ -10,9 +10,9 @@ import { Effect } from "effect";
 import { z } from "zod";
 
 import { decodeGeneratorPlugin } from "@uncutsql/core";
-import type { CodegenError } from "@uncutsql/core";
+import type { CodegenError, SemanticColumn } from "@uncutsql/core";
 import { generator } from "@uncutsql/generator-zod";
-import { typeScriptApplicationContract as contract } from "@uncutsql/typescript";
+import { typeScriptApplicationContract as contract, mapper } from "@uncutsql/typescript";
 import type {
   TypeScriptApplicationSchema,
   TypeScriptColumn,
@@ -364,6 +364,7 @@ equal<Docs["str"], number>(true);
     [
       fileURLToPath(import.meta.resolve("typescript/bin/tsc")),
       "--noEmit",
+      "--allowImportingTsExtensions",
       "--strict",
       "--exactOptionalPropertyTypes",
       "--module",
@@ -565,6 +566,102 @@ export { ok, undef, missing, total, never, notNever, row };
     [
       fileURLToPath(import.meta.resolve("typescript/bin/tsc")),
       "--noEmit",
+      "--allowImportingTsExtensions",
+      "--strict",
+      "--exactOptionalPropertyTypes",
+      "--module",
+      "NodeNext",
+      "--target",
+      "ES2023",
+      "--skipLibCheck",
+      "consumer.mts",
+    ],
+    { cwd, encoding: "utf8" },
+  );
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+});
+
+const keyedSchema = () => {
+  const known = <T>(value: T) => ({ status: "known", value }) as const;
+  const identity = { catalog: "main", name: "accounts" };
+  const id: SemanticColumn = {
+    computed: known(null),
+    default: known("none"),
+    identity: { key: "id", table: identity },
+    identityGeneration: known("by-default"),
+    insert: {
+      allowed: known(true),
+      explicitNull: known("generates-value"),
+      omission: known("allowed"),
+    },
+    name: "id",
+    readNullable: known(false),
+    type: {
+      declared: known({ kind: "integer" }),
+      enforcement: known("enforced"),
+      possibleValues: known([{ kind: "integer" }]),
+    },
+    update: { allowed: known(true), explicitNull: known("rejected") },
+  };
+  return Effect.runSync(
+    mapper.map(
+      {
+        relations: [
+          {
+            columns: [id],
+            foreignKeys: [],
+            identity,
+            keys: [{ columns: ["id"], kind: "primary" }],
+            kind: "table",
+            name: "accounts",
+            status: "resolved",
+          },
+        ],
+      },
+      {},
+    ),
+  ).schema;
+};
+
+test("a brand renders canonicalBrand with a type-only Brand import and never .brand()", () => {
+  const content = contentOf(keyedSchema());
+  assert.match(
+    content,
+    /import \{ z \} from "zod";\n\nimport type \{ Brand \} from "@uncutsql\/typescript";\n\nconst canonicalBrand = <S extends z\.ZodType, const Id extends string>\(base: S, _id: Id\) => base as unknown as z\.ZodType<Brand<z\.output<S>, Id>, z\.input<S>>;\n\nexport const AccountsId = canonicalBrand\(z\.number\(\), /,
+  );
+  assert.match(content, /export type AccountsId = z\.output<typeof AccountsId>;/);
+  assert.doesNotMatch(content, /\.brand\(/);
+  assert.doesNotMatch(contentOf(schemaOf([["a", string]])), /canonicalBrand|Brand/);
+});
+
+test("a branded key parses to the base value and is typed as the canonical Brand", async (t) => {
+  const cwd = workspace(t);
+  const schemas = await load(cwd, contentOf(keyedSchema()));
+  assert.equal(schemas.Accounts.select.parse({ id: 7 }).id, 7);
+  assert.equal(schemas.Accounts.select.safeParse({ id: "7" }).success, false);
+  writeFileSync(
+    join(cwd, "consumer.mts"),
+    `
+import type { Brand } from "@uncutsql/typescript";
+import type { z } from "zod";
+import { Accounts, type AccountsId, tables } from "./schemas.mjs";
+
+const id = Accounts.select.parse({ id: 1 }).id;
+export const branded: Brand<number, "${JSON.stringify(["column", null, "main", null, "accounts", "id"]).replaceAll('"', '\\"')}"> = id;
+export const named: AccountsId = id;
+// @ts-expect-error A plain number is not a key.
+export const plain: AccountsId = 1;
+export const insert: z.input<typeof tables.accounts.insert> = { id: 1 };
+export const unbranded: number = id;
+`,
+  );
+  const result = spawnSync(
+    process.execPath,
+    [
+      fileURLToPath(import.meta.resolve("typescript/bin/tsc")),
+      "--noEmit",
+      "--allowImportingTsExtensions",
       "--strict",
       "--exactOptionalPropertyTypes",
       "--module",

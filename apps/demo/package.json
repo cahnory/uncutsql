@@ -36,6 +36,7 @@
     "@uncutsql/duckdb-driver": "workspace:*",
     "@uncutsql/generator-effect": "workspace:*",
     "@uncutsql/generator-kysely": "workspace:*",
+    "@uncutsql/generator-zod": "workspace:*",
     "@uncutsql/libsql": "workspace:*",
     "@uncutsql/libsql-driver": "workspace:*",
     "@uncutsql/mariadb": "workspace:*",
@@ -47,7 +48,8 @@
     "@uncutsql/sqlite-driver": "workspace:*",
     "@uncutsql/typescript": "workspace:*",
     "kysely": "0.29.5",
-    "miniflare": "4.20260730.0"
+    "miniflare": "4.20260730.0",
+    "zod": "4.6.7"
   },
   "engines": {
     "node": ">=24.11.0"

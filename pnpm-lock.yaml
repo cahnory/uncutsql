@@ -245,6 +245,9 @@ importers:
       '@uncutsql/generator-kysely':
         specifier: workspace:*
         version: link:../../libs/generator-kysely
+      '@uncutsql/generator-zod':
+        specifier: workspace:*
+        version: link:../../libs/generator-zod
       '@uncutsql/libsql':
         specifier: workspace:*
         version: link:../../libs/libsql
@@ -281,6 +284,9 @@ importers:
       miniflare:
         specifier: 4.20260730.0
         version: 4.20260730.0
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
 
   apps/postgresql-corpus:
     dependencies:

@@ -11,6 +11,8 @@ Each table constant is `{ select, insert, update } as const`; the row type is `z
 
 `zod-unrepresentable-key` is checked before the walk (tables and columns by code point, then named types by id). It refuses a mapped column named `__proto__` and an object property named `__proto__` in a column's select, insert or update value (through arrays, unions and objects, not named references) or in a named type definition, because Zod drops that key from parsed output. The message gives the property path (`"tags"[]."__proto__"`). A `__proto__` table property is accepted: `tables` uses a computed key. Views and unresolved relations give `zod-omitted-relation` warnings.
 
+A `brand` value renders `canonicalBrand(<base>, "<identity>")`, a non-exported helper that asserts the base schema's type as `z.ZodType<Brand<Output, Id>, Input>`: parsing returns the base value unchanged and the input type stays unbranded. `Brand` is the canonical one of `@uncutsql/typescript`, imported with `import type`; `.brand()` is never used (its symbol would not be assignable to Kysely or Effect IDs). The import and helper appear only when a brand is rendered. A mapper-named brand type is a `const` plus `type` declaration, otherwise the call is inline. The cross-generator assignability test is in `apps/demo/tests/codegen-zod.test.ts` because the boundary check forbids this package from depending on the other generators.
+
 The module is built from `typescript` factory nodes and printed by the compiler printer.
 
 ## Testing

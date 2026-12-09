@@ -45,6 +45,47 @@ const outputType = (alias: string, select: boolean) =>
     ]),
   );
 
+const zType = (name: string, args: readonly ts.TypeNode[] = []) =>
+  factory.createTypeReferenceNode(factory.createQualifiedName(id("z"), name), args);
+const typeRef = (name: string, args: readonly ts.TypeNode[] = []) =>
+  factory.createTypeReferenceNode(name, args);
+
+/**
+ * `const canonicalBrand = <S extends z.ZodType, const Id extends string>(base: S, _id: Id) =>
+ *   base as unknown as z.ZodType<Brand<z.output<S>, Id>, z.input<S>>;`
+ */
+const canonicalBrandHelper = () =>
+  constStatement(
+    "canonicalBrand",
+    factory.createArrowFunction(
+      undefined,
+      [
+        factory.createTypeParameterDeclaration(undefined, "S", zType("ZodType")),
+        factory.createTypeParameterDeclaration(
+          [factory.createModifier(ts.SyntaxKind.ConstKeyword)],
+          "Id",
+          factory.createKeywordTypeNode(ts.SyntaxKind.StringKeyword),
+        ),
+      ],
+      [
+        factory.createParameterDeclaration(undefined, undefined, "base", undefined, typeRef("S")),
+        factory.createParameterDeclaration(undefined, undefined, "_id", undefined, typeRef("Id")),
+      ],
+      undefined,
+      factory.createToken(ts.SyntaxKind.EqualsGreaterThanToken),
+      factory.createAsExpression(
+        factory.createAsExpression(
+          id("base"),
+          factory.createKeywordTypeNode(ts.SyntaxKind.UnknownKeyword),
+        ),
+        zType("ZodType", [
+          typeRef("Brand", [zType("output", [typeRef("S")]), typeRef("Id")]),
+          zType("input", [typeRef("S")]),
+        ]),
+      ),
+    ),
+  );
+
 const primitives = {
   bigint: "bigint",
   boolean: "boolean",
@@ -126,6 +167,7 @@ const refuseUnrepresentableKeys = (schema: TypeScriptApplicationSchema) => {
 
 export function renderZodModule(schema: TypeScriptApplicationSchema): string {
   refuseUnrepresentableKeys(schema);
+  let usesBrand = false;
   const { declarations, tables } = walkMappedModule({
     declareNamed: (alias, expression) => [
       constStatement(alias, expression, exported),
@@ -217,7 +259,11 @@ export function renderZodModule(schema: TypeScriptApplicationSchema): string {
           return z("union", [factory.createArrayLiteralExpression(value.members.map(render))]);
         }
         case "brand":
-          throw new Error("Brand rendering is not implemented yet.");
+          usesBrand = true;
+          return factory.createCallExpression(id("canonicalBrand"), undefined, [
+            render(value.base),
+            literalExpression(value.identity),
+          ]);
         case "external":
           throw diagnosticError(
             "zod-opaque-type",
@@ -234,6 +280,8 @@ export function renderZodModule(schema: TypeScriptApplicationSchema): string {
   );
   return printModule([
     schema.namedTypes.length || tables.length ? [namedImport("z", "zod")] : [],
+    usesBrand ? [namedImport("Brand", "@uncutsql/typescript", true)] : [],
+    usesBrand ? [canonicalBrandHelper()] : [],
     ...declarations,
     [constStatement("tables", asConst(objectLiteral(entries)), exported)],
   ]);
