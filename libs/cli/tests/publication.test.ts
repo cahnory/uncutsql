@@ -15,9 +15,13 @@ import { basename, join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 
+import { Effect } from "effect";
+
+import type { FileSystemError } from "../src/file-system.ts";
+import { tryFileSystem } from "../src/file-system.ts";
 import {
-  checkPublicationStage,
-  publishMigrationPairs,
+  checkPublicationStage as checkStage,
+  publishMigrationPairs as publish,
   syncDirectory,
   writeNew,
 } from "../src/publication.ts";
@@ -27,6 +31,18 @@ const lockName = "uncutsql.lock.json";
 const first = { down: "DROP TABLE example;", id: 1, up: "CREATE TABLE example (id INTEGER);" };
 const generation = { lock: "new lock", mode: "generate", pair: first } as const;
 const failure = new Error("Injected publication failure");
+const io = (operation: () => Promise<unknown>) =>
+  tryFileSystem(async () => {
+    await operation();
+  });
+const publishMigrationPairs = (...input: Parameters<typeof publish>) =>
+  Effect.runPromise(publish(...input));
+const checkPublicationStage = (...input: Parameters<typeof checkStage>) =>
+  Effect.runPromise(checkStage(...input));
+const exists = (error: FileSystemError) => {
+  assert.equal((error.cause as NodeJS.ErrnoException).code, "EEXIST");
+  return true;
+};
 
 async function fixture(t: TestContext, files: Record<string, string> = {}) {
   const directory = await mkdtemp(join(tmpdir(), "uncutsql-publication-"));
@@ -53,33 +69,39 @@ test("generate syncs staged files before linking up and down and committing the 
   const directory = await fixture(t);
   const events: string[] = [];
   await publishMigrationPairs(directory, generation, {
-    async link(source, target) {
-      events.push(`link ${basename(target)}`);
-      await link(source, target);
-    },
-    async mkdir(path) {
-      assert.equal(path, join(directory, stageName));
-      events.push("create stage");
-      await mkdir(path);
-    },
-    async rename(source, target) {
-      events.push(`rename ${basename(target)}`);
-      await rename(source, target);
-    },
-    async rm(path) {
-      assert.equal(path, join(directory, stageName));
-      events.push("remove stage");
-      await rm(path, { recursive: true });
-    },
-    async syncDirectory(path) {
-      events.push(path === directory ? "sync destination" : "sync stage");
-      await syncDirectory(path);
-    },
-    async writeNew(path, contents) {
-      assert.equal(path, join(directory, stageName, basename(path)));
-      events.push(`write ${basename(path)}`);
-      await writeNew(path, contents);
-    },
+    link: (source, target) =>
+      io(async () => {
+        events.push(`link ${basename(target)}`);
+        await link(source, target);
+      }),
+    mkdir: (path) =>
+      io(async () => {
+        assert.equal(path, join(directory, stageName));
+        events.push("create stage");
+        await mkdir(path);
+      }),
+    rename: (source, target) =>
+      io(async () => {
+        events.push(`rename ${basename(target)}`);
+        await rename(source, target);
+      }),
+    rm: (path) =>
+      io(async () => {
+        assert.equal(path, join(directory, stageName));
+        events.push("remove stage");
+        await rm(path, { recursive: true });
+      }),
+    syncDirectory: (path) =>
+      io(async () => {
+        events.push(path === directory ? "sync destination" : "sync stage");
+        await Effect.runPromise(syncDirectory(path));
+      }),
+    writeNew: (path, contents) =>
+      io(async () => {
+        assert.equal(path, join(directory, stageName, basename(path)));
+        events.push(`write ${basename(path)}`);
+        await Effect.runPromise(writeNew(path, contents));
+      }),
   });
   assert.deepEqual(events, [
     "create stage",
@@ -107,7 +129,7 @@ test("generate syncs staged files before linking up and down and committing the 
 test("a failure linking down preserves an existing down file and removes only the new up link", async (t) => {
   const files = { "000001.down.sql": "existing down", "notes.sql": "unrelated" };
   const directory = await fixture(t, files);
-  await assert.rejects(publishMigrationPairs(directory, generation), { code: "EEXIST" });
+  await assert.rejects(publishMigrationPairs(directory, generation), exists);
   assert.deepEqual(await snapshot(directory), { [lockName]: "old lock", ...files });
 });
 
@@ -115,17 +137,18 @@ test("a failure committing the lock rolls back both visible links", async (t) =>
   const directory = await fixture(t);
   await assert.rejects(
     publishMigrationPairs(directory, generation, {
-      async rename() {
-        assert.deepEqual(await snapshot(directory), {
-          "000001.down.sql": first.down,
-          "000001.up.sql": first.up,
-          [lockName]: "old lock",
-          [stageName]: "<directory>",
-        });
-        throw failure;
-      },
+      rename: () =>
+        io(async () => {
+          assert.deepEqual(await snapshot(directory), {
+            "000001.down.sql": first.down,
+            "000001.up.sql": first.up,
+            [lockName]: "old lock",
+            [stageName]: "<directory>",
+          });
+          throw failure;
+        }),
     }),
-    failure,
+    { cause: failure },
   );
   assert.deepEqual(await snapshot(directory), { [lockName]: "old lock" });
 });
@@ -134,15 +157,17 @@ test("failed rollback keeps the stage and still removes links it can clean up", 
   const directory = await fixture(t);
   await assert.rejects(
     publishMigrationPairs(directory, generation, {
-      async rename() {
-        throw failure;
-      },
-      async unlink(path) {
-        if (basename(path) === "000001.up.sql") {
-          throw new Error("Cannot remove up");
-        }
-        await unlink(path);
-      },
+      rename: () =>
+        io(async () => {
+          throw failure;
+        }),
+      unlink: (path) =>
+        io(async () => {
+          if (basename(path) === "000001.up.sql") {
+            throw new Error("Cannot remove up");
+          }
+          await unlink(path);
+        }),
     }),
     /Injected publication failure.*Publication cleanup failed.*Cannot remove up/,
   );
@@ -181,15 +206,16 @@ test("compact commits the lock before removing both members of each superseded p
   const directory = await fixture(t, compactedFiles);
   const removed: string[] = [];
   await publishMigrationPairs(directory, compaction, {
-    async unlink(path) {
-      assert.equal(await readFile(join(directory, lockName), "utf8"), "compacted lock");
-      await assert.rejects(
-        checkPublicationStage(directory, { writerLockHeld: true }),
-        /Interrupted migration publication/,
-      );
-      removed.push(basename(path));
-      await unlink(path);
-    },
+    unlink: (path) =>
+      io(async () => {
+        assert.equal(await readFile(join(directory, lockName), "utf8"), "compacted lock");
+        await assert.rejects(
+          checkPublicationStage(directory, { writerLockHeld: true }),
+          /Interrupted migration publication/,
+        );
+        removed.push(basename(path));
+        await unlink(path);
+      }),
   });
   assert.deepEqual(removed, [
     "baseline-000001.up.sql",
@@ -204,14 +230,15 @@ test("compact keeps the committed lock, new baseline and stage when prefix remov
   const directory = await fixture(t, compactedFiles);
   await assert.rejects(
     publishMigrationPairs(directory, compaction, {
-      async unlink(path) {
-        if (basename(path) === "baseline-000001.down.sql") {
-          throw failure;
-        }
-        await unlink(path);
-      },
+      unlink: (path) =>
+        io(async () => {
+          if (basename(path) === "baseline-000001.down.sql") {
+            throw failure;
+          }
+          await unlink(path);
+        }),
     }),
-    failure,
+    { cause: failure },
   );
   assert.deepEqual(await snapshot(directory), {
     ...compacted,
@@ -242,14 +269,16 @@ test("rebase replaces and removes pairs in ID order with the lock renamed last",
   const directory = await fixture(t, rebaseFiles);
   const events: string[] = [];
   await publishMigrationPairs(directory, rebase, {
-    async rename(source, target) {
-      events.push(`rename ${basename(target)}`);
-      await rename(source, target);
-    },
-    async unlink(path) {
-      events.push(`unlink ${basename(path)}`);
-      await unlink(path);
-    },
+    rename: (source, target) =>
+      io(async () => {
+        events.push(`rename ${basename(target)}`);
+        await rename(source, target);
+      }),
+    unlink: (path) =>
+      io(async () => {
+        events.push(`unlink ${basename(path)}`);
+        await unlink(path);
+      }),
   });
   assert.deepEqual(events, [
     "rename 000001.up.sql",
@@ -275,14 +304,15 @@ test("rebase leaves the stage and old lock after a replacement fails", async (t)
   const directory = await fixture(t, rebaseFiles);
   await assert.rejects(
     publishMigrationPairs(directory, rebase, {
-      async rename(source, target) {
-        if (basename(target) === "000001.down.sql") {
-          throw failure;
-        }
-        await rename(source, target);
-      },
+      rename: (source, target) =>
+        io(async () => {
+          if (basename(target) === "000001.down.sql") {
+            throw failure;
+          }
+          await rename(source, target);
+        }),
     }),
-    failure,
+    { cause: failure },
   );
   assert.deepEqual(await snapshot(directory), {
     ...rebaseFiles,
@@ -297,7 +327,7 @@ test("a publisher cannot reuse a stage and readers get recovery instructions", a
   const stage = join(directory, stageName);
   await mkdir(stage);
   await writeFile(join(stage, lockName), "interrupted lock");
-  await assert.rejects(publishMigrationPairs(directory, generation), { code: "EEXIST" });
+  await assert.rejects(publishMigrationPairs(directory, generation), exists);
   assert.deepEqual(await snapshot(directory), {
     [lockName]: "old lock",
     [stageName]: "<directory>",
@@ -324,14 +354,16 @@ test("finalize publishes the pair and the lock, then removes the draft files", a
   const directory = await fixture(t, draftFiles);
   const events: string[] = [];
   await publishMigrationPairs(directory, finalization, {
-    async rename(source, target) {
-      events.push(`rename ${basename(target)}`);
-      await rename(source, target);
-    },
-    async unlink(path) {
-      events.push(`unlink ${basename(path)}`);
-      await unlink(path);
-    },
+    rename: (source, target) =>
+      io(async () => {
+        events.push(`rename ${basename(target)}`);
+        await rename(source, target);
+      }),
+    unlink: (path) =>
+      io(async () => {
+        events.push(`unlink ${basename(path)}`);
+        await unlink(path);
+      }),
   });
   assert.deepEqual(events, [
     `rename ${lockName}`,
@@ -363,11 +395,12 @@ test("an interruption while removing the draft leaves the migration, no stage an
   const directory = await fixture(t, draftFiles);
   await assert.rejects(
     publishMigrationPairs(directory, finalization, {
-      async unlink() {
-        throw failure;
-      },
+      unlink: () =>
+        io(async () => {
+          throw failure;
+        }),
     }),
-    failure,
+    { cause: failure },
   );
   assert.deepEqual(await snapshot(directory), {
     ...draftFiles,
@@ -382,11 +415,12 @@ test("a failure committing the lock in finalize keeps the draft files", async (t
   const directory = await fixture(t, draftFiles);
   await assert.rejects(
     publishMigrationPairs(directory, finalization, {
-      async rename() {
-        throw failure;
-      },
+      rename: () =>
+        io(async () => {
+          throw failure;
+        }),
     }),
-    failure,
+    { cause: failure },
   );
   assert.deepEqual(await snapshot(directory), { ...draftFiles, [lockName]: "old lock" });
 });

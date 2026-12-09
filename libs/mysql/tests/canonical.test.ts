@@ -30,7 +30,7 @@ const defaults = {
 };
 
 const canonicalOf = (sql: string): DatabaseSchema =>
-  canonicalDatabaseSchema(modelOf(sql), defaults);
+  Effect.runSync(canonicalDatabaseSchema(modelOf(sql), defaults));
 
 const pair = (charset: string, collation: string) => ({
   "mysql:charset": charset,
@@ -172,8 +172,8 @@ test("columns keep their type, NotNull, default form, OnUpdate, AutoIncrement an
     })),
   };
   assert.deepEqual(
-    canonicalDatabaseSchema(bare, defaults),
-    canonicalDatabaseSchema(model, defaults),
+    Effect.runSync(canonicalDatabaseSchema(bare, defaults)),
+    Effect.runSync(canonicalDatabaseSchema(model, defaults)),
   );
 });
 
@@ -274,11 +274,11 @@ test("the canonical form of every valid fixture is stable under JSON restoration
   assert.ok(files.length >= 5);
   for (const file of files) {
     const model = modelOf(readFileSync(new URL(file, fixtures), "utf8"));
-    const canonical = canonicalDatabaseSchema(model, defaults);
+    const canonical = Effect.runSync(canonicalDatabaseSchema(model, defaults));
     const restored = JSON.parse(JSON.stringify(model)) as DatabaseSchema;
-    assert.deepEqual(canonicalDatabaseSchema(restored, defaults), canonical, file);
+    assert.deepEqual(Effect.runSync(canonicalDatabaseSchema(restored, defaults)), canonical, file);
     assert.deepEqual(JSON.parse(JSON.stringify(canonical)), canonical, file);
-    assert.deepEqual(canonicalDatabaseSchema(canonical, defaults), canonical, file);
+    assert.deepEqual(Effect.runSync(canonicalDatabaseSchema(canonical, defaults)), canonical, file);
   }
 });
 

@@ -124,10 +124,12 @@ test("documents are sorted and resolve, merge and record work", async () => {
     update("UPDATE users SET email = 'x'", ["email"]),
     use({ kind: "delete", print: "DELETE FROM users" }),
   ];
-  const doc = prepareStatementDecisions([
-    { file: "up", uses },
-    { file: "down", uses: [uses[1]!] },
-  ]);
+  const doc = Effect.runSync(
+    prepareStatementDecisions([
+      { file: "up", uses },
+      { file: "down", uses: [uses[1]!] },
+    ]),
+  );
   assert.deepEqual(
     doc.decisions.map((d) => d.file),
     ["down", "up", "up"],
@@ -152,7 +154,7 @@ test("documents are sorted and resolve, merge and record work", async () => {
     ),
     /unknown/,
   );
-  const fewer = prepareStatementDecisions([{ file: "up", uses: [uses[1]!] }]);
+  const fewer = Effect.runSync(prepareStatementDecisions([{ file: "up", uses: [uses[1]!] }]));
   const merged = mergeStatementDecisions(fewer, answered);
   assert.equal(merged.decisions.length, 1);
   assert.equal(merged.decisions[0]!.resolution?.action, "accept");
@@ -190,11 +192,11 @@ test("risks join a statement's question or form one, without changing keys", () 
 test("a risk on a statement without a use is a caller bug", () => {
   assert.throws(
     () =>
-      statementQuestions({
-        file: "down",
-        risks: [{ statement: 4, text: "x" }],
-        uses: [],
-      }),
+      Effect.runSync(
+        prepareStatementDecisions([
+          { file: "down", risks: [{ statement: 4, text: "x" }], uses: [] },
+        ]),
+      ),
     /statement 5 of draft\.down\.sql/,
   );
 });

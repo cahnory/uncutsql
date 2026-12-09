@@ -215,16 +215,14 @@ const walk = (source: string, parsed = parse(source), probe?: number) => {
     const node = parsed.success.sourceMap[index]!;
     diagnostics.push(...found.map(({ message }) => ({ ...span(node), message })));
   }
-  const nameOf = (node: SourceNode) =>
-    Effect.runSync(grammar.lexical.names.nameIdentifier.decode({ offset: node.start, source }))
-      .value;
-  const semanticKey = (node: SourceNode) => {
-    try {
-      return uppercaseAscii(nameOf(node));
-    } catch {
-      return uppercaseAscii(source.slice(node.start, node.end));
-    }
+  /** The name a name node of the parsed document reads; its source text if it reads none. */
+  const nameOf = (node: SourceNode) => {
+    const read = Effect.runSync(
+      Effect.result(grammar.lexical.names.nameIdentifier.decode({ offset: node.start, source })),
+    );
+    return Result.isSuccess(read) ? read.success.value : source.slice(node.start, node.end);
   };
+  const semanticKey = (node: SourceNode) => uppercaseAscii(nameOf(node));
   const report = (context: SchemaNameContext, nodes: Iterable<SourceNode>) => {
     for (const identifier of nodes) {
       unresolved.push({

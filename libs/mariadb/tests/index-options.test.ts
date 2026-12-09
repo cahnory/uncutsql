@@ -207,8 +207,12 @@ test("canonical models add the HASH the server chooses for a long unique key", (
     server: { charset: "utf8mb4", collation: "utf8mb4_uca1400_ai_ci" },
   };
   const type = (columns: string, key: string) =>
-    indexOf(canonicalDatabaseSchema(model(`CREATE TABLE t (${columns}, ${key})`), defaults), "u")
-      .options;
+    indexOf(
+      Effect.runSync(
+        canonicalDatabaseSchema(model(`CREATE TABLE t (${columns}, ${key})`), defaults),
+      ),
+      "u",
+    ).options;
   assert.deepEqual(type("a TEXT", "UNIQUE KEY u (a)"), hashed);
   assert.deepEqual(type("a BLOB", "UNIQUE KEY u (a)"), hashed);
   assert.equal(type("a TEXT", "UNIQUE KEY u (a(768))"), undefined);

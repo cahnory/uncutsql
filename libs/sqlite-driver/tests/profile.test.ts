@@ -64,52 +64,70 @@ const split = (sql: string) => {
 const calls = { checkEngine: 0, connector: 0, runScriptBody: 0 };
 
 const neutralProfile: SqliteProfile<SqliteConnection, readonly Statement[]> = {
-  checkEngine: (connection) => {
-    calls.checkEngine++;
-    assert.ok(connection.get("SELECT sqlite_version() AS version")?.version);
-  },
-  connector: (target, access) => {
-    calls.connector++;
-    const database = new DatabaseSync(target, { readOnly: access === "read", timeout: 5000 });
-    return {
-      all: (sql, ...parameters) => database.prepare(sql).all(...parameters),
-      close: () => database.close(),
-      exec: (sql) => database.exec(sql),
-      get: (sql, ...parameters) => database.prepare(sql).get(...parameters),
-      inTransaction: () => database.isTransaction,
-      run: (sql, ...parameters) => {
-        database.prepare(sql).run(...parameters);
-      },
-    };
-  },
+  checkEngine: (connection) =>
+    Effect.sync(() => {
+      calls.checkEngine++;
+      assert.ok(connection.get("SELECT sqlite_version() AS version")?.version);
+    }),
+  connector: (target, access) =>
+    Effect.sync(() => {
+      calls.connector++;
+      const database = new DatabaseSync(target, { readOnly: access === "read", timeout: 5000 });
+      return {
+        all: (sql, ...parameters) => database.prepare(sql).all(...parameters),
+        close: () => database.close(),
+        exec: (sql) => database.exec(sql),
+        get: (sql, ...parameters) => database.prepare(sql).get(...parameters),
+        inTransaction: () => database.isTransaction,
+        run: (sql, ...parameters) => {
+          database.prepare(sql).run(...parameters);
+        },
+      };
+    }),
   dialect: { ...dialect, name: "neutral" },
   internalObjects: sqliteInternalObjects,
-  runScriptBody: (connection, sql, historyName) => {
-    calls.runScriptBody++;
-    const phases = ["PRAGMA FOREIGN_KEYS=OFF", "BEGIN", "BODY", "COMMIT", "PRAGMA FOREIGN_KEYS=ON"];
-    let phase = 0;
-    for (const statement of split(sql)) {
-      const keyword = statement.toUpperCase().replace(/\s+/g, "");
-      const position = phases.findIndex(
-        (name, index) => index >= phase && keyword === name.replace(/\s+/g, ""),
-      );
-      if (position >= 0 && position !== 2) {
-        phase = position;
-        continue;
+  runScriptBody: (connection, sql, historyName) =>
+    Effect.gen(function* () {
+      calls.runScriptBody++;
+      const phases = [
+        "PRAGMA FOREIGN_KEYS=OFF",
+        "BEGIN",
+        "BODY",
+        "COMMIT",
+        "PRAGMA FOREIGN_KEYS=ON",
+      ];
+      let phase = 0;
+      for (const statement of split(sql)) {
+        const keyword = statement.toUpperCase().replace(/\s+/g, "");
+        const position = phases.findIndex(
+          (name, index) => index >= phase && keyword === name.replace(/\s+/g, ""),
+        );
+        if (position >= 0 && position !== 2) {
+          phase = position;
+          continue;
+        }
+        if (phase !== 1 && phase !== 2) {
+          return yield* new SqliteExecutionError({
+            message: "Unsupported statement outside the script transaction",
+          });
+        }
+        if (statement.toLowerCase().includes(historyName)) {
+          return yield* new SqliteExecutionError({
+            message: "Migration SQL cannot access the applied-history table",
+          });
+        }
+        phase = 2;
+        yield* Effect.try({
+          catch: (cause) => new SqliteExecutionError({ message: (cause as Error).message }),
+          try: () => connection.run(statement),
+        });
       }
-      if (phase !== 1 && phase !== 2) {
-        throw new Error("Unsupported statement outside the script transaction");
+      if (phase < 3) {
+        return yield* new SqliteExecutionError({
+          message: "Migration script is missing its BEGIN/COMMIT envelope",
+        });
       }
-      if (statement.toLowerCase().includes(historyName)) {
-        throw new Error("Migration SQL cannot access the applied-history table");
-      }
-      phase = 2;
-      connection.run(statement);
-    }
-    if (phase < 3) {
-      throw new Error("Migration script is missing its BEGIN/COMMIT envelope");
-    }
-  },
+    }),
 };
 
 const script = (body: string) =>

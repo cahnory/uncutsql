@@ -9,6 +9,7 @@ import type { DatabaseSchema, Dialect, StatementDecisions } from "@uncutsql/core
 import { ApplicationError } from "./chain.ts";
 import type { DecisionWriterFlag } from "./config.ts";
 import { writeDecisions } from "./decision-file.ts";
+import { hasCode, tryFileSystem } from "./file-system.ts";
 import { finalizeDecisionFile, readFinalizeDecisions } from "./finalize-decisions.ts";
 import {
   fail,
@@ -26,21 +27,16 @@ import { regenerateDraft } from "./stale-draft.ts";
 
 const lockName = "uncutsql.lock.json";
 
-const readPresent = async (path: string) => {
-  try {
-    return await readFile(path);
-  } catch (cause) {
-    if (cause !== null && typeof cause === "object" && "code" in cause && cause.code === "ENOENT") {
-      return undefined;
-    }
-    throw cause;
-  }
-};
+const readPresent = (path: string) =>
+  tryFileSystem(() => readFile(path)).pipe(
+    Effect.catchIf(hasCode("ENOENT"), () => Effect.succeed(undefined)),
+  );
 
 const ioFailure = (label: string) => (cause: unknown) =>
   new ApplicationError({
     message: `${label}: ${cause instanceof Error ? cause.message : String(cause)}`,
   });
+const labelled = (label: string) => Effect.mapError(ioFailure(label));
 
 /** How finalize gets the answers to its questions (ADR 0045 Decision 5). */
 export type FinalizeReview<E = never, R = never> =
@@ -92,10 +88,9 @@ export const finalizeDraft = <
     Effect.gen(function* () {
       const upPath = join(directory, draftNames.up);
       const downPath = join(directory, draftNames.down);
-      const [upBytes, downBytes] = yield* Effect.tryPromise({
-        catch: ioFailure(directory),
-        try: () => Promise.all([readPresent(upPath), readPresent(downPath)]),
-      });
+      const [upBytes, downBytes] = yield* Effect.all([readPresent(upPath), readPresent(downPath)], {
+        concurrency: "unbounded",
+      }).pipe(labelled(directory));
       if (upBytes === undefined || downBytes === undefined) {
         return yield* fail(
           upBytes === undefined && downBytes === undefined
@@ -188,15 +183,11 @@ export const finalizeDraft = <
         lastMigrationSha256: hashMigrationPair(pair.up, pair.down),
       };
       yield* Effect.uninterruptible(
-        Effect.tryPromise({
-          catch: ioFailure(directory),
-          try: () =>
-            publishMigrationPairs(directory, {
-              lock: JSON.stringify(lock, null, 2) + "\n",
-              mode: "finalize",
-              pair: { down: pair.down, id, up: pair.up },
-            }),
-        }),
+        publishMigrationPairs(directory, {
+          lock: JSON.stringify(lock, null, 2) + "\n",
+          mode: "finalize",
+          pair: { down: pair.down, id, up: pair.up },
+        }).pipe(labelled(directory)),
       );
       return {
         lockPath: join(directory, lockName),
@@ -212,44 +203,31 @@ export const finalizeDraft = <
  * decisions file gates nothing and is not checked.
  */
 export const refuseDraft = (directory: string) =>
-  Effect.tryPromise({
-    catch: ioFailure(directory),
-    try: async () => {
-      for (const name of [draftNames.up, draftNames.down]) {
-        const path = join(directory, name);
-        if ((await readPresent(path)) !== undefined) {
-          return path;
-        }
+  Effect.gen(function* () {
+    for (const name of [draftNames.up, draftNames.down]) {
+      const path = join(directory, name);
+      if ((yield* readPresent(path).pipe(labelled(directory))) !== undefined) {
+        return yield* fail(
+          `A draft exists: ${path}. Finalize or discard it, or pass --ignore-draft to skip it.`,
+        );
       }
-      return undefined;
-    },
-  }).pipe(
-    Effect.flatMap((path) =>
-      path === undefined
-        ? Effect.void
-        : fail(
-            `A draft exists: ${path}. Finalize or discard it, or pass --ignore-draft to skip it.`,
-          ),
-    ),
-  );
+    }
+  });
 
 /** Removes whichever draft files exist, under the writer lock; the paths removed. */
 export const discardDraft = (directory: string) =>
   withMigrationDirectoryLock(
     directory,
     false,
-    Effect.tryPromise({
-      catch: ioFailure(directory),
-      try: async () => {
-        const removed: string[] = [];
-        for (const name of Object.values(draftNames)) {
-          const path = join(directory, name);
-          if ((await readPresent(path)) !== undefined) {
-            await removeIfPresent(path);
-            removed.push(path);
-          }
+    Effect.gen(function* () {
+      const removed: string[] = [];
+      for (const name of Object.values(draftNames)) {
+        const path = join(directory, name);
+        if ((yield* readPresent(path)) !== undefined) {
+          yield* removeIfPresent(path);
+          removed.push(path);
         }
-        return removed;
-      },
-    }),
+      }
+      return removed;
+    }).pipe(labelled(directory)),
   );

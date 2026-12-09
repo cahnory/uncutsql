@@ -413,12 +413,13 @@ loading, output-root containment, destination collisions, and file publication.
 
 `MapperPlugin.describe(schema, subject)` is optional (ADR 0043, Decision 1). It receives the
 mapped schema exactly as `map` returned it and a `SemanticSubject` (a table or a column
-identity), and returns a `MapperSubjectDescription` or `undefined`. Core never reads the mapped
-output. `decodeMapperPlugin` exposes `describe` only when the export has it. A present
-non-function is refused with `invalid-plugin` at path `describe`. The wrapper is synchronous and
-calls the plugin with the plugin as `this`. It throws `CodegenError` with `description-failed`
-(carrying the cause) when `describe` throws, and `invalid-description` (path `describe`) when the
-returned value does not match the description schema.
+identity), and returns a `Result` of a `MapperSubjectDescription` or `undefined`. Core never
+reads the mapped output. `decodeMapperPlugin` exposes `describe` only when the export has it. A
+present non-function is refused with `invalid-plugin` at path `describe`. The wrapper is
+synchronous, calls the plugin with the plugin as `this` and returns a `Result`. It fails with
+`CodegenError` coded `description-failed` (carrying the cause) when `describe` throws or returns a
+failure, and `invalid-description` (path `describe`) when the returned value is not a `Result` or
+its success does not match the description schema.
 
 ### Mapping pipeline
 
@@ -562,8 +563,9 @@ only answer is `{ action: "accept" }`).
 - Wording names the statement (1-based), `draft.<file>.sql`, the abbreviated `print`, the columns
   and `on every row matching <condition>` or `on every row`.
 
-`prepareStatementDecisions(inputs)` builds the document `{ version: 1, decisions }` (sorted by
-`file` then `key`; `kind` is added by the CLI file layer). `mergeStatementDecisions(fresh,
+A risk naming none of `uses` is ignored there; `prepareStatementDecisions(inputs)` fails with
+`StatementDecisionError` on it (a caller bug), else builds the document `{ version: 1, decisions }`
+(sorted by `file` then `key`; `kind` is added by the CLI file layer). `mergeStatementDecisions(fresh,
 previous)` keeps answers whose (file, key) still exist. `resolveStatementDecisions(fresh,
 supplied)` fails with `StatementDecisionError` (message lists unknown, duplicate and pending
 answers; `pending` is the fresh document) or returns the records per file.

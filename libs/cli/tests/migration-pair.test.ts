@@ -5,17 +5,34 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 
+import { Effect, Result } from "effect";
+
 import { hashMigrationPair } from "@uncutsql/core";
 
 import {
   baselinePairNames,
   draftNames,
-  listMigrationPairs,
+  listMigrationPairs as listPairs,
   pairNames,
   parseDown,
   readMigrationPair,
   unavailableDown,
 } from "../src/migration-pair.ts";
+
+const listMigrationPairs = (...args: Parameters<typeof listPairs>) =>
+  Effect.runPromise(listPairs(...args));
+
+const parsedDown = (text: string) => {
+  const result = parseDown(text);
+  assert.ok(Result.isSuccess(result), text);
+  return result.success;
+};
+
+const refusedDown = (text: string) => {
+  const result = parseDown(text);
+  assert.ok(Result.isFailure(result), text);
+  return result.failure;
+};
 
 async function fixture(t: TestContext, ...names: string[]) {
   const directory = await mkdtemp(join(tmpdir(), "uncutsql-migration-pair-"));
@@ -135,11 +152,12 @@ test("baseline and numbered halves are grouped separately", async (t) => {
   );
 });
 
-test("unavailable down reasons normalize CR/LF runs", () => {
+test("unavailable down reasons normalize CR/LF runs and default when blank", () => {
   const text = unavailableDown("First\r\n\nSecond\rThird");
   assert.equal(text, "-- uncutsql-down unavailable: First Second Third\n");
-  assert.deepEqual(parseDown(text), { reason: "First Second Third", text });
-  assert.throws(() => unavailableDown("\r\n\t "), /reason is blank/);
+  assert.deepEqual(parsedDown(text), { reason: "First Second Third", text });
+  const blank = unavailableDown("\r\n\t ");
+  assert.deepEqual(parsedDown(blank), { reason: "No reason given.", text: blank });
 });
 
 test("down files reject blank text and malformed records but preserve executable text", () => {
@@ -152,40 +170,40 @@ test("down files reject blank text and malformed records but preserve executable
     "reason\n\n",
     "reason\nSELECT 1;\n",
   ]) {
-    assert.throws(
-      () => parseDown(`-- uncutsql-down unavailable: ${ending}`),
+    assert.match(
+      refusedDown(`-- uncutsql-down unavailable: ${ending}`),
       /Malformed unavailable down record/,
     );
   }
-  assert.throws(() => parseDown(" \r\n\t"), /Blank down file/);
+  assert.match(refusedDown(" \r\n\t"), /Blank down file/);
   const sql = "\ufeff-- uncutsql-down unavailable: ordinary comment\r\nSELECT 1;";
-  assert.deepEqual(parseDown(sql), { sql });
+  assert.deepEqual(parsedDown(sql), { sql });
 });
 
 test("a down decisions line is the first line, kept in the executable text", () => {
   const decisions = '{"decisions":[],"version":1}';
   const sql = `-- uncutsql-decisions: ${decisions}\nSELECT 1;\n`;
-  assert.deepEqual(parseDown(sql), { decisions, sql });
-  assert.deepEqual(parseDown(`-- uncutsql-decisions: ${decisions}\n`), {
+  assert.deepEqual(parsedDown(sql), { decisions, sql });
+  assert.deepEqual(parsedDown(`-- uncutsql-decisions: ${decisions}\n`), {
     decisions,
     sql: `-- uncutsql-decisions: ${decisions}\n`,
   });
   // Not the first line, or without its newline, it is an ordinary comment.
   const later = "SELECT 1;\n-- uncutsql-decisions: {}\n";
-  assert.deepEqual(parseDown(later), { sql: later });
+  assert.deepEqual(parsedDown(later), { sql: later });
   for (const malformed of [
     "-- uncutsql-decisions: \n",
     "-- uncutsql-decisions:  \nSELECT 1;\n",
     "-- uncutsql-decisions: {}\r\nSELECT 1;\n",
     "-- uncutsql-decisions: {}",
   ]) {
-    assert.throws(() => parseDown(malformed), /Malformed down decisions line/);
+    assert.match(refusedDown(malformed), /Malformed down decisions line/);
   }
 });
 
 test("an unavailable record cannot follow a decisions line", () => {
   const sql = "-- uncutsql-decisions: {}\n-- uncutsql-down unavailable: Example.\n";
-  assert.throws(() => parseDown(sql), /an unavailable record cannot follow a decisions line/);
+  assert.match(refusedDown(sql), /an unavailable record cannot follow a decisions line/);
 });
 
 test("reading preserves BOM bytes in the pair checksum and rejects invalid UTF-8", async (t) => {
@@ -200,12 +218,13 @@ test("reading preserves BOM bytes in the pair checksum and rejects invalid UTF-8
   const paths = { downPath, upPath };
   await writeFile(upPath, upBytes);
   await writeFile(downPath, downBytes);
-  assert.deepEqual(await readMigrationPair(paths), {
+  assert.deepEqual(await Effect.runPromise(readMigrationPair(paths)), {
     ...paths,
     down,
     sha256: hashMigrationPair(upBytes, downBytes),
     up,
   });
   await writeFile(downPath, Uint8Array.of(0xff));
-  await assert.rejects(readMigrationPair(paths), { code: "ERR_ENCODING_INVALID_ENCODED_DATA" });
+  const failure = await Effect.runPromise(Effect.flip(readMigrationPair(paths)));
+  assert.equal((failure.cause as { code?: unknown }).code, "ERR_ENCODING_INVALID_ENCODED_DATA");
 });

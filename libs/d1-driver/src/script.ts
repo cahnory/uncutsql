@@ -76,6 +76,13 @@ const refusal = (
   return undefined;
 };
 
+/** Run a call into `node:sqlite`, failing with its message. */
+const library = <A>(operation: () => A): Effect.Effect<A, D1ExecutionError> =>
+  Effect.try({
+    catch: (cause) => new D1ExecutionError({ message: describeCause(cause) }),
+    try: operation,
+  });
+
 const failure = (message: string, statement: string) =>
   new D1ExecutionError({ message: `${message}\n  ${statement}`, statement });
 
@@ -122,27 +129,27 @@ export const splitScript = (
   script: string,
   schema: readonly string[] = [],
 ): Effect.Effect<readonly string[], D1ExecutionError> =>
-  Effect.try({
-    catch: (cause) =>
-      cause instanceof D1ExecutionError
-        ? cause
-        : new D1ExecutionError({ message: describeCause(cause) }),
-    try: () => {
-      const mirror = new DatabaseSync(":memory:", { enableForeignKeyConstraints: false });
-      try {
-        for (const sql of schema) {
-          mirror.exec(sql);
-        }
+  Effect.acquireUseRelease(
+    library(() => new DatabaseSync(":memory:", { enableForeignKeyConstraints: false })),
+    (mirror) =>
+      Effect.gen(function* () {
+        yield* library(() => {
+          for (const sql of schema) {
+            mirror.exec(sql);
+          }
+        });
         let reading = false;
         let reason: string | undefined;
         let changesSchema = false;
-        mirror.setAuthorizer((action, first, _second, namespace) => {
-          if (reading) {
-            reason ??= refusal(action, first, namespace);
-            changesSchema ||= schemaActions.has(action);
-          }
-          return constants.SQLITE_OK;
-        });
+        yield* library(() =>
+          mirror.setAuthorizer((action, first, _second, namespace) => {
+            if (reading) {
+              reason ??= refusal(action, first, namespace);
+              changesSchema ||= schemaActions.has(action);
+            }
+            return constants.SQLITE_OK;
+          }),
+        );
         const statements: string[] = [];
         let offset = 0;
         while ((offset = skipSqliteTrivia(script, offset)) < script.length) {
@@ -153,38 +160,42 @@ export const splitScript = (
           reason = undefined;
           changesSchema = false;
           reading = true;
-          let prepared;
-          try {
-            prepared = mirror.prepare(script.slice(offset));
-          } catch (cause) {
-            throw failure(
-              `SQLite cannot read the statement: ${describeCause(cause)}`,
-              excerpt(script, offset),
-            );
-          } finally {
-            reading = false;
-          }
+          const prepared = yield* Effect.try({
+            catch: (cause) =>
+              failure(
+                `SQLite cannot read the statement: ${describeCause(cause)}`,
+                excerpt(script, offset),
+              ),
+            try: () => mirror.prepare(script.slice(offset)),
+          }).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                reading = false;
+              }),
+            ),
+          );
           const source = prepared.sourceSQL;
           if (!source.length || !script.startsWith(source, offset)) {
-            throw failure("SQLite did not consume the next statement", excerpt(script, offset));
+            return yield* failure(
+              "SQLite did not consume the next statement",
+              excerpt(script, offset),
+            );
           }
           offset += source.length;
           const statement = withoutTrailingTrivia(mirror, source);
           if (reason !== undefined) {
-            throw failure(`Refused statement: ${reason}`, statement);
+            return yield* failure(`Refused statement: ${reason}`, statement);
           }
           if (changesSchema) {
-            try {
-              prepared.run();
-            } catch (cause) {
-              throw failure(`SQLite rejects the statement: ${describeCause(cause)}`, statement);
-            }
+            yield* Effect.try({
+              catch: (cause) =>
+                failure(`SQLite rejects the statement: ${describeCause(cause)}`, statement),
+              try: () => prepared.run(),
+            });
           }
           statements.push(statement);
         }
         return statements;
-      } finally {
-        mirror.close();
-      }
-    },
-  });
+      }),
+    (mirror) => library(() => mirror.close()),
+  );

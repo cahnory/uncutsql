@@ -127,27 +127,36 @@ const lockedMessage = (path: string, cause: string) =>
   `Another process holds the DuckDB database ${path} (DuckDB allows one writing process): ${cause}`;
 
 /** One atomic attempt to open `path`: the instance, or the engine's lock conflict. */
-const attemptOpen = (path: string, readOnly: boolean) =>
-  Effect.tryPromise({
-    catch: (cause) => fail(`Cannot open the DuckDB database ${path}: ${describeCause(cause)}`),
-    try: async (): Promise<{ readonly instance: DuckDBInstance } | { readonly locked: string }> => {
-      const { DuckDBInstance } = await import("@duckdb/node-api");
-      try {
-        return {
-          instance: await DuckDBInstance.create(path, {
+const attemptOpen = (
+  path: string,
+  readOnly: boolean,
+): Effect.Effect<
+  { readonly instance: DuckDBInstance } | { readonly locked: string },
+  DuckdbExecutionError
+> => {
+  const notOpened = (cause: unknown) =>
+    fail(`Cannot open the DuckDB database ${path}: ${describeCause(cause)}`);
+  return Effect.tryPromise({ catch: notOpened, try: () => import("@duckdb/node-api") }).pipe(
+    Effect.flatMap(({ DuckDBInstance }) =>
+      Effect.tryPromise({
+        catch: (cause) => cause,
+        try: () =>
+          DuckDBInstance.create(path, {
             ...instanceOptions,
             access_mode: readOnly ? "READ_ONLY" : "READ_WRITE",
           }),
-        };
-      } catch (cause) {
-        const message = describeCause(cause);
-        if (!lockConflict.test(message)) {
-          throw cause;
-        }
-        return { locked: message };
-      }
-    },
-  });
+      }).pipe(
+        Effect.map((instance) => ({ instance })),
+        Effect.catch((cause) => {
+          const message = describeCause(cause);
+          return lockConflict.test(message)
+            ? Effect.succeed({ locked: message })
+            : Effect.fail(notOpened(cause));
+        }),
+      ),
+    ),
+  );
+};
 
 /**
  * The retry loop of {@link openInstance}, for an uninterruptible region: each attempt completes, so

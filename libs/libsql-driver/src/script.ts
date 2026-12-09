@@ -1,11 +1,22 @@
-import { lowercaseAscii } from "@uncutsql/core/utils";
 // The libSQL script runner (ADR 0017 Decision 5). `prepare` reads only the first statement of its
 // text and libSQL exposes no `sourceSQL` (L11), so the script is split here, following the states
 // of SQLite's `sqlite3_complete` (complete.c) over `@uncutsql/sqlite/tokens` trivia: a trigger body
 // stays one statement. The envelope and pragmas are checked by statement keywords, with the rules
 // and messages of `libs/sqlite-driver/src/script.ts`, then each body statement runs alone.
+import { Effect } from "effect";
+
+import { lowercaseAscii } from "@uncutsql/core/utils";
+import { SqliteExecutionError } from "@uncutsql/sqlite-driver";
 import type { SqliteConnection } from "@uncutsql/sqlite-driver";
 import { skipSqliteTrivia } from "@uncutsql/sqlite/tokens";
+
+/** Run a call into `libsql`, failing with its message. */
+export const library = <A>(operation: () => A): Effect.Effect<A, SqliteExecutionError> =>
+  Effect.try({
+    catch: (cause) =>
+      new SqliteExecutionError({ message: cause instanceof Error ? cause.message : String(cause) }),
+    try: operation,
+  });
 
 /** A token of a statement: a bare word, a quoted name (`"`, `` ` ``, `[`), a string or a character. */
 interface ScriptToken {
@@ -192,69 +203,82 @@ export const classify = (statement: ScriptStatement): Classified => {
 };
 
 /** The applied history's tip, or `null` without a history table: re-read before `COMMIT`. */
-const historyTip = (connection: SqliteConnection, historyName: string): string =>
-  connection.get("SELECT 1 FROM main.sqlite_schema WHERE name = ? COLLATE NOCASE", historyName)
-    ? JSON.stringify(
-        connection.get(
-          `SELECT count(*) AS count, max(id) AS id, (SELECT sha256 FROM main."${historyName}" ORDER BY id DESC LIMIT 1) AS sha256 FROM main."${historyName}"`,
-        ),
-      )
-    : "null";
+const historyTip = (connection: SqliteConnection, historyName: string) =>
+  library(() =>
+    connection.get("SELECT 1 FROM main.sqlite_schema WHERE name = ? COLLATE NOCASE", historyName)
+      ? JSON.stringify(
+          connection.get(
+            `SELECT count(*) AS count, max(id) AS id, (SELECT sha256 FROM main."${historyName}" ORDER BY id DESC LIMIT 1) AS sha256 FROM main."${historyName}"`,
+          ),
+        )
+      : "null",
+  );
+
+const refuse = (message: string) => Effect.fail(new SqliteExecutionError({ message }));
 
 /**
  * Run the body of one migration script inside the driver's open transaction: its
  * `PRAGMA foreign_keys` / `BEGIN` … `COMMIT` envelope is checked, not run; the rest runs one
- * statement at a time. Throws the reason of the first refused or failing statement.
+ * statement at a time. Fails with the reason of the first refused or failing statement.
  */
-export const runScriptBody = (connection: SqliteConnection, sql: string, historyName: string) => {
-  const tip = historyTip(connection, historyName);
-  let phase: "before" | "body" | "after" = "before";
-  for (const statement of splitScript(sql)) {
-    const classified = classify(statement);
-    if (classified.kind === "transaction") {
-      if (phase === "before" && classified.name === "BEGIN") {
-        phase = "body";
-      } else if (phase === "body" && classified.name === "COMMIT") {
-        if (historyTip(connection, historyName) !== tip) {
-          throw new Error("Migration SQL cannot access the applied-history table");
+export const runScriptBody = (
+  connection: SqliteConnection,
+  sql: string,
+  historyName: string,
+): Effect.Effect<void, SqliteExecutionError> =>
+  Effect.gen(function* () {
+    const tip = yield* historyTip(connection, historyName);
+    let phase: "before" | "body" | "after" = "before";
+    for (const statement of splitScript(sql)) {
+      const classified = classify(statement);
+      if (classified.kind === "transaction") {
+        if (phase === "before" && classified.name === "BEGIN") {
+          phase = "body";
+        } else if (phase === "body" && classified.name === "COMMIT") {
+          if ((yield* historyTip(connection, historyName)) !== tip) {
+            return yield* refuse("Migration SQL cannot access the applied-history table");
+          }
+          phase = "after";
+        } else {
+          return yield* refuse(
+            "Migration scripts must contain exactly one BEGIN/COMMIT transaction",
+          );
         }
-        phase = "after";
-      } else {
-        throw new Error("Migration scripts must contain exactly one BEGIN/COMMIT transaction");
-      }
-      if (classified.explain) {
-        throw new Error("EXPLAIN transaction statements are not supported");
-      }
-      continue;
-    }
-    if (classified.kind === "pragma") {
-      const value = classified.value?.toUpperCase();
-      if (
-        classified.name === "foreign_keys" &&
-        ((phase === "before" && (value === "OFF" || value === "0")) ||
-          (phase === "after" && (value === "ON" || value === "1")))
-      ) {
+        if (classified.explain) {
+          return yield* refuse("EXPLAIN transaction statements are not supported");
+        }
         continue;
       }
-      if (!(phase === "body" && classified.name === "foreign_key_check")) {
-        throw new Error("Unsupported PRAGMA in migration script");
+      if (classified.kind === "pragma") {
+        const value = classified.value?.toUpperCase();
+        if (
+          classified.name === "foreign_keys" &&
+          ((phase === "before" && (value === "OFF" || value === "0")) ||
+            (phase === "after" && (value === "ON" || value === "1")))
+        ) {
+          continue;
+        }
+        if (!(phase === "body" && classified.name === "foreign_key_check")) {
+          return yield* refuse("Unsupported PRAGMA in migration script");
+        }
+      } else if (phase !== "body") {
+        return yield* refuse("Only foreign-key settings may appear outside the script transaction");
+      } else if (classified.kind === "attach") {
+        return yield* refuse(
+          "Attached databases and savepoints are not supported by this executor",
+        );
+      } else if (
+        statement.tokens.some(
+          (token) =>
+            (token.kind === "word" || token.kind === "name") &&
+            lowercaseAscii(token.value) === historyName,
+        )
+      ) {
+        return yield* refuse("Migration SQL cannot access the applied-history table");
       }
-    } else if (phase !== "body") {
-      throw new Error("Only foreign-key settings may appear outside the script transaction");
-    } else if (classified.kind === "attach") {
-      throw new Error("Attached databases and savepoints are not supported by this executor");
-    } else if (
-      statement.tokens.some(
-        (token) =>
-          (token.kind === "word" || token.kind === "name") &&
-          lowercaseAscii(token.value) === historyName,
-      )
-    ) {
-      throw new Error("Migration SQL cannot access the applied-history table");
+      yield* library(() => connection.run(statement.sql));
     }
-    connection.run(statement.sql);
-  }
-  if (phase !== "after") {
-    throw new Error("Migration script is missing its BEGIN/COMMIT envelope");
-  }
-};
+    if (phase !== "after") {
+      return yield* refuse("Migration script is missing its BEGIN/COMMIT envelope");
+    }
+  });

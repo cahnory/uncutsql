@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 
 import { document, EncodeError } from "@uncutsql/codec";
 import {
@@ -149,6 +149,21 @@ export const toDatabaseSchema = (
         ...(column === undefined ? {} : { column }),
         ...statementLocation(statements, position),
       });
+    };
+    /**
+     * What `encoded` writes. A parsed node always encodes; were it not to, the statement fails with
+     * an `UnwritableStatement` diagnostic on `table`.
+     */
+    const encodedText = (
+      table: TableIdentity,
+      encoded: Effect.Effect<string, EncodeError>,
+    ): string | undefined => {
+      const result = Effect.runSync(Effect.result(encoded));
+      if (Result.isSuccess(result)) {
+        return result.success;
+      }
+      report(table, "UnwritableStatement", result.failure.message);
+      return undefined;
     };
     /** Fails the statement without a diagnostic when an earlier failure named `key`. */
     const silenced = (keys: ReadonlySet<string>, key: string): boolean => {
@@ -798,7 +813,7 @@ export const toDatabaseSchema = (
         // DuckDB names a cast after its text, written `CAST(… AS …)`.
         const name =
           item._tag === "CastExpression"
-            ? Effect.runSync(expression.encode({ ...item, syntax: "CAST" }))
+            ? (encodedText(identity, expression.encode({ ...item, syntax: "CAST" })) ?? column.name)
             : column.name;
         const columnKey = foldKey(name);
         if (seen.has(columnKey)) {
@@ -838,15 +853,25 @@ export const toDatabaseSchema = (
       const target = named(statement, what);
       // ADR 0046 Decision 2.3: an experimental draft refuses any reported data statement, and this
       // reports every INSERT as a write to every table, which core treats as touching everything.
-      options?.onDataStatement?.({
-        kind: "insert",
-        overwrites: [],
-        print: Effect.runSync(statementCodec.encode(statement)),
-        reads: "every table",
-        writes: "every table",
-        ...(target === undefined ? {} : { target: target.identity }),
-        ...statementLocation(statements, position),
-      });
+      const told = options?.onDataStatement;
+      const print =
+        told === undefined
+          ? undefined
+          : encodedText(
+              target?.identity ?? resolved(statement.schema, statement.name),
+              statementCodec.encode(statement),
+            );
+      if (print !== undefined) {
+        told?.({
+          kind: "insert",
+          overwrites: [],
+          print,
+          reads: "every table",
+          writes: "every table",
+          ...(target === undefined ? {} : { target: target.identity }),
+          ...statementLocation(statements, position),
+        });
+      }
       if (target !== undefined && target.table === undefined) {
         report(
           target.identity,

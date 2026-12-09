@@ -1,3 +1,4 @@
+import { Result } from "effect";
 import ts from "typescript";
 
 import { CodegenError } from "@uncutsql/core";
@@ -106,15 +107,19 @@ const collectImports = (
   }
 };
 
-const renderLiteral = (value: bigint | boolean | number | string): ts.LiteralTypeNode => {
-  if (typeof value === "number" && !Number.isFinite(value)) {
-    throw new CodegenError({
-      code: "invalid-typescript-literal",
-      message: "A TypeScript numeric literal must be finite.",
-    });
-  }
-  return factory.createLiteralTypeNode(literalExpression(value) as ts.LiteralTypeNode["literal"]);
-};
+const renderLiteral = (
+  value: bigint | boolean | number | string,
+): Result.Result<ts.LiteralTypeNode, CodegenError> =>
+  typeof value === "number" && !Number.isFinite(value)
+    ? Result.fail(
+        new CodegenError({
+          code: "invalid-typescript-literal",
+          message: "A TypeScript numeric literal must be finite.",
+        }),
+      )
+    : Result.succeed(
+        factory.createLiteralTypeNode(literalExpression(value) as ts.LiteralTypeNode["literal"]),
+      );
 
 const keywords = {
   bigint: ts.SyntaxKind.BigIntKeyword,
@@ -135,129 +140,144 @@ export const renderValueTypes = (
   namedTypes: readonly TypeScriptNamedType[],
   values: readonly TypeScriptValueType[],
   reservedNames: readonly string[] = [],
-): RenderedValueTypes => {
-  const used = new Set(["Date", "Uint8Array", ...reservedNames]);
-  const definitions = new Map<string, { alias: string; value: TypeScriptValueType }>();
-  for (const { id, name, value } of [...namedTypes].sort((a, b) => compareCodePoints(a.id, b.id))) {
-    if (definitions.has(id)) {
-      throw new CodegenError({
-        code: "duplicate-typescript-type",
-        message: `Duplicate TypeScript named type ID ${quote(id)}.`,
-      });
-    }
-    definitions.set(id, { alias: allocateAlias(name, used), value });
-  }
-
-  const references = new Map<string, TypeScriptImportReference>();
-  for (const { value } of definitions.values()) {
-    collectImports(value, references);
-  }
-  for (const value of values) {
-    collectImports(value, references);
-  }
-
-  const importAliases = new Map<string, string>();
-  const imports = [...references]
-    .sort(([a], [b]) => compareCodePoints(a, b))
-    .map(([key, { exportName, moduleSpecifier }]) => {
-      const alias = allocateAlias(exportName, used);
-      importAliases.set(key, alias);
-      return typeImport(moduleSpecifier, [{ alias, name: exportName }]);
-    });
-
-  const declarations = new Map<string, ts.TypeAliasDeclaration>();
-  const visiting = new Set<string>();
-
-  function renderNamedType(id: string): ts.TypeReferenceNode {
-    const definition = definitions.get(id);
-    if (!definition) {
-      throw new CodegenError({
-        code: "missing-typescript-type",
-        message: `Unknown TypeScript named type ID ${quote(id)}.`,
-      });
-    }
-    if (visiting.has(id)) {
-      throw new CodegenError({
-        code: "cyclic-typescript-type",
-        message: `Cyclic TypeScript named type reference to ${quote(id)}.`,
-      });
-    }
-    if (!declarations.has(id)) {
-      visiting.add(id);
-      const type = renderValue(definition.value);
-      declarations.set(
-        id,
-        factory.createTypeAliasDeclaration(
-          [factory.createModifier(ts.SyntaxKind.ExportKeyword)],
-          definition.alias,
-          undefined,
-          type,
-        ),
-      );
-      visiting.delete(id);
-    }
-    return factory.createTypeReferenceNode(definition.alias);
-  }
-
-  function renderValue(value: TypeScriptValueType): ts.TypeNode {
-    switch (value.kind) {
-      case "array": {
-        const element = renderValue(value.element);
-        return factory.createTypeOperatorNode(
-          ts.SyntaxKind.ReadonlyKeyword,
-          factory.createArrayTypeNode(
-            ts.isUnionTypeNode(element) ? factory.createParenthesizedType(element) : element,
-          ),
+): Result.Result<RenderedValueTypes, CodegenError> =>
+  Result.gen(function* () {
+    const used = new Set(["Date", "Uint8Array", ...reservedNames]);
+    const definitions = new Map<string, { alias: string; value: TypeScriptValueType }>();
+    for (const { id, name, value } of [...namedTypes].sort((a, b) =>
+      compareCodePoints(a.id, b.id),
+    )) {
+      if (definitions.has(id)) {
+        return yield* Result.fail(
+          new CodegenError({
+            code: "duplicate-typescript-type",
+            message: `Duplicate TypeScript named type ID ${quote(id)}.`,
+          }),
         );
       }
-      case "object":
-        // Keep each column on one line, with string-literal keys as for table properties.
-        return ts.setEmitFlags(
-          factory.createTypeLiteralNode(
-            value.properties.map(({ name, value }) =>
-              factory.createPropertySignature(
-                [factory.createModifier(ts.SyntaxKind.ReadonlyKeyword)],
-                factory.createStringLiteral(name),
-                undefined,
-                renderValue(value),
-              ),
-            ),
-          ),
-          ts.EmitFlags.SingleLine,
-        );
-      case "binary":
-      case "date":
-        return factory.createTypeReferenceNode(value.name);
-      case "primitive":
-        return factory.createKeywordTypeNode(keywords[value.name]);
-      case "brand":
-        return factory.createTypeReferenceNode(importAliases.get(importKey(brandImport))!, [
-          renderValue(value.base),
-          factory.createLiteralTypeNode(factory.createStringLiteral(value.identity)),
-        ]);
-      case "external":
-        return factory.createTypeReferenceNode(importAliases.get(importKey(value.reference))!);
-      case "literal":
-        return renderLiteral(value.value);
-      case "named":
-        return renderNamedType(value.id);
-      case "null":
-        return factory.createLiteralTypeNode(factory.createNull());
-      case "union":
-        return union(value.members.map(renderValue));
+      definitions.set(id, { alias: allocateAlias(name, used), value });
     }
-    throw new CodegenError({
-      code: "unsupported-typescript-value",
-      message: "Unsupported TypeScript value kind.",
-    });
-  }
 
-  return {
-    imports,
-    namedTypes: [...definitions.keys()].map((id) => {
-      renderNamedType(id);
-      return declarations.get(id)!;
-    }),
-    values: values.map(renderValue),
-  };
-};
+    const references = new Map<string, TypeScriptImportReference>();
+    for (const { value } of definitions.values()) {
+      collectImports(value, references);
+    }
+    for (const value of values) {
+      collectImports(value, references);
+    }
+
+    const importAliases = new Map<string, string>();
+    const imports = [...references]
+      .sort(([a], [b]) => compareCodePoints(a, b))
+      .map(([key, { exportName, moduleSpecifier }]) => {
+        const alias = allocateAlias(exportName, used);
+        importAliases.set(key, alias);
+        return typeImport(moduleSpecifier, [{ alias, name: exportName }]);
+      });
+
+    const declarations = new Map<string, ts.TypeAliasDeclaration>();
+    const visiting = new Set<string>();
+
+    const renderNamedType = (id: string): Result.Result<ts.TypeReferenceNode, CodegenError> =>
+      Result.gen(function* () {
+        const definition = definitions.get(id);
+        if (!definition) {
+          return yield* Result.fail(
+            new CodegenError({
+              code: "missing-typescript-type",
+              message: `Unknown TypeScript named type ID ${quote(id)}.`,
+            }),
+          );
+        }
+        if (visiting.has(id)) {
+          return yield* Result.fail(
+            new CodegenError({
+              code: "cyclic-typescript-type",
+              message: `Cyclic TypeScript named type reference to ${quote(id)}.`,
+            }),
+          );
+        }
+        if (!declarations.has(id)) {
+          visiting.add(id);
+          const type = yield* renderValue(definition.value);
+          declarations.set(
+            id,
+            factory.createTypeAliasDeclaration(
+              [factory.createModifier(ts.SyntaxKind.ExportKeyword)],
+              definition.alias,
+              undefined,
+              type,
+            ),
+          );
+          visiting.delete(id);
+        }
+        return factory.createTypeReferenceNode(definition.alias);
+      });
+
+    const renderValue = (value: TypeScriptValueType): Result.Result<ts.TypeNode, CodegenError> =>
+      Result.gen(function* () {
+        switch (value.kind) {
+          case "array": {
+            const element = yield* renderValue(value.element);
+            return factory.createTypeOperatorNode(
+              ts.SyntaxKind.ReadonlyKeyword,
+              factory.createArrayTypeNode(
+                ts.isUnionTypeNode(element) ? factory.createParenthesizedType(element) : element,
+              ),
+            );
+          }
+          case "object": {
+            const properties = yield* Result.all(
+              value.properties.map(({ name, value }) =>
+                Result.map(renderValue(value), (type) =>
+                  factory.createPropertySignature(
+                    [factory.createModifier(ts.SyntaxKind.ReadonlyKeyword)],
+                    factory.createStringLiteral(name),
+                    undefined,
+                    type,
+                  ),
+                ),
+              ),
+            );
+            // Keep each column on one line, with string-literal keys as for table properties.
+            return ts.setEmitFlags(
+              factory.createTypeLiteralNode(properties),
+              ts.EmitFlags.SingleLine,
+            );
+          }
+          case "binary":
+          case "date":
+            return factory.createTypeReferenceNode(value.name);
+          case "primitive":
+            return factory.createKeywordTypeNode(keywords[value.name]);
+          case "brand":
+            return factory.createTypeReferenceNode(importAliases.get(importKey(brandImport))!, [
+              yield* renderValue(value.base),
+              factory.createLiteralTypeNode(factory.createStringLiteral(value.identity)),
+            ]);
+          case "external":
+            return factory.createTypeReferenceNode(importAliases.get(importKey(value.reference))!);
+          case "literal":
+            return yield* renderLiteral(value.value);
+          case "named":
+            return yield* renderNamedType(value.id);
+          case "null":
+            return factory.createLiteralTypeNode(factory.createNull());
+          case "union":
+            return union(yield* Result.all(value.members.map(renderValue)));
+        }
+        return yield* Result.fail(
+          new CodegenError({
+            code: "unsupported-typescript-value",
+            message: "Unsupported TypeScript value kind.",
+          }),
+        );
+      });
+
+    const named: ts.TypeAliasDeclaration[] = [];
+    for (const id of definitions.keys()) {
+      yield* renderNamedType(id);
+      named.push(declarations.get(id)!);
+    }
+    return { imports, namedTypes: named, values: yield* Result.all(values.map(renderValue)) };
+  });

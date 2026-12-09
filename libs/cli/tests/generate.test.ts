@@ -139,14 +139,15 @@ test("PostgreSQL generation refuses text to integer without writing a migration"
 const scriptedConversation = (answers: string[]) => {
   const transcript: string[] = [];
   const ui = {
-    answer: (value: unknown) => value,
+    answer: (value: unknown) => Effect.succeed(value),
     close: () => undefined,
-    confirm: async () => false,
-    line: async (message: string) => {
-      transcript.push(message);
-      assert.ok(answers.length, `Unexpected prompt: ${message}`);
-      return answers.shift();
-    },
+    confirm: () => Effect.succeed(false),
+    line: (message: string) =>
+      Effect.sync(() => {
+        transcript.push(message);
+        assert.ok(answers.length, `Unexpected prompt: ${message}`);
+        return answers.shift();
+      }),
     output: {
       write: (text: string) => {
         transcript.push(text);
@@ -167,7 +168,8 @@ const pendingDrop: MigrationDecision = {
 
 const answerRemoval = async (item: MigrationDecision, guarded: boolean, ui: Conversation) => {
   const review = { after: emptyModel, before: emptyModel, decisions: [item], version: 1 as const };
-  return (await chooseResolution(item, review, new Set(), guarded, ui)).resolution;
+  return (await Effect.runPromise(chooseResolution(item, review, new Set(), guarded, ui)))
+    .resolution;
 };
 
 test("the interactive prompt offers drop_if_empty first only when the dialect sets the flag", async () => {

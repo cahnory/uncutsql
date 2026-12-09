@@ -1,4 +1,4 @@
-import { Effect, Equal, Schema } from "effect";
+import { Effect, Equal, Result, Schema } from "effect";
 import ts from "typescript";
 
 import { CodegenError, relationIdentitySchema } from "@uncutsql/core";
@@ -230,53 +230,62 @@ const renderDescriptionValues = (
     }
   };
   values.forEach(visit);
-  const rendered = renderValueTypes(
-    schema.namedTypes
-      .filter(({ id }) => used.has(id))
-      .map((named) => ({ ...named, value: readableBrands(named.value) })),
-    values.map(readableBrands),
+  return Result.map(
+    renderValueTypes(
+      schema.namedTypes
+        .filter(({ id }) => used.has(id))
+        .map((named) => ({ ...named, value: readableBrands(named.value) })),
+      values.map(readableBrands),
+    ),
+    (rendered) => ({
+      // The Brand helper's import says nothing a reader needs; a configured type's import says where it comes from.
+      definitions: [
+        ...rendered.imports
+          .filter(
+            ({ moduleSpecifier }) =>
+              !ts.isStringLiteral(moduleSpecifier) ||
+              moduleSpecifier.text !== "@uncutsql/typescript",
+          )
+          .map(printNode),
+        ...rendered.namedTypes.map((declaration) => printNode(hoverDeclaration(declaration))),
+      ],
+      values: rendered.values,
+    }),
   );
-  return {
-    // The Brand helper's import says nothing a reader needs; a configured type's import says where it comes from.
-    definitions: [
-      ...rendered.imports
-        .filter(
-          ({ moduleSpecifier }) =>
-            !ts.isStringLiteral(moduleSpecifier) || moduleSpecifier.text !== "@uncutsql/typescript",
-        )
-        .map(printNode),
-      ...rendered.namedTypes.map((declaration) => printNode(hoverDeclaration(declaration))),
-    ],
-    values: rendered.values,
-  };
 };
 
 const describeColumn = (
   schema: TypeScriptApplicationSchema,
   { insert, notes, select, update }: TypeScriptColumn,
-) => {
-  const rendered = renderDescriptionValues(schema, [
-    select,
-    ...(insert.allowed ? [insert.value] : []),
-    ...(update.allowed ? [update.value] : []),
-  ]);
-  const [selectType, ...writes] = rendered.values;
-  const never = factory.createKeywordTypeNode(ts.SyntaxKind.NeverKeyword);
-  let insertType = insert.allowed ? writes[0]! : never;
-  if (insert.allowed && insert.omission === "allowed") {
-    insertType = union([insertType, factory.createKeywordTypeNode(ts.SyntaxKind.UndefinedKeyword)]);
-  }
-  return {
-    definitions: rendered.definitions,
-    language: "typescript",
-    ...(notes === undefined ? {} : { notes }),
-    types: [
-      { label: "select", text: printNode(selectType!) },
-      { label: "insert", text: printNode(insertType) },
-      { label: "update", text: printNode(update.allowed ? writes.at(-1)! : never) },
-    ],
-  };
-};
+) =>
+  Result.map(
+    renderDescriptionValues(schema, [
+      select,
+      ...(insert.allowed ? [insert.value] : []),
+      ...(update.allowed ? [update.value] : []),
+    ]),
+    (rendered) => {
+      const [selectType, ...writes] = rendered.values;
+      const never = factory.createKeywordTypeNode(ts.SyntaxKind.NeverKeyword);
+      let insertType = insert.allowed ? writes[0]! : never;
+      if (insert.allowed && insert.omission === "allowed") {
+        insertType = union([
+          insertType,
+          factory.createKeywordTypeNode(ts.SyntaxKind.UndefinedKeyword),
+        ]);
+      }
+      return {
+        definitions: rendered.definitions,
+        language: "typescript",
+        ...(notes === undefined ? {} : { notes }),
+        types: [
+          { label: "select", text: printNode(selectType!) },
+          { label: "insert", text: printNode(insertType) },
+          { label: "update", text: printNode(update.allowed ? writes.at(-1)! : never) },
+        ],
+      };
+    },
+  );
 
 export const mapper: MapperPlugin<
   SemanticDatabaseSchema,
@@ -302,14 +311,14 @@ export const mapper: MapperPlugin<
       Equal.equals(candidate.identity, identity),
     );
     if (relation === undefined) {
-      return undefined;
+      return Result.succeed(undefined);
     }
     if ("column" in subject) {
       const column =
         relation.status === "mapped"
           ? relation.columns.find(({ identity }) => Equal.equals(identity, subject.column))
           : undefined;
-      return column === undefined ? undefined : describeColumn(schema, column);
+      return column === undefined ? Result.succeed(undefined) : describeColumn(schema, column);
     }
     if (relation.status !== "mapped") {
       const messages = schema.diagnostics
@@ -320,31 +329,35 @@ export const mapper: MapperPlugin<
           ),
         )
         .map(({ message }) => message);
-      return {
+      return Result.succeed({
         language: "typescript",
         notes: messages.length > 0 ? messages : [`${relation.status} ${relation.kind}`],
         types: [],
-      };
+      });
     }
-    const rendered = renderDescriptionValues(
-      schema,
-      relation.columns.map(({ select }) => select),
-    );
-    const row = factory.createTypeLiteralNode(
-      relation.columns.map(({ propertyName }, index) =>
-        factory.createPropertySignature(
-          undefined,
-          factory.createStringLiteral(propertyName),
-          undefined,
-          rendered.values[index]!,
-        ),
+    return Result.map(
+      renderDescriptionValues(
+        schema,
+        relation.columns.map(({ select }) => select),
       ),
+      (rendered) => {
+        const row = factory.createTypeLiteralNode(
+          relation.columns.map(({ propertyName }, index) =>
+            factory.createPropertySignature(
+              undefined,
+              factory.createStringLiteral(propertyName),
+              undefined,
+              rendered.values[index]!,
+            ),
+          ),
+        );
+        return {
+          definitions: rendered.definitions,
+          language: "typescript",
+          types: [{ label: "row", text: printNode(ts.setEmitFlags(row, ts.EmitFlags.SingleLine)) }],
+        };
+      },
     );
-    return {
-      definitions: rendered.definitions,
-      language: "typescript",
-      types: [{ label: "row", text: printNode(ts.setEmitFlags(row, ts.EmitFlags.SingleLine)) }],
-    };
   },
   descriptor: { name: "typescript", output: typeScriptApplicationContract },
   map: (input, options) =>

@@ -1,7 +1,7 @@
 // Live introspection into the canonical model (ADR 0004, "Live introspection", item 1). The
 // catalogs are read directly into the shape `canonicalDatabaseSchema` gives a declared model, so
 // that the two compare with `verifySchema`. Unsupported live objects fail introspection.
-import { Effect } from "effect";
+import { Data, Effect } from "effect";
 
 import { functionKey, triggerKey } from "@uncutsql/core";
 import type {
@@ -671,32 +671,30 @@ export interface Refusal {
   readonly unit?: string;
 }
 
-/** A {@link Refusal} as thrown, with the message of `inspectDatabase`. */
-class RefusalError {
+/** A {@link Refusal} as a failure, with the message of `inspectDatabase`; `object` is its name. */
+class RefusalError extends Data.TaggedError("RefusalError")<{
   readonly kind: string;
   readonly message: string;
-  readonly name: string;
+  readonly object: string;
   readonly suffix: string | undefined;
-  constructor(kind: string, name: string, suffix: string | undefined, message: string) {
-    this.kind = kind;
-    this.name = name;
-    this.suffix = suffix;
-    this.message = message;
-  }
-}
+}> {}
 
 /** Unsupported live object: "Unsupported live schema object <kind> <schema.name>[ <suffix>]". */
-const refused = (kind: string, suffix: string | undefined, ...names: readonly unknown[]): never => {
-  const name = names.map(String).join(".");
-  throw new RefusalError(
+const refused = (
+  kind: string,
+  suffix: string | undefined,
+  ...names: readonly unknown[]
+): RefusalError => {
+  const object = names.map(String).join(".");
+  return new RefusalError({
     kind,
-    name,
+    message: `Unsupported live schema object ${kind} ${object}${suffix === undefined ? "" : ` ${suffix}`}`,
+    object,
     suffix,
-    `Unsupported live schema object ${kind} ${name}${suffix === undefined ? "" : ` ${suffix}`}`,
-  );
+  });
 };
 
-const unsupported = (kind: string, ...names: readonly unknown[]): never =>
+const unsupported = (kind: string, ...names: readonly unknown[]): RefusalError =>
   refused(kind, undefined, ...names);
 
 const text = (value: unknown): string => String(value);
@@ -709,8 +707,14 @@ const withComment =
   <A extends object>(model: (row: Row) => A) =>
   (row: Row): A & { readonly comment?: string } => ({ ...model(row), ...commentOf(row) });
 
+/** {@link withComment} for a model that may be refused. */
+const refusableWithComment =
+  <A extends object>(model: (row: Row) => Effect.Effect<A, RefusalError>) =>
+  (row: Row): Effect.Effect<A & { readonly comment?: string }, RefusalError> =>
+    Effect.map(model(row), (object) => ({ ...object, ...commentOf(row) }));
+
 /** Refuses a row of `unrepresentedComments`: "comment on <kind> <name> cannot be represented: …". */
-const refuseComment = (row: Row): never => {
+const refuseComment = (row: Row): RefusalError => {
   const schema = text(row["schema"]);
   const name = text(row["name"]);
   const reason = text(row["reason"]);
@@ -731,12 +735,12 @@ const refuseComment = (row: Row): never => {
               : "it belongs to a constraint trigger; remove the comment, or comment on the trigger",
           ];
   const suffix = `cannot be represented: ${why}`;
-  throw new RefusalError(
-    `comment on ${object}`,
-    target,
+  return new RefusalError({
+    kind: `comment on ${object}`,
+    message: `comment on ${object} ${target} ${suffix}`,
+    object: target,
     suffix,
-    `comment on ${object} ${target} ${suffix}`,
-  );
+  });
 };
 
 // ---------------------------------------------------------------------------
@@ -902,9 +906,12 @@ const sequenceFunction = /\b(?:nextval|currval|setval|lastval)\s*\(/i;
  * Refuses a default that reads a sequence other than as `nextval('…'::regclass)` of a modeled
  * sequence (ADR 0022 Decision 6). The sequence comes from the dependency, not from the text.
  */
-const checkDefault = (row: Row, sequences: ReadonlySet<string>): void => {
+const checkDefault = (
+  row: Row,
+  sequences: ReadonlySet<string>,
+): Effect.Effect<void, RefusalError> => {
   if (row["hasDefault"] !== true || row["generated"] !== "") {
-    return;
+    return Effect.void;
   }
   const found = row["nextval"] as { name: string; schema: string } | null;
   const reads = Number(row["sequenceReads"]);
@@ -913,47 +920,60 @@ const checkDefault = (row: Row, sequences: ReadonlySet<string>): void => {
     (exact && sequences.has(sequenceKey(found.schema, found.name))) ||
     (reads === 0 && !sequenceFunction.test(text(row["defaultText"])))
   ) {
-    return;
+    return Effect.void;
   }
-  unsupported("default reading a sequence", row["schema"], row["table"], row["name"]);
+  return Effect.fail(
+    unsupported("default reading a sequence", row["schema"], row["table"], row["name"]),
+  );
 };
 
-const columnModel = (row: Row): DatabaseColumn => {
-  const name = text(row["name"]);
-  const type = liveType(
-    text(row["type"]),
-    Number(row["dimensions"]),
-    row["extensionType"],
-    row["enumType"],
-  );
-  if (type === undefined) {
-    unsupported(`column type ${text(row["type"])}`, row["schema"], row["table"], name);
-  }
-  const dataType = type!;
-  const constraints: Constraint[] = [];
-  if (row["collation"] !== null && row["collation"] !== "default") {
-    constraints.push({ kind: "Collate", properties: { collation: text(row["collation"]) } });
-  }
-  if (row["notNull"] === true) {
-    constraints.push({ kind: "NotNull", properties: {} });
-  }
-  if (row["hasDefault"] === true && row["generated"] === "") {
-    constraints.push({ kind: "Default", properties: {} });
-  }
-  if (row["identity"] !== "") {
-    if (row["start"] === null) {
-      unsupported("identity column without its sequence", row["schema"], row["table"], name);
+const columnModel = (row: Row): Effect.Effect<DatabaseColumn, RefusalError> =>
+  Effect.gen(function* () {
+    const name = text(row["name"]);
+    const type = liveType(
+      text(row["type"]),
+      Number(row["dimensions"]),
+      row["extensionType"],
+      row["enumType"],
+    );
+    if (type === undefined) {
+      return yield* unsupported(
+        `column type ${text(row["type"])}`,
+        row["schema"],
+        row["table"],
+        name,
+      );
     }
-    constraints.push({ kind: "Identity", properties: identityProperties(row, dataType) });
-  }
-  if (row["generated"] !== "") {
-    constraints.push({
-      kind: "Generated",
-      properties: { storage: row["generated"] === "s" ? "STORED" : "VIRTUAL" },
-    });
-  }
-  return { constraints, dataType: dataType as unknown as SchemaValue, key: name, name };
-};
+    const dataType = type;
+    const constraints: Constraint[] = [];
+    if (row["collation"] !== null && row["collation"] !== "default") {
+      constraints.push({ kind: "Collate", properties: { collation: text(row["collation"]) } });
+    }
+    if (row["notNull"] === true) {
+      constraints.push({ kind: "NotNull", properties: {} });
+    }
+    if (row["hasDefault"] === true && row["generated"] === "") {
+      constraints.push({ kind: "Default", properties: {} });
+    }
+    if (row["identity"] !== "") {
+      if (row["start"] === null) {
+        return yield* unsupported(
+          "identity column without its sequence",
+          row["schema"],
+          row["table"],
+          name,
+        );
+      }
+      constraints.push({ kind: "Identity", properties: identityProperties(row, dataType) });
+    }
+    if (row["generated"] !== "") {
+      constraints.push({
+        kind: "Generated",
+        properties: { storage: row["generated"] === "s" ? "STORED" : "VIRTUAL" },
+      });
+    }
+    return { constraints, dataType: dataType as unknown as SchemaValue, key: name, name };
+  });
 
 // ---------------------------------------------------------------------------
 // Constraints.
@@ -973,65 +993,66 @@ const deferrability = (row: Row): Record<string, SchemaValue> => ({
 
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.map(String) : []);
 
-const constraintModel = (row: Row): Constraint => {
-  const name = text(row["name"]);
-  const label = [row["schema"], row["table"], name] as const;
-  if (
-    row["validated"] !== true ||
-    row["enforced"] !== true ||
-    row["period"] === true ||
-    (row["noInherit"] === true && row["type"] === "c")
-  ) {
-    unsupported("constraint", ...label);
-  }
-  switch (row["type"]) {
-    case "c":
-      return { kind: "Check", properties: { name } };
-    case "p":
-      return {
-        kind: "PrimaryKey",
-        properties: { columns: strings(row["columns"]), name, ...deferrability(row) },
-      };
-    case "u":
-      return {
-        kind: "Unique",
-        properties: {
-          columns: strings(row["columns"]),
-          name,
-          ...(row["nullsNotDistinct"] === true ? { nulls: "NOT DISTINCT" } : {}),
-          ...deferrability(row),
-        },
-      };
-    case "f": {
-      const onDelete = actions[text(row["onDelete"])];
-      const onUpdate = actions[text(row["onUpdate"])];
-      if (
-        !["s", "f"].includes(text(row["match"])) ||
-        row["deleteSetColumns"] === true ||
-        !Object.hasOwn(actions, text(row["onDelete"])) ||
-        !Object.hasOwn(actions, text(row["onUpdate"]))
-      ) {
-        unsupported("constraint", ...label);
-      }
-      return {
-        kind: "ForeignKey",
-        properties: {
-          columns: strings(row["columns"]),
-          name,
-          referencedColumns: strings(row["referencedColumns"]),
-          schema: text(row["referencedSchema"]),
-          table: text(row["referencedTable"]),
-          ...(row["match"] === "f" ? { match: "FULL" } : {}),
-          ...(onDelete === undefined ? {} : { onDelete }),
-          ...(onUpdate === undefined ? {} : { onUpdate }),
-          ...deferrability(row),
-        },
-      };
+const constraintModel = (row: Row): Effect.Effect<Constraint, RefusalError> =>
+  Effect.gen(function* () {
+    const name = text(row["name"]);
+    const label = [row["schema"], row["table"], name] as const;
+    if (
+      row["validated"] !== true ||
+      row["enforced"] !== true ||
+      row["period"] === true ||
+      (row["noInherit"] === true && row["type"] === "c")
+    ) {
+      return yield* unsupported("constraint", ...label);
     }
-    default:
-      return unsupported("constraint", ...label);
-  }
-};
+    switch (row["type"]) {
+      case "c":
+        return { kind: "Check", properties: { name } };
+      case "p":
+        return {
+          kind: "PrimaryKey",
+          properties: { columns: strings(row["columns"]), name, ...deferrability(row) },
+        };
+      case "u":
+        return {
+          kind: "Unique",
+          properties: {
+            columns: strings(row["columns"]),
+            name,
+            ...(row["nullsNotDistinct"] === true ? { nulls: "NOT DISTINCT" } : {}),
+            ...deferrability(row),
+          },
+        };
+      case "f": {
+        const onDelete = actions[text(row["onDelete"])];
+        const onUpdate = actions[text(row["onUpdate"])];
+        if (
+          !["s", "f"].includes(text(row["match"])) ||
+          row["deleteSetColumns"] === true ||
+          !Object.hasOwn(actions, text(row["onDelete"])) ||
+          !Object.hasOwn(actions, text(row["onUpdate"]))
+        ) {
+          return yield* unsupported("constraint", ...label);
+        }
+        return {
+          kind: "ForeignKey",
+          properties: {
+            columns: strings(row["columns"]),
+            name,
+            referencedColumns: strings(row["referencedColumns"]),
+            schema: text(row["referencedSchema"]),
+            table: text(row["referencedTable"]),
+            ...(row["match"] === "f" ? { match: "FULL" } : {}),
+            ...(onDelete === undefined ? {} : { onDelete }),
+            ...(onUpdate === undefined ? {} : { onUpdate }),
+            ...deferrability(row),
+          },
+        };
+      }
+      default:
+        return yield* unsupported("constraint", ...label);
+    }
+  });
 
 // ---------------------------------------------------------------------------
 // Indexes.
@@ -1090,91 +1111,95 @@ const isModelClass = (method: string, term: TermRow): boolean =>
  * is kept as `postgresql:method`, except btree, the default, which a parsed model never stores
  * either; the included columns (`indkey` positions after `indnkeyatts`) as `postgresql:include`.
  */
-const indexModel = (row: Row): DatabaseIndex => {
-  const name = text(row["name"]);
-  const refuse = () => unsupported("index", row["schema"], name);
-  const definition = text(row["definition"]);
-  const header = text(row["header"]);
-  const method = text(row["method"]);
-  const include = (row["include"] ?? []) as readonly { column: string; sql: string }[];
-  if (
-    !isModelMethod(method, row["methodExtension"]) ||
-    Number(row["count"]) - Number(row["keyCount"]) !== include.length ||
-    row["nullsNotDistinct"] === true ||
-    !definition.startsWith(header)
-  ) {
-    refuse();
-  }
-  const rows = (row["terms"] ?? []) as readonly TermRow[];
-  let position = header.length;
-  const take = (part: string): boolean => {
-    if (definition.startsWith(part, position)) {
-      position += part.length;
-      return true;
+const indexModel = (row: Row): Effect.Effect<DatabaseIndex, RefusalError> =>
+  Effect.gen(function* () {
+    const name = text(row["name"]);
+    const refuse = () => unsupported("index", row["schema"], name);
+    const definition = text(row["definition"]);
+    const header = text(row["header"]);
+    const method = text(row["method"]);
+    const include = (row["include"] ?? []) as readonly { column: string; sql: string }[];
+    if (
+      !isModelMethod(method, row["methodExtension"]) ||
+      Number(row["count"]) - Number(row["keyCount"]) !== include.length ||
+      row["nullsNotDistinct"] === true ||
+      !definition.startsWith(header)
+    ) {
+      return yield* refuse();
     }
-    return false;
-  };
-  const terms = rows.map((term, index): SchemaValue => {
-    if (index > 0 && !take(", ")) {
-      refuse();
+    const rows = (row["terms"] ?? []) as readonly TermRow[];
+    let position = header.length;
+    const take = (part: string): boolean => {
+      if (definition.startsWith(part, position)) {
+        position += part.length;
+        return true;
+      }
+      return false;
+    };
+    const terms: SchemaValue[] = [];
+    for (const [index, term] of rows.entries()) {
+      if (index > 0 && !take(", ")) {
+        return yield* refuse();
+      }
+      if (!take(term.text) && !take(`(${term.text})`)) {
+        return yield* refuse();
+      }
+      const explicit =
+        term.collation !== null && take(` COLLATE ${term.collationSql}`)
+          ? term.collation
+          : undefined;
+      // The definition writes the operator class only when it is not the default for the term,
+      // qualified when its schema is not on `search_path`. A user class is refused.
+      const written =
+        take(` ${term.opclassSchemaSql}.${term.opclassSql}`) || take(` ${term.opclassSql}`);
+      if (!isModelClass(method, term)) {
+        return yield* refuse();
+      }
+      // As in a parsed model, only an extension schema other than `public` is stored.
+      const opclassSchema =
+        term.opclassSchema === "pg_catalog" || term.opclassSchema === "public"
+          ? undefined
+          : term.opclassSchema;
+      const descending = (term.option & 1) !== 0;
+      const nullsFirst = (term.option & 2) !== 0;
+      const nulls = descending === nullsFirst ? undefined : nullsFirst ? "FIRST" : "LAST";
+      // Anything else here is an operator class parameter or a qualified class.
+      if (descending && !take(" DESC")) {
+        return yield* refuse();
+      }
+      if (nulls !== undefined && !take(` NULLS ${nulls}`)) {
+        return yield* refuse();
+      }
+      terms.push({
+        ...(term.column === null ? { expression: null } : { column: term.column }),
+        ...(descending ? { order: "DESC" } : {}),
+        ...(nulls === undefined ? {} : { nulls }),
+        ...(explicit === undefined ? {} : { collation: explicit }),
+        ...(written ? { opclass: term.opclass } : {}),
+        ...(written && opclassSchema !== undefined ? { opclassSchema } : {}),
+      });
     }
-    if (!take(term.text) && !take(`(${term.text})`)) {
-      refuse();
+    const predicate = row["predicate"];
+    if (
+      !take(")") ||
+      (include.length > 0 && !take(` INCLUDE (${include.map((item) => item.sql).join(", ")})`)) ||
+      definition.slice(position) !== (predicate === null ? "" : ` WHERE ${text(predicate)}`)
+    ) {
+      return yield* refuse();
     }
-    const explicit =
-      term.collation !== null && take(` COLLATE ${term.collationSql}`) ? term.collation : undefined;
-    // The definition writes the operator class only when it is not the default for the term,
-    // qualified when its schema is not on `search_path`. A user class is refused.
-    const written =
-      take(` ${term.opclassSchemaSql}.${term.opclassSql}`) || take(` ${term.opclassSql}`);
-    if (!isModelClass(method, term)) {
-      refuse();
-    }
-    // As in a parsed model, only an extension schema other than `public` is stored.
-    const opclassSchema =
-      term.opclassSchema === "pg_catalog" || term.opclassSchema === "public"
-        ? undefined
-        : term.opclassSchema;
-    const descending = (term.option & 1) !== 0;
-    const nullsFirst = (term.option & 2) !== 0;
-    const nulls = descending === nullsFirst ? undefined : nullsFirst ? "FIRST" : "LAST";
-    // Anything else here is an operator class parameter or a qualified class.
-    if (descending && !take(" DESC")) {
-      refuse();
-    }
-    if (nulls !== undefined && !take(` NULLS ${nulls}`)) {
-      refuse();
-    }
+    const options = {
+      ...(include.length === 0 ? {} : { "postgresql:include": include.map((item) => item.column) }),
+      ...(method === "btree" ? {} : { "postgresql:method": method }),
+    };
     return {
-      ...(term.column === null ? { expression: null } : { column: term.column }),
-      ...(descending ? { order: "DESC" } : {}),
-      ...(nulls === undefined ? {} : { nulls }),
-      ...(explicit === undefined ? {} : { collation: explicit }),
-      ...(written ? { opclass: term.opclass } : {}),
-      ...(written && opclassSchema !== undefined ? { opclassSchema } : {}),
+      key: name,
+      name,
+      ...(Object.keys(options).length === 0 ? {} : { options }),
+      terms,
+      unique: row["unique"] === true,
+      where: predicate === null ? null : true,
     };
   });
-  const predicate = row["predicate"];
-  if (
-    !take(")") ||
-    (include.length > 0 && !take(` INCLUDE (${include.map((item) => item.sql).join(", ")})`)) ||
-    definition.slice(position) !== (predicate === null ? "" : ` WHERE ${text(predicate)}`)
-  ) {
-    refuse();
-  }
-  const options = {
-    ...(include.length === 0 ? {} : { "postgresql:include": include.map((item) => item.column) }),
-    ...(method === "btree" ? {} : { "postgresql:method": method }),
-  };
-  return {
-    key: name,
-    name,
-    ...(Object.keys(options).length === 0 ? {} : { options }),
-    terms,
-    unique: row["unique"] === true,
-    where: predicate === null ? null : true,
-  };
-};
 
 // ---------------------------------------------------------------------------
 // Unsupported objects.
@@ -1252,146 +1277,146 @@ const searchPath = (value: string): readonly string[] | undefined => {
 };
 
 /** The model of a live function in the shape of `canonicalDatabaseSchema`, or its refusal. */
-const functionModel = (row: Row): DatabaseFunction => {
-  const schema = text(row["schema"]);
-  const name = text(row["name"]);
-  const label = `${schema}.${name}`;
-  const refuse = (suffix: string) => refused("function", suffix, label);
-  const kind = functionKinds[text(row["kind"])];
-  if (kind !== undefined) {
-    unsupported(kind, label);
-  }
-  const language = text(row["language"]);
-  if (language !== "sql" && language !== "plpgsql") {
-    refuse(`in language ${language}`);
-  }
-  if (row["sqlBody"] === true) {
-    refuse("with SQL-standard body");
-  }
-  if (row["leakproof"] === true) {
-    unsupported("leakproof function", label);
-  }
-  if (row["support"] === true) {
-    refuse("with a SUPPORT function");
-  }
-  if (row["transform"] === true) {
-    refuse("with TRANSFORM");
-  }
-  const allTypes = strings(row["allTypes"]);
-  const modes = row["modes"] === null ? allTypes.map(() => "i") : strings(row["modes"]);
-  const names = strings(row["names"]);
-  const result = text(row["result"]);
-  if (modes.includes("v")) {
-    refuse("with a VARIADIC argument");
-  }
-  if (result === "event_trigger") {
-    unsupported("event_trigger function", label);
-  }
-  const polymorphic = [...allTypes, result].find((type) => polymorphicTypes.has(type));
-  if (polymorphic !== undefined) {
-    refuse(`with polymorphic type ${polymorphic}`);
-  }
-  // The column `dataType` shape without modifiers, which PostgreSQL does not keep.
-  const typeValue = (
-    formatted: string,
-    role: "argument" | "result",
-    found: unknown,
-    enumeration: unknown,
-  ): SchemaValue => {
-    const type = liveType(formatted, 0, found, enumeration);
-    if (type === undefined) {
-      refuse(`with ${role} type ${formatted}`);
+const functionModel = (row: Row): Effect.Effect<DatabaseFunction, RefusalError> =>
+  Effect.gen(function* () {
+    const schema = text(row["schema"]);
+    const name = text(row["name"]);
+    const label = `${schema}.${name}`;
+    const refuse = (suffix: string) => refused("function", suffix, label);
+    const kind = functionKinds[text(row["kind"])];
+    if (kind !== undefined) {
+      return yield* unsupported(kind, label);
     }
-    return type as unknown as SchemaValue;
-  };
-  const allExtensionTypes = (row["allExtensionTypes"] ?? []) as readonly unknown[];
-  const allEnumTypes = (row["allEnumTypes"] ?? []) as readonly unknown[];
-  const resultExtensionType = row["resultExtensionType"];
-  const resultEnumType = row["resultEnumType"];
-  const isInput = (mode: string | undefined) => mode === "i" || mode === "b";
-  const inputs = modes.filter(isInput).length;
-  const firstDefault = inputs - Number(row["defaultCount"]);
-  const args: SchemaValue[] = [];
-  const signature: SchemaValue[] = [];
-  const columns: SchemaValue[] = [];
-  let input = 0;
-  allTypes.forEach((formatted, at) => {
-    const mode = modes[at];
-    const argumentName = names[at] ?? "";
-    if (mode === "t") {
-      columns.push({
-        name: argumentName,
-        type: typeValue(formatted, "result", allExtensionTypes[at], allEnumTypes[at]),
+    const language = text(row["language"]);
+    if (language !== "sql" && language !== "plpgsql") {
+      return yield* refuse(`in language ${language}`);
+    }
+    if (row["sqlBody"] === true) {
+      return yield* refuse("with SQL-standard body");
+    }
+    if (row["leakproof"] === true) {
+      return yield* unsupported("leakproof function", label);
+    }
+    if (row["support"] === true) {
+      return yield* refuse("with a SUPPORT function");
+    }
+    if (row["transform"] === true) {
+      return yield* refuse("with TRANSFORM");
+    }
+    const allTypes = strings(row["allTypes"]);
+    const modes = row["modes"] === null ? allTypes.map(() => "i") : strings(row["modes"]);
+    const names = strings(row["names"]);
+    const result = text(row["result"]);
+    if (modes.includes("v")) {
+      return yield* refuse("with a VARIADIC argument");
+    }
+    if (result === "event_trigger") {
+      return yield* unsupported("event_trigger function", label);
+    }
+    const polymorphic = [...allTypes, result].find((type) => polymorphicTypes.has(type));
+    if (polymorphic !== undefined) {
+      return yield* refuse(`with polymorphic type ${polymorphic}`);
+    }
+    // The column `dataType` shape without modifiers, which PostgreSQL does not keep.
+    const typeValue = (
+      formatted: string,
+      role: "argument" | "result",
+      found: unknown,
+      enumeration: unknown,
+    ): Effect.Effect<SchemaValue, RefusalError> => {
+      const type = liveType(formatted, 0, found, enumeration);
+      return type === undefined
+        ? Effect.fail(refuse(`with ${role} type ${formatted}`))
+        : Effect.succeed(type as unknown as SchemaValue);
+    };
+    const allExtensionTypes = (row["allExtensionTypes"] ?? []) as readonly unknown[];
+    const allEnumTypes = (row["allEnumTypes"] ?? []) as readonly unknown[];
+    const resultExtensionType = row["resultExtensionType"];
+    const resultEnumType = row["resultEnumType"];
+    const isInput = (mode: string | undefined) => mode === "i" || mode === "b";
+    const inputs = modes.filter(isInput).length;
+    const firstDefault = inputs - Number(row["defaultCount"]);
+    const args: SchemaValue[] = [];
+    const signature: SchemaValue[] = [];
+    const columns: SchemaValue[] = [];
+    let input = 0;
+    for (const [at, formatted] of allTypes.entries()) {
+      const mode = modes[at];
+      const argumentName = names[at] ?? "";
+      if (mode === "t") {
+        columns.push({
+          name: argumentName,
+          type: yield* typeValue(formatted, "result", allExtensionTypes[at], allEnumTypes[at]),
+        });
+        continue;
+      }
+      const type = yield* typeValue(formatted, "argument", allExtensionTypes[at], allEnumTypes[at]);
+      const defaulted = isInput(mode) && input >= firstDefault;
+      if (isInput(mode)) {
+        input += 1;
+        signature.push(type);
+      }
+      args.push({
+        type,
+        ...(mode === "o" ? { mode: "out" } : mode === "b" ? { mode: "inout" } : {}),
+        ...(argumentName === "" ? {} : { name: argumentName }),
+        ...(defaulted ? { default: true } : {}),
       });
-      return;
     }
-    const type = typeValue(formatted, "argument", allExtensionTypes[at], allEnumTypes[at]);
-    const defaulted = isInput(mode) && input >= firstDefault;
-    if (isInput(mode)) {
-      input += 1;
-      signature.push(type);
+    // As for column defaults: no model default reads a sequence other than a whole column default.
+    if (row["defaultText"] !== null && sequenceFunction.test(text(row["defaultText"]))) {
+      return yield* refuse("with an argument default reading a sequence");
     }
-    args.push({
-      type,
-      ...(mode === "o" ? { mode: "out" } : mode === "b" ? { mode: "inout" } : {}),
-      ...(argumentName === "" ? {} : { name: argumentName }),
-      ...(defaulted ? { default: true } : {}),
-    });
+    const setOf = row["returnsSet"] === true;
+    const outputs = modes.filter((mode) => mode !== "i").length;
+    const returns: SchemaValue = modes.includes("t")
+      ? { table: columns }
+      : {
+          type:
+            specialResults.has(result) && (result !== "record" || outputs > 1)
+              ? { name: result }
+              : yield* typeValue(result, "result", resultExtensionType, resultEnumType),
+          ...(setOf ? { setOf: true } : {}),
+        };
+    let configuration: SchemaValue | undefined;
+    for (const entry of strings(row["configuration"])) {
+      const separator = entry.indexOf("=");
+      const parameter = entry.slice(0, separator);
+      if (parameter !== "search_path") {
+        return yield* refuse(`with configuration ${parameter}`);
+      }
+      const path = searchPath(entry.slice(separator + 1));
+      if (path === undefined) {
+        return yield* refuse("with an empty or unreadable search_path");
+      }
+      configuration = { search_path: path };
+    }
+    const volatility = row["volatility"];
+    const parallel = row["parallel"];
+    const cost = plainDecimal(text(row["cost"]));
+    const rows = plainDecimal(text(row["rows"]));
+    return {
+      // Values equal to PostgreSQL's defaults are omitted (ADR 0023 Decision 1).
+      definition: {
+        arguments: args,
+        language,
+        returns,
+        ...(volatility === "i" ? { volatility: "immutable" } : {}),
+        ...(volatility === "s" ? { volatility: "stable" } : {}),
+        ...(row["strict"] === true ? { strict: true } : {}),
+        ...(row["securityDefiner"] === true ? { security: "definer" } : {}),
+        ...(parallel === "s" ? { parallel: "safe" } : {}),
+        ...(parallel === "r" ? { parallel: "restricted" } : {}),
+        ...(cost === "100" ? {} : { cost }),
+        ...(!setOf || rows === "1000" ? {} : { rows }),
+        ...(configuration === undefined ? {} : { configuration }),
+        body: text(row["body"]),
+      },
+      identity: { name, schema },
+      name,
+      signature,
+    };
   });
-  // As for column defaults: no model default reads a sequence other than a whole column default.
-  if (row["defaultText"] !== null && sequenceFunction.test(text(row["defaultText"]))) {
-    refuse("with an argument default reading a sequence");
-  }
-  const setOf = row["returnsSet"] === true;
-  const outputs = modes.filter((mode) => mode !== "i").length;
-  const returns: SchemaValue = modes.includes("t")
-    ? { table: columns }
-    : {
-        type:
-          specialResults.has(result) && (result !== "record" || outputs > 1)
-            ? { name: result }
-            : typeValue(result, "result", resultExtensionType, resultEnumType),
-        ...(setOf ? { setOf: true } : {}),
-      };
-  let configuration: SchemaValue | undefined;
-  for (const entry of strings(row["configuration"])) {
-    const separator = entry.indexOf("=");
-    const parameter = entry.slice(0, separator);
-    if (parameter !== "search_path") {
-      refuse(`with configuration ${parameter}`);
-    }
-    const path = searchPath(entry.slice(separator + 1));
-    if (path === undefined) {
-      refuse("with an empty or unreadable search_path");
-    }
-    configuration = { search_path: path! };
-  }
-  const volatility = row["volatility"];
-  const parallel = row["parallel"];
-  const cost = plainDecimal(text(row["cost"]));
-  const rows = plainDecimal(text(row["rows"]));
-  return {
-    // Values equal to PostgreSQL's defaults are omitted (ADR 0023 Decision 1).
-    definition: {
-      arguments: args,
-      language,
-      returns,
-      ...(volatility === "i" ? { volatility: "immutable" } : {}),
-      ...(volatility === "s" ? { volatility: "stable" } : {}),
-      ...(row["strict"] === true ? { strict: true } : {}),
-      ...(row["securityDefiner"] === true ? { security: "definer" } : {}),
-      ...(parallel === "s" ? { parallel: "safe" } : {}),
-      ...(parallel === "r" ? { parallel: "restricted" } : {}),
-      ...(cost === "100" ? {} : { cost }),
-      ...(!setOf || rows === "1000" ? {} : { rows }),
-      ...(configuration === undefined ? {} : { configuration }),
-      body: text(row["body"]),
-    },
-    identity: { name, schema },
-    name,
-    signature,
-  };
-};
 
 // ---------------------------------------------------------------------------
 // Refusing or collecting.
@@ -1418,34 +1443,31 @@ interface Collection {
 const attempt = <A>(
   collection: Collection | undefined,
   row: Row | undefined,
-  build: () => A,
+  build: () => Effect.Effect<A, RefusalError>,
   category: Refusal["category"] = "unsupported",
-): A | undefined => {
+): Effect.Effect<A | undefined, RefusalError> => {
   if (collection === undefined) {
     return build();
   }
   const unit = row === undefined ? undefined : text(row["unit"]);
   if (unit !== undefined && collection.omitted.has(unit)) {
-    return undefined;
+    return Effect.succeed(undefined);
   }
-  try {
-    return build();
-  } catch (cause) {
-    if (!(cause instanceof RefusalError)) {
-      throw cause;
-    }
-    collection.refusals.push({
-      category,
-      kind: cause.kind,
-      name: cause.name,
-      ...(cause.suffix === undefined ? {} : { suffix: cause.suffix }),
-      ...(unit === undefined ? {} : { unit }),
-    });
-    if (unit !== undefined) {
-      collection.omitted.add(unit);
-    }
-    return undefined;
-  }
+  return Effect.catchTag(build(), "RefusalError", (cause) =>
+    Effect.sync(() => {
+      collection.refusals.push({
+        category,
+        kind: cause.kind,
+        name: cause.object,
+        ...(cause.suffix === undefined ? {} : { suffix: cause.suffix }),
+        ...(unit === undefined ? {} : { unit }),
+      });
+      if (unit !== undefined) {
+        collection.omitted.add(unit);
+      }
+      return undefined;
+    }),
+  );
 };
 
 const isOmitted = (collection: Collection | undefined, row: Row): boolean =>
@@ -1463,14 +1485,17 @@ const unitOf = <A extends object>(
   return object;
 };
 
-const rowSecurity = (rows: readonly Row[], collection: Collection | undefined): void => {
+const rowSecurity = (
+  rows: readonly Row[],
+  collection: Collection | undefined,
+): Effect.Effect<void, RefusalError> => {
   for (const row of rows.filter((row) => row["rowSecurity"] === true)) {
     const flags = [
       row["rlsEnabled"] === true ? "enabled" : undefined,
       row["rlsForced"] === true ? "forced" : undefined,
     ].filter((flag) => flag !== undefined);
     if (collection === undefined) {
-      unsupported("row-level security", row["schema"], row["name"]);
+      return Effect.fail(unsupported("row-level security", row["schema"], row["name"]));
     } else {
       collection.refusals.push({
         category: "unmanaged",
@@ -1480,91 +1505,112 @@ const rowSecurity = (rows: readonly Row[], collection: Collection | undefined): 
       });
     }
   }
+  return Effect.void;
 };
 
 /** Refuses the unsupported live objects, and returns the models of the functions. */
-const refuseUnsupported = (rows: Rows, collection: Collection | undefined): DatabaseFunction[] => {
-  for (const row of rows.relations) {
-    const kind = text(row["kind"]);
-    // Collecting, the index of a constraint is part of its table, which is checked itself.
-    if (
-      (kind === "S" && row["identitySequence"] === true) ||
-      (collection !== undefined && row["constraintIndex"] === true)
-    ) {
-      continue;
-    }
-    attempt(collection, row, () => {
-      if (!["r", "v", "m", "i", "S"].includes(kind)) {
-        unsupported(relationKinds[kind] ?? `relation of kind ${kind}`, row["schema"], row["name"]);
+const refuseUnsupported = (
+  rows: Rows,
+  collection: Collection | undefined,
+): Effect.Effect<DatabaseFunction[], RefusalError> =>
+  Effect.gen(function* () {
+    for (const row of rows.relations) {
+      const kind = text(row["kind"]);
+      // Collecting, the index of a constraint is part of its table, which is checked itself.
+      if (
+        (kind === "S" && row["identitySequence"] === true) ||
+        (collection !== undefined && row["constraintIndex"] === true)
+      ) {
+        continue;
       }
-      if (row["persistence"] !== "p") {
-        const noun = kind === "S" ? "sequence" : "table";
-        unsupported(
-          row["persistence"] === "u" ? `unlogged ${noun}` : `temporary ${noun}`,
-          row["schema"],
-          row["name"],
+      yield* attempt(collection, row, () => {
+        if (!["r", "v", "m", "i", "S"].includes(kind)) {
+          return Effect.fail(
+            unsupported(
+              relationKinds[kind] ?? `relation of kind ${kind}`,
+              row["schema"],
+              row["name"],
+            ),
+          );
+        }
+        if (row["persistence"] !== "p") {
+          const noun = kind === "S" ? "sequence" : "table";
+          return Effect.fail(
+            unsupported(
+              row["persistence"] === "u" ? `unlogged ${noun}` : `temporary ${noun}`,
+              row["schema"],
+              row["name"],
+            ),
+          );
+        }
+        if (row["partition"] === true) {
+          return Effect.fail(unsupported("partition", row["schema"], row["name"]));
+        }
+        if (row["inherits"] === true) {
+          return Effect.fail(unsupported("inheritance", row["schema"], row["name"]));
+        }
+        return Effect.void;
+      });
+    }
+    for (const row of rows.triggers) {
+      yield* attempt(collection, row, () => checkTrigger(row));
+    }
+    for (const [kind, list] of [
+      ["rule", rows.rules],
+      ["policy", rows.policies],
+    ] as const) {
+      for (const row of list) {
+        yield* attempt(
+          collection,
+          undefined,
+          () => Effect.fail(unsupported(kind, row["schema"], row["table"], row["name"])),
+          "unmanaged",
         );
       }
-      if (row["partition"] === true) {
-        unsupported("partition", row["schema"], row["name"]);
-      }
-      if (row["inherits"] === true) {
-        unsupported("inheritance", row["schema"], row["name"]);
-      }
-    });
-  }
-  for (const row of rows.triggers) {
-    attempt(collection, row, () => checkTrigger(row));
-  }
-  for (const [kind, list] of [
-    ["rule", rows.rules],
-    ["policy", rows.policies],
-  ] as const) {
-    for (const row of list) {
-      attempt(
-        collection,
-        undefined,
-        () => unsupported(kind, row["schema"], row["table"], row["name"]),
-        "unmanaged",
+    }
+    // ADR 0020 Decision 6: a materialized view has no indexes in the model yet.
+    for (const row of rows.indexes.filter((row) => row["tableKind"] === "m")) {
+      yield* attempt(collection, row, () =>
+        Effect.fail(
+          unsupported("index on materialized view", row["schema"], row["table"], row["name"]),
+        ),
       );
     }
-  }
-  // ADR 0020 Decision 6: a materialized view has no indexes in the model yet.
-  for (const row of rows.indexes.filter((row) => row["tableKind"] === "m")) {
-    attempt(collection, row, () =>
-      unsupported("index on materialized view", row["schema"], row["table"], row["name"]),
-    );
-  }
-  rowSecurity(rows.relations, collection);
-  // Before types, so that a function using a user type is the object named.
-  const functions = rows.functions.flatMap((row) => {
-    const model = attempt(collection, row, () => withComment(functionModel)(row));
-    return model === undefined
-      ? []
-      : [unitOf(collection, row, "function", model, row["schema"], row["name"])];
+    yield* rowSecurity(rows.relations, collection);
+    // Before types, so that a function using a user type is the object named.
+    const functions: DatabaseFunction[] = [];
+    for (const row of rows.functions) {
+      const model = yield* attempt(collection, row, () => refusableWithComment(functionModel)(row));
+      if (model !== undefined) {
+        functions.push(unitOf(collection, row, "function", model, row["schema"], row["name"]));
+      }
+    }
+    for (const row of rows.enums.filter((row) => row["extension"] !== null)) {
+      yield* attempt(collection, row, () =>
+        Effect.fail(
+          refused(
+            "type",
+            `is owned by extension ${text(row["extension"])}`,
+            row["schema"],
+            row["name"],
+          ),
+        ),
+      );
+    }
+    for (const row of rows.types) {
+      const kind = text(row["kind"]);
+      yield* attempt(collection, row, () =>
+        Effect.fail(
+          unsupported(
+            kind === "collation" ? "collation" : kind === "d" ? "domain" : "type",
+            row["schema"],
+            row["name"],
+          ),
+        ),
+      );
+    }
+    return functions;
   });
-  for (const row of rows.enums.filter((row) => row["extension"] !== null)) {
-    attempt(collection, row, () =>
-      refused(
-        "type",
-        `is owned by extension ${text(row["extension"])}`,
-        row["schema"],
-        row["name"],
-      ),
-    );
-  }
-  for (const row of rows.types) {
-    const kind = text(row["kind"]);
-    attempt(collection, row, () =>
-      unsupported(
-        kind === "collation" ? "collation" : kind === "d" ? "domain" : "type",
-        row["schema"],
-        row["name"],
-      ),
-    );
-  }
-  return functions;
-};
 
 // ---------------------------------------------------------------------------
 // Triggers (ADR 0027 Decision 5).
@@ -1575,28 +1621,33 @@ const firingStates: Readonly<Record<string, string>> = {
   R: "replica trigger",
 };
 
-const checkTrigger = (row: Row): void => {
+const checkTrigger = (row: Row): Effect.Effect<void, RefusalError> => {
   const label = [row["schema"], row["table"], row["name"]] as const;
   const state = firingStates[text(row["enabled"])];
   if (state !== undefined) {
-    unsupported(state, ...label);
+    return Effect.fail(unsupported(state, ...label));
   }
   if (row["hasFrom"] === true) {
-    unsupported("constraint trigger with FROM", ...label);
+    return Effect.fail(unsupported("constraint trigger with FROM", ...label));
   }
   if (row["onPartition"] === true) {
-    unsupported("trigger on partition", ...label);
+    return Effect.fail(unsupported("trigger on partition", ...label));
   }
   if (row["tableKind"] !== "r" && row["tableKind"] !== "v") {
-    unsupported(`trigger on relation of kind ${text(row["tableKind"])}`, ...label);
-  }
-  if (row["functionExtension"] !== null) {
-    refused(
-      "trigger",
-      `calls function ${text(row["functionSchema"])}.${text(row["functionName"])} owned by extension ${text(row["functionExtension"])}`,
-      ...label,
+    return Effect.fail(
+      unsupported(`trigger on relation of kind ${text(row["tableKind"])}`, ...label),
     );
   }
+  if (row["functionExtension"] !== null) {
+    return Effect.fail(
+      refused(
+        "trigger",
+        `calls function ${text(row["functionSchema"])}.${text(row["functionName"])} owned by extension ${text(row["functionExtension"])}`,
+        ...label,
+      ),
+    );
+  }
+  return Effect.void;
 };
 
 /** The bits of `pg_trigger.tgtype`. */
@@ -1660,17 +1711,21 @@ const tableKey = (row: Row, name = "table"): string =>
   JSON.stringify([text(row["schema"]), text(row[name])]);
 
 /** The results of `map` by table, without the dropped rows, for which it returns `undefined`. */
-const groupBy = <A>(rows: readonly Row[], map: (row: Row) => A | undefined): Map<string, A[]> => {
-  const groups = new Map<string, A[]>();
-  for (const row of rows) {
-    const key = tableKey(row);
-    const item = map(row);
-    if (item !== undefined) {
-      groups.set(key, [...(groups.get(key) ?? []), item]);
+const groupBy = <A, E>(
+  rows: readonly Row[],
+  map: (row: Row) => Effect.Effect<A | undefined, E>,
+): Effect.Effect<Map<string, A[]>, E> =>
+  Effect.gen(function* () {
+    const groups = new Map<string, A[]>();
+    for (const row of rows) {
+      const key = tableKey(row);
+      const item = yield* map(row);
+      if (item !== undefined) {
+        groups.set(key, [...(groups.get(key) ?? []), item]);
+      }
     }
-  }
-  return groups;
-};
+    return groups;
+  });
 
 const namespaceModel = (name: string): DatabaseNamespace => ({
   identity: { name },
@@ -1685,23 +1740,24 @@ const ownerKinds: Readonly<Record<string, string>> = {
   v: "a view column",
 };
 
-const sequenceModel = (row: Row): DatabaseSequence => {
+const sequenceModel = (row: Row): Effect.Effect<DatabaseSequence, RefusalError> => {
   const schema = text(row["schema"]);
   const name = text(row["name"]);
-  const type = parseFormatType(text(row["type"]), 0);
-  if (type === undefined || !Object.hasOwn(integerLimits, type.name)) {
-    unsupported("sequence", schema, name);
+  const dataType = parseFormatType(text(row["type"]), 0);
+  if (dataType === undefined || !Object.hasOwn(integerLimits, dataType.name)) {
+    return Effect.fail(unsupported("sequence", schema, name));
   }
-  const dataType = type!;
   if (row["ownerColumn"] !== null && row["ownerKind"] !== "r") {
-    refused(
-      "sequence",
-      `owned by ${ownerKinds[text(row["ownerKind"])] ?? "a column of another relation"}`,
-      schema,
-      name,
+    return Effect.fail(
+      refused(
+        "sequence",
+        `owned by ${ownerKinds[text(row["ownerKind"])] ?? "a column of another relation"}`,
+        schema,
+        name,
+      ),
     );
   }
-  return {
+  return Effect.succeed({
     definition: { dataType: dataType.name, ...sequenceValues(row, dataType) },
     identity: { name, schema },
     name,
@@ -1713,7 +1769,7 @@ const sequenceModel = (row: Row): DatabaseSequence => {
             table: { name: text(row["ownerTable"]), schema: text(row["ownerSchema"]) },
           },
         }),
-  };
+  });
 };
 
 /** An index named by its schema and name. */
@@ -1732,153 +1788,166 @@ const refuseInvalidIndexes = (
   rows: readonly Row[],
   exempt: readonly IndexName[],
   collection: Collection | undefined,
-): void => {
-  for (const row of rows) {
-    if (exempt.some(({ name, schema }) => row["schema"] === schema && row["name"] === name)) {
-      continue;
+): Effect.Effect<void, RefusalError> =>
+  Effect.gen(function* () {
+    for (const row of rows) {
+      if (exempt.some(({ name, schema }) => row["schema"] === schema && row["name"] === name)) {
+        continue;
+      }
+      yield* attempt(collection, row, () => {
+        const object = `${text(row["schema"])}.${text(row["name"])}`;
+        const suffix =
+          "is invalid (a failed or interrupted concurrent build or drop): drop it with DROP INDEX CONCURRENTLY, or rebuild it with REINDEX INDEX CONCURRENTLY";
+        return Effect.fail(
+          new RefusalError({ kind: "index", message: `index ${object} ${suffix}`, object, suffix }),
+        );
+      });
     }
-    attempt(collection, row, () => {
-      const name = `${text(row["schema"])}.${text(row["name"])}`;
-      const suffix =
-        "is invalid (a failed or interrupted concurrent build or drop): drop it with DROP INDEX CONCURRENTLY, or rebuild it with REINDEX INDEX CONCURRENTLY";
-      throw new RefusalError("index", name, suffix, `index ${name} ${suffix}`);
-    });
-  }
-};
+  });
 
 const buildModel = (
   rows: Rows,
   options: InspectOptions,
   collection?: Collection,
-): DatabaseSchema => {
-  refuseInvalidIndexes(rows.invalidIndexes, options.exemptInvalidIndexes ?? [], collection);
-  const functions = refuseUnsupported(rows, collection).toSorted((left, right) =>
-    compareCodePoints(functionKey(left), functionKey(right)),
-  );
-  const sequences = rows.sequences.flatMap((row) => {
-    const model = attempt(collection, row, () => withComment(sequenceModel)(row));
-    return model === undefined
-      ? []
-      : [unitOf(collection, row, "sequence", model, row["schema"], row["name"])];
-  });
-  // Of every sequence: a default reading a dropped one makes its table a dependent.
-  const sequenceKeys = new Set(
-    rows.sequences.map((row) => sequenceKey(row["schema"], row["name"])),
-  );
-  for (const row of rows.columns) {
-    attempt(collection, row, () => checkDefault(row, sequenceKeys));
-  }
-  const columns = groupBy(rows.columns, (row) =>
-    attempt(collection, row, () => withComment(columnModel)(row)),
-  );
-  const constraints = groupBy(rows.constraints, (row) =>
-    attempt(collection, row, () => withComment(constraintModel)(row)),
-  );
-  const indexes = groupBy(rows.indexes, (row) => {
-    const model = attempt(collection, row, () => withComment(indexModel)(row));
-    return model === undefined
-      ? undefined
-      : unitOf(collection, row, "index", model, row["schema"], row["name"]);
-  });
-  // After the model, so that an index using a user operator class is the object named.
-  for (const row of rows.unmodeled) {
-    attempt(collection, row, () => unsupported(text(row["kind"]), row["schema"], row["name"]));
-  }
-  for (const row of rows.unrepresentedComments) {
-    attempt(collection, undefined, () => refuseComment(row));
-  }
-  const byIdentity = (left: Row, right: Row) =>
-    compareCodePoints(text(left["schema"]), text(right["schema"])) ||
-    compareCodePoints(text(left["name"]), text(right["name"]));
-  const relations = rows.relations.toSorted(byIdentity);
-  const tables = relations
-    .filter((row) => row["kind"] === "r" && !isOmitted(collection, row))
-    .map((row): DatabaseTable => {
-      const key = tableKey(row, "name");
-      const name = text(row["name"]);
-      const tableIndexes = (indexes.get(key) ?? []).toSorted((left, right) =>
-        compareCodePoints(left.name, right.name),
+): Effect.Effect<DatabaseSchema, RefusalError> =>
+  Effect.gen(function* () {
+    yield* refuseInvalidIndexes(
+      rows.invalidIndexes,
+      options.exemptInvalidIndexes ?? [],
+      collection,
+    );
+    const functions = (yield* refuseUnsupported(rows, collection)).toSorted((left, right) =>
+      compareCodePoints(functionKey(left), functionKey(right)),
+    );
+    const sequences: DatabaseSequence[] = [];
+    for (const row of rows.sequences) {
+      const model = yield* attempt(collection, row, () => refusableWithComment(sequenceModel)(row));
+      if (model !== undefined) {
+        sequences.push(unitOf(collection, row, "sequence", model, row["schema"], row["name"]));
+      }
+    }
+    // Of every sequence: a default reading a dropped one makes its table a dependent.
+    const sequenceKeys = new Set(
+      rows.sequences.map((row) => sequenceKey(row["schema"], row["name"])),
+    );
+    for (const row of rows.columns) {
+      yield* attempt(collection, row, () => checkDefault(row, sequenceKeys));
+    }
+    const columns = yield* groupBy(rows.columns, (row) =>
+      attempt(collection, row, () => refusableWithComment(columnModel)(row)),
+    );
+    const constraints = yield* groupBy(rows.constraints, (row) =>
+      attempt(collection, row, () => refusableWithComment(constraintModel)(row)),
+    );
+    const indexes = yield* groupBy(rows.indexes, (row) =>
+      Effect.map(
+        attempt(collection, row, () => refusableWithComment(indexModel)(row)),
+        (model) =>
+          model === undefined
+            ? undefined
+            : unitOf(collection, row, "index", model, row["schema"], row["name"]),
+      ),
+    );
+    // After the model, so that an index using a user operator class is the object named.
+    for (const row of rows.unmodeled) {
+      yield* attempt(collection, row, () =>
+        Effect.fail(unsupported(text(row["kind"]), row["schema"], row["name"])),
       );
-      const table: DatabaseTable = {
+    }
+    for (const row of rows.unrepresentedComments) {
+      yield* attempt(collection, undefined, () => Effect.fail(refuseComment(row)));
+    }
+    const byIdentity = (left: Row, right: Row) =>
+      compareCodePoints(text(left["schema"]), text(right["schema"])) ||
+      compareCodePoints(text(left["name"]), text(right["name"]));
+    const relations = rows.relations.toSorted(byIdentity);
+    const tables = relations
+      .filter((row) => row["kind"] === "r" && !isOmitted(collection, row))
+      .map((row): DatabaseTable => {
+        const key = tableKey(row, "name");
+        const name = text(row["name"]);
+        const tableIndexes = (indexes.get(key) ?? []).toSorted((left, right) =>
+          compareCodePoints(left.name, right.name),
+        );
+        const table: DatabaseTable = {
+          ...commentOf(row),
+          columns: columns.get(key) ?? [],
+          constraints: (constraints.get(key) ?? []).toSorted((left, right) =>
+            compareCodePoints(text(left.properties["name"]), text(right.properties["name"])),
+          ),
+          identity: { name, schema: text(row["schema"]) },
+          ...(tableIndexes.length ? { indexes: tableIndexes } : {}),
+          name,
+          options: {},
+        };
+        return unitOf(collection, row, "table", table, row["schema"], name);
+      });
+    const viewColumnComments = yield* groupBy(rows.viewColumnComments, (row) =>
+      Effect.succeed([text(row["name"]), text(row["comment"])] as const),
+    );
+    const views = relations
+      .filter((row) => (row["kind"] === "v" || row["kind"] === "m") && !isOmitted(collection, row))
+      .map((row): DatabaseView => {
+        const columnComments = viewColumnComments.get(tableKey(row, "name"));
+        const view: DatabaseView = {
+          ...commentOf(row),
+          ...(columnComments === undefined
+            ? {}
+            : { columnComments: Object.fromEntries(columnComments) }),
+          identity: { name: text(row["name"]), schema: text(row["schema"]) },
+          name: text(row["name"]),
+          ...(row["kind"] === "m" ? { options: { "postgresql:materialized": true } } : {}),
+          query: null,
+        };
+        const kind = row["kind"] === "m" ? "materialized view" : "view";
+        return unitOf(collection, row, kind, view, row["schema"], row["name"]);
+      });
+    const namespaces = rows.namespaces
+      .toSorted((left, right) => compareCodePoints(text(left["name"]), text(right["name"])))
+      .map(withComment((row) => namespaceModel(text(row["name"]))));
+    sequences.sort(
+      (left, right) =>
+        compareCodePoints(left.identity.schema!, right.identity.schema!) ||
+        compareCodePoints(left.name, right.name),
+    );
+    const triggers = rows.triggers
+      .filter((row) => !isOmitted(collection, row))
+      .map((row) => {
+        const model = withComment(triggerModel)(row);
+        return unitOf(collection, row, "trigger", model, row["schema"], row["table"], row["name"]);
+      })
+      .toSorted((left, right) => compareCodePoints(triggerKey(left), triggerKey(right)));
+    const extensions = rows.extensions
+      .map((row) => ({
         ...commentOf(row),
-        columns: columns.get(key) ?? [],
-        constraints: (constraints.get(key) ?? []).toSorted((left, right) =>
-          compareCodePoints(text(left.properties["name"]), text(right.properties["name"])),
-        ),
-        identity: { name, schema: text(row["schema"]) },
-        ...(tableIndexes.length ? { indexes: tableIndexes } : {}),
-        name,
-        options: {},
-      };
-      return unitOf(collection, row, "table", table, row["schema"], name);
-    });
-  const viewColumnComments = groupBy(rows.viewColumnComments, (row) => [
-    text(row["name"]),
-    text(row["comment"]),
-  ]);
-  const views = relations
-    .filter((row) => (row["kind"] === "v" || row["kind"] === "m") && !isOmitted(collection, row))
-    .map((row): DatabaseView => {
-      const columnComments = viewColumnComments.get(tableKey(row, "name"));
-      const view: DatabaseView = {
-        ...commentOf(row),
-        ...(columnComments === undefined
-          ? {}
-          : { columnComments: Object.fromEntries(columnComments) }),
-        identity: { name: text(row["name"]), schema: text(row["schema"]) },
         name: text(row["name"]),
-        ...(row["kind"] === "m" ? { options: { "postgresql:materialized": true } } : {}),
-        query: null,
-      };
-      const kind = row["kind"] === "m" ? "materialized view" : "view";
-      return unitOf(collection, row, kind, view, row["schema"], row["name"]);
-    });
-  const namespaces = rows.namespaces
-    .toSorted((left, right) => compareCodePoints(text(left["name"]), text(right["name"])))
-    .map(withComment((row) => namespaceModel(text(row["name"]))));
-  sequences.sort(
-    (left, right) =>
-      compareCodePoints(left.identity.schema!, right.identity.schema!) ||
-      compareCodePoints(left.name, right.name),
-  );
-  const triggers = rows.triggers
-    .filter((row) => !isOmitted(collection, row))
-    .map((row) => {
-      const model = withComment(triggerModel)(row);
-      return unitOf(collection, row, "trigger", model, row["schema"], row["table"], row["name"]);
-    })
-    .toSorted((left, right) => compareCodePoints(triggerKey(left), triggerKey(right)));
-  const extensions = rows.extensions
-    .map((row) => ({
-      ...commentOf(row),
-      name: text(row["name"]),
-      schema: text(row["schema"]),
-      version: text(row["version"]),
-    }))
-    .toSorted((left, right) => compareCodePoints(left.name, right.name));
-  const enums = rows.enums
-    .filter((row) => !isOmitted(collection, row))
-    .toSorted((left, right) => compareCodePoints(tableKey(left, "name"), tableKey(right, "name")))
-    .map((row) => {
-      const model: DatabaseEnum = {
-        ...commentOf(row),
-        identity: { name: text(row["name"]), schema: text(row["schema"]) },
-        name: text(row["name"]),
-        values: strings(row["labels"]),
-      };
-      return unitOf(collection, row, "enum", model, row["schema"], row["name"]);
-    });
-  return {
-    ...(extensions.length ? { extensions } : {}),
-    ...(enums.length ? { enums } : {}),
-    ...(functions.length ? { functions } : {}),
-    namespaces,
-    ...(sequences.length ? { sequences } : {}),
-    tables,
-    ...(views.length ? { views } : {}),
-    ...(triggers.length ? { triggers } : {}),
-  };
-};
+        schema: text(row["schema"]),
+        version: text(row["version"]),
+      }))
+      .toSorted((left, right) => compareCodePoints(left.name, right.name));
+    const enums = rows.enums
+      .filter((row) => !isOmitted(collection, row))
+      .toSorted((left, right) => compareCodePoints(tableKey(left, "name"), tableKey(right, "name")))
+      .map((row) => {
+        const model: DatabaseEnum = {
+          ...commentOf(row),
+          identity: { name: text(row["name"]), schema: text(row["schema"]) },
+          name: text(row["name"]),
+          values: strings(row["labels"]),
+        };
+        return unitOf(collection, row, "enum", model, row["schema"], row["name"]);
+      });
+    return {
+      ...(extensions.length ? { extensions } : {}),
+      ...(enums.length ? { enums } : {}),
+      ...(functions.length ? { functions } : {}),
+      namespaces,
+      ...(sequences.length ? { sequences } : {}),
+      tables,
+      ...(views.length ? { views } : {}),
+      ...(triggers.length ? { triggers } : {}),
+    };
+  });
 
 /**
  * The canonical model of the managed namespaces `scope` of the database `session` is connected
@@ -1898,19 +1967,25 @@ export const inspectDatabase = (
   scope: readonly string[],
   options: InspectOptions = {},
 ): Effect.Effect<DatabaseSchema, PostgresExecutionError> =>
-  Effect.flatMap(readRows(session, scope), (rows) => building(() => buildModel(rows, options)));
+  Effect.flatMap(readRows(session, scope), (rows) => building(buildModel(rows, options)));
 
-const building = <A>(build: () => A): Effect.Effect<A, PostgresExecutionError> =>
-  Effect.try({
-    catch: (cause) =>
-      new PostgresExecutionError({
-        message:
-          cause instanceof RefusalError
-            ? cause.message
-            : `Cannot read the database catalog: ${describeCause(cause)}`,
-      }),
-    try: build,
-  });
+/**
+ * A refusal as the failure of the inspection; an unexpected catalog row that breaks the model's
+ * construction as "Cannot read the database catalog".
+ */
+const building = <A>(
+  build: Effect.Effect<A, RefusalError>,
+): Effect.Effect<A, PostgresExecutionError> =>
+  Effect.suspend(() => build).pipe(
+    Effect.mapError((refusal) => new PostgresExecutionError({ message: refusal.message })),
+    Effect.catchDefect((cause) =>
+      Effect.fail(
+        new PostgresExecutionError({
+          message: `Cannot read the database catalog: ${describeCause(cause)}`,
+        }),
+      ),
+    ),
+  );
 
 /**
  * Every refusal `inspectDatabase` would throw for `scope`, none of the invalid indexes exempted
@@ -1921,11 +1996,13 @@ export const inspectRefusals = (
   scope: readonly string[],
 ): Effect.Effect<readonly Refusal[], PostgresExecutionError> =>
   Effect.flatMap(readRows(session, scope), (rows) =>
-    building(() => {
-      const collection: Collection = { omitted: new Set(), refusals: [], units: new Map() };
-      buildModel(rows, {}, collection);
-      return collection.refusals;
-    }),
+    building(
+      Effect.gen(function* () {
+        const collection: Collection = { omitted: new Set(), refusals: [], units: new Map() };
+        yield* buildModel(rows, {}, collection);
+        return collection.refusals;
+      }),
+    ),
   );
 
 export interface ExtractInspection {
@@ -1949,21 +2026,33 @@ export const inspectForExtract = (
     const rows = yield* readRows(session, scope);
     const attributes = yield* catalogQuery(session, "attributes", attributeQuery(scope));
     const notNulls = yield* catalogQuery(session, "notNullConstraints", notNullQuery(scope));
-    return yield* building(() => {
-      const collection: Collection = { omitted: new Set(), refusals: [], units: new Map() };
-      const model = buildModel(rows, {}, collection);
-      for (const row of attributes) {
-        const names = [row["schema"], row["name"], row["column"]].filter((name) => name !== null);
-        attempt(collection, undefined, () => unsupported(text(row["kind"]), ...names));
-      }
-      for (const row of notNulls) {
-        const name = text(row["name"]);
-        if (name !== defaultNotNullName(text(row["table"]), text(row["column"]))) {
-          attempt(collection, undefined, () =>
-            refused("not-null constraint name", name, row["schema"], row["table"], row["column"]),
+    return yield* building(
+      Effect.gen(function* () {
+        const collection: Collection = { omitted: new Set(), refusals: [], units: new Map() };
+        const model = yield* buildModel(rows, {}, collection);
+        for (const row of attributes) {
+          const names = [row["schema"], row["name"], row["column"]].filter((name) => name !== null);
+          yield* attempt(collection, undefined, () =>
+            Effect.fail(unsupported(text(row["kind"]), ...names)),
           );
         }
-      }
-      return { model, refusals: collection.refusals, units: collection.units };
-    });
+        for (const row of notNulls) {
+          const name = text(row["name"]);
+          if (name !== defaultNotNullName(text(row["table"]), text(row["column"]))) {
+            yield* attempt(collection, undefined, () =>
+              Effect.fail(
+                refused(
+                  "not-null constraint name",
+                  name,
+                  row["schema"],
+                  row["table"],
+                  row["column"],
+                ),
+              ),
+            );
+          }
+        }
+        return { model, refusals: collection.refusals, units: collection.units };
+      }),
+    );
   });

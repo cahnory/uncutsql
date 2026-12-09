@@ -112,11 +112,16 @@ export function createIndex(
     return entry;
   }
 
+  /** The cached schema file list; a failed lookup is dropped so the next call retries. */
   function schemaPaths(index: ProjectIndex, path: string) {
-    return (index.files ??= index.installation.schemaFiles(path).catch((error) => {
-      index.files = undefined;
-      throw error;
-    }));
+    if (!index.files) {
+      const files = index.installation.schemaFiles(path);
+      index.files = files;
+      files.catch(() => {
+        index.files = undefined;
+      });
+    }
+    return index.files;
   }
 
   const openDocument = (file: string) =>

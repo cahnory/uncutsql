@@ -315,12 +315,16 @@ test("codegen exposes an optional mapper description only when the plugin declar
 
 test("codegen passes valid and undefined mapper descriptions through", () => {
   const schema = { label: "mapped" };
-  const m = Effect.runSync(decodeMapperPlugin({ ...mapper, describe: () => description }));
+  const m = Effect.runSync(
+    decodeMapperPlugin({ ...mapper, describe: () => Result.succeed(description) }),
+  );
   assert.ok(m.describe);
-  assert.deepEqual(m.describe(schema, subject), description);
+  assert.deepEqual(m.describe(schema, subject), Result.succeed(description));
 
-  const empty = Effect.runSync(decodeMapperPlugin({ ...mapper, describe: () => undefined }));
-  assert.equal(empty.describe?.(schema, subject), undefined);
+  const empty = Effect.runSync(
+    decodeMapperPlugin({ ...mapper, describe: () => Result.succeed(undefined) }),
+  );
+  assert.deepEqual(empty.describe?.(schema, subject), Result.succeed(undefined));
 });
 
 test("codegen calls describe on the plugin with the mapped schema and subject unchanged", () => {
@@ -329,7 +333,7 @@ test("codegen calls describe on the plugin with the mapped schema and subject un
     ...mapper,
     describe(this: unknown, value: unknown, target: unknown) {
       received.push(this, value, target);
-      return undefined;
+      return Result.succeed(undefined);
     },
   };
   const m = Effect.runSync(decodeMapperPlugin(plugin));
@@ -345,15 +349,13 @@ test("codegen refuses invalid mapper descriptions with invalid-description", () 
     { ...description, types: [{ label: "select" }] },
     { ...description, notes: [1] },
     "not an object",
-  ];
-  for (const value of invalid) {
+  ].map((value) => Result.succeed(value));
+  // A plain description instead of a Result is refused too.
+  for (const value of [...invalid, description]) {
     const m = Effect.runSync(decodeMapperPlugin({ ...mapper, describe: () => value as never }));
-    let thrown: unknown;
-    try {
-      m.describe?.({}, subject);
-    } catch (error) {
-      thrown = error;
-    }
+    const described = m.describe?.({}, subject);
+    assert.ok(described && Result.isFailure(described));
+    const thrown = described.failure;
     assert.ok(thrown instanceof CodegenError);
     assert.equal(thrown.code, "invalid-description");
     assert.equal(thrown.path, "describe");
@@ -370,14 +372,21 @@ test("codegen reports a throwing mapper description as description-failed", () =
       },
     }),
   );
-  let thrown: unknown;
-  try {
-    m.describe?.({}, subject);
-  } catch (error) {
-    thrown = error;
-  }
+  const described = m.describe?.({}, subject);
+  assert.ok(described && Result.isFailure(described));
+  const thrown = described.failure;
   assert.ok(thrown instanceof CodegenError);
   assert.equal(thrown.code, "description-failed");
   assert.equal(thrown.path, "describe");
   assert.equal(thrown.cause, cause);
+});
+
+test("codegen reports a failed mapper description as description-failed", () => {
+  const cause = new Error("the renderer failed");
+  const m = Effect.runSync(decodeMapperPlugin({ ...mapper, describe: () => Result.fail(cause) }));
+  const described = m.describe?.({}, subject);
+  assert.ok(described && Result.isFailure(described));
+  assert.equal(described.failure.code, "description-failed");
+  assert.equal(described.failure.message, cause.message);
+  assert.equal(described.failure.cause, cause);
 });

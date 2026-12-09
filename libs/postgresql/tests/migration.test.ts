@@ -1137,6 +1137,23 @@ test("temporal fallbacks require exact ISO input and check reproducible comparis
   assert.match(validate("interval CHECK (v > 'P1M')", "P30D")!, /CHECK/);
 });
 
+test("a fallback literal holding NUL is refused, not written", () => {
+  const before = modelOf("CREATE TABLE t (v integer)");
+  const validate = (target: string, literal: TypeChangeLiteral) => {
+    const after = modelOf(`CREATE TABLE t (v ${target})`);
+    return dialect.typeChange.validateFallback(
+      {
+        after: { column: after.tables[0]!.columns[0]!, schema: after, table: after.tables[0]! },
+        before: { column: before.tables[0]!.columns[0]!, schema: before, table: before.tables[0]! },
+      },
+      literal,
+    );
+  };
+  assert.equal(validate("text", "a"), undefined);
+  assert.match(validate("text", "a\0b")!, /NUL/);
+  assert.match(validate("text[]", ["a", "\0"])!, /NUL/);
+});
+
 test("numeric fallback validation preserves typmods and evaluates CHECK with NULL", () => {
   const before = modelOf("CREATE TABLE t (v bigint)");
   const validate = (target: string, literal: import("@uncutsql/core").TypeChangeLiteral) => {

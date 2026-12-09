@@ -381,6 +381,7 @@ export const statementRule = (members: PostgresqlStatementMembers): Codec<Statem
   const modifiers = new Set<string>();
   for (const key of Object.keys(record)) {
     if (key !== commentKey && !/^(?:ALTER_|DECLARE_|DROP_|STATEMENT_)?[A-Z]+$/.test(key)) {
+      // oxlint-disable-next-line workspace/no-throw -- grammar construction from a code-authored member record; a bad key is a bug in our grammar
       throw new TypeError(`statementRule requires one upper-case word as key, not "${key}"`);
     }
     const member = record[key]!;
@@ -391,6 +392,7 @@ export const statementRule = (members: PostgresqlStatementMembers): Codec<Statem
     }
     for (const tag of Object.keys(member.tags)) {
       if (writers.has(tag)) {
+        // oxlint-disable-next-line workspace/no-throw -- grammar construction from a code-authored member record; a shared tag is a bug in our grammar
         throw new TypeError(`statementRule found ${tag} in two statement members`);
       }
       writers.set(tag, member.codec);

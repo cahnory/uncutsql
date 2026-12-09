@@ -1,13 +1,13 @@
 // The script protocol of ADR 0010 Decision 3: split, allowlist (with Decision 4's guard forms) and
 // reserved names. This targets trusted, checksummed, generated migrations; it is not a sandbox for
 // arbitrary SQL.
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 
 import { copyTrivia, mysqlTrivia, triviaSkipper } from "@uncutsql/mysql/tokens";
 import type { MysqlTrivia } from "@uncutsql/mysql/tokens";
 
 import { defaultDatabase } from "./catalog.ts";
-import { describeCause, MysqlExecutionError } from "./error.ts";
+import { MysqlExecutionError } from "./error.ts";
 import type { StatementTargets } from "./progress.ts";
 
 type Token =
@@ -52,7 +52,9 @@ export interface ScriptStatement {
   readonly sql: string;
 }
 
-class ScriptError extends Error {}
+/** A script that fails the protocol: "Invalid migration script: <reason>". */
+const invalid = (reason: string) =>
+  new MysqlExecutionError({ message: `Invalid migration script: ${reason}` });
 
 const word = /[A-Za-z_$\u0080-￿][A-Za-z0-9_$\u0080-￿]*/y;
 const number = /[0-9][A-Za-z0-9_$.\u0080-￿]*/y;
@@ -63,10 +65,10 @@ const match = (pattern: RegExp, source: string, offset: number): string | undefi
 };
 
 /**
- * The offset after the quoted token opened at `start`. A doubled quote is an escaped quote, and in
- * a string a backslash escapes the next character.
+ * The offset after the quoted token opened at `start`, or undefined when it is unterminated. A
+ * doubled quote is an escaped quote, and in a string a backslash escapes the next character.
  */
-const quotedEnd = (source: string, start: number, quote: string): number => {
+const quotedEnd = (source: string, start: number, quote: string): number | undefined => {
   let offset = start + 1;
   while (offset < source.length) {
     const char = source[offset];
@@ -81,10 +83,15 @@ const quotedEnd = (source: string, start: number, quote: string): number => {
       offset++;
     }
   }
-  throw new ScriptError(
-    `unterminated ${quote === "`" ? "quoted identifier" : "string literal"} at offset ${start}`,
-  );
+  return undefined;
 };
+
+const unterminated = (quote: string, start: number) =>
+  Result.fail(
+    invalid(
+      `unterminated ${quote === "`" ? "quoted identifier" : "string literal"} at offset ${start}`,
+    ),
+  );
 
 /** The comment rules of one script protocol, compiled once. */
 interface Scanner {
@@ -98,7 +105,10 @@ const scannerOf = (trivia: MysqlTrivia): Scanner => ({
 });
 
 /** Splits a script into statements at the semicolons outside comments, strings and identifiers. */
-const split = (source: string, scanner: Scanner): readonly Statement[] => {
+const split = (
+  source: string,
+  scanner: Scanner,
+): Result.Result<readonly Statement[], MysqlExecutionError> => {
   const statements: Statement[] = [];
   let tokens: Token[] = [];
   const flush = () => {
@@ -117,10 +127,10 @@ const split = (source: string, scanner: Scanner): readonly Statement[] => {
     const char = source[start]!;
     const rejection = scanner.rejected.find(({ prefix }) => source.startsWith(prefix, start));
     if (rejection !== undefined) {
-      throw new ScriptError(`${rejection.message} (offset ${start})`);
+      return Result.fail(invalid(`${rejection.message} (offset ${start})`));
     }
     if (source.startsWith("/*", start)) {
-      throw new ScriptError(`unterminated block comment at offset ${start}`);
+      return Result.fail(invalid(`unterminated block comment at offset ${start}`));
     }
     if (char === ";") {
       flush();
@@ -128,8 +138,10 @@ const split = (source: string, scanner: Scanner): readonly Statement[] => {
       continue;
     }
     if (char === '"') {
-      throw new ScriptError(
-        `double quotes are not supported at offset ${start}: use '…' for strings and \`…\` for identifiers`,
+      return Result.fail(
+        invalid(
+          `double quotes are not supported at offset ${start}: use '…' for strings and \`…\` for identifiers`,
+        ),
       );
     }
     const name = match(word, source, start);
@@ -137,10 +149,18 @@ const split = (source: string, scanner: Scanner): readonly Statement[] => {
       offset = start + name.length;
       tokens.push({ end: offset, kind: "word", start, value: name.toLowerCase() });
     } else if (char === "'") {
-      offset = quotedEnd(source, start, "'");
+      const end = quotedEnd(source, start, "'");
+      if (end === undefined) {
+        return unterminated("'", start);
+      }
+      offset = end;
       tokens.push({ end: offset, kind: "string", start });
     } else if (char === "`") {
-      offset = quotedEnd(source, start, "`");
+      const end = quotedEnd(source, start, "`");
+      if (end === undefined) {
+        return unterminated("`", start);
+      }
+      offset = end;
       tokens.push({
         end: offset,
         kind: "quoted",
@@ -154,7 +174,7 @@ const split = (source: string, scanner: Scanner): readonly Statement[] => {
     }
   }
   flush();
-  return statements;
+  return Result.succeed(statements);
 };
 
 const reservedTables = new Set(["__uncutsql_migrations", "__uncutsql_progress"]);
@@ -288,35 +308,43 @@ export const excerpt = (sql: string): string => {
   return line.length > 80 ? `${line.slice(0, 77)}...` : line;
 };
 
-const checkStatement = (statement: Statement): ScriptStatement => {
+const checkStatement = (
+  statement: Statement,
+): Effect.Effect<ScriptStatement, MysqlExecutionError> => {
   const { tokens } = statement;
   const recognized = guardOf(statement);
-  tokens.forEach((token, index) => {
+  for (const [index, token] of tokens.entries()) {
     if (!isName(token)) {
-      return;
+      continue;
     }
     const name = token.value.toLowerCase();
     if (reservedTables.has(name)) {
-      throw new ScriptError(
-        `statement ${statement.number} cannot access the uncutsql table ${name}: ${excerpt(statement.sql)}`,
+      return Effect.fail(
+        invalid(
+          `statement ${statement.number} cannot access the uncutsql table ${name}: ${excerpt(statement.sql)}`,
+        ),
       );
     }
     if (name.startsWith(reservedPrefix) && index !== recognized?.index) {
-      throw new ScriptError(
-        `statement ${statement.number} uses the reserved identifier ${JSON.stringify(token.value)}: ${excerpt(statement.sql)}`,
+      return Effect.fail(
+        invalid(
+          `statement ${statement.number} uses the reserved identifier ${JSON.stringify(token.value)}: ${excerpt(statement.sql)}`,
+        ),
       );
     }
-  });
+  }
   if (recognized === undefined && !allowed(tokens)) {
-    throw new ScriptError(
-      `statement ${statement.number} is not allowed in a migration: ${excerpt(statement.sql)}`,
+    return Effect.fail(
+      invalid(
+        `statement ${statement.number} is not allowed in a migration: ${excerpt(statement.sql)}`,
+      ),
     );
   }
-  return {
+  return Effect.succeed({
     ...(recognized === undefined ? {} : { guard: recognized.guard }),
     number: statement.number,
     sql: statement.sql,
-  };
+  });
 };
 
 /**
@@ -326,7 +354,9 @@ const checkStatement = (statement: Statement): ScriptStatement => {
  * Relations are `<database>.<name>`, with `database` (the connection's) written `<default>`.
  */
 const targetsOf = (scanner: Scanner, sql: string, database: string): StatementTargets => {
-  const tokens = split(sql, scanner)[0]?.tokens ?? [];
+  // A checked statement splits again; anything else names nothing.
+  const statements = split(sql, scanner);
+  const tokens = (Result.isSuccess(statements) ? statements.success[0]?.tokens : undefined) ?? [];
   const relations: string[] = [];
   const databases: string[] = [];
   const text = (token: Extract<Token, { kind: "quoted" | "word" }>) =>
@@ -391,9 +421,6 @@ const targetsOf = (scanner: Scanner, sql: string, database: string): StatementTa
   return { databases, relations: [...new Set(relations)] };
 };
 
-const scriptError = (cause: unknown) =>
-  new MysqlExecutionError({ message: `Invalid migration script: ${describeCause(cause)}` });
-
 /** The script protocol under one grammar's comment rules. */
 export interface ScriptProtocol {
   readonly checkScript: (
@@ -413,12 +440,18 @@ export const scriptProtocol = (trivia: MysqlTrivia): ScriptProtocol => {
   const scanner = scannerOf(trivia);
   return {
     checkScript: (source) =>
-      Effect.try({ catch: scriptError, try: () => split(source, scanner).map(checkStatement) }),
+      Effect.flatMap(
+        Effect.suspend(() => Effect.fromResult(split(source, scanner))),
+        (statements) => Effect.forEach(statements, checkStatement),
+      ),
     splitScript: (source) =>
-      Effect.try({
-        catch: scriptError,
-        try: () => split(source, scanner).map(({ number, sql }) => ({ number, sql })),
-      }),
+      Effect.suspend(() =>
+        Effect.fromResult(
+          Result.map(split(source, scanner), (statements) =>
+            statements.map(({ number, sql }) => ({ number, sql })),
+          ),
+        ),
+      ),
     statementTargets: (sql, database) => targetsOf(scanner, sql, database),
   };
 };

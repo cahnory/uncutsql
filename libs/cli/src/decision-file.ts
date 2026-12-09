@@ -7,6 +7,7 @@ import { mergeMigrationDecisions } from "@uncutsql/core";
 import type { MigrationDecisions, TypeChangeSupport } from "@uncutsql/core";
 
 import type { DecisionWriterFlag } from "./config.ts";
+import { FileSystemError, hasCode, tryFileSystem } from "./file-system.ts";
 import { parseExactJson } from "./json.ts";
 import { InputError } from "./schema-input.ts";
 
@@ -30,19 +31,19 @@ interface DecisionFile<D, E extends Error = Error, R = never> {
   readonly written: (document: D, path: string, flag: DecisionWriterFlag) => string;
 }
 
-class DecisionKindError extends Error {}
-
-/** Refuses a parsed decision file that is not of `kind`, naming what it expected and found. */
-const checkDecisionKind = (document: unknown, kind: DecisionKind) => {
+/** Refuses a parsed decision file at `path` that is not of `kind`, naming what it expected and found. */
+const checkDecisionKind = (document: unknown, kind: DecisionKind, path: string) => {
   const found =
     typeof document === "object" && document !== null
       ? (document as { kind?: unknown }).kind
       : undefined;
-  if (found !== kind) {
-    throw new DecisionKindError(
-      `not a ${kind} decision file: expected "kind": "${kind}", found ${typeof found === "string" ? `"kind": ${JSON.stringify(found)}` : "no kind"}`,
-    );
-  }
+  return found === kind
+    ? Effect.void
+    : Effect.fail(
+        new InputError({
+          message: `${path}: not a ${kind} decision file: expected "kind": "${kind}", found ${typeof found === "string" ? `"kind": ${JSON.stringify(found)}` : "no kind"}`,
+        }),
+      );
 };
 
 export const migrationDecisionFile = (
@@ -72,41 +73,48 @@ export const migrationDecisionFile = (
   },
 });
 
-export const decisionDocument = async <D extends object>(
+export const decisionDocument = <D extends object>(
   document: D,
   schemaFile: string,
   output?: string,
   kind?: DecisionKind,
-) => {
-  const directory = await realpath(output === undefined ? process.cwd() : dirname(resolve(output)));
-  const schemaPath = `node_modules/@uncutsql/cli/schemas/${schemaFile}`;
-  let root = directory;
-  let schema = resolve(process.cwd(), schemaPath);
-  // Keep the node_modules path instead of resolving the package's symlink.
-  while (true) {
-    const candidate = join(root, schemaPath);
-    try {
-      if ((await stat(candidate)).isFile()) {
+) =>
+  Effect.gen(function* () {
+    const directory = yield* tryFileSystem(() =>
+      realpath(output === undefined ? process.cwd() : dirname(resolve(output))),
+    );
+    const schemaPath = `node_modules/@uncutsql/cli/schemas/${schemaFile}`;
+    let root = directory;
+    let schema = resolve(process.cwd(), schemaPath);
+    // Keep the node_modules path instead of resolving the package's symlink.
+    while (true) {
+      const candidate = join(root, schemaPath);
+      const info = yield* tryFileSystem(() => stat(candidate)).pipe(
+        Effect.catchIf(hasCode("ENOENT"), () => Effect.succeed(undefined)),
+      );
+      if (info?.isFile()) {
         schema = candidate;
         break;
       }
-    } catch (cause) {
-      if (!(cause instanceof Error && "code" in cause && cause.code === "ENOENT")) {
-        throw cause;
+      const parent = dirname(root);
+      if (parent === root) {
+        break;
       }
+      root = parent;
     }
-    const parent = dirname(root);
-    if (parent === root) {
-      break;
-    }
-    root = parent;
-  }
-  const path = relative(directory, schema).split(sep).join("/");
-  return { $schema: path.startsWith(".") ? path : `./${path}`, ...(kind && { kind }), ...document };
-};
+    const path = relative(directory, schema).split(sep).join("/");
+    return {
+      $schema: path.startsWith(".") ? path : `./${path}`,
+      ...(kind && { kind }),
+      ...document,
+    };
+  });
 
-const hasCode = (cause: unknown, code: string) =>
-  cause instanceof Error && "code" in cause && cause.code === code;
+/** The file's text, or `undefined` when it does not exist. */
+const readOptional = (path: string) =>
+  tryFileSystem(() => readFile(path, "utf8")).pipe(
+    Effect.catchIf(hasCode("ENOENT"), () => Effect.succeed(undefined)),
+  );
 
 /**
  * Reads a decision file; with a `kind`, refuses a file of another kind (or none) and returns the
@@ -116,32 +124,24 @@ export const readDecisions = (
   selected: { decisions: string; decisionsRequired: boolean },
   kind?: DecisionKind,
 ) =>
-  Effect.tryPromise({
-    catch: (cause) =>
-      new InputError({
-        message:
-          cause instanceof DecisionKindError
-            ? `${selected.decisions}: ${cause.message}`
-            : `Cannot read decisions ${selected.decisions}: ${String(cause)}`,
-      }),
-    try: async () => {
-      let source: string;
-      try {
-        source = await readFile(selected.decisions, "utf8");
-      } catch (cause) {
-        if (!selected.decisionsRequired && hasCode(cause, "ENOENT")) {
-          return undefined;
-        }
-        throw cause;
-      }
-      const document = parseExactJson(source);
-      if (kind === undefined) {
-        return document;
-      }
-      checkDecisionKind(document, kind);
-      const { kind: _kind, ...rest } = document as { kind: unknown };
-      return rest;
-    },
+  Effect.gen(function* () {
+    const cannotRead = (cause: unknown) =>
+      new InputError({ message: `Cannot read decisions ${selected.decisions}: ${String(cause)}` });
+    const source = yield* (
+      selected.decisionsRequired
+        ? tryFileSystem(() => readFile(selected.decisions, "utf8"))
+        : readOptional(selected.decisions)
+    ).pipe(Effect.mapError((error) => cannotRead(error.cause)));
+    if (source === undefined) {
+      return undefined;
+    }
+    const document = yield* parseExactJson(source).pipe(Effect.mapError(cannotRead));
+    if (kind === undefined) {
+      return document;
+    }
+    yield* checkDecisionKind(document, kind, selected.decisions);
+    const { kind: _kind, ...rest } = document as { kind: unknown };
+    return rest;
   });
 
 export const writeDecisions = <D extends object, E extends Error, R>(
@@ -150,90 +150,76 @@ export const writeDecisions = <D extends object, E extends Error, R>(
   flag: DecisionWriterFlag,
   file: DecisionFile<D, E, R>,
 ) => {
-  const io = <A>(operation: () => Promise<A>) =>
-    Effect.tryPromise({
-      catch: (cause) =>
-        new InputError({
-          message: `${path}: ${cause instanceof Error ? cause.message : String(cause)}`,
-        }),
-      try: operation,
-    });
+  const failed = (message: string) => new InputError({ message: `${path}: ${message}` });
+  const labelled = Effect.mapError((error: { readonly message: string }) => failed(error.message));
   const stage = join(dirname(path), `.${basename(path)}.tmp`);
   return Effect.acquireUseRelease(
-    io(async () => ({ handle: await open(stage, "wx", 0o600), published: false })),
+    tryFileSystem(() => open(stage, "wx", 0o600)).pipe(
+      Effect.map((handle) => ({ handle, published: false })),
+      labelled,
+    ),
     (writer) =>
       Effect.uninterruptible(
         Effect.gen(function* () {
           const { handle } = writer;
           let document = fresh;
           if (flag === "--merge-decisions") {
-            const previous = yield* io(async () => {
-              try {
-                return parseExactJson(await readFile(path, "utf8"));
-              } catch (cause) {
-                if (hasCode(cause, "ENOENT")) {
-                  return undefined;
-                }
-                throw cause;
-              }
-            });
+            const source = yield* readOptional(path).pipe(labelled);
+            const previous =
+              source === undefined
+                ? undefined
+                : yield* parseExactJson(source).pipe(
+                    Effect.mapError((cause) => failed(cause.message)),
+                  );
             if (previous !== undefined) {
               if (file.kind !== undefined) {
-                yield* io(async () => checkDecisionKind(previous, file.kind!));
+                yield* checkDecisionKind(previous, file.kind, path);
               }
               document = yield* file
                 .merge(fresh, previous)
-                .pipe(
-                  Effect.mapError(
-                    (cause) => new InputError({ message: `${path}: ${cause.message}` }),
-                  ),
-                );
+                .pipe(Effect.mapError((cause) => failed(cause.message)));
             }
           }
-          yield* io(async () => {
+          yield* Effect.gen(function* () {
             const mode =
               flag === "--write-decisions"
                 ? undefined
-                : await stat(path).catch((cause: unknown) => {
-                    if (hasCode(cause, "ENOENT")) {
-                      return undefined;
-                    }
-                    throw cause;
-                  });
-            await handle.chmod(mode ? mode.mode & 0o777 : 0o666 & ~process.umask());
-            const full = await decisionDocument(document, file.schema, path, file.kind);
-            await handle.writeFile(
-              file.serialize ? file.serialize(full) : JSON.stringify(full, null, 2) + "\n",
+                : yield* tryFileSystem(() => stat(path)).pipe(
+                    Effect.catchIf(hasCode("ENOENT"), () => Effect.succeed(undefined)),
+                  );
+            yield* tryFileSystem(() =>
+              handle.chmod(mode ? mode.mode & 0o777 : 0o666 & ~process.umask()),
+            );
+            const full = yield* decisionDocument(document, file.schema, path, file.kind);
+            yield* tryFileSystem(() =>
+              handle.writeFile(
+                file.serialize ? file.serialize(full) : JSON.stringify(full, null, 2) + "\n",
+              ),
             );
             if (flag === "--write-decisions") {
-              try {
-                await link(stage, path);
-              } catch (cause) {
-                if (hasCode(cause, "EEXIST")) {
-                  throw new Error(
-                    "Decision file already exists. Replace --write-decisions with --merge-decisions to keep applicable choices or --rewrite-decisions to reset every choice.",
-                  );
-                }
-                throw cause;
-              }
+              yield* tryFileSystem(() => link(stage, path)).pipe(
+                Effect.catchIf(hasCode("EEXIST"), () =>
+                  Effect.fail(
+                    new FileSystemError({
+                      message:
+                        "Decision file already exists. Replace --write-decisions with --merge-decisions to keep applicable choices or --rewrite-decisions to reset every choice.",
+                    }),
+                  ),
+                ),
+              );
             } else {
-              await rename(stage, path);
+              yield* tryFileSystem(() => rename(stage, path));
               writer.published = true;
             }
-          });
+          }).pipe(labelled);
           return file.written(document, path, flag);
         }),
       ),
     ({ handle, published }) =>
-      io(async () => {
-        try {
-          await handle.close();
-        } finally {
-          // A successful rename releases the staging path for the next writer.
-          if (!published) {
-            await unlink(stage);
-          }
-        }
-      }),
+      tryFileSystem(() => handle.close()).pipe(
+        // A successful rename releases the staging path for the next writer.
+        Effect.onExit(() => (published ? Effect.void : tryFileSystem(() => unlink(stage)))),
+        labelled,
+      ),
   );
 };

@@ -2,9 +2,12 @@ import { constants } from "node:fs";
 import { access, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import { Effect, Result } from "effect";
+
 import { hashMigrationPair } from "@uncutsql/core";
 import type { EnumAnswer, LossAnswer } from "@uncutsql/core";
 
+import { FileSystemError, tryFileSystem } from "./file-system.ts";
 import type { SchemaLock } from "./lock.ts";
 
 const isMigrationId = (id: number) => Number.isSafeInteger(id) && id > 0;
@@ -18,6 +21,7 @@ export const draftNames = {
 
 export function pairNames(id: number) {
   if (!isMigrationId(id)) {
+    // oxlint-disable-next-line workspace/no-throw -- invariant: callers pass lock-decoded or counted IDs, so an invalid one is a programmer bug; an Effect would infect every file-name lookup
     throw new RangeError(`Invalid migration ID: ${id}`);
   }
   const stem = String(id).padStart(6, "0");
@@ -41,106 +45,106 @@ interface ListedPair extends PairPaths {
 
 type HistoryLock = Pick<SchemaLock, "baseline" | "lastMigrationId">;
 
-export async function listMigrationPairs(
-  directory: string,
-  lock?: HistoryLock,
-): Promise<ListedPair[]> {
-  const entries = await readdir(directory, { withFileTypes: true });
-  const groups = new Map<
-    string,
-    {
-      baseline: boolean;
-      downPath?: string;
-      id: number;
-      names: ReturnType<typeof pairNames>;
-      upPath?: string;
-    }
-  >();
-  for (const entry of entries) {
-    const match = /^(baseline-)?([0-9]+)\.(up|down)\.sql$/.exec(entry.name);
-    if (!match) {
-      continue;
-    }
-    const baseline = match[1] !== undefined;
-    const id = Number(match[2]);
-    if (!isMigrationId(id)) {
-      continue;
-    }
-    const names = baseline ? baselinePairNames(id) : pairNames(id);
-    const half = match[3] === "up" ? "up" : "down";
-    if (entry.name !== names[half]) {
-      continue;
+const listingError = (message: string) => new FileSystemError({ message });
+
+/** Fails with a `FileSystemError`; one from `readdir` keeps its Node.js `code`. */
+export const listMigrationPairs = (directory: string, lock?: HistoryLock) =>
+  Effect.gen(function* () {
+    const entries = yield* tryFileSystem(() => readdir(directory, { withFileTypes: true }));
+    const groups = new Map<
+      string,
+      {
+        baseline: boolean;
+        downPath?: string;
+        id: number;
+        names: ReturnType<typeof pairNames>;
+        upPath?: string;
+      }
+    >();
+    for (const entry of entries) {
+      const match = /^(baseline-)?([0-9]+)\.(up|down)\.sql$/.exec(entry.name);
+      if (!match) {
+        continue;
+      }
+      const baseline = match[1] !== undefined;
+      const id = Number(match[2]);
+      if (!isMigrationId(id)) {
+        continue;
+      }
+      const names = baseline ? baselinePairNames(id) : pairNames(id);
+      const half = match[3] === "up" ? "up" : "down";
+      if (entry.name !== names[half]) {
+        continue;
+      }
+
+      const path = join(directory, entry.name);
+      if (!entry.isFile()) {
+        return yield* listingError(`${path}: migration half is not a regular file`);
+      }
+      yield* tryFileSystem(() => access(path, constants.R_OK)).pipe(
+        Effect.mapError(() => listingError(`${path}: migration half is not readable`)),
+      );
+
+      const pair = groups.get(names.up) ?? { baseline, id, names };
+      if (half === "up") {
+        pair.upPath = path;
+      } else {
+        pair.downPath = path;
+      }
+      groups.set(names.up, pair);
     }
 
-    const path = join(directory, entry.name);
-    if (!entry.isFile()) {
-      throw new Error(`${path}: migration half is not a regular file`);
-    }
-    await access(path, constants.R_OK).catch((cause: unknown) => {
-      throw new Error(`${path}: migration half is not readable`, { cause });
-    });
-
-    const pair = groups.get(names.up) ?? { baseline, id, names };
-    if (half === "up") {
-      pair.upPath = path;
-    } else {
-      pair.downPath = path;
-    }
-    groups.set(names.up, pair);
-  }
-
-  const pairs: ListedPair[] = [];
-  const baselineId = lock?.baseline?.id;
-  const tip = lock?.lastMigrationId ?? 0;
-  let nextId = (baselineId ?? 0) + 1;
-  let baselineFound = false;
-  const sorted = [...groups.values()].sort(
-    (a, b) => a.id - b.id || Number(b.baseline) - Number(a.baseline),
-  );
-  for (const { baseline, downPath, id, names, upPath } of sorted) {
-    const expected = baseline ? id === baselineId : id > (baselineId ?? 0) && id <= tip;
-    if (!upPath || !downPath) {
-      if (expected) {
-        throw new Error(
-          `Missing migration half: ${join(directory, upPath ? names.down : names.up)}`,
+    const pairs: ListedPair[] = [];
+    const baselineId = lock?.baseline?.id;
+    const tip = lock?.lastMigrationId ?? 0;
+    let nextId = (baselineId ?? 0) + 1;
+    let baselineFound = false;
+    const sorted = [...groups.values()].sort(
+      (a, b) => a.id - b.id || Number(b.baseline) - Number(a.baseline),
+    );
+    for (const { baseline, downPath, id, names, upPath } of sorted) {
+      const expected = baseline ? id === baselineId : id > (baselineId ?? 0) && id <= tip;
+      if (!upPath || !downPath) {
+        return yield* listingError(
+          expected
+            ? `Missing migration half: ${join(directory, upPath ? names.down : names.up)}`
+            : `Orphan migration half: ${upPath ?? downPath}`,
         );
       }
-      throw new Error(`Orphan migration half: ${upPath ?? downPath}`);
-    }
-    if (!expected) {
-      throw new Error(`Lock/history mismatch: unexpected pair ${names.up} and ${names.down}`);
-    }
-    if (baseline) {
-      baselineFound = true;
-    } else {
-      if (id !== nextId) {
-        throw absentPair(pairNames(nextId));
+      if (!expected) {
+        return yield* listingError(
+          `Lock/history mismatch: unexpected pair ${names.up} and ${names.down}`,
+        );
       }
-      nextId++;
+      if (baseline) {
+        baselineFound = true;
+      } else {
+        if (id !== nextId) {
+          return yield* absentPair(pairNames(nextId));
+        }
+        nextId++;
+      }
+      pairs.push({ baseline, downPath, id, upPath });
     }
-    pairs.push({ baseline, downPath, id, upPath });
-  }
-  if (baselineId !== undefined && !baselineFound) {
-    throw absentPair(baselinePairNames(baselineId));
-  }
-  if (nextId <= tip) {
-    throw absentPair(pairNames(nextId));
-  }
-  return pairs;
-}
+    if (baselineId !== undefined && !baselineFound) {
+      return yield* absentPair(baselinePairNames(baselineId));
+    }
+    if (nextId <= tip) {
+      return yield* absentPair(pairNames(nextId));
+    }
+    return pairs;
+  });
 
 function absentPair({ down, up }: ReturnType<typeof pairNames>) {
-  return new Error(`Lock/history mismatch: expected pair ${up} and ${down} is absent`);
+  return listingError(`Lock/history mismatch: expected pair ${up} and ${down} is absent`);
 }
 
 const unavailablePrefix = "-- uncutsql-down unavailable: ";
 
+/** A down file recording why there is no down SQL; a blank reason (from a dialect) gets a default. */
 export function unavailableDown(reason: string): string {
   const line = reason.replace(/[\r\n]+/g, " ");
-  if (!line.trim()) {
-    throw new Error("Unavailable down reason is blank");
-  }
-  return `${unavailablePrefix}${line}\n`;
+  return `${unavailablePrefix}${line.trim() ? line : "No reason given."}\n`;
 }
 
 export const decisionsPrefix = "-- uncutsql-decisions: ";
@@ -177,38 +181,43 @@ export const lineEntries = (json: string | undefined): (EnumAnswer | LossAnswer)
     : [];
 };
 
-export function parseDown(
-  text: string,
-): { decisions?: string; sql: string } | { reason: string; text: string } {
+type DownRecord = { decisions?: string; sql: string } | { reason: string; text: string };
+
+/** Fails with the reason a down file is malformed. */
+export function parseDown(text: string): Result.Result<DownRecord, string> {
   if (text.startsWith(unavailablePrefix)) {
     const reason = text.slice(unavailablePrefix.length, -1);
     if (!text.endsWith("\n") || !reason.trim() || /[\r\n]/.test(reason)) {
-      throw new Error("Malformed unavailable down record");
+      return Result.fail("Malformed unavailable down record");
     }
-    return { reason, text };
+    return Result.succeed({ reason, text });
   }
   if (!text.trim()) {
-    throw new Error("Blank down file");
+    return Result.fail("Blank down file");
   }
   if (text.startsWith(decisionsPrefix)) {
     // The first line holds the decisions as one JSON line; the whole text stays executable SQL.
     const end = text.indexOf("\n");
     const decisions = end === -1 ? "" : text.slice(decisionsPrefix.length, end);
     if (!decisions.trim() || decisions.includes("\r")) {
-      throw new Error("Malformed down decisions line");
+      return Result.fail("Malformed down decisions line");
     }
     if (text.slice(end + 1).startsWith(unavailablePrefix)) {
-      throw new Error("Malformed down file: an unavailable record cannot follow a decisions line");
+      return Result.fail(
+        "Malformed down file: an unavailable record cannot follow a decisions line",
+      );
     }
-    return { decisions, sql: text };
+    return Result.succeed({ decisions, sql: text });
   }
-  return { sql: text };
+  return Result.succeed({ sql: text });
 }
 
-export async function readMigrationPair({ downPath, upPath }: PairPaths) {
-  const [upBytes, downBytes] = await Promise.all([readFile(upPath), readFile(downPath)]);
-  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-  const up = decoder.decode(upBytes);
-  const down = decoder.decode(downBytes);
-  return { down, downPath, sha256: hashMigrationPair(up, down), up, upPath };
-}
+/** Fails with a `FileSystemError`, a malformed UTF-8 sequence included. */
+export const readMigrationPair = ({ downPath, upPath }: PairPaths) =>
+  tryFileSystem(async () => {
+    const [upBytes, downBytes] = await Promise.all([readFile(upPath), readFile(downPath)]);
+    const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+    const up = decoder.decode(upBytes);
+    const down = decoder.decode(downBytes);
+    return { down, downPath, sha256: hashMigrationPair(up, down), up, upPath };
+  });

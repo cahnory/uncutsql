@@ -1,14 +1,15 @@
 import { statSync } from "node:fs";
 
+import { Effect } from "effect";
 import Database from "libsql";
 
 import { lowercaseAscii } from "@uncutsql/core/utils";
 import { dialect } from "@uncutsql/libsql";
 import type { LibsqlStatement } from "@uncutsql/libsql";
-import { sqliteInternalObjects } from "@uncutsql/sqlite-driver";
+import { SqliteExecutionError, sqliteInternalObjects } from "@uncutsql/sqlite-driver";
 import type { SqliteConnection, SqliteProfile } from "@uncutsql/sqlite-driver";
 
-import { runScriptBody } from "./script.ts";
+import { library, runScriptBody } from "./script.ts";
 
 /** `sqlite_source_id()` of libSQL 0.9.30, embedded by `libsql` 0.5.29 (ADR 0017 Decision 1, L2). */
 export const pinnedSourceId =
@@ -23,14 +24,17 @@ export const isRemoteTarget = (target: string): boolean =>
   /^(?:libsql|https?|wss?):\/\//i.test(target.trim());
 
 /** `sqlite_source_id()` equals the pinned id; otherwise both ids are reported. */
-export const checkEngine = (connection: SqliteConnection): void => {
-  const sourceId = connection.get("SELECT sqlite_source_id() AS id")?.id;
-  if (sourceId !== pinnedSourceId) {
-    throw new Error(
-      `Unsupported libSQL engine: sqlite_source_id() is ${JSON.stringify(sourceId)}, expected ${JSON.stringify(pinnedSourceId)} (libsql 0.5.29)`,
-    );
-  }
-};
+export const checkEngine = (
+  connection: SqliteConnection,
+): Effect.Effect<void, SqliteExecutionError> =>
+  Effect.gen(function* () {
+    const sourceId = yield* library(() => connection.get("SELECT sqlite_source_id() AS id")?.id);
+    if (sourceId !== pinnedSourceId) {
+      return yield* new SqliteExecutionError({
+        message: `Unsupported libSQL engine: sqlite_source_id() is ${JSON.stringify(sourceId)}, expected ${JSON.stringify(pinnedSourceId)} (libsql 0.5.29)`,
+      });
+    }
+  });
 
 /**
  * `sqlite_*`, the history table, and libSQL's vector index shadow objects (L7): the
@@ -113,15 +117,23 @@ const libsqlConnection = (database: Database.Database): SqliteConnection => ({
  * prevent writes (L11): the protocol does not write on `"read"` connections. They require an
  * existing file, so that reading never creates one.
  */
-export const connector = (target: string, access: "read" | "write"): SqliteConnection => {
-  if (isRemoteTarget(target)) {
-    throw new Error(remoteTargetMessage);
-  }
-  if (access === "read" && target !== ":memory:" && !statSync(target).isFile()) {
-    throw new Error("Expected an existing database file");
-  }
-  return libsqlConnection(new Database(target, { timeout: 5000 }));
-};
+export const connector = (
+  target: string,
+  access: "read" | "write",
+): Effect.Effect<SqliteConnection, SqliteExecutionError> =>
+  Effect.gen(function* () {
+    if (isRemoteTarget(target)) {
+      return yield* new SqliteExecutionError({ message: remoteTargetMessage });
+    }
+    if (
+      access === "read" &&
+      target !== ":memory:" &&
+      !(yield* library(() => statSync(target).isFile()))
+    ) {
+      return yield* new SqliteExecutionError({ message: "Expected an existing database file" });
+    }
+    return libsqlConnection(yield* library(() => new Database(target, { timeout: 5000 })));
+  });
 
 /** The libSQL profile of `sqliteExecutor` (ADR 0017 Decision 5). */
 export const libsqlProfile: SqliteProfile<SqliteConnection, readonly LibsqlStatement[]> = {

@@ -42,6 +42,7 @@ export const copyTrivia = (trivia: MysqlTrivia): MysqlTrivia =>
     rejected: Object.freeze(
       trivia.rejected.map(({ message, prefix }) => {
         if (typeof prefix !== "string" || prefix === "") {
+          // oxlint-disable-next-line workspace/no-throw -- grammar construction from a code-authored trivia override; an empty prefix is a bug in the dialect
           throw new TypeError("A rejected trivia prefix is a non-empty string");
         }
         return Object.freeze({ message, prefix });

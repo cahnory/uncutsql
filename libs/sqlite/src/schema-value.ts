@@ -1,4 +1,9 @@
 import type { SchemaValue } from "@uncutsql/core";
+
+/**
+ * A syntax value as a schema value, `_tag` renamed `kind`. Syntax nodes hold JSON values only;
+ * anything else (`undefined` in an array) is `null`, as JSON writes it.
+ */
 export const semanticValue = (value: unknown): SchemaValue => {
   if (
     value === null ||
@@ -18,7 +23,7 @@ export const semanticValue = (value: unknown): SchemaValue => {
         .map(([key, item]) => [key === "_tag" ? "kind" : key, semanticValue(item)]),
     );
   }
-  throw new TypeError("Schema model values must be serializable");
+  return null;
 };
 export const syntaxValue = (value: SchemaValue): unknown => {
   if (Array.isArray(value)) {

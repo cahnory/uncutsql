@@ -1,5 +1,5 @@
 import { select, text } from "@clack/prompts";
-import { Effect, Schema } from "effect";
+import { Effect, Result, Schema } from "effect";
 
 import { mergeMigrationDecisions, tableKey, validateTypeChangeFallback } from "@uncutsql/core";
 import type {
@@ -14,8 +14,9 @@ import type {
 
 import { describeExternalChange } from "../generate.ts";
 import { parseExactJson } from "../json.ts";
+import { GenerationError } from "../lock.ts";
 import { style } from "../terminal.ts";
-import { promptIO } from "./conversation.ts";
+import { PromptError, promptIO } from "./conversation.ts";
 import type { Conversation } from "./conversation.ts";
 
 type RemovalDecision = TableMigrationDecision | EnumMigrationDecision;
@@ -29,103 +30,109 @@ const migrateChoice = {
 const migratePromise =
   "You promise to carry this data. Finalize checks that a statement writes something read from it, not that nothing is lost.";
 
-export const selectResolution = async <A>(
+export const selectResolution = <A>(
   question: string,
   choices: readonly { label: string; value: A }[],
   preselectFirst: boolean,
   ui: Conversation,
   cancelling = { label: "Cancel generation", message: "Generation cancelled." },
-): Promise<A> => {
-  if (!ui.line) {
-    const cancel = choices.length;
-    const selected = ui.answer(
-      await select({
-        initialValue: preselectFirst ? 0 : cancel,
-        message: question,
-        options: [
-          ...choices.map(({ label }, value) => ({ label, value })),
-          { label: cancelling.label, value: cancel },
-        ],
-        output: ui.output,
-      }),
-    );
-    if (selected === cancel) {
-      throw new Error(cancelling.message);
+): Effect.Effect<A, PromptError> =>
+  Effect.gen(function* () {
+    const cancel = new PromptError({ message: cancelling.message });
+    if (!ui.line) {
+      const cancelIndex = choices.length;
+      const selected = yield* ui.answer(
+        yield* promptIO(() =>
+          select({
+            initialValue: preselectFirst ? 0 : cancelIndex,
+            message: question,
+            options: [
+              ...choices.map(({ label }, value) => ({ label, value })),
+              { label: cancelling.label, value: cancelIndex },
+            ],
+            output: ui.output,
+          }),
+        ),
+      );
+      if (selected === cancelIndex) {
+        return yield* cancel;
+      }
+      return choices[selected]!.value;
     }
-    return choices[selected]!.value;
-  }
-  ui.output.write(`\n${question}\n`);
-  choices.forEach(({ label }, index) => ui.output.write(`  ${index + 1}) ${label}\n`));
-  while (true) {
-    const answer = ui.answer(await ui.line(`Choose 1-${choices.length} (q to cancel): `));
-    if (answer.toLowerCase() === "q") {
-      throw new Error(cancelling.message);
+    ui.output.write(`\n${question}\n`);
+    choices.forEach(({ label }, index) => ui.output.write(`  ${index + 1}) ${label}\n`));
+    while (true) {
+      const answer = yield* ui.answer(yield* ui.line(`Choose 1-${choices.length} (q to cancel): `));
+      if (answer.toLowerCase() === "q") {
+        return yield* cancel;
+      }
+      const choice = /^\d+$/.test(answer) ? choices[Number(answer) - 1] : undefined;
+      if (choice) {
+        return choice.value;
+      }
+      ui.output.write("Enter one of the listed numbers.\n");
     }
-    const choice = /^\d+$/.test(answer) ? choices[Number(answer) - 1] : undefined;
-    if (choice) {
-      return choice.value;
-    }
-    ui.output.write("Enter one of the listed numbers.\n");
-  }
-};
+  });
 
-const chooseTypeChangeResolution = async (
+const chooseTypeChangeResolution = (
   item: TypeChangeDecision,
   review: MigrationDecisions,
   typeChange: TypeChangeSupport,
   ui: Conversation,
-): Promise<TypeChangeDecision["resolution"]> => {
-  if (item.kind === "type_change_loss") {
-    const action = await selectResolution<"guard" | "accept_loss" | "migrate">(
+): Effect.Effect<TypeChangeDecision["resolution"], PromptError> =>
+  Effect.gen(function* () {
+    if (item.kind === "type_change_loss") {
+      const action = yield* selectResolution<"guard" | "accept_loss" | "migrate">(
+        item.question,
+        [
+          { label: "Guard: abort if any value would lose information", value: "guard" },
+          { label: "Accept the loss", value: "accept_loss" },
+          { label: migrateChoice.label, value: "migrate" },
+        ],
+        true,
+        ui,
+      );
+      return { action };
+    }
+    const action = yield* selectResolution<"accept_failure" | "fallback" | "migrate">(
       item.question,
       [
-        { label: "Guard: abort if any value would lose information", value: "guard" },
-        { label: "Accept the loss", value: "accept_loss" },
+        { label: "Accept failure: abort if any value cannot convert", value: "accept_failure" },
+        { label: "Replace values that cannot convert with a literal", value: "fallback" },
         { label: migrateChoice.label, value: "migrate" },
       ],
       true,
       ui,
     );
-    return { action };
-  }
-  const action = await selectResolution<"accept_failure" | "fallback" | "migrate">(
-    item.question,
-    [
-      { label: "Accept failure: abort if any value cannot convert", value: "accept_failure" },
-      { label: "Replace values that cannot convert with a literal", value: "fallback" },
-      { label: migrateChoice.label, value: "migrate" },
-    ],
-    true,
-    ui,
-  );
-  if (action !== "fallback") {
-    return { action };
-  }
-  while (true) {
-    const message = "Fallback literal as JSON";
-    const input = ui.answer(
-      ui.line ? await ui.line(`${message}: `) : await text({ message, output: ui.output }),
-    );
-    let literal: unknown;
-    try {
-      literal = parseExactJson(input);
-    } catch (error) {
-      ui.output.write(`Invalid JSON: ${error instanceof Error ? error.message : String(error)}\n`);
-      continue;
+    if (action !== "fallback") {
+      return { action };
     }
-    if (!isJson(literal)) {
-      ui.output.write("Invalid JSON literal. Numbers must be finite.\n");
-      continue;
+    while (true) {
+      const message = "Fallback literal as JSON";
+      const input = yield* ui.answer(
+        ui.line
+          ? yield* ui.line(`${message}: `)
+          : yield* promptIO(() => text({ message, output: ui.output })),
+      );
+      const parsed = yield* Effect.result(parseExactJson(input));
+      if (Result.isFailure(parsed)) {
+        ui.output.write(`Invalid JSON: ${parsed.failure.message}\n`);
+        continue;
+      }
+      const literal = parsed.success;
+      if (!isJson(literal)) {
+        ui.output.write("Invalid JSON literal. Numbers must be finite.\n");
+        continue;
+      }
+      const reason = validateTypeChangeFallback(review, item, literal, typeChange);
+      if (reason === undefined) {
+        return { fallback: { literal } };
+      }
+      ui.output.write(`${reason}\n`);
     }
-    const reason = validateTypeChangeFallback(review, item, literal, typeChange);
-    if (reason === undefined) {
-      return { fallback: { literal } };
-    }
-    ui.output.write(`${reason}\n`);
-  }
-};
+  });
 
-const chooseRemovalResolution = async (
+const chooseRemovalResolution = (
   item: RemovalDecision,
   candidates: readonly string[],
   supportsDropGuards: boolean,
@@ -180,33 +187,36 @@ const claimKey = (item: RemovalDecision, name: string) => {
     : JSON.stringify(["column", tableKey(item.table), name]);
 };
 
-export const chooseResolution = async (
+export const chooseResolution = (
   item: MigrationDecision,
   review: MigrationDecisions,
   claimed: Set<string>,
   supportsDropGuards: boolean,
   ui: Conversation,
   typeChange?: TypeChangeSupport,
-): Promise<MigrationDecision> => {
-  if ("kind" in item) {
-    if (!typeChange) {
-      throw new Error("Type-change decisions require dialect type-change support.");
+): Effect.Effect<MigrationDecision, PromptError | GenerationError> =>
+  Effect.gen(function* () {
+    if ("kind" in item) {
+      if (!typeChange) {
+        return yield* new GenerationError({
+          message: "Type-change decisions require dialect type-change support.",
+        });
+      }
+      const resolution = yield* chooseTypeChangeResolution(item, review, typeChange, ui);
+      if (resolution.action === "migrate") {
+        ui.output.write(`${migratePromise}\n`);
+      }
+      return { ...item, resolution };
     }
-    const resolution = await chooseTypeChangeResolution(item, review, typeChange, ui);
-    if (resolution.action === "migrate") {
+    const candidates = item.candidates.filter((name) => !claimed.has(claimKey(item, name)));
+    const resolution = yield* chooseRemovalResolution(item, candidates, supportsDropGuards, ui);
+    if (resolution.action === "rename") {
+      claimed.add(claimKey(item, resolution.target));
+    } else if (resolution.action === "migrate") {
       ui.output.write(`${migratePromise}\n`);
     }
     return { ...item, resolution };
-  }
-  const candidates = item.candidates.filter((name) => !claimed.has(claimKey(item, name)));
-  const resolution = await chooseRemovalResolution(item, candidates, supportsDropGuards, ui);
-  if (resolution.action === "rename") {
-    claimed.add(claimKey(item, resolution.target));
-  } else if (resolution.action === "migrate") {
-    ui.output.write(`${migratePromise}\n`);
-  }
-  return { ...item, resolution };
-};
+  });
 
 // The loss and failure questions of one column share this key.
 const columnKey = (item: TypeChangeDecision) => JSON.stringify([tableKey(item.table), item.column]);
@@ -238,8 +248,13 @@ export const promptDecisions = (
           decisions.push(item);
           continue;
         }
-        const answered = yield* promptIO(() =>
-          chooseResolution(item, review, claimed, supportsDropGuards, ui, typeChange),
+        const answered = yield* chooseResolution(
+          item,
+          review,
+          claimed,
+          supportsDropGuards,
+          ui,
+          typeChange,
         );
         if ("kind" in answered && answered.resolution.action === "migrate") {
           migrated.add(columnKey(answered));
@@ -264,7 +279,7 @@ export const promptDecisions = (
 
 /** Lists the new or changed externals; declining or ending the input answers no. */
 export const confirmExternals = (changes: readonly ExternalChange[], ui: Conversation) =>
-  promptIO(() => {
+  Effect.suspend(() => {
     ui.output.write("\nExternals to write to the lock:\n");
     for (const item of changes) {
       ui.output.write(`  ${describeExternalChange(item)}\n`);

@@ -1,6 +1,8 @@
 // verbatimModuleSyntax requires type markers, but permits inline markers in exports.
 // oxlint's built-in import/consistent-type-specifier-style only covers imports.
 //
+// Shipped code fails through Effect's error channel, never by throwing: see "no-throw" below.
+//
 // Tests resolve the files they read from their own location, so scripts/test-impacted.ts can see
 // which tests a changed file concerns: a path relative to the working directory names no file.
 
@@ -30,6 +32,11 @@ interface CallExpression extends Node {
     object?: Node & { name?: string };
     property?: Node & { name?: string };
   };
+}
+
+interface MemberExpression extends Node {
+  object: Node & { name?: string };
+  property: Node & { name?: string };
 }
 
 interface RuleContext {
@@ -122,9 +129,74 @@ function hasCwd(node: CallExpression) {
   );
 }
 
+/** Effect members that turn a typed failure into a defect, i.e. a throw. */
+const defectMembers = new Set(["die", "dieMessage", "orDie", "orDieWith"]);
+
+/** What `Effect.runSync(…)` may run: an effect whose failure is captured as a value. */
+const capturedFailure = new Set(["exit", "option", "result"]);
+
+function effectMember(node: Node | undefined, names: Set<string>) {
+  const member = node as MemberExpression | undefined;
+  return (
+    member?.type === "MemberExpression" &&
+    member.object.name === "Effect" &&
+    names.has(member.property.name ?? "")
+  );
+}
+
 export default {
   meta: { name: "workspace" },
   rules: {
+    /**
+     * Failures travel in Effect's error channel as tagged errors. A justified exception (a third
+     * party API that only understands throwing, an invariant on static arguments) disables this
+     * rule on its line and gives the reason: `// oxlint-disable-next-line workspace/no-throw -- …`.
+     */
+    "no-throw": {
+      create(context: RuleContext) {
+        return {
+          CallExpression(node: CallExpression) {
+            if (!effectMember(node.callee, new Set(["runSync"]))) {
+              return;
+            }
+            const [argument] = node.arguments;
+            const captured =
+              argument?.type === "CallExpression" &&
+              effectMember((argument as CallExpression).callee, capturedFailure);
+            if (!captured) {
+              context.report({
+                message:
+                  "Effect.runSync throws on failure: run Effect.result(…), Effect.option(…) or Effect.exit(…) and handle the failure.",
+                node,
+              });
+            }
+          },
+          MemberExpression(node: MemberExpression) {
+            if (effectMember(node, defectMembers)) {
+              context.report({
+                message: `Effect.${node.property.name} turns a failure into a defect: fail with a tagged error instead.`,
+                node,
+              });
+            } else if (
+              node.object.name === "Schema" &&
+              (node.property.name ?? "").endsWith("Sync")
+            ) {
+              context.report({
+                message: `Schema.${node.property.name} throws: use its Effect or Result variant.`,
+                node,
+              });
+            }
+          },
+          ThrowStatement(node: Node) {
+            context.report({
+              message:
+                "Do not throw: fail with a tagged error through Effect (Effect.fail, yield*).",
+              node,
+            });
+          },
+        };
+      },
+    },
     "separate-type-exports": {
       create(context: RuleContext) {
         return {

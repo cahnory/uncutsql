@@ -1,12 +1,14 @@
 import { DatabaseSync } from "node:sqlite";
 
-import type { Effect } from "effect";
+import { Effect } from "effect";
 
 import type { DatabaseSchema } from "@uncutsql/core";
 import { lowercaseAscii } from "@uncutsql/core/utils";
 import { dialect as sqliteDialect } from "@uncutsql/sqlite";
 import type { Statement } from "@uncutsql/sqlite";
 
+import { library } from "./error.ts";
+import type { SqliteExecutionError } from "./error.ts";
 import { executeScriptBody } from "./script.ts";
 
 export type SqliteValue = null | number | bigint | string | Uint8Array;
@@ -40,13 +42,16 @@ export interface SqliteProfileDialect<Ast> {
 
 /** What `sqliteExecutor` delegates to the SQL library and the dialect (ADR 0017 Decision 5). */
 export interface SqliteProfile<C extends SqliteConnection = SqliteConnection, Ast = unknown> {
-  /** Run after every open; throw to refuse the engine. */
-  readonly checkEngine?: (connection: C) => void;
+  /** Run after every open; fail to refuse the engine. */
+  readonly checkEngine?: (connection: C) => Effect.Effect<void, SqliteExecutionError>;
   /**
    * Open a file, or `:memory:` for replay. `"read"` connections are only read by the protocol,
    * whether or not the library enforces it.
    */
-  readonly connector: (target: string, access: "read" | "write") => C;
+  readonly connector: (
+    target: string,
+    access: "read" | "write",
+  ) => Effect.Effect<C, SqliteExecutionError>;
   readonly dialect: SqliteProfileDialect<Ast>;
   /** Objects excluded from inspection, extraction and compaction. */
   readonly internalObjects: (
@@ -58,24 +63,30 @@ export interface SqliteProfile<C extends SqliteConnection = SqliteConnection, As
    * `PRAGMA foreign_keys` / `BEGIN` … `COMMIT` envelope without running it, refuse anything else
    * outside it, and refuse access to the history table.
    */
-  readonly runScriptBody: (connection: C, sql: string, historyName: string) => void;
+  readonly runScriptBody: (
+    connection: C,
+    sql: string,
+    historyName: string,
+  ) => Effect.Effect<void, SqliteExecutionError>;
 }
+
+/** On failure, close `connection`; a failing close replaces the failure. */
+export const closeOnFailure =
+  (connection: SqliteConnection) =>
+  <A>(effect: Effect.Effect<A, SqliteExecutionError>) =>
+    Effect.tapError(effect, () => library(() => connection.close()));
 
 /** Open through the connector, then run the profile's engine check. */
 export const openConnection = <C extends SqliteConnection, Ast>(
   profile: SqliteProfile<C, Ast>,
   target: string,
   access: "read" | "write",
-): C => {
-  const connection = profile.connector(target, access);
-  try {
-    profile.checkEngine?.(connection);
-  } catch (cause) {
-    connection.close();
-    throw cause;
-  }
-  return connection;
-};
+): Effect.Effect<C, SqliteExecutionError> =>
+  Effect.flatMap(profile.connector(target, access), (connection) =>
+    profile.checkEngine
+      ? profile.checkEngine(connection).pipe(Effect.as(connection), closeOnFailure(connection))
+      : Effect.succeed(connection),
+  );
 
 /** `sqlite_*` objects and the history table. */
 export const sqliteInternalObjects: SqliteProfile["internalObjects"] = (object, { historyName }) =>
@@ -101,10 +112,12 @@ const nodeSqliteConnection = (database: DatabaseSync): NodeSqliteConnection => (
 /** `node:sqlite` with the authorizer and `sourceSQL` script runner of `script.ts`. */
 export const nodeSqliteProfile: SqliteProfile<NodeSqliteConnection, readonly Statement[]> = {
   connector: (target, access) =>
-    nodeSqliteConnection(
-      new DatabaseSync(
-        target,
-        access === "read" ? { readOnly: true, timeout: 5000 } : { timeout: 5000 },
+    library(() =>
+      nodeSqliteConnection(
+        new DatabaseSync(
+          target,
+          access === "read" ? { readOnly: true, timeout: 5000 } : { timeout: 5000 },
+        ),
       ),
     ),
   dialect: sqliteDialect,

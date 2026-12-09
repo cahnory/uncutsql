@@ -62,16 +62,19 @@ async function load(directory: string): Promise<Loaded> {
     const root = manifest.exports?.["."];
     const entry = typeof root === "string" ? root : (root?.import ?? root?.default);
     if (typeof entry !== "string") {
-      throw new Error("package.json has no exports entry");
+      return unloadable(directory, version, "package.json has no exports entry");
     }
     const module = await import(pathToFileURL(resolve(directory, entry)).href);
     return { installation: module as UncutSQL, version };
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    return {
-      problem: `The workspace's @uncutsql/cli${version ? ` ${version}` : ""} (${directory}) could not be loaded: ${message}; using the bundled version ${bundledVersion}.`,
-    };
+    return unloadable(directory, version, error instanceof Error ? error.message : String(error));
   }
+}
+
+function unloadable(directory: string, version: string | undefined, message: string): Loaded {
+  return {
+    problem: `The workspace's @uncutsql/cli${version ? ` ${version}` : ""} (${directory}) could not be loaded: ${message}; using the bundled version ${bundledVersion}.`,
+  };
 }
 
 function loadOnce(directory: string) {

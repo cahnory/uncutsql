@@ -2,9 +2,15 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { Effect } from "effect";
+
 import { loadCorpus, validateManifest } from "../src/manifest.ts";
 
 const fixtures = join(import.meta.dirname, "fixtures");
+
+/** The message of the error `effect` fails with. */
+const failure = (effect: Effect.Effect<unknown, Error>) =>
+  Effect.runSync(Effect.flip(effect)).message;
 
 const valid = {
   files: [{ path: "schema.sql", sha256: "a".repeat(64) }],
@@ -19,8 +25,8 @@ const valid = {
 };
 
 test("accepts a valid manifest and an empty one", () => {
-  assert.equal(validateManifest({ entries: [valid] })[0]?.id, "sample");
-  assert.deepEqual(validateManifest({ entries: [] }), []);
+  assert.equal(Effect.runSync(validateManifest({ entries: [valid] }))[0]?.id, "sample");
+  assert.deepEqual(Effect.runSync(validateManifest({ entries: [] })), []);
 });
 
 test("rejects invalid entries with an error naming the entry", () => {
@@ -47,22 +53,24 @@ test("rejects invalid entries with an error naming the entry", () => {
     [{ ...valid, id: undefined }, /entry #0: id must be/],
   ];
   for (const [entry, pattern] of invalid) {
-    assert.throws(() => validateManifest({ entries: [entry] }), pattern);
+    assert.match(failure(validateManifest({ entries: [entry] })), pattern);
   }
-  assert.throws(
-    () => validateManifest({ entries: [valid, valid] }),
+  assert.match(
+    failure(validateManifest({ entries: [valid, valid] })),
     /entry "sample": duplicate id/,
   );
-  assert.throws(() => validateManifest([]), /entries array/);
+  assert.match(failure(validateManifest([])), /entries array/);
 });
 
 test("verifies each file's sha256 at load", () => {
-  assert.throws(
-    () => loadCorpus(join(fixtures, "sha-mismatch")),
+  assert.match(
+    failure(loadCorpus(join(fixtures, "sha-mismatch"))),
     /Corpus entry "broken": file schema\.sql sha256 mismatch \(manifest 0{64}, file [0-9a-f]{64}\)/,
   );
   assert.deepEqual(
-    loadCorpus(join(fixtures, "corpus")).map((item) => item.files.map((file) => file.path)),
+    Effect.runSync(loadCorpus(join(fixtures, "corpus"))).map((item) =>
+      item.files.map((file) => file.path),
+    ),
     [["01-header.sql", "02-objects.sql"], ["schema.sql"]],
   );
 });

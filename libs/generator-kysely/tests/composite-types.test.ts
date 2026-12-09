@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 
 import { decodeGeneratorPlugin } from "@uncutsql/core";
 import { typeScriptApplicationContract } from "@uncutsql/typescript";
@@ -65,7 +65,7 @@ const columns = [
 ];
 
 test("chooses Generated and ColumnType by structural equality, in property order", () => {
-  const { columns: rendered } = renderColumnTypes([], columns);
+  const { columns: rendered } = Result.getOrThrow(renderColumnTypes([], columns));
   assert.deepEqual(rendered.map(printNode), [
     'readonly ({ readonly "key": string; readonly "value": readonly (number | null)[] | null; } | null)[]',
     "Generated<readonly string[]>",

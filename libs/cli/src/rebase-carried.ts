@@ -439,7 +439,7 @@ export const pairFindings = <Ast, Plan, E extends Error, R>(
       externals,
       { from: chain.length },
     );
-    const down = pair.down && parseDown(pair.down.sql);
+    const down = pair.down && Result.getOrUndefined(parseDown(pair.down.sql));
     const checked = checkPairFlows(flows, {
       ...schemas,
       dialect,

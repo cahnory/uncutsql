@@ -249,10 +249,9 @@ export const extract = Command.make(
         });
       }
       if (path !== "-") {
-        yield* Effect.tryPromise({
-          catch: (cause) => new InputError({ message: String(cause) }),
-          try: () => writeExtractedSchema(databaseTarget, path, parts),
-        });
+        yield* writeExtractedSchema(databaseTarget, path, parts).pipe(
+          Effect.mapError((error) => new InputError({ message: `Error: ${error.message}` })),
+        );
       } else {
         process.stdout.write(parts.map((part) => part.sql).join("\n"));
       }

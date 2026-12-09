@@ -28,6 +28,7 @@ export interface CoexistingDialect {
  */
 export type Outputs = ReadonlyMap<string, string>;
 
+// oxlint-disable-next-line workspace/no-throw -- test support: a node:test case fails only by throwing, so the effect's error fails the calling test
 const run = <A>(effect: Effect.Effect<A, Error>): A => Effect.runSync(effect);
 
 /** Computes the outputs of a subject's corpus now, one fixture at a time. */

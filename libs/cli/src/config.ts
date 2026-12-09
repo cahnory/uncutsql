@@ -2,9 +2,11 @@ import { readdir, readFile } from "node:fs/promises";
 import { basename, dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { Data, Effect } from "effect";
+import { Data, Effect, Exit, Option } from "effect";
 
 import { compareCodePoints } from "@uncutsql/core/utils";
+
+import { hasCode, tryFileSystem } from "./file-system.ts";
 
 interface MapperConfig {
   readonly options?: unknown;
@@ -68,38 +70,39 @@ const codegenFields = {
   mappers: ["plugin"],
 } as const;
 
-const validateCodegenEntries = <K extends keyof typeof codegenFields>(
-  key: K,
-  value: unknown,
-): NonNullable<UncutConfig[K]> => {
-  if (!configRecord(value)) {
-    throw new Error(`${key} must be an object`);
-  }
-  const fields: readonly string[] = codegenFields[key];
-  for (const [name, entry] of Object.entries(value)) {
-    const location = `${key}[${JSON.stringify(name)}]`;
-    if (!nonemptyString(name)) {
-      throw new Error(`${location} must have a nonempty name`);
+const invalid = (message: string) =>
+  Effect.fail(new ConfigurationError({ message: `Configuration: ${message}` }));
+
+const validateCodegenEntries = <K extends keyof typeof codegenFields>(key: K, value: unknown) =>
+  Effect.gen(function* () {
+    if (!configRecord(value)) {
+      return yield* invalid(`${key} must be an object`);
     }
-    if (!configRecord(entry)) {
-      throw new Error(`${location} must be an object`);
-    }
-    for (const field of Object.keys(entry)) {
-      if (field !== "options" && !fields.includes(field)) {
-        throw new Error(`Unknown configuration option: ${location}.${field}`);
+    const fields: readonly string[] = codegenFields[key];
+    for (const [name, entry] of Object.entries(value)) {
+      const location = `${key}[${JSON.stringify(name)}]`;
+      if (!nonemptyString(name)) {
+        return yield* invalid(`${location} must have a nonempty name`);
+      }
+      if (!configRecord(entry)) {
+        return yield* invalid(`${location} must be an object`);
+      }
+      for (const field of Object.keys(entry)) {
+        if (field !== "options" && !fields.includes(field)) {
+          return yield* invalid(`Unknown configuration option: ${location}.${field}`);
+        }
+      }
+      for (const field of fields) {
+        if (
+          !Object.prototype.propertyIsEnumerable.call(entry, field) ||
+          !nonemptyString(entry[field])
+        ) {
+          return yield* invalid(`${location}.${field} must be a nonempty string`);
+        }
       }
     }
-    for (const field of fields) {
-      if (
-        !Object.prototype.propertyIsEnumerable.call(entry, field) ||
-        !nonemptyString(entry[field])
-      ) {
-        throw new Error(`${location}.${field} must be a nonempty string`);
-      }
-    }
-  }
-  return value as NonNullable<UncutConfig[K]>;
-};
+    return value as NonNullable<UncutConfig[K]>;
+  });
 
 const validateManagedSchemas = (value: unknown) => {
   if (
@@ -107,17 +110,18 @@ const validateManagedSchemas = (value: unknown) => {
     !value.length ||
     !value.every((name) => typeof name === "string" && name.length > 0)
   ) {
-    throw new Error("managedSchemas must be a nonempty list of nonempty schema names");
+    return invalid("managedSchemas must be a nonempty list of nonempty schema names");
   }
   const duplicate = value.find((name, index) => value.indexOf(name) !== index);
   if (duplicate !== undefined) {
-    throw new Error(`managedSchemas lists ${JSON.stringify(duplicate)} more than once`);
+    return invalid(`managedSchemas lists ${JSON.stringify(duplicate)} more than once`);
   }
   if (!value.includes("public")) {
-    throw new Error(
+    return invalid(
       'managedSchemas must include "public": an unmanaged public schema is not supported yet',
     );
   }
+  return Effect.void;
 };
 
 const stringFields = [
@@ -130,41 +134,42 @@ const stringFields = [
   "migrations",
   "decisions",
 ];
-const validate = (value: unknown) => {
-  if (!record(value)) {
-    throw new Error("Expected a configuration object");
-  }
-  let mappers: UncutConfig["mappers"];
-  let generators: UncutConfig["generators"];
-  for (const [key, field] of Object.entries(value)) {
-    if (key === "mappers") {
-      mappers = validateCodegenEntries(key, field);
-      continue;
+const validate = (value: unknown) =>
+  Effect.gen(function* () {
+    if (!record(value)) {
+      return yield* invalid("Expected a configuration object");
     }
-    if (key === "generators") {
-      generators = validateCodegenEntries(key, field);
-      continue;
+    let mappers: UncutConfig["mappers"];
+    let generators: UncutConfig["generators"];
+    for (const [key, field] of Object.entries(value)) {
+      if (key === "mappers") {
+        mappers = yield* validateCodegenEntries(key, field);
+        continue;
+      }
+      if (key === "generators") {
+        generators = yield* validateCodegenEntries(key, field);
+        continue;
+      }
+      if (key === "managedSchemas") {
+        yield* validateManagedSchemas(field);
+        continue;
+      }
+      if (!stringFields.includes(key)) {
+        return yield* invalid(`Unknown configuration option: ${key}`);
+      }
+      if (!nonemptyString(field)) {
+        return yield* invalid(`${key} must be a nonempty string`);
+      }
     }
-    if (key === "managedSchemas") {
-      validateManagedSchemas(field);
-      continue;
+    for (const [name, { mapper }] of Object.entries(generators ?? {})) {
+      if (mappers === undefined || !Object.prototype.propertyIsEnumerable.call(mappers, mapper)) {
+        return yield* invalid(
+          `generators[${JSON.stringify(name)}].mapper references unknown profile ${JSON.stringify(mapper)}`,
+        );
+      }
     }
-    if (!stringFields.includes(key)) {
-      throw new Error(`Unknown configuration option: ${key}`);
-    }
-    if (!nonemptyString(field)) {
-      throw new Error(`${key} must be a nonempty string`);
-    }
-  }
-  for (const [name, { mapper }] of Object.entries(generators ?? {})) {
-    if (mappers === undefined || !Object.prototype.propertyIsEnumerable.call(mappers, mapper)) {
-      throw new Error(
-        `generators[${JSON.stringify(name)}].mapper references unknown profile ${JSON.stringify(mapper)}`,
-      );
-    }
-  }
-  return { config: value as UncutConfig, generators, mappers };
-};
+    return { config: value as UncutConfig, generators, mappers };
+  });
 
 export type DecisionWriterFlag = "--write-decisions" | "--rewrite-decisions" | "--merge-decisions";
 
@@ -191,24 +196,45 @@ const configNames = [
   "uncutsql.config.mts",
 ];
 
-export async function discoverInitConfigs(cwd: string) {
-  const entries = await readdir(cwd, { withFileTypes: true });
-  const files = new Set(
-    entries.filter((entry) => entry.isFile() || entry.isSymbolicLink()).map((entry) => entry.name),
-  );
-  const found = configNames.filter((name) => files.has(name));
-  for (const name of [...files].sort(compareCodePoints)) {
-    if (!name.endsWith(".json") || configNames.includes(name)) {
-      continue;
-    }
-    try {
-      const value: unknown = JSON.parse(await readFile(resolve(cwd, name), "utf8"));
+const failureMessage = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
+
+const parseJson = (text: string) =>
+  Effect.try({
+    catch: (cause) =>
+      new ConfigurationError({ message: `Configuration: ${failureMessage(cause)}` }),
+    try: (): unknown => JSON.parse(text),
+  });
+
+/** Lists the files of `cwd` that hold a project configuration, unrelated JSON files skipped. */
+export const discoverInitConfigs = (cwd: string) =>
+  Effect.gen(function* () {
+    const entries = yield* tryFileSystem(() => readdir(cwd, { withFileTypes: true })).pipe(
+      Effect.mapError(({ message }) => new ConfigurationError({ message })),
+    );
+    const files = new Set(
+      entries
+        .filter((entry) => entry.isFile() || entry.isSymbolicLink())
+        .map((entry) => entry.name),
+    );
+    const found = configNames.filter((name) => files.has(name));
+    for (const name of [...files].sort(compareCodePoints)) {
+      if (!name.endsWith(".json") || configNames.includes(name)) {
+        continue;
+      }
+      // Unrelated JSON files need not be readable project configurations.
+      const value = yield* tryFileSystem(() => readFile(resolve(cwd, name), "utf8")).pipe(
+        Effect.flatMap(parseJson),
+        Effect.option,
+      );
+      if (Option.isNone(value) || !record(value.value)) {
+        continue;
+      }
+      const document = value.value;
       if (name === "package.json") {
-        if (record(value) && "uncutsql" in value) {
+        if ("uncutsql" in document) {
           found.unshift(name);
         }
       } else if (
-        record(value) &&
         [
           "dialect",
           "driver",
@@ -220,17 +246,14 @@ export async function discoverInitConfigs(cwd: string) {
           "managedSchemas",
           "mappers",
           "generators",
-        ].some((key) => key in value)
+        ].some((key) => key in document) &&
+        Exit.isSuccess(yield* Effect.exit(validate(document)))
       ) {
-        validate(value);
         found.push(name);
       }
-    } catch {
-      // Unrelated JSON files need not be readable project configurations.
     }
-  }
-  return found;
-}
+    return found;
+  });
 
 export const resolveConfig = (
   options: {
@@ -246,117 +269,115 @@ export const resolveConfig = (
   cwd: string,
   allowNewConfig = false,
 ) =>
-  Effect.tryPromise({
-    catch: (cause) =>
-      new ConfigurationError({
-        message: `Configuration: ${cause instanceof Error ? cause.message : String(cause)}`,
-      }),
-    try: async () => {
-      const read = async (path: string) => {
-        try {
-          return await readFile(path, "utf8");
-        } catch (error) {
-          if (record(error) && error.code === "ENOENT") {
-            return undefined;
-          }
-          throw error;
+  Effect.gen(function* () {
+    const read = (path: string) =>
+      tryFileSystem(() => readFile(path, "utf8")).pipe(
+        Effect.catchIf(hasCode("ENOENT"), () => Effect.succeed(undefined)),
+        Effect.mapError(
+          ({ message }) => new ConfigurationError({ message: `Configuration: ${message}` }),
+        ),
+      );
+    const load = (path: string, text: string) =>
+      path.endsWith(".json")
+        ? Effect.flatMap(parseJson(text), validate)
+        : Effect.tryPromise({
+            catch: (cause) =>
+              new ConfigurationError({ message: `Configuration: ${failureMessage(cause)}` }),
+            try: async (): Promise<unknown> => (await import(pathToFileURL(path).href)).default,
+          }).pipe(Effect.flatMap(validate));
+    let settings = yield* validate({});
+    let directory = cwd;
+    let source: ConfigSource | undefined;
+    if (options.config !== undefined) {
+      const path = resolve(cwd, options.config);
+      const text = yield* read(path);
+      if (text === undefined) {
+        if (!allowNewConfig) {
+          return yield* new ConfigurationError({
+            message: `Configuration: Configuration file not found: ${path}`,
+          });
         }
-      };
-      const load = async (path: string, text: string) =>
-        path.endsWith(".json")
-          ? validate(JSON.parse(text))
-          : validate((await import(pathToFileURL(path).href)).default);
-      let settings = validate({});
-      let directory = cwd;
-      let source: ConfigSource | undefined;
-      if (options.config !== undefined) {
-        const path = resolve(cwd, options.config);
-        const text = await read(path);
-        if (text === undefined) {
-          if (!allowNewConfig) {
-            throw new Error(`Configuration file not found: ${path}`);
-          }
-        } else {
-          const manifest = basename(path) === "package.json";
-          source = { manifest, path, text };
-          if (manifest) {
-            const pkg = JSON.parse(text);
-            settings = validate(allowNewConfig && pkg.uncutsql === undefined ? {} : pkg.uncutsql);
-          } else {
-            settings = await load(path, text);
-          }
-        }
-        directory = dirname(path);
       } else {
-        // Match the previous project's precedence: package.json before config files.
-        const pkgText = await read(resolve(cwd, "package.json"));
-        const pkg: unknown = pkgText === undefined ? {} : JSON.parse(pkgText);
-        if (record(pkg) && "uncutsql" in pkg) {
-          source = { manifest: true, path: resolve(cwd, "package.json"), text: pkgText! };
-          settings = validate(pkg.uncutsql);
+        const manifest = basename(path) === "package.json";
+        source = { manifest, path, text };
+        if (manifest) {
+          const pkg = yield* parseJson(text);
+          const uncutsql = record(pkg) ? pkg.uncutsql : undefined;
+          settings = yield* validate(allowNewConfig && uncutsql === undefined ? {} : uncutsql);
         } else {
-          for (const filename of configNames) {
-            const path = resolve(cwd, filename);
-            const text = await read(path);
-            if (text === undefined) {
-              continue;
-            }
-            source = { manifest: false, path, text };
-            settings = await load(path, text);
-            break;
-          }
+          settings = yield* load(path, text);
         }
       }
-      const { config, generators, mappers } = settings;
-      const select = (key: "dialect" | "driver"): PluginSelection | undefined => {
-        const acceptance = key === "dialect" ? "experimentalDialect" : "experimentalDriver";
-        const name = options[acceptance] ?? config[acceptance];
-        const experimental = name === undefined ? {} : { experimental: name };
-        const flag = options[key];
-        if (flag !== undefined) {
-          return { directory: cwd, ...experimental, specifier: flag };
+      directory = dirname(path);
+    } else {
+      // Match the previous project's precedence: package.json before config files.
+      const pkgText = yield* read(resolve(cwd, "package.json"));
+      const pkg: unknown = pkgText === undefined ? {} : yield* parseJson(pkgText);
+      if (record(pkg) && "uncutsql" in pkg) {
+        source = { manifest: true, path: resolve(cwd, "package.json"), text: pkgText! };
+        settings = yield* validate(pkg.uncutsql);
+      } else {
+        for (const filename of configNames) {
+          const path = resolve(cwd, filename);
+          const text = yield* read(path);
+          if (text === undefined) {
+            continue;
+          }
+          source = { manifest: false, path, text };
+          settings = yield* load(path, text);
+          break;
         }
-        const specifier = config[key];
-        return specifier === undefined ? undefined : { directory, ...experimental, specifier };
-      };
-      return {
-        config,
-        configured: source !== undefined,
-        decisions:
-          options.decisions === undefined
-            ? resolve(directory, config.decisions ?? "uncutsql.decisions.json")
-            : resolve(cwd, options.decisions),
-        decisionsRequired: options.decisions !== undefined || config.decisions !== undefined,
-        dialect: select("dialect"),
-        directory,
-        driver: select("driver"),
-        generators: Object.fromEntries(
-          Object.entries(generators ?? {}).map(([name, entry]) => [
-            name,
-            {
-              ...entry,
-              output: resolve(directory, entry.output),
-              plugin: { directory, specifier: entry.plugin },
-            },
-          ]),
-        ),
-        mappers: Object.fromEntries(
-          Object.entries(mappers ?? {}).map(([name, entry]) => [
-            name,
-            { ...entry, plugin: { directory, specifier: entry.plugin } },
-          ]),
-        ),
-        migrations:
-          options.migrations === undefined
-            ? config.migrations && resolve(directory, config.migrations)
-            : resolve(cwd, options.migrations),
-        schema:
-          options.schema === undefined
-            ? config.schema && resolve(directory, config.schema)
-            : options.schema === "-"
-              ? "-"
-              : resolve(cwd, options.schema),
-        source,
-      };
-    },
+      }
+    }
+    const { config, generators, mappers } = settings;
+    const select = (key: "dialect" | "driver"): PluginSelection | undefined => {
+      const acceptance = key === "dialect" ? "experimentalDialect" : "experimentalDriver";
+      const name = options[acceptance] ?? config[acceptance];
+      const experimental = name === undefined ? {} : { experimental: name };
+      const flag = options[key];
+      if (flag !== undefined) {
+        return { directory: cwd, ...experimental, specifier: flag };
+      }
+      const specifier = config[key];
+      return specifier === undefined ? undefined : { directory, ...experimental, specifier };
+    };
+    return {
+      config,
+      configured: source !== undefined,
+      decisions:
+        options.decisions === undefined
+          ? resolve(directory, config.decisions ?? "uncutsql.decisions.json")
+          : resolve(cwd, options.decisions),
+      decisionsRequired: options.decisions !== undefined || config.decisions !== undefined,
+      dialect: select("dialect"),
+      directory,
+      driver: select("driver"),
+      generators: Object.fromEntries(
+        Object.entries(generators ?? {}).map(([name, entry]) => [
+          name,
+          {
+            ...entry,
+            output: resolve(directory, entry.output),
+            plugin: { directory, specifier: entry.plugin },
+          },
+        ]),
+      ),
+      mappers: Object.fromEntries(
+        Object.entries(mappers ?? {}).map(([name, entry]) => [
+          name,
+          { ...entry, plugin: { directory, specifier: entry.plugin } },
+        ]),
+      ),
+      migrations:
+        options.migrations === undefined
+          ? config.migrations && resolve(directory, config.migrations)
+          : resolve(cwd, options.migrations),
+      schema:
+        options.schema === undefined
+          ? config.schema && resolve(directory, config.schema)
+          : options.schema === "-"
+            ? "-"
+            : resolve(cwd, options.schema),
+      source,
+    };
   });

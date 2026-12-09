@@ -1,17 +1,31 @@
 import { open, readFile, realpath, rename, stat, unlink } from "node:fs/promises";
 
-import type { ConfigSource } from "./config.ts";
+import { Effect } from "effect";
 
-export async function configUpdate(
-  source: ConfigSource | undefined,
-  changes: Record<string, unknown>,
-) {
-  if (!source) {
-    return JSON.stringify(changes, null, 2) + "\n";
-  }
-  const { path, text } = source;
-  if (path.endsWith(".json")) {
-    const document = JSON.parse(text);
+import { ConfigurationError } from "./config.ts";
+import type { ConfigSource } from "./config.ts";
+import { tryFileSystem } from "./file-system.ts";
+
+const failure = (cause: unknown) =>
+  new ConfigurationError({ message: cause instanceof Error ? cause.message : String(cause) });
+
+export const configUpdate = (source: ConfigSource | undefined, changes: Record<string, unknown>) =>
+  Effect.gen(function* () {
+    if (!source) {
+      return JSON.stringify(changes, null, 2) + "\n";
+    }
+    const { path, text } = source;
+    if (!path.endsWith(".json")) {
+      // Keep executable config expressions, imports and comments intact.
+      const ts = yield* Effect.tryPromise({ catch: failure, try: () => import("typescript") });
+      const updated = updateModule(ts, path, text, changes);
+      return updated === undefined
+        ? yield* new ConfigurationError({
+            message: `Cannot update ${path}: use an export default expression for the configuration.`,
+          })
+        : updated;
+    }
+    const document = yield* Effect.try({ catch: failure, try: () => JSON.parse(text) });
     Object.assign(source.manifest ? (document.uncutsql ??= {}) : document, changes);
     const indent = /^([ \t]+)"/m.exec(text)?.[1] ?? 2;
     return (
@@ -20,10 +34,15 @@ export async function configUpdate(
         text.includes("\r\n") ? "\r\n" : "\n",
       ) + (text.match(/\r?\n$/)?.[0] ?? "")
     );
-  }
+  });
 
-  // Keep executable config expressions, imports and comments intact.
-  const ts = await import("typescript");
+/** The updated text of a JS or TS configuration, or undefined when it has no default export. */
+const updateModule = (
+  ts: typeof import("typescript"),
+  path: string,
+  text: string,
+  changes: Record<string, unknown>,
+) => {
   const file = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
   const assignment = file.statements.find(ts.isExportAssignment);
   const withChanges = (base: string) =>
@@ -73,27 +92,34 @@ export async function configUpdate(
   if (/\.c[jt]s$/.test(path) || !ts.isExternalModule(file)) {
     return text + `\n;module.exports = ${withChanges("module.exports")};\n`;
   }
-  throw new Error(`Cannot update ${path}: use an export default expression for the configuration.`);
-}
+  return undefined;
+};
 
-export async function saveConfigUpdate(source: ConfigSource, updated: string) {
-  const path = await realpath(source.path);
-  const stage = path + ".uncutsql-init.tmp";
-  const handle = await open(stage, "wx", 0o600);
-  let published = false;
-  try {
-    if ((await readFile(path, "utf8")) !== source.text) {
-      throw new Error(`Configuration changed during initialization: ${path}. Run init again.`);
-    }
-    await handle.writeFile(updated);
-    await handle.chmod((await stat(path)).mode & 0o777);
-    await handle.close();
-    await rename(stage, path);
-    published = true;
-  } finally {
-    await handle.close();
-    if (!published) {
-      await unlink(stage);
-    }
-  }
-}
+export const saveConfigUpdate = (source: ConfigSource, updated: string) =>
+  Effect.gen(function* () {
+    const path = yield* tryFileSystem(() => realpath(source.path));
+    const stage = path + ".uncutsql-init.tmp";
+    let published = false;
+    yield* Effect.acquireUseRelease(
+      tryFileSystem(() => open(stage, "wx", 0o600)),
+      (handle) =>
+        Effect.gen(function* () {
+          if ((yield* tryFileSystem(() => readFile(path, "utf8"))) !== source.text) {
+            return yield* new ConfigurationError({
+              message: `Configuration changed during initialization: ${path}. Run init again.`,
+            });
+          }
+          yield* tryFileSystem(async () => {
+            await handle.writeFile(updated);
+            await handle.chmod((await stat(path)).mode & 0o777);
+            await handle.close();
+            await rename(stage, path);
+          });
+          published = true;
+        }),
+      (handle) =>
+        tryFileSystem(() => handle.close()).pipe(
+          Effect.andThen(published ? Effect.void : tryFileSystem(() => unlink(stage))),
+        ),
+    );
+  });

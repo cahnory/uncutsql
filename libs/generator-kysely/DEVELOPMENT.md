@@ -23,7 +23,7 @@ project. Install `@uncutsql/typescript` in projects consuming branded output so
 all generated modules resolve the canonical `Brand` declaration.
 
 `renderColumnTypes` takes the mapped columns and named definitions for one
-output module. It returns the column type nodes in input order alongside their
+output module. It returns a `Result` of the column type nodes in input order alongside their
 type-only import declarations and named type aliases. The caller supplies reserved
 binding names for other declarations in the module. The renderer uses plain
 types, `Generated`, `GeneratedAlways` and `ColumnType` to preserve the supplied
@@ -32,7 +32,7 @@ select and write types. The operation encoding is tested against Kysely 0.29.5.
 The renderers build source with the `typescript` factory API and print it with
 the compiler printer, which owns quoting, escaping and layout.
 
-`renderDatabaseModule(schema)` returns a complete TypeScript module with a
+`renderDatabaseModule(schema)` returns a `Result` of a complete TypeScript module with a
 generated-file header, exported table interfaces and an exported `DB` interface.
 It sorts mapped tables and columns by application property key, and skips
 unmapped relations. Diagnostics for skipped relations are available on the

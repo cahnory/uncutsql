@@ -1,6 +1,10 @@
 // The rebase decision document of ADR 0037 Decisions 3 and 4. It holds file names and statement
 // numbers, which core does not know, so it is decoded, validated and merged here.
 
+import { Effect } from "effect";
+
+import { ApplicationError } from "./chain.ts";
+
 export type RebaseResolution =
   | { readonly action: "pending" }
   | { readonly action: "skip" }
@@ -76,19 +80,24 @@ const expected = {
   statement: "pending, skip, retarget with a target, or regenerate",
 };
 
-const decodeResolution = (value: unknown, id: string): RebaseResolution => {
+const invalid = (message: string) => Effect.fail(new ApplicationError({ message }));
+
+const decodeResolution = (
+  value: unknown,
+  id: string,
+): Effect.Effect<RebaseResolution, ApplicationError> => {
   const kind = decisionKind(id);
   if (record(value)) {
     const { action, from, target } = value;
     if (action === "pending" && onlyKeys(value, ["action"])) {
-      return { action };
+      return Effect.succeed({ action });
     }
     if (action === "regenerate") {
       if ((kind === "statement" || kind === "parse") && onlyKeys(value, ["action"])) {
-        return { action };
+        return Effect.succeed({ action });
       }
       if (kind === "final" && text(from) && onlyKeys(value, ["action", "from"])) {
-        return { action, from };
+        return Effect.succeed({ action, from });
       }
     }
     if (
@@ -96,14 +105,14 @@ const decodeResolution = (value: unknown, id: string): RebaseResolution => {
       kind === "overlap" &&
       onlyKeys(value, ["action"])
     ) {
-      return { action };
+      return Effect.succeed({ action });
     }
     const carried = kind === "analysis" || kind === "concurrent";
     if (action === "skip" && (carried || kind === "statement") && onlyKeys(value, ["action"])) {
-      return { action };
+      return Effect.succeed({ action });
     }
     if (action === "keep" && carried && onlyKeys(value, ["action"])) {
-      return { action };
+      return Effect.succeed({ action });
     }
     if (
       (kind === "statement" || kind === "analysis") &&
@@ -111,70 +120,72 @@ const decodeResolution = (value: unknown, id: string): RebaseResolution => {
       text(target) &&
       onlyKeys(value, ["action", "target"])
     ) {
-      return { action, target };
+      return Effect.succeed({ action, target });
     }
   }
-  throw new Error(`Decision ${id}: the resolution must be ${expected[kind]}`);
+  return invalid(`Decision ${id}: the resolution must be ${expected[kind]}`);
 };
 
-const decodeDecision = (value: unknown): RebaseDecision => {
-  if (record(value) && text(value.id) && text(value.code) && typeof value.message === "string") {
-    const kind = decisionKind(value.id);
-    const { migration, statement } = value;
-    const numbered = kind !== "final" && kind !== "parse";
-    const keys = [
-      "id",
-      "code",
-      "message",
-      "resolution",
-      ...(kind === "final" ? [] : ["migration"]),
-      ...(numbered ? ["statement"] : []),
-    ];
+const decodeDecision = (value: unknown) =>
+  Effect.gen(function* () {
+    if (record(value) && text(value.id) && text(value.code) && typeof value.message === "string") {
+      const kind = decisionKind(value.id);
+      const { migration, statement } = value;
+      const numbered = kind !== "final" && kind !== "parse";
+      const keys = [
+        "id",
+        "code",
+        "message",
+        "resolution",
+        ...(kind === "final" ? [] : ["migration"]),
+        ...(numbered ? ["statement"] : []),
+      ];
+      if (
+        onlyKeys(value, keys) &&
+        (kind === "final" || text(migration)) &&
+        (!numbered || (Number.isSafeInteger(statement) && (statement as number) >= 1))
+      ) {
+        return {
+          code: value.code,
+          id: value.id,
+          message: value.message,
+          ...(kind !== "final" && { migration: migration as string }),
+          resolution: yield* decodeResolution(value.resolution, value.id),
+          ...(numbered && { statement: statement as number }),
+        } satisfies RebaseDecision;
+      }
+    }
+    return yield* invalid("Invalid rebase decision");
+  });
+
+/** Fails on anything that is not a rebase decision document. */
+export const decodeRebaseDecisions = (value: unknown) =>
+  Effect.gen(function* () {
     if (
-      onlyKeys(value, keys) &&
-      (kind === "final" || text(migration)) &&
-      (!numbered || (Number.isSafeInteger(statement) && (statement as number) >= 1))
+      !record(value) ||
+      !onlyKeys(value, ["$schema", "version", "onto", "decisions", "migration"]) ||
+      value.version !== 1 ||
+      !text(value.onto) ||
+      !Array.isArray(value.decisions) ||
+      (value.migration !== undefined && !record(value.migration))
     ) {
-      return {
-        code: value.code,
-        id: value.id,
-        message: value.message,
-        ...(kind !== "final" && { migration: migration as string }),
-        resolution: decodeResolution(value.resolution, value.id),
-        ...(numbered && { statement: statement as number }),
-      };
+      return yield* invalid("Invalid rebase decision document");
     }
-  }
-  throw new Error("Invalid rebase decision");
-};
-
-/** Throws on anything that is not a rebase decision document. */
-export const decodeRebaseDecisions = (value: unknown): RebaseDecisions => {
-  if (
-    !record(value) ||
-    !onlyKeys(value, ["$schema", "version", "onto", "decisions", "migration"]) ||
-    value.version !== 1 ||
-    !text(value.onto) ||
-    !Array.isArray(value.decisions) ||
-    (value.migration !== undefined && !record(value.migration))
-  ) {
-    throw new Error("Invalid rebase decision document");
-  }
-  const decisions = value.decisions.map(decodeDecision);
-  const ids = new Set<string>();
-  for (const { id } of decisions) {
-    if (ids.has(id)) {
-      throw new Error(`Decision ${id} appears twice`);
+    const decisions = yield* Effect.forEach(value.decisions, decodeDecision);
+    const ids = new Set<string>();
+    for (const { id } of decisions) {
+      if (ids.has(id)) {
+        return yield* invalid(`Decision ${id} appears twice`);
+      }
+      ids.add(id);
     }
-    ids.add(id);
-  }
-  return {
-    decisions,
-    ...(value.migration !== undefined && { migration: value.migration as object }),
-    onto: value.onto,
-    version: 1,
-  };
-};
+    return {
+      decisions,
+      ...(value.migration !== undefined && { migration: value.migration as object }),
+      onto: value.onto,
+      version: 1,
+    } satisfies RebaseDecisions;
+  });
 
 /**
  * The resolution that a merge keeps for a failure: the previous answer of the same id. A

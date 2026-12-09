@@ -126,7 +126,9 @@ test("the canonical form names checks and foreign keys with MariaDB's rules", ()
     connection: { charset: "utf8mb4", collation: "utf8mb4_uca1400_ai_ci" },
     server: { charset: "utf8mb4", collation: "utf8mb4_uca1400_ai_ci" },
   };
-  const table = canonicalDatabaseSchema(model, defaults).tables.find((item) => item.name === "t")!;
+  const table = Effect.runSync(canonicalDatabaseSchema(model, defaults)).tables.find(
+    (item) => item.name === "t",
+  )!;
   assert.deepEqual(table.constraints.map((item) => item.properties["name"]).toSorted(), [
     "1",
     "CONSTRAINT_1",

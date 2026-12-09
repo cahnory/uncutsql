@@ -16,6 +16,8 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { Effect } from "effect";
+
 import type { ExtractResult } from "@uncutsql/core";
 
 import { writeExtractedSchema } from "../src/extract.ts";
@@ -197,7 +199,7 @@ test("path parts nest, and colliding stems are hashed in any order", async (t) =
     "6-tables/public/Users\n",
   );
   const reversed = join(f.cwd, "reversed");
-  await writeExtractedSchema("target", reversed, nested.toReversed());
+  await Effect.runPromise(writeExtractedSchema("target", reversed, nested.toReversed()));
   assert.deepEqual(tree(reversed), expected);
   assert.match(f.invoke("schema").stderr, /Refusing to overwrite/);
 });
@@ -208,7 +210,9 @@ test("a failed write removes the new files and directories", async (t) => {
   mkdirSync(destination);
   writeFileSync(join(destination, "blocked"), "");
   await assert.rejects(
-    writeExtractedSchema("target", destination, [part("a", "b", "c"), part("blocked", "d")]),
+    Effect.runPromise(
+      writeExtractedSchema("target", destination, [part("a", "b", "c"), part("blocked", "d")]),
+    ),
   );
   assert.deepEqual(readdirSync(destination), ["blocked"]);
 });

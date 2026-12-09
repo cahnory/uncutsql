@@ -77,6 +77,7 @@ const refusingMember = <Node>(
 ): ExpressionMember<Node> => {
   const { decode, encode } = member;
   if (decode === undefined) {
+    // oxlint-disable-next-line workspace/no-throw -- grammar construction from SQLite's code-authored members; a member without decode is a bug in our grammar
     throw new TypeError("a primary member reads its node");
   }
   const codec = refusing(make<Node>({ decode, encode }), refused, message);

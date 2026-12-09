@@ -110,42 +110,49 @@ export const schemaDigest = (database: DatabaseSchema) =>
 /** The chain header line of an up file: `-- uncutsql-chain v1 <parent|root> <schema digest>`. */
 export const chainHeaderPattern = /^-- uncutsql-chain v1 (root|[a-f0-9]{64}) ([a-f0-9]{64})$/;
 
+const invalid = (message: string) => Effect.fail(new GenerationError({ message }));
+
 /** Hash the exact generated UTF-8 text, rejecting malformed byte sequences. */
-export const readMigrationFile = async (
+export const readMigrationFile = (
   directory: string,
   names: { down: string; up: string },
   tip?: SchemaLock,
-) => {
-  const filename = join(directory, names.up);
-  const {
-    down: text,
-    sha256,
-    up: sql,
-  } = await readMigrationPair({ downPath: join(directory, names.down), upPath: filename });
-  if (tip && sha256 !== tip.lastMigrationSha256) {
-    throw new Error(`${filename}: content does not match the lock's migration hash`);
-  }
-  const match = chainHeaderPattern.exec(sql.split("\n", 1)[0]!);
-  if (!match) {
-    throw new Error(`${filename}: invalid migration chain header`);
-  }
-  if (tip && match[2] !== schemaDigest(tip.database)) {
-    throw new Error(`${filename}: schema snapshot does not match the migration lock`);
-  }
-  return { down: parseDown(text), parent: match[1], schemaHash: match[2]!, sha256, sql };
-};
+) =>
+  Effect.gen(function* () {
+    const filename = join(directory, names.up);
+    const {
+      down: text,
+      sha256,
+      up: sql,
+    } = yield* readMigrationPair({ downPath: join(directory, names.down), upPath: filename });
+    if (tip && sha256 !== tip.lastMigrationSha256) {
+      return yield* invalid(`${filename}: content does not match the lock's migration hash`);
+    }
+    const match = chainHeaderPattern.exec(sql.split("\n", 1)[0]!);
+    if (!match) {
+      return yield* invalid(`${filename}: invalid migration chain header`);
+    }
+    if (tip && match[2] !== schemaDigest(tip.database)) {
+      return yield* invalid(`${filename}: schema snapshot does not match the migration lock`);
+    }
+    const down = yield* Effect.fromResult(parseDown(text)).pipe(
+      Effect.mapError((message) => new GenerationError({ message })),
+    );
+    return { down, parent: match[1], schemaHash: match[2]!, sha256, sql };
+  });
 
-export const readCompactedBaseline = async (directory: string, lock: SchemaLock) => {
-  const baseline = lock.baseline!;
-  const names = baselinePairNames(baseline.id);
-  const path = join(directory, names.up);
-  const tip =
-    baseline.id === lock.lastMigrationId
-      ? { ...lock, lastMigrationSha256: baseline.sha256 }
-      : undefined;
-  const file = await readMigrationFile(directory, names, tip);
-  if (file.sha256 !== baseline.sha256 || file.parent !== "root") {
-    throw new Error(`${path}: invalid baseline checksum or parent`);
-  }
-  return file;
-};
+export const readCompactedBaseline = (directory: string, lock: SchemaLock) =>
+  Effect.gen(function* () {
+    const baseline = lock.baseline!;
+    const names = baselinePairNames(baseline.id);
+    const path = join(directory, names.up);
+    const tip =
+      baseline.id === lock.lastMigrationId
+        ? { ...lock, lastMigrationSha256: baseline.sha256 }
+        : undefined;
+    const file = yield* readMigrationFile(directory, names, tip);
+    if (file.sha256 !== baseline.sha256 || file.parent !== "root") {
+      return yield* invalid(`${path}: invalid baseline checksum or parent`);
+    }
+    return file;
+  });

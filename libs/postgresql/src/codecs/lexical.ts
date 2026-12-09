@@ -33,6 +33,7 @@ export const lexeme = <A, E>(codec: Codec<A, E>): Codec<A, E> =>
 /** One key word, matched case-insensitively and written in upper case. */
 export const keyword = (text: string): Codec<void> => {
   if (!/^[A-Za-z_]+$/.test(text)) {
+    // oxlint-disable-next-line workspace/no-throw -- grammar construction from code-authored words; a bad word is a bug in our grammar
     throw new TypeError("keyword requires one word");
   }
   const word = lowercaseAscii(text);
@@ -57,6 +58,7 @@ export const keyword = (text: string): Codec<void> => {
  */
 export const punctuation = (text: string): Codec<void> => {
   if (text === "" || [...text].some((char) => isOperatorCharacter(char))) {
+    // oxlint-disable-next-line workspace/no-throw -- grammar construction from code-authored tokens; a bad token is a bug in our grammar
     throw new TypeError(`${JSON.stringify(text)} is an operator token, not punctuation`);
   }
   return lexeme(

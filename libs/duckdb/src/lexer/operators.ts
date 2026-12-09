@@ -84,6 +84,7 @@ export const unsupportedOperatorStart = (source: string, offset: number): string
 export const operatorToken = (table: readonly string[]): Codec<string> => {
   for (const text of table) {
     if (!supportedOperators.includes(text)) {
+      // oxlint-disable-next-line workspace/no-throw -- grammar construction from code-authored tokens; a bad token is a bug in our grammar
       throw new TypeError(`${JSON.stringify(text)} is not a supported operator`);
     }
   }

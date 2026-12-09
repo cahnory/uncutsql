@@ -272,10 +272,12 @@ export const sqliteLowering = <Option extends string = TableOption>(
   const complete = { ...sqliteLoweringProfile, ...profile };
   for (const key of Object.keys(allowed) as (keyof SqliteLoweringProfile)[]) {
     if (!allowed[key].includes(complete[key])) {
+      // oxlint-disable-next-line workspace/no-throw -- profile factory, called at module load with code-authored dialect profiles; the profile type already excludes unknown values
       throw new TypeError(`Unknown SQLite lowering ${key}: ${JSON.stringify(complete[key])}`);
     }
   }
   if (complete.envelope === "none" && complete.referencedRebuild !== "closure") {
+    // oxlint-disable-next-line workspace/no-throw -- profile factory, called at module load with code-authored dialect profiles; a bad combination is a bug in the dialect
     throw new TypeError(
       'SQLite lowering envelope "none" requires referencedRebuild "closure": without the envelope, nothing disables foreign keys around a rebuild',
     );

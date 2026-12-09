@@ -4,7 +4,7 @@ import { Effect } from "effect";
 
 import { skipDuckdbTrivia } from "@uncutsql/duckdb/tokens";
 
-import { describeCause, DuckdbExecutionError } from "./error.ts";
+import { DuckdbExecutionError } from "./error.ts";
 
 type Token =
   /** An unquoted key word or identifier, folded to lower case. */
@@ -38,13 +38,12 @@ export interface ScriptStatement {
   readonly sql: string;
 }
 
-class ScriptError extends Error {
-  readonly statementNumber: number | undefined;
-  constructor(message: string, statementNumber?: number) {
-    super(message);
-    this.statementNumber = statementNumber;
-  }
-}
+/** A script that fails the protocol: "Invalid migration script: <reason>". */
+const invalid = (reason: string, statementNumber?: number) =>
+  new DuckdbExecutionError({
+    message: `Invalid migration script: ${reason}`,
+    ...(statementNumber === undefined ? {} : { statementNumber }),
+  });
 
 const word = /[A-Za-z_\u0080-￿][A-Za-z0-9_$\u0080-￿]*/y;
 const number = /[0-9][A-Za-z0-9_.]*/y;
@@ -65,7 +64,7 @@ const describeQuote = (quote: string) =>
   quote === "'" ? "string literal" : quote === '"' ? "quoted identifier" : "backtick identifier";
 
 /** Splits a script into statements at the semicolons outside comments, strings and names. */
-const split = (source: string): readonly Statement[] => {
+const split = (source: string): Effect.Effect<readonly Statement[], DuckdbExecutionError> => {
   const statements: Statement[] = [];
   let tokens: Token[] = [];
   const flush = () => {
@@ -78,16 +77,18 @@ const split = (source: string): readonly Statement[] => {
     }
     tokens = [];
   };
-  const fail = (problem: string, start: number): never => {
+  const fail = (problem: string, start: number) => {
     const sql = source.slice(tokens[0]?.start ?? start, start + 40);
     const current = statements.length + 1;
-    throw new ScriptError(
-      `statement ${current}: ${problem} at offset ${start}: ${excerpt(sql)}`,
-      current,
+    return Effect.fail(
+      invalid(`statement ${current}: ${problem} at offset ${start}: ${excerpt(sql)}`, current),
     );
   };
-  /** The offset after the quoted token opened at `start`; a doubled quote is an escaped quote. */
-  const quotedEnd = (start: number, quote: string): number => {
+  /**
+   * The offset after the quoted token opened at `start`, or undefined when it is unterminated; a
+   * doubled quote is an escaped quote.
+   */
+  const quotedEnd = (start: number, quote: string): number | undefined => {
     let offset = start + 1;
     while (offset < source.length) {
       if (source[offset] === quote) {
@@ -99,7 +100,7 @@ const split = (source: string): readonly Statement[] => {
         offset++;
       }
     }
-    return fail(`unterminated ${describeQuote(quote)}`, start);
+    return undefined;
   };
   let offset = 0;
   while ((offset = skipDuckdbTrivia(source, offset)) < source.length) {
@@ -108,7 +109,7 @@ const split = (source: string): readonly Statement[] => {
     if (source.startsWith("/*", start)) {
       const close = source.indexOf("*/", start + 2);
       const inner = source.indexOf("/*", start + 2);
-      fail(
+      return fail(
         inner >= 0 && (close < 0 || inner < close)
           ? "nested block comment"
           : "unterminated block comment",
@@ -123,15 +124,23 @@ const split = (source: string): readonly Statement[] => {
     const name = match(word, source, start);
     if (name !== undefined) {
       if ((name === "e" || name === "E") && source[start + 1] === "'") {
-        fail("e'…' strings are not supported", start);
+        return fail("e'…' strings are not supported", start);
       }
       offset = start + name.length;
       tokens.push({ end: offset, kind: "word", start, value: name.toLowerCase() });
     } else if (char === "'") {
-      offset = quotedEnd(start, "'");
+      const end = quotedEnd(start, "'");
+      if (end === undefined) {
+        return fail(`unterminated ${describeQuote("'")}`, start);
+      }
+      offset = end;
       tokens.push({ end: offset, kind: "string", start });
     } else if (char === '"' || char === "`") {
-      offset = quotedEnd(start, char);
+      const end = quotedEnd(start, char);
+      if (end === undefined) {
+        return fail(`unterminated ${describeQuote(char)}`, start);
+      }
+      offset = end;
       tokens.push({
         end: offset,
         kind: "quoted",
@@ -139,7 +148,7 @@ const split = (source: string): readonly Statement[] => {
         value: source.slice(start + 1, offset - 1).replaceAll(char + char, char),
       });
     } else if (char === "$" && match(dollarTag, source, start) !== undefined) {
-      fail("dollar-quoted strings are not supported", start);
+      return fail("dollar-quoted strings are not supported", start);
     } else {
       const digits = match(number, source, start);
       offset = start + (digits?.length ?? 1);
@@ -147,7 +156,7 @@ const split = (source: string): readonly Statement[] => {
     }
   }
   flush();
-  return statements;
+  return Effect.succeed(statements);
 };
 
 const historyTable = "__uncutsql_migrations";
@@ -257,60 +266,41 @@ const allowed = (tokens: readonly Token[]): boolean => {
 };
 
 const statementError = (statement: Statement, problem: string) =>
-  new ScriptError(
-    `statement ${statement.number} ${problem}: ${excerpt(statement.sql)}`,
-    statement.number,
+  Effect.fail(
+    invalid(
+      `statement ${statement.number} ${problem}: ${excerpt(statement.sql)}`,
+      statement.number,
+    ),
   );
 
-const checkStatement = (statement: Statement): void => {
+const checkStatement = (statement: Statement): Effect.Effect<void, DuckdbExecutionError> => {
   const { tokens } = statement;
   const copy = copyIndex(tokens);
-  tokens.forEach((token, index) => {
+  for (const [index, token] of tokens.entries()) {
     if (token.kind !== "word" && token.kind !== "quoted") {
-      return;
+      continue;
     }
     const name = token.value.toLowerCase();
     if (name === historyTable) {
-      throw statementError(statement, `cannot access the applied-history table ${historyTable}`);
+      return statementError(statement, `cannot access the applied-history table ${historyTable}`);
     }
     if (name.startsWith(reservedPrefix) && index !== copy) {
-      throw statementError(
+      return statementError(
         statement,
         `uses the reserved identifier ${JSON.stringify(token.value)}`,
       );
     }
-  });
-  if (copy === undefined && !isGuard(tokens) && !allowed(tokens)) {
-    throw statementError(statement, "is not allowed in a migration");
   }
+  if (copy === undefined && !isGuard(tokens) && !allowed(tokens)) {
+    return statementError(statement, "is not allowed in a migration");
+  }
+  return Effect.void;
 };
 
 const isExactly = (statement: Statement | undefined, keyword: string) =>
   statement?.tokens.length === 1 && wordAt(statement.tokens, 0) === keyword;
 
-const body = (source: string): readonly ScriptStatement[] => {
-  const statements = split(source);
-  if (!isExactly(statements[0], "begin")) {
-    throw new ScriptError("the script must start with exactly BEGIN", statements[0]?.number);
-  }
-  if (statements.length < 2 || !isExactly(statements.at(-1), "commit")) {
-    throw new ScriptError(
-      "the script must end with exactly COMMIT",
-      statements.length < 2 ? undefined : statements.at(-1)!.number,
-    );
-  }
-  const inner = statements.slice(1, -1);
-  inner.forEach(checkStatement);
-  return inner.map(({ number, sql }) => ({ number, sql }));
-};
-
-const scriptError = (cause: unknown) =>
-  new DuckdbExecutionError({
-    message: `Invalid migration script: ${describeCause(cause)}`,
-    ...(cause instanceof ScriptError && cause.statementNumber !== undefined
-      ? { statementNumber: cause.statementNumber }
-      : {}),
-  });
+const numbered = ({ number, sql }: Statement): ScriptStatement => ({ number, sql });
 
 /**
  * Splits a script into its statements with a scanner built on `skipDuckdbTrivia`. It recognizes
@@ -320,10 +310,7 @@ const scriptError = (cause: unknown) =>
 export const splitScript = (
   source: string,
 ): Effect.Effect<readonly ScriptStatement[], DuckdbExecutionError> =>
-  Effect.try({
-    catch: scriptError,
-    try: () => split(source).map(({ number, sql }) => ({ number, sql })),
-  });
+  Effect.map(split(source), (statements) => statements.map(numbered));
 
 /**
  * Checks a migration script before anything executes (Decision 3, steps 1 to 4) and returns its
@@ -333,4 +320,20 @@ export const splitScript = (
 export const checkScript = (
   source: string,
 ): Effect.Effect<readonly ScriptStatement[], DuckdbExecutionError> =>
-  Effect.try({ catch: scriptError, try: () => body(source) });
+  Effect.gen(function* () {
+    const statements = yield* split(source);
+    if (!isExactly(statements[0], "begin")) {
+      return yield* invalid("the script must start with exactly BEGIN", statements[0]?.number);
+    }
+    if (statements.length < 2 || !isExactly(statements.at(-1), "commit")) {
+      return yield* invalid(
+        "the script must end with exactly COMMIT",
+        statements.length < 2 ? undefined : statements.at(-1)!.number,
+      );
+    }
+    const inner = statements.slice(1, -1);
+    for (const statement of inner) {
+      yield* checkStatement(statement);
+    }
+    return inner.map(numbered);
+  });

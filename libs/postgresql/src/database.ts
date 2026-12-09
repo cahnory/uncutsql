@@ -629,7 +629,8 @@ const sameDeclaration = (left: unknown, right: unknown): boolean =>
  * `options.onExternalUse` is told, on success, what references resolved against externals
  * (`externalUses`). `options.onDataStatement` is told each data statement, in order, with what it
  * reads, writes and overwrites (ADR 0046 Decision 1.4), also when the replay fails; the result
- * and the diagnostics do not depend on it.
+ * and the diagnostics do not depend on it. A told statement that cannot be written fails the
+ * replay with an `UnwritableStatement` diagnostic.
  */
 export const toDatabaseSchema = (
   statements: readonly Statement[],
@@ -2664,24 +2665,46 @@ const replay = (
       return at === undefined ? item : { ...item, ...statementLocation(statements, at) };
     });
     const told = options.onDataStatement;
-    for (const { facts, position, statement } of told === undefined ? [] : dataFacts) {
-      // A statement that parsed encodes: the failure of a codec here is a defect.
-      const print = Effect.runSync(Effect.orDie(grammar.statement.encode(statement)));
-      const where = "where" in statement ? statement.where : undefined;
-      told?.({
-        ...facts,
-        ...statementLocation(statements, position),
-        print,
-        ...(where === undefined
-          ? {}
-          : { condition: Effect.runSync(Effect.orDie(grammar.expression.encode(where))) }),
-      });
-    }
-    if (located.length) {
-      return Effect.fail(new SchemaDiffError({ diagnostics: located }));
-    }
-    uses.report();
-    return Effect.succeed(database);
+    const tell = Effect.forEach(
+      told === undefined ? [] : dataFacts,
+      ({ facts, position, statement }) =>
+        Effect.gen(function* () {
+          const print = yield* grammar.statement.encode(statement);
+          const where = "where" in statement ? statement.where : undefined;
+          told?.({
+            ...facts,
+            ...statementLocation(statements, position),
+            print,
+            ...(where === undefined ? {} : { condition: yield* grammar.expression.encode(where) }),
+          });
+        }).pipe(
+          Effect.mapError(
+            ({ message }) =>
+              new SchemaDiffError({
+                diagnostics: [
+                  ...located,
+                  {
+                    code: "UnwritableStatement",
+                    message,
+                    side,
+                    table: statementIdentity(statement),
+                    ...statementLocation(statements, position),
+                  },
+                ],
+              }),
+          ),
+        ),
+      { discard: true },
+    );
+    return Effect.andThen(
+      tell,
+      located.length
+        ? Effect.fail(new SchemaDiffError({ diagnostics: located }))
+        : Effect.sync(() => {
+            uses.report();
+            return database;
+          }),
+    );
   });
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));

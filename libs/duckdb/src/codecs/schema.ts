@@ -243,18 +243,21 @@ export const statementRule = (
     }
     if (member.keywords.length === 0) {
       if (entry.bare !== undefined) {
+        // oxlint-disable-next-line workspace/no-throw -- grammar construction from a code-authored member record; a shared verb is a bug in our grammar
         throw new TypeError(`statementRule found ${verb} in two statement members`);
       }
       entry.bare = member.codec;
     }
     for (const key of member.keywords) {
       if (entry.readers.has(key)) {
+        // oxlint-disable-next-line workspace/no-throw -- grammar construction from a code-authored member record; a shared keyword is a bug in our grammar
         throw new TypeError(`statementRule found ${key} in two statement members`);
       }
       entry.readers.set(key, member.codec);
     }
     for (const tag of Object.keys(member.tags)) {
       if (writers.has(tag)) {
+        // oxlint-disable-next-line workspace/no-throw -- grammar construction from a code-authored member record; a shared tag is a bug in our grammar
         throw new TypeError(`statementRule found ${tag} in two statement members`);
       }
       writers.set(tag, member.codec);

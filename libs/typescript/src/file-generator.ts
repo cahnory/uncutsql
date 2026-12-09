@@ -1,4 +1,5 @@
 import { Effect, Schema } from "effect";
+import type { Result } from "effect";
 
 import {
   artifactPathSchema,
@@ -31,7 +32,7 @@ export const makeTypeScriptFileGenerator = ({
   readonly defaultFileName: string;
   readonly displayName: string;
   readonly name: string;
-  readonly render: (schema: TypeScriptApplicationSchema) => string;
+  readonly render: (schema: TypeScriptApplicationSchema) => Result.Result<string, CodegenError>;
 }): GeneratorPlugin<TypeScriptApplicationSchema, { readonly fileName?: string }, CodegenError> => ({
   decodeInput: (value, contract) =>
     Effect.flatMap(validateApplicationCompatibility(contract, input), () =>
@@ -50,50 +51,47 @@ export const makeTypeScriptFileGenerator = ({
     ),
   descriptor: { input, name },
   generate: (schema, { fileName = defaultFileName }) =>
-    Effect.try({
-      catch: (cause) =>
-        cause instanceof CodegenError
-          ? cause
-          : new CodegenError({
-              cause,
-              code: "generation-failed",
-              message: String(cause),
-            }),
-      try: () => {
-        const diagnostics = [...schema.diagnostics];
-        const error = diagnostics.find(({ severity }) => severity === "error");
-        if (error) {
-          throw new CodegenError({ code: error.code, diagnostics, message: error.message });
+    Effect.gen(function* () {
+      const diagnostics = [...schema.diagnostics];
+      const error = diagnostics.find(({ severity }) => severity === "error");
+      if (error) {
+        return yield* new CodegenError({ code: error.code, diagnostics, message: error.message });
+      }
+      for (const relation of schema.relations) {
+        if (relation.status === "mapped") {
+          continue;
         }
-        for (const relation of schema.relations) {
-          if (relation.status === "mapped") {
-            continue;
-          }
-          const { identity } = relation;
-          if (
-            schema.diagnostics.some(({ subjects }) =>
-              subjects.some(
-                (subject) =>
-                  subject.kind === "relation" &&
-                  subject.identity.catalog === identity.catalog &&
-                  subject.identity.schema === identity.schema &&
-                  subject.identity.name === identity.name,
-              ),
-            )
-          ) {
-            continue;
-          }
-          diagnostics.push({
-            code: `${name}-omitted-relation`,
-            message: `Omitted ${relation.status} ${relation.kind} ${JSON.stringify(relation.name)}.`,
-            severity: "warning",
-            subjects: [{ identity, kind: "relation" }],
-          });
+        const { identity } = relation;
+        if (
+          schema.diagnostics.some(({ subjects }) =>
+            subjects.some(
+              (subject) =>
+                subject.kind === "relation" &&
+                subject.identity.catalog === identity.catalog &&
+                subject.identity.schema === identity.schema &&
+                subject.identity.name === identity.name,
+            ),
+          )
+        ) {
+          continue;
         }
-        return {
-          artifacts: [{ content: render(schema), path: fileName }],
-          diagnostics,
-        };
-      },
-    }).pipe(Effect.flatMap(decodeGenerationResult)),
+        diagnostics.push({
+          code: `${name}-omitted-relation`,
+          message: `Omitted ${relation.status} ${relation.kind} ${JSON.stringify(relation.name)}.`,
+          severity: "warning",
+          subjects: [{ identity, kind: "relation" }],
+        });
+      }
+      // The TypeScript compiler API can still throw on a node it refuses.
+      const rendered = yield* Effect.try({
+        catch: (cause) =>
+          new CodegenError({ cause, code: "generation-failed", message: String(cause) }),
+        try: () => render(schema),
+      });
+      const content = yield* Effect.fromResult(rendered);
+      return yield* decodeGenerationResult({
+        artifacts: [{ content, path: fileName }],
+        diagnostics,
+      });
+    }),
 });

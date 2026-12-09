@@ -1,7 +1,7 @@
 // The data flow lowering (ADR 0048 Decisions 2 and 3): what each statement of a replayed script
 // does to values and rows, from the structure at the statement. The forms `generate` writes are
 // recognized by their parsed shape; anything else is an ordinary, `Opaque` flow.
-import { Effect, Option } from "effect";
+import { Effect, Option, Result } from "effect";
 
 import { document } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
@@ -103,8 +103,12 @@ const parsed = <A>(codec: Codec<A>, source: string): A | undefined =>
     Effect.runSync(Effect.option(document(codec, trivia).decode(source))) as Option.Option<A>,
   );
 
-// A name or a value that parsed encodes: a failure here is a defect.
-const printed = <A, E>(effect: Effect.Effect<A, E>): A => Effect.runSync(Effect.orDie(effect));
+/**
+ * What `effect` writes, or `undefined` when it fails. It writes what generate would: what it cannot
+ * write is not recognized as generated.
+ */
+const printed = <A, E>(effect: Effect.Effect<A, E>): A | undefined =>
+  Result.getOrUndefined(Effect.runSync(Effect.result(effect)));
 
 const constraintOf = (column: DatabaseColumn, kind: string) =>
   column.constraints.find((item) => item.kind === kind);
@@ -302,13 +306,15 @@ const conversionValue = (
     if (literal === undefined || !isCast(result)) {
       return undefined;
     }
+    const columnSql = printed(grammar.names.columnId.encode(column.name));
+    const typeSql = printed(grammar.typeName.encode(written.type));
+    const castSql = printed(grammar.expression.encode(own.branches[1]!.result));
+    if (columnSql === undefined || typeSql === undefined || castSql === undefined) {
+      return undefined;
+    }
     const generated = typeChangeAction(generatedForm, "", {
       failure: { fallback: { literal } },
-    } as Parameters<typeof typeChangeAction>[2]).using?.(
-      printed(grammar.names.columnId.encode(column.name)),
-      printed(grammar.typeName.encode(written.type)),
-      printed(grammar.expression.encode(own.branches[1]!.result)),
-    );
+    } as Parameters<typeof typeChangeAction>[2]).using?.(columnSql, typeSql, castSql);
     if (generated === undefined || !same(parsed(grammar.expression, generated), own)) {
       return undefined;
     }
@@ -770,7 +776,8 @@ const generatedLock = (statement: Statement): boolean => {
     return false;
   }
   const identity = { name: statement.name, schema: statement.schema ?? defaultNamespace };
-  return same(parsed(grammar.statement, printed(lockTableSql(identity))), statement);
+  const lock = printed(lockTableSql(identity));
+  return lock !== undefined && same(parsed(grammar.statement, lock), statement);
 };
 
 /** The declared triggers that a write fires. */
@@ -1099,7 +1106,8 @@ export const flowLowering = (statements: readonly Statement[]) => {
     if (!table || schema === undefined) {
       return undefined;
     }
-    const written = (source: string) => same(parsed(grammar.statement, source), statement);
+    const written = (source: string | undefined) =>
+      source !== undefined && same(parsed(grammar.statement, source), statement);
     const column = taggedNodes(core.where, "ColumnReference")[0]?.["column"] as string | undefined;
     if (written(printed(dropGuardInsert(table.identity, column)))) {
       return {

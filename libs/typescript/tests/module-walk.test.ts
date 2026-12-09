@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { Result } from "effect";
 import ts from "typescript";
 
 import { CodegenError } from "@uncutsql/core";
@@ -55,36 +56,37 @@ const schemaOf = (
 
 /** Walk with a renderer: primitive -> `P`, array -> `A(element)`, union -> `U(members)`. */
 const walk = (schema: TypeScriptApplicationSchema, reserved: readonly string[] = []) => {
-  const result = walkMappedModule({
-    declareNamed: (alias, rendered) => [constStatement(alias, rendered)],
-    prefix: "test",
-    renderTable: ({ alias, columns }, render) => [
-      constStatement(
-        alias,
-        factory.createArrayLiteralExpression(
-          columns.map((item) => render(item.select, [{ identity: item.identity, kind: "column" }])),
+  const result = Result.getOrThrow(
+    walkMappedModule({
+      declareNamed: (alias, rendered) => [constStatement(alias, rendered)],
+      prefix: "test",
+      renderTable: ({ alias, columns }, render) =>
+        Result.map(
+          Result.all(
+            columns.map((item) =>
+              render(item.select, [{ identity: item.identity, kind: "column" }]),
+            ),
+          ),
+          (elements) => [constStatement(alias, factory.createArrayLiteralExpression(elements))],
         ),
-      ),
-    ],
-    renderValue: (value, _subjects, render) => {
-      switch (value.kind) {
-        case "array":
-          return factory.createCallExpression(factory.createIdentifier("A"), undefined, [
-            render(value.element),
-          ]);
-        case "union":
-          return factory.createCallExpression(
-            factory.createIdentifier("U"),
-            undefined,
-            value.members.map(render),
-          );
-        default:
-          return factory.createIdentifier("P");
-      }
-    },
-    reserved,
-    schema,
-  });
+      renderValue: (value, _subjects, render) => {
+        switch (value.kind) {
+          case "array":
+            return Result.map(render(value.element), (element) =>
+              factory.createCallExpression(factory.createIdentifier("A"), undefined, [element]),
+            );
+          case "union":
+            return Result.map(Result.all(value.members.map(render)), (members) =>
+              factory.createCallExpression(factory.createIdentifier("U"), undefined, members),
+            );
+          default:
+            return Result.succeed(factory.createIdentifier("P"));
+        }
+      },
+      reserved,
+      schema,
+    }),
+  );
   return {
     declarations: result.declarations.map((group) => group.map(printNode).join(" ")),
     tables: result.tables.map(({ alias, table: item }) => `${alias}:${item.propertyName}`),

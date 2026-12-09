@@ -81,6 +81,7 @@ export const mysqlTokens = (triviaRules: MysqlTrivia): MysqlTokens => {
 
   const keyword = (text: string): Codec<void> => {
     if (!keywordShape.test(text)) {
+      // oxlint-disable-next-line workspace/no-throw -- grammar construction from code-authored words; a bad word is a bug in our grammar
       throw new TypeError("keyword requires one word");
     }
     const printed = text.toUpperCase();
@@ -100,6 +101,7 @@ export const mysqlTokens = (triviaRules: MysqlTrivia): MysqlTokens => {
 
   const punctuation = (text: string): Codec<void> => {
     if (!punctuationTokens.includes(text)) {
+      // oxlint-disable-next-line workspace/no-throw -- grammar construction from code-authored tokens; a bad token is a bug in our grammar
       throw new TypeError(`${JSON.stringify(text)} is not punctuation`);
     }
     return lexeme(

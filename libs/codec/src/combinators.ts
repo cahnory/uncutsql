@@ -156,6 +156,7 @@ export const taggedUnion = <const C extends Readonly<Record<string, AnyCodec>>>(
   type R = Requirements<C[keyof C]>;
   const codecs = Object.values(members) as Codec<A, E, R>[];
   if (codecs.length === 0) {
+    // oxlint-disable-next-line workspace/no-throw -- grammar construction from code-authored members (generic rules forward theirs, so a type-level non-empty check does not reach them); an empty union is a bug in our grammar
     throw new TypeError("taggedUnion requires at least one member");
   }
   return make({
@@ -207,14 +208,21 @@ export const followedBy = <A, E, R, E2, R2>(
     encode: (value: A) => [value, undefined] as const,
   });
 
+/** A literal nonnegative integer: `number`, a negative or a fraction is `never`. */
+type Count<N extends number> = number extends N
+  ? never
+  : `${N}` extends `-${string}` | `${string}.${string}` | `${string}e${string}`
+    ? never
+    : N;
+
 /** A separator commits to another item: a trailing comma is always an error. */
-export function repeat<A, E, R>(
+export function repeat<A, E, R, const M extends number = 0>(
   item: Codec<A, E, R>,
-  options?: { readonly join?: string; readonly min?: number },
+  options?: { readonly join?: string; readonly min?: M & Count<M> },
 ): Codec<readonly A[], E, R>;
-export function repeat<A, E, R, E2, R2>(
+export function repeat<A, E, R, E2, R2, const M extends number = 0>(
   item: Codec<A, E, R>,
-  options: { readonly min?: number; readonly separator: Codec<void, E2, R2> },
+  options: { readonly min?: M & Count<M>; readonly separator: Codec<void, E2, R2> },
 ): Codec<readonly A[], E | E2, R | R2>;
 export function repeat<A, E, R, E2, R2>(
   item: Codec<A, E, R>,
@@ -225,9 +233,6 @@ export function repeat<A, E, R, E2, R2>(
   } = {},
 ): Codec<readonly A[], E | E2, R | R2> {
   const min = options.min ?? 0;
-  if (!Number.isSafeInteger(min) || min < 0) {
-    throw new TypeError("min must be a nonnegative integer");
-  }
   return make<readonly A[], E | E2, R | R2>({
     decode: (start) =>
       Effect.gen(function* () {

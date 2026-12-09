@@ -57,6 +57,15 @@ Native tests never skip on their own: a missing server fails the run with the re
   passed to `struct` and `taggedUnion`: they stay in grammar order, because that order is the
   parsing order.
 - Libraries return Effects; only application boundaries run them.
+- Shipped code never throws: failures travel in Effect's error channel as tagged errors
+  (`Data.TaggedError`), and third-party calls that may throw are wrapped in `Effect.try` or
+  `Effect.tryPromise`. Lint (`workspace/no-throw`, on `libs/*/src` and `apps/*/src`) refuses
+  `throw`, `Effect.die`/`orDie`, `Schema.*Sync` and `Effect.runSync` of an effect whose failure
+  is not captured with `Effect.result`, `option` or `exit`. The only exceptions are a third-party
+  API that understands nothing but a throw (a VS Code provider, a `Set` mutator, a node:test
+  case) and an invariant on arguments our own code wrote or already validated (grammar and
+  profile builders, migration IDs from the lock), where a failure can only be our bug. Each one disables the rule on its line and says why:
+  `// oxlint-disable-next-line workspace/no-throw -- <reason>`.
 - `pnpm check:lint` also enforces which workspace packages may depend on which
   (`scripts/check-codegen-boundaries.ts`): for example, a dialect never depends on its driver.
 

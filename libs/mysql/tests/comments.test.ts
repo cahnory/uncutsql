@@ -20,9 +20,12 @@ test("fromDatabaseSchema and canonicalDatabaseSchema refuse a commented model by
   const result = Effect.runSync(Effect.result(fromDatabaseSchema(commented)));
   assert.ok(Result.isFailure(result));
   assert.equal((result.failure as Error).message, `UnsupportedComment: ${refusal}`);
-  assert.throws(() => canonicalDatabaseSchema(commented, { connection: pair, server: pair }), {
-    message: `UnsupportedComment: ${refusal}`,
-  });
+  assert.throws(
+    () => Effect.runSync(canonicalDatabaseSchema(commented, { connection: pair, server: pair })),
+    {
+      message: `UnsupportedComment: ${refusal}`,
+    },
+  );
 });
 
 test("lowerMigration refuses either model and a SetComment procedure", () => {

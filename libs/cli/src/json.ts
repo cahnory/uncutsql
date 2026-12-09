@@ -1,3 +1,5 @@
+import { Effect } from "effect";
+
 const decimal = (spelling: string) => {
   const match = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(spelling);
   if (!match) {
@@ -33,13 +35,31 @@ const sameDecimal = (left: string, right: string) => {
  * from its parsed value, so `0.10000000000000001` or `9007199254740993` would silently become
  * another value (ADR 0042, "Core question flow", point 8).
  */
-export const parseExactJson = (text: string): unknown =>
-  JSON.parse(text, (_key, value: unknown, context?: { source?: string }) => {
-    const source = context?.source;
-    if (typeof value === "number" && source !== undefined && !sameDecimal(source, String(value))) {
-      throw new SyntaxError(
-        `The number ${source} cannot be represented exactly; it would be read as ${String(value)}.`,
+export const parseExactJson = (text: string): Effect.Effect<unknown, SyntaxError> =>
+  Effect.gen(function* () {
+    let inexact: { readonly source: string; readonly value: number } | undefined;
+    const parsed = yield* Effect.try({
+      catch: (cause) => (cause instanceof SyntaxError ? cause : new SyntaxError(String(cause))),
+      try: () =>
+        JSON.parse(text, (_key, value: unknown, context?: { source?: string }) => {
+          const source = context?.source;
+          if (
+            inexact === undefined &&
+            typeof value === "number" &&
+            source !== undefined &&
+            !sameDecimal(source, String(value))
+          ) {
+            inexact = { source, value };
+          }
+          return value;
+        }) as unknown,
+    });
+    if (inexact !== undefined) {
+      return yield* Effect.fail(
+        new SyntaxError(
+          `The number ${inexact.source} cannot be represented exactly; it would be read as ${String(inexact.value)}.`,
+        ),
       );
     }
-    return value;
+    return parsed;
   });

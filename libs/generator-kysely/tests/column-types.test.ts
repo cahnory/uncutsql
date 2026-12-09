@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 
 import { CodegenError, decodeGeneratorPlugin } from "@uncutsql/core";
 import { typeScriptApplicationContract } from "@uncutsql/typescript";
@@ -20,7 +20,7 @@ import { printNode } from "@uncutsql/typescript";
 import { generator, renderColumnTypes as renderNodes } from "../src/index.ts";
 
 const renderColumnTypes = (...args: Parameters<typeof renderNodes>) => {
-  const { columns, imports, namedTypes } = renderNodes(...args);
+  const { columns, imports, namedTypes } = Result.getOrThrow(renderNodes(...args));
   return {
     columns: columns.map(printNode),
     imports: imports.map(printNode),

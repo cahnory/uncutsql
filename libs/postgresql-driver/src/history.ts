@@ -176,42 +176,43 @@ const relationKind = (session: HistorySession, label: string, table: string) =>
 
 const decodeState = (row: Record<string, unknown>) =>
   Effect.gen(function* () {
-    const parsed = yield* Effect.try({
-      catch: (cause) =>
-        new PostgresExecutionError({
-          message: `Decode applied schema snapshot: ${describeCause(cause)}`,
-        }),
-      try: () => {
-        if (typeof row["database_json"] !== "string" || typeof row["catalog_json"] !== "string") {
-          throw new Error("Expected snapshot JSON");
-        }
-        const fingerprint: unknown = JSON.parse(row["catalog_json"]);
-        if (
-          typeof fingerprint !== "object" ||
-          fingerprint === null ||
-          Object.keys(emptyFingerprint).some((key) => {
-            const entry = (fingerprint as Record<string, unknown>)[key];
-            // Rows written before an entry existed lack it. A missing `functions` or `sequences`
-            // is then drift; a missing `comments`, `enums`, `extensions` or `triggers` decodes
-            // as empty (ADR 0026 Decision 6, ADR 0027 Decision 5, ADR 0028 Decision 5,
-            // ADR 0029 Decision 4).
-            return !(Array.isArray(entry) || (laterEntries.has(key) && entry === undefined));
-          })
-        ) {
-          throw new Error("Expected a catalog fingerprint");
-        }
-        return {
-          database: JSON.parse(row["database_json"]) as unknown,
-          fingerprint: {
-            comments: [],
-            enums: [],
-            extensions: [],
-            triggers: [],
-            ...fingerprint,
-          } as unknown as CatalogFingerprint,
-        };
-      },
-    });
+    const decodeFailure = (reason: string) =>
+      new PostgresExecutionError({ message: `Decode applied schema snapshot: ${reason}` });
+    const parse = (json: string) =>
+      Effect.try({
+        catch: (cause) => decodeFailure(describeCause(cause)),
+        try: (): unknown => JSON.parse(json),
+      });
+    const databaseJson = row["database_json"];
+    const catalogJson = row["catalog_json"];
+    if (typeof databaseJson !== "string" || typeof catalogJson !== "string") {
+      return yield* decodeFailure("Expected snapshot JSON");
+    }
+    const fingerprint = yield* parse(catalogJson);
+    if (
+      typeof fingerprint !== "object" ||
+      fingerprint === null ||
+      Object.keys(emptyFingerprint).some((key) => {
+        const entry = (fingerprint as Record<string, unknown>)[key];
+        // Rows written before an entry existed lack it. A missing `functions` or `sequences`
+        // is then drift; a missing `comments`, `enums`, `extensions` or `triggers` decodes
+        // as empty (ADR 0026 Decision 6, ADR 0027 Decision 5, ADR 0028 Decision 5,
+        // ADR 0029 Decision 4).
+        return !(Array.isArray(entry) || (laterEntries.has(key) && entry === undefined));
+      })
+    ) {
+      return yield* decodeFailure("Expected a catalog fingerprint");
+    }
+    const parsed = {
+      database: yield* parse(databaseJson),
+      fingerprint: {
+        comments: [],
+        enums: [],
+        extensions: [],
+        triggers: [],
+        ...fingerprint,
+      } as unknown as CatalogFingerprint,
+    };
     const snapshot = yield* decodeDatabaseSchema(parsed.database).pipe(
       Effect.mapError((error) => new PostgresExecutionError({ message: error.message })),
     );

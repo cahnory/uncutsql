@@ -1,6 +1,6 @@
 import { statSync } from "node:fs";
 
-import { Data, Effect } from "effect";
+import { Effect } from "effect";
 
 import { continuesRun, decodeDatabaseSchema, migrationRun, nextMigration } from "@uncutsql/core";
 import type {
@@ -14,8 +14,9 @@ import type {
 import { lowercaseAscii } from "@uncutsql/core/utils";
 
 import { compactWithProfile } from "./compact.ts";
+import { labelled, library, SqliteExecutionError } from "./error.ts";
 import { invalidMigrationMessage } from "./migration-validation.ts";
-import { nodeSqliteProfile, openConnection } from "./profile.ts";
+import { closeOnFailure, nodeSqliteProfile, openConnection } from "./profile.ts";
 import type { SqliteConnection, SqliteProfile } from "./profile.ts";
 
 export { nodeSqliteProfile, sqliteInternalObjects } from "./profile.ts";
@@ -29,22 +30,12 @@ export type {
   SqliteValue,
 } from "./profile.ts";
 
-export class SqliteExecutionError extends Data.TaggedError("SqliteExecutionError")<{
-  readonly appliedIds?: readonly number[];
-  readonly message: string;
-  readonly migrationId?: number;
-}> {}
+export { SqliteExecutionError } from "./error.ts";
+
 const historyName = "__uncutsql_migrations";
 const historyTable = `main."${historyName}"`;
 const historyDdl = `CREATE TABLE ${historyTable} (id INTEGER PRIMARY KEY, sha256 TEXT NOT NULL, dialect TEXT NOT NULL, format_version INTEGER NOT NULL, database_json TEXT NOT NULL, applied_at TEXT NOT NULL)`;
-const native = <A>(label: string, operation: () => A) =>
-  Effect.try({
-    catch: (cause) =>
-      new SqliteExecutionError({
-        message: `${label}: ${cause instanceof Error ? cause.message : String(cause)}`,
-      }),
-    try: operation,
-  });
+const native = <A>(label: string, operation: () => A) => library(operation).pipe(labelled(label));
 
 /**
  * The migration protocol over a connection profile (ADR 0017 Decision 5): history, checkpoint,
@@ -56,7 +47,7 @@ export const sqliteExecutor = <C extends SqliteConnection, Ast>(
 ): Required<ExecutorCapabilities<SqliteExecutionError>> => {
   const { dialect } = profile;
   const open = (label: string, target: string, access: "read" | "write") =>
-    native(label, () => openConnection(profile, target, access));
+    openConnection(profile, target, access).pipe(labelled(label));
   const close = (label: string) => (database: C) => native(label, () => database.close());
 
   const listObjects = (database: C, schemaName: "main" | "temp") =>
@@ -181,12 +172,15 @@ export const sqliteExecutor = <C extends SqliteConnection, Ast>(
       let snapshot = empty;
       let previous = snapshot;
       for (const row of rows) {
-        const value: unknown = yield* native("Decode applied schema snapshot", () => {
-          if (typeof row.database_json !== "string") {
-            throw new Error("Expected snapshot JSON");
-          }
-          return JSON.parse(row.database_json);
-        });
+        const json = row.database_json;
+        if (typeof json !== "string") {
+          return yield* new SqliteExecutionError({
+            message: "Decode applied schema snapshot: Expected snapshot JSON",
+          });
+        }
+        const value: unknown = yield* native("Decode applied schema snapshot", () =>
+          JSON.parse(json),
+        );
         const decoded = yield* decodeDatabaseSchema(value).pipe(
           Effect.mapError((error) => new SqliteExecutionError({ message: error.message })),
         );
@@ -270,14 +264,20 @@ export const sqliteExecutor = <C extends SqliteConnection, Ast>(
       const appliedIds: number[] = [];
       let currentId: number | undefined;
       return yield* Effect.acquireUseRelease(
-        native("Open SQLite database", () => {
-          const database = openConnection(profile, target, "write");
-          if (!database.get("SELECT file FROM pragma_database_list WHERE name = 'main'")?.file) {
-            database.close();
-            throw new Error("A persistent database file is required");
-          }
-          return database;
-        }),
+        Effect.flatMap(openConnection(profile, target, "write"), (database) =>
+          library(
+            () => database.get("SELECT file FROM pragma_database_list WHERE name = 'main'")?.file,
+          ).pipe(
+            Effect.flatMap((file) =>
+              file
+                ? Effect.succeed(database)
+                : Effect.fail(
+                    new SqliteExecutionError({ message: "A persistent database file is required" }),
+                  ),
+            ),
+            closeOnFailure(database),
+          ),
+        ).pipe(labelled("Open SQLite database")),
         (database) =>
           Effect.gen(function* () {
             while (true) {
@@ -332,9 +332,9 @@ export const sqliteExecutor = <C extends SqliteConnection, Ast>(
                       }
                       sql = next.down.sql;
                     }
-                    yield* native(`Execute migration ${next.id}`, () =>
-                      profile.runScriptBody(database, sql, historyName),
-                    );
+                    yield* profile
+                      .runScriptBody(database, sql, historyName)
+                      .pipe(labelled(`Execute migration ${next.id}`));
                     const violations = yield* native("Check foreign keys", () =>
                       database.all("PRAGMA main.foreign_key_check"),
                     );
@@ -438,14 +438,16 @@ export const sqliteExecutor = <C extends SqliteConnection, Ast>(
           }
           const snapshots: { migration: MigrationSource; schema: DatabaseSchema }[] = [];
           for (const migration of prefix) {
-            yield* native(`Replay migration ${migration.id}`, () => {
-              scratch.exec("PRAGMA foreign_keys=OFF; BEGIN");
-              profile.runScriptBody(scratch, migration.sql, historyName);
-              if (scratch.get("PRAGMA foreign_key_check")) {
-                throw new Error("Foreign-key violation in replayed migration");
+            yield* Effect.gen(function* () {
+              yield* library(() => scratch.exec("PRAGMA foreign_keys=OFF; BEGIN"));
+              yield* profile.runScriptBody(scratch, migration.sql, historyName);
+              if (yield* library(() => scratch.get("PRAGMA foreign_key_check"))) {
+                return yield* new SqliteExecutionError({
+                  message: "Foreign-key violation in replayed migration",
+                });
               }
-              scratch.exec("COMMIT");
-            });
+              yield* library(() => scratch.exec("COMMIT"));
+            }).pipe(labelled(`Replay migration ${migration.id}`));
             snapshots.push({ migration, schema: yield* inspectDatabase(scratch) });
           }
           const tip = snapshots.at(-1);
@@ -458,27 +460,31 @@ export const sqliteExecutor = <C extends SqliteConnection, Ast>(
             yield* verify(tip.schema, desired);
           }
           yield* Effect.acquireUseRelease(
-            native("Open existing SQLite database", () => {
-              if (!statSync(target).isFile()) {
-                throw new Error("Expected an existing database file");
+            Effect.gen(function* () {
+              if (!(yield* library(() => statSync(target).isFile()))) {
+                return yield* new SqliteExecutionError({
+                  message: "Expected an existing database file",
+                });
               }
-              return openConnection(profile, target, "write");
-            }),
+              return yield* openConnection(profile, target, "write");
+            }).pipe(labelled("Open existing SQLite database")),
             (db) =>
               Effect.gen(function* () {
-                yield* native("Begin adoption", () => {
-                  db.exec("BEGIN IMMEDIATE");
+                yield* Effect.gen(function* () {
+                  yield* library(() => db.exec("BEGIN IMMEDIATE"));
                   if (
-                    db.get(
-                      "SELECT 1 FROM main.sqlite_schema WHERE name = ? COLLATE NOCASE",
-                      historyName,
+                    yield* library(() =>
+                      db.get(
+                        "SELECT 1 FROM main.sqlite_schema WHERE name = ? COLLATE NOCASE",
+                        historyName,
+                      ),
                     )
                   ) {
-                    throw new Error(
-                      "Database already contains migration history or a reserved object",
-                    );
+                    return yield* new SqliteExecutionError({
+                      message: "Database already contains migration history or a reserved object",
+                    });
                   }
-                });
+                }).pipe(labelled("Begin adoption"));
                 yield* verify(yield* inspectDatabase(db), tip.schema);
                 yield* native("Initialize migration history", () => {
                   db.exec(historyDdl);
@@ -514,8 +520,8 @@ export const sqliteExecutor = <C extends SqliteConnection, Ast>(
     apply,
     checkpoint,
     compact: (migrations) =>
-      native("Compact SQLite migrations", () =>
-        compactWithProfile(profile, migrations, historyName),
+      compactWithProfile(profile, migrations, historyName).pipe(
+        labelled("Compact SQLite migrations"),
       ),
     dialect: dialect.name,
     extract,

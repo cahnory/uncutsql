@@ -163,31 +163,32 @@ const validateColumns = (session: Session) =>
 
 const decodeState = (row: Record<string, unknown>) =>
   Effect.gen(function* () {
-    const parsed = yield* Effect.try({
-      catch: (cause) =>
-        new DuckdbExecutionError({
-          message: `Decode applied schema snapshot: ${describeCause(cause)}`,
-        }),
-      try: () => {
-        if (typeof row["database_json"] !== "string" || typeof row["catalog_json"] !== "string") {
-          throw new Error("Expected snapshot JSON");
-        }
-        const fingerprint: unknown = JSON.parse(row["catalog_json"]);
-        if (
-          typeof fingerprint !== "object" ||
-          fingerprint === null ||
-          Object.keys(emptyFingerprint).some(
-            (key) => !Array.isArray((fingerprint as Record<string, unknown>)[key]),
-          )
-        ) {
-          throw new Error("Expected a catalog fingerprint");
-        }
-        return {
-          database: JSON.parse(row["database_json"]) as unknown,
-          fingerprint: fingerprint as CatalogFingerprint,
-        };
-      },
-    });
+    const decodeFailure = (reason: string) =>
+      new DuckdbExecutionError({ message: `Decode applied schema snapshot: ${reason}` });
+    const parse = (json: string) =>
+      Effect.try({
+        catch: (cause) => decodeFailure(describeCause(cause)),
+        try: (): unknown => JSON.parse(json),
+      });
+    const databaseJson = row["database_json"];
+    const catalogJson = row["catalog_json"];
+    if (typeof databaseJson !== "string" || typeof catalogJson !== "string") {
+      return yield* decodeFailure("Expected snapshot JSON");
+    }
+    const fingerprint = yield* parse(catalogJson);
+    if (
+      typeof fingerprint !== "object" ||
+      fingerprint === null ||
+      Object.keys(emptyFingerprint).some(
+        (key) => !Array.isArray((fingerprint as Record<string, unknown>)[key]),
+      )
+    ) {
+      return yield* decodeFailure("Expected a catalog fingerprint");
+    }
+    const parsed = {
+      database: yield* parse(databaseJson),
+      fingerprint: fingerprint as CatalogFingerprint,
+    };
     const snapshot = yield* decodeDatabaseSchema(parsed.database).pipe(
       Effect.mapError((error) => new DuckdbExecutionError({ message: error.message })),
     );
