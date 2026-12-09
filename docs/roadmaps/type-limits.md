@@ -55,7 +55,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] Confirm ADR number 0052 is free on `origin/main` and every `roadmap/*` branch; renumber here if not.
 - [x] Mark ADR 0052 **Accepted** with the date.
 
-Decision 6 corrected on acceptance: the option is documented in docs/codegen.md and the mapper README, not the CLI configuration schema, which keeps mapper options opaque.
+Decision 6 corrected: the option is documented in docs/codegen.md and the mapper README, not the CLI config schema (mapper options stay opaque).
 
 **Acceptance:** ADR 0052 is Accepted, cites existing paths, records P2–P4, and links to this roadmap.
 
