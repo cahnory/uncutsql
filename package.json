@@ -22,7 +22,7 @@
     "check": "concurrently --names dead-code,format,lint,types --group \"pnpm check:dead-code\" \"pnpm check:format\" \"pnpm check:lint\" \"pnpm check:types\"",
     "check:dead-code": "fallow dead-code",
     "check:format": "oxfmt --check",
-    "check:lint": "oxlint --deny-warnings && node scripts/check-codegen-boundaries.ts && node scripts/release/check-publishable.ts",
+    "check:lint": "oxlint --deny-warnings && node scripts/check-codegen-boundaries.ts && node scripts/test-groups.ts --check && node scripts/release/check-publishable.ts",
     "check:types": "tsc --noEmit && pnpm --reporter=append-only -r --no-sort --no-bail --aggregate-output run check:types",
     "test": "pnpm --reporter=append-only -r --no-sort --no-bail --aggregate-output run test",
     "verify": "pnpm check && pnpm test",

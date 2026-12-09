@@ -9,6 +9,12 @@ Requires Node.js **24.11+** and pnpm **12.4.2** (pinned in `packageManager`). Pu
 may accept an older Node.js (their `engines.node`); CI checks them on the lowest one with
 `node scripts/check-node-compat.ts`, which takes each package's range from its `package.json`.
 
+CI runs `pnpm check` and the tests in separate jobs, the tests split into groups of packages
+(`node scripts/test-groups.ts <group>`, which runs one group's tests). A new package needs nothing:
+the `rest` group takes every package the others do not name. Move a package to a named group, or
+add a group, when its tests make the `rest` job the slowest; `pnpm check` fails when the CI
+matrices do not list the groups.
+
 ```sh
 pnpm install
 pnpm verify       # pnpm check, then pnpm test

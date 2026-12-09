@@ -1,0 +1,30 @@
+name: Native test servers
+description: >
+  Restores the MySQL and MariaDB servers of the native tests from the cache, or downloads them, so
+  the test step times only the tests. The cache is saved at the end of the job when it missed.
+
+inputs:
+  lookup-only:
+    description: >
+      'true' to only make sure the servers end up cached: they are downloaded when not cached yet,
+      and not restored otherwise. For a job that skips its tests on main, so later runs find them.
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    # A pull request reads its own cache and main's, never another pull request's.
+    - name: Cache the native test servers
+      id: cache
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/.cache/uncutsql-mysql
+          ~/.cache/uncutsql-mariadb
+        key: native-servers-${{ runner.os }}-${{ hashFiles('libs/mysql/tests/native/download.ts', 'libs/mysql/tests/native/server.ts', 'libs/mariadb/tests/native/server.ts') }}
+        lookup-only: ${{ inputs.lookup-only }}
+
+    - name: Download the native test servers
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: node scripts/fetch-native-servers.ts

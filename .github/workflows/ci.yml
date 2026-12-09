@@ -23,6 +23,10 @@ permissions:
   contents: read
 
 jobs:
+  # Each job looks for an earlier run that passed its check on the same sources in the same
+  # environment, and skips the check then (.github/actions/earlier-check). Re-running the job checks
+  # anyway. Together, the Check and Test jobs check what `pnpm verify` does: Release skips its own
+  # check when they all passed.
   check:
     name: Check and build
     runs-on: ubuntu-latest
@@ -30,61 +34,18 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - uses: pnpm/action-setup@v6
+      - uses: ./.github/actions/setup
 
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 24
-          cache: pnpm
-
-      - run: pnpm install --frozen-lockfile
-
-      # The MySQL and MariaDB native tests download their pinned servers into these directories.
-      # The MySQL server of the native tests loads libaio.so.1 and libnuma.so.1. Ubuntu 24.04
-      # ships libaio as libaio1t64 (libaio.so.1t64), so the old name is linked to it.
-      - name: Install the native test servers' system libraries
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq libaio1t64 libnuma1
-          sudo ln -sf /usr/lib/x86_64-linux-gnu/libaio.so.1t64 /usr/lib/x86_64-linux-gnu/libaio.so.1
-
-      # Skips the check when an earlier run passed it on the same sources in the same environment
-      # (.github/actions/earlier-check). Re-running the job checks anyway.
       - name: Look for an earlier passing check
         id: earlier
         uses: ./.github/actions/earlier-check
         with:
-          command: pnpm verify
+          command: pnpm check
           force: ${{ inputs.force-check == true }}
 
-      # The static checks come first: they need no test server, so they fail before any download.
       - name: Check (dead code, format, lint, types)
         if: steps.earlier.outputs.skip != 'true'
         run: pnpm check
-
-      # A pull request reads its own cache and main's, never another pull request's. So on main, a
-      # skipped check still caches the servers when they are not cached yet: only looked up when
-      # cached, downloaded otherwise, and saved at the end of the job.
-      - name: Cache the native test servers
-        id: native-servers
-        if: steps.earlier.outputs.skip != 'true' || github.ref == 'refs/heads/main'
-        uses: actions/cache@v6
-        with:
-          path: |
-            ~/.cache/uncutsql-mysql
-            ~/.cache/uncutsql-mariadb
-          key: native-servers-${{ runner.os }}-${{ hashFiles('libs/mysql/tests/native/download.ts', 'libs/mysql/tests/native/server.ts', 'libs/mariadb/tests/native/server.ts') }}
-          lookup-only: ${{ steps.earlier.outputs.skip == 'true' }}
-
-      # Before the tests when they run, so the Test step times only the tests; on main when they are
-      # skipped, so later runs find the servers cached.
-      - name: Download the native test servers
-        if: steps.native-servers.outcome == 'success' && steps.native-servers.outputs.cache-hit != 'true'
-        run: node scripts/fetch-native-servers.ts
-
-      - name: Test
-        if: steps.earlier.outputs.skip != 'true'
-        run: pnpm test
 
       - name: Record the passing check
         if: steps.earlier.outputs.key != ''
@@ -97,55 +58,87 @@ jobs:
       - name: Build
         run: pnpm build
 
-  # The packages that accept an older Node.js than the workspace's own (engines.node) are checked
-  # on the lowest one: their runtime tests, then their packed tarballs installed in a new project
-  # (scripts/check-node-compat.ts, which fails when this version is not the lowest engines.node).
-  node-compat:
-    name: Node.js compatibility
+  # The packages are tested in groups, each in its own job (scripts/test-groups.ts, which checks
+  # that this list and the node-compat one name all its groups).
+  test:
+    name: Test (${{ matrix.test-group }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        test-group: [cli, postgresql, sqlite, rest]
     steps:
       - uses: actions/checkout@v6
 
-      - uses: pnpm/action-setup@v6
-
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 22.19.0
-          cache: pnpm
-
-      - run: pnpm install --frozen-lockfile
-
-      - name: Install the native test servers' system libraries
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq libaio1t64 libnuma1
-          sudo ln -sf /usr/lib/x86_64-linux-gnu/libaio.so.1t64 /usr/lib/x86_64-linux-gnu/libaio.so.1
+      - uses: ./.github/actions/setup
 
       - name: Look for an earlier passing check
         id: earlier
         uses: ./.github/actions/earlier-check
         with:
-          command: node scripts/check-node-compat.ts
+          command: node scripts/test-groups.ts ${{ matrix.test-group }}
           force: ${{ inputs.force-check == true }}
 
-      - name: Cache the native test servers
-        id: native-servers
-        if: steps.earlier.outputs.skip != 'true'
-        uses: actions/cache@v6
+      # Only the MySQL and MariaDB packages, in the rest group, use the native test servers. Another
+      # group's tests would download them themselves. On main, a skipped check still caches them
+      # when they are not cached yet, for the pull requests to find.
+      - name: Native test servers
+        if: matrix.test-group == 'rest' && (steps.earlier.outputs.skip != 'true' || github.ref == 'refs/heads/main')
+        uses: ./.github/actions/native-servers
         with:
-          path: |
-            ~/.cache/uncutsql-mysql
-            ~/.cache/uncutsql-mariadb
-          key: native-servers-${{ runner.os }}-${{ hashFiles('libs/mysql/tests/native/download.ts', 'libs/mysql/tests/native/server.ts', 'libs/mariadb/tests/native/server.ts') }}
+          lookup-only: ${{ steps.earlier.outputs.skip == 'true' }}
 
-      - name: Download the native test servers
-        if: steps.native-servers.outcome == 'success' && steps.native-servers.outputs.cache-hit != 'true'
-        run: node scripts/fetch-native-servers.ts
+      - name: Test
+        if: steps.earlier.outputs.skip != 'true'
+        run: node scripts/test-groups.ts ${{ matrix.test-group }}
+
+      - name: Record the passing check
+        if: steps.earlier.outputs.key != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.earlier.outputs.key }}
+          path: ${{ steps.earlier.outputs.path }}
+          retention-days: 30
+
+  # The packages that accept an older Node.js than the workspace's own (engines.node) are checked
+  # on the lowest one (scripts/check-node-compat.ts, which fails when this version is not the lowest
+  # engines.node): their runtime tests, in the same groups as the Test jobs, then their packed
+  # tarballs installed in a new project.
+  node-compat:
+    name: Node.js compatibility (${{ matrix.test-group }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        test-group: [cli, postgresql, sqlite, rest]
+        # The packed tarballs, in a job of their own.
+        include:
+          - test-group: packed
+    env:
+      ARGS: ${{ matrix.test-group == 'packed' && '--packed' || format('--group {0}', matrix.test-group) }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: ./.github/actions/setup
+        with:
+          node-version: 22.19.0
+
+      - name: Look for an earlier passing check
+        id: earlier
+        uses: ./.github/actions/earlier-check
+        with:
+          command: node scripts/check-node-compat.ts ${{ env.ARGS }}
+          force: ${{ inputs.force-check == true }}
+
+      - name: Native test servers
+        if: matrix.test-group == 'rest' && steps.earlier.outputs.skip != 'true'
+        uses: ./.github/actions/native-servers
 
       - name: Check the packages that accept this Node.js
         if: steps.earlier.outputs.skip != 'true'
-        run: node scripts/check-node-compat.ts
+        run: node scripts/check-node-compat.ts ${{ env.ARGS }}
 
       - name: Record the passing check
         if: steps.earlier.outputs.key != ''

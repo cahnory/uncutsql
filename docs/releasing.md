@@ -10,7 +10,7 @@ Releases go through [Changesets](https://github.com/changesets/changesets) and t
 
 ### Checks are not repeated
 
-CI and Release skip `pnpm verify` (`pnpm check`, then `pnpm test`) when an earlier run already passed it on the same sources in the same environment. This is the usual case when a pull request is merged into an unchanged `main`, and for a merged release pull request. The sources are identified by the commit's tree hash, so a merge commit that leaves the files unchanged matches. The environment covers the check command, the runner image, Node, pnpm, the system libraries of the native tests and the `UNCUTSQL_*` variables. Each passing check leaves a small artifact named `check-<tree>-<environment>` that later runs look up. It expires after 30 days, and only runs of this repository count, not pull requests from forks. The build and the publication always run.
+CI and Release skip a check when an earlier run already passed it on the same sources in the same environment. CI checks `pnpm verify` (`pnpm check`, then `pnpm test`) in parts, one job each: `pnpm check`, and the tests of each group of packages (`node scripts/test-groups.ts <group>`). Release checks `pnpm verify` at once, and skips it when CI passed every part. This is the usual case when a pull request is merged into an unchanged `main`, and for a merged release pull request. The sources are identified by the commit's tree hash, so a merge commit that leaves the files unchanged matches. The environment covers the check command, the runner image, Node, pnpm, the system libraries of the native tests and the `UNCUTSQL_*` variables. Each passing check leaves a small artifact named `check-<tree>-<environment>` that later runs look up. It expires after 30 days, and only runs of this repository count, not pull requests from forks. The build and the publication always run.
 
 To check anyway, re-run the job: a re-run never skips. CI started by hand (Actions → CI → Run workflow) also has a **force-check** option. The logic is in [.github/actions/earlier-check](../.github/actions/earlier-check/action.yml), and the run's summary says why the check ran or which run it reused.
 
@@ -54,7 +54,7 @@ On GitHub (repository Settings):
 
 - **Actions → General → Workflow permissions**: check **Allow GitHub Actions to create and approve pull requests**. Prepare release opens the release pull request with the workflow token.
 - **Environments**: create `release`. Under **Deployment branches and tags**, allow only `main`; add yourself under **Required reviewers** to approve each publication. The npm trusted publishers name this environment, so only Release jobs approved there can publish.
-- **Rules → Rulesets** (optional): to keep `main` green, require the **Check and build** status check on `main`. The release pull request gets it too, since Prepare release starts CI on it. Leave pull requests optional if you also push to `main` directly.
+- **Rules → Rulesets** (optional): to keep `main` green, require the **Check and build** and **Test (…)** status checks on `main` (one Test check per group of [scripts/test-groups.ts](../scripts/test-groups.ts)). The release pull request gets it too, since Prepare release starts CI on it. Leave pull requests optional if you also push to `main` directly.
 
 On npm: nothing in advance. The first release lists the trusted publishers to set up for the packages already on npm (`@uncutsql/cli`, `@uncutsql/codec`, `@uncutsql/core`, `@uncutsql/sqlite`, `@uncutsql/sqlite-driver`, `uncutsql`), at the top of its pull request.
 
