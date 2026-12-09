@@ -61,6 +61,13 @@ Use braces around control-flow bodies and separate type-only imports and exports
 from runtime declarations. Sort properties and named imports and exports alphabetically.
 Keep fields passed to `struct` and `taggedUnion` in grammar order because they
 determine parsing order. The root `pnpm test` alias runs all runtime tests.
+`pnpm test:impacted` runs only the test files that the changes since `origin/main`
+can affect (`--base <ref>` for another base, `--dry-run` to list them, or file
+arguments to ask about given files). It follows each test's imports, the paths it
+writes from its own location (`new URL("…", import.meta.url)` or
+`join(import.meta.dirname, "…")`) and the plugin package names it writes; lint
+keeps test paths in those forms. A changed file no test reaches runs its whole
+package and is labeled `fallback`. CI still runs everything.
 
 ## Generate Kysely types and Effect SQL models
 

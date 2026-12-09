@@ -1,7 +1,9 @@
 // node scripts/test-groups.ts <group>: runs the tests of one group of packages. CI tests each group
 // in its own job (.github/workflows/ci.yml), so the tests take as long as the slowest group rather
 // than all of them: a runner has 4 cores, which one package's test files already keep busy.
-// `rest` holds every package the other groups do not name, so a new package is always tested.
+// `rest` holds every package the other groups do not name, so a new package is always tested. A
+// group one job tests too slowly is split into shards (`cli-1`, `cli-2`, …), each a group and a job
+// of its own that runs its share of the group's test files (Node.js `--test-shard`).
 //
 // node scripts/test-groups.ts --check: fails when a named package does not exist, or when the CI
 // matrices do not list exactly these groups (a group left out would go untested). Part of check:lint.
@@ -34,23 +36,78 @@ const named = {
   ],
 } satisfies Record<string, string[]>;
 
-const testGroups = [...Object.keys(named), "rest"];
+/** The number of shards of the groups that have some. */
+const shards: { [group in keyof typeof named]?: number } = { cli: 3 };
 
-/** The names of the packages of `group`, among `names`. */
-export function packagesOf(group: string, names: string[]): string[] {
+const testGroups = [
+  ...Object.keys(named).flatMap((group) => {
+    const count = shards[group as keyof typeof named];
+    return count === undefined
+      ? [group]
+      : Array.from({ length: count }, (_, i) => `${group}-${i + 1}`);
+  }),
+  "rest",
+];
+
+/** The names of the packages of `group` (a group or one of its shards), among `names`. */
+function packagesOf(group: string, names: string[]): string[] {
+  if (!testGroups.includes(group)) {
+    throw new Error(`Unknown test group "${group}": ${testGroups.join(", ")}`);
+  }
   if (group === "rest") {
     const taken = new Set(Object.values(named).flat());
     return names.filter((name) => !taken.has(name));
   }
-  const packages = (named as Record<string, string[] | undefined>)[group];
-  if (packages === undefined) {
-    throw new Error(`Unknown test group "${group}": ${testGroups.join(", ")}`);
-  }
+  const packages = (named as Record<string, string[] | undefined>)[group.replace(/-\d+$/, "")]!;
   return names.filter((name) => packages.includes(name));
 }
 
-/** Runs the `test` script of `names`, as `pnpm test` does for all packages. */
-export function runTests(names: string[]): void {
+/** The `--test-shard` value (`2/3`) of `group`, when it is a shard. */
+function shardOf(group: string): string | undefined {
+  const [, base, index] = /^(.+)-(\d+)$/.exec(group) ?? [];
+  const count = shards[base as keyof typeof named];
+  return count === undefined ? undefined : `${index}/${count}`;
+}
+
+/**
+ * Runs the tests of `group` (its share of them, for a shard), among the packages `names`; given a
+ * base, only those that the changes since it can affect (scripts/test-impacted.ts).
+ */
+export function runGroup(group: string, names: string[], base?: string): void {
+  const packages = packagesOf(group, names);
+  if (base === undefined) {
+    runTests(packages, shardOf(group));
+    return;
+  }
+  execFileSync(
+    process.execPath,
+    [
+      join(root, "scripts/test-impacted.ts"),
+      "--base",
+      base,
+      ...packages.flatMap((name) => ["--only", name]),
+    ],
+    { cwd: root, env: shardEnv(shardOf(group)), stdio: "inherit" },
+  );
+}
+
+/**
+ * The environment that runs a shard's share of each package's test files. NODE_OPTIONS carries it:
+ * `node --test` takes options before the test files only, and every test script ends with them.
+ */
+function shardEnv(shard: string | undefined): NodeJS.ProcessEnv {
+  if (shard === undefined) {
+    return process.env;
+  }
+  const options = [process.env["NODE_OPTIONS"], `--test-shard=${shard}`];
+  return { ...process.env, NODE_OPTIONS: options.filter(Boolean).join(" ") };
+}
+
+/**
+ * Runs the `test` script of `names`, as `pnpm test` does for all packages; given a shard, only its
+ * share of each package's test files.
+ */
+export function runTests(names: string[], shard?: string): void {
   if (names.length === 0) {
     console.log("No package to test.");
     return;
@@ -67,7 +124,11 @@ export function runTests(names: string[]): void {
       "run",
       "test",
     ],
-    { cwd: root, stdio: "inherit" },
+    {
+      cwd: root,
+      env: shardEnv(shard),
+      stdio: "inherit",
+    },
   );
 }
 
@@ -109,11 +170,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       };
       return manifest.scripts?.test !== undefined;
     });
-    runTests(
-      packagesOf(
-        argument,
-        tested.map((p) => p.name),
-      ),
+    runGroup(
+      argument,
+      tested.map((p) => p.name),
     );
   } else {
     throw new Error(

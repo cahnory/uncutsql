@@ -14,6 +14,14 @@
     "apps/demo/examples/postgresql-adoption/generated/**"
   ],
   "jsPlugins": ["eslint-plugin-perfectionist", "./scripts/lint-rules.ts"],
+  "overrides": [
+    {
+      "files": ["apps/*/tests/**", "libs/*/tests/**"],
+      "rules": {
+        "workspace/test-paths-from-file": "error"
+      }
+    }
+  ],
   "plugins": ["import", "oxc", "typescript", "unicorn"],
   "rules": {
     "curly": ["error", "all"],

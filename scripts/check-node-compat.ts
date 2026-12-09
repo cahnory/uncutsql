@@ -7,18 +7,24 @@
 //    verifies and applies migrations. The build comes after the tests: tsdown's `exports` option
 //    rewrites the package.json files without their test-only entry points (`./conformance`, …).
 // CI splits it into jobs: `--group <name>` runs only 1 and 2, on the packages of a test group
-// (scripts/test-groups.ts); `--packed` runs only 1 and 3.
+// (scripts/test-groups.ts); `--packed` runs only 1 and 3. On pull requests, `--group <name>
+// --impacted <base>` runs only the tests the changes since <base> can affect (test-impacted.ts):
+// main checks every test.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { root, workspacePackages } from "./release/workspace.ts";
-import { packagesOf, runTests } from "./test-groups.ts";
+import { runGroup, runTests } from "./test-groups.ts";
 
-const [option, group] = process.argv.slice(2);
-if (!(option === undefined || option === "--packed" || (option === "--group" && group))) {
-  throw new Error("Usage: node scripts/check-node-compat.ts [--group <test group> | --packed]");
+const [option, group, impactedOption, base] = process.argv.slice(2);
+const grouped = option === "--group" && group !== undefined;
+const impacted = impactedOption === undefined || (impactedOption === "--impacted" && base);
+if (!(option === undefined || option === "--packed" || (grouped && impacted))) {
+  throw new Error(
+    "Usage: node scripts/check-node-compat.ts [--group <test group> [--impacted <base>] | --packed]",
+  );
 }
 
 /** The `[major, minor, patch]` of `version`, with or without a leading `v`. */
@@ -91,7 +97,11 @@ if (needNewer.length) {
 // 2. Runtime tests.
 if (option !== "--packed") {
   const tested = accepted.filter((p) => p.tested).map((p) => p.name);
-  runTests(option === "--group" ? packagesOf(group!, tested) : tested);
+  if (option === "--group") {
+    runGroup(group!, tested, base);
+  } else {
+    runTests(tested);
+  }
 }
 if (option === "--group") {
   process.exit(0);

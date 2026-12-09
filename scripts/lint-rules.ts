@@ -1,12 +1,125 @@
 // verbatimModuleSyntax requires type markers, but permits inline markers in exports.
 // oxlint's built-in import/consistent-type-specifier-style only covers imports.
+//
+// Tests resolve the files they read from their own location, so scripts/test-impacted.ts can see
+// which tests a changed file concerns: a path relative to the working directory names no file.
 
 interface ExportSpecifier {
   exportKind: "type" | "value";
 }
 
+interface Node {
+  type: string;
+}
+
+interface ImportDeclaration extends Node {
+  source: { value: string };
+  specifiers: (Node & { imported?: { name?: string }; local: { name: string } })[];
+}
+
+interface Argument extends Node {
+  properties?: (Node & { key?: Node & { name?: string } })[];
+  quasis?: { value: { cooked: string } }[];
+  value?: unknown;
+}
+
+interface CallExpression extends Node {
+  arguments: (Argument | CallExpression)[];
+  callee: Node & {
+    name?: string;
+    object?: Node & { name?: string };
+    property?: Node & { name?: string };
+  };
+}
+
 interface RuleContext {
-  report(descriptor: { message: string; node: ExportSpecifier }): void;
+  report(descriptor: { message: string; node: Node }): void;
+}
+
+const pathModules = new Set([
+  "fs",
+  "fs/promises",
+  "node:fs",
+  "node:fs/promises",
+  "node:path",
+  "path",
+]);
+
+/** Functions of pathModules whose first argument is a path read from (or resolved against) disk. */
+const diskFunctions = new Set([
+  "access",
+  "accessSync",
+  "copyFile",
+  "copyFileSync",
+  "cp",
+  "cpSync",
+  "createReadStream",
+  "existsSync",
+  "glob",
+  "globSync",
+  "lstat",
+  "lstatSync",
+  "opendir",
+  "opendirSync",
+  "readdir",
+  "readdirSync",
+  "readFile",
+  "readFileSync",
+  "realpath",
+  "realpathSync",
+  "resolve",
+  "stat",
+  "statSync",
+]);
+
+/** The functions of pathModules the rule knows, `join` only building a path for the others. */
+const pathFunctions = new Set([...diskFunctions, "join"]);
+
+/** The name of the pathModules function `node` calls, given the local names imported from them. */
+function calledFunction(
+  node: CallExpression,
+  functions: Map<string, string>,
+  namespaces: Set<string>,
+) {
+  const { callee } = node;
+  if (callee.type === "Identifier") {
+    return functions.get(callee.name!);
+  }
+  if (callee.type === "MemberExpression" && namespaces.has(callee.object?.name ?? "")) {
+    return callee.property?.name;
+  }
+  return undefined;
+}
+
+/** The leading text of the path `argument` gives, when a literal (possibly joined) gives it. */
+function leadingText(
+  argument: Argument | CallExpression | undefined,
+  functions: Map<string, string>,
+  namespaces: Set<string>,
+): string | undefined {
+  if (argument?.type === "Literal") {
+    const { value } = argument as Argument;
+    return typeof value === "string" ? value : undefined;
+  }
+  if (argument?.type === "TemplateLiteral") {
+    return (argument as Argument).quasis?.[0]?.value.cooked;
+  }
+  if (
+    argument?.type === "CallExpression" &&
+    calledFunction(argument as CallExpression, functions, namespaces) === "join"
+  ) {
+    return leadingText((argument as CallExpression).arguments[0], functions, namespaces);
+  }
+  return undefined;
+}
+
+/** Whether an argument of `node` is an options object with a `cwd`: the path is relative to it. */
+function hasCwd(node: CallExpression) {
+  return node.arguments.some(
+    (argument) =>
+      argument.type === "ObjectExpression" &&
+      (argument as Argument).properties?.some((property) => property.key?.name === "cwd"),
+  );
 }
 
 export default {
@@ -15,12 +128,47 @@ export default {
     "separate-type-exports": {
       create(context: RuleContext) {
         return {
-          ExportSpecifier(node: ExportSpecifier) {
+          ExportSpecifier(node: ExportSpecifier & Node) {
             if (node.exportKind === "type") {
               context.report({
                 message: "Move this type to a separate export type declaration.",
                 node,
               });
+            }
+          },
+        };
+      },
+    },
+    "test-paths-from-file": {
+      create(context: RuleContext) {
+        const functions = new Map<string, string>();
+        const namespaces = new Set<string>();
+        return {
+          CallExpression(node: CallExpression) {
+            const called = calledFunction(node, functions, namespaces);
+            if (!diskFunctions.has(called ?? "") || hasCwd(node)) {
+              return;
+            }
+            const path = leadingText(node.arguments[0], functions, namespaces);
+            // An empty leading text is a template starting with an expression: nothing to tell.
+            if (path && !path.startsWith("/") && !/^[a-z][a-z0-9+.-]*:/i.test(path)) {
+              context.report({
+                message:
+                  "Resolve this path from the file: join(import.meta.dirname, …) or new URL(…, import.meta.url).",
+                node,
+              });
+            }
+          },
+          ImportDeclaration(node: ImportDeclaration) {
+            if (!pathModules.has(node.source.value)) {
+              return;
+            }
+            for (const specifier of node.specifiers) {
+              if (specifier.type !== "ImportSpecifier") {
+                namespaces.add(specifier.local.name);
+              } else if (pathFunctions.has(specifier.imported?.name ?? "")) {
+                functions.set(specifier.local.name, specifier.imported!.name!);
+              }
             }
           },
         };

@@ -67,7 +67,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        test-group: [cli, postgresql, sqlite, rest]
+        test-group: [cli-1, cli-2, cli-3, postgresql, sqlite, rest]
     steps:
       - uses: actions/checkout@v6
 
@@ -104,7 +104,8 @@ jobs:
   # The packages that accept an older Node.js than the workspace's own (engines.node) are checked
   # on the lowest one (scripts/check-node-compat.ts, which fails when this version is not the lowest
   # engines.node): their runtime tests, in the same groups as the Test jobs, then their packed
-  # tarballs installed in a new project.
+  # tarballs installed in a new project. On pull requests, only the tests the changes can affect
+  # (scripts/test-impacted.ts, from the merge commit's first parent, the base branch); main runs all.
   node-compat:
     name: Node.js compatibility (${{ matrix.test-group }})
     runs-on: ubuntu-latest
@@ -112,7 +113,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        test-group: [cli, postgresql, sqlite, rest]
+        test-group: [cli-1, cli-2, cli-3, postgresql, sqlite, rest]
         # The packed tarballs, in a job of their own.
         include:
           - test-group: packed
@@ -120,16 +121,25 @@ jobs:
       ARGS: ${{ matrix.test-group == 'packed' && '--packed' || format('--group {0}', matrix.test-group) }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          # The pull request's merge commit and its base, for --impacted.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
 
       - uses: ./.github/actions/setup
         with:
           node-version: 22.19.0
 
+      # The base by its commit, not `HEAD^1`: the command is part of the earlier check's
+      # environment, and the tests it selects depend on the base, not on the sources alone.
+      - name: Base of the impacted tests
+        if: github.event_name == 'pull_request' && matrix.test-group != 'packed'
+        run: echo "IMPACTED= --impacted $(git rev-parse HEAD^1)" >> "$GITHUB_ENV"
+
       - name: Look for an earlier passing check
         id: earlier
         uses: ./.github/actions/earlier-check
         with:
-          command: node scripts/check-node-compat.ts ${{ env.ARGS }}
+          command: node scripts/check-node-compat.ts ${{ env.ARGS }}${{ env.IMPACTED }}
           force: ${{ inputs.force-check == true }}
 
       - name: Native test servers
@@ -138,7 +148,7 @@ jobs:
 
       - name: Check the packages that accept this Node.js
         if: steps.earlier.outputs.skip != 'true'
-        run: node scripts/check-node-compat.ts ${{ env.ARGS }}
+        run: node scripts/check-node-compat.ts ${{ env.ARGS }}${{ env.IMPACTED }}
 
       - name: Record the passing check
         if: steps.earlier.outputs.key != ''
