@@ -191,6 +191,18 @@ test("casts are explicit conversions that may not fit", () => {
   assert.equal(kind(set("name", "CAST(i AS INTEGER)")), "implicit Convert");
 });
 
+test("a cast keeps ±Infinity as a REAL and does not shorten text", () => {
+  const domain = (column: string, value: string) =>
+    (set(column, value) as Extract<ValueExpression, { _tag: "Convert" }>).domain;
+  assert.deepEqual(domain("name", "CAST(i AS VARCHAR(10))"), { kind: "text" });
+  for (const type of ["REAL", "NUMERIC"]) {
+    assert.deepEqual(domain("r", `CAST(name AS ${type})`), {
+      kind: "real",
+      nonFinite: ["Infinity", "-Infinity"],
+    });
+  }
+});
+
 test("CASE lowers its conditions as WHERE does", () => {
   const isNull = { _tag: "IsNull", negated: false, value: ref("name") };
   assert.deepEqual(set("i", "CASE WHEN name IS NULL THEN 1 ELSE 2 END"), {
@@ -307,7 +319,11 @@ test("domains say what the target accepts and what the reads hold", () => {
   const accepts = (sql: string) =>
     Object.fromEntries(flow(sql).domains!.targets.map((item) => [item.column, item.accepts]));
   const nonNumeric = { class: "sqlite:non-numeric", kind: "text" };
-  const real = [{ kind: "real" }, nonNumeric, { kind: "binary" }];
+  const real = [
+    { kind: "real", nonFinite: ["Infinity", "-Infinity"] },
+    nonNumeric,
+    { kind: "binary" },
+  ];
   const numeric = [{ kind: "integer" }, ...real];
   const textual = [{ kind: "text" }, { kind: "binary" }];
   assert.deepEqual(accepts("DELETE FROM t;"), {

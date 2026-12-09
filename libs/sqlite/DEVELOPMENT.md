@@ -1108,6 +1108,18 @@ SQLite number satisfies; `domains.reads` holds the column's `possibleValues`. NU
 | `BLOB`, untyped, `ANY` | anything                                                |
 | Other `STRICT`, rowid  | the declared type                                       |
 
+Declared facts the type limits use ([ADR 0052](../../docs/adr/0052-type-limits.md) Decisions 4 and
+5, `src/semantic-column-type.ts`):
+
+- Every `real` domain, the declared one of `NUMERIC` affinity included, has `nonFinite`
+  `Infinity` and `-Infinity`: any column stores them as a REAL (probe P3). `integer` domains have
+  none, and no domain has `NaN`, which SQLite stores as NULL. Numeric literals carry none.
+- A non-`STRICT` text declaration has a declared `maxLength` when its first type argument is a
+  positive safe integer in decimal digits (`VARCHAR(10)`); `0`, `0x10` or a fraction give none.
+  `possibleValues` never has one: SQLite stores longer text.
+- A conversion's domain (`CAST`) drops that length, since SQLite does not shorten the text, and keeps
+  `nonFinite`.
+
 Non-numeric text, which a numeric affinity does not read as a number, has the class
 `sqlite:non-numeric`, on column domains and on every such literal.
 

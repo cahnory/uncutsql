@@ -19,7 +19,8 @@ const integer = {
   minimum: "-9223372036854775808",
   precision: { digits: 64, radix: 2 },
 } as const;
-const real = { kind: "real", precision: { digits: 53, radix: 2 } } as const;
+const nonFinite = ["Infinity", "-Infinity"] as const;
+const real = { kind: "real", nonFinite, precision: { digits: 53, radix: 2 } } as const;
 const text = { kind: "text" } as const;
 const binary = { kind: "binary" } as const;
 const all = [integer, real, text, binary];
@@ -43,7 +44,7 @@ const types = {
     possibleValues: known(numeric),
   },
   numeric: {
-    declared: known({ kind: "real" }),
+    declared: known({ kind: "real", nonFinite }),
     enforcement: known("advisory"),
     possibleValues: known(numeric),
   },
@@ -74,6 +75,11 @@ const types = {
   },
   text: {
     declared: known(text),
+    enforcement: known("advisory"),
+    possibleValues: known([text, binary]),
+  },
+  varchar2: {
+    declared: known({ ...text, maxLength: 2 }),
     enforcement: known("advisory"),
     possibleValues: known([text, binary]),
   },
@@ -110,7 +116,7 @@ for (const [declaration, options, type, outcome] of [
   ["FLOATING POINT", "", "integer", "numeric"],
   ["BLOBTEXT", "", "text", "text"],
   ["REALCLOB", "", "text", "text"],
-  ["VARCHAR(2)", "", "text", "text"],
+  ["VARCHAR(2)", "", "varchar2", "text"],
   ["DOUBLEBLOB", "", "blob", "noCoercion"],
   ["BLOB REAL", "", "blob", "noCoercion"],
   ["BLOB", "", "blob", "noCoercion"],
@@ -125,7 +131,7 @@ for (const [declaration, options, type, outcome] of [
   ["CUSTOM(1 /* INT */)", "", "integer", "numeric"],
   ["TEXT /* INT */", "", "text", "text"],
   ['"CUSTOM" TEXT', "", "numeric", "numeric"],
-  ['"TEXT" /* INT */ (2)', "", "text", "text"],
+  ['"TEXT" /* INT */ (2)', "", "varchar2", "text"],
   ["[TEXT] INT", "", "text", "text"],
   ['"CUSTOM""TEXT" BLOB', "", "text", "text"],
   ["iNt", " STRICT", "strictInteger", "strictInteger"],
@@ -178,6 +184,34 @@ for (const declaration of ["", "CUSTOM", "VARCHAR(2)", '"INT"(2)', '"INT" TEXT',
     assert.throws(() => database.exec(sql), /(?:missing|unknown) datatype/);
   });
 }
+
+for (const [declaration, maxLength] of [
+  ["VARCHAR(10)", 10],
+  ["CHARACTER(20)", 20],
+  ["NVARCHAR(255)", 255],
+  ["VARCHAR ( +7 , 2 )", 7],
+  ["TEXT", undefined],
+  ["VARCHAR", undefined],
+  ["VARCHAR(0)", undefined],
+  ["VARCHAR(-1)", undefined],
+  ["VARCHAR(0x10)", undefined],
+  ["VARCHAR(1.5)", undefined],
+  ["VARCHAR(9007199254740993)", undefined],
+] as const) {
+  test(`declared text length of ${declaration}`, () => {
+    const [parsed, restored] = resolveSchemas(
+      `CREATE TABLE t (id INT PRIMARY KEY, value ${declaration})`,
+    );
+    const declared = maxLength === undefined ? text : { ...text, maxLength };
+    assert.deepEqual(parsed, { ...types.text, declared: known(declared) });
+    assert.deepEqual(restored, parsed);
+  });
+}
+
+test("NUMERIC dimensions grant a declared real no precision", () => {
+  const [parsed] = resolveSchemas("CREATE TABLE t (id INT PRIMARY KEY, value NUMERIC(10, 2))");
+  assert.deepEqual(parsed, types.numeric);
+});
 
 test("SQLite accepts both signed 64-bit endpoints and REAL infinities", () => {
   const sql = "CREATE TABLE t (id INT PRIMARY KEY, value INTEGER, approximate REAL) STRICT";

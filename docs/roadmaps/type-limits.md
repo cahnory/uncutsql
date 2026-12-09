@@ -23,14 +23,14 @@ Targets are PostgreSQL and SQLite. The experimental dialects get limits only as 
 
 ## Milestones
 
-| ID     | Owner                   | Depends on | Deliverable                                   | Relative effort | Status         |
-| ------ | ----------------------- | ---------- | --------------------------------------------- | --------------- | -------------- |
-| LIM-01 | Docs                    | —          | ADR 0052 accepted                             | Low             | ✅ Done        |
-| LIM-02 | Core / dialects         | LIM-01     | Non-finite domains and SQLite declared length | Medium          | 🟡 In progress |
-| LIM-03 | TypeScript / generators | LIM-02     | Contract version 3 and its consumers          | Medium          | ⬜ Pending     |
-| LIM-04 | TypeScript              | LIM-03     | Limits and non-finite numbers in the mapper   | Medium          | ⬜ Pending     |
-| LIM-05 | generator-zod / -effect | LIM-04     | Checks in the Zod and Effect schemas          | Medium          | ⬜ Pending     |
-| LIM-06 | All                     | LIM-05     | Demo, documentation and release               | Low–medium      | ⬜ Pending     |
+| ID     | Owner                   | Depends on | Deliverable                                   | Relative effort | Status     |
+| ------ | ----------------------- | ---------- | --------------------------------------------- | --------------- | ---------- |
+| LIM-01 | Docs                    | —          | ADR 0052 accepted                             | Low             | ✅ Done    |
+| LIM-02 | Core / dialects         | LIM-01     | Non-finite domains and SQLite declared length | Medium          | ✅ Done    |
+| LIM-03 | TypeScript / generators | LIM-02     | Contract version 3 and its consumers          | Medium          | ⬜ Pending |
+| LIM-04 | TypeScript              | LIM-03     | Limits and non-finite numbers in the mapper   | Medium          | ⬜ Pending |
+| LIM-05 | generator-zod / -effect | LIM-04     | Checks in the Zod and Effect schemas          | Medium          | ⬜ Pending |
+| LIM-06 | All                     | LIM-05     | Demo, documentation and release               | Low–medium      | ⬜ Pending |
 
 ```mermaid
 flowchart TD
@@ -41,8 +41,7 @@ flowchart TD
     L5 --> L6[LIM-06 Demo, docs, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class L1 done
-    class L2 active
+    class L1,L2 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -66,11 +65,11 @@ Decision 6 corrected: the option is documented in docs/codegen.md and the mapper
 
 ### LIM-02 — Non-finite domains and SQLite declared length
 
-- [x] `SemanticValueDomain`: `nonFinite` on `integer`, `decimal` and `real` domains ([ADR 0052 Decision 4](../adr/0052-type-limits.md#decision-4--non-finite-numbers-come-from-the-domain)), and the mapper's domain decoder (`libs/typescript/src/mapper.ts`). Core and decoder part done (LIM-02-1); no dialect emits it yet.
+- [x] `SemanticValueDomain`: `nonFinite` on `integer`, `decimal` and `real` domains ([ADR 0052 Decision 4](../adr/0052-type-limits.md#decision-4--non-finite-numbers-come-from-the-domain)), and the mapper's domain decoder (`libs/typescript/src/mapper.ts`). Core and decoder part done (LIM-02-1).
 - [x] PostgreSQL: all three for `real`, `double precision` and bare `numeric`; `NaN` for `numeric(p, s)`. Done (LIM-02-2); literals carry none ([notes](../../libs/postgresql/DEVELOPMENT.md#data-flow-lowering-adr-0048)).
-- [ ] SQLite: `Infinity` and `-Infinity` for the `REAL` and `NUMERIC` affinity domains, none for `INTEGER`, never `NaN`.
+- [x] SQLite: `Infinity` and `-Infinity` for the `REAL` and `NUMERIC` affinity domains, none for `INTEGER`, never `NaN`. Done (LIM-02-3, [notes](../../libs/sqlite/DEVELOPMENT.md#values-and-domains)).
 - [x] Core: containment in `libs/core/src/value-domain.ts` requires a subset of `nonFinite`, and `describe` names the non-finite values in fit reasons.
-- [ ] SQLite: `maxLength` on the `declared` text domain of a text-affinity declaration with a positive first modifier, never on `possibleValues`; `typeDomain` drops it ([Decision 5](../adr/0052-type-limits.md#decision-5--sqlite-records-the-declared-text-length)).
+- [x] SQLite: `maxLength` on the `declared` text domain of a text-affinity declaration with a positive first modifier, never on `possibleValues`; `typeDomain` drops it ([Decision 5](../adr/0052-type-limits.md#decision-5--sqlite-records-the-declared-text-length)). Done (LIM-02-3).
 
 **Acceptance:** `pnpm verify` passes. Dialect tests cover each type of the ADR's non-finite table and `VARCHAR(10)`, `CHARACTER(20)`, `NVARCHAR(255)`, `TEXT`, `VARCHAR` without a length and `NUMERIC(10, 2)` (unchanged). Core tests: `double precision` into `numeric(12, 2)` may not fit because of `Infinity`; `real` into `double precision` fits. A data-flow test shows `CAST(x AS VARCHAR(10))` has no length. Existing data-migration tests pass unchanged unless the ADR explains the new outcome.
 
