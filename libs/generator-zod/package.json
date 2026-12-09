@@ -1,0 +1,52 @@
+{
+  "name": "@uncutsql/generator-zod",
+  "version": "0.0.0",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cahnory/uncutsql.git",
+    "directory": "libs/generator-zod"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.cts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.cts",
+        "import": "./dist/index.js",
+        "require": "./dist/index.cjs"
+      },
+      "./package.json": "./package.json"
+    },
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsdown",
+    "check": "pnpm check:types",
+    "verify": "pnpm check && pnpm test",
+    "test": "node --test --test-reporter=../../scripts/test-reporter.ts tests/*.test.ts",
+    "check:types": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@uncutsql/core": "workspace:*",
+    "@uncutsql/typescript": "workspace:*",
+    "effect": "4.1.4",
+    "typescript": "~5.9.3"
+  },
+  "devDependencies": {
+    "tsdown": "^0.23.2",
+    "zod": "4.6.7"
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  }
+}

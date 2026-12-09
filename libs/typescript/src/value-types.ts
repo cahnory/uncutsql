@@ -3,6 +3,7 @@ import ts from "typescript";
 import { CodegenError } from "@uncutsql/core";
 import { compareCodePoints } from "@uncutsql/core/utils";
 
+import { literalExpression } from "./expressions.ts";
 import type {
   TypeScriptImportReference,
   TypeScriptNamedType,
@@ -105,31 +106,14 @@ const collectImports = (
   }
 };
 
-const negative = (operand: ts.NumericLiteral | ts.BigIntLiteral) =>
-  factory.createPrefixUnaryExpression(ts.SyntaxKind.MinusToken, operand);
-
 const renderLiteral = (value: bigint | boolean | number | string): ts.LiteralTypeNode => {
-  switch (typeof value) {
-    case "bigint": {
-      const literal = factory.createBigIntLiteral(`${value < 0n ? -value : value}n`);
-      return factory.createLiteralTypeNode(value < 0n ? negative(literal) : literal);
-    }
-    case "boolean":
-      return factory.createLiteralTypeNode(value ? factory.createTrue() : factory.createFalse());
-    case "number": {
-      if (!Number.isFinite(value)) {
-        throw new CodegenError({
-          code: "invalid-typescript-literal",
-          message: "A TypeScript numeric literal must be finite.",
-        });
-      }
-      const literal = factory.createNumericLiteral(Math.abs(value));
-      const signed = value < 0 || Object.is(value, -0);
-      return factory.createLiteralTypeNode(signed ? negative(literal) : literal);
-    }
-    case "string":
-      return factory.createLiteralTypeNode(factory.createStringLiteral(value));
+  if (typeof value === "number" && !Number.isFinite(value)) {
+    throw new CodegenError({
+      code: "invalid-typescript-literal",
+      message: "A TypeScript numeric literal must be finite.",
+    });
   }
+  return factory.createLiteralTypeNode(literalExpression(value) as ts.LiteralTypeNode["literal"]);
 };
 
 const keywords = {

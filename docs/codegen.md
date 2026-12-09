@@ -1,6 +1,6 @@
-# Generate Kysely types and Effect SQL models
+# Generate Kysely types, Effect SQL models and Zod schemas
 
-The CLI reads your desired SQL schema. The Kysely generator writes a type-only module exporting `DB`. The Effect SQL generator writes runtime model classes. Generation runs offline and needs no database connection, SQLite driver, migration directory or lock.
+The CLI reads your desired SQL schema. The Kysely generator writes a type-only module exporting `DB`. The Effect SQL generator writes runtime model classes. The Zod generator writes runtime schemas that parse rows and writes. Generation runs offline and needs no database connection, SQLite driver, migration directory or lock.
 
 ## Kysely quick start
 
@@ -89,6 +89,62 @@ export const addAccount = (email: string) =>
 ```
 
 Provide your SQL client layer when running the Effect. The [SQLite example](../apps/demo/examples/codegen/effect-sql.ts) exercises all four repository operations.
+
+## Zod quick start
+
+Use the same dialect, schema and mapper. Add the following entry under `generators` in the configuration above.
+
+```json
+"zod": {
+  "plugin": "@uncutsql/generator-zod",
+  "mapper": "app",
+  "output": "./generated"
+}
+```
+
+Install `@uncutsql/generator-zod` as a development dependency, and `zod` and `@uncutsql/typescript` in the application. The generated module imports `zod` at runtime and `Brand` from `@uncutsql/typescript` as a type only. This implementation is tested with Zod 4.6.7. Run `uncutsql codegen zod` to write `generated/schemas.ts`. Each mapped table exports one constant with `select`, `insert` and `update` schemas, and a row type of the same name.
+
+```ts
+export const AccountsId = canonicalBrand(z.number(), '["column",null,"main",null,"accounts","id"]');
+export type AccountsId = z.output<typeof AccountsId>;
+
+export const Accounts = {
+  select: z.object({
+    ["created_at"]: z.string(),
+    ["email"]: z.string(),
+    ["id"]: AccountsId,
+  }),
+  insert: z.strictObject({
+    ["created_at"]: z.exactOptional(z.string()),
+    ["email"]: z.string(),
+    ["id"]: z.exactOptional(AccountsId),
+  }),
+  update: z.strictObject({
+    ["created_at"]: z.exactOptional(z.string()),
+    ["email"]: z.exactOptional(z.string()),
+    ["id"]: z.exactOptional(AccountsId),
+  }),
+} as const;
+export type Accounts = z.output<typeof Accounts.select>;
+
+export const tables = { ["accounts"]: Accounts } as const;
+```
+
+Parse untrusted input with the insert schema, then pass the result to Kysely. Parsing refuses unknown keys and explicit `undefined`, so the value is exactly what the database receives.
+
+```ts
+import type { Kysely } from "kysely";
+
+import type { DB } from "./generated/database.js";
+import { Accounts } from "./generated/schemas.js";
+
+export function addAccountFromInput(db: Kysely<DB>, input: unknown) {
+  const values = Accounts.insert.parse(input);
+  return db.insertInto("accounts").values(values).returning("id").executeTakeFirstOrThrow();
+}
+```
+
+The [Zod example](../apps/demo/examples/codegen/zod-input.ts) runs this flow against SQLite and checks the refusals. The [package guide](../libs/generator-zod/README.md) lists every operation, refusal and limitation.
 
 ## Profiles and schema inputs
 

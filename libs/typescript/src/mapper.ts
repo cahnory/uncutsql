@@ -5,6 +5,7 @@ import { CodegenError, relationIdentitySchema } from "@uncutsql/core";
 import type { MapperPlugin, SemanticDatabaseSchema, SemanticValueDomain } from "@uncutsql/core";
 
 import { applyTypeScriptBrands } from "./brand-mapping.ts";
+import { printNode } from "./print.ts";
 import { decodeTypeScriptMapperOptions, resolveTypeScriptProfile } from "./profile.ts";
 import type { TypeScriptMapperOptions } from "./profile.ts";
 import { typeScriptApplicationContract } from "./schema.ts";
@@ -138,10 +139,6 @@ const semanticSchema = Schema.Struct({
 const decodeInput = Schema.decodeUnknownEffect(semanticSchema);
 
 const { factory } = ts;
-const printer = ts.createPrinter({ newLine: ts.NewLineKind.LineFeed });
-const sourceFile = ts.createSourceFile("hover.ts", "", ts.ScriptTarget.Latest);
-const print = (node: ts.Node) => printer.printNode(ts.EmitHint.Unspecified, node, sourceFile);
-
 /**
  * A brand identity as a reader names it: `public.accounts.id` for a column brand, the key for an
  * explicit one, after `<namespace>:` when there is one. Hovers show it instead of the encoded
@@ -247,8 +244,8 @@ const renderDescriptionValues = (
           ({ moduleSpecifier }) =>
             !ts.isStringLiteral(moduleSpecifier) || moduleSpecifier.text !== "@uncutsql/typescript",
         )
-        .map(print),
-      ...rendered.namedTypes.map((declaration) => print(hoverDeclaration(declaration))),
+        .map(printNode),
+      ...rendered.namedTypes.map((declaration) => printNode(hoverDeclaration(declaration))),
     ],
     values: rendered.values,
   };
@@ -274,9 +271,9 @@ const describeColumn = (
     language: "typescript",
     ...(notes === undefined ? {} : { notes }),
     types: [
-      { label: "select", text: print(selectType!) },
-      { label: "insert", text: print(insertType) },
-      { label: "update", text: print(update.allowed ? writes.at(-1)! : never) },
+      { label: "select", text: printNode(selectType!) },
+      { label: "insert", text: printNode(insertType) },
+      { label: "update", text: printNode(update.allowed ? writes.at(-1)! : never) },
     ],
   };
 };
@@ -346,7 +343,7 @@ export const mapper: MapperPlugin<
     return {
       definitions: rendered.definitions,
       language: "typescript",
-      types: [{ label: "row", text: print(ts.setEmitFlags(row, ts.EmitFlags.SingleLine)) }],
+      types: [{ label: "row", text: printNode(ts.setEmitFlags(row, ts.EmitFlags.SingleLine)) }],
     };
   },
   descriptor: { name: "typescript", output: typeScriptApplicationContract },

@@ -209,6 +209,16 @@ and a generated module write the same type. Its helpers (`allocateAlias`,
 `quote`, `typeImport`, `union`) are exported for generators that print the same
 modules; they order names with `compareCodePoints` from `@uncutsql/core/utils`. The renderer uses the `typescript` runtime dependency.
 
+`printNode` prints one compiler node with the compiler's quoting rules. `printModule` prints a generated module: the generated-file header, then statement groups separated by a blank line, empty groups skipped, one trailing newline. `diagnosticError` builds the `CodegenError` a generator throws for one error diagnostic.
+
+`walkMappedModule` is the walk that generators of runtime modules share (Effect today, Zod next). Options: `prefix` (diagnostic code prefix), `schema`, `reserved` (names that seed the alias set), `renderValue(value, subjects, render)` (the generator's value switch; `render` recurses with the same subjects and the walk resolves `named` values itself, so the switch never sees one), `declareNamed(alias, rendered)` (statements for a named type) and `renderTable({ alias, columns, table }, render)` (statements for a mapped table; `columns` are sorted). It returns `declarations` (ordered statement groups) and `tables` (sorted mapped tables with their aliases).
+
+- Named types sort by id with `compareCodePoints` and get `allocateAlias` names, then mapped tables sort by `propertyName`; each table's columns sort by `propertyName` and the table gets its alias after the named types.
+- A named type is rendered once, with the subjects of its first use, and its group comes before the group of the table that first uses it. Unused named types follow all tables in id order, with no subjects.
+- Errors are `diagnosticError`s coded `${prefix}-duplicate-type`, `-missing-type`, `-cyclic-type` (subjects: the use site, none for duplicates), `-duplicate-table` (the relation) and `-duplicate-column` (the column).
+
+The expression builders are `literalExpression` (negative numbers, `-0` and negative bigints as a prefix minus; no finiteness check, which `renderValueTypes` and the generators do themselves), `computedEntry` (a computed string-literal key that defines an own property even for `__proto__`), `objectLiteral` (multiline when non-empty), `constStatement` and `namedImport`. `renderValueTypes` reuses `literalExpression` for the sign logic.
+
 `mapper.describe` looks up semantic identities in the mapped schema and renders
 column select, insert and update types or a table's select row type. It includes
 the type-only imports and named declarations those types use. An omittable

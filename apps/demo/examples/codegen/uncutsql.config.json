@@ -22,6 +22,11 @@
       "mapper": "plain",
       "output": "./generated",
       "options": { "fileName": "plain.ts" }
+    },
+    "zod": {
+      "plugin": "@uncutsql/generator-zod",
+      "mapper": "application",
+      "output": "./generated"
     }
   }
 }

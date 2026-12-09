@@ -5,8 +5,7 @@ import ts from "typescript";
 
 import { addJsDocComment } from "@uncutsql/typescript";
 
-const printer = ts.createPrinter({ newLine: ts.NewLineKind.LineFeed });
-const file = ts.createSourceFile("module.ts", "", ts.ScriptTarget.Latest, false, ts.ScriptKind.TS);
+import { printNode } from "../src/print.ts";
 
 /** Print an interface whose one property carries the comment. */
 const print = (comment: string | undefined) => {
@@ -20,7 +19,7 @@ const print = (comment: string | undefined) => {
   const node = factory.createInterfaceDeclaration(undefined, "T", undefined, undefined, [
     addJsDocComment(property, comment),
   ]);
-  return printer.printNode(ts.EmitHint.Unspecified, node, file);
+  return printNode(node);
 };
 const wrapped = (...lines: string[]) =>
   ["interface T {", ...lines.map((line) => `    ${line}`), "    id: string;", "}"].join("\n");

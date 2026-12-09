@@ -63,6 +63,7 @@ test("codegen demo generates offline and runs Kysely queries and an Effect SQL r
       "ES2023",
       "queries.ts",
       "effect-sql.ts",
+      "zod-input.ts",
     ],
     { cwd, encoding: "utf8" },
   );
@@ -82,6 +83,8 @@ test("codegen demo generates offline and runs Kysely queries and an Effect SQL r
   assert.equal(exercise.status, 0, exercise.stderr);
   const effectSql = spawnSync(process.execPath, ["effect-sql.ts"], { cwd, encoding: "utf8" });
   assert.equal(effectSql.status, 0, effectSql.stderr);
+  const zodInput = spawnSync(process.execPath, ["zod-input.ts"], { cwd, encoding: "utf8" });
+  assert.equal(zodInput.status, 0, zodInput.stderr);
 });
 
 test("a second dialect with equivalent key facts produces identical application and Kysely types", () => {
