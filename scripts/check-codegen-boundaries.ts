@@ -81,9 +81,14 @@ for (const [owner, allowed] of Object.entries(boundaries)) {
         "addJsDocComment",
         "allocateAlias",
         "compare",
+        "computedEntry",
+        "constStatement",
         "decodeTypeScriptApplicationSchema",
         "diagnosticError",
+        "literalExpression",
         "makeTypeScriptFileGenerator",
+        "namedImport",
+        "objectLiteral",
         "printModule",
         "printNode",
         "quote",
@@ -91,6 +96,7 @@ for (const [owner, allowed] of Object.entries(boundaries)) {
         "typeImport",
         "typeScriptApplicationContract",
         "union",
+        "walkMappedModule",
       ]);
       for (const statement of tree.statements) {
         if (

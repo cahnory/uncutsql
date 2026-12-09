@@ -3,6 +3,15 @@ export { decodeTypeScriptApplicationSchema } from "./decode-schema.ts";
 export { createTypeScriptBrandIdentity } from "./brand.ts";
 export type { Brand, TypeScriptBrandSource } from "./brand.ts";
 export { diagnosticError } from "./diagnostics.ts";
+export {
+  computedEntry,
+  constStatement,
+  literalExpression,
+  namedImport,
+  objectLiteral,
+} from "./expressions.ts";
+export { walkMappedModule } from "./module-walk.ts";
+export type { MappedModuleWalk, MappedModuleWalkOptions } from "./module-walk.ts";
 export { addJsDocComment } from "./jsdoc.ts";
 export { printModule, printNode } from "./print.ts";
 export { mapper } from "./mapper.ts";

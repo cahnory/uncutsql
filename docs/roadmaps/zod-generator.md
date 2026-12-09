@@ -21,13 +21,13 @@ The generator is dialect-neutral: it serves SQLite and PostgreSQL through the ma
 
 ## Milestones
 
-| ID     | Owner                   | Depends on | Deliverable                        | Relative effort | Status         |
-| ------ | ----------------------- | ---------- | ---------------------------------- | --------------- | -------------- |
-| ZOD-01 | Docs                    | —          | ADR 0051 accepted                  | Low             | ✅ Done        |
-| ZOD-02 | TypeScript / generators | ZOD-01     | Shared rendering helpers           | Medium          | 🟡 In progress |
-| ZOD-03 | generator-zod           | ZOD-02     | Package and value schemas          | Medium          | ⬜ To do       |
-| ZOD-04 | generator-zod           | ZOD-03     | Table schemas, brands and refusals | Medium          | ⬜ To do       |
-| ZOD-05 | All                     | ZOD-04     | Demo, documentation and release    | Low–medium      | ⬜ To do       |
+| ID     | Owner                   | Depends on | Deliverable                        | Relative effort | Status   |
+| ------ | ----------------------- | ---------- | ---------------------------------- | --------------- | -------- |
+| ZOD-01 | Docs                    | —          | ADR 0051 accepted                  | Low             | ✅ Done  |
+| ZOD-02 | TypeScript / generators | ZOD-01     | Shared rendering helpers           | Medium          | ✅ Done  |
+| ZOD-03 | generator-zod           | ZOD-02     | Package and value schemas          | Medium          | ⬜ To do |
+| ZOD-04 | generator-zod           | ZOD-03     | Table schemas, brands and refusals | Medium          | ⬜ To do |
+| ZOD-05 | All                     | ZOD-04     | Demo, documentation and release    | Low–medium      | ⬜ To do |
 
 ```mermaid
 flowchart TD
@@ -37,8 +37,7 @@ flowchart TD
     Z4 --> Z5[ZOD-05 Demo, docs, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class Z1 done
-    class Z2 active
+    class Z1,Z2 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -63,9 +62,11 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] Move `printModule` into `@uncutsql/typescript` and use it from `generator-effect` and `generator-kysely`; delete both `print.ts` copies (keep Kysely's `printNode` use working).
       **Status:** Item 1 done: `printModule`, `printNode` and `diagnosticError` live in `@uncutsql/typescript`; both `print.ts` copies are gone.
 
-- [ ] Extract the Effect generator's named-type walk (sorted, emitted before first use, missing, cyclic and duplicate reported) and its table and column ordering with duplicate-property checks into an exported `@uncutsql/typescript` helper parameterized by diagnostic prefix and value renderer ([ADR 0051 Decision 7](../adr/0051-zod-generator.md#decision-7--shared-rendering-with-the-effect-generator)).
-- [ ] The Effect generator uses that helper and `allocateAlias` / `quote` from `@uncutsql/typescript`; its private copies go.
-- [ ] Document the helpers in `libs/typescript/DEVELOPMENT.md`.
+- [x] Extract the Effect generator's named-type walk (sorted, emitted before first use, missing, cyclic and duplicate reported) and its table and column ordering with duplicate-property checks into an exported `@uncutsql/typescript` helper parameterized by diagnostic prefix and value renderer ([ADR 0051 Decision 7](../adr/0051-zod-generator.md#decision-7--shared-rendering-with-the-effect-generator)).
+- [x] The Effect generator uses that helper and `allocateAlias` / `quote` from `@uncutsql/typescript`; its private copies go.
+- [x] Document the helpers in `libs/typescript/DEVELOPMENT.md`.
+
+**Status:** Done on 2026-12-09: `walkMappedModule` and the expression builders live in `@uncutsql/typescript`; the extra builders (`literalExpression`, `computedEntry`, `objectLiteral`, `constStatement`, `namedImport`) are recorded in Decision 7.
 
 **Acceptance:** `pnpm verify` passes. The Effect and Kysely generator tests pass unchanged, and the demo's `codegen --check` reports every generated file current (byte-identical output). `@uncutsql/typescript` tests cover the helper's ordering and each error code with a synthetic prefix.
 
