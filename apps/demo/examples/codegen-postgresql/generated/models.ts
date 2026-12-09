@@ -8,7 +8,7 @@ const canonicalBrand = <S extends Schema.Constraint, const Id extends string>(ba
 
 const sqlField = <S extends Schema.Top, I extends Schema.Top, U extends Schema.Top>(select: S, insert: I, update: U) => Model.Field({ select, insert, update, json: select, jsonCreate: insert, jsonUpdate: update });
 
-export const AccountsId = canonicalBrand(Schema.Number, "[\"column\",null,null,\"public\",\"accounts\",\"id\"]");
+export const AccountsId = canonicalBrand(Schema.Finite, "[\"column\",null,null,\"public\",\"accounts\",\"id\"]");
 export type AccountsId = typeof AccountsId.Type;
 
 /** Customer accounts. */
@@ -16,7 +16,7 @@ export class Accounts extends Model.Class<Accounts>("accounts")({
     ["active"]: sqlField(Schema.Boolean, Schema.optionalKey(Schema.Boolean), Schema.optionalKey(Schema.Boolean)),
     ["created_at"]: sqlField(Schema.Date, Schema.optionalKey(Schema.Date), Schema.optionalKey(Schema.Date)),
     ["display_name"]: sqlField(Schema.Union([Schema.String, Schema.Null]), Schema.optionalKey(Schema.Never), Schema.optionalKey(Schema.Never)),
-    ["email"]: sqlField(Schema.String, Schema.String, Schema.optionalKey(Schema.String)),
+    ["email"]: sqlField(Schema.String, Schema.String.check(Schema.isMaxCodePoints(320)), Schema.optionalKey(Schema.String.check(Schema.isMaxCodePoints(320)))),
     ["id"]: sqlField(AccountsId, Schema.optionalKey(Schema.Never), Schema.optionalKey(Schema.Never)),
     /** Billing plan: 'free' until upgraded. */
     ["plan"]: sqlField(Schema.Union([Schema.Literal("free"), Schema.Literal("pro")]), Schema.optionalKey(Schema.Union([Schema.Literal("free"), Schema.Literal("pro")])), Schema.optionalKey(Schema.Union([Schema.Literal("free"), Schema.Literal("pro")]))),
@@ -24,25 +24,25 @@ export class Accounts extends Model.Class<Accounts>("accounts")({
 }) {
 }
 
-export const OrdersId = canonicalBrand(Schema.Number, "[\"column\",null,null,\"public\",\"orders\",\"id\"]");
+export const OrdersId = canonicalBrand(Schema.Finite, "[\"column\",null,null,\"public\",\"orders\",\"id\"]");
 export type OrdersId = typeof OrdersId.Type;
 
 export class Orders extends Model.Class<Orders>("orders")({
-    ["customer_id"]: sqlField(AccountsId, AccountsId, Schema.optionalKey(AccountsId)),
-    ["id"]: sqlField(OrdersId, Schema.optionalKey(OrdersId), Schema.optionalKey(OrdersId)),
+    ["customer_id"]: sqlField(AccountsId, AccountsId.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(-2147483648), Schema.isLessThanOrEqualTo(2147483647)), Schema.optionalKey(AccountsId.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(-2147483648), Schema.isLessThanOrEqualTo(2147483647)))),
+    ["id"]: sqlField(OrdersId, Schema.optionalKey(OrdersId.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(-2147483648), Schema.isLessThanOrEqualTo(2147483647))), Schema.optionalKey(OrdersId.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(-2147483648), Schema.isLessThanOrEqualTo(2147483647)))),
     ["note"]: sqlField(Schema.Union([Schema.String, Schema.Null]), Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])), Schema.optionalKey(Schema.Union([Schema.String, Schema.Null]))),
     ["placed_on"]: sqlField(Schema.Date, Schema.optionalKey(Schema.Date), Schema.optionalKey(Schema.Date)),
-    ["reviewer_id"]: sqlField(Schema.Union([AccountsId, Schema.Null]), Schema.optionalKey(Schema.Union([AccountsId, Schema.Null])), Schema.optionalKey(Schema.Union([AccountsId, Schema.Null]))),
-    ["total"]: sqlField(Schema.String, Schema.String, Schema.optionalKey(Schema.String))
+    ["reviewer_id"]: sqlField(Schema.Union([AccountsId, Schema.Null]), Schema.optionalKey(Schema.Union([AccountsId.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(-2147483648), Schema.isLessThanOrEqualTo(2147483647)), Schema.Null])), Schema.optionalKey(Schema.Union([AccountsId.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(-2147483648), Schema.isLessThanOrEqualTo(2147483647)), Schema.Null]))),
+    ["total"]: sqlField(Schema.String, Schema.String.check(Schema.isPattern(/^(?=[+-]?\.?\d)[+-]?0*\d{0,10}(?:\.\d{0,2})?$/)), Schema.optionalKey(Schema.String.check(Schema.isPattern(/^(?=[+-]?\.?\d)[+-]?0*\d{0,10}(?:\.\d{0,2})?$/))))
 }) {
 }
 
-export const TicketsId = canonicalBrand(Schema.Number, "[\"column\",null,null,\"public\",\"tickets\",\"id\"]");
+export const TicketsId = canonicalBrand(Schema.Finite, "[\"column\",null,null,\"public\",\"tickets\",\"id\"]");
 export type TicketsId = typeof TicketsId.Type;
 
 export class Tickets extends Model.Class<Tickets>("tickets")({
-    ["id"]: sqlField(TicketsId, Schema.optionalKey(TicketsId), Schema.optionalKey(TicketsId)),
-    ["reference"]: sqlField(Schema.Number, Schema.optionalKey(Schema.Number), Schema.optionalKey(Schema.Number)),
+    ["id"]: sqlField(TicketsId, Schema.optionalKey(TicketsId.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(-2147483648), Schema.isLessThanOrEqualTo(2147483647))), Schema.optionalKey(TicketsId.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(-2147483648), Schema.isLessThanOrEqualTo(2147483647)))),
+    ["reference"]: sqlField(Schema.Finite, Schema.optionalKey(Schema.Finite.check(Schema.isInt())), Schema.optionalKey(Schema.Finite.check(Schema.isInt()))),
     ["subject"]: sqlField(Schema.String, Schema.String, Schema.optionalKey(Schema.String)),
     ["updated_at"]: sqlField(Schema.Date, Schema.optionalKey(Schema.Date), Schema.optionalKey(Schema.Date))
 }) {

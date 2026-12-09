@@ -102,10 +102,13 @@ test("PostgreSQL codegen demo generates offline, matches checked-in outputs and 
   // ADR 0027 Decision 7: omittable because of its default, not because of the trigger.
   assert.match(database, /"updated_at": Generated<Date>/);
   const models = readFileSync(join(cwd, "generated/models.ts"), "utf8");
-  assert.match(models, /\["id"\]: sqlField\(TicketsId, Schema\.optionalKey\(TicketsId\)/);
   assert.match(
     models,
-    /\["reference"\]: sqlField\(Schema\.Number, Schema\.optionalKey\(Schema\.Number\)/,
+    /\["id"\]: sqlField\(TicketsId, Schema\.optionalKey\(TicketsId\.check\(Schema\.isInt\(\), /,
+  );
+  assert.match(
+    models,
+    /\["reference"\]: sqlField\(Schema\.Finite, Schema\.optionalKey\(Schema\.Finite\.check\(Schema\.isInt\(\)\)\)/,
   );
   assert.doesNotMatch(database, /order_totals/i);
   assert.equal(run("--check").status, 0);

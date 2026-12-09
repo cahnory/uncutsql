@@ -24,6 +24,9 @@ CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL);
 `;
 
 const check = `
+import { Schema } from "effect";
+
+import { Orders as EffectOrders } from "./models.ts";
 import type { AccountsId as EffectAccountsId } from "./models.ts";
 import type { AccountsId as KyselyAccountsId, NotesId } from "./database.ts";
 import { Accounts, Orders } from "./schemas.ts";
@@ -37,6 +40,9 @@ export const effect: EffectAccountsId = account.id;
 export const effectCustomer: EffectAccountsId = order.customer_id;
 // A written key is checked and keeps its brand.
 export const written: KyselyAccountsId = Orders.insert.parse({ customer_id: 1 }).customer_id;
+export const effectWritten: KyselyAccountsId = Schema.decodeUnknownSync(EffectOrders.insert)({
+  customer_id: 1,
+}).customer_id;
 
 // @ts-expect-error A key of another identity is rejected.
 export const otherId: NotesId = account.id;
@@ -71,6 +77,7 @@ test("a Zod-parsed key is assignable to the Kysely and Effect IDs of the same pr
   for (const { content, path } of generated.flatMap(({ artifacts }) => artifacts)) {
     writeFileSync(join(cwd, path), content);
   }
+  assert.match(generated[1]!.artifacts[0]!.content, /AccountsId\.check\(Schema\.isInt\(\)\)/);
   assert.match(
     generated[2]!.artifacts[0]!.content,
     /\["customer_id"\]: AccountsId\.check\(z\.int\(\)\)/,

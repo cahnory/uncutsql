@@ -84,9 +84,9 @@ test("the mapper and both generators render list, struct and map columns", () =>
   const effectContent = effect.artifacts.map(({ content }) => content).join("\n");
   for (const expected of [
     '["tags"]: sqlField(Schema.Union([Schema.Array(Schema.String), Schema.Null])',
-    '["home point"]: Schema.Union([Schema.Array(Schema.Union([Schema.Number, Schema.Null])), Schema.Null])',
+    '["home point"]: Schema.Union([Schema.Array(Schema.Union([Schema.Finite, Schema.Null])), Schema.Null])',
     '["scores"]: sqlField(Schema.Union([Schema.Array(Schema.Struct({',
-    '["value"]: Schema.Union([Schema.Array(Schema.Number), Schema.Null])',
+    '["value"]: Schema.Union([Schema.Array(Schema.Finite), Schema.Null])',
   ]) {
     assert.ok(effectContent.includes(expected), `${expected}\n${effectContent}`);
   }

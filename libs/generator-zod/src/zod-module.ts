@@ -5,6 +5,7 @@ import type { CodegenDiagnostic, CodegenError } from "@uncutsql/core";
 import { compareCodePoints } from "@uncutsql/core/utils";
 import {
   addJsDocComment,
+  basePrimitive,
   computedEntry,
   constStatement,
   decimalPattern,
@@ -104,25 +105,6 @@ const nonFiniteSchemas: Record<TypeScriptNonFinite, () => ts.Expression> = {
     z("literal", [factory.createPrefixUnaryExpression(ts.SyntaxKind.MinusToken, id("Infinity"))]),
   Infinity: () => z("literal", [id("Infinity")]),
   NaN: () => z("nan"),
-};
-
-/** The primitive a limited value stands on, through a brand or a named brand. */
-const basePrimitive = (
-  value: TypeScriptValueType,
-  named: ReadonlyMap<string, TypeScriptValueType>,
-): string | undefined => {
-  switch (value.kind) {
-    case "primitive":
-      return value.name;
-    case "brand":
-      return basePrimitive(value.base, named);
-    case "named": {
-      const target = named.get(value.id);
-      return target && basePrimitive(target, named);
-    }
-    default:
-      return undefined;
-  }
 };
 
 /** One check per limit, in the order of ADR 0052 Decision 7. */

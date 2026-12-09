@@ -4,9 +4,13 @@ import ts from "typescript";
 import type { CodegenDiagnostic, CodegenError } from "@uncutsql/core";
 import {
   addJsDocComment,
+  basePrimitive,
   computedEntry,
   constStatement,
+  decimalPattern,
   diagnosticError,
+  fitsDecimalCall,
+  fitsDecimalDeclaration,
   literalExpression,
   namedImport,
   objectLiteral,
@@ -14,7 +18,12 @@ import {
   quote,
   walkMappedModule,
 } from "@uncutsql/typescript";
-import type { TypeScriptApplicationSchema, TypeScriptColumn } from "@uncutsql/typescript";
+import type {
+  TypeScriptApplicationSchema,
+  TypeScriptColumn,
+  TypeScriptLimits,
+  TypeScriptNonFinite,
+} from "@uncutsql/typescript";
 
 const { factory } = ts;
 
@@ -114,6 +123,70 @@ const primitives = {
   string: "String",
 } as const;
 
+const check = (schema: ts.Expression, checks: readonly ts.Expression[]) =>
+  call(factory.createPropertyAccessExpression(schema, "check"), checks);
+
+const isValue = (value: ts.Expression) => factory.createStrictEquality(id("v"), value);
+const nonFiniteTests: Record<TypeScriptNonFinite, () => ts.Expression> = {
+  "-Infinity": () =>
+    isValue(factory.createPrefixUnaryExpression(ts.SyntaxKind.MinusToken, id("Infinity"))),
+  Infinity: () => isValue(id("Infinity")),
+  NaN: () => call(member("Number", "isNaN"), [id("v")]),
+};
+
+/** `Schema.Finite`, `Schema.Number`, or a filter admitting only the listed non-finite values. */
+const numberSchema = (nonFinite: readonly TypeScriptNonFinite[] = []) => {
+  if (nonFinite.length === 0) {
+    return member("Schema", "Finite");
+  }
+  if (nonFinite.length === Object.keys(nonFiniteTests).length) {
+    return member("Schema", "Number");
+  }
+  const body = nonFinite.reduce<ts.Expression>(
+    (left, name) => factory.createLogicalOr(left, nonFiniteTests[name]()),
+    call(member("Number", "isFinite"), [id("v")]),
+  );
+  const predicate = factory.createArrowFunction(
+    undefined,
+    undefined,
+    [factory.createParameterDeclaration(undefined, undefined, "v")],
+    undefined,
+    factory.createToken(ts.SyntaxKind.EqualsGreaterThanToken),
+    body,
+  );
+  return check(member("Schema", "Number"), [call(member("Schema", "makeFilter"), [predicate])]);
+};
+
+/** One check per limit, in the order of ADR 0052 Decision 7. */
+const limitChecks = (limits: TypeScriptLimits, base: string | undefined): ts.Expression[] => {
+  const { decimal, integer, maximum, maxLength, minimum } = limits;
+  const schemaCall = (name: string, args: readonly ts.Expression[] = []) =>
+    call(member("Schema", name), args);
+  const bound = (name: string, value: string) =>
+    base === "bigint"
+      ? schemaCall(`${name}BigInt`, [literalExpression(BigInt(value))])
+      : schemaCall(name, [literalExpression(Number(value))]);
+  return [
+    ...(integer ? [schemaCall("isInt")] : []),
+    ...(minimum === undefined ? [] : [bound("isGreaterThanOrEqualTo", minimum)]),
+    ...(maximum === undefined ? [] : [bound("isLessThanOrEqualTo", maximum)]),
+    ...(maxLength === undefined
+      ? []
+      : [schemaCall("isMaxCodePoints", [literalExpression(maxLength)])]),
+    ...(decimal === undefined
+      ? []
+      : [
+          base === "string"
+            ? schemaCall("isPattern", [
+                factory.createRegularExpressionLiteral(
+                  String(decimalPattern(decimal.digits, decimal.scale)),
+                ),
+              ])
+            : schemaCall("makeFilter", [fitsDecimalCall(decimal.digits, decimal.scale)]),
+        ]),
+  ];
+};
+
 type Rendered = Result.Result<ts.Expression, CodegenError>;
 
 export const renderEffectModule = (
@@ -121,6 +194,8 @@ export const renderEffectModule = (
 ): Result.Result<string, CodegenError> =>
   Result.gen(function* () {
     let usesBrand = false;
+    let usesFitsDecimal = false;
+    const namedValues = new Map(schema.namedTypes.map(({ id, value }) => [id, value]));
     const field = (
       column: TypeScriptColumn,
       operation: Operation,
@@ -205,15 +280,20 @@ export const renderEffectModule = (
                 ),
               ]);
             case "primitive":
-              return member("Schema", primitives[value.name]);
+              return value.name === "number"
+                ? numberSchema(value.nonFinite)
+                : member("Schema", primitives[value.name]);
             case "binary":
               return member("Schema", "Uint8Array");
             case "date":
               return member("Schema", "Date");
             case "null":
               return member("Schema", "Null");
-            case "limited":
-              return yield* render(value.value);
+            case "limited": {
+              const base = basePrimitive(value.value, namedValues);
+              usesFitsDecimal ||= value.limits.decimal !== undefined && base === "number";
+              return check(yield* render(value.value), limitChecks(value.limits, base));
+            }
             case "literal":
               if (typeof value.value === "number" && !Number.isFinite(value.value)) {
                 return yield* Result.fail(
@@ -245,7 +325,7 @@ export const renderEffectModule = (
               );
           }
         }),
-      reserved: ["Schema", "Brand", "Model"],
+      reserved: ["Schema", "Brand", "Model", "fitsDecimal", "Infinity", "Math", "Number", "String"],
       schema,
     });
     const entries = tables.map(({ alias, table }) =>
@@ -260,6 +340,7 @@ export const renderEffectModule = (
       ],
       ...(usesBrand ? [[canonicalBrandHelper()]] : []),
       ...(hasFields ? [[sqlFieldHelper()]] : []),
+      ...(usesFitsDecimal ? [[fitsDecimalDeclaration()]] : []),
       ...declarations,
       [
         constStatement(

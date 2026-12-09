@@ -59,10 +59,10 @@ test("renders Schema.Array and Schema.Struct with computed string keys", () => {
   const content = Effect.runSync(generate(schema)).artifacts[0]!.content;
   for (const text of [
     "export const Pair = Schema.Struct({\n",
-    '["first"]: Schema.Number,',
+    '["first"]: Schema.Finite,',
     "Schema.Array(Schema.Union([Schema.Struct({",
-    '["value"]: Schema.Union([Schema.Array(Schema.Union([Schema.Number, Schema.Null])), Schema.Null])',
-    '["__proto__"]: Schema.Union([Schema.Number, Schema.Null]),',
+    '["value"]: Schema.Union([Schema.Array(Schema.Union([Schema.Finite, Schema.Null])), Schema.Null])',
+    '["__proto__"]: Schema.Union([Schema.Finite, Schema.Null]),',
     '["q\\""]: Schema.Array(Schema.String)',
     "Schema.Array(Pair)",
     'canonicalBrand(Schema.Array(Schema.String), "tags")',

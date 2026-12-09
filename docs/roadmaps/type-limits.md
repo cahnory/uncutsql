@@ -23,14 +23,14 @@ Targets are PostgreSQL and SQLite. The experimental dialects get limits only as 
 
 ## Milestones
 
-| ID     | Owner                   | Depends on | Deliverable                                   | Relative effort | Status         |
-| ------ | ----------------------- | ---------- | --------------------------------------------- | --------------- | -------------- |
-| LIM-01 | Docs                    | —          | ADR 0052 accepted                             | Low             | ✅ Done        |
-| LIM-02 | Core / dialects         | LIM-01     | Non-finite domains and SQLite declared length | Medium          | ✅ Done        |
-| LIM-03 | TypeScript / generators | LIM-02     | Contract version 3 and its consumers          | Medium          | ✅ Done        |
-| LIM-04 | TypeScript              | LIM-03     | Limits and non-finite numbers in the mapper   | Medium          | ✅ Done        |
-| LIM-05 | generator-zod / -effect | LIM-04     | Checks in the Zod and Effect schemas          | Medium          | 🟡 In progress |
-| LIM-06 | All                     | LIM-05     | Demo, documentation and release               | Low–medium      | ⬜ Pending     |
+| ID     | Owner                   | Depends on | Deliverable                                   | Relative effort | Status     |
+| ------ | ----------------------- | ---------- | --------------------------------------------- | --------------- | ---------- |
+| LIM-01 | Docs                    | —          | ADR 0052 accepted                             | Low             | ✅ Done    |
+| LIM-02 | Core / dialects         | LIM-01     | Non-finite domains and SQLite declared length | Medium          | ✅ Done    |
+| LIM-03 | TypeScript / generators | LIM-02     | Contract version 3 and its consumers          | Medium          | ✅ Done    |
+| LIM-04 | TypeScript              | LIM-03     | Limits and non-finite numbers in the mapper   | Medium          | ✅ Done    |
+| LIM-05 | generator-zod / -effect | LIM-04     | Checks in the Zod and Effect schemas          | Medium          | ✅ Done    |
+| LIM-06 | All                     | LIM-05     | Demo, documentation and release               | Low–medium      | ⬜ Pending |
 
 ```mermaid
 flowchart TD
@@ -41,8 +41,7 @@ flowchart TD
     L5 --> L6[LIM-06 Demo, docs, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class L1,L2,L3,L4 done
-    class L5 active
+    class L1,L2,L3,L4,L5 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -111,12 +110,13 @@ Decision 6 corrected: the option is documented in docs/codegen.md and the mapper
 
 - [x] Builders in `@uncutsql/typescript` for the decimal regular expression and the `fitsDecimal` declaration, documented in `libs/typescript/DEVELOPMENT.md`.
       Done (LIM-05-1, [notes](../../libs/typescript/DEVELOPMENT.md#limit-checks)), with the shared value table.
-- [ ] Numbers ([Decision 4](../adr/0052-type-limits.md#decision-4--non-finite-numbers-come-from-the-domain)): Zod `z.number()` or a union with `z.nan()` and `z.literal(±Infinity)`; Effect `Schema.Finite`, `Schema.Number`, or `Schema.Number` with a `makeFilter`.
-      Zod done (LIM-05-2); Effect follows.
+- [x] Numbers ([Decision 4](../adr/0052-type-limits.md#decision-4--non-finite-numbers-come-from-the-domain)): Zod `z.number()` or a union with `z.nan()` and `z.literal(±Infinity)`; Effect `Schema.Finite`, `Schema.Number`, or `Schema.Number` with a `makeFilter`.
+      Done (LIM-05-2, LIM-05-3).
 - [x] Zod: `limited` renders as `X.check(...)` with `z.int()`, `z.gte`, `z.lte`, `z.maxLength`, `z.regex`, `z.refine(fitsDecimal(…))` ([Decision 7](../adr/0052-type-limits.md#decision-7--rendering-limits)).
-- [ ] Effect: `limited` renders as `X.check(...)` with `Schema.isInt()`, the number or bigint bound checks, `Schema.isMaxCodePoints`, `Schema.isPattern`, `Schema.makeFilter(fitsDecimal(…))`.
-- [ ] `fitsDecimal` is declared once in a module that uses it, and not at all otherwise.
-- [ ] A shared table of values run against both generators' output with the same results: integer boundaries and one past them, `2 ** 53`, `NaN`, `±Infinity` for each `nonFinite` case, a 1-unit and a 2-unit code point at the length limit, decimal strings with too many integral or fractional digits, leading zeros, a sign, `.5`, `5.`, exponent notation, `NaN` as text, and decimal numbers `1.005`, `0.1 + 0.2`, `99999999.99`, `1e10`, `1.5e-7`.
+- [x] Effect: `limited` renders as `X.check(...)` with `Schema.isInt()`, the number or bigint bound checks, `Schema.isMaxCodePoints`, `Schema.isPattern`, `Schema.makeFilter(fitsDecimal(…))`.
+- [x] `fitsDecimal` is declared once in a module that uses it, and not at all otherwise.
+- [x] A shared table of values run against both generators' output with the same results: integer boundaries and one past them, `2 ** 53`, `NaN`, `±Infinity` for each `nonFinite` case, a 1-unit and a 2-unit code point at the length limit, decimal strings with too many integral or fractional digits, leading zeros, a sign, `.5`, `5.`, exponent notation, `NaN` as text, and decimal numbers `1.005`, `0.1 + 0.2`, `99999999.99`, `1e10`, `1.5e-7`.
+      Done (LIM-05-3, [notes](../../libs/generator-effect/DEVELOPMENT.md)).
 
 **Acceptance:** `pnpm verify` passes. Runtime tests parse the shared table with the generated Zod and Effect schemas. A typecheck test shows that a checked branded key is still assignable to the Kysely ID of the same profile. Select schemas differ from before only in their numbers.
 

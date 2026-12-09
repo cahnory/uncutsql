@@ -258,6 +258,8 @@ their own ([ADR 0052](../../docs/adr/0052-type-limits.md) Decisions 3 and 7):
   as `number`. It passes non-finite numbers. A module declaring it must reserve
   `fitsDecimal` and must not shadow `Math`, `Number` or `String`.
 - `fitsDecimalCall(digits, scale)`: the `fitsDecimal(digits, scale)` expression.
+- `basePrimitive(value, namedValues)`: the primitive under a limited value, through brands and
+  named types, which selects each limit's check.
 
 `tests/limit-values.ts` is the table both runtime generators are tested against:
 `limitSchema` (a version-3 schema with one table of omittable inserts) and `limitRows`

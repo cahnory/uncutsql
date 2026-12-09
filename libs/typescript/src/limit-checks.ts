@@ -2,6 +2,7 @@
 import ts from "typescript";
 
 import { constStatement, literalExpression } from "./expressions.ts";
+import type { TypeScriptValueType } from "./schema.ts";
 
 const { factory } = ts;
 
@@ -129,3 +130,22 @@ export const fitsDecimalDeclaration = (): ts.Statement => {
 /** `fitsDecimal(digits, scale)` */
 export const fitsDecimalCall = (digits: number, scale: number): ts.CallExpression =>
   call(id("fitsDecimal"), literalExpression(digits), literalExpression(scale));
+
+/** The primitive a limited value stands on, through a brand or a named brand. */
+export const basePrimitive = (
+  value: TypeScriptValueType,
+  named: ReadonlyMap<string, TypeScriptValueType>,
+): string | undefined => {
+  switch (value.kind) {
+    case "primitive":
+      return value.name;
+    case "brand":
+      return basePrimitive(value.base, named);
+    case "named": {
+      const target = named.get(value.id);
+      return target && basePrimitive(target, named);
+    }
+    default:
+      return undefined;
+  }
+};

@@ -81,6 +81,7 @@ for (const [owner, allowed] of Object.entries(boundaries)) {
       const contractExports = new Set([
         "addJsDocComment",
         "allocateAlias",
+        "basePrimitive",
         "compare",
         "computedEntry",
         "constStatement",
