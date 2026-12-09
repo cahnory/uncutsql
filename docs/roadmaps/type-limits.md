@@ -112,7 +112,8 @@ Decision 6 corrected: the option is documented in docs/codegen.md and the mapper
 - [x] Builders in `@uncutsql/typescript` for the decimal regular expression and the `fitsDecimal` declaration, documented in `libs/typescript/DEVELOPMENT.md`.
       Done (LIM-05-1, [notes](../../libs/typescript/DEVELOPMENT.md#limit-checks)), with the shared value table.
 - [ ] Numbers ([Decision 4](../adr/0052-type-limits.md#decision-4--non-finite-numbers-come-from-the-domain)): Zod `z.number()` or a union with `z.nan()` and `z.literal(±Infinity)`; Effect `Schema.Finite`, `Schema.Number`, or `Schema.Number` with a `makeFilter`.
-- [ ] Zod: `limited` renders as `X.check(...)` with `z.int()`, `z.gte`, `z.lte`, `z.maxLength`, `z.regex`, `z.refine(fitsDecimal(…))` ([Decision 7](../adr/0052-type-limits.md#decision-7--rendering-limits)).
+      Zod done (LIM-05-2); Effect follows.
+- [x] Zod: `limited` renders as `X.check(...)` with `z.int()`, `z.gte`, `z.lte`, `z.maxLength`, `z.regex`, `z.refine(fitsDecimal(…))` ([Decision 7](../adr/0052-type-limits.md#decision-7--rendering-limits)).
 - [ ] Effect: `limited` renders as `X.check(...)` with `Schema.isInt()`, the number or bigint bound checks, `Schema.isMaxCodePoints`, `Schema.isPattern`, `Schema.makeFilter(fitsDecimal(…))`.
 - [ ] `fitsDecimal` is declared once in a module that uses it, and not at all otherwise.
 - [ ] A shared table of values run against both generators' output with the same results: integer boundaries and one past them, `2 ** 53`, `NaN`, `±Infinity` for each `nonFinite` case, a 1-unit and a 2-unit code point at the length limit, decimal strings with too many integral or fractional digits, leading zeros, a sign, `.5`, `5.`, exponent notation, `NaN` as text, and decimal numbers `1.005`, `0.1 + 0.2`, `99999999.99`, `1e10`, `1.5e-7`.

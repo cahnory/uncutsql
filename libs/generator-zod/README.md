@@ -53,12 +53,12 @@ export const Accounts = {
   insert: z.strictObject({
     ["created_at"]: z.exactOptional(z.string()),
     ["email"]: z.string(),
-    ["id"]: z.exactOptional(AccountsId),
+    ["id"]: z.exactOptional(AccountsId.check(z.int())),
   }),
   update: z.strictObject({
     ["created_at"]: z.exactOptional(z.string()),
     ["email"]: z.exactOptional(z.string()),
-    ["id"]: z.exactOptional(AccountsId),
+    ["id"]: z.exactOptional(AccountsId.check(z.int())),
   }),
 } as const;
 export type Accounts = z.output<typeof Accounts.select>;
@@ -106,6 +106,12 @@ Type mappings are set in the mapper profile: see [@uncutsql/typescript](../types
   value may be `null`.
 - **`update` uses the same rules.** Its keys are exactly optional, so a partial update passes
   only the keys it changes, and a prohibited column stays typed `never`.
+
+### Limits and non-finite numbers
+
+`insert` and `update` also check the limits the mapper derives from the column type, such as an
+integer range, a text length or a decimal precision. `select` checks none. A number column
+accepts `NaN`, `Infinity` or `-Infinity` only if the database stores that value unchanged.
 
 ### `exactOptionalPropertyTypes`
 

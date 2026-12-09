@@ -18,6 +18,7 @@ import type {
   TypeScriptColumn,
   TypeScriptValueType,
 } from "@uncutsql/typescript";
+import { limitRows, limitSchema } from "@uncutsql/typescript/limit-values";
 
 import { renderZodModule } from "../src/zod-module.ts";
 
@@ -74,6 +75,27 @@ const load = async (cwd: string, content: string, name = "schemas.mts") => {
   const path = join(cwd, name);
   writeFileSync(path, content);
   return await import(pathToFileURL(path).href);
+};
+const typecheck = (cwd: string, file = "consumer.mts") => {
+  const result = spawnSync(
+    process.execPath,
+    [
+      fileURLToPath(import.meta.resolve("typescript/bin/tsc")),
+      "--noEmit",
+      "--allowImportingTsExtensions",
+      "--strict",
+      "--exactOptionalPropertyTypes",
+      "--module",
+      "NodeNext",
+      "--target",
+      "ES2023",
+      "--skipLibCheck",
+      file,
+    ],
+    { cwd, encoding: "utf8" },
+  );
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
 };
 
 const allKinds: [string, TypeScriptValueType][] = [
@@ -359,25 +381,7 @@ equal<Docs["str"], string>(true);
 equal<Docs["str"], number>(true);
 `,
   );
-  const result = spawnSync(
-    process.execPath,
-    [
-      fileURLToPath(import.meta.resolve("typescript/bin/tsc")),
-      "--noEmit",
-      "--allowImportingTsExtensions",
-      "--strict",
-      "--exactOptionalPropertyTypes",
-      "--module",
-      "NodeNext",
-      "--target",
-      "ES2023",
-      "--skipLibCheck",
-      "consumer.mts",
-    ],
-    { cwd, encoding: "utf8" },
-  );
-  assert.ifError(result.error);
-  assert.equal(result.status, 0, result.stdout + result.stderr);
+  typecheck(cwd);
 });
 
 const writableColumn = (
@@ -592,25 +596,7 @@ const row: Items["total"] = 1;
 export { ok, undef, missing, total, never, notNever, row };
 `,
   );
-  const result = spawnSync(
-    process.execPath,
-    [
-      fileURLToPath(import.meta.resolve("typescript/bin/tsc")),
-      "--noEmit",
-      "--allowImportingTsExtensions",
-      "--strict",
-      "--exactOptionalPropertyTypes",
-      "--module",
-      "NodeNext",
-      "--target",
-      "ES2023",
-      "--skipLibCheck",
-      "consumer.mts",
-    ],
-    { cwd, encoding: "utf8" },
-  );
-  assert.ifError(result.error);
-  assert.equal(result.status, 0, result.stdout + result.stderr);
+  typecheck(cwd);
 });
 
 const keyedSchema = () => {
@@ -687,47 +673,161 @@ export const insert: z.input<typeof tables.accounts.insert> = { id: 1 };
 export const unbranded: number = id;
 `,
   );
-  const result = spawnSync(
-    process.execPath,
-    [
-      fileURLToPath(import.meta.resolve("typescript/bin/tsc")),
-      "--noEmit",
-      "--allowImportingTsExtensions",
-      "--strict",
-      "--exactOptionalPropertyTypes",
-      "--module",
-      "NodeNext",
-      "--target",
-      "ES2023",
-      "--skipLibCheck",
-      "consumer.mts",
-    ],
-    { cwd, encoding: "utf8" },
-  );
-  assert.ifError(result.error);
-  assert.equal(result.status, 0, result.stdout + result.stderr);
+  typecheck(cwd);
 });
 
-test("limits and non-finite numbers leave the generated module unchanged", () => {
-  type Atom = Extract<TypeScriptValueType, { kind: "brand" | "limited" | "named" | "primitive" }>;
-  const brand = { base: number, identity: "account", kind: "brand" } as const;
-  const id = { id: "account", kind: "named" } as const;
-  const contentFor = (limit: boolean) => {
-    const wrap = (value: Atom): Atom =>
-      limit ? { kind: "limited", limits: { integer: true }, value } : value;
-    const read: Atom = limit ? { ...number, nonFinite: ["NaN"] } : number;
-    const columns = [read, id, brand].map((select, index) => {
-      const value = wrap(index === 0 ? number : select);
-      return {
-        ...columnOf("docs", String(index), select),
-        insert: allowed(value, "required"),
-        update: allowed({ kind: "union", members: [value, nullValue] }, "allowed"),
-      };
-    });
-    return contentOf({
-      ...schemaOf([], [{ id: "account", name: "AccountId", value: brand }]),
-      relations: [{ ...tableOf("docs", []), columns }],
-    });
+test("the shared limit table gives the expected result for every row", async (t) => {
+  const cwd = workspace(t);
+  const { tables } = await load(cwd, contentOf(limitSchema));
+  for (const { accepted, column, value } of limitRows) {
+    for (const operation of ["insert", "update"] as const) {
+      const schema: z.ZodType = tables.Limits[operation];
+      assert.equal(
+        schema.safeParse({ [column]: value }).success,
+        accepted,
+        `${operation} ${column} ${String(value)}`,
+      );
+    }
+  }
+  typecheck(cwd, "schemas.mts");
+});
+
+test("checks are printed in a fixed order, with bigint bounds on a bigint", () => {
+  const content = contentOf(limitSchema);
+  for (const text of [
+    "z.number().check(z.int(), z.gte(-32768), z.lte(32767))",
+    "z.bigint().check(z.gte(-9223372036854775808n), z.lte(9223372036854775807n))",
+    "z.string().check(z.maxLength(3))",
+    "z.string().check(z.regex(/^(?=[+-]?\\.?\\d)[+-]?0*\\d{0,10}(?:\\.\\d{0,2})?$/))",
+    "z.union([z.number(), z.nan()]).check(z.refine(fitsDecimal(12, 2)))",
+    "z.union([z.number(), z.nan(), z.literal(Infinity), z.literal(-Infinity)])",
+    "z.union([z.number(), z.literal(Infinity), z.literal(-Infinity)])",
+  ]) {
+    assert.ok(content.includes(text), `${text}\nnot found in\n${content}`);
+  }
+  const [table] = limitSchema.relations;
+  assert.ok(table?.status === "mapped");
+  const reversed = { ...table, columns: [...table.columns].reverse() };
+  assert.equal(contentOf({ ...limitSchema, relations: [reversed] }), content);
+});
+
+test("fitsDecimal is declared once when a number has a decimal limit, otherwise not", () => {
+  // Two number columns with a decimal limit, each in insert and update.
+  const amount: TypeScriptValueType = {
+    kind: "limited",
+    limits: { decimal: { digits: 4, scale: 2 } },
+    value: number,
   };
-  assert.equal(contentFor(true), contentFor(false));
+  const twice = contentOf(
+    schemaOf([
+      ["a", amount],
+      ["b", amount],
+    ]),
+  );
+  assert.equal(twice.split("const fitsDecimal =").length, 2, twice);
+  const text = contentOf(schemaOf([["a", { ...amount, value: string }]]));
+  assert.doesNotMatch(text, /fitsDecimal/);
+});
+
+test("select schemas carry no checks and differ only in their numbers", () => {
+  const selectOf = (content: string) =>
+    content.slice(content.indexOf("select: z.object("), content.indexOf("insert:"));
+  const [table] = limitSchema.relations;
+  assert.ok(table?.status === "mapped");
+  // The same table without limits or non-finite numbers.
+  const plain = contentOf({
+    ...limitSchema,
+    relations: [
+      {
+        ...table,
+        columns: table.columns.map((column) => {
+          assert.ok(column.select.kind === "primitive");
+          const select = { kind: "primitive", name: column.select.name } as const;
+          return { ...column, insert: { allowed: false }, select, update: { allowed: false } };
+        }),
+      },
+    ],
+  });
+  const select = selectOf(contentOf(limitSchema));
+  assert.doesNotMatch(select, /\.check\(/);
+  assert.equal(
+    select.replaceAll(/z\.union\(\[z\.number\(\)[^\]]*\]\)/g, "z.number()"),
+    selectOf(plain),
+  );
+});
+
+test("a table alias never shadows the globals used by number checks", async (t) => {
+  const cwd = workspace(t);
+  const value: TypeScriptValueType = {
+    kind: "limited",
+    limits: { decimal: { digits: 4, scale: 2 } },
+    value: { ...number, nonFinite: ["Infinity"] },
+  };
+  const names = ["infinity", "math", "number", "string"];
+  const { tables } = await load(
+    cwd,
+    contentOf({ ...schemaOf([]), relations: names.map((name) => tableOf(name, [["a", value]])) }),
+  );
+  for (const name of names) {
+    const insert: z.ZodType = tables[name].insert;
+    assert.equal(insert.safeParse({ a: Infinity }).success, true, name);
+    assert.equal(insert.safeParse({ a: 1.005 }).success, false, name);
+  }
+});
+
+test("checked brands stay one named type, keep their brand and leave NULL alone", async (t) => {
+  const cwd = workspace(t);
+  const bases = { big: "bigint", num: "number", text: "string" } as const;
+  const limits = {
+    big: { maximum: "5", minimum: "-5" },
+    num: { integer: true, maximum: "5", minimum: "-5" },
+    text: { maxLength: 2 },
+  } as const;
+  const keys = ["big", "num", "text"] as const;
+  const columns = keys.map((key) => {
+    const select = { id: key, kind: "named" } as const;
+    const value = { kind: "limited", limits: limits[key], value: select } as const;
+    return {
+      ...columnOf("docs", key, select),
+      insert: allowed(value, "required"),
+      update: allowed({ kind: "union", members: [value, nullValue] }, "allowed"),
+    };
+  });
+  const content = contentOf({
+    ...schemaOf(
+      [],
+      keys.map((key) => ({
+        id: key,
+        name: `${key}Id`,
+        value: {
+          base: { kind: "primitive", name: bases[key] },
+          identity: key,
+          kind: "brand",
+        },
+      })),
+    ),
+    relations: [{ ...tableOf("docs", []), columns }],
+  });
+  assert.equal(content.split("canonicalBrand(").length, 4, content);
+  const { tables } = await load(cwd, content);
+  const update: z.ZodType = tables.docs.update;
+  assert.equal(update.safeParse({ big: null, num: null, text: null }).success, true);
+  assert.equal(update.safeParse({ num: 6 }).success, false);
+  assert.equal(update.safeParse({ big: 6n }).success, false);
+  assert.equal(update.safeParse({ text: "abc" }).success, false);
+  writeFileSync(
+    join(cwd, "consumer.mts"),
+    `
+import type { Brand } from "@uncutsql/typescript";
+import { tables } from "./schemas.mjs";
+
+const row = tables.docs.insert.parse({});
+export const big: Brand<bigint, "big"> = row.big;
+export const num: Brand<number, "num"> = row.num;
+export const text: Brand<string, "text"> = row.text;
+// @ts-expect-error A checked key keeps its identity.
+export const other: Brand<number, "other"> = row.num;
+`,
+  );
+  typecheck(cwd);
 });

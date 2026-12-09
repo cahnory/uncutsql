@@ -35,6 +35,8 @@ export const kysely: KyselyAccountsId = account.id;
 export const kyselyCustomer: KyselyAccountsId = order.customer_id;
 export const effect: EffectAccountsId = account.id;
 export const effectCustomer: EffectAccountsId = order.customer_id;
+// A written key is checked and keeps its brand.
+export const written: KyselyAccountsId = Orders.insert.parse({ customer_id: 1 }).customer_id;
 
 // @ts-expect-error A key of another identity is rejected.
 export const otherId: NotesId = account.id;
@@ -69,6 +71,10 @@ test("a Zod-parsed key is assignable to the Kysely and Effect IDs of the same pr
   for (const { content, path } of generated.flatMap(({ artifacts }) => artifacts)) {
     writeFileSync(join(cwd, path), content);
   }
+  assert.match(
+    generated[2]!.artifacts[0]!.content,
+    /\["customer_id"\]: AccountsId\.check\(z\.int\(\)\)/,
+  );
   writeFileSync(join(cwd, "check.ts"), check);
   const result = spawnSync(
     process.execPath,

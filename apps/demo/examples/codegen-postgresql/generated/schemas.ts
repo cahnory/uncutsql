@@ -25,7 +25,7 @@ export const Accounts = {
         ["active"]: z.exactOptional(z.boolean()),
         ["created_at"]: z.exactOptional(z.date()),
         ["display_name"]: z.exactOptional(z.never()),
-        ["email"]: z.string(),
+        ["email"]: z.string().check(z.maxLength(320)),
         ["id"]: z.exactOptional(z.never()),
         /** Billing plan: 'free' until upgraded. */
         ["plan"]: z.exactOptional(z.union([z.literal("free"), z.literal("pro")])),
@@ -35,7 +35,7 @@ export const Accounts = {
         ["active"]: z.exactOptional(z.boolean()),
         ["created_at"]: z.exactOptional(z.date()),
         ["display_name"]: z.exactOptional(z.never()),
-        ["email"]: z.exactOptional(z.string()),
+        ["email"]: z.exactOptional(z.string().check(z.maxLength(320))),
         ["id"]: z.exactOptional(z.never()),
         /** Billing plan: 'free' until upgraded. */
         ["plan"]: z.exactOptional(z.union([z.literal("free"), z.literal("pro")])),
@@ -57,20 +57,20 @@ export const Orders = {
         ["total"]: z.string()
     }),
     insert: z.strictObject({
-        ["customer_id"]: AccountsId,
-        ["id"]: z.exactOptional(OrdersId),
+        ["customer_id"]: AccountsId.check(z.int(), z.gte(-2147483648), z.lte(2147483647)),
+        ["id"]: z.exactOptional(OrdersId.check(z.int(), z.gte(-2147483648), z.lte(2147483647))),
         ["note"]: z.exactOptional(z.string().nullable()),
         ["placed_on"]: z.exactOptional(z.date()),
-        ["reviewer_id"]: z.exactOptional(AccountsId.nullable()),
-        ["total"]: z.string()
+        ["reviewer_id"]: z.exactOptional(AccountsId.check(z.int(), z.gte(-2147483648), z.lte(2147483647)).nullable()),
+        ["total"]: z.string().check(z.regex(/^(?=[+-]?\.?\d)[+-]?0*\d{0,10}(?:\.\d{0,2})?$/))
     }),
     update: z.strictObject({
-        ["customer_id"]: z.exactOptional(AccountsId),
-        ["id"]: z.exactOptional(OrdersId),
+        ["customer_id"]: z.exactOptional(AccountsId.check(z.int(), z.gte(-2147483648), z.lte(2147483647))),
+        ["id"]: z.exactOptional(OrdersId.check(z.int(), z.gte(-2147483648), z.lte(2147483647))),
         ["note"]: z.exactOptional(z.string().nullable()),
         ["placed_on"]: z.exactOptional(z.date()),
-        ["reviewer_id"]: z.exactOptional(AccountsId.nullable()),
-        ["total"]: z.exactOptional(z.string())
+        ["reviewer_id"]: z.exactOptional(AccountsId.check(z.int(), z.gte(-2147483648), z.lte(2147483647)).nullable()),
+        ["total"]: z.exactOptional(z.string().check(z.regex(/^(?=[+-]?\.?\d)[+-]?0*\d{0,10}(?:\.\d{0,2})?$/)))
     })
 } as const;
 export type Orders = z.output<typeof Orders.select>;
@@ -86,14 +86,14 @@ export const Tickets = {
         ["updated_at"]: z.date()
     }),
     insert: z.strictObject({
-        ["id"]: z.exactOptional(TicketsId),
-        ["reference"]: z.exactOptional(z.number()),
+        ["id"]: z.exactOptional(TicketsId.check(z.int(), z.gte(-2147483648), z.lte(2147483647))),
+        ["reference"]: z.exactOptional(z.number().check(z.int())),
         ["subject"]: z.string(),
         ["updated_at"]: z.exactOptional(z.date())
     }),
     update: z.strictObject({
-        ["id"]: z.exactOptional(TicketsId),
-        ["reference"]: z.exactOptional(z.number()),
+        ["id"]: z.exactOptional(TicketsId.check(z.int(), z.gte(-2147483648), z.lte(2147483647))),
+        ["reference"]: z.exactOptional(z.number().check(z.int())),
         ["subject"]: z.exactOptional(z.string()),
         ["updated_at"]: z.exactOptional(z.date())
     })
