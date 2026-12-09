@@ -1,16 +1,13 @@
 import ts from "typescript";
 
-import { CodegenError } from "@uncutsql/core";
 import type { CodegenDiagnostic } from "@uncutsql/core";
 import { compareCodePoints } from "@uncutsql/core/utils";
-import { addJsDocComment } from "@uncutsql/typescript";
+import { addJsDocComment, diagnosticError, printModule } from "@uncutsql/typescript";
 import type {
   TypeScriptApplicationSchema,
   TypeScriptColumn,
   TypeScriptValueType,
 } from "@uncutsql/typescript";
-
-import { printModule } from "./print.ts";
 
 const { factory } = ts;
 
@@ -18,14 +15,6 @@ const { factory } = ts;
 const quote = (text: string) =>
   JSON.stringify(text).replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029");
 type Operation = "select" | "insert" | "update";
-
-const fail = (code: string, message: string, subjects: CodegenDiagnostic["subjects"]): never => {
-  throw new CodegenError({
-    code,
-    diagnostics: [{ code, message, severity: "error", subjects }],
-    message,
-  });
-};
 
 const id = (name: string) => factory.createIdentifier(name);
 const member = (object: string, name: string) =>
@@ -189,7 +178,7 @@ export function renderEffectModule(schema: TypeScriptApplicationSchema): string 
   const definitions = new Map<string, { alias: string; value: TypeScriptValueType }>();
   for (const type of [...schema.namedTypes].sort((a, b) => compareCodePoints(a.id, b.id))) {
     if (definitions.has(type.id)) {
-      fail("effect-duplicate-type", `Duplicate named type ${quote(type.id)}.`, []);
+      throw diagnosticError("effect-duplicate-type", `Duplicate named type ${quote(type.id)}.`, []);
     }
     definitions.set(type.id, { alias: allocate(type.name), value: type.value });
   }
@@ -201,10 +190,10 @@ export function renderEffectModule(schema: TypeScriptApplicationSchema): string 
   function named(name: string, subjects: CodegenDiagnostic["subjects"]): ts.Identifier {
     const definition = definitions.get(name);
     if (!definition) {
-      return fail("effect-missing-type", `Unknown named type ${quote(name)}.`, subjects);
+      throw diagnosticError("effect-missing-type", `Unknown named type ${quote(name)}.`, subjects);
     }
     if (visiting.has(name)) {
-      return fail("effect-cyclic-type", `Cyclic named type ${quote(name)}.`, subjects);
+      throw diagnosticError("effect-cyclic-type", `Cyclic named type ${quote(name)}.`, subjects);
     }
     if (!emitted.has(name)) {
       visiting.add(name);
@@ -236,7 +225,11 @@ export function renderEffectModule(schema: TypeScriptApplicationSchema): string 
         return member("Schema", "Null");
       case "literal":
         if (typeof value.value === "number" && !Number.isFinite(value.value)) {
-          return fail("effect-invalid-literal", "Expected a finite numeric literal.", subjects);
+          throw diagnosticError(
+            "effect-invalid-literal",
+            "Expected a finite numeric literal.",
+            subjects,
+          );
         }
         return call(member("Schema", "Literal"), [literal(value.value)]);
       case "union":
@@ -254,7 +247,7 @@ export function renderEffectModule(schema: TypeScriptApplicationSchema): string 
           factory.createStringLiteral(value.identity),
         ]);
       case "external":
-        return fail(
+        throw diagnosticError(
           "effect-opaque-type",
           `No runtime schema for external type ${quote(value.reference.exportName)} from ${quote(value.reference.moduleSpecifier)}. Configure a runtime-representable mapper type.`,
           subjects,
@@ -292,9 +285,11 @@ export function renderEffectModule(schema: TypeScriptApplicationSchema): string 
     .sort((a, b) => compareCodePoints(a.propertyName, b.propertyName));
   for (const table of tables) {
     if (keys.has(table.propertyName)) {
-      fail("effect-duplicate-table", `Duplicate table property ${quote(table.propertyName)}.`, [
-        { identity: table.identity, kind: "relation" },
-      ]);
+      throw diagnosticError(
+        "effect-duplicate-table",
+        `Duplicate table property ${quote(table.propertyName)}.`,
+        [{ identity: table.identity, kind: "relation" }],
+      );
     }
     keys.add(table.propertyName);
     const columns = [...table.columns].sort((a, b) =>
@@ -303,7 +298,7 @@ export function renderEffectModule(schema: TypeScriptApplicationSchema): string 
     const names = new Set<string>();
     for (const column of columns) {
       if (names.has(column.propertyName)) {
-        fail(
+        throw diagnosticError(
           "effect-duplicate-column",
           `Duplicate column property ${quote(column.propertyName)}.`,
           [{ identity: column.identity, kind: "column" }],

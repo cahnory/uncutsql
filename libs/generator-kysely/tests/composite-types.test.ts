@@ -11,9 +11,9 @@ import { Effect } from "effect";
 import { decodeGeneratorPlugin } from "@uncutsql/core";
 import { typeScriptApplicationContract } from "@uncutsql/typescript";
 import type { TypeScriptColumn, TypeScriptValueType } from "@uncutsql/typescript";
+import { printNode } from "@uncutsql/typescript";
 
 import { generator, renderColumnTypes } from "../src/index.ts";
-import { printNode } from "../src/print.ts";
 
 const string = { kind: "primitive", name: "string" } as const;
 const number = { kind: "primitive", name: "number" } as const;

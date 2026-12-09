@@ -6,8 +6,6 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import ts from "typescript";
-
 import { renderValueTypes, typeScriptApplicationContract } from "@uncutsql/typescript";
 import type {
   TypeScriptApplicationSchema,
@@ -15,9 +13,7 @@ import type {
   TypeScriptValueType,
 } from "@uncutsql/typescript";
 
-const printer = ts.createPrinter({ newLine: ts.NewLineKind.LineFeed });
-const file = ts.createSourceFile("module.ts", "", ts.ScriptTarget.Latest, false, ts.ScriptKind.TS);
-const printNode = (node: ts.Node): string => printer.printNode(ts.EmitHint.Unspecified, node, file);
+import { printNode } from "../src/print.ts";
 
 const print = ({ imports, namedTypes, values }: ReturnType<typeof renderValueTypes>) => ({
   imports: imports.map(printNode),

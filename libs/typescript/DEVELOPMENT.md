@@ -209,6 +209,8 @@ and a generated module write the same type. Its helpers (`allocateAlias`,
 `quote`, `typeImport`, `union`) are exported for generators that print the same
 modules; they order names with `compareCodePoints` from `@uncutsql/core/utils`. The renderer uses the `typescript` runtime dependency.
 
+`printNode` prints one compiler node with the compiler's quoting rules. `printModule` prints a generated module: the generated-file header, then statement groups separated by a blank line, empty groups skipped, one trailing newline. `diagnosticError` builds the `CodegenError` a generator throws for one error diagnostic.
+
 `mapper.describe` looks up semantic identities in the mapped schema and renders
 column select, insert and update types or a table's select row type. It includes
 the type-only imports and named declarations those types use. An omittable
