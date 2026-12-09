@@ -502,6 +502,21 @@ test("a __proto__ key Zod cannot carry is a generation error", () => {
   const inUnion = failure(schemaOf([["u", { kind: "union", members: [string, protoObject] }]]));
   assert.ok(inUnion.message.includes('"u"."__proto__"'), inUnion.message);
 
+  const branded = failure(schemaOf([["b", { base: protoObject, identity: "x", kind: "brand" }]]));
+  assert.equal(branded.code, "zod-unrepresentable-key");
+  assert.deepEqual(branded.diagnostics?.[0]?.subjects, subject("b"));
+  assert.ok(branded.message.includes('"b"."__proto__"'), branded.message);
+
+  const brandedNamed = failure(
+    schemaOf(
+      [],
+      [{ id: "x", name: "X", value: { base: protoObject, identity: "x", kind: "brand" } }],
+    ),
+  );
+  assert.equal(brandedNamed.code, "zod-unrepresentable-key");
+  assert.deepEqual(brandedNamed.diagnostics?.[0]?.subjects, []);
+  assert.ok(brandedNamed.message.includes('"x"."__proto__"'), brandedNamed.message);
+
   const onInsertOnly: TypeScriptApplicationSchema = {
     ...schemaOf([]),
     relations: [

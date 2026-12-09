@@ -95,7 +95,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] `zod-unrepresentable-key` for a `__proto__` column or nested property, a `__proto__` table property accepted ([Decision 6](../adr/0051-zod-generator.md#decision-6--refusals-and-warnings)); `zod-omitted-relation` warnings for views.
 - [x] JSDoc from table and column comments.
 
-**Status:** ✅ Done: tables, omission, brands, `zod-unrepresentable-key` and JSDoc are rendered and tested.
+**Status:** ✅ Done: tables, omission, brands, `zod-unrepresentable-key` and JSDoc are rendered and tested. Fix ZOD-04-fix-1: `__proto__` inside a brand base is refused too.
 
 **Status:** The cross-generator assignability test lives in `apps/demo/tests/codegen-zod.test.ts`, because `scripts/check-codegen-boundaries.ts` forbids `generator-zod` from depending on the other generators.
 

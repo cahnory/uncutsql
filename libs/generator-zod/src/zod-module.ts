@@ -102,11 +102,13 @@ const unrepresentableKey = (where: string, subjects: Subjects) =>
     subjects,
   );
 
-/** The path of the first `__proto__` object property in a value, through arrays and unions. */
+/** The path of the first `__proto__` object property in a value, through arrays, unions and brands. */
 const protoPath = (value: TypeScriptValueType, path: string): string | undefined => {
   switch (value.kind) {
     case "array":
       return protoPath(value.element, `${path}[]`);
+    case "brand":
+      return protoPath(value.base, path);
     case "object":
       for (const property of value.properties) {
         const next = `${path}.${quote(property.name)}`;
