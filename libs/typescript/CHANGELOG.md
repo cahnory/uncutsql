@@ -1,5 +1,16 @@
 # @uncutsql/typescript
 
+## 0.7.0
+
+### Minor Changes
+
+- 738509c: **Breaking:** Rendering returns a `Result<…, CodegenError>` instead of throwing a `CodegenError`: `renderValueTypes`, `walkMappedModule` with its `renderValue` and `renderTable` callbacks, the `render` option of `makeTypeScriptFileGenerator`, and Kysely's `renderDatabaseModule` and `renderColumnTypes`. Diagnostic codes and messages are unchanged.
+
+### Patch Changes
+
+- Updated dependencies [738509c]
+  - @uncutsql/core@0.11.0
+
 ## 0.6.0
 
 ### Minor Changes

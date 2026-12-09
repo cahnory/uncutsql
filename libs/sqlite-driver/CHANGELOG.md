@@ -1,5 +1,17 @@
 # @uncutsql/sqlite-driver
 
+## 0.5.0
+
+### Minor Changes
+
+- 738509c: **Breaking:** The `SqliteProfile` hooks `connector`, `checkEngine` and `runScriptBody` return an `Effect` failing with `SqliteExecutionError` instead of throwing. A profile refuses an engine by failing the `checkEngine` Effect.
+
+### Patch Changes
+
+- Updated dependencies [738509c]
+  - @uncutsql/core@0.11.0
+  - @uncutsql/sqlite@0.7.1
+
 ## 0.4.2
 
 ### Patch Changes

@@ -1,5 +1,12 @@
 # @uncutsql/sqlite
 
+## 0.7.1
+
+### Patch Changes
+
+- Updated dependencies [738509c]
+  - @uncutsql/core@0.11.0
+
 ## 0.7.0
 
 ### Minor Changes
