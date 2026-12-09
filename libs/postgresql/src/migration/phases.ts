@@ -1,5 +1,6 @@
 // The expand, fill and contract layout of a draft with a removal or a type change answered
-// `migrate` (ADR 0047 Decisions 2 and 3). Nothing here applies to a migration without one.
+// `migrate` (ADR 0047 Decisions 2 and 3) or with carried statements (ADR 0050 Decision 1).
+// Nothing here applies to another migration.
 
 import type {
   DatabaseColumn,
@@ -12,6 +13,9 @@ import type {
 import { defaultNamespace, nameTooLong } from "../model/identity.ts";
 import { resolvedTableKey, tableConstraintNames } from "./names.ts";
 import type { MigrationDiagnostic, MigrationOperation } from "./plan.ts";
+
+/** The line of a phased script that the data step replaces. */
+export const fillPoint = "-- Fill: write the data step here.";
 
 export const temporaryName = (name: string): string => `__uncutsql_old_${name}`;
 

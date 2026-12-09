@@ -46,10 +46,21 @@ export type SemanticValueDomain =
       };
     }
   | {
+      /**
+       * A dialect's label for a subset of the kind, or for a nominal type when `kind` is `opaque`;
+       * core compares labels without knowing what they mean. Absent: unlabelled.
+       */
+      readonly class?: string;
+      /** The most fractional-second digits a value keeps. Absent: any. */
+      readonly fractionalDigits?: number;
       readonly kind: "binary" | "boolean" | "date" | "json" | "opaque" | "time" | "timestamp";
     }
   | {
+      /** A dialect's label for a subset of text, compared as on the scalar variant. */
+      readonly class?: string;
       readonly kind: "text";
+      /** The most characters (code points) a value may hold, a positive integer. Absent: any. */
+      readonly maxLength?: number;
       /**
        * The only non-null values the type allows, in the type's order: unique, compared exactly,
        * possibly empty. Absent: any text.

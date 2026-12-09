@@ -2,6 +2,7 @@ import { Effect } from "effect";
 
 import {
   checkDataFlows,
+  costPreview,
   diffStructures,
   invertRenameDecisions,
   MigrationDecisionError,
@@ -10,29 +11,25 @@ import {
   resolveMigrationDecisions,
 } from "@uncutsql/core";
 import type {
+  CostLine,
   DatabaseDiff,
   DatabaseSchema,
+  DataChecksInput,
   DataStatementUse,
   Dialect,
+  DiffDiagnostic,
   DownDecision,
-  LossAnswer,
+  HarmlessWrites,
   MigrationDecision,
   StatementFile,
   StatementRecord,
-  StatementRenameAnswer,
   StatementRisk,
 } from "@uncutsql/core";
 
 import { ApplicationError, describeChanges, loadRange, replayChain, replayFile } from "./chain.ts";
 import type { ReplayFile } from "./chain.ts";
-import {
-  collectDataUses,
-  collectPairFlows,
-  dataConflict,
-  dataTables,
-  holdsDataStatements,
-  rangeTouchedTables,
-} from "./data-tables.ts";
+import { collectDataUses, collectPairFlows, holdsDataStatements } from "./data-tables.ts";
+import type { PairFlows } from "./data-tables.ts";
 import { chainHeaderPattern, schemaDigest } from "./lock.ts";
 import type { SchemaLock } from "./lock.ts";
 import {
@@ -48,12 +45,17 @@ import {
 type ParentState =
   | SchemaLock
   | {
+      /** The migrations before the pair when the directory does not hold them yet (rebase). */
+      readonly chain?: readonly ReplayFile[];
       readonly database: DatabaseSchema;
       readonly lastMigrationId: number;
       readonly lastMigrationSha256: undefined;
     };
 
 interface ValidatedPair {
+  readonly harmlessWrites: Record<StatementFile, readonly HarmlessWrites[]>;
+  /** The cost preview of up (ADR 0049 Decision 7). */
+  readonly preview: readonly CostLine[];
   readonly risks: Record<StatementFile, readonly StatementRisk[]>;
   readonly target: DatabaseSchema;
 }
@@ -75,7 +77,7 @@ const lineNumbers = (text: string, prefix: string) =>
   text.split("\n").flatMap((line, index) => (line.startsWith(prefix) ? [index + 1] : []));
 
 /** ADR 0045 Decision 3: one chain header on line 1 of up, at most one decisions line, at its fixed line. */
-const checkMetadata = ({ down, downPath, up, upPath }: MigrationPairText) => {
+export const checkMetadata = ({ down, downPath, up, upPath }: MigrationPairText) => {
   const headers = lineNumbers(up, chainPrefix);
   if (headers.length > 1) {
     return `${upPath}: chain header on lines ${headers.join(" and ")}; a migration has one, on line 1`;
@@ -98,20 +100,31 @@ const checkMetadata = ({ down, downPath, up, upPath }: MigrationPairText) => {
   return undefined;
 };
 
+/** ADR 0045 Decision 3.4: finalize records statement answers; a draft holds none. */
+export const holdsStatements = (line: unknown) =>
+  typeof line === "object" && line !== null && "statements" in line;
+
+export const noStatements = "a draft's decisions line holds no `statements`; finalize records them";
+
 /**
- * ADR 0045 Decision 7: a draft generated on `parentHash`, which is not the tip, is re-parented
- * when the parent is in the chain and the migrations after it touched no table of the draft's data
- * tables (a draft without data statements is disjoint): the chain header names `tip` and the
- * schema the up reaches over the current chain. Returns the rewritten pair; `validateMigrationPair`
- * then runs every check. Otherwise it stops, naming the shared tables.
+ * A draft generated on `parentHash`, which is in the chain but is not the tip (ADR 0050 encoding i
+ * (6)). Without data statements it is re-parented: the chain header names `tip` and the schema the
+ * up reaches over the current chain. With some, `regenerate` rewrites it (ADR 0050 Decision 5.2),
+ * or, without it, finalize stops. Returns the rewritten pair; `validateMigrationPair` then runs
+ * every check.
  */
-export const reparentDraft = <Ast, Plan, E extends Error, R>(
+export const reparentDraft = <Ast, Plan, E extends Error, R, E2 = never, R2 = never>(
   dialect: Dialect<Ast, Plan, E, R>,
   directory: string,
   parent: ParentState,
   pair: MigrationPairText,
   parentHash: string,
   tip: string,
+  /** Given the whole chain, whose first `position` migrations are the draft's parent. */
+  regenerate?: (stale: {
+    readonly files: readonly ReplayFile[];
+    readonly position: number;
+  }) => Effect.Effect<MigrationPairText, E2, R2>,
 ) =>
   Effect.gen(function* () {
     const unknown = () =>
@@ -147,13 +160,12 @@ export const reparentDraft = <Ast, Plan, E extends Error, R>(
       from: prefix.length,
     });
     if (holdsDataStatements(uses)) {
-      const touched = yield* rangeTouchedTables(dialect, files, position, externals);
-      const conflict = dataConflict(dataTables(uses), touched);
-      if (conflict !== undefined) {
-        return yield* fail(
-          `${pair.upPath}: stale draft holding data statements: the migrations after its parent touched what they use (${conflict}). Regenerate the draft and carry its data statements over by hand.`,
-        );
+      if (regenerate) {
+        return yield* regenerate({ files, position });
       }
+      return yield* fail(
+        `${pair.upPath}: stale draft holding data statements. Regenerate the draft and carry its data statements over by hand.`,
+      );
     }
     const { replayed } = yield* replayChain(
       directory,
@@ -175,7 +187,7 @@ export const parentChain = (directory: string, parent: ParentState) =>
     ? loadRange(directory, parent, { id: 0, sha256: null }, "verify").pipe(
         Effect.map((files) => files.map((file) => replayFile(directory, file))),
       )
-    : Effect.succeed<ReplayFile[]>([]);
+    : Effect.succeed<ReplayFile[]>([...(parent.chain ?? [])]);
 
 /**
  * ADR 0045 Decisions 3 and 4: the one definition of a valid migration, used by `generate`'s direct
@@ -191,7 +203,7 @@ export const parentChain = (directory: string, parent: ParentState) =>
  * 5. with `checkLoss`, up and down each pass the checks on their net flow (ADR 0048 Decision 7).
  *
  * The replay is seeded with the parent's externals. Returns the replayed target schema and the
- * risks of each file, which finalize asks about.
+ * risks of each file, which finalize asks about, with its harmless writes.
  */
 export const validateMigrationPair = <Ast, Plan, E extends Error, R>(
   dialect: Dialect<Ast, Plan, E, R>,
@@ -212,7 +224,10 @@ export const validateMigrationPair = <Ast, Plan, E extends Error, R>(
     readonly statement: number;
     readonly use: DataStatementUse;
   }) => void,
-  /** `false` for a draft being written, which fails the check by design until it is filled. */
+  /**
+   * `false` for a draft being written, which fails the check by design until it is filled: its
+   * refusals and risks are ignored.
+   */
   checkLoss = true,
 ): Effect.Effect<ValidatedPair, ApplicationError, R> =>
   Effect.gen(function* () {
@@ -268,13 +283,8 @@ export const validateMigrationPair = <Ast, Plan, E extends Error, R>(
         return yield* fail(`${pair.upPath}: line 2: the decisions line is not valid JSON`);
       }
     }
-    // ADR 0045 Decision 3.4: finalize records statement answers; a draft holds none.
-    const holdsStatements = (line: unknown) =>
-      typeof line === "object" && line !== null && "statements" in line;
     if (holdsStatements(supplied)) {
-      return yield* fail(
-        `${pair.upPath}: line 2: a draft's decisions line holds no \`statements\`; finalize records them`,
-      );
+      return yield* fail(`${pair.upPath}: line 2: ${noStatements}`);
     }
     yield* resolveMigrationDecisions(
       parent.database,
@@ -306,9 +316,7 @@ export const validateMigrationPair = <Ast, Plan, E extends Error, R>(
         return yield* fail(`${pair.downPath}: line 1: the decisions line is not valid JSON`);
       }
       if (holdsStatements(document)) {
-        return yield* fail(
-          `${pair.downPath}: line 1: a draft's decisions line holds no \`statements\`; finalize records them`,
-        );
+        return yield* fail(`${pair.downPath}: line 1: ${noStatements}`);
       }
       downAnswers = yield* resolveDownDecisions(
         parent.database,
@@ -333,47 +341,31 @@ export const validateMigrationPair = <Ast, Plan, E extends Error, R>(
       }
     }
     const risks: Record<StatementFile, readonly StatementRisk[]> = { down: [], up: [] };
-    if (!checkLoss) {
-      return { risks, target };
-    }
+    const harmlessWrites: Record<StatementFile, readonly HarmlessWrites[]> = { down: [], up: [] };
+    let emptyOnly: readonly CostLine[] = [];
     const flows = yield* collectPairFlows(
       dialect,
       chain,
       { down: downFile, up: upFile },
       externals,
     ).pipe(Effect.mapError((error) => new ApplicationError({ message: error.message })));
-    const lines = decisionLines(pair);
-    const upAnswers = lineEntries(lines.up);
-    const checked = [
-      {
-        after: target,
-        answers: upAnswers,
-        before: flows?.chain,
-        file: "up" as const,
-        flows: flows?.up,
-        path: pair.upPath,
-        schema: parent.database,
-      },
-      ...(downFile
-        ? [
-            {
-              after: parent.database,
-              // Up's renames hold in reverse (ADR 0048 Decision 8).
-              answers: [
-                ...(downAnswers as unknown as ReturnType<typeof lineEntries>),
-                ...invertRenameDecisions(upAnswers as unknown as readonly MigrationDecision[]),
-              ],
-              before: flows && [...flows.chain, ...flows.up],
-              file: "down" as const,
-              flows: flows?.down,
-              path: pair.downPath,
-              schema: target,
-            },
-          ]
-        : []),
-    ];
-    for (const { before = [], file, path, ...input } of checked) {
-      const found = checkDataFlows({ ...input, before, typeChange: dialect.typeChange });
+    const checked = checkPairFlows(flows, {
+      after: target,
+      before: parent.database,
+      dialect,
+      down: downFile !== undefined,
+      downAnswers: downAnswers as unknown as ReturnType<typeof lineEntries>,
+      upAnswers: lineEntries(decisionLines(pair).up),
+    });
+    for (const { file, found } of checked) {
+      const path = file === "up" ? pair.upPath : pair.downPath;
+      harmlessWrites[file] = found.harmlessWrites;
+      if (file === "up") {
+        emptyOnly = found.emptyOnly;
+      }
+      if (!checkLoss) {
+        continue;
+      }
       const [refusal] = found.refusals;
       if (refusal) {
         const at = refusal.statement === undefined ? "" : `statement ${refusal.statement + 1} `;
@@ -381,8 +373,90 @@ export const validateMigrationPair = <Ast, Plan, E extends Error, R>(
       }
       risks[file] = found.risks;
     }
-    return { risks, target };
+    return { harmlessWrites, preview: costPreview(flows?.up ?? [], emptyOnly), risks, target };
   });
+
+const byStatement = (a: { statement?: number }, b: { statement?: number }) =>
+  (a.statement ?? Number.MAX_SAFE_INTEGER) - (b.statement ?? Number.MAX_SAFE_INTEGER);
+
+/**
+ * A `Guard` answer is refused: fit guards are not written yet (ADR 0049 Decision 4), so the
+ * author writes the conversion. Core still returns the statements; the refusal is here.
+ */
+const unwrittenFitGuards = (
+  name: string,
+  fitGuards: ReturnType<typeof checkDataFlows>["fitGuards"],
+  flows: DataChecksInput["flows"],
+): DiffDiagnostic[] =>
+  fitGuards.map(({ document, statement }) => {
+    const flow = flows?.find((item) => item.statement === statement && item.document === document);
+    return {
+      code: "UnwrittenFitGuard",
+      ...(document === undefined ? {} : { document }),
+      message: `${name} answers a fit guard for this write, but fit guards are not written yet (ADR 0049 Decision 4). Write the conversion explicitly, for example with CAST.`,
+      side: "after",
+      statement,
+      table: (flow?._tag === "DataFlow" && flow.target) || { name: "" },
+    };
+  });
+
+/**
+ * `checkDataFlows` on up, from `before` to `after`, and on down back, when the pair has one (`down`).
+ * Up's renames hold in reverse for down (ADR 0048 Decision 8).
+ */
+export const checkPairFlows = (
+  flows: PairFlows,
+  {
+    after,
+    before,
+    dialect,
+    down,
+    downAnswers,
+    upAnswers,
+  }: {
+    readonly after: DatabaseSchema;
+    readonly before: DatabaseSchema;
+    readonly dialect: Pick<Dialect<unknown, unknown>, "fitGuard" | "name" | "typeChange">;
+    readonly down: boolean;
+    readonly downAnswers: ReturnType<typeof lineEntries>;
+    readonly upAnswers: ReturnType<typeof lineEntries>;
+  },
+) => {
+  const { name, typeChange } = dialect;
+  const fitGuard =
+    dialect.fitGuard ??
+    (() => ({ _tag: "NoGuardPossible" as const, coercion: `${name} writes no fit guards` }));
+  const check = (file: StatementFile, input: Omit<DataChecksInput, "fitGuard" | "typeChange">) => {
+    const found = checkDataFlows({ ...input, fitGuard, typeChange });
+    const refusals = [
+      ...found.refusals,
+      ...unwrittenFitGuards(name, found.fitGuards, input.flows),
+    ].toSorted(byStatement);
+    return { file, found: { ...found, refusals } };
+  };
+  const up = check("up", {
+    after,
+    answers: upAnswers,
+    before: flows?.chain ?? [],
+    flows: flows?.up,
+    schema: before,
+  });
+  return down
+    ? [
+        up,
+        check("down", {
+          after: before,
+          answers: [
+            ...downAnswers,
+            ...invertRenameDecisions(upAnswers as unknown as readonly MigrationDecision[]),
+          ],
+          before: flows ? [...flows.chain, ...flows.up] : [],
+          flows: flows?.down,
+          schema: after,
+        }),
+      ]
+    : [up];
+};
 
 /** The JSON of each file's decisions line. */
 const decisionLines = (pair: MigrationPairText) => {
@@ -393,16 +467,10 @@ const decisionLines = (pair: MigrationPairText) => {
   };
 };
 
-/** The table and column answers, as the statement questions read the renames. */
-const lineAnswers = (json: string | undefined) =>
-  lineEntries(json).filter(
-    (item): item is LossAnswer => "table" in item,
-  ) as StatementRenameAnswer[];
-
 /**
  * `validateMigrationPair`, then the finalize questions of up and down (ADR 0046 Decision 4) from
- * the data statements it told and the risks it returned: up is read against the parent schema, down
- * against the schema up reaches. `found` lists the data statements of both files.
+ * the data statements it told and the risks and harmless writes it returned. `found` lists the data
+ * statements of both files.
  */
 export const validatePairWithQuestions = <Ast, Plan, E extends Error, R>(
   dialect: Dialect<Ast, Plan, E, R>,
@@ -414,7 +482,7 @@ export const validatePairWithQuestions = <Ast, Plan, E extends Error, R>(
 ) =>
   Effect.gen(function* () {
     const found: { path: string; statement: number; use: DataStatementUse }[] = [];
-    const { risks, target } = yield* validateMigrationPair(
+    const { harmlessWrites, preview, risks, target } = yield* validateMigrationPair(
       dialect,
       directory,
       parent,
@@ -431,30 +499,20 @@ export const validatePairWithQuestions = <Ast, Plan, E extends Error, R>(
       dialect.experimental === true
         ? { risks: [], uses: [] }
         : {
+            harmlessWrites: harmlessWrites[file],
             risks: risks[file],
             uses: found.filter((item) => item.path === path).map((item) => item.use),
           };
-    const lines = decisionLines(pair);
     // Throws on a risk at a statement that is not a data statement.
     const questions = yield* Effect.try({
       catch: (cause) => new ApplicationError({ message: (cause as Error).message }),
       try: () =>
         prepareStatementDecisions([
-          {
-            ...asked("up", pair.upPath),
-            file: "up",
-            renames: lineAnswers(lines.up),
-            schema: parent.database,
-          },
-          {
-            ...asked("down", pair.downPath),
-            file: "down",
-            renames: lineAnswers(lines.down),
-            schema: target,
-          },
+          { ...asked("up", pair.upPath), file: "up" },
+          { ...asked("down", pair.downPath), file: "down" },
         ]),
     });
-    return { found, questions, target };
+    return { found, preview, questions, target };
   });
 
 /**

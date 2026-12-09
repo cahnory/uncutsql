@@ -31,6 +31,7 @@ export const dialect: LibsqlDialect & {
   encodeMigration,
   // A proof of concept: the CLI loads it only when the project accepts it (ADR 0040).
   experimental: true,
+  fitGuard: sqlite.fitGuard!,
   format: schema.encode,
   lowerMigration,
   name: "libsql",

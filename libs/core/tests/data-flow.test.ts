@@ -6,8 +6,12 @@ import {
   flowDiagnostic,
   generatedColumns,
   overlappingWrites,
+  readsAfterWrite,
+  sameStructuralKey,
+  structuralKey,
   superficiallyEqual,
   tableKey,
+  tableStatements,
 } from "../src/index.ts";
 import type {
   DatabaseSchema,
@@ -279,6 +283,24 @@ test("an added column filled with its default in place is plumbing", () => {
   );
 });
 
+test("a rebuild copy of a column the file added earlier is plumbing", () => {
+  const added: StatementFlow = {
+    _tag: "StructureFlow",
+    statement: 0,
+    steps: [{ _tag: "ColumnAdded", column: "score", content: { _tag: "Null" }, table: users }],
+  };
+  const run = (value: ValueExpression) =>
+    classifyFlows({
+      after,
+      before,
+      decisions: [],
+      flows: [added, create, flow({ assignments: [{ column: "score", value }] }), swap],
+      typeChange,
+    })[0]!.class;
+  assert.equal(run(column("score")), "plumbing");
+  assert.equal(run(column("id")), "authored");
+});
+
 test("a conversion step is classified like an assignment", () => {
   const converted = (value: ValueExpression): StatementFlow => ({
     _tag: "StructureFlow",
@@ -390,6 +412,40 @@ test("writes overlap on the same target and columns", () => {
   }
 });
 
+test("a later flow reads what an earlier one wrote", () => {
+  const audit = { name: "audit" };
+  const write = flow({
+    assignments: [{ column: "age", value: zero }],
+    target: users,
+    write: "update",
+  });
+  const query = (over: Partial<DataFlow> = {}) => flow({ write: "none", ...over });
+  const reading = (column: string, table = users) => query({ reads: [{ column, table }] });
+  const everyRead = query({ reads: "every table" });
+  const after: [DataFlow, DataFlow][] = [
+    [write, reading("age")],
+    [flow({ target: users, write: "delete" }), reading("id")],
+    [query({ sideWrites: [audit] }), reading("id", audit)],
+    [query({ sideWrites: "every table" }), reading("id", audit)],
+    [write, everyRead],
+    [query({ sideWrites: [audit] }), everyRead],
+  ];
+  const apart: [DataFlow, DataFlow][] = [
+    [write, reading("id")],
+    [write, reading("age", audit)],
+    [write, query()],
+    [query(), everyRead],
+    // The order matters: the earlier flow only reads.
+    [reading("age"), write],
+  ];
+  for (const [earlier, later] of after) {
+    assert.ok(readsAfterWrite(earlier, later));
+  }
+  for (const [earlier, later] of apart) {
+    assert.ok(!readsAfterWrite(earlier, later));
+  }
+});
+
 const structure = (...steps: StructureStep[]): StatementFlow => ({
   _tag: "StructureFlow",
   statement: 0,
@@ -483,4 +539,74 @@ test("a finding is located at the statement", () => {
     flowDiagnostic(flow(), { code: "C", column: "age", message: "M", table: users }).column,
     "age",
   );
+});
+
+test("domains do not change what the correspondence expects", () => {
+  const stated: ValueExpression = { ...zero, domain: { kind: "integer" } } as ValueExpression;
+  const typed = { ...convert(column("age")), domain: { kind: "integer" } } as ValueExpression;
+  assert.equal(classify(copy({ score: stated })), "plumbing");
+  assert.equal(classify(copy({ age: typed })), "plumbing");
+});
+
+test("a column conversion is keyed by its table and column", () => {
+  const converted = structure({
+    _tag: "ColumnConverted",
+    column: "age",
+    table: users,
+    value: convert(column("age")),
+  });
+  const found = structuralKey([converted], 0);
+  assert.deepEqual(found, { column: "age", kind: "convert", table: users });
+  assert.ok(sameStructuralKey(found!, { column: "age", kind: "convert", table: { ...users } }));
+  for (const other of [
+    { column: "id", kind: "convert", table: users },
+    { column: "age", kind: "convert", table: temporary },
+    { kind: "rebuild", table: users },
+  ] as const) {
+    assert.ok(!sameStructuralKey(found!, other));
+  }
+});
+
+test("the statements of a table are those with a step or a write on it", () => {
+  const other = { name: "other" };
+  const at = (statement: number, found: StatementFlow): StatementFlow => ({ ...found, statement });
+  const flows = [
+    at(0, structure({ _tag: "ColumnRenamed", from: "age", table: users, to: "old" })),
+    at(1, structure({ _tag: "ColumnAdded", column: "age", content: nothing, table: users })),
+    // A statement without a step, one on another table and a dropped type.
+    at(2, structure()),
+    at(3, structure({ _tag: "ColumnDropped", column: "age", table: other })),
+    at(4, structure({ _tag: "TypeDropped", type: users })),
+    at(5, flow({ target: users, write: "update" })),
+    // A guard writes nothing, and reading the table is not enough.
+    at(6, flow({ target: users, write: "none" })),
+    at(7, flow({ target: other, write: "insert" })),
+    at(8, structure({ _tag: "TableRenamed", from: temporary, to: users })),
+    at(9, structure({ _tag: "Opaque", tables: "every table" })),
+    at(10, structure({ _tag: "Opaque", tables: [other] })),
+    // Listed once.
+    at(11, structure({ _tag: "TableDropped", table: users })),
+    at(11, structure({ _tag: "TableCreated", columns: [], table: users })),
+    // Altered without a step, as its NOT NULL or a sequence it owns.
+    at(12, { _tag: "StructureFlow", statement: 0, steps: [], touches: [users] }),
+    at(13, { _tag: "StructureFlow", statement: 0, steps: [], touches: [other] }),
+  ];
+  assert.deepEqual(tableStatements(flows, users), [0, 1, 5, 8, 9, 11, 12]);
+});
+
+test("only the copy of a rebuild is keyed, by the rebuilt table", () => {
+  const flows = [create, copy(), swap];
+  assert.deepEqual(structuralKey(flows, 1), { kind: "rebuild", table: users });
+  assert.equal(structuralKey(flows, 0), undefined);
+  assert.equal(structuralKey(flows, 2), undefined);
+  const keyed = (...found: StatementFlow[]) => structuralKey(found, 1);
+  // A fill, a create and insert without rename, and a rename without drop.
+  assert.equal(keyed(create, flow({ target: users, write: "update" }), swap), undefined);
+  assert.equal(keyed(create, copy()), undefined);
+  const renamed: StatementFlow = {
+    ...structure({ _tag: "TableRenamed", from: temporary, to: users }),
+    statement: 2,
+  };
+  assert.equal(keyed(create, copy(), renamed), undefined);
+  assert.equal(keyed(copy(), swap), undefined);
 });

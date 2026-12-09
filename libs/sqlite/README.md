@@ -128,8 +128,8 @@ back; rows are never skipped or replaced to make it succeed.
 
 - Removing a table or column, or reading it as a rename, needs your
   [explicit decision](../cli/README.md#review-removals-and-renames). Renames are never
-  guessed, and custom data transformations are not supported: write a separate data migration
-  for those.
+  guessed. To transform data, answer `migrate` or edit a
+  [draft](../cli/README.md#drafts-and-data-migrations).
 - Turning an existing column into a generated column is refused, because its stored values
   would be lost.
 - Declared type changes that may lose information or fail conversion require explicit decisions
@@ -139,6 +139,9 @@ back; rows are never skipped or replaced to make it succeed.
   This includes columns in non-STRICT tables.
   When using the dialect API, pass `dialect.typeChange` to `resolveMigrationDecisions`.
   Lowering rejects migrations with missing type-change answers.
+- `generate` and `finalize` refuse a write whose value can never fit its column, such as `'abc'`
+  into a `STRICT` `INTEGER` column. They also refuse a text literal or default that a numeric
+  column would store as a differently spelled number, such as `'0012'` (stored as `12`).
 - A database object that the schema does not declare (an index, view or trigger created by
   hand) blocks a rebuild that would affect it, rather than being silently dropped.
 

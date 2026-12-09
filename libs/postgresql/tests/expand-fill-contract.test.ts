@@ -14,7 +14,14 @@ import {
 } from "@uncutsql/core";
 
 import { dialect } from "../src/index.ts";
-import { enumCases, enumRemoval, expandCases, retype, split } from "./fixtures/expand-cases.ts";
+import {
+  enumCases,
+  enumRemoval,
+  expandCases,
+  middleEnum,
+  retype,
+  split,
+} from "./fixtures/expand-cases.ts";
 import type { ExpandCase } from "./fixtures/expand-cases.ts";
 import { modelOf, script, upMigration } from "./workflow.ts";
 import type { Resolutions } from "./workflow.ts";
@@ -276,21 +283,42 @@ test("a retype without migrate is the plain conversion", () => {
   assert.match(draft, /ALTER COLUMN c TYPE INTEGER/);
 });
 
-test("a retyped column must be declared last, and no other column may move", () => {
-  const before = "CREATE TABLE t (a text, c bigint, b text);";
-  assert.deepEqual(
-    refusals({
-      after: "CREATE TABLE t (a text, c integer, b text);",
-      before,
+test("a retyped column in the middle re-creates the tail", () => {
+  assert.equal(
+    draftOf({
+      after: "CREATE TABLE t (a text, c integer NOT NULL, b text NOT NULL DEFAULT 'x');",
+      before: "CREATE TABLE t (a text, c bigint NOT NULL, b text NOT NULL DEFAULT 'x');",
       resolutions: column("c"),
     }),
     [
-      [
-        "UnsupportedColumnPosition",
-        "PostgreSQL re-adds column c, retyped with migrate, at the end of public.t; declare c last in public.t, after b",
-      ],
-    ],
+      "-- WARNING: Dropping column public.t.__uncutsql_old_c removes its data.",
+      "-- WARNING: Setting NOT NULL on public.t.c fails if a row holds NULL.",
+      "BEGIN;",
+      "-- Expand",
+      "ALTER TABLE public.t RENAME COLUMN c TO __uncutsql_old_c;",
+      "ALTER TABLE public.t RENAME COLUMN b TO __uncutsql_old_b;",
+      "ALTER TABLE public.t ADD COLUMN c INTEGER;",
+      "ALTER TABLE public.t ADD COLUMN b TEXT GENERATED ALWAYS AS (__uncutsql_old_b) STORED;",
+      "ALTER TABLE public.t ALTER COLUMN b DROP EXPRESSION;",
+      "-- Fill: write the data step here.",
+      "-- public.t.__uncutsql_old_c still holds the old values.",
+      "-- Contract",
+      "ALTER TABLE public.t ALTER COLUMN __uncutsql_old_c DROP NOT NULL;",
+      "ALTER TABLE public.t ALTER COLUMN __uncutsql_old_b DROP NOT NULL;",
+      "ALTER TABLE public.t ALTER COLUMN b SET DEFAULT 'x';",
+      "ALTER TABLE public.t ALTER COLUMN c SET NOT NULL;",
+      "ALTER TABLE public.t ALTER COLUMN b SET NOT NULL;",
+      "ALTER TABLE public.t DROP COLUMN __uncutsql_old_c;",
+      "ALTER TABLE public.t DROP COLUMN __uncutsql_old_b;",
+      "COMMIT;",
+    ].join("\n"),
   );
+});
+
+test("beside a tail, other moves and additions in the middle are still refused", () => {
+  const before = "CREATE TABLE t (a text, c bigint, b text);";
+  const codes = (after: string) =>
+    refusals({ after, before, resolutions: column("c") }).map(([code]) => code);
   assert.match(
     draftOf({
       after: "CREATE TABLE t (a text, b text, d text, c integer);",
@@ -299,14 +327,36 @@ test("a retyped column must be declared last, and no other column may move", () 
     }),
     /ADD COLUMN d TEXT;\nALTER TABLE public\.t ADD COLUMN c INTEGER;/,
   );
-  assert.deepEqual(
+  assert.deepEqual(codes("CREATE TABLE t (b text, a text, c integer);"), [
+    "UnsupportedColumnOrder",
+  ]);
+  assert.deepEqual(codes("CREATE TABLE t (b text, c integer, a text);"), [
+    "UnsupportedColumnOrder",
+  ]);
+  assert.deepEqual(codes("CREATE TABLE t (a text, c integer, d text, b text);"), [
+    "UnsupportedColumnPosition",
+  ]);
+});
+
+test("a tail column that must change after the fill is refused", () => {
+  const refused = (before: string, after: string, extra: Resolutions = {}) =>
     refusals({
-      after: "CREATE TABLE t (b text, a text, c integer);",
-      before,
-      resolutions: column("c"),
-    }).map(([code]) => code),
-    ["UnsupportedColumnOrder"],
+      after: `CREATE TABLE t (c integer, ${after});`,
+      before: `CREATE TABLE t (c bigint, ${before});`,
+      resolutions: { ...column("c"), ...extra },
+    }).map(([code, message]) => [code, message!.split(",")[0]]);
+  assert.deepEqual(
+    refused("d bigint", "d integer", {
+      "type_change_failure:public.t.d": { action: "accept_failure" },
+    }),
+    [["UnsatisfiableOrder", "Column d of public.t changes type after the fill"]],
   );
+  assert.deepEqual(refused("d integer", "d bigint"), [
+    ["UnsatisfiableOrder", "Column d of public.t changes type after the fill"],
+  ]);
+  assert.deepEqual(refused("d integer GENERATED ALWAYS AS (1) STORED", "d integer"), [
+    ["UnsatisfiableOrder", "Column d of public.t stops being generated after the fill"],
+  ]);
 });
 
 test("a temporary column name that exists or exceeds 63 bytes is refused", () => {
@@ -413,20 +463,13 @@ test("a rebuild covers every table, arrays and renamed types, without ADD VALUE"
   );
 });
 
-test("a column of a rebuilt enum must be declared last", () => {
-  assert.deepEqual(
-    refusals(rebuild("CREATE TABLE t (c mood, b text);", "CREATE TABLE t (c mood, b text);")),
-    [
-      [
-        "UnsupportedColumnPosition",
-        "PostgreSQL re-adds column c, whose enum type is rebuilt, at the end of public.t; declare c last in public.t, after b",
-      ],
-    ],
-  );
+test("a column of a rebuilt enum in the middle keeps its position", () => {
+  const draft = draftOf(middleEnum);
   assert.match(
-    draftOf(rebuild("CREATE TABLE t (c mood, b text);", "CREATE TABLE t (b text, c mood);")),
-    /ADD COLUMN c public\.mood;/,
+    draft,
+    /ADD COLUMN mood public\.mood;\nALTER TABLE public\.people ADD COLUMN name TEXT GENERATED/,
   );
+  assert.match(draft, /DROP COLUMN __uncutsql_old_name;\nDROP TYPE public\.__uncutsql_old_mood;/);
 });
 
 test("the temporary type and column names of a rebuild must be free", () => {

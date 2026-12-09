@@ -8,6 +8,7 @@ import type { SequenceOption } from "../codecs/create-table/types.ts";
 import type { TypeName } from "../codecs/type-name.ts";
 import { grammar } from "../grammar.ts";
 import { defaultNamespace } from "../model/identity.ts";
+import { fillPoint } from "./phases.ts";
 import type {
   AlterSequenceAction,
   AlterTableAction,
@@ -398,7 +399,7 @@ export const encodeMigration = (
       body.splice(
         contract ?? body.length,
         0,
-        "-- Fill: write the data step here.",
+        fillPoint,
         ...(plan.phases.recreated ?? []).map(
           (subject) => `-- ${subject.replace(/[\r\n]+/g, " ")} is re-created empty.`,
         ),

@@ -133,6 +133,23 @@ export const enumRetype = (
 export const retypableWithoutUsing = (before: DataType, after: DataType): boolean =>
   castable(before, after) || enumRetype(before, after) === "automatic";
 
+/**
+ * Whether `ALTER COLUMN TYPE` keeps the stored values as they are, so PostgreSQL rewrites nothing:
+ * `varchar(n)` to a wider `varchar` or to `text`, and `text` to an unbounded `varchar`.
+ */
+export const binaryCoercible = (before: DataType, after: DataType): boolean => {
+  const plain = (type: DataType) =>
+    type.schema === undefined &&
+    type.dimensions === undefined &&
+    (type.name === "text" || type.name === "character varying");
+  if (!plain(before) || !plain(after)) {
+    return false;
+  }
+  const limit = after.modifiers?.[0];
+  const held = before.modifiers?.[0];
+  return limit === undefined || (held !== undefined && limit >= held);
+};
+
 /** Types whose every value the target type holds exactly, by base name. */
 const wideningTargets: Readonly<Partial<Record<DataTypeName, readonly DataTypeName[]>>> = {
   bigint: ["numeric"],
@@ -149,7 +166,7 @@ const wideningTargets: Readonly<Partial<Record<DataTypeName, readonly DataTypeNa
 const lengthOf = (type: DataType): number | undefined => type.modifiers?.[0];
 
 /** The fractional-second precision of a time type, 6 when absent. */
-const precisionOf = (type: DataType): number => type.modifiers?.[0] ?? 6;
+export const precisionOf = (type: DataType): number => type.modifiers?.[0] ?? 6;
 
 /**
  * Conservative widening rules. Migration guards classify casts in `type-change.ts`.
@@ -203,4 +220,76 @@ export const lossless = (before: DataType, after: DataType): boolean => {
     return after.modifiers === undefined;
   }
   return after.name !== "character varying" || lengthOf(after) === undefined;
+};
+
+const integers: readonly string[] = ["smallint", "integer", "bigint"];
+const fractions: readonly string[] = ["numeric", "real", "double precision"];
+const temporals: readonly string[] = [
+  "date",
+  "interval",
+  "time without time zone",
+  "time with time zone",
+  "timestamp without time zone",
+  "timestamp with time zone",
+];
+
+/**
+ * Whether an assignment converts `source` to `target`: through the casts above, or through the
+ * output and input functions, which assignment allows into a text type.
+ */
+export const assignable = (source: DataType, target: DataType): boolean =>
+  (textLike(target) && target.dimensions === undefined) || castable(source, target);
+
+/**
+ * Whether the conversion may truncate, round or drop part of a value without an error (ADR 0048
+ * Decision 7). An explicit cast truncates to a length that an assignment refuses to exceed, except
+ * for trailing spaces. The text of a float, or of an array of floats, is rounded when
+ * `extra_float_digits` is 0 or less.
+ */
+export const silentlyAlters = (
+  source: DataType,
+  target: DataType,
+  kind: "explicit" | "implicit",
+): boolean => {
+  const explicit = kind === "explicit";
+  if (textLike(target)) {
+    if (source.schema === undefined && ["real", "double precision"].includes(source.name)) {
+      return true;
+    }
+    return (
+      target.modifiers !== undefined && (explicit || textLike(source) || isEnumDataType(source))
+    );
+  }
+  if (source.schema !== undefined || target.schema !== undefined) {
+    return false;
+  }
+  // `jsonb` drops duplicate keys and normalizes key order and whitespace.
+  if (source.name === "json" && target.name === "jsonb") {
+    return true;
+  }
+  if (integers.includes(target.name)) {
+    return fractions.includes(source.name);
+  }
+  if (target.name === "boolean") {
+    return integers.includes(source.name);
+  }
+  if (target.name === "numeric") {
+    if (explicit && target.modifiers !== undefined) {
+      return true;
+    }
+    // An integer is rounded only by a negative scale.
+    if (integers.includes(source.name)) {
+      return (target.modifiers?.[1] ?? 0) < 0;
+    }
+    return fractions.includes(source.name) && !lossless(source, target);
+  }
+  if (fractions.includes(target.name)) {
+    return (
+      (integers.includes(source.name) || fractions.includes(source.name) || textLike(source)) &&
+      !lossless(source, target)
+    );
+  }
+  return (
+    temporals.includes(target.name) && temporals.includes(source.name) && !lossless(source, target)
+  );
 };

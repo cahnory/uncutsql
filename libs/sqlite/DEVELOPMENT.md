@@ -362,6 +362,8 @@ Tests: `tests/data-statement-use.test.ts`.
 
 Without a catalog, an unqualified column belongs to the innermost query level that has sources, and is renamed only when the table is one of them. A statement in which nothing is renamed, and any other code, is refused as `UnsupportedRetarget`; replaying the result is the caller's check.
 
+`dialect.carryStatements` (ADR 0050) is core `statementCarrier` over the same delimitation: the carried text replaces the `-- Fill: write the data step here.` line. An `inPlace` `INSERT` takes the replaced one's target name (`__uncutsql_rebuild` numbers differ) and is then re-encoded. D1 removes the member from the inherited record, and libSQL does not set it.
+
 ### Static replay: native comparison (ADR 0036, S3-5)
 
 - [x] Rebuilds and drop guards replay through their statements' own effects; no pattern is
@@ -519,9 +521,10 @@ under [Breaking changes](#breaking-changes).
 
 ### Draft layout (ADR 0047)
 
-With at least one `migrate` answer, or for a down (`DatabaseMigration.down`) that re-creates
-something, `MigrationPlan.fill` is set and the body is written in phases (`src/phases.ts`).
-Otherwise nothing below applies.
+With at least one `migrate` answer, for a down (`DatabaseMigration.down`) that re-creates
+something, or with `DatabaseMigration.carry` (ADR 0050), `MigrationPlan.fill` is set and the body
+is written in phases (`src/phases.ts`). Otherwise nothing below applies. `carry` alone adds no
+fill lines under the placeholder.
 
 A down uses the same layout (ADR 0047 Decision 6): what up removed is a new table or an added
 column, relaxed, and a retyped column is migrated back. Its fill lines start with one
@@ -1042,15 +1045,73 @@ structure before it (`src/data-flow.ts`). `sqliteModel` provides it, so libSQL a
   defaults and generated values are `Opaque`.
 - Generated columns are marked with the table's columns their expression reads (`generatedReads`,
   `src/phases.ts`, which also orders added columns).
-- Data statements: each written column is `Opaque` over the reads of its value; an insert's omitted
-  columns hold their default. Rows are `Filtered` by a `WHERE`, `MayMultiply` with joins or
-  `UPDATE … FROM`, and `Opaque` for conflict clauses, aggregates, grouping, `LIMIT`, compounds,
-  derived sources and reads the resolver cannot enumerate.
+- Data statements: a written column is `Opaque` over the reads of its value, except as under
+  [values](#values-and-domains); an insert's omitted columns hold their default. Rows are `Filtered` by a `WHERE`, `MayMultiply` with
+  joins, and `Opaque` for conflict clauses, aggregates, grouping, `LIMIT`, compounds, derived
+  sources and reads the resolver cannot enumerate.
+- Conditions (ADR 0048 Decision 7): the `WHERE` of `UPDATE` without `FROM`, `DELETE` and
+  `INSERT … SELECT` from one table lowers to `IsNull`, `Compare`, `And`, `Or` and `Not`; any other
+  predicate is an `OpaqueCondition`.
+- A literal compared in a condition is stated only in the storage class the column keeps: TEXT takes
+  text, INTEGER integers, REAL reals, NUMERIC integers and non-integral reals, `BLOB`, untyped and
+  `ANY` columns anything (`STRICT` `BLOB` only blobs).
+- [Collations are not modeled](#collations-adr-0048-d5): a comparison with a non-`BINARY` column is an `OpaqueCondition`.
+- `update` flows carry the declared `defaults`, lowered as omitted insert values.
+- `UPDATE … FROM` is `Filtered` when the `FROM` is one table and `=` conjuncts equate every column of
+  its primary key, a unique constraint or a unique index (not partial, on expressions or under
+  another collation) with the target row; otherwise `MayMultiply`. An equality does not count when
+  SQLite compares otherwise than the key: a numeric operand against a non-numeric key (`'1'` and
+  `'01'` both equal 1), or a collation that is neither `BINARY` nor the key's.
 - `sideWrites` (ADR 0048, D2): the tables written by the declared triggers the statement fires
   (`UPDATE OF` by assigned column, rowid names being one) and by `ON DELETE` and `ON UPDATE` actions
   other than `NO ACTION` and `RESTRICT`, followed through what those writes fire. An upsert also
   updates; `OR REPLACE` and `ON CONFLICT REPLACE` also delete. A trigger body writing a view or a
   name not declared at the statement gives `every table`.
+
+### Values and domains
+
+Values are lowered in assignments of `UPDATE` without `FROM`, `INSERT … VALUES`, `INSERT … SELECT`
+from one table without aggregates or grouping, and column defaults. Anything not listed is `Opaque`.
+
+- Columns, `NULL` and literals. `VALUES` rows that differ are a `Case` under opaque conditions; `NULL`
+  inserted into the rowid is the `identity` call.
+- `CAST` is an explicit `Convert` with failure `garbage`, over `Opaque` when its operand is not
+  lowered; `CASE` is a `Case` with lowered conditions. In `UPDATE … FROM` only a top-level `CAST` is
+  lowered, with no row in scope.
+- `lower`, `upper`, `trim`, `ltrim`, `rtrim`, `substr`, `length`, `coalesce`, `ifnull`, `nullif` and
+  `||`. `length` and `||` need arguments of text type (a `TEXT` column counts); `substr` needs
+  arguments that can only be text, since the substring of a BLOB is a BLOB.
+- A non-literal value that the column's affinity may convert, or a `STRICT` column refuse, is wrapped
+  in an implicit `Convert` (`garbage`). A column of the same affinity (`INTEGER` and `NUMERIC` being
+  one) is not, and neither is a top-level `CAST` to `INTEGER` or `NUMERIC` affinity into such a
+  column of a table that is not `STRICT` (ADR 0048 Decision 7).
+
+ADR 0048 Decision 7 (4): a single `SELECT` not from one table lowers only its top-level `CAST`s, with
+no row in scope. A column a `DO UPDATE` assigns is a `Case` of the inserted and updated values
+(`upsertValue` in core): `excluded.c` adds nothing, and casts to one type merge into one explicit
+`Convert`.
+
+`domains.targets` holds what each column keeps intact, without the bounds and precision that every
+SQLite number satisfies; `domains.reads` holds the column's `possibleValues`. NULL follows
+`resolveTableColumns`, except that an insert takes `NULL` in the rowid. No `maxLength`.
+
+| Column                 | Keeps (`possibleValues`, `src/semantic-column-type.ts`) |
+| ---------------------- | ------------------------------------------------------- |
+| `INTEGER`, `NUMERIC`   | integer, real, binary, non-numeric text                 |
+| `REAL`                 | real, binary, non-numeric text                          |
+| `TEXT`                 | text, binary                                            |
+| `BLOB`, untyped, `ANY` | anything                                                |
+| Other `STRICT`, rowid  | the declared type                                       |
+
+Non-numeric text, which a numeric affinity does not read as a number, has the class
+`sqlite:non-numeric`, on column domains and on every such literal.
+
+An assigned literal, omitted-column defaults included, is what the column stores (`'12'` into
+`INTEGER` is 12). Text stored as a number is `altered` (core refuses it) unless the number's shortest
+decimal spelling is the text: `'0012'`, `' 12 '`, `'1e2'` and `'12.0'` are altered, also into `REAL`.
+A `STRICT INTEGER` refuses text spelling a fraction, which stays text. Conversions that are not
+reproduced exactly (a REAL into `TEXT`, very large numbers) stay as written inside an implicit
+`Convert`. A literal inside `CASE` or a function is not an assigned literal.
 
 Generated forms are recognized by parsed shape, with either guard verb. Their SQL comes from the
 functions in `src/rebuild.ts` that the lowering writes with; anything else is an ordinary flow.
@@ -1073,6 +1134,123 @@ Row identity: in a rowid table the `INTEGER PRIMARY KEY` holds the volatile call
 always a hidden alias of the old table, so the pair lowers to `identity` (new `INTEGER PRIMARY KEY`
 target) or to no assignment (hidden target), and stays in `reads`. An old key copied by name is an
 ordinary column copy; any other use of a rowid is an ordinary flow.
+
+Costs (ADR 0049 Decision 7): the rebuild copy has a `Rewrite` of the table it reads. Drop and type
+change guards `Scan` their table (`guard`); a `pragma_foreign_key_check` scans each table of its
+schema that declares a foreign key (`foreign key`). `CREATE INDEX` is an `IndexBuild`, also a
+`unique` scan when unique. `ADD COLUMN` with a `CHECK` is a `check` scan; there is no `not null` scan
+(an added `NOT NULL` needs a default) and none for `CREATE TABLE`. The `write` lock of the database is
+on the first statement of each document that writes; creating what exists and dropping what does not
+write nothing. `TriggersFire` names, per table, the triggers `sideWrites` goes through; past a body
+that does not resolve, the list may be incomplete.
+
+## Fit guard answers (ADR 0049 Decision 2)
+
+`Dialect.fitGuard` (`src/fit-guard.ts`, shared by libSQL and D1) answers each `MayNotFit` write.
+**No reason gets `Guard`**: what SQLite stores as written is already valid in the column, and what it
+alters leaves no trace. So SQLite writes no fit guards and E3's row selection does not arise.
+
+| Column                              | The value may be            | Answer            | Engine                                     |
+| ----------------------------------- | --------------------------- | ----------------- | ------------------------------------------ |
+| `INTEGER`, `NUMERIC`                | text, or any value          | `NoGuardPossible` | `'0012'` is stored as 12, `'1e2'` as 100   |
+| `REAL`                              | text, or any value          | `NoGuardPossible` | `'0012'` is stored as 12.0                 |
+| `REAL`                              | an integer beyond 2^53      | `NoGuardPossible` | rounded                                    |
+| `REAL`                              | an integer within 2^53      | `NoGuardNeeded`   | the same number                            |
+| `TEXT`                              | a number, or any value      | `NoGuardPossible` | stored as its text                         |
+| `STRICT INTEGER`, `INT`             | text, or any value          | `NoGuardPossible` | `'12'` is stored as 12                     |
+| `STRICT REAL`                       | text, integer, or any value | `NoGuardPossible` | converted, rounded beyond 2^53             |
+| `STRICT TEXT`                       | a number, or any value      | `NoGuardPossible` | stored as its text                         |
+| `STRICT INTEGER`                    | real, blob, non-numeric     | `NoGuardNeeded`   | the equal integer, or `cannot store …`     |
+| `STRICT REAL`, `TEXT`               | blob (non-numeric for REAL) | `NoGuardNeeded`   | `cannot store …`                           |
+| `STRICT BLOB`                       | anything but a blob         | `NoGuardNeeded`   | `cannot store …`                           |
+| Rowid                               | text, or any value          | `NoGuardPossible` | as `INTEGER`; the rest as below            |
+| Rowid                               | real, blob, non-numeric     | `NoGuardNeeded`   | the equal integer, or `datatype mismatch`  |
+| Rowid                               | NULL in an `UPDATE`         | `NoGuardNeeded`   | `datatype mismatch`                        |
+| `NOT NULL`                          | NULL                        | `NoGuardNeeded`   | `NOT NULL constraint failed`               |
+| `NOT NULL` under `REPLACE`, default | NULL                        | `NoGuardPossible` | the default is stored                      |
+| `NOT NULL` under `REPLACE`, none    | NULL                        | `NoGuardNeeded`   | `NOT NULL constraint failed`               |
+| `NOT NULL` under `IGNORE`           | NULL                        | `NoGuardPossible` | the row is skipped, or keeps its old value |
+| `BLOB`, untyped, `ANY`, non-null    | anything                    | not asked         | kept                                       |
+
+- `REPLACE` and `IGNORE` are the statement's `INSERT OR` verb, else the constraint's `ON CONFLICT`. The
+  flow passes the verb to the hook as the `sqlite:insert OR` option of `domains.table`.
+- A `CHECK` is not part of a column's domain, so it produces no reason.
+- A rowid SQLite picks (omitted, or an inserted `NULL`) has no target domain and is not checked.
+- `CURRENT_DATE`, `CURRENT_TIME` and `CURRENT_TIMESTAMP` are never NULL, non-numeric text.
+- Core counts the input of a nested `CAST` as a possible result, so only a `CAST` around the whole
+  value silences the refusal.
+
+Tests: `tests/fit-guard-cases.ts`, run by `tests/fit-guard.test.ts` and, on `node:sqlite` and libSQL,
+by `tests/conformance/fit-guard.ts`.
+
+## Folded fit guard probes (ADR 0049 Decision 5)
+
+Inside a rebuild copy `INSERT OR ROLLBACK INTO "__new_t" … SELECT … FROM t`, with a row that does not
+fit an `INTEGER` column. Same results on `node:sqlite` (SQLite 3.54.1) and libSQL (3.45.1):
+`tests/conformance/folded-guard.ts`, run by both drivers.
+
+| Candidate                                         | `OR ROLLBACK` ends the transaction | Error text                                            | Names the column      | Left in the final schema |
+| ------------------------------------------------- | ---------------------------------- | ----------------------------------------------------- | --------------------- | ------------------------ |
+| `ELSE abs(-9223372036854775807 - 1)`              | no                                 | `integer overflow`                                    | no                    | nothing                  |
+| `ELSE json('x')`                                  | no                                 | `malformed JSON`                                      | no                    | nothing                  |
+| `ELSE json_extract('{}', 'main.t.v')`             | no                                 | `bad JSON path: 'main.t.v'`                           | yes, as the path text | nothing                  |
+| Named `CHECK` on the new table                    | yes                                | `CHECK constraint failed: <name>`                     | yes, in the name      | the `CHECK`              |
+| Temporary `BEFORE INSERT` trigger, `RAISE(ABORT)` | no                                 | the `RAISE` message                                   | yes, in the message   | nothing once dropped     |
+| The same with `RAISE(ROLLBACK)`                   | yes                                | the `RAISE` message                                   | yes, in the message   | nothing once dropped     |
+| `STRICT` new table (storage class only)           | no                                 | `cannot store TEXT value in INTEGER column __new_t.v` | yes, with `__new_t`   | `STRICT`                 |
+
+- Every candidate aborts and leaves rows and schema unchanged. Where the transaction stays open, the
+  driver's `ROLLBACK` undoes it.
+- Every candidate raises nothing when all rows fit, the constant `ELSE` expressions included.
+- The `node:sqlite` authorizer, the libSQL script runner and static replay accept every script.
+- The `CHECK`, the trigger and `STRICT` see the value after the column converted it: `'12'` passes as `12`.
+- A predicate that is `NULL` takes the `ELSE` branch, passes a `CHECK` and does not fire a
+  `WHEN NOT …` trigger.
+
+## Collations (ADR 0048 D5)
+
+`tests/conformance/collations.ts`, run by both drivers on `node:sqlite` (SQLite 3.54.1) and libSQL
+(3.45.1). Results are the same on both.
+
+| Probe                                                                | Result                                                          |
+| -------------------------------------------------------------------- | --------------------------------------------------------------- |
+| `'a' = 'A'` under `BINARY`, `NOCASE`, `RTRIM`                        | false, true, false                                              |
+| `'a ' = 'a'` under `BINARY`, `RTRIM`                                 | false, true                                                     |
+| `'é' = 'É'` under `NOCASE` (`BINARY`: false)                         | false: `NOCASE` folds ASCII only                                |
+| Precomposed `é` = decomposed `é`, under `BINARY`, `NOCASE`           | false, false                                                    |
+| Column declared `COLLATE NOCASE`: `WHERE c = 'A'`, explicit `BINARY` | 1 row, 0 rows: the column's collation applies unless overridden |
+| `UNIQUE` index on a `NOCASE` column, `'a'` then `'A'`                | `UNIQUE constraint failed`                                      |
+| `length()` of 3 multibyte characters (9 bytes), any collation        | 3 (`octet_length` 9)                                            |
+| `upper('ß')`, `lower('É')`, `upper('é')`                             | unchanged; `upper('a')` is `'A'`                                |
+
+## Fit differential tests (ADR 0048 Decision 9)
+
+`tests/conformance/fit-differential.ts`, run by both drivers, compares the verdict on the lowering
+(`tests/fit-verdict.ts`) and the [fit guard answer](#fit-guard-answers-adr-0049-decision-2) with the
+engine for `INSERT INTO n (…) SELECT … FROM t` (ADR 0049 Decision 6).
+
+- Each seed row runs alone in a rolled-back transaction.
+- A row is an error (its message), `kept` (the stored value and its `typeof` are the written
+  expression's), `equal` (the same number as integer or real) or `changed`.
+- `Fits` and `NoGuardNeeded` change no row, `NoGuardPossible` changes one, `NeverFits` and
+  `AlteredLiteral` keep none, and `MayNotFit` has a row changed or failed unless the case says why not.
+- No hook answers `Guard`; a case that got one would fail.
+
+| Family             | Example                              | Verdict, outcome                       |
+| ------------------ | ------------------------------------ | -------------------------------------- |
+| Date default       | `'2020-01-01'` into `DATETIME`       | fits, kept                             |
+| Boolean default    | `DEFAULT 1` on `BOOLEAN`             | fits, kept                             |
+| Literal round trip | `'0012'` into `INTEGER`              | altered literal, stored 12             |
+| Same affinity      | text and blob of `INTEGER` into same | fits, kept                             |
+| `TEXT` → `NUMERIC` | `'0012'`, `'abc'`                    | may not fit, changed to 12; kept       |
+| `NOT NULL`         | omitted column of a copy, no default | may not fit, error unless `t` is empty |
+| Storage classes    | each one, copied within an affinity  | fits, kept                             |
+| Collations         | `nullif` under `NOCASE`              | no guard needed, `NOT NULL` error      |
+| `REAL` → `INTEGER` | `2.0`, `-0.0`                        | fits, equal                            |
+| Beyond 2^53        | `9007199254740993` into `REAL`       | no guard possible, rounded             |
+
+Conservative: an explicit `CAST` and the literal 2^53 into `REAL` are `MayNotFit` though nothing
+changes; neither is refused.
 
 ## Roadmap
 

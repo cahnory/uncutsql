@@ -6,6 +6,10 @@ import { scriptPairs } from "@uncutsql/conformance";
 import type { SchemaFixture, ScriptPair } from "@uncutsql/conformance";
 
 /** The rule corpus of the SQLite grammar, and the helper that adds a grammar's own inputs. */
+export { collationProbes } from "./collations.ts";
+export { fitDifferential } from "./fit-differential.ts";
+export { fitGuardConformance } from "./fit-guard.ts";
+export { foldedGuardProbes } from "./folded-guard.ts";
 export { extend, sqliteCorpus } from "./rules.ts";
 
 const read = (base: URL, prefix: string): readonly SchemaFixture[] =>

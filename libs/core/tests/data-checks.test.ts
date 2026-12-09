@@ -4,12 +4,16 @@ import { test } from "node:test";
 
 import { checkDataFlows, invertRenameDecisions } from "../src/index.ts";
 import type {
+  Condition,
   DatabaseSchema,
   DataChecksInput,
   DataFlow,
+  FitGuardAnswer,
+  FitGuardRequest,
   LossAnswer,
   MigrationDecision,
   RowShape,
+  SchemaValue,
   StatementFlow,
   StructureStep,
   TableIdentity,
@@ -114,9 +118,11 @@ const swap = [
 ];
 const all = ["first", "id", "full"];
 
-type Extra = Partial<Pick<DataChecksInput, "after" | "before" | "schema" | "typeChange">>;
+type Extra = Partial<
+  Pick<DataChecksInput, "after" | "before" | "fitGuard" | "schema" | "typeChange">
+>;
 /** The checks of a file whose statements are `flows`, numbered in order. */
-const check = (
+const run = (
   flows: readonly StatementFlow[],
   answers: DataChecksInput["answers"] = [],
   extra: Extra = {},
@@ -128,6 +134,10 @@ const check = (
     schema,
     ...extra,
   });
+const check = (...args: Parameters<typeof run>) => {
+  const { refusals, risks } = run(...args);
+  return { refusals, risks };
+};
 const codes = (...args: Parameters<typeof check>) =>
   check(...args).refusals.map((item) => item.code);
 const found = (...args: Parameters<typeof check>) =>
@@ -315,6 +325,19 @@ test("only a conversion that can change values is destructive", () => {
   assert.deepEqual(codes([converted(cast)], [], changed), ["UncarriedConversion"]);
   // Its own converted content does not carry it; a copy in another column does.
   assert.deepEqual(codes([data([column("full")]), converted(cast)], [], changed), []);
+});
+
+test("a conversion of a column answered migrate is its fill", () => {
+  const changed = { after: intFull, typeChange };
+  assert.deepEqual(codes([converted(cast)], [migrate], changed), []);
+  // The answer of another column does not count.
+  assert.deepEqual(codes([converted(cast)], [answer({ action: "migrate" }, "id")], changed), [
+    "UncarriedConversion",
+  ]);
+  // Dropping the column is still destructive.
+  assert.deepEqual(codes([structure(drop("full"))], [migrate], { after: keeping("first", "id") }), [
+    "UncarriedColumn",
+  ]);
 });
 
 test("steps on objects the file created are not checked", () => {
@@ -594,5 +617,452 @@ test("refusals are in statement order", () => {
       ["UncarriedColumn", 1, "first"],
       ["UncarriedColumn", 2, "full"],
     ],
+  );
+});
+
+const harmless = (flows: readonly StatementFlow[]) =>
+  run(flows).harmlessWrites.map((item) => [item.statement, item.columns]);
+const eq = (left: ValueExpression, right: ValueExpression): Condition => ({
+  _tag: "Compare",
+  left,
+  op: "=",
+  right,
+});
+const isNull = (name: string): Condition => ({
+  _tag: "IsNull",
+  negated: false,
+  value: column(name),
+});
+const where = (condition: Condition): RowShape => ({ _tag: "Filtered", condition });
+const added = (name: string, content: ValueExpression): StatementFlow =>
+  structure({ _tag: "ColumnAdded", column: name, content, table: users });
+
+test("the first write to a created column is harmless, a second one is not", () => {
+  assert.deepEqual(harmless([add("age"), update("age", literal), update("age", literal)]), [
+    [1, ["age"]],
+    [2, []],
+  ]);
+});
+
+test("a statement lowered to no step writes nothing", () => {
+  assert.deepEqual(harmless([structure()]), [[0, "every column"]]);
+});
+
+test("a starting column is not created, also under a new name", () => {
+  assert.deepEqual(harmless([rename("full", "name"), update("name", literal)]), [[1, []]]);
+});
+
+test("a created column of a table the file inserted into is not harmless", () => {
+  const insert = data([], {
+    assignments: [{ column: "id", value: literal }],
+    rows: { shape: total, sources: [] },
+    target: users,
+    write: "insert",
+  });
+  assert.deepEqual(harmless([add("age"), insert, update("age", literal)]).at(-1), [2, []]);
+});
+
+test("every write into a table without rows is harmless", () => {
+  const into = { name: "fresh" };
+  const insert = copy(["id"], total, into);
+  const wipe = data([], {
+    rows: { shape: total, sources: [into] },
+    target: into,
+    write: "delete",
+  });
+  assert.deepEqual(harmless([create(["id"], into), insert]), [[1, "every column"]]);
+  assert.deepEqual(harmless([create(["id"], into), insert, wipe, insert]).at(-1), [
+    3,
+    "every column",
+  ]);
+  assert.deepEqual(harmless([create(["id"], into), insert, insert]).at(-1), [2, []]);
+});
+
+test("a new table an unmodeled write reached may hold rows", () => {
+  const into = { name: "fresh" };
+  const fires = data([literal], { sideWrites: [into] });
+  assert.deepEqual(harmless([create(["id"], into), fires, copy(["id"], total, into)]).at(-1), [
+    2,
+    [],
+  ]);
+});
+
+test("a fill of the rows where a column IS NULL is harmless for that column only", () => {
+  const fill = data([], {
+    assignments: ["full", "first"].map((name) => ({ column: name, value: literal })),
+    rows: { shape: where(isNull("full")), sources: [users] },
+    target: users,
+  });
+  assert.deepEqual(harmless([fill]), [[0, ["full"]]]);
+  const conjunct = where({ _tag: "And", conditions: [isNull("id"), isNull("full")] });
+  assert.deepEqual(harmless([update("full", literal, conjunct)]), [[0, ["full"]]]);
+});
+
+const other: ValueExpression = { _tag: "Literal", value: "y" };
+const defaulted = (condition: Condition) => ({
+  ...update("full", other, where(condition)),
+  defaults: [{ column: "full", value: literal }],
+});
+
+test("a fill of the rows holding the default is harmless", () => {
+  assert.deepEqual(harmless([defaulted(eq(column("full"), literal))]), [[0, ["full"]]]);
+  assert.deepEqual(harmless([defaulted(eq(literal, column("full")))]), [[0, ["full"]]]);
+  assert.deepEqual(harmless([defaulted(eq(column("full"), other))]), [[0, []]]);
+  assert.deepEqual(harmless([update("full", other, where(eq(column("full"), literal)))]), [
+    [0, []],
+  ]);
+});
+
+test("a default-guarded update after a write to the column is asked about", () => {
+  assert.deepEqual(harmless([update("full", other), defaulted(eq(column("full"), literal))]), [
+    [0, []],
+    [1, []],
+  ]);
+});
+
+test("a default-guarded update after an insert into the table is asked about", () => {
+  const insert = data([], {
+    assignments: [{ column: "id", value: literal }],
+    rows: { shape: total, sources: [] },
+    target: users,
+    write: "insert",
+  });
+  assert.deepEqual(harmless([insert, defaulted(eq(column("full"), literal))]).at(-1), [1, []]);
+});
+
+test("the creation content of an unwritten column is a default", () => {
+  const fill = update("age", empty, where(eq(column("age"), literal)));
+  assert.deepEqual(harmless([added("age", literal), fill]).at(-1), [1, ["age"]]);
+  assert.deepEqual(harmless([added("age", literal), fill, fill]).at(-1), [2, []]);
+});
+
+test("the creation content is no default once the table was inserted into", () => {
+  const insert = data([], {
+    assignments: [{ column: "id", value: literal }],
+    rows: { shape: total, sources: [] },
+    target: users,
+    write: "insert",
+  });
+  const fill = update("age", empty, where(eq(column("age"), literal)));
+  assert.deepEqual(harmless([added("age", literal), insert, fill]).at(-1), [2, []]);
+});
+
+test("a disjunction with another column or a negation of IS NULL proves nothing", () => {
+  for (const condition of [
+    { _tag: "Or", conditions: [isNull("full"), isNull("id")] },
+    { _tag: "Not", condition: isNull("full") },
+    { _tag: "IsNull", negated: true, value: column("full") },
+    isNull("id"),
+  ] satisfies Condition[]) {
+    assert.deepEqual(harmless([update("full", literal, where(condition))]), [[0, []]]);
+  }
+});
+
+const compare = (
+  op: "=" | "!=" | ">",
+  value: SchemaValue,
+  name = "full",
+): Extract<Condition, { _tag: "Compare" }> => ({
+  _tag: "Compare",
+  left: column(name),
+  op,
+  right: { _tag: "Literal", value },
+});
+const not = (condition: Condition): Condition => ({ _tag: "Not", condition });
+const and = (...conditions: Condition[]): Condition => ({ _tag: "And", conditions });
+const or = (...conditions: Condition[]): Condition => ({ _tag: "Or", conditions });
+const opaque: Condition = { _tag: "OpaqueCondition", reads: [] };
+
+test("a condition true only for NULL or the default needs no answer", () => {
+  for (const condition of [
+    or(isNull("full"), compare("=", "x")),
+    not({ _tag: "IsNull", negated: true, value: column("full") }),
+    and(isNull("full"), compare(">", 3, "id")),
+    and(and(isNull("full"))),
+    not(compare("!=", "x")),
+    not(or(not(isNull("full")), compare("=", "y"))),
+    and(opaque, isNull("full")),
+  ]) {
+    assert.deepEqual(harmless([defaulted(condition)]), [[0, ["full"]]]);
+  }
+});
+
+test("a condition that may be true for another value is asked about", () => {
+  for (const condition of [
+    or(isNull("full"), isNull("id")),
+    not(compare("=", 0)),
+    or(compare("=", "x"), compare("=", "y")),
+    or(opaque, isNull("full")),
+    not(and(isNull("full"), opaque)),
+    compare(">", "x"),
+  ]) {
+    assert.deepEqual(harmless([defaulted(condition)]), [[0, []]]);
+  }
+});
+
+test("an update that may match a row twice is asked about", () => {
+  const joined = data([], {
+    assignments: [{ column: "first", value: { _tag: "Opaque", reads: [] } }],
+    rows: { shape: { _tag: "MayMultiply" }, sources: [users, archive] },
+    target: users,
+  });
+  assert.deepEqual(
+    risks([joined], [], { after: schema }).filter(([, text]) => String(text).startsWith("may")),
+    [
+      [
+        0,
+        "may update a row of `users` from more than one row of `archive`, keeping an arbitrary one",
+      ],
+    ],
+  );
+});
+
+const numberText: ValueExpression = {
+  _tag: "Literal",
+  domain: { kind: "text", values: ["12abc"] },
+  value: "12abc",
+};
+const into = (target: string, nullable = true) => ({
+  accepts: { nullable, values: [{ kind: "integer" as const }] },
+  column: target,
+});
+const fitting = (value: ValueExpression, extra: Partial<DataFlow> = {}) =>
+  data([value], { domains: { reads: [], targets: [into("target0")] }, ...extra });
+const fitRefusals = (flow: DataFlow) =>
+  run([flow], [], { after: schema }).refusals.filter((item) => item.code === "NeverFits");
+
+test("a value that never fits is refused at its statement", () => {
+  const [finding, ...others] = fitRefusals(fitting(numberText));
+  assert.deepEqual(others, []);
+  assert.deepEqual([finding!.statement, finding!.table, finding!.column], [0, archive, "target0"]);
+  assert.equal(
+    finding!.message,
+    "writes a value that never fits archive.target0: it is text '12abc', and the column holds integer",
+  );
+});
+
+test("a column read is judged by what the flow says it holds", () => {
+  const holds = { null: "never" as const, values: [{ kind: "text" as const }] };
+  const domains = {
+    reads: [{ column: { column: "full", table: users }, holds }],
+    targets: [into("target0")],
+  };
+  assert.equal(fitRefusals(fitting(column("full"), { domains })).length, 1);
+  assert.deepEqual(fitRefusals(fitting(column("first"), { domains })), []);
+});
+
+test("may not fit, no domains, no target entry and guards are not refused", () => {
+  const required = { reads: [], targets: [into("target0", false)] };
+  const maybe: ValueExpression = { _tag: "Opaque", reads: [] };
+  assert.deepEqual(fitRefusals(fitting(maybe, { domains: required })), []);
+  assert.deepEqual(fitRefusals(data([numberText])), []);
+  assert.deepEqual(fitRefusals(fitting(numberText, { domains: { reads: [], targets: [] } })), []);
+  assert.deepEqual(fitRefusals(fitting(numberText, { guard: { kind: "integrity" } })), []);
+});
+
+const requiredTarget = { reads: [], targets: [into("target0", false)] };
+const writing = (value: ValueExpression, extra: Partial<DataFlow> = {}) =>
+  run([fitting(value, { domains: requiredTarget, ...extra })], [], { after: schema });
+const nullChecks = (extra: Partial<DataFlow>) => {
+  const { emptyOnly, refusals } = writing({ _tag: "Null" }, extra);
+  return [
+    emptyOnly.map(({ text }) => text),
+    refusals.filter(({ code }) => code === "NeverFits").length,
+  ];
+};
+
+test("an altered literal is refused, also as a CASE result", () => {
+  const altered: ValueExpression = {
+    _tag: "Literal",
+    altered: { stored: "12", written: "'0012'" },
+    value: 12,
+  };
+  const choice: ValueExpression = {
+    _tag: "Case",
+    // oxlint-disable-next-line unicorn/no-thenable -- ADR 0048 names the field.
+    branches: [{ then: altered, when: { _tag: "OpaqueCondition", reads: [] } }],
+    else: { _tag: "Null" },
+  };
+  for (const value of [altered, choice]) {
+    const [finding, ...others] = writing(value, {
+      domains: { reads: [], targets: [] },
+    }).refusals.filter(({ code }) => code === "AlteredLiteral");
+    assert.deepEqual(others, []);
+    assert.equal(
+      finding!.message,
+      "writes '0012' into archive.target0, which would store 12, not '0012'. Write the value as the column stores it.",
+    );
+  }
+  assert.deepEqual(
+    writing(altered, { guard: { kind: "integrity" } }).refusals.filter(
+      ({ code }) => code === "AlteredLiteral",
+    ),
+    [],
+  );
+});
+
+test("NULL into NOT NULL succeeds only if no row is written, unless rows come from VALUES", () => {
+  const rows = (shape: "Total" | "Opaque", ...sources: (typeof users)[]) => ({
+    shape: { _tag: shape },
+    sources,
+  });
+  assert.deepEqual(nullChecks({ rows: rows("Total", users), write: "insert" }), [
+    ["succeeds only if users is empty"],
+    0,
+  ]);
+  assert.deepEqual(nullChecks({ rows: rows("Opaque", users), write: "insert" }), [
+    ["succeeds only if no row of users is written"],
+    0,
+  ]);
+  assert.deepEqual(nullChecks({ rows: rows("Total"), write: "update" }), [
+    ["succeeds only if archive is empty"],
+    0,
+  ]);
+  assert.deepEqual(nullChecks({ rows: rows("Opaque"), write: "update" }), [
+    ["succeeds only if no row of archive is written"],
+    0,
+  ]);
+  assert.deepEqual(nullChecks({ rows: rows("Total"), write: "insert" }), [[], 1]);
+  // Only the NULL verdict depends on the rows.
+  const text = writing(numberText, { rows: rows("Total", users), write: "insert" });
+  assert.deepEqual(text.emptyOnly, []);
+  assert.equal(text.refusals.filter(({ code }) => code === "NeverFits").length, 1);
+});
+
+const unknown: ValueExpression = { _tag: "Opaque", reads: [] };
+/** The checks of `flows` with a hook that records its requests and gives `answer`. */
+const hooked = (
+  flows: readonly StatementFlow[],
+  answer: (request: FitGuardRequest) => FitGuardAnswer = ({ column: name }) => ({
+    _tag: "Guard",
+    statements: [`check ${name}`],
+  }),
+) => {
+  const requests: FitGuardRequest[] = [];
+  const result = run(flows, [], {
+    after: schema,
+    fitGuard: (request) => {
+      requests.push(request);
+      return answer(request);
+    },
+  });
+  return { ...result, requests };
+};
+const fitCodes = ({ refusals }: ReturnType<typeof run>) =>
+  refusals.map(({ code }) => code).filter((code) => /Fit|Altered/.test(String(code)));
+
+test("a write that may not fit is guarded as the hook answers, one entry per statement", () => {
+  const targets = [into("target0"), into("target1")];
+  const model = schema.tables[1]!;
+  const flow = data([unknown, unknown], { domains: { reads: [], table: model, targets } });
+  const result = hooked([flow]);
+  assert.deepEqual(result.fitGuards, [
+    { statement: 0, statements: ["check target0", "check target1"] },
+  ]);
+  assert.deepEqual(fitCodes(result), []);
+  const { reason, source, ...request } = result.requests[0]!;
+  assert.deepEqual(request, {
+    column: "target0",
+    model,
+    rows: flow.rows,
+    select: "all",
+    table: archive,
+    target: targets[0]!.accepts,
+    write: "update",
+  });
+  assert.deepEqual(source, { null: "maybe", values: "anything" });
+  assert.ok(reason);
+});
+
+test("no guard needed adds nothing, and no guard possible refuses the statement", () => {
+  const needless = hooked([fitting(unknown)], () => ({ _tag: "NoGuardNeeded" }));
+  assert.deepEqual([needless.fitGuards, fitCodes(needless)], [[], []]);
+  const refused = hooked([fitting(unknown)], () => ({
+    _tag: "NoGuardPossible",
+    coercion: "it rounds",
+  }));
+  assert.deepEqual(refused.fitGuards, []);
+  const [finding] = refused.refusals.filter(({ code }) => code === "NoFitGuard");
+  assert.deepEqual([finding!.statement, finding!.table, finding!.column], [0, archive, "target0"]);
+  assert.equal(
+    finding!.message,
+    `writes a value into archive.target0 that the engine may alter without a trace: ${refused.requests[0]!.reason}; it rounds. Write the conversion explicitly, for example with CAST.`,
+  );
+});
+
+test("without a hook a write that may not fit is ignored", () => {
+  const result = run([fitting(unknown)], [], { after: schema });
+  assert.deepEqual([result.fitGuards, fitCodes(result)], [[], []]);
+});
+
+test("explicit conversions, plumbing, guards and the other verdicts are not asked", () => {
+  const convert = (kind: "explicit" | "implicit"): ValueExpression => ({
+    _tag: "Convert",
+    failure: "garbage",
+    from: "text",
+    kind,
+    mayError: false,
+    to: "int",
+    value: unknown,
+  });
+  const asked = (...flows: StatementFlow[]) => hooked(flows).requests.length;
+  assert.equal(asked(fitting(convert("explicit"))), 0);
+  assert.equal(asked(fitting(convert("implicit"))), 1);
+  assert.equal(asked(fitting(unknown, { guard: { kind: "integrity" } })), 0);
+  assert.equal(
+    asked(fitting(unknown, { guard: { column: "target0", kind: "fit", table: archive } })),
+    0,
+  );
+  const domains = { reads: [], targets: [into("first")] };
+  assert.equal(asked(create(all), { ...copy(all), domains }, ...swap), 0);
+  // The same copy of some rows only is authored.
+  assert.equal(asked(create(all), { ...copy(all, whereFull), domains }, ...swap), 1);
+  const altered: ValueExpression = {
+    _tag: "Literal",
+    altered: { stored: "12", written: "'0012'" },
+    value: 12,
+  };
+  for (const [value, code] of [
+    [numberText, "NeverFits"],
+    [altered, "AlteredLiteral"],
+  ] as const) {
+    const result = hooked([fitting(value)]);
+    assert.deepEqual([result.requests, fitCodes(result)], [[], [code]]);
+  }
+});
+
+test("rows can be selected for a total update and a first write into a created table", () => {
+  const selected = (...flows: StatementFlow[]) => hooked(flows).requests.map((item) => item.select);
+  const insert = fitting(unknown, { write: "insert" });
+  const renamed = { name: "renamed" };
+  assert.deepEqual(selected(fitting(unknown)), ["all"]);
+  assert.deepEqual(selected(fitting(unknown, { rows: { shape: whereFull, sources: [users] } })), [
+    "none",
+  ]);
+  assert.deepEqual(selected(insert), ["none"]);
+  assert.deepEqual(selected(create(["target0"], archive), insert, insert), ["all", "none"]);
+  assert.deepEqual(
+    selected(
+      create(["target0"]),
+      structure({ _tag: "TableRenamed", from: temporary, to: renamed }),
+      { ...insert, target: renamed },
+    ),
+    ["all"],
+  );
+  const triggering = data([], { sideWrites: [archive], target: users });
+  assert.deepEqual(selected(create(["target0"], archive), triggering, insert), ["none"]);
+});
+
+test("a fit guard does not stand for a drop or type change guard", () => {
+  const guard = data([], {
+    guard: { column: "full", kind: "fit", table: users },
+    target: users,
+    write: "none",
+  });
+  assert.deepEqual(codes([guard, structure(drop("full"))]), ["UncarriedColumn"]);
+  assert.ok(
+    codes([guard, converted(cast, "may_lose")], [], { after: intFull, typeChange }).includes(
+      "UncarriedConversion",
+    ),
   );
 });

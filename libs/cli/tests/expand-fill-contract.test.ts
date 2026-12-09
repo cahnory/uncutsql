@@ -86,20 +86,20 @@ const withProject = (before: string, seed: string, body: (project: Project) => v
       return up;
     };
     /**
-     * Accepts the overwrite questions, which must be about `overwritten` (a fill of a reused name
-     * counts as a column of the parent, ADR 0046 Decision 4), then finalizes and returns the
-     * migration.
+     * Accepts the questions, which must be about the kept columns `changed`, then finalizes and
+     * returns the migration. Filling a column the draft adds asks no overwrite question, also under
+     * a reused name (ADR 0048 Decision 7).
      */
-    const finalize = (...overwritten: (string | undefined)[]) => {
-      if (overwritten.length) {
+    const finalize = (...changed: string[]) => {
+      if (changed.length) {
         run("finalize", "--write-decisions");
         const answers = read("migrations/draft.decisions.json");
         assert.deepEqual(
           JSON.parse(answers).decisions.map(
             ({ question }: { question: string }) =>
-              /overwrites `(.*)` on every row/.exec(question)?.[1],
+              /\) changes `(.*)`, which the schema change keeps/.exec(question)?.[1],
           ),
-          overwritten,
+          changed,
         );
         write(
           "migrations/draft.decisions.json",
@@ -140,7 +140,7 @@ interface Project {
   readonly columns: (table: string) => Record<string, unknown>[];
   readonly draft: (after: string, fill: string) => string;
   readonly exists: (file: string) => boolean;
-  readonly finalize: (...overwritten: (string | undefined)[]) => string;
+  readonly finalize: (...changed: string[]) => string;
   readonly migrate: (after: string) => SpawnSyncReturns<string>;
   readonly read: (file: string) => string;
   readonly rows: (sql: string) => Record<string, unknown>[];
@@ -169,9 +169,7 @@ test("sqlite: a split column carries its data", withSqliteDriver, () => {
     ({ columns, draft, finalize, rows, run, schema }) => {
       const up = draft(
         "CREATE TABLE users (id INTEGER PRIMARY KEY, first_name TEXT, last_name TEXT);",
-        `UPDATE users SET
-  first_name = substr(full_name, 1, instr(full_name, ' ') - 1),
-  last_name = substr(full_name, instr(full_name, ' ') + 1);`,
+        split.fill,
       );
       assert.match(up, /^-- main\.users\.full_name still holds the old values\.$/m);
       assert.deepEqual(rebuilt(finalize()), ["users"]);
@@ -277,12 +275,11 @@ for (const [mode, options] of [
           "migrations/draft.down.sql",
           down.replace(
             /^-- Contract$/m,
-            "UPDATE people SET age = __uncutsql_old_age;\n-- Contract",
+            // `trim` keeps this apart from the generated conversion, which asks nothing.
+            "UPDATE people SET age = CAST(trim(__uncutsql_old_age) AS TEXT);\n-- Contract",
           ),
         );
-        assert.deepEqual(rebuilt(finalize("main.people.age", undefined, "main.people.age")), [
-          "people",
-        ]);
+        assert.deepEqual(rebuilt(finalize("main.people.age", "main.people.age")), ["people"]);
         run("apply", "target.sqlite");
         assert.deepEqual(rows("SELECT id, age, typeof(age) AS stored FROM people ORDER BY id"), [
           { age: 36, id: 1, stored: "integer" },
@@ -316,19 +313,12 @@ UPDATE orders SET total = CAST(__uncutsql_old_total AS INTEGER), label = note;`,
         "migrations/draft.down.sql",
         read("migrations/draft.down.sql").replace(
           /^-- Contract$/m,
-          "UPDATE users SET age = __uncutsql_old_age;\nUPDATE orders SET total = __uncutsql_old_total;\n-- Contract",
+          "UPDATE users SET age = CAST(__uncutsql_old_age AS TEXT);\nUPDATE orders SET total = CAST(__uncutsql_old_total AS TEXT);\n-- Contract",
         ),
       );
       assert.deepEqual(
         rebuilt(
-          finalize(
-            "main.users.age",
-            "main.orders.total",
-            undefined,
-            undefined,
-            "main.users.age",
-            "main.orders.total",
-          ),
+          finalize("main.orders.total", "main.users.age", "main.orders.total", "main.users.age"),
         ),
         ["orders", "users"],
       );
@@ -426,8 +416,8 @@ const split = {
     "CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT, first_name TEXT, last_name TEXT);",
   before: "CREATE TABLE users (id INTEGER PRIMARY KEY, full_name TEXT NOT NULL, email TEXT);",
   fill: `UPDATE users SET
-  first_name = substr(full_name, 1, instr(full_name, ' ') - 1),
-  last_name = substr(full_name, instr(full_name, ' ') + 1);`,
+  first_name = CAST(substr(full_name, 1, instr(full_name, ' ') - 1) AS TEXT),
+  last_name = CAST(substr(full_name, instr(full_name, ' ') + 1) AS TEXT);`,
   seed: "INSERT INTO users VALUES (1, 'Ada Lovelace', 'ada@example.com')",
 };
 

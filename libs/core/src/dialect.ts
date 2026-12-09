@@ -1,7 +1,7 @@
 import { Data } from "effect";
 import type { Effect } from "effect";
 
-import type { StatementFlow } from "./data-flow.ts";
+import type { DataFlow, StatementFlow } from "./data-flow.ts";
 import type { DiffDiagnostic, EnumRenames } from "./diff.ts";
 import type { DatabaseMigration } from "./migration.ts";
 import type {
@@ -13,6 +13,7 @@ import type {
   TableIdentity,
 } from "./model.ts";
 import type { SemanticSchemaResolution } from "./semantic.ts";
+import type { ColumnDomain, ValueDomain } from "./value-domain.ts";
 
 /** One change of one statement of a source (ADR 0037 Decision 3). */
 export type StatementEdit =
@@ -36,6 +37,27 @@ export class StatementEditError extends Data.TaggedError("StatementEditError")<{
   /** The index the refused edit gave. */
   readonly statement: number;
 }> {}
+
+/** The statements of one migration file that `Dialect.carryStatements` takes (ADR 0050). */
+export interface CarriedSource {
+  /** The text of one migration file. */
+  readonly source: string;
+  /** 0-based indexes of the statements in `source`, numbered as `StatementEdit.statement`. */
+  readonly statements: readonly number[];
+}
+
+/**
+ * A carried statement that takes the place of a regenerated one (ADR 0050 encoding i). Both
+ * indexes are 0-based and numbered as `StatementEdit.statement`.
+ */
+export interface InPlaceCarry {
+  /** The regenerated statement in `up`. */
+  readonly replaces: number;
+  /** The text of one migration file. */
+  readonly source: string;
+  /** The carried statement in `source`. */
+  readonly statement: number;
+}
 
 /**
  * What a statement resolved against externals (ADR 0038 Decision 1), told to the
@@ -115,6 +137,30 @@ export interface TypeChangeSupport {
   readonly validateFallback: (change: TypeChange, literal: TypeChangeLiteral) => string | undefined;
 }
 
+/** One authored assignment whose value may not fit its column (ADR 0049 Decision 2). */
+export interface FitGuardRequest {
+  readonly column: string;
+  /** The target as at the statement, when the dialect's flow states it. */
+  readonly model?: DatabaseTable;
+  /** Why the value may not fit. */
+  readonly reason: string;
+  readonly rows: DataFlow["rows"];
+  /** Whether a guard may read every row of the target (`all`) or cannot tell the written ones. */
+  readonly select: "all" | "none";
+  readonly source: ValueDomain;
+  readonly table: TableIdentity;
+  readonly target: ColumnDomain;
+  readonly write: DataFlow["write"];
+}
+
+export type FitGuardAnswer =
+  /** Statements that abort when the stored value shows the misfit. */
+  | { readonly _tag: "Guard"; readonly statements: readonly string[] }
+  /** The engine keeps the value or fails loudly. */
+  | { readonly _tag: "NoGuardNeeded" }
+  /** The engine may alter the value without a trace; `coercion` says how. */
+  | { readonly _tag: "NoGuardPossible"; readonly coercion: string };
+
 /** Dialect capabilities. The caller owns comparison and logical planning. */
 export interface Dialect<
   Ast,
@@ -124,6 +170,21 @@ export interface Dialect<
   SemanticError extends Error = E,
   SemanticServices = R,
 > {
+  /**
+   * Inserts each carried statement's original text, in the order given, at the fill point of `up`,
+   * the script of a `DatabaseMigration.carry` plan: it replaces the placeholder line and keeps the
+   * fill's subject lines (ADR 0050 Decision 1). In the same pass, each `inPlace` statement of `up`,
+   * first token through terminator, is replaced with the carried statement's original text; when
+   * that writes into another generated temporary table than the replaced statement, only the target
+   * name is rewritten, and the statement is written in its encoded form. Fails when `up` has no
+   * fill point, and with `StatementEditError` on an index out of range or a statement replaced
+   * twice. Absent when the dialect cannot carry statements.
+   */
+  readonly carryStatements?: (
+    up: string,
+    carried: readonly CarriedSource[],
+    inPlace?: readonly InPlaceCarry[],
+  ) => Effect.Effect<string, E | Error, R>;
   /** Combine independently parsed schema documents in source order. */
   readonly combineSchemas?: (parts: readonly Ast[]) => Ast;
   /**
@@ -145,6 +206,11 @@ export interface Dialect<
    * when the project accepts it by `name` (`experimentalDialect`, ADR 0040). Absent means stable.
    */
   readonly experimental?: boolean;
+  /**
+   * Pure and synchronous. Asked by `checkDataFlows` about each authored write that may not fit
+   * (ADR 0049 encodings E1 and E2). Absent: the dialect writes no fit guards.
+   */
+  readonly fitGuard?: (request: FitGuardRequest) => FitGuardAnswer;
   readonly format: (ast: Ast) => Effect.Effect<string, E, R>;
   readonly lowerMigration: (
     migration: DatabaseMigration,

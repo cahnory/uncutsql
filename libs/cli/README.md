@@ -190,7 +190,7 @@ each driver's README for details and how to pass passwords.
 1. Edit the schema files.
 2. `uncutsql diff` to see the changes UncutSQL detects.
 3. `uncutsql generate` to write the next migration, for example `migrations/000002.up.sql` and `migrations/000002.down.sql`.
-4. Read the generated SQL. Warnings about data loss appear as `-- WARNING:` comments at the top.
+4. Read the generated SQL and the printed [cost preview](#cost-preview). Warnings about data loss appear as `-- WARNING:` comments at the top.
 5. `uncutsql apply <database>` on each database.
 6. Commit the schema, the new migration and `uncutsql.lock.json` together.
 
@@ -246,17 +246,19 @@ When a table or column present in the last migration is missing from your schema
 does not guess whether you removed it or renamed it. `generate` stops until each case has an
 answer:
 
-| Answer                                    | Effect                                                                            |
-| ----------------------------------------- | --------------------------------------------------------------------------------- |
-| `{ "action": "drop_if_empty" }`           | Drop the table only if it has no rows, or the column only if every value is NULL. |
-| `{ "action": "drop" }`                    | Drop it even if it contains data.                                                 |
-| `{ "action": "rename", "target": "new" }` | It was renamed: keep the data. `target` must be one of the listed `candidates`.   |
+| Answer                                    | Effect                                                                                                      |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `{ "action": "drop_if_empty" }`           | Drop the table only if it has no rows, or the column only if every value is NULL.                           |
+| `{ "action": "drop" }`                    | Drop it even if it contains data.                                                                           |
+| `{ "action": "rename", "target": "new" }` | It was renamed: keep the data. `target` must be one of the listed `candidates`.                             |
+| `{ "action": "migrate" }`                 | The data moves to a new shape: you carry it in the draft. See [Migrate](#migrate-expand-fill-and-contract). |
 
 Enum types have questions too:
 
 - a removed type, when its namespace has added types: drop it, or rename it to one of them;
-- every removed value: remove it, migrate its data, or rename it to an added value of the same type
-  when there is one. PostgreSQL still refuses the removal, whether answered `drop` or `migrate`.
+- every removed value: `drop` is refused, because PostgreSQL cannot remove a label. `migrate`
+  rebuilds the enum type (see the [PostgreSQL README](../postgresql/README.md)), or rename it to an
+  added value of the same type when there is one.
 
 Their answers are `drop` or `rename`, and `migrate` for a value; `drop_if_empty` does not apply.
 Breaking: an older CLI refuses a decision file that holds an enum question.
@@ -297,12 +299,13 @@ succeeds without loss asks nothing.
 | `type_change_loss`    | How should the migration handle values that would lose information when converting {column} from {sourceType} to {targetType}? |
 | `type_change_failure` | How should the migration handle values that cannot convert when changing {column} from {sourceType} to {targetType}?           |
 
-| Question           | `resolution`                       | Effect                                                         |
-| ------------------ | ---------------------------------- | -------------------------------------------------------------- |
-| Conversion loss    | `{ "action": "accept_loss" }`      | Allow convertible values to lose information.                  |
-| Conversion loss    | `{ "action": "guard" }`            | Abort if any convertible value would lose information.         |
-| Conversion failure | `{ "action": "accept_failure" }`   | Abort if any value cannot convert.                             |
-| Conversion failure | `{ "fallback": { "literal": 7 } }` | Replace each value that cannot convert with the given literal. |
+| Question           | `resolution`                       | Effect                                                                                                                                                            |
+| ------------------ | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Conversion loss    | `{ "action": "accept_loss" }`      | Allow convertible values to lose information.                                                                                                                     |
+| Conversion loss    | `{ "action": "guard" }`            | Abort if any convertible value would lose information.                                                                                                            |
+| Conversion failure | `{ "action": "accept_failure" }`   | Abort if any value cannot convert.                                                                                                                                |
+| Conversion failure | `{ "fallback": { "literal": 7 } }` | Replace each value that cannot convert with the given literal.                                                                                                    |
+| Either             | `{ "action": "migrate" }`          | You carry the values in the draft, which `generate` writes. One `migrate` answers both questions of the column; see [Migrate](#migrate-expand-fill-and-contract). |
 
 `generate` checks the fallback literal against the target type, `NOT NULL`, length limits and
 any `CHECK` constraints it can evaluate for that literal. Convertible values still follow the
@@ -373,12 +376,27 @@ uncutsql generate --draft    # writes draft.up.sql and draft.down.sql in the mig
 uncutsql finalize            # checks them and publishes the next numbered migration
 ```
 
-Two limits apply to data migrations today:
+When another migration lands first, see [Stale drafts](#stale-drafts) for a draft and
+[Rebase migrations](#rebase-migrations) for published ones.
 
-- **Your writes are not checked to fit their columns.** Only the engine's own enforcement applies,
-  such as PostgreSQL column types or SQLite `STRICT` tables. A SQLite table without `STRICT` stores
-  a value of the wrong type without an error.
-- **Rebase and stale drafts stop on shared tables.** See [Stale drafts](#stale-drafts).
+On PostgreSQL and SQLite, the values your statements write are checked to fit their columns. These
+are refused when the migration is generated (`finalize`, `generate` and `rebase`):
+
+- a value that can never fit, such as an over-long PostgreSQL string;
+- on SQLite, a literal the column would store differently, such as `'0012'` in an `INTEGER` column;
+- a value that the engine may alter without a trace, such as a SQLite `TEXT` column copied into a
+  `NUMERIC` one or a PostgreSQL `varchar(255)` into a `varchar(50)`. Write the conversion with `CAST`
+  to the column's type to accept it.
+
+A dialect that cannot judge such a write refuses it.
+
+No guard is added to your statements. A value the engine rejects fails when the migration is applied,
+and a SQLite table without `STRICT` keeps a value it cannot convert, such as `'12abc'` in an `INTEGER`
+column, as it is. A select or update that writes only `NULL` into a `NOT NULL` column is not refused:
+it succeeds only if it writes no row, as the cost preview says.
+
+**The carried check is a presence check.** `finalize` proves that the old column is read into a
+surviving column. It does not prove that the values are right or that nothing is lost.
 
 ### Write a draft
 
@@ -403,10 +421,60 @@ table and column they name must exist at that point.
 The experimental dialects do not support data statements yet: `finalize` refuses a draft that holds
 one, generated ones included, and `generate --draft` needs a schema change.
 
+### Migrate: expand, fill and contract
+
+Answer `migrate` when the data must move rather than go: a removed table or column, a column
+retyped (either type-change question), or a removed enum value. `generate` then writes the draft
+pair, as with `--draft`, and prints one line per subject, such as `main.users.full_name (removed, migrate)`
+(`public.users.full_name` in PostgreSQL),
+then the `finalize` hint. The up file has three parts, in one transaction:
+
+1. **Expand** adds what the new schema needs: tables, types, sequences and columns. A new column is
+   added relaxed (nullable, with no `CHECK` or foreign key; its default is kept).
+2. **Fill** is the slot you write. It starts with `-- Fill: write the data step here.`, then one
+   comment per migrated object saying where its old values are. Write the statements that carry the
+   data: an `UPDATE` that sets new columns from old ones, or an `INSERT … SELECT` into a new table.
+   The comments are guidance, not markers. An empty fill is refused.
+3. **Contract** adds the restrictions (`NOT NULL`, `CHECK`, keys, indexes) and drops the old objects.
+   An unfilled `NOT NULL` column fails here, and the migration rolls back.
+
+For example, `people.age` is retyped from text, and the new schema reuses its name. The fill reads
+the old column under its temporary name:
+
+```sql
+-- Fill: write the data step here.
+-- main.people.__uncutsql_old_age still holds the old values.
+UPDATE people SET age = CAST(replace(__uncutsql_old_age, ' years', '') AS INTEGER);
+```
+
+Subjects are qualified with their schema: PostgreSQL writes `public.` where SQLite writes `main.`.
+A removed table is written `table main.<name>`. An object renamed away is named by its temporary
+name, `__uncutsql_old_<name>`.
+
+**Temporary names.** When the new schema reuses the name of a migrated table, column or enum type,
+expand renames the old object to `__uncutsql_old_<name>`, and the fill reads it. A removed column
+whose name the new schema does not reuse keeps its name until contract. `generate` refuses a
+temporary name that already exists (`TemporaryNameCollision`, `rename or drop its object first`).
+In PostgreSQL it also refuses a name longer than 63 bytes (`TemporaryNameTooLong`): with the 15-byte
+prefix, the object's name can be at most 48 bytes. Rename the object in an earlier migration.
+
+**Column reuse is your plan, not an expand/fill/contract.** To rename `full_name` to `first_name`
+and update it in place, answer the rename: the rename covers the drop. Write the in-place `UPDATE`
+in the draft yourself. `finalize` asks its overwrite question like any other.
+
+**PostgreSQL column position.** A column retyped by `migrate`, or re-added by an enum rebuild, keeps
+its declared position. When it is not the last column, the table's tail is re-created: the columns
+after it are copied and added back in order, and their indexes, constraints and views are re-created
+with them. This rewrites the whole table under an exclusive lock held until the migration commits.
+A column that is already last adds nothing. The down file restores the parent's order the same
+way. When a table reaches 1400 column numbers, the file gets a `-- WARNING:` line
+(`ColumnNumberLimit`): PostgreSQL never reuses the number of a dropped column and stops at 1600, so
+the table then needs a full rebuild, started on purpose.
+
 ### Finalize
 
-`uncutsql finalize [migrations]` reads the draft and the migration history, not your schema files,
-and needs no database. It stops at the first failure:
+`uncutsql finalize [migrations]` reads the draft and the migration history, and needs no database.
+It reads your schema files only to regenerate a [stale draft](#stale-drafts). It stops at the first failure:
 
 - both draft files exist;
 - the `-- uncutsql-chain` and `-- uncutsql-decisions` comment lines are well placed: leave them as
@@ -417,11 +485,31 @@ and needs no database. It stops at the first failure:
   there but not where it ends;
 - the down file returns to the previous schema, unless it is the
   `-- uncutsql-down unavailable: <reason>` line;
-- neither file [loses data unnoticed](#data-that-a-file-destroys);
+- neither file [loses data unnoticed](#data-that-a-file-destroys), or writes a value that
+  [`finalize` refuses to store](#drafts-and-data-migrations);
 - every [question](#questions-about-data-statements) is answered.
 
 It then renames the pair to the next number (the latest migration plus one), records your answers
-in the files, updates the lock and removes the draft files.
+in the files, updates the lock, removes the draft files and prints the
+[cost preview](#cost-preview).
+
+### Cost preview
+
+`finalize`, and `generate` when it writes a migration rather than a draft, print what the up file
+may cost on a database that holds data:
+
+```text
+Cost preview of 000002.up.sql:
+  statement 2: ACCESS EXCLUSIVE lock: reads and writes of public.person wait until commit, through statement 3
+  statement 3: may update every row of public.person
+  statement 3: fires trigger seen on public.person
+  statement 5: scans public.person to check NOT NULL
+```
+
+It lists table rewrites, rows possibly written, validation scans, index builds, locks held until
+commit and triggers that fire, with the number of the statement in the file. It gives shapes, not
+numbers: UncutSQL has no statistics about your data. It is information and never fails a command.
+Nothing is printed when there is no item, and MySQL, MariaDB and DuckDB print none.
 
 ### Data that a file destroys
 
@@ -462,12 +550,23 @@ the renames answered for the up file.
 ### Questions about data statements
 
 `finalize` asks before a statement of either file destroys data: every `DELETE` and `TRUNCATE`,
-and every `UPDATE`, `ON CONFLICT DO UPDATE` or `INSERT OR REPLACE` that overwrites values. The first
-write to a column that the migration creates is not asked about, and neither is a plain `INSERT`.
+and every `UPDATE`, `ON CONFLICT DO UPDATE` or `INSERT OR REPLACE` that overwrites values. Writes
+into a table that holds no rows yet are not asked about, nor is the first write to a column that the
+migration creates (unless the migration inserted into its table before), nor is a plain `INSERT`.
+In SQLite, D1, libSQL and PostgreSQL, neither is a fill: an `UPDATE` of a column whose `WHERE`
+can only be true when the column `IS NULL` or equals its constant default, as in `c IS NULL AND …`
+or `c IS NULL OR c = 0` for a column `c` with default `0`. The default
+test asks anyway on a column with a collation that may equate different values and, in PostgreSQL,
+unless the value is written as the column type prints it (`1.50` for `numeric(6, 2)`); arrays,
+`jsonb`, time zone types, intervals and extension types always ask. Such an `UPDATE` of a column that the schema change keeps is still asked about as a change of that column's content (first item of the list below).
 
 It also asks about:
 
 - a statement that changes the content of a column that the schema change keeps;
+- an `UPDATE … FROM`, which may update a row from more than one source row. SQLite, D1, libSQL and
+  PostgreSQL do not ask when the `FROM` is one table and the `WHERE` equates its primary key or unique
+  columns (not `DEFERRABLE`) with the updated row, without a type or collation conversion of those
+  columns;
 - an `INSERT … SELECT` that copies only some rows (a `WHERE`), may copy a row more than once (a
   join), or selects rows in a way UncutSQL does not model (`DISTINCT`, `GROUP BY`, `ON CONFLICT`).
 
@@ -513,11 +612,26 @@ drafts.
 
 ### Stale drafts
 
-A draft is stale when another migration was published after it was generated. A draft without data
-statements is moved onto the latest migration by `finalize`. A draft with data statements is moved
-only when the newer migrations touched no table it reads or writes; otherwise `finalize` names the
-shared tables, and you generate a new draft and carry your statements over by hand. A statement
-that does not resolve counts as every table. [Rebase](#rebase-decisions) follows the same rule.
+A draft is stale when another migration was published after it was generated. `finalize` moves it
+onto the latest migration when it has no data statements: no `INSERT`, `UPDATE`, `DELETE` or
+`TRUNCATE` in up or down, generated ones included. A generated down file that drops a table or column
+has some in its guard.
+
+Otherwise, on SQLite and PostgreSQL with a `schema` path in the configuration, `finalize`
+regenerates the draft from the latest migration to your schema files, with the answers of the draft's
+decisions line, and carries the data statements you wrote, as
+[rebase's `regenerate`](#rebase-decisions) does. Other edits of the draft are not kept, and the
+finalized migration is the regenerated one. `finalize` writes nothing and keeps the draft when:
+
+- a structural question has no answer on the decisions line, or an answer no longer applies;
+- a carried statement writes or reads what a newer migration's data statement wrote;
+- a carried statement no longer applies, or would get other refusals or questions than before (on
+  SQLite this includes a draft that rebuilds a table after your statements, as a `migrate` answer
+  does);
+- the latest migration already matches your schema files and there is nothing to carry.
+
+Then run `uncutsql discard` and `generate --draft`, and copy your statements over. Without a
+`schema` path, and on the other dialects, `finalize` stops on a stale draft with data statements.
 
 ## External objects at `apply` and `down`
 
@@ -601,12 +715,71 @@ migration, then answer them. Rebase proposes no answers.
 `skip` and `retarget` are not supported yet for MySQL, MariaDB and DuckDB. There, only `regenerate`
 is offered, and a decision file with `skip` or `retarget` stops rebase.
 
-A branch migration that holds data statements (any `INSERT`, `UPDATE`, `DELETE` or `TRUNCATE`,
-generated ones included) is kept as is only when the target did not touch any table it reads or
-writes since the fork. Otherwise rebase stops, naming the shared tables (or the statement that does
-not resolve, which counts as every table), and you resolve it by hand. `regenerate` over such a
-migration is refused: `skip` its statements first to drop them knowingly.
-[Stale drafts](#stale-drafts) follow the same rule.
+A branch migration that rebase keeps is checked in place: a data statement you wrote in its up or down
+file gets the `Concurrent` and `Analysis` decisions below, where `skip` removes it from the file and
+`retarget` edits it. Generated statements are not asked about. After a decision, rebase writes nothing
+if the migration then fails a check of finalize that it passed before, or gains a finalize question
+without a recorded answer. On MySQL, MariaDB and DuckDB, rebase stops on a kept migration whose up
+file holds data statements: `skip` them first.
+
+On SQLite and PostgreSQL, `regenerate` carries the data statements you wrote in the migrations it
+replaces. Generated ones (table copies, guards) are written afresh. The new migration is split into
+expand and contract, with your statements between them: up statements in migration order, down
+statements in reverse order. A `Carried statement` line lists each one. Finalize answers are kept
+for unchanged statements.
+
+Rebase writes nothing when the new migration fails [finalize's checks](#finalize), a
+carried statement needs an answer it does not have, or a carried statement no longer applies. A down
+file that cannot be generated is recorded as unavailable and carries nothing.
+
+A carried statement that writes or reads what a data statement of the target wrote since the fork
+gets a `Concurrent` decision, one per statement of an up or down file. Its answer is one of:
+
+| Answer                    | Effect                                                                                      |
+| ------------------------- | ------------------------------------------------------------------------------------------- |
+| `{ "action": "pending" }` | Unanswered. Rebase stops.                                                                   |
+| `{ "action": "keep" }`    | Carry the statement as is. It runs after the target's statements.                           |
+| `{ "action": "skip" }`    | Drop it from the new migration. Rebase still stops if values would then be lost unanswered. |
+
+A carried statement that edits a step the new migration generates too (a SQLite rebuild copy, a
+PostgreSQL `ALTER COLUMN … TYPE … USING`), or that writes what a generated statement writes, gets an
+`Overlap` decision. Its answer is one of:
+
+| Answer                             | Effect                                                                          |
+| ---------------------------------- | ------------------------------------------------------------------------------- |
+| `{ "action": "pending" }`          | Unanswered. Rebase stops.                                                       |
+| `{ "action": "keep_carried" }`     | Use your statement instead of the generated one. Finalize's checks still apply. |
+| `{ "action": "keep_regenerated" }` | Drop your statement. Re-apply your edits by hand if you still need them.        |
+
+An edited step is only ever used in the place of the same generated step: when the new migration no
+longer rebuilds the table or converts the column, rebase stops and names the statement.
+A PostgreSQL conversion of your own passes finalize's checks only when the column's type change is
+answered `migrate`. `keep_carried` then uses your conversion instead of the generated expand, fill
+and contract of that column, and the down file converts it back directly, with guards that abort when
+a value cannot convert or would lose information. A conversion you wrote in the down file is refused
+unless it is that same conversion: answer `keep_regenerated` for it. Rebase stops without asking when
+the new migration also changes something else on that table, or any view: rewrite the conversion as a
+fill.
+
+A carried data statement that finalize would judge differently than over its original schema (other
+refusals or questions), or that no longer applies, gets an `Analysis` decision. Its message lists
+what was added and removed. Its answer is one of:
+
+| Answer                                      | Effect                                                                                              |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `{ "action": "pending" }`                   | Unanswered. Rebase stops.                                                                           |
+| `{ "action": "keep" }`                      | Carry the statement as is. Rebase still stops on a refusal, or on a question without a kept answer. |
+| `{ "action": "skip" }`                      | Drop it from the new migration. Rebase still stops if values would then be lost unanswered.         |
+| `{ "action": "retarget", "target": "<n>" }` | Use the name `<n>` instead. Only for an `Undeclared…` finding; the edited statement has to apply.   |
+
+A column the statement reads or writes that has another type is a finding too. Authored column
+conversions get no `Analysis` decision.
+
+For the migrations that `regenerate` replaces, `Concurrent`, `Overlap` and `Analysis` decisions appear
+once its migration questions are answered: run `--merge-decisions` to get them.
+
+On the other dialects, `regenerate` over a migration holding data statements is refused: `skip` its
+statements first to drop them knowingly.
 
 A branch migration that does not parse gets a decision with an id `<sha256>/parse`. Its answer is
 `{ "action": "pending" }` or `{ "action": "regenerate" }` only.
@@ -622,9 +795,10 @@ and lists the differences in its message. Its answer is one of:
 `from` is the up file name, as rebase lists it (for example `000006.up.sql`), of the first branch
 migration to replace.
 
-After `skip` or `retarget`, the migration's down file is replaced by
+After `skip` or `retarget` in an up file, the migration's down file is replaced by
 `-- uncutsql-down unavailable: rebase edited statements <n, …> of the up SQL.` That migration can
-no longer be rolled back. A kept migration keeps its down file byte for byte.
+no longer be rolled back. A `skip` or `retarget` in a down file edits only that statement. A kept
+migration otherwise keeps its down file byte for byte.
 
 ### Git recipe
 

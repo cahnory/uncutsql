@@ -325,6 +325,16 @@ Decided by [ADR 0032](../../docs/adr/0032-postgresql-adopt.md) Decision 1.
 
 `Dialect.editStatements?(source, edits)` (ADR 0037 Decision 3) skips or retargets statements of one source by their 0-based index and keeps every character outside them. It parses and writes through the dialect's codecs; core never reads SQL text, and the result is not replayed. A refused edit fails with `StatementEditError`: `OutOfRange`, `DuplicateEdit`, `InvalidTarget` or `UnsupportedRetarget`.
 
+### Carried statements
+
+[ADR 0050](../../docs/adr/0050-rebase-of-data-migrations.md) Decision 1:
+
+- `DatabaseMigration.carry` asks the dialect for its expand, fill and contract layout even without a `migrate` subject. The caller sets it; `planDownMigration` copies it.
+- `structuralKey(flows, statement)` keys, from one file's flows, a column conversion (`ColumnConverted`) or a rebuild copy (an `insert` into a table created earlier and renamed to a table dropped in between); `sameStructuralKey` matches keys (encoding i).
+- `tableStatements(flows, table)` lists the statements of one file with a structure step or a write on `table`, or naming it in `StructureFlow.touches`: a dialect lists there the tables that a statement without a step alters, owners of its sequences included (PostgreSQL does; encoding i (7)).
+- `retypedColumns(original, current)` takes a data statement and the schema before it (`StatementAt`) in two places, and returns a `TypeChange` per column it reads or writes in both whose `dataType` differs, as the schema diff compares it (encoding e).
+- `Dialect.carryStatements?(up, carried, inPlace?)` first replaces each `InPlaceCarry.replaces` statement of `up` with the carried one (`StatementEditing.intoTargetOf` aligns a temporary target name; a repeated `replaces` is `DuplicateEdit`), then replaces the fill placeholder line of `up` with the original text of the `CarriedSource` statements, first token through terminator. `statementCarrier(editing, fillPoint)` implements it over the same `StatementEditing` as `statementEditor`; a bad index is `StatementEditError` `OutOfRange`.
+
 `DiffDiagnostic.missing` names the object an `Undeclared<Kind>` failure misses when `table` and `column` do not (for example a foreign key's parent, reported on the referencing table). The dialect sets and reads it, so a `retarget` edit takes the diagnostic as replay reported it. SQLite, D1, libSQL and PostgreSQL implement the member; MySQL, MariaDB and DuckDB do not yet.
 
 ### Extract
@@ -460,6 +470,13 @@ generated migrations write (`conversionKind`, for flow classification), display 
 fallback JSON literals using both columns, tables and schema snapshots. Core delegates conversion
 semantics to the dialect. See [ADR 0042](../../docs/adr/0042-type-change-guards.md).
 
+- Breaking: `TypeChangeSupport.conversionKind` is required. A dialect plugin that implements
+  `typeChange`, including one loaded through `loadDialectModule`, must provide it. SQLite returns
+  `explicit`.
+- Breaking: `TypeChangeAnswer.classification` is optional and may be `lossless`. Up answers are
+  always classified and never `lossless`. A down answer takes the inverted change's classification,
+  which is absent when none was computed.
+
 If a root enum or label question offers a rename, merge waits until all enum and label questions
 are answered, including labels of renamed enums, before adding any type-change questions.
 Classification and fallback validation receive the accepted renames in `TypeChange.enumRenames`
@@ -490,6 +507,8 @@ to table, column and enum label removals and to both type-change questions.
 - A migrated type change is a `TypeChangeAnswer` with `migrate: true` and no `loss` or `failure`.
   Dialects lower it to the plain conversion, without a guard.
 - `planDatabaseMigration` copies `migrations`.
+- Breaking: `{ "action": "migrate" }` is a resolution of the `MigrationDecision` union. Exhaustive
+  consumers of the resolution union must handle it.
 
 ### Down decisions and the mirrored down
 
@@ -528,24 +547,18 @@ choices before calling it. The CLI enforces this sequence for migration/generate
 a key survives whitespace, comments and moves, and changes when the parsed statement does. Each
 dialect documents which spellings print alike.
 
-`statementQuestions({ file, uses, schema, renames })` derives the finalize questions of one file
-([ADR 0046 Decision 4](../../docs/adr/0046-data-statements-in-migrations.md)). It reads only
-`DataStatementUse` values and schemas, never SQL text. `schema` is the schema before the file
-(parent for `up`, post-up for `down`); `renames` are the answers of that file's decisions line
-(only `rename` answers matter). Every use gets a key (`dataStatementKeys`, below); risky ones become a
+`statementQuestions({ file, uses, harmlessWrites, risks })` derives the finalize questions of one
+file ([ADR 0046 Decision 4](../../docs/adr/0046-data-statements-in-migrations.md)). It reads only
+these values, never SQL text. Every use gets a key (`dataStatementKeys`, below); risky ones become a
 `StatementDecision` `{ file, key, question, resolution? }` (`resolution` absent while pending; the
 only answer is `{ action: "accept" }`).
 
 - Always ask: `delete`, `truncate`, and any use whose `writes` is `every table` (one question:
   it may write or delete anything).
-- Ask when `overwrites` is non-empty and some overwritten column is not created in this
-  migration, or already holds content from an earlier statement of the file. Created = table and
-  column absent from `schema` (matched by column key or name) and not renamed by a `rename`
-  answer (table or column). A hand rename under a `drop` answer is therefore created.
-- Content from earlier statements: an `UPDATE` / `ON CONFLICT DO UPDATE` assigning the column, any
-  `insert` into its table, a use writing `every table`.
-- `INSERT` without overwrites never asks. `overwrites: "every column"` (`INSERT OR REPLACE`)
-  asks on a table of `schema` or a renamed table, else only after earlier content.
+- Ask about each column of `overwrites` that is not in the statement's
+  [harmless writes](#checks-on-the-net-flow). `overwrites: "every column"` (`INSERT OR REPLACE`)
+  asks unless they are `"every column"`. Without `harmlessWrites` every overwrite asks.
+- `INSERT` without overwrites never asks.
 - Wording names the statement (1-based), `draft.<file>.sql`, the abbreviated `print`, the columns
   and `on every row matching <condition>` or `on every row`.
 
@@ -583,6 +596,8 @@ reads only these values.
   dialect must not order them by the statement's column list.
 - `overlappingWrites`: same target with intersecting columns, a `delete` or `truncate`, a side
   write on a table the other writes, or a write to `every table` (or to no known target).
+- `readsAfterWrite(earlier, later)`: `later` reads a column that `earlier` writes or side-writes
+  (same column rules), or reads `every table` while `earlier` writes anything.
 - `flowDiagnostic` builds the `DiffDiagnostic` of a finding at a flow's statement.
 - Generated columns: `TableCreated` columns and `ColumnAdded` carry `generated: { reads }`,
   `ColumnRecomputed` gives one a new expression and `ColumnMaterialized` makes it hold its own data.
@@ -613,13 +628,65 @@ starting schema's column keys.
 
 Tests: `tests/net-flow.test.ts`.
 
+### Value domains and fit verdicts
+
+`src/value-domain.ts`
+([ADR 0048](../../docs/adr/0048-data-flow-model.md#decision-7--the-checks-it-enables), "Value
+domains and fit outcomes"): `domainOf(value, lookup)` gives a `ValueDomain`,
+`fitsInto(domain, column)` gives `Fits`, `MayNotFit` or `NeverFits`. Tests:
+`tests/value-domain.test.ts`.
+
+A dialect states in `toDataFlow`:
+
+- `Literal.altered`: `{ written, stored }`, printed verbatim in the refusal, when the column would
+  store another value than the literal written.
+- `class` (text and scalar domains): a nominal label. `fractionalDigits` (scalar domains): the most
+  fractional-second digits kept.
+- `Literal.domain`: exactly the literal's value (numbers: `minimum` = `maximum`; text:
+  `values: [text]`; else the kind). Core derives nothing from the JavaScript value, and a `substr`
+  length counts only as an `integer` domain.
+- `Convert.domain`: the target type's. `failure: "garbage"` (silent truncation, rounding, affinity)
+  makes core add the input's values.
+- `DataFlow.domains`: `reads` (what each column read may hold) and `targets` (each target column's
+  valid values). Omit it when the written values may be replaced, as by a `BEFORE` row trigger.
+- A `Call` only when the engine's function has the table's semantics on those argument types.
+
+Without a domain the value is "anything". An `opaque` value domain is never proof of `NeverFits`.
+`superficiallyEqual` and classification ignore `domain`, `altered` and `domains`.
+
+A column's `values` is "anything" or a list; a list holding an unlabelled `opaque` domain counts as
+"anything". A value domain fits when one listed domain contains it, and is disjoint when disjoint
+from all of them. Containment also requires the column's `class`, if any, to be the value's, and the
+column's `fractionalDigits`, if any, to be at least the value's stated ones. A labelled `opaque`
+column domain contains `opaque` values of its label; a class difference never proves disjointness.
+
+Fit guard hook
+([ADR 0049](../../docs/adr/0049-fit-guards-and-cost-preview.md#decision-2--deriving-guards), E1–E8):
+`Dialect.fitGuard(request)` is pure and synchronous. `checkDataFlows({ fitGuard })` asks it about
+each assignment that is `MayNotFit` in an authored data flow (not plumbing, no `guard`), unless the
+value is an explicit `Convert` at the top. The request holds `table`, `column`, `write`, `rows`,
+`source`, `target`, `reason`, `model` (the flow's `domains.table`, set by dialects that implement
+the hook) and `select`: `"all"` for an `update` with `Total` rows, or the first data write (side
+writes count) into a table the file created; else `"none"`.
+
+- `Guard`: its statements go in `fitGuards` (`{ document?, statement, statements }`, one entry per
+  statement, in assignment order). The CLI currently refuses these entries (`UnwrittenFitGuard`,
+  ADR 0049 Decision 4), since no dialect's fit guards are written yet.
+- `NoGuardNeeded`: nothing.
+- `NoGuardPossible`: refusal `NoFitGuard`, naming the column, the reason and the `coercion`.
+
+Without `fitGuard`, `MayNotFit` is ignored and `fitGuards` is empty. A dialect recognizes the guards
+it writes as `guard: { kind: "fit", table, column }`: plumbing, and no answer to a dropped or
+converted column.
+
 ### Checks on the net flow
 
-`checkDataFlows({ schema, after, answers, before, flows, typeChange })` (`src/data-checks.ts`,
+`checkDataFlows({ schema, after, answers, before, flows, typeChange, fitGuard })`
+(`src/data-checks.ts`,
 [ADR 0048](../../docs/adr/0048-data-flow-model.md#decision-7--the-checks-it-enables) Decisions 5
-and 7) checks one file and returns `refusals` (`DiffDiagnostic`, in statement order) and `risks`
-(`{ document?, statement, text }`). `statementQuestions` takes the risks and puts them in the
-statement's question. `invertRenameDecisions` gives the rename answers a down is checked with.
+and 7) checks one file and returns `refusals` (`DiffDiagnostic`, in statement order), `risks`
+(`{ document?, statement, text }`), `harmlessWrites` (`{ statement, columns }`), `emptyOnly`
+(cost preview lines) and `fitGuards` ([above](#value-domains-and-fit-verdicts)). `statementQuestions` takes `risks` and `harmlessWrites`. `invertRenameDecisions` gives the rename answers a down is checked with.
 
 - Correspondence: a column of `after` with a source in `schema` (through the renames) must hold it,
   or its expected conversion. Not checked: a type change answered `migrate`, an enum column with a
@@ -629,13 +696,56 @@ statement's question. `invertRenameDecisions` gives the rename answers a down is
   authored `ColumnConverted` not answered `migrate`, it is refused.
 - Carried: removed data, `migrate` columns and unanswered lossy conversions must be read by an
   assignment before the destructive step and still be on the value side of a surviving column or
-  added row. A converted column does not carry itself.
+  added row. A converted column does not carry itself, except that a `ColumnConverted` of a column
+  answered `migrate` on that file's line is its fill (ADR 0050 encoding i (7)).
 - Row loss: a risk on an authored insert from a source whose rows are not `Total`.
+- Update multiplicity: a risk on an authored update with `MayMultiply` rows.
+- Harmless writes are the columns a data flow writes that need no answer, read on the `composeFlows`
+  state before the flow (`foldFlows`):
+  - `"every column"` when the target has no origin, no added rows and no unmodeled effect (`Opaque`
+    rows), and for a flow without steps (SQLite's sequence carry);
+  - a column the file created that nothing wrote since, in a table no data flow inserted into;
+  - on an update of its own table with `Filtered` rows, a column whose condition may be TRUE only
+    when it is NULL or holds its default (`truthSets`, ADR 0048 Decision 7 item 7). Only
+    `IS [NOT] NULL` and `=` / `!=` with a literal on that column constrain it, combined through
+    `And`, `Or` and `Not`; everything else may be true for any value. The default is the flow's
+    `defaults` entry, or the creation content of a created column nothing wrote, and it counts only
+    while no earlier flow of the file wrote the column or inserted into its table. NULL needs no
+    such condition. Literals are the same only if `schemaValueEqual`, so a dialect's two spellings
+    of one value (`c = 1.5 AND c = 1.50`) intersect to nothing and are not asked about.
+  - A target the fold does not hold (an external or engine table) has none.
 - A kept table refilled by an insert that is not a copy (several sources, `Opaque` rows) is refused:
   the net flow gives its columns no data writer.
 - Codes: `UncarriedTable`, `UncarriedColumn`, `UncarriedConversion`, `UnexpectedContent`,
-  `UnmodeledStructure`, `StructuralLossUnchecked` (a `migrate` answer without flows). Tests:
+  `UnmodeledStructure`, `StructuralLossUnchecked` (a `migrate` answer without flows), `NeverFits`
+  (an assignment of a non-guard flow with `domains` that no value can satisfy), `AlteredLiteral`
+  (such an assignment of an `altered` literal, directly or as a `CASE` result), `NoFitGuard`. Tests:
   `tests/data-checks.test.ts`.
+- A value that is only NULL, into a `NOT NULL` column, by an `update` or an `insert` with row
+  sources, is not refused: it is an `emptyOnly` line, one per assignment ("succeeds only if t is
+  empty" for `Total` rows, else "succeeds only if no row of t is written").
+
+## Cost preview
+
+`src/cost-preview.ts`,
+[ADR 0049](../../docs/adr/0049-fit-guards-and-cost-preview.md#decision-7--cost-preview) Decision 7.
+Tests: `tests/cost-preview.test.ts`.
+
+A dialect states in `toDataFlow` the `costs` of each `DataFlow` and `StructureFlow`: `CostItem`s
+(`Rewrite`, `Scan`, `IndexBuild`, `Lock`, `TriggersFire`) naming tables as at the statement.
+`superficiallyEqual`, classification, composition and the checks ignore them.
+
+`costPreview(flows, notes?)` takes the flows of one file and returns `{ document?, statement, text }[]` in
+statement order. `statement` is 0-based as in the flow; numbers inside `text` are 1-based.
+
+- Per statement: the rows line first, then one line per item in `costs` order, then its `notes`
+  (finalize passes the up file's `emptyOnly`).
+- Rows line: data flows that write, are no guard and have no `Rewrite`.
+- Locks: one per table (followed across renames) or database, at the first statement taking its
+  strongest `blocks`. None for a table the file created.
+- A lock line lists the later statements that write the table (data writes, side writes, rewrites;
+  guards excluded); a database lock lists those writing any table. A write to an unknown table counts
+  for every lock.
 
 ## Language service contract
 

@@ -1,0 +1,294 @@
+// What a structural statement costs (ADR 0049 Decision 7): the table locks of mode SHARE and
+// stronger it takes, and the rewrites, validation scans and index builds it runs.
+import { tableKey } from "@uncutsql/core";
+import type {
+  CostItem,
+  DatabaseColumn,
+  DatabaseTable,
+  StructureStep,
+  TableIdentity,
+} from "@uncutsql/core";
+import { taggedNodes } from "@uncutsql/core/utils";
+
+import type { AlterTable } from "../codecs/alter-table.ts";
+import type { Statement } from "../codecs/schema.ts";
+import { binaryCoercible } from "../migration/casts.ts";
+import { namedConstraints } from "../migration/names.ts";
+import { foreignKeyReferences } from "./constraints.ts";
+import { constant } from "./data-flow-values.ts";
+import type { DataType } from "./data-type.ts";
+import { defaultNamespace, relationIdentity } from "./identity.ts";
+import { temporaryOf } from "./temporary-tables.ts";
+import type { Temporaries } from "./temporary-tables.ts";
+import type { TypeStructure } from "./type-changes.ts";
+
+type LockMode = "ACCESS EXCLUSIVE" | "SHARE" | "SHARE ROW EXCLUSIVE";
+
+const strength: Readonly<Record<LockMode, number>> = {
+  "ACCESS EXCLUSIVE": 2,
+  SHARE: 0,
+  "SHARE ROW EXCLUSIVE": 1,
+};
+
+/** One lock per table, at the strongest mode asked for. */
+const locks = (wanted: readonly (readonly [TableIdentity, LockMode])[]): readonly CostItem[] => {
+  const found = new Map<string, readonly [TableIdentity, LockMode]>();
+  for (const [table, mode] of wanted) {
+    const held = found.get(tableKey(table));
+    if (!held || strength[mode] > strength[held[1]]) {
+      found.set(tableKey(table), [table, mode]);
+    }
+  }
+  return [...found.values()].map(([table, mode]) => ({
+    _tag: "Lock",
+    blocks: mode === "ACCESS EXCLUSIVE" ? "reads and writes" : "writes",
+    mode,
+    table,
+  }));
+};
+
+export const tableLock = (table: TableIdentity): readonly CostItem[] =>
+  locks([[table, "ACCESS EXCLUSIVE"]]);
+
+/** The tables that the foreign keys of `table` reference and those of `other` do not. */
+const referencedOnlyBy = (
+  table: DatabaseTable | undefined,
+  other: DatabaseTable | undefined,
+): readonly TableIdentity[] => {
+  const keys = (of: DatabaseTable | undefined) =>
+    (of ? foreignKeyReferences(of) : []).map((key) => ({
+      id: JSON.stringify([key.columns, tableKey(key.target)]),
+      target: key.target,
+    }));
+  const kept = new Set(keys(other).map((key) => key.id));
+  return keys(table)
+    .filter((key) => !kept.has(key.id))
+    .map((key) => key.target);
+};
+
+/** Built-in functions known not to be volatile; any other may be. */
+const stableBuiltins: ReadonlySet<string> = new Set([
+  "btrim",
+  "concat",
+  "length",
+  "lower",
+  "now",
+  "statement_timestamp",
+  "substr",
+  "substring",
+  "transaction_timestamp",
+  "upper",
+]);
+
+const volatileDefault = (expression: unknown, structure: TypeStructure) => {
+  const declared = [...structure.functions.values(), ...structure.declaredExternalFunctions];
+  // A `nextval` default, as of a serial column, is modeled as `NextValue`.
+  if (taggedNodes(expression, "NextValue").length) {
+    return true;
+  }
+  return taggedNodes(expression, "FunctionCall").some((call) => {
+    const schema = call["schema"];
+    const name = call["name"] as string;
+    if ((schema === undefined || schema === "pg_catalog") && stableBuiltins.has(name)) {
+      return false;
+    }
+    const found = declared.filter(
+      ({ identity }) => identity.name === name && identity.schema === (schema ?? defaultNamespace),
+    );
+    return !found.length || found.some(({ definition }) => !definition["volatility"]);
+  });
+};
+
+/** What `ADD COLUMN` does to the existing rows, beyond the constraints it adds. */
+const addedColumnCosts = (
+  table: TableIdentity,
+  column: DatabaseColumn,
+  structure: TypeStructure,
+): readonly CostItem[] => {
+  const of = (kind: string) => column.constraints.find((item) => item.kind === kind);
+  const generated = of("Generated");
+  const expression = of("Default")?.properties["expression"];
+  if (
+    of("Identity") ||
+    generated?.properties["storage"] === "STORED" ||
+    (expression !== undefined && volatileDefault(expression, structure))
+  ) {
+    return [{ _tag: "Rewrite", table }];
+  }
+  const filled =
+    generated !== undefined || (expression !== undefined && constant(expression as never) !== null);
+  return !filled && (of("NotNull") || of("PrimaryKey"))
+    ? [{ _tag: "Scan", reason: "not null", table }]
+    : [];
+};
+
+/** The index builds and validation scans of the constraints `after` has and `before` has not. */
+const constraintCosts = (before: DatabaseTable, after: DatabaseTable): readonly CostItem[] => {
+  const table = before.identity;
+  const had = new Set(namedConstraints(before).map((item) => item.name));
+  return namedConstraints(after)
+    .filter((item) => !had.has(item.name))
+    .flatMap(({ kind, name }): CostItem[] => {
+      switch (kind) {
+        case "PrimaryKey":
+        case "Unique": {
+          return [
+            { _tag: "IndexBuild", index: name, table },
+            { _tag: "Scan", reason: "unique", table },
+          ];
+        }
+        case "Check": {
+          return [{ _tag: "Scan", reason: "check", table }];
+        }
+        case "ForeignKey": {
+          return [{ _tag: "Scan", reason: "foreign key", table }];
+        }
+        case "NotNull": {
+          return [];
+        }
+      }
+    });
+};
+
+const alterCosts = (
+  { action, schema, table: name }: AlterTable,
+  structure: TypeStructure,
+): ((steps: readonly StructureStep[]) => readonly CostItem[]) => {
+  const key = tableKey(relationIdentity(schema, name));
+  const before = structure.relations.get(key);
+  return (steps) => {
+    if (!before) {
+      return [];
+    }
+    const table = before.identity;
+    // A renamed table is no longer under its key; no rename has other costs.
+    const after = structure.relations.get(key);
+    const added = referencedOnlyBy(after, before);
+    const own = (mode: LockMode) => [table, mode] as const;
+    switch (action._tag) {
+      case "AddConstraint": {
+        const mode =
+          action.constraint._tag === "ForeignKey" ? "SHARE ROW EXCLUSIVE" : "ACCESS EXCLUSIVE";
+        return [
+          ...locks([own(mode), ...added.map((target) => [target, mode] as const)]),
+          ...constraintCosts(before, after!),
+        ];
+      }
+      case "AddColumn": {
+        const column = after!.columns.find((item) => item.name === action.column.name);
+        // IF NOT EXISTS over an existing column adds nothing.
+        const fresh = column && !before.columns.some((item) => item.name === column.name);
+        return [
+          ...locks([
+            own("ACCESS EXCLUSIVE"),
+            ...added.map((target) => [target, "SHARE ROW EXCLUSIVE"] as const),
+          ]),
+          ...(fresh ? addedColumnCosts(table, column, structure) : []),
+          ...constraintCosts(before, after!),
+        ];
+      }
+      // Dropping a foreign key also locks the table it references.
+      case "DropColumn":
+      case "DropConstraint": {
+        return locks([
+          own("ACCESS EXCLUSIVE"),
+          ...referencedOnlyBy(before, after).map((target) => [target, "ACCESS EXCLUSIVE"] as const),
+        ]);
+      }
+      case "AlterColumnType": {
+        const type = (of: DatabaseTable | undefined) =>
+          of?.columns.find((item) => item.name === action.column)?.dataType as unknown as DataType;
+        const value = steps.find((step) => step._tag === "ColumnConverted")?.value;
+        const rewriteFree =
+          value?._tag === "Column" ||
+          (value?._tag === "Convert" &&
+            value.value._tag === "Column" &&
+            binaryCoercible(type(before), type(after)));
+        return [...tableLock(table), ...(rewriteFree ? [] : [{ _tag: "Rewrite", table } as const])];
+      }
+      case "SetExpression": {
+        return [...tableLock(table), { _tag: "Rewrite", table }];
+      }
+      case "SetNotNull": {
+        return [...tableLock(table), { _tag: "Scan", reason: "not null", table }];
+      }
+      default: {
+        return tableLock(table);
+      }
+    }
+  };
+};
+
+/**
+ * Reads `statement` before it applies; the returned function gives its costs once it applied, from
+ * its content steps. Temporary tables cost nothing: no other session sees them.
+ */
+export const structureCosts = (
+  statement: Statement,
+  structure: TypeStructure,
+  temporaries: Temporaries,
+): ((steps: readonly StructureStep[]) => readonly CostItem[]) => {
+  const keyOf = (schema: string | undefined, name: string) =>
+    tableKey(relationIdentity(schema, name));
+  switch (statement._tag) {
+    case "AlterTable": {
+      return alterCosts(statement, structure);
+    }
+    case "CreateTable": {
+      const key = keyOf(statement.schema, statement.name);
+      const existed = structure.relations.has(key);
+      return () =>
+        existed
+          ? []
+          : locks(
+              referencedOnlyBy(structure.relations.get(key), undefined)
+                .filter((target) => tableKey(target) !== key)
+                .map((target) => [target, "SHARE ROW EXCLUSIVE"] as const),
+            );
+    }
+    case "CreateIndex": {
+      if (temporaryOf(temporaries, statement.schema, statement.table)) {
+        return () => [];
+      }
+      const table = relationIdentity(statement.schema, statement.table);
+      const existed = structure.indexes.has(keyOf(statement.schema, statement.name));
+      // CONCURRENTLY takes a weaker lock than SHARE.
+      const lock = statement.concurrently ? [] : locks([[table, "SHARE"]]);
+      const build: readonly CostItem[] = existed
+        ? []
+        : [
+            { _tag: "IndexBuild", index: statement.name, table },
+            ...(statement.unique ? [{ _tag: "Scan", reason: "unique", table } as const] : []),
+          ];
+      return () => [...lock, ...build];
+    }
+    case "DropIndex": {
+      const found = structure.indexes.get(keyOf(statement.schema, statement.name));
+      const table =
+        found &&
+        (structure.relations.get(found.table) ?? structure.views.get(found.table))?.identity;
+      return () => (table && !statement.concurrently ? tableLock(table) : []);
+    }
+    case "DropTable": {
+      const dropped = statement.tables.flatMap(({ name, schema }) => {
+        const table = temporaryOf(temporaries, schema, name)
+          ? undefined
+          : structure.relations.get(keyOf(schema, name));
+        return table ? [table] : [];
+      });
+      const wanted = dropped
+        .flatMap((table) => [table.identity, ...referencedOnlyBy(table, undefined)])
+        .map((table) => [table, "ACCESS EXCLUSIVE"] as const);
+      return () => locks(wanted);
+    }
+    case "CreateTrigger":
+    case "DropTrigger": {
+      const table = structure.relations.get(keyOf(statement.schema, statement.table))?.identity;
+      const mode = statement._tag === "CreateTrigger" ? "SHARE ROW EXCLUSIVE" : "ACCESS EXCLUSIVE";
+      return () => (table ? locks([[table, mode]]) : []);
+    }
+    default: {
+      return () => [];
+    }
+  }
+};

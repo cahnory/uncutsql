@@ -39,7 +39,7 @@ These hold for all six data-migration ADRs.
 When a migration needs authored SQL, `generate` writes a **draft pair**, `draft.up.sql` and `draft.down.sql`, instead of the final migration. The author edits both files freely: adds data statements, writes a data-only backfill, or changes the physical plan. `finalize` checks the edited pair, renames it to `NNNNNN.up.sql` / `NNNNNN.down.sql` and writes the lock. The hashed bytes are exactly the bytes that were edited and checked, plus the decisions lines and guards finalize writes before hashing.
 
 - **The author's SQL is the migration.** No separate data file, no expression stored in a decision.
-- **No placement inference.** The author places statements; finalize verifies the result.
+- **No placement inference.** The author places statements; finalize verifies the result. Except for rebase and stale drafts, where carried statements are placed at the dialect's fill point ([ADR 0050 Decision 1](0050-rebase-of-data-migrations.md#decision-1--classification-by-data-flow), decided 2026-12-08).
 - **One mechanism for both families.** A data-only migration is a draft with no structural change.
 - **The author chooses the physical plan.** UncutSQL writes a sane default and verifies whatever the author writes instead.
 
@@ -125,6 +125,8 @@ Both carry a format version and a `kind` field; a command given the other kind r
 ## Decision 7 — Stale drafts and the disjoint-tables path
 
 A draft is stale when the tip moved since it was generated (a pull, a rebase, someone else's finalize, a draft merged in). Two people finalizing the same ID from the same tip on two machines is the existing divergence case: git shows it and `uncutsql rebase` renumbers the loser's migration. Finalize adds no retry semantics.
+
+**Replaced (2026-12-08):** the interim path below is replaced by [ADR 0050](0050-rebase-of-data-migrations.md) encoding i (5) and (6).
 
 Until classification-based rebase lands ([ADR 0050](0050-rebase-of-data-migrations.md)), one interim rule, computable from name resolution alone, serves both rebase and stale drafts:
 

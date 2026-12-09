@@ -5,16 +5,15 @@ import { Effect } from "effect";
 
 import {
   changedExternals,
-  classifyFlows,
   decodeDatabaseSchema,
   diffDatabases,
   functionLabel,
   generatedColumns,
   hashMigrationPair,
-  invertRenameDecisions,
   prepareMigrationDecisions,
 } from "@uncutsql/core";
 import type {
+  CostLine,
   DatabaseMigration,
   DatabaseSchema,
   Dialect,
@@ -23,7 +22,7 @@ import type {
   MigrationDecision,
 } from "@uncutsql/core";
 
-import { collectFlows, collectPairFlows } from "./data-tables.ts";
+import { authoredPairStatements, collectFlows, collectPairFlows } from "./data-tables.ts";
 import { parentChain, validatePairWithQuestions } from "./finalize.ts";
 import type { MigrationPairText } from "./finalize.ts";
 import {
@@ -155,6 +154,8 @@ interface GenerationResult {
   /** Present with `draftPaths`; empty when no `migrate` answer made the draft. */
   readonly migrated?: readonly MigratedChange[];
   readonly migrationPath?: string;
+  /** Present with `migrationPath`: the cost preview of that up file. */
+  readonly preview?: readonly CostLine[];
 }
 
 /** Asked before new or changed externals are written to the lock; `true` confirms them. */
@@ -204,26 +205,16 @@ const authoredStatements = <Ast, Plan, E extends Error, R>(
     if (!flows) {
       return [];
     }
-    const before = parent.database;
-    const typeChange = dialect.typeChange;
-    return (
-      [
-        [pair.upPath, { after, before, decisions, flows: flows.up, typeChange }],
-        [
-          pair.downPath,
-          {
-            after: before,
-            before: after,
-            decisions: invertRenameDecisions(decisions),
-            flows: flows.down,
-            typeChange,
-          },
-        ],
-      ] as const
-    ).flatMap(([path, input]) =>
-      classifyFlows(input)
-        .filter((item) => item.class === "authored")
-        .map((item) => `${path}: statement ${item.statement + 1}`),
+    const authored = authoredPairStatements(flows, {
+      after,
+      before: parent.database,
+      decisions,
+      typeChange: dialect.typeChange,
+    });
+    return (["up", "down"] as const).flatMap((file) =>
+      authored[file].map(
+        (statement) => `${file === "up" ? pair.upPath : pair.downPath}: statement ${statement + 1}`,
+      ),
     );
   });
 
@@ -232,12 +223,21 @@ const authoredStatements = <Ast, Plan, E extends Error, R>(
  * digest and the decisions line's `after`. A replay spells out what a schema file may leave
  * implicit (PostgreSQL constraint names, a key's `NOT NULL`).
  */
-const recordReplayedTarget = (up: string, target: DatabaseSchema) => {
+export const recordReplayedTarget = (
+  up: string,
+  target: DatabaseSchema,
+  /** Replaces the decisions line's `before` too, for a draft rendered from another form of it. */
+  before?: DatabaseSchema,
+) => {
   const lines = up.split("\n");
   lines[0] = lines[0]!.replace(/[a-f0-9]{64}$/, schemaDigest(target));
   const json = upDecisionsJson(up);
   if (json !== undefined) {
-    lines[1] = decisionsLine({ ...JSON.parse(json), after: target }).trimEnd();
+    lines[1] = decisionsLine({
+      ...JSON.parse(json),
+      ...(before && { before }),
+      after: target,
+    }).trimEnd();
   }
   return lines.join("\n");
 };
@@ -329,7 +329,7 @@ export const generateMigration = <Ast, Plan, E extends Error, R, E2 = never, R2 
         const names = drafting ? draftNames : pairNames(id);
         const upPath = join(directory, names.up);
         const downPath = join(directory, names.down);
-        const { questions, target } = yield* validatePairWithQuestions(
+        const { preview, questions, target } = yield* validatePairWithQuestions(
           dialect,
           directory,
           baseline,
@@ -429,6 +429,7 @@ export const generateMigration = <Ast, Plan, E extends Error, R, E2 = never, R2 
         return {
           lockPath: join(directory, lockName),
           migrationPath: join(directory, pairNames(id).up),
+          preview,
         } satisfies GenerationResult;
       }),
     );

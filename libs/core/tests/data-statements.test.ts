@@ -8,10 +8,16 @@ import {
   mergeStatementDecisions,
   prepareStatementDecisions,
   resolveStatementDecisions,
+  retypedColumns,
   statementDecisionsRecord,
   statementQuestions,
 } from "../src/index.ts";
-import type { DatabaseSchema, DataStatementUse, StatementRenameAnswer } from "../src/index.ts";
+import type {
+  DatabaseSchema,
+  DataStatementUse,
+  HarmlessWrites,
+  StatementAt,
+} from "../src/index.ts";
 
 const keys = (...prints: string[]) => dataStatementKeys(prints.map((print) => ({ print })));
 
@@ -40,19 +46,6 @@ test("identical statements get distinct occurrences, in file order", () => {
   assert.equal(first!.split(".")[0], second!.split(".")[0]);
 });
 
-const table = (name: string, ...columns: string[]) => ({
-  columns: columns.map((column) => ({
-    constraints: [],
-    dataType: "text",
-    key: column,
-    name: column,
-  })),
-  constraints: [],
-  identity: { name },
-  name,
-  options: {},
-});
-const parent = { tables: [table("users", "id", "email")] } as unknown as DatabaseSchema;
 const id = { name: "users" };
 const use = (over: Partial<DataStatementUse> & { print: string }): DataStatementUse => ({
   kind: "update",
@@ -65,76 +58,55 @@ const use = (over: Partial<DataStatementUse> & { print: string }): DataStatement
 });
 const update = (print: string, overwrites: string[], condition?: string, statement = 0) =>
   use({ ...(condition ? { condition } : {}), overwrites, print, statement });
-const insert = (print: string, name = "users") => use({ kind: "insert", print, target: { name } });
-const ask = (
-  file: "up" | "down",
-  uses: DataStatementUse[],
-  renames?: StatementRenameAnswer[],
-  schema = parent,
-) => statementQuestions({ file, schema, uses, ...(renames ? { renames } : {}) });
+const ask = (uses: DataStatementUse[], harmlessWrites?: readonly HarmlessWrites[]) =>
+  statementQuestions({ file: "up", uses, ...(harmlessWrites ? { harmlessWrites } : {}) });
 
-test("the first write to a created column needs no answer; a second asks", () => {
-  // Statement numbers count every statement of the file, not only the data statements.
-  const a = update("UPDATE users SET age = 1", ["age"], undefined, 2);
-  const b = update("UPDATE users SET age = 2", ["age"], undefined, 4);
-  assert.equal(ask("up", [a]).length, 0);
-  const questions = ask("up", [a, b]);
-  assert.equal(questions.length, 1);
-  assert.match(questions[0]!.question, /^statement 5 of draft\.up\.sql/);
+test("without harmless writes every overwrite asks", () => {
+  const first = update("UPDATE users SET age = 1", ["age"], undefined, 2);
+  const replace = use({
+    kind: "insert",
+    overwrites: "every column",
+    print: "REPLACE",
+    statement: 4,
+  });
+  assert.equal(ask([first, replace]).length, 2);
+  assert.equal(ask([first, replace], []).length, 2);
 });
 
-test("an UPDATE of a parent column asks, with and without WHERE", () => {
-  const [with_] = ask("up", [update("UPDATE users SET email = 'x'", ["email"], "id > 3", 2)]);
+test("only the columns that are not harmless are asked about, per statement", () => {
+  const both = update("UPDATE users SET age = 1, email = 2", ["age", "email"], undefined, 2);
+  const [q] = ask([both], [{ columns: ["age"], statement: 2 }]);
+  assert.match(q!.question, /overwrites `users\.email` on every row$/);
+  assert.equal(ask([both], [{ columns: ["age", "email"], statement: 2 }]).length, 0);
+  assert.equal(ask([both], [{ columns: "every column", statement: 2 }]).length, 0);
+  assert.equal(ask([both], [{ columns: ["age", "email"], statement: 3 }]).length, 1);
+});
+
+test("a replacement of every column asks unless every column is harmless", () => {
+  const replace = use({ kind: "insert", overwrites: "every column", print: "REPLACE" });
+  const [q] = ask([replace], [{ columns: ["id", "email"], statement: 0 }]);
+  assert.match(q!.question, /replaces existing rows of `users` on every row$/);
+  assert.equal(ask([replace], [{ columns: "every column", statement: 0 }]).length, 0);
+});
+
+test("an UPDATE of an overwritten column names its condition", () => {
+  const [q] = ask([update("UPDATE users SET email = 'x'", ["email"], "id > 3", 2)]);
   assert.equal(
-    with_!.question,
+    q!.question,
     "statement 3 of draft.up.sql (`UPDATE users SET email = 'x'`) overwrites `users.email` on every row matching id > 3",
   );
-  const [without] = ask("up", [update("UPDATE users SET email = 'x'", ["email"])]);
-  assert.match(without!.question, /overwrites `users\.email` on every row$/);
 });
 
-test("DELETE and TRUNCATE ask, also on a created table", () => {
+test("INSERT without overwrites never asks", () => {
+  assert.equal(ask([use({ kind: "insert", print: "INSERT INTO users VALUES (1)" })]).length, 0);
+});
+
+test("DELETE and TRUNCATE ask, also when every column is harmless", () => {
   const del = use({ kind: "delete", print: "DELETE FROM fresh", target: { name: "fresh" } });
   const trunc = use({ kind: "truncate", print: "TRUNCATE fresh", target: { name: "fresh" } });
-  assert.equal(ask("up", [del, trunc]).length, 2);
-  assert.match(ask("up", [del])[0]!.question, /deletes rows of `fresh` on every row/);
-});
-
-test("INSERT alone never asks; an UPDATE of the inserted created table asks", () => {
-  const i = insert("INSERT INTO fresh VALUES (1)", "fresh");
-  const u = use({ overwrites: ["a"], print: "UPDATE fresh SET a = 1", target: { name: "fresh" } });
-  assert.equal(ask("up", [i]).length, 0);
-  assert.equal(ask("up", [u]).length, 0);
-  assert.equal(ask("up", [i, u]).length, 1);
-});
-
-test("a column renamed by a rename answer asks; a hand rename under drop counts as created", () => {
-  const u = update("UPDATE users SET mail = 'x'", ["mail"]);
-  const renamed: StatementRenameAnswer = {
-    column: "email",
-    resolution: { action: "rename", target: "mail" },
-    table: id,
-  };
-  assert.equal(ask("up", [u], [renamed]).length, 1);
-  const dropped: StatementRenameAnswer = {
-    column: "email",
-    resolution: { action: "drop" },
-    table: id,
-  };
-  assert.equal(ask("up", [u], [dropped]).length, 0);
-});
-
-test("a renamed table asks for its columns", () => {
-  const u = use({
-    overwrites: ["email"],
-    print: "UPDATE accounts SET email = 1",
-    target: { name: "accounts" },
-  });
-  const renamed: StatementRenameAnswer = {
-    resolution: { action: "rename", target: "accounts" },
-    table: id,
-  };
-  assert.equal(ask("up", [u], [renamed]).length, 1);
+  const questions = ask([del, trunc], [{ columns: "every column", statement: 0 }]);
+  assert.equal(questions.length, 2);
+  assert.match(questions[0]!.question, /deletes rows of `fresh` on every row/);
 });
 
 test("an unresolved statement asks one question saying it may write anything", () => {
@@ -143,28 +115,8 @@ test("an unresolved statement asks one question saying it may write anything", (
     print: "UPDATE nope SET a = 1",
     writes: "every table",
   });
-  const [q] = ask("up", [u]);
+  const [q] = ask([u], [{ columns: "every column", statement: 0 }]);
   assert.match(q!.question, /may write or delete anything/);
-});
-
-test("a statement writing every table makes later writes ask", () => {
-  const unresolved = use({
-    kind: "query",
-    overwrites: [],
-    print: "CALL f()",
-    writes: "every table",
-  });
-  const u = update("UPDATE users SET age = 1", ["age"]);
-  assert.equal(ask("up", [u]).length, 0);
-  assert.equal(ask("up", [unresolved, u]).length, 2);
-});
-
-test("down is evaluated against the post-up schema", () => {
-  const u = update("UPDATE users SET age = 1", ["age"], undefined, 6);
-  const postUp = { tables: [table("users", "id", "email", "age")] } as unknown as DatabaseSchema;
-  assert.equal(ask("down", [u], undefined, parent).length, 0);
-  const [q] = ask("down", [u], undefined, postUp);
-  assert.match(q!.question, /^statement 7 of draft\.down\.sql/);
 });
 
 test("documents are sorted and resolve, merge and record work", async () => {
@@ -173,8 +125,8 @@ test("documents are sorted and resolve, merge and record work", async () => {
     use({ kind: "delete", print: "DELETE FROM users" }),
   ];
   const doc = prepareStatementDecisions([
-    { file: "up", schema: parent, uses },
-    { file: "down", schema: parent, uses: [uses[1]!] },
+    { file: "up", uses },
+    { file: "down", uses: [uses[1]!] },
   ]);
   assert.deepEqual(
     doc.decisions.map((d) => d.file),
@@ -200,7 +152,7 @@ test("documents are sorted and resolve, merge and record work", async () => {
     ),
     /unknown/,
   );
-  const fewer = prepareStatementDecisions([{ file: "up", schema: parent, uses: [uses[1]!] }]);
+  const fewer = prepareStatementDecisions([{ file: "up", uses: [uses[1]!] }]);
   const merged = mergeStatementDecisions(fewer, answered);
   assert.equal(merged.decisions.length, 1);
   assert.equal(merged.decisions[0]!.resolution?.action, "accept");
@@ -220,8 +172,9 @@ test("risks join a statement's question or form one, without changing keys", () 
     { statement: 3, text: "copies only some rows" },
     { statement: 3, text: "changes `users.id`" },
   ];
-  const plain = statementQuestions({ file: "up", schema: parent, uses });
-  const risky = statementQuestions({ file: "up", risks, schema: parent, uses });
+  const harmlessWrites: HarmlessWrites[] = [{ columns: ["age"], statement: 3 }];
+  const plain = statementQuestions({ file: "up", harmlessWrites, uses });
+  const risky = statementQuestions({ file: "up", harmlessWrites, risks, uses });
   const [first, second] = dataStatementKeys(uses);
   assert.deepEqual(
     risky.map((item) => item.key),
@@ -240,9 +193,39 @@ test("a risk on a statement without a use is a caller bug", () => {
       statementQuestions({
         file: "down",
         risks: [{ statement: 4, text: "x" }],
-        schema: parent,
         uses: [],
       }),
     /statement 5 of draft\.down\.sql/,
   );
+});
+
+test("retypedColumns names the used columns whose type differs between two places", () => {
+  const table = { name: "t" };
+  const schema = (...types: [string, string][]): DatabaseSchema => ({
+    tables: [
+      {
+        columns: types.map(([name, dataType]) => ({ constraints: [], dataType, key: name, name })),
+        constraints: [],
+        identity: table,
+        name: "t",
+        options: {},
+      },
+    ],
+  });
+  const use = (...columns: string[]) => ({
+    reads: { columns: columns.map((column) => ({ column, table })), tables: [table] },
+    writes: { columns: [], tables: [] },
+  });
+  const original = schema(["a", "integer"], ["b", "text"], ["gone", "text"], ["unused", "text"]);
+  const now = schema(["a", "real"], ["b", "text"], ["new", "text"], ["unused", "blob"]);
+  const names = (before: StatementAt["use"], after: StatementAt["use"]) =>
+    retypedColumns({ schema: original, use: before }, { schema: now, use: after }).map(
+      (change) => change.after.column.name,
+    );
+  const used = use("a", "b", "gone", "new");
+  assert.deepEqual(names(used, used), ["a"]);
+  // A column that the statement names on one side only is left to the name findings.
+  assert.deepEqual(names(used, use("b")), []);
+  const unresolved = { reads: "every table", writes: "every table" } as const;
+  assert.deepEqual(names(unresolved, unresolved), ["a", "unused"]);
 });

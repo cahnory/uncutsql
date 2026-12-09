@@ -8,7 +8,16 @@ import { Effect } from "effect";
 import { diffStructures, planDatabaseMigration } from "@uncutsql/core";
 
 import { dialect } from "../../src/dialect.ts";
-import { enumCases, enumRemoval, expandCases, retype, split } from "../fixtures/expand-cases.ts";
+import { carryAfter, carryBefore, carryFill, dropping, encoded } from "../fixtures/carry-case.ts";
+import {
+  enumCases,
+  enumRemoval,
+  expandCases,
+  middleEnum,
+  middleRetype,
+  retype,
+  split,
+} from "../fixtures/expand-cases.ts";
 import type { ExpandCase } from "../fixtures/expand-cases.ts";
 import {
   attachments,
@@ -155,6 +164,46 @@ export const expandFillContractTests = (native: Native, server: NativeServer): v
     });
   }
 
+  const columnsOf = async (client: Parameters<typeof catalogSnapshot>[0], table: string) => {
+    const { rows } = await client.query(`SELECT attname FROM pg_attribute
+      WHERE attrelid = '${table}'::regclass AND attnum > 0 AND NOT attisdropped ORDER BY attnum`);
+    return rows.map((row: { attname: string }) => row.attname);
+  };
+
+  native("expand, fill, contract: the tail keeps order, values and identity", () =>
+    server.withDatabase(async (client) => {
+      await client.query(middleRetype.before);
+      await client.query(middleRetype.seed);
+      await client.query(finalized(middleRetype));
+      assert.deepEqual(await columnsOf(client, "orders"), ["id", "total", "note", "number"]);
+      const { rows } = await client.query("SELECT * FROM orders ORDER BY id");
+      assert.deepEqual(rows, [
+        { id: 1, note: "a", number: 10, total: 10 },
+        { id: 2, note: "b", number: 15, total: 20 },
+      ]);
+      // Only the fill's two rows fired the trigger, not the copies.
+      assert.equal((await client.query("SELECT * FROM log")).rows.length, 2);
+      const next = await client.query(
+        "INSERT INTO orders (id, total) VALUES (4, 40) RETURNING number",
+      );
+      assert.deepEqual(next.rows, [{ number: 25 }]);
+    }),
+  );
+
+  native("expand, fill, contract: a rebuilt enum column keeps its position", () =>
+    server.withDatabase(async (client) => {
+      await client.query(middleEnum.before);
+      await client.query(middleEnum.seed);
+      await client.query(finalized(middleEnum));
+      assert.deepEqual(await columnsOf(client, "people"), ["id", "mood", "name"]);
+      const { rows } = await client.query("SELECT * FROM people ORDER BY id");
+      assert.deepEqual(rows, [
+        { id: 1, mood: "ok", name: "a" },
+        { id: 2, mood: "meh", name: null },
+      ]);
+    }),
+  );
+
   native("expand, fill, contract: the filled values are kept", () =>
     server.withDatabase(async (client) => {
       await client.query(split.before);
@@ -164,6 +213,27 @@ export const expandFillContractTests = (native: Native, server: NativeServer): v
       assert.deepEqual(rows, [
         { first_name: "Ada", last_name: "Lovelace" },
         { first_name: "Alan", last_name: "Turing" },
+      ]);
+    }),
+  );
+
+  native("expand, fill, contract: a carried UPDATE runs before the contract", () =>
+    server.withDatabase(async (client) => {
+      const draft = encoded(
+        { ...dropping(carryBefore, carryAfter), carry: true },
+        carryBefore,
+        carryAfter,
+      );
+      const up = Effect.runSync(
+        dialect.carryStatements!(draft, [{ source: carryFill, statements: [0] }]),
+      );
+      await client.query(carryBefore);
+      await client.query("INSERT INTO public.t VALUES (1, 'x', 2), (2, NULL, NULL)");
+      await client.query(up);
+      const { rows } = await client.query("SELECT * FROM public.t ORDER BY id");
+      assert.deepEqual(rows, [
+        { b: "2", c: "x", id: 1 },
+        { b: null, c: null, id: 2 },
       ]);
     }),
   );

@@ -109,6 +109,8 @@ uncutsql rebase --onto <target-directory> [schema] [migrations]
 2. Both sides go through `normalizeSchema` first, so the migration holds only changes the engine stores and not the written-form differences between a replayed structure and a schema file (ADR 0036 Decision 5 item 4). H1 (SCR-11-4): every dialect's lowering accepts its normal-form models.
 3. The intent of one old step on the new base is not reconstructed: it needs a three-way merge of that step onto another structure, which is identity tracking across migrations (invariant 8). The schema sources are the only intent rebase reads.
 
+**Amended 2026-12-08 ([ADR 0050](0050-rebase-of-data-migrations.md) Decisions 1 and 5):** `regenerate` carries the authored data statements of the migrations it replaces onto the generated migration at the dialect's fill point (`carryStatements`) instead of dropping them. It is still refused, naming them, on a dialect without `carryStatements`.
+
 ## Decision 6 — The `-- uncutsql-decisions` comment
 
 A rebased migration keeps its `-- uncutsql-decisions` comment verbatim, edited or not. It records the answers that produced the SQL, is part of the hashed text, and is never read to compute a structure (invariant 2). Rewriting its `before` and `after` for the new base would decide what an answer means on another chain (invariant 8); dropping it loses the record. A regenerated migration has the comment `generate` writes.

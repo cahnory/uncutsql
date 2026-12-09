@@ -20,7 +20,7 @@ import { isEnumDataType, dataTypeLabel as typeLabel } from "../model/data-type.t
 import type { DataType, EnumDataType } from "../model/data-type.ts";
 import { canonicalDecimal } from "../model/functions.ts";
 import { integerLimits } from "../model/sequences.ts";
-import { castable, enumRetype, involvesExtensionType } from "./casts.ts";
+import { castable, enumRetype, involvesExtensionType, precisionOf } from "./casts.ts";
 import { expressionColumns, primaryKeyColumns, resolvedTableKey } from "./names.ts";
 
 const typeOf = (column: DatabaseColumn): DataType => column.dataType as unknown as DataType;
@@ -219,7 +219,6 @@ const temporalNames = [
 const [date, time, timetz, timestamp, timestamptz, interval] = temporalNames;
 const isTemporal = (type: DataType) =>
   type.schema === undefined && temporalNames.some((name) => name === type.name);
-const temporalPrecision = (type: DataType) => type.modifiers?.[0] ?? 6;
 const typeNameCodec = typeName();
 const intervalMin = -(2n ** 63n);
 const intervalMax = 2n ** 63n - 1n;
@@ -297,8 +296,8 @@ const temporalConversion = (
 ): Pick<Conversion, "convertible" | "loss"> & { readonly scalarFits?: Predicate } => {
   const from = source.name;
   const to = target.name;
-  const precision = temporalPrecision(target);
-  const narrows = precision < temporalPrecision(source);
+  const precision = precisionOf(target);
+  const narrows = precision < precisionOf(source);
   const cast = (value: string) => {
     const type = Effect.runSync(
       typeNameCodec.encode({
@@ -941,7 +940,7 @@ const timestampEnd = isoDay("294277-01-01")! * microsPerDay;
 /** Parse the checked input forms without relying on DateStyle, TimeZone or floating point. */
 const temporalValue = (type: DataType, value: string): bigint | undefined => {
   const name = type.name;
-  const precision = temporalPrecision(type);
+  const precision = precisionOf(type);
   if (name !== time && name !== timetz && (value === "infinity" || value === "-infinity")) {
     return value[0] === "-" ? -temporalInfinity : temporalInfinity;
   }
@@ -1004,6 +1003,103 @@ const fitsLiteral = (
   }
   return fitsNumber(type, literal);
 };
+
+const plainDecimal = /^(?!-0(?:\.0*)?$)-?(?:0|[1-9]\d*)(?:\.\d+)?$/u;
+/** The temporal types whose output does not depend on the session's time zone, as printed. */
+const printedTemporal: Readonly<Record<string, RegExp>> = {
+  date: /^\d{4}-\d{2}-\d{2}$/u,
+  "timestamp without time zone": /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d*[1-9])?$/u,
+  "time without time zone": /^\d{2}:\d{2}:\d{2}(?:\.\d*[1-9])?$/u,
+};
+
+const canonicalUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
+
+/**
+ * Whether the constant `value` is an input of `type` that PostgreSQL prints back as written
+ * (ADR 0048 Decision 7). Arrays, `jsonb`, zoned times, intervals and extension types are not.
+ */
+export const statesValue = (type: DataType, value: Expression, schema: DatabaseSchema): boolean => {
+  if (type.dimensions) {
+    return false;
+  }
+  if (value._tag === "BooleanLiteral") {
+    return type.name === "boolean" && type.schema === undefined;
+  }
+  const text = value._tag === "StringLiteral" ? value.value : undefined;
+  if (text !== undefined && (isEnumDataType(type) || textLike(type) || type.name === "json")) {
+    // `character` pads to its length.
+    return (
+      fitsLiteral(type, text, isEnumDataType(type) ? enumLabels(schema, type) : undefined) &&
+      (type.name !== "character" || textLength(text) === lengthOf(type))
+    );
+  }
+  if (isEnumDataType(type) || type.schema !== undefined) {
+    return false;
+  }
+  if (type.name === "uuid") {
+    return text !== undefined && canonicalUuid.test(text);
+  }
+  if (isTemporal(type)) {
+    return (
+      text !== undefined &&
+      printedTemporal[type.name]?.test(text) === true &&
+      temporalValue(type, text.replace(" ", "T")) !== undefined
+    );
+  }
+  const written =
+    text ??
+    (value._tag === "NumericLiteral"
+      ? value.value
+      : value._tag === "UnaryExpression" &&
+          value.operator === "-" &&
+          value.operand._tag === "NumericLiteral"
+        ? `-${value.operand.value}`
+        : undefined);
+  if (written === undefined || !plainDecimal.test(written)) {
+    return false;
+  }
+  const limits = limitsOf(type);
+  if (limits) {
+    return !written.includes(".") && BigInt(written) >= limits[0] && BigInt(written) <= limits[1];
+  }
+  if (isFloat(type)) {
+    const number = Number(written);
+    // Outside these magnitudes PostgreSQL prints an exponent.
+    const upper = type.name === "real" ? 1e6 : 1e15;
+    // `extra_float_digits = 0` prints no more significant digits than these.
+    const significant = written.replace(/[-.]/gu, "").replace(/^0+|0+$/gu, "").length;
+    return (
+      significant <= (type.name === "real" ? 6 : 15) &&
+      String(number) === written &&
+      (number === 0 || (Math.abs(number) >= 1e-4 && Math.abs(number) < upper)) &&
+      (type.name !== "real" || Math.fround(number) === number)
+    );
+  }
+  if (type.name !== "numeric") {
+    return false;
+  }
+  if (!type.modifiers) {
+    return true;
+  }
+  const [precision, scale] = type.modifiers as readonly [number, number];
+  const [, fraction = ""] = written.split(".");
+  const unscaled = BigInt(written.replace(/[-.]/gu, ""));
+  return fraction.length === scale && unscaled < 10n ** BigInt(precision);
+};
+
+/** Whether a bounded text type refuses `value`: it is too long beyond its trailing spaces. */
+export const exceedsLength = (type: DataType, value: string): boolean =>
+  textLike(type) && textLength(trimSpaces(value)) > lengthOf(type);
+
+/**
+ * Whether `=` between a key of type `key` and a value of type `other` keeps different key values
+ * different: no conversion of the key to a float or to another temporal type, and no blank
+ * trimming of a text key.
+ */
+export const comparesAsKeyType = (key: DataType, other: DataType): boolean =>
+  isTemporal(key)
+    ? other.name === key.name
+    : (isFloat(key) || !isFloat(other)) && (key.name === "character" || other.name !== "character");
 
 /** PostgreSQL arrays must be rectangular. A zero-length array has no stored dimensions. */
 const arrayShape = (

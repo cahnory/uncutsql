@@ -10,7 +10,7 @@ import { confirmExternals, promptDecisions } from "../prompts/generate.ts";
 import { loadConfiguredDialect, readSchemaWith } from "../schema-input.ts";
 import { style } from "../terminal.ts";
 import { decisionFlags, selectWriter } from "./decision-flags.ts";
-import { outputDirectory, root, schemaPath } from "./shared.ts";
+import { outputDirectory, previewLines, root, schemaPath } from "./shared.ts";
 
 const inputs = {
   ...decisionFlags,
@@ -126,7 +126,7 @@ export const generate = Command.make("generate", inputs, (input) =>
                 "Edit them, then run `uncutsql finalize` to publish the migration, or `uncutsql discard` to drop the draft.",
               ].join("\n")
             : result.migrationPath
-              ? `${style("green", "Generated", process.stdout)} ${result.migrationPath}\n${style("cyan", "Updated", process.stdout)} ${result.lockPath}`
+              ? `${style("green", "Generated", process.stdout)} ${result.migrationPath}\n${style("cyan", "Updated", process.stdout)} ${result.lockPath}${previewLines(result.migrationPath, result.preview ?? [])}`
               : "No schema changes.",
       );
     yield* reportCommand(

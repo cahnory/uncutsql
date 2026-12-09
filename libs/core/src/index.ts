@@ -7,42 +7,56 @@ export {
   mergeStatementDecisions,
   prepareStatementDecisions,
   resolveStatementDecisions,
+  retypedColumns,
   StatementDecisionError,
   statementDecisionsRecord,
   statementQuestions,
 } from "./data-statements.ts";
 export type {
+  StatementAt,
   StatementDecision,
   StatementDecisions,
   StatementFile,
   StatementQuestionInput,
   StatementRecord,
-  StatementRenameAnswer,
   StatementResolution,
 } from "./data-statements.ts";
 export {
+  anyOfValues,
   classifyFlows,
   firedSideWrites,
   flowDiagnostic,
   generatedColumns,
+  identityCall,
   overlappingWrites,
+  readsAfterWrite,
+  sameStructuralKey,
+  structuralKey,
   superficiallyEqual,
+  tableStatements,
+  upsertValue,
   valueReads,
 } from "./data-flow.ts";
 export type {
   ClassifyFlowsInput,
   ColumnRef,
   Condition,
+  CostItem,
   DataFlow,
   FiringWrite,
   FlowClass,
   Generation,
   RowShape,
   StatementFlow,
+  StructuralKey,
   StructureFlow,
   StructureStep,
   ValueExpression,
 } from "./data-flow.ts";
+export { domainOf, fitsInto } from "./value-domain.ts";
+export type { ColumnDomain, FitOutcome, ValueDomain } from "./value-domain.ts";
+export { costPreview } from "./cost-preview.ts";
+export type { CostLine } from "./cost-preview.ts";
 export { composeFlows } from "./net-flow.ts";
 export type { NetFlow, NetTable } from "./net-flow.ts";
 export { checkDataFlows, invertRenameDecisions } from "./data-checks.ts";
@@ -50,17 +64,22 @@ export type {
   DataChecks,
   DataChecksInput,
   EnumAnswer,
+  HarmlessWrites,
   LossAnswer,
   StatementRisk,
 } from "./data-checks.ts";
 export { StatementEditError } from "./dialect.ts";
-export { statementEditor } from "./statement-edits.ts";
+export { statementCarrier, statementEditor } from "./statement-edits.ts";
 export type { StatementEditing } from "./statement-edits.ts";
 export type {
+  CarriedSource,
   DataStatementSet,
   DataStatementUse,
   Dialect,
   ExternalUse,
+  FitGuardAnswer,
+  FitGuardRequest,
+  InPlaceCarry,
   StatementEdit,
   TypeChange,
   TypeChangeClassification,

@@ -23,6 +23,8 @@ const real = { kind: "real", precision: { digits: 53, radix: 2 } } as const;
 const text = { kind: "text" } as const;
 const binary = { kind: "binary" } as const;
 const all = [integer, real, text, binary];
+const nonNumeric = { class: "sqlite:non-numeric", kind: "text" } as const;
+const numeric = [integer, real, nonNumeric, binary];
 
 const types = {
   absent: {
@@ -38,17 +40,17 @@ const types = {
   integer: {
     declared: known(integer),
     enforcement: known("advisory"),
-    possibleValues: known(all),
+    possibleValues: known(numeric),
   },
   numeric: {
     declared: known({ kind: "real" }),
     enforcement: known("advisory"),
-    possibleValues: known(all),
+    possibleValues: known(numeric),
   },
   real: {
     declared: known(real),
     enforcement: known("advisory"),
-    possibleValues: known([real, text, binary]),
+    possibleValues: known([real, nonNumeric, binary]),
   },
   strictBlob: {
     declared: known(binary),

@@ -91,6 +91,12 @@ export type MigrationProcedure =
     };
 export interface DatabaseMigration {
   /**
+   * The caller will insert carried data statements (ADR 0050 Decision 1): the dialect lowers with
+   * its expand, fill and contract layout even without a `migrate` subject. `planDownMigration`
+   * copies it; `planDatabaseMigration` never sets it.
+   */
+  readonly carry?: true;
+  /**
    * Set only on the plans of `planDownMigration` (ADR 0047 Decision 6). `recreated` lists what down
    * creates again, empty, because up removed it with `migrate`, named as the parent names it.
    */
@@ -443,6 +449,7 @@ export const planDownMigration = (
   }
   const typeChanges = downTypeChanges(up, retyped, conversions);
   return {
+    ...(up.carry ? { carry: up.carry } : {}),
     down: { recreated },
     procedures,
     ...(dropGuards.length ? { dropGuards } : {}),

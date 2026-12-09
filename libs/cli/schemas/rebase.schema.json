@@ -102,23 +102,74 @@
           },
           "if": {
             "properties": {
-              "code": {
+              "id": {
                 "type": "string",
-                "pattern": "^Undeclared[A-Z]"
+                "pattern": "^[^/]+/(up|down)/[^/]+/concurrent$"
               }
             }
           },
           "then": {
             "properties": {
               "resolution": {
-                "$ref": "#/definitions/retargetResolution"
+                "$ref": "#/definitions/concurrentResolution"
               }
             }
           },
           "else": {
-            "properties": {
-              "resolution": {
-                "$ref": "#/definitions/skipResolution"
+            "if": {
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[^/]+/(up|down)/[^/]+/overlap$"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "resolution": {
+                  "$ref": "#/definitions/overlapResolution"
+                }
+              }
+            },
+            "else": {
+              "if": {
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "pattern": "^[^/]+/(up|down)/[^/]+/analysis$"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "resolution": {
+                    "$ref": "#/definitions/analysisResolution"
+                  }
+                }
+              },
+              "else": {
+                "if": {
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "pattern": "^Undeclared[A-Z]"
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "resolution": {
+                      "$ref": "#/definitions/retargetResolution"
+                    }
+                  }
+                },
+                "else": {
+                  "properties": {
+                    "resolution": {
+                      "$ref": "#/definitions/skipResolution"
+                    }
+                  }
+                }
               }
             }
           }
@@ -172,6 +223,65 @@
       },
       "required": ["action"],
       "additionalProperties": false
+    },
+    "concurrentResolution": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": ["pending", "keep", "skip"],
+          "description": "keep carries the statement as is. skip drops it from the regenerated migration. Pending stops rebase."
+        }
+      },
+      "required": ["action"],
+      "additionalProperties": false
+    },
+    "overlapResolution": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": ["pending", "keep_carried", "keep_regenerated"],
+          "description": "keep_carried uses the branch's statement instead of the regenerated one. keep_regenerated drops the branch's statement. Pending stops rebase."
+        }
+      },
+      "required": ["action"],
+      "additionalProperties": false
+    },
+    "analysisResolution": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": ["pending", "keep", "skip", "retarget"],
+          "description": "keep carries the statement as is. skip drops it from the regenerated migration. retarget uses another existing name, only when a finding is Undeclared<Kind>. Pending stops rebase."
+        },
+        "target": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "The name of an existing object of the same kind. Required only for retarget."
+        }
+      },
+      "required": ["action"],
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "action": {
+            "const": "retarget"
+          }
+        }
+      },
+      "then": {
+        "required": ["target"],
+        "properties": {
+          "target": {}
+        }
+      },
+      "else": {
+        "properties": {
+          "target": false
+        }
+      }
     },
     "parseResolution": {
       "type": "object",

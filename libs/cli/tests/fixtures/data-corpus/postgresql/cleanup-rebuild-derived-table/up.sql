@@ -1,4 +1,4 @@
 BEGIN;
 TRUNCATE TABLE balances;
-INSERT INTO balances (account_id, total) SELECT account_id, sum(amount) FROM events GROUP BY account_id;
+INSERT INTO balances (account_id, total) SELECT CAST(account_id AS bigint), CAST(sum(amount) AS bigint) FROM events GROUP BY account_id;
 COMMIT;

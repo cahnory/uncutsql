@@ -53,7 +53,8 @@ writer lock (`withMigrationDirectoryLock`). Draft names are `draftNames` (`src/m
 - `finalizeDraft(dialect, directory, review?)` (`src/draft.ts`, apart from `finalize.ts` to avoid an import cycle with `generate.ts`): both files present, header parent equal to
   the tip (otherwise `reparentDraft`, `finalize.ts`, below), `validatePairWithQuestions`, the
   answers (below), ID `tip + 1`. The lock keeps the parent lock's externals and hashes the bytes as
-  published, answers included. It reads neither schema files nor `uncutsql.decisions.json`.
+  published, answers included. It reads schema files only to
+  [regenerate a stale draft](#stale-drafts), and never `uncutsql.decisions.json`.
 - Decision flow ([ADR 0045](../../docs/adr/0045-migration-drafts-and-finalize.md) Decision 5, ADR
   0046 Decisions 4.3–4.5). `validatePairWithQuestions` runs `validateMigrationPair`, collects the
   data statements through `onDataStatement` (each file's statements once; up against the parent
@@ -138,14 +139,30 @@ failure, which names the file and, for a statement, `path: statement N: message`
 3. Up's decisions line, if any, goes through `resolveMigrationDecisions`; pending questions refuse.
 4. Unless down is the unavailable record, strict replay of chain, up and down must return to the
    parent (`diffStructures`).
-5. With `checkLoss` (finalize and the direct path; `false` when `generate` writes a draft), core
+5. Core
    `checkDataFlows` ([ADR 0048](../../docs/adr/0048-data-flow-model.md) Decisions 7 and 8) runs on
    up (parent → replayed target, up's decisions line) and, when available, down (target → parent,
    down's line plus up's renames inverted). The flows come from `collectPairFlows`; the flows of the
-   earlier files tell which columns are generated. The first refusal fails as
-   `path: statement N <message>`. Each file's risks are returned with the target, and
-   `validatePairWithQuestions` puts them in the statement's question; a risk at a statement that is
+   earlier files tell which columns are generated. With `checkLoss` (finalize and the direct path;
+   `false` when `generate` writes a draft), the first refusal fails as
+   `path: statement N <message>` and each file's risks are returned. Its harmless writes are always
+   returned, and `validatePairWithQuestions` derives the questions from both; a risk at a statement that is
    not a data statement fails. Experimental dialects get no question.
+
+**Fit checks** ([ADR 0048](../../docs/adr/0048-data-flow-model.md) Decision 7). Step 5 refuses
+`NeverFits` and `AlteredLiteral` assignments. A `NULL` into `NOT NULL` that fails only on a written
+row is a preview line instead. The verdict on an authored `MayNotFit` write comes from the dialect's
+`fitGuard` hook, which `checkPairFlows` passes; for a dialect without one it refuses all
+(`NoGuardPossible`). `NoGuardPossible` refuses as `NoFitGuard`, on rebase too. A `Guard` answer is
+refused as `UnwrittenFitGuard` (ADR 0049 Decision 4: writing fit guards is deferred), so finalize adds
+no statement to up. CLI tests: `tests/finalize-decisions.test.ts` (finalize, with a test-only dialect
+in `tests/fixtures/unwritten-guard-dialect.ts`) and `tests/finalize-guard-refusal.test.ts`
+(`checkPairFlows`).
+
+**Cost preview** ([ADR 0049](../../docs/adr/0049-fit-guards-and-cost-preview.md) Decision 7).
+`validateMigrationPair` returns core `costPreview` of the up flows of step 5; `previewLines`
+(`src/commands/shared.ts`) prints it for `finalize` and the direct `generate` path. Tests:
+`tests/cost-preview.test.ts`.
 
 Strict replay is the `strict` mode of `replayChain` / `parseDocuments` (`src/chain.ts`, split from `apply.ts` so `generate` can import it without a cycle): a file
 that does not parse fails with `ApplicationError` naming `file:line`; `verify` keeps the warning.
@@ -221,37 +238,37 @@ callers pass `options.dialect`.
   under it before the call, and again after it, since `generate` may have run meanwhile; the
   migration files are loaded then.
 
-## Disjoint-tables path (interim)
+## Kept migrations and stale drafts
 
-[ADR 0045](../../docs/adr/0045-migration-drafts-and-finalize.md) Decision 7, from name resolution
-alone, until classification-based rebase ([ADR 0050](../../docs/adr/0050-rebase-of-data-migrations.md)).
-`src/data-tables.ts` holds the helpers: `collectDataUses` (strict replay with `onDataStatement`;
-`tolerant` parses each file on its own, replays the parseable ones, keeps the uses of a replay that
-fails and returns the `unparsed` paths, so `regenerate` is still refused for parseable migrations
-after an unparsed one), `holdsDataStatements` (insert, update, delete or
-truncate, generated ones included), `dataTables` (read and write tables of a migration's uses;
-an unresolved use makes `unresolved` nonempty, i.e. every table), `rangeTouchedTables` (tables
-whose structure differs between the replays of the range's start and end, both names of a rename,
-plus the data tables of the range's migrations) and `dataConflict` (shared tables, and unresolved
-statements on either side).
+[ADR 0050](../../docs/adr/0050-rebase-of-data-migrations.md) encoding i (5) and (6), which replaced
+the disjoint-tables path of [ADR 0045](../../docs/adr/0045-migration-drafts-and-finalize.md).
+`src/data-tables.ts` holds `collectDataUses` (strict replay with `onDataStatement`; `tolerant` parses
+each file on its own, replays the parseable ones, keeps the uses of a replay that fails and returns
+the `unparsed` paths, so data statements after an unparsed migration are still seen) and
+`holdsDataStatements` (insert, update, delete or truncate, generated ones included).
 
-- Rebase (`checkDataStatements`, run after the replay and before anything is written, also by
-  `--write-decisions`): a branch migration holding data statements is kept only when its data tables
-  are disjoint from what the target touched since the fork. The check runs after the decisions
-  (a skipped statement no longer counts, a retargeted one counts with its new names). `regenerate` over
-  a migration holding data statements is refused, before and regardless of the tables.
+- `checkDataStatements` (`rebase.ts`, also run by `--write-decisions`) takes the authored statements
+  of each kept migration with `authoredOf`. `settleKept` runs them through `settleCarried` with
+  `kept` set: concurrent and analysis, no overlap, ids and messages as for
+  [carried statements](#carried-statements). The analysis checks the file in place, removing the other
+  authored statements to try one alone.
+- A down file that no longer replays even without its authored statements gives each of them that
+  failure as its finding. A migration whose up was edited loses its down, which is not asked about.
+- `editKept` applies `skip` and `retarget`. `checkKept` runs only for a migration that was asked
+  about: it refuses a gained finalize question without a recorded answer, and a `checkDataFlows`
+  refusal the original pair did not have (compared by file, code and column).
+- Only up statements make a migration refused when it cannot be checked (no `toDataFlow`, or a branch
+  chain that does not replay): generated down files hold guard inserts.
 - Finalize (`reparentDraft`): a draft whose parent is in the chain but not the tip is re-parented
-  when the migrations after the parent touched none of the draft's data tables (up and down; a
-  draft without data statements is disjoint). The chain header is rewritten to the tip and the
-  schema the up reaches over the current chain, then `validateMigrationPair` runs every check. A
-  parent not in the chain is refused ("regenerate the draft"). The draft's uses are collected over
-  the chain up to its parent, where it was written.
+  when up and down hold no data statement (the chain header names the tip and the schema the up
+  reaches there, then `validateMigrationPair` runs every check). Otherwise it is
+  [regenerated](#stale-drafts), or refused without a schema path, `carryStatements` or `toDataFlow`.
+  A guard of a generated down counts, so most drafts that add a table or column are regenerated. A
+  parent not in the chain is refused.
 - A stale draft that an interrupted finalize left (its parent is in the chain, and the migration
-  after it is the draft's own) is re-parented too and fails the replay of its up over the chain.
+  after it is the draft's own) fails, in the replay of its up over the chain or in regeneration.
 
-Tests: `tests/data-tables.test.ts`, `tests/rebase.test.ts` (kept and re-chained, shared table on
-either side, unresolved statement, `regenerate` refused), `tests/finalize.test.ts` (re-parented,
-shared table, parent not in history). Users see the limitation in the README's rebase section.
+Tests: `tests/data-tables.test.ts`, `tests/rebase.test.ts`, `tests/finalize.test.ts`.
 
 ## Rebase
 
@@ -280,7 +297,8 @@ shared table, parent not in history). Users see the limitation in the README's r
 ### Rebase decisions
 
 `rebase-decisions.ts` holds the document (`schemas/rebase.schema.json`): its decoder and the rule
-for the answers a merge keeps (same id; a `retarget` only while the code is `Undeclared<Kind>`).
+for the answers a merge keeps (same id; a `retarget` only while the failure, or a finding of an
+`analysis` decision, is `Undeclared<Kind>`).
 
 - One decision per failing statement, with its first diagnostic. Statements are answered in chain
   order and each answer is applied through `editStatements` to the original file before the next
@@ -304,8 +322,8 @@ for the answers a merge keeps (same id; a `retarget` only while the code is `Und
   `regenerate`, `--merge-decisions` adds the questions. `ask` callers also pass `askMigration`.
 - The generated migration comes from `renderMigrationFile`, both sides through `normalizeSchema`,
   and is replayed once more against the schema sources before publication. When the normal forms
-  do not differ, the replaced migrations are removed and nothing is generated
-  (`RebaseResult.regenerated` has no `to`).
+  do not differ and nothing is [carried](#carried-statements), the replaced migrations are removed
+  and nothing is generated (`RebaseResult.regenerated` has no `to`).
 - H1 (ADR 0037 Decision 5) was false for MySQL and MariaDB: their normal form sorted `CHECK`s and
   foreign keys before the primary key, an order lowering refused. With the primary key first,
   lowering accepts the normal forms of every dialect's schema fixtures and equivalence and
@@ -314,10 +332,94 @@ for the answers a merge keeps (same id; a `retarget` only while the code is `Und
 - An edited migration's down file records why rollback is unavailable (ADR 0037 Decision 3 item 5),
   with statement numbers of the original file. Skipping every statement leaves a migration without
   statements.
+- Questions about [carried statements](#carried-statements) have ids
+  `<sha256>/<up|down>/<statement key>/<kind>`, with the key of the branch's original file, and carry
+  `migration` (the up file name) and `statement`. Kinds: `concurrent` (code `Concurrent`;
+  `pending`, `keep` or `skip`), `overlap` (code `Overlap`; `pending`, `keep_carried` or
+  `keep_regenerated`) and `analysis` (code `Analysis`; also `retarget`). The document does
+  not hold the findings, so the schema and decoder accept `retarget` on any `analysis` decision and
+  rebase refuses it without an `Undeclared<Kind>` finding.
 - `writeDecisions` and `decisionDocument` (`decision-file.ts`) take the document's merge function,
   schema file and closing message (`DecisionFile`).
 
+### Carried statements
+
+[ADR 0050](../../docs/adr/0050-rebase-of-data-migrations.md) Decisions 1c and 5.1, for dialects with
+`carryStatements` and `toDataFlow` (SQLite, PostgreSQL).
+
+- `authoredOf` classifies each replaced migration on the branch's original chain, from the original
+  files, so statement numbers are the original ones even when `skip` or `retarget` edited the file.
+  Up statements are taken from the edited text, down statements from the original down.
+- With anything to carry, the plan has `carry`, and a migration is generated even without a
+  structural change. An unavailable regenerated down takes no statements; they are not listed in
+  `RebaseResult.regenerated.carried`.
+- `checkCarried` runs `validatePairWithQuestions` over the target and kept migrations (the
+  `chain` of `ParentState`), then records the carried finalize answers whose file and statement key
+  have a question. A refusal or an unanswered question stops rebase.
+- A data statement whose migration cannot be classified (the branch's own chain does not parse or
+  replay up to it) stops `regenerate`. A replaced migration that does not parse itself is dropped
+  with the parse decision that chose `regenerate`.
+- `settleCarried` repeats the concurrent, overlap and analysis passes, in that order (Decisions 2
+  and 3, encodings e to i), until none asks. Concurrent: each carried data statement's flows, taken from the branch's original chain, against
+  the data flows of every target migration after the fork (`overlappingWrites`, `readsAfterWrite`).
+  Down statements are asked even when the regenerated down turns out unavailable. `skip` removes the
+  statement and its finalize answers; `checkCarried` then runs even when nothing is left to carry.
+- A statement that an earlier `retarget` edited is compared by its original names.
+- A generated statement classified authored is carried and asked like any other.
+- Analysis (`rebase-carried.ts`), data statements only: the findings of `authoredOf` (original
+  parent) against those in the regenerated pair. A finding is a `checkDataFlows` refusal (code and
+  column) or the finalize question without its statement number and print; risks have no code. Each
+  statement is first carried alone, to find those that do not replay (their finding is the replay
+  diagnostic); the others are then checked together.
+- A removed finding asks too: a fill appended after a SQLite rebuild overwrote its column, and at the
+  fill point the column is new.
+- The pair is analyzed only once it renders. Until the migration decisions are answered there is no
+  `analysis` question, and writing the migration reports the error.
+- Retyped columns: a column the statement reads or writes whose type differs between its original
+  place and its new one is an added finding (`retypedColumns`, core). `statementAt` replays each
+  place, cutting the file there with `editStatements`; a dialect without it is not compared.
+- Overlap: a statement with a `structuralKey` over its original file is never carried at the fill
+  point. `keep_carried` carries it in place of the regenerated statement with the same key; without
+  one, rebase fails. Two statements kept for one step fail too. Any other statement is compared with
+  the regenerated file's data statements that write (`overlappingWrites`); `keep_carried` removes
+  those. No rebase reaches this last case today: the generators write data only into rebuild
+  temporary tables, so only its mechanics are tested.
+- A column conversion is no data statement: its key hashes the dialect's `format` of the statement
+  alone.
+- A conversion with no regenerated step whose column that file's line answers `migrate`
+  (`answersMigrate`) replaces the column's group (encoding i (7)): the statements `tableStatements`
+  finds from flows. It is written in place of the first one after the fill point, else the last; the
+  rest are `removed`. The group's comment lines stay.
+  - Rebase fails without a question when the file's schema diff changes anything else on the table
+    (`otherChange`). Core does not know what a view reads, so any changed view counts.
+  - Kept in up, the regenerated down plans the reverse change without `migrate`
+    (`renderMigrationFile`'s `plain`): the dialect's conversion, with `guard` and `accept_failure` on
+    down's line where the reverse change is not lossless. Rebase fails if that leaves no down. All up
+    files are matched before any down.
+  - A down's own carried conversion then replaces that plain step, and is refused by down's checks
+    unless it is the expected conversion.
+  - `checkDataFlows` counts a conversion of a column answered `migrate` as its fill.
+
 Tests: `tests/rebase.test.ts`, `tests/schemas.test.ts`.
+
+### Stale drafts
+
+[ADR 0050](../../docs/adr/0050-rebase-of-data-migrations.md) Decision 5.2 and encodings h and i (6):
+`regenerateDraft` (`src/stale-draft.ts`), called by `reparentDraft` for data statements. It uses
+rebase's `authoredOf`, `regeneration` and `settleCarried`, and returns a pair that `finalizeDraft`
+checks, asks about and publishes as any draft; the draft files are untouched until publication.
+
+- The schema sources are the `desired` effect of `finalizeDraft`, which the command builds from the
+  configured `schema` path (none, or `-`: no regeneration).
+- The up line's answers are revalidated with the new `before` and `after` snapshots. Down's line is
+  generated afresh.
+- `settleCarried` gets no answers, so every `concurrent`, `overlap` or `analysis` question is a
+  refusal.
+- The header digest and the line's `after` are of the replayed schema, and its `before` is the parent
+  lock's (`recordReplayedTarget`). The replay keeps the parent lock's externals.
+- No change and nothing to carry is refused, as `regenerate` writes no migration then.
+
+Tests: `tests/finalize.test.ts`.
 
 ## Initialize a project
 

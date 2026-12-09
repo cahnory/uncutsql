@@ -6,4 +6,4 @@
 "@uncutsql/mariadb": patch
 ---
 
-Data statements in migrations are not supported yet for this dialect: `finalize` refuses a draft that holds one, and `generate --draft` needs a schema change.
+Data statements in migrations are not supported yet for this dialect: `finalize` refuses a draft that holds one, `generate --draft` needs a schema change, and `generate` refuses a `migrate` answer.

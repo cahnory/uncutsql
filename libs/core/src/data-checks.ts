@@ -1,7 +1,8 @@
+import type { CostLine } from "./cost-preview.ts";
 /**
  * The checks on a file's net flow (ADR 0048 Decision 7): removed data is carried, kept columns hold
- * their expected source (Decision 5) and authored copies keep the rows. Reads only data flows,
- * never SQL text.
+ * their expected source (Decision 5), authored copies keep the rows and no write is of values that
+ * never fit. Reads only data flows, never SQL text.
  */
 import {
   classifyFlows,
@@ -11,6 +12,7 @@ import {
   flowDiagnostic,
   generatedColumns,
   isExpected,
+  label,
   sameTable,
   sourceColumn,
   sourceTable,
@@ -20,14 +22,16 @@ import {
 import type {
   ClassifyFlowsInput,
   ColumnRef,
+  Condition,
   DataFlow,
   StatementFlow,
   StructureStep,
+  ValueExpression,
 } from "./data-flow.ts";
 import type { MigrationDecision } from "./decisions.ts";
-import type { TypeChange, TypeChangeSupport } from "./dialect.ts";
+import type { Dialect, TypeChange, TypeChangeSupport } from "./dialect.ts";
 import type { DiffDiagnostic } from "./diff.ts";
-import { tableKey } from "./model.ts";
+import { schemaValueEqual, tableKey } from "./model.ts";
 import type {
   DatabaseColumn,
   DatabaseSchema,
@@ -35,7 +39,9 @@ import type {
   SchemaValue,
   TableIdentity,
 } from "./model.ts";
-import { composeFlows } from "./net-flow.ts";
+import { composeFlows, foldFlows } from "./net-flow.ts";
+import type { FoldState } from "./net-flow.ts";
+import { domainOf, fitsInto } from "./value-domain.ts";
 import { isRecord } from "./values.ts";
 
 /** An entry of a decisions line: the resolved decisions of up, or what a down's line holds. */
@@ -62,6 +68,8 @@ export interface DataChecksInput {
   readonly answers: readonly (EnumAnswer | LossAnswer | MigrationDecision)[];
   /** The flows of the files before this one, in order: they say which columns are generated. */
   readonly before?: readonly StatementFlow[];
+  /** The dialect's; without it a write that may not fit is ignored. */
+  readonly fitGuard?: Dialect<unknown, unknown>["fitGuard"];
   /** The flows of one file, in order; undefined when the dialect derives none. */
   readonly flows: readonly StatementFlow[] | undefined;
   /** The schema the file starts from. */
@@ -77,14 +85,29 @@ export interface StatementRisk {
   readonly text: string;
 }
 
+/** The columns a data statement writes without destroying anything (ADR 0048 Decision 7). */
+export interface HarmlessWrites {
+  readonly columns: "every column" | readonly string[];
+  readonly statement: number;
+}
+
 export interface DataChecks {
+  /**
+   * Writes of NULL into `NOT NULL` that succeed only if they write no row, for the cost preview.
+   */
+  readonly emptyOnly: readonly CostLine[];
+  /** The guard statements to write after each statement, in statement order. */
+  readonly fitGuards: readonly {
+    readonly document?: number;
+    readonly statement: number;
+    readonly statements: readonly string[];
+  }[];
+  /** One entry per data flow with a known target and per flow without steps. */
+  readonly harmlessWrites: readonly HarmlessWrites[];
   /** In statement order. */
   readonly refusals: readonly DiffDiagnostic[];
   readonly risks: readonly StatementRisk[];
 }
-
-const label = (table: TableIdentity, column?: string) =>
-  [table.catalog, table.schema, table.name, column].filter((part) => part !== undefined).join(".");
 
 const columnKey = (table: DatabaseTable, column: DatabaseColumn) =>
   JSON.stringify([tableKey(table.identity), column.key]);
@@ -379,7 +402,8 @@ const carriedRefusals = (
     );
   };
   const guard = ({ guard }: DataFlow) => {
-    if (!guard || guard.kind === "integrity") {
+    // Fit and integrity guards protect no data a step destroys.
+    if (!guard || guard.kind === "integrity" || guard.kind === "fit") {
       return;
     }
     const guarded = guard.kind === "drop" ? dropGuarded : typeGuarded;
@@ -471,7 +495,10 @@ const carriedRefusals = (
               keepsValues(step) ||
               typeGuarded.has(tableKey(table.identity)) ||
               typeGuarded.has(columnKey(table, column)) ||
-              answersFor(answers, table, column).some(accepts) ||
+              // Under `migrate` the conversion is the column's fill (ADR 0050 encoding i (7)).
+              answersFor(answers, table, column).some(
+                (answer) => accepts(answer) || isMigrate(answer),
+              ) ||
               // Its own converted content does not count.
               carried(table, column, successorsOf(table, column));
           } else {
@@ -528,7 +555,7 @@ const correspondence = (
   columns: readonly Successor[],
   authored: ReadonlySet<string>,
   unmodeled: ReadonlySet<string>,
-): DataChecks => {
+): Pick<DataChecks, "refusals" | "risks"> => {
   const refusals: DiffDiagnostic[] = [];
   const risks: StatementRisk[] = [];
   const { flows } = classification;
@@ -620,11 +647,18 @@ const correspondence = (
   return { refusals, risks };
 };
 
-const rowRisk = ({ rows: { shape, sources }, write }: DataFlow): string | undefined => {
+const tableNames = (tables: readonly TableIdentity[]) =>
+  tables.map((table) => `\`${label(table)}\``).join(", ");
+
+const rowRisk = ({ rows: { shape, sources }, target, write }: DataFlow): string | undefined => {
+  if (write === "update" && target && shape._tag === "MayMultiply") {
+    const others = sources.filter((table) => !sameTable(table, target));
+    return `may update a row of ${tableNames([target])} from more than one row of ${tableNames(others.length ? others : [target])}, keeping an arbitrary one`;
+  }
   if (write !== "insert" || sources.length === 0) {
     return undefined;
   }
-  const source = sources.map((table) => `\`${label(table)}\``).join(", ");
+  const source = tableNames(sources);
   switch (shape._tag) {
     case "Filtered": {
       return `copies only the rows of ${source} matching its condition`;
@@ -641,6 +675,316 @@ const rowRisk = ({ rows: { shape, sources }, write }: DataFlow): string | undefi
   }
 };
 
+/** A set of values of one column: whether it holds NULL, and which non-null values. */
+interface ColumnValues {
+  readonly null: boolean;
+  readonly values: "any" | readonly SchemaValue[];
+}
+
+/** The values of a column for which a condition may be TRUE, and may be FALSE. */
+interface TruthSets {
+  readonly whenFalse: ColumnValues;
+  readonly whenTrue: ColumnValues;
+}
+
+const noValue: ColumnValues = { null: false, values: [] };
+const onlyNull: ColumnValues = { null: true, values: [] };
+const nonNull: ColumnValues = { null: false, values: "any" };
+const anyValue: ColumnValues = { null: true, values: "any" };
+const unconstrained: TruthSets = { whenFalse: anyValue, whenTrue: anyValue };
+
+const includesValue = (values: readonly SchemaValue[], value: SchemaValue) =>
+  values.some((item) => schemaValueEqual(item, value));
+
+const union = (a: ColumnValues, b: ColumnValues): ColumnValues => ({
+  null: a.null || b.null,
+  values: a.values === "any" || b.values === "any" ? "any" : [...a.values, ...b.values],
+});
+
+const intersection = (a: ColumnValues, b: ColumnValues): ColumnValues => {
+  const first = a.values;
+  const second = b.values;
+  return {
+    null: a.null && b.null,
+    values:
+      first === "any"
+        ? second
+        : second === "any"
+          ? first
+          : first.filter((value) => includesValue(second, value)),
+  };
+};
+
+/** SQL's three-valued logic over the one column `isColumn` accepts (ADR 0048 Decision 7). */
+const truthSets = (
+  condition: Condition,
+  isColumn: (value: ValueExpression) => boolean,
+): TruthSets => {
+  switch (condition._tag) {
+    case "IsNull": {
+      if (!isColumn(condition.value)) {
+        return unconstrained;
+      }
+      return condition.negated
+        ? { whenFalse: onlyNull, whenTrue: nonNull }
+        : { whenFalse: nonNull, whenTrue: onlyNull };
+    }
+    case "Compare": {
+      const { left, op, right } = condition;
+      const other = isColumn(left) ? right : isColumn(right) ? left : undefined;
+      if (other?._tag !== "Literal" || (op !== "=" && op !== "!=")) {
+        return unconstrained;
+      }
+      const literal: ColumnValues = { null: false, values: [other.value] };
+      return op === "="
+        ? { whenFalse: nonNull, whenTrue: literal }
+        : { whenFalse: literal, whenTrue: nonNull };
+    }
+    case "And":
+    case "Or": {
+      const parts = condition.conditions.map((item) => truthSets(item, isColumn));
+      const whenTrue = parts.map((item) => item.whenTrue);
+      const whenFalse = parts.map((item) => item.whenFalse);
+      return condition._tag === "And"
+        ? {
+            whenFalse: whenFalse.reduce(union, noValue),
+            whenTrue: whenTrue.reduce(intersection, anyValue),
+          }
+        : {
+            whenFalse: whenFalse.reduce(intersection, anyValue),
+            whenTrue: whenTrue.reduce(union, noValue),
+          };
+    }
+    case "Not": {
+      const { whenFalse, whenTrue } = truthSets(condition.condition, isColumn);
+      return { whenFalse: whenTrue, whenTrue: whenFalse };
+    }
+    case "OpaqueCondition": {
+      return unconstrained;
+    }
+  }
+};
+
+/** Whether the condition only selects rows whose column is NULL or holds one of `defaults`. */
+const selectsUnset = (
+  condition: Condition,
+  isColumn: (value: ValueExpression) => boolean,
+  defaults: readonly ValueExpression[],
+): boolean => {
+  const literals = defaults.flatMap((item) => (item._tag === "Literal" ? [item.value] : []));
+  const { values } = truthSets(condition, isColumn).whenTrue;
+  return values !== "any" && values.every((value) => includesValue(literals, value));
+};
+
+/** What `flow` writes without destroying anything, `tables` being the content before it. */
+const harmlessColumns = (flow: DataFlow, tables: FoldState): HarmlessWrites["columns"] => {
+  const { assignments, defaults, rows, target, write } = flow;
+  const state = tables.get(tableKey(target!));
+  if (!state) {
+    return [];
+  }
+  // An unmodeled effect leaves the rows `Opaque` and may have added some.
+  if (!state.origin && state.added.length === 0 && state.rows._tag !== "Opaque") {
+    return "every column";
+  }
+  const { shape, sources } = rows;
+  const condition =
+    write === "update" &&
+    shape._tag === "Filtered" &&
+    sources.length === 1 &&
+    sameTable(sources[0]!, target!)
+      ? shape.condition
+      : undefined;
+  return assignments.flatMap(({ column }) => {
+    const content = state.columns.get(column);
+    if (content?.fresh && !state.inserted) {
+      return [column];
+    }
+    // A default holds only where no earlier statement of the file wrote the column or inserted into its table.
+    const unwritten =
+      !state.inserted && (content === undefined || content.fresh || content.writers.length === 0);
+    const known = unwritten
+      ? [
+          ...(defaults?.filter((item) => item.column === column).map((item) => item.value) ?? []),
+          ...(content?.fresh ? [content.content] : []),
+        ]
+      : [];
+    const isColumn = (value: ValueExpression) =>
+      value._tag === "Column" && value.column === column && sameTable(value.table, target!);
+    return condition && selectsUnset(condition, isColumn, known) ? [column] : [];
+  });
+};
+
+const harmlessWritesOf = (
+  schema: DatabaseSchema,
+  flows: readonly StatementFlow[],
+): readonly HarmlessWrites[] => {
+  const found: HarmlessWrites[] = [];
+  foldFlows({ flows, schema }, (flow, tables) => {
+    if (flow._tag === "DataFlow") {
+      if (flow.target && flow.write !== "none") {
+        found.push({ columns: harmlessColumns(flow, tables), statement: flow.statement });
+      }
+    } else if (flow.steps.length === 0) {
+      // A data statement the dialect lowers this way, as SQLite's sequence carry, changes no content.
+      found.push({ columns: "every column", statement: flow.statement });
+    }
+  });
+  return found;
+};
+
+const at = ({ document, statement }: StatementFlow) => ({
+  ...(document === undefined ? {} : { document }),
+  statement,
+});
+
+const lineAt = (flow: StatementFlow, text: string) => ({ ...at(flow), text });
+
+/** The altered literal the assigned value is, or may be through a `CASE`. */
+const alteredIn = (
+  value: ValueExpression,
+): Extract<ValueExpression, { _tag: "Literal" }>["altered"] => {
+  if (value._tag === "Literal") {
+    return value.altered;
+  }
+  if (value._tag !== "Case") {
+    return undefined;
+  }
+  return [...value.branches.map((branch) => branch.then), value.else]
+    .map(alteredIn)
+    .find((altered) => altered !== undefined);
+};
+
+/**
+ * The condition on which a write of NULL into `NOT NULL` still succeeds; `undefined` when the
+ * statement writes rows whatever the data, as `INSERT … VALUES` does.
+ */
+const emptyOnlyReason = ({ rows: { shape, sources }, target, write }: DataFlow) => {
+  const from = write === "update" ? [target!] : write === "insert" ? sources : [];
+  if (from.length === 0) {
+    return undefined;
+  }
+  const tables = from.map((table) => label(table)).join(" and ");
+  return shape._tag === "Total" && (write === "update" || from.length === 1)
+    ? `succeeds only if ${tables} is empty`
+    : `succeeds only if no row of ${tables} is written`;
+};
+
+/** Updates `empty`, the tables the file created that no data flow wrote since. */
+const trackEmpty = (empty: Set<string>, flow: StatementFlow) => {
+  if (flow._tag === "StructureFlow") {
+    for (const step of flow.steps) {
+      if (step._tag === "TableCreated") {
+        empty.add(tableKey(step.table));
+      } else if (step._tag === "TableDropped") {
+        empty.delete(tableKey(step.table));
+      } else if (step._tag === "TableRenamed" && empty.delete(tableKey(step.from))) {
+        empty.add(tableKey(step.to));
+      }
+    }
+    return;
+  }
+  const { guard, sideWrites, target, write } = flow;
+  if (guard) {
+    return;
+  }
+  // A write without a known target may write any table.
+  if (sideWrites === "every table" || (write !== "none" && !target)) {
+    empty.clear();
+    return;
+  }
+  for (const table of [...sideWrites, ...(write === "none" ? [] : [target!])]) {
+    empty.delete(tableKey(table));
+  }
+};
+
+/**
+ * The assignments the column would store altered, and those whose value can never be valid in it,
+ * apart from the NULLs that only fail on a written row (ADR 0048 Decision 7). With `fitGuard`, the
+ * dialect's answer for each authored one that may not fit (ADR 0049 Decision 2).
+ */
+const fitVerdicts = (
+  flows: readonly StatementFlow[],
+  authored: ReadonlySet<string>,
+  fitGuard: DataChecksInput["fitGuard"],
+): Pick<DataChecks, "emptyOnly" | "fitGuards" | "refusals"> => {
+  const emptyOnly: CostLine[] = [];
+  const fitGuards: DataChecks["fitGuards"][number][] = [];
+  const refusals: DiffDiagnostic[] = [];
+  const empty = new Set<string>();
+  for (const flow of flows) {
+    // Read before this flow's own write is counted.
+    const first = flow._tag === "DataFlow" && flow.target && empty.has(tableKey(flow.target));
+    trackEmpty(empty, flow);
+    if (flow._tag !== "DataFlow" || flow.guard || !flow.domains || !flow.target) {
+      continue;
+    }
+    const guards: string[] = [];
+    const asked = authored.has(location(flow)) ? fitGuard : undefined;
+    const select =
+      first || (flow.write === "update" && flow.rows.shape._tag === "Total") ? "all" : "none";
+    const { assignments, domains, target } = flow;
+    const lookup = (ref: ColumnRef) =>
+      domains.reads.find(
+        ({ column }) => column.column === ref.column && sameTable(column.table, ref.table),
+      )?.holds;
+    for (const { column, value } of assignments) {
+      const altered = alteredIn(value);
+      if (altered) {
+        const { stored, written } = altered;
+        const message = `writes ${written} into ${label(target, column)}, which would store ${stored}, not ${written}. Write the value as the column stores it.`;
+        refusals.push(flowDiagnostic(flow, { code: "AlteredLiteral", column, message }));
+        continue;
+      }
+      const into = domains.targets.find((item) => item.column === column);
+      if (!into) {
+        continue;
+      }
+      const domain = domainOf(value, lookup);
+      const outcome = fitsInto(domain, into.accepts);
+      if (outcome._tag === "Fits") {
+        continue;
+      }
+      if (outcome._tag === "MayNotFit") {
+        // An explicit conversion is the author's.
+        if (!asked || (value._tag === "Convert" && value.kind === "explicit")) {
+          continue;
+        }
+        const answer = asked({
+          column,
+          ...(domains.table ? { model: domains.table } : {}),
+          reason: outcome.reason,
+          rows: flow.rows,
+          select,
+          source: domain,
+          table: target,
+          target: into.accepts,
+          write: flow.write,
+        });
+        if (answer._tag === "Guard") {
+          guards.push(...answer.statements);
+        } else if (answer._tag === "NoGuardPossible") {
+          const message = `writes a value into ${label(target, column)} that the engine may alter without a trace: ${outcome.reason}; ${answer.coercion}. Write the conversion explicitly, for example with CAST.`;
+          refusals.push(flowDiagnostic(flow, { code: "NoFitGuard", column, message }));
+        }
+        continue;
+      }
+      const onlyNull = domain.null === "always" || domain.values.length === 0;
+      const reason = onlyNull && !into.accepts.nullable ? emptyOnlyReason(flow) : undefined;
+      if (reason === undefined) {
+        const message = `writes a value that never fits ${label(target, column)}: ${outcome.reason}`;
+        refusals.push(flowDiagnostic(flow, { code: "NeverFits", column, message }));
+      } else {
+        emptyOnly.push(lineAt(flow, reason));
+      }
+    }
+    if (guards.length > 0) {
+      fitGuards.push({ ...at(flow), statements: guards });
+    }
+  }
+  return { emptyOnly, fitGuards, refusals };
+};
+
 const byStatement = (a: { statement?: number }, b: { statement?: number }) =>
   (a.statement ?? Number.MAX_SAFE_INTEGER) - (b.statement ?? Number.MAX_SAFE_INTEGER);
 
@@ -648,7 +992,8 @@ const byStatement = (a: { statement?: number }, b: { statement?: number }) =>
 export const checkDataFlows = (input: DataChecksInput): DataChecks => {
   const { flows } = input;
   if (!flows) {
-    return { refusals: uncheckedMigrations(input.answers), risks: [] };
+    const refusals = uncheckedMigrations(input.answers);
+    return { emptyOnly: [], fitGuards: [], harmlessWrites: [], refusals, risks: [] };
   }
   const answers = tableAnswers(input.answers);
   const classification: ClassifyFlowsInput = {
@@ -674,18 +1019,14 @@ export const checkDataFlows = (input: DataChecksInput): DataChecks => {
   const rows = flows.flatMap((flow): StatementRisk[] => {
     const text =
       flow._tag === "DataFlow" && authored.has(location(flow)) ? rowRisk(flow) : undefined;
-    return text === undefined
-      ? []
-      : [
-          {
-            ...(flow.document === undefined ? {} : { document: flow.document }),
-            statement: flow.statement,
-            text,
-          },
-        ];
+    return text === undefined ? [] : [lineAt(flow, text)];
   });
+  const fit = fitVerdicts(flows, authored, input.fitGuard);
   return {
-    refusals: [...carried, ...kept.refusals].toSorted(byStatement),
+    emptyOnly: fit.emptyOnly,
+    fitGuards: fit.fitGuards,
+    harmlessWrites: harmlessWritesOf(input.schema, flows),
+    refusals: [...carried, ...kept.refusals, ...fit.refusals].toSorted(byStatement),
     risks: [...kept.risks, ...rows].toSorted(byStatement),
   };
 };

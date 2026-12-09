@@ -1,5 +1,5 @@
 // The expand, fill and contract layout of a draft with a `migrate` answer (ADR 0047 Decisions 2 to
-// 4). Nothing here applies to a migration without one.
+// 4) or with carried statements (ADR 0050 Decision 1). Nothing here applies to another migration.
 
 import type { DatabaseMigration } from "@uncutsql/core";
 import { taggedNodes } from "@uncutsql/core/utils";
@@ -45,9 +45,12 @@ const subjectsOf = (
         ],
   );
 
+/** The line of a phased script that the data step replaces. */
+export const fillPoint = "-- Fill: write the data step here.";
+
 /**
  * Removals answered `migrate`, then type changes, and what a down re-creates; `undefined` without
- * any.
+ * any, unless statements are carried.
  */
 export const migratedOf = (migration: DatabaseMigration): Migrated | undefined => {
   const subjects = subjectsOf([
@@ -55,7 +58,7 @@ export const migratedOf = (migration: DatabaseMigration): Migrated | undefined =
     ...(migration.typeChanges ?? []).filter((answer) => answer.migrate),
   ]);
   const recreated = subjectsOf(migration.down?.recreated ?? []);
-  if (!subjects.length && !recreated.length) {
+  if (!subjects.length && !recreated.length && !migration.carry) {
     return undefined;
   }
   const columns = new Map<string, Set<string>>();

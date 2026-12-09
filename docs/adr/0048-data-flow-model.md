@@ -119,7 +119,7 @@ Reason: core reads no SQL and its model has no dialect-neutral generated marker.
 | The checks and their findings               | Function semantics it can state; everything else is `Opaque`                     |
 | Normalization and equivalence               | Evaluation order (`SET` reads), default expressions, rowid and identity behavior |
 
-`Dialect.toDataFlow?` is optional, like `editStatements`. Without it every data statement is `Opaque` with `opaque` rows: still sound, since it only makes everything authored and checked. **Sound over precise**: an unmodeled form is `Opaque`, never a guess; an unknown function returns "anything", never its argument's domain.
+`Dialect.toDataFlow?` is optional, like `editStatements`. Without it every data statement is `Opaque` with `opaque` rows: still sound, since it only makes everything authored and checked. **Sound over precise**: an unmodeled form is `Opaque`, never a guess; an unknown function returns "anything", never its argument's domain. Nominal labels follow the same split: the dialect states them, core combines them (decided 2026-12-08, maintainer).
 
 Findings use the existing diagnostics channel (`DiffDiagnostic`), located at the statement, so the CLI and the editor show them without a parallel channel.
 
@@ -204,7 +204,7 @@ Classification looks at meaning, not text or origin. An edited rebuild copy (a f
 
 **First classification (decided 2026-12-07).** Core's `classifyFlows({ before, after, decisions, flows })` classifies each data flow and each `ColumnConverted` step as `plumbing` or `authored`, using a minimal per-statement correspondence. A guard flow is plumbing. A write is plumbing when its rows are `total` from one source and every assignment is the expected source of its target column. The expected source is one of:
 
-- identity: the same column, through the file's table and column renames, with a rebuild's temporary table counting as the table it is later renamed to;
+- identity: the same column, through the file's table and column renames, with a rebuild's temporary table counting as the table it is later renamed to; a column the same file added before a rebuild copy is that same column in the copy, so an unedited rebuild copy of it is identity (planner, 2026-12-08, found while testing ADR 0050 Decision 7);
 - a rename answered `rename`;
 - for a type-changed column, unless it is answered `migrate`: the diff's conversion, that is a `Convert` of that column with the pair's display types (or ADR 0042's fallback `Case` around it when the answer is a fallback), or identity when the dialect classifies the pair lossless or not a conversion;
 - for a new column, its default.
@@ -234,7 +234,7 @@ Reason: without the kind, `USING c::T` and a bare `ALTER COLUMN … TYPE` classi
 | `Opaque` into a constraint | An `Opaque` value written into a column with a narrower domain gets a guard or a question.                                                                                                                                                                                                                                                | —                     |
 | Constraint fit (later)     | A `CHECK` added in contract is compared with the column's net content domain: always holds, may fail (reported), never holds (refused).                                                                                                                                                                                                   | —                     |
 
-**Coverage**, first useful scope: the shapes `generate` writes (SQLite rebuild copies, drop and type-change guards, PostgreSQL `USING`); same-row fills `UPDATE t SET col = <expression over the same row> [WHERE …]`; `INSERT … SELECT` from one relation; `DELETE … WHERE`, `INSERT … VALUES`; `UPDATE … FROM`, which is `filtered`, and `may multiply` when the source may match a row more than once (nondeterministic in PostgreSQL). `INSERT … ON CONFLICT` stays `Opaque` at first. Joins, subqueries and window functions come later, as `Opaque` until then. An `INSERT … SELECT` with a join into a new table is `may multiply`, and the model stops there: following keys is a project of its own.
+**Coverage**, first useful scope: the shapes `generate` writes (SQLite rebuild copies, drop and type-change guards, PostgreSQL `USING`); same-row fills `UPDATE t SET col = <expression over the same row> [WHERE …]`; `INSERT … SELECT` from one relation; `DELETE … WHERE`, `INSERT … VALUES`; `UPDATE … FROM`, which is `filtered`, and `may multiply` when the source may match a row more than once (nondeterministic in PostgreSQL). The rows of `INSERT … ON CONFLICT` stay `Opaque`; its values follow (4) of "Explicit casts over unmodeled operands and in `UPDATE … FROM`". Joins, subqueries and window functions come later, as `Opaque` until then. An `INSERT … SELECT` with a join into a new table is `may multiply`, and the model stops there: following keys is a project of its own.
 
 **Checks on the net flow (decided 2026-12-07, planner, DMG-14).** Core's `checkDataFlows` (`libs/core/src/data-checks.ts`) replaces `checkStructuralLoss` (ADR 0047 Decision 5). It checks one file and returns refusals (`DiffDiagnostic` at a statement) and risks (a statement and a text). It never reads SQL.
 
@@ -245,6 +245,168 @@ Reason: without the kind, `USING c::T` and a bare `ALTER COLUMN … TYPE` classi
 5. Risks are finalize questions. A statement with risks has one `StatementDecision` (ADR 0046 Decision 4.3): the risks are appended to its author-loss question, or form the question when it has none. The key, the file, the only answer `{ "action": "accept" }` and the recording are unchanged. On the direct `generate` path a risk is a generator bug, like any question on generated SQL. A draft being written runs none of these checks.
 
 Reason: ADR 0046 Decision 4 already gives the author's statements one statement-keyed question with one answer, so no new answer or decision-file field is needed. Structure statements have no statement key, so a divergence they cause is refused, as the interim check refused it; a type change keeps `migrate` as its answer. Applying row loss to every authored copy follows this Decision's wording and asks more rather than fewer questions.
+
+**Same-row fills and the overwrite check (decided 2026-12-08, planner, DMG-15).**
+
+1. Conditions. SQLite and PostgreSQL lower the `WHERE` of `UPDATE`, of `DELETE`, and of an `INSERT … SELECT` from one relation into `Condition`. Parentheses are transparent.
+   - `x IS NULL` / `x IS NOT NULL` (SQLite also `ISNULL`, `NOTNULL`, `NOT NULL`) become `IsNull`.
+   - `=` (SQLite also `==`), `<>` and `!=` (as `!=`), `<`, `<=`, `>` and `>=` become `Compare`.
+   - `AND`, `OR` and `NOT` become `And`, `Or` and `Not`.
+   - Operands are lowered as values (item 2). A comparison between a column and a literal is lowered only when the dialect can state the literal as a value of that column's type without conversion: in SQLite, the literal's storage class is the one the column's affinity keeps; in PostgreSQL, the literal is a valid input of the column's type and prints back equal. Otherwise the comparison is an `OpaqueCondition` over its reads.
+   - Anything else (`IS` between values, `LIKE`, `IN`, `BETWEEN`, subqueries, calls) is an `OpaqueCondition` over its reads.
+2. Values. An assigned value of an `UPDATE` without `FROM` is lowered only when it is one of:
+   - a bare column of the target row whose type the dialect displays exactly as the target column's (`typeChange.displayTypes`);
+   - `NULL`;
+   - a literal stated by item 1's rule.
+     Any other value stays `Opaque` over the columns it reads. Implicit `Convert`, `Call` and `Case` values come with value domains (DMG-16). Values of an `UPDATE … FROM` stay `Opaque`, except a top-level explicit cast (see "Explicit casts over unmodeled operands and in `UPDATE … FROM`"); `INSERT … SELECT` not from one relation and `ON CONFLICT … DO UPDATE` values follow (4) there.
+3. `UPDATE … FROM` rows are `Filtered`, with an `OpaqueCondition` over every column the `WHERE` reads, when both of these hold:
+   - the `FROM` clause names exactly one table (no join, subquery, function or view);
+   - the top-level `AND` conjuncts of the `WHERE` equate each column of one `PRIMARY KEY` or `UNIQUE` constraint of that table with an expression that reads only the target row. Only constraints on plain columns count, not partial or expression indexes. In SQLite, the `INTEGER PRIMARY KEY` counts too.
+     Otherwise they are `MayMultiply`. `DELETE … USING` is unchanged.
+4. Defaults. `DataFlow` gains `defaults?: readonly { column: string; value: ValueExpression }[]`, set by the dialect on `update` flows. It holds the target's column defaults at the statement, lowered as for an omitted `INSERT` column: a `Literal` for a constant default. A column without an entry has no default to compare with.
+5. Overwrite check. `checkDataFlows` lists, for each data flow with a known target, the written columns that need no answer. It computes them on the content before the flow, in the fold of `composeFlows`. A write needs no answer in these cases:
+   - every column, when the target holds no rows before the flow (no origin and nothing added);
+   - a column the file created (`TableCreated`, `ColumnAdded`; not a column of the starting schema reached through renames) that no earlier flow wrote and whose table no earlier flow inserted into;
+   - on an `update` of its own table with `Filtered` rows, a column `c` when the condition is, or is an `And` holding as a direct conjunct, either `IsNull { value: Column(target, c), negated: false }`, or a `Compare` `=` between `Column(target, c)` and a `Literal` equal (`schemaValueEqual`) to `c`'s default. That default is the flow's `defaults` entry, or the creation content of a column the file created and nobody wrote. A default counts only for a column no earlier flow of the file wrote and whose table no earlier flow inserted into; the `IS NULL` rule is unaffected.
+
+   A data statement the dialect lowers to a structure flow without steps (SQLite's `sqlite_sequence` carry) changes no content, so every column it writes needs no answer.
+
+   `DataChecks` returns `harmlessWrites: readonly { statement: number; columns: "every column" | readonly string[] }[]`. `statementQuestions` takes it in place of the first-write approximation:
+   - a column of `use.overwrites` asks unless it is harmless;
+   - `"every column"` overwrites ask unless the statement's harmless writes are `"every column"`;
+   - without `harmlessWrites` (a dialect without `toDataFlow`), every overwrite asks.
+
+   `DELETE`, `TRUNCATE`, unresolved statements and the question wording are unchanged.
+
+6. Update multiplicity. An authored `update` flow with `MayMultiply` rows gets the risk "may update a row of `<target>` from more than one row of `<source>`, keeping an arbitrary one". This applies this Decision's row-loss rule. Risks are finalize questions on the statement key.
+7. Overwrite and correspondence are independent (decided 2026-12-08, planner, DMG-15). Item 5 decides only whether a write needs an answer as an overwrite. It does not change the correspondence check (item 2 of "Checks on the net flow"). An `UPDATE` of a column that the schema change keeps or renames, guarded by `WHERE c IS NULL` or `WHERE c = <c's default>`, still changes that column's content away from its expected source. So its statement gets the correspondence risk "changes `<table>.<column>`, which the schema change keeps as `<expected source>`" and no overwrite wording. A fill asks nothing when it writes a column that has no expected content: a column the file created, or the new column of a type change or enum label removal answered `migrate`. Reason: dropping the correspondence risk for harmless writes would relax a finalize check, which is the maintainer's call, and the planner keeps the option that asks more questions. The roadmap's acceptance ("a `WHERE col IS NULL` fill asks nothing") is about fills in the expand/fill/contract sense, that is writes to columns without expected content, and it holds there.
+
+Reason:
+
+- The roadmap's acceptance asks that a `WHERE col IS NULL` fill of a column without expected content ask nothing (item 7), that a second write destroying a fill ask, and that an `UPDATE … FROM` with a possibly duplicating source ask.
+- Core needs the condition and the default to prove the first two, and it reads no SQL, so the dialect gives both.
+- Values beyond bare same-typed columns need implicit conversions, which are DMG-16's.
+- Leaving such values `Opaque` keeps every read: sound, and still enough for the carried check.
+- A unique key equated to the target row is the only cheap proof that a `FROM` source matches at most once.
+
+**Value domains and fit outcomes (decided 2026-12-08, planner, DMG-16).**
+
+1. `SemanticValueDomain`'s `text` variant gains `maxLength?: number`: the most characters (code points) a value may hold, a positive integer. PostgreSQL sets it for `character varying(n)` and `character(n)`; `text` and `varchar` without length have none. SQLite never sets it: SQLite stores any length, so a declared length is not part of a column's valid values. The experimental dialects do not set it.
+2. `libs/core/src/value-domain.ts`, exported by core:
+   - `ValueDomain = { null: "never" | "maybe" | "always"; values: "anything" | readonly SemanticValueDomain[] }`: the three-state NULL of ADR 0049 Decision 2 and the possible non-null values.
+   - `ColumnDomain = { nullable: boolean; values: "anything" | readonly SemanticValueDomain[] }`, like `ValueDomain.values`: a column's valid values, its declared domain when the dialect's semantic type knows a non-null one (an `opaque` kind counts as `anything`), else `anything`; `nullable` is false under `NOT NULL` or a primary key. Common principle (decided 2026-12-08, maintainer): a domain distinguishes everything the engine distinguishes on write. `ColumnDomain` describes what the column keeps intact, not its declared type. SQLite's description was too narrow (false `NeverFits`) and PostgreSQL's too wide (false `Fits`).
+   - Nominal labels (decided 2026-12-08, maintainer): a domain may carry `class?: string`, set by the dialect (for example `class: "sqlite:non-numeric"`). Core compares labels without knowing what they mean. A labelled domain is contained in a domain of the same kind with the same class, or with no class. An unlabelled domain is not contained in a labelled one. Different labels prove nothing about disjointness. The mechanism is generic, not SQLite-specific.
+   - `domainOf(value, lookup)`:
+     - `Column` → the flow's `holds` for that column, else `{ null: maybe, values: anything }`;
+     - `Null` → `{ null: always, values: [] }`;
+     - `Literal` → `{ null: never, values: [domain] }`, anything when it has no `domain`;
+     - `Convert` → its `domain` (anything when absent), plus the input's values when `failure` is `garbage`, with the input's null state, at least `maybe` when `failure` is `null`;
+     - `Call` → item 5;
+     - `Case` → union of branches and `else`;
+     - `Opaque` → anything, maybe.
+
+     Core never derives a domain from the JavaScript type of a `SchemaValue` (a PostgreSQL date literal is a string).
+
+   - `fitsInto(value: ValueDomain, column: ColumnDomain)` returns `Fits`, `MayNotFit { reason }` or `NeverFits { reason }`. A value domain is contained when one listed domain of the column contains it; it is disjoint when it is disjoint from every listed domain.
+     - NULL: `always` into a non-nullable column never fits, except in case 1 below; `maybe` into one may not fit.
+     - Non-null values fit when each value domain is contained in the column's: same kind, or `integer` into `decimal`; numeric bounds and decimal precision and scale within the column's, integral digits (precision minus scale) included (a bound or precision the column has and the value lacks is not contained); real precision digits not above the column's; text `values` a subset of the column's `values`, text without `values` never contained in a column with `values`; text `maxLength`, or the length of every listed value, not above the column's; `list`, `struct`, `map` and `opaque` values contained only by `anything` or a structurally equal domain.
+     - `anything` values may not fit a column that is not `anything`.
+     - Never fits only on proof: no possible value fits, that is NULL is `never` (or the column is not nullable) and every value domain is disjoint from the column's (different kinds other than the numeric family, an `opaque` value proving nothing; text `values` none of which the column accepts or all longer than its `maxLength`; disjoint numeric bounds), or the value is always NULL into a non-nullable column in `VALUES` rows (case 1 below). Anything else that is not contained may not fit.
+   - Case 1, NOT NULL without a default through a rebuild (decided 2026-12-08, maintainer): the verdict depends on the shape of the written rows, not on who wrote the statement.
+     - In `INSERT … VALUES`, "always NULL into NOT NULL" stays `NeverFits`.
+     - In `INSERT … SELECT` and `UPDATE`, which can write zero rows, it is `MayNotFit` with the reason "succeeds only if t is empty" (encoding (d)).
+     - The same applies to a hand-written rebuild.
+     - Options B (no check on the omitted default) and C (refusal) are rejected: the NOT NULL violation is loud and rolls the transaction back ([ADR 0047](0047-migrate-answer-and-expand-fill-contract.md), "Contract is itself a guard").
+     - No table-scanning guard for this `MayNotFit`.
+     - Only this always-NULL case is affected; every other `NeverFits` stays a refusal whatever the row shape.
+   - Planner encodings (decided 2026-12-08, planner, DMG-16):
+     - (a) `SemanticValueDomain` (`libs/core/src/semantic.ts`) gains `class?: string` on the `text` variant and on the scalar variant (`binary`, `boolean`, `date`, `json`, `opaque`, `time`, `timestamp`); and `fractionalDigits?: number` on the scalar variant: the most fractional-second digits a value keeps. It is compared like `maxLength`: contained when the column has none, or when the value states it and it is ≤ the column's.
+     - (b) An `opaque` domain with a `class` is a nominal domain. As a column domain it is not `anything`. An `opaque` domain without a `class` still counts as `anything`.
+     - (c) No new `kind`: semantic kinds are keys of the TypeScript generator's `types.byKind` configuration, so a new kind would change codegen for users.
+     - (d) Case 1 reasons: total rows, `'succeeds only if <t> is empty'`, where `<t>` is the insert's single source or the updated table. Other shapes: `'succeeds only if no row of <t> is written'`. The same text becomes a cost preview line ([ADR 0049 Decision 7](0049-fit-guards-and-cost-preview.md#decision-7--cost-preview)).
+     - (e) Altered literals (item 4): `Literal` gains `altered?: { written: string; stored: string }`, set only by the dialect. Core refuses it with code `AlteredLiteral` at the statement, with a message like "Writing '0012' into main.t.n would store 12, not '0012'. Write the value as the column stores it." Classification and `superficiallyEqual` ignore `altered`, as they ignore `domain`.
+3. Flows carry domains, set by the dialect in `toDataFlow`:
+   - `Literal.domain?: SemanticValueDomain`: exactly the literal's value in the type the dialect states it in (numbers: their kind with `minimum` = `maximum` = the decimal; text: `values: [the text]`; other kinds: the kind).
+   - `Convert.domain?: SemanticValueDomain`: the domain of the conversion's target type. The dialect states `failure` (Decision 3); core adds the input's values for `garbage`, so a value the engine silently altered or left unconverted never counts as fitting. Silent truncation (PostgreSQL trailing spaces into `varchar(n)`, `character(n)`) and rounding (`numeric(p,s)`, `numeric` into `integer`) are `garbage`; SQLite affinity is `garbage`; SQLite `CAST` is `garbage` (`CAST('abc' AS INTEGER)` is 0); a PostgreSQL cast that raises on invalid input is `error`.
+   - `DataFlow.domains?: { reads: { column: ColumnRef; holds: ValueDomain }[]; targets: { column: string; accepts: ColumnDomain }[] }`, at the statement: the values each column the flow reads may hold (the dialect's possible values; NULL `never` under `NOT NULL`, else `maybe`) and the valid values of each target column. Absent: no fit verdict for the flow. PostgreSQL leaves it out when a `BEFORE` row trigger fires on the write, since the trigger may replace the written values.
+4. Value lowering (extends DMG-15 item 2). Wherever the dialect lowers values (assignments of an `UPDATE` without `FROM`, rows of `INSERT … VALUES`, `INSERT … SELECT` from one relation, omitted-column defaults), it lowers:
+   - a bare column;
+   - `NULL`;
+   - a literal, which for an assignment is the value the column stores after the engine's conversion, when the dialect evaluates it exactly (SQLite `'12'` into `INTEGER` is the integer 12; `'12abc'` stays the text `'12abc'`), with its `domain`;
+   - an explicit cast as an `explicit` `Convert` with the dialect's failure;
+   - `CASE` as `Case` with lowered conditions (an unlowerable condition is an `OpaqueCondition`);
+   - the core functions of item 5 when the engine's function has exactly that semantics on the argument types (otherwise `Opaque`).
+
+   At the assignment, a non-literal value whose type or storage class may differ from the column's is wrapped in an `implicit` `Convert` (SQLite: the column's affinity; PostgreSQL: the assignment cast). Values of `UPDATE … FROM` stay `Opaque`, except a top-level explicit cast (see "Explicit casts over unmodeled operands and in `UPDATE … FROM`"); `INSERT … SELECT` not from one relation and `ON CONFLICT … DO UPDATE` values follow (4) there.
+
+   PostgreSQL details (decided 2026-12-08, planner, DMG-16-6). Explicit casts that change a value silently are `garbage`. Besides the truncation and rounding of item 3, this covers `timestamp`/`timestamptz` to `date` (the time is dropped) and integer to `boolean` (any non-zero value is true). Rows of `INSERT … VALUES` that differ in a column lower that column to a `Case` whose branch conditions are not lowered (`OpaqueCondition`), as in SQLite. The keyword forms `trim(both … from …)` and `substring(… from … for …)` are not lowered because the PostgreSQL grammar does not parse them. Only the function-call forms are lowered.
+
+**Explicit casts over unmodeled operands and in `UPDATE … FROM` (decided 2026-12-08, planner, DMG-16-21).** (1) An explicit cast whose operand the dialect does not lower is still an `explicit` `Convert`. Its `value` is `Opaque` over the columns the operand reads, its `domain` is the domain of the cast's target type, and its `failure` is `garbage`. SQLite already does this (`from` "no type", `mayError` false, because its `CAST` never raises). PostgreSQL does the same with `from` "unknown" and `mayError` true. The source type is not known, so the dialect can neither prove the cast lossless nor rule out that it raises. `garbage` keeps the input's values (anything), so such a conversion never proves fit when it is nested. (2) In an `UPDATE … FROM`, an assigned value that is an explicit cast at the top is lowered as in an `UPDATE` without `FROM`, but with no row in scope. No column reference binds, so an operand that reads a column becomes `Opaque` over its reads per (1). The assignment conversion to the column's type (an `implicit` `Convert`) applies as usual. Every other value of an `UPDATE … FROM` stays `Opaque`. Reason: ADR 0049 Decision 2 (maintainer, option (b)) says the author answers a no-guard-possible refusal by writing the conversion explicitly, and that the explicit form needs no further fit check (encoding E2: an explicit `Convert` at the top). While casts over unmodeled operands stayed `Opaque`, `floor(x)::integer` or any `CAST` in an `UPDATE … FROM` was refused with advice the author could not follow. Lowering only the top-level cast keeps the DMG-15 reason for leaving `UPDATE … FROM` values `Opaque`: their reads of the `FROM` row are not composed as same-row content. It also keeps every read. Rejected: lowering `UPDATE … FROM` values fully, which would put the `FROM` row's columns into the net content, a composition the model does not define; and keeping the refusal, which leaves the author no explicit form. Consequence: an `UPDATE … FROM` copy `SET c = s.c` into a column whose dialect answers no guard possible for an unknown value is refused until the author writes `SET c = CAST(s.c AS <column type>)`.
+
+(3) SQLite assignment of a top-level cast to the numeric family (decided 2026-12-08, planner, DMG-16-21-b). In a non-STRICT table, when the assigned value is an explicit `CAST` at the top whose target type has INTEGER or NUMERIC affinity, and the column has INTEGER or NUMERIC affinity, the stored value is the cast's `Convert` itself, with no `implicit` `Convert` around it. This covers NUMERIC, DECIMAL, BOOLEAN and DATETIME columns. Parentheses around the cast are transparent. The cast yields an integer or a real. The column keeps both: the maintainer's per-affinity domain lists real among the values INTEGER and NUMERIC affinity leave intact. The column changes only the storage class of an integral real (3.0 is stored as integer 3, probed), never its value. STRICT columns keep the wrap, because a real may raise there. Casts to another affinity also keep it (for example `CAST(x AS TEXT)` into an INTEGER column), because the column's affinity still converts the value. Every other value keeps the assignment rule above. Reason: ADR 0049 Decision 2 (maintainer, option (b)) says the explicit form needs no further fit check (encoding E2: an explicit `Convert` at the top). With the wrap, the explicit `Convert`'s `garbage` failure keeps its operand's values. The outer `implicit` `Convert` then never proves fit, and the hook answered no guard possible for `CAST(v AS NUMERIC)` into a NUMERIC column, which is the form its own refusal advises. Rejected: (b) treating every integer, real or blob value as kept by those columns, which also changes `CASE` and other values that are not the explicit form; (c) core treating an `implicit` `Convert` over an `explicit` one as explicit, which is a core change and would also exempt casts to another affinity.
+
+(4) Other shapes whose values were `Opaque` (decided 2026-12-08, planner, DMG-16-21-c). The `NoFitGuard` refusal ([ADR 0049](0049-fit-guards-and-cost-preview.md) encoding E5) tells the author to write the conversion explicitly. These rules make that form, or a value that is already exact, reachable in three more shapes. Facts found through the CLI: an `INSERT … SELECT` from a join was refused even with a top-level `CAST`, and so were the `DO UPDATE` columns of `INSERT … ON CONFLICT`, because their values stayed `Opaque`. A PostgreSQL insert that omits an identity column was refused on that column, and there was nothing for the author to cast.
+
+(a) `INSERT … SELECT` not from one relation. The query is a single `SELECT` (not a compound query, no `WITH`) whose result columns are all expressions, but the dialect does not lower it from one relation (a join, a subquery or function in `FROM`, no `FROM`, grouping or aggregates). A result column that is an explicit cast at the top (parentheses transparent) is lowered as in (2): no row in scope, its operand `Opaque` over its reads, and the assignment conversion applied as usual, with (3) in SQLite. Every other result column stays `Opaque`. The rows keep their shape (`MayMultiply` for a join, as before).
+
+(b) `INSERT … ON CONFLICT … DO UPDATE`. A column that no `DO UPDATE` assigns keeps the inserted value, as before. A column that a `DO UPDATE` assigns stores either the inserted value (for a new row; the column's default when the insert omits the column) or the `DO UPDATE` value (for a conflicting row):
+
+- `c = excluded.c`, the bare `excluded` reference to the same column, stores what the insert would store. That value is just the inserted value.
+- Any other `DO UPDATE` value is lowered like an `UPDATE … FROM` value under (2): a top-level explicit cast with no row in scope, otherwise `Opaque`. A reference to `excluded.x` inside it reads what the inserted value of `x` reads.
+- The column's value is a `Case` over the inserted value and each `DO UPDATE` value, each branch with an `OpaqueCondition` that has no reads. The exception: when every one of these values is an explicit `Convert` at the top with the same `to`, the column's value is a single explicit `Convert` over a `Case` of their operands. That `Convert` has their `to` and `domain`; their weakest `failure` (`garbage` over `null` over `error`); `mayError` when any of them may error; and their common `from`, or the dialect's unknown spelling ("no type" in SQLite, "unknown" in PostgreSQL) when they differ. This is exact, because casting one of several values to `T` is casting the chosen value to `T`. So an author who casts both the inserted value and the `DO UPDATE` value gets the explicit-form exemption of ADR 0049 encoding E2.
+
+The rows of an upsert stay `Opaque`. `INSERT OR IGNORE` and `INSERT OR REPLACE` are unchanged.
+
+(c) PostgreSQL identity and sequence defaults. Take a column that an insert omits, or whose supplied value `OVERRIDING USER VALUE` ignores, when the column is an identity column or its default is a bare `nextval` call. It stores core's volatile `identity` call (as SQLite's rowid does), wrapped in an `implicit` `Convert` from `bigint` to the column's type, with `failure` `error` (a value outside the type's range raises) and the domain of the column's type. Its `defaults` entry on update flows is the same value. Reason: `nextval` returns `bigint` and the assignment cast to the column's type raises on overflow, so the column receives a value of its own type or the statement fails loudly. Leaving it `Opaque` refused every insert into an identity or serial table, with no explicit form to write.
+
+Reason for all three: ADR 0049 Decision 2 (maintainer, option (b)) says the explicit form needs no further fit check, and these shapes left the author no way to write it. Each rule keeps every read and every row shape, and none of them lowers the `FROM` row or the conflicting row as same-row content. Rejected: lowering join or upsert values fully, which needs a composition the model does not define (joins beyond `may multiply` are out of scope); and having core treat a `Case` of explicit conversions as explicit, which would change encoding E2 for every `Case`.
+
+SQLite value domains (decided 2026-12-08, maintainer). Non-STRICT SQLite has one domain per affinity. `accepts` = `possibleValues` = what the affinity leaves intact:
+
+- INTEGER, NUMERIC: integer, real, blob, and text SQLite does not read as a number;
+- REAL: real, blob, non-numeric text;
+- TEXT: text, blob;
+- BLOB or no type: anything.
+
+Non-numeric text is marked `class: "sqlite:non-numeric"`. The dialect sets the label on the `possibleValues` of numeric affinities, and on a text literal it evaluated and saw stay text. Literals: if the round trip holds, the value fits. Otherwise (`'0012'`, `' 12 '`, `'1e2'`, `'12.0'` into a numeric affinity) generation refuses it with a message like "SQLite would store 12, not '0012'" (encoding (e)). This applies to assigned literals, omitted-column defaults included. STRICT is unchanged: its declared type is the constraint, and the same round-trip rule applies to literals.
+
+Expected verdicts: `DATETIME DEFAULT '2020-01-01'` Fits; `BOOLEAN DEFAULT 1` and `DECIMAL DEFAULT 0` Fit; a same-affinity copy (DATETIME→DATETIME, INTEGER→INTEGER, TEXT→TEXT) Fits; a TEXT→NUMERIC copy MayNotFit. Implementer choices accepted by the planner (stash bc07c328): `length` and `||`, `substr`, VALUES `Case`, unbounded INTEGER/REAL, rowid NULL = `identity`.
+
+PostgreSQL value domains (decided 2026-12-08, maintainer: option (a), widened; options (b) and (c) rejected). The defect is in `columnTypeDomains` (`libs/postgresql/src/semantic/column-type.ts`). Fixes:
+
+- Precision on time, timestamp and interval: `fractionalDigits` is the modifier, or 6 without one. Finer into coarser is MayNotFit.
+- Time zone: `timestamp with time zone` is `class: "postgresql:timestamptz"`; `timestamp without time zone` is `class: "postgresql:timestamp"`; `time with time zone` is `class: "postgresql:timetz"`; `time without time zone` is `class: "postgresql:time"`; so each pair is distinct both ways.
+- `jsonb` is `{ kind: "json", class: "postgresql:jsonb" }` and `json` stays unlabelled: json → jsonb MayNotFit, jsonb → json Fits.
+- `uuid` is `{ kind: "text", class: "postgresql:uuid", maxLength: 36 }` instead of plain text.
+- `interval` is `{ kind: "opaque", class: "postgresql:interval", fractionalDigits }`.
+- Stated literals of these types carry the same class, and their own number of fractional digits.
+
+5. Core function table for `Call`:
+   - `lower`, `upper`, `trim`, `ltrim`, `rtrim`: text, `maxLength` at most the argument's;
+   - `substr(s, start[, len])`: text, `maxLength` at most the argument's and at most `len` when it is a non-negative integer literal;
+   - `length`: integer, minimum 0;
+   - `concat` (`||` only): text, `maxLength` the sum when all are known, NULL `always` when any argument is, `never` when all are;
+   - `coalesce`: union of the arguments' values, NULL `never` when any argument is never NULL, `always` when all are;
+   - `nullif(a, b)`: `a`'s values, NULL `maybe`;
+   - `identity` (volatile): anything, NULL `never`.
+
+   For the others in this list, NULL follows the arguments (`always` if any is, `never` if all are, else `maybe`). Any other name: anything, maybe. A dialect lowers a function only when its semantics match on those argument types (SQLite `length` and `substr` only on text; PostgreSQL `concat()` ignores NULLs and is not `concat`; `||` only between text operands).
+
+   PostgreSQL function signatures (decided 2026-12-08, planner, DMG-16-6). The core table states dialect-neutral facts, and PostgreSQL adds what its function signatures guarantee. (i) `upper` and `lower` can make a value longer under ICU and builtin collations. The native probe of DMG-16-6 found that `upper('ß')` is `'SS'` and that `lower('İ')` is two code points. So 'maxLength at most the argument's' matches PostgreSQL only for an argument without `maxLength`. PostgreSQL lowers their argument wrapped in an `implicit` `Convert` to `text` (no `maxLength`, failure `error`, `mayError` false), the way PostgreSQL itself resolves `upper(text)`. The call keeps its NULL propagation and its reads, and claims no length bound. Two options were rejected. Lowering them only under `C`/`POSIX` was rejected because a value's collation is not known statically: the database default collation is set outside the schema. Dropping the bound in core was rejected because SQLite's `upper` and `lower` are ASCII-only and keep it. (ii) `length` and `char_length` return `integer`. PostgreSQL wraps the lowered `Call` in an `implicit` `Convert` to `integer` (failure `error`, `mayError` false, `domain` the domain of an `integer` column), so `length(name)` into an `integer` column fits. Two options were rejected. Giving `length` bounds in core was rejected because core does not know the dialect's integer width (SQLite's is 64-bit). Accepting `MayNotFit` was rejected because the value always fits, so a later fit guard would be useless.
+
+6. Fit verdicts. `checkDataFlows` computes, for each data flow that is not a guard and has `domains`, `fitsInto(domainOf(value), accepts)` for each assignment. `NeverFits` is a refusal with code `NeverFits` at the statement, naming the table, the column and the reason. `MayNotFit` has no effect yet (see ADR 0049 Decision 2). `ColumnConverted` steps are not fit-checked in this slice.
+7. General implications for the overwrite check (replaces the syntactic recognition of "Same-row fills and the overwrite check" item 5, third bullet; the rest of item 5 and item 7 are unchanged). For a `Filtered` `update` of its own table and a column `c`, core computes the values of `c` for which the condition may be TRUE (`T`) and FALSE (`F`), each a set of `{NULL, literals, any}`:
+   - `IsNull(c)`: T = {NULL}, F = any non-null; negated swaps them;
+   - `Compare(c = lit)`: T = {lit}, F = any non-null;
+   - `Compare(c != lit)`: T = any non-null, F = {lit};
+   - `And`: T = intersection of T, F = union of F;
+   - `Or`: T = union, F = intersection;
+   - `Not(x)`: T = F(x), F = T(x);
+   - anything else, including comparisons of other columns, other operators and `OpaqueCondition`: any; inside `And` it constrains nothing.
+
+   The write to `c` needs no answer when T is a subset of {NULL} ∪ {c's default literal}, with the default rule of item 5 unchanged (a default counts only when no earlier flow wrote `c` or inserted into its table; otherwise only {NULL}).
+
+Reason: core reads no SQL, so the dialect states literals, conversion targets, failures and column domains; core combines them (ADR 0048 Decision 3). `garbage` keeps the input's values, so silent coercion never proves fit (invariant 4). Never fits is refused only on proof; may not fit waits for guards. Without `domains` nothing is claimed (sound over precise). The truth sets cover `IS NULL OR = default`, nested `AND` and `NOT` with SQL's three-valued logic.
 
 ## Decision 8 — Down
 
@@ -275,6 +437,7 @@ Each is settled, as an amendment here, by the milestone named.
   Reason: invariant 7 (sound over precise) and the roadmap's minimum; lowering trigger bodies is deeper modeling nothing needs yet.
 
 - **D5, collations** (value domains milestone): do conditions need collation-aware domains?
+  **Settled 2026-12-08 (planner, DMG-16): no collation-aware domains.** A comparison whose truth may depend on a collation stays an `OpaqueCondition`, as both lowerings already do: SQLite lowers comparisons only under `BINARY`; PostgreSQL only under `C`, `POSIX` and `default`, which are deterministic, so `=` there is byte equality. `maxLength` counts characters and does not depend on collations. Native probes record the facts in each dialect's DEVELOPMENT.md (SQLite DMG-16-8, PostgreSQL DMG-16-6). Reason: invariant 7; no check needs a collation-dependent ordering.
 - **Data statements in schema files** stay checked and without effect ([ADR 0046 Decision 7.4](0046-data-statements-in-migrations.md#decision-7--compact-adopt-and-schema-files)); whether they should mean something is out of scope.
 
 ## Traps

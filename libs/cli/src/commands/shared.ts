@@ -1,7 +1,22 @@
+import { basename } from "node:path";
+
 import { Effect } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 
+import type { CostLine } from "@uncutsql/core";
+
 import { resolveConfig, UsageError } from "../config.ts";
+import { style } from "../terminal.ts";
+
+/** The cost preview of an up file, to append to a command's success lines; empty without items. */
+export const previewLines = (upPath: string, preview: readonly CostLine[]) =>
+  preview.length
+    ? [
+        "",
+        style("bold", `Cost preview of ${basename(upPath)}:`, process.stdout),
+        ...preview.map((line) => `  statement ${line.statement + 1}: ${line.text}`),
+      ].join("\n")
+    : "";
 
 const configFlag = (name: string, description: string) =>
   Flag.String(name).pipe(Flag.withDescription(description), Flag.withDefault(undefined));

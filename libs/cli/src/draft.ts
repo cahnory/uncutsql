@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { Effect } from "effect";
 
 import { hashMigrationPair, resolveStatementDecisions } from "@uncutsql/core";
-import type { Dialect, StatementDecisions } from "@uncutsql/core";
+import type { DatabaseSchema, Dialect, StatementDecisions } from "@uncutsql/core";
 
 import { ApplicationError } from "./chain.ts";
 import type { DecisionWriterFlag } from "./config.ts";
@@ -22,6 +22,7 @@ import { chainHeaderPattern } from "./lock.ts";
 import type { SchemaLock } from "./lock.ts";
 import { draftNames, pairNames } from "./migration-pair.ts";
 import { publishMigrationPairs, removeIfPresent } from "./publication.ts";
+import { regenerateDraft } from "./stale-draft.ts";
 
 const lockName = "uncutsql.lock.json";
 
@@ -58,13 +59,23 @@ export type FinalizeReview<E = never, R = never> =
 
 /**
  * ADR 0045 Decisions 2 to 5: turns `draft.up.sql` / `draft.down.sql` into migration `tip + 1`.
- * Reads neither schema files nor `uncutsql.decisions.json`; the replay is seeded with the parent
- * lock's externals, which the new lock keeps unchanged. The questions about the draft's data
+ * Reads neither schema files nor `uncutsql.decisions.json`, except that a stale draft sharing data
+ * tables with the later migrations is regenerated towards `desired` (ADR 0050 Decision 5.2); the
+ * replay is seeded with the parent lock's externals, which the new lock keeps unchanged. The questions about the draft's data
  * statements are answered through `review`; the answers are recorded on the decisions lines
  * before hashing. In `write` mode the questions go to a file and nothing is finalized: the result
  * is `{ message }`.
  */
-export const finalizeDraft = <Ast, Plan, E extends Error, R, E2 = never, R2 = never>(
+export const finalizeDraft = <
+  Ast,
+  Plan,
+  E extends Error,
+  R,
+  E2 = never,
+  R2 = never,
+  E3 = never,
+  R3 = never,
+>(
   dialect: Dialect<Ast, Plan, E, R>,
   directory: string,
   review: FinalizeReview<E2, R2> = {
@@ -72,6 +83,8 @@ export const finalizeDraft = <Ast, Plan, E extends Error, R, E2 = never, R2 = ne
     mode: "read",
     required: false,
   },
+  /** The schema sources, read as `generate` reads them; absent without a configured schema path. */
+  desired?: Effect.Effect<DatabaseSchema, E3, R3>,
 ) =>
   withMigrationDirectoryLock(
     directory,
@@ -105,14 +118,27 @@ export const finalizeDraft = <Ast, Plan, E extends Error, R, E2 = never, R2 = ne
       const tip = parent.lastMigrationSha256 ?? "root";
       const header = chainHeaderPattern.exec(pair.up.split("\n", 1)[0]!);
       if (header && header[1] !== tip) {
-        pair = yield* reparentDraft(dialect, directory, parent, pair, header[1]!, tip);
+        const draft = pair;
+        const carries = dialect.carryStatements !== undefined && dialect.toDataFlow !== undefined;
+        pair = yield* reparentDraft(
+          dialect,
+          directory,
+          parent,
+          draft,
+          header[1]!,
+          tip,
+          desired && carries
+            ? (stale) =>
+                regenerateDraft(dialect, directory, parent.database, draft, tip, desired, stale)
+            : undefined,
+        );
       }
       const id = parent.lastMigrationId + 1;
       if (!Number.isSafeInteger(id)) {
         return yield* fail("Migration ID range exhausted");
       }
       // ADR 0046 Decision 2.3: an experimental dialect refuses a draft holding any data statement.
-      const { found, questions, target } = yield* validatePairWithQuestions(
+      const { found, preview, questions, target } = yield* validatePairWithQuestions(
         dialect,
         directory,
         parent,
@@ -175,6 +201,7 @@ export const finalizeDraft = <Ast, Plan, E extends Error, R, E2 = never, R2 = ne
       return {
         lockPath: join(directory, lockName),
         migrationPath: join(directory, pairNames(id).up),
+        preview,
       };
     }),
   );

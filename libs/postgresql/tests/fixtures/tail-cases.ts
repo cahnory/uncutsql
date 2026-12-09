@@ -2,7 +2,7 @@
 // tests (ADR 0047 Decision 6).
 import type { DatabaseMigration } from "@uncutsql/core";
 
-import { moods, remap } from "./expand-cases.ts";
+import { middleEnum, middleRetype, moods, remap } from "./expand-cases.ts";
 import type { ExpandCase } from "./expand-cases.ts";
 
 const migrate = { action: "migrate" } as const;
@@ -102,6 +102,8 @@ export const readdedLabel: TailCase = {
 };
 
 export const tailCases: readonly TailCase[] = [
+  middleRetype,
+  middleEnum,
   attachments,
   reverseRetype,
   middleSplit,

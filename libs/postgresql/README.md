@@ -115,7 +115,10 @@ To apply those migrations, also install
   - `TRUNCATE [TABLE] t, …`.
 
   Data statements must sit between `BEGIN` and `COMMIT`. The tables and columns they name must
-  resolve in the schema at that statement. A write to a view is not supported yet.
+  resolve in the schema at that statement. A write to a view is not supported yet. `finalize` refuses
+  an authored write whose value can never fit its column, such as a string longer than its
+  `varchar(n)`, or may be altered without an error, such as a `varchar(255)` written into a
+  `varchar(50)`; write the conversion with `CAST` to accept it.
 
 - **Identity position copy**, in migrations only: generated downs that re-create an identity column
   rename its sequence (`ALTER SEQUENCE table_column_seq RENAME TO name`) and copy its position with
@@ -612,15 +615,20 @@ draft is split into `-- Expand`, a `-- Fill: write the data step here.` slot and
 - a removed table whose name the new schema reuses, and a retyped column, are named
   `__uncutsql_old_<name>` during the fill; your statements convert the old values into the new
   column;
-- a retyped column is added again, so declare it last in its table;
+- a retyped column keeps its declared position. PostgreSQL only appends columns, so when it is not
+  last, every column from it on is added again with its values, without firing triggers: the table is
+  rewritten under an exclusive lock until commit. The effects on grants, policies and column numbers
+  described for down below apply;
 - a removed enum label rebuilds its type: the old type is renamed to `__uncutsql_old_<type>`, the
-  type is created with the desired labels, and each column of it is added again (declare them last).
+  type is created with the desired labels, and each column of it is added again, as a retyped one.
   Your statements convert the old values, for example
   `SET mood = (CASE __uncutsql_old_mood::text WHEN 'sad' THEN 'meh' ELSE __uncutsql_old_mood::text END)::public.mood`;
 - `generate` refuses the rebuild, naming the object to change in a separate migration, for: a function
   taking or returning the type or naming it in its body (a column of the same name counts); a default
   or `CHECK` using a removed label; a generated column reading a column of the type; an external
   table, or another object that casts to the type and does not read such a column;
+- `generate` refuses a column that changes type or stops being generated when it follows a retyped or
+  rebuilt column that is not last (make two migrations);
 - `generate` refuses `migrate` for a retype of a column that owns a kept sequence, or that becomes an
   identity column which is `GENERATED ALWAYS` or replaces a `NOT NULL` column;
 - `generate` fails when the temporary name already exists or exceeds 63 bytes, or when a change
@@ -630,7 +638,7 @@ The down file of such a migration is split the same way: what up removed comes b
 retype or removed label is reverted with your own fill. Down also restores the column order.
 PostgreSQL only appends columns, so every column from the first misplaced one is added again, with
 its values, identity position and attached objects, without firing triggers. Grants on those columns
-are lost, and a row-level security policy naming one makes down fail without changing anything.
+are lost, and a row-level security policy naming one makes the migration fail without changing anything.
 PostgreSQL never reuses column numbers and stops at 1600 per table; from 1400 the script warns.
 
 `finalize` does not check the fill of a column that is both renamed and retyped: an empty fill loses

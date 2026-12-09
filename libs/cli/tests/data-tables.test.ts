@@ -3,12 +3,7 @@ import { test } from "node:test";
 
 import type { DataStatementUse } from "@uncutsql/core";
 
-import {
-  dataConflict,
-  dataTables,
-  describeDataStatements,
-  holdsDataStatements,
-} from "../src/data-tables.ts";
+import { describeDataStatements, holdsDataStatements } from "../src/data-tables.ts";
 import type { LocatedUse } from "../src/data-tables.ts";
 
 const use = (
@@ -39,25 +34,4 @@ test("only insert, update, delete and truncate are data statements", () => {
     ]),
     ["m/000002.up.sql: statement 3"],
   );
-});
-
-test("the data tables are the union of reads and writes; unresolved counts as everything", () => {
-  const set = dataTables([use("insert", tables("b"), tables("a"))]);
-  assert.deepEqual([...set.tables.values()].sort(), ["a", "b"]);
-  assert.deepEqual(set.unresolved, []);
-  const open = dataTables([use("update", "every table", "every table", 4)]);
-  assert.deepEqual(open.unresolved, ["m/000002.up.sql: statement 5"]);
-});
-
-test("a conflict names shared tables, and unresolved statements on either side", () => {
-  const own = dataTables([use("insert", tables(), tables("a"))]);
-  const other = dataTables([use("insert", tables(), tables("b"))]);
-  assert.equal(dataConflict(own, other), undefined);
-  assert.match(
-    dataConflict(own, dataTables([use("delete", tables(), tables("a", "c"))]))!,
-    /shared tables: a$/,
-  );
-  const open = dataTables([use("delete", "every table", "every table")]);
-  assert.match(dataConflict(own, open)!, /unresolved statements .*statement 1/);
-  assert.match(dataConflict(open, other)!, /unresolved statements .*statement 1/);
 });

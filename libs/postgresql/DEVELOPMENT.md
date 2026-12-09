@@ -1187,7 +1187,9 @@ Date-to-timestamp guards admit infinities and the finite timestamp date range. S
 casts admit only the infinities that survive independently of the session. Timestamp-to-time
 requires finite input and always loses the date. Timetz-to-time always loses the offset.
 Timestamp-to-date checks the finite clock against midnight. Time-to-interval compares exact
-microsecond epochs, including 24:00. Precision narrowing compares values at the target precision.
+microsecond epochs, including 24:00. Precision narrowing compares values at the target precision:
+`timestamp(6)` to `timestamp(0)` is `may_lose`, so a generated change asks about the loss and can
+guard it (pinned by the classification test of `tests/migration.test.ts`).
 Interval loss compares all three binary components. Interval narrowing admits infinities and
 checks the signed microsecond component against the rounding headroom before casting. Array
 failure checks use native scalar bounds with `ALL` or inspect the binary array payload.
@@ -1759,7 +1761,8 @@ without spaces, quoted only where needed.
   `ON COMMIT DROP`), `TableRenamed`, `ColumnAdded`, `ColumnRenamed`, `ColumnDropped`,
   `ColumnConverted`, `TypeDropped`, `ColumnRecomputed` for `SET EXPRESSION` and
   `ColumnMaterialized` for `DROP EXPRESSION`. Other statements have no step. Columns hold their
-  literal default or `Null`; expression, serial, identity and generated values are `Opaque`, except a
+  literal default or `Null`; identity and bare `nextval` (serial) columns hold an implicit `Convert`
+  of the `identity` call; other expression and generated values are `Opaque`, except a
   generation that is an unqualified reference to another column of the same type, which is that
   `Column` (the tail copy of ADR 0047 Decision 6; across types the assignment cast stays `Opaque`). With
   `OVERRIDING USER VALUE`, identity columns of an `INSERT` hold their default whatever is supplied.
@@ -1771,10 +1774,81 @@ without spaces, quoted only where needed.
   else `Opaque`. `Convert` is `implicit` for no or a bare `USING`, `explicit` for a cast.
   `typeChange.conversionKind` expects `explicit` exactly when `typeChangeAction` writes `USING`, and
   `implicit` otherwise (generated columns).
-- Data statements: each written column is `Opaque` over the reads of its value; an insert's omitted
-  columns hold their default. Rows are `Filtered` by a `WHERE` and `MayMultiply` with `FROM`,
-  `USING` or a join. They are `Opaque` for `ON CONFLICT`, `DISTINCT`, grouping, `LIMIT`, `WITH`,
+- Data statements: a written column is `Opaque` over the reads of its value, except as below; an
+  insert's omitted columns hold their default. Rows are `Filtered` by a `WHERE` and `MayMultiply`
+  with `USING` or a join. They are `Opaque` for `ON CONFLICT`, `DISTINCT`, grouping, `LIMIT`, `WITH`,
   compounds, views as sources, and result columns calling a function that is not known to be scalar.
+- ADR 0048 Decision 7 (4): a single `SELECT` not from one table (or grouped, aggregated, `LIMIT`ed)
+  lowers only its top-level casts, with no row in scope. A column a `DO UPDATE` assigns is a `Case`
+  of the inserted and updated values (`upsertValue` in core): `excluded.c` adds nothing, and casts to
+  one type merge into one explicit `Convert`. The sequence value above is also the column's
+  `defaults` entry.
+- Conditions (ADR 0048 Decision 7, `src/model/data-flow-values.ts`): the `WHERE` of `UPDATE` without
+  `FROM`, `DELETE` and `INSERT … SELECT` from one table lowers to `IsNull`, `Compare`, `And`, `Or`
+  and `Not`; any other predicate is an `OpaqueCondition`. So is a comparison of a column whose
+  collation is not `C`, `POSIX` or `default`, which may be nondeterministic.
+- Values (ADR 0048 Decision 7) are lowered for `UPDATE` without `FROM`, `INSERT … VALUES`,
+  `INSERT … SELECT` from one table and column defaults: columns, `NULL`, literals, casts, `CASE`, the
+  clock values and the functions below; anything else is `Opaque`. Several `VALUES` rows with
+  different values are a `Case` on unknown conditions.
+- Clock values (ADR 0049 E4): `CURRENT_DATE` (`date`), `CURRENT_TIME` (`timetz`),
+  `CURRENT_TIMESTAMP` and `now()` (`timestamptz`) are a volatile `Call` under a `Convert` to its own
+  type, which states the domain. Core does not know the call, so its NULL is "maybe".
+- Casts: `CAST` and `::` are explicit `Convert`s. An assigned non-constant of another type is an
+  implicit one when an assignment cast exists (`assignable`, `src/migration/casts.ts`), else `Opaque`
+  (text into an enum). The failure is `garbage` when `silentlyAlters` says the conversion may
+  truncate, round or drop a part (also `timestamp` into `date`, an integer into `boolean`, a float or
+  float array into text, which `extra_float_digits = 0` rounds), else `error`.
+- A bare `character` is `character(1)`: the parser canonicalizes it, so `'abc'::character` truncates
+  silently (`garbage`, domain `maxLength` 1) and a column declared `character` holds one character.
+  A bare `bpchar` is refused by the parser, so no unbounded `character` reaches the lowering. `json`
+  into `jsonb` is `garbage`, since `jsonb` drops duplicate keys and reorders keys; `mayError` is set
+  because `lossless` is false.
+- Domains: a `Literal` states exactly its value and a `Convert` its target type's domain
+  (`resolveColumnType`; `varchar(n)` and `character(n)` have `maxLength`). A string longer than its
+  column beyond trailing spaces stays that text, which never fits. Writing flows with a target carry
+  `domains`, with the target `table` as at the statement, unless a `BEFORE` row trigger fires on the
+  write.
+- Labels (`class`, `columnTypeDomains` in `src/semantic/column-type.ts`) separate types of one kind:
+  `postgresql:time`, `timetz`, `timestamp`, `timestamptz`, `jsonb` (`json` has none), `uuid` (text,
+  `maxLength` 36) and `interval`. Time, timestamp and interval types state `fractionalDigits` (the
+  modifier, else 6). `interval` stays `opaque`, with its codegen warning, but its label makes it a
+  domain here. A time or timestamp literal states its own digits.
+- Functions, as core's function table names them:
+
+  | PostgreSQL                             | Core               | Operands        |
+  | -------------------------------------- | ------------------ | --------------- |
+  | `lower`, `upper`                       | the same           | text            |
+  | `btrim`, `ltrim`, `rtrim`              | `trim`, the same   | text            |
+  | `substr`, `"substring"(s, start[, n])` | `substr`           | text, `integer` |
+  | `length`, `char_length`                | `length`           | text            |
+  | `\|\|`                                 | `concat`           | text            |
+  | `CASE`, `COALESCE`, `NULLIF`           | `Case`, the others | one base type   |
+
+  Constants of `CASE`, `COALESCE` and `NULLIF` take the base type, and a length or precision stays
+  only when every result has it. The key-word syntax of `trim(…)` and `substring(…)` does not parse.
+
+- Two signature wrappers add what core's table cannot know, as implicit `Convert`s that cannot fail:
+  the argument of `lower` and `upper` is converted to unbounded `text`, since full case mapping can
+  lengthen a value ([probes](#collations-adr-0048-d5)); the result of `length` and `char_length` is
+  converted to `integer`, which gives it that domain.
+- A literal is stated only when the column type prints it back as written (`statesValue`,
+  `src/migration/type-change.ts`): integers, floats (at most 6 significant digits for `real`, 15 for
+  `double precision`) and `numeric` (at its scale) as plain decimals,
+  `boolean`, text types (`character` at its full length), enum labels, `json`, and `date`, `time`
+  and `timestamp` in ISO output form, and `uuid` in lowercase hyphenated form. Arrays, `jsonb`,
+  zoned times, `interval` and extension types are never stated.
+- An explicit cast over an operand that is not lowered is still an explicit `Convert`, over `Opaque`
+  (`from` "unknown", `garbage`, `mayError`). In `UPDATE … FROM` only a top-level cast is lowered, with
+  no row in scope; every other value is `Opaque` (ADR 0048 Decision 7).
+- `update` flows carry the declared `defaults`, lowered as omitted insert values.
+- `UPDATE … FROM` is `Filtered` when the `FROM` is one table and `=` conjuncts equate every column of
+  its primary key, a unique constraint (neither `DEFERRABLE`) or a unique index (not partial, on
+  expressions, or with a collation or operator class) with the target row; otherwise `MayMultiply`.
+  An equality does not count when PostgreSQL may compare otherwise than the key: a float against a
+  non-float key, `character` against a text key, another type against a temporal key, a collation
+  that may be nondeterministic and is not the key's, a subquery, an SQL value function or a function
+  not known to be scalar.
 - `reads` is `every table` and rows `Opaque` when columns cannot be enumerated or a declared
   function is called.
 - `sideWrites` (ADR 0048, D2): `every table` when a declared trigger fires (functions are not
@@ -1790,6 +1864,123 @@ without spaces, quoted only where needed.
 - `LOCK TABLE <table> IN ACCESS EXCLUSIVE MODE` written as `lockTableSql` writes it (a qualified
   name, the form before a guard) is a `StructureFlow` with no step; any other lock is a `write:
   none` data flow.
+
+Costs (ADR 0049 Decision 7, `src/model/data-flow-costs.ts`). Temporary tables cost nothing.
+
+- `Rewrite`: `ALTER COLUMN … TYPE`, unless the type is unchanged, or the conversion has no `USING`
+  beyond the column or its cast and is `binaryCoercible` (`varchar(n)` to a wider `varchar` or
+  `text`, `text` to unbounded `varchar`); `SET EXPRESSION`; `ADD COLUMN` with an identity, a stored
+  generation or a volatile default (`serial` included). A default is volatile when it calls a
+  function other than a short list of built-ins (`now`, `lower`, …) or a declared `IMMUTABLE` or
+  `STABLE` one.
+- `Scan`: `not null` for `SET NOT NULL` and for an added `NOT NULL` column without a default;
+  `check`, `unique` (also `CREATE UNIQUE INDEX`) and `foreign key` for added constraints (`NOT
+  VALID` does not parse); `guard` for the generated guards.
+- `IndexBuild`: `CREATE INDEX` and added primary keys and `UNIQUE`s.
+- `Lock`, one per table at its strongest mode: `ACCESS EXCLUSIVE` for `ALTER TABLE`, `DROP TABLE`,
+  `DROP INDEX`, `DROP TRIGGER`, the generated `LOCK TABLE`, and on the table referenced by a dropped
+  foreign key; `SHARE ROW EXCLUSIVE` for `ADD FOREIGN KEY` (both tables), the table referenced by a
+  new foreign key and `CREATE TRIGGER`; `SHARE` for `CREATE INDEX`. `CONCURRENTLY` forms and data
+  statements, an authored `LOCK TABLE` included, report none.
+- `TriggersFire`: the declared triggers behind `sideWrites`, also on tables reached through
+  foreign-key actions; `TRUNCATE` fires only truncate triggers.
+
+## Collations (ADR 0048 D5)
+
+`tests/native/collations.ts`, PostgreSQL 18.7.
+
+| Probe                                                                    | Result                      |
+| ------------------------------------------------------------------------ | --------------------------- |
+| `'a' = 'A'`, precomposed `é` = decomposed, under `default`, `C`, `POSIX` | false, false                |
+| The same under a nondeterministic ICU collation (`und-u-ks-level2`)      | true, true                  |
+| The same under the default of a database with that ICU locale            | false, false: deterministic |
+| `varchar(3)`, 3 then 4 multibyte characters, under each collation        | accepted, `22001`           |
+| `upper('ß')`, `lower('İ')` under `und-x-icu`                             | 2 characters each           |
+| `upper('ß')` under `C`                                                   | 1 character                 |
+
+## Fit differential tests (ADR 0048 Decision 9)
+
+`tests/native/fit-differential.ts` compares `domainOf` + `fitsInto` of the lowering
+(`tests/fit-verdict.ts`) with PostgreSQL for `UPDATE t SET w = <expression>`.
+
+- Each seed row runs alone in a rolled-back transaction, under two settings sets of `DateStyle`,
+  `IntervalStyle` and `extra_float_digits`: `ISO, MDY`, `postgres`, `1` and `SQL, DMY`,
+  `sql_standard`, `0`.
+- A row is an error (its SQLSTATE), `kept` (the stored value, cast back to the type of the
+  expression, is the expression's value; `bpchar` for a `character(n)` target, the text for `json`)
+  or `changed`.
+- `Fits` changes no row, `NeverFits` keeps none, and `MayNotFit` has a row not kept unless the case
+  is marked conservative. A loss inside the expression (`v::numeric(6,2)`, `v::uuid` of an uppercase
+  text) is not observed.
+- The sets leave `TimeZone` at the server's default. `timestamp with time zone` into
+  `timestamp without time zone` stores the session's local time, which the same session reads back
+  as the same instant (except in a repeated hour), so that case is conservative.
+
+| Family              | Example                                   | Verdict, outcome          |
+| ------------------- | ----------------------------------------- | ------------------------- |
+| Formatting          | `double precision` into `text`            | may not fit, changed at 0 |
+| Collations          | `upper(v)` of `ßß` into `varchar(3)`, ICU | may not fit, `22001`      |
+| `NULL`              | `NULL` into `NOT NULL`                    | never fits, `23502`       |
+| Numeric edges       | `bigint` out of range into `integer`      | fits, `22003`             |
+| Timestamp into date | `04:05:06` into `date`                    | may not fit, changed      |
+| Enums               | `'maybe'` into an enum                    | may not fit, `22P02`      |
+| `character(n)`      | `'abc'` into `character(2)`               | never fits, `22001`       |
+| `varchar`           | 51 characters of `varchar(255)` into 50   | may not fit, `22001`      |
+| Fractional seconds  | `timestamp(6)` into `timestamp(0)`        | may not fit, changed      |
+| Time zones          | `time with time zone` into `time`         | may not fit, changed      |
+| `jsonb`             | `json` with duplicate keys into `jsonb`   | may not fit, changed      |
+| `uuid`              | an uppercase literal into `uuid`          | may not fit, changed      |
+
+Where core asks the [fit guard hook](#fit-guard-answers-adr-0049-decision-2), the same cases check
+its answer (ADR 0049 Decision 6): no row changes under `NoGuardNeeded`, and a row changes under
+`NoGuardPossible` unless the case says why none can. No case gets `Guard`.
+
+Known false refusals: a numeric literal that the column type does not print back is an unknown value,
+so `1e2` into `integer`, `1.5` into `numeric(6,2)`, `-0.0` into `numeric`, and `1e300` or
+`9007199254740992` into `double precision` are refused although the engine keeps them.
+
+## Fit guard answers (ADR 0049 Decision 2)
+
+`src/fit-guard.ts`. **No reason gets `Guard`**: PostgreSQL enforces every column domain, so a stored
+value never shows a misfit. No fit guard is written, and `select` is not read.
+
+The reason is NULL or "it may be …, and the column holds …"; the answer follows what assigning the
+value does. `NoGuardPossible` names the coercion.
+
+| Value into column                                                                            | Answer   | Engine                                      |
+| -------------------------------------------------------------------------------------------- | -------- | ------------------------------------------- |
+| NULL into `NOT NULL` or a primary key                                                        | needed   | `23502`                                     |
+| integer or `numeric` beyond the range or precision                                           | needed   | `22003`                                     |
+| text into an enum, `uuid`, `boolean`, `json`, `bytea`; no cast                               | needed   | `22P02` for a literal, else `42804`         |
+| text longer than `varchar(n)` or `character(n)`, not by spaces                               | needed\* | `22001`                                     |
+| text longer than the length by spaces only                                                   | possible | cuts them                                   |
+| `numeric` with more fractional digits than the column's scale                                | possible | rounds                                      |
+| `numeric` or float into an integer type (not `numeric(p,0)`)                                 | possible | rounds                                      |
+| integer, `numeric` or float into a float type that does not hold it                          | possible | rounds                                      |
+| float into `numeric`                                                                         | possible | keeps 6 or 15 significant digits            |
+| time, timestamp or interval with more fractional digits                                      | possible | rounds                                      |
+| `timestamptz` into `timestamp`; `timestamp` or `date` into `timestamptz`                     | possible | follows the session's `TimeZone`            |
+| `timetz` into `time`; `time` into `timetz`                                                   | possible | drops the offset; adds the session's        |
+| timestamp into `date` or a time type; `interval` into `time`                                 | possible | drops the date, the time of day or the days |
+| `json` into `jsonb`                                                                          | possible | keeps the last duplicate key, reorders      |
+| float (or an array of floats) into a text type or `citext`                                   | possible | the text follows `extra_float_digits`       |
+| date, timestamp, interval or `bytea`, reached only through a value of which nothing is known | possible | the text follows session settings           |
+| any value into another extension type                                                        | possible | its casts are not modeled                   |
+| a column the flow does not state                                                             | possible | unknown                                     |
+
+\* "needed" only when no silent row applies: a bound that allows longer text also allows trailing
+spaces, so `varchar(255)` into `varchar(50)` is `NoGuardPossible`.
+
+- A value of which nothing is known (`anything`) gets every silent row that some built-in type
+  reaches in the column's type (for an array, its element type): `NoGuardNeeded` for enums, `uuid`,
+  `boolean`, `bytea` and `json`.
+- Core asks about arrays and extension types only for NULL, as their columns hold `anything`.
+- The lowering calls date, timestamp, interval and `bytea` into any text type `Fits`, a too-short
+  `varchar(n)` or `character(n)` failing loudly with 22001, so core does not ask about them.
+- Identity and `serial` values are `Opaque`: an authored `INSERT` that omits such a column is asked
+  about an unknown value, which an integer column refuses.
+- A generated `timestamp(6)` → `timestamp(0)` type change is caught by ADR 0042: it is `may_lose`,
+  with the loss guard `at::timestamp(0) <> at` before the `ALTER`.
 
 ## Expand and contract probes (ADR 0047 Decision 2)
 
@@ -1839,6 +2030,29 @@ without spaces, quoted only where needed.
 | Drop of a temporary column a policy names                            | `2BP01`; the transaction rolls back      |
 | Column grant                                                         | stays on the old column, dropped with it |
 
+## Folded fit guard probes (ADR 0049 Decision 5)
+
+`tests/native/folded-guard.ts`, PostgreSQL 18.7; the allowlist check is
+`libs/postgresql-driver/tests/folded-guard.test.ts`. A `text` column becomes `integer` through
+`ALTER COLUMN … TYPE … USING` and through `ADD COLUMN … GENERATED ALWAYS AS (…) STORED`, with the same
+results.
+
+| Candidate                                                 | With a row that does not fit                                      | Names the column     | With every row fitting | Static replay |
+| --------------------------------------------------------- | ----------------------------------------------------------------- | -------------------- | ---------------------- | ------------- |
+| `ELSE (v::text \|\| 'x')::integer`                        | `22P02` `invalid input syntax for type integer: "12abcx"`         | no (shows the value) | applies                | accepts       |
+| `ELSE (v::text \|\| ' does not fit public.t.v')::integer` | `22P02`, the concatenated text                                    | yes, in that text    | applies                | accepts       |
+| `ELSE 'x'::integer`, `('x'::text)::integer`, `1 / 0`      | `22P02`, `22P02`, `22012`                                         | no                   | fails, empty table too | not probed    |
+| `CHECK … NOT VALID`, `VALIDATE`, then the conversion      | `23514` `check constraint "<name>" of relation "t" is violated …` | yes, in the name     | applies                | refuses       |
+
+- Every error aborts the transaction (`25P02` until `ROLLBACK`), which restores rows and structure.
+  No candidate leaves anything in the final schema; the `CHECK` is dropped before the conversion.
+- The driver's script allowlist accepts the non-constant and `CHECK` scripts.
+- A `NULL` value raises nothing: `NULL || 'x'` is `NULL`, which is written, and a `CHECK` passes.
+- A generation expression must be immutable: `timestamptz::text` is refused (`42P17`).
+- `VALIDATE` is a scan of its own, besides the conversion's.
+- Static replay refuses the `CHECK` form: the parser reads neither `NOT VALID` nor
+  `VALIDATE CONSTRAINT`.
+
 ## Expand, fill and contract layout (ADR 0047)
 
 A migration with `DatabaseMigration.migrations` (a table, column or enum label removal answered `migrate`) or a
@@ -1863,9 +2077,10 @@ comments go. Helpers are in `src/migration/phases.ts`.
   dropped tables too), `CHECK`, indexes, views, triggers and comments on it are dropped and created
   again. No ADR 0042 guard. Conversions that are refused without `migrate` (no assignment cast, or
   a generated column reading the column) ask no question, so they stay refused.
-- **Declare last** (ADR 0004 amendment). A retyped column must follow every other kept column, else
-  `UnsupportedColumnPosition`. The column order check ignores it; it may interleave with added
-  columns.
+- **Position** (ADR 0004 amendment). A retyped column keeps its declared position through the
+  [tail re-creation](#tail-re-creation-adr-0047-decisions-3-and-6). The column order check lets only
+  retyped and rebuilt columns move. An added column must still follow the last kept column, else
+  `UnsupportedColumnPosition`.
 - **Temporary names.** A retyped column is renamed to `__uncutsql_old_<name>` when the desired table
   reuses its name; a column also renamed otherwise keeps its old name until contract. A removed
   column's name cannot be reused. A removed table is renamed when a relation or type of the desired
@@ -1883,7 +2098,7 @@ comments go. Helpers are in `src/migration/phases.ts`.
 - **Enum type rebuild** (Decision 4). A removed label answered `migrate` rebuilds its type: `RENAME
   TO __uncutsql_old_<type>` and `CREATE TYPE` with the desired labels in expand (no `ADD VALUE` or
   `RENAME VALUE`), `DROP TYPE` of the old one in contract. Every column of a kept table that stays of
-  the enum or its array is added again as a retyped column is, declare-last rule included. A column
+  the enum or its array is added again as a retyped column is, position included. A column
   that changes to another type is converted in place. The type always takes the temporary name.
 - **Rebuild refusals** (`UnsatisfiableOrder`, naming the dependent): a function whose signature
   uses the type or whose body mentions its name (a word match, so a column of that name counts); a
@@ -1898,13 +2113,27 @@ comments go. Helpers are in `src/migration/phases.ts`.
 Tests: `tests/expand-fill-contract.test.ts`, `tests/native/expand-fill-contract.ts` (cases in
 `tests/fixtures/expand-cases.ts`).
 
-### Down tail re-creation (ADR 0047 Decision 6)
+### Carried statements (ADR 0050 Decision 1)
+
+- `DatabaseMigration.carry` splits a plan as above without any `migrate` answer, with no subject
+  lines. A type change without `migrate` stays `ALTER COLUMN … TYPE` in contract. A down is split too
+  and, like any phased down, restores the column order. The layout's order refusals apply: for
+  example, a removed table keeps its name until contract unless it is answered `migrate`.
+- `dialect.carryStatements` is core `statementCarrier` over the delimitation of `editStatements`:
+  the carried text replaces the `-- Fill: write the data step here.` line. `inPlace` statements (an
+  edited `ALTER COLUMN … TYPE … USING`) are copied verbatim over the regenerated ones.
+
+Tests: `tests/carry-statements.test.ts`, and one apply in `tests/native/expand-fill-contract.ts`.
+
+### Tail re-creation (ADR 0047 Decisions 3 and 6)
 
 A down (`DatabaseMigration.down`) is laid out in phases when it re-creates something or retypes with
 `migrate`; a re-created enum label rebuilds its type, never `ADD VALUE`. The fill comment lists
 `… is re-created empty.` (a label as `public.mood value 'sad'`) before the retyped columns. There is
-no down when up renames an enum type that a column uses: core reads it as a type change. Instead of `UnsupportedColumnPosition` / `UnsupportedColumnOrder`, every
-column from the first one that appending would misplace is added again, in the parent's order
+no down when up renames an enum type that a column uses: core reads it as a type change.
+
+In a down, for every table, and in an up, for a table with a retyped or rebuilt column, every column
+from the first one that appending would misplace is added again, in the declared order
 (`src/migration/tail.ts`). They go through the retype path (constraints, indexes, foreign keys, views,
 triggers and comments are dropped and created again), with these differences:
 
@@ -1918,7 +2147,11 @@ triggers and comments are dropped and created again), with these differences:
 - The old `NOT NULL` is dropped first so the copy gets the default name. An identity cannot drop it,
   so its constraint is renamed to `__uncutsql_old_<constraint>`.
 - Identity: the old sequence is renamed in expand, and `setval` copies its position (Decision 6 (j)).
-- `ColumnNumberLimit` warns when the table's columns plus those the down adds reach 1400.
+- `ColumnNumberLimit` warns when the table's columns plus those the migration adds reach 1400.
+- Up only: a kept column of the tail that changes type or stops being generated is
+  `UnsatisfiableOrder`. Both run after the fill, and finalize's net flow check refuses a conversion
+  made by or on a copy, or the drop of a column whose generation expand ended. A collation change is
+  made by the copy.
 
 Tests: `tests/tail-recreation.test.ts`, `tests/native/expand-fill-contract.ts` (cases in
 `tests/fixtures/tail-cases.ts`).

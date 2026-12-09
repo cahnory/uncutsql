@@ -41,28 +41,28 @@ Terms:
 
 ## Milestones
 
-| ID     | Owner                      | Depends on             | Deliverable                                       | Relative effort | Status   |
-| ------ | -------------------------- | ---------------------- | ------------------------------------------------- | --------------- | -------- |
-| DMG-01 | Docs                       | —                      | ADRs 0045–0050 accepted                           | Low             | ✅ Done  |
-| DMG-02 | Core / CLI                 | DMG-01                 | Drafts, `finalize`, `discard`, `--ignore-draft`   | Medium–high     | ✅ Done  |
-| DMG-03 | SQLite / PostgreSQL        | DMG-01                 | Data statement parsing, resolution and allowlists | High            | ✅ Done  |
-| DMG-04 | CLI                        | DMG-02, DMG-03         | Disjoint-tables path for rebase and stale drafts  | Medium          | ✅ Done  |
-| DMG-05 | Core / CLI / dialects      | DMG-02, DMG-03         | Statement keys and author-loss questions          | High            | ✅ Done  |
-| DMG-06 | CLI / VS Code              | DMG-02                 | Down analysis                                     | Medium          | ✅ Done  |
-| DMG-07 | Drivers / CLI              | DMG-03                 | Data in `compact` and `adopt`                     | Medium          | ✅ Done  |
-| DMG-08 | All                        | DMG-04 … DMG-07        | Phase A documentation and release                 | Low             | ✅ Done  |
-| DMG-09 | Core / CLI                 | DMG-05                 | "Migrate" answer and structural loss check        | Medium          | ✅ Done  |
-| DMG-10 | PostgreSQL                 | DMG-09                 | PostgreSQL expand, fill, contract                 | High            | ✅ Done  |
-| DMG-11 | SQLite                     | DMG-09                 | SQLite expand, fill, contract                     | Medium–high     | ✅ Done  |
-| DMG-12 | All                        | DMG-08, DMG-10, DMG-11 | Phase B documentation and release                 | Low             | ⬜ To do |
-| DMG-13 | Core / SQLite / PostgreSQL | DMG-05                 | Data flow vocabulary and classification           | High            | ✅ Done  |
-| DMG-14 | Core                       | DMG-13, DMG-09         | Composition, correspondence and migrate-carried   | High            | ✅ Done  |
-| DMG-15 | Core / SQLite / PostgreSQL | DMG-14                 | Same-row fills and the overwrite check            | Medium–high     | ⬜ To do |
-| DMG-16 | Core / SQLite / PostgreSQL | DMG-14                 | Value domains and fit guards                      | High            | ⬜ To do |
-| DMG-17 | Core / CLI                 | DMG-14                 | Cost preview                                      | Medium          | ⬜ To do |
-| DMG-18 | Core / SQLite / PostgreSQL | DMG-13                 | Trigger and foreign-key side writes               | Medium          | ✅ Done  |
-| DMG-19 | CLI / Core                 | DMG-15, DMG-16, DMG-18 | Rebase of data migrations                         | High            | ⬜ To do |
-| DMG-20 | All                        | DMG-12, DMG-17, DMG-19 | Phase C documentation and release                 | Low             | ⬜ To do |
+| ID     | Owner                      | Depends on             | Deliverable                                       | Relative effort | Status  |
+| ------ | -------------------------- | ---------------------- | ------------------------------------------------- | --------------- | ------- |
+| DMG-01 | Docs                       | —                      | ADRs 0045–0050 accepted                           | Low             | ✅ Done |
+| DMG-02 | Core / CLI                 | DMG-01                 | Drafts, `finalize`, `discard`, `--ignore-draft`   | Medium–high     | ✅ Done |
+| DMG-03 | SQLite / PostgreSQL        | DMG-01                 | Data statement parsing, resolution and allowlists | High            | ✅ Done |
+| DMG-04 | CLI                        | DMG-02, DMG-03         | Disjoint-tables path for rebase and stale drafts  | Medium          | ✅ Done |
+| DMG-05 | Core / CLI / dialects      | DMG-02, DMG-03         | Statement keys and author-loss questions          | High            | ✅ Done |
+| DMG-06 | CLI / VS Code              | DMG-02                 | Down analysis                                     | Medium          | ✅ Done |
+| DMG-07 | Drivers / CLI              | DMG-03                 | Data in `compact` and `adopt`                     | Medium          | ✅ Done |
+| DMG-08 | All                        | DMG-04 … DMG-07        | Phase A documentation and release                 | Low             | ✅ Done |
+| DMG-09 | Core / CLI                 | DMG-05                 | "Migrate" answer and structural loss check        | Medium          | ✅ Done |
+| DMG-10 | PostgreSQL                 | DMG-09                 | PostgreSQL expand, fill, contract                 | High            | ✅ Done |
+| DMG-11 | SQLite                     | DMG-09                 | SQLite expand, fill, contract                     | Medium–high     | ✅ Done |
+| DMG-12 | All                        | DMG-08, DMG-10, DMG-11 | Phase B documentation and release                 | Low             | ✅ Done |
+| DMG-13 | Core / SQLite / PostgreSQL | DMG-05                 | Data flow vocabulary and classification           | High            | ✅ Done |
+| DMG-14 | Core                       | DMG-13, DMG-09         | Composition, correspondence and migrate-carried   | High            | ✅ Done |
+| DMG-15 | Core / SQLite / PostgreSQL | DMG-14                 | Same-row fills and the overwrite check            | Medium–high     | ✅ Done |
+| DMG-16 | Core / SQLite / PostgreSQL | DMG-14                 | Value domains and fit guards                      | High            | ✅ Done |
+| DMG-17 | Core / CLI                 | DMG-14                 | Cost preview                                      | Medium          | ✅ Done |
+| DMG-18 | Core / SQLite / PostgreSQL | DMG-13                 | Trigger and foreign-key side writes               | Medium          | ✅ Done |
+| DMG-19 | CLI / Core                 | DMG-15, DMG-16, DMG-18 | Rebase of data migrations                         | High            | ✅ Done |
+| DMG-20 | All                        | DMG-12, DMG-17, DMG-19 | Phase C documentation and release                 | Low             | ✅ Done |
 
 ```mermaid
 flowchart TD
@@ -99,7 +99,7 @@ flowchart TD
     M19 --> M20
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class M1,M2,M3,M4,M5,M6,M7,M8,M9,M10,M11,M13,M14,M18 done
+    class M1,M2,M3,M4,M5,M6,M7,M8,M9,M10,M11,M12,M13,M14,M15,M16,M17,M18,M19,M20 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -240,12 +240,13 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 - [x] Draft layout by phase, with relaxed columns, the fill comment and the classification table of [ADR 0047 Decision 2](../adr/0047-migrate-answer-and-expand-fill-contract.md#decision-2--draft-layout); an impossible order is a `generate` error. Done for removals (DMG-10-2): [layout](../../libs/postgresql/DEVELOPMENT.md#expand-fill-and-contract-layout-adr-0047). Finalize's structural loss check accepts the filled drafts (DMG-09-7).
 - [x] Temporary names `__uncutsql_old_<name>` on the old side for columns, tables and enum types; collision and 63-byte errors. Done for tables (DMG-10-2); column and enum type names arise only with the item below. Columns: DMG-10-5; enum types: DMG-10-7.
-- [x] Retype with migrate and the enum rebuild. A retyped column (and a column re-added by the enum rebuild) is declared last in its table (decided 2026-12-07, ADR 0004, ADR 0047 Decision 3). Done (DMG-10-5, DMG-10-6, DMG-10-7).
+- [x] Retype with migrate and the enum rebuild. A retyped column (and a column re-added by the enum rebuild) is declared last in its table (decided 2026-12-07, ADR 0004, ADR 0047 Decision 3). Done (DMG-10-5, DMG-10-6, DMG-10-7). Replaced by the tail re-creation in up (see below).
 - [x] Enum type rebuild; the enum value removal question with `migrate`, replacing `UnsupportedEnumValueRemoval` when answered. The question is asked for every removed label. Done (DMG-10-5, DMG-10-6, DMG-10-7).
 - [x] Native probes for defaults on generated columns, primary-key changes and foreign keys to changed columns, added to the classification table as an ADR 0047 amendment. Done (DMG-10-1): [probe results](../../libs/postgresql/DEVELOPMENT.md#expand-and-contract-probes-adr-0047-decision-2).
-- [x] Mirror down. Done (DMG-10-8 to DMG-10-14): [tail re-creation](../../libs/postgresql/DEVELOPMENT.md#down-tail-re-creation-adr-0047-decision-6).
+- [x] Mirror down. Done (DMG-10-8 to DMG-10-14): [tail re-creation](../../libs/postgresql/DEVELOPMENT.md#tail-re-creation-adr-0047-decisions-3-and-6).
+- [x] Up keeps a retyped or rebuilt column's declared position through the tail re-creation (decided 2026-12-07, ADR 0047 Decision 3, ADR 0004); the declare-last rule is removed. Done (DMG-10-17); a tail column that also changes type or stops being generated is [refused](../../libs/postgresql/DEVELOPMENT.md#tail-re-creation-adr-0047-decisions-3-and-6).
 
-**Decisions:** column position of a retyped column: declared last, 2026-12-07 (DMG-10-4, ADR 0004 and ADR 0047 Decision 3). Mirror down decided 2026-12-07 (ADR 0047 Decision 6, ADR 0004, ADR 0048 Decision 2) (DMG-10-8). Identity continuation in the tail re-creation (rename of the old sequence, `setval` copy form): planner, 2026-12-07 (DMG-10-13-a, ADR 0047 Decision 6 (j)).
+**Decisions:** column position of a retyped column: declared last, 2026-12-07 (DMG-10-4, ADR 0004 and ADR 0047 Decision 3), replaced 2026-12-07 by the tail re-creation in up (ADR 0047 Decision 3, DMG-10-16). Mirror down decided 2026-12-07 (ADR 0047 Decision 6, ADR 0004, ADR 0048 Decision 2) (DMG-10-8). Identity continuation in the tail re-creation (rename of the old sequence, `setval` copy form): planner, 2026-12-07 (DMG-10-13-a, ADR 0047 Decision 6 (j)).
 **Acceptance:** `pnpm verify` passes. Native tests: a split with a filled `NOT NULL` column; an unfilled `NOT NULL` column rolling back at `SET NOT NULL`; a type change with an authored conversion; an enum value removal with a remapping fill; a table without a primary key; a temporary-name collision refused; an `ADD VALUE` followed by a backfill refused at finalize with the type-rebuild message.
 **Depends on:** DMG-09
 **Design:** [ADR 0047](../adr/0047-migrate-answer-and-expand-fill-contract.md).
@@ -267,8 +268,9 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### DMG-12 — Phase B documentation and release
 
-- [ ] `libs/cli/README.md`: the `migrate` answer, the expand / fill / contract draft, temporary names, column reuse as an authored plan, the presence-check limitation and the absence of fit checks on authored writes.
-- [ ] Changesets.
+- [x] `libs/cli/README.md`: the `migrate` answer, the expand / fill / contract draft, temporary names, column reuse as an authored plan, the presence-check limitation and the absence of fit checks on authored writes. Done (DMG-12-1).
+- [x] Changesets: `core-migrate-answer`, `sqlite-expand-fill-contract` added; `cli-drafts-finalize`, `postgresql-expand-fill-contract`, `experimental-data-statements` extended. Done (DMG-12-1).
+- [x] README examples: qualified subject names in the migrate output and fill comments. Done (DMG-12-2).
 
 **Acceptance:** `pnpm verify` passes and the changesets are in the branch.
 
@@ -313,25 +315,37 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### DMG-15 — Same-row fills and the overwrite check
 
-- [ ] Same-row fills and `UPDATE … FROM` (`filtered`, `may multiply` when the source may match twice) in both dialects.
-- [ ] Overwrite check on content, with syntactic recognition of `WHERE col IS NULL` and `col = <default literal>`, replacing ADR 0046's first-write approximation.
-- [ ] Re-measure the corpus question count against the cap.
+- [x] Same-row fills and `UPDATE … FROM` (`filtered`, `may multiply` when the source may match twice) in both dialects.
+- [x] Overwrite check on content, with syntactic recognition of `WHERE col IS NULL` and `col = <default literal>`, replacing ADR 0046's first-write approximation.
+- [x] Re-measure the corpus question count against the cap.
 
-**Acceptance:** `pnpm verify` passes. Tests: a `WHERE col IS NULL` fill asks nothing; a second write destroying the fill asks; an `UPDATE … FROM` with a possibly duplicating source asks. The corpus is under its cap and below the DMG-05 measurement.
-
+**Status:** done: core and CLI check content, and SQLite and [PostgreSQL](../../libs/postgresql/DEVELOPMENT.md#data-flow-lowering-adr-0048) lower conditions, values, defaults and keyed `UPDATE … FROM` rows. Counts are in [ADR 0046 Decision 4.7](../adr/0046-data-statements-in-migrations.md). Review fix (DMG-15-6): a default guards a fill only before any earlier write to the column or insert into its table ([ADR 0048 Decision 7](../adr/0048-data-flow-model.md#decision-7--the-checks-it-enables)). Compared with DMG-05 ([ADR 0046 Decision 4.7](../adr/0046-data-statements-in-migrations.md)), questions of the kinds DMG-05 counted went from 26 to 23 (SQLite) and 27 to 24 (PostgreSQL); totals are above DMG-05 because of the row-loss, rebuild-copy, conflict-clause and update-multiplicity questions. Acceptance reworded by the maintainer, 2026-12-08.
+**Decisions:** same-row fills, `UPDATE … FROM` rows, defaults and the overwrite check, planner, 2026-12-08 (ADR 0048 Decision 7); overwrite and correspondence independent, planner, 2026-12-08 (ADR 0048 Decision 7 item 7).
+**Acceptance:** `pnpm verify` passes. Tests: a `WHERE col IS NULL` fill asks nothing; a second write destroying the fill asks; an `UPDATE … FROM` with a possibly duplicating source asks. The corpus is under its cap and below the DMG-05 measurement on the questions it counted.
 **Depends on:** DMG-14
-
 **Design:** [ADR 0048 Decision 7](../adr/0048-data-flow-model.md#decision-7--the-checks-it-enables).
 
 ### DMG-16 — Value domains and fit guards
 
-- [ ] Extend `SemanticValueDomain` with text length bounds and three-state NULL; "fits into" in core; dialect implicit conversions and cast failure behavior.
-- [ ] Fit guards right after authored writes, lossless guards only for plumbing conversions, never-fits refused; guards written before hashing and re-derived on re-finalize ([ADR 0049](../adr/0049-fit-guards-and-cost-preview.md)).
-- [ ] Abort form for guards folded into a generated copy, settled by native probe.
-- [ ] General implications for the overwrite check; settle D5 (collations) as an ADR 0048 amendment.
-- [ ] Differential tests on both engines with the false-positive cases of ADR 0049 Decision 6.
+- [x] Extend `SemanticValueDomain` with text length bounds and three-state NULL; "fits into" in core; dialect implicit conversions and cast failure behavior.
+      Done in core ([notes](../../libs/core/DEVELOPMENT.md#value-domains-and-fit-verdicts)), PostgreSQL ([notes](../../libs/postgresql/DEVELOPMENT.md#data-flow-lowering-adr-0048); labels and fractional digits, DMG-16-13) and SQLite ([notes](../../libs/sqlite/DEVELOPMENT.md#values-and-domains)).
+- [x] Fit verdicts on authored writes through the dialect's `fitGuard` hook: never-fits and altered literals refused, `NoGuardPossible` refused at generation (a silent coercion), nothing added where the engine fails loudly (`NoGuardNeeded`); ADR 0042's generated guards unchanged; a `Guard` answer refused at generation while writing fit guards is deferred ([ADR 0049 Decision 4](../adr/0049-fit-guards-and-cost-preview.md#decision-4--guards-are-written-into-the-files-at-finalize)).
+      Done: core hook and verdicts (DMG-16-18); SQLite (DMG-16-19, [table](../../libs/sqlite/DEVELOPMENT.md#fit-guard-answers-adr-0049-decision-2)) and PostgreSQL (DMG-16-20, [table](../../libs/postgresql/DEVELOPMENT.md#fit-guard-answers-adr-0049-decision-2)) hooks answer no `Guard`; the CLI passes the hook, refuses `NoGuardPossible` (DMG-16-21) and a `Guard` answer (DMG-16-22-a); CLI acceptance DMG-16-24.
+      Explicit-form lowering (ADR 0048 Decision 7 (3)–(4)), done in both dialects: top-level SQLite INTEGER/NUMERIC casts into non-STRICT columns of that family, casts over unmodeled operands and in `UPDATE … FROM` not wrapped in an implicit Convert (DMG-16-21-b); likewise in `INSERT … SELECT` not from one relation and `ON CONFLICT … DO UPDATE`, PostgreSQL identity/`nextval` defaults as an implicit Convert of the identity call (DMG-16-21-c, DMG-16-21-e).
+- [x] Abort form for guards folded into a generated copy, settled by native probe.
+      Never fold; every guard is a separate scan ([ADR 0049 Decision 5](../adr/0049-fit-guards-and-cost-preview.md#decision-5--guard-cost-and-folding)); probe facts recorded (DMG-16-1).
+- [x] General implications for the overwrite check; settle D5 (collations) as an ADR 0048 amendment.
+      Done in core (DMG-16-4, [notes](../../libs/core/DEVELOPMENT.md#checks-on-the-net-flow)); D5 settled, collation probes in PostgreSQL ([results](../../libs/postgresql/DEVELOPMENT.md#collations-adr-0048-d5)) and SQLite ([results](../../libs/sqlite/DEVELOPMENT.md#collations-adr-0048-d5)).
+- [x] Differential tests on both engines (ADR 0049 Decision 6): every `MayNotFit` reason a dialect's domains can produce gets the engine-matching `NoGuardNeeded` / `NoGuardPossible`.
+      Done: PostgreSQL under two session settings (DMG-16-9, DMG-16-14, [notes](../../libs/postgresql/DEVELOPMENT.md#fit-differential-tests-adr-0048-decision-9)), SQLite on `node:sqlite` and libSQL (DMG-16-15, [notes](../../libs/sqlite/DEVELOPMENT.md#fit-differential-tests-adr-0048-decision-9)); each fit guard answer checked natively (DMG-16-19, DMG-16-20), with false-positive cases (DMG-16-23, [SQLite](../../libs/sqlite/DEVELOPMENT.md#fit-differential-tests-adr-0048-decision-9), [PostgreSQL](../../libs/postgresql/DEVELOPMENT.md#fit-differential-tests-adr-0048-decision-9)).
+- [x] SQLite value domains: one domain per affinity, non-numeric text labelled, literal round trip (decided 2026-12-08).
+      Done (DMG-16-12, [notes](../../libs/sqlite/DEVELOPMENT.md#values-and-domains)).
 
-**Acceptance:** `pnpm verify` passes. Native tests: `'12abc'` written to a non-STRICT `INTEGER` column aborts; a fill writing only integers asks nothing and adds no guard; a `varchar(50)` fill from `varchar(255)` is guarded; ADR 0042's generated guards are unchanged and get no second guard; a folded guard aborts rather than filtering.
+**Status:** done 2026-12-09.
+
+**Decisions:** value domains, fit outcomes, value lowering, general implications and D5, planner, 2026-12-08 (ADR 0048 Decision 7 and Open questions, ADR 0049 Decision 2). PostgreSQL function signatures (`length`, `upper`/`lower`) and cast/VALUES details, planner, 2026-12-08 (ADR 0048 Decision 7 items 4 and 5). Value domains (labels, affinity domains, PostgreSQL distinctions), case 1 NOT NULL verdict, guard hook and no-guard-possible refusal, never fold: maintainer, 2026-12-08 (ADR 0048 Decisions 3 and 7, ADR 0049 Decisions 2–7); encodings: planner, 2026-12-08. Fit guard placement versus silent coercion, option (b), maintainer, 2026-12-08 (ADR 0049 Decisions 2 and 3); hook shape, rows, unknown values, refusal, placement and re-derivation, planner, 2026-12-08 (ADR 0049 Decision 2 encodings). Explicit casts over unmodeled operands and top-level casts in `UPDATE … FROM`, planner, 2026-12-08 (ADR 0048 Decision 7). Explicit forms in `INSERT … SELECT` not from one relation and in `ON CONFLICT … DO UPDATE`, PostgreSQL identity and `nextval` defaults, planner, 2026-12-08 (ADR 0048 Decision 7 (4)). Writing fit guards deferred and a `Guard` answer refused, maintainer, 2026-12-08 (ADR 0049 Decision 4); refusal code and message, planner, 2026-12-08.
+
+**Acceptance:** `pnpm verify` passes. Native tests on both engines: each MayNotFit reason a dialect's domains can produce gets the hook answer that matches the engine (nothing where the engine fails loudly, a refusal at generation where it coerces without a trace). A TEXT → NUMERIC copy in non-STRICT SQLite and a PostgreSQL `varchar(50)` fill from a `varchar(255)` column are refused at generation, naming the statement and the coercion, and accepted once written with an explicit `CAST`. `'12abc'` written to a non-STRICT `INTEGER` column is kept as text, asks nothing and adds no guard. A fill writing only integers asks nothing and adds no guard. A `text` → `uuid` fill adds no guard (the engine fails loudly). ADR 0042's generated guards are unchanged and get no second guard. No fit guard is folded into a generated copy. A `Guard` answer from a dialect is refused at generation, naming the statement and the dialect.
 
 **Depends on:** DMG-14
 
@@ -339,7 +353,11 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### DMG-17 — Cost preview
 
-- [ ] Preview shapes from the net flow and the plan: rewrites, rows possibly updated, validation scans, index rebuilds, locks until commit, firing triggers ([ADR 0049 Decision 7](../adr/0049-fit-guards-and-cost-preview.md#decision-7--cost-preview)), in `finalize` and the direct `generate` path.
+- [x] Preview shapes from the net flow and the plan: rewrites, rows possibly updated, validation scans, index rebuilds, locks until commit, firing triggers ([ADR 0049 Decision 7](../adr/0049-fit-guards-and-cost-preview.md#decision-7--cost-preview)), in `finalize` and the direct `generate` path.
+
+  Done 2026-12-08 (DMG-17-1 to DMG-17-5): [core](../../libs/core/DEVELOPMENT.md#cost-preview), [SQLite](../../libs/sqlite/DEVELOPMENT.md#data-flow-lowering-adr-0048), [PostgreSQL](../../libs/postgresql/DEVELOPMENT.md#data-flow-lowering-adr-0048), [CLI](../../libs/cli/DEVELOPMENT.md#migration-pair-validation-and-strict-replay).
+
+**Decisions:** preview shapes, planner, 2026-12-08 (ADR 0049 Decision 7).
 
 **Acceptance:** `pnpm verify` passes. Snapshot tests of the preview for a PostgreSQL expand / fill / contract (lock held through the fill, trigger firing) and a SQLite rebuild.
 
@@ -363,9 +381,14 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### DMG-19 — Rebase of data migrations
 
-- [ ] Classification-based rebase, the overlap question, the analysis and overlap passes, and the new decision kinds in `uncutsql.rebase.json` ([ADR 0050](../adr/0050-rebase-of-data-migrations.md)).
-- [ ] `regenerate` carries authored flows; stale drafts use the same mechanism. Amend [ADR 0037 Decision 5](../adr/0037-rebase.md#decision-5--regenerate).
-- [ ] Remove the disjoint-tables path and its documented limitation.
+- [x] Classification-based rebase, the overlap question, the analysis and overlap passes, and the new decision kinds in `uncutsql.rebase.json` ([ADR 0050](../adr/0050-rebase-of-data-migrations.md)).
+      Done: overlap pass (DMG-19-12), retyped-column rule and its analysis with the Decision 7 acceptance test (DMG-19-13-a, DMG-19-13-b); `keep_carried` on a PostgreSQL conversion under a `migrate` answer: decided 2026-12-08 (maintainer), finalize and down treatment recorded (DMG-19-18), done (DMG-19-19).
+- [x] `regenerate` carries authored flows; stale drafts use the same mechanism. Amend [ADR 0037 Decision 5](../adr/0037-rebase.md#decision-5--regenerate).
+      Done: core `carry`/`carryStatements` with SQLite and PostgreSQL implementations (DMG-19-2, DMG-19-3); regenerate (DMG-19-4) and stale drafts (DMG-19-9) carry authored statements.
+- [x] Remove the disjoint-tables path and its documented limitation.
+      Done (DMG-19-14): kept migrations go through the concurrent and analysis passes; stale drafts with data statements are always regenerated.
+
+**Decisions:** carried statements and forced expand/contract split, maintainer, 2026-12-08 (ADR 0050 Decisions 1 and 5, ADR 0045 Decision 1); hook shape, regenerate carrying, decision ids, analysis and concurrent outcomes, planner, 2026-12-08 (ADR 0050); rebase passes and stale drafts, planner, 2026-12-08 (ADR 0050 encodings g, h). Structural carried statements (`keep_carried` in place), maintainer, 2026-12-08 (ADR 0050 Decision 1); structural key, in-place carry, pass order, kept migrations and stale drafts without the disjoint-tables path, planner, 2026-12-08 (ADR 0050 encoding i). Carried PostgreSQL conversion under a `migrate` answer (replaces the whole `migrate` group), maintainer, 2026-12-08 (ADR 0050 Decision 1); group, refusal and anchor, planner, 2026-12-08 (ADR 0050 encoding i (7)). Kept conversion under `migrate` counts as T.c's fill, down converts back plainly, maintainer, 2026-12-08 (ADR 0050 Decision 1, ADR 0047 Decision 5); core check and down encoding, planner, 2026-12-08 (ADR 0050 encoding i (7)) (DMG-19-18).
 
 **Acceptance:** `pnpm verify` passes, including the acceptance test of [ADR 0050 Decision 7](../adr/0050-rebase-of-data-migrations.md#decision-7--acceptance-test) and its variants.
 
@@ -375,9 +398,12 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### DMG-20 — Phase C documentation and release
 
-- [ ] `libs/cli/README.md`: fit guards, the cost preview, rebase of data migrations; remove the phase A and B limitations.
-- [ ] Changesets.
-- [ ] Close the project: every milestone status in this roadmap is done.
+- [x] `libs/cli/README.md`: fit guards, the cost preview, rebase of data migrations; remove the phase A and B limitations.
+- [x] Changesets.
+- [x] Root `README.md`: a Features bullet, a Supported databases row (experimental: not yet) and a short data migrations section linking to the CLI README.
+- [x] Close the project: every milestone status in this roadmap is done.
+
+**Status:** done 2026-12-09. DMG-01 to DMG-19 are done; the CLI README, the root README and the changesets state no removed limitation.
 
 **Acceptance:** `pnpm verify` passes, the changesets are in the branch, and no README still states a limitation this phase removed.
 
@@ -391,5 +417,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - **Data statements on experimental dialects**, `MERGE`, CTEs, joins beyond `may multiply`, deep normalization.
 - **A CI tool** stricter than `verify` (rejecting drafts and decision files on `main`, checking that schema files match the lock), and reporting a leftover `uncutsql.decisions.json`.
 - **A meaning for data statements in schema files** (seeds).
+- **Folding a fit guard into a generated copy** (an abort form inside the copy instead of a separate guard scan): an optimization to reopen on measurement.
+- **Writing fit guards** (the `StatementEdit` insert, guards written before hashing, strip and re-derive on re-finalize, the rebase check of kept guards): deferred while no dialect answers `Guard` ([ADR 0049 Decision 4](../adr/0049-fit-guards-and-cost-preview.md#decision-4--guards-are-written-into-the-files-at-finalize)); to reopen when a dialect gets a `MayNotFit` reason that answers `Guard`, and then built as that decision already describes.
 - Keeping a retyped column's original position in PostgreSQL (copy to the temporary column, `ALTER COLUMN … TYPE … USING NULL`, fill, drop the copy), selectable by the user against the declare-last rule, with its cost stated: a full table rewrite and extra constraints (views reading the column, `NOT NULL` relaxed first).
 - **Decision id stability:** an id depends on table identities, column keys and the types as the dialect displays them (typeChangeId); a display change between versions would make answers already written in drafts unknown, in up and down. Leads: freeze ids in test vectors (like migration-checksum.test.ts) or make ids independent of display.

@@ -88,6 +88,16 @@ const identity = {
 } as const;
 const id = (name: string) => ({ catalog: "main", name });
 const ref = (table: string, column: string) => ({ column, table: id(table) });
+const integer = (value: number) => ({
+  _tag: "Literal",
+  domain: { kind: "integer", maximum: String(value), minimum: String(value) },
+  value,
+});
+const string = (value: string) => ({
+  _tag: "Literal",
+  domain: { class: "sqlite:non-numeric", kind: "text", values: [value] },
+  value,
+});
 
 test("a rebuild with type changes, guards and a fallback is plumbing", () => {
   const result = generated(
@@ -104,7 +114,7 @@ test("a rebuild with type changes, guards and a fallback is plumbing", () => {
   assert.deepEqual(values["id"], { _tag: "Column", ...ref("t", "id") });
   assert.equal(values["a"]?._tag, "Case");
   assert.equal(values["b"]?._tag, "Case");
-  assert.deepEqual(values["e"], { _tag: "Literal", value: -2 });
+  assert.deepEqual(values["e"], integer(-2));
   assert.deepEqual(values["f"], { _tag: "Null" });
   assert.deepEqual(
     guards(result.own).filter((guard) => guard.kind === "type_change"),
@@ -125,6 +135,7 @@ test("failure guards and unguarded conversions carry their column and Convert", 
   );
   assert.deepEqual(copyOf(result.own).assignments[1]!.value, {
     _tag: "Convert",
+    domain: { kind: "integer" },
     failure: "garbage",
     from: "TEXT",
     kind: "explicit",
@@ -254,13 +265,22 @@ test("an edited rebuild copy is authored", () => {
 test("an assignment reads its value only, and the flow reads the condition too", () => {
   const flow = authored("UPDATE t SET a = upper(b) WHERE c IS NULL;");
   assert.deepEqual(flow.assignments, [
-    { column: "a", value: { _tag: "Opaque", reads: [ref("t", "b")] } },
+    {
+      column: "a",
+      value: {
+        _tag: "Call",
+        args: [{ _tag: "Column", ...ref("t", "b") }],
+        function: "upper",
+        mayError: false,
+        volatile: false,
+      },
+    },
   ]);
   assert.deepEqual(flow.reads, [ref("t", "b"), ref("t", "c")]);
   assert.deepEqual(flow.rows, {
     shape: {
       _tag: "Filtered",
-      condition: { _tag: "OpaqueCondition", reads: [ref("t", "c")] },
+      condition: { _tag: "IsNull", negated: false, value: { _tag: "Column", ...ref("t", "c") } },
     },
     sources: [id("t")],
   });
@@ -271,9 +291,9 @@ test("an assignment reads its value only, and the flow reads the condition too",
 test("inserts list every column, with defaults for the omitted ones", () => {
   const values = authored("INSERT INTO t (a, b) VALUES (1, (SELECT x FROM u));");
   assert.deepEqual(Object.fromEntries(values.assignments.map((i) => [i.column, i.value])), {
-    a: { _tag: "Opaque", reads: [] },
+    a: integer(1),
     b: { _tag: "Opaque", reads: [ref("u", "x")] },
-    c: { _tag: "Literal", value: 3 },
+    c: integer(3),
     id: identity,
   });
   assert.deepEqual(values.rows, { shape: { _tag: "Total" }, sources: [] });
@@ -284,15 +304,18 @@ test("inserts list every column, with defaults for the omitted ones", () => {
   const select = authored("INSERT INTO t (b, a) SELECT y, x FROM u WHERE x > 0;");
   assert.deepEqual(select.assignments[0], {
     column: "b",
-    value: { _tag: "Opaque", reads: [ref("u", "y")] },
+    value: { _tag: "Column", ...ref("u", "y") },
   });
   assert.equal(select.rows.shape._tag, "Filtered");
   assert.deepEqual(select.rows.sources, [id("u")]);
   const upsert = authored("INSERT INTO t (id) VALUES (1) ON CONFLICT (id) DO UPDATE SET a = t.b;");
   assert.equal(upsert.rows.shape._tag, "Opaque");
+  // The new row's default, or the conflicting row's update.
   assert.deepEqual(upsert.assignments.find((item) => item.column === "a")?.value, {
-    _tag: "Opaque",
-    reads: [ref("t", "b")],
+    _tag: "Case",
+    // oxlint-disable-next-line unicorn/no-thenable -- ADR 0048 names the field.
+    branches: [{ then: { _tag: "Null" }, when: { _tag: "OpaqueCondition", reads: [] } }],
+    else: { _tag: "Opaque", reads: [ref("t", "b")] },
   });
 });
 
@@ -336,7 +359,7 @@ test("structural statements give their content steps, one flow per statement and
         {
           _tag: "TableCreated",
           columns: [
-            { column: "a", content: { _tag: "Literal", value: "x" } },
+            { column: "a", content: string("x") },
             { column: "b", content: { _tag: "Null" } },
           ],
           table: id("t"),
@@ -348,7 +371,7 @@ test("structural statements give their content steps, one flow per statement and
         {
           _tag: "ColumnAdded",
           column: "c",
-          content: { _tag: "Literal", value: 1 },
+          content: integer(1),
           table: id("t"),
         },
       ],

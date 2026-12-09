@@ -1,9 +1,8 @@
 import { Effect } from "effect";
 
-import { classifyFlows, diffStructures, tableKey } from "@uncutsql/core";
+import { classifyFlows, invertRenameDecisions } from "@uncutsql/core";
 import type {
   DatabaseSchema,
-  DataStatementSet,
   DataStatementUse,
   Dialect,
   MigrationDecision,
@@ -15,8 +14,6 @@ import { ApplicationError, parseDocuments, replayDocuments } from "./chain.ts";
 import type { ReplayFile } from "./chain.ts";
 import { lineEntries, upDecisionsJson } from "./migration-pair.ts";
 
-/** ADR 0045 Decision 7: the interim disjoint-tables rule, computed from name resolution alone. */
-
 /** A data statement use with its file and 0-based statement. */
 export interface LocatedUse {
   readonly path: string;
@@ -24,16 +21,9 @@ export interface LocatedUse {
   readonly use: DataStatementUse;
 }
 
-/** Tables by key, with their names for messages; `unresolved` lists `file: statement N`. */
-interface TableSet {
-  readonly tables: ReadonlyMap<string, string>;
-  /** Not empty: the set is "every table". */
-  readonly unresolved: readonly string[];
-}
-
 const dataKinds: ReadonlySet<string> = new Set(["delete", "insert", "truncate", "update"]);
 
-/** Decision 7.4: any `INSERT`, `UPDATE`, `DELETE` or `TRUNCATE`, generated ones included. */
+/** Any `INSERT`, `UPDATE`, `DELETE` or `TRUNCATE`, generated ones included. */
 export const holdsDataStatements = (uses: readonly LocatedUse[]) =>
   uses.some(({ use }) => dataKinds.has(use.kind));
 
@@ -43,44 +33,8 @@ export const describeDataStatements = (uses: readonly LocatedUse[]) =>
     .filter(({ use }) => dataKinds.has(use.kind))
     .map(({ path, statement }) => `${path}: statement ${statement + 1}`);
 
-const tableLabel = (table: TableIdentity) =>
+export const tableLabel = (table: TableIdentity) =>
   [table.catalog, table.schema, table.name].filter((part) => part !== undefined).join(".");
-
-const addTable = (tables: Map<string, string>, table: TableIdentity) => {
-  tables.set(tableKey(table), tableLabel(table));
-};
-
-const addSet = (
-  tables: Map<string, string>,
-  unresolved: string[],
-  set: DataStatementSet,
-  located: LocatedUse,
-) => {
-  if (set === "every table") {
-    const text = `${located.path}: statement ${located.statement + 1}`;
-    if (!unresolved.includes(text)) {
-      unresolved.push(text);
-    }
-    return;
-  }
-  for (const table of set.tables) {
-    addTable(tables, table);
-  }
-};
-
-/**
- * Decision 7.3: the union of the read and write tables of `uses`; "every table" (a nonempty
- * `unresolved`) if any use is unresolved.
- */
-export const dataTables = (uses: readonly LocatedUse[]): TableSet => {
-  const tables = new Map<string, string>();
-  const unresolved: string[] = [];
-  for (const located of uses) {
-    addSet(tables, unresolved, located.use.reads, located);
-    addSet(tables, unresolved, located.use.writes, located);
-  }
-  return { tables, unresolved };
-};
 
 /**
  * Parses each file on its own: `parts[i]` comes from `files[indices[i]]`. Strict, the first file
@@ -258,6 +212,11 @@ export const filesToConfirm = <Ast, Plan, E extends Error, R>(
     ),
   );
 
+/** What `collectPairFlows` gives. */
+export type PairFlows =
+  | Readonly<Record<"chain" | "down" | "up", readonly StatementFlow[]>>
+  | undefined;
+
 /**
  * The data flows of a pair, replayed over `chain`, whose own flows are returned as `chain`.
  * `down` is omitted when it is the unavailable record. Undefined when the dialect has no
@@ -285,61 +244,34 @@ export const collectPairFlows = <Ast, Plan, E extends Error, R>(
   });
 
 /**
- * Decision 7: the tables the migrations `files[fork:]` touched: those whose structure differs
- * between the replay of `files[:fork]` (the empty schema when `fork` is 0) and of all `files`
- * (created, dropped, altered, both names of a rename), plus their data tables.
+ * The 0-based statements of each file of a pair whose data flows are not plumbing (ADR 0048
+ * Decision 6), in order. Up is read from `before` to `after` with its decisions, down back with its
+ * renames inverted.
  */
-export const rangeTouchedTables = <Ast, Plan, E extends Error, R>(
-  dialect: Dialect<Ast, Plan, E, R>,
-  files: readonly ReplayFile[],
-  fork: number,
-  externals: DatabaseSchema["externals"],
-) =>
-  Effect.gen(function* () {
-    const wrap = (error: Error) => new ApplicationError({ message: error.message });
-    const all = yield* collectDataUses(dialect, files, externals, {
-      from: fork,
-    });
-    const start: DatabaseSchema =
-      fork > 0
-        ? (yield* collectDataUses(dialect, files.slice(0, fork), externals)).schema!
-        : (dialect.emptyDatabaseSchema ?? { tables: [] });
-    const diff = yield* diffStructures(dialect, start, all.schema!).pipe(Effect.mapError(wrap));
-    const set = dataTables(all.uses);
-    const tables = new Map(set.tables);
-    for (const change of diff.changes) {
-      switch (change._tag) {
-        case "TableAdded":
-        case "TableRemoved":
-        case "TableChanged":
-          addTable(tables, change.table);
-          break;
-        case "TableRenamed":
-          addTable(tables, change.before.identity);
-          addTable(tables, change.after.identity);
-          break;
-        default:
-      }
-    }
-    return { tables, unresolved: set.unresolved } satisfies TableSet;
-  });
-
-/**
- * Why `own` (the data tables of a migration) cannot be carried over `touched` (what the other
- * side changed), or undefined when they are disjoint. Unresolved on either side stops.
- */
-export const dataConflict = (own: TableSet, touched: TableSet) => {
-  const shared = [...own.tables].flatMap(([key, label]) =>
-    touched.tables.has(key) ? [label] : [],
-  );
-  const unresolved = [...own.unresolved, ...touched.unresolved];
-  if (shared.length === 0 && unresolved.length === 0) {
-    return undefined;
-  }
-  return [
-    ...(shared.length ? [`shared tables: ${shared.join(", ")}`] : []),
-    ...(unresolved.length
-      ? [`unresolved statements (count as every table): ${unresolved.join("; ")}`]
-      : []),
-  ].join("; ");
+export const authoredPairStatements = (
+  flows: { readonly down: readonly StatementFlow[]; readonly up: readonly StatementFlow[] },
+  {
+    after,
+    before,
+    decisions,
+    typeChange,
+  }: Omit<Parameters<typeof classifyFlows>[0], "decisions" | "flows"> & {
+    readonly decisions: readonly MigrationDecision[];
+  },
+) => {
+  const authored = (input: Parameters<typeof classifyFlows>[0]) => [
+    ...new Set(
+      classifyFlows(input).flatMap((item) => (item.class === "authored" ? [item.statement] : [])),
+    ),
+  ];
+  return {
+    down: authored({
+      after: before,
+      before: after,
+      decisions: invertRenameDecisions(decisions),
+      flows: flows.down,
+      typeChange,
+    }),
+    up: authored({ after, before, decisions, flows: flows.up, typeChange }),
+  };
 };

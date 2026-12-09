@@ -11,7 +11,7 @@ import { prepareMigrationDecisions, resolveMigrationDecisions } from "@uncutsql/
 import type { DatabaseSchema } from "@uncutsql/core";
 
 import { resolveConfig } from "../src/config.ts";
-import { decodeRebaseDecisions } from "../src/rebase-decisions.ts";
+import { decodeRebaseDecisions, keptResolution } from "../src/rebase-decisions.ts";
 
 const compile = (name: string) =>
   new Ajv({ strict: true }).compile(
@@ -361,6 +361,80 @@ test("rebase decisions schema agrees with the decoder", () => {
   assert.equal(validate(document("DuplicateTable", { action: "retarget", target: "y" })), false);
 
   const from = "000002.up.sql";
+  for (const side of ["up", "down"]) {
+    const concurrent = {
+      code: "Concurrent",
+      id: `abc/${side}/def.1/concurrent`,
+      message: "m",
+      migration: from,
+      statement: 1,
+    };
+    for (const [resolution, valid] of [
+      [{ action: "pending" }, true],
+      [{ action: "keep" }, true],
+      [{ action: "skip" }, true],
+      [{ action: "regenerate" }, false],
+      [{ action: "retarget", target: "y" }, false],
+      [{ action: "keep", target: "y" }, false],
+    ] as const) {
+      const value = { decisions: [{ ...concurrent, resolution }], onto: "def", version: 1 };
+      assert.equal(validate(value), valid, JSON.stringify(value));
+      if (valid) {
+        assert.doesNotThrow(() => decodeRebaseDecisions(value));
+      } else {
+        assert.throws(() => decodeRebaseDecisions(value));
+      }
+    }
+  }
+  for (const [resolution, valid] of [
+    [{ action: "pending" }, true],
+    [{ action: "keep" }, true],
+    [{ action: "skip" }, true],
+    // Whether a finding is Undeclared<Kind> is not in the document: rebase checks it.
+    [{ action: "retarget", target: "y" }, true],
+    [{ action: "retarget" }, false],
+    [{ action: "regenerate" }, false],
+    [{ action: "keep", target: "y" }, false],
+  ] as const) {
+    const analysis = {
+      code: "Analysis",
+      id: "abc/up/def.1/analysis",
+      message: "m",
+      migration: from,
+      resolution,
+      statement: 1,
+    };
+    const value = { decisions: [analysis], onto: "def", version: 1 };
+    assert.equal(validate(value), valid, JSON.stringify(value));
+    if (valid) {
+      assert.doesNotThrow(() => decodeRebaseDecisions(value));
+    } else {
+      assert.throws(() => decodeRebaseDecisions(value));
+    }
+  }
+  const kept = {
+    decisions: [
+      {
+        code: "Analysis",
+        id: "abc/up/def.1/analysis",
+        message: "m",
+        migration: from,
+        resolution: { action: "retarget" as const, target: "y" },
+        statement: 1,
+      },
+    ],
+    onto: "def",
+    version: 1 as const,
+  };
+  const pending = { ...kept.decisions[0]!, resolution: { action: "pending" as const } };
+  assert.deepEqual(
+    keptResolution(kept, pending, "UndeclaredColumn"),
+    kept.decisions[0]!.resolution,
+  );
+  assert.deepEqual(keptResolution(kept, pending), { action: "pending" });
+  assert.equal(validate(document("DuplicateTable", { action: "keep" })), false);
+  assert.throws(() => decodeRebaseDecisions(document("DuplicateTable", { action: "keep" })));
+
   const parse = { code: "ParseError", id: "abc/parse", message: "m", migration: from };
   const final = { code: "FinalCheck", id: "final", message: "m" };
   for (const [decision, resolution, valid] of [

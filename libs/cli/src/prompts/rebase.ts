@@ -8,17 +8,25 @@ import type { Conversation } from "./conversation.ts";
 
 const cancelled = "Rebase cancelled.";
 
-type Action = "skip" | "retarget" | "regenerate";
+type Action = "keep" | "keep_carried" | "keep_regenerated" | "skip" | "retarget" | "regenerate";
 
 const chooseAction = async (
   failure: RebaseDecision,
   question: string,
   edits: boolean,
   ui: Conversation,
+  finding: string,
 ) => {
   const kind = decisionKind(failure.id);
   const statement = kind === "statement" && edits;
-  const choices: { label: string; value: Action }[] = [
+  const carried: { label: string; value: Action }[] = [
+    { label: "Keep: carry the statement as is", value: "keep" },
+    { label: style("red", "Skip: drop the statement"), value: "skip" },
+    ...(kind === "analysis" && edits && retargetable(finding)
+      ? [{ label: "Retarget: use an existing name instead", value: "retarget" as const }]
+      : []),
+  ];
+  const replayed: { label: string; value: Action }[] = [
     ...(statement
       ? [
           {
@@ -40,6 +48,19 @@ const chooseAction = async (
       value: "regenerate",
     },
   ];
+  const overlap: { label: string; value: Action }[] = [
+    { label: "Keep carried: use the branch's statement", value: "keep_carried" },
+    {
+      label: style("red", "Keep regenerated: drop the branch's statement"),
+      value: "keep_regenerated",
+    },
+  ];
+  const choices =
+    kind === "overlap"
+      ? overlap
+      : kind === "concurrent" || kind === "analysis"
+        ? carried
+        : replayed;
   if (!ui.line) {
     const selected = ui.answer(
       await select<Action | "cancel">({
@@ -84,14 +105,23 @@ const askName = async (question: string, ui: Conversation) => {
   }
 };
 
-/** `edits` is false when the dialect cannot skip or retarget a statement. */
-export const promptRebaseDecision = (failure: RebaseDecision, edits: boolean, ui: Conversation) =>
+/**
+ * `edits` is false when the dialect cannot skip or retarget a statement. `finding` is the code a
+ * `retarget` of an `analysis` decision answers.
+ */
+export const promptRebaseDecision = (
+  failure: RebaseDecision,
+  edits: boolean,
+  ui: Conversation,
+  finding = failure.code,
+) =>
   promptIO(async (): Promise<RebaseResolution> => {
     const action = await chooseAction(
       failure,
       `${decisionSubject(failure)}: ${failure.message}`,
       edits,
       ui,
+      finding,
     );
     if (action === "retarget") {
       return { action, target: await askName("Name to use instead", ui) };
