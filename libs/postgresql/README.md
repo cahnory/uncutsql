@@ -117,7 +117,8 @@ To apply those migrations, also install
   Data statements must sit between `BEGIN` and `COMMIT`. The tables and columns they name must
   resolve in the schema at that statement. A write to a view is not supported yet. `finalize` refuses
   an authored write whose value can never fit its column, such as a string longer than its
-  `varchar(n)`; a value that only may not fit is not checked.
+  `varchar(n)`, or may be altered without an error, such as a `varchar(255)` written into a
+  `varchar(50)`; write the conversion with `CAST` to accept it.
 
 - **Identity position copy**, in migrations only: generated downs that re-create an identity column
   rename its sequence (`ALTER SEQUENCE table_column_seq RENAME TO name`) and copy its position with

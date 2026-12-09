@@ -451,14 +451,16 @@ for (const name of ["sqlite", "postgresql"] as const) {
     }
   });
 
-  test(`${name}: integer fills of a new column ask nothing`, () => {
+  test(`${name}: integer fills of a new column ask nothing and add no guard`, () => {
     using p = project(name, fitSchema);
     p.draft(fitSchema.replace("DEFAULT 0", "DEFAULT 0, d integer DEFAULT 0"), [
       "UPDATE a SET d = id WHERE d IS NULL OR d = 0;",
       // A second write of `d` is harmless only through the implication.
       "UPDATE a SET d = 1 WHERE NOT (d IS NOT NULL);",
     ]);
+    const draft = p.read("draft.up.sql").split("\n").slice(1);
     p.ok("finalize");
+    assert.deepEqual(p.read("000002.up.sql").split("\n").slice(1), draft);
   });
 
   test(`${name}: implied writes of a kept column are not asked as overwrites`, () => {
@@ -480,29 +482,47 @@ for (const name of ["sqlite", "postgresql"] as const) {
   });
 
   test(`${name}: finalizing a generated type change adds no statement or guard`, () => {
-    const type = name === "sqlite" ? "TEXT" : "numeric";
-    using p = project(name, `CREATE TABLE t (v ${type});`);
-    writeFileSync(join(p.cwd, "schema.sql"), "CREATE TABLE t (v integer);");
-    p.ok("generate", "--write-decisions=choices.json");
-    const choices = JSON.parse(readFileSync(join(p.cwd, "choices.json"), "utf8"));
-    for (const item of choices.decisions) {
-      item.resolution = {
-        action: item.kind === "type_change_loss" ? "guard" : "accept_failure",
-      };
-    }
-    writeFileSync(join(p.cwd, "choices.json"), JSON.stringify(choices));
-    p.ok("generate", "--draft", "--decisions", "choices.json");
-    const sql = (file: string) =>
-      p
-        .read(file)
-        .split("\n")
-        .filter((line) => !line.startsWith("-- uncutsql-"));
-    const draft = sql("draft.up.sql");
-    assert.ok(draft.some((line) => line.includes("type_change_loss")));
-    p.ok("finalize");
-    assert.deepEqual(sql("000002.up.sql"), draft);
+    finalizeGeneratedTypeChange(name);
   });
 }
+
+/** ADR 0042's guarded type change: finalize publishes the generated SQL as it is. */
+function finalizeGeneratedTypeChange(name: keyof typeof dialects, dialect?: string) {
+  const type = name === "sqlite" ? "TEXT" : "numeric";
+  using p = project(name, `CREATE TABLE t (v ${type});`, dialect);
+  writeFileSync(join(p.cwd, "schema.sql"), "CREATE TABLE t (v integer);");
+  p.ok("generate", "--write-decisions=choices.json");
+  const choices = JSON.parse(readFileSync(join(p.cwd, "choices.json"), "utf8"));
+  for (const item of choices.decisions) {
+    item.resolution = {
+      action: item.kind === "type_change_loss" ? "guard" : "accept_failure",
+    };
+  }
+  writeFileSync(join(p.cwd, "choices.json"), JSON.stringify(choices));
+  p.ok("generate", "--draft", "--decisions", "choices.json");
+  const sql = (file: string) =>
+    p
+      .read(file)
+      .split("\n")
+      .filter((line) => !line.startsWith("-- uncutsql-"));
+  const draft = sql("draft.up.sql");
+  assert.ok(draft.some((line) => line.includes("type_change_loss")));
+  // SQLite changes a type by copying the rows into a new table.
+  if (name === "sqlite") {
+    assert.ok(draft.some((line) => /^INSERT\b.*\bSELECT\b/.test(line)));
+  }
+  p.ok("finalize");
+  assert.deepEqual(sql("000002.up.sql"), draft);
+}
+
+// Non-STRICT SQLite keeps '12abc' as text: nothing is coerced, so nothing is checked or asked.
+test("sqlite: non-numeric text into a non-STRICT INTEGER column asks nothing and adds no guard", () => {
+  using p = project("sqlite", fitSchema);
+  p.draft(fitSchema.replace("DEFAULT 0", "DEFAULT 0, d integer"), ["UPDATE a SET d = '12abc';"]);
+  const draft = p.read("draft.up.sql").split("\n").slice(1);
+  p.ok("finalize");
+  assert.deepEqual(p.read("000002.up.sql").split("\n").slice(1), draft);
+});
 
 // ADR 0049 Decision 2: a write the engine may alter without a trace is refused until it is explicit.
 const key = "id integer NOT NULL PRIMARY KEY";
@@ -616,6 +636,11 @@ test("sqlite: finalize refuses a Guard answer, naming the dialect, and leaves th
   );
   assert.equal(p.read("draft.up.sql"), draft);
   assert.equal(existsSync(p.path("000002.up.sql")), false);
+});
+
+// ADR 0049 Decision 5: the hook is not asked about a generated copy.
+test("sqlite: a generated copy gets no fit guard from a dialect that answers Guard", () => {
+  finalizeGeneratedTypeChange("sqlite", guardDialect);
 });
 
 test("sqlite: an explicit CAST is accepted where a Guard answer would be refused", () => {

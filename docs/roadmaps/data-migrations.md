@@ -331,7 +331,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] Extend `SemanticValueDomain` with text length bounds and three-state NULL; "fits into" in core; dialect implicit conversions and cast failure behavior.
       Done in core ([notes](../../libs/core/DEVELOPMENT.md#value-domains-and-fit-verdicts)), PostgreSQL ([notes](../../libs/postgresql/DEVELOPMENT.md#data-flow-lowering-adr-0048); labels and fractional digits, DMG-16-13) and SQLite ([notes](../../libs/sqlite/DEVELOPMENT.md#values-and-domains)).
 - [x] Fit verdicts on authored writes through the dialect's `fitGuard` hook: never-fits and altered literals refused, `NoGuardPossible` refused at generation (a silent coercion), nothing added where the engine fails loudly (`NoGuardNeeded`); ADR 0042's generated guards unchanged; a `Guard` answer refused at generation while writing fit guards is deferred ([ADR 0049 Decision 4](../adr/0049-fit-guards-and-cost-preview.md#decision-4--guards-are-written-into-the-files-at-finalize)).
-      Done: core hook and verdicts (DMG-16-18); SQLite (DMG-16-19, [table](../../libs/sqlite/DEVELOPMENT.md#fit-guard-answers-adr-0049-decision-2)) and PostgreSQL (DMG-16-20, [table](../../libs/postgresql/DEVELOPMENT.md#fit-guard-answers-adr-0049-decision-2)) hooks answer no `Guard`; the CLI passes the hook, refuses `NoGuardPossible` (DMG-16-21) and a `Guard` answer (DMG-16-22-a); CLI acceptance DMG-16-16.
+      Done: core hook and verdicts (DMG-16-18); SQLite (DMG-16-19, [table](../../libs/sqlite/DEVELOPMENT.md#fit-guard-answers-adr-0049-decision-2)) and PostgreSQL (DMG-16-20, [table](../../libs/postgresql/DEVELOPMENT.md#fit-guard-answers-adr-0049-decision-2)) hooks answer no `Guard`; the CLI passes the hook, refuses `NoGuardPossible` (DMG-16-21) and a `Guard` answer (DMG-16-22-a); CLI acceptance DMG-16-24.
       Explicit-form lowering (ADR 0048 Decision 7 (3)–(4)), done in both dialects: top-level SQLite INTEGER/NUMERIC casts into non-STRICT columns of that family, casts over unmodeled operands and in `UPDATE … FROM` not wrapped in an implicit Convert (DMG-16-21-b); likewise in `INSERT … SELECT` not from one relation and `ON CONFLICT … DO UPDATE`, PostgreSQL identity/`nextval` defaults as an implicit Convert of the identity call (DMG-16-21-c, DMG-16-21-e).
 - [x] Abort form for guards folded into a generated copy, settled by native probe.
       Never fold; every guard is a separate scan ([ADR 0049 Decision 5](../adr/0049-fit-guards-and-cost-preview.md#decision-5--guard-cost-and-folding)); probe facts recorded (DMG-16-1).
@@ -341,6 +341,8 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
       Done: PostgreSQL under two session settings (DMG-16-9, DMG-16-14, [notes](../../libs/postgresql/DEVELOPMENT.md#fit-differential-tests-adr-0048-decision-9)), SQLite on `node:sqlite` and libSQL (DMG-16-15, [notes](../../libs/sqlite/DEVELOPMENT.md#fit-differential-tests-adr-0048-decision-9)); each fit guard answer checked natively (DMG-16-19, DMG-16-20), with false-positive cases (DMG-16-23, [SQLite](../../libs/sqlite/DEVELOPMENT.md#fit-differential-tests-adr-0048-decision-9), [PostgreSQL](../../libs/postgresql/DEVELOPMENT.md#fit-differential-tests-adr-0048-decision-9)).
 - [x] SQLite value domains: one domain per affinity, non-numeric text labelled, literal round trip (decided 2026-12-08).
       Done (DMG-16-12, [notes](../../libs/sqlite/DEVELOPMENT.md#values-and-domains)).
+
+**Status:** done 2026-12-09.
 
 **Decisions:** value domains, fit outcomes, value lowering, general implications and D5, planner, 2026-12-08 (ADR 0048 Decision 7 and Open questions, ADR 0049 Decision 2). PostgreSQL function signatures (`length`, `upper`/`lower`) and cast/VALUES details, planner, 2026-12-08 (ADR 0048 Decision 7 items 4 and 5). Value domains (labels, affinity domains, PostgreSQL distinctions), case 1 NOT NULL verdict, guard hook and no-guard-possible refusal, never fold: maintainer, 2026-12-08 (ADR 0048 Decisions 3 and 7, ADR 0049 Decisions 2–7); encodings: planner, 2026-12-08. Fit guard placement versus silent coercion, option (b), maintainer, 2026-12-08 (ADR 0049 Decisions 2 and 3); hook shape, rows, unknown values, refusal, placement and re-derivation, planner, 2026-12-08 (ADR 0049 Decision 2 encodings). Explicit casts over unmodeled operands and top-level casts in `UPDATE … FROM`, planner, 2026-12-08 (ADR 0048 Decision 7). Explicit forms in `INSERT … SELECT` not from one relation and in `ON CONFLICT … DO UPDATE`, PostgreSQL identity and `nextval` defaults, planner, 2026-12-08 (ADR 0048 Decision 7 (4)). Writing fit guards deferred and a `Guard` answer refused, maintainer, 2026-12-08 (ADR 0049 Decision 4); refusal code and message, planner, 2026-12-08.
 
@@ -402,7 +404,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] Root `README.md`: a Features bullet, a Supported databases row (experimental: not yet) and a short data migrations section linking to the CLI README.
 - [ ] Close the project: every milestone status in this roadmap is done.
 
-"Close the project" waits for DMG-16 (fit guards, in progress).
+"Close the project" waited for DMG-16 (fit guards), done 2026-12-09.
 
 **Acceptance:** `pnpm verify` passes, the changesets are in the branch, and no README still states a limitation this phase removed.
 
