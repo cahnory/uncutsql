@@ -98,6 +98,7 @@ for (const [owner, allowed] of Object.entries(boundaries)) {
         "typeScriptApplicationContract",
         "union",
         "walkMappedModule",
+        "withoutLimits",
       ]);
       for (const statement of tree.statements) {
         if (

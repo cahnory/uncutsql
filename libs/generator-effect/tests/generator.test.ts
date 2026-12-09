@@ -146,3 +146,32 @@ test("opaque values and invalid named references produce explicit failures", () 
   );
   assert.equal(Effect.runSync(Effect.flip(generate(input(), "bad"))).code, "invalid-options");
 });
+
+test("limits and non-finite numbers leave the generated module unchanged", () => {
+  type Atom = Extract<TypeScriptValueType, { kind: "brand" | "limited" | "named" | "primitive" }>;
+  const number = { kind: "primitive", name: "number" } as const;
+  const brand = { base: number, identity: "account", kind: "brand" } as const;
+  const id = { id: "account", kind: "named" } as const;
+  const contentFor = (limit: boolean) => {
+    const wrap = (value: Atom): Atom =>
+      limit ? { kind: "limited", limits: { integer: true }, value } : value;
+    const read: Atom = limit ? { ...number, nonFinite: ["NaN"] } : number;
+    const base = table("t", read);
+    const columns = [read, id, brand].map((select, index) => {
+      const value = wrap(index === 0 ? number : select);
+      return {
+        ...base.columns[0]!,
+        insert: { allowed: true, omission: "required", value } as const,
+        propertyName: String(index),
+        select,
+        update: { allowed: true, omission: "allowed", value } as const,
+      };
+    });
+    const schema = {
+      ...input({ ...base, columns }),
+      namedTypes: [{ id: "account", name: "AccountId", value: brand }],
+    };
+    return Effect.runSync(generate(schema)).artifacts[0]!.content;
+  };
+  assert.equal(contentFor(true), contentFor(false));
+});

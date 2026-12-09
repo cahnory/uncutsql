@@ -707,3 +707,27 @@ export const unbranded: number = id;
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stdout + result.stderr);
 });
+
+test("limits and non-finite numbers leave the generated module unchanged", () => {
+  type Atom = Extract<TypeScriptValueType, { kind: "brand" | "limited" | "named" | "primitive" }>;
+  const brand = { base: number, identity: "account", kind: "brand" } as const;
+  const id = { id: "account", kind: "named" } as const;
+  const contentFor = (limit: boolean) => {
+    const wrap = (value: Atom): Atom =>
+      limit ? { kind: "limited", limits: { integer: true }, value } : value;
+    const read: Atom = limit ? { ...number, nonFinite: ["NaN"] } : number;
+    const columns = [read, id, brand].map((select, index) => {
+      const value = wrap(index === 0 ? number : select);
+      return {
+        ...columnOf("docs", String(index), select),
+        insert: allowed(value, "required"),
+        update: allowed({ kind: "union", members: [value, nullValue] }, "allowed"),
+      };
+    });
+    return contentOf({
+      ...schemaOf([], [{ id: "account", name: "AccountId", value: brand }]),
+      relations: [{ ...tableOf("docs", []), columns }],
+    });
+  };
+  assert.equal(contentFor(true), contentFor(false));
+});

@@ -5,7 +5,7 @@
 
 Generate Zod 4 schemas from the `TypeScriptApplicationSchema` contract ([ADR 0051](../../docs/adr/0051-zod-generator.md)). The default artifact is `schemas.ts`; `options.fileName` is the only option.
 
-The named-type walk, table and column ordering and duplicate checks come from `walkMappedModule` in `@uncutsql/typescript`, with the diagnostic prefix `zod`. The generator decides no data policy: it emits no coercion, transform, codec or default value. External types are refused (`zod-opaque-type`) and a non-finite literal is `zod-invalid-literal`.
+The named-type walk, table and column ordering and duplicate checks come from `walkMappedModule` in `@uncutsql/typescript`, with the diagnostic prefix `zod`. A `limited` value renders as its value and `nonFinite` is ignored for now. The generator decides no data policy: it emits no coercion, transform, codec or default value. External types are refused (`zod-opaque-type`) and a non-finite literal is `zod-invalid-literal`.
 
 Each table constant is `{ select, insert, update } as const`; the row type is `z.output<typeof Alias.select>` and no insert or update types are exported. `select` is `z.object` (unknown keys stripped); `insert` and `update` are `z.strictObject` with the same columns. A column that allows omission is `z.exactOptional(X)` (never `.optional()`, so an explicit `undefined` is refused); a prohibited write is `z.exactOptional(z.never())`; a required nullable insert stays required with a value that admits `null`. Table and column comments become JSDoc on the constant, its `tables` entry and each column property.
 

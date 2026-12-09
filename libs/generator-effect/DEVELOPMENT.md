@@ -7,7 +7,7 @@ Generate an Effect SQL model class for each mapped table. Select this package as
 
 Each class is a select schema. Its `.insert` and `.update` schemas preserve the mapper's required fields, defaults, nullability and computed-column write restrictions. The exported `tables` object looks up each class by mapped table name. Key types share their brand with Kysely outputs using the same mapper profile. Opaque external TypeScript types produce a diagnostic because they do not supply a runtime schema.
 
-The module is built from `typescript` factory nodes and printed by the compiler printer, which owns quoting, escaping and layout. Ordering, named types and duplicate checks come from `walkMappedModule` in `@uncutsql/typescript`.
+The module is built from `typescript` factory nodes and printed by the compiler printer, which owns quoting, escaping and layout. Ordering, named types and duplicate checks come from `walkMappedModule` in `@uncutsql/typescript`. A `limited` value renders as its value and `nonFinite` is ignored for now.
 
 A table comment is the JSDoc of its model class and `tables` entry, and a column comment that of its field's property assignment. Editors surface the field comment through `Model.Class`'s inferred types: with TypeScript 5.9.3 and Effect 4.1.4, language-service quick info shows it on instance properties, constructor input, `fields`, `insert.fields` and the `Type`, `insert.Type`, `update.Type` and `json.Type` properties. This was checked once with a probe, not by a test.
 

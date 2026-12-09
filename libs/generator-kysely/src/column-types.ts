@@ -2,7 +2,13 @@ import { Result } from "effect";
 import ts from "typescript";
 
 import { CodegenError } from "@uncutsql/core";
-import { allocateAlias, renderValueTypes, typeImport, union } from "@uncutsql/typescript";
+import {
+  allocateAlias,
+  renderValueTypes,
+  typeImport,
+  union,
+  withoutLimits,
+} from "@uncutsql/typescript";
 import type {
   TypeScriptColumn,
   TypeScriptNamedType,
@@ -88,7 +94,21 @@ const sameValue = (a: TypeScriptValueType, b: TypeScriptValueType): boolean => {
         a.members.length === b.members.length &&
         a.members.every((member, index) => sameValue(member, b.members[index]!))
       );
+    // `renderColumnTypes` removes limits before comparing.
+    case "limited":
+      return false;
   }
+};
+
+/** Limits do not change a TypeScript type, so they must not tell operations apart. */
+const typeOnly = (column: TypeScriptColumn): TypeScriptColumn => {
+  const { insert, select, update } = column;
+  return {
+    ...column,
+    insert: insert.allowed ? { ...insert, value: withoutLimits(insert.value) } : insert,
+    select: withoutLimits(select),
+    update: update.allowed ? { ...update, value: withoutLimits(update.value) } : update,
+  };
 };
 
 const insertIssues = {
@@ -124,11 +144,13 @@ export interface RenderedColumnTypes {
 
 /** Render the column types that will share a single output module. */
 export const renderColumnTypes = (
-  namedTypes: readonly TypeScriptNamedType[],
-  columns: readonly TypeScriptColumn[],
+  mappedTypes: readonly TypeScriptNamedType[],
+  mappedColumns: readonly TypeScriptColumn[],
   reservedNames: readonly string[] = [],
 ): Result.Result<RenderedColumnTypes, CodegenError> =>
   Result.gen(function* () {
+    const namedTypes = mappedTypes.map((type) => ({ ...type, value: withoutLimits(type.value) }));
+    const columns = mappedColumns.map(typeOnly);
     const reserved = new Set(reservedNames);
     const helpers = {
       ColumnType: allocateAlias("ColumnType", reserved),

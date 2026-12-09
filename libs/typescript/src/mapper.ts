@@ -17,6 +17,7 @@ import type {
 import { mapTypeScriptValues } from "./value-mapping.ts";
 import { nonFiniteList } from "./value-schemas.ts";
 import { renderValueTypes, union } from "./value-types.ts";
+import { mapChildValues } from "./value-walk.ts";
 
 const fact = <S extends Schema.Constraint>(value: S) =>
   Schema.Union([
@@ -163,32 +164,10 @@ const readableBrandIdentity = (identity: string): string => {
 
 /** The value with every brand identity made readable, for a hover. */
 const readableBrands = <Value extends TypeScriptValueType>(value: Value): Value => {
-  // Only brand nodes change; every other node keeps its kind, so the result has the input's type.
-  const rewrite = (value: TypeScriptValueType): unknown => {
-    switch (value.kind) {
-      case "array":
-        return { ...value, element: rewrite(value.element) };
-      case "brand":
-        return {
-          ...value,
-          base: rewrite(value.base),
-          identity: readableBrandIdentity(value.identity),
-        };
-      case "object":
-        return {
-          ...value,
-          properties: value.properties.map((property) => ({
-            ...property,
-            value: rewrite(property.value),
-          })),
-        };
-      case "union":
-        return { ...value, members: value.members.map(rewrite) };
-      default:
-        return value;
-    }
-  };
-  return rewrite(value) as Value;
+  const rewritten = mapChildValues(value, readableBrands);
+  return rewritten.kind === "brand"
+    ? { ...rewritten, identity: readableBrandIdentity(rewritten.identity) }
+    : rewritten;
 };
 
 /** A declaration for a hover, which is not a module: no `export`. */
@@ -214,6 +193,9 @@ const renderDescriptionValues = (
         break;
       case "brand":
         visit(value.base);
+        break;
+      case "limited":
+        visit(value.value);
         break;
       case "named": {
         const definition = definitions.get(value.id);

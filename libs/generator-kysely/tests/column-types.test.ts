@@ -282,3 +282,43 @@ const omittedRequired: Insertable<RequiredInput> = {};
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stdout + result.stderr);
 });
+
+test("limits and non-finite numbers leave the generated module unchanged", () => {
+  type Atom = Extract<TypeScriptValueType, { kind: "brand" | "limited" | "named" | "primitive" }>;
+  const plugin = Effect.runSync(decodeGeneratorPlugin(generator));
+  const moduleFor = (limit: boolean) => {
+    const base = { base: number, identity: "account", kind: "brand" } as const;
+    const id = { id: "account", kind: "named" } as const;
+    const wrap = (value: Atom): Atom =>
+      limit ? { kind: "limited", limits: { integer: true }, value } : value;
+    const read: Atom = limit ? { ...number, nonFinite: ["NaN"] } : number;
+    const nullable = (value: TypeScriptValueType) =>
+      ({ kind: "union", members: [value, nullValue] }) as TypeScriptValueType;
+    return Effect.runSync(
+      plugin.generate(
+        typeScriptApplicationContract,
+        {
+          contract: typeScriptApplicationContract,
+          diagnostics: [],
+          namedTypes: [{ id: "account", name: "AccountId", value: base }],
+          relations: [
+            {
+              columns: [
+                column("id", id, omittable(wrap(id)), omittable(wrap(id))),
+                column("score", read, required(wrap(number)), omittable(wrap(number))),
+                column("rank", nullable(read), omittable(nullable(wrap(number))), forbidden),
+                column("own", base, required(wrap(base)), forbidden),
+              ],
+              identity: { name: "t" },
+              kind: "table",
+              propertyName: "t",
+              status: "mapped",
+            },
+          ],
+        },
+        {},
+      ),
+    ).artifacts[0]!.content;
+  };
+  assert.equal(moduleFor(true), moduleFor(false));
+});

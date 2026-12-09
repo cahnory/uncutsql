@@ -96,6 +96,9 @@ const collectImports = (
       imports.set(importKey(brandImport), brandImport);
       collectImports(value.base, imports);
       break;
+    case "limited":
+      collectImports(value.value, imports);
+      break;
     case "external":
       imports.set(importKey(value.reference), value.reference);
       break;
@@ -257,6 +260,8 @@ export const renderValueTypes = (
             ]);
           case "external":
             return factory.createTypeReferenceNode(importAliases.get(importKey(value.reference))!);
+          case "limited":
+            return yield* renderValue(value.value);
           case "literal":
             return yield* renderLiteral(value.value);
           case "named":

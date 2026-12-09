@@ -23,7 +23,9 @@ export type {
   TypeScriptColumn,
   TypeScriptImportReference,
   TypeScriptInsert,
+  TypeScriptLimits,
   TypeScriptNamedType,
+  TypeScriptNonFinite,
   TypeScriptNonNullValueType,
   TypeScriptObjectProperty,
   TypeScriptRelation,
@@ -35,3 +37,4 @@ export type {
 export { mapTypeScriptValues } from "./value-mapping.ts";
 export { allocateAlias, quote, renderValueTypes, typeImport, union } from "./value-types.ts";
 export type { RenderedValueTypes } from "./value-types.ts";
+export { withoutLimits } from "./value-walk.ts";

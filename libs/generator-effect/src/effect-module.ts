@@ -212,6 +212,8 @@ export const renderEffectModule = (
               return member("Schema", "Date");
             case "null":
               return member("Schema", "Null");
+            case "limited":
+              return yield* render(value.value);
             case "literal":
               if (typeof value.value === "number" && !Number.isFinite(value.value)) {
                 return yield* Result.fail(

@@ -110,6 +110,8 @@ const protoPath = (value: TypeScriptValueType, path: string): string | undefined
       return protoPath(value.element, `${path}[]`);
     case "brand":
       return protoPath(value.base, path);
+    case "limited":
+      return protoPath(value.value, path);
     case "object":
       for (const property of value.properties) {
         const next = `${path}.${quote(property.name)}`;
@@ -259,6 +261,8 @@ export const renderZodModule = (
               return z("date");
             case "null":
               return z("null");
+            case "limited":
+              return yield* render(value.value);
             case "literal":
               if (typeof value.value === "number" && !Number.isFinite(value.value)) {
                 return yield* Result.fail(

@@ -5,7 +5,7 @@
 
 This package owns the mapped TypeScript schema that generators consume. Its
 application contract ID is `@uncutsql/typescript` and its current version is
-`2` (see [Breaking changes](#breaking-changes)). Use the exported `typeScriptApplicationContract` for schema and plugin
+`3` (see [Breaking changes](#breaking-changes)). Use the exported `typeScriptApplicationContract` for schema and plugin
 metadata. The contract version is independent of the npm package version.
 Implementation status lives in the [codegen roadmap](../../docs/roadmaps/codegen.md).
 
@@ -30,7 +30,7 @@ present. Omission belongs to the write policy.
 
 The mapper records the sources of non-null representations in optional column
 `notes`. The decoder requires a non-empty array of non-empty strings when the
-field is present. Generators ignore it and the contract stays at version 2.
+field is present. Generators ignore it.
 
 Value nodes describe primitives, `Uint8Array`, `Date`, literals, flat unions,
 null, named references, external references, brands, arrays and objects. An
@@ -54,8 +54,19 @@ Mapped tables and columns carry an optional, non-empty `comment`, copied from
 the semantic contract ([ADR 0029](../../docs/adr/0029-postgresql-comments.md)
 Decision 5). Both decoders refuse an empty string. The profile option
 `comments` (default `true`, resolved as `ResolvedTypeScriptProfile.comments`)
-drops them in the mapper, so generators have no option of their own. The fields
-are additive, so the contract stays at version 2.
+drops them in the mapper, so generators have no option of their own.
+
+**Limits and non-finite numbers** (contract version 3,
+[ADR 0052](../../docs/adr/0052-type-limits.md) Decision 1). A `number` is finite
+unless its `nonFinite` lists more values. A `limited` atom wraps a primitive, a
+brand or a named brand with `TypeScriptLimits`. The mapper emits neither yet.
+The decoder checks that the limit fields fit the base primitive: for a primitive
+or inline brand on the atom itself, and for a named reference in a filter over the
+whole decoded document, which resolves the id in `namedTypes`. Unknown ids are
+left to the missing-type errors of the renderers. `withoutLimits(value)` returns
+a value with every `limited` atom replaced by its `value`, at any depth, for
+consumers that only need the TypeScript type. `renderValueTypes` renders a
+`limited` atom as its value and any `number` as `number`.
 
 Generators attach a comment with `addJsDocComment(node, comment)`, which
 changes the node in place through `ts.addSyntheticLeadingComment`; use a new
@@ -231,6 +242,12 @@ one line when all permitted operations use the same sources. See
 [ADR 0043, Decision 1](../../docs/adr/0043-mapper-types-in-the-editor.md#decision-1--mappers-describe-their-own-output).
 
 ## Breaking changes
+
+**Contract version 3 (LIM-03, [ADR 0052](../../docs/adr/0052-type-limits.md) Decision 1).**
+`TypeScriptNonNullValueAtom` gains `{ kind: "limited", limits, value }` and the
+`number` primitive gains `nonFinite`, with the exported `TypeScriptLimits` and
+`TypeScriptNonFinite`. A consumer that switches over every value kind must handle
+`limited`. The decoder and `makeTypeScriptFileGenerator` accept version 3 only.
 
 **Mapper descriptions (ETS-05, [ADR 0043](../../docs/adr/0043-mapper-types-in-the-editor.md) Decision 1).**
 `ResolvedTypeScriptProfile` gains the required `resolveValueType(identity, operation, kind?)`, which returns the representation and its source. `TypeScriptColumn` gains the optional `notes`. The application contract stays at version 2.
