@@ -108,11 +108,11 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 ### ZOD-05 — Demo, documentation and release
 
 - [x] Demo: add a `zod` generator to `apps/demo/examples/codegen/uncutsql.config.json` and the PostgreSQL codegen example, commit the generated files, and add an example that parses untrusted input with `Accounts.insert` and passes the result to a Kysely insert. A demo test compiles and runs it, and `codegen --check` stays current.
-      **Status:** Done on 2026-12-09: `examples/codegen/zod-input.ts` runs in `codegen.test.ts`; `codegen-postgresql/generated/schemas.ts` is checked in and compared by its test.
+      **Status:** Done: `examples/codegen/zod-input.ts` runs in `codegen.test.ts`; `codegen-postgresql/generated/schemas.ts` checked in and compared.
 - [x] Documentation: a "Zod quick start" in `docs/codegen.md` (title updated), the package row in the root `README.md` table and in `libs/cli/README.md` where generators are listed, and the package `README.md` (setup, example, operations, the `exactOptionalPropertyTypes` note, brands at trust boundaries, refusals, the tested Zod version).
-      **Status:** Done on 2026-12-09: the guides and the package README state every limitation and the tested Zod 4.6.7.
+      **Status:** Done: guides and package README state every limitation and the tested Zod 4.6.7.
 - [x] Release: remove `"private": true`, add the changeset for `@uncutsql/generator-zod` (and for `@uncutsql/typescript`, `@uncutsql/generator-effect`, `@uncutsql/generator-kysely` if ZOD-02 changed their public API), and list in the roadmap status the npm steps the maintainer does at release ([publishing a new package](../releasing.md#publishing-a-new-package)).
-      **Status:** Done on 2026-12-09: changesets for `@uncutsql/generator-zod` and `@uncutsql/typescript` (no Effect or Kysely changeset). Maintainer npm steps: run Prepare release; under **Before merging**, at most 2 days before merging, run `pnpm release:placeholders` while logged in to npm, and set the trusted publisher for `@uncutsql/generator-zod` (GitHub Actions, owner `cahnory`, repository `uncutsql`, workflow `release.yml`, environment `release`, npm publish allowed); then merge.
+      **Status:** Done: changesets for `@uncutsql/generator-zod` and `@uncutsql/typescript` only. Maintainer: run Prepare release; under **Before merging** (≤2 days before merge) run `pnpm release:placeholders` logged in to npm and set the trusted publisher for `@uncutsql/generator-zod` (GitHub Actions, `cahnory/uncutsql`, `release.yml`, environment `release`); then merge.
 
 **Acceptance:** `pnpm verify` passes, `pnpm check:lint` accepts the package as publishable, and the demo test runs the Zod example. Every limitation of ADR 0051 users can hit (no coercion, external types refused, exact omission, `__proto__`) is stated in the package README.
 
