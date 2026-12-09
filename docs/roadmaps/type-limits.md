@@ -93,7 +93,7 @@ Decision 6 corrected: the option is documented in docs/codegen.md and the mapper
 ### LIM-04 — Limits and non-finite numbers in the mapper
 
 - [x] `nonFinite` copied from the mapped domains onto `number` atoms of every operation; none for overrides; the union of `nonFinite` when several domains map to one `number`.
-      Brands ignore `nonFinite` for compatibility; columns that differ get an inline brand ([Decision 4](../adr/0052-type-limits.md#decision-4--non-finite-numbers-come-from-the-domain)).
+      Brands ignore `nonFinite`; differing columns get an inline brand ([Decision 4](../adr/0052-type-limits.md#decision-4--non-finite-numbers-come-from-the-domain)).
 - [x] `insert` and `update` members wrapped in `limited` atoms from the domains each value was mapped from, never `select` ([Decision 2](../adr/0052-type-limits.md#decision-2--limits-apply-to-inserts-and-updates-only)).
 - [x] The representation table of [Decision 3](../adr/0052-type-limits.md#decision-3--which-limits-each-representation-gets): safe-integer bounds only on `number`, bigint bounds, integer strings, decimals as `number` and as `string`, `maxLength` on unlabelled text only; none for overrides, literals, labelled text, nested values. Members keep limits only when every domain mapping to them gives the same limits.
 - [x] Brands: the brand policy wraps the brand inside the `limited` atom, so named brands stay shared.
