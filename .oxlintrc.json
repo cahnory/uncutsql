@@ -16,6 +16,12 @@
   "jsPlugins": ["eslint-plugin-perfectionist", "./scripts/lint-rules.ts"],
   "overrides": [
     {
+      "files": ["apps/*/src/**", "libs/*/src/**"],
+      "rules": {
+        "workspace/no-throw": "error"
+      }
+    },
+    {
       "files": ["apps/*/tests/**", "libs/*/tests/**"],
       "rules": {
         "workspace/test-paths-from-file": "error"
