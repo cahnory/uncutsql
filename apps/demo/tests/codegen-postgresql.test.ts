@@ -81,7 +81,7 @@ test("PostgreSQL codegen demo generates offline, matches checked-in outputs and 
   const initial = run();
   assert.equal(initial.status, 0, initial.stderr);
   assert.match(initial.stderr, /postgresql\.view\.unsupported.*"public"\."order_totals".*omitted/);
-  for (const file of ["database.ts", "models.ts"]) {
+  for (const file of ["database.ts", "models.ts", "schemas.ts"]) {
     assert.equal(
       readFileSync(join(cwd, "generated", file), "utf8"),
       readFileSync(join(example, "generated", file), "utf8"),

@@ -152,10 +152,11 @@ pnpm demo:cli --config examples/codegen/uncutsql.config.json codegen
 pnpm demo:cli --config examples/codegen/uncutsql.config.json codegen --check
 node apps/demo/examples/codegen/exercise.ts
 node apps/demo/examples/codegen/effect-sql.ts
+node apps/demo/examples/codegen/zod-input.ts
 ```
 
 The Effect SQL models and Kysely interfaces share the default branded IDs. A second Kysely module uses plain keys. Generation only reads the desired schemas. The separate
-exercises run Kysely queries and an Effect SQL repository against in-memory SQLite databases. See the [queries](examples/codegen/queries.ts) and the [project quick start](../../docs/codegen.md).
+exercises run Kysely queries and an Effect SQL repository against in-memory SQLite databases. `zod-input.ts` parses untrusted JSON with the generated Zod insert schema before a Kysely insert. See the [queries](examples/codegen/queries.ts) and the [project quick start](../../docs/codegen.md).
 
 ## PostgreSQL `account_plan` enum
 

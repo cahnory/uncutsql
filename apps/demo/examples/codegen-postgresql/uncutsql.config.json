@@ -27,6 +27,11 @@
       "plugin": "@uncutsql/generator-kysely",
       "mapper": "application",
       "output": "./generated"
+    },
+    "zod": {
+      "plugin": "@uncutsql/generator-zod",
+      "mapper": "application",
+      "output": "./generated"
     }
   }
 }
