@@ -1169,3 +1169,140 @@ test("branded limits leave the rendered types unchanged", () => {
     render(numberValue, { kind: "union", members: [numberValue, nullValue] }),
   );
 });
+
+const allNonFinite = ["NaN", "Infinity", "-Infinity"] as const;
+const infinities = ["Infinity", "-Infinity"] as const;
+const numberWith = (nonFinite: readonly ("NaN" | "Infinity" | "-Infinity")[]) =>
+  ({ ...numberValue, nonFinite }) as const;
+const integerOf = (maximum: string): SemanticValueDomain => ({
+  kind: "integer",
+  maximum,
+  minimum: `-${maximum}`,
+});
+
+/** The select, insert and update values of one column. */
+const operationsOf = (type: SemanticColumn["type"], options?: unknown) => {
+  const [mapped] = columnsOf(Effect.runSync(map(schema(column("value", { type })), options)));
+  assert.ok(mapped?.insert.allowed && mapped.update.allowed);
+  return [mapped.select, mapped.insert.value, mapped.update.value];
+};
+const everywhere = (value: TypeScriptValueType) => [value, value, value];
+
+test("PostgreSQL numbers carry the nonFinite of their domain in every operation", () => {
+  const asNumber = {
+    types: { byKind: { decimal: { value: "number" }, integer: { value: "number" } } },
+  };
+  const doublePrecision: SemanticValueDomain = { kind: "real", nonFinite: allNonFinite };
+  const bare: SemanticValueDomain = { kind: "decimal", nonFinite: allNonFinite };
+  const money: SemanticValueDomain = {
+    kind: "decimal",
+    nonFinite: ["NaN"],
+    precision: { digits: 12, radix: 10, scale: 2 },
+  };
+  for (const [domain, options, expected] of [
+    [doublePrecision, undefined, numberWith(allNonFinite)],
+    [bare, asNumber, numberWith(allNonFinite)],
+    [money, asNumber, numberWith(["NaN"])],
+    [money, { types: { byKind: { decimal: { value: "string" } } } }, stringValue],
+    [integerOf("32767"), asNumber, numberValue],
+    [integerOf("2147483647"), asNumber, numberValue],
+    [integer, asNumber, numberValue],
+    [integer, { runtime: "bigint" }, bigintValue],
+    [doublePrecision, { types: { byKind: { real: { value: "bigint" } } } }, bigintValue],
+  ] as const) {
+    assert.deepEqual(operationsOf(columnType(domain), options), everywhere(expected));
+  }
+});
+
+test("SQLite numbers carry ±Infinity and domains mapping to one number merge", () => {
+  const sqliteReal: SemanticValueDomain = { kind: "real", nonFinite: infinities };
+  const asNumber = { types: { integer: "number" } };
+  assert.deepEqual(
+    operationsOf(columnType(sqliteReal), asNumber),
+    everywhere(numberWith(infinities)),
+  );
+  assert.deepEqual(operationsOf(columnType(integer), asNumber), everywhere(numberValue));
+  const conservative = { mode: "conservative", ...asNumber };
+  const affinity = columnType(integer, [integer, sqliteReal]);
+  assert.deepEqual(operationsOf(affinity, conservative), everywhere(numberWith(infinities)));
+  // The union is ordered whatever the order of the domains, nested values included.
+  const mixed = columnType(null, [{ kind: "decimal", nonFinite: ["NaN"] }, sqliteReal]);
+  assert.deepEqual(
+    operationsOf(mixed, { ...conservative, types: { byKind: { decimal: { value: "number" } } } }),
+    everywhere(numberWith(allNonFinite)),
+  );
+  const lists = columnType(null, [listOf(integer, false), listOf(sqliteReal, false)]);
+  assert.deepEqual(operationsOf(lists, conservative), everywhere(array(numberWith(infinities))));
+});
+
+test("a column override gets no nonFinite", () => {
+  const selector = { key: "value", table: { name: "records" } };
+  const domain: SemanticValueDomain = { kind: "real", nonFinite: allNonFinite };
+  assert.deepEqual(
+    operationsOf(columnType(domain), { columns: [{ selector, types: { value: "number" } }] }),
+    everywhere(numberValue),
+  );
+});
+
+/** A `root` primary key of one domain, referenced by a `child` column of another. */
+const references = (key: SemanticValueDomain, reference: SemanticValueDomain) => {
+  const input = graph([
+    { key: "root", pk: true },
+    { key: "child", parents: ["root"] },
+  ]);
+  return {
+    relations: input.relations.map((relation) => {
+      assert.ok(relation.status === "resolved");
+      const domain = relation.name === "root" ? key : reference;
+      return {
+        ...relation,
+        columns: relation.columns.map((c) => ({
+          ...c,
+          readNullable: known(false),
+          type: columnType(domain),
+        })),
+      };
+    }),
+  };
+};
+
+test("a column whose nonFinite differs from the named brand gets an exact inline brand", () => {
+  const sqliteReal: SemanticValueDomain = { kind: "real", nonFinite: infinities };
+  const decimal = (nonFinite: readonly ("NaN" | "Infinity" | "-Infinity")[]) =>
+    ({ kind: "decimal", nonFinite }) as const;
+  for (const [key, reference, options, keyBase, referenceBase] of [
+    [integer, sqliteReal, { types: { integer: "number" } }, numberValue, numberWith(infinities)],
+    [
+      decimal(["NaN"]),
+      decimal(allNonFinite),
+      { types: { byKind: { decimal: { value: "number" } } } },
+      numberWith(["NaN"]),
+      numberWith(allNonFinite),
+    ],
+  ] as const) {
+    const { schema: mapped } = Effect.runSync(mapper.map(references(key, reference), options));
+    assert.deepEqual(mapped.namedTypes, [
+      { id: rootId, name: "rootID", value: { base: keyBase, identity: rootId, kind: "brand" } },
+    ]);
+    const values = mapped.relations.map((relation) => {
+      assert.ok(relation.status === "mapped");
+      const { insert, select, update } = relation.columns[0]!;
+      assert.ok(insert.allowed && update.allowed);
+      return [select, insert.value, update.value];
+    });
+    const inline = { base: referenceBase, identity: rootId, kind: "brand" } as const;
+    assert.deepEqual(values, [everywhere(rootRef), everywhere(inline)]);
+
+    // The type renderer and hovers show the one named type.
+    const rendered = Result.getOrThrow(renderValueTypes(mapped.namedTypes, values.flat()));
+    assert.deepEqual(
+      rendered.values.map(printNode),
+      Array.from({ length: 6 }, () => "RootID"),
+    );
+    const hover = (table: string) => {
+      const description = describe(mapped, { column: { key: "id", table: { name: table } } });
+      return [description?.definitions, description?.types];
+    };
+    assert.deepEqual(hover("child"), hover("root"));
+  }
+});

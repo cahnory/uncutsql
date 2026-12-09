@@ -17,7 +17,7 @@ import type {
 import { mapTypeScriptValues } from "./value-mapping.ts";
 import { nonFiniteList } from "./value-schemas.ts";
 import { renderValueTypes, union } from "./value-types.ts";
-import { mapChildValues } from "./value-walk.ts";
+import { foldNonFiniteBrands, mapChildValues } from "./value-walk.ts";
 
 const fact = <S extends Schema.Constraint>(value: S) =>
   Schema.Union([
@@ -182,8 +182,10 @@ const hoverDeclaration = (declaration: ts.TypeAliasDeclaration) =>
 
 const renderDescriptionValues = (
   schema: TypeScriptApplicationSchema,
-  values: readonly TypeScriptValueType[],
+  mapped: readonly TypeScriptValueType[],
 ) => {
+  // Before the definitions are collected and brand identities are rewritten.
+  const values = mapped.map(foldNonFiniteBrands(schema.namedTypes));
   const definitions = new Map(schema.namedTypes.map((definition) => [definition.id, definition]));
   const used = new Set<string>();
   const visit = (value: TypeScriptValueType): void => {

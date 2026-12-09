@@ -59,7 +59,10 @@ drops them in the mapper, so generators have no option of their own.
 **Limits and non-finite numbers** (contract version 3,
 [ADR 0052](../../docs/adr/0052-type-limits.md) Decision 1). A `number` is finite
 unless its `nonFinite` lists more values. A `limited` atom wraps a primitive, a
-brand or a named brand with `TypeScriptLimits`. The mapper emits neither yet.
+brand or a named brand with `TypeScriptLimits`. The mapper emits no `limited`
+atom yet. It copies a numeric domain's `nonFinite` onto the `number` mapped from
+it, kind policies included, never for column overrides; members differing only by
+`nonFinite` merge into their union (Decisions 3 and 4).
 The decoder checks that the limit fields fit the base primitive: for a primitive
 or inline brand on the atom itself, and for a named reference in a filter over the
 whole decoded document, which resolves the id in `namedTypes`. Unknown ids are
@@ -183,6 +186,12 @@ Limits wrap a brand. The policy compares and names bases with limits stripped,
 then puts each write's own limits around the brand, so keys whose limits differ
 share one named type. A write whose base is a union of several non-null members
 loses its limits.
+
+Bases differing only by `nonFinite` are compatible. The named type takes the base
+of the column defining the brand; a use whose `nonFinite` differs gets an inline
+brand of the same identity. `foldNonFiniteBrands(namedTypes)` turns such inline
+brands back into the named reference for type output (`renderValueTypes`, hovers,
+Kysely).
 
 ## Brand identity
 

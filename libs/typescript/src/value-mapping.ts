@@ -23,6 +23,8 @@ import type {
   TypeScriptRelation,
   TypeScriptValueType,
 } from "./schema.ts";
+import { nonFiniteOrder } from "./value-schemas.ts";
+import { withoutNonFinite } from "./value-walk.ts";
 
 type Operation = Parameters<ResolvedTypeScriptProfile["resolveValueType"]>[1];
 type ResolveValue = (kind?: SemanticValueDomain["kind"]) => TypeScriptNonNullValueType | undefined;
@@ -78,10 +80,51 @@ const mappingDomains = (
 const nonNullMembers = (value: TypeScriptNonNullValueType): readonly NonNullAtom[] =>
   value.kind === "union" ? value.members : [value];
 
-const pushDistinct = <T>(members: T[], additions: readonly T[]): void => {
+/** Two values equal apart from `nonFinite`, with the union of it on each number. */
+const mergeNonFinite = <Value extends TypeScriptValueType>(a: Value, b: Value): Value => {
+  const merge = (a: TypeScriptValueType, b: TypeScriptValueType): unknown => {
+    switch (a.kind) {
+      case "primitive": {
+        if (a.name !== "number") {
+          return a;
+        }
+        const { nonFinite = [] } = b as typeof a;
+        const union = nonFiniteOrder.filter(
+          (value) => a.nonFinite?.includes(value) || nonFinite.includes(value),
+        );
+        return union.length === 0 ? a : { ...a, nonFinite: union };
+      }
+      case "array":
+        return { ...a, element: merge(a.element, (b as typeof a).element) };
+      case "object":
+        return {
+          ...a,
+          properties: a.properties.map(({ name, value }, index) => ({
+            name,
+            value: merge(value, (b as typeof a).properties[index]!.value),
+          })),
+        };
+      case "union":
+        return {
+          ...a,
+          members: a.members.map((member, index) => merge(member, (b as typeof a).members[index]!)),
+        };
+      default:
+        return a;
+    }
+  };
+  return merge(a, b) as Value;
+};
+
+/** Adds members, merging those that differ only by `nonFinite`. */
+const pushDistinct = (members: NonNullAtom[], additions: readonly NonNullAtom[]): void => {
   for (const member of additions) {
-    if (!members.some((existing) => Equal.equals(existing, member))) {
+    const bare = withoutNonFinite(member);
+    const index = members.findIndex((existing) => Equal.equals(withoutNonFinite(existing), bare));
+    if (index === -1) {
       members.push(member);
+    } else {
+      members[index] = mergeNonFinite(members[index]!, member);
     }
   }
 };
@@ -123,9 +166,15 @@ const mapDomain = (
   ) {
     return domain.values.map((value) => ({ kind: "literal", value }));
   }
+  // Only numeric domains have `nonFinite`, and only a `number` representation keeps it.
+  const nonFinite = "nonFinite" in domain ? domain.nonFinite : undefined;
+  const withNonFinite = (atom: NonNullAtom): NonNullAtom =>
+    nonFinite !== undefined && atom.kind === "primitive" && atom.name === "number"
+      ? { ...atom, nonFinite }
+      : atom;
   const configured = mapping.kindValue(domain.kind);
   if (configured !== undefined) {
-    return nonNullMembers(configured);
+    return nonNullMembers(configured).map(withNonFinite);
   }
   const nonEmpty = (
     members: readonly (NonNullAtom | typeof nullValue)[] | undefined,
@@ -181,7 +230,7 @@ const mapDomain = (
         mapping.unsupported.push(path === "" ? domain.kind : `${domain.kind} at ${path}`);
         return undefined;
       }
-      return [value];
+      return [withNonFinite(value)];
     }
   }
 };

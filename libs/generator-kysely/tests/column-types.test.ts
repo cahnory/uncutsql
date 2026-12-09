@@ -322,3 +322,31 @@ test("limits and non-finite numbers leave the generated module unchanged", () =>
   };
   assert.equal(moduleFor(true), moduleFor(false));
 });
+
+test("an inline brand differing only by nonFinite renders as the named brand", () => {
+  const brand = (base: TypeScriptValueType) =>
+    ({ base, identity: "account", kind: "brand" }) as TypeScriptValueType;
+  const id = { id: "account", kind: "named" } as const;
+  const inline = brand({ ...number, nonFinite: ["Infinity", "-Infinity"] });
+  const namedTypes = [
+    {
+      id: "account",
+      name: "AccountId",
+      value: { base: number, identity: "account", kind: "brand" },
+    },
+  ] as const;
+  const render = (...values: TypeScriptValueType[]) => {
+    const [select, insert, update] = values as [
+      TypeScriptValueType,
+      TypeScriptValueType,
+      TypeScriptValueType,
+    ];
+    return renderColumnTypes(namedTypes, [
+      column("parent", select, required(insert), omittable(update)),
+    ]);
+  };
+  const expected = render(id, id, id);
+  assert.deepEqual(expected.columns, ["AccountId"]);
+  assert.deepEqual(render(inline, inline, inline), expected);
+  assert.deepEqual(render(inline, brand({ ...number, nonFinite: ["NaN"] }), inline), expected);
+});

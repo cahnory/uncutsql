@@ -147,7 +147,7 @@ A limit is emitted only when it is exact for the representation: it must never r
 - **Labelled text gets no length.** A class marks a dialect-specific subset whose input forms differ from its stored form: PostgreSQL parses `uuid` input in braces (38 characters) that its `maxLength: 36` would refuse.
 - **Allowed values stay literals.** A text domain with `values` maps to a literal union, which is already exact; under `allowedValues: "kind"` it gets no limits.
 - **Overrides get no limits and no `nonFinite`.** A column override names its own representation, and the mapper cannot know what the user's type accepts. Kind policies (`types.byKind`, `types.integer`, the runtime profile) do get them, since the table above decides by the resulting atom.
-- **Merging members.** In conservative mode several domains can map to one atom (SQLite's `INTEGER` and `REAL` domains both to `number`). The merged `number` keeps the union of their `nonFinite`, since it holds what any of them holds. It keeps limits only when every domain gives the same limits: merging different limits would either refuse valid values or need a union of checks.
+- **Merging members.** In conservative mode several domains can map to one atom (SQLite's `INTEGER` and `REAL` domains both to `number`). The merged `number` keeps the union of their `nonFinite`, since it holds what any of them holds. It keeps limits only when every domain gives the same limits: merging different limits would either refuse valid values or need a union of checks. Composite members that differ only in nested `nonFinite` merge the same way, position by position.
 
 ## Decision 4 — Non-finite numbers come from the domain
 
@@ -156,6 +156,8 @@ A limit is emitted only when it is exact for the representation: it must never r
 - **SQLite:** `REAL` and `NUMERIC` affinity domains keep `Infinity` and `-Infinity`. No SQLite domain keeps `NaN` (P3). The `INTEGER` domain keeps none: an `Infinity` written to an `INTEGER` column is stored as a REAL, which is not the declared type.
 - **Core compares it.** In `libs/core/src/value-domain.ts`, a numeric value domain is contained in a column's only if its `nonFinite` is a subset of the column's, so a data migration copying `double precision` into `numeric(12, 2)` reports that `Infinity` may not fit. `unbounded` in `libs/sqlite/src/data-flow.ts`, which strips a numeric domain's bounds and precision, keeps `nonFinite`.
 - **The mapper copies it** onto the `number` atom of every operation. A `bigint` or `string` representation ignores it.
+- **Brands ignore it for compatibility.** Columns sharing a brand may differ in `nonFinite`: an `INTEGER PRIMARY KEY` referenced by a `REAL` column, or a `numeric(10, 0)` key referenced by bare `numeric`. The named brand keeps the base of the column that defines it. A use whose `nonFinite` differs gets an inline brand with the same identity and its own exact `nonFinite`, so every Zod and Effect schema stays exact. One shared union would let a write pass `±Infinity` to an `INTEGER` column, which SQLite stores as a REAL.
+- **Type output folds those back.** TypeScript types cannot express `nonFinite`, so the type renderer (`value-types.ts`), editor hovers and Kysely render an inline brand that differs from the named brand of its identity only by `nonFinite` as that named type.
 - **Rendering:**
 
   | `nonFinite` | Zod                                                                                     | Effect                                                                     |

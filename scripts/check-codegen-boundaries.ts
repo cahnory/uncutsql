@@ -86,6 +86,7 @@ for (const [owner, allowed] of Object.entries(boundaries)) {
         "constStatement",
         "decodeTypeScriptApplicationSchema",
         "diagnosticError",
+        "foldNonFiniteBrands",
         "literalExpression",
         "makeTypeScriptFileGenerator",
         "namedImport",

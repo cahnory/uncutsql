@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 
 export const primitive = Schema.Literals(["bigint", "boolean", "number", "string"]);
-const nonFiniteOrder = ["NaN", "Infinity", "-Infinity"] as const;
+export const nonFiniteOrder = ["NaN", "Infinity", "-Infinity"] as const;
 /** The non-finite values a numeric domain keeps: non-empty, unique, in `nonFiniteOrder`. */
 export const nonFiniteList = Schema.Array(Schema.Literals(nonFiniteOrder)).check(
   Schema.makeFilter((value) => value.length > 0, { expected: "at least one non-finite value" }),
