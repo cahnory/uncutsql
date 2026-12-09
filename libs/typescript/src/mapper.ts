@@ -15,7 +15,7 @@ import type {
   TypeScriptValueType,
 } from "./schema.ts";
 import { mapTypeScriptValues } from "./value-mapping.ts";
-import { nonFiniteList } from "./value-schemas.ts";
+import { nonFiniteList, positiveInteger } from "./value-schemas.ts";
 import { renderValueTypes, union } from "./value-types.ts";
 import { foldNonFiniteBrands, mapChildValues } from "./value-walk.ts";
 
@@ -60,11 +60,16 @@ const domain: Schema.Codec<SemanticValueDomain> = Schema.Union([
   Schema.Struct({
     kind: Schema.Literals(["binary", "boolean", "date", "json", "opaque", "time", "timestamp"]),
   }),
-  Schema.Struct({ kind: Schema.Literal("text"), values: Schema.optionalKey(allowedValues) }),
+  Schema.Struct({
+    class: Schema.optionalKey(Schema.String),
+    kind: Schema.Literal("text"),
+    maxLength: Schema.optionalKey(positiveInteger),
+    values: Schema.optionalKey(allowedValues),
+  }),
   Schema.Struct({
     element,
     kind: Schema.Literal("list"),
-    length: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
+    length: Schema.optionalKey(positiveInteger),
   }),
   Schema.Struct({ fields, kind: Schema.Literal("struct") }),
   Schema.Struct({ key: nestedDomain, kind: Schema.Literal("map"), value: element }),

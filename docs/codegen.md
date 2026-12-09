@@ -228,6 +228,26 @@ To map them with the `text` representation instead (`string` by default), set th
 { "types": { "allowedValues": "kind" } }
 ```
 
+## Write limits
+
+The mapped schema records, on insert and update values only, what a column type accepts beyond its TypeScript type:
+
+| Column type                         | Representation       | Limit                                          |
+| ----------------------------------- | -------------------- | ---------------------------------------------- |
+| integer                             | `number`             | a safe integer, within the bounds that are too |
+| integer                             | `bigint`             | its bounds                                     |
+| integer with both bounds            | `string`             | the digits of the wider bound, no fraction     |
+| decimal with a precision and scale  | `number` or `string` | the precision and scale                        |
+| text with a length, such as varchar | `string`             | the length in code points                      |
+
+There are no limits on reads, column overrides, literal unions, labelled text such as `uuid`, external types or nested values. When several domains of a column share a representation (conservative mode), it is limited only if they all give the same limits. Generated TypeScript types are unaffected, and the Effect and Zod schemas do not check limits yet.
+
+To map shapes only, set this in the mapper's `options`:
+
+```json
+{ "limits": false }
+```
+
 ## Documentation comments
 
 When the semantic schema carries table and column comments, they become JSDoc comments, which editors show on hover:

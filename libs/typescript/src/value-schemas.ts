@@ -1,6 +1,9 @@
 import { Schema } from "effect";
 
 export const primitive = Schema.Literals(["bigint", "boolean", "number", "string"]);
+export const positiveInteger = Schema.Int.check(Schema.isGreaterThan(0));
+/** An integer in its one decimal spelling: no exponent, leading zero or plus sign. */
+export const exactInteger = /^-?(0|[1-9]\d*)$/;
 export const nonFiniteOrder = ["NaN", "Infinity", "-Infinity"] as const;
 /** The non-finite values a numeric domain keeps: non-empty, unique, in `nonFiniteOrder`. */
 export const nonFiniteList = Schema.Array(Schema.Literals(nonFiniteOrder)).check(

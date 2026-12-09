@@ -9,7 +9,13 @@ import type {
   TypeScriptNonNullValueType,
   TypeScriptValueType,
 } from "./schema.ts";
-import { external, literal, nonFiniteList } from "./value-schemas.ts";
+import {
+  exactInteger,
+  external,
+  literal,
+  nonFiniteList,
+  positiveInteger,
+} from "./value-schemas.ts";
 import { mapChildValues } from "./value-walk.ts";
 
 const union = <S extends Schema.Constraint>(atom: S) =>
@@ -77,19 +83,18 @@ const brandLimitsIssue = (
     : "a limited brand with a primitive base";
 
 const bound = Schema.String.check(
-  Schema.isPattern(/^-?(0|[1-9]\d*)$/, { expected: "an exact integer string" }),
+  Schema.isPattern(exactInteger, { expected: "an exact integer string" }),
 );
-const positive = Schema.Int.check(Schema.isGreaterThan(0));
 const limits = Schema.Struct({
   decimal: Schema.optionalKey(
     Schema.Struct({
-      digits: positive,
+      digits: positiveInteger,
       scale: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
     }),
   ),
   integer: Schema.optionalKey(Schema.Literal(true)),
   maximum: Schema.optionalKey(bound),
-  maxLength: Schema.optionalKey(positive),
+  maxLength: Schema.optionalKey(positiveInteger),
   minimum: Schema.optionalKey(bound),
 }).check(Schema.makeFilter((value) => Object.keys(value).length > 0, { expected: "a limit" }));
 // A named base is resolved against the whole document, below.

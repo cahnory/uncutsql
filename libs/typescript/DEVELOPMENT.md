@@ -59,10 +59,14 @@ drops them in the mapper, so generators have no option of their own.
 **Limits and non-finite numbers** (contract version 3,
 [ADR 0052](../../docs/adr/0052-type-limits.md) Decision 1). A `number` is finite
 unless its `nonFinite` lists more values. A `limited` atom wraps a primitive, a
-brand or a named brand with `TypeScriptLimits`. The mapper emits no `limited`
-atom yet. It copies a numeric domain's `nonFinite` onto the `number` mapped from
-it, kind policies included, never for column overrides; members differing only by
-`nonFinite` merge into their union (Decisions 3 and 4).
+brand or a named brand with `TypeScriptLimits`. The mapper copies a numeric
+domain's `nonFinite` onto the `number` mapped from it, kind policies included,
+never for column overrides (Decision 4). On top-level `insert` and `update`
+values it also wraps each primitive member in the limits of its domain
+(Decisions 2 and 3, `domainLimits`), unless the profile option `limits` is
+`false`. Members differing only by `nonFinite` and limits merge: the union of
+`nonFinite`, and limits only when all are equal. A decimal with a negative scale
+gets none, since the contract has no such scale.
 The decoder checks that the limit fields fit the base primitive: for a primitive
 or inline brand on the atom itself, and for a named reference in a filter over the
 whole decoded document, which resolves the id in `namedTypes`. Unknown ids are
@@ -262,6 +266,12 @@ one line when all permitted operations use the same sources. See
 `number` primitive gains `nonFinite`, with the exported `TypeScriptLimits` and
 `TypeScriptNonFinite`. A consumer that switches over every value kind must handle
 `limited`. The decoder and `makeTypeScriptFileGenerator` accept version 3 only.
+
+**Write limits (LIM-04, ADR 0052 Decisions 2, 3 and 6).**
+`ResolvedTypeScriptProfile` gains the required `limits`. Mapped `insert` and
+`update` values may be `limited` atoms. The mapper input decoder now keeps a text
+domain's `maxLength` and `class`, and refuses a `maxLength` that is not a positive
+integer.
 
 **Mapper descriptions (ETS-05, [ADR 0043](../../docs/adr/0043-mapper-types-in-the-editor.md) Decision 1).**
 `ResolvedTypeScriptProfile` gains the required `resolveValueType(identity, operation, kind?)`, which returns the representation and its source. `TypeScriptColumn` gains the optional `notes`. The application contract stays at version 2.

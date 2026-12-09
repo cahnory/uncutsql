@@ -82,6 +82,7 @@ const mapperOptions = Schema.Struct({
   ),
   columns: Schema.optionalKey(Schema.Array(columnOverride)),
   comments: Schema.optionalKey(Schema.Boolean),
+  limits: Schema.optionalKey(Schema.Boolean),
   mode: Schema.optionalKey(Schema.Literals(["conventional", "conservative"])),
   runtime: Schema.optionalKey(Schema.Literals(["javascript", "bigint"])),
   types: Schema.optionalKey(
@@ -135,6 +136,8 @@ export interface TypeScriptMapperOptions {
   }[];
   /** Whether table and column comments reach the mapped schema (default true). */
   readonly comments?: boolean;
+  /** Whether insert and update values carry the limits of their column types (default true). */
+  readonly limits?: boolean;
   readonly mode?: "conventional" | "conservative";
   readonly runtime?: "javascript" | "bigint";
   readonly types?: {
@@ -152,6 +155,7 @@ export interface ResolvedTypeScriptProfile {
   /** A scoped opt-in, opt-out or explicit stable brand key, when configured. */
   readonly columnBranding: (identity: ColumnIdentity) => ColumnBranding | undefined;
   readonly comments: boolean;
+  readonly limits: boolean;
   readonly mode: NonNullable<TypeScriptMapperOptions["mode"]>;
   /** Resolve the representation and its source. Built-in defaults have no source note. */
   readonly resolveValueType: (
@@ -186,6 +190,7 @@ export const decodeTypeScriptMapperOptions = (
 const defaults = {
   branding: true,
   comments: true,
+  limits: true,
   mode: "conventional",
   runtime: "javascript",
   types: { allowedValues: "literals", binary: "Uint8Array", integer: "number" },
@@ -394,6 +399,7 @@ export const resolveTypeScriptProfile = (
     branding,
     columnBranding: (identity) => overrides.get(columnKey(identity))?.branding,
     comments: options.comments ?? defaults.comments,
+    limits: options.limits ?? defaults.limits,
     mode: options.mode ?? defaults.mode,
     resolveValueType,
     valueType: (identity, operation, kind) => resolveValueType(identity, operation, kind)?.value,

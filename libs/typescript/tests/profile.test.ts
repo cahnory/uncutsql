@@ -80,6 +80,8 @@ test("built-in defaults apply when no profile is configured", () => {
   const profile = Effect.runSync(load());
   assert.equal(profile.mode, "conventional");
   assert.deepEqual(profile.branding, { enabled: true });
+  assert.equal(profile.limits, true);
+  assert.equal(Effect.runSync(load({ limits: false })).limits, false);
   assert.equal(profile.columnBranding(account), undefined);
   assert.deepEqual(profile.valueType(account, "select", "integer"), {
     kind: "primitive",

@@ -23,14 +23,14 @@ Targets are PostgreSQL and SQLite. The experimental dialects get limits only as 
 
 ## Milestones
 
-| ID     | Owner                   | Depends on | Deliverable                                   | Relative effort | Status         |
-| ------ | ----------------------- | ---------- | --------------------------------------------- | --------------- | -------------- |
-| LIM-01 | Docs                    | —          | ADR 0052 accepted                             | Low             | ✅ Done        |
-| LIM-02 | Core / dialects         | LIM-01     | Non-finite domains and SQLite declared length | Medium          | ✅ Done        |
-| LIM-03 | TypeScript / generators | LIM-02     | Contract version 3 and its consumers          | Medium          | ✅ Done        |
-| LIM-04 | TypeScript              | LIM-03     | Limits and non-finite numbers in the mapper   | Medium          | 🟡 In progress |
-| LIM-05 | generator-zod / -effect | LIM-04     | Checks in the Zod and Effect schemas          | Medium          | ⬜ Pending     |
-| LIM-06 | All                     | LIM-05     | Demo, documentation and release               | Low–medium      | ⬜ Pending     |
+| ID     | Owner                   | Depends on | Deliverable                                   | Relative effort | Status     |
+| ------ | ----------------------- | ---------- | --------------------------------------------- | --------------- | ---------- |
+| LIM-01 | Docs                    | —          | ADR 0052 accepted                             | Low             | ✅ Done    |
+| LIM-02 | Core / dialects         | LIM-01     | Non-finite domains and SQLite declared length | Medium          | ✅ Done    |
+| LIM-03 | TypeScript / generators | LIM-02     | Contract version 3 and its consumers          | Medium          | ✅ Done    |
+| LIM-04 | TypeScript              | LIM-03     | Limits and non-finite numbers in the mapper   | Medium          | ✅ Done    |
+| LIM-05 | generator-zod / -effect | LIM-04     | Checks in the Zod and Effect schemas          | Medium          | ⬜ Pending |
+| LIM-06 | All                     | LIM-05     | Demo, documentation and release               | Low–medium      | ⬜ Pending |
 
 ```mermaid
 flowchart TD
@@ -41,8 +41,7 @@ flowchart TD
     L5 --> L6[LIM-06 Demo, docs, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class L1,L2,L3 done
-    class L4 active
+    class L1,L2,L3,L4 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -95,10 +94,11 @@ Decision 6 corrected: the option is documented in docs/codegen.md and the mapper
 
 - [x] `nonFinite` copied from the mapped domains onto `number` atoms of every operation; none for overrides; the union of `nonFinite` when several domains map to one `number`.
       Brands ignore `nonFinite` for compatibility; columns that differ get an inline brand ([Decision 4](../adr/0052-type-limits.md#decision-4--non-finite-numbers-come-from-the-domain)).
-- [ ] `insert` and `update` members wrapped in `limited` atoms from the domains each value was mapped from, never `select` ([Decision 2](../adr/0052-type-limits.md#decision-2--limits-apply-to-inserts-and-updates-only)).
-- [ ] The representation table of [Decision 3](../adr/0052-type-limits.md#decision-3--which-limits-each-representation-gets): safe-integer bounds only on `number`, bigint bounds, integer strings, decimals as `number` and as `string`, `maxLength` on unlabelled text only; none for overrides, literals, labelled text, nested values. Members keep limits only when every domain mapping to them gives the same limits.
-- [ ] Brands: the brand policy wraps the brand inside the `limited` atom, so named brands stay shared.
-- [ ] The `limits: boolean` option (default `true`) in the profile decoder, documented in `docs/codegen.md` and `libs/typescript/README.md` (the CLI configuration schema keeps mapper options opaque); `nonFinite` is mapped either way ([Decision 6](../adr/0052-type-limits.md#decision-6--the-limits-mapper-option)).
+- [x] `insert` and `update` members wrapped in `limited` atoms from the domains each value was mapped from, never `select` ([Decision 2](../adr/0052-type-limits.md#decision-2--limits-apply-to-inserts-and-updates-only)).
+- [x] The representation table of [Decision 3](../adr/0052-type-limits.md#decision-3--which-limits-each-representation-gets): safe-integer bounds only on `number`, bigint bounds, integer strings, decimals as `number` and as `string`, `maxLength` on unlabelled text only; none for overrides, literals, labelled text, nested values. Members keep limits only when every domain mapping to them gives the same limits.
+- [x] Brands: the brand policy wraps the brand inside the `limited` atom, so named brands stay shared.
+- [x] The `limits: boolean` option (default `true`) in the profile decoder, documented in `docs/codegen.md` and `libs/typescript/README.md` (the CLI configuration schema keeps mapper options opaque); `nonFinite` is mapped either way ([Decision 6](../adr/0052-type-limits.md#decision-6--the-limits-mapper-option)).
+      Done (LIM-04-2, [notes](../../libs/typescript/DEVELOPMENT.md#mapped-schemas)).
 
 **Acceptance:** `pnpm verify` passes. Mapper tests over PostgreSQL and SQLite semantic fixtures cover: `smallint`, `integer` and `bigint` as `number` and as `bigint`; `bigint` as `string`; `numeric(12, 2)` as `number` and as `string`; `numeric(2, 5)`; bare `numeric`; `real` and `double precision`; `varchar(n)`, `character(n)`, `text` and `uuid`; an enum; SQLite non-STRICT `INTEGER`, `REAL` and `VARCHAR(10)`; a column override; conservative mode merging `INTEGER` and `REAL`; a branded key and a foreign key to it; `limits: false`. Select values carry no `limited` atom in any case.
 
