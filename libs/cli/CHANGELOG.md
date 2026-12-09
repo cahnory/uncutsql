@@ -1,5 +1,47 @@
 # @uncutsql/cli
 
+## 0.10.0
+
+### Minor Changes
+
+- 89250f7: `finalize`, and `generate` when it writes a migration, print a cost preview of the up file: rewrites, rows possibly written, validation scans, index builds, locks held until commit and firing triggers.
+- 57a876c: **Breaking:** Migrations can be edited and can change data:
+
+  - `generate --draft` writes `draft.up.sql` and `draft.down.sql`, empty when the schema did not change. `finalize` checks them and publishes the next migration; `discard` removes them. `generate` refuses to run while a draft exists.
+  - Answering `migrate` to a removed table or column, a retyped column or a removed enum label makes `generate` write the draft pair laid out as expand, fill and contract. You write the fill, which carries the data: the old object is renamed to `__uncutsql_old_<name>` when the new schema reuses its name. The down mirrors the answer, with its decisions line pre-filled. In PostgreSQL, a retyped column keeps its position by re-creating the table's tail, a full rewrite under an exclusive lock.
+  - `finalize` checks that carried data is read into a surviving column, not that its values are right.
+  - `finalize` asks before a statement deletes or overwrites data (`--interactive`, or `draft.decisions.json` with `--write-decisions`, `--merge-decisions`, `--rewrite-decisions`, `--decisions`).
+  - `apply`, `up` and `verify` fail while a draft exists, unless you pass `--ignore-draft`.
+  - `adopt` refuses a range of migrations that holds data statements, generated ones included, unless you pass `--confirm-data`.
+  - `rebase` checks the data statements of a migration it keeps in place. On SQLite and PostgreSQL, `finalize` regenerates a stale draft that holds data statements from your schema files, carrying the statements you wrote.
+  - `check` reports the errors of a numbered or draft down file against the schema after its up.
+  - A decision file of `generate` or `migration` must hold `"kind": "generate"`.
+
+- 9d01889: `rebase` handles migrations that change data:
+
+  - On SQLite and PostgreSQL, `regenerate` carries the data statements you wrote in the migrations it replaces, between the expand and contract parts of the new migration. Other dialects refuse `regenerate` over data statements: `skip` them first.
+  - `uncutsql.rebase.json` gets new decisions: `Concurrent` (the target's data statements wrote what yours writes or reads), `Overlap` (your statement and a generated one do the same step: `keep_carried` or `keep_regenerated`) and `Analysis` (your statement would be judged differently, or no longer applies).
+  - Migrations that rebase keeps are checked in place, with `Concurrent` and `Analysis` decisions.
+  - `finalize` regenerates a stale draft that holds data statements the same way, and keeps the draft when it cannot.
+  - On PostgreSQL, when the new migration answers a column's type change `migrate`, `keep_carried` uses your conversion of that column instead of the generated expand, fill and contract, and down converts it back directly. Rebase stops when the new migration also changes something else on that table, or any view.
+
+- e055891: Authored writes are checked to fit their columns on PostgreSQL, SQLite, libSQL and D1:
+
+  - `finalize`, `generate` and `rebase` refuse a value that can never fit its column, a SQLite literal the column would store altered, and a value the engine may alter without a trace. Write the conversion with `CAST` to accept the last one.
+  - Dialects answer through a new `fitGuard` hook. No guard is written into migrations: a dialect that answers `Guard` is refused.
+
+### Patch Changes
+
+- Updated dependencies [127884b]
+- Updated dependencies [9d01889]
+- Updated dependencies [57a876c]
+- Updated dependencies [3580fee]
+- Updated dependencies [bdf04a0]
+- Updated dependencies [7d67169]
+- Updated dependencies [7e609d0]
+- Updated dependencies [e055891]
+  - @uncutsql/core@0.10.0
+
 ## 0.9.0
 
 ### Minor Changes

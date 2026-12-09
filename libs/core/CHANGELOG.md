@@ -1,5 +1,54 @@
 # @uncutsql/core
 
+## 0.10.0
+
+### Minor Changes
+
+- 127884b: `DataFlow` and `StructureFlow` gain `costs`, a list of `CostItem`s, and `costPreview` words them with the rows each data statement may write.
+- 9d01889: Data flows and carried statements:
+
+  - `Dialect.toDataFlow` gives one `StatementFlow` per statement of a script. `classifyFlows`, `overlappingWrites` and `readsAfterWrite` compare them, and `structuralKey` and `sameStructuralKey`, with the type `StructuralKey`, match a column conversion or a table rebuild copy across two scripts. `tableStatements` lists the statements of a script that act on a table.
+  - `Dialect.carryStatements` inserts data statements into a generated script, optionally replacing generated statements (`InPlaceCarry`); `CarriedSource` and `statementCarrier` come with it. `DatabaseMigration.carry` makes a dialect lay the script out with a place for them.
+  - `retypedColumns`, with the type `StatementAt`, lists the columns a statement uses whose type changed, and the type `HarmlessWrites` lists the columns a data statement writes without destroying anything.
+
+- 57a876c: Contracts for data statements in migrations: `Dialect.toDatabaseSchema` takes an `onDataStatement` option that reports each statement's `DataStatementUse` (read and write sets, overwritten columns, canonical print), and `dataStatementKeys`, `statementQuestions`, `prepareStatementDecisions`, `mergeStatementDecisions`, `resolveStatementDecisions` and `statementDecisionsRecord` turn them into finalize's questions and answers. `LanguageService.analyze` and `complete` take an optional `SchemaContext` of documents that run before the analyzed one.
+- 3580fee: **Breaking:** Dialect type changes and migration decisions have changed contracts:
+
+  - `TypeChangeSupport.conversionKind` is required and returns `"explicit"` or `"implicit"`. Dialect plugins that implement `typeChange`, including plugins loaded with `loadDialectModule`, must provide it.
+  - `TypeChangeAnswer.classification` is optional and may be `"lossless"`. Up answers are always classified and never `lossless`; a down answer takes the inverted change's classification, which is absent when none was computed.
+  - Migration decision resolutions include `{ action: "migrate" }`, for table, column and enum label removals and both type-change questions. Exhaustive consumers of the resolution union must handle it.
+
+- bdf04a0: Migrations can answer `migrate`, which means the author carries the data:
+
+  - `DatabaseDiff.migrations` and `DatabaseMigration.migrations` list the removed tables, columns and enum labels answered `migrate`. A `TypeChangeAnswer` with `migrate: true` answers both questions of a retyped column, with no conversion guard. Dialects lay these out as expand, fill and contract.
+  - `planDownMigration` mirrors those answers: `DatabaseMigration.down.recreated` lists what the down re-creates, and the down's questions are the inverse of up's.
+  - Data flows are checked on the net flow of a file's flows: `composeFlows`, `checkDataFlows`, `invertRenameDecisions`, and the types `NetFlow`, `DataChecks`, `DataChecksInput`, `EnumAnswer`, `LossAnswer` and `StatementRisk` are exported.
+
+- 7d67169: `@uncutsql/core` exports helpers that dialects and drivers used to copy. Its main entry adds `describeChange` (one diff change as `Tag {identity}`), `statementEditor` (the `Dialect.editStatements` algorithm over a dialect's parser, name codec, retargeting and encoder) and `sortExtractOmissions` (the order `formatExtractOmissions` prints, now with the kind as a last tiebreak).
+
+  A new `@uncutsql/core/utils` entry holds helpers that are not about schemas: `isRecord`, `stringList`, `stableJson`, `escapeRegExp`, `lowercaseAscii`, `uppercaseAscii`, `compareCodePoints` and `redactUrlTarget` / `redactUrlMessage` (password redaction for URL targets).
+
+  Every sorted output of the dialects, drivers, CLI and generators now uses one order, Unicode code points (`compareCodePoints`), where some used UTF-16 code units: they differ only when a character past U+FFFF meets one in U+E000–U+FFFF.
+
+  `@uncutsql/mysql-driver` now uses core's redaction, so error messages also mask the form-decoded spelling of a `?password=` value, where `+` reads as a space.
+
+  `@uncutsql/typescript` no longer exports `compare`: use `compareCodePoints` from `@uncutsql/core/utils`.
+
+- 7e609d0: Data flows can state value domains:
+
+  - `domainOf` and `fitsInto`, with the types `ValueDomain`, `ColumnDomain` and `FitOutcome`, are exported.
+  - `Literal` and `Convert` values gain `domain`, `DataFlow` gains `domains`, and the `text` variant of `SemanticValueDomain` gains `maxLength`.
+  - The scalar and `text` variants of `SemanticValueDomain` gain a `class` label, the scalar ones also `fractionalDigits`, and `ColumnDomain.values` is a list of domains or `"anything"`.
+  - `checkDataFlows` refuses (`NeverFits`) a write of a value that can never fit its column, and (`AlteredLiteral`) a literal the dialect says the column would store altered.
+  - A write of only `NULL` into a `NOT NULL` column that may write no row is not refused: the cost preview says it succeeds only then.
+
+  An overwrite needs no answer whenever its condition can only be true for NULL or the column's default, including through `OR`, `NOT` and nested `AND`.
+
+- e055891: Authored writes are checked to fit their columns on PostgreSQL, SQLite, libSQL and D1:
+
+  - `finalize`, `generate` and `rebase` refuse a value that can never fit its column, a SQLite literal the column would store altered, and a value the engine may alter without a trace. Write the conversion with `CAST` to accept the last one.
+  - Dialects answer through a new `fitGuard` hook. No guard is written into migrations: a dialect that answers `Guard` is refused.
+
 ## 0.9.0
 
 ### Minor Changes

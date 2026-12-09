@@ -1,5 +1,42 @@
 # @uncutsql/postgresql-driver
 
+## 0.7.0
+
+### Minor Changes
+
+- 57a876c: - `apply` and `down` run `INSERT`, `UPDATE`, `DELETE` and `TRUNCATE` inside the migration's transaction.
+  - `compact` writes the rows the migrations leave into the baseline, and restarts each sequence at its next value. It fails on an exhausted sequence, or a `CYCLE` sequence at its bound, instead of on any sequence advanced with `nextval`.
+- 79b60fa: A PostgreSQL migration that answers `migrate` is laid out as expand, fill and contract, and so is its down:
+
+  - A removed table or column, a retyped column and a removed enum label answered `migrate` are split into expand, fill and contract. A removed label rebuilds its enum type; PostgreSQL still refuses a removed label answered otherwise.
+  - The old object is renamed to `__uncutsql_old_<name>` when the new schema reuses its name. `generate` refuses a temporary name that already exists, or one longer than 63 bytes.
+  - A retyped column keeps its declared position. When it is not the last column, up and down re-create the table's tail, which rewrites the table under an exclusive lock held until the migration commits. A table that reaches 1400 column numbers gets a `ColumnNumberLimit` warning.
+  - The driver accepts the temporary `__uncutsql_old_` names.
+
+- 1a9432b: - Migrations accept `ALTER SEQUENCE … RENAME TO` on an identity column's sequence, which the migration must drop (with the column or the identity) before it ends.
+  - Migrations accept `SELECT setval('sequence', last_value, is_called) FROM sequence`, which copies a sequence position. It is the only accepted top-level `SELECT`, and `apply` and `down` run it inside the transaction.
+
+### Patch Changes
+
+- Updated dependencies [127884b]
+- Updated dependencies [9d01889]
+- Updated dependencies [57a876c]
+- Updated dependencies [3580fee]
+- Updated dependencies [bdf04a0]
+- Updated dependencies [7d67169]
+- Updated dependencies [7e609d0]
+- Updated dependencies [e055891]
+- Updated dependencies [98692a5]
+- Updated dependencies [9d01889]
+- Updated dependencies [384f34a]
+- Updated dependencies [57a876c]
+- Updated dependencies [79b60fa]
+- Updated dependencies [1a9432b]
+- Updated dependencies [11f14fe]
+- Updated dependencies [73b3e4a]
+  - @uncutsql/core@0.10.0
+  - @uncutsql/postgresql@0.7.0
+
 ## 0.6.1
 
 ### Patch Changes

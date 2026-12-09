@@ -1,5 +1,37 @@
 # @uncutsql/d1
 
+## 0.6.0
+
+### Minor Changes
+
+- e055891: Authored writes are checked to fit their columns on PostgreSQL, SQLite, libSQL and D1:
+
+  - `finalize`, `generate` and `rebase` refuse a value that can never fit its column, a SQLite literal the column would store altered, and a value the engine may alter without a trace. Write the conversion with `CAST` to accept the last one.
+  - Dialects answer through a new `fitGuard` hook. No guard is written into migrations: a dialect that answers `Guard` is refused.
+
+### Patch Changes
+
+- 57a876c: Data statements in migrations are not supported yet for this dialect: `finalize` refuses a draft that holds one, `generate --draft` needs a schema change, and `generate` refuses a `migrate` answer.
+- 9d01889: Through the shared SQLite analysis, `generate` and `finalize` print a cost preview, and refuse a migration that would write a value its column cannot hold or would store altered, such as a table rebuild with `INTEGER DEFAULT '0012'`.
+- 9ca6274: Schema files and migrations accept `ALTER TABLE [schema.]t RENAME [COLUMN] a TO b`. References follow the new name as in SQLite; renames whose result cannot be predicted are refused.
+- Updated dependencies [127884b]
+- Updated dependencies [9d01889]
+- Updated dependencies [57a876c]
+- Updated dependencies [3580fee]
+- Updated dependencies [bdf04a0]
+- Updated dependencies [7d67169]
+- Updated dependencies [7e609d0]
+- Updated dependencies [e055891]
+- Updated dependencies [98692a5]
+- Updated dependencies [9d01889]
+- Updated dependencies [870358a]
+- Updated dependencies [57a876c]
+- Updated dependencies [bdf04a0]
+- Updated dependencies [9ca6274]
+- Updated dependencies [d55e3b5]
+  - @uncutsql/core@0.10.0
+  - @uncutsql/sqlite@0.7.0
+
 ## 0.5.0
 
 ### Minor Changes
