@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { Effect } from "effect";
@@ -31,8 +31,17 @@ const withB = `${base}\nCREATE TABLE b (id integer NOT NULL);`;
 const withC = "CREATE TABLE a (id integer NOT NULL PRIMARY KEY, label text, c integer);";
 const decisionsPrefix = "-- uncutsql-decisions: ";
 
+// Node 22 has no `using` declarations: temporary projects are removed after the file runs.
+const projects: string[] = [];
+after(() => {
+  for (const cwd of projects) {
+    rmSync(cwd, { force: true, recursive: true });
+  }
+});
+
 const project = (name: keyof typeof dialects, parent = base, dialect: string = dialects[name]) => {
   const cwd = mkdtempSync(join(tmpdir(), `uncutsql-finalize-decisions-${name}-`));
+  projects.push(cwd);
   const path = (...file: string[]) => join(cwd, "migrations", ...file);
   const cmd = (input: string | undefined, ...args: string[]) =>
     spawnSync(process.execPath, [cli, ...args], { cwd, encoding: "utf8", input });
@@ -88,7 +97,6 @@ const project = (name: keyof typeof dialects, parent = base, dialect: string = d
     ok,
     path,
     read,
-    [Symbol.dispose]: () => rmSync(cwd, { force: true, recursive: true }),
   };
 };
 
@@ -103,7 +111,7 @@ const decisionsOf = (line: string | undefined) => {
 
 for (const name of ["sqlite", "postgresql"] as const) {
   test(`${name}: finalize asks, records the answers before hashing and removes the file`, async () => {
-    using p = project(name);
+    const p = project(name);
     p.draft(withB, ["DELETE FROM a WHERE id = 1;"], ["DELETE FROM a;"]);
 
     // A missing answer stops finalize, listing every question.
@@ -168,7 +176,7 @@ for (const name of ["sqlite", "postgresql"] as const) {
   });
 
   test(`${name}: whitespace, comments and moving a statement keep an answer; an edit asks again`, () => {
-    using p = project(name);
+    const p = project(name);
     const statements = ["DELETE FROM a WHERE id = 1;", "DELETE FROM a WHERE id = 2;"];
     p.draft(withB, statements);
     p.ok("finalize", "--write-decisions=migrations/answers.json");
@@ -210,7 +218,7 @@ for (const name of ["sqlite", "postgresql"] as const) {
   });
 
   test(`${name}: identical statements get distinct keys`, () => {
-    using p = project(name);
+    const p = project(name);
     p.draft(withB, ["DELETE FROM a WHERE id = 1;", "DELETE FROM a WHERE id = 1;"]);
     p.ok("finalize", "--write-decisions");
     const keys = p.entries().map((item) => item.key);
@@ -224,7 +232,7 @@ for (const name of ["sqlite", "postgresql"] as const) {
   });
 
   test(`${name}: a first write to a created column is free, a second asks`, () => {
-    using p = project(name);
+    const p = project(name);
     p.draft(withC, ["UPDATE a SET c = 1;"]);
     let result = p.ok("finalize", "--write-decisions");
     assert.match(result.stdout, /0 question\(s\)/);
@@ -246,7 +254,7 @@ for (const name of ["sqlite", "postgresql"] as const) {
 
   // ADR 0048 Decision 7: an IS NULL or default fill of a created column asks nothing.
   test(`${name}: an IS NULL fill of a created column asks nothing after an earlier fill`, () => {
-    using p = project(name, "CREATE TABLE a (id integer NOT NULL PRIMARY KEY);");
+    const p = project(name, "CREATE TABLE a (id integer NOT NULL PRIMARY KEY);");
     p.draft("CREATE TABLE a (id integer NOT NULL PRIMARY KEY, label text);", [
       "UPDATE a SET label = 'first' WHERE id = 1;",
       "UPDATE a SET label = 'other' WHERE label IS NULL;",
@@ -263,7 +271,7 @@ for (const name of ["sqlite", "postgresql"] as const) {
   for (const [guard, column, condition] of keptFill) {
     test(`${name}: an update guarded by ${guard} of a kept column asks only the correspondence risk`, () => {
       const parent = `CREATE TABLE a (id integer NOT NULL PRIMARY KEY, ${column});`;
-      using p = project(name, parent);
+      const p = project(name, parent);
       p.draft(`${parent}\nCREATE TABLE b (id integer NOT NULL);`, [
         `UPDATE a SET label = 'x' WHERE ${condition};`,
       ]);
@@ -278,7 +286,7 @@ for (const name of ["sqlite", "postgresql"] as const) {
   test(`${name}: UPDATE FROM asks about multiplicity unless keyed on the source`, () => {
     const source =
       "CREATE TABLE s (id integer NOT NULL PRIMARY KEY, a_id integer NOT NULL, label integer);";
-    using p = project(name, `${base}\n${source}`);
+    const p = project(name, `${base}\n${source}`);
     // The filled column is new, so no overwrite question hides the multiplicity one.
     const fill = (key: string) =>
       p.draft(`${withC}\n${source}`, [
@@ -295,7 +303,7 @@ for (const name of ["sqlite", "postgresql"] as const) {
   });
 
   test(`${name}: each decision file refuses the other kind`, () => {
-    using p = project(name);
+    const p = project(name);
     p.draft(withB, ["DELETE FROM a WHERE id = 1;"]);
     p.ok("finalize", "--write-decisions=migrations/finalize.json");
     writeFileSync(join(p.cwd, "schema.sql"), `${withB}\nCREATE TABLE d (id integer NOT NULL);`);
@@ -328,7 +336,7 @@ for (const name of ["sqlite", "postgresql"] as const) {
   });
 
   test(`${name}: two branches answering different statements merge without conflict`, () => {
-    using p = project(name);
+    const p = project(name);
     p.draft(withB, [
       "DELETE FROM a WHERE id = 1;",
       "DELETE FROM a WHERE id = 2;",
@@ -362,7 +370,7 @@ for (const name of ["sqlite", "postgresql"] as const) {
   });
 
   test(`${name}: two branches answering adjacent statements merge without conflict`, () => {
-    using p = project(name);
+    const p = project(name);
     p.draft(withB, ["DELETE FROM a WHERE id = 1;", "DELETE FROM a WHERE id = 2;"]);
     p.ok("finalize", "--write-decisions=migrations/base.json");
     const [first, second] = p.entries("base.json");
@@ -385,7 +393,7 @@ for (const name of ["sqlite", "postgresql"] as const) {
   });
 
   test(`${name}: --interactive asks each question; cancel leaves the draft`, () => {
-    using p = project(name);
+    const p = project(name);
     p.draft(withB, ["DELETE FROM a WHERE id = 1;"]);
     const cancelled = p.cmd("q\n", "finalize", "--interactive");
     assert.equal(cancelled.status, 1);
@@ -402,7 +410,7 @@ for (const name of ["sqlite", "postgresql"] as const) {
   });
 
   test(`${name}: a draft whose decisions line holds statements is refused`, () => {
-    using p = project(name);
+    const p = project(name);
     p.draft(withB, []);
     const up = p.read("draft.up.sql").split("\n");
     up.splice(1, 0, `${decisionsPrefix}{"decisions":[],"statements":[],"version":1}`);
@@ -424,7 +432,7 @@ for (const name of ["sqlite", "postgresql"] as const) {
   const table = (t: string) => `${name === "sqlite" ? "main" : "public"}.${t}`;
 
   test(`${name}: finalize refuses a value that never fits, naming the column`, () => {
-    using p = project(name, fitSchema);
+    const p = project(name, fitSchema);
     p.draft(fitSchema, ["INSERT INTO b (id) VALUES (NULL);"]);
     const result = p.cmd(undefined, "finalize");
     assert.equal(result.status, 1);
@@ -438,7 +446,7 @@ for (const name of ["sqlite", "postgresql"] as const) {
   });
 
   test(`${name}: NULL from a select or update into NOT NULL is previewed, not refused`, () => {
-    using p = project(name, fitSchema);
+    const p = project(name, fitSchema);
     p.draft(fitSchema, ["INSERT INTO b (id) SELECT NULL FROM a;", "UPDATE a SET c = NULL;"]);
     p.ok("finalize", "--write-decisions");
     p.accept();
@@ -452,7 +460,7 @@ for (const name of ["sqlite", "postgresql"] as const) {
   });
 
   test(`${name}: integer fills of a new column ask nothing and add no guard`, () => {
-    using p = project(name, fitSchema);
+    const p = project(name, fitSchema);
     p.draft(fitSchema.replace("DEFAULT 0", "DEFAULT 0, d integer DEFAULT 0"), [
       "UPDATE a SET d = id WHERE d IS NULL OR d = 0;",
       // A second write of `d` is harmless only through the implication.
@@ -464,7 +472,7 @@ for (const name of ["sqlite", "postgresql"] as const) {
   });
 
   test(`${name}: implied writes of a kept column are not asked as overwrites`, () => {
-    using p = project(name, fitSchema);
+    const p = project(name, fitSchema);
     p.draft(fitSchema, [
       "UPDATE a SET c = 2 WHERE c IS NULL OR c = 0;",
       "UPDATE a SET label = 'x' WHERE NOT (label IS NOT NULL);",
@@ -489,7 +497,7 @@ for (const name of ["sqlite", "postgresql"] as const) {
 /** ADR 0042's guarded type change: finalize publishes the generated SQL as it is. */
 function finalizeGeneratedTypeChange(name: keyof typeof dialects, dialect?: string) {
   const type = name === "sqlite" ? "TEXT" : "numeric";
-  using p = project(name, `CREATE TABLE t (v ${type});`, dialect);
+  const p = project(name, `CREATE TABLE t (v ${type});`, dialect);
   writeFileSync(join(p.cwd, "schema.sql"), "CREATE TABLE t (v integer);");
   p.ok("generate", "--write-decisions=choices.json");
   const choices = JSON.parse(readFileSync(join(p.cwd, "choices.json"), "utf8"));
@@ -517,7 +525,7 @@ function finalizeGeneratedTypeChange(name: keyof typeof dialects, dialect?: stri
 
 // Non-STRICT SQLite keeps '12abc' as text: nothing is coerced, so nothing is checked or asked.
 test("sqlite: non-numeric text into a non-STRICT INTEGER column asks nothing and adds no guard", () => {
-  using p = project("sqlite", fitSchema);
+  const p = project("sqlite", fitSchema);
   p.draft(fitSchema.replace("DEFAULT 0", "DEFAULT 0, d integer"), ["UPDATE a SET d = '12abc';"]);
   const draft = p.read("draft.up.sql").split("\n").slice(1);
   p.ok("finalize");
@@ -569,7 +577,7 @@ const refusedFills = (["sqlite", "postgresql"] as const).flatMap((name) => {
 
 for (const { after, column, explicit, name, parent, refused, title } of refusedFills) {
   test(`${name}: finalize refuses ${title} until it is explicit`, () => {
-    using p = project(name, parent);
+    const p = project(name, parent);
     p.draft(after, [refused]);
     const result = p.cmd(undefined, "finalize");
     assert.equal(result.status, 1);
@@ -599,7 +607,7 @@ for (const [name, type, options] of [
 ] as const) {
   test(`${name}: a text fill of a ${type} column passes without a guard`, () => {
     const table = (columns: string) => `CREATE TABLE a (${key}, v text${columns})${options};`;
-    using p = project(name, table(""));
+    const p = project(name, table(""));
     p.draft(table(`, w ${type}`), ["UPDATE a SET w = v;"]);
     const draft = p.read("draft.up.sql").split("\n").slice(1);
     p.ok("finalize");
@@ -608,7 +616,7 @@ for (const [name, type, options] of [
 }
 
 test("sqlite: finalize refuses a literal the column would store altered", () => {
-  using p = project("sqlite", fitSchema);
+  const p = project("sqlite", fitSchema);
   p.draft(fitSchema, ["UPDATE a SET c = '0012';"]);
   const result = p.cmd(undefined, "finalize");
   assert.equal(result.status, 1);
@@ -625,7 +633,7 @@ const guardParent = "CREATE TABLE a (id integer NOT NULL PRIMARY KEY, v text);";
 const guardAfter = "CREATE TABLE a (id integer NOT NULL PRIMARY KEY, v text, n numeric);";
 
 test("sqlite: finalize refuses a Guard answer, naming the dialect, and leaves the draft unchanged", () => {
-  using p = project("sqlite", guardParent, guardDialect);
+  const p = project("sqlite", guardParent, guardDialect);
   p.draft(guardAfter, ["UPDATE a SET n = v;"]);
   const draft = p.read("draft.up.sql");
   const result = p.cmd(undefined, "finalize");
@@ -644,7 +652,7 @@ test("sqlite: a generated copy gets no fit guard from a dialect that answers Gua
 });
 
 test("sqlite: an explicit CAST is accepted where a Guard answer would be refused", () => {
-  using p = project("sqlite", guardParent, guardDialect);
+  const p = project("sqlite", guardParent, guardDialect);
   const explicit = "UPDATE a SET n = CAST(v AS numeric);";
   p.draft(guardAfter, [explicit]);
   p.ok("finalize", "--write-decisions");
