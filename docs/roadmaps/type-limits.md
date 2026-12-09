@@ -23,14 +23,14 @@ Targets are PostgreSQL and SQLite. The experimental dialects get limits only as 
 
 ## Milestones
 
-| ID     | Owner                   | Depends on | Deliverable                                   | Relative effort | Status         |
-| ------ | ----------------------- | ---------- | --------------------------------------------- | --------------- | -------------- |
-| LIM-01 | Docs                    | —          | ADR 0052 accepted                             | Low             | ✅ Done        |
-| LIM-02 | Core / dialects         | LIM-01     | Non-finite domains and SQLite declared length | Medium          | ✅ Done        |
-| LIM-03 | TypeScript / generators | LIM-02     | Contract version 3 and its consumers          | Medium          | 🟡 In progress |
-| LIM-04 | TypeScript              | LIM-03     | Limits and non-finite numbers in the mapper   | Medium          | ⬜ Pending     |
-| LIM-05 | generator-zod / -effect | LIM-04     | Checks in the Zod and Effect schemas          | Medium          | ⬜ Pending     |
-| LIM-06 | All                     | LIM-05     | Demo, documentation and release               | Low–medium      | ⬜ Pending     |
+| ID     | Owner                   | Depends on | Deliverable                                   | Relative effort | Status     |
+| ------ | ----------------------- | ---------- | --------------------------------------------- | --------------- | ---------- |
+| LIM-01 | Docs                    | —          | ADR 0052 accepted                             | Low             | ✅ Done    |
+| LIM-02 | Core / dialects         | LIM-01     | Non-finite domains and SQLite declared length | Medium          | ✅ Done    |
+| LIM-03 | TypeScript / generators | LIM-02     | Contract version 3 and its consumers          | Medium          | ✅ Done    |
+| LIM-04 | TypeScript              | LIM-03     | Limits and non-finite numbers in the mapper   | Medium          | ⬜ Pending |
+| LIM-05 | generator-zod / -effect | LIM-04     | Checks in the Zod and Effect schemas          | Medium          | ⬜ Pending |
+| LIM-06 | All                     | LIM-05     | Demo, documentation and release               | Low–medium      | ⬜ Pending |
 
 ```mermaid
 flowchart TD
@@ -41,8 +41,7 @@ flowchart TD
     L5 --> L6[LIM-06 Demo, docs, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class L1,L2 done
-    class L3 active
+    class L1,L2,L3 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -83,7 +82,7 @@ Decision 6 corrected: the option is documented in docs/codegen.md and the mapper
 - [x] `libs/typescript/src/schema.ts`: version 3, `nonFinite` on the `number` primitive, `TypeScriptLimits` and the `limited` atom ([Decision 1](../adr/0052-type-limits.md#decision-1--the-contract-carries-limits-and-non-finite-numbers)).
 - [x] `decodeTypeScriptApplicationSchema`: decodes both, refuses empty limits, fields that don't match the base, non-integer or unsafe bounds on `number`, a non-positive `maxLength`, an invalid `decimal`, a `limited` inside a `limited`, and an empty or unordered `nonFinite`. Named-brand bases are checked where named types are resolved.
 - [x] `makeTypeScriptFileGenerator` accepts version 3 only.
-- [ ] Every atom consumer handles them: the type renderer (`value-types.ts`) and Kysely render the inner value and `number`; the brand policy keeps limits outside the brand; the Effect and Zod renderers render the inner value and their current number for now (LIM-05 renders the rest).
+- [x] Every atom consumer handles them: the type renderer (`value-types.ts`) and Kysely render the inner value and `number`; the brand policy keeps limits outside the brand; the Effect and Zod renderers render the inner value and their current number for now (LIM-05 renders the rest). Done (LIM-03-1, LIM-03-2, [notes](../../libs/typescript/DEVELOPMENT.md)).
 
 **Acceptance:** `pnpm verify` passes. Decoder tests cover each refusal. A synthetic schema with `limited` atoms and `nonFinite` renders the same Kysely types as without them. The demo's `codegen --check` reports every generated file current.
 

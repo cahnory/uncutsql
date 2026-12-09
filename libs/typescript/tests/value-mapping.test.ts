@@ -15,6 +15,7 @@ import {
   decodeTypeScriptMapperOptions,
   mapper,
   mapTypeScriptValues,
+  renderValueTypes,
   resolveTypeScriptProfile,
   typeScriptApplicationContract,
 } from "@uncutsql/typescript";
@@ -23,6 +24,9 @@ import type {
   TypeScriptMapperOptions,
   TypeScriptValueType,
 } from "@uncutsql/typescript";
+
+import { applyTypeScriptBrands } from "../src/brand-mapping.ts";
+import { printNode } from "../src/print.ts";
 
 const known = <T>(value: T) => ({ status: "known", value }) as const;
 const unknown = { status: "unknown" } as const;
@@ -1054,5 +1058,114 @@ test("top-level unsupported kinds keep their message", () => {
   assert.equal(
     flatDiagnostic?.message,
     'Column "Tenant"."main"."Records.List"."VALUE": No TypeScript representation for the select domains boolean, json. Configure a semantic-kind or qualified column type override for this operation.',
+  );
+});
+
+const limited = (
+  maximum: string,
+  value: typeof numberValue | { readonly id: string; readonly kind: "named" } = numberValue,
+) => ({ kind: "limited", limits: { integer: true, maximum }, value }) as const;
+
+/** Brand a `root` key and the `child` foreign key to it, with the given `id` write values. */
+const brandWrites = (
+  writes: Record<string, { insert: TypeScriptValueType; update: TypeScriptValueType }>,
+) => {
+  const input = graph([
+    { key: "root", pk: true },
+    { key: "child", parents: ["root"] },
+  ]);
+  const profile = Effect.runSync(
+    resolveTypeScriptProfile(input, Effect.runSync(decodeTypeScriptMapperOptions(undefined))),
+  );
+  const values = Effect.runSync(mapTypeScriptValues(input, profile));
+  const relations = values.relations.map((relation) => {
+    assert.ok(relation.status === "mapped");
+    const { insert, update } = writes[relation.identity.name]!;
+    return {
+      ...relation,
+      columns: relation.columns.map((c) => {
+        assert.ok(c.insert.allowed && c.update.allowed);
+        return c.identity.key === "id"
+          ? {
+              ...c,
+              insert: { ...c.insert, value: insert },
+              update: { ...c.update, value: update },
+            }
+          : c;
+      }),
+    };
+  });
+  const branded = Effect.runSync(applyTypeScriptBrands(input, { ...values, relations }, profile));
+  const ids = branded.relations.map((relation) => {
+    assert.ok(relation.status === "mapped");
+    const { insert, select, update } = relation.columns[0]!;
+    assert.ok(insert.allowed && update.allowed);
+    return { insert: insert.value, select, update: update.value };
+  });
+  return { ids, schema: branded };
+};
+
+const rootId = JSON.stringify(["column", null, null, null, "root", "id"]);
+const rootRef = { id: rootId, kind: "named" } as const;
+
+test("brands wrap in each write's own limits and share one named type", () => {
+  const { ids, schema } = brandWrites({
+    child: {
+      insert: limited("9"),
+      update: { kind: "union", members: [limited("99"), nullValue] },
+    },
+    root: { insert: limited("2147483647"), update: numberValue },
+  });
+  assert.deepEqual(schema.namedTypes, [
+    { id: rootId, name: "rootID", value: { base: numberValue, identity: rootId, kind: "brand" } },
+  ]);
+  const select = { kind: "union", members: [rootRef, nullValue] };
+  assert.deepEqual(ids, [
+    { insert: limited("2147483647", rootRef), select, update: rootRef },
+    {
+      insert: limited("9", rootRef),
+      select,
+      update: { kind: "union", members: [limited("99", rootRef), nullValue] },
+    },
+  ]);
+});
+
+test("a branded union of several representations drops its limits", () => {
+  const mixed: TypeScriptValueType = {
+    kind: "union",
+    members: [limited("9"), stringValue, nullValue],
+  };
+  const writes = { insert: mixed, update: mixed };
+  const { ids } = brandWrites({ child: writes, root: writes });
+  assert.deepEqual(ids[0]?.insert, {
+    kind: "union",
+    members: [
+      {
+        base: { kind: "union", members: [numberValue, stringValue] },
+        identity: rootId,
+        kind: "brand",
+      },
+      nullValue,
+    ],
+  });
+});
+
+test("branded limits leave the rendered types unchanged", () => {
+  const render = (insert: TypeScriptValueType, update: TypeScriptValueType) => {
+    const writes = { insert, update };
+    const { ids, schema } = brandWrites({ child: writes, root: writes });
+    const rendered = Result.getOrThrow(
+      renderValueTypes(
+        schema.namedTypes,
+        ids.flatMap((id) => [id.select, id.insert, id.update]),
+      ),
+    );
+    return [rendered.imports, rendered.namedTypes, rendered.values].map((nodes) =>
+      nodes.map(printNode),
+    );
+  };
+  assert.deepEqual(
+    render(limited("9"), { kind: "union", members: [limited("99"), nullValue] }),
+    render(numberValue, { kind: "union", members: [numberValue, nullValue] }),
   );
 });

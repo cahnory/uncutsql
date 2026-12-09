@@ -13,15 +13,29 @@ import type {
   TypeScriptNonNullValueType,
   TypeScriptValueType,
 } from "./schema.ts";
+import { withoutLimits } from "./value-walk.ts";
 
 const keyOf = (column: ColumnIdentity) => createTypeScriptBrandIdentity({ column, kind: "column" });
 
-const baseOf = (value: TypeScriptValueType): TypeScriptNonNullValueType | undefined => {
-  if (value.kind !== "union") {
-    return value.kind === "null" ? undefined : value;
+const nonNullMembers = (value: TypeScriptValueType) => {
+  if (value.kind === "union") {
+    return value.members.filter((member) => member.kind !== "null");
   }
-  const [first, second, ...rest] = value.members.filter((member) => member.kind !== "null");
-  return first && second ? { kind: "union", members: [first, second, ...rest] } : first;
+  return value.kind === "null" ? [] : [value];
+};
+
+/** The non-null domain a brand wraps. Limits are never part of it. */
+const baseOf = (value: TypeScriptValueType): TypeScriptNonNullValueType | undefined => {
+  const [first, second, ...rest] = nonNullMembers(value);
+  const base: TypeScriptNonNullValueType | undefined =
+    first && second ? { kind: "union", members: [first, second, ...rest] } : first;
+  return base && withoutLimits(base);
+};
+
+/** The limits to put back around the brand: only those of a sole non-null member. */
+const limitsOf = (value: TypeScriptValueType) => {
+  const [only, other] = nonNullMembers(value);
+  return only?.kind === "limited" && !other ? only.limits : undefined;
 };
 
 const sameBase = (a: TypeScriptNonNullValueType, b: TypeScriptNonNullValueType) => {
@@ -268,9 +282,11 @@ export const applyTypeScriptBrands = (
         value: TypeScriptValueType,
         base: TypeScriptNonNullValueType,
       ): TypeScriptValueType => {
-        const atom = sameBase(base, select)
+        const brand = sameBase(base, select)
           ? ({ id, kind: "named" } as const)
           : ({ base, identity: id, kind: "brand" } as const);
+        const limits = limitsOf(value);
+        const atom = limits ? ({ kind: "limited", limits, value: brand } as const) : brand;
         return value.kind === "union" && value.members.some((member) => member.kind === "null")
           ? { kind: "union", members: [atom, { kind: "null" }] }
           : atom;

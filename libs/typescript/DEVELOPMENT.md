@@ -179,6 +179,11 @@ target is not in the semantic `relations` (an external table) passes on no
 brand. Cycles need an unambiguous
 root. Conflicting roots and incompatible mapped bases carry column diagnostics.
 
+Limits wrap a brand. The policy compares and names bases with limits stripped,
+then puts each write's own limits around the brand, so keys whose limits differ
+share one named type. A write whose base is a union of several non-null members
+loses its limits.
+
 ## Brand identity
 
 Install `@uncutsql/typescript` where generated types are consumed. Consumers
