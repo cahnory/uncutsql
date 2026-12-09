@@ -7,4 +7,7 @@ npm install --save-dev @uncutsql/cli @uncutsql/sqlite @uncutsql/sqlite-driver
 npx uncutsql init
 ```
 
+If you install this package anyway, its `uncutsql` command runs the one from `@uncutsql/cli` when
+the project has it, and otherwise prints the commands above and exits with code 1.
+
 Documentation: [github.com/cahnory/uncutsql](https://github.com/cahnory/uncutsql).

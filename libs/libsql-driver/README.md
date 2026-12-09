@@ -14,6 +14,9 @@ The [libSQL](https://github.com/tursodatabase/libsql) driver for [UncutSQL](../.
 migrations written by [@uncutsql/libsql](../libsql/README.md). It applies and rolls back
 migrations on a local libSQL database file, and can bring an existing database under UncutSQL.
 
+Requires Node.js 24.11 or later, unlike the CLI and the dialect (22.19), as
+[@uncutsql/sqlite-driver](../sqlite-driver/README.md) does, on which it is built.
+
 ## Target
 
 The database target is the path of a libSQL database file, as for

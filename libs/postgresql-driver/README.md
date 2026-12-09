@@ -92,7 +92,8 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
   installed in `public` do. `apply` refuses a `public` schema that already has tables, views, enum
   types or extensions but no UncutSQL history: [adopt](#adopt-an-existing-database) such a
   database.
-- **One transaction per migration.** If a statement fails, the error names the statement and
+- **One transaction per migration.** Data statements (`INSERT`, `UPDATE`, `DELETE`, `TRUNCATE`)
+  run in it with the schema changes. If a statement fails, the error names the statement and
   includes PostgreSQL's details, and that migration is rolled back. Concurrent index statements
   after `COMMIT` are the exception (see below). Earlier migrations of the
   same run stay applied.

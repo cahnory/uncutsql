@@ -46,7 +46,8 @@ The statements of a file are read in order, as the dialect understands them:
 
 - A statement that cannot apply, such as adding a column that already exists, is an error in
   Problems at that statement. Statements on objects that the file never declares are only checked
-  by the CLI.
+  by the CLI, except in a migration down, which is checked against the schema after its up (see
+  [Which files are checked](#which-files-are-checked)).
 - Completion, Go to Definition and hover follow `ALTER TABLE` and `DROP`: an added column is
   suggested after it is added, a dropped one is not, and after `ALTER TABLE a RENAME TO b` a use
   of `b` leads to that statement.
@@ -131,7 +132,7 @@ that selects another dialect.
 
 ## Status items
 
-Next to the `SQL` language mode, schema documents show these status items: your `*.uncut.sql` files a configuration's single `schema` file, and the migration downs of a configured project. Other SQL files show none.
+Next to the `SQL` language mode, schema documents show these status items: your `*.uncut.sql` files, a configuration's single `schema` file, and the migration downs of a configured project. Other SQL files show none.
 
 - **UncutSQL** shows the configuration's path, or `No configuration: SQLite defaults`. Select it to open the configuration. It shows an error when the configuration cannot be read.
 - **Dialect** shows the dialect's name and installed version, such as `postgresql 0.9.0`, or its relative path for a local dialect file. It adds `experimental` when the dialect is experimental, and select it to open the package's `package.json`. When the dialect fails to load, it shows an error with the configured name and the reason.

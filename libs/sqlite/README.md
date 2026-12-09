@@ -54,12 +54,15 @@ their combined order):
   column without `AS` computed from the column (`a + 1`), a `NATURAL` or `USING` join on it, and a
   source with unknown columns (a table-valued function or recursive query). Renaming from or to
   `rowid`, `_rowid_` or `oid` (except in `WITHOUT ROWID` tables), or from a column named `true` or
-  `false`, is also refused. `uncutsql generate` does not write this statement.
+  `false`, is also refused. `uncutsql generate` writes this statement only in the expand step of a
+  `migrate` draft (see below).
 - **`ALTER TABLE [schema.]t ADD [COLUMN] <column definition>`**. As in SQLite, the new column
   cannot be `PRIMARY KEY`, `UNIQUE`, a stored generated column, or `NOT NULL` without a non-NULL
   default.
 - **`BEGIN`**, **`BEGIN IMMEDIATE`**, **`COMMIT`** and **`PRAGMA foreign_keys=ON | OFF`**. They
-  have no effect on the schema.
+  have no effect on the schema. In a file with `BEGIN … COMMIT`, a `PRAGMA foreign_keys` inside the
+  transaction (`PragmaInTransaction`, SQLite ignores it there) and a data statement outside it
+  (`DataStatementOutsideTransaction`) are errors.
 
 The table of a `CREATE INDEX`, the table or view of a `CREATE TRIGGER` and the target of a `DROP`
 or `ALTER TABLE` must be declared by an earlier statement; in a schema directory, which is read in sorted path
@@ -78,8 +81,9 @@ row values.
 The data statements **`INSERT [OR <verb>] INTO … [(columns)]`** with `SELECT …`, `VALUES (…), …` or
 `DEFAULT VALUES` and any number of `ON CONFLICT [(columns) [WHERE …]] DO NOTHING | DO UPDATE SET …
 [WHERE …]` clauses, **`UPDATE … SET … [FROM …] [WHERE …]`**, **`DELETE FROM … [WHERE …]`** and
-**`SELECT …`** are accepted and checked, but have no effect:
-migrations and code generation never run them. Every table and column they name, including those
+**`SELECT …`** are accepted and checked. In a schema file they have no effect: migrations and code
+generation never run them. In a migration [draft](../cli/README.md#drafts-and-data-migrations), they
+are the data steps that `finalize` checks and `apply` runs. Every table and column they name, including those
 of a view they read and `excluded.<column>` in `DO UPDATE`, must exist at that point (`UndeclaredTable`, `UndeclaredColumn`, or
 `UndeclaredIndex` after `INDEXED BY`). `sqlite_schema`, `temp.sqlite_schema`, `sqlite_sequence`
 (once a table of that schema has used `AUTOINCREMENT`) and `pragma_foreign_key_check(…)` exist too. A
@@ -116,13 +120,22 @@ but not used for migrations: tables need explicit columns.
   it and their triggers. Row IDs and `AUTOINCREMENT` counters are preserved.
 - A table rename uses `ALTER TABLE … RENAME TO`; a column rename copies the column during a
   rebuild.
-- A draft with a `migrate` answer instead renames kept columns in place, with
-  `ALTER TABLE … RENAME COLUMN`, before the slot where you write the data step.
+- A `migrate` answer lays the draft out as
+  [expand, fill and contract](../cli/README.md#migrate-expand-fill-and-contract). Expand adds the
+  new columns and tables, renames kept columns in place with `ALTER TABLE … RENAME COLUMN`, and
+  renames a migrated column or table whose name the new schema reuses to `__uncutsql_old_<name>`.
+  After your fill, contract rebuilds the table with its final constraints, dropping the old
+  columns, and drops removed tables.
 
 Every migration runs in a single transaction. A rebuild disables foreign keys first, checks
 them before committing, and turns them back on: `@uncutsql/sqlite-driver` handles this for you.
 If existing rows do not satisfy the new constraints or types, the migration fails and is rolled
 back; rows are never skipped or replaced to make it succeed.
+
+`finalize`, and `generate` when it writes a migration rather than a draft, print a
+[cost preview](../cli/README.md#cost-preview) of the up file:
+table rebuilds, rows possibly written, validation scans, index builds, the database write lock held
+until commit, and the triggers that fire.
 
 **Limits**
 
@@ -139,9 +152,11 @@ back; rows are never skipped or replaced to make it succeed.
   This includes columns in non-STRICT tables.
   When using the dialect API, pass `dialect.typeChange` to `resolveMigrationDecisions`.
   Lowering rejects migrations with missing type-change answers.
-- `generate` and `finalize` refuse a write whose value can never fit its column, such as `'abc'`
-  into a `STRICT` `INTEGER` column. They also refuse a text literal or default that a numeric
-  column would store as a differently spelled number, such as `'0012'` (stored as `12`).
+- `generate`, `finalize` and `rebase` refuse a write whose value can never fit its column, such as
+  `'abc'` into a `STRICT` `INTEGER` column (`NeverFits`). They also refuse a text literal or default
+  that a numeric column would store as a differently spelled number, such as `'0012'` (stored as
+  `12`, `AlteredLiteral`), and a value that the column's affinity may alter without a trace, such as
+  a `TEXT` column copied into a `NUMERIC` one. Write that conversion with `CAST` to accept it.
 - A database object that the schema does not declare (an index, view or trigger created by
   hand) blocks a rebuild that would affect it, rather than being silently dropped.
 
@@ -152,7 +167,8 @@ syntax errors in Problems, tables, columns, indexes and views in the Outline, an
 definition from `REFERENCES`. Statements are read in order: a statement that cannot apply (for
 example a second `DROP TABLE`) is reported in Problems, and completion, go to definition and
 rename follow `ALTER TABLE` and `DROP`. Statements on objects that the file never declares are
-only checked by the CLI.
+only checked by the CLI. A migration down file (`NNNNNN.down.sql`, `draft.down.sql`) is checked,
+with completion, against the schema after its up.
 
 ## Code generation
 

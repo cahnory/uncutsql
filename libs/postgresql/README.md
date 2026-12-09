@@ -115,10 +115,10 @@ To apply those migrations, also install
   - `TRUNCATE [TABLE] t, …`.
 
   Data statements must sit between `BEGIN` and `COMMIT`. The tables and columns they name must
-  resolve in the schema at that statement. A write to a view is not supported yet. `finalize` refuses
-  an authored write whose value can never fit its column, such as a string longer than its
-  `varchar(n)`, or may be altered without an error, such as a `varchar(255)` written into a
-  `varchar(50)`; write the conversion with `CAST` to accept it.
+  resolve in the schema at that statement. A write to a view is not supported yet. `finalize`,
+  `generate` and `rebase` refuse an authored write whose value can never fit its column, such as a
+  string longer than its `varchar(n)`, or may be altered without an error, such as a `varchar(255)`
+  written into a `varchar(50)`; write the conversion with `CAST` to accept it.
 
 - **Identity position copy**, in migrations only: generated downs that re-create an identity column
   rename its sequence (`ALTER SEQUENCE table_column_seq RENAME TO name`) and copy its position with
@@ -311,6 +311,9 @@ An index on a column whose default operator class comes from an extension, such 
 `USING gist (id)` on an `integer` column without `btree_gist`, was accepted and is now an error
 (`UndeclaredOperatorClass`): declare the extension. `enum_ops` on a `btree` or `hash` index of a
 column that is not an enum was accepted and is now an error.
+
+An index on a column that its table does not have was accepted and is now an error
+(`UndeclaredColumn`), as in PostgreSQL.
 
 ### Extensions
 
@@ -650,9 +653,6 @@ Write `CONCURRENTLY` on an index of a large table. When a migration creates or d
 table exists both before and after, the script runs `CREATE INDEX CONCURRENTLY` (followed by the
 index's comment) or `DROP INDEX CONCURRENTLY` after `COMMIT`, drops first. Adding or removing the
 keyword alone generates a migration with an empty transaction.
-
-> `@uncutsql/postgresql-driver` does not apply scripts with statements after `COMMIT` yet: it
-> refuses them.
 
 - An index of a table that the migration creates is built in the transaction: the table is empty.
 - A changed index is dropped, then built: the table has neither in between. For a unique index,

@@ -214,8 +214,9 @@ flowchart LR
   of `*.uncut.sql` files.
 - The **lock file** records the schema as of the latest generated migration. `generate`
   compares your schema with it, never with a live database, so generation works offline.
-- Each **migration** is a plain SQL file you can read and review. It records its parent's
-  digest, its resulting schema and its down script in leading comments.
+- Each **migration** is a pair of plain SQL files you can read and review: the up file and the
+  down file that undoes it. The up file records its parent's digest and its resulting schema's
+  digest in a leading comment.
 - The **database** records which migrations it has applied in a reserved
   `__uncutsql_migrations` table. `apply` checks that the live schema still matches before
   running anything.

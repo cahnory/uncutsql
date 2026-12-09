@@ -11,15 +11,19 @@ read and write SQL) and, to run migrations, a **driver** package (how to reach t
 - [Schema files](#schema-files)
 - [Commands](#commands)
 - [Everyday workflow](#everyday-workflow)
+- [Confirm external objects](#confirm-external-objects)
 - [Review removals and renames](#review-removals-and-renames)
 - [Drafts and data migrations](#drafts-and-data-migrations)
+- [External objects at `apply` and `down`](#external-objects-at-apply-and-down)
 - [Roll back a migration](#roll-back-a-migration)
+- [Rebase migrations](#rebase-migrations)
 - [Start from an existing database](#start-from-an-existing-database)
 - [Compact old migrations](#compact-old-migrations)
 - [Generate code](#generate-code)
 - [Use in CI](#use-in-ci)
 - [Migration files and the lock](#migration-files-and-the-lock)
 - [Exit codes](#exit-codes)
+- [Programmatic use](#programmatic-use)
 
 ## Install
 
@@ -143,8 +147,8 @@ standard input.
 
 ## Commands
 
-All commands accept `--config`, `--dialect`, `--driver`, `--schema` and `--migrations`, and
-`--help`.
+All commands accept `--config`, `--dialect`, `--driver`, `--experimental-dialect`,
+`--experimental-driver`, `--schema` and `--migrations`, and `--help`.
 
 | Command                                              | What it does                                                                                      |
 | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
@@ -154,7 +158,7 @@ All commands accept `--config`, `--dialect`, `--driver`, `--schema` and `--migra
 | `uncutsql diff [schema]`                             | Show what changed since the last generated migration, as JSON. Read-only.                         |
 | `uncutsql` (no command)                              | Same as `uncutsql diff`.                                                                          |
 | `uncutsql diff <before> <after>`                     | Compare two schemas.                                                                              |
-| `uncutsql migration <before> <after>`                | Print the migration SQL between two schemas, without writing anything.                            |
+| `uncutsql migration <before> <after>`                | Print the migration SQL between two schemas, without writing a migration.                         |
 | `uncutsql decisions <before> <after>`                | Print migration decision questions between two schemas, as JSON.                                  |
 | `uncutsql generate [schema] [migrations]`            | Write the next numbered migration and update the lock, or a [draft](#drafts-and-data-migrations). |
 | `uncutsql finalize [migrations]`                     | Check the draft and publish it as the next migration.                                             |
@@ -261,7 +265,6 @@ Enum types have questions too:
   added value of the same type when there is one.
 
 Their answers are `drop` or `rename`, and `migrate` for a value; `drop_if_empty` does not apply.
-Breaking: an older CLI refuses a decision file that holds an enum question.
 
 **Interactively.** `uncutsql generate --interactive` asks each question in the terminal (arrow
 keys and Enter). Choosing a table or enum rename can lead to questions about its columns or
@@ -388,7 +391,9 @@ are refused when the migration is generated (`finalize`, `generate` and `rebase`
   `NUMERIC` one or a PostgreSQL `varchar(255)` into a `varchar(50)`. Write the conversion with `CAST`
   to the column's type to accept it.
 
-A dialect that cannot judge such a write refuses it.
+A dialect that cannot judge such a write refuses it. The statements that `generate` writes get the
+first two checks too, on D1 and libSQL as well: a table rebuild whose copy fills a new
+`INTEGER DEFAULT '0012'` column is refused.
 
 No guard is added to your statements. A value the engine rejects fails when the migration is applied,
 and a SQLite table without `STRICT` keeps a value it cannot convert, such as `'12abc'` in an `INTEGER`
@@ -419,7 +424,8 @@ PostgreSQL `DO` blocks are not supported yet. Statements go between `BEGIN` and 
 table and column they name must exist at that point.
 
 The experimental dialects do not support data statements yet: `finalize` refuses a draft that holds
-one, generated ones included, and `generate --draft` needs a schema change.
+one, generated ones included, `generate --draft` needs a schema change, and `generate` refuses a
+`migrate` answer.
 
 ### Migrate: expand, fill and contract
 
@@ -870,7 +876,8 @@ Confirm that with `uncutsql adopt <database> N --confirm-data`. Statements that 
 schema change, such as the row copy of a SQLite table rebuild and its guards, do not count. With the
 MariaDB and DuckDB dialects, every `INSERT`, `UPDATE`, `DELETE` and `TRUNCATE` counts.
 
-MySQL drivers do not support `extract`, `adopt` or `compact` yet.
+The MySQL, MariaDB and DuckDB drivers do not support `extract`, `adopt` or `compact` yet, and the
+D1 driver does not support `compact`.
 
 ### PostgreSQL
 

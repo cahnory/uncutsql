@@ -24,7 +24,9 @@ npm install --save-dev @uncutsql/mariadb @uncutsql/mariadb-driver
 ```json
 {
   "dialect": "@uncutsql/mariadb",
-  "driver": "@uncutsql/mariadb-driver"
+  "driver": "@uncutsql/mariadb-driver",
+  "experimentalDialect": "mariadb",
+  "experimentalDriver": "mariadb"
 }
 ```
 

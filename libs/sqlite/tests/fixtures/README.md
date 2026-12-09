@@ -55,7 +55,7 @@ fixture groups, including valid, invalid and edge cases.
 The `frame-spec` and `over-clause` groups are copied unchanged from the previous
 implementation and exercised by `window-expression.test.ts`.
 
-`select-values/valid.sql` is copied unchanged from the previous
+`previous/select-values/valid.sql` is copied unchanged from the previous
 `select-core/valid/06_select_values.sql` and exercised by `query.test.ts`.
 
 The full `select-core` group is copied unchanged from the previous rules and
@@ -72,3 +72,14 @@ The complete `join-operator`, `join-constraint`, `join-clause` and
 
 `previous/create-table-as/29_create_as_select.sql` is copied unchanged from the
 previous CREATE TABLE valid fixtures and tested in `create-table-as.test.ts`.
+
+The other files are written for this repository, not copied:
+
+- `schema/valid` holds schemas for the conformance corpus (`tests/conformance/corpus.ts`), read
+  with the demo's `evolution` revisions.
+- `equivalence/<name>.a.sql` and `<name>.b.sql` must replay to equal structures, and the pairs in
+  `difference/` to different ones. `conformance.test.ts` runs them.
+- `migration/default-scripts.json` records the scripts of the default lowering profile, compared
+  by `lowering.test.ts`.
+- `mini-dialect.ts` is a test-only dialect composed from SQLite's grammar, used by the grammar
+  conformance tests and `types.typecheck.ts`.
