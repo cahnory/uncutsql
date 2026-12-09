@@ -248,6 +248,24 @@ modules; they order names with `compareCodePoints` from `@uncutsql/core/utils`. 
 
 The expression builders are `literalExpression` (negative numbers, `-0` and negative bigints as a prefix minus; no finiteness check, which `renderValueTypes` and the generators do themselves), `computedEntry` (a computed string-literal key that defines an own property even for `__proto__`), `objectLiteral` (multiline when non-empty), `constStatement` and `namedImport`. `renderValueTypes` reuses `literalExpression` for the sign logic.
 
+## Limit checks
+
+Runtime generators print `decimal` limits with these builders and keep no copy of
+their own ([ADR 0052](../../docs/adr/0052-type-limits.md) Decisions 3 and 7):
+
+- `decimalPattern(digits, scale)`: the `RegExp` for decimal strings, in plain notation only.
+- `fitsDecimalDeclaration()`: the module-local `const fitsDecimal` statement, for decimals
+  as `number`. It passes non-finite numbers. A module declaring it must reserve
+  `fitsDecimal` and must not shadow `Math`, `Number` or `String`.
+- `fitsDecimalCall(digits, scale)`: the `fitsDecimal(digits, scale)` expression.
+
+`tests/limit-values.ts` is the table both runtime generators are tested against:
+`limitSchema` (a version-3 schema with one table of omittable inserts) and `limitRows`
+(`{ column, value, accepted }`). Workspace tests import it as
+`@uncutsql/typescript/limit-values`; the published package does not export it.
+
+## Descriptions
+
 `mapper.describe` returns a `Result`. It looks up semantic identities in the mapped schema and renders
 column select, insert and update types or a table's select row type. It includes
 the type-only imports and named declarations those types use. An omittable

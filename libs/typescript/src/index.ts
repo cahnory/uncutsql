@@ -10,6 +10,7 @@ export {
   namedImport,
   objectLiteral,
 } from "./expressions.ts";
+export { decimalPattern, fitsDecimalCall, fitsDecimalDeclaration } from "./limit-checks.ts";
 export { walkMappedModule } from "./module-walk.ts";
 export type { MappedModuleWalk, MappedModuleWalkOptions } from "./module-walk.ts";
 export { addJsDocComment } from "./jsdoc.ts";
