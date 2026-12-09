@@ -608,8 +608,7 @@ conflicting constraints and contextual name resolution.
 | `libs/sqlite/src/codecs/create-table-statement.ts`          | Table grammar composed from its definition                               |
 | `libs/sqlite/src/index.ts`                                  | Public API with `@uncutsql/sqlite/create-table` and `/tokens` subpaths   |
 | `libs/*/tests`                                              | Runtime, SQLite compatibility, and compile-only type checks              |
-| `libs/cli/src/index.ts`                                     | CLI entry: turns on the compile cache, then loads `main.ts`              |
-| `libs/cli/src/main.ts`                                      | CLI file/stdin boundary and diagnostics                                  |
+| `libs/cli/src/index.ts`                                     | CLI file/stdin boundary and diagnostics                                  |
 | `apps/demo/src/index.ts`                                    | Executable example with JSON logging                                     |
 
 See [architecture notes](docs/architecture.md) for combinator contracts, the
