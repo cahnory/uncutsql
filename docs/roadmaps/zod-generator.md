@@ -21,13 +21,13 @@ The generator is dialect-neutral: it serves SQLite and PostgreSQL through the ma
 
 ## Milestones
 
-| ID     | Owner                   | Depends on | Deliverable                        | Relative effort | Status   |
-| ------ | ----------------------- | ---------- | ---------------------------------- | --------------- | -------- |
-| ZOD-01 | Docs                    | —          | ADR 0051 accepted                  | Low             | ✅ Done  |
-| ZOD-02 | TypeScript / generators | ZOD-01     | Shared rendering helpers           | Medium          | ✅ Done  |
-| ZOD-03 | generator-zod           | ZOD-02     | Package and value schemas          | Medium          | ✅ Done  |
-| ZOD-04 | generator-zod           | ZOD-03     | Table schemas, brands and refusals | Medium          | ⬜ To do |
-| ZOD-05 | All                     | ZOD-04     | Demo, documentation and release    | Low–medium      | ⬜ To do |
+| ID     | Owner                   | Depends on | Deliverable                        | Relative effort | Status         |
+| ------ | ----------------------- | ---------- | ---------------------------------- | --------------- | -------------- |
+| ZOD-01 | Docs                    | —          | ADR 0051 accepted                  | Low             | ✅ Done        |
+| ZOD-02 | TypeScript / generators | ZOD-01     | Shared rendering helpers           | Medium          | ✅ Done        |
+| ZOD-03 | generator-zod           | ZOD-02     | Package and value schemas          | Medium          | ✅ Done        |
+| ZOD-04 | generator-zod           | ZOD-03     | Table schemas, brands and refusals | Medium          | 🟡 In progress |
+| ZOD-05 | All                     | ZOD-04     | Demo, documentation and release    | Low–medium      | ⬜ To do       |
 
 ```mermaid
 flowchart TD
@@ -38,6 +38,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class Z1,Z2,Z3 done
+    class Z4 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -89,11 +90,13 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### ZOD-04 — Table schemas, brands and refusals
 
-- [ ] Per mapped table, the constant with `select` (`z.object`), `insert` and `update` (`z.strictObject`), its row type, and the `tables` lookup ([Decisions 2 and 4](../adr/0051-zod-generator.md#decision-2--module-shape)).
-- [ ] Omission as `z.exactOptional`, prohibited writes as `z.exactOptional(z.never())`, required nullable inserts kept required.
+- [x] Per mapped table, the constant with `select` (`z.object`), `insert` and `update` (`z.strictObject`), its row type, and the `tables` lookup ([Decisions 2 and 4](../adr/0051-zod-generator.md#decision-2--module-shape)).
+- [x] Omission as `z.exactOptional`, prohibited writes as `z.exactOptional(z.never())`, required nullable inserts kept required.
 - [ ] `canonicalBrand` and brand rendering ([Decision 5](../adr/0051-zod-generator.md#decision-5--branded-keys)).
-- [ ] `zod-unrepresentable-key` for a `__proto__` column or nested property, a `__proto__` table property accepted ([Decision 6](../adr/0051-zod-generator.md#decision-6--refusals-and-warnings)); `zod-omitted-relation` warnings for views.
-- [ ] JSDoc from table and column comments.
+- [x] `zod-unrepresentable-key` for a `__proto__` column or nested property, a `__proto__` table property accepted ([Decision 6](../adr/0051-zod-generator.md#decision-6--refusals-and-warnings)); `zod-omitted-relation` warnings for views.
+- [x] JSDoc from table and column comments.
+
+**Status:** In progress: tables render `select`, `insert` and `update`, `zod-unrepresentable-key` and JSDoc are done; brands (item 3) remain.
 
 **Acceptance:** `pnpm verify` passes. Runtime tests over a schema covering a rowid key, a default, a nullable column without default, a generated column, a required nullable insert and a view: omitted keys accepted, explicit `undefined` refused, an unknown or misspelled key refused on insert and update and stripped on select, a generated column refused on writes, `__proto__` refused at generation (the P1 trap as a regression test). A typecheck test assigns a Zod-parsed key to the Kysely and Effect IDs generated from the same profile and rejects a key of another identity.
 

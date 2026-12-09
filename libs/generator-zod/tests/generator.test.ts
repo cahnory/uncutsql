@@ -13,7 +13,11 @@ import { decodeGeneratorPlugin } from "@uncutsql/core";
 import type { CodegenError } from "@uncutsql/core";
 import { generator } from "@uncutsql/generator-zod";
 import { typeScriptApplicationContract as contract } from "@uncutsql/typescript";
-import type { TypeScriptApplicationSchema, TypeScriptValueType } from "@uncutsql/typescript";
+import type {
+  TypeScriptApplicationSchema,
+  TypeScriptColumn,
+  TypeScriptValueType,
+} from "@uncutsql/typescript";
 
 import { renderZodModule } from "../src/zod-module.ts";
 
@@ -353,6 +357,207 @@ equal<Docs["obj"], { "a b": string; n: number | null }>(true);
 equal<Docs["str"], string>(true);
 // @ts-expect-error The helper rejects a wrong expectation.
 equal<Docs["str"], number>(true);
+`,
+  );
+  const result = spawnSync(
+    process.execPath,
+    [
+      fileURLToPath(import.meta.resolve("typescript/bin/tsc")),
+      "--noEmit",
+      "--strict",
+      "--exactOptionalPropertyTypes",
+      "--module",
+      "NodeNext",
+      "--target",
+      "ES2023",
+      "--skipLibCheck",
+      "consumer.mts",
+    ],
+    { cwd, encoding: "utf8" },
+  );
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+});
+
+const writableColumn = (
+  key: string,
+  select: TypeScriptValueType,
+  insert: TypeScriptColumn["insert"],
+  update: TypeScriptColumn["update"],
+  comment?: string,
+): TypeScriptColumn => ({
+  ...(comment ? { comment } : {}),
+  identity: { key, table: { name: "items" } },
+  insert,
+  propertyName: key,
+  select,
+  update,
+});
+const allowed = <O extends "allowed" | "required">(value: TypeScriptValueType, omission: O) =>
+  ({ allowed: true, omission, value }) as const;
+const nullableString: TypeScriptValueType = { kind: "union", members: [string, nullValue] };
+
+const itemsSchema = (): TypeScriptApplicationSchema => ({
+  contract,
+  diagnostics: [],
+  namedTypes: [],
+  relations: [
+    {
+      columns: [
+        writableColumn("id", number, allowed(number, "allowed"), allowed(number, "allowed")),
+        writableColumn(
+          "label",
+          string,
+          allowed(string, "allowed"),
+          allowed(string, "allowed"),
+          "The label.",
+        ),
+        writableColumn(
+          "note",
+          nullableString,
+          allowed(nullableString, "allowed"),
+          allowed(nullableString, "allowed"),
+        ),
+        writableColumn("total", number, { allowed: false }, { allowed: false }),
+        writableColumn(
+          "owner",
+          nullableString,
+          allowed(nullableString, "required"),
+          allowed(nullableString, "allowed"),
+        ),
+      ],
+      comment: "The items.",
+      identity: { name: "items" },
+      kind: "table",
+      propertyName: "items",
+      status: "mapped",
+    },
+    {
+      identity: { name: "item_view" },
+      kind: "view",
+      name: "item_view",
+      status: "unsupported",
+    },
+  ],
+});
+
+test("insert and update schemas follow omission, prohibition and strictness", async (t) => {
+  const cwd = workspace(t);
+  const { tables } = await load(cwd, contentOf(itemsSchema()));
+  const { insert, select, update } = tables.items as Record<string, z.ZodType>;
+  assert.deepEqual(Object.keys(tables.items), ["select", "insert", "update"]);
+
+  assert.equal(insert!.safeParse({ owner: null }).success, true);
+  assert.equal(insert!.safeParse({ label: "a", owner: "x" }).success, true);
+  assert.equal(insert!.safeParse({ id: undefined, owner: null }).success, false);
+  assert.equal(insert!.safeParse({ label: "a" }).success, false, "required nullable insert");
+  assert.equal(insert!.safeParse({ owner: undefined }).success, false);
+  assert.equal(insert!.safeParse({ lable: "a", owner: null }).success, false);
+  const generated = insert!.safeParse({ owner: null, total: 1 });
+  assert.equal(generated.success, false);
+  assert.deepEqual(generated.error?.issues[0]?.path, ["total"]);
+  assert.equal(insert!.safeParse({ owner: null, total: undefined }).success, false);
+
+  assert.equal(update!.safeParse({}).success, true);
+  assert.equal(update!.safeParse({ owner: null }).success, true);
+  assert.equal(update!.safeParse({ label: undefined }).success, false);
+  assert.equal(update!.safeParse({ lable: "a" }).success, false);
+  assert.equal(update!.safeParse({ total: 2 }).success, false);
+
+  const row = { id: 1, label: "a", note: null, owner: null, total: 3 };
+  assert.deepEqual(select!.parse({ ...row, extra: 1 }), row);
+});
+
+test("the module carries table and column comments", () => {
+  const content = contentOf(itemsSchema());
+  assert.equal(content.split("The items.").length - 1, 2, content);
+  assert.equal(content.split("The label.").length - 1, 3, content);
+});
+
+test("a view is omitted with a zod-omitted-relation warning", () => {
+  const result = Effect.runSync(generate(itemsSchema()));
+  const warning = result.diagnostics?.find((d) => d.code === "zod-omitted-relation");
+  assert.ok(warning, JSON.stringify(result.diagnostics));
+  assert.ok(!result.artifacts[0]!.content.includes("item_view"));
+});
+
+test("a __proto__ key Zod cannot carry is a generation error", () => {
+  const protoObject: TypeScriptValueType = {
+    kind: "object",
+    properties: [{ name: "__proto__", value: number }],
+  };
+  const subject = (key: string) => [{ identity: { key, table: { name: "docs" } }, kind: "column" }];
+
+  const column = failure(schemaOf([["__proto__", string]]));
+  assert.equal(column.code, "zod-unrepresentable-key");
+  assert.deepEqual(column.diagnostics?.[0]?.subjects, subject("__proto__"));
+  assert.match(column.message, /"__proto__".*Rename it or map it/);
+
+  const nested = failure(schemaOf([["tags", { element: protoObject, kind: "array" }]]));
+  assert.equal(nested.code, "zod-unrepresentable-key");
+  assert.deepEqual(nested.diagnostics?.[0]?.subjects, subject("tags"));
+  assert.ok(nested.message.includes('"tags"[]."__proto__"'), nested.message);
+
+  const inUnion = failure(schemaOf([["u", { kind: "union", members: [string, protoObject] }]]));
+  assert.ok(inUnion.message.includes('"u"."__proto__"'), inUnion.message);
+
+  const onInsertOnly: TypeScriptApplicationSchema = {
+    ...schemaOf([]),
+    relations: [
+      {
+        ...tableOf("docs", []),
+        columns: [
+          {
+            ...columnOf("docs", "w", string),
+            insert: { allowed: true, omission: "required", value: protoObject },
+          },
+        ],
+      },
+    ],
+  };
+  assert.equal(failure(onInsertOnly).code, "zod-unrepresentable-key");
+
+  const named = failure(
+    schemaOf([], [{ id: "bad", name: "Bad", value: { element: protoObject, kind: "array" } }]),
+  );
+  assert.equal(named.code, "zod-unrepresentable-key");
+  assert.deepEqual(named.diagnostics?.[0]?.subjects, []);
+  assert.ok(named.message.includes('"bad"[]."__proto__"'), named.message);
+});
+
+test("a __proto__ table property is accepted and is an own property of tables", async (t) => {
+  const cwd = workspace(t);
+  const schema: TypeScriptApplicationSchema = {
+    ...schemaOf([]),
+    relations: [{ ...tableOf("docs", [["a", string]]), propertyName: "__proto__" }],
+  };
+  const { tables } = await load(cwd, contentOf(schema));
+  assert.equal(Object.hasOwn(tables, "__proto__"), true);
+  assert.deepEqual(Object.keys(tables.__proto__), ["select", "insert", "update"]);
+});
+
+test("insert input types follow exactOptionalPropertyTypes", async (t) => {
+  const cwd = workspace(t);
+  writeFileSync(join(cwd, "schemas.mts"), contentOf(itemsSchema()));
+  writeFileSync(
+    join(cwd, "consumer.mts"),
+    `
+import type { z } from "zod";
+import type { Items, tables } from "./schemas.mjs";
+
+type Insert = z.input<typeof tables.items.insert>;
+const ok: Insert = { owner: null };
+// @ts-expect-error Explicit undefined is not omission.
+const undef: Insert = { id: undefined, owner: null };
+// @ts-expect-error The required nullable insert cannot be omitted.
+const missing: Insert = {};
+// @ts-expect-error A generated column accepts no value.
+const total: Insert = { owner: null, total: 1 };
+const never: Insert["total"] = undefined as never;
+// @ts-expect-error The key is typed never, not number.
+const notNever: Insert["total"] = 1 as number;
+const row: Items["total"] = 1;
+export { ok, undef, missing, total, never, notNever, row };
 `,
   );
   const result = spawnSync(

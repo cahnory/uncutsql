@@ -1,5 +1,7 @@
 import ts from "typescript";
 
+import type { CodegenDiagnostic } from "@uncutsql/core";
+import { compareCodePoints } from "@uncutsql/core/utils";
 import {
   addJsDocComment,
   computedEntry,
@@ -12,7 +14,11 @@ import {
   quote,
   walkMappedModule,
 } from "@uncutsql/typescript";
-import type { TypeScriptApplicationSchema } from "@uncutsql/typescript";
+import type {
+  TypeScriptApplicationSchema,
+  TypeScriptColumn,
+  TypeScriptValueType,
+} from "@uncutsql/typescript";
 
 const { factory } = ts;
 
@@ -46,7 +52,80 @@ const primitives = {
   string: "string",
 } as const;
 
+type Subjects = CodegenDiagnostic["subjects"];
+
+const unrepresentableKey = (where: string, subjects: Subjects) =>
+  diagnosticError(
+    "zod-unrepresentable-key",
+    `Zod drops the key "__proto__" from parsed output, so ${where} would lose its value. Rename it or map it to a different property.`,
+    subjects,
+  );
+
+/** The path of the first `__proto__` object property in a value, through arrays and unions. */
+const protoPath = (value: TypeScriptValueType, path: string): string | undefined => {
+  switch (value.kind) {
+    case "array":
+      return protoPath(value.element, `${path}[]`);
+    case "object":
+      for (const property of value.properties) {
+        const next = `${path}.${quote(property.name)}`;
+        const found = property.name === "__proto__" ? next : protoPath(property.value, next);
+        if (found) {
+          return found;
+        }
+      }
+      return undefined;
+    case "union":
+      for (const member of value.members) {
+        const found = protoPath(member, path);
+        if (found) {
+          return found;
+        }
+      }
+      return undefined;
+    default:
+      return undefined;
+  }
+};
+
+/** Refuse keys Zod cannot carry, in deterministic order: tables, columns, then named types. */
+const refuseUnrepresentableKeys = (schema: TypeScriptApplicationSchema) => {
+  const tables = schema.relations
+    .filter((table) => table.status === "mapped")
+    .sort((a, b) => compareCodePoints(a.propertyName, b.propertyName));
+  for (const table of tables) {
+    const columns = [...table.columns].sort((a, b) =>
+      compareCodePoints(a.propertyName, b.propertyName),
+    );
+    for (const column of columns) {
+      const subjects: Subjects = [{ identity: column.identity, kind: "column" }];
+      const root = quote(column.propertyName);
+      if (column.propertyName === "__proto__") {
+        throw unrepresentableKey(`column ${root}`, subjects);
+      }
+      const values = [
+        column.select,
+        ...(column.insert.allowed ? [column.insert.value] : []),
+        ...(column.update.allowed ? [column.update.value] : []),
+      ];
+      for (const value of values) {
+        const path = protoPath(value, root);
+        if (path) {
+          throw unrepresentableKey(`the property ${path}`, subjects);
+        }
+      }
+    }
+  }
+  for (const type of [...schema.namedTypes].sort((a, b) => compareCodePoints(a.id, b.id))) {
+    const path = protoPath(type.value, quote(type.id));
+    if (path) {
+      throw unrepresentableKey(`the property ${path}`, []);
+    }
+  }
+};
+
 export function renderZodModule(schema: TypeScriptApplicationSchema): string {
+  refuseUnrepresentableKeys(schema);
   const { declarations, tables } = walkMappedModule({
     declareNamed: (alias, expression) => [
       constStatement(alias, expression, exported),
@@ -54,24 +133,44 @@ export function renderZodModule(schema: TypeScriptApplicationSchema): string {
     ],
     prefix: "zod",
     renderTable: ({ alias, columns, table }, render) => {
-      const select = z("object", [
-        objectLiteral(
-          columns.map((column) =>
-            addJsDocComment(
-              computedEntry(
-                column.propertyName,
-                render(column.select, [{ identity: column.identity, kind: "column" }]),
+      const schemaOf = (
+        factoryName: "object" | "strictObject",
+        value: (column: TypeScriptColumn, subjects: Subjects) => ts.Expression,
+      ) =>
+        z(factoryName, [
+          objectLiteral(
+            columns.map((column) =>
+              addJsDocComment(
+                computedEntry(
+                  column.propertyName,
+                  value(column, [{ identity: column.identity, kind: "column" }]),
+                ),
+                column.comment,
               ),
-              column.comment,
             ),
           ),
-        ),
-      ]);
+        ]);
+      const write = (operation: "insert" | "update") =>
+        schemaOf("strictObject", (column, subjects) => {
+          const target = column[operation];
+          if (!target.allowed) {
+            return z("exactOptional", [z("never")]);
+          }
+          const value = render(target.value, subjects);
+          return target.omission === "allowed" ? z("exactOptional", [value]) : value;
+        });
+      const select = schemaOf("object", (column, subjects) => render(column.select, subjects));
       return [
         addJsDocComment(
           constStatement(
             alias,
-            asConst(objectLiteral([factory.createPropertyAssignment("select", select)])),
+            asConst(
+              objectLiteral([
+                factory.createPropertyAssignment("select", select),
+                factory.createPropertyAssignment("insert", write("insert")),
+                factory.createPropertyAssignment("update", write("update")),
+              ]),
+            ),
             exported,
           ),
           table.comment,
