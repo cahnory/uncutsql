@@ -65,7 +65,7 @@ test("CLI loads configured dialects without loading the configured driver", () =
   }
 });
 
-test("CLI check skips readable standalone down files and still checks schemas and stdin", (t) => {
+test("CLI check skips down files outside a migration and still checks schemas and stdin", (t) => {
   const f = fixture();
   t.after(f.close);
   const config = (schema: string) =>
@@ -88,7 +88,8 @@ test("CLI check skips readable standalone down files and still checks schemas an
     assert.equal(result.status, 0, result.stderr);
     assert.equal(
       result.stdout,
-      "Skipped standalone down SQL. Use uncutsql verify to check the migration pair.\n",
+      "Skipped standalone down SQL. Use uncutsql verify to check the migration pair.\n" +
+        "Reason: undo.down.sql is neither a numbered migration down nor draft.down.sql\n",
     );
     assert.equal(result.stderr, "");
   };

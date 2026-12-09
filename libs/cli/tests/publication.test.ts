@@ -312,3 +312,81 @@ test("a publisher cannot reuse a stage and readers get recovery instructions", a
     });
   }
 });
+
+const finalization = { lock: "new lock", mode: "finalize", pair: first } as const;
+const draftFiles = {
+  "draft.decisions.json": "{}",
+  "draft.down.sql": "draft down",
+  "draft.up.sql": "draft up",
+};
+
+test("finalize publishes the pair and the lock, then removes the draft files", async (t) => {
+  const directory = await fixture(t, draftFiles);
+  const events: string[] = [];
+  await publishMigrationPairs(directory, finalization, {
+    async rename(source, target) {
+      events.push(`rename ${basename(target)}`);
+      await rename(source, target);
+    },
+    async unlink(path) {
+      events.push(`unlink ${basename(path)}`);
+      await unlink(path);
+    },
+  });
+  assert.deepEqual(events, [
+    `rename ${lockName}`,
+    "unlink draft.decisions.json",
+    "unlink draft.down.sql",
+    "unlink draft.up.sql",
+  ]);
+  assert.deepEqual(await snapshot(directory), {
+    "000001.down.sql": first.down,
+    "000001.up.sql": first.up,
+    [lockName]: "new lock",
+  });
+});
+
+test("finalize without a decisions file removes the other two draft files", async (t) => {
+  const directory = await fixture(t, {
+    "draft.down.sql": "draft down",
+    "draft.up.sql": "draft up",
+  });
+  await publishMigrationPairs(directory, finalization);
+  assert.deepEqual(Object.keys(await snapshot(directory)).sort(), [
+    "000001.down.sql",
+    "000001.up.sql",
+    lockName,
+  ]);
+});
+
+test("an interruption while removing the draft leaves the migration, no stage and a stale draft", async (t) => {
+  const directory = await fixture(t, draftFiles);
+  await assert.rejects(
+    publishMigrationPairs(directory, finalization, {
+      async unlink() {
+        throw failure;
+      },
+    }),
+    failure,
+  );
+  assert.deepEqual(await snapshot(directory), {
+    ...draftFiles,
+    "000001.down.sql": first.down,
+    "000001.up.sql": first.up,
+    [lockName]: "new lock",
+  });
+  await checkPublicationStage(directory, { writerLockHeld: false });
+});
+
+test("a failure committing the lock in finalize keeps the draft files", async (t) => {
+  const directory = await fixture(t, draftFiles);
+  await assert.rejects(
+    publishMigrationPairs(directory, finalization, {
+      async rename() {
+        throw failure;
+      },
+    }),
+    failure,
+  );
+  assert.deepEqual(await snapshot(directory), { ...draftFiles, [lockName]: "old lock" });
+});

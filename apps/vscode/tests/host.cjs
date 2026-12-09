@@ -401,6 +401,44 @@ async function standaloneDown() {
   assert.deepEqual(uncutDiagnostics(uri), []);
 }
 
+/**
+ * A migration down is checked and completed against the schema after its up; one whose up is
+ * missing is skipped, and the Project item says why.
+ */
+async function downAnalysis() {
+  const root = folder("down-analysis");
+  const uri = vscode.Uri.joinPath(root, "draft.down.sql");
+  const doc = await vscode.workspace.openTextDocument(uri);
+  const original = doc.getText();
+  const { Error: Err } = vscode.DiagnosticSeverity;
+  const undeclared = "UPDATE users SET nickname = NULL;\n";
+  await replaceText(doc, original.length, original.length, undeclared);
+  const [error] = await waitForMessages(uri, Err, "nickname", 1);
+  assert.equal(error.range.start.line, 1, "only the undeclared column is reported");
+  assert.equal(uncutDiagnostics(uri).length, 1, "the column added by the up has no diagnostic");
+  await replaceText(doc, original.length, doc.getText().length, "");
+  await waitForMessages(uri, Err, "", 0);
+  await expectCompletion(doc, "CREATE INDEX i ON users (▮", "Field", [
+    ["email", "draft.up.sql"],
+    ["id", "draft.up.sql"],
+  ]);
+
+  const orphan = vscode.Uri.joinPath(root, "orphan/000001.down.sql");
+  await vscode.workspace.fs.writeFile(orphan, encode("DROP TABLE users;\n"));
+  try {
+    await statusOf(
+      orphan,
+      (found) =>
+        found.project.detail?.startsWith("Skipped standalone down SQL.") &&
+        found.project.detail.includes("Reason: "),
+      "Timed out waiting for the skip reason of a down without its up",
+    );
+    assert.deepEqual(uncutDiagnostics(orphan), []);
+  } finally {
+    await vscode.workspace.fs.delete(vscode.Uri.joinPath(root, "orphan"), { recursive: true });
+  }
+}
+
 exports.run = async () => {
   const workspaceRoot = vscode.Uri.joinPath(vscode.workspace.workspaceFile, "..");
   try {
@@ -442,6 +480,7 @@ async function checks(workspaceRoot) {
   await hasOutline("relative");
   await inactive();
   await standaloneDown();
+  await downAnalysis();
   await vscode.workspace.fs.writeFile(
     vscode.Uri.joinPath(workspaceRoot, "host-tests-passed"),
     new TextEncoder().encode(JSON.stringify({ loadMs })),
@@ -1105,7 +1144,8 @@ async function projectChecks({ broken, column, duplicate, unresolved }) {
   await waitForMessages(unresolved.doc.uri, Information, relative, 1);
   assert.deepEqual(severityOf(unresolved.doc.uri, Warning), []);
   assert.deepEqual(severityOf(unresolved.doc.uri, Err), []);
-  assert.equal(severityOf(broken.uri, Err).length, 1, "the parser error is still reported");
+  // The parser error is still reported; each file is published on its own, so `broken` may lag.
+  await waitForMessages(broken.uri, Err, "", 1);
   await replaceText(broken, eof, eof + "CREATE TABLE".length, "");
   await waitForMessages(unresolved.doc.uri, Information, relative, 0);
   await waitForMessages(unresolved.doc.uri, Warning, unresolved.name, 1);

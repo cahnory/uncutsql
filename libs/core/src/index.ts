@@ -2,10 +2,63 @@ export * from "./model.ts";
 export * from "./diff.ts";
 export * from "./migration.ts";
 export { hashMigrationPair } from "./migration-checksum.ts";
+export {
+  dataStatementKeys,
+  mergeStatementDecisions,
+  prepareStatementDecisions,
+  resolveStatementDecisions,
+  StatementDecisionError,
+  statementDecisionsRecord,
+  statementQuestions,
+} from "./data-statements.ts";
+export type {
+  StatementDecision,
+  StatementDecisions,
+  StatementFile,
+  StatementQuestionInput,
+  StatementRecord,
+  StatementRenameAnswer,
+  StatementResolution,
+} from "./data-statements.ts";
+export {
+  classifyFlows,
+  firedSideWrites,
+  flowDiagnostic,
+  generatedColumns,
+  overlappingWrites,
+  superficiallyEqual,
+  valueReads,
+} from "./data-flow.ts";
+export type {
+  ClassifyFlowsInput,
+  ColumnRef,
+  Condition,
+  DataFlow,
+  FiringWrite,
+  FlowClass,
+  Generation,
+  RowShape,
+  StatementFlow,
+  StructureFlow,
+  StructureStep,
+  ValueExpression,
+} from "./data-flow.ts";
+export { composeFlows } from "./net-flow.ts";
+export type { NetFlow, NetTable } from "./net-flow.ts";
+export { checkDataFlows, invertRenameDecisions } from "./data-checks.ts";
+export type {
+  DataChecks,
+  DataChecksInput,
+  EnumAnswer,
+  LossAnswer,
+  StatementRisk,
+} from "./data-checks.ts";
 export { StatementEditError } from "./dialect.ts";
 export { statementEditor } from "./statement-edits.ts";
 export type { StatementEditing } from "./statement-edits.ts";
 export type {
+  DataStatementSet,
+  DataStatementUse,
   Dialect,
   ExternalUse,
   StatementEdit,

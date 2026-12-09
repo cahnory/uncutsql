@@ -1,0 +1,774 @@
+/**
+ * The data flow model (ADR 0048): what a migration's statements do to values and rows. Dialects
+ * derive it from their replay; core reads only these values, never SQL text.
+ */
+import type { MigrationDecision, TypeChangeDecision } from "./decisions.ts";
+import type { TypeChange, TypeChangeClassification, TypeChangeSupport } from "./dialect.ts";
+import type { DiffDiagnostic } from "./diff.ts";
+import { schemaValueEqual, tableKey } from "./model.ts";
+import type {
+  DatabaseColumn,
+  DatabaseSchema,
+  DatabaseTable,
+  SchemaValue,
+  TableIdentity,
+} from "./model.ts";
+import { uniqueSorted } from "./values.ts";
+
+/** A column by its names at the statement. */
+export interface ColumnRef {
+  readonly column: string;
+  readonly table: TableIdentity;
+}
+
+export type ValueExpression =
+  | (ColumnRef & {
+      readonly _tag: "Column";
+      /** The state of the column the statement reads (ADR 0048 Decision 4). */
+      readonly version?: number;
+    })
+  | { readonly _tag: "Literal"; readonly value: SchemaValue }
+  | { readonly _tag: "Null" }
+  | {
+      readonly _tag: "Convert";
+      readonly failure: "error" | "null" | "garbage";
+      /** Printed as `TypeChangeSupport.displayTypes` prints types, like `to`. */
+      readonly from: string;
+      readonly kind: "explicit" | "guarded" | "implicit";
+      readonly mayError: boolean;
+      readonly to: string;
+      readonly value: ValueExpression;
+    }
+  | {
+      readonly _tag: "Call";
+      readonly args: readonly ValueExpression[];
+      /** A neutral name (`substr`, `lower`, `concat` for `||`…); other functions are `Opaque`. */
+      readonly function: string;
+      readonly mayError: boolean;
+      readonly volatile: boolean;
+    }
+  | {
+      readonly _tag: "Case";
+      readonly branches: readonly { readonly then: ValueExpression; readonly when: Condition }[];
+      readonly else: ValueExpression;
+    }
+  /** Anything not modeled: reads the listed columns and may produce any value. */
+  | { readonly _tag: "Opaque"; readonly reads: readonly ColumnRef[] };
+
+export type Condition =
+  | { readonly _tag: "IsNull"; readonly negated: boolean; readonly value: ValueExpression }
+  | {
+      readonly _tag: "Compare";
+      readonly left: ValueExpression;
+      readonly op: "=" | "!=" | "<" | "<=" | ">" | ">=";
+      readonly right: ValueExpression;
+    }
+  | { readonly _tag: "And" | "Or"; readonly conditions: readonly Condition[] }
+  | { readonly _tag: "Not"; readonly condition: Condition }
+  | { readonly _tag: "OpaqueCondition"; readonly reads: readonly ColumnRef[] };
+
+export type RowShape =
+  | { readonly _tag: "Total" }
+  | { readonly _tag: "Filtered"; readonly condition: Condition }
+  | { readonly _tag: "MayMultiply" }
+  | { readonly _tag: "Opaque" };
+
+interface FlowLocation {
+  /** Index of the document in a combined schema, as in `DiffDiagnostic`. */
+  readonly document?: number;
+  readonly statement: number;
+}
+
+/** What one data statement does. */
+export interface DataFlow extends FlowLocation {
+  readonly _tag: "DataFlow";
+  /** An `insert` lists every target column; omitted ones are assigned their default. */
+  readonly assignments: readonly { readonly column: string; readonly value: ValueExpression }[];
+  /** Set by the dialect on its own scratch guard forms only. */
+  readonly guard?:
+    | {
+        readonly column?: string;
+        readonly kind: "drop" | "type_change";
+        readonly table: TableIdentity;
+      }
+    /** A check of the generated migration on the database, not on one column's data. */
+    | { readonly kind: "integrity"; readonly table?: TableIdentity };
+  readonly mayAbort: boolean;
+  /** Every column read, conditions included. */
+  readonly reads: "every table" | readonly ColumnRef[];
+  readonly rows: { readonly shape: RowShape; readonly sources: readonly TableIdentity[] };
+  /** Tables written by the triggers and foreign-key actions the statement fires. */
+  readonly sideWrites: "every table" | readonly TableIdentity[];
+  readonly target?: TableIdentity;
+  readonly write: "insert" | "update" | "delete" | "truncate" | "none";
+}
+
+/** Marks a generated column, stored or virtual. */
+export interface Generation {
+  /** The other columns of its table that its expression reads, sorted. */
+  readonly reads: readonly string[];
+}
+
+/** One effect of a structural statement on content. */
+export type StructureStep =
+  | {
+      readonly _tag: "TableCreated";
+      readonly columns: readonly {
+        readonly column: string;
+        readonly content: ValueExpression;
+        readonly generated?: Generation;
+      }[];
+      readonly table: TableIdentity;
+    }
+  | { readonly _tag: "TableRenamed"; readonly from: TableIdentity; readonly to: TableIdentity }
+  | { readonly _tag: "TableDropped"; readonly table: TableIdentity }
+  | (ColumnRef & {
+      readonly _tag: "ColumnAdded";
+      /** Its default, or `Null`; of a generated column, its expression as the dialect lowers it. */
+      readonly content: ValueExpression;
+      readonly generated?: Generation;
+    })
+  /** A generated column gets a new expression; no stored data is destroyed. */
+  | (ColumnRef & Generation & { readonly _tag: "ColumnRecomputed" })
+  /** A generated column stops being one and keeps its values as its own data. */
+  | (ColumnRef & { readonly _tag: "ColumnMaterialized" })
+  | {
+      readonly _tag: "ColumnRenamed";
+      readonly from: string;
+      readonly table: TableIdentity;
+      readonly to: string;
+    }
+  | (ColumnRef & { readonly _tag: "ColumnDropped" })
+  | (ColumnRef & {
+      readonly _tag: "ColumnConverted";
+      /** From the dialect's `typeChange.classify`. */
+      readonly classification?: TypeChangeClassification;
+      readonly value: ValueExpression;
+    })
+  | { readonly _tag: "TypeDropped"; readonly type: TableIdentity }
+  /** A structural statement whose effect on content is not modeled. */
+  | { readonly _tag: "Opaque"; readonly tables: "every table" | readonly TableIdentity[] };
+
+/** What one structural statement does to content; no step when it has no effect on it. */
+export interface StructureFlow extends FlowLocation {
+  readonly _tag: "StructureFlow";
+  readonly steps: readonly StructureStep[];
+}
+
+export type StatementFlow = DataFlow | StructureFlow;
+
+export interface FlowClass extends FlowLocation {
+  readonly class: "plumbing" | "authored";
+}
+
+export interface ClassifyFlowsInput {
+  readonly after: DatabaseSchema;
+  readonly before: DatabaseSchema;
+  /** The resolved decisions of the file. */
+  readonly decisions: readonly MigrationDecision[];
+  /** The flows of one file, in order. */
+  readonly flows: readonly StatementFlow[];
+  /** The dialect's; without it no conversion is expected. */
+  readonly typeChange?: TypeChangeSupport | undefined;
+}
+
+export const sameTable = (a: TableIdentity, b: TableIdentity) => tableKey(a) === tableKey(b);
+
+export const findTable = (schema: DatabaseSchema, identity: TableIdentity) =>
+  schema.tables.find((table) => sameTable(table.identity, identity));
+
+export const findColumn = (table: DatabaseTable, name: string) =>
+  table.columns.find((column) => column.key === name || column.name === name);
+
+const structureSteps = (flows: readonly StatementFlow[]): readonly StructureStep[] =>
+  flows.flatMap((flow) => (flow._tag === "StructureFlow" ? flow.steps : []));
+
+/**
+ * The generated columns after the structure steps of `flows`: by table key, then by column, the
+ * columns each reads (ADR 0048 Decision 2). A column not listed holds its own data.
+ */
+export const generatedColumns = (
+  flows: readonly StatementFlow[],
+): ReadonlyMap<string, ReadonlyMap<string, readonly string[]>> => {
+  const found = new Map<string, Map<string, readonly string[]>>();
+  const set = (table: TableIdentity, column: string, reads: readonly string[] | undefined) => {
+    const key = tableKey(table);
+    const columns = found.get(key) ?? new Map<string, readonly string[]>();
+    if (reads) {
+      found.set(key, columns.set(column, reads));
+    } else if (columns.delete(column) && columns.size === 0) {
+      found.delete(key);
+    }
+  };
+  for (const step of structureSteps(flows)) {
+    switch (step._tag) {
+      case "TableCreated": {
+        found.delete(tableKey(step.table));
+        for (const { column, generated } of step.columns) {
+          set(step.table, column, generated?.reads);
+        }
+        break;
+      }
+      case "TableRenamed": {
+        const columns = found.get(tableKey(step.from));
+        found.delete(tableKey(step.from));
+        found.delete(tableKey(step.to));
+        if (columns) {
+          found.set(tableKey(step.to), columns);
+        }
+        break;
+      }
+      case "TableDropped": {
+        found.delete(tableKey(step.table));
+        break;
+      }
+      case "ColumnAdded": {
+        set(step.table, step.column, step.generated?.reads);
+        break;
+      }
+      case "ColumnRenamed": {
+        const { from, table, to } = step;
+        const reads = found.get(tableKey(table))?.get(from);
+        set(table, from, undefined);
+        set(table, to, reads);
+        for (const [column, read] of found.get(tableKey(table)) ?? []) {
+          if (read.includes(from)) {
+            set(table, column, read.map((name) => (name === from ? to : name)).toSorted());
+          }
+        }
+        break;
+      }
+      case "ColumnRecomputed": {
+        set(step.table, step.column, step.reads);
+        break;
+      }
+      case "ColumnDropped":
+      case "ColumnMaterialized": {
+        set(step.table, step.column, undefined);
+        break;
+      }
+      // A conversion keeps the column generated or not; an unmodeled statement changes no entry.
+      case "ColumnConverted":
+      case "TypeDropped":
+      case "Opaque": {
+        break;
+      }
+    }
+  }
+  return found;
+};
+
+/** Follows a column back through earlier steps: its name before the file, or what created it. */
+export const traceBack = (
+  earlier: readonly StructureStep[],
+  start: ColumnRef,
+): ColumnRef | { readonly content: ValueExpression | undefined } => {
+  let { column, table } = start;
+  for (const step of earlier.toReversed()) {
+    if (step._tag === "TableRenamed" && sameTable(step.to, table)) {
+      table = step.from;
+    } else if (step._tag === "TableCreated" && sameTable(step.table, table)) {
+      return { content: step.columns.find((item) => item.column === column)?.content };
+    } else if (step._tag === "ColumnRenamed" && sameTable(step.table, table)) {
+      column = step.to === column ? step.from : column;
+    } else if (
+      step._tag === "ColumnAdded" &&
+      sameTable(step.table, table) &&
+      step.column === column
+    ) {
+      return { content: step.content };
+    }
+  }
+  return { column, table };
+};
+
+/** The table's identity before the file; `undefined` when the file creates it. */
+const tableBack = (
+  earlier: readonly StructureStep[],
+  start: TableIdentity,
+): TableIdentity | undefined => {
+  // No column has an empty name, so only the table steps apply.
+  const traced = traceBack(earlier, { column: "", table: start });
+  return "content" in traced ? undefined : traced.table;
+};
+
+/** Follows a column through later steps; `undefined` when it does not survive them. */
+const traceForward = (later: readonly StructureStep[], start: ColumnRef): ColumnRef | undefined => {
+  let { column, table } = start;
+  for (const step of later) {
+    if (step._tag === "TableRenamed" && sameTable(step.from, table)) {
+      table = step.to;
+    } else if (step._tag === "TableDropped" && sameTable(step.table, table)) {
+      return undefined;
+    } else if (step._tag === "ColumnRenamed" && sameTable(step.table, table)) {
+      column = step.from === column ? step.to : column;
+    } else if (
+      step._tag === "ColumnDropped" &&
+      sameTable(step.table, table) &&
+      step.column === column
+    ) {
+      return undefined;
+    }
+  }
+  return { column, table };
+};
+
+/** The table of `before` a table of `after` comes from, through the answered renames. */
+export const sourceTable = (
+  input: ClassifyFlowsInput,
+  target: DatabaseTable,
+): DatabaseTable | undefined => {
+  let renamedAway = false;
+  for (const decision of input.decisions) {
+    if ("enum" in decision || "kind" in decision || decision.column !== undefined) {
+      continue;
+    }
+    if (decision.resolution.action === "rename") {
+      if (sameTable({ ...decision.table, name: decision.resolution.target }, target.identity)) {
+        return findTable(input.before, decision.table);
+      }
+      renamedAway ||= sameTable(decision.table, target.identity);
+    }
+  }
+  return renamedAway ? undefined : findTable(input.before, target.identity);
+};
+
+/** The column of `source` a column of `target` comes from; `undefined` for a new column. */
+export const sourceColumn = (
+  input: ClassifyFlowsInput,
+  source: DatabaseTable,
+  target: DatabaseTable,
+  column: DatabaseColumn,
+): DatabaseColumn | undefined => {
+  let renamedAway = false;
+  for (const decision of input.decisions) {
+    if (
+      "enum" in decision ||
+      "kind" in decision ||
+      decision.column === undefined ||
+      decision.resolution.action !== "rename" ||
+      // A column question of a renamed table names it by either identity.
+      !(sameTable(decision.table, source.identity) || sameTable(decision.table, target.identity))
+    ) {
+      continue;
+    }
+    if (decision.resolution.target === column.key) {
+      return findColumn(source, decision.column);
+    }
+    renamedAway ||= decision.column === column.key;
+  }
+  return renamedAway ? undefined : source.columns.find((item) => item.key === column.key);
+};
+
+export const conditionValues = (condition: Condition): readonly ValueExpression[] => {
+  switch (condition._tag) {
+    case "IsNull": {
+      return [condition.value];
+    }
+    case "Compare": {
+      return [condition.left, condition.right];
+    }
+    case "And":
+    case "Or": {
+      return condition.conditions.flatMap(conditionValues);
+    }
+    case "Not": {
+      return conditionValues(condition.condition);
+    }
+    case "OpaqueCondition": {
+      return [{ _tag: "Opaque", reads: condition.reads }];
+    }
+  }
+};
+
+/** The columns `value` reads; `whenReads` says what a `Case` condition contributes. */
+const readsOf = (
+  value: ValueExpression,
+  whenReads: (condition: Condition) => readonly ColumnRef[],
+): readonly ColumnRef[] => {
+  const of = (item: ValueExpression) => readsOf(item, whenReads);
+  switch (value._tag) {
+    case "Column": {
+      return [value];
+    }
+    case "Opaque": {
+      return value.reads;
+    }
+    case "Convert": {
+      return of(value.value);
+    }
+    case "Call": {
+      return value.args.flatMap(of);
+    }
+    case "Case": {
+      return [
+        ...value.branches.flatMap((branch) => [...whenReads(branch.when), ...of(branch.then)]),
+        ...of(value.else),
+      ];
+    }
+    default: {
+      return [];
+    }
+  }
+};
+
+/** Every column read, `Case` conditions included. */
+export const columnsRead = (value: ValueExpression): readonly ColumnRef[] =>
+  readsOf(value, (condition) => conditionValues(condition).flatMap(columnsRead));
+
+/** The columns whose values may end up in `value`: `Case` conditions excluded. */
+export const valueReads = (value: ValueExpression): readonly ColumnRef[] =>
+  readsOf(value, () => []);
+
+const conditionHasOpaque = (condition: Condition): boolean =>
+  conditionValues(condition).some(hasOpaque);
+
+const hasOpaque = (value: ValueExpression): boolean => {
+  switch (value._tag) {
+    case "Opaque": {
+      return true;
+    }
+    case "Convert": {
+      return hasOpaque(value.value);
+    }
+    case "Call": {
+      return value.args.some(hasOpaque);
+    }
+    case "Case": {
+      return (
+        value.branches.some(
+          (branch) => conditionHasOpaque(branch.when) || hasOpaque(branch.then),
+        ) || hasOpaque(value.else)
+      );
+    }
+    default: {
+      return false;
+    }
+  }
+};
+
+const isColumn = (value: ValueExpression, source: ColumnRef) =>
+  value._tag === "Column" && value.column === source.column && sameTable(value.table, source.table);
+
+const isConversion = (
+  value: ValueExpression,
+  source: ColumnRef,
+  types: { source: string; target: string },
+  kind: "explicit" | "implicit",
+) =>
+  value._tag === "Convert" &&
+  value.kind === kind &&
+  value.from === types.source &&
+  value.to === types.target &&
+  isColumn(value.value, source);
+
+const isLiteral = (value: ValueExpression, literal: SchemaValue) =>
+  literal === null
+    ? value._tag === "Null"
+    : value._tag === "Literal" && schemaValueEqual(value.value, literal);
+
+/**
+ * ADR 0042's fallback form: `NULL` kept, one branch converting the column under a test of that
+ * column alone, and the answered literal otherwise. The test itself is not modeled.
+ */
+const isFallback = (
+  value: ValueExpression,
+  source: ColumnRef,
+  types: { source: string; target: string },
+  kind: "explicit" | "implicit",
+  literal: SchemaValue,
+) => {
+  if (value._tag !== "Case") {
+    return false;
+  }
+  const otherwise =
+    value.else._tag === "Convert" && value.else.to === types.target ? value.else.value : value.else;
+  const converting = value.branches.filter(
+    (branch) =>
+      !(
+        branch.then._tag === "Null" &&
+        branch.when._tag === "IsNull" &&
+        !branch.when.negated &&
+        isColumn(branch.when.value, source)
+      ),
+  );
+  const [branch] = converting;
+  return (
+    isLiteral(otherwise, literal) &&
+    converting.length === 1 &&
+    isConversion(branch!.then, source, types, kind) &&
+    conditionValues(branch!.when)
+      .flatMap(columnsRead)
+      .every((read) => read.column === source.column && sameTable(read.table, source.table))
+  );
+};
+
+/** Whether `value` is what the diff expects when `source` fills the column of `change.after`. */
+export const isExpected = (
+  input: ClassifyFlowsInput,
+  change: TypeChange,
+  value: ValueExpression,
+  source: ColumnRef,
+): boolean => {
+  const { after, before } = change;
+  const answers = input.decisions.filter(
+    (decision): decision is TypeChangeDecision =>
+      "kind" in decision &&
+      decision.column === before.column.key &&
+      (sameTable(decision.table, before.table.identity) ||
+        sameTable(decision.table, after.table.identity)),
+  );
+  if (answers.some((answer) => answer.resolution.action === "migrate")) {
+    return false;
+  }
+  const classification = input.typeChange?.classify(change);
+  const keeps =
+    classification === "lossless" ||
+    (classification === undefined &&
+      (input.typeChange !== undefined ||
+        schemaValueEqual(before.column.dataType, after.column.dataType)));
+  if (keeps && isColumn(value, source)) {
+    return true;
+  }
+  if (classification === undefined) {
+    return false;
+  }
+  const types = input.typeChange!.displayTypes(change);
+  const kind = input.typeChange!.conversionKind(change);
+  return (
+    isConversion(value, source, types, kind) ||
+    answers.some(
+      ({ resolution }) =>
+        "fallback" in resolution &&
+        isFallback(value, source, types, kind, resolution.fallback.literal),
+    )
+  );
+};
+
+/**
+ * Whether `value`, written into `written` by the statement between `earlier` and `later`, is the
+ * expected source of the column `written` ends up as. `from` is the relation the rows come from.
+ */
+const isPlumbingAssignment = (
+  input: ClassifyFlowsInput,
+  earlier: readonly StructureStep[],
+  later: readonly StructureStep[],
+  written: ColumnRef,
+  from: TableIdentity,
+  value: ValueExpression,
+): boolean => {
+  const survivor = traceForward(later, written);
+  const target = survivor && findTable(input.after, survivor.table);
+  const column = target && findColumn(target, survivor.column);
+  const source = column && sourceTable(input, target);
+  const origin = tableBack(earlier, from);
+  if (!source || !origin || !sameTable(origin, source.identity)) {
+    return false;
+  }
+  const previous = sourceColumn(input, source, target!, column!);
+  if (!previous) {
+    const created = traceBack(earlier, written);
+    return (
+      "content" in created &&
+      created.content !== undefined &&
+      !hasOpaque(created.content) &&
+      schemaValueEqual(value as unknown as SchemaValue, created.content as unknown as SchemaValue)
+    );
+  }
+  const [read] = columnsRead(value);
+  if (!read || !sameTable(read.table, from)) {
+    return false;
+  }
+  const traced = traceBack(earlier, read);
+  if ("content" in traced || findColumn(source, traced.column) !== previous) {
+    return false;
+  }
+  return isExpected(
+    input,
+    {
+      after: { column: column!, schema: input.after, table: target! },
+      before: { column: previous, schema: input.before, table: source },
+    },
+    value,
+    read,
+  );
+};
+
+const isPlumbingFlow = (
+  input: ClassifyFlowsInput,
+  flow: DataFlow,
+  earlier: readonly StructureStep[],
+  later: readonly StructureStep[],
+): boolean => {
+  if (flow.guard) {
+    return true;
+  }
+  const { assignments, reads, rows, sideWrites, target, write } = flow;
+  const [from, ...others] = rows.sources;
+  if (
+    !target ||
+    !from ||
+    others.length > 0 ||
+    rows.shape._tag !== "Total" ||
+    reads === "every table" ||
+    sideWrites === "every table" ||
+    sideWrites.length > 0 ||
+    assignments.length === 0 ||
+    // A copy goes into another relation, an update stays in its own.
+    !(
+      (write === "insert" && !sameTable(from, target)) ||
+      (write === "update" && sameTable(from, target))
+    )
+  ) {
+    return false;
+  }
+  return assignments.every(({ column, value }) =>
+    isPlumbingAssignment(input, earlier, later, { column, table: target }, from, value),
+  );
+};
+
+/**
+ * Classifies each data flow and each `ColumnConverted` step of a file (ADR 0048 Decision 6,
+ * "First classification"). What the correspondence does not explain is authored.
+ */
+export const classifyFlows = (input: ClassifyFlowsInput): readonly FlowClass[] =>
+  input.flows.flatMap((flow, index): FlowClass[] => {
+    const earlier = structureSteps(input.flows.slice(0, index));
+    const later = structureSteps(input.flows.slice(index + 1));
+    const entry = (plumbing: boolean): FlowClass => ({
+      class: plumbing ? "plumbing" : "authored",
+      ...(flow.document === undefined ? {} : { document: flow.document }),
+      statement: flow.statement,
+    });
+    if (flow._tag === "DataFlow") {
+      return [entry(isPlumbingFlow(input, flow, earlier, later))];
+    }
+    return flow.steps.flatMap((step, at) =>
+      step._tag === "ColumnConverted"
+        ? [
+            entry(
+              isPlumbingAssignment(
+                input,
+                [...earlier, ...flow.steps.slice(0, at)],
+                [...flow.steps.slice(at + 1), ...later],
+                step,
+                step.table,
+                step.value,
+              ),
+            ),
+          ]
+        : [],
+    );
+  });
+
+/** A write that may fire triggers and foreign-key actions; `columns` are those an update assigns. */
+export interface FiringWrite {
+  readonly columns?: readonly string[];
+  readonly kind: Exclude<DataFlow["write"], "none">;
+  readonly table: TableIdentity;
+}
+
+/**
+ * The tables written because of `writes`: what `fired` gives for them, then for what it gave, since
+ * a trigger or an action fires further ones (ADR 0048, D2).
+ */
+export const firedSideWrites = (
+  writes: readonly FiringWrite[],
+  fired: (write: FiringWrite) => "every table" | readonly FiringWrite[],
+): DataFlow["sideWrites"] => {
+  const key = ({ columns, kind, table }: FiringWrite) =>
+    JSON.stringify([kind, tableKey(table), columns]);
+  const seen = new Set(writes.map(key));
+  const pending = [...writes];
+  const found: TableIdentity[] = [];
+  // `pending` grows while it is read.
+  for (const write of pending) {
+    const next = fired(write);
+    if (next === "every table") {
+      return next;
+    }
+    for (const item of next) {
+      found.push(item.table);
+      if (!seen.has(key(item))) {
+        seen.add(key(item));
+        pending.push(item);
+      }
+    }
+  }
+  return uniqueSorted(found, tableKey);
+};
+
+/** Whether a flow holds a part that is not modeled, so it cannot be proven equal to anything. */
+const hasUnmodeled = (flow: DataFlow): boolean =>
+  flow.reads === "every table" ||
+  flow.sideWrites === "every table" ||
+  flow.rows.shape._tag === "Opaque" ||
+  (flow.rows.shape._tag === "Filtered" && conditionHasOpaque(flow.rows.shape.condition)) ||
+  flow.assignments.some(({ value }) => hasOpaque(value));
+
+const comparable = ({ document: _document, statement: _statement, ...flow }: DataFlow) =>
+  ({
+    ...flow,
+    assignments: flow.assignments.toSorted((a, b) => (a.column < b.column ? -1 : 1)),
+  }) as unknown as SchemaValue;
+
+/**
+ * Structural equality of two data flows, whatever their location and assignment order. False
+ * whenever either flow holds an unmodeled part, even when they are the same object: an
+ * equivalence that cannot be proven is a difference (ADR 0048, Decision 6).
+ */
+export const superficiallyEqual = (a: DataFlow, b: DataFlow): boolean =>
+  !hasUnmodeled(a) && !hasUnmodeled(b) && schemaValueEqual(comparable(a), comparable(b));
+
+const writesEveryTable = (flow: DataFlow) =>
+  flow.sideWrites === "every table" || (flow.write !== "none" && !flow.target);
+
+const sideWritesTo = (flow: DataFlow, table: TableIdentity) =>
+  flow.sideWrites !== "every table" && flow.sideWrites.some((item) => sameTable(item, table));
+
+/** A side write is not modeled: it touches every column of its table (ADR 0048, D2). */
+const touchesSideWrites = (a: DataFlow, b: DataFlow) =>
+  a.sideWrites !== "every table" &&
+  a.sideWrites.some(
+    (table) =>
+      (b.write !== "none" && b.target && sameTable(b.target, table)) || sideWritesTo(b, table),
+  );
+
+/** Whether two data flows may write the same values (the same-relation overlap rule). */
+export const overlappingWrites = (a: DataFlow, b: DataFlow): boolean => {
+  if (writesEveryTable(a) || writesEveryTable(b)) {
+    return true;
+  }
+  if (touchesSideWrites(a, b) || touchesSideWrites(b, a)) {
+    return true;
+  }
+  if (a.write === "none" || b.write === "none" || !sameTable(a.target!, b.target!)) {
+    return false;
+  }
+  // Rows removed, or a write whose columns are not listed: every column.
+  const everyColumn = (flow: DataFlow) =>
+    flow.write === "delete" || flow.write === "truncate" || flow.assignments.length === 0;
+  const columns = new Set(a.assignments.map((assignment) => assignment.column));
+  return (
+    everyColumn(a) || everyColumn(b) || b.assignments.some(({ column }) => columns.has(column))
+  );
+};
+
+/** A finding about a statement, in the diagnostics channel (ADR 0048 Decision 3). */
+export const flowDiagnostic = (
+  flow: StatementFlow,
+  finding: {
+    readonly code: string;
+    readonly column?: string;
+    readonly message: string;
+    readonly table?: TableIdentity;
+  },
+): DiffDiagnostic => ({
+  code: finding.code,
+  ...(finding.column === undefined ? {} : { column: finding.column }),
+  ...(flow.document === undefined ? {} : { document: flow.document }),
+  message: finding.message,
+  side: "after",
+  statement: flow.statement,
+  table: finding.table ?? (flow._tag === "DataFlow" ? flow.target : undefined) ?? { name: "" },
+});

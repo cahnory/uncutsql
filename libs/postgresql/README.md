@@ -103,13 +103,32 @@ To apply those migrations, also install
   Function bodies are not read. Argument names and modes, `IF EXISTS`, `CASCADE`, and omitting the
   argument types or `RESTRICT` are not supported yet.
 - **Session and data statements**, as generated migrations write them, are accepted with no effect
-  on the schema: `BEGIN`, `COMMIT`, `LOCK TABLE table IN ACCESS EXCLUSIVE MODE` and
-  `INSERT INTO table [(columns)] SELECT …`. The tables and columns they name must exist at that
-  statement. `CREATE TEMPORARY | TEMP TABLE … [ON COMMIT DROP]` is accepted too: the table lasts
-  until its `DROP TABLE`, the `COMMIT` for `ON COMMIT DROP`, or the end of the schema, and is never
-  part of it. Other statements on a temporary table, its foreign keys, `INSERT` into a view,
-  `INSERT … VALUES`, other lock modes, and other session statements (`SAVEPOINT`, `ROLLBACK`,
-  `SET`, `BEGIN` or `COMMIT` with options) are not supported yet.
+  on the schema: `BEGIN`, `COMMIT`, `LOCK TABLE table IN ACCESS EXCLUSIVE MODE`,
+  `CREATE TEMPORARY | TEMP TABLE … [ON COMMIT DROP]` (the table lasts until its `DROP TABLE`, the
+  `COMMIT` for `ON COMMIT DROP`, or the end of the schema, and is never part of the schema), and
+  these data statements:
+  - `UPDATE [ONLY] t [[AS] a] SET … [FROM item] [WHERE …]`;
+  - `DELETE FROM [ONLY] t [[AS] a] [USING item] [WHERE …]`;
+  - `INSERT INTO t [(columns)] <query> | VALUES (…), … | DEFAULT VALUES`, with an optional
+    `OVERRIDING { SYSTEM | USER } VALUE` before a query or `VALUES`, an optional
+    `ON CONFLICT [(columns) [WHERE …]] DO NOTHING | DO UPDATE SET … [WHERE …]`, and `DEFAULT` allowed as a value;
+  - `TRUNCATE [TABLE] t, …`.
+
+  Data statements must sit between `BEGIN` and `COMMIT`. The tables and columns they name must
+  resolve in the schema at that statement. A write to a view is not supported yet.
+
+- **Identity position copy**, in migrations only: generated downs that re-create an identity column
+  rename its sequence (`ALTER SEQUENCE table_column_seq RENAME TO name`) and copy its position with
+  `SELECT setval('sequence', last_value, is_called) FROM sequence`, between `BEGIN` and `COMMIT`.
+  This is the only accepted top-level `SELECT`. The renamed sequence must be gone, with its column or
+  identity, by the end of the migration.
+
+- **Not supported yet**: other statements on a temporary table, its foreign keys, other lock modes,
+  other session statements (`SAVEPOINT`, `ROLLBACK`, `SET`, `BEGIN` or `COMMIT` with options),
+  `RETURNING`, `WITH`, `MERGE`, `ON CONFLICT ON CONSTRAINT`, `SET (columns) = …`,
+  `FROM` or `USING` lists with commas, `TRUNCATE ONLY`, `RESTART IDENTITY` and `CASCADE`, and
+  `DO` blocks, refused with "DO blocks are not supported yet: their body is PL/pgSQL, so write the
+  statements directly".
 - **`CREATE [UNIQUE] INDEX name ON table [USING method] (…) [INCLUDE (…)] [WHERE …]`** on columns or
   expressions, with `COLLATE`, `ASC | DESC` and `NULLS FIRST | LAST`. The index name is required.
   `method` is one of the built-in access methods `btree` (the default: `USING btree` and no
@@ -140,7 +159,7 @@ To apply those migrations, also install
   when the whole default is the call. The sequence must be declared earlier; all spellings are the
   same default. `regclass` is accepted only as the cast of a string literal. `nextval` inside a
   larger expression, a `CHECK`, an index, a generated column or a view, and `currval`, `lastval`
-  and `setval` anywhere, are not supported yet.
+  and `setval` in an expression, are not supported yet.
 - **`smallserial`, `serial` and `bigserial`** (also `serial2`, `serial4`, `serial8`) as the type of
   a `CREATE TABLE` column. Each means what PostgreSQL makes of it: a `smallint`, `integer` or
   `bigint` column that is `NOT NULL`, has a `nextval` default, and owns a sequence named
@@ -578,10 +597,44 @@ Some changes are refused with an explanation and a way forward, before any SQL i
 | Make an existing column generated, or switch `STORED` / `VIRTUAL`  | Add a new generated column at the end of the table.                |
 | Drop `public`                                                      | Keep `public`.                                                     |
 | Keep a sequence named like an identity column's (`t_id_seq`)       | Drop or rename the sequence.                                       |
-| Remove or reorder enum labels                                      | Declare the values under a new type name.                          |
+| Remove or reorder enum labels                                      | Answer `migrate`, or declare the values under a new type name.     |
 
 As with every dialect, removing or renaming a table or column needs your
 [explicit decision](../cli/README.md#review-removals-and-renames).
+
+When you answer `migrate` to the removal of a table, column or enum label, or to a type change, the
+draft is split into `-- Expand`, a `-- Fill: write the data step here.` slot and `-- Contract`:
+
+- before your statements, new columns and tables exist without `NOT NULL`, `CHECK`, keys or foreign
+  keys (defaults are kept), and the removed data is still there;
+- after them, the restrictions are added and the old objects dropped, so a `NOT NULL` column you did
+  not fill rolls the whole migration back;
+- a removed table whose name the new schema reuses, and a retyped column, are named
+  `__uncutsql_old_<name>` during the fill; your statements convert the old values into the new
+  column;
+- a retyped column is added again, so declare it last in its table;
+- a removed enum label rebuilds its type: the old type is renamed to `__uncutsql_old_<type>`, the
+  type is created with the desired labels, and each column of it is added again (declare them last).
+  Your statements convert the old values, for example
+  `SET mood = (CASE __uncutsql_old_mood::text WHEN 'sad' THEN 'meh' ELSE __uncutsql_old_mood::text END)::public.mood`;
+- `generate` refuses the rebuild, naming the object to change in a separate migration, for: a function
+  taking or returning the type or naming it in its body (a column of the same name counts); a default
+  or `CHECK` using a removed label; a generated column reading a column of the type; an external
+  table, or another object that casts to the type and does not read such a column;
+- `generate` refuses `migrate` for a retype of a column that owns a kept sequence, or that becomes an
+  identity column which is `GENERATED ALWAYS` or replaces a `NOT NULL` column;
+- `generate` fails when the temporary name already exists or exceeds 63 bytes, or when a change
+  needed before the fill depends on one that can only run after it (make two migrations).
+
+The down file of such a migration is split the same way: what up removed comes back empty, and a
+retype or removed label is reverted with your own fill. Down also restores the column order.
+PostgreSQL only appends columns, so every column from the first misplaced one is added again, with
+its values, identity position and attached objects, without firing triggers. Grants on those columns
+are lost, and a row-level security policy naming one makes down fail without changing anything.
+PostgreSQL never reuses column numbers and stops at 1600 per table; from 1400 the script warns.
+
+`finalize` does not check the fill of a column that is both renamed and retyped: an empty fill loses
+its values.
 
 ### Concurrent indexes
 
@@ -626,8 +679,9 @@ function body is not detected: such a migration fails when applied and changes n
 same two steps solve it. Existing labels, renamed labels and the labels of a new type can be used
 at once.
 
-PostgreSQL cannot remove or reorder labels, so both are refused (`UnsupportedEnumValueRemoval`,
-`UnsupportedEnumValueOrder`). The way forward: declare the wanted values under a new type name,
+PostgreSQL cannot remove or reorder labels. Answering `migrate` to a removed label
+[rebuilds the type](#how-migrations-are-generated); otherwise both are refused
+(`UnsupportedEnumValueRemoval`, `UnsupportedEnumValueOrder`). The other way forward: declare the wanted values under a new type name,
 so that the migration creates it, converts the columns through text and drops the old type.
 The failure question covers rows holding removed labels. A later migration can rename the new
 type back. A migration that adds a label has no down migration because PostgreSQL cannot remove it.

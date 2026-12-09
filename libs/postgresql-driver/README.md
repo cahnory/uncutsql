@@ -269,18 +269,24 @@ Everything replayed there is rolled back. It must provide the extensions your mi
 untrusted ones need a superuser. External objects your schema files declare are replaced by empty
 stand-ins.
 
-**The baseline** creates the schema as migration N left it. It holds no rows, keeps sequence
-positions, pins extension versions only where your migrations did, and builds every index without
-`CONCURRENTLY`, inside its transaction.
+**The baseline** creates the schema as migration N left it, with the rows your migrations left in
+its tables. It keeps each sequence's next value, pins extension versions only where your migrations
+did, and builds every index without `CONCURRENTLY`, inside its transaction.
+
+**Rows** are written as `INSERT` statements, loaded before foreign keys and triggers exist, so your
+triggers do not fire on them. While compacting, `DateStyle = 'ISO, MDY'`,
+`IntervalStyle = 'postgres'` and `extra_float_digits = 1` replace the replay database's and role's
+settings.
 
 **What fails it.** Nothing is written when:
 
 - a migration fails to replay;
 - the resulting schema holds objects a baseline cannot write (they are listed);
-- the migrations advanced a sequence with `nextval`;
+- the migrations left a sequence exhausted, or a `CYCLE` sequence at its bound (about to wrap
+  around);
 - the baseline, replayed in turn, differs from the migrations in schema, table rows, sequence
-  positions or materialized view population. For example, a row holding the current time, inserted
-  by a function that a materialized view calls, cannot be reproduced.
+  positions or materialized view population. For example, a materialized view that calls a function
+  inserting a row adds that row again to the rows the baseline already holds.
 
 ## Use as a library
 

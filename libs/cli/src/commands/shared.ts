@@ -1,4 +1,7 @@
+import { Effect } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
+
+import { resolveConfig, UsageError } from "../config.ts";
 
 const configFlag = (name: string, description: string) =>
   Flag.String(name).pipe(Flag.withDescription(description), Flag.withDefault(undefined));
@@ -30,3 +33,14 @@ export const schemaPath = Argument.String("schema-path").pipe(
   Argument.withDescription("Read SQL from a file, directory, or stdin (-)."),
   Argument.withDefault(undefined),
 );
+
+/** The configuration and the migration directory a command works on; `message` is the usage error. */
+export const migrationDirectory = (outputDirectory: string | undefined, message: string) =>
+  Effect.gen(function* () {
+    const config = yield* resolveConfig(yield* root, process.cwd());
+    const directory = outputDirectory ?? config.migrations ?? "migrations";
+    if (directory.startsWith("-")) {
+      return yield* new UsageError({ message });
+    }
+    return { config, directory };
+  });

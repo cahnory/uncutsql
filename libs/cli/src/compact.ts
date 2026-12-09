@@ -5,7 +5,7 @@ import { Effect } from "effect";
 import type { MigrationExecutor } from "@uncutsql/core";
 import { hashMigrationPair } from "@uncutsql/core";
 
-import { loadRange } from "./apply.ts";
+import { loadRange } from "./chain.ts";
 import { checkMigrationFiles, readMigrationLock, withMigrationDirectoryLock } from "./generate.ts";
 import { GenerationError } from "./lock.ts";
 import { baselinePairNames, pairNames, unavailableDown } from "./migration-pair.ts";

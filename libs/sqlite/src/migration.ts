@@ -12,20 +12,37 @@ import {
 } from "@uncutsql/core";
 import type { DatabaseMigration, DatabaseSchema, SchemaDiffError } from "@uncutsql/core";
 
-import { lacksRequiredDefault } from "./add-column.ts";
+import { lacksRequiredDefault, literalDefault } from "./add-column.ts";
 import type { CreateIndex } from "./codecs/create-index.ts";
 import type { CreateTrigger } from "./codecs/create-trigger.ts";
 import type { CreateView } from "./codecs/create-view.ts";
-import type { Expression } from "./codecs/expression.ts";
 import type { TableOption } from "./codecs/table-options.ts";
 import type { ColumnDefinition, CreateTable } from "./create-table.ts";
 import { sqliteModel } from "./database.ts";
 import type { SqliteModel, SqliteModelObject } from "./database.ts";
+import {
+  expandTable,
+  fillLine,
+  migratedOf,
+  placeViews,
+  relaxedTable,
+  temporaryName,
+} from "./phases.ts";
+import type { TableExpansion } from "./phases.ts";
 import { planDeclarations } from "./plan-declarations.ts";
 import { resolveProcedures } from "./procedures.ts";
 import { codecsOf, defaultCodecs } from "./profile-codecs.ts";
 import type { ProfileCodecs, SqliteProfileGrammar } from "./profile-codecs.ts";
-import { encodeRebuild, qualifiedTable, rebuildCopy, rebuildSteps, sqlString } from "./rebuild.ts";
+import {
+  dropGuardSelect,
+  encodeRebuild,
+  foreignKeyCheckSelect,
+  qualifiedTable,
+  rebuildCopy,
+  rebuildSteps,
+  sqlString,
+  viewCheckSelect,
+} from "./rebuild.ts";
 import type { RebuildConversion, RebuildTableOperation } from "./rebuild.ts";
 import type { TableIdentity } from "./schema-identity.ts";
 import { foldIdentifier, tableIdentity, tableKey } from "./schema-identity.ts";
@@ -55,12 +72,20 @@ export type MigrationOperation =
     }
   | { readonly _tag: "DropIndex"; readonly index: TableIdentity; readonly table: TableIdentity }
   | { readonly _tag: "RenameTable"; readonly table: TableIdentity; readonly target: string }
+  | {
+      readonly _tag: "RenameColumn";
+      readonly column: string;
+      readonly table: TableIdentity;
+      readonly target: string;
+    }
   | RebuildTableOperation
   | { readonly _tag: "CreateTable"; readonly definition: CreateTable }
   | { readonly _tag: "DropTable"; readonly table: TableIdentity }
   | {
       readonly _tag: "AddColumn";
       readonly column: ColumnDefinition;
+      /** Added before the fill of a draft, which also allows generated columns. */
+      readonly relaxed?: true;
       readonly table: TableIdentity;
     };
 
@@ -77,7 +102,10 @@ export interface MigrationDiagnostic {
     | "UnsupportedExtension"
     | "UnsupportedExternal"
     | "UnsupportedTypeChange"
-    | "UnresolvedTypeChange";
+    | "UnresolvedTypeChange"
+    | "UnsupportedColumnAddition"
+    | "UnsatisfiableOrder"
+    | "TemporaryNameCollision";
   readonly column?: string;
   readonly message: string;
   readonly table: TableIdentity;
@@ -99,6 +127,11 @@ export interface MigrationWarning {
 }
 
 export interface MigrationPlan {
+  /**
+   * Present with a `migrate` answer (ADR 0047): the first `expand` operations run before the fill,
+   * the others after it, and `subjects` are the comment lines of the fill.
+   */
+  readonly fill?: { readonly expand: number; readonly subjects: readonly string[] };
   readonly guardTable?: TableIdentity;
   readonly operations: readonly MigrationOperation[];
   readonly warnings: readonly MigrationWarning[];
@@ -117,23 +150,6 @@ const references = (table: CreateTable): readonly TableIdentity[] => {
     ),
   ];
   return names.map((name) => ({ name: foldIdentifier(name), schema }));
-};
-
-const literalDefault = (value: Expression): boolean => {
-  switch (value._tag) {
-    case "NumericLiteral":
-    case "StringLiteral":
-    case "BlobLiteral":
-    case "NullLiteral":
-      return true;
-    case "UnaryExpression":
-      return (
-        (value.operator === "+" || value.operator === "-") &&
-        value.operand._tag === "NumericLiteral"
-      );
-    default:
-      return false;
-  }
 };
 
 const unsupportedColumn = (column: ColumnDefinition): string | undefined => {
@@ -569,6 +585,13 @@ const lowerMigrationOf = (
           after: { column: column.after, schema: next, table: step.after },
           before: { column: column.before, schema: previous, table: step.before },
         };
+        const answer = answers.get(
+          JSON.stringify([databaseTableKey(step.before.identity), column.before.name]),
+        );
+        // The author carries a migrated column (ADR 0047): the rebuild converts nothing.
+        if (answer?.migrate) {
+          continue;
+        }
         const reason = unsupportedTypeChange(change);
         if (reason) {
           const { source, target } = typeChange.displayTypes(change);
@@ -584,9 +607,6 @@ const lowerMigrationOf = (
         if (classification === undefined) {
           continue;
         }
-        const answer = answers.get(
-          JSON.stringify([databaseTableKey(step.before.identity), column.before.name]),
-        );
         const { source, target } = typeChange.displayTypes(change);
         if (
           ((classification === "may_fail" || classification === "both") &&
@@ -639,6 +659,60 @@ const lowerMigrationOf = (
         conversions.set(tableKey(table), columns);
       }
     }
+    // With a `migrate` answer, additive changes run before the fill; `operations` follow it.
+    const migrated = migratedOf(procedures);
+    const renames: MigrationOperation[] = [];
+    const additive: MigrationOperation[] = [];
+    const expansions = new Map<string, TableExpansion>();
+    // Migrated tables moved out of the way of a new object with their name.
+    const stashed = new Map<string, TableIdentity>();
+    if (migrated) {
+      const nameKey = (item: { readonly name: string; readonly schema?: string }) =>
+        tableKey({
+          name: foldIdentifier(item.name),
+          schema: foldIdentifier(item.schema ?? "main"),
+        });
+      const reused = new Set([...afterViews.map(nameKey), ...afterIndexes.map(nameKey)]);
+      for (const { table } of drops) {
+        const key = tableKey(table);
+        if (!migrated.tables.has(key) || !reused.has(key)) {
+          continue;
+        }
+        const target = { name: temporaryName(table.name), schema: table.schema };
+        if (reserved.has(tableKey(target))) {
+          diagnostics.push({
+            code: "TemporaryNameCollision",
+            message: `Cannot rename the table out of the way: ${tableKey(target)} already exists`,
+            table,
+          });
+        }
+        stashed.set(key, target);
+      }
+      // Names that a view or an index holds until contract drops it.
+      const held = new Map([
+        ...beforeViews.map((view) => [nameKey(view), "view"] as const),
+        ...beforeIndexes.map((index) => [nameKey(index), "index"] as const),
+      ]);
+      for (const change of changes) {
+        if (change._tag === "CreateTable" || change._tag === "RenameTable") {
+          const kind = held.get(tableKey(change.table));
+          if (kind) {
+            const verb = change._tag === "CreateTable" ? "creating" : "renaming a table to";
+            diagnostics.push({
+              code: "UnsatisfiableOrder",
+              message: `Cannot order the changes: ${verb} table ${tableKey(change.table)} comes before the fill, but removing ${kind} ${tableKey(change.table)} comes after it`,
+              table: change.table,
+            });
+          }
+        }
+        if (change._tag === "AlterTable" || change._tag === "RenameTable") {
+          const source = tableKey(tableIdentity(change.before));
+          const { expansion, problems } = expandTable(change, migrated.columns.get(source));
+          expansions.set(tableKey(change.table), expansion);
+          diagnostics.push(...problems.map((problem) => ({ ...problem, table: change.table })));
+        }
+      }
+    }
     // Drop children before parents. Cyclic and self-referential drops need a later strategy.
     const pending = [...drops];
     while (pending.length) {
@@ -661,7 +735,11 @@ const lowerMigrationOf = (
         break;
       }
       const [change] = pending.splice(index, 1);
-      operations.push({ _tag: "DropTable", table: change!.table });
+      const temporary = stashed.get(tableKey(change!.table));
+      if (temporary) {
+        renames.push({ _tag: "RenameTable", table: change!.table, target: temporary.name });
+      }
+      operations.push({ _tag: "DropTable", table: temporary ?? change!.table });
       warnings.push({
         code: "TableDataLoss",
         message: `Dropping table ${tableKey(change!.table)} removes all its data.`,
@@ -670,7 +748,7 @@ const lowerMigrationOf = (
     }
     for (const change of changes) {
       if (change._tag === "RenameTable") {
-        operations.push({
+        (migrated ? renames : operations).push({
           _tag: "RenameTable",
           table: tableIdentity(change.before),
           target: change.after.name,
@@ -680,15 +758,16 @@ const lowerMigrationOf = (
     const rebuildNeeded = (
       change: Extract<(typeof changes)[number], { _tag: "AlterTable" | "RenameTable" }>,
     ) =>
-      change.changes.some(
+      expansions.get(tableKey(change.table))?.rebuild ??
+      (change.changes.some(
         (item) =>
           (item._tag !== "ColumnAdded" && !item._tag.startsWith("Index")) ||
           (item._tag === "ColumnAdded" && unsupportedColumn(item.column) !== undefined),
       ) ||
-      change.before.columns.some(
-        (column, index) =>
-          foldIdentifier(column.name) !== foldIdentifier(change.after.columns[index]?.name ?? ""),
-      );
+        change.before.columns.some(
+          (column, index) =>
+            foldIdentifier(column.name) !== foldIdentifier(change.after.columns[index]?.name ?? ""),
+        ));
     const closure = profile.referencedRebuild === "closure";
     // With "closure", every table that references a rebuilt table, transitively, is rebuilt too.
     // New tables are empty and keep referencing the final names.
@@ -698,6 +777,14 @@ const lowerMigrationOf = (
         if (
           (change._tag === "AlterTable" || change._tag === "RenameTable") &&
           rebuildNeeded(change)
+        ) {
+          closureKeys.add(tableKey(change.table));
+        }
+        // A new table that contract rebuilds holds the rows of the fill.
+        if (
+          migrated &&
+          change._tag === "CreateTable" &&
+          relaxedTable(change.definition) !== change.definition
         ) {
           closureKeys.add(tableKey(change.table));
         }
@@ -726,22 +813,49 @@ const lowerMigrationOf = (
     for (const change of changes) {
       if (change._tag === "CreateTable") {
         // Make placement explicit; never conceal baseline drift with IF NOT EXISTS.
-        operations.push({
-          _tag: "CreateTable",
-          definition: {
-            ...change.definition,
-            ifNotExists: false,
-            schema: change.table.schema,
-            temporary: false,
-          },
-        });
+        const definition = {
+          ...change.definition,
+          ifNotExists: false,
+          schema: change.table.schema,
+          temporary: false,
+        };
+        if (!migrated) {
+          operations.push({ _tag: "CreateTable", definition });
+          continue;
+        }
+        const relaxed = relaxedTable(definition);
+        additive.push({ _tag: "CreateTable", definition: relaxed });
+        if (relaxed !== definition) {
+          operations.push({
+            _tag: "RebuildTable",
+            after: definition,
+            before: relaxed,
+            created: true,
+            indexesBefore: [],
+            table: change.table,
+            temporaryName: allocate(change.table.schema, "__uncutsql_rebuild"),
+          });
+        }
       } else if (change._tag === "AlterTable" || change._tag === "RenameTable") {
         const additions = change.changes.filter((item) => item._tag === "ColumnAdded");
+        const expansion = expansions.get(tableKey(change.table));
+        if (expansion) {
+          for (const { source, target } of expansion.renames) {
+            renames.push({ _tag: "RenameColumn", column: source, table: change.table, target });
+          }
+          for (const column of expansion.additions) {
+            additive.push({ _tag: "AddColumn", column, relaxed: true, table: change.table });
+          }
+        }
         if (rebuildNeeded(change) || closureKeys.has(tableKey(change.table))) {
-          const renames = change.changes
-            .filter((item) => item._tag === "ColumnRenamed")
-            .map((item) => ({ source: item.before.name, target: item.after.name }));
-          const copy = rebuildCopy(change.before, change.after, renames);
+          // After expand, the copy reads final names.
+          const columnRenames = expansion
+            ? []
+            : change.changes
+                .filter((item) => item._tag === "ColumnRenamed")
+                .map((item) => ({ source: item.before.name, target: item.after.name }));
+          const source = expansion?.expanded ?? change.before;
+          const copy = rebuildCopy(source, change.after, columnRenames);
           if (typeof copy === "string") {
             diagnostics.push({ code: "UnsupportedRowCopy", message: copy, table: change.table });
             continue;
@@ -750,12 +864,13 @@ const lowerMigrationOf = (
           operations.push({
             _tag: "RebuildTable",
             after: change.after,
-            before: change.before,
+            before: source,
+            ...(expansion ? { source: tableIdentity(change.before) } : {}),
             ...(columnConversions ? { conversions: columnConversions } : {}),
             indexesBefore: indexesFor(beforeIndexes, tableIdentity(change.before)),
             table: change.table,
             temporaryName: allocate(change.table.schema, "__uncutsql_rebuild"),
-            ...(renames.length ? { renames } : {}),
+            ...(columnRenames.length ? { renames: columnRenames } : {}),
           });
           const removed = change.changes.filter((item) => item._tag === "ColumnRemoved");
           if (removed.length) {
@@ -765,7 +880,7 @@ const lowerMigrationOf = (
               table: change.table,
             });
           }
-        } else {
+        } else if (!expansion) {
           for (const item of additions) {
             operations.push({ _tag: "AddColumn", column: item.column, table: change.table });
           }
@@ -898,8 +1013,10 @@ const lowerMigrationOf = (
       }
     }
     const affectedSchemas = new Set(
-      operations.flatMap((op) =>
-        op._tag === "RebuildTable" || op._tag === "RenameTable" ? [op.table.schema, "temp"] : [],
+      [...renames, ...operations].flatMap((op) =>
+        op._tag === "RebuildTable" || op._tag === "RenameTable" || op._tag === "RenameColumn"
+          ? [op.table.schema, "temp"]
+          : [],
       ),
     );
     const viewSteps = yield* planViewOperations(
@@ -908,11 +1025,12 @@ const lowerMigrationOf = (
       afterViews,
       affectedSchemas,
     );
-    const droppedOwners = new Set(
-      [...viewSteps.drops, ...operations.filter((op) => op._tag === "DropTable")].map((op) =>
+    const droppedOwners = new Set([
+      ...[...viewSteps.drops, ...operations.filter((op) => op._tag === "DropTable")].map((op) =>
         tableKey(op.table),
       ),
-    );
+      ...stashed.keys(),
+    ]);
     const ownerOf = (trigger: CreateTrigger) => ({
       name: foldIdentifier(trigger.target.name),
       schema: trigger.target.schema!,
@@ -949,17 +1067,36 @@ const lowerMigrationOf = (
       definition,
       table: tableIdentity(definition),
     }));
-    const guards = (procedures.dropGuards ?? []).map((guard): MigrationOperation => ({
-      _tag: "CheckDrop",
-      table: { name: guard.table.name, schema: guard.table.catalog ?? "main" },
-      ...(guard.column !== undefined ? { column: guard.column } : {}),
-      scratch: {
-        name: allocate(profile.scratchSchema, "__uncutsql_drop_guard"),
-        schema: profile.scratchSchema,
-      },
-    }));
+    const guards = (procedures.dropGuards ?? []).map((guard): MigrationOperation => {
+      const table = { name: guard.table.name, schema: guard.table.catalog ?? "main" };
+      // In a draft the guard runs after the fill, when the table has its final name.
+      const target = migrated && renamed.get(tableKey(table));
+      return {
+        _tag: "CheckDrop",
+        table: target === undefined ? table : { ...table, name: foldIdentifier(target) },
+        ...(guard.column !== undefined ? { column: guard.column } : {}),
+        scratch: {
+          name: allocate(profile.scratchSchema, "__uncutsql_drop_guard"),
+          schema: profile.scratchSchema,
+        },
+      };
+    });
     operations.unshift(...guards, ...triggerDrops, ...viewSteps.drops, ...indexDrops.values());
-    operations.push(...indexCreates.values(), ...viewSteps.creates, ...triggerCreates);
+    const views = migrated
+      ? placeViews(viewSteps.creates, {
+          held: new Set(
+            [
+              ...viewSteps.drops.map((op) => op.table),
+              ...Array.from(indexDrops.values(), (op) => op.index),
+              ...operations.flatMap((op) => (op._tag === "DropTable" ? [op.table] : [])),
+            ].map(tableKey),
+          ),
+          later: new Set([...rebuilt, ...indexCreates.keys()]),
+        })
+      : { contract: viewSteps.creates, expand: [] };
+    const expand = [...renames, ...additive, ...views.expand];
+    operations.push(...indexCreates.values(), ...views.contract, ...triggerCreates);
+    operations.unshift(...expand);
     if (operations.length) {
       for (const view of viewSteps.retained) {
         operations.push({ _tag: "VerifyView", table: tableIdentity(view) });
@@ -976,7 +1113,31 @@ const lowerMigrationOf = (
           schema: profile.scratchSchema,
         }
       : undefined;
-    return { operations, warnings, ...(guardTable ? { guardTable } : {}) };
+    const fill = migrated && {
+      expand: expand.length,
+      subjects: [
+        ...migrated.recreated.map((subject) => fillLine(subject, "is re-created empty")),
+        ...migrated.subjects.map(({ column, table }) => {
+          const key = tableKey(table);
+          const target = renamed.get(key);
+          const current =
+            stashed.get(key) ??
+            (target === undefined ? table : { ...table, name: foldIdentifier(target) });
+          const temporary =
+            column && expansions.get(tableKey(current))?.temporary.get(foldIdentifier(column));
+          return fillLine(
+            { ...(column === undefined ? {} : { column: temporary ?? column }), table: current },
+            "still holds the old values",
+          );
+        }),
+      ],
+    };
+    return {
+      operations,
+      warnings,
+      ...(guardTable ? { guardTable } : {}),
+      ...(fill ? { fill } : {}),
+    };
   });
 
 /** Render a plan without executing it. In a transaction envelope, rebuilds disable foreign keys. */
@@ -1016,10 +1177,9 @@ const encodeMigrationOf = (
                 : yield* identifier.encode(operation.column);
             const source = column === undefined ? table : `${table}.${column}`;
             const constraint = yield* identifier.encode(`drop_if_empty: ${source} contains data`);
-            const predicate = column === undefined ? "" : ` WHERE ${source} IS NOT NULL`;
             return [
               `CREATE TABLE ${scratch} (violation INTEGER CONSTRAINT ${constraint} CHECK (violation = 0));`,
-              `${abort} INTO ${scratch} SELECT 1 FROM ${table}${predicate} LIMIT 1;`,
+              `${abort} INTO ${scratch} ${dropGuardSelect(table, column && source)};`,
               `DROP TABLE ${scratch};`,
             ].join("\n");
           }
@@ -1032,7 +1192,7 @@ const encodeMigrationOf = (
           case "DropView":
             return `DROP VIEW ${yield* qualified(operation.table)};`;
           case "VerifyView":
-            return `SELECT * FROM ${yield* qualified(operation.table)} LIMIT 0;`;
+            return `${viewCheckSelect(yield* qualified(operation.table))};`;
           case "CreateIndex":
             return yield* codecs.createIndex.encode(operation.definition);
           case "DropIndex":
@@ -1046,10 +1206,12 @@ const encodeMigrationOf = (
             return yield* codecs.createTable.encode(operation.definition);
           case "RenameTable":
             return `ALTER TABLE ${yield* qualified(operation.table)} RENAME TO ${yield* identifier.encode(operation.target)};`;
+          case "RenameColumn":
+            return `ALTER TABLE ${yield* qualified(operation.table)} RENAME COLUMN ${yield* identifier.encode(operation.column)} TO ${yield* identifier.encode(operation.target)};`;
           case "DropTable":
             return `DROP TABLE ${yield* qualified(operation.table)};`;
           case "AddColumn": {
-            const reason = unsupportedColumn(operation.column);
+            const reason = operation.relaxed ? undefined : unsupportedColumn(operation.column);
             if (reason) {
               return yield* Effect.fail(new EncodeError({ message: reason }));
             }
@@ -1063,21 +1225,37 @@ const encodeMigrationOf = (
       }),
     );
     const statements = closure ? written.filter((statement) => statement !== "") : written;
-    if (!statements.length) {
+    // An empty plan is the empty envelope; operations whose statements were all filtered out are not.
+    if (!statements.length && plan.operations.length) {
       return "";
     }
     const warnings = plan.warnings.map(
       (warning) => `-- WARNING: ${warning.message.replace(/[\r\n]/g, " ")}`,
     );
-    const begin = plan.operations.some((operation) => operation._tag === "CheckDrop")
-      ? "BEGIN IMMEDIATE;"
-      : "BEGIN;";
+    const { fill } = plan;
+    /** The body between the envelope: the preflight, then the statements in their phases. */
+    const phased = (preamble: readonly string[]) =>
+      fill
+        ? [
+            "-- Expand",
+            ...preamble,
+            ...written.slice(0, fill.expand),
+            "-- Fill: write the data step here.",
+            ...fill.subjects,
+            "-- Contract",
+            ...written.slice(fill.expand),
+          ].filter((statement) => statement !== "")
+        : [...preamble, ...statements];
+    const begin =
+      fill || plan.operations.some((operation) => operation._tag === "CheckDrop")
+        ? "BEGIN IMMEDIATE;"
+        : "BEGIN;";
     // Without an envelope, the script is its warning lines and the body.
     const script = (open: readonly string[], body: readonly string[], close: readonly string[]) =>
       (enveloped ? [...warnings, ...open, ...body, ...close] : [...warnings, ...body]).join("\n");
     const droppedViews = plan.operations.filter((op) => op._tag === "DropView");
     if (!rebuilds.length && !droppedViews.length) {
-      return script([begin], statements, ["COMMIT;"]);
+      return script([begin], phased([]), ["COMMIT;"]);
     }
     if (!plan.guardTable) {
       return yield* Effect.fail(
@@ -1120,7 +1298,9 @@ const encodeMigrationOf = (
       });
     for (const operation of rebuilds) {
       const catalog = yield* qualified({ ...operation.table, name: "sqlite_schema" });
-      const name = yield* sqlString(operation.before.name);
+      // The preflight runs before expand renames anything.
+      const owner = operation.source ?? operation.table;
+      const name = yield* sqlString(operation.source?.name ?? operation.before.name);
       const known = yield* Effect.forEach(operation.indexesBefore ?? [], (index) =>
         sqlString(index.name),
       );
@@ -1128,7 +1308,7 @@ const encodeMigrationOf = (
         ? ` AND name COLLATE NOCASE NOT IN (${known.join(", ")})`
         : "";
       preflight.push(
-        `${abort} INTO ${guard} SELECT count(*) FROM ${catalog} WHERE ${yield* unknownViews(operation.table.schema)} OR (tbl_name = ${name} COLLATE NOCASE AND (${yield* unknownTrigger(operation.table.schema, operation.table)} OR (type = 'index' AND sql IS NOT NULL${unknownIndex})));`,
+        `${abort} INTO ${guard} SELECT count(*) FROM ${catalog} WHERE ${yield* unknownViews(operation.table.schema)} OR (tbl_name = ${name} COLLATE NOCASE AND (${yield* unknownTrigger(operation.table.schema, owner)} OR (type = 'index' AND sql IS NOT NULL${unknownIndex})));`,
       );
       if (known.length) {
         preflight.push(
@@ -1136,14 +1316,14 @@ const encodeMigrationOf = (
         );
       }
       preflight.push(
-        `${abort} INTO ${guard} SELECT count(*) FROM temp.sqlite_schema WHERE ${yield* unknownViews("temp")} OR (${yield* unknownTrigger("temp", operation.table)} AND tbl_name = ${name} COLLATE NOCASE);`,
+        `${abort} INTO ${guard} SELECT count(*) FROM temp.sqlite_schema WHERE ${yield* unknownViews("temp")} OR (${yield* unknownTrigger("temp", owner)} AND tbl_name = ${name} COLLATE NOCASE);`,
       );
     }
     const createGuard = `CREATE TABLE ${guard} (violations INTEGER CHECK (violations = 0));`;
     if (!rebuilds.length) {
       return script(
         [begin],
-        [createGuard, ...preflight, ...statements, `DROP TABLE ${guard};`],
+        [...phased([createGuard, ...preflight]), `DROP TABLE ${guard};`],
         ["COMMIT;"],
       );
     }
@@ -1157,11 +1337,10 @@ const encodeMigrationOf = (
     const checks = yield* Effect.forEach([...schemas], (schema) =>
       Effect.map(
         sqlString(schema),
-        (name) =>
-          `${abort} INTO ${guard} SELECT count(*) FROM pragma_foreign_key_check(NULL, ${name});`,
+        (name) => `${abort} INTO ${guard} ${foreignKeyCheckSelect(name)};`,
       ),
     );
-    const body = [createGuard, ...preflight, ...statements, ...checks, `DROP TABLE ${guard};`];
+    const body = [...phased([createGuard, ...preflight]), ...checks, `DROP TABLE ${guard};`];
     if (closure) {
       // Foreign keys stay enabled: the envelope is only the transaction.
       return script([begin], body, ["COMMIT;"]);

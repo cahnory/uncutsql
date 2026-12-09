@@ -108,6 +108,25 @@ const project = (t: TestContext, dialect: keyof typeof dialects) => {
 const header = (sql: string) => sql.slice(0, sql.indexOf("\n")).split(" ").slice(3);
 const body = (sql: string) => sql.slice(sql.indexOf("\n") + 1);
 
+test("sqlite: rebase ignores a draft in the branch and leaves it untouched", (t) => {
+  const f = project(t, "sqlite");
+  f.generate("migrations", [a]);
+  f.fork();
+  f.generate("target", [a, b]);
+  f.generate("migrations", [a, c]);
+  f.writeSchema(a, c, d);
+  const drafted = f.run("generate", "schema.sql", "migrations", "--draft");
+  assert.equal(drafted.status, 0, drafted.stderr);
+  const draft = f.read("migrations", "draft.up.sql");
+  // The rebased branch is a, b, c: the schema files must match it.
+  f.writeSchema(a, b, c);
+
+  const result = f.rebase();
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(f.read("migrations", "draft.up.sql"), draft);
+  assert.equal(f.read("migrations", "draft.down.sql").length > 0, true);
+});
+
 for (const dialect of ["sqlite", "postgresql"] as const) {
   test(`${dialect}: rebase renumbers the branch migrations after the target`, (t) => {
     const f = project(t, dialect);
@@ -258,26 +277,48 @@ const renamedColumn = (t: TestContext, dialect: keyof typeof dialects) => {
   /** Adds a branch migration that creates `schemas` and ends with a handwritten statement. */
   const append = (statement: string, ...schemas: string[]) => {
     f.generate("migrations", schemas);
+    patch([[f.lock("migrations").lastMigrationId, statement]]);
+  };
+  /**
+   * Adds a handwritten statement to the migrations, after they are generated (generation replays
+   * the history strictly), and rechains them. Written inside the transaction, before its last
+   * COMMIT, where a data statement belongs.
+   */
+  const patch = (statements: readonly (readonly [number, string])[]) => {
     const lock = f.lock("migrations");
-    const name = `${String(lock.lastMigrationId).padStart(6, "0")}.up.sql`;
-    const sql = `${f.read("migrations", name)}\n${statement}\n`;
-    writeFileSync(f.path("migrations", name), sql);
+    let parent: string | undefined;
+    for (let id = statements[0]![0]; id <= lock.lastMigrationId; id++) {
+      const name = `${String(id).padStart(6, "0")}.up.sql`;
+      let sql = f.read("migrations", name);
+      const statement = statements.find(([target]) => target === id)?.[1];
+      if (statement !== undefined) {
+        const commit = sql.lastIndexOf("COMMIT;");
+        sql =
+          commit < 0
+            ? `${sql}\n${statement}\n`
+            : `${sql.slice(0, commit)}${statement}\n${sql.slice(commit)}`;
+      }
+      if (parent !== undefined) {
+        sql = sql.replace(/^(-- uncutsql-chain v1 )\S+/, `$1${parent}`);
+      }
+      writeFileSync(f.path("migrations", name), sql);
+      parent = hashMigrationPair(sql, f.read("migrations", name.replace(".up.", ".down.")));
+    }
     writeFileSync(
       f.path("migrations", "uncutsql.lock.json"),
-      JSON.stringify({
-        ...lock,
-        lastMigrationSha256: hashMigrationPair(
-          sql,
-          f.read("migrations", name.replace(".up.", ".down.")),
-        ),
-      }),
+      JSON.stringify({ ...lock, lastMigrationSha256: parent }),
     );
   };
   /** The branch adds a table and writes into x; with a cascade it renames a missing table, then drops it. */
   const branch = (cascade = false) => {
     if (cascade) {
-      append("ALTER TABLE gone RENAME TO moved;", before, b);
-      append("DROP TABLE moved;", before, b, c);
+      f.generate("migrations", [before, b]);
+      f.generate("migrations", [before, b, c]);
+      const tip = f.lock("migrations").lastMigrationId;
+      patch([
+        [tip - 1, "ALTER TABLE gone RENAME TO moved;"],
+        [tip, "DROP TABLE moved;"],
+      ]);
     } else {
       append("INSERT INTO a (x) SELECT id FROM b;", before, b);
     }
@@ -318,6 +359,7 @@ const renamedColumn = (t: TestContext, dialect: keyof typeof dialects) => {
   return {
     ...f,
     answer,
+    append,
     apply,
     before,
     branch,
@@ -354,6 +396,17 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
     assert.match(f.rebase("--write-decisions").stderr, /already exists/);
   });
 
+  test(`${dialect}: rebase asks about an index on a renamed column`, (t) => {
+    const f = renamedColumn(t, dialect);
+    f.append("CREATE INDEX a_x ON a (x);", f.before, b);
+    f.writeSchema(f.renamed, b);
+    f.write("--write-decisions");
+    assert.deepEqual(
+      f.decisions().decisions.map((item: { code: string }) => item.code),
+      ["UndeclaredColumn"],
+    );
+  });
+
   test(`${dialect}: rebase retargets a statement on a renamed column`, (t) => {
     const f = renamedColumn(t, dialect);
     f.branch();
@@ -362,11 +415,9 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
     f.answer({ action: "retarget", target: "missing" });
     f.stops(/000002\.up\.sql statement \d+: .*missing/, /retargeted statement still fails/);
     f.answer({ action: "retarget", target: "y" });
-    f.write("--merge-decisions");
-    assert.deepEqual(f.resolutions(), [{ action: "retarget", target: "y" }]);
-    const sql = f.rebased(f.apply(), "retargeted");
-    assert.match(sql, /INSERT INTO "?a"? \("?y"?\)/);
-    assert.match(sql, /CREATE TABLE [\w".]*\bb\b/);
+    // The retargeted statement counts with its new names: it still writes `a`, which the target
+    // altered, so the interim rule stops (ADR 0045 Decision 7).
+    f.stops(/000002\.up\.sql: shared tables: [\w".]*\ba\b/);
   });
 
   test(`${dialect}: rebase skips a statement on a renamed column`, (t) => {
@@ -387,7 +438,8 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
     f.refusesWith(() => f.interact("q\n"), /Rebase cancelled/);
     f.refusesWith(() => f.interact(""), /Rebase cancelled/);
     f.refusesWith(() => f.interact("2\nmissing\n"), /retargeted statement still fails/);
-    f.rebased(f.interact("2\ny\n"), "retargeted");
+    f.refusesWith(() => f.interact("2\ny\n"), /000002\.up\.sql: shared tables: [\w".]*\ba\b/);
+    f.rebased(f.interact("1\n"), "skipped");
   });
 
   test(`${dialect}: rebase regenerates a statement on a renamed column`, (t) => {
@@ -400,6 +452,37 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
     f.writeSchema(dropped, b, c);
     f.write("--write-decisions");
     assert.equal(f.decisions().migration, undefined);
+    f.answer({ action: "regenerate" });
+    // ADR 0045 Decision 7: regenerate would drop the handwritten statement on x.
+    f.stops(
+      /regenerate would drop data statements: .*000002\.up\.sql: statement \d+/,
+      /Skip them first/,
+    );
+  });
+
+  test(`${dialect}: rebase --interactive regenerates and asks the migration decisions`, (t) => {
+    const f = renamedColumn(t, dialect);
+    f.branch();
+    f.writeSchema("CREATE TABLE a (id integer);", b);
+    // Regenerate would drop the handwritten statement on x (ADR 0045 Decision 7).
+    f.refusesWith(() => f.interact("3\n1\n"), /regenerate would drop data statements/);
+  });
+
+  test(`${dialect}: rebase regenerates a failing index and records the migration decisions`, (t) => {
+    const f = renamedColumn(t, dialect);
+    // The branch adds a table and indexes x, then adds another table. The index fails once x is
+    // renamed and is not a data statement, so regenerate is allowed.
+    const index = "CREATE INDEX a_x ON a (x);";
+    f.generate("migrations", [f.before, b, index], [f.before, b, index, c]);
+    // The schema sources drop the renamed column, which the generated migration has to ask about.
+    const dropped = "CREATE TABLE a (id integer);";
+    f.writeSchema(dropped, b, c);
+    f.write("--write-decisions");
+    assert.equal(f.decisions().migration, undefined);
+    assert.deepEqual(
+      f.decisions().decisions.map((item: { code: string }) => item.code),
+      ["UndeclaredColumn"],
+    );
     f.answer({ action: "regenerate" });
     f.stops(/Unresolved migration decisions/, /--merge-decisions/);
     f.write("--merge-decisions");
@@ -431,8 +514,8 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
     const sql = f.read("migrations", "000003.up.sql");
     assert.match(sql, /^-- uncutsql-decisions: /m);
     assert.ok(f.read("migrations", "000003.down.sql").trim());
-    // The handwritten statement on x is gone.
-    assert.doesNotMatch(sql.replaceAll(/^--.*$/gm, ""), /\bx\b/);
+    // The index on x is gone.
+    assert.doesNotMatch(sql.replaceAll(/^--.*$/gm, ""), /\ba_x\b|\bx\b/);
     assert.equal(
       header(sql)[0],
       hashMigrationPair(
@@ -446,15 +529,16 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
     assert.equal(f.run("generate").stdout, "No schema changes.\n");
   });
 
-  test(`${dialect}: rebase --interactive regenerates and asks the migration decisions`, (t) => {
+  test(`${dialect}: rebase --interactive regenerates a failing index and asks the decisions`, (t) => {
     const f = renamedColumn(t, dialect);
-    f.branch();
+    f.generate("migrations", [f.before, b, "CREATE INDEX a_x ON a (x);"]);
     f.writeSchema("CREATE TABLE a (id integer);", b);
     f.refusesWith(() => f.interact("3\nq\n"), /cancelled/);
     // Regenerate, then the first resolution of the dropped column.
     const result = f.interact("3\n1\n");
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /Regenerated 000002\.up\.sql as 000003\.up\.sql/);
+    assert.doesNotMatch(f.read("migrations", "000003.up.sql"), /\ba_x\b/);
     assert.equal(f.run("verify").status, 0);
   });
 
@@ -584,10 +668,7 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
 }
 
 for (const dialect of ["sqlite", "postgresql"] as const) {
-  for (const [verb, resolution] of [
-    ["skipped", { action: "skip" }],
-    ["retargeted", { action: "retarget", target: "y" }],
-  ] as const) {
+  for (const [verb, resolution] of [["skipped", { action: "skip" }]] as const) {
     test(`${dialect}: a ${verb} rebase keeps the other migration's down file byte for byte`, (t) => {
       const f = renamedColumn(t, dialect);
       f.branch();
@@ -679,10 +760,8 @@ test("rebase refuses skip and retarget for a dialect without editStatements", (t
     JSON.stringify({ dialect: "./dialect.ts", schema: "schema.sql" }),
   );
   f.stops(/skip and retarget are not supported yet for the sqlite dialect/);
-  // Regenerate is the only choice, and works without editStatements.
-  const result = f.interact("1\n");
-  assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /Regenerated 000002\.up\.sql as 000003\.up\.sql/);
+  // Regenerate is the only choice without editStatements, and is refused over a data statement.
+  f.refusesWith(() => f.interact("1\n"), /regenerate would drop data statements/);
 });
 
 const compact = (directory: string, id: number) =>
@@ -765,4 +844,159 @@ test("postgresql: rebase confirms only externals that neither lock declares", (t
   f.refuses(/changed table auth\.users/, /--confirm-externals/);
   const confirmed = f.run("rebase", "--onto", "target", "--confirm-externals");
   assert.equal(confirmed.status, 0, confirmed.stderr);
+});
+
+/** Appends `statement` to the up file of the last migration of `directory`, keeping the lock valid. */
+const addStatement = (f: ReturnType<typeof project>, directory: string, statement: string) => {
+  const { lastMigrationId } = f.lock(directory);
+  const name = `${String(lastMigrationId).padStart(6, "0")}`;
+  const up = f.read(directory, `${name}.up.sql`);
+  const commit = up.lastIndexOf("COMMIT;");
+  const sql =
+    commit < 0 ? `${up}${statement}\n` : `${up.slice(0, commit)}${statement}\n${up.slice(commit)}`;
+  writeFileSync(f.path(directory, `${name}.up.sql`), sql);
+  writeFileSync(
+    f.path(directory, "uncutsql.lock.json"),
+    JSON.stringify({
+      ...f.lock(directory),
+      lastMigrationSha256: hashMigrationPair(sql, f.read(directory, `${name}.down.sql`)),
+    }),
+  );
+};
+
+// ADR 0045 Decision 7: the interim disjoint-tables rule.
+for (const dialect of ["sqlite", "postgresql"] as const) {
+  test(`${dialect}: rebase keeps a data migration whose tables the target did not touch`, (t) => {
+    const f = project(t, dialect);
+    f.generate("migrations", [a]);
+    f.fork();
+    f.generate("target", [a, b]);
+    f.generate("migrations", [a, c]);
+    addStatement(f, "migrations", "INSERT INTO c (id) VALUES (1);");
+    const branch = f.snapshot("migrations");
+    f.writeSchema(a, b, c);
+    const result = f.rebase();
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Kept 000002\.up\.sql as 000003\.up\.sql/);
+    const rebased = f.read("migrations", "000003.up.sql");
+    assert.equal(body(rebased), body(branch["000002.up.sql"]!));
+    assert.equal(
+      header(rebased)[0],
+      hashMigrationPair(
+        f.read("migrations", "000002.up.sql"),
+        f.read("migrations", "000002.down.sql"),
+      ),
+    );
+    assert.equal(f.run("verify").status, 0);
+  });
+
+  test(`${dialect}: rebase stops on a table that the target changed and the branch writes`, (t) => {
+    const f = project(t, dialect);
+    f.generate("migrations", [a]);
+    f.fork();
+    const wider = "CREATE TABLE a (id integer, x integer);";
+    f.generate("target", [wider]);
+    f.generate("migrations", [a, c]);
+    addStatement(f, "migrations", "INSERT INTO a (id) VALUES (1);");
+    f.writeSchema(wider, c);
+    f.refuses(
+      /migrations\/000002\.up\.sql: shared tables: [\w".]*\ba\b/,
+      /Resolve by hand/,
+      /Nothing was written/,
+    );
+    // The target's data statements count too.
+    const g = project(t, dialect);
+    g.generate("migrations", [a]);
+    g.fork();
+    g.generate("target", [a, b]);
+    addStatement(g, "target", "INSERT INTO a (id) VALUES (2);");
+    g.generate("migrations", [a, c]);
+    addStatement(g, "migrations", "INSERT INTO a (id) VALUES (1);");
+    g.writeSchema(a, b, c);
+    g.refuses(/migrations\/000002\.up\.sql: shared tables: [\w".]*\ba\b/);
+  });
+
+  test(`${dialect}: rebase refuses regenerate over a migration holding data statements`, (t) => {
+    const f = project(t, dialect);
+    f.generate("migrations", [a]);
+    f.fork();
+    f.generate("target", [a, b]);
+    f.generate("migrations", [a, c], [a, c, d]);
+    addStatement(f, "migrations", "INSERT INTO d (id) VALUES (1);");
+    f.writeSchema(a, b, c, d, "CREATE TABLE e (id integer);");
+    assert.equal(f.rebase("--write-decisions").status, 0);
+    const document = JSON.parse(f.read(".", "uncutsql.rebase.json"));
+    document.decisions[0].resolution = {
+      action: "regenerate",
+      from: "000003.up.sql",
+    };
+    writeFileSync(f.path("uncutsql.rebase.json"), JSON.stringify(document));
+    f.refusesWith(
+      () => f.rebase("--decisions", "uncutsql.rebase.json"),
+      /regenerate would drop data statements: .*migrations\/000003\.up\.sql: statement \d+/,
+      /Skip them first/,
+    );
+  });
+
+  test(`${dialect}: regenerate keeps data statements after a migration that does not parse`, (t) => {
+    const f = project(t, dialect);
+    f.generate("migrations", [a]);
+    f.fork();
+    f.generate("target", [a, b]);
+    f.generate("migrations", [a, c], [a, c, d]);
+    addStatement(f, "migrations", "INSERT INTO d (id) VALUES (1);");
+    const broken = `${f.read("migrations", "000002.up.sql")}NOT SQL;\n`;
+    writeFileSync(f.path("migrations", "000002.up.sql"), broken);
+    const parent = hashMigrationPair(broken, f.read("migrations", "000002.down.sql"));
+    const next = f
+      .read("migrations", "000003.up.sql")
+      .replace(/^(-- uncutsql-chain v1 )\S+/, `$1${parent}`);
+    writeFileSync(f.path("migrations", "000003.up.sql"), next);
+    writeFileSync(
+      f.path("migrations", "uncutsql.lock.json"),
+      JSON.stringify({
+        ...f.lock("migrations"),
+        lastMigrationSha256: hashMigrationPair(next, f.read("migrations", "000003.down.sql")),
+      }),
+    );
+    f.writeSchema(a, b, c, d);
+    assert.equal(f.rebase("--write-decisions").status, 0);
+    const document = JSON.parse(f.read(".", "uncutsql.rebase.json"));
+    assert.equal(document.decisions[0].id, `${parent}/parse`);
+    document.decisions[0].resolution = { action: "regenerate" };
+    writeFileSync(f.path("uncutsql.rebase.json"), JSON.stringify(document));
+    f.refusesWith(
+      () => f.rebase("--decisions", "uncutsql.rebase.json"),
+      /regenerate would drop data statements: .*000003\.up\.sql/,
+    );
+  });
+}
+
+test("sqlite: an unresolved data statement on either side stops rebase", (t) => {
+  const view = "CREATE VIEW v AS SELECT id FROM a;";
+  const trigger =
+    "CREATE TRIGGER v_insert INSTEAD OF INSERT ON v BEGIN INSERT INTO a (id) VALUES (new.id); END;";
+  const f = project(t, "sqlite");
+  f.generate("migrations", [a]);
+  f.fork();
+  // A write to a view (whose triggers write elsewhere) counts as every table.
+  f.generate("target", [a, view, trigger]);
+  addStatement(f, "target", "INSERT INTO v (id) VALUES (2);");
+  f.generate("migrations", [a, c]);
+  addStatement(f, "migrations", "INSERT INTO c (id) VALUES (1);");
+  f.writeSchema(a, view, trigger, c);
+  f.refuses(
+    /migrations\/000002\.up\.sql: unresolved statements .*target\/000002\.up\.sql: statement \d+/,
+  );
+
+  const g = project(t, "sqlite");
+  g.generate("migrations", [a]);
+  g.fork();
+  g.generate("target", [a, b]);
+  g.generate("migrations", [a, view, trigger]);
+  addStatement(g, "migrations", "INSERT INTO v (id) VALUES (1);");
+  g.writeSchema(a, b, view, trigger);
+  g.refuses(
+    /migrations\/000002\.up\.sql: unresolved statements .*migrations\/000002\.up\.sql: statement \d+/,
+  );
 });

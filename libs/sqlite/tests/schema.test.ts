@@ -51,7 +51,7 @@ test("empty schemas, empty statements and optional final terminators", () => {
 test("schema files require separators and reject unsupported trailing statements", () => {
   for (const source of [
     "CREATE TABLE a (x) CREATE TABLE b (x)",
-    "CREATE TABLE a (x); DELETE FROM a;",
+    "CREATE TABLE a (x); DELETE FROM a RETURNING x;",
     "CREATE INDEX idx ON a();",
     "CREATE TABLE a (x); garbage",
   ]) {
@@ -113,6 +113,7 @@ test("statement kinds dispatch by tag and validate their record at assembly", ()
     "DROP",
     "ALTER",
     "INSERT",
+    "DELETE",
     "UPDATE",
     "SELECT",
   ]);

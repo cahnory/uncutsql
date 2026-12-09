@@ -313,6 +313,13 @@ test(
         );
 
         declare(["free", "pro", "team"], "team");
+        refused(/Unresolved migration decisions/);
+        ok(["generate", "schema", "--write-decisions"]);
+        const decisions = join(cwd, "uncutsql.decisions.json");
+        const review = readFileSync(decisions, "utf8");
+        const answered = review.replace('"pending"', '"drop"');
+        assert.notEqual(answered, review);
+        writeFileSync(decisions, answered);
         refused(
           /cannot remove or reorder the values of public\.account_plan\. Declare the wanted values under a new type name[\s\S]*A later migration can rename the new type back/,
         );
@@ -775,6 +782,52 @@ test(
     });
   },
 );
+
+// ADR 0045 Decisions 2 and 6.
+test("CLI refuses to apply a draft, then applies it finalized", { skip: server.skip }, async () => {
+  const target = await server.cluster();
+  await server.withDatabase(async (client) => {
+    const url = target.url(client.database!);
+    const cwd = project();
+    const ok = (args: string[], input = "") => {
+      const result = run(cwd, args, input);
+      assert.equal(result.status, 0, result.stderr);
+      return result.stdout;
+    };
+    const tableExists = async () =>
+      (await client.query("SELECT to_regclass('public.b') AS name")).rows[0].name !== null;
+    const first = "CREATE TABLE a (id integer);";
+    const second = `${first} CREATE TABLE b (id integer);`;
+    try {
+      ok(["generate", "-"], first);
+      ok(["apply", url]);
+      ok(["generate", "-", "--draft"], second);
+      // Hand-tuned, reaching the same schema.
+      const draft = join(cwd, "migrations", "draft.up.sql");
+      writeFileSync(
+        draft,
+        readFileSync(draft, "utf8").replace(
+          "COMMIT;",
+          "CREATE INDEX tuned ON b (id);\nDROP INDEX tuned;\nCOMMIT;",
+        ),
+      );
+      const refused = run(cwd, ["apply", url]);
+      assert.equal(refused.status, 1, refused.stdout);
+      assert.match(refused.stderr, /A draft exists: .*draft\.up\.sql/);
+      assert.equal(ok(["apply", url, "--ignore-draft"]), "Database is up to date.\n");
+      assert.equal(await tableExists(), false);
+      ok(["finalize"]);
+      assert.equal(ok(["apply", url]), "Applied 000002.up.sql.\n");
+      assert.equal(await tableExists(), true);
+      // The empty draft is finalized and applies too.
+      ok(["generate", "-", "--draft"], second);
+      ok(["finalize"]);
+      assert.equal(ok(["apply", url]), "Applied 000003.up.sql.\n");
+    } finally {
+      rmSync(cwd, { recursive: true });
+    }
+  });
+});
 
 test("the CLI package has no PostgreSQL dependency", () => {
   const cli = JSON.parse(

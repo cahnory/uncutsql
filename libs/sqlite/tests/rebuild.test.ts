@@ -228,6 +228,19 @@ test("ordinary values cannot be silently replaced by a same-name generated colum
   }
 });
 
+test("a key not copied into the new one needs a hidden alias to carry the rowid", () => {
+  const before = "CREATE TABLE t (id INTEGER PRIMARY KEY, rowid, _rowid_, oid)";
+  for (const after of [
+    "CREATE TABLE t (rowid, _rowid_, oid)",
+    "CREATE TABLE t (key INTEGER PRIMARY KEY, rowid, _rowid_, oid)",
+  ]) {
+    assert.throws(
+      () => migration(before, after),
+      /Cannot preserve rowids when all rowid aliases are shadowed/,
+    );
+  }
+});
+
 test("rebuild preserves distinct rowids and rejects competing integer primary key copies", () => {
   const before = "CREATE TABLE t (id INTEGER, value TEXT)";
   for (const after of [

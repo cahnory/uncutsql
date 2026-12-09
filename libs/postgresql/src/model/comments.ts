@@ -20,7 +20,7 @@ import { compareCodePoints } from "@uncutsql/core/utils";
 import type { CommentOn, CommentTarget } from "../codecs/comment.ts";
 import { isCatalogTypeName, typeNames } from "../codecs/type-name.ts";
 import type { TypeName } from "../codecs/type-name.ts";
-import { identitySequenceName, namedConstraints } from "../migration/names.ts";
+import { identitySequenceOf, namedConstraints } from "../migration/names.ts";
 import { dataTypeLabel } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
 import { extensionByName, extensionFunctions, extensionType } from "./extensions/catalog.ts";
@@ -105,13 +105,7 @@ const relationKind = (identity: TableIdentity, state: CommentState): RelationKin
     if (primaryOrUnique(table, identity.name)) {
       return "the index of a constraint";
     }
-    if (
-      table.columns.some(
-        (column) =>
-          column.constraints.some((item) => item.kind === "Identity") &&
-          identitySequenceName(table.name, column.name) === identity.name,
-      )
-    ) {
+    if (identitySequenceOf([table], key) !== undefined) {
       return "an identity sequence";
     }
   }

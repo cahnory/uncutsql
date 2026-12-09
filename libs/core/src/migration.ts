@@ -1,17 +1,22 @@
+import type { TypeChangeSupport } from "./dialect.ts";
+import { invertedEnumRenames, pairedColumns } from "./diff.ts";
 import type {
   DatabaseDiff,
   DropGuard,
   EnumValueRename,
+  MigratedSubject,
   TableAlteration,
   TypeChangeAnswer,
 } from "./diff.ts";
 import { tableKey } from "./model.ts";
 import type {
   CommentTarget,
+  DatabaseColumn,
   DatabaseEnum,
   DatabaseExtension,
   DatabaseFunction,
   DatabaseNamespace,
+  DatabaseSchema,
   DatabaseSequence,
   DatabaseTable,
   DatabaseTrigger,
@@ -85,7 +90,13 @@ export type MigrationProcedure =
       readonly target: CommentTarget;
     };
 export interface DatabaseMigration {
+  /**
+   * Set only on the plans of `planDownMigration` (ADR 0047 Decision 6). `recreated` lists what down
+   * creates again, empty, because up removed it with `migrate`, named as the parent names it.
+   */
+  readonly down?: { readonly recreated: readonly MigratedSubject[] };
   readonly dropGuards?: readonly DropGuard[];
+  readonly migrations?: DatabaseDiff["migrations"];
   readonly procedures: readonly MigrationProcedure[];
   readonly typeChanges?: readonly TypeChangeAnswer[];
 }
@@ -93,6 +104,7 @@ export interface DatabaseMigration {
 /** Low-level logical lowering of caller-approved intent. Resolve migration decisions first in user-facing workflows. */
 export const planDatabaseMigration = (diff: DatabaseDiff): DatabaseMigration => ({
   ...(diff.dropGuards ? { dropGuards: diff.dropGuards } : {}),
+  ...(diff.migrations ? { migrations: diff.migrations } : {}),
   ...(diff.typeChanges ? { typeChanges: diff.typeChanges } : {}),
   procedures: diff.changes.map((change): MigrationProcedure => {
     switch (change._tag) {
@@ -229,8 +241,80 @@ const targetBeforeRenames = (up: DatabaseMigration) => {
   };
 };
 
-/** Reverse reviewed intent, retaining rename pairs and guarding newly added data. */
-export const planDownMigration = (up: DatabaseMigration): DatabaseMigration | string => {
+/** What classifies down's conversions: up's two schemas and the dialect's hook. */
+export interface DownConversions {
+  /** Up's target schema. */
+  readonly after: DatabaseSchema;
+  /** Up's parent schema. */
+  readonly before: DatabaseSchema;
+  readonly typeChange: TypeChangeSupport;
+}
+
+const columnKey = (table: TableIdentity, column: string) =>
+  JSON.stringify([tableKey(table), column]);
+
+/** Down's `migrate` answers: one per column up retyped with `migrate`, on the inverted pair. */
+const downTypeChanges = (
+  up: DatabaseMigration,
+  migrated: ReadonlySet<string>,
+  conversions?: DownConversions,
+): TypeChangeAnswer[] => {
+  const renames = invertedEnumRenames(
+    up.procedures.flatMap((step) =>
+      step._tag === "RenameEnum" || step._tag === "AlterEnum" ? [step] : [],
+    ),
+  );
+  const classify = (
+    table: TableProcedure,
+    column: { readonly after: DatabaseColumn; readonly before: DatabaseColumn },
+  ) =>
+    conversions?.typeChange.classify({
+      after: { column: column.before, schema: conversions.before, table: table.before },
+      before: { column: column.after, schema: conversions.after, table: table.after },
+      ...(renames ? { enumRenames: renames } : {}),
+    });
+  return up.procedures.flatMap((step) =>
+    step._tag === "AlterTable" || step._tag === "RenameTable"
+      ? pairedColumns(step.before, step.after, step.changes)
+          .filter((pair) => migrated.has(columnKey(step.before.identity, pair.before.name)))
+          .map((pair): TypeChangeAnswer => {
+            const classification = classify(step, pair);
+            return {
+              ...(classification ? { classification } : {}),
+              column: pair.after.name,
+              migrate: true,
+              table: step.after.identity,
+            };
+          })
+      : [],
+  );
+};
+
+/**
+ * Reverse reviewed intent, retaining rename pairs and guarding newly added data. What up removed or
+ * retyped with `migrate` is mirrored; any other removal or type change returns why there is no down.
+ */
+export const planDownMigration = (
+  up: DatabaseMigration,
+  conversions?: DownConversions,
+): DatabaseMigration | string => {
+  const recreated = up.migrations ?? [];
+  const removed = new Set(
+    recreated.flatMap((subject) =>
+      "enum" in subject
+        ? []
+        : [
+            subject.column === undefined
+              ? tableKey(subject.table)
+              : columnKey(subject.table, subject.column),
+          ],
+    ),
+  );
+  const retyped = new Set(
+    (up.typeChanges ?? []).flatMap((answer) =>
+      answer.migrate ? [columnKey(answer.table, answer.column)] : [],
+    ),
+  );
   const procedures: MigrationProcedure[] = [];
   const dropGuards: DropGuard[] = [];
   const downTarget = targetBeforeRenames(up);
@@ -247,7 +331,11 @@ export const planDownMigration = (up: DatabaseMigration): DatabaseMigration | st
         break;
       }
       case "DropTable":
-        return `The up migration removed table ${step.table.name}.`;
+        if (!removed.has(tableKey(step.table.identity))) {
+          return `The up migration removed table ${step.table.name}.`;
+        }
+        procedures.push({ ...step, _tag: "CreateTable" });
+        break;
       case "CreateTable":
         dropGuards.push({ table: step.table.identity });
         procedures.push({ ...step, _tag: "DropTable" });
@@ -322,7 +410,11 @@ export const planDownMigration = (up: DatabaseMigration): DatabaseMigration | st
         for (const change of step.changes) {
           switch (change._tag) {
             case "ColumnRemoved":
-              return `The up migration removed column ${step.before.name}.${change.column.name}.`;
+              if (!removed.has(columnKey(step.before.identity, change.column.name))) {
+                return `The up migration removed column ${step.before.name}.${change.column.name}.`;
+              }
+              changes.push({ ...change, _tag: "ColumnAdded" });
+              break;
             case "ColumnAdded":
               dropGuards.push({ column: change.column.name, table: step.after.identity });
               changes.push({ ...change, _tag: "ColumnRemoved" });
@@ -335,7 +427,11 @@ export const planDownMigration = (up: DatabaseMigration): DatabaseMigration | st
               });
               break;
             default:
-              if ("fields" in change && change.fields.includes("dataType")) {
+              if (
+                "fields" in change &&
+                change.fields.includes("dataType") &&
+                !retyped.has(columnKey(step.before.identity, change.before.name))
+              ) {
                 return `The up migration changed the type of ${step.before.name}.${change.before.name}.`;
               }
               changes.push(swap(change));
@@ -345,7 +441,13 @@ export const planDownMigration = (up: DatabaseMigration): DatabaseMigration | st
       }
     }
   }
-  return { procedures, ...(dropGuards.length ? { dropGuards } : {}) };
+  const typeChanges = downTypeChanges(up, retyped, conversions);
+  return {
+    down: { recreated },
+    procedures,
+    ...(dropGuards.length ? { dropGuards } : {}),
+    ...(typeChanges.length ? { typeChanges } : {}),
+  };
 };
 
 function swap<T extends { readonly after: unknown; readonly before: unknown }>(value: T): T {

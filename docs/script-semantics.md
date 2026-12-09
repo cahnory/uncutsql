@@ -58,19 +58,23 @@ The rebuild writes, per table: the replacement `CREATE TABLE`, the row copy, the
 
 `sqliteStatements` (`libs/sqlite/src/schema-rule.ts:143-164`) dispatches on the word after `CREATE`. No other statement is accepted.
 
-| Form                                                                            | Rule                                                             |
-| ------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| `CREATE [TEMP \| TEMPORARY] TABLE [IF NOT EXISTS] [schema.]name (…) [options]`  | `codecs/create-table-statement`, `codecs/create-table-header.ts` |
-| `CREATE [TEMP \| TEMPORARY] TABLE [IF NOT EXISTS] [schema.]name AS select`      | `codecs/create-table-as.ts`                                      |
-| `CREATE [UNIQUE] INDEX [IF NOT EXISTS] …`                                       | `codecs/create-index`                                            |
-| `CREATE [TEMP \| TEMPORARY] VIEW …`                                             | `codecs/create-view`                                             |
-| `CREATE [TEMP \| TEMPORARY] TRIGGER …`                                          | `codecs/create-trigger`                                          |
-| `BEGIN [IMMEDIATE]`, `COMMIT`, `PRAGMA foreign_keys=ON \| OFF` (S3-1)           | `codecs/session-statements.ts`                                   |
-| `DROP TABLE \| INDEX \| VIEW \| TRIGGER [IF EXISTS] [schema.]name` (S3-2)       | `codecs/drop-statement.ts`                                       |
-| `ALTER TABLE [schema.]t RENAME TO n \| ADD [COLUMN] <column definition>` (S3-3) | `codecs/alter-table.ts`                                          |
-| `INSERT [OR ROLLBACK] INTO [schema.]t [(columns)] SELECT …` (S3-4)              | `codecs/data-statements.ts`                                      |
-| `UPDATE [schema.]t SET column = value, … [WHERE …]` (S3-4)                      | `codecs/data-statements.ts`                                      |
-| A query that starts with `SELECT` (S3-4)                                        | `codecs/data-statements.ts`                                      |
+| Form                                                                                                                                          | Rule                                                             |
+| --------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| `CREATE [TEMP \| TEMPORARY] TABLE [IF NOT EXISTS] [schema.]name (…) [options]`                                                                | `codecs/create-table-statement`, `codecs/create-table-header.ts` |
+| `CREATE [TEMP \| TEMPORARY] TABLE [IF NOT EXISTS] [schema.]name AS select`                                                                    | `codecs/create-table-as.ts`                                      |
+| `CREATE [UNIQUE] INDEX [IF NOT EXISTS] …`                                                                                                     | `codecs/create-index`                                            |
+| `CREATE [TEMP \| TEMPORARY] VIEW …`                                                                                                           | `codecs/create-view`                                             |
+| `CREATE [TEMP \| TEMPORARY] TRIGGER …`                                                                                                        | `codecs/create-trigger`                                          |
+| `BEGIN [IMMEDIATE]`, `COMMIT`, `PRAGMA foreign_keys=ON \| OFF` (S3-1)                                                                         | `codecs/session-statements.ts`                                   |
+| `DROP TABLE \| INDEX \| VIEW \| TRIGGER [IF EXISTS] [schema.]name` (S3-2)                                                                     | `codecs/drop-statement.ts`                                       |
+| `ALTER TABLE [schema.]t RENAME TO n \| ADD [COLUMN] <column definition>` (S3-3)                                                               | `codecs/alter-table.ts`                                          |
+| `INSERT [OR ROLLBACK\|ABORT\|FAIL\|IGNORE\|REPLACE] INTO [schema.]t [(columns)] SELECT … \| VALUES (…), … \| DEFAULT VALUES` (S3-4, DMG-03-1) | `codecs/data-statements.ts`                                      |
+| `… ON CONFLICT [(columns) [WHERE …]] DO NOTHING \| DO UPDATE SET column = value, … [WHERE …]`, repeatable, after an `INSERT` (DMG-03-1)       | `codecs/data-statements.ts`                                      |
+| `UPDATE [schema.]t SET column = value, … [FROM …] [WHERE …]` (S3-4, DMG-03-1)                                                                 | `codecs/data-statements.ts`                                      |
+| `DELETE FROM [schema.]t [WHERE …]` (DMG-03-1)                                                                                                 | `codecs/data-statements.ts`                                      |
+| A query that starts with `SELECT` (S3-4)                                                                                                      | `codecs/data-statements.ts`                                      |
+
+Every data statement above is name-checked in the structure at the statement and reported through `onDataStatement` with what it reads, writes and overwrites, "every table" when a name does not resolve (DMG-03-2, `data-resolution.ts`).
 
 Emitted but not accepted: none.
 
@@ -153,6 +157,8 @@ Added by S5-4: `DROP SEQUENCE a[, b …] RESTRICT` and `DROP FUNCTION f(<types>)
 Added by S5-5: `DROP SCHEMA s` and `DROP EXTENSION e` (`codecs/drop-objects.ts`), `ALTER EXTENSION e UPDATE TO v` (`codecs/create-extension.ts`) and `COMMENT ON <target> IS NULL` (`codecs/comment.ts`).
 
 Added by S5-6: `BEGIN` and `COMMIT`, `LOCK TABLE t IN ACCESS EXCLUSIVE MODE` and `INSERT INTO t [(columns)] <query>` (`codecs/session-data.ts`), and `CREATE TEMPORARY \| TEMP TABLE … [ON COMMIT DROP]` (`codecs/create-table`), applied by `model/temporary-tables.ts`. Every emitted form is now accepted.
+
+Added by DMG-03-3 (`codecs/data-statements.ts`, `codecs/session-data.ts`): `UPDATE [ONLY] t [[AS] a] SET column = value, … [FROM item] [WHERE …]`, `DELETE FROM [ONLY] t [[AS] a] [USING item] [WHERE …]`, `INSERT INTO t [(columns)] <query> \| VALUES (…), … \| DEFAULT VALUES`, with `OVERRIDING { SYSTEM \| USER } VALUE` before a query or `VALUES` (DMG-07-4), with `ON CONFLICT [(columns) [WHERE …]] DO NOTHING \| DO UPDATE SET column = value, … [WHERE …]`, and `TRUNCATE [TABLE] t, …`; a value is an expression or `DEFAULT`. They have no structural effect on replay: every table and column they name must resolve in the structure at the statement (undeclared ones are `UndeclaredTable` / `UndeclaredColumn` at the statement; a write to a view is "not supported yet"), and each is reported through `onDataStatement` with what it reads, writes and overwrites (DMG-03-4, `model/data-resolution.ts`). Still "not supported yet": `RETURNING`, `WITH`, `MERGE`, `ON CONFLICT ON CONSTRAINT`, `SET (columns) = …`, a FROM or USING list with commas, `TRUNCATE ONLY`, `RESTART IDENTITY` and `CASCADE`. `DO $ … $` is refused: "DO blocks are not supported yet: their body is PL/pgSQL, so write the statements directly". The driver runs `UPDATE`, `DELETE FROM`, `INSERT INTO` and `TRUNCATE` between `BEGIN` and `COMMIT`, never after it.
 
 ## MySQL
 

@@ -21,9 +21,84 @@ explicitly declares its selected dialect and driver.
 `publishMigrationPairs` expects the caller to hold the destination writer lock.
 Call `checkPublicationStage` before reading the lock or listing migrations. A retained
 stage requires manual recovery. See [ADR 0041](../../docs/adr/0041-up-down-migration-files.md#publication-and-interruption).
-`generate` calls `publishMigrationPairs`; `rebase` and `compact` call
+`generate` and `finalize` (mode `finalize`) call `publishMigrationPairs`; `rebase` and `compact` call
 `publishMigrationPairsOrReport`, which adds the recovery instructions to a failure that keeps the
 stage. Tests: `tests/publication.test.ts`, `tests/compact.test.ts`, `tests/rebase.test.ts`.
+
+## Drafts: `generate --draft`, `finalize`, `discard`
+
+[ADR 0045](../../docs/adr/0045-migration-drafts-and-finalize.md) Decisions 2 to 4. All three take the
+writer lock (`withMigrationDirectoryLock`). Draft names are `draftNames` (`src/migration-pair.ts`).
+
+- `generate --draft` renders as usual, validates the pair, then writes `draft.up.sql` and
+  `draft.down.sql` with exclusive create (no lock change, no ID). Finalize holds no schema file, so
+  the draft's header digest and its decisions line's `after` are of the _replayed_ schema, not of the
+  schema files (`recordReplayedTarget`). A diff
+  that adds or changes externals is refused. Without a structural change it writes the empty draft
+  (`renderEmptyDraft`, `src/workflow.ts`): the header and the dialect's empty-plan encoding in up,
+  that encoding alone in down. An experimental dialect refuses instead, writing nothing: `data
+  statements are not supported yet for <dialect>: a draft without a structural change has nothing
+  to hold.` Without `--draft`, no change still says "No schema changes.". Every generate mode that
+  writes refuses while `draft.up.sql` or `draft.down.sql` exists.
+- A `migrate` answer ([ADR 0047](../../docs/adr/0047-migrate-answer-and-expand-fill-contract.md)
+  Decision 1) makes `generateMigration` take the same draft path, with the same refusals, and return
+  `migrated` (the `MigratedSubject`, plus `removed` or `type change`); the command prints one line per
+  entry before the finalize hint, for a label `enum <schema>.<type> value "<label>" (removed,
+  migrate)`. Enum label questions offer `migrate` in the prompt and in `decisions.schema.json`; enum
+  type questions do not. An experimental dialect refuses, writing nothing: `data statements
+  are not supported yet for <dialect>: answer the question another way`. The interactive prompt prints
+  the promise of Decision 1.3 and records `migrate` on both type-change questions of a column,
+  replacing an answer already given to the other one. Finalize refuses a draft whose
+  fill carries nothing (step 5 below).
+- `finalizeDraft(dialect, directory, review?)` (`src/draft.ts`, apart from `finalize.ts` to avoid an import cycle with `generate.ts`): both files present, header parent equal to
+  the tip (otherwise `reparentDraft`, `finalize.ts`, below), `validatePairWithQuestions`, the
+  answers (below), ID `tip + 1`. The lock keeps the parent lock's externals and hashes the bytes as
+  published, answers included. It reads neither schema files nor `uncutsql.decisions.json`.
+- Decision flow ([ADR 0045](../../docs/adr/0045-migration-drafts-and-finalize.md) Decision 5, ADR
+  0046 Decisions 4.3–4.5). `validatePairWithQuestions` runs `validateMigrationPair`, collects the
+  data statements through `onDataStatement` (each file's statements once; up against the parent
+  schema, down against the schema up reaches; the `rename` answers of each file's decisions line
+  feed the first-write exemption) and derives the questions with core's `prepareStatementDecisions`.
+  `generateMigration` runs the same function and fails with "Generator bug" on any question.
+  Experimental dialects yield no question: their drafts' data statements are refused instead.
+  `review` is `read` (the default: `draft.decisions.json` when present, or `--decisions <file>`,
+  required), `write` (`--write-decisions` / `--merge-decisions` / `--rewrite-decisions`: writes every
+  question, finalizes nothing, result `{ message }`) or `interactive` (`ask`, in
+  `src/prompts/finalize.ts`: accept, or cancel to edit the draft). A pending or missing answer, an
+  unknown key or a stale one fails with the questions listed (`resolveStatementDecisions`).
+- Files. `draft.decisions.json` is `{ $schema, kind: "finalize", version: 1, decisions }`, one entry
+  per line, entries separated by a blank line so two answered neighbours never sit on adjacent
+  lines, sorted by file then key (`src/finalize-decisions.ts`, custom `serialize` around
+  `decisionDocument`), schema `schemas/finalize-decisions.schema.json`. `uncutsql.decisions.json`
+  carries `kind: "generate"`: written by the generate file layer (`migrationDecisionFile`), required
+  on read and stripped before core (`readDecisions(selected, "generate")`). Each command refuses the
+  other kind, or none, naming the file and the kind it expected; `--merge-decisions` checks the
+  existing file the same way. Rebase's own file has no `kind`. Pending entries are dropped on read.
+- Recording (`recordStatementDecisions`, before hashing): up's decisions line gets `statements`
+  next to generate's `decisions` / `version`; down gets or updates its line 1 with the same shape,
+  only when it has answers; lines use `decisionsLine` (U+2028/2029 escaped). A draft whose decisions
+  line already holds `statements` is refused by `validateMigrationPair`.
+- `publishMigrationPairs` mode `finalize` is `generate`'s publication, then removes the stage, then
+  the three draft files. An interruption in that last step leaves a finalized migration, no stage
+  and a stale draft: finalize refuses it, `discard` removes it. An interruption before the lock
+  rename rolls back like `generate` and keeps the draft.
+- For an experimental dialect (`dialect.experimental`), `finalizeDraft` refuses a draft holding any
+  data statement of up or down: `validateMigrationPair` tells each one by file and statement
+  (`onDataStatement`, through `replayChain`), and finalize fails with "data statements are not
+  supported yet for <dialect>" ([ADR 0046](../../docs/adr/0046-data-statements-in-migrations.md)
+  Decision 2.3). DuckDB reports each `INSERT` as a write to every table; MySQL and MariaDB parse
+  none, so strict replay refuses one as unparsed. The direct `generate` path is not refused.
+- `discardDraft(directory)` removes whichever draft files exist and returns their paths; the command
+  prints "No draft." when there were none.
+- `--ignore-draft` is a flag on `apply`, `up` and `verify`, never a config key. Without it,
+  `refuseDraft(directory)` (`src/draft.ts`) fails before any database access or schema read when
+  `draft.up.sql` or `draft.down.sql` exists. With it, the draft is skipped, never run.
+  `draft.decisions.json` alone does not count. `down`, `rebase`, `compact` and `adopt` do not check.
+
+Tests: `tests/finalize.test.ts` (SQLite and PostgreSQL, no database needed: finalize does not
+apply), `tests/finalize-decisions.test.ts` (the decision flow through the CLI: keys across edits,
+the other kind refused, a `git merge-file` of two answered copies, recorded lines and lock hash),
+`tests/schemas.test.ts` (both decision schemas), `tests/publication.test.ts`.
 
 ## Static replay in `verify`
 
@@ -40,13 +115,79 @@ stage. Tests: `tests/publication.test.ts`, `tests/compact.test.ts`, `tests/rebas
   replayed. A precondition failure fails with `ApplicationError`, located by the diagnostics'
   `document` and `statement`.
 - At the tip the replayed model is compared with the lock's `database` with `diffStructures`.
-- A compacted chain is replayed from the baseline file, as its first document. SQLite's static
-  replay does not accept the `INSERT … VALUES` and `DELETE FROM sqlite_sequence` that its
-  compaction writes for rows and `AUTOINCREMENT` tables, so such a baseline only gets the
-  warning.
+- A compacted chain is replayed from the baseline file, as its first document. SQLite and
+  PostgreSQL baselines, rows included, replay like any other migration.
 
 **Breaking changes:** `verifyGenerated` requires the dialect and returns `{ count, warning? }`
 instead of the count. `uncutsql verify` requires a dialect.
+
+## Migration pair validation and strict replay
+
+`validateMigrationPair(dialect, directory, parent, pair, generated?, onDataStatement?, checkLoss?)`
+(`src/finalize.ts`) is the one
+definition of a valid migration ([ADR 0045](../../docs/adr/0045-migration-drafts-and-finalize.md)
+Decisions 3 and 4). `generateMigration` runs it on the rendered pair before publishing (a failure
+there is reported as a generator bug); `finalize` runs it on a draft. `parent` is what
+`readBaseline` returns; `pair` is the up and down text with their paths. Checks stop at the first
+failure, which names the file and, for a statement, `path: statement N: message`:
+
+1. Metadata lines: one chain header, on line 1 of up; at most one decisions line, on line 2 of up
+   and line 1 of down. Extra or misplaced ones are refused naming the line numbers.
+2. Strict replay of the chain (from the baseline file when compacted) and up, seeded with the
+   parent lock's externals; the replayed schema's `schemaDigest` must equal the header's.
+3. Up's decisions line, if any, goes through `resolveMigrationDecisions`; pending questions refuse.
+4. Unless down is the unavailable record, strict replay of chain, up and down must return to the
+   parent (`diffStructures`).
+5. With `checkLoss` (finalize and the direct path; `false` when `generate` writes a draft), core
+   `checkDataFlows` ([ADR 0048](../../docs/adr/0048-data-flow-model.md) Decisions 7 and 8) runs on
+   up (parent → replayed target, up's decisions line) and, when available, down (target → parent,
+   down's line plus up's renames inverted). The flows come from `collectPairFlows`; the flows of the
+   earlier files tell which columns are generated. The first refusal fails as
+   `path: statement N <message>`. Each file's risks are returned with the target, and
+   `validatePairWithQuestions` puts them in the statement's question; a risk at a statement that is
+   not a data statement fails. Experimental dialects get no question.
+
+Strict replay is the `strict` mode of `replayChain` / `parseDocuments` (`src/chain.ts`, split from `apply.ts` so `generate` can import it without a cycle): a file
+that does not parse fails with `ApplicationError` naming `file:line`; `verify` keeps the warning.
+
+`generated` is for the direct path, which holds the schema files' schema: replays yield the
+dialect's normal form, which can differ from it in representation, so the header digest is that
+schema's and the replay is compared with it by `diffStructures`. The replay is seeded with its
+externals, which `generate` has just confirmed. Finalize passes none: its header digest is the
+replay's. Tests: `tests/finalize.test.ts`. The fixture dialects of `generate`, `compact` and
+`rebase` tests must parse their own SQL, since generation replays the history strictly.
+
+**Generated flows** ([ADR 0048](../../docs/adr/0048-data-flow-model.md) Decision 9). After
+validation and the questions check, on the direct and draft paths, `generateMigration` classifies
+the pair with core `classifyFlows` unless up holds a `migrate` answer:
+
+- `collectPairFlows` (`src/data-tables.ts`) replays chain, up and down through `dialect.toDataFlow`,
+  with the generated schema's externals, as validation does, and also returns the chain's flows. An unavailable down has no flows; a
+  dialect without `toDataFlow` is not checked.
+- Up is classified parent → target with its decisions. Down is classified target → parent with up's
+  table and column renames inverted and no type-change answer.
+- Any authored flow fails with `Generator bug: the migration it produced holds authored data flows,
+  nothing was written. Please report it.`, then one `path: statement N` line each.
+
+Tests: `tests/generate.test.ts`.
+
+## Down analysis
+
+`downContext(dialect, path, source)` (`src/down-context.ts`, exported by `src/api.ts` for the editor;
+[ADR 0046](../../docs/adr/0046-data-statements-in-migrations.md) Decision 6) returns the documents
+that precede a down, parsed and replayed with the lock's externals, or `{ skip }` with the reason.
+It never fails. `source` is the down's text, so it can be an unsaved buffer.
+
+- The directory is the down's own. `readBaseline` and `loadRange` apply the usual lock, listing and
+  chain checks, so an edited tip down is skipped on the lock's hash. A draft follows the whole chain
+  and `draft.up.sql`; without a lock, `draft.up.sql` alone.
+- `downSkipReason` holds the skips that need no dialect (name, baseline, unavailable or malformed
+  record), so `check` loads none for them. A blank `draft.down.sql` is analyzed.
+- `check` replays the documents plus the down; they replay alone, so every failure is the down's.
+
+**Changed messages:** the `check` skip message for a down is followed by a `Reason:` line.
+
+Tests: `tests/down-context.test.ts`.
 
 ## Migration externals in `apply` and `down`
 
@@ -79,6 +220,38 @@ callers pass `options.dialect`.
 - `checkpoint` runs outside the migration directory lock. The lock file and dialect checks run
   under it before the call, and again after it, since `generate` may have run meanwhile; the
   migration files are loaded then.
+
+## Disjoint-tables path (interim)
+
+[ADR 0045](../../docs/adr/0045-migration-drafts-and-finalize.md) Decision 7, from name resolution
+alone, until classification-based rebase ([ADR 0050](../../docs/adr/0050-rebase-of-data-migrations.md)).
+`src/data-tables.ts` holds the helpers: `collectDataUses` (strict replay with `onDataStatement`;
+`tolerant` parses each file on its own, replays the parseable ones, keeps the uses of a replay that
+fails and returns the `unparsed` paths, so `regenerate` is still refused for parseable migrations
+after an unparsed one), `holdsDataStatements` (insert, update, delete or
+truncate, generated ones included), `dataTables` (read and write tables of a migration's uses;
+an unresolved use makes `unresolved` nonempty, i.e. every table), `rangeTouchedTables` (tables
+whose structure differs between the replays of the range's start and end, both names of a rename,
+plus the data tables of the range's migrations) and `dataConflict` (shared tables, and unresolved
+statements on either side).
+
+- Rebase (`checkDataStatements`, run after the replay and before anything is written, also by
+  `--write-decisions`): a branch migration holding data statements is kept only when its data tables
+  are disjoint from what the target touched since the fork. The check runs after the decisions
+  (a skipped statement no longer counts, a retargeted one counts with its new names). `regenerate` over
+  a migration holding data statements is refused, before and regardless of the tables.
+- Finalize (`reparentDraft`): a draft whose parent is in the chain but not the tip is re-parented
+  when the migrations after the parent touched none of the draft's data tables (up and down; a
+  draft without data statements is disjoint). The chain header is rewritten to the tip and the
+  schema the up reaches over the current chain, then `validateMigrationPair` runs every check. A
+  parent not in the chain is refused ("regenerate the draft"). The draft's uses are collected over
+  the chain up to its parent, where it was written.
+- A stale draft that an interrupted finalize left (its parent is in the chain, and the migration
+  after it is the draft's own) is re-parented too and fails the replay of its up over the chain.
+
+Tests: `tests/data-tables.test.ts`, `tests/rebase.test.ts` (kept and re-chained, shared table on
+either side, unresolved statement, `regenerate` refused), `tests/finalize.test.ts` (re-parented,
+shared table, parent not in history). Users see the limitation in the README's rebase section.
 
 ## Rebase
 
@@ -208,6 +381,15 @@ live database. A match records the prefix in one transaction. A mismatch leaves
 the database untouched. Verification covers schema structure. For migrations
 with data changes, confirm separately that the existing rows reflect those changes.
 
+Data statements (ADR 0046 Decision 7): without `--confirm-data`, `adopt` loads the configured
+dialect (so a project without one fails here) and refuses for the files `filesToConfirm`
+(`src/data-tables.ts`) returns. With `toDataFlow`, a file counts when `classifyFlows` finds an
+authored data flow or conversion in its up, read between the replays before and after it with its
+decisions line; the range is parsed and its flows collected once, and only files with something to
+classify replay those two prefixes. Without `toDataFlow`, any `insert`, `update`, `delete` or
+`truncate` use counts. With the flag it skips the dialect and the replay (`dataDialect` is undefined
+in `adoptGenerated`).
+
 Run `uncutsql apply app.sqlite migrations` to apply later migrations.
 
 `adopt` and `compact` pass the driver a `ReplayOptions`: `externals` from the lock's database,
@@ -292,6 +474,13 @@ Validated choices and their snapshots are embedded as one JSON line comment in
 the generated SQL. That comment is covered by the existing migration hash and
 atomic SQL/lock publication. Apply executes the reviewed script without resolving
 intent again. No dialect or driver dependency was added to the CLI.
+
+Drop-column questions of `generate` end with the generated columns that read the column
+(ADR 0047 Decision 5). `reviewGeneratedDecisions` gets them by folding the parent chain's
+data flows with core's `generatedColumns`, only when the dialect has `toDataFlow` and the diff
+removes a column, or has a removed and an added table (a possible rename). Merging rebuilds the
+questions, so `--merge-decisions` and the prompt pass the same map again. The `decisions`,
+`migration` and `rebase` reviews do not carry the sentence.
 
 Public API: `prepareGeneratedDecisions(dialect, ast, directory)` prepares a review
 against the locked saved baseline. `generateMigration` and `renderMigration`
@@ -481,6 +670,16 @@ Each migration has a numbered `.up.sql` and `.down.sql` file. Compacted pairs us
 `baseline-` prefix. The up file begins with `-- uncutsql-chain v1 <parent> <schema-sha256>`,
 followed by the optional `-- uncutsql-decisions: <JSON>` line and the encoded up SQL.
 The down file contains the dialect's exact output or one `-- uncutsql-down unavailable: <reason>` line ending in LF.
+A down may instead start with one `-- uncutsql-decisions: <JSON>` line, which `parseDown` returns as `decisions`; the whole text stays the executed SQL. An unavailable record never has one.
+
+Down's line ([ADR 0047](../../docs/adr/0047-migrate-answer-and-expand-fill-contract.md#decision-6--down)):
+`{"decisions":[{id, table|enum, column?|value?, kind?, resolution}],"version":1}`, plus finalize's
+`statements`. `renderMigrationFile` writes it (`prepareDownDecisions`) only when up holds a `migrate`
+answer and down is not the unavailable record. `validateMigrationPair` validates any down line
+(`resolveDownDecisions`), failing as `<down path>: line 1: <message>`; the checks on down's net flow
+use the validated entries and up's renames inverted.
+
+Drafts use the fixed names `draft.up.sql`, `draft.down.sql` and `draft.decisions.json` (`draftNames` in `src/migration-pair.ts`). Listing ignores them, so they never take a migration ID.
 
 Lock format 3 records the core pair digest in `lastMigrationSha256`. The same digest links the
 next up header and the database history. A baseline records its own pair digest in `baseline.sha256`

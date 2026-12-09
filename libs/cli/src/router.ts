@@ -6,6 +6,8 @@ import { normalizeArguments } from "./arguments.ts";
 import { codegen } from "./commands/codegen.ts";
 import { decisions, diff, diffAgainstLock, migration } from "./commands/comparison.ts";
 import { adopt, apply, compact, down, extract, up } from "./commands/database.ts";
+import { discard } from "./commands/discard.ts";
+import { finalize } from "./commands/finalize.ts";
 import { generate } from "./commands/generate.ts";
 import { init } from "./commands/init.ts";
 import { rebase } from "./commands/rebase.ts";
@@ -20,6 +22,8 @@ const registered = [
   format,
   verify,
   generate,
+  finalize,
+  discard,
   rebase,
   codegen,
   diff,

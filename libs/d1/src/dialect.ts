@@ -23,7 +23,8 @@ export const dialect: Dialect<
   never,
   never
 > & { readonly resolveSemanticSchema: typeof sqlite.resolveSemanticSchema } = {
-  // `parse`, `format`, `combineSchemas`, `toDatabaseSchema` and `resolveSemanticSchema`.
+  // `parse`, `format`, `combineSchemas`, `toDatabaseSchema`, `toDataFlow` and
+  // `resolveSemanticSchema`.
   ...sqlite,
   encodeMigration,
   // A proof of concept: the CLI loads it only when the project accepts it (ADR 0040).

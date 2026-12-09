@@ -5,7 +5,7 @@ import type { MigrationPlan, MigrationPlanError } from "@uncutsql/sqlite";
 
 import type { LibsqlStatement } from "./diagnostics.ts";
 import { grammar, schema } from "./grammar.ts";
-import { encodeMigration, lowerMigration, toDatabaseSchema } from "./model.ts";
+import { encodeMigration, lowerMigration, toDatabaseSchema, toDataFlow } from "./model.ts";
 import { resolveSemanticSchema } from "./semantics.ts";
 
 type LibsqlDialect = Dialect<
@@ -38,5 +38,6 @@ export const dialect: LibsqlDialect & {
   resolveSemanticSchema,
   supportsDropGuards: true,
   toDatabaseSchema,
+  toDataFlow,
   typeChange: sqlite.typeChange,
 };

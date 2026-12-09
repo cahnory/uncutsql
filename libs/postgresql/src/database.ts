@@ -24,10 +24,12 @@ import type {
   DatabaseTable,
   DatabaseTrigger,
   DatabaseView,
+  DataStatementUse,
   DiffDiagnostic,
   ExternalUse,
   MissingObject,
   SchemaValue,
+  StatementFlow,
   TableIdentity,
 } from "@uncutsql/core";
 import { compareCodePoints } from "@uncutsql/core/utils";
@@ -54,6 +56,7 @@ import type {
   CreateEnumType,
 } from "./codecs/create-type.ts";
 import type { CreateView } from "./codecs/create-view.ts";
+import type { Delete, Update } from "./codecs/data-statements.ts";
 import type {
   DeclareExternalExtension,
   DeclareExternalFunction,
@@ -73,13 +76,13 @@ import type {
 import type { DropTable } from "./codecs/drop-table.ts";
 import type { Expression } from "./codecs/expression/types.ts";
 import type { Statement } from "./codecs/schema.ts";
-import type { Insert, LockTable } from "./codecs/session-data.ts";
+import type { Insert, SequencePositionCopy } from "./codecs/session-data.ts";
 import { serialSpelling, serialTypes } from "./codecs/type-name.ts";
 import type { TypeName } from "./codecs/type-name.ts";
 import { statementLocation } from "./documents.ts";
-import { schema } from "./grammar.ts";
+import { grammar, schema } from "./grammar.ts";
 import { trivia } from "./lexer/trivia.ts";
-import { serialSequenceName, tableConstraintNames } from "./migration/names.ts";
+import { identitySequenceOf, serialSequenceName, tableConstraintNames } from "./migration/names.ts";
 import {
   addedConstraintProblem,
   alterColumn,
@@ -96,8 +99,10 @@ import {
   relationKindOf,
   renameColumn,
   renameConstraint,
+  renameIdentitySequence,
   renameSequence,
   renameTable,
+  takeRenamedSequences,
 } from "./model/alterations.ts";
 import type { ColumnAlteration, Refusal } from "./model/alterations.ts";
 import {
@@ -119,9 +124,18 @@ import {
   foreignKeyReferences,
   tableConstraintModel,
 } from "./model/constraints.ts";
+import { flowLowering } from "./model/data-flow.ts";
+import type { ReplayState } from "./model/data-flow.ts";
+import { resolveDataStatement } from "./model/data-resolution.ts";
+import type { DataFacts, DataStatement } from "./model/data-resolution.ts";
 import { toDataType } from "./model/data-type.ts";
 import type { DataType } from "./model/data-type.ts";
-import { unknownEnumValues } from "./model/enum-literals.ts";
+import {
+  unknownEnumValues,
+  visitDataEnumLiterals,
+  visitInsertEnumLiterals,
+} from "./model/enum-literals.ts";
+import type { VisitEnumLiteral } from "./model/enum-literals.ts";
 import {
   addEnumValue,
   createEnumStatements,
@@ -158,7 +172,12 @@ import {
 } from "./model/externals.ts";
 import { callName, qualifyBuiltinCalls, resolveCalls } from "./model/function-calls.ts";
 import type { CallPosition, CallScope } from "./model/function-calls.ts";
-import { functionModel, functionSyntax, orderFunctions } from "./model/functions.ts";
+import {
+  functionModel,
+  functionSyntax,
+  orderFunctions,
+  replacementRefusals,
+} from "./model/functions.ts";
 import {
   defaultNamespace,
   maxNameBytes,
@@ -168,7 +187,7 @@ import {
   relationIdentity,
   reservedNamespaceName,
 } from "./model/identity.ts";
-import { indexModel, methodViolations } from "./model/indexes.ts";
+import { indexModel, methodViolations, undeclaredIndexColumns } from "./model/indexes.ts";
 import { dropNamespace } from "./model/namespace-changes.ts";
 import { namespaceStatement } from "./model/namespaces.ts";
 import { seedExternals } from "./model/seeded-externals.ts";
@@ -185,8 +204,6 @@ import { serialColumns } from "./model/serial.ts";
 import { tableStatements } from "./model/tables.ts";
 import {
   endTransaction,
-  insertRefusals,
-  lockRefusal,
   temporaryOf,
   temporarySchema,
   temporaryTarget,
@@ -446,6 +463,110 @@ const commentIdentity = ({ target }: CommentOn): TableIdentity => {
   }
 };
 
+/**
+ * The `BEGIN … COMMIT` envelope of each document that has one, by document index: the positions
+ * of its first `BEGIN` and the first `COMMIT` after it, within the document, and the document's
+ * offset in the combined statements.
+ */
+const transactionEnvelopes = (
+  statements: readonly Statement[],
+): ReadonlyMap<number, { begin: number; commit: number; offset: number }> => {
+  const found = new Map<number, { begin: number; commit: number; offset: number }>();
+  const open = new Map<number, { begin: number; offset: number }>();
+  for (const [position, statement] of statements.entries()) {
+    const { document = 0, statement: at } = statementLocation(statements, position);
+    if (statement._tag === "Begin" && !open.has(document) && !found.has(document)) {
+      open.set(document, { begin: at, offset: position - at });
+    } else if (statement._tag === "Commit" && open.has(document) && !found.has(document)) {
+      found.set(document, { ...open.get(document)!, commit: at });
+    }
+  }
+  return found;
+};
+
+/** The statement as messages write it. */
+const dataVerbs = {
+  Delete: "DELETE FROM",
+  Insert: "INSERT INTO",
+  LockTable: "LOCK TABLE",
+  SequencePositionCopy: "SELECT setval of",
+  Truncate: "TRUNCATE",
+  Update: "UPDATE",
+} as const;
+
+/**
+ * Calls `visit` for each string literal of an `INSERT`, `UPDATE` or `DELETE` that PostgreSQL
+ * reads as an enum label (ADR 0028 Decision 3): the values written to enum columns, the
+ * comparisons of conditions and the casts.
+ */
+const visitDataLabels = (
+  statement: Delete | Insert | Update,
+  identity: TableIdentity,
+  table: DatabaseTable | undefined,
+  tables: readonly DatabaseTable[],
+  visit: VisitEnumLiteral,
+): void => {
+  const owner = {
+    identity,
+    place: `${dataVerbs[statement._tag]} ${identity.schema}.${identity.name}`,
+    source: statement,
+  };
+  const typeOf = (column: string | undefined) =>
+    table?.columns.find((item) => item.name === column)?.dataType ?? null;
+  const target = { ...(table === undefined ? {} : { columns: table.columns }), identity };
+  if (statement._tag === "Insert") {
+    const names = statement.columns ?? (table?.columns ?? []).map((column) => column.name);
+    if (statement.query !== undefined) {
+      visitInsertEnumLiterals(
+        modelUserTypes(statement.query),
+        tables,
+        names.map((name) => ({ dataType: typeOf(name) })),
+        visit,
+        owner,
+      );
+    }
+    const conflict = statement.onConflict;
+    if (statement.values !== undefined || conflict !== undefined) {
+      visitDataEnumLiterals(
+        {
+          assigned: [
+            ...(statement.values ?? []).flatMap((row) =>
+              row.map((value, at) => [modelUserTypes(value), typeOf(names[at])] as const),
+            ),
+            ...(conflict?.update?.assignments ?? []).map(
+              (assignment) =>
+                [modelUserTypes(assignment.value), typeOf(assignment.column)] as const,
+            ),
+          ],
+          excluded: true,
+          read: modelUserTypes([conflict?.target?.where, conflict?.update?.where]),
+          target,
+        },
+        tables,
+        visit,
+        owner,
+      );
+    }
+    return;
+  }
+  const update = statement._tag === "Update";
+  visitDataEnumLiterals(
+    {
+      assigned: update
+        ? statement.assignments.map(
+            (assignment) => [modelUserTypes(assignment.value), typeOf(assignment.column)] as const,
+          )
+        : [],
+      from: modelUserTypes(update ? statement.from : statement.using),
+      read: modelUserTypes([statement.where]),
+      target: { ...target, ...(statement.alias === undefined ? {} : { alias: statement.alias }) },
+    },
+    tables,
+    visit,
+    owner,
+  );
+};
+
 /** The object a statement's diagnostics are reported on. */
 const statementIdentity = (statement: Statement): TableIdentity => {
   switch (statement._tag) {
@@ -457,6 +578,10 @@ const statementIdentity = (statement: Statement): TableIdentity => {
       return relationIdentity(statement.schema, statement.table);
     case "DropTable":
       return relationIdentity(statement.tables[0]!.schema, statement.tables[0]!.name);
+    case "Truncate":
+      return relationIdentity(statement.tables[0]!.schema, statement.tables[0]!.name);
+    case "SequencePositionCopy":
+      return relationIdentity(statement.target.schema, statement.target.name);
     case "Begin":
     case "Commit":
       // Names no object.
@@ -502,15 +627,48 @@ const sameDeclaration = (left: unknown, right: unknown): boolean =>
  *
  * `options.externals` seeds the document with externals declared elsewhere (`seedExternals`).
  * `options.onExternalUse` is told, on success, what references resolved against externals
- * (`externalUses`).
+ * (`externalUses`). `options.onDataStatement` is told each data statement, in order, with what it
+ * reads, writes and overwrites (ADR 0046 Decision 1.4), also when the replay fails; the result
+ * and the diagnostics do not depend on it.
  */
 export const toDatabaseSchema = (
   statements: readonly Statement[],
   side: Side = "after",
-  options: {
-    readonly externals?: DatabaseExternals;
-    readonly onExternalUse?: (use: ExternalUse) => void;
-  } = {},
+  options: ReplayOptions = {},
+): Effect.Effect<DatabaseSchema, SchemaDiffError> => replay(statements, side, options);
+
+/**
+ * The data flow of each statement (ADR 0048), from the same replay as `toDatabaseSchema`, which
+ * fails as it does there.
+ */
+export const toDataFlow = (
+  statements: readonly Statement[],
+  options: { readonly externals?: DatabaseExternals } = {},
+): Effect.Effect<readonly StatementFlow[], SchemaDiffError> =>
+  Effect.suspend(() => {
+    const lower = flowLowering(statements);
+    const flows: StatementFlow[] = [];
+    return Effect.as(
+      replay(statements, "after", options, (position, statement, state) => {
+        const flow = lower(position, statement, state);
+        return () => void flows.push(flow());
+      }),
+      flows,
+    );
+  });
+
+interface ReplayOptions {
+  readonly externals?: DatabaseExternals;
+  readonly onDataStatement?: (use: DataStatementUse) => void;
+  readonly onExternalUse?: (use: ExternalUse) => void;
+}
+
+/** `onStatement` sees each statement before it applies, and returns what to run after it. */
+const replay = (
+  statements: readonly Statement[],
+  side: Side,
+  options: ReplayOptions,
+  onStatement?: (position: number, statement: Statement, state: ReplayState) => () => void,
 ): Effect.Effect<DatabaseSchema, SchemaDiffError> =>
   Effect.suspend(() => {
     const diagnostics: DiffDiagnostic[] = [];
@@ -554,7 +712,11 @@ export const toDatabaseSchema = (
       }
     }
     const taken = (key: string) =>
-      relations.has(key) || indexes.has(key) || views.has(key) || sequences.has(key);
+      relations.has(key) ||
+      indexes.has(key) ||
+      views.has(key) ||
+      sequences.has(key) ||
+      identitySequenceOf(relations.values(), key)?.renamed === true;
     const scan = (identity: TableIdentity, place: string, node: unknown, column?: string) => {
       for (const name of sequenceFunctionCalls(node)) {
         report(
@@ -696,7 +858,9 @@ export const toDatabaseSchema = (
       }
       return undefined;
     };
-    const alterSequence = (statement: AlterSequence) => {
+    // The statement that gave each renamed identity sequence its name.
+    const renamedAt = new Map<string, number>();
+    const alterSequence = (statement: AlterSequence, position: number) => {
       const identity = relationIdentity(statement.schema, statement.name);
       const key = tableKey(identity);
       const label = `${identity.schema}.${identity.name}`;
@@ -722,6 +886,20 @@ export const toDatabaseSchema = (
       const sequence = sequences.get(key);
       if (sequence === undefined) {
         const other = relationKindOf(structure, key);
+        // In a migration, an identity's implicit sequence can be renamed (ADR 0047, 6 (j)).
+        const owned =
+          statement._tag === "AlterSequenceRename" && other === undefined && inMigration(position)
+            ? identitySequenceOf(relations.values(), key)
+            : undefined;
+        if (statement._tag === "AlterSequenceRename" && owned?.renamed === false) {
+          const refusal = renameIdentitySequence(structure, owned, statement.target);
+          if (refusal !== undefined) {
+            refused(identity, verb, refusal);
+            return;
+          }
+          renamedAt.set(tableKey({ ...identity, name: statement.target }), position);
+          return;
+        }
         refused(
           identity,
           verb,
@@ -805,7 +983,11 @@ export const toDatabaseSchema = (
         refused(identities[0]!, `DROP FUNCTION ${[...targets.values()].join(", ")}`, refusal);
       }
     };
-    const createFunction = (original: CreateFunction) => {
+    // The BEGIN … COMMIT envelope of each document: the signal of a migration document.
+    const envelopes = transactionEnvelopes(statements);
+    const documentOf = (position: number) => statementLocation(statements, position).document ?? 0;
+    const inMigration = (position: number) => envelopes.has(documentOf(position));
+    const createFunction = (original: CreateFunction, position: number) => {
       const identity = relationIdentity(original.schema, original.name);
       const label = `${identity.schema}.${identity.name}`;
       // Argument defaults see the functions declared before this one, not the function itself.
@@ -857,12 +1039,29 @@ export const toDatabaseSchema = (
       if (existing === undefined) {
         functions.set(key, fn);
       } else if (!statement.orReplace || !sameDeclaration(existing, fn)) {
-        // ADR 0023 Decision 3: only an identical OR REPLACE leaves the function unchanged.
-        report(
-          identity,
-          "DuplicateFunction",
-          `Function ${functionLabel(fn)} is declared twice${statement.orReplace ? " with different definitions" : ""}; a schema file declares each function once`,
-        );
+        // ADR 0023 Decision 3: only an identical OR REPLACE leaves the function unchanged; in a
+        // document with a BEGIN … COMMIT envelope, a different OR REPLACE replaces it.
+        const migration = inMigration(position);
+        if (migration && statement.orReplace) {
+          const refusals = replacementRefusals(existing, fn);
+          if (refusals.length === 0) {
+            functions.set(key, fn);
+          } else {
+            report(
+              identity,
+              "InvalidFunctionReplacement",
+              `Function ${functionLabel(fn)}: CREATE OR REPLACE ${refusals.join(" and ")}, which PostgreSQL refuses; DROP FUNCTION it first`,
+            );
+          }
+        } else {
+          report(
+            identity,
+            "DuplicateFunction",
+            migration
+              ? `Function ${functionLabel(fn)} already exists; use CREATE OR REPLACE FUNCTION to change it`
+              : `Function ${functionLabel(fn)} is declared twice${statement.orReplace ? " with different definitions" : ""}; a schema file declares each function once`,
+          );
+        }
       }
     };
     const createSequence = (statement: CreateSequence) => {
@@ -1077,7 +1276,7 @@ export const toDatabaseSchema = (
       }
       const key = tableKey(identity);
       const existing = relations.get(key);
-      if (existing === undefined && !indexes.has(key) && !views.has(key) && !sequences.has(key)) {
+      if (!taken(key)) {
         relations.set(key, table);
         addSerialSequences(identity, serials);
       } else if (
@@ -1130,6 +1329,19 @@ export const toDatabaseSchema = (
         );
         return;
       }
+      const undeclared = undeclaredIndexColumns(statement, target, relations.get(owner)!);
+      for (const column of undeclared) {
+        report(
+          identity,
+          "UndeclaredColumn",
+          `Index ${identity.schema}.${identity.name} reads column ${column}, which table ${target.schema}.${target.name} does not declare`,
+          column,
+          { table: target },
+        );
+      }
+      if (undeclared.length) {
+        return;
+      }
       const resolved: CreateIndex = {
         ...statement,
         terms: statement.terms.map((term) => ({
@@ -1168,7 +1380,7 @@ export const toDatabaseSchema = (
       const index = indexModel(resolved, columnTypes);
       const key = tableKey(identity);
       const existing = indexes.get(key);
-      if (existing === undefined && !relations.has(key) && !views.has(key) && !sequences.has(key)) {
+      if (!taken(key)) {
         indexes.set(key, { index, table: owner });
         tableIndexes.set(owner, [...(tableIndexes.get(owner) ?? []), index]);
       } else if (
@@ -1955,19 +2167,87 @@ export const toDatabaseSchema = (
         temporary.forEach((item) => temporaries.delete(item.name));
       }
     };
-    const data = (statement: Insert | LockTable) => {
-      const identity = relationIdentity(statement.schema, statement.name);
-      const verb = `${statement._tag === "Insert" ? "INSERT INTO" : "LOCK TABLE"} ${identity.schema}.${identity.name}`;
-      if (temporaryOf(temporaries, statement.schema, statement.name) === undefined) {
-        uses.relation(identity, statement._tag === "Insert" ? statement.columns : []);
-      }
-      const refusals =
+    /** What the data statements read and write, told at the end of the replay. */
+    const dataFacts: { facts: DataFacts; position: number; statement: Statement }[] = [];
+    const data = (statement: DataStatement, position: number) => {
+      const named = statement._tag === "Truncate" ? statement.tables : [statement];
+      const columns =
         statement._tag === "Insert"
-          ? insertRefusals(structure, temporaries, statement, (relation) => uses.relation(relation))
-          : [lockRefusal(structure, temporaries, statement)];
-      for (const refusal of refusals) {
-        if (refusal !== undefined) {
-          refused(identity, verb, refusal);
+          ? statement.columns
+          : statement._tag === "Update"
+            ? statement.assignments.map((assignment) => assignment.column)
+            : [];
+      for (const { name, schema } of named) {
+        if (temporaryOf(temporaries, schema, name) === undefined) {
+          uses.relation(relationIdentity(schema, name), columns);
+        }
+      }
+      const { facts, refusals } = resolveDataStatement(
+        structure,
+        temporaries,
+        statement,
+        (relation) => uses.relation(relation),
+      );
+      for (const { identity, refusal, verb } of refusals) {
+        refused(identity, verb, refusal);
+      }
+      dataFacts.push({ facts, position, statement: statements[position]! });
+    };
+    /** The identity position copy (ADR 0047 Decision 6 (j)): it reads, and changes no structure. */
+    const copyPosition = (statement: SequencePositionCopy, position: number) => {
+      if (!inMigration(position)) {
+        report(
+          statementIdentity(statement),
+          "UnsupportedStatement",
+          "The SELECT statement is not supported yet",
+        );
+        return;
+      }
+      const owners = new Map<string, TableIdentity>();
+      let unresolved = false;
+      for (const written of [statement.target, statement.source]) {
+        const identity = relationIdentity(written.schema, written.name);
+        const key = tableKey(identity);
+        const sequence = sequences.get(key);
+        const owned = identitySequenceOf(relations.values(), key);
+        const owner = sequence === undefined ? owned?.table : sequence.owner?.table;
+        if (owner !== undefined && relations.has(tableKey(owner))) {
+          owners.set(tableKey(owner), owner);
+        } else if (owner !== undefined) {
+          unresolved = true;
+        } else if (sequence === undefined) {
+          unresolved = true;
+          refused(identity, "SELECT setval", {
+            code: "UndeclaredSequence",
+            missing: key,
+            reason: `sequence ${identity.schema}.${identity.name} is not declared by an earlier statement`,
+          });
+        }
+      }
+      dataFacts.push({
+        facts: {
+          kind: "query",
+          overwrites: [],
+          reads: unresolved ? "every table" : { columns: [], tables: [...owners.values()] },
+          writes: { columns: [], tables: [] },
+        },
+        position,
+        statement,
+      });
+    };
+    /** At the end of a document: the schema holds no renamed identity sequence. */
+    const refuseRenamedSequences = () => {
+      for (const { column, name, table } of takeRenamedSequences(structure)) {
+        const before = diagnostics.length;
+        report(
+          table,
+          "RenamedIdentitySequence",
+          `Sequence ${table.schema}.${name} is still the identity sequence of column ${column} of table ${table.schema}.${table.name} at the end of the migration: an identity keeps its default sequence name, so drop the column or its identity before the end`,
+          column,
+        );
+        const at = renamedAt.get(tableKey({ name, schema: table.schema }));
+        if (at !== undefined) {
+          locate(before, at);
         }
       }
     };
@@ -2022,8 +2302,97 @@ export const toDatabaseSchema = (
         diagnostics[at] = { ...diagnostics[at]!, ...statementLocation(statements, position) };
       }
     };
+    // ADR 0045 Decision 4.3: statements that cannot run in the migration's transaction, in a
+    // document that has a BEGIN … COMMIT envelope (`envelopes`, computed above the walk).
+    const addedLabels = new Set<string>();
+    const transactionRules = (statement: Statement, position: number) => {
+      const envelope = envelopes.get(documentOf(position));
+      if (envelope === undefined) {
+        return;
+      }
+      const at = position - envelope.offset;
+      const inside = at > envelope.begin && at < envelope.commit;
+      if (!inside) {
+        addedLabels.clear();
+      }
+      if (
+        statement._tag === "Insert" ||
+        statement._tag === "Update" ||
+        statement._tag === "Delete" ||
+        statement._tag === "Truncate" ||
+        statement._tag === "LockTable" ||
+        statement._tag === "SequencePositionCopy"
+      ) {
+        const identity = statementIdentity(statement);
+        const verb = dataVerbs[statement._tag];
+        if (at > envelope.commit) {
+          report(
+            identity,
+            "DataStatementAfterCommit",
+            `${verb} ${identity.schema}.${identity.name} comes after COMMIT: the migration runner refuses a data statement outside the transaction, so it must be written between BEGIN and COMMIT`,
+          );
+        } else if (
+          inside &&
+          addedLabels.size > 0 &&
+          statement._tag !== "Truncate" &&
+          statement._tag !== "LockTable" &&
+          statement._tag !== "SequencePositionCopy"
+        ) {
+          const used = new Set<string>();
+          visitDataLabels(
+            statement,
+            identity,
+            relations.get(tableKey(identity)),
+            [...relations.values()],
+            (label, type) => {
+              if (addedLabels.has(`${tableKey(type)}\u0000${label}`)) {
+                used.add(`${type.schema}.${type.name}\u0000${label}`);
+              }
+              return label;
+            },
+          );
+          for (const entry of used) {
+            const [type, label] = entry.split("\u0000");
+            report(
+              identity,
+              "NewEnumValueUsed",
+              `${verb} ${identity.schema}.${identity.name} uses the label '${label!.replaceAll("'", "''")}' added to ${type} earlier in the same transaction: PostgreSQL requires the new value to be committed first. Rebuild the type instead (ADR 0047, a transactional alternative), or split the change into two migrations: one that adds the value, then one that uses it`,
+            );
+          }
+        }
+      }
+      if (
+        inside &&
+        (statement._tag === "CreateIndex" || statement._tag === "DropIndex") &&
+        statement.concurrently === true
+      ) {
+        const identity = statementIdentity(statement);
+        report(
+          identity,
+          "ConcurrentlyInTransaction",
+          `${statement._tag === "CreateIndex" ? "CREATE INDEX" : "DROP INDEX"} CONCURRENTLY cannot run inside a transaction block: PostgreSQL refuses it between BEGIN and COMMIT. Write it after COMMIT, as generated migrations do`,
+        );
+      }
+      if (inside && statement._tag === "AlterTypeAddValue") {
+        const type = relationIdentity(statement.schema, statement.name);
+        addedLabels.add(`${tableKey(type)}\u0000${statement.label}`);
+      }
+    };
+    const replayState: ReplayState = {
+      resolve: (item) =>
+        resolveUserTypes(
+          resolveExtensionTypes(item, extensionScope).statement,
+          statementIdentity(item),
+          enumTypes,
+        ).statement,
+      structure,
+      temporaries,
+    };
     for (const [position, written] of statements.entries()) {
       seed.sync();
+      if (position > 0 && documentOf(position) !== documentOf(position - 1)) {
+        refuseRenamedSequences();
+      }
       const before = diagnostics.length;
       // What a declaration of an external names is not a use of it.
       uses.at(written._tag.startsWith("DeclareExternal") ? undefined : position);
@@ -2044,6 +2413,7 @@ export const toDatabaseSchema = (
         uses.enum,
       );
       problems.forEach(reportEnum);
+      transactionRules(statement, position);
       const onTemporary = temporaryTarget(temporaries, statement);
       if (onTemporary !== undefined) {
         report(
@@ -2054,6 +2424,7 @@ export const toDatabaseSchema = (
         locate(before, position);
         continue;
       }
+      const applied = onStatement?.(position, statement, replayState);
       switch (statement._tag) {
         case "Begin":
           break;
@@ -2065,7 +2436,13 @@ export const toDatabaseSchema = (
           break;
         case "Insert":
         case "LockTable":
-          data(statement);
+        case "Update":
+        case "Delete":
+        case "Truncate":
+          data(statement, position);
+          break;
+        case "SequencePositionCopy":
+          copyPosition(statement, position);
           break;
         case "CommentOn":
           // A signature type that does not resolve is reported above.
@@ -2105,7 +2482,7 @@ export const toDatabaseSchema = (
         case "AlterSequence":
         case "AlterSequenceOptions":
         case "AlterSequenceRename":
-          alterSequence(statement);
+          alterSequence(statement, position);
           break;
         case "AlterTable":
           alterTable(statement, before);
@@ -2129,7 +2506,7 @@ export const toDatabaseSchema = (
           seed.shadowExtension(statement.name);
           break;
         case "CreateFunction":
-          createFunction(statement);
+          createFunction(statement, position);
           break;
         case "CreateSequence":
           createSequence(statement);
@@ -2159,9 +2536,11 @@ export const toDatabaseSchema = (
           origin.set(key, position);
         }
       }
+      applied?.();
       locate(before, position);
     }
     seed.sync();
+    refuseRenamedSequences();
     // Requirements resolve against every declared extension, managed or external.
     for (const problem of requirementProblems([...extensions, ...externalExtensions])) {
       // A seeded external causes no diagnostic by existing.
@@ -2284,6 +2663,20 @@ export const toDatabaseSchema = (
       const at = item.statement === undefined ? origin.get(tableKey(item.table)) : undefined;
       return at === undefined ? item : { ...item, ...statementLocation(statements, at) };
     });
+    const told = options.onDataStatement;
+    for (const { facts, position, statement } of told === undefined ? [] : dataFacts) {
+      // A statement that parsed encodes: the failure of a codec here is a defect.
+      const print = Effect.runSync(Effect.orDie(grammar.statement.encode(statement)));
+      const where = "where" in statement ? statement.where : undefined;
+      told?.({
+        ...facts,
+        ...statementLocation(statements, position),
+        print,
+        ...(where === undefined
+          ? {}
+          : { condition: Effect.runSync(Effect.orDie(grammar.expression.encode(where))) }),
+      });
+    }
     if (located.length) {
       return Effect.fail(new SchemaDiffError({ diagnostics: located }));
     }

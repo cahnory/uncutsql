@@ -26,6 +26,7 @@ import { extractSchema } from "./extract.ts";
 import {
   catalogQuery,
   identityOwned,
+  literal,
   managedNamespace,
   notExtensionRelation,
   notHistory,
@@ -47,19 +48,103 @@ export const partsModel = (parts: readonly ExtractedPart[]) =>
     Effect.mapError(writeFailure),
   );
 
-/** The script of the first migration of `desired`, as `generate` writes it. */
-export const firstMigration = (desired: DatabaseSchema) => {
+/**
+ * The script of the first migration of `desired`, as `generate` writes it, with the `rows`
+ * statements between its tables and its foreign keys.
+ */
+export const firstMigration = (desired: DatabaseSchema, rows: readonly string[] = []) => {
   const empty = dialect.emptyDatabaseSchema!;
   return diffDatabases(empty, desired).pipe(
     Effect.flatMap((diff) => lowerMigration(planDatabaseMigration(diff), empty, desired)),
-    Effect.flatMap(encodeMigration),
+    Effect.flatMap((plan) => encodeMigration(plan, rows)),
     Effect.mapError(writeFailure),
   );
 };
 
+/** The tables whose rows a baseline holds and a restore compares, as a `FROM` and `WHERE`. */
+const managedRelations = (scope: readonly string[], kinds: string) =>
+  `FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+  WHERE c.relkind IN (${kinds}) AND ${managedNamespace("n", scope)}
+    AND ${notHistory("n", "c")} AND ${notExtensionRelation("c")}`;
+
+// Read back under `standard_conforming_strings = on`, as migrations run.
+const rowLiteral = (value: unknown, type: string) =>
+  value === null ? "NULL" : `'${String(value).replaceAll("'", "''")}'::${type}`;
+
+/**
+ * The `INSERT` statements of the rows of one table (ADR 0033 Decision 2): its columns that take a
+ * value, each value as its text output cast to the column's type, in the order of the row text.
+ */
+const tableInserts = (session: PostgresSession, schema: string, name: string) =>
+  Effect.gen(function* () {
+    const table = qualified(schema, name);
+    const columns = yield* catalogQuery(
+      session,
+      `columns of ${schema}.${name}`,
+      `SELECT a.attname AS name, format_type(a.atttypid, a.atttypmod) AS type,
+        a.attidentity = 'a' AS always
+      FROM pg_attribute a
+      WHERE a.attrelid = ${literal(table)}::regclass AND a.attnum > 0 AND NOT a.attisdropped
+        AND a.attgenerated = ''
+      ORDER BY a.attnum`,
+    );
+    // `format` writes the type's output, which a cast to text does not for every type.
+    const values = columns.map((column, index) => {
+      const value = `__uncutsql_row.${quoteIdent(String(column["name"]))}`;
+      return `CASE WHEN num_nulls(${value}) = 0 THEN format('%s', ${value}) END AS "${index}"`;
+    });
+    const rows = yield* catalogQuery(
+      session,
+      `rows of ${schema}.${name}`,
+      `SELECT ${values.join(", ")} FROM ${table} AS __uncutsql_row
+      ORDER BY __uncutsql_row::text COLLATE "C"`,
+    );
+    if (!rows.length) {
+      return [];
+    }
+    if (!columns.length) {
+      return rows.map(() => `INSERT INTO ${table} DEFAULT VALUES`);
+    }
+    const names = columns.map((column) => quoteIdent(String(column["name"]))).join(", ");
+    const overriding = columns.some((column) => column["always"] === true)
+      ? " OVERRIDING SYSTEM VALUE"
+      : "";
+    const tuples = rows.map((row) => {
+      const tuple = columns.map((column, index) => rowLiteral(row[index], String(column["type"])));
+      return `(${tuple.join(", ")})`;
+    });
+    return [`INSERT INTO ${table} (${names})${overriding} VALUES\n${tuples.join(",\n")}`];
+  });
+
+/**
+ * The statements that load the rows of every managed table, in table name order. Each must parse
+ * in the dialect, like any statement of a migration.
+ */
+const rowStatements = (session: PostgresSession, scope: readonly string[]) =>
+  Effect.gen(function* () {
+    // A partitioned table is an omission, so no row is read through both a parent and a partition.
+    const tables = yield* catalogQuery(
+      session,
+      "tables with rows",
+      `SELECT n.nspname AS schema, c.relname AS name ${managedRelations(scope, "'r'")}
+      ORDER BY n.nspname COLLATE "C", c.relname COLLATE "C"`,
+    );
+    const statements = (yield* Effect.forEach(tables, (row) =>
+      tableInserts(session, String(row["schema"]), String(row["name"])),
+    )).flat();
+    yield* Effect.forEach(statements, (statement) =>
+      dialect.parse(`${statement};`).pipe(Effect.mapError(writeFailure)),
+    );
+    return statements;
+  });
+
 interface Sequence {
   /** The column of an identity sequence. */
   readonly column: string | null;
+  readonly cycle: boolean;
+  readonly increment: string;
+  readonly max: string;
+  readonly min: string;
   readonly name: string;
   readonly schema: string;
   readonly start: string;
@@ -68,18 +153,31 @@ interface Sequence {
 }
 
 interface Position extends Sequence {
-  readonly isCalled: boolean;
-  readonly lastValue: string;
+  /** What `nextval` returns next; meaningless when `pastBound`. */
+  readonly next: string;
+  /** `nextval` was called and one more increment leaves the bounds. */
+  readonly pastBound: boolean;
 }
 
-/** The current value of every managed sequence: standalone, serial-owned and identity. */
+/** The position of a sequence from its `last_value` and `is_called`, in bigint arithmetic. */
+const positionOf = (sequence: Sequence, lastValue: string, isCalled: boolean): Position => {
+  const next = BigInt(lastValue) + (isCalled ? BigInt(sequence.increment) : BigInt(0));
+  return {
+    ...sequence,
+    next: String(next),
+    pastBound: next > BigInt(sequence.max) || next < BigInt(sequence.min),
+  };
+};
+
+/** The next value of every managed sequence: standalone, serial-owned and identity. */
 const readPositions = (session: PostgresSession, scope: readonly string[]) =>
   Effect.gen(function* () {
     const sequences = (yield* catalogQuery(
       session,
       "sequence positions",
       `SELECT n.nspname AS schema, c.relname AS name, s.seqstart::text AS start,
-        o."table", o."column"
+        s.seqincrement::text AS increment, s.seqmin::text AS min, s.seqmax::text AS max,
+        s.seqcycle AS cycle, o."table", o."column"
       FROM pg_class c
       JOIN pg_namespace n ON n.oid = c.relnamespace
       JOIN pg_sequence s ON s.seqrelid = c.oid
@@ -104,23 +202,19 @@ const readPositions = (session: PostgresSession, scope: readonly string[]) =>
           `SELECT last_value::text AS "lastValue", is_called AS "isCalled"
           FROM ${qualified(sequence.schema, sequence.name)}`,
         ),
-        ([row]): Position => ({
-          ...sequence,
-          isCalled: row!["isCalled"] === true,
-          lastValue: String(row!["lastValue"]),
-        }),
+        ([row]) => positionOf(sequence, String(row!["lastValue"]), row!["isCalled"] === true),
       ),
     );
   });
 
-/** `RESTART` for each sequence that is not at the start the baseline creates it with. */
+/** `RESTART` for each sequence whose next value is not the start the baseline creates it with. */
 const restartStatements = (positions: readonly Position[]): readonly string[] =>
   positions
-    .filter(({ lastValue, start }) => lastValue !== start)
-    .map(({ column, lastValue, name, schema, table }) =>
+    .filter(({ next, start }) => next !== start)
+    .map(({ column, name, next, schema, table }) =>
       table === null || column === null
-        ? `ALTER SEQUENCE ${qualified(schema, name)} RESTART WITH ${lastValue}`
-        : `ALTER TABLE ${qualified(schema, table)} ALTER COLUMN ${quoteIdent(column)} RESTART WITH ${lastValue}`,
+        ? `ALTER SEQUENCE ${qualified(schema, name)} RESTART WITH ${next}`
+        : `ALTER TABLE ${qualified(schema, table)} ALTER COLUMN ${quoteIdent(column)} RESTART WITH ${next}`,
     );
 
 /** Removes the version of every managed extension that is not in `pinned`. */
@@ -154,10 +248,11 @@ export interface PrefixScript {
 }
 
 /**
- * ADR 0033 Decisions 1 and 2: the baseline of the schema that `scripts` left in `scope`, read on
- * `session`. Must run in a transaction with the settings of migration transactions; it leaves
+ * ADR 0033 Decisions 1 and 2: the baseline of the schema and rows that `scripts` left in `scope`,
+ * read on `session`. Must run in a transaction with the settings of migration transactions, and
+ * with the output settings of the `compact` replay for the values to be exact; it leaves
  * `search_path` changed. It fails, before writing any text, for objects extract omits and for
- * sequences that `nextval` advanced.
+ * sequences that have no next value to restart with, or only by cycling.
  */
 export const renderBaseline = (
   session: PostgresSession,
@@ -170,10 +265,10 @@ export const renderBaseline = (
     const unwritable: readonly ExtractOmission[] = [
       ...omitted,
       ...positions
-        .filter(({ isCalled }) => isCalled)
-        .map(({ name, schema }) => ({
+        .filter(({ pastBound }) => pastBound)
+        .map(({ cycle, name, schema }) => ({
           category: "unsupported" as const,
-          detail: "nextval was called by the migrations",
+          detail: cycle ? "cycling sequence at its bound" : "sequence exhausted",
           kind: "sequence position",
           name: `${schema}.${name}`,
         })),
@@ -189,9 +284,10 @@ export const renderBaseline = (
       );
     }
     const pinned = yield* pinnedExtensions(scripts.map(({ script }) => script));
-    const encoded = yield* firstMigration(unpin(yield* partsModel(parts), pinned));
-    // An empty schema plans nothing.
-    const script = yield* beforeCommit(encoded || "BEGIN;\nCOMMIT;", restartStatements(positions));
+    // Extract leaves `search_path = public`, under which the baseline reads the literals.
+    const rows = yield* rowStatements(session, scope);
+    const encoded = yield* firstMigration(unpin(yield* partsModel(parts), pinned), rows);
+    const script = yield* beforeCommit(encoded, restartStatements(positions));
     return `${script}\n`;
   });
 
@@ -203,10 +299,9 @@ interface TableData {
 }
 
 interface SequenceData {
-  readonly isCalled: boolean;
-  readonly lastValue: string;
   /** `schema.table.column` for an identity sequence, whose own name follows the table's history. */
   readonly name: string;
+  readonly next: string;
 }
 
 interface MaterializedViewData {
@@ -234,10 +329,7 @@ export const readData = (
       session,
       "relations with data",
       `SELECT n.nspname AS schema, c.relname AS name, c.relkind::text AS kind,
-        c.relispopulated AS populated
-      FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-      WHERE c.relkind IN ('r', 'p', 'm') AND ${managedNamespace("n", scope)}
-        AND ${notHistory("n", "c")} AND ${notExtensionRelation("c")}`,
+        c.relispopulated AS populated ${managedRelations(scope, "'r', 'p', 'm'")}`,
     );
     const tables = yield* Effect.forEach(
       relations.filter((row) => row["kind"] !== "m"),
@@ -262,10 +354,9 @@ export const readData = (
       },
     );
     const sequences = (yield* readPositions(session, scope)).map(
-      ({ column, isCalled, lastValue, name, schema, table }): SequenceData => ({
-        isCalled,
-        lastValue,
+      ({ column, name, next, schema, table }): SequenceData => ({
         name: table === null ? `${schema}.${name}` : `${schema}.${table}.${column}`,
+        next,
       }),
     );
     const materializedViews = relations
@@ -332,9 +423,6 @@ const changed = <A extends { readonly name: string }>(
 
 const rowCount = (rows: string) => `${rows} ${rows === "1" ? "row" : "rows"}`;
 
-const position = ({ isCalled, lastValue }: SequenceData, other: SequenceData) =>
-  isCalled && !other.isCalled ? `${lastValue} (called)` : lastValue;
-
 const population = (populated: boolean) => (populated ? "populated" : "not populated");
 
 const dataDifferences = (expected: BaselineData, actual: BaselineData): readonly string[] => [
@@ -347,9 +435,9 @@ const dataDifferences = (expected: BaselineData, actual: BaselineData): readonly
       : `changed rows of table ${before.name}: contents`;
   }),
   ...changed(expected.sequences, actual.sequences, (before, after) =>
-    before.lastValue === after.lastValue && before.isCalled === after.isCalled
+    before.next === after.next
       ? undefined
-      : `changed position of sequence ${before.name}: ${position(after, before)} instead of ${position(before, after)}`,
+      : `changed position of sequence ${before.name}: ${after.next} instead of ${before.next}`,
   ),
   ...changed(expected.materializedViews, actual.materializedViews, (before, after) =>
     before.populated === after.populated

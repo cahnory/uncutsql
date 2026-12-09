@@ -27,13 +27,13 @@ import { triggerActionRule } from "./codecs/create-trigger/trigger-action-rule.t
 import { createViewBodyRule } from "./codecs/create-view/create-view-rule.ts";
 import type { CreateView } from "./codecs/create-view/create-view-rule.ts";
 import { dataStatementRules } from "./codecs/data-statements.ts";
-import type { DataStatement, Insert, Select, Update } from "./codecs/data-statements.ts";
+import type { DataStatement, Delete, Insert, Select, Update } from "./codecs/data-statements.ts";
 import { dropStatementRule } from "./codecs/drop-statement.ts";
 import type { DropStatement } from "./codecs/drop-statement.ts";
 import type { Expression, ExpressionNode } from "./codecs/expression/types.ts";
 import type { SqliteLexical } from "./codecs/lexical.ts";
 import type { ResultColumnContext } from "./codecs/query/result-column.ts";
-import type { Query } from "./codecs/query/types.ts";
+import type { FromClause, Query } from "./codecs/query/types.ts";
 import {
   beginStatement,
   commitStatement,
@@ -90,6 +90,7 @@ export interface SqliteSchemaStatements<
   readonly createTableAs: Codec<CreateTableAsDefinition<Self>>;
   readonly createTriggerBody: Codec<CreateTrigger<Self>>;
   readonly createViewBody: Codec<CreateView<Self>>;
+  readonly delete: Codec<Delete<Self>>;
   readonly dropStatement: Codec<DropStatement>;
   readonly insert: Codec<Insert<Self>>;
   readonly select: Codec<Select<Self>>;
@@ -108,6 +109,8 @@ export interface SqliteStatementSources<
 > {
   readonly columnDefinition: Codec<Column, E, R>;
   readonly expression: Codec<Self>;
+  /** The FROM clause of the queries. */
+  readonly from: Codec<FromClause<Self>>;
   /** The names, table references and CREATE headers of the statements. */
   readonly lexical: SqliteLexical;
   readonly queries: Readonly<Record<ResultColumnContext, Codec<Query<Self>>>>;
@@ -122,6 +125,7 @@ export const sqliteSchemaStatements = <
 >({
   columnDefinition,
   expression,
+  from,
   lexical,
   queries,
 }: SqliteStatementSources<Self, Column, E, R>): SqliteSchemaStatements<Self, Column, E, R> => ({
@@ -135,7 +139,7 @@ export const sqliteSchemaStatements = <
   ),
   createViewBody: createViewBodyRule(queries.schema, lexical),
   dropStatement: dropStatementRule(lexical),
-  ...dataStatementRules({ expression, lexical, query: queries.result }),
+  ...dataStatementRules({ expression, from, lexical, query: queries.result }),
 });
 
 /** A schema statement: tagged. */
@@ -194,6 +198,7 @@ export type SqliteStatementMembers<
   readonly ALTER: StatementMember<AlterTableStatement<Column>, E, R>;
   readonly BEGIN: StatementMember<Begin>;
   readonly COMMIT: StatementMember<Commit>;
+  readonly DELETE: StatementMember<Delete<Self>>;
   readonly DROP: StatementMember<DropStatement>;
   readonly INDEX: StatementMember<CreateIndex<Self>>;
   readonly INSERT: StatementMember<Insert<Self>>;
@@ -268,11 +273,13 @@ export const sqliteStatements = ({
   ALTER: {
     codec: statements.alterTable,
     modifiers: [],
-    tags: { AlterTableAddColumn: true, AlterTableRename: true },
+    tags: { AlterTableAddColumn: true, AlterTableRename: true, AlterTableRenameColumn: true },
     withoutCreate: true,
   },
 
   INSERT: { codec: statements.insert, modifiers: [], tags: { Insert: true }, withoutCreate: true },
+
+  DELETE: { codec: statements.delete, modifiers: [], tags: { Delete: true }, withoutCreate: true },
 
   UPDATE: { codec: statements.update, modifiers: [], tags: { Update: true }, withoutCreate: true },
 

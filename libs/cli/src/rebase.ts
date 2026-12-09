@@ -25,7 +25,15 @@ import type {
 } from "@uncutsql/core";
 import { hashMigrationPair } from "@uncutsql/core";
 
-import { ApplicationError, describeChanges, loadRange, replayDocuments } from "./apply.ts";
+import { ApplicationError, describeChanges, loadRange, replayDocuments } from "./chain.ts";
+import {
+  collectDataUses,
+  dataConflict,
+  dataTables,
+  describeDataStatements,
+  holdsDataStatements,
+  rangeTouchedTables,
+} from "./data-tables.ts";
 import {
   checkMigrationFiles,
   describeExternalChange,
@@ -443,6 +451,7 @@ const replayRebased = <Ast, Plan, E extends Error, R, E2, R2>(
       structures.push(tip);
     }
     return {
+      all: rebased,
       decisions,
       failure,
       parts,
@@ -451,6 +460,73 @@ const replayRebased = <Ast, Plan, E extends Error, R, E2, R2>(
       structures,
       tip,
     };
+  });
+
+/**
+ * ADR 0045 Decision 7, the interim rule: a branch migration that holds data statements is kept
+ * only when the target touched none of its tables since the fork, and `regenerate` never drops
+ * one. A failure names the shared tables or the unresolved statements.
+ */
+const checkDataStatements = <Ast, Plan, E extends Error, R>(
+  dialect: Dialect<Ast, Plan, E, R>,
+  target: Chain,
+  branch: string,
+  common: number,
+  replayed: {
+    readonly all: readonly BranchFile[];
+    readonly regenerate: number | undefined;
+  },
+  externals: DatabaseSchema["externals"],
+) =>
+  Effect.gen(function* () {
+    const targetFiles = target.files.map((file) => ({
+      path: join(target.directory, file.name),
+      sql: file.sql,
+    }));
+    const ownFiles = replayed.all.map(({ file, sql }) => ({
+      path: join(branch, file.name),
+      sql,
+    }));
+    const { uses } = yield* collectDataUses(dialect, [...targetFiles, ...ownFiles], externals, {
+      from: targetFiles.length,
+      tolerant: true,
+    });
+    const held = ownFiles.flatMap(({ path }, index) => {
+      const own = uses.filter((use) => use.path === path);
+      return holdsDataStatements(own) ? [{ index, own, path }] : [];
+    });
+    const dropped = held.filter(({ index }) => index >= (replayed.regenerate ?? Infinity));
+    if (dropped.length) {
+      return yield* fail(
+        `regenerate would drop data statements: ${dropped
+          .flatMap(({ own }) => describeDataStatements(own))
+          .join(", ")}. Skip them first to drop them knowingly. Nothing was written.`,
+      );
+    }
+    // Checked after the decisions: a skipped statement no longer counts, a retargeted one counts
+    // with its new names.
+    if (!held.length) {
+      return;
+    }
+    const touched = yield* rangeTouchedTables(
+      dialect,
+      targetFiles,
+      target.files.filter((file) => file.id <= common).length,
+      externals,
+    );
+    const conflicts = held.flatMap(({ own, path }) => {
+      const conflict = dataConflict(dataTables(own), touched);
+      return conflict === undefined ? [] : [`${path}: ${conflict}`];
+    });
+    if (conflicts.length) {
+      return yield* fail(
+        [
+          `Migrations holding data statements are kept only when ${target.directory} touched none of their tables since the fork. Resolve by hand.`,
+          ...conflicts,
+          "Nothing was written.",
+        ].join("\n"),
+      );
+    }
   });
 
 /**
@@ -563,6 +639,16 @@ export const prepareRebaseDecisions = <Ast, Plan, E extends Error, R>(
             false,
           );
           let migration: MigrationDecisions | undefined;
+          if (replayed.failure === undefined && common !== target.lock.lastMigrationId) {
+            yield* checkDataStatements(
+              dialect,
+              target,
+              directory,
+              common,
+              replayed,
+              dialect.supportsExternals ? after.externals : undefined,
+            );
+          }
           if (replayed.failure === undefined && replayed.regenerate !== undefined) {
             const sides = yield* regeneration(dialect, replayed.tip!, after);
             const fresh = yield* prepareMigrationDecisions(
@@ -732,6 +818,16 @@ export const rebaseGenerated = <
             );
           }
           const { parts, rebased: files, regenerate, structures, tip } = replayed;
+          if (rewrites) {
+            yield* checkDataStatements(
+              dialect,
+              target,
+              directory,
+              common,
+              replayed,
+              dialect.supportsExternals ? after.externals : undefined,
+            );
+          }
 
           let generated: { down: string; up: string } | undefined;
           if (regenerate !== undefined) {

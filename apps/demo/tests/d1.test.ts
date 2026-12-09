@@ -126,6 +126,8 @@ test(
       const untracked = run(cwd, ["apply", legacy]);
       assert.equal(untracked.status, 1);
       assert.match(untracked.stderr, /Use adopt <database> <migration-number>/);
+      // The row copy of migration 2's rebuild is not authored data, so adopt needs no --confirm-data
+      // and goes on to compare schemas.
       assert.match(run(cwd, ["adopt", legacy, "2"]).stderr, /schema differs|differs/);
       ok(["adopt", legacy, "1"]);
       assert.deepEqual(await history("legacy"), [1]);

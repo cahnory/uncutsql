@@ -16,12 +16,14 @@ import { fileURLToPath } from "node:url";
 
 import { Effect, Result } from "effect";
 
+import { prepareMigrationDecisions } from "@uncutsql/core";
 import type { DatabaseMigration, DatabaseSchema, Dialect, MigrationDecision } from "@uncutsql/core";
 
+import { describeMigrated } from "../src/commands/generate.ts";
 import { migrationDecisionFile, readDecisions, writeDecisions } from "../src/decision-file.ts";
 import { generateMigration, prepareGeneratedDecisions, readBaseline } from "../src/generate.ts";
 import type { Conversation } from "../src/prompts/conversation.ts";
-import { chooseResolution } from "../src/prompts/generate.ts";
+import { chooseResolution, promptDecisions } from "../src/prompts/generate.ts";
 
 const namespace = (name: string) => ({ identity: { name }, name, options: {} });
 const emptyModel: DatabaseSchema = { namespaces: [namespace("app")], tables: [] };
@@ -173,7 +175,7 @@ test("the interactive prompt offers drop_if_empty first only when the dialect se
   assert.deepEqual(await answerRemoval(pendingDrop, true, supported.ui), {
     action: "drop_if_empty",
   });
-  assert.match(supported.transcript(), /Choose 1-3 /);
+  assert.match(supported.transcript(), /Choose 1-4 /);
   assert.match(supported.transcript(), /1\) Drop only if the table is empty/);
   assert.match(supported.transcript(), /2\) .*Drop and discard/);
 
@@ -181,12 +183,12 @@ test("the interactive prompt offers drop_if_empty first only when the dialect se
   assert.deepEqual(await answerRemoval(pendingDrop, false, unsupported.ui), {
     action: "drop",
   });
-  assert.match(unsupported.transcript(), /Choose 1-2 /);
+  assert.match(unsupported.transcript(), /Choose 1-3 /);
   assert.doesNotMatch(unsupported.transcript(), /Drop only if/);
   assert.match(unsupported.transcript(), /1\) .*Drop and discard/);
 });
 
-test("the interactive prompt offers an enum or value only drop and rename", async () => {
+test("the interactive prompt offers drop and rename for an enum, and migrate for a value", async () => {
   const type = {
     candidates: ["state"],
     enum: { name: "status", schema: "app" },
@@ -194,19 +196,24 @@ test("the interactive prompt offers an enum or value only drop and rename", asyn
     question: "Drop type app.status, or rename it to an added type?",
     resolution: { action: "pending" as const },
   };
-  for (const [item, label] of [
-    [type, /1\) .*Drop the type/],
-    [{ ...type, value: "a" }, /1\) .*Remove the value/],
+  for (const [item, label, choices] of [
+    [type, /1\) .*Drop the type/, 2],
+    [{ ...type, value: "a" }, /1\) .*Remove the value[^]*3\) Migrate/, 3],
   ] as const) {
     const { transcript, ui } = scriptedConversation(["2"]);
     assert.deepEqual(await answerRemoval(item, true, ui), {
       action: "rename",
       target: "state",
     });
-    assert.match(transcript(), /Choose 1-2 /);
+    assert.match(transcript(), new RegExp(`Choose 1-${choices} `));
     assert.match(transcript(), label);
-    assert.doesNotMatch(transcript(), /Drop only if|data/);
+    assert.doesNotMatch(transcript(), /Drop only if/);
   }
+  const migrate = scriptedConversation(["2"]);
+  assert.deepEqual(await answerRemoval({ ...type, candidates: [], value: "a" }, true, migrate.ui), {
+    action: "migrate",
+  });
+  assert.ok(migrate.transcript().includes(migratePromise));
 });
 
 const enumModel = (name: string, values: readonly string[]): DatabaseSchema => ({
@@ -219,7 +226,17 @@ test("an enum rename is reviewed through a decision file and generated with its 
   await withDirectory(async (directory) => {
     const dialect: Dialect<DatabaseSchema, DatabaseMigration, never> = {
       ...fixture(),
-      encodeMigration: (plan) => Effect.succeed(`-- ${JSON.stringify(plan.procedures)}`),
+      // Strict replay must understand the SQL: it carries the schema that it reaches.
+      combineSchemas: (parts) => parts.at(-1)!,
+      encodeMigration: (plan) =>
+        Effect.succeed(
+          `-- ${JSON.stringify(plan.procedures)}\n-- schema ${JSON.stringify((plan as { after?: unknown }).after)}\n`,
+        ),
+      lowerMigration: (logical, _before, after) => Effect.succeed({ ...logical, after }),
+      parse: (source) =>
+        Effect.sync(
+          () => JSON.parse(/^-- schema (.*)$/m.exec(source)?.[1] ?? source) as DatabaseSchema,
+        ),
     };
     const migrations = join(directory, "migrations");
     const path = join(directory, "decisions.json");
@@ -330,7 +347,10 @@ test("type-change answers survive decision files, generation and rebase", async 
       return match.slice(prefix.length);
     };
     const metadata = line("migrations/000002.up.sql");
-    assert.deepEqual(JSON.parse(metadata), document);
+    // `kind` lives in the decision file only.
+    const { kind, ...recorded } = document;
+    assert.equal(kind, "generate");
+    assert.deepEqual(JSON.parse(metadata), recorded);
 
     const interactive = run(
       ["generate", "schema.sql", "interactive", "--interactive"],
@@ -352,7 +372,584 @@ test("type-change answers survive decision files, generation and rebase", async 
     put("schema.sql", `${original}\n${extra}`);
     succeeds("generate", "schema.sql", "target");
     put("schema.sql", `${changed}\n${extra}`);
-    succeeds("rebase", "--onto", "target");
-    assert.equal(line("migrations/000003.up.sql"), metadata);
+    // ADR 0045 Decision 7.4: the generated rebuild holds data statements, one of them unresolved
+    // (the foreign key check), so the interim rule stops the rebase until classification lands.
+    const rebase = run(["rebase", "--onto", "target"]);
+    assert.equal(rebase.status, 1, rebase.stdout);
+    assert.match(rebase.stderr, /unresolved statements \(count as every table\)/);
+    assert.equal(line("migrations/000002.up.sql"), metadata);
   });
 });
+
+const migratePromise =
+  "You promise to carry this data. Finalize checks that a statement writes something read from it, not that nothing is lost.";
+
+for (const name of ["sqlite", "postgresql"]) {
+  test(`${name}: a migrate answer writes a draft that finalize accepts`, async () => {
+    await withDirectory(async (directory) => {
+      const put = (file: string, value: string) => writeFileSync(join(directory, file), value);
+      const read = (file: string) => readFileSync(join(directory, file), "utf8");
+      const source = new URL(`../../${name}/src/index.ts`, import.meta.url).href;
+      put("dialect.mjs", `export { dialect as default } from ${JSON.stringify(source)};`);
+      put(
+        "uncutsql.config.json",
+        JSON.stringify({ dialect: "./dialect.mjs", schema: "schema.sql" }),
+      );
+      const run = (args: string[], input?: string, status = 0) => {
+        const result = spawnSync(
+          process.execPath,
+          [fileURLToPath(new URL("../src/index.ts", import.meta.url)), ...args],
+          { cwd: directory, encoding: "utf8", input },
+        );
+        assert.equal(result.status, status, result.stderr);
+        return result;
+      };
+      const generate = ["generate", "schema.sql", "migrations"];
+      put(
+        "schema.sql",
+        "CREATE TABLE users (id bigint, full_name text, age bigint);\nCREATE TABLE orders (id bigint);",
+      );
+      run(generate);
+      const lock = read("migrations/uncutsql.lock.json");
+      put("schema.sql", "CREATE TABLE users (id bigint, age integer);");
+      run([...generate, "--write-decisions", "choices.json"]);
+      const document = JSON.parse(read("choices.json"));
+      const typeChanges = document.decisions.filter((item: MigrationDecision) => "kind" in item);
+      assert.ok(typeChanges.length);
+      for (const item of document.decisions) {
+        item.resolution = { action: "migrate" };
+      }
+      put("choices.json", JSON.stringify(document));
+
+      const drafted = run([...generate, "--decisions", "choices.json"]);
+      assert.match(drafted.stdout, /Drafted .*draft\.up\.sql and .*draft\.down\.sql\n/);
+      assert.match(drafted.stdout, /^table (public\.|main\.)?orders \(removed, migrate\)$/m);
+      assert.match(drafted.stdout, /^(public\.|main\.)?users\.full_name \(removed, migrate\)$/m);
+      assert.match(drafted.stdout, /^(public\.|main\.)?users\.age \(type change, migrate\)$/m);
+      assert.match(drafted.stdout, /uncutsql finalize/);
+      assert.equal(read("migrations/uncutsql.lock.json"), lock);
+      assert.equal(existsSync(join(directory, "migrations/000002.up.sql")), false);
+      const up = read("migrations/draft.up.sql");
+      assert.match(up, /"action":"migrate"/);
+      // Neither a guard nor a fallback: the draft is laid out around the fill (ADR 0047).
+      assert.match(up, /^-- Expand$[^]*RENAME COLUMN "?age"? TO "?__uncutsql_old_age"?;$/m);
+      assert.match(
+        up,
+        /^-- Fill: write the data step here\.\n-- table (main|public)\.orders still holds the old values\.\n-- (main|public)\.users\.full_name still holds the old values\.\n-- (main|public)\.users\.__uncutsql_old_age still holds the old values\.\n-- Contract$/m,
+      );
+      // Down mirrors up (ADR 0047 Decision 6): a pre-filled line, and the retype back to fill.
+      const down = read("migrations/draft.down.sql");
+      assert.match(down, /^-- uncutsql-decisions: \{"decisions":\[/);
+      assert.match(
+        down,
+        /^-- (main|public)\.users\.__uncutsql_old_age still holds the old values\.$/m,
+      );
+      put(
+        "migrations/draft.down.sql",
+        down.replace(/^-- Contract$/m, "UPDATE users SET age = __uncutsql_old_age;\n-- Contract"),
+      );
+      assert.doesNotMatch(up, /WHERE [^\n]*"age"|RAISE/);
+
+      // The carried check (ADR 0048 Decision 7) refuses the draft until it is filled.
+      const unfilled = run(["finalize", "migrations"], undefined, 1);
+      assert.match(
+        unfilled.stderr,
+        /draft\.up\.sql: statement \d+ drops table (public|main)\.orders \(answered migrate\), but no surviving column's content reads/,
+      );
+      const filled = up.replace(
+        /^-- Contract$/m,
+        `INSERT INTO users (id, age)
+SELECT o.id, CAST(u.full_name AS integer) + u.__uncutsql_old_age FROM orders AS o CROSS JOIN users AS u;
+-- Contract`,
+      );
+      put("migrations/draft.up.sql", filled);
+      // The fill joins two tables, which the row-loss check asks about (ADR 0048 Decision 7).
+      run(["finalize", "migrations", "--write-decisions"]);
+      const answers = read("migrations/draft.decisions.json");
+      assert.match(answers, /may copy a row of .* more than once/);
+      put(
+        "migrations/draft.decisions.json",
+        answers.replaceAll('{"action":"pending"}', '{"action":"accept"}'),
+      );
+      run(["finalize", "migrations"]);
+      // Finalize records the answer on up's decisions line.
+      const statements = (up: string) => up.split("\n").toSpliced(1, 1);
+      assert.deepEqual(statements(read("migrations/000002.up.sql")), statements(filled));
+    });
+  });
+
+  test(`${name}: finalize checks down, and knows the chain's generated columns`, async () => {
+    await withDirectory(async (directory) => {
+      const put = (file: string, value: string) => writeFileSync(join(directory, file), value);
+      const read = (file: string) => readFileSync(join(directory, file), "utf8");
+      const source = new URL(`../../${name}/src/index.ts`, import.meta.url).href;
+      put("dialect.mjs", `export { dialect as default } from ${JSON.stringify(source)};`);
+      put(
+        "uncutsql.config.json",
+        JSON.stringify({ dialect: "./dialect.mjs", schema: "schema.sql" }),
+      );
+      const run = (args: string[], status = 0) => {
+        const result = spawnSync(
+          process.execPath,
+          [fileURLToPath(new URL("../src/index.ts", import.meta.url)), ...args],
+          { cwd: directory, encoding: "utf8" },
+        );
+        assert.equal(result.status, status, result.stderr);
+        return result;
+      };
+      const generate = ["generate", "schema.sql", "migrations"];
+      const parent = "CREATE TABLE p (a text, g text GENERATED ALWAYS AS (a) STORED);";
+      put("schema.sql", parent);
+      run(generate);
+      put("schema.sql", "CREATE TABLE n (x text);");
+      run([...generate, "--write-decisions", "choices.json"]);
+      const document = JSON.parse(read("choices.json"));
+      for (const item of document.decisions) {
+        item.resolution = { action: "migrate" };
+      }
+      put("choices.json", JSON.stringify(document));
+      run([...generate, "--decisions", "choices.json"]);
+      // `g` is computed: reading `a` is enough to drop `p`.
+      put(
+        "migrations/draft.up.sql",
+        read("migrations/draft.up.sql").replace(
+          /^-- Contract$/m,
+          "INSERT INTO n (x) SELECT a FROM p;\n-- Contract",
+        ),
+      );
+      const down = `BEGIN;\nDROP TABLE n;\n${parent}\nCOMMIT;\n`;
+      put("migrations/draft.down.sql", down);
+      assert.match(
+        run(["finalize", "migrations"], 1).stderr,
+        /draft\.down\.sql: statement 2 drops table (public|main)\.n \(no answer\)/,
+      );
+      const table =
+        name === "sqlite" ? { catalog: "main", name: "n" } : { name: "n", schema: "public" };
+      const key = name === "sqlite" ? ["main", null, "n"] : [null, "public", "n"];
+      const id = JSON.stringify([JSON.stringify(key), null]);
+      const decisions = [{ id, resolution: { action: "drop" }, table }];
+      put(
+        "migrations/draft.down.sql",
+        `-- uncutsql-decisions: ${JSON.stringify({ decisions, version: 1 })}\n${down}`,
+      );
+      run(["finalize", "migrations"]);
+      assert.ok(existsSync(join(directory, "migrations/000002.up.sql")));
+    });
+  });
+
+  test(`${name}: the drop-column question names the generated columns reading it`, async () => {
+    await withDirectory(async (directory) => {
+      const put = (file: string, value: string) => writeFileSync(join(directory, file), value);
+      const read = (file: string): MigrationDecision[] =>
+        JSON.parse(readFileSync(join(directory, file), "utf8")).decisions;
+      const source = new URL(`../../${name}/src/index.ts`, import.meta.url).href;
+      put("dialect.mjs", `export { dialect as default } from ${JSON.stringify(source)};`);
+      put(
+        "uncutsql.config.json",
+        JSON.stringify({ dialect: "./dialect.mjs", schema: "schema.sql" }),
+      );
+      const generate = ["generate", "schema.sql", "migrations"];
+      const run = (args: string[], input?: string, status = 0) => {
+        const result = spawnSync(
+          process.execPath,
+          [fileURLToPath(new URL("../src/index.ts", import.meta.url)), ...generate, ...args],
+          { cwd: directory, encoding: "utf8", input },
+        );
+        assert.equal(result.status, status, result.stderr);
+        return result;
+      };
+      const table = (table: string, columns: string, expression: string) =>
+        `CREATE TABLE ${table} (${columns}, "full" text GENERATED ALWAYS AS (${expression}) STORED);`;
+      put("schema.sql", table("person", "first text, last text", "first || last"));
+      run([]);
+
+      const hint = ' Generated column "full" reads it.';
+      const key = name === "sqlite" ? '["main",null,"person"]' : '[null,"public","person"]';
+      const question = `Drop column "first" in ${key}?${hint}`;
+      put("schema.sql", table("person", "last text", "last"));
+      for (const flag of ["--write-decisions", "--merge-decisions"]) {
+        run([flag, "choices.json"]);
+        assert.deepEqual(
+          read("choices.json").map((item) => item.question),
+          [question],
+        );
+      }
+
+      // The question of a renamed table's column is only issued by merging.
+      put("schema.sql", table("human", "last text", "last"));
+      run(["--write-decisions", "renamed.json"]);
+      const document = JSON.parse(readFileSync(join(directory, "renamed.json"), "utf8"));
+      document.decisions[0].resolution = { action: "rename", target: "human" };
+      put("renamed.json", JSON.stringify(document));
+      run(["--merge-decisions", "renamed.json"]);
+      const nested = read("renamed.json")[1]!.question;
+      assert.ok(nested.startsWith('Drop column "first" in ') && nested.endsWith(hint), nested);
+
+      put("schema.sql", table("person", "last text", "last"));
+      // Cancelled: only the wording is under test.
+      const prompted = run(["--interactive"], "q\n", 1);
+      assert.ok(prompted.stderr.includes(question), prompted.stderr);
+    });
+  });
+
+  test(`${name}: the prompt states the migrate promise and skips the sibling question`, async () => {
+    const { dialect } = (await import(`../../${name}/src/index.ts`)) as {
+      dialect: Dialect<unknown, unknown, Error>;
+    };
+    const parse = async (sql: string) =>
+      Effect.runPromise(
+        dialect.toDatabaseSchema(await Effect.runPromise(dialect.parse(sql)), "after"),
+      );
+    // SQLite asks both questions of the column, PostgreSQL may ask only one.
+    const [from, to] =
+      name === "sqlite"
+        ? ["CREATE TABLE t (a INTEGER);", "CREATE TABLE t (a ANY) STRICT;"]
+        : ["CREATE TABLE t (a bigint);", "CREATE TABLE t (a integer);"];
+    const before = await parse(from!);
+    const after = await parse(to!);
+    const pending = await Effect.runPromise(
+      prepareMigrationDecisions(before, after, dialect.typeChange),
+    );
+    assert.ok(pending.decisions.length);
+    const first = scriptedConversation(["3"]);
+    const reviewed = await Effect.runPromise(
+      promptDecisions(pending, true, first.ui, dialect.typeChange),
+    );
+    assert.deepEqual(
+      reviewed.decisions.map((item) => item.resolution),
+      pending.decisions.map(() => ({ action: "migrate" })),
+    );
+    assert.ok(first.transcript().includes(migratePromise));
+    assert.equal(first.transcript().match(/Choose 1-3 /g)?.length, 1);
+    // Chosen on the second question, it replaces the answer to the first one.
+    if (pending.decisions.length === 2) {
+      const second = scriptedConversation(["1", "3"]);
+      const replaced = await Effect.runPromise(
+        promptDecisions(pending, true, second.ui, dialect.typeChange),
+      );
+      assert.deepEqual(
+        replaced.decisions.map((item) => item.resolution),
+        [{ action: "migrate" }, { action: "migrate" }],
+      );
+    }
+  });
+}
+
+test("postgresql drafts the type rebuild for a removed enum value answered migrate", async () => {
+  assert.equal(
+    describeMigrated({ change: "removed", enum: { name: "status", schema: "app" }, value: "b" }),
+    'enum app.status value "b" (removed, migrate)',
+  );
+  const dialect = await loadDialect("postgresql");
+  const parse = (sql: string) => Effect.runPromise(dialect.parse(sql));
+  await withDirectory(async (directory) => {
+    const before = await parse("CREATE TYPE status AS ENUM ('a', 'b');");
+    await Effect.runPromise(generateMigration(dialect, before, directory));
+    const after = await parse("CREATE TYPE status AS ENUM ('a');");
+    const pending = await Effect.runPromise(prepareGeneratedDecisions(dialect, after, directory));
+    assert.equal(pending.decisions.length, 1);
+    await Effect.runPromise(
+      generateMigration(dialect, after, directory, {
+        ...pending,
+        decisions: pending.decisions.map((item) => ({
+          ...item,
+          resolution: { action: "migrate" },
+        })),
+      }),
+    );
+    assert.match(
+      readFileSync(join(directory, "draft.up.sql"), "utf8"),
+      /RENAME TO __uncutsql_old_status;[^]*DROP TYPE public\.__uncutsql_old_status;/,
+    );
+  });
+});
+
+test("an experimental dialect refuses a migrate answer", async () => {
+  await withDirectory(async (directory) => {
+    const model = (columns: string[]): DatabaseSchema => ({
+      tables: [
+        {
+          columns: columns.map((name) => ({ constraints: [], dataType: "text", key: name, name })),
+          constraints: [],
+          identity: { name: "t" },
+          indexes: [],
+          name: "t",
+          options: {},
+        },
+      ],
+    });
+    const dialect: Dialect<DatabaseSchema, DatabaseMigration, never> = {
+      ...fixture(model(["a", "b"])),
+      encodeMigration: () => Effect.succeed("SELECT 1;\n"),
+      experimental: true,
+    };
+    const pending = await Effect.runPromise(
+      prepareGeneratedDecisions(dialect, model(["a"]), directory),
+    );
+    const reviewed = {
+      ...pending,
+      decisions: pending.decisions.map((item) => ({ ...item, resolution: { action: "migrate" } })),
+    };
+    await assert.rejects(
+      Effect.runPromise(generateMigration(dialect, model(["a"]), directory, reviewed)),
+      /data statements are not supported yet for fixture: answer the question another way/,
+    );
+    assert.deepEqual(readdirSync(directory), []);
+  });
+});
+
+type RealDialect = Dialect<unknown, unknown, Error>;
+
+const loadDialect = async (name: string) => {
+  const loaded = (await import(`../../${name}/src/index.ts`)) as { dialect: RealDialect };
+  return loaded.dialect;
+};
+
+test("an authored flow in up or down is a generator bug and nothing is written", async () => {
+  const dialect = await loadDialect("sqlite");
+  const ast = await Effect.runPromise(dialect.parse("CREATE TABLE t (a INTEGER);"));
+  // The first migration has no chain: up is document 0 and down is document 1.
+  for (const [document, file] of ["up", "down"].entries()) {
+    for (const draft of [false, true]) {
+      const authoring: RealDialect = {
+        ...dialect,
+        toDataFlow: (source, options) =>
+          dialect.toDataFlow!(source, options).pipe(
+            Effect.map((flows) => [
+              ...flows,
+              {
+                _tag: "DataFlow" as const,
+                assignments: [],
+                document,
+                mayAbort: false,
+                reads: [],
+                rows: { shape: { _tag: "Opaque" as const }, sources: [] },
+                sideWrites: [],
+                statement: 6,
+                write: "delete" as const,
+              },
+            ]),
+          ),
+      };
+      await withDirectory(async (directory) => {
+        await assert.rejects(
+          Effect.runPromise(
+            generateMigration(
+              authoring,
+              ast,
+              directory,
+              undefined,
+              undefined,
+              undefined,
+              draft,
+            ) as Effect.Effect<unknown, Error>,
+          ),
+          new RegExp(
+            `^GenerationError: Generator bug: the migration it produced holds authored data flows, nothing was written\\. Please report it\\.\\n  .*${draft ? "draft" : "000001"}\\.${file}\\.sql: statement 7$`,
+          ),
+        );
+        assert.deepEqual(readdirSync(directory), []);
+      });
+    }
+  }
+});
+
+type Answer = (question: MigrationDecision) => unknown;
+
+/** Renames what can be renamed, drops the rest, and answers type changes as `typed` says. */
+const answering =
+  (typed: Partial<Record<"type_change_failure" | "type_change_loss", unknown>> = {}): Answer =>
+  (question) => {
+    if ("kind" in question) {
+      return (
+        typed[question.kind] ?? {
+          action: question.kind === "type_change_loss" ? "guard" : "accept_failure",
+        }
+      );
+    }
+    const [target] = question.candidates;
+    return target === undefined ? { action: "drop" } : { action: "rename", target };
+  };
+
+/** Generates `from`, then `to`, answering every question; returns the second pair. */
+const generatePair = async (
+  name: string,
+  from: string,
+  to: string,
+  answer: Answer = answering(),
+) => {
+  const dialect = await loadDialect(name);
+  let pair = { down: "", up: "" };
+  await withDirectory(async (directory) => {
+    const generate = async (sql: string, decisions?: unknown) =>
+      Effect.runPromise(
+        Effect.result(
+          generateMigration(
+            dialect,
+            await Effect.runPromise(dialect.parse(sql)),
+            directory,
+            decisions,
+          ) as Effect.Effect<unknown, Error>,
+        ),
+      );
+    const first = await generate(from);
+    assert.ok(Result.isSuccess(first), Result.isFailure(first) ? first.failure.message : "");
+    let decisions: unknown;
+    // A rename can raise nested questions, so answer until none is left.
+    for (let round = 0; ; round += 1) {
+      const result = await generate(to, decisions);
+      if (Result.isSuccess(result)) {
+        break;
+      }
+      const { pending } = result.failure as Error & {
+        pending?: { decisions: MigrationDecision[] };
+      };
+      assert.ok(pending && round < 3, result.failure.message);
+      decisions = {
+        ...pending,
+        decisions: pending.decisions.map((item) => ({ ...item, resolution: answer(item) })),
+      };
+    }
+    pair = {
+      down: readFileSync(join(directory, "000002.down.sql"), "utf8"),
+      up: readFileSync(join(directory, "000002.up.sql"), "utf8"),
+    };
+  });
+  return pair;
+};
+
+test("a generated column rename passes classification in both files", async () => {
+  const from = "CREATE TABLE t (id bigint, a text);";
+  const to = "CREATE TABLE t (id bigint, b text);";
+  const sqlite = await generatePair("sqlite", from, to);
+  assert.match(sqlite.up, /INSERT[^;]*"b"[^;]*SELECT[^;]*"a"/);
+  assert.match(sqlite.down, /INSERT[^;]*"a"[^;]*SELECT[^;]*"b"/);
+  const postgresql = await generatePair("postgresql", from, to);
+  assert.match(postgresql.up, /RENAME COLUMN "?a"? TO "?b"?/);
+  assert.match(postgresql.down, /RENAME COLUMN "?b"? TO "?a"?/);
+});
+
+const shared: readonly (readonly [string, string, string])[] = [
+  [
+    "table and column rename",
+    "CREATE TABLE t (id bigint, a text);",
+    "CREATE TABLE u (id bigint, b text);",
+  ],
+  [
+    "column rename with a type change",
+    "CREATE TABLE t (id bigint, a integer);",
+    "CREATE TABLE t (id bigint, b bigint);",
+  ],
+  [
+    "table rename with a type change",
+    "CREATE TABLE t (id bigint, a integer);",
+    "CREATE TABLE u (id bigint, a bigint);",
+  ],
+  ["dropped column", "CREATE TABLE t (id bigint, a text);", "CREATE TABLE t (id bigint);"],
+  [
+    "dropped table",
+    "CREATE TABLE t (id bigint); CREATE TABLE u (id bigint);",
+    "CREATE TABLE t (id bigint);",
+  ],
+  [
+    "added columns",
+    "CREATE TABLE t (id bigint);",
+    "CREATE TABLE t (id bigint, a text, b integer NOT NULL DEFAULT 1, c text DEFAULT 'x');",
+  ],
+  [
+    "narrowed type",
+    "CREATE TABLE t (id bigint, a bigint);",
+    "CREATE TABLE t (id bigint, a integer);",
+  ],
+  [
+    "primary key change",
+    "CREATE TABLE t (id integer PRIMARY KEY, a text);",
+    "CREATE TABLE t (key integer PRIMARY KEY, a text NOT NULL);",
+  ],
+  [
+    "generated column",
+    "CREATE TABLE t (a integer, g integer GENERATED ALWAYS AS (a + 1) STORED);",
+    "CREATE TABLE t (a integer NOT NULL, g integer GENERATED ALWAYS AS (a + 2) STORED);",
+  ],
+  [
+    "default and nullability",
+    "CREATE TABLE t (a integer DEFAULT 1, b text);",
+    "CREATE TABLE t (a integer NOT NULL DEFAULT 2, b text DEFAULT 'y' NOT NULL);",
+  ],
+  [
+    "composite key and self reference",
+    "CREATE TABLE t (a integer, b integer, parent integer, PRIMARY KEY (a, b));",
+    "CREATE TABLE t (a integer, b integer, parent integer UNIQUE, PRIMARY KEY (b, a));",
+  ],
+  [
+    "foreign keys",
+    "CREATE TABLE p (id integer PRIMARY KEY); CREATE TABLE c (p integer REFERENCES p);",
+    "CREATE TABLE p (id integer PRIMARY KEY, a text); CREATE TABLE c (p integer NOT NULL REFERENCES p ON DELETE CASCADE);",
+  ],
+];
+
+const matrix: Record<string, readonly (readonly [string, string, string, Answer?])[]> = {
+  postgresql: [
+    ...shared,
+    [
+      "type change with a fallback",
+      "CREATE TABLE t (a bigint);",
+      "CREATE TABLE t (a integer);",
+      answering({
+        type_change_failure: { fallback: { literal: 0 } },
+        type_change_loss: { action: "accept_loss" },
+      }),
+    ],
+    [
+      "text to enum",
+      "CREATE TYPE e AS ENUM ('a'); CREATE TABLE t (v text);",
+      "CREATE TYPE e AS ENUM ('a'); CREATE TABLE t (v e);",
+    ],
+    [
+      "identity column",
+      "CREATE TABLE t (id integer NOT NULL, a text);",
+      "CREATE TABLE t (id integer NOT NULL GENERATED ALWAYS AS IDENTITY, a text);",
+    ],
+    [
+      "enum label change",
+      "CREATE TYPE e AS ENUM ('a', 'b'); CREATE TABLE t (v e);",
+      "CREATE TYPE e AS ENUM ('a', 'c'); CREATE TABLE t (v e);",
+    ],
+  ],
+  sqlite: [
+    ...shared,
+    [
+      "type change with a guard",
+      "CREATE TABLE t (a INTEGER);",
+      "CREATE TABLE t (a ANY) STRICT;",
+      answering(),
+    ],
+    [
+      "type change with a fallback",
+      "CREATE TABLE t (a TEXT);",
+      "CREATE TABLE t (a INTEGER) STRICT;",
+      answering({
+        type_change_failure: { fallback: { literal: 0 } },
+        type_change_loss: { action: "accept_loss" },
+      }),
+    ],
+    [
+      "AUTOINCREMENT rebuild with a view",
+      "CREATE TABLE t (id INTEGER PRIMARY KEY AUTOINCREMENT, a TEXT); CREATE VIEW v AS SELECT id FROM t;",
+      "CREATE TABLE t (id INTEGER PRIMARY KEY AUTOINCREMENT, a TEXT NOT NULL); CREATE VIEW v AS SELECT id FROM t;",
+    ],
+    [
+      "WITHOUT ROWID",
+      "CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT);",
+      "CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT) WITHOUT ROWID;",
+    ],
+  ],
+};
+
+for (const [name, cases] of Object.entries(matrix)) {
+  for (const [label, from, to, answer] of cases) {
+    test(`${name}: generated pairs classify as plumbing (${label})`, async () => {
+      await generatePair(name, from, to, answer);
+    });
+  }
+}

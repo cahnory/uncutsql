@@ -8,6 +8,9 @@
       "type": "string",
       "pattern": "\\S"
     },
+    "kind": {
+      "const": "generate"
+    },
     "version": {
       "const": 1
     },
@@ -27,7 +30,7 @@
       }
     }
   },
-  "required": ["version", "before", "after", "decisions"],
+  "required": ["kind", "version", "before", "after", "decisions"],
   "additionalProperties": false,
   "definitions": {
     "value": {
@@ -250,13 +253,30 @@
       "then": {
         "properties": {
           "table": false,
-          "column": false,
-          "candidates": {
-            "type": "array",
-            "minItems": 1
-          },
-          "resolution": {
-            "$ref": "#/definitions/enumResolution"
+          "column": false
+        },
+        "if": {
+          "required": ["value"],
+          "properties": {
+            "value": {}
+          }
+        },
+        "then": {
+          "properties": {
+            "resolution": {
+              "$ref": "#/definitions/enumValueResolution"
+            }
+          }
+        },
+        "else": {
+          "properties": {
+            "candidates": {
+              "type": "array",
+              "minItems": 1
+            },
+            "resolution": {
+              "$ref": "#/definitions/enumResolution"
+            }
           }
         }
       },
@@ -326,7 +346,7 @@
     "typeChangeLossResolution": {
       "type": "object",
       "properties": {
-        "action": { "enum": ["pending", "accept_loss", "guard"] }
+        "action": { "enum": ["pending", "accept_loss", "guard", "migrate"] }
       },
       "required": ["action"],
       "additionalProperties": false
@@ -334,7 +354,7 @@
     "typeChangeFailureResolution": {
       "type": "object",
       "properties": {
-        "action": { "enum": ["pending", "accept_failure"] }
+        "action": { "enum": ["pending", "accept_failure", "migrate"] }
       },
       "required": ["action"],
       "additionalProperties": false
@@ -356,12 +376,12 @@
     },
     "renameOrDropResolution": {
       "type": "object",
-      "description": "Choose drop_if_empty, drop or rename. Pending requires an explicit decision before migration generation. Rename targets must be listed in candidates.",
+      "description": "Choose drop_if_empty, drop, migrate or rename. Pending requires an explicit decision before migration generation. Rename targets must be listed in candidates.",
       "properties": {
         "action": {
           "type": "string",
-          "enum": ["pending", "drop_if_empty", "drop", "rename"],
-          "description": "drop_if_empty requires an empty table or all-NULL column at apply time. drop allows data loss. rename preserves data in the selected target."
+          "enum": ["pending", "drop_if_empty", "drop", "migrate", "rename"],
+          "description": "drop_if_empty requires an empty table or all-NULL column at apply time. drop allows data loss. migrate writes a draft in which you carry the data. rename preserves data in the selected target."
         },
         "target": {
           "type": "string",
@@ -394,8 +414,8 @@
       "properties": {
         "action": {
           "type": "string",
-          "enum": ["pending", "drop_if_empty", "drop"],
-          "description": "drop_if_empty requires an empty table or an all-NULL column at apply time. drop allows data loss."
+          "enum": ["pending", "drop_if_empty", "drop", "migrate"],
+          "description": "drop_if_empty requires an empty table or an all-NULL column at apply time. drop allows data loss. migrate writes a draft in which you carry the data."
         }
       },
       "required": ["action"],
@@ -460,6 +480,41 @@
       },
       "required": ["identity", "name", "values"],
       "additionalProperties": false
+    },
+    "enumValueResolution": {
+      "type": "object",
+      "description": "Choose drop, migrate or rename. Pending requires an explicit decision before migration generation. Rename targets must be listed in candidates.",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": ["pending", "drop", "migrate", "rename"],
+          "description": "drop removes the value; dialects may refuse it. migrate writes a draft in which you carry the data. rename keeps it under the selected target."
+        },
+        "target": {
+          "type": "string",
+          "description": "An added value from candidates. Required only for rename."
+        }
+      },
+      "required": ["action"],
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "action": {
+            "const": "rename"
+          }
+        }
+      },
+      "then": {
+        "required": ["target"],
+        "properties": {
+          "target": {}
+        }
+      },
+      "else": {
+        "properties": {
+          "target": false
+        }
+      }
     },
     "enumResolution": {
       "type": "object",

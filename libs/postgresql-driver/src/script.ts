@@ -138,6 +138,8 @@ const split = (source: string): readonly Statement[] => {
 const guardTable = "__uncutsql_drop_guard";
 const historyTable = "__uncutsql_migrations";
 const reservedPrefix = "__uncutsql_";
+/** The temporary names of a migration's old objects (ADR 0047 Decision 3). */
+const temporaryPrefix = "__uncutsql_old_";
 
 const wordAt = (tokens: readonly Token[], index: number): string | undefined => {
   const token = tokens[index];
@@ -187,6 +189,50 @@ const commentKinds: ReadonlySet<string> = new Set([
   "view",
 ]);
 
+const isSymbol = (token: Token | undefined, value: string) =>
+  token?.kind === "symbol" && token.value === value;
+
+/**
+ * Whether a `TRUNCATE` is the form the parser reads: `TRUNCATE [TABLE] name [, …]`. `ONLY`, `*` and
+ * the trailing `RESTART IDENTITY`, `CONTINUE IDENTITY`, `CASCADE` and `RESTRICT` are not (DMG-03-3).
+ */
+const plainTruncate = (tokens: readonly Token[]): boolean => {
+  let index = wordAt(tokens, 1) === "table" ? 2 : 1;
+  let expectName = true;
+  for (; index < tokens.length; index += 1) {
+    const token = tokens[index];
+    if (expectName) {
+      if (!isIdentifier(token) || wordAt(tokens, index) === "only") {
+        return false;
+      }
+      expectName = false;
+    } else if (isSymbol(token, ".") || isSymbol(token, ",")) {
+      expectName = true;
+    } else {
+      return false;
+    }
+  }
+  return !expectName;
+};
+
+/**
+ * Whether a `SELECT` is the identity position copy (ADR 0047 Decision 6 (j)), the only one the
+ * parser reads: `SELECT setval('…', last_value, is_called) FROM [schema.]name`.
+ */
+const positionCopy = (tokens: readonly Token[]): boolean =>
+  wordAt(tokens, 1) === "setval" &&
+  isSymbol(tokens[2], "(") &&
+  tokens[3]?.kind === "string" &&
+  isSymbol(tokens[4], ",") &&
+  wordAt(tokens, 5) === "last_value" &&
+  isSymbol(tokens[6], ",") &&
+  wordAt(tokens, 7) === "is_called" &&
+  isSymbol(tokens[8], ")") &&
+  wordAt(tokens, 9) === "from" &&
+  isIdentifier(tokens[10]) &&
+  (tokens.length === 11 ||
+    (tokens.length === 13 && isSymbol(tokens[11], ".") && isIdentifier(tokens[12])));
+
 /** Whether the leading key words are allowed (Decision 3, step 3). */
 const allowed = (tokens: readonly Token[]): boolean => {
   const [first, second, third, fourth] = [0, 1, 2, 3].map((index) => wordAt(tokens, index));
@@ -230,6 +276,18 @@ const allowed = (tokens: readonly Token[]): boolean => {
       );
     case "lock":
       return second === "table";
+    // ADR 0046 Decision 2.1: the data statements the parser reads, never with RETURNING (a
+    // reserved word, so a name never spells it).
+    case "insert":
+      return second === "into" && !tokens.some((_, index) => wordAt(tokens, index) === "returning");
+    case "update":
+      return !tokens.some((_, index) => wordAt(tokens, index) === "returning");
+    case "delete":
+      return second === "from" && !tokens.some((_, index) => wordAt(tokens, index) === "returning");
+    case "truncate":
+      return plainTruncate(tokens);
+    case "select":
+      return positionCopy(tokens);
     case "comment":
       // ADR 0029 Decision 3: the target kinds of its Decision 1, never a shared object.
       return (
@@ -426,7 +484,7 @@ const checkNames = (statement: Statement, guard?: number): void => {
         `statement ${statement.number} cannot access the applied-history table ${historyTable}: ${excerpt(statement.sql)}`,
       );
     }
-    if (name.startsWith(reservedPrefix) && index !== guard) {
+    if (name.startsWith(reservedPrefix) && !name.startsWith(temporaryPrefix) && index !== guard) {
       throw new ScriptError(
         `statement ${statement.number} uses the reserved identifier ${JSON.stringify(token.value)}: ${excerpt(statement.sql)}`,
       );

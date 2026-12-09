@@ -1,5 +1,7 @@
+import type { TableIdentity } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
+import type { CreateTrigger } from "./codecs/create-trigger.ts";
 import type { CreateView } from "./codecs/create-view.ts";
 // Name resolution of data statements (ADR 0036 Decision 3): every relation and column they name
 // must resolve in the structure at the statement. Rows, values and types are not checked. The
@@ -43,10 +45,50 @@ interface ResolutionFailure {
   readonly relation?: { readonly name: string; readonly schema?: string };
 }
 
+/** What a data statement reads and writes, from the relations the resolver found. */
+export interface Access {
+  /** A read the resolver cannot enumerate, such as a table-valued function. */
+  readonly opaque: boolean;
+  readonly readColumns: readonly { readonly column: string; readonly table: TableIdentity }[];
+  readonly readTables: readonly TableIdentity[];
+  /** The written table; absent for SELECT. */
+  readonly write?: {
+    /** The columns assigned or inserted, folded. */
+    readonly columns: readonly string[];
+    readonly overwrites: "every column" | readonly string[];
+    readonly target: TableIdentity;
+    /** The target is a view, whose triggers write elsewhere. */
+    readonly view: boolean;
+  };
+}
+
 export interface Resolution {
+  readonly access: Access;
   readonly failures: readonly ResolutionFailure[];
+  /** The columns read inside one of the `tracked` expressions. */
+  readonly readsOf: (expression: unknown) => Access["readColumns"];
   /** Every declared or missing relation that the statement names, view bodies included. */
   readonly relations: readonly { readonly name: string; readonly schema?: string }[];
+}
+
+/** A column whose readers a column rename looks for. Names are folded. */
+export interface WatchedColumn {
+  readonly column: string;
+  readonly table: { readonly name: string; readonly schema: string };
+}
+
+/** A view or trigger of the schema `schema`. */
+export type SchemaBody =
+  | { readonly schema: string; readonly view: CreateView }
+  | { readonly schema: string; readonly trigger: CreateTrigger };
+
+export interface ColumnTrace {
+  /** The column references that read the watched column. */
+  readonly bound: ReadonlySet<unknown>;
+  readonly failures: readonly ResolutionFailure[];
+  /** Why SQLite alone can tell what a reference with the column's name reads. */
+  readonly problem: string | undefined;
+  readonly relations: Resolution["relations"];
 }
 
 /** The folded names of a relation's columns in order; `undefined` when they are not known. */
@@ -54,8 +96,14 @@ type Columns = readonly string[] | undefined;
 
 interface Source {
   readonly columns: Columns;
+  /** The columns that NATURAL or USING merges into those of an earlier source. */
+  readonly merged?: ReadonlySet<string>;
   /** The name that qualifies its columns: the alias, otherwise the table's. */
   readonly name?: string;
+  /** `excluded`, the row proposed for insertion: not a read of the table. */
+  readonly proposed?: true;
+  /** `new` and `old` of a trigger, which only their name reaches. */
+  readonly qualifiedOnly?: true;
   readonly rowid: boolean;
   /** Absent for an aliased source, which only its alias qualifies. */
   readonly schema?: string;
@@ -79,7 +127,7 @@ interface Environment {
   readonly views: ReadonlySet<CreateView>;
 }
 
-const rowidNames: ReadonlySet<string> = new Set(["rowid", "_rowid_", "oid"]);
+export const rowidNames: ReadonlySet<string> = new Set(["rowid", "_rowid_", "oid"]);
 
 const written = (schema: string | undefined, name: string) =>
   schema === undefined ? name : `${schema}.${name}`;
@@ -88,6 +136,31 @@ const has = (source: Source, column: string) =>
   source.columns === undefined ||
   source.columns.includes(column) ||
   (source.rowid && rowidNames.has(column));
+
+/** A column reference that is a whole ORDER BY term, COLLATE aside. */
+const bareColumn = (term: unknown): { readonly parts: readonly string[] } | undefined => {
+  let expression = (term as { readonly expression: unknown }).expression;
+  while (isRecord(expression) && expression["_tag"] === "CollateExpression") {
+    expression = expression["operand"];
+  }
+  return isRecord(expression) &&
+    expression["_tag"] === "ColumnReference" &&
+    (expression["parts"] as readonly string[]).length === 1
+    ? (expression as unknown as { readonly parts: readonly string[] })
+    : undefined;
+};
+
+const columnReferences = (value: unknown): readonly { readonly parts: readonly string[] }[] => {
+  if (Array.isArray(value)) {
+    return value.flatMap(columnReferences);
+  }
+  if (!isRecord(value)) {
+    return [];
+  }
+  return value["_tag"] === "ColumnReference"
+    ? [value as unknown as { readonly parts: readonly string[] }]
+    : Object.values(value).flatMap(columnReferences);
+};
 
 const concat = (lists: readonly Columns[]): Columns =>
   lists.some((list) => list === undefined) ? undefined : lists.flatMap((list) => list!);
@@ -115,9 +188,45 @@ const columnName = (column: Extract<ResultColumn, { _tag: "ExpressionColumn" }>)
   return "";
 };
 
-const resolver = (catalog: Catalog) => {
+const resolver = (
+  catalog: Catalog,
+  tracked: ReadonlySet<unknown> = new Set(),
+  watch?: WatchedColumn,
+) => {
+  const bound = new Set<unknown>();
+  /** The ORDER BY references that `observe` does not judge from the sources. */
+  const ordering = new Set<unknown>();
+  let problem: string | undefined;
   const failures: ResolutionFailure[] = [];
   const relations: { name: string; schema?: string }[] = [];
+  const readTables = new Map<string, TableIdentity>();
+  const readColumns = new Map<string, { column: string; table: TableIdentity }>();
+  const trackedReads = new Map<unknown, typeof readColumns>();
+  /** The reads of the tracked expressions being walked. */
+  const collecting: (typeof readColumns)[] = [];
+  let opaque = false;
+  let write: Access["write"];
+
+  const identityOf = (table: {
+    readonly name: string;
+    readonly schema?: string;
+  }): TableIdentity => ({
+    catalog: table.schema ?? "main",
+    name: table.name,
+  });
+  const readTable = (table: { readonly name: string; readonly schema?: string }) => {
+    const identity = identityOf(table);
+    readTables.set(`${identity.catalog}.${identity.name}`, identity);
+  };
+  const readColumn = (source: Source, column: string) => {
+    if (source.table === undefined || source.proposed) {
+      return;
+    }
+    const table = identityOf(source.table);
+    for (const reads of [readColumns, ...collecting]) {
+      reads.set(`${table.catalog}.${table.name}.${column}`, { column, table });
+    }
+  };
 
   const fail = (failure: ResolutionFailure) => {
     if (!failures.some((item) => item.message === failure.message)) {
@@ -133,7 +242,70 @@ const resolver = (catalog: Catalog) => {
       message: `${env.verb}: column ${parts.join(".")} is not declared`,
     });
 
-  const column = (parts: readonly string[], scope: Scope | undefined, env: Environment) => {
+  /** Judges what the reference `node` reads among the sources `hit` that have its column. */
+  const observe = (node: unknown, hit: readonly Source[], name: string, qualified: boolean) => {
+    if (watch === undefined || name !== watch.column || ordering.has(node)) {
+      return;
+    }
+    if (!qualified && hit.some((source) => source.merged?.has(name))) {
+      problem ??= `reads ${name}, which a NATURAL or USING join merges`;
+    }
+    const known = hit.filter(
+      (source) => source.columns !== undefined && (qualified || !source.merged?.has(name)),
+    );
+    if (hit.length && !hit.some((source) => source.columns !== undefined)) {
+      problem ??= `reads ${name} from a source whose columns are not known`;
+    } else if (known.length > 1) {
+      problem ??= `would read the ambiguous column name ${name}`;
+    } else if (
+      known[0]?.table?.name === watch.table.name &&
+      known[0].table.schema === watch.table.schema
+    ) {
+      bound.add(node);
+    }
+  };
+
+  /** The ORDER BY of a compound query names a result column of the first query that has it. */
+  const compoundOrder = (orderBy: unknown, cores: readonly QueryCore[]) => {
+    if (watch === undefined || !Array.isArray(orderBy)) {
+      return;
+    }
+    const matches = (name: string) => foldIdentifier(name) === watch.column;
+    for (const term of orderBy) {
+      const references = columnReferences(term).filter((item) => matches(item.parts.at(-1)!));
+      for (const item of columnReferences(term)) {
+        ordering.add(item);
+      }
+      if (!references.length) {
+        continue;
+      }
+      const node = bareColumn(term);
+      const found = cores
+        .flatMap((item) => (item._tag === "SelectQuery" ? item.columns : []))
+        .flatMap((item): { readonly read: { readonly parts: readonly string[] } | undefined }[] => {
+          if (item._tag !== "ExpressionColumn") {
+            return [];
+          }
+          if (item.alias !== undefined) {
+            return matches(item.alias) ? [{ read: undefined }] : [];
+          }
+          const [read] = columnReferences(item.expression);
+          return read && matches(read.parts.at(-1)!) ? [{ read }] : [];
+        })[0];
+      if (node === undefined || found === undefined) {
+        problem ??= `orders a compound query by ${watch.column}`;
+      } else if (found.read !== undefined && bound.has(found.read)) {
+        bound.add(node);
+      }
+    }
+  };
+
+  const column = (
+    parts: readonly string[],
+    scope: Scope | undefined,
+    env: Environment,
+    node?: unknown,
+  ) => {
     const folded = parts.map(foldIdentifier);
     const name = folded.at(-1)!;
     const table = folded.at(-2);
@@ -142,7 +314,12 @@ const resolver = (catalog: Catalog) => {
     for (let current = scope; current !== undefined; current = current.parent) {
       if (table === undefined) {
         nearest = nearest.length ? nearest : current.sources;
-        if (current.sources.some((source) => has(source, name)) || current.aliases.has(name)) {
+        const hit = current.sources.filter((source) => !source.qualifiedOnly && has(source, name));
+        if (hit.length || current.aliases.has(name)) {
+          observe(node, hit, name, false);
+          for (const source of hit) {
+            readColumn(source, name);
+          }
           return;
         }
         continue;
@@ -153,6 +330,11 @@ const resolver = (catalog: Catalog) => {
       if (named.length) {
         if (!named.some((source) => has(source, name))) {
           noColumn(env, parts, named.length === 1 ? named[0] : undefined);
+        }
+        const hit = named.filter((item) => has(item, name));
+        observe(node, hit, name, true);
+        for (const source of hit) {
+          readColumn(source, name);
         }
         return;
       }
@@ -174,7 +356,8 @@ const resolver = (catalog: Catalog) => {
     name: string,
     schema: string | undefined,
     env: Environment,
-  ): { readonly schema?: string; readonly source: Source } | undefined => {
+    reads = true,
+  ): { readonly schema?: string; readonly source: Source; readonly view: boolean } | undefined => {
     const folded = foldIdentifier(name);
     const scope = schema === undefined ? env.home : foldIdentifier(schema);
     const requested = { name: folded, ...(scope === undefined ? {} : { schema: scope }) };
@@ -189,6 +372,9 @@ const resolver = (catalog: Catalog) => {
       return undefined;
     }
     const own = found.schema === undefined ? {} : { schema: found.schema };
+    if (reads) {
+      readTable({ name: folded, ...own });
+    }
     return {
       ...own,
       source:
@@ -207,6 +393,7 @@ const resolver = (catalog: Catalog) => {
               table: { name: folded, ...own },
               ...own,
             },
+      view: found.kind === "view",
     };
   };
 
@@ -226,6 +413,14 @@ const resolver = (catalog: Catalog) => {
 
   /** Walks expressions, resolving their columns, subqueries and `IN table` targets. */
   const walk = (value: unknown, scope: Scope | undefined, env: Environment): void => {
+    if (value !== undefined && tracked.has(value) && !trackedReads.has(value)) {
+      const reads: typeof readColumns = new Map();
+      trackedReads.set(value, reads);
+      collecting.push(reads);
+      walk(value, scope, env);
+      collecting.pop();
+      return;
+    }
     if (Array.isArray(value)) {
       for (const item of value) {
         walk(item, scope, env);
@@ -237,7 +432,7 @@ const resolver = (catalog: Catalog) => {
     }
     switch (value["_tag"]) {
       case "ColumnReference": {
-        column(value["parts"] as readonly string[], scope, env);
+        column(value["parts"] as readonly string[], scope, env, value);
         return;
       }
       case "CompoundQuery":
@@ -281,8 +476,8 @@ const resolver = (catalog: Catalog) => {
       return clause.flatMap((item) => tableSource(item, outer, env, deferred));
     }
     const sources = [...tableSource(clause.head, outer, env, deferred)];
-    for (const { constraint, right } of clause.joins) {
-      const joined = tableSource(right, outer, env, deferred);
+    for (const { constraint, operator, right } of clause.joins) {
+      let joined = tableSource(right, outer, env, deferred);
       if (constraint?._tag === "On") {
         deferred.push(constraint.expression);
       } else if (constraint?._tag === "Using") {
@@ -291,7 +486,24 @@ const resolver = (catalog: Catalog) => {
           if (![sources, joined].every((side) => side.some((source) => has(source, folded)))) {
             noColumn(env, [name]);
           }
+          for (const source of [...sources, ...joined]) {
+            if (has(source, folded)) {
+              readColumn(source, folded);
+            }
+          }
         }
+      }
+      const merged = new Set(
+        constraint?._tag === "Using"
+          ? constraint.columns.map(foldIdentifier)
+          : "modifiers" in operator && operator.modifiers.includes("NATURAL")
+            ? joined
+                .flatMap((source) => source.columns ?? [])
+                .filter((name) => sources.some((source) => source.columns?.includes(name)))
+            : [],
+      );
+      if (merged.size) {
+        joined = joined.map((source) => ({ ...source, merged }));
       }
       sources.push(...joined);
     }
@@ -319,6 +531,8 @@ const resolver = (catalog: Catalog) => {
     const folded = foldIdentifier(name);
     if (item.arguments !== undefined) {
       deferred.push(item.arguments);
+      // Its rows are not those of a declared relation: it may read any table.
+      opaque = true;
       // Other table-valued functions are not relations of the structure: their columns are
       // not known.
       const columns =
@@ -385,6 +599,11 @@ const resolver = (catalog: Catalog) => {
     const unaliased: Scope = { aliases: new Set(), parent: outer, sources };
     const columns = value.columns.map((item): Columns => {
       if (item._tag === "StarColumn") {
+        for (const source of sources) {
+          for (const name of source.columns ?? []) {
+            readColumn(source, name);
+          }
+        }
         return concat(sources.map((source) => source.columns));
       }
       if (item._tag === "TableStarColumn") {
@@ -397,6 +616,11 @@ const resolver = (catalog: Catalog) => {
             relation: { name: table },
           });
           return undefined;
+        }
+        for (const source of found) {
+          for (const name of source.columns ?? []) {
+            readColumn(source, name);
+          }
         }
         return concat(found.map((source) => source.columns));
       }
@@ -435,12 +659,20 @@ const resolver = (catalog: Catalog) => {
     walk(limit, outer, inner);
     if (value._tag !== "CompoundQuery") {
       const result = core(value, outer, inner);
-      walk("orderBy" in value ? value.orderBy : undefined, result.scope, inner);
+      const orderBy = "orderBy" in value ? value.orderBy : undefined;
+      for (const term of orderBy ?? []) {
+        const node = bareColumn(term);
+        if (node && result.scope.aliases.has(foldIdentifier(node.parts[0]!))) {
+          ordering.add(node);
+        }
+      }
+      walk(orderBy, result.scope, inner);
       return result.columns;
     }
     const head = core(value.head, outer, inner);
     const rest = value.rest.map((item) => core(item.query, outer, inner));
     const all = [head, ...rest];
+    compoundOrder(value.orderBy, [value.head, ...value.rest.map((item) => item.query)]);
     // ORDER BY of a compound query names a column of any of its queries.
     walk(
       value.orderBy,
@@ -458,43 +690,242 @@ const resolver = (catalog: Catalog) => {
     const verb =
       value._tag === "Select"
         ? "SELECT"
-        : `${value._tag === "Insert" ? "INSERT INTO" : "UPDATE"} ${written(value.schema, value.name)}`;
+        : `${{ Delete: "DELETE FROM", Insert: "INSERT INTO", Update: "UPDATE" }[value._tag]} ${written(value.schema, value.name)}`;
     const env: Environment = { ctes: new Map(), home: undefined, verb, views: new Set() };
     if (value._tag === "Select") {
       query(value.query, undefined, env);
       return;
     }
-    const target = named(value.name, value.schema, env)?.source;
-    const columns =
-      value._tag === "Insert"
-        ? (value.columns ?? [])
-        : value.assignments.map((item) => item.column);
-    for (const name of columns) {
-      if (target !== undefined && !has(target, foldIdentifier(name))) {
-        noColumn(env, [name]);
+    const resolved = named(value.name, value.schema, env, false);
+    const target = resolved?.source;
+    const schemaName =
+      resolved?.schema ?? (value.schema === undefined ? undefined : foldIdentifier(value.schema));
+    const identity = identityOf({
+      name: foldIdentifier(value.name),
+      ...(schemaName === undefined ? {} : { schema: schemaName }),
+    });
+    const own = target ?? { columns: undefined, name: foldIdentifier(value.name), rowid: false };
+    const scopeOf = (sources: readonly Source[]): Scope => ({
+      aliases: new Set(),
+      parent: undefined,
+      sources,
+    });
+    /** Reports the columns that the target table does not have. */
+    const check = (names: readonly string[]) => {
+      for (const name of names) {
+        if (target !== undefined && !has(target, foldIdentifier(name))) {
+          noColumn(env, [name]);
+        }
       }
-    }
-    if (value._tag === "Insert") {
-      query(value.query, undefined, env);
+    };
+    const assigned = (columns: readonly string[]) => columns.map(foldIdentifier);
+    const all = target?.columns ?? [];
+    const setWrite = (
+      columns: readonly string[],
+      overwrites: "every column" | readonly string[],
+    ) => {
+      write = { columns, overwrites, target: identity, view: resolved?.view ?? false };
+    };
+    if (value._tag === "Delete") {
+      readTable(identity);
+      setWrite([], []);
+      walk(value.where, scopeOf([own]), env);
       return;
     }
-    const source = target ?? { columns: undefined, name: foldIdentifier(value.name), rowid: false };
-    walk(
-      [value.assignments.map((item) => item.value), value.where],
-      { aliases: new Set(), parent: undefined, sources: [source] },
-      env,
+    if (value._tag === "Update") {
+      readTable(identity);
+      const columns = assigned(value.assignments.map((item) => item.column));
+      setWrite(columns, columns);
+      check(value.assignments.map((item) => item.column));
+      const deferred: unknown[] = [];
+      const joined = value.from === undefined ? [] : from(value.from, undefined, env, deferred);
+      walk(
+        [deferred, value.assignments.map((item) => item.value), value.where],
+        scopeOf([own, ...joined]),
+        env,
+      );
+      return;
+    }
+    check(value.columns ?? []);
+    const updated: string[] = [];
+    const replacing = value.or === "REPLACE";
+    if (value.query !== undefined) {
+      query(value.query, undefined, env);
+    }
+    for (const { action, target: conflict } of value.upsert ?? []) {
+      readTable(identity);
+      if (action._tag === "DoUpdate") {
+        updated.push(...assigned(action.assignments.map((item) => item.column)));
+      }
+      if (conflict !== undefined) {
+        check(conflict.columns.map((item) => item.column));
+        walk(conflict.where, scopeOf([own]), env);
+      }
+      if (action._tag === "DoUpdate") {
+        check(action.assignments.map((item) => item.column));
+        // `excluded` is the row proposed for insertion, with the target's columns.
+        const excluded: Source = { ...own, name: "excluded", proposed: true };
+        walk(
+          [action.assignments.map((item) => item.value), action.where],
+          scopeOf([own, excluded]),
+          env,
+        );
+      }
+    }
+    const inserted = value.columns === undefined ? all : assigned(value.columns);
+    setWrite(
+      replacing ? all : [...new Set([...inserted, ...updated])],
+      replacing ? "every column" : [...new Set(updated)],
     );
   };
 
-  return { failures, relations, statement };
+  /** The columns of an index's terms and predicate, which only its table declares. */
+  const index = (value: IndexExpressions, table: IndexedTable, verb: string) => {
+    const env: Environment = { ctes: new Map(), home: undefined, verb, views: new Set() };
+    const scopeOf = (rowid: boolean): Scope => ({
+      aliases: new Set(),
+      parent: undefined,
+      sources: [{ columns: table.columns, name: table.name, rowid, schema: table.schema }],
+    });
+    // SQLite names the rowid in the predicate of an index, never in a term.
+    walk(
+      value.terms.map((term) => term.expression),
+      scopeOf(false),
+      env,
+    );
+    walk(value.where, scopeOf(table.rowid), env);
+  };
+
+  /**
+   * The body of a view or trigger. SQLite does not resolve the columns that a trigger's INSERT
+   * lists or its UPDATE assigns.
+   */
+  const body = (value: SchemaBody) => {
+    const { schema } = value;
+    if ("view" in value) {
+      const { view: statement } = value;
+      view(statement, schema, {
+        ctes: new Map(),
+        home: undefined,
+        verb: `view ${written(statement.schema, statement.name)}`,
+        views: new Set(),
+      });
+      return;
+    }
+    const { trigger } = value;
+    const env: Environment = {
+      ctes: new Map(),
+      home: schema === "temp" ? undefined : schema,
+      verb: `trigger ${written(trigger.schema, trigger.name)}`,
+      views: new Set(),
+    };
+    const target = named(trigger.target.name, trigger.target.schema, env, false)?.source;
+    const row = (name: string): Source => ({
+      columns: target?.columns,
+      name,
+      qualifiedOnly: true,
+      rowid: target?.rowid ?? false,
+      ...(target?.table === undefined ? {} : { table: target.table }),
+    });
+    const rows: Scope = {
+      aliases: new Set(),
+      parent: undefined,
+      sources: [row("new"), row("old")],
+    };
+    walk(trigger.when, rows, env);
+    for (const action of trigger.actions) {
+      if (action._tag === "TriggerSelect") {
+        query(action.value, rows, env);
+        continue;
+      }
+      const found = named(action.value.table, undefined, env, false);
+      if (action._tag === "TriggerInsert") {
+        query(action.value.source, rows, env);
+        continue;
+      }
+      const scope: Scope = {
+        aliases: new Set(),
+        parent: rows,
+        sources: found === undefined ? [] : [found.source],
+      };
+      walk(
+        action._tag === "TriggerUpdate"
+          ? [action.value.assignments.map((item) => item.value), action.value.where]
+          : action.value.where,
+        scope,
+        env,
+      );
+    }
+  };
+
+  const access = (): Access => ({
+    opaque,
+    readColumns: [...readColumns.values()],
+    readTables: [...readTables.values()],
+    ...(write === undefined ? {} : { write }),
+  });
+
+  const readsOf = (expression: unknown): Access["readColumns"] => [
+    ...(trackedReads.get(expression)?.values() ?? []),
+  ];
+
+  const trace = (): ColumnTrace => ({
+    bound,
+    failures,
+    // Only a body that names the watched table can read the column.
+    problem: relations.some((item) => item.name === watch?.table.name) ? problem : undefined,
+    relations,
+  });
+
+  return { access, body, failures, index, readsOf, relations, statement, trace };
+};
+
+interface IndexExpressions {
+  readonly terms: readonly { readonly expression: unknown }[];
+  readonly where?: unknown;
+}
+
+/** The indexed table, with folded names. */
+interface IndexedTable {
+  readonly columns: readonly string[];
+  readonly name: string;
+  readonly rowid: boolean;
+  readonly schema: string;
+}
+
+/**
+ * The columns that an index names and its table does not have. Qualifiers that name another table
+ * are not reported.
+ */
+export const unresolvedIndexColumns = (
+  index: IndexExpressions,
+  table: IndexedTable,
+  verb: string,
+): readonly ResolutionFailure[] => {
+  const resolving = resolver({ hasIndex: () => false, relation: () => undefined });
+  resolving.index(index, table, verb);
+  return resolving.failures.filter((failure) => failure.code === "UndeclaredColumn");
+};
+
+/** Resolves a view or trigger as SQLite does around a column rename. */
+export const traceColumn = (
+  value: SchemaBody,
+  catalog: Catalog,
+  watch: WatchedColumn,
+): ColumnTrace => {
+  const resolving = resolver(catalog, new Set(), watch);
+  resolving.body(value);
+  return resolving.trace();
 };
 
 /** Resolves every name of a data statement. */
 export const resolveDataStatement = (
   statement: DataStatement<Expression>,
   catalog: Catalog,
+  tracked?: ReadonlySet<unknown>,
 ): Resolution => {
-  const { failures, relations, statement: resolve } = resolver(catalog);
-  resolve(statement);
-  return { failures, relations };
+  const resolving = resolver(catalog, tracked);
+  const { access, failures, readsOf, relations } = resolving;
+  resolving.statement(statement);
+  return { access: access(), failures, readsOf, relations };
 };

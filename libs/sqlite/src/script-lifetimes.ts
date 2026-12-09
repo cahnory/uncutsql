@@ -10,7 +10,7 @@ export const keyOf = (...parts: string[]) => JSON.stringify(parts.map(uppercaseA
 /** A key or scope, known once the walk is over. */
 export type Key = () => string;
 
-/** The time one name denotes a table. */
+/** The time one name denotes a table or a column. */
 export interface Lifetime {
   /** The statement that ended it; absent while it runs. */
   endedAt?: number;
@@ -20,6 +20,8 @@ export interface Lifetime {
 
 /** A table, which keeps its columns across renames. */
 export interface Table {
+  /** The running lifetime of each column that a statement named, by folded name. */
+  readonly columnLifetimes: Map<string, Lifetime>;
   readonly columns: Set<string>;
   /** The DROP TABLE that removed it. */
   droppedAt?: number;
@@ -35,8 +37,12 @@ export interface Table {
 /** A foreign-key parent token, which SQLite resolves by name at the end of the script. */
 interface Parent {
   bound?: ParentKeys;
+  /** The keys of the columns renamed since the token, which SQLite rewrote with the rename. */
+  readonly columns: Map<string, Key>;
   readonly holder: Table;
   readonly name: string;
+  /** The table that `bound` reads. */
+  target?: Table;
 }
 
 export interface ParentKeys {
@@ -50,6 +56,7 @@ export interface ParentKeys {
 export const lifetimes = (source: string) => {
   const live = new Map<string, Table>();
   let pending: Parent[] = [];
+  const parents: Parent[] = [];
   let count = 0;
   let hash: string | undefined;
 
@@ -82,7 +89,16 @@ export const lifetimes = (source: string) => {
       const key = keyOf(table.namespace, table.name, column);
       return () => key;
     }
-    return () => keyOf(table.namespace, table.name, column) + ended(table.droppedAt, table.id);
+    const lifetime = columnLifetime(table, column);
+    return () =>
+      keyOf(table.namespace, table.name, column) +
+      (lifetime.endedAt === undefined ? ended(table.droppedAt, table.id) : suffix(lifetime.id));
+  };
+  const columnLifetime = (table: Table, column: string): Lifetime => {
+    const folded = uppercaseAscii(column);
+    const found = table.columnLifetimes.get(folded) ?? { id: (count += 1), name: column };
+    table.columnLifetimes.set(folded, found);
+    return found;
   };
 
   const at = (namespace: string, name: string) => live.get(keyOf(namespace, name));
@@ -102,6 +118,7 @@ export const lifetimes = (source: string) => {
 
   const table = (namespace: string, name: string, renamable: boolean): Table => {
     const created: Table = {
+      columnLifetimes: new Map(),
       columns: new Set(),
       id: (count += 1),
       name,
@@ -131,6 +148,7 @@ export const lifetimes = (source: string) => {
         return true;
       }
       if (target !== undefined) {
+        parent.target = target;
         parent.bound = {
           column: (name) => columnKey(target, name),
           scope: columnScope(target),
@@ -143,12 +161,15 @@ export const lifetimes = (source: string) => {
 
   /** The keys of a foreign key of `holder` that names `name` as its parent. */
   const parent = (holder: Table, name: string): ParentKeys => {
-    const entry: Parent = { holder, name };
+    const entry: Parent = { columns: new Map(), holder, name };
     pending.push(entry);
+    parents.push(entry);
     // The binding may happen later, so every key reads it when it is resolved.
     return {
       column: (column) => () =>
-        entry.bound?.column(column)() ?? keyOf(holder.namespace, name, column),
+        entry.columns.get(uppercaseAscii(column))?.() ??
+        entry.bound?.column(column)() ??
+        keyOf(holder.namespace, name, column),
       scope: () => entry.bound?.scope() ?? keyOf(holder.namespace, name),
       table: () => entry.bound?.table() ?? keyOf(holder.namespace, name),
     };
@@ -194,9 +215,32 @@ export const lifetimes = (source: string) => {
     return renamed;
   };
 
+  /**
+   * RENAME COLUMN: ends the lifetime of `from` and returns its key. The foreign-key tokens that
+   * named it keep that key, as SQLite rewrites them.
+   */
+  const renameColumn = (renamed: Table, from: string, statement: number): Key => {
+    const key = columnKey(renamed, from);
+    const folded = uppercaseAscii(from);
+    for (const entry of parents) {
+      const names =
+        entry.target === undefined
+          ? keyOf(entry.holder.namespace, entry.name) === keyOf(renamed.namespace, renamed.name)
+          : entry.target === renamed;
+      if (names && !entry.columns.has(folded)) {
+        entry.columns.set(folded, key);
+      }
+    }
+    columnLifetime(renamed, from).endedAt = statement;
+    renamed.columnLifetimes.delete(folded);
+    renamed.columns.delete(folded);
+    return key;
+  };
+
   return {
     at,
     columnKey,
+    columnLifetime,
     columnScope,
     create,
     drop,
@@ -204,6 +248,7 @@ export const lifetimes = (source: string) => {
     find,
     parent,
     rename,
+    renameColumn,
     suffix,
     tableKey,
   };

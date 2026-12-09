@@ -351,6 +351,19 @@ const transitions: Readonly<
   },
 };
 
+test("D1 RENAME COLUMN: static replay equals native replay", () =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const files = [
+        `CREATE TABLE p (id INTEGER PRIMARY KEY);
+         CREATE TABLE c (owner REFERENCES p (id));
+         CREATE VIEW v AS SELECT id FROM p;`,
+        "ALTER TABLE p RENAME COLUMN id TO key;",
+      ];
+      yield* assertSame(yield* native(files), yield* replay(files), "static against native");
+    }),
+  ));
+
 for (const [name, transition] of Object.entries(transitions)) {
   test(`D1 ${name}: static replay equals native replay and the target model`, () =>
     Effect.runPromise(

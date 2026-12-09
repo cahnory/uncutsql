@@ -120,12 +120,15 @@ test("the down migration swaps the function procedures", () => {
   const down = (before: DatabaseSchema, after: DatabaseSchema) =>
     planDownMigration(planDatabaseMigration(diff(before, after)));
   assert.deepEqual(down(model([]), model([f])), {
+    down: { recreated: [] },
     procedures: [{ _tag: "DropFunction", function: f }],
   });
   assert.deepEqual(down(model([f]), model([])), {
+    down: { recreated: [] },
     procedures: [{ _tag: "CreateFunction", function: f }],
   });
   assert.deepEqual(down(model([f]), model([changed])), {
+    down: { recreated: [] },
     procedures: [{ _tag: "ReplaceFunction", after: f, before: changed }],
   });
 });

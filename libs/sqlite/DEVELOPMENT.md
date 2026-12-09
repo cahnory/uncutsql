@@ -187,6 +187,14 @@ and generated-column dependencies remain SQLite's responsibility.
       table) has no effect, and the first declaration is kept. Over a different object, or another
       kind in the same name space, it is `IgnoredIfNotExists`. Tables compare without their
       indexes; names compare as written, as the model stores them.
+- [x] A column that an index term or predicate names and the table does not have is
+      `UndeclaredColumn` (`unresolvedIndexColumns` in `src/data-resolution.ts`). As probed on
+      `node:sqlite` and libSQL: `rowid`, `oid` and `_rowid_` resolve only in the predicate of a
+      rowid table; an unknown `"x"` is refused, not read as a string (`node:sqlite` accepts it only
+      with `enableDoubleQuotedStringLiterals`, which no driver sets); `a.y` and `main.a.y` resolve
+      in a predicate. Not checked, although SQLite refuses them: a qualified column in a term, a
+      qualifier naming another table, and a string-literal term (`('x')`). `retarget` does not
+      rewrite `CREATE INDEX` columns.
 
 Changed diagnostics: an index on an undeclared table is `UndeclaredTable` (was
 `IndexTableResolution`, kept for an ambiguous table); an index on a view is `WrongObjectKind`; a
@@ -256,6 +264,31 @@ Corrections to ADR 0036, observed natively:
 
 Tests: `tests/alter-table.test.ts`.
 
+### Static replay: RENAME COLUMN (ADR 0047 Decision 4)
+
+Native facts, on bundled SQLite and libSQL (SQLite 3.45.1), with foreign keys on or off
+(`libs/sqlite-driver/tests/replay-alter.test.ts`, `libs/libsql/tests/native/replay.test.ts`):
+
+- Rewritten: the table's `CHECK`, generated columns, key and foreign-key column lists, index terms
+  (a string term naming the column included) and partial-index `WHERE`; `REFERENCES t (a)` of every
+  table of the schema; the references of views and triggers that resolve to the column; `UPDATE OF`
+  lists on the table; `INSERT` column lists and `SET` targets of trigger actions on it.
+- Not rewritten: `DEFAULT` values, view and CTE column lists, `USING` lists, a bare `ORDER BY` term
+  that names a result alias.
+- Every view and trigger of the schema and of `temp` must resolve before and after. SQLite does not
+  check `UPDATE OF` lists, `INSERT` column lists or `SET` targets of triggers.
+- A result column without `AS` is named after its rewritten text, quoted as the statement quotes
+  the new name.
+- A missing column, an existing target (compared without case; a case change of the column itself
+  is accepted) and a view are errors. Bundled SQLite refuses renames from or to a rowid alias on
+  rowid tables; libSQL accepts them.
+
+Design: `traceColumn` (`src/data-resolution.ts`) resolves each view and trigger and records the
+references bound to the column, so unqualified names follow the same scoping as data statements;
+`src/rename-references.ts` rewrites those nodes and the column lists. A second trace of the result
+refuses what no longer resolves or is ambiguous. What cannot be mirrored is `DependentObject` or
+`IncompatibleChange` (listed in the README).
+
 ### Static replay: data statements (ADR 0036, S3-4)
 
 - [x] `INSERT [OR ROLLBACK] INTO … SELECT`, `UPDATE … SET … [WHERE]` and a query that starts with
@@ -264,24 +297,68 @@ Tests: `tests/alter-table.test.ts`.
       changes nothing: sources, aliases, CTEs, correlated subqueries, result aliases, `USING`,
       `IN table`, `INDEXED BY` and the bodies of the views read. `rowid` resolves on tables
       without `WITHOUT ROWID`. `sqlite_schema` exists in `main`, `temp` and any schema that has
-      held an object; `sqlite_sequence` per schema, while it has an `AUTOINCREMENT` table.
+      held an object; `sqlite_sequence` per schema, once it has held an `AUTOINCREMENT` table (it is never dropped, as in SQLite).
 - [x] The SQLite, D1 and libSQL lists of fixtures not replayable yet are empty.
+- [x] Authored forms (ADR 0046 Decision 1, DMG-03-1): `DELETE FROM t [WHERE]` (member `DELETE`),
+      `INSERT [OR verb] … VALUES | DEFAULT VALUES`, `INSERT … ON CONFLICT … DO NOTHING | DO UPDATE`
+      (repeatable) and `UPDATE … SET … FROM … [WHERE]`. `Insert.or` replaces `orRollback`; an
+      `Insert` without `query` is `DEFAULT VALUES`. Resolution: `excluded.<column>` reads the
+      target's columns; `UPDATE … FROM` sources resolve like `SELECT` sources; conflict-target
+      columns and `SET` columns are checked against the target. `RETURNING`, `WITH`,
+      `UPDATE OR <verb>`, `REPLACE INTO`, a target alias and `SET (a, b) = …` stay not supported yet.
+      The language service reports their diagnostics and offers no symbols, as for `INSERT`/`UPDATE`.
+      Native checks: `sqlite-driver`, `libsql-driver` and `d1-driver` apply every form.
 - [ ] Not checked: ambiguous names, column counts, whether a view target has an `INSTEAD OF`
       trigger, and the columns of table-valued functions other than `pragma_foreign_key_check`.
-- [ ] Stricter than SQLite: an unresolved double-quoted name is not read as a string, and
-      `sqlite_sequence` goes with the last `AUTOINCREMENT` table.
+- [ ] Stricter than SQLite: an unresolved double-quoted name is not read as a string.
 
 Tests: `tests/data-statements.test.ts`.
+
+**Statements that cannot run in the transaction (ADR 0045 Decision 4.3, DMG-02-3).** In a document
+that has a `BEGIN … COMMIT` envelope, `toDatabaseSchema` reports, located at the statement:
+`PragmaInTransaction` for `PRAGMA foreign_keys` between `BEGIN` and `COMMIT` (SQLite ignores it in a
+transaction; before `BEGIN` and after `COMMIT` it stays valid, as the generator writes it) and
+`DataStatementOutsideTransaction` for `INSERT`, `UPDATE`, `DELETE` or `SELECT` before `BEGIN` or after
+`COMMIT`. Scripts without an envelope (no-envelope mode, D1) are unaffected. Only
+`PRAGMA foreign_keys` is parsed; other pragmas are already refused as unsupported. Tests:
+`tests/transaction-rules.test.ts`.
+
+**Read and write sets (ADR 0046 Decision 1.4, DMG-03-2).** `toDatabaseSchema(statements, side,
+{ onDataStatement })` calls it once per `INSERT`, `UPDATE`, `DELETE` and `SELECT`, in order, after
+the statement resolves. `resolveDataStatement` returns the sets (`Access`) with its failures; there
+is no second resolver. The contract (`DataStatementUse`) is in
+[core](../core/DEVELOPMENT.md). SQLite's rules:
+
+- `kind`: `insert`, `update`, `delete`, `query`. `target`: the written table, `{ catalog: schema,
+  name }` folded; absent for `query`.
+- `overwrites`: the `UPDATE` `SET` columns and the `ON CONFLICT DO UPDATE` `SET` columns;
+  `"every column"` for `INSERT OR REPLACE`, for an unresolved write and for a write to a view
+  (its triggers write elsewhere); `[]` otherwise, `DELETE` included.
+- `reads`: tables and columns read anywhere (`FROM`, joins and `USING`, subqueries, `WHERE`, `SET`
+  values, conflict clauses; `*` reads every column of its sources). A view is listed with the
+  tables its query reads, recursively. `UPDATE`, `DELETE` and any `ON CONFLICT` also read the
+  target table; `INSERT … VALUES` does not. `excluded.*` and the conflict-target columns are not
+  reads. A table-valued function reads "every table".
+- `writes`: the target table with the assigned columns (`UPDATE`, `ON CONFLICT DO UPDATE`), the
+  listed columns or all of them (`INSERT` without a list, `DEFAULT VALUES`, `OR REPLACE`); no
+  columns for `DELETE`.
+- Any failed name makes `reads` and `writes` "every table", the statement being reported even
+  when the replay fails.
+- `print` is the statement member's encoding without terminator; `condition` encodes the `WHERE`
+  of `UPDATE` and `DELETE`, absent otherwise.
+- Not modeled: writes by triggers and by foreign-key actions of the target table.
+
+Tests: `tests/data-statement-use.test.ts`.
 
 ### Statement edits (ADR 0037, SCR-11-2)
 
 `dialect.editStatements` is `sqliteStatementEditor(grammar)`: D1 inherits the SQLite record, and libSQL builds its own from its grammar. `skip` removes the statement and its `;`. `retarget` writes the statement in encoded form, so comments inside it are lost; the target is one unqualified name, and the written schema stays.
 
-| Failure                                | Renamed in the statement                                                             |
-| -------------------------------------- | ------------------------------------------------------------------------------------ |
-| `UndeclaredTable`, `UndeclaredView`    | table sources and qualifiers, statement targets, foreign-key parents                 |
-| `UndeclaredColumn` (data statements)   | `INSERT` columns, `UPDATE` assignments and column references that the table can hold |
-| `UndeclaredIndex`, `UndeclaredTrigger` | the `DROP` name; `INDEXED BY` for an index                                           |
+| Failure                                | Renamed in the statement                                                                                                                       |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `UndeclaredTable`, `UndeclaredView`    | table sources and qualifiers, statement targets, foreign-key parents                                                                           |
+| `UndeclaredColumn` (data statements)   | `INSERT` columns, `UPDATE` and `ON CONFLICT` assignments, conflict targets and column references that the table can hold (`excluded` included) |
+| `UndeclaredIndex`, `UndeclaredTrigger` | the `DROP` name; `INDEXED BY` for an index                                                                                                     |
 
 Without a catalog, an unqualified column belongs to the innermost query level that has sources, and is renamed only when the table is one of them. A statement in which nothing is renamed, and any other code, is refused as `UnsupportedRetarget`; replaying the result is the caller's check.
 
@@ -373,6 +450,7 @@ answer, so callers that skip `dialect.typeChange` cannot emit an unguarded cast 
 
 Rebuilds cast retyped writable columns to the destination affinity and use `CAST(value AS ANY)`
 for STRICT ANY. NUMERIC copies explicitly normalize integral REAL results per ADR 0042 P2.
+`typeChange.conversionKind` is therefore always `explicit`: a copy without the cast is authored.
 An `accept_failure` answer counts unconvertible values from the mapped old column in a
 scratch table before copying. The named CHECK reports `type_change_failure` with the target
 column and type. D1 runs the check inside the closure's transactional batch.
@@ -424,10 +502,12 @@ would read. It has this shape, in order:
 1. `-- WARNING:` lines, one per plan warning.
 2. For a rebuild, the comment `-- Rebuild: run outside a transaction; …` and `PRAGMA foreign_keys=OFF;`.
    Only these two lines precede `BEGIN`.
-3. One `BEGIN;`, or `BEGIN IMMEDIATE;` when the plan has a drop guard, then the statements, then
-   one `COMMIT;`.
+3. One `BEGIN;`, or `BEGIN IMMEDIATE;` when the plan has a drop guard or a
+   [fill](#draft-layout-adr-0047), then the statements, then one `COMMIT;`.
 4. For a rebuild only, `PRAGMA foreign_keys=ON;` after `COMMIT`. Nothing else appears outside the
    envelope.
+
+A plan with no operation is `BEGIN;`, `COMMIT;`, or `""` in a profile without an envelope.
 
 Inside the envelope, the scratch tables live in `temp`: `temp.__uncutsql_drop_guard` for a drop
 guard (`CREATE TABLE`, `INSERT OR ROLLBACK INTO`, `DROP TABLE`) and `temp.__uncutsql_migration_guard`
@@ -436,6 +516,46 @@ DETACH or SAVEPOINT. Its only other body PRAGMA is `foreign_key_check`.
 
 This format is a contract. A change to it is a breaking change of this package and is recorded
 under [Breaking changes](#breaking-changes).
+
+### Draft layout (ADR 0047)
+
+With at least one `migrate` answer, or for a down (`DatabaseMigration.down`) that re-creates
+something, `MigrationPlan.fill` is set and the body is written in phases (`src/phases.ts`).
+Otherwise nothing below applies.
+
+A down uses the same layout (ADR 0047 Decision 6): what up removed is a new table or an added
+column, relaxed, and a retyped column is migrated back. Its fill lines start with one
+`-- main.t.c is re-created empty.` (or `-- table main.t …`) per re-created subject. The contract
+rebuild restores the parent's column order and constraints. Guards on what up added are unchanged.
+A down that cannot be laid out is written as the unavailable record, with the error as reason.
+
+| Position      | Content                                                                                                           |
+| ------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `-- Expand`   | Guard table and catalog preflights (on the previous names)                                                        |
+|               | Table renames: kept ones, and `__uncutsql_old_<t>` for a migrated table whose name a new view or index takes      |
+|               | Column renames: `__uncutsql_old_<c>` for a migrated column whose name is reused, then kept renames                |
+|               | New tables, relaxed, and relaxed `ADD COLUMN`s (generated columns after the added columns they read)              |
+|               | New views that read nothing rebuilt or created after the fill, and whose name is free                             |
+| `-- Fill: …`  | One `-- main.t.c still holds the old values.` or `-- table main.t …` line per migrated subject                    |
+| `-- Contract` | Drop guards, trigger, view and index drops, table drops                                                           |
+|               | One rebuild per table that needs one, copying by final name (temporary and removed columns are not in the target) |
+|               | New indexes, the other views, triggers, view checks, foreign-key checks                                           |
+
+A relaxed column drops `NOT NULL`, `CHECK`, `REFERENCES`, `UNIQUE` and `PRIMARY KEY`; a relaxed
+table also drops table constraints, except the primary key of a `WITHOUT ROWID` table. A new table
+is rebuilt only when relaxing changed it; its integer primary key is copied as written, with no
+rowid to preserve. A migrated type change has no cast and no ADR 0042 guard.
+
+`MigrationPlanError` codes of this layout: `UnsupportedColumnAddition` (non-constant default or
+stored generated column), `UnsatisfiableOrder` (a new or renamed table takes the name of a view or
+index dropped after the fill) and `TemporaryNameCollision`.
+
+Limits:
+
+- A column added to an existing table as its `INTEGER PRIMARY KEY` is `UnsupportedRowCopy`: the
+  rebuild cannot both keep rowids and carry the filled values.
+- A rename that static replay refuses (for example, a view naming a result column after the text of
+  an expression on the renamed column) is not detected here: `generate` fails at validation.
 
 ### Model profile
 
@@ -521,6 +641,16 @@ transaction envelope and with `envelope: "none"` inside a caller transaction.
 Changes to the published entry points (`index.ts`, `tokens.ts`, `create-table.ts`,
 `language-service.ts`) made while the grammar is assembled from factories
 ([ADR 0002](../../docs/adr/0002-multi-dialect-grammar-composition.md), Decision 11).
+
+### Draft layout (DMG-11-1-c)
+
+A plan with a `migrate` answer is written in [phases](#draft-layout-adr-0047). `MigrationOperation`
+has `RenameColumn`, `MigrationPlan` has `fill`, and `MigrationDiagnostic` has three more codes.
+
+### Empty plan (DMG-02-8)
+
+- `encodeMigration` writes a plan with no operation as `BEGIN;`, `COMMIT;` instead of `""` in a
+  profile with a transaction envelope.
 
 ### Model and lowering profiles (DIA-13-5, additive)
 
@@ -875,6 +1005,12 @@ service. No grammar or codec changes.
 - **Migration:** narrow on `_tag`; a grammar with other column constraints passes its column
   definition type as `Column` when it annotates these types.
 
+### `RENAME COLUMN` joins `AlterTableStatement` (DMG-11-1-b)
+
+- **Exports:** new `AlterTableRenameColumn`.
+- **Old:** `ALTER TABLE … RENAME COLUMN` was a parse error.
+- **Migration:** handle the `AlterTableRenameColumn` tag in switches over `Statement`.
+
 ### Data statements join `Statement` (SCR-03-4)
 
 - **Exports:** `Statement`, `SqliteSchemaStatements`, `SqliteStatementMembers`,
@@ -884,6 +1020,59 @@ service. No grammar or codec changes.
   `insert`, `update` and `select`, and the record has the members `INSERT`, `UPDATE` and `SELECT`
   (`withoutCreate`).
 - **Migration:** narrow on `_tag`: `Select` has no `name`.
+
+## Canonical prints of data statements (ADR 0046 Decision 3, DMG-05-1)
+
+`DataStatementUse.print` is the codec encoding of the parsed statement, and core hashes it into the
+statement key. Keyword case, whitespace, comments and parentheses the AST does not keep do not
+change it, and `encode(decode(print)) === print` (`tests/data-statement-print.test.ts`, one
+spelling table per form: `INSERT` values, query, `DEFAULT VALUES`, `ON CONFLICT`, `UPDATE [FROM]`,
+`DELETE`, `SELECT`). Spellings the AST keeps print differently: a schema qualifier (`t` vs
+`main.t`), an explicit alias equal to the table name (`FROM t` vs `FROM t AS t`), and `JOIN` vs
+`INNER JOIN`. SQLite has no `TRUNCATE` or `LOCK`, and its grammar has no alias on `UPDATE` or
+`DELETE`.
+
+## Data flow lowering (ADR 0048)
+
+`toDataFlow` replays a script with `toDatabaseSchema`'s loop and lowers each statement from the
+structure before it (`src/data-flow.ts`). `sqliteModel` provides it, so libSQL and D1 share it.
+
+- Structure: `TableCreated`, `TableDropped`, `TableRenamed`, `ColumnAdded` and `ColumnRenamed`;
+  other structural statements have no step. Columns hold their default or `Null`; expression
+  defaults and generated values are `Opaque`.
+- Generated columns are marked with the table's columns their expression reads (`generatedReads`,
+  `src/phases.ts`, which also orders added columns).
+- Data statements: each written column is `Opaque` over the reads of its value; an insert's omitted
+  columns hold their default. Rows are `Filtered` by a `WHERE`, `MayMultiply` with joins or
+  `UPDATE … FROM`, and `Opaque` for conflict clauses, aggregates, grouping, `LIMIT`, compounds,
+  derived sources and reads the resolver cannot enumerate.
+- `sideWrites` (ADR 0048, D2): the tables written by the declared triggers the statement fires
+  (`UPDATE OF` by assigned column, rowid names being one) and by `ON DELETE` and `ON UPDATE` actions
+  other than `NO ACTION` and `RESTRICT`, followed through what those writes fire. An upsert also
+  updates; `OR REPLACE` and `ON CONFLICT REPLACE` also delete. A trigger body writing a view or a
+  name not declared at the statement gives `every table`.
+
+Generated forms are recognized by parsed shape, with either guard verb. Their SQL comes from the
+functions in `src/rebuild.ts` that the lowering writes with; anything else is an ordinary flow.
+
+| Form                                                                  | Flow                                 |
+| --------------------------------------------------------------------- | ------------------------------------ |
+| Rebuild copy into `__uncutsql_rebuild…`                               | `Column`, `Convert`, fallback `Case` |
+| Its rowid pair, read from a hidden alias                              | `identity` call or no assignment     |
+| `__uncutsql_drop_guard…`                                              | `drop` guard                         |
+| `__uncutsql_type_change_guard…`                                       | `type_change` guard                  |
+| `__uncutsql_migration_guard…`: catalog preflights, foreign-key checks | `integrity` guard                    |
+| `SELECT * FROM view LIMIT 0`                                          | `integrity` guard on the view        |
+| The two `sqlite_sequence` statements of an AUTOINCREMENT rebuild      | `StructureFlow` with no step         |
+
+The catalog preflights are matched by their select list, their catalog source and a `WHERE` made
+only of the conditions the lowering writes, whatever their combination.
+
+Row identity: in a rowid table the `INTEGER PRIMARY KEY` holds the volatile call `identity`, in
+`TableCreated` and as an omitted insert value. The source of the rowid pair `rebuildCopy` prepends is
+always a hidden alias of the old table, so the pair lowers to `identity` (new `INTEGER PRIMARY KEY`
+target) or to no assignment (hidden target), and stays in `reads`. An old key copied by name is an
+ordinary column copy; any other use of a rowid is an ordinary flow.
 
 ## Roadmap
 

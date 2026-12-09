@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 
 import { EncodeError, make, ParseError, parseError, read } from "@uncutsql/codec";
 import type { Codec, Cursor, Read, SourceNode } from "@uncutsql/codec";
@@ -21,6 +21,8 @@ import type { CreateTrigger } from "./create-trigger.ts";
 import type { AlterType, CreateEnumType } from "./create-type.ts";
 import { createViewModifiers } from "./create-view.ts";
 import type { CreateView } from "./create-view.ts";
+import { doRefusal } from "./data-statements.ts";
+import type { Delete, Truncate, Update } from "./data-statements.ts";
 import type {
   DeclareExternalExtension,
   DeclareExternalFunction,
@@ -38,7 +40,7 @@ import type {
   DropView,
 } from "./drop-objects.ts";
 import type { DropTable } from "./drop-table.ts";
-import type { Begin, Commit, Insert, LockTable } from "./session-data.ts";
+import type { Begin, Commit, Insert, LockTable, SequencePositionCopy } from "./session-data.ts";
 
 type ParseErrorFields = ConstructorParameters<typeof ParseError>[0];
 
@@ -94,8 +96,12 @@ export type Statement =
   | DropTrigger
   | DropType
   | DropView
+  | Delete
   | Insert
-  | LockTable;
+  | LockTable
+  | SequencePositionCopy
+  | Truncate
+  | Update;
 
 /** A statement kind: the codec of the statements read after its leading words. */
 export interface StatementMember<A extends { readonly _tag: string }> {
@@ -152,8 +158,13 @@ export interface PostgresqlStatementMembers {
   /** Under `STATEMENT_<WORD>`, the key of the statements that start with that word. */
   readonly STATEMENT_BEGIN: StatementMember<Begin>;
   readonly STATEMENT_COMMIT: StatementMember<Commit>;
+  readonly STATEMENT_DELETE: StatementMember<Delete>;
   readonly STATEMENT_INSERT: StatementMember<Insert>;
   readonly STATEMENT_LOCK: StatementMember<LockTable>;
+  /** The identity position copy; every other `SELECT` is an unsupported statement. */
+  readonly STATEMENT_SELECT: StatementMember<SequencePositionCopy>;
+  readonly STATEMENT_TRUNCATE: StatementMember<Truncate>;
+  readonly STATEMENT_UPDATE: StatementMember<Update>;
   /** `CREATE TABLE` and `CREATE TEMPORARY TABLE`. */
   readonly TABLE: StatementMember<CreateTable | CreateTemporaryTable>;
   readonly TRIGGER: StatementMember<CreateTrigger>;
@@ -204,6 +215,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly declareExternalFunction: Codec<DeclareExternalFunction>;
   readonly declareExternalTable: Codec<DeclareExternalTable>;
   readonly declareExternalType: Codec<DeclareExternalType>;
+  readonly deleteStatement: Codec<Delete>;
   readonly dropExtension: Codec<DropExtension>;
   readonly dropFunction: Codec<DropFunction>;
   readonly dropIndex: Codec<DropIndex>;
@@ -215,6 +227,9 @@ export const postgresqlStatementMembers = (codecs: {
   readonly dropView: Codec<DropView>;
   readonly insert: Codec<Insert>;
   readonly lockTable: Codec<LockTable>;
+  readonly sequencePositionCopy: Codec<SequencePositionCopy>;
+  readonly truncate: Codec<Truncate>;
+  readonly update: Codec<Update>;
 }): PostgresqlStatementMembers => ({
   ALTER_EXTENSION: {
     codec: codecs.alterExtension,
@@ -278,8 +293,16 @@ export const postgresqlStatementMembers = (codecs: {
   },
   STATEMENT_BEGIN: { codec: codecs.begin, modifiers: [], tags: { Begin: true } },
   STATEMENT_COMMIT: { codec: codecs.commit, modifiers: [], tags: { Commit: true } },
+  STATEMENT_DELETE: { codec: codecs.deleteStatement, modifiers: [], tags: { Delete: true } },
   STATEMENT_INSERT: { codec: codecs.insert, modifiers: [], tags: { Insert: true } },
   STATEMENT_LOCK: { codec: codecs.lockTable, modifiers: [], tags: { LockTable: true } },
+  STATEMENT_SELECT: {
+    codec: codecs.sequencePositionCopy,
+    modifiers: [],
+    tags: { SequencePositionCopy: true },
+  },
+  STATEMENT_TRUNCATE: { codec: codecs.truncate, modifiers: [], tags: { Truncate: true } },
+  STATEMENT_UPDATE: { codec: codecs.update, modifiers: [], tags: { Update: true } },
   TABLE: {
     codec: anyTableRule(codecs.createTable, codecs.createTemporaryTable),
     // Those but TEMP and TEMPORARY are rejected by the CREATE TABLE codec, which names them.
@@ -438,7 +461,15 @@ export const statementRule = (members: PostgresqlStatementMembers): Codec<Statem
         }
         const leading = `${leadingPrefix}${create?.word.toUpperCase()}`;
         if (Object.hasOwn(record, leading)) {
-          return (yield* record[leading]!.codec.decode(start)) as Read<Statement>;
+          const member = record[leading]!.codec.decode(start);
+          // A `SELECT` its member does not read is reported below as any other statement.
+          const read = create?.word === "select" ? yield* Effect.option(member) : undefined;
+          if (read === undefined) {
+            return (yield* member) as Read<Statement>;
+          }
+          if (Option.isSome(read)) {
+            return read.value as Read<Statement>;
+          }
         }
         if (create?.word === "comment" && Object.hasOwn(record, commentKey)) {
           return (yield* record[commentKey]!.codec.decode(start)) as Read<Statement>;
@@ -464,6 +495,9 @@ export const statementRule = (members: PostgresqlStatementMembers): Codec<Statem
           const expected = alterKeys.length > 0 ? "CREATE or ALTER" : "CREATE";
           if (create === undefined) {
             return yield* Effect.fail(parseError(start, expected));
+          }
+          if (create.word === "do") {
+            return yield* Effect.fail(parseError(create.next, doRefusal, true));
           }
           const object =
             create.word === "drop" ? word((yield* trivia.decode(create.next)).next) : undefined;

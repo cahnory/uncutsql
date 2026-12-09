@@ -36,6 +36,21 @@ export interface MigrationPlan {
   readonly operations: readonly MigrationOperation[];
   /** A kept index only gains or loses `CONCURRENTLY`: the plan is not empty without statements. */
   readonly optInChanged?: true;
+  /**
+   * The expand, fill and contract layout of a removal answered `migrate` (ADR 0047 Decision 2):
+   * the first operation of contract, and where the old values are during the fill.
+   */
+  readonly phases?: {
+    readonly contract: number;
+    /** The tables and columns a down re-creates without values. */
+    readonly recreated?: readonly string[];
+    readonly subjects: readonly string[];
+  };
+  /**
+   * When tables are created: the first operation after the table creations and before any of
+   * their foreign keys, where a compacted baseline loads their rows (ADR 0033 Decision 2).
+   */
+  readonly rowsAt?: number;
   /** The statements after `COMMIT`, in execution order (ADR 0030 Decision 3). Absent when empty. */
   readonly steps?: readonly MigrationStep[];
   readonly warnings: readonly MigrationWarning[];
@@ -93,6 +108,12 @@ export type MigrationOperation =
       readonly _tag: "AlterSequence";
       readonly action: AlterSequenceAction;
       readonly sequence: TableIdentity;
+    }
+  /** The identity position copy of a down tail re-creation (ADR 0047 Decision 6 (j)). */
+  | {
+      readonly _tag: "CopySequencePosition";
+      readonly source: TableIdentity;
+      readonly target: TableIdentity;
     }
   /** `CREATE FUNCTION`, or `CREATE OR REPLACE FUNCTION` when `orReplace` (ADR 0023 Decision 6). */
   | { readonly _tag: "CreateFunction"; readonly definition: CreateFunction }
@@ -172,8 +193,11 @@ export type MigrationDiagnosticCode =
   | "RetainedForeignKey"
   | "SequenceOwnerNotTable"
   | "SequenceOwnerSchema"
+  | "TemporaryNameCollision"
+  | "TemporaryNameTooLong"
   | "UnresolvedReference"
   | "UnresolvedTypeChange"
+  | "UnsatisfiableOrder"
   | "UnsupportedColumnOrder"
   | "UnsupportedColumnPosition"
   | "UnsupportedEnumValueOrder"
@@ -209,6 +233,7 @@ export class MigrationPlanError extends Data.TaggedError("MigrationPlanError")<{
 export interface MigrationWarning {
   readonly code:
     | "ColumnDataLoss"
+    | "ColumnNumberLimit"
     | "ConcurrentIndexFallback"
     | "FunctionDependentsRebuilt"
     | "FunctionRecreated"

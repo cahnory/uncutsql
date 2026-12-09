@@ -23,8 +23,11 @@ import { identitySequence } from "../migration/canonical.ts";
 import { retypableWithoutUsing } from "../migration/casts.ts";
 import {
   expressionColumns,
+  identitySequenceOf,
+  identitySequences,
   namedConstraints,
   primaryKeyColumns,
+  renamedSequenceProperty,
   tableConstraintNames,
 } from "../migration/names.ts";
 import type { NamedConstraint } from "../migration/names.ts";
@@ -127,6 +130,9 @@ const holderOfName = (state: Structure, identity: TableIdentity): string | undef
   if (state.externalTables.some((table) => tableKey(table.identity) === key)) {
     return "an external table";
   }
+  if (identitySequenceOf(state.relations.values(), key)?.renamed) {
+    return "an identity sequence";
+  }
   const backed = [...state.relations.values()].some(
     (table) =>
       table.identity.schema === identity.schema &&
@@ -162,7 +168,7 @@ export const columnsOf =
     return read(schema, name);
   };
 
-const tableEntry = (table: DatabaseTable): Entry => ({
+export const tableEntry = (table: DatabaseTable): Entry => ({
   columns: table.columns.map((column) => column.name),
   name: table.name,
   relation: tableKey(table.identity),
@@ -437,6 +443,72 @@ export const renameSequence = (
     slot(kind, kind === "sequence" && owner === key ? next : owner, item),
   );
   return undefined;
+};
+
+/** Writes or removes the recorded sequence name of the identity of column `column`. */
+const recordSequenceName = (
+  state: Structure,
+  key: string,
+  column: string,
+  name: string | undefined,
+) => {
+  const table = state.relations.get(key)!;
+  state.relations.set(key, {
+    ...table,
+    columns: table.columns.map((item) =>
+      item.name === column
+        ? {
+            ...item,
+            constraints: item.constraints.map((constraint) => {
+              if (constraint.kind !== "Identity") {
+                return constraint;
+              }
+              const { [renamedSequenceProperty]: _record, ...rest } = constraint.properties;
+              return {
+                ...constraint,
+                properties:
+                  name === undefined ? rest : { ...rest, [renamedSequenceProperty]: name },
+              };
+            }),
+          }
+        : item,
+    ),
+  });
+};
+
+/**
+ * `ALTER SEQUENCE … RENAME TO` of an identity column's implicit sequence, in a migration (ADR 0047
+ * Decision 6 (j)). The name is recorded on the identity, so it follows the column and ends with it.
+ */
+export const renameIdentitySequence = (
+  state: Structure,
+  { column, table }: { readonly column: string; readonly table: TableIdentity },
+  name: string,
+): Refusal | undefined => {
+  const identity = { ...table, name };
+  if (nameTooLong(name)) {
+    return refusal(
+      "NameTooLong",
+      `name ${JSON.stringify(name)} is longer than ${maxNameBytes} bytes`,
+    );
+  }
+  const holder =
+    holderOfName(state, identity) ??
+    (identitySequenceOf(state.relations.values(), tableKey(identity)) && "an identity sequence");
+  if (holder !== undefined) {
+    return refusal("RelationNameCollision", `the name is taken by ${holder}`);
+  }
+  recordSequenceName(state, tableKey(table), column, name);
+  return undefined;
+};
+
+/** The identities that still have a recorded sequence name, which it removes from them. */
+export const takeRenamedSequences = (state: Structure) => {
+  const renamed = identitySequences(state.relations.values()).filter((item) => item.renamed);
+  for (const { column, table } of renamed) {
+    recordSequenceName(state, tableKey(table), column, undefined);
+  }
+  return renamed;
 };
 
 /** What depends on a function, as messages write it. */
@@ -1108,7 +1180,7 @@ const changedIdentity = (
   dataType: DatabaseColumn["dataType"],
   changes: readonly AlterIdentityChange[],
 ): Constraint => {
-  const { generation, name, ...written } = properties(identity);
+  const { generation, name, [renamedSequenceProperty]: record, ...written } = properties(identity);
   const resolved = identitySequence(written as Record<string, SchemaValue>, dataType);
   const values: Record<string, SchemaValue> =
     resolved === undefined
@@ -1141,6 +1213,7 @@ const changedIdentity = (
     ...identity,
     properties: {
       ...(name === undefined ? {} : { name: name as SchemaValue }),
+      ...(record === undefined ? {} : { [renamedSequenceProperty]: record as SchemaValue }),
       generation: nextGeneration as SchemaValue,
       ...canonicalSequenceValues(
         { ...values, ...sequenceProperties(options) },

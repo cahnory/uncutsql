@@ -127,6 +127,19 @@ test("libSQL static replay: rules apply to the structure at each statement", () 
   ]);
 });
 
+test("libSQL static replay: RENAME COLUMN carries into a vector index", () => {
+  const replayed = Effect.runSync(
+    model(`CREATE TABLE t (e F32_BLOB(3)); CREATE INDEX i ON t (libsql_vector_idx(e));
+      ALTER TABLE t RENAME COLUMN e TO f;`),
+  );
+  assert.deepEqual(
+    replayed,
+    Effect.runSync(
+      model("CREATE TABLE t (f F32_BLOB(3)); CREATE INDEX i ON t (libsql_vector_idx(f));"),
+    ),
+  );
+});
+
 test("libSQL static replay: a dropped vector index reserves no name", () => {
   Effect.runSync(
     model(`CREATE TABLE t (e F32_BLOB(3)); CREATE INDEX i ON t (libsql_vector_idx(e));

@@ -1,8 +1,15 @@
 import { Console, Effect } from "effect";
 import { Command } from "effect/cli";
 
+import { preconditionMessage, replayDocuments } from "../chain.ts";
 import { resolveConfig, UsageError } from "../config.ts";
-import { loadConfiguredDialect, readSchemaWith, skipStandaloneDown } from "../schema-input.ts";
+import { downContext, downSkipReason } from "../down-context.ts";
+import {
+  InputError,
+  loadConfiguredDialect,
+  readSchemaWith,
+  readStandaloneDown,
+} from "../schema-input.ts";
 import { root, schemaPath } from "./shared.ts";
 
 const resolveInput = (path: string | undefined) =>
@@ -21,16 +28,45 @@ const readInput = ({ config, path }: Effect.Success<ReturnType<typeof resolveInp
     return { dialect, statements };
   });
 
+/** ADR 0046 Decision 6: checks a down against the schema after its up; the skip reason if not. */
+const checkDown = (input: Effect.Success<ReturnType<typeof resolveInput>>, source: string) =>
+  Effect.gen(function* () {
+    const skip = downSkipReason(input.path, source);
+    if (skip !== undefined) {
+      return skip;
+    }
+    const dialect = yield* loadConfiguredDialect(input.config);
+    const context = yield* downContext(dialect, input.path, source);
+    if ("skip" in context) {
+      return context.skip;
+    }
+    const down = yield* readSchemaWith(dialect, input.path, process.stdin);
+    // The preceding documents replay on their own, so a failure here is the down's.
+    const files = [...context.documents, { path: input.path, sql: source }];
+    yield* replayDocuments(dialect, [...context.parts, down], context.externals).pipe(
+      Effect.mapError(
+        (error) =>
+          new InputError({ message: preconditionMessage(files, error as Error, input.path) }),
+      ),
+    );
+    return undefined;
+  });
+
 export const check = Command.make("check", { schemaPath }, ({ schemaPath }) =>
   Effect.gen(function* () {
     const input = yield* resolveInput(schemaPath);
-    if (yield* skipStandaloneDown(input.path)) {
-      yield* Console.log(
-        "Skipped standalone down SQL. Use uncutsql verify to check the migration pair.",
-      );
-      return;
+    const down = yield* readStandaloneDown(input.path);
+    if (down === undefined) {
+      yield* readInput(input);
+    } else {
+      const skip = yield* checkDown(input, down);
+      if (skip !== undefined) {
+        yield* Console.log(
+          `Skipped standalone down SQL. Use uncutsql verify to check the migration pair.\nReason: ${skip}`,
+        );
+        return;
+      }
     }
-    yield* readInput(input);
     yield* Console.log("Valid supported SQL syntax.");
   }),
 ).pipe(

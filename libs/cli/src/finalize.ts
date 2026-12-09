@@ -1,0 +1,482 @@
+import { Effect } from "effect";
+
+import {
+  checkDataFlows,
+  diffStructures,
+  invertRenameDecisions,
+  MigrationDecisionError,
+  prepareStatementDecisions,
+  resolveDownDecisions,
+  resolveMigrationDecisions,
+} from "@uncutsql/core";
+import type {
+  DatabaseDiff,
+  DatabaseSchema,
+  DataStatementUse,
+  Dialect,
+  DownDecision,
+  LossAnswer,
+  MigrationDecision,
+  StatementFile,
+  StatementRecord,
+  StatementRenameAnswer,
+  StatementRisk,
+} from "@uncutsql/core";
+
+import { ApplicationError, describeChanges, loadRange, replayChain, replayFile } from "./chain.ts";
+import type { ReplayFile } from "./chain.ts";
+import {
+  collectDataUses,
+  collectPairFlows,
+  dataConflict,
+  dataTables,
+  holdsDataStatements,
+  rangeTouchedTables,
+} from "./data-tables.ts";
+import { chainHeaderPattern, schemaDigest } from "./lock.ts";
+import type { SchemaLock } from "./lock.ts";
+import {
+  decisionsLine,
+  decisionsPrefix,
+  lineEntries,
+  lineJson,
+  parseDown,
+  upDecisionsJson,
+} from "./migration-pair.ts";
+
+/** The parent state, as `readBaseline` returns it: the lock, or the dialect's empty baseline. */
+type ParentState =
+  | SchemaLock
+  | {
+      readonly database: DatabaseSchema;
+      readonly lastMigrationId: number;
+      readonly lastMigrationSha256: undefined;
+    };
+
+interface ValidatedPair {
+  readonly risks: Record<StatementFile, readonly StatementRisk[]>;
+  readonly target: DatabaseSchema;
+}
+
+export interface MigrationPairText {
+  readonly down: string;
+  readonly downPath: string;
+  readonly up: string;
+  readonly upPath: string;
+}
+
+const chainPrefix = "-- uncutsql-chain";
+const rerun = "delete them and rerun `finalize --write-decisions`";
+
+export const fail = (message: string) => Effect.fail(new ApplicationError({ message }));
+
+/** 1-based numbers of the lines starting with `prefix`. */
+const lineNumbers = (text: string, prefix: string) =>
+  text.split("\n").flatMap((line, index) => (line.startsWith(prefix) ? [index + 1] : []));
+
+/** ADR 0045 Decision 3: one chain header on line 1 of up, at most one decisions line, at its fixed line. */
+const checkMetadata = ({ down, downPath, up, upPath }: MigrationPairText) => {
+  const headers = lineNumbers(up, chainPrefix);
+  if (headers.length > 1) {
+    return `${upPath}: chain header on lines ${headers.join(" and ")}; a migration has one, on line 1`;
+  }
+  if (!chainHeaderPattern.test(up.split("\n", 1)[0]!)) {
+    return `${upPath}: invalid migration chain header on line 1`;
+  }
+  for (const [path, text, line] of [
+    [upPath, up, 2],
+    [downPath, down, 1],
+  ] as const) {
+    const found = lineNumbers(text, decisionsPrefix.trimEnd());
+    if (found.length > 1) {
+      return `${path}: decisions lines ${found.join(" and ")}; ${rerun}`;
+    }
+    if (found.length === 1 && found[0] !== line) {
+      return `${path}: decisions line on line ${found[0]}, expected on line ${line}; ${rerun}`;
+    }
+  }
+  return undefined;
+};
+
+/**
+ * ADR 0045 Decision 7: a draft generated on `parentHash`, which is not the tip, is re-parented
+ * when the parent is in the chain and the migrations after it touched no table of the draft's data
+ * tables (a draft without data statements is disjoint): the chain header names `tip` and the
+ * schema the up reaches over the current chain. Returns the rewritten pair; `validateMigrationPair`
+ * then runs every check. Otherwise it stops, naming the shared tables.
+ */
+export const reparentDraft = <Ast, Plan, E extends Error, R>(
+  dialect: Dialect<Ast, Plan, E, R>,
+  directory: string,
+  parent: ParentState,
+  pair: MigrationPairText,
+  parentHash: string,
+  tip: string,
+) =>
+  Effect.gen(function* () {
+    const unknown = () =>
+      fail(
+        `${pair.upPath}: stale draft: its parent ${parentHash.slice(0, 12)} is not in the migration history. Regenerate the draft.`,
+      );
+    if (!("formatVersion" in parent)) {
+      return yield* unknown();
+    }
+    const sources = yield* loadRange(directory, parent, { id: 0, sha256: null }, "verify");
+    const files = sources.map((file) => replayFile(directory, file));
+    const found = sources.findIndex(
+      (file) => file.sha256 === parentHash || file.baselineCheckpoint === parentHash,
+    );
+    const position = parentHash === "root" && !parent.baseline ? 0 : found + 1;
+    if (position === 0 && parentHash !== "root") {
+      return yield* unknown();
+    }
+    const down = (() => {
+      try {
+        return parseDown(pair.down);
+      } catch {
+        return undefined;
+      }
+    })();
+    const draft: ReplayFile[] = [
+      { path: pair.upPath, sql: pair.up },
+      ...(down !== undefined && "sql" in down ? [{ path: pair.downPath, sql: pair.down }] : []),
+    ];
+    const externals = parent.database.externals;
+    const prefix = files.slice(0, position);
+    const { uses } = yield* collectDataUses(dialect, [...prefix, ...draft], externals, {
+      from: prefix.length,
+    });
+    if (holdsDataStatements(uses)) {
+      const touched = yield* rangeTouchedTables(dialect, files, position, externals);
+      const conflict = dataConflict(dataTables(uses), touched);
+      if (conflict !== undefined) {
+        return yield* fail(
+          `${pair.upPath}: stale draft holding data statements: the migrations after its parent touched what they use (${conflict}). Regenerate the draft and carry its data statements over by hand.`,
+        );
+      }
+    }
+    const { replayed } = yield* replayChain(
+      directory,
+      [...files, draft[0]!],
+      dialect,
+      externals,
+      true,
+    );
+    const rest = pair.up.slice(pair.up.indexOf("\n"));
+    return {
+      ...pair,
+      up: `-- uncutsql-chain v1 ${tip} ${schemaDigest(replayed!)}${rest}`,
+    } satisfies MigrationPairText;
+  });
+
+/** The finalized migrations up to `parent`, as the documents a replay starts from. */
+export const parentChain = (directory: string, parent: ParentState) =>
+  "formatVersion" in parent
+    ? loadRange(directory, parent, { id: 0, sha256: null }, "verify").pipe(
+        Effect.map((files) => files.map((file) => replayFile(directory, file))),
+      )
+    : Effect.succeed<ReplayFile[]>([]);
+
+/**
+ * ADR 0045 Decisions 3 and 4: the one definition of a valid migration, used by `generate`'s direct
+ * path and by `finalize`. The checks stop at the first failure, which names the file and, where
+ * there is one, the statement:
+ *
+ * 1. the metadata lines are single and at their places;
+ * 2. strict replay of the chain and up reaches the schema digest of up's chain header;
+ * 3. up's decisions line, if any, validates against the parent and that schema, with no pending
+ *    question; down's line, if any, validates against down's questions (ADR 0047 Decision 6);
+ * 4. unless down is the unavailable record, strict replay of chain, up and down returns to the
+ *    parent schema;
+ * 5. with `checkLoss`, up and down each pass the checks on their net flow (ADR 0048 Decision 7).
+ *
+ * The replay is seeded with the parent's externals. Returns the replayed target schema and the
+ * risks of each file, which finalize asks about.
+ */
+export const validateMigrationPair = <Ast, Plan, E extends Error, R>(
+  dialect: Dialect<Ast, Plan, E, R>,
+  directory: string,
+  parent: ParentState,
+  pair: MigrationPairText,
+  /**
+   * For a caller that holds the schema it generated the pair for (the direct `generate` path):
+   * the header's digest is then that schema's, and the replay is compared with it as structures
+   * (after the dialect's normal form, as `verify` does), because a replay yields the normal form
+   * and the schema files may not. `externals` are the ones the caller confirmed, which the replay
+   * resolves against instead of the parent's. Finalize passes neither: it holds no schema file.
+   */
+  generated?: DatabaseSchema,
+  /** Told each data statement of up and down, once each (ADR 0046 Decision 2.3). */
+  onDataStatement?: (found: {
+    readonly path: string;
+    readonly statement: number;
+    readonly use: DataStatementUse;
+  }) => void,
+  /** `false` for a draft being written, which fails the check by design until it is filled. */
+  checkLoss = true,
+): Effect.Effect<ValidatedPair, ApplicationError, R> =>
+  Effect.gen(function* () {
+    const metadata = checkMetadata(pair);
+    if (metadata !== undefined) {
+      return yield* fail(metadata);
+    }
+    const header = chainHeaderPattern.exec(pair.up.split("\n", 1)[0]!)!;
+    const structureDiff = (a: DatabaseSchema, b: DatabaseSchema) =>
+      diffStructures(dialect, a, b).pipe(
+        Effect.mapError((error) => new ApplicationError({ message: error.message })),
+      );
+    const externals = (generated ?? parent.database).externals;
+    const chain = yield* parentChain(directory, parent);
+    // Only the documents of `files` from `told` on are told; the chain's are finalized migrations.
+    const replay = (told: number, ...files: ReplayFile[]) =>
+      replayChain(
+        directory,
+        [...chain, ...files],
+        dialect,
+        externals,
+        true,
+        onDataStatement &&
+          ((use) => {
+            const index = (use.document ?? 0) - chain.length;
+            if (index >= told) {
+              onDataStatement({ path: files[index]!.path, statement: use.statement, use });
+            }
+          }),
+      ).pipe(Effect.map(({ replayed }) => replayed!));
+    const upFile = { path: pair.upPath, sql: pair.up };
+    const target = yield* replay(0, upFile);
+    const reached = (diff: DatabaseDiff) =>
+      fail(
+        `${pair.upPath}: the up does not reach the schema of its chain header (${header[2]!.slice(0, 12)}): ${describeChanges(diff) || "no structural change"}`,
+      );
+    if (generated === undefined) {
+      if (schemaDigest(target) !== header[2]) {
+        return yield* reached(yield* structureDiff(parent.database, target));
+      }
+    } else {
+      const diff = yield* structureDiff(generated, target);
+      if (diff.changes.length || schemaDigest(generated) !== header[2]) {
+        return yield* reached(diff);
+      }
+    }
+    const decisionLine = pair.up.split("\n")[1];
+    let supplied: unknown;
+    if (decisionLine?.startsWith(decisionsPrefix)) {
+      try {
+        supplied = JSON.parse(decisionLine.slice(decisionsPrefix.length));
+      } catch {
+        return yield* fail(`${pair.upPath}: line 2: the decisions line is not valid JSON`);
+      }
+    }
+    // ADR 0045 Decision 3.4: finalize records statement answers; a draft holds none.
+    const holdsStatements = (line: unknown) =>
+      typeof line === "object" && line !== null && "statements" in line;
+    if (holdsStatements(supplied)) {
+      return yield* fail(
+        `${pair.upPath}: line 2: a draft's decisions line holds no \`statements\`; finalize records them`,
+      );
+    }
+    yield* resolveMigrationDecisions(
+      parent.database,
+      generated ?? target,
+      supplied,
+      dialect.typeChange,
+    ).pipe(
+      Effect.mapError((error) =>
+        error instanceof MigrationDecisionError
+          ? new ApplicationError({
+              message: `${pair.upPath}: ${decisionLine?.startsWith(decisionsPrefix) ? "line 2: " : ""}${error.message}`,
+            })
+          : new ApplicationError({ message: `${pair.upPath}: ${error.message}` }),
+      ),
+    );
+    let down;
+    try {
+      down = parseDown(pair.down);
+    } catch (cause) {
+      return yield* fail(
+        `${pair.downPath}: ${cause instanceof Error ? cause.message : String(cause)}`,
+      );
+    }
+    const downFile = "sql" in down ? { path: pair.downPath, sql: pair.down } : undefined;
+    let downAnswers: readonly DownDecision[] = [];
+    if ("sql" in down && down.decisions) {
+      const document = lineJson(down.decisions);
+      if (document === undefined) {
+        return yield* fail(`${pair.downPath}: line 1: the decisions line is not valid JSON`);
+      }
+      if (holdsStatements(document)) {
+        return yield* fail(
+          `${pair.downPath}: line 1: a draft's decisions line holds no \`statements\`; finalize records them`,
+        );
+      }
+      downAnswers = yield* resolveDownDecisions(
+        parent.database,
+        generated ?? target,
+        supplied,
+        document,
+        dialect.typeChange,
+      ).pipe(
+        Effect.mapError(
+          (error) =>
+            new ApplicationError({ message: `${pair.downPath}: line 1: ${error.message}` }),
+        ),
+      );
+    }
+    if (downFile) {
+      const returned = yield* replay(1, upFile, downFile);
+      const diff = yield* structureDiff(parent.database, returned);
+      if (diff.changes.length) {
+        return yield* fail(
+          `${pair.downPath}: the down does not return to the parent schema: ${describeChanges(diff)}`,
+        );
+      }
+    }
+    const risks: Record<StatementFile, readonly StatementRisk[]> = { down: [], up: [] };
+    if (!checkLoss) {
+      return { risks, target };
+    }
+    const flows = yield* collectPairFlows(
+      dialect,
+      chain,
+      { down: downFile, up: upFile },
+      externals,
+    ).pipe(Effect.mapError((error) => new ApplicationError({ message: error.message })));
+    const lines = decisionLines(pair);
+    const upAnswers = lineEntries(lines.up);
+    const checked = [
+      {
+        after: target,
+        answers: upAnswers,
+        before: flows?.chain,
+        file: "up" as const,
+        flows: flows?.up,
+        path: pair.upPath,
+        schema: parent.database,
+      },
+      ...(downFile
+        ? [
+            {
+              after: parent.database,
+              // Up's renames hold in reverse (ADR 0048 Decision 8).
+              answers: [
+                ...(downAnswers as unknown as ReturnType<typeof lineEntries>),
+                ...invertRenameDecisions(upAnswers as unknown as readonly MigrationDecision[]),
+              ],
+              before: flows && [...flows.chain, ...flows.up],
+              file: "down" as const,
+              flows: flows?.down,
+              path: pair.downPath,
+              schema: target,
+            },
+          ]
+        : []),
+    ];
+    for (const { before = [], file, path, ...input } of checked) {
+      const found = checkDataFlows({ ...input, before, typeChange: dialect.typeChange });
+      const [refusal] = found.refusals;
+      if (refusal) {
+        const at = refusal.statement === undefined ? "" : `statement ${refusal.statement + 1} `;
+        return yield* fail(`${path}: ${at}${refusal.message}`);
+      }
+      risks[file] = found.risks;
+    }
+    return { risks, target };
+  });
+
+/** The JSON of each file's decisions line. */
+const decisionLines = (pair: MigrationPairText) => {
+  const down = parseDown(pair.down);
+  return {
+    down: "sql" in down ? down.decisions : undefined,
+    up: upDecisionsJson(pair.up),
+  };
+};
+
+/** The table and column answers, as the statement questions read the renames. */
+const lineAnswers = (json: string | undefined) =>
+  lineEntries(json).filter(
+    (item): item is LossAnswer => "table" in item,
+  ) as StatementRenameAnswer[];
+
+/**
+ * `validateMigrationPair`, then the finalize questions of up and down (ADR 0046 Decision 4) from
+ * the data statements it told and the risks it returned: up is read against the parent schema, down
+ * against the schema up reaches. `found` lists the data statements of both files.
+ */
+export const validatePairWithQuestions = <Ast, Plan, E extends Error, R>(
+  dialect: Dialect<Ast, Plan, E, R>,
+  directory: string,
+  parent: ParentState,
+  pair: MigrationPairText,
+  generated?: DatabaseSchema,
+  checkLoss?: boolean,
+) =>
+  Effect.gen(function* () {
+    const found: { path: string; statement: number; use: DataStatementUse }[] = [];
+    const { risks, target } = yield* validateMigrationPair(
+      dialect,
+      directory,
+      parent,
+      pair,
+      generated,
+      (use) => {
+        found.push(use);
+      },
+      checkLoss,
+    );
+    // An experimental dialect resolves no data statement: finalize refuses its drafts' data
+    // statements (ADR 0046 Decision 2.3), and the ones its generator writes are not asked about.
+    const asked = (file: StatementFile, path: string) =>
+      dialect.experimental === true
+        ? { risks: [], uses: [] }
+        : {
+            risks: risks[file],
+            uses: found.filter((item) => item.path === path).map((item) => item.use),
+          };
+    const lines = decisionLines(pair);
+    // Throws on a risk at a statement that is not a data statement.
+    const questions = yield* Effect.try({
+      catch: (cause) => new ApplicationError({ message: (cause as Error).message }),
+      try: () =>
+        prepareStatementDecisions([
+          {
+            ...asked("up", pair.upPath),
+            file: "up",
+            renames: lineAnswers(lines.up),
+            schema: parent.database,
+          },
+          {
+            ...asked("down", pair.downPath),
+            file: "down",
+            renames: lineAnswers(lines.down),
+            schema: target,
+          },
+        ]),
+    });
+    return { found, questions, target };
+  });
+
+/**
+ * ADR 0045 Decision 5: records finalize's answers as `statements` on the decisions line of each
+ * file that has some, before hashing. Up keeps what generate recorded; down gets a line 1 if it
+ * has none.
+ */
+export const recordStatementDecisions = (
+  pair: MigrationPairText,
+  records: Record<StatementFile, readonly StatementRecord[]>,
+): MigrationPairText => {
+  const record = (text: string, at: 0 | 1, statements: readonly StatementRecord[]) => {
+    if (!statements.length) {
+      return text;
+    }
+    const lines = text.split("\n");
+    const present = lines[at]?.startsWith(decisionsPrefix) === true;
+    const existing = present
+      ? (lineJson(lines[at]!.slice(decisionsPrefix.length)) as object)
+      : { decisions: [], version: 1 };
+    lines.splice(at, present ? 1 : 0, decisionsLine({ ...existing, statements }).slice(0, -1));
+    return lines.join("\n");
+  };
+  return { ...pair, down: record(pair.down, 0, records.down), up: record(pair.up, 1, records.up) };
+};

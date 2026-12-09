@@ -20,6 +20,8 @@ export type Inspection =
       readonly failure: string | undefined;
       /** The dialect module when it loaded; undefined without a dialect or when the import failed. */
       readonly module: LoadedDialectModule | undefined;
+      /** Why the document, a migration down, is not analyzed (ADR 0046 Decision 6). */
+      readonly skip?: string | undefined;
     };
 
 interface ItemSnapshot {
@@ -39,10 +41,11 @@ const MAPPERS_KEY = /"mappers"|\bmappers\s*:/;
 
 /**
  * The Project, Dialect and Mappers language status items. They match schema documents only:
- * `*.uncut.sql` files and each known configuration's single-file `schema`; down files never match.
+ * `*.uncut.sql` files, each known configuration's single-file `schema` and the migration downs shown.
  */
 export function createStatus(
   inspect: (doc: vscode.TextDocument) => Promise<Inspection | undefined>,
+  isMigrationDown: (doc: vscode.TextDocument) => boolean,
 ) {
   const project = vscode.languages.createLanguageStatusItem("uncutsql.project", [uncutSelector]);
   const dialect = vscode.languages.createLanguageStatusItem("uncutsql.dialect", [uncutSelector]);
@@ -85,6 +88,14 @@ export function createStatus(
     setSelector();
   }
 
+  /** A migration down of a configured project matches once it has been shown. */
+  function matched(path: string) {
+    if (!files.has(path)) {
+      files.add(path);
+      setSelector();
+    }
+  }
+
   const open = (path: string): vscode.Command => ({
     arguments: [vscode.Uri.file(path)],
     command: "vscode.open",
@@ -105,6 +116,9 @@ export function createStatus(
       ? vscode.workspace.asRelativePath(vscode.Uri.file(source), false)
       : "No configuration: SQLite defaults";
     project.command = source ? open(source) : undefined;
+    if (found.skip !== undefined) {
+      project.detail = `Skipped standalone down SQL. Use uncutsql verify to check the migration pair. Reason: ${found.skip}`;
+    }
   }
 
   async function showDialect(found: Inspection) {
@@ -208,7 +222,11 @@ export function createStatus(
 
   /** Shows the project of `doc`; a newer call supersedes an older one still loading. */
   async function show(doc: vscode.TextDocument | undefined) {
-    if (!doc || doc.uri.scheme !== "file" || basename(doc.uri.fsPath).endsWith(".down.sql")) {
+    if (!doc || doc.uri.scheme !== "file") {
+      return;
+    }
+    const down = basename(doc.uri.fsPath).endsWith(".down.sql");
+    if (down && !isMigrationDown(doc)) {
       return;
     }
     const current = ++request;
@@ -216,6 +234,12 @@ export function createStatus(
       const found = await inspect(doc);
       if (!found || current !== request) {
         return;
+      }
+      if (down && "config" in found) {
+        if (!found.config) {
+          return;
+        }
+        matched(doc.uri.fsPath);
       }
       showProject(found);
       await showDialect(found);

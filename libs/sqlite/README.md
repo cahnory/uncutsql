@@ -45,6 +45,16 @@ their combined order):
   views and triggers follow the new name. It is refused while a view or trigger of the table's
   schema, or a `temp` one, reads a table that does not exist at that point, including through
   `x IN t` on the renamed table.
+- **`ALTER TABLE [schema.]t RENAME [COLUMN] a TO b`**, read in schema files as in migrations. As
+  in SQLite, these follow the new name: the table's checks, generated columns and keys, its indexes
+  (partial `WHERE` included), foreign keys of any table that reference the column, and the views
+  and triggers that read or write it. It is refused while a view or trigger of the table's schema,
+  or a `temp` one, does not resolve before or after the rename. Some renames that SQLite accepts
+  are refused too, naming the view or trigger, because their result cannot be predicted: a view
+  column without `AS` computed from the column (`a + 1`), a `NATURAL` or `USING` join on it, and a
+  source with unknown columns (a table-valued function or recursive query). Renaming from or to
+  `rowid`, `_rowid_` or `oid` (except in `WITHOUT ROWID` tables), or from a column named `true` or
+  `false`, is also refused. `uncutsql generate` does not write this statement.
 - **`ALTER TABLE [schema.]t ADD [COLUMN] <column definition>`**. As in SQLite, the new column
   cannot be `PRIMARY KEY`, `UNIQUE`, a stored generated column, or `NOT NULL` without a non-NULL
   default.
@@ -65,12 +75,14 @@ and comparison operators, function calls (including aggregates with `FILTER` and
 `CASE`, `CAST`, `IN`, `BETWEEN`, `LIKE` / `GLOB`, `EXISTS`, JSON `->` / `->>`, `COLLATE` and
 row values.
 
-The data statements **`INSERT [OR ROLLBACK] INTO … [(columns)] SELECT …`**,
-**`UPDATE … SET … [WHERE …]`** and **`SELECT …`** are accepted and checked, but have no effect:
+The data statements **`INSERT [OR <verb>] INTO … [(columns)]`** with `SELECT …`, `VALUES (…), …` or
+`DEFAULT VALUES` and any number of `ON CONFLICT [(columns) [WHERE …]] DO NOTHING | DO UPDATE SET …
+[WHERE …]` clauses, **`UPDATE … SET … [FROM …] [WHERE …]`**, **`DELETE FROM … [WHERE …]`** and
+**`SELECT …`** are accepted and checked, but have no effect:
 migrations and code generation never run them. Every table and column they name, including those
-of a view they read, must exist at that point (`UndeclaredTable`, `UndeclaredColumn`, or
+of a view they read and `excluded.<column>` in `DO UPDATE`, must exist at that point (`UndeclaredTable`, `UndeclaredColumn`, or
 `UndeclaredIndex` after `INDEXED BY`). `sqlite_schema`, `temp.sqlite_schema`, `sqlite_sequence`
-(while an `AUTOINCREMENT` table exists) and `pragma_foreign_key_check(…)` exist too. A
+(once a table of that schema has used `AUTOINCREMENT`) and `pragma_foreign_key_check(…)` exist too. A
 double-quoted name that matches no column is an error, although SQLite would read it as a string.
 Rows, values and types are not checked.
 
@@ -78,8 +90,8 @@ These statements include everything `uncutsql generate` writes for SQLite, table
 drop guards included: a migration's up script, read after the schema it starts from, gives the
 schema it targets.
 
-Other statements (other `ALTER TABLE`, `DROP`, `INSERT` and `UPDATE` forms, `DELETE`, a query
-that starts with `WITH` or `VALUES`, `SAVEPOINT`, `ROLLBACK`, other pragmas, …) are not supported
+Other statements (other `ALTER TABLE`, `DROP`, `REPLACE INTO`, `UPDATE OR …`, `RETURNING`,
+`WITH` before `INSERT`, `UPDATE` or `DELETE`, a query that starts with `WITH` or `VALUES`, `SAVEPOINT`, `ROLLBACK`, other pragmas, …) are not supported
 yet: they are rejected with the file, line and column. `CREATE TABLE … AS SELECT` can be parsed
 but not used for migrations: tables need explicit columns.
 
@@ -104,6 +116,8 @@ but not used for migrations: tables need explicit columns.
   it and their triggers. Row IDs and `AUTOINCREMENT` counters are preserved.
 - A table rename uses `ALTER TABLE … RENAME TO`; a column rename copies the column during a
   rebuild.
+- A draft with a `migrate` answer instead renames kept columns in place, with
+  `ALTER TABLE … RENAME COLUMN`, before the slot where you write the data step.
 
 Every migration runs in a single transaction. A rebuild disables foreign keys first, checks
 them before committing, and turns them back on: `@uncutsql/sqlite-driver` handles this for you.

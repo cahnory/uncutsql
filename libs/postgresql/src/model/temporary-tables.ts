@@ -1,15 +1,14 @@
 // Temporary tables and data statements of static replay (ADR 0036 Decisions 3 and 4). A temporary
-// table is kept apart from the structure, which never holds it; data statements only resolve names.
+// table is kept apart from the structure, which never holds it.
 import { tableKey } from "@uncutsql/core";
-import type { DatabaseTable, TableIdentity } from "@uncutsql/core";
+import type { DatabaseTable } from "@uncutsql/core";
 
 import type { Statement } from "../codecs/schema.ts";
-import type { Insert, LockTable } from "../codecs/session-data.ts";
-import { columnsOf, missingColumn, relationKindOf } from "./alterations.ts";
+import type { LockTable } from "../codecs/session-data.ts";
+import { relationKindOf } from "./alterations.ts";
 import type { Refusal, Structure } from "./alterations.ts";
-import { unresolvedNames } from "./column-uses.ts";
 import { relationIdentity } from "./identity.ts";
-import { isMaterialized, resolveQuery, rewriteReferences } from "./views.ts";
+import { isMaterialized } from "./views.ts";
 
 /** The schema of the session's temporary tables. */
 export const temporarySchema = "pg_temp";
@@ -68,10 +67,10 @@ export const temporaryTarget = (
   }
 };
 
-const externalTable = (state: Structure, key: string): DatabaseTable | undefined =>
+export const externalTable = (state: Structure, key: string): DatabaseTable | undefined =>
   state.externalTables.find((item) => tableKey(item.identity) === key);
 
-const undeclared = (state: Structure, key: string, label: string): Refusal => {
+export const undeclared = (state: Structure, key: string, label: string): Refusal => {
   const other = relationKindOf(state, key);
   return other === undefined
     ? {
@@ -99,85 +98,4 @@ export const lockRefusal = (
     (view !== undefined && !isMaterialized(view))
     ? undefined
     : undeclared(state, key, `${identity.schema}.${identity.name}`);
-};
-
-/** Every name of an `INSERT` that does not resolve in the structure at the statement. */
-export const insertRefusals = (
-  state: Structure,
-  temporaries: Temporaries,
-  statement: Insert,
-  onRead?: (identity: TableIdentity) => void,
-): readonly Refusal[] => {
-  const identity = relationIdentity(statement.schema, statement.name);
-  const key = tableKey(identity);
-  const label = `${identity.schema}.${identity.name}`;
-  const table =
-    temporaryOf(temporaries, statement.schema, statement.name)?.table ??
-    state.relations.get(key) ??
-    externalTable(state, key);
-  const refusals: Refusal[] = [];
-  if (table === undefined) {
-    const view = state.views.get(key);
-    refusals.push(
-      view !== undefined && !isMaterialized(view)
-        ? { code: "UnsupportedStatement", reason: `an INSERT into a view is not supported yet` }
-        : undeclared(state, key, label),
-    );
-  } else {
-    for (const column of statement.columns ?? []) {
-      if (!table.columns.some((item) => item.name === column)) {
-        refusals.push({
-          code: "UndeclaredColumn",
-          column,
-          missing: missingColumn(tableKey(table.identity), column),
-          reason: `table ${label} has no column ${column}`,
-        });
-      }
-    }
-  }
-  // Unqualified names read `pg_temp` before `public`.
-  const query = resolveQuery(
-    rewriteReferences(statement.query, (reference, cte) =>
-      !cte && reference["schema"] === undefined && temporaries.has(reference["table"] as string)
-        ? { ...reference, schema: temporarySchema }
-        : reference,
-    ) as Insert["query"],
-  );
-  const read = columnsOf(state);
-  const exists = (schema: string, name: string): boolean => {
-    if (schema === temporarySchema) {
-      return temporaries.has(name);
-    }
-    onRead?.({ name, schema });
-    const relation = tableKey({ name, schema });
-    return (
-      state.relations.has(relation) ||
-      state.views.has(relation) ||
-      state.sequences.has(relation) ||
-      externalTable(state, relation) !== undefined
-    );
-  };
-  const columns = (schema: string, name: string) =>
-    schema === temporarySchema
-      ? temporaries.get(name)?.table.columns.map((column) => column.name)
-      : read(schema, name);
-  for (const item of unresolvedNames(query, exists, columns)) {
-    refusals.push({
-      code: item.code,
-      ...(item.column === undefined ? {} : { column: item.column }),
-      ...(item.relation === undefined
-        ? {}
-        : {
-            object: {
-              ...(item.column === undefined ? {} : { column: item.column }),
-              table: item.relation,
-            },
-          }),
-      reason:
-        item.code === "UndeclaredTable"
-          ? `relation ${item.name} is not declared by an earlier statement`
-          : `column ${item.name} is not declared`,
-    });
-  }
-  return refusals;
 };

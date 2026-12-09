@@ -123,7 +123,7 @@ test("the first argument of libsql_vector_idx is a bare vector column of the tab
   assert.deepEqual(codes(""), ["VectorIndexColumn"]);
   assert.deepEqual(codes("e || 1"), ["VectorIndexColumn"]);
   assert.deepEqual(codes("v.e"), ["VectorIndexColumn"]);
-  assert.deepEqual(codes("missing"), ["VectorIndexColumn"]);
+  assert.deepEqual(codes("missing"), ["UndeclaredColumn"]);
   assert.deepEqual(codes("x"), ["VectorIndexColumnType"]);
   assert.deepEqual(codes("f"), ["VectorIndexColumnType"]);
   accepted(`${vectorTable} CREATE INDEX vi ON v (LIBSQL_VECTOR_IDX("E"));`);

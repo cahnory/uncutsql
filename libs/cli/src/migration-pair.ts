@@ -3,10 +3,18 @@ import { access, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { hashMigrationPair } from "@uncutsql/core";
+import type { EnumAnswer, LossAnswer } from "@uncutsql/core";
 
 import type { SchemaLock } from "./lock.ts";
 
 const isMigrationId = (id: number) => Number.isSafeInteger(id) && id > 0;
+
+/** Fixed names of a draft in the migrations directory (ADR 0045 Decision 3). */
+export const draftNames = {
+  decisions: "draft.decisions.json",
+  down: "draft.down.sql",
+  up: "draft.up.sql",
+} as const;
 
 export function pairNames(id: number) {
   if (!isMigrationId(id)) {
@@ -135,7 +143,43 @@ export function unavailableDown(reason: string): string {
   return `${unavailablePrefix}${line}\n`;
 }
 
-export function parseDown(text: string): { sql: string } | { reason: string; text: string } {
+export const decisionsPrefix = "-- uncutsql-decisions: ";
+
+/** A decisions line, newline included; U+2028 and U+2029 are escaped so it stays one line. */
+export const decisionsLine = (document: unknown) =>
+  `${decisionsPrefix}${JSON.stringify(document).replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029")}\n`;
+
+/** The JSON of up's decisions line (line 2), if it has one. */
+export const upDecisionsJson = (up: string) => {
+  const line = up.split("\n")[1];
+  return line?.startsWith(decisionsPrefix) ? line.slice(decisionsPrefix.length) : undefined;
+};
+
+export const lineJson = (json: string): unknown => {
+  try {
+    return JSON.parse(json);
+  } catch {
+    return undefined;
+  }
+};
+
+/** The answers of a decisions line's JSON: table and column entries, and enum ones. */
+export const lineEntries = (json: string | undefined): (EnumAnswer | LossAnswer)[] => {
+  const decisions = (lineJson(json ?? "") as { decisions?: unknown } | undefined)?.decisions;
+  return Array.isArray(decisions)
+    ? decisions.filter(
+        (item): item is EnumAnswer | LossAnswer =>
+          typeof item === "object" &&
+          item !== null &&
+          ("table" in item || "enum" in item) &&
+          "resolution" in item,
+      )
+    : [];
+};
+
+export function parseDown(
+  text: string,
+): { decisions?: string; sql: string } | { reason: string; text: string } {
   if (text.startsWith(unavailablePrefix)) {
     const reason = text.slice(unavailablePrefix.length, -1);
     if (!text.endsWith("\n") || !reason.trim() || /[\r\n]/.test(reason)) {
@@ -145,6 +189,18 @@ export function parseDown(text: string): { sql: string } | { reason: string; tex
   }
   if (!text.trim()) {
     throw new Error("Blank down file");
+  }
+  if (text.startsWith(decisionsPrefix)) {
+    // The first line holds the decisions as one JSON line; the whole text stays executable SQL.
+    const end = text.indexOf("\n");
+    const decisions = end === -1 ? "" : text.slice(decisionsPrefix.length, end);
+    if (!decisions.trim() || decisions.includes("\r")) {
+      throw new Error("Malformed down decisions line");
+    }
+    if (text.slice(end + 1).startsWith(unavailablePrefix)) {
+      throw new Error("Malformed down file: an unavailable record cannot follow a decisions line");
+    }
+    return { decisions, sql: text };
   }
   return { sql: text };
 }

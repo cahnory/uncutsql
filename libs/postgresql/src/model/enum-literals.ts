@@ -624,3 +624,103 @@ export const unknownEnumValues = (
   });
   return found;
 };
+
+/** The columns of the tables of the model, by schema and name. */
+const relationsOf = (
+  tables: readonly {
+    readonly columns?: readonly { readonly dataType: unknown; readonly name: string }[];
+    readonly identity: TableIdentity;
+  }[],
+) => {
+  const byKey = new Map(tables.map((table) => [tableKey(table.identity), table]));
+  return (schema: string, name: string): Columns | undefined => {
+    const table = byKey.get(tableKey({ name, schema }));
+    return table === undefined ? undefined : tableColumns(table.columns ?? []);
+  };
+};
+
+/**
+ * Calls `visit` for each string literal of an `INSERT … SELECT` query that PostgreSQL reads as an
+ * enum label: the positions of {@link mapEnumLiterals}, and a bare literal in the select list at
+ * the position of a target column of enum type. `target` names the columns of the written table,
+ * in the order the query supplies them.
+ */
+export const visitInsertEnumLiterals = (
+  query: unknown,
+  tables: Parameters<typeof relationsOf>[0],
+  target: readonly { readonly dataType: unknown }[],
+  visit: VisitEnumLiteral,
+  owner: EnumLiteralOwner,
+): void => {
+  const environment: Environment = { ctes: new Map(), relation: relationsOf(tables) };
+  const { typed, walk } = walker(visit, owner);
+  walk(query, environment);
+  const body = isRecord(query) ? query["body"] : undefined;
+  const items =
+    isRecord(body) && body["_tag"] === "SelectCore" ? (body["columns"] as readonly Record_[]) : [];
+  // A `*` shifts the positions: only a list of expressions maps onto the target columns.
+  if (!items.some((item) => item["_tag"] === "AllColumns")) {
+    for (const [at, item] of items.entries()) {
+      const type = scalarEnum(target[at]?.dataType);
+      if (type !== undefined && isRecord(item["expression"])) {
+        typed(item["expression"], type, false, environment);
+      }
+    }
+  }
+};
+
+/**
+ * Calls `visit` for each string literal of the parts of an `INSERT … VALUES`, `UPDATE`, `DELETE`
+ * or `ON CONFLICT` that PostgreSQL reads as an enum label: a value written to a column of enum
+ * type, and the positions of {@link mapEnumLiterals} in the other parts. `target` is the written
+ * table, `from` its `FROM` or `USING` item, `assigned` the values written to columns, `read` the
+ * other nodes (conditions, values that are not typed), all read with the target, the `FROM` item
+ * and, when `excluded`, the proposed row in scope.
+ */
+export const visitDataEnumLiterals = (
+  parts: {
+    readonly assigned: readonly (readonly [value: unknown, dataType: unknown])[];
+    readonly excluded?: true;
+    readonly from?: unknown;
+    readonly read: readonly unknown[];
+    readonly target: {
+      readonly alias?: string;
+      readonly columns?: readonly { readonly dataType: unknown; readonly name: string }[];
+      readonly identity: TableIdentity;
+    };
+  },
+  tables: Parameters<typeof relationsOf>[0],
+  visit: VisitEnumLiteral,
+  owner: EnumLiteralOwner,
+): void => {
+  const { alias, columns, identity } = parts.target;
+  const base: Environment = { ctes: new Map(), relation: relationsOf(tables) };
+  const own = tableColumns(columns ?? []);
+  const environment: Environment = {
+    ...base,
+    levels: [
+      [
+        {
+          columns: own,
+          name: alias ?? identity.name,
+          ...(alias === undefined && identity.schema !== undefined
+            ? { schema: identity.schema }
+            : {}),
+        },
+        ...fromEntries(parts.from, base),
+        ...(parts.excluded === true ? [{ columns: own, name: "excluded" }] : []),
+      ],
+    ],
+  };
+  const { typed, walk } = walker(visit, owner);
+  for (const [value, dataType] of parts.assigned) {
+    const type = scalarEnum(dataType);
+    if (type === undefined) {
+      walk(value, environment);
+    } else {
+      typed(value, type, false, environment);
+    }
+  }
+  walk(parts.from, environment);
+  walk(parts.read, environment);
+};

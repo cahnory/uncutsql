@@ -134,7 +134,7 @@ test("a change of the opt-in alone encodes to a comment and an empty transaction
     assert.deepEqual(plan, { operations: [], optInChanged: true, warnings: [] });
     assert.equal(sql, [optInComment, "BEGIN;", "COMMIT;"].join("\n"));
   }
-  assert.equal(lowered(keyed, keyed).sql, "");
+  assert.equal(lowered(keyed, keyed).sql, "BEGIN;\nCOMMIT;");
   // With other statements, nothing is added.
   assert.equal(
     lowered(plain, `${keyed} CREATE TABLE u (a integer);`).sql,

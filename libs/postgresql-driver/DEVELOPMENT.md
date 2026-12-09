@@ -233,6 +233,10 @@ therefore report differences that are not schema changes.
 no temporary database. `checkPrefix` runs before connecting. `src/compact.ts` reads, writes and
 compares baselines on the replay session.
 
+Both replays start with `SET LOCAL DateStyle = 'ISO, MDY'`, `IntervalStyle = 'postgres'` and
+`extra_float_digits = 1` (`ReplayRun.settings`), before stand-ins and migrations, so rows are
+written, read and digested alike. `adopt` and migration transactions on targets set none of them.
+
 1. **First replay** of the checked prefix, with stand-ins for `options.externals`. After the last
    migration's snapshot, in the tip's scope, `readData`, then `renderBaseline`. `readData` comes
    first because rendering changes `search_path`, on which row text depends.
@@ -245,9 +249,9 @@ compares baselines on the replay session.
 diff is listed as `<change> <identity>`, and a difference neither names still gives `changed
 catalog entry <entry>` or `changed canonical model`. Data lines follow, "actual instead of
 expected": `changed rows of table public.log: 2 rows instead of 1`, `…: contents`, `changed
-position of sequence public.counter: 100 instead of 1` (`(called)` marks a side with `is_called`
-when only that side has it), `changed population of materialized view public.mv: not populated
-instead of populated`. An object on one side only is a schema line, not a data line.
+position of sequence public.counter: 100 instead of 1` (next values), `changed population of
+materialized view public.mv: not populated instead of populated`. An object on one side only is a
+schema line, not a data line.
 
 **Reading.** `renderBaseline(session, scope, scripts)` takes the prefix as `checkPrefix` returns
 it, and runs in the caller's transaction, such as `replay`'s `use`. It calls `extractSchema` over
@@ -255,39 +259,57 @@ it, and runs in the caller's transaction, such as `replay`'s `use`. It calls `ex
 
 **Refusals.** It fails before writing any text with "Cannot compact migrations 1 to N: the
 replayed schema holds objects a baseline cannot write:" and one `formatExtractOmissions` line per
-omission and per advanced sequence: "unsupported sequence position <schema>.<name> (nextval was
-called by the migrations)" (`is_called`). There is no opt-in.
+omission and per sequence that was called and whose `last_value + increment` passes its bound:
+"unsupported sequence position <schema>.<name> (sequence exhausted)" without `CYCLE`, "…
+(cycling sequence at its bound)" with it. There is no opt-in.
 
 **Writing.** The extracted parts are parsed, mapped with `toDatabaseSchema` (`partsModel`) and
-written as the first migration of that model (`firstMigration`). No row, external object or
+written as the first migration of that model (`firstMigration`). No external object or
 `CONCURRENTLY` is written.
+
+- **Rows.** Every table `readData` digests, in name order; partitioned tables are omissions, so
+  none is read twice. One multi-row `INSERT` per table with rows, in the order of the row text
+  (`COLLATE "C"`), over the columns that are neither dropped nor generated. A table without such a
+  column gets one `INSERT … DEFAULT VALUES` per row.
+- **Literals.** The type's output (`format('%s', …)`) as `'…'::<format_type>`, read under
+  `search_path = public`; SQL null is `NULL`. Each statement must parse in the dialect, else
+  "Cannot write the baseline: …".
+- **Identity.** A table with a `GENERATED ALWAYS AS IDENTITY` column gets `OVERRIDING SYSTEM
+  VALUE`.
+- **Boundary.** `encodeMigration(plan, rows)` puts them at `MigrationPlan.rowsAt`: after the
+  tables, before foreign keys, `OWNED BY`, indexes, views and triggers.
 
 - **Extension pin rule.** Extract reads installed versions, so the version of each extension the
   prefix did not pin is removed before planning. `pinnedExtensions` (`src/script.ts`) reads the
   script bodies in order: the last `CREATE EXTENSION` of a name has `VERSION`, or an `ALTER
   EXTENSION … UPDATE TO` follows it. `DROP EXTENSION` clears the pin.
-- **Position statements.** A managed sequence (standalone, serial-owned or identity) with
-  `is_called` false and `last_value` other than its start gets `ALTER SEQUENCE s.n RESTART WITH v`,
-  or `ALTER TABLE s.t ALTER COLUMN c RESTART WITH v` for an identity column. They are the last
-  statements before `COMMIT`.
+- **Position statements.** A sequence's position is its next value: `last_value` when `is_called`
+  is false, else `last_value + increment`, in bigint arithmetic. A managed sequence (standalone,
+  serial-owned or identity) whose next value is not its start gets `ALTER SEQUENCE s.n RESTART
+  WITH v`, or `ALTER TABLE s.t ALTER COLUMN c RESTART WITH v` for an identity column. They are the
+  last statements before `COMMIT`.
 - **Text.** The baseline up SQL only: the script with the lowering's warning comments and a final
   newline. No chain header and no down record; the CLI writes both. A tip without objects gives an
   empty transaction.
 
 **Data.** `readData(session, scope)` returns, ordered by name: per table that no extension owns,
-the row count and the MD5 of the rows' text forms in `C` order; per sequence, `last_value` and
-`is_called`; per materialized view, `relispopulated`. An identity sequence is named
+the row count and the MD5 of the rows' text forms in `C` order; per sequence, the next value; per
+materialized view, `relispopulated`. An identity sequence is named
 `schema.table.column`, since its own name follows the table's history. History tables are left
 out. Row text depends on session settings, so compare reads made under the same ones.
 
-**Tests:** `tests/compact.native.test.ts` (ADR 0033 Decision 7 tests 1 to 5, H1 and H2) and
-`tests/compact.test.ts` (the comparison).
+**Tests:** `tests/compact.native.test.ts` (ADR 0033 Decision 7 tests 1 to 5, H1 and H2),
+`tests/compact-rows.native.test.ts` (rows) and `tests/compact.test.ts` (the comparison).
 
 ### Breaking changes
 
 - PGA-13-3: `uncutsql compact` with PostgreSQL no longer fails with "Driver does not support
   compaction". It requires `--replay-database` and writes a baseline.
 - UDF-04: `executor.compact` returns the baseline up SQL without a down record.
+- DMG-07-5: `compact` accepts advanced sequences and refuses only exhausted and cycling-at-bound
+  ones; the restore check compares next values.
+- DMG-07-6: the baseline holds the rows. A history whose materialized view calls a function that
+  inserts a row now fails the restore check (`… 2 rows instead of 1`) instead of reproducing it.
 
 ## Object differences (ADR 0032 Decision 4)
 
@@ -746,10 +768,15 @@ statements must start with an allowed form
 (`CREATE SCHEMA|SEQUENCE|TABLE|VIEW|MATERIALIZED VIEW|[UNIQUE] INDEX|FUNCTION`,
 `CREATE OR REPLACE FUNCTION`,
 `DROP SCHEMA|SEQUENCE|TABLE|VIEW|MATERIALIZED VIEW|INDEX|FUNCTION`, `ALTER TABLE|SEQUENCE`,
-`CREATE|ALTER|DROP EXTENSION`, `CREATE [CONSTRAINT] TRIGGER`, `DROP TRIGGER`, `LOCK TABLE` and the
+`CREATE|ALTER|DROP EXTENSION`, `CREATE [CONSTRAINT] TRIGGER`, `DROP TRIGGER`, `LOCK TABLE`, the
+data statements `UPDATE`, `DELETE FROM`, `INSERT INTO` and `TRUNCATE [TABLE] name, …` (DMG-03-3, ADR 0046
+Decision 2.1: exactly the forms the parser reads, so no `RETURNING`, `TRUNCATE ONLY`, `CASCADE`,
+`RESTRICT` or identity options; `DO`, `MERGE` and a leading `WITH` stay refused; checked on key words
+only, finalize's parse is the full check; tests in `tests/data-statements.native.test.ts`) and the
 drop-guard forms; not `CREATE OR REPLACE TRIGGER` or `ALTER TRIGGER`), never `CONCURRENTLY`, and
-must not name `__uncutsql_migrations` or another `__uncutsql_` identifier. This protocol targets
-trusted, generated migrations; it is not a sandbox.
+must not name `__uncutsql_migrations` or another `__uncutsql_` identifier, except the temporary
+names `__uncutsql_old_…` (ADR 0047 Decision 3). This protocol targets trusted, generated migrations;
+it is not a sandbox.
 
 Steps (ADR 0030 Decision 4) are exactly `CREATE [UNIQUE] INDEX CONCURRENTLY name ON …` without
 `IF NOT EXISTS`, `DROP INDEX CONCURRENTLY schema.name` (one name, no `IF EXISTS`, `CASCADE` or
@@ -776,6 +803,8 @@ available on this server", and run when `UNCUTSQL_POSTGRES_URL` points at a serv
 
 - PGA-07-6 (ADR 0027 Decision 4): the script protocol also accepts `CREATE TRIGGER`,
   `CREATE CONSTRAINT TRIGGER` and `DROP TRIGGER`, a change of the script format contract.
+- DMG-03-3 (ADR 0046 Decision 2.1): the script protocol also accepts `UPDATE`, `DELETE FROM`,
+  `INSERT INTO` and `TRUNCATE` in the body, never after `COMMIT`.
 
 ### Conformance
 

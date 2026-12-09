@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 
 import { document } from "@uncutsql/codec";
 import type { SourceNode } from "@uncutsql/codec";
@@ -7,6 +7,7 @@ import type {
   SchemaAnalysis,
   SchemaCompletion,
   SchemaCompletionKind,
+  SchemaContext,
   SchemaDeclaration,
   SchemaDiagnostic,
   SchemaName,
@@ -18,6 +19,7 @@ import type {
   SemanticSubject,
   SourceSpan,
 } from "@uncutsql/core";
+import { followingDiagnostics, followingScript } from "@uncutsql/core";
 
 import type { AlterTable } from "./codecs/alter-table.ts";
 import type { CommentOn } from "./codecs/comment.ts";
@@ -28,6 +30,8 @@ import type { DropTable } from "./codecs/drop-table.ts";
 import { punctuation } from "./codecs/lexical.ts";
 import type { Statement } from "./codecs/schema.ts";
 import { isUserTypeName } from "./codecs/type-name.ts";
+import { toDatabaseSchema } from "./database.ts";
+import { combineDocuments } from "./documents.ts";
 import { grammar } from "./grammar.ts";
 import { identifierPart } from "./lexer/characters.ts";
 import { builtinFunctionNames } from "./model/builtin-functions.ts";
@@ -50,6 +54,13 @@ type MutableSymbol = Omit<SchemaSymbol, "children"> & { children: SchemaSymbol[]
 const parser = document(grammar.schema, trivia);
 
 const parse = (source: string) => Effect.runSync(Effect.result(parser.decodeWithSourceMap(source)));
+
+const parsedOf = (source: string) => {
+  const parsed = parse(source);
+  return parsed._tag === "Success" ? parsed.success : undefined;
+};
+
+const precedingOf = ({ documents }: SchemaContext) => followingScript(documents, parsedOf);
 
 const kinds: Readonly<Record<string, SchemaSymbolKind>> = {
   CreateEnumType: "type",
@@ -1340,8 +1351,8 @@ const boundaries = (source: string, end: number) => {
 interface Probe {
   /** Where the probed statement starts in `text`. */
   readonly boundary: number;
-  /** The `source` offsets of a span of `text` that is in `source`. */
-  readonly original: (span: SourceSpan) => SourceSpan | undefined;
+  /** The `source` offsets of a span of `text` that is in `source`, or in a context document. */
+  readonly original: (span: SourceSpan) => (SourceSpan & { document?: number }) | undefined;
 }
 
 /** The completion that the site at the placeholder of `probe` gives. */
@@ -1364,8 +1375,8 @@ const completionAt = (
   });
   return {
     declarations: visible.flatMap((item) => {
-      const selection = probe.original(item.fields.selection);
-      if (selection === undefined) {
+      const original = probe.original(item.fields.selection);
+      if (original === undefined) {
         return [];
       }
       // An earlier lifetime shares the candidate of a later one of the same name.
@@ -1379,7 +1390,14 @@ const completionAt = (
                 other.fields.nameKey === item.fields.nameKey &&
                 other.scope?.() === item.scope?.(),
             );
-      return [{ ...declaration(item, (later ?? item).key()), selection }];
+      const { document, ...selection } = original;
+      return [
+        {
+          ...declaration(item, (later ?? item).key()),
+          ...(document === undefined ? {} : { document }),
+          selection,
+        },
+      ];
     }),
     expected: found.expected,
     // A table written without a qualifier may name a table of any schema.
@@ -1398,13 +1416,24 @@ const inDocument = (
   boundary: number,
   head: string,
   tail: string,
+  preceding?: ReturnType<typeof precedingOf>,
 ) => {
   const repaired = head + placeholder + tail + (tail.endsWith(";") ? "" : ";");
   const next = source.indexOf(";", offset);
   const rest = next === -1 ? source.length : next + 1;
   for (const after of [source.slice(rest), ""]) {
     const text = source.slice(0, boundary) + repaired + after;
-    const walked = walk(text, parse(text), true, boundary + head.length);
+    const base = preceding?.base ?? 0;
+    const script = preceding?.script(text);
+    if (preceding && !script) {
+      continue;
+    }
+    const walked = walk(
+      script?.text ?? text,
+      script ? (Result.succeed(script.parsed) as ReturnType<typeof parse>) : parse(text),
+      true,
+      base + boundary + head.length,
+    );
     if (walked.parseFailure !== undefined) {
       continue;
     }
@@ -1412,13 +1441,19 @@ const inDocument = (
     return completionAt(
       walked,
       {
-        boundary,
-        original: ({ end, start }) =>
-          end <= boundary + head.length
+        boundary: base + boundary,
+        original: (found) => {
+          if (preceding && found.start < base) {
+            return preceding.locate(found);
+          }
+          const start = found.start - base;
+          const end = found.end - base;
+          return end <= boundary + head.length
             ? { end, start }
             : start >= resumed
               ? { end: end - resumed + rest, start: start - resumed + rest }
-              : undefined,
+              : undefined;
+        },
       },
       head.length,
     );
@@ -1427,11 +1462,16 @@ const inDocument = (
 };
 
 /** Completes the statement with a placeholder name and reads the site the walk reports for it. */
-const complete = (source: string, offset: number): SchemaCompletion | undefined => {
+const complete = (
+  source: string,
+  offset: number,
+  context?: SchemaContext,
+): SchemaCompletion | undefined => {
   if (!Number.isInteger(offset) || offset < 0 || offset > source.length) {
     return undefined;
   }
   const start = prefixStart(source, offset);
+  const preceding = context && precedingOf(context);
   let previous = start - 1;
   while (previous >= 0 && /\s/.test(source[previous]!)) {
     previous -= 1;
@@ -1465,9 +1505,10 @@ const complete = (source: string, offset: number): SchemaCompletion | undefined 
         continue;
       }
       // Without ALTER or DROP, the analyses of the documents hold all that resolves here.
-      const found = /\b(?:ALTER|DROP)\b/i.test(source)
-        ? (inDocument(source, offset, boundary, head, tail) ?? alone)
-        : alone;
+      const found =
+        preceding || /\b(?:ALTER|DROP)\b/i.test(source)
+          ? (inDocument(source, offset, boundary, head, tail, preceding) ?? alone)
+          : alone;
       return { ...found, span: { end: offset, start } };
     }
   }
@@ -1476,14 +1517,27 @@ const complete = (source: string, offset: number): SchemaCompletion | undefined 
 
 /** PostgreSQL schema language service: diagnostics, Outline symbols, foreign-key navigation, rename and completion data. */
 export const languageService: LanguageService<readonly Statement[]> = {
-  analyze: (source) => {
+  analyze: (source, context) => {
     let ast: readonly Statement[] | undefined;
     try {
       const parsed = parse(source);
       if (parsed._tag === "Success") {
         ast = parsed.success.value;
       }
-      return { ...walk(source, parsed).analysis, ...(ast === undefined ? {} : { ast }) };
+      const { analysis } = walk(source, parsed);
+      const externals = context?.externals;
+      const following =
+        context &&
+        followingDiagnostics(source, context.documents, parsedOf, combineDocuments, (statements) =>
+          Effect.runSync(
+            Effect.result(toDatabaseSchema(statements, "after", externals && { externals })),
+          ),
+        );
+      return {
+        ...analysis,
+        ...(following === undefined ? {} : { diagnostics: following }),
+        ...(ast === undefined ? {} : { ast }),
+      };
     } catch (error) {
       // The contract is total: an unexpected defect still surfaces as a diagnostic.
       const message = error instanceof Error ? error.message : String(error);
@@ -1496,9 +1550,9 @@ export const languageService: LanguageService<readonly Statement[]> = {
       };
     }
   },
-  complete: (source, offset) => {
+  complete: (source, offset, context) => {
     try {
-      return complete(source, offset);
+      return complete(source, offset, context);
     } catch {
       return undefined;
     }

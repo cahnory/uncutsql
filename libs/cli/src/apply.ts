@@ -1,209 +1,41 @@
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
-import { Data, Effect, Result } from "effect";
+import { Effect, Result } from "effect";
 
-import { ParseError } from "@uncutsql/codec";
-import {
-  describeChange,
-  diffDatabases,
-  diffStructures,
-  functionKey,
-  SchemaDiffError,
-  tableKey,
-} from "@uncutsql/core";
+import { diffStructures, functionKey, SchemaDiffError, tableKey } from "@uncutsql/core";
 import type {
-  DatabaseDiff,
   DatabaseExternals,
-  DatabaseSchema,
   Dialect,
   ExecutionOptions,
   ExternalUse,
-  MigrationCheckpoint,
   MigrationExecutor,
   MigrationSource,
 } from "@uncutsql/core";
 
+import {
+  ApplicationError,
+  describeChanges,
+  loadRange,
+  parseDocuments,
+  preconditionMessage,
+  replayChain,
+  replayDocuments,
+  replayFile,
+  verifySchema,
+} from "./chain.ts";
+import type { ReplayFile } from "./chain.ts";
+import { filesToConfirm } from "./data-tables.ts";
 import { checkMigrationFiles, readMigrationLock, withMigrationDirectoryLock } from "./generate.ts";
-import { readCompactedBaseline, readMigrationFile } from "./lock.ts";
 import type { SchemaLock } from "./lock.ts";
-import { baselinePairNames, pairNames } from "./migration-pair.ts";
+import { pairNames } from "./migration-pair.ts";
 import { replayOptions } from "./replay.ts";
-
-export class ApplicationError extends Data.TaggedError("ApplicationError")<{
-  readonly message: string;
-}> {}
-
-export const loadRange = (
-  directory: string,
-  lock: SchemaLock,
-  checkpoint: MigrationCheckpoint,
-  mode: "up" | "down" | "verify",
-  /** The last migration to load, unless rolling back; the lock's tip when absent. */
-  through = lock.lastMigrationId,
-) =>
-  Effect.tryPromise({
-    catch: (cause) =>
-      new ApplicationError({ message: cause instanceof Error ? cause.message : String(cause) }),
-    try: async () => {
-      if (checkpoint.id > lock.lastMigrationId) {
-        throw new Error("Database checkpoint is ahead of the migration lock");
-      }
-      const files: (MigrationSource & { schemaHash: string })[] = [];
-      const down = mode === "down";
-      const baseline = lock.baseline;
-      if (baseline && checkpoint.id > 0 && checkpoint.id < baseline.id) {
-        throw new Error(
-          `Database is at migration ${checkpoint.id}. Use the pre-compaction migrations to reach ${baseline.id} before upgrading.`,
-        );
-      }
-      if (baseline && checkpoint.id === baseline.id) {
-        if (checkpoint.sha256 !== baseline.checkpoint) {
-          throw new Error("Database checkpoint differs from the compacted prefix");
-        }
-        if (down) {
-          throw new Error(`Cannot roll back past compacted baseline ${baseline.id}.`);
-        }
-      }
-      let first = down ? Math.max(1, checkpoint.id) : checkpoint.id + 1;
-      const last = down ? checkpoint.id : through;
-      let parent = checkpoint.sha256;
-      if (baseline && !down && checkpoint.id === 0) {
-        const file = await readCompactedBaseline(directory, lock);
-        files.push({
-          baselineCheckpoint: baseline.checkpoint,
-          down: file.down,
-          id: baseline.id,
-          schemaHash: file.schemaHash,
-          sha256: file.sha256,
-          sql: file.sql,
-        });
-        parent = baseline.checkpoint;
-        first = baseline.id + 1;
-      }
-      for (let id = first; id <= last; id++) {
-        const path = join(directory, pairNames(id).up);
-        const {
-          down: migrationDown,
-          parent: recordedParent,
-          schemaHash,
-          sha256,
-          sql,
-        } = await readMigrationFile(
-          directory,
-          pairNames(id),
-          id === lock.lastMigrationId ? lock : undefined,
-        );
-        if (down && sha256 !== checkpoint.sha256) {
-          throw new Error(`${path}: migration hash does not match the recorded digest`);
-        }
-        if (!down && recordedParent !== (parent ?? "root")) {
-          throw new Error(`${path}: parent hash does not match migration ${id - 1}`);
-        }
-        parent = sha256;
-        files.push({
-          down: migrationDown,
-          id,
-          schemaHash,
-          sha256,
-          sql,
-        });
-      }
-      if (
-        checkpoint.id === lock.lastMigrationId &&
-        checkpoint.sha256 !== lock.lastMigrationSha256
-      ) {
-        throw new Error("Database checkpoint does not match the migration lock");
-      }
-      return files;
-    },
-  });
-
-export const describeChanges = (diff: DatabaseDiff) => diff.changes.map(describeChange).join(", ");
-
-/** Exported for tests; not part of the public API. */
-export const verifySchema = (actual: DatabaseSchema, expected: DatabaseSchema, label: string) =>
-  Effect.gen(function* () {
-    const diff = yield* diffDatabases(expected, actual);
-    if (diff.changes.length) {
-      return yield* Effect.fail(
-        new ApplicationError({
-          message: `Database schema differs from the ${label}: ${describeChanges(diff)}`,
-        }),
-      );
-    }
-  });
-
-interface ReplayFile {
-  readonly path: string;
-  readonly sql: string;
-}
-
-const preconditionMessage = (files: readonly ReplayFile[], error: Error, directory: string) => {
-  if (!(error instanceof SchemaDiffError)) {
-    return `${directory}: ${error.message}`;
-  }
-  return error.diagnostics
-    .map(({ document, message, statement }) =>
-      statement === undefined
-        ? `${directory}: ${message}`
-        : `${files[document ?? 0]!.path}: statement ${statement + 1}: ${message}`,
-    )
-    .join("\n");
-};
-
-/**
- * The structure of parsed documents applied in order, by the dialect alone. `externals` seeds the
- * replay (ADR 0036 amendment A2); `onExternalUse` is told what resolves against externals.
- */
-export const replayDocuments = <Ast, Plan, E extends Error, R>(
-  dialect: Dialect<Ast, Plan, E, R>,
-  parts: readonly Ast[],
-  externals: DatabaseSchema["externals"],
-  onExternalUse?: (use: ExternalUse) => void,
-) =>
-  Effect.gen(function* () {
-    if (parts.length > 1 && !dialect.combineSchemas) {
-      return yield* Effect.fail(
-        new ApplicationError({
-          message: `Dialect ${dialect.name} does not support multipart schemas`,
-        }),
-      );
-    }
-    return yield* dialect.toDatabaseSchema(
-      parts.length > 1 ? dialect.combineSchemas!([...parts]) : parts[0]!,
-      "after",
-      (externals || onExternalUse) && {
-        ...(externals && { externals }),
-        ...(onExternalUse && { onExternalUse }),
-      },
-    );
-  });
-
-/** Parses each file as one document, stopping at the first that does not parse. */
-const parseDocuments = <Ast, Plan, E extends Error, R>(
-  dialect: Dialect<Ast, Plan, E, R>,
-  files: readonly ReplayFile[],
-) =>
-  Effect.gen(function* () {
-    const parts: Ast[] = [];
-    for (const { path, sql } of files) {
-      const parsed = yield* Effect.result(dialect.parse(sql));
-      if (Result.isFailure(parsed)) {
-        const error = parsed.failure;
-        const location = error instanceof ParseError ? `${path}:${error.line}` : path;
-        return { parts, unparsed: `${location}: ${error.message}` };
-      }
-      parts.push(parsed.success);
-    }
-    return { parts, unparsed: undefined };
-  });
 
 /**
  * Static replay of ADR 0036 Decision 7: each file is one document, parsed and converted by the
  * dialect alone. Returns the warning when a file does not parse; nothing from that file on is
  * checked then.
  */
-const replayChain = <Ast, Plan, E extends Error, R>(
+const verifyChain = <Ast, Plan, E extends Error, R>(
   directory: string,
   lock: SchemaLock,
   files: readonly ReplayFile[],
@@ -221,17 +53,7 @@ const replayChain = <Ast, Plan, E extends Error, R>(
               ),
             )).externals
         : undefined;
-    const { parts, unparsed } = yield* parseDocuments(dialect, files);
-    let replayed: DatabaseSchema | undefined;
-    if (parts.length) {
-      replayed = yield* replayDocuments(dialect, parts, externals).pipe(
-        Effect.mapError((error) =>
-          error instanceof ApplicationError
-            ? error
-            : new ApplicationError({ message: preconditionMessage(files, error, directory) }),
-        ),
-      );
-    }
+    const { parts, replayed, unparsed } = yield* replayChain(directory, files, dialect, externals);
     if (unparsed) {
       const checked = parts.length
         ? `The structure is checked up to ${files[parts.length - 1]!.path} only`
@@ -267,7 +89,7 @@ export const verifyGenerated = <Ast, Plan, E extends Error, R>(
       const lock = yield* readMigrationLock(directory, dialect.name);
       yield* checkMigrationFiles(directory, lock);
       const files = yield* loadRange(directory, lock, { id: 0, sha256: null }, "verify");
-      const warning = yield* replayChain(
+      const warning = yield* verifyChain(
         directory,
         lock,
         files.map((file) => replayFile(directory, file)),
@@ -277,17 +99,6 @@ export const verifyGenerated = <Ast, Plan, E extends Error, R>(
       return { count: files.length, ...(warning !== undefined && { warning }) };
     }),
   );
-
-const replayFile = (
-  directory: string,
-  { baselineCheckpoint, id, sql }: MigrationSource,
-): ReplayFile => ({
-  path: join(
-    directory,
-    baselineCheckpoint === undefined ? pairNames(id).up : baselinePairNames(id).up,
-  ),
-  sql,
-});
 
 const hasExternals = (externals: DatabaseExternals | undefined): externals is DatabaseExternals =>
   Object.values(externals ?? {}).some((list: readonly unknown[]) => list.length > 0);
@@ -568,12 +379,17 @@ export const applyGenerated = <
     return { ...result, ...(first?.baselineCheckpoint && { baselineId: first.id }) };
   });
 
+/**
+ * `dataDialect` checks the adopted range for authored data (ADR 0046 Decision 7) and refuses
+ * when there are any. Absent under `--confirm-data`, which skips the check.
+ */
 export const adoptGenerated = (
   executor: MigrationExecutor,
   target: string,
   directory: string,
   id: number,
   replayDatabase?: string,
+  dataDialect?: Dialect<unknown, unknown>,
 ) =>
   withMigrationDirectoryLock(
     directory,
@@ -592,9 +408,22 @@ export const adoptGenerated = (
       }
       yield* checkMigrationFiles(directory, lock);
       const files = yield* loadRange(directory, lock, { id: 0, sha256: null }, "up");
+      const adopted = files.filter((file) => file.id <= id);
+      if (dataDialect !== undefined) {
+        const replayFiles = adopted.map((file) => replayFile(directory, file));
+        const holding = yield* filesToConfirm(dataDialect, replayFiles, lock.database.externals);
+        if (holding.length) {
+          const names = holding.map((file) => basename(file.path)).join(", ");
+          return yield* Effect.fail(
+            new ApplicationError({
+              message: `Migrations hold authored data statements: ${names}. adopt replays against empty tables and cannot prove the database already holds their data effects. If it does, confirm with --confirm-data.`,
+            }),
+          );
+        }
+      }
       yield* executor.adopt(
         target,
-        files.filter((file) => file.id <= id),
+        adopted,
         (actual, expected) => verifySchema(actual, expected, `schema at migration ${id}`),
         id === lock.lastMigrationId ? lock.database : undefined,
         replayOptions(lock, replayDatabase),

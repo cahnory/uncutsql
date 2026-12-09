@@ -55,20 +55,20 @@ const readSource = (filename: string, stdin?: Readable) =>
     },
   });
 
-export const skipStandaloneDown = (path: string) =>
+/** The text of a `*.down.sql` file; `undefined` for any other input, directories included. */
+export const readStandaloneDown = (path: string) =>
   Effect.gen(function* () {
     if (!basename(path).endsWith(".down.sql")) {
-      return false;
+      return undefined;
     }
     const info = yield* Effect.tryPromise({
       catch: (cause) => new InputError({ message: `${path}: ${String(cause)}` }),
       try: () => stat(path),
     });
     if (info.isDirectory()) {
-      return false;
+      return undefined;
     }
-    yield* readSource(path);
-    return true;
+    return yield* readSource(path);
   });
 
 const readFileWith = (dialect: Dialect<unknown, unknown>, filename: string, stdin: Readable) =>

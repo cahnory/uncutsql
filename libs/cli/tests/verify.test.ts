@@ -287,12 +287,25 @@ test("sqlite: verify replays a chain from a compacted baseline", withSqliteDrive
   }
 });
 
-test("sqlite: verify warns on a baseline statement not supported yet", withSqliteDriver, () => {
-  // With AUTOINCREMENT the baseline restores `sqlite_sequence`, starting with a DELETE.
-  const f = compactable("CREATE TABLE a (id integer PRIMARY KEY AUTOINCREMENT);");
+test("sqlite: verify warns on a baseline statement not supported yet", async () => {
+  const a = "CREATE TABLE a (id integer);";
+  const b = "CREATE TABLE b (id integer);";
+  const c = "CREATE TABLE c (id integer);";
+  const f = project("sqlite", a, `${a}\n${b}`, `${a}\n${b}\n${c}`);
   try {
-    const compacted = f.run("compact", "2", "--yes");
-    assert.equal(compacted.status, 0, compacted.stderr);
+    // A baseline from a driver that writes a statement the dialect does not parse (`RETURNING`).
+    await Effect.runPromise(
+      compactGenerated(
+        {
+          compact: () =>
+            Effect.succeed(`${a}\n${b}\nINSERT INTO a (id) VALUES (1) RETURNING id;\n`),
+          dialect: "sqlite",
+        } as unknown as MigrationExecutor,
+        f.path("migrations"),
+        2,
+        () => Effect.succeed(true),
+      ),
+    );
     const result = f.run("verify");
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stderr, /migrations\/baseline-000002\.up\.sql:\d+: .*not supported yet/);
@@ -349,6 +362,33 @@ test("postgresql: verify replays a compacted baseline and needs only the externa
     fresh.close();
   }
 });
+
+for (const dialect of ["sqlite", "postgresql"] as const) {
+  test(`${dialect}: verify refuses a draft unless --ignore-draft`, () => {
+    const f = project(dialect, "CREATE TABLE a (id integer);");
+    try {
+      f.writeSchema("CREATE TABLE a (id integer);\nCREATE TABLE b (id integer);");
+      const drafted = f.run("generate", "--draft");
+      assert.equal(drafted.status, 0, drafted.stderr);
+      const refused = f.run("verify");
+      assert.equal(refused.status, 1);
+      assert.match(
+        refused.stderr,
+        /A draft exists: .*draft\.up\.sql\. Finalize or discard it, or pass --ignore-draft to skip it\./,
+      );
+      const skipped = f.run("verify", "--ignore-draft");
+      assert.equal(skipped.status, 0, skipped.stderr);
+      assert.equal(skipped.stdout, "Verified 1 migration(s).\n");
+      // A decisions file gates nothing.
+      assert.equal(f.run("discard").status, 0);
+      writeFileSync(f.path("migrations/draft.decisions.json"), "{}");
+      const decisions = f.run("verify");
+      assert.equal(decisions.status, 0, decisions.stderr);
+    } finally {
+      f.close();
+    }
+  });
+}
 
 test("verify needs a dialect", () => {
   const f = project("sqlite", "CREATE TABLE a (id integer);");

@@ -70,7 +70,7 @@ test("asks about a removed enum only when its namespace has added enums", () => 
   }
 });
 
-test("asks about a removed label only when its enum has added labels", () => {
+test("asks about each removed label, offering the added labels", () => {
   const before = model(type("status", ["a", "b"]));
   const after = model(type("status", ["c"]));
   assert.deepEqual(
@@ -83,7 +83,17 @@ test("asks about a removed label only when its enum has added labels", () => {
       value,
     })),
   );
-  for (const values of [["a"], ["b", "a"], ["a", "b", "c"]]) {
+  assert.deepEqual(
+    prepare(before, model(type("status", ["a"]))).decisions.map(({ candidates, question }) => ({
+      candidates,
+      question,
+    })),
+    [{ candidates: [], question: "Remove value 'b' of public.status?" }],
+  );
+  for (const values of [
+    ["b", "a"],
+    ["a", "b", "c"],
+  ]) {
     assert.deepEqual(prepare(before, model(type("status", values))).decisions, []);
   }
 });
@@ -290,6 +300,7 @@ const enumTypeChanges: TypeChangeSupport = {
     }
     return change.enumRenames?.enums.get(sourceKey)?.name === "state" ? "may_fail" : "may_lose";
   },
+  conversionKind: () => "explicit",
   displayTypes: () => ({ source: "source", target: "target" }),
   validateFallback: (change, literal) =>
     change.enumRenames?.enums.get(sourceKey)?.name === "state" && literal === renamedLabel(change)
@@ -432,7 +443,7 @@ test("a kept enum with a label candidate defers root retypes, even when the answ
     before,
     withRetypes(type("status", ["b"]), "target", "other"),
   );
-  assert.deepEqual(noCandidates.decisions, losses);
+  assert.deepEqual(noCandidates.decisions.filter(isRetypeQuestion), losses);
 
   const renamed = mergeRetypes(
     fresh,

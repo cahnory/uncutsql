@@ -117,3 +117,142 @@ test("static replay accepts the ALTER TABLE statements that SQLite accepts", () 
     assert.equal(replay(script)._tag === "Success", accepted, `${holder}; ${statement}`);
   }
 });
+
+const columns = `CREATE TABLE t (a INTEGER PRIMARY KEY CHECK (A > 0), b REFERENCES T (a),
+    g AS (a + 1), s INT AS (a) STORED, d DEFAULT 'a', UNIQUE (a, b), CHECK (t.a <> b),
+    FOREIGN KEY (a) REFERENCES t (a));
+  CREATE TABLE c (a REFERENCES t (a), p, CHECK (a > 0), FOREIGN KEY (p) REFERENCES t (A));
+  CREATE TABLE u (a, k);
+  CREATE INDEX i ON t (lower(a), a COLLATE NOCASE DESC, b) WHERE t.a < 9 AND a > 0;
+  CREATE INDEX literal ON t ('a');
+  CREATE VIEW v AS SELECT a, t.a AS q, main.t.A AS r, b AS a2 FROM t
+    WHERE a > 0 GROUP BY a HAVING count(a) ORDER BY a;
+  CREATE VIEW shadow AS SELECT b AS a FROM t ORDER BY a COLLATE NOCASE;
+  CREATE VIEW expression AS SELECT a + 1 AS next, (a), likely(a), b AS "a b" FROM t ORDER BY a + 1;
+  CREATE VIEW correlated AS SELECT (SELECT a FROM c) AS x, (SELECT k FROM u WHERE k = t.a) AS y
+    FROM t;
+  CREATE VIEW joined AS SELECT b FROM t JOIN u ON u.a = t.a;
+  CREATE VIEW other AS SELECT a, k FROM u;
+  CREATE VIEW nested AS WITH w AS (SELECT a AS n FROM t) SELECT s.n FROM (SELECT n FROM w) s;
+  CREATE VIEW listed(a) AS SELECT a FROM t;
+  CREATE VIEW over AS SELECT a FROM listed;
+  CREATE VIEW head AS SELECT a FROM t UNION SELECT k FROM u ORDER BY a;
+  CREATE VIEW named AS SELECT k AS a FROM u UNION SELECT a FROM t ORDER BY a;
+  CREATE TRIGGER g AFTER UPDATE OF a, b ON t WHEN new.a > old.A BEGIN
+    UPDATE t SET a = a + 1 WHERE t.a = new.a;
+    UPDATE u SET a = new.a WHERE a = (SELECT a FROM t);
+    INSERT INTO t (a, b) SELECT a, new.a FROM t;
+    INSERT INTO u (a) SELECT a FROM t;
+    DELETE FROM t WHERE a = old.a;
+    DELETE FROM u WHERE a IN (SELECT t.a FROM t);
+  END;
+  CREATE TRIGGER unrelated AFTER UPDATE OF a ON u WHEN new.a > 0 BEGIN SELECT old.a; END;
+  CREATE TEMP VIEW tv AS SELECT a FROM t;
+  CREATE TEMP TRIGGER tg AFTER UPDATE OF a ON main.t BEGIN SELECT new.a; END;`;
+
+test("SQLite's column rename rewrites constraints, indexes, foreign keys, triggers and views", () => {
+  for (const rename of [
+    "RENAME COLUMN a TO z",
+    'RENAME "A" TO "x y"',
+    "RENAME COLUMN a TO A",
+    // A column that ADD COLUMN added.
+    "ADD n REFERENCES u; ALTER TABLE t RENAME n TO z",
+  ]) {
+    const script = `${columns} ALTER TABLE t ${rename};`;
+    for (const foreignKeys of ["ON", "OFF"]) {
+      assert.deepEqual(
+        structure(script),
+        structure(
+          stored(open(script, foreignKeys))
+            .map((sql) => `${sql};`)
+            .join("\n"),
+        ),
+        `${rename}, ${foreignKeys}`,
+      );
+    }
+  }
+});
+
+const accepts = (declarations: string, statement: string) => {
+  const database = open(`${declarations};`);
+  try {
+    database.exec(statement);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+test("static replay accepts the column renames that SQLite accepts", () => {
+  const base = "CREATE TABLE t (a, b); CREATE TABLE u (z, k); CREATE INDEX i ON t (a)";
+  for (const [holder, statement] of [
+    ["", "ALTER TABLE t RENAME a TO z"],
+    ["", "ALTER TABLE T RENAME COLUMN A TO a"],
+    ["", "ALTER TABLE t RENAME a TO sqlite_a"],
+    ["", "ALTER TABLE t RENAME missing TO z"],
+    ["", "ALTER TABLE t RENAME rowid TO z"],
+    ["", "ALTER TABLE t RENAME a TO B"],
+    ["", "ALTER TABLE t RENAME a TO oid"],
+    ["", "ALTER TABLE x RENAME a TO z"],
+    ["", "ALTER TABLE i RENAME a TO z"],
+    ["CREATE VIEW v AS SELECT 1 AS n", "ALTER TABLE v RENAME n TO z"],
+    ["CREATE VIEW v AS SELECT missing FROM u", "ALTER TABLE t RENAME a TO z"],
+    ["CREATE VIEW v AS SELECT * FROM missing", "ALTER TABLE t RENAME a TO z"],
+    ["CREATE TEMP VIEW v AS SELECT * FROM missing", "ALTER TABLE t RENAME a TO z"],
+    [
+      "CREATE TRIGGER g AFTER INSERT ON u BEGIN SELECT missing FROM u; END",
+      "ALTER TABLE t RENAME a TO z",
+    ],
+    [
+      "CREATE VIEW v AS SELECT * FROM t; CREATE VIEW w AS SELECT a FROM v",
+      "ALTER TABLE t RENAME a TO z",
+    ],
+    [
+      "CREATE VIEW v AS SELECT a FROM t; CREATE VIEW w AS SELECT v.a FROM v",
+      "ALTER TABLE t RENAME a TO z",
+    ],
+    ["CREATE VIEW v AS SELECT x.a FROM (SELECT a FROM t) x", "ALTER TABLE t RENAME a TO z"],
+    ["CREATE VIEW v AS WITH q AS (SELECT a FROM t) SELECT a FROM q", "ALTER TABLE t RENAME a TO z"],
+    [
+      "CREATE VIEW v AS WITH RECURSIVE q AS (SELECT a FROM t UNION SELECT a FROM q) SELECT * FROM q",
+      "ALTER TABLE t RENAME a TO z",
+    ],
+    ["CREATE VIEW v AS SELECT 1 AS n FROM t JOIN t AS y USING (a)", "ALTER TABLE t RENAME a TO z"],
+    ["CREATE VIEW v AS SELECT z FROM t, u", "ALTER TABLE t RENAME a TO z"],
+    [
+      "CREATE TRIGGER g AFTER DELETE ON t WHEN a BEGIN SELECT 1 AS n; END",
+      "ALTER TABLE t RENAME a TO z",
+    ],
+    [
+      "CREATE VIEW v AS SELECT a FROM t; CREATE TRIGGER g INSTEAD OF UPDATE ON v WHEN new.a BEGIN SELECT 1 AS n; END",
+      "ALTER TABLE t RENAME a TO z",
+    ],
+    [
+      "CREATE TRIGGER g AFTER INSERT ON u BEGIN INSERT INTO t (missing) VALUES (1); END",
+      "ALTER TABLE t RENAME a TO z",
+    ],
+    ["CREATE VIEW v AS SELECT name FROM sqlite_master", "ALTER TABLE t RENAME a TO z"],
+  ] as const) {
+    const declarations = `${base}${holder && "; "}${holder}`;
+    const accepted = accepts(declarations, statement);
+    assert.equal(
+      replay(`${declarations}; ${statement};`)._tag === "Success",
+      accepted,
+      `${holder}; ${statement}`,
+    );
+  }
+});
+
+test("static replay refuses the column renames it cannot mirror, naming the dependent", () => {
+  for (const [holder, rename] of [
+    ["CREATE VIEW v AS SELECT a + 1 FROM t", "a TO z"],
+    ["CREATE VIEW v AS SELECT a FROM u NATURAL JOIN t", "a TO z"],
+    ["CREATE VIEW v AS SELECT (SELECT a FROM json_each('[]')) AS n FROM t", "a TO z"],
+  ] as const) {
+    const declarations = `CREATE TABLE t (a, b); CREATE TABLE u (a); ${holder}`;
+    assert.ok(accepts(declarations, `ALTER TABLE t RENAME ${rename}`), holder);
+    const result = replay(`${declarations}; ALTER TABLE t RENAME ${rename};`);
+    assert.equal(result._tag, "Failure", holder);
+    assert.match(JSON.stringify(result), /DependentObject.*view v /, holder);
+  }
+});

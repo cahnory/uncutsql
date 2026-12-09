@@ -14,6 +14,7 @@ import type {
   MigrationOperation,
   MigrationPlan,
 } from "./plan.ts";
+import type { TypeChangeAction } from "./type-change.ts";
 
 /*
  * The script of ADR 0004 Decision 3: `-- WARNING:` lines, then one transaction with one statement
@@ -251,6 +252,18 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
         const sequence = yield* qualified(operation.sequence);
         return `ALTER SEQUENCE ${sequence} ${yield* encodeSequenceAction(operation.action, sequence)}`;
       }
+      case "CopySequencePosition": {
+        // Qualified outside `public`, as `nextval` defaults are written.
+        const written = ({ name, schema }: TableIdentity) => ({
+          name,
+          ...(schema === undefined || schema === defaultNamespace ? {} : { schema }),
+        });
+        return yield* grammar.sequencePositionCopy.encode({
+          _tag: "SequencePositionCopy",
+          source: written(operation.source),
+          target: written(operation.target),
+        });
+      }
       case "CreateFunction":
         return yield* grammar.createFunction.encode(operation.definition);
       case "DropFunctions": {
@@ -271,21 +284,40 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
         });
       }
       case "LockTable":
-        return `LOCK TABLE ${yield* qualified(operation.table)} IN ACCESS EXCLUSIVE MODE`;
-      case "CheckEmpty": {
-        const table = operation.table;
-        const source = `${table.schema ?? defaultNamespace}.${table.name}${operation.column === undefined ? "" : `.${operation.column}`}`;
-        const reason = yield* grammar.expression.encode({
-          _tag: "StringLiteral",
-          value: `drop_if_empty: ${source} contains data`,
-        });
-        const where =
-          operation.column === undefined
-            ? ""
-            : ` WHERE ${yield* name(operation.column)} IS NOT NULL`;
-        return `INSERT INTO ${guardTable} (reason, violation) SELECT ${reason}, 1 FROM ${yield* qualified(table)}${where} LIMIT 1`;
-      }
+        return yield* lockTableSql(operation.table);
+      case "CheckEmpty":
+        return yield* dropGuardInsert(operation.table, operation.column);
     }
+  });
+
+/** The lock `generate` takes on a table before its guards: `LOCK TABLE … IN ACCESS EXCLUSIVE MODE`. */
+export const lockTableSql = (table: TableIdentity) =>
+  Effect.gen(function* () {
+    return `LOCK TABLE ${yield* qualified(table)} IN ACCESS EXCLUSIVE MODE`;
+  });
+
+/** The drop guard of a table or column: it inserts its violation when data is there. */
+export const dropGuardInsert = (table: TableIdentity, column?: string) =>
+  Effect.gen(function* () {
+    const source = `${table.schema ?? defaultNamespace}.${table.name}${column === undefined ? "" : `.${column}`}`;
+    const reason = yield* grammar.expression.encode({
+      _tag: "StringLiteral",
+      value: `drop_if_empty: ${source} contains data`,
+    });
+    const where = column === undefined ? "" : ` WHERE ${yield* name(column)} IS NOT NULL`;
+    return `INSERT INTO ${guardTable} (reason, violation) SELECT ${reason}, 1 FROM ${yield* qualified(table)}${where} LIMIT 1`;
+  });
+
+/** One counted guard of a type change; `label` names the column in the reason. */
+export const typeChangeGuardInsert = (
+  table: TableIdentity,
+  column: string,
+  label: string,
+  { kind, predicate }: TypeChangeAction["guards"][number],
+) =>
+  Effect.gen(function* () {
+    const reason = yield* enumLabel(`${kind}: ${label} count=`);
+    return `INSERT INTO ${guardTable} (reason, violation) SELECT ${reason} || count(*), 1 FROM ${yield* qualified(table)} WHERE ${predicate(yield* name(column))} HAVING count(*) > 0`;
   });
 
 /**
@@ -305,21 +337,29 @@ const stepsComment =
 const optInComment = "-- Only the CONCURRENTLY opt-in of an index changes: no statement to run.";
 
 /**
- * Writes a plan as a script: `""` for an empty plan, otherwise its `-- WARNING:` lines, `BEGIN;`,
- * one statement per operation, `COMMIT;` and one statement per step. Every name is
- * schema-qualified.
+ * Writes a plan as a script: its `-- WARNING:` lines, `BEGIN;`, one statement per operation,
+ * `COMMIT;` and one statement per step. An empty plan is `BEGIN;` and `COMMIT;`. Every name is
+ * schema-qualified. `rows` are written, as given and without their `;`, at `plan.rowsAt`.
  */
-export const encodeMigration = (plan: MigrationPlan): Effect.Effect<string, EncodeError> =>
+export const encodeMigration = (
+  plan: MigrationPlan,
+  rows: readonly string[] = [],
+): Effect.Effect<string, EncodeError> =>
   Effect.gen(function* () {
     const steps = plan.steps ?? [];
-    const unchanged = !plan.operations.length && !steps.length;
-    if (unchanged && plan.optInChanged !== true) {
-      return "";
-    }
+    const onlyOptIn = !plan.operations.length && !steps.length && plan.optInChanged === true;
     // Consecutive `CheckEmpty` operations share one guard table, created before the first and
     // dropped after the last.
     const statements: string[] = [];
+    /** The position in `statements` of the first statement of contract. */
+    let contract: number | undefined;
     for (const [index, operation] of plan.operations.entries()) {
+      if (index === plan.phases?.contract) {
+        contract = statements.length;
+      }
+      if (index === plan.rowsAt) {
+        statements.push(...rows);
+      }
       const guard = operation._tag === "CheckEmpty";
       if (guard && plan.operations[index - 1]?._tag !== "CheckEmpty") {
         statements.push(createGuard);
@@ -327,13 +367,15 @@ export const encodeMigration = (plan: MigrationPlan): Effect.Effect<string, Enco
       if (operation._tag === "AlterTable" && operation.action._tag === "AlterColumnType") {
         const change = operation.action.typeChange;
         if (change?.guards.length) {
-          const table = yield* qualified(operation.table);
-          const column = yield* name(operation.action.column);
-          statements.push(`LOCK TABLE ${table} IN ACCESS EXCLUSIVE MODE`, createGuard);
-          for (const { kind, predicate } of change.guards) {
-            const reason = yield* enumLabel(`${kind}: ${change.label} count=`);
+          statements.push(yield* lockTableSql(operation.table), createGuard);
+          for (const guard of change.guards) {
             statements.push(
-              `INSERT INTO ${guardTable} (reason, violation) SELECT ${reason} || count(*), 1 FROM ${table} WHERE ${predicate(column)} HAVING count(*) > 0`,
+              yield* typeChangeGuardInsert(
+                operation.table,
+                operation.action.column,
+                change.label,
+                guard,
+              ),
             );
           }
           statements.push(dropGuard);
@@ -344,15 +386,34 @@ export const encodeMigration = (plan: MigrationPlan): Effect.Effect<string, Enco
         statements.push(dropGuard);
       }
     }
+    if (plan.rowsAt === plan.operations.length) {
+      statements.push(...rows);
+    }
     const warnings = plan.warnings.map(
       (warning) => `-- WARNING: ${warning.message.replace(/[\r\n]+/g, " ")}`,
     );
     const later = yield* Effect.forEach(steps, encodeOperation);
+    const body = statements.map((statement) => `${statement};`);
+    if (plan.phases !== undefined) {
+      body.splice(
+        contract ?? body.length,
+        0,
+        "-- Fill: write the data step here.",
+        ...(plan.phases.recreated ?? []).map(
+          (subject) => `-- ${subject.replace(/[\r\n]+/g, " ")} is re-created empty.`,
+        ),
+        ...plan.phases.subjects.map(
+          (subject) => `-- ${subject.replace(/[\r\n]+/g, " ")} still holds the old values.`,
+        ),
+        "-- Contract",
+      );
+      body.unshift("-- Expand");
+    }
     return [
       ...warnings,
-      ...(steps.length ? [stepsComment] : unchanged ? [optInComment] : []),
+      ...(steps.length ? [stepsComment] : onlyOptIn ? [optInComment] : []),
       "BEGIN;",
-      ...statements.map((statement) => `${statement};`),
+      ...body,
       "COMMIT;",
       ...later.map((statement) => `${statement};`),
     ].join("\n");

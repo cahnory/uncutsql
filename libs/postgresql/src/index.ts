@@ -34,6 +34,7 @@ export {
   postgresqlGrammar,
   query,
   schema,
+  sequencePositionCopy,
   tableConstraint,
   typeName,
 } from "./grammar.ts";
@@ -152,7 +153,22 @@ export type {
   DropView,
 } from "./codecs/drop-objects.ts";
 export type { DroppedTable, DropTable } from "./codecs/drop-table.ts";
-export type { Begin, Commit, Insert, LockTable } from "./codecs/session-data.ts";
+export type {
+  Assignment,
+  DefaultValue,
+  Delete,
+  OnConflict,
+  Truncate,
+  Update,
+  Value,
+} from "./codecs/data-statements.ts";
+export type {
+  Begin,
+  Commit,
+  Insert,
+  LockTable,
+  SequencePositionCopy,
+} from "./codecs/session-data.ts";
 export type {
   AlterExtensionUpdate,
   CreateExtension,

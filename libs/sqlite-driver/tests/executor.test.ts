@@ -102,6 +102,33 @@ test("executor applies and rolls back a migration file carrying the CLI header l
   }
 });
 
+test("executor adds a column to a STRICT table but refuses an authored quick_check", async () => {
+  const target = fixture();
+  const schemas = [
+    "CREATE TABLE t (a INTEGER) STRICT",
+    "CREATE TABLE t (a INTEGER, b INTEGER) STRICT",
+  ];
+  const { desired, migrations } = generate(schemas);
+  try {
+    await Effect.runPromise(
+      applyMigrations(target.path, migrations.slice(0, 1), model(schemas[0]!), verify),
+    );
+    exec(target.path, "INSERT INTO t VALUES (1)");
+    assert.match(migrations[1]!.sql, /ADD COLUMN/);
+    const authored = source(2, "BEGIN;\nPRAGMA quick_check;\nCOMMIT;");
+    await assert.rejects(
+      Effect.runPromise(
+        applyMigrations(target.path, [migrations[0]!, authored], model(schemas[0]!), verify),
+      ),
+      /Unsupported PRAGMA/,
+    );
+    await Effect.runPromise(applyMigrations(target.path, migrations, desired, verify));
+    assert.deepEqual(read(target.path, "SELECT * FROM t"), [{ a: 1, b: null }]);
+  } finally {
+    target.close();
+  }
+});
+
 test("executor applies, records and resumes generated rebuilds without rerunning history", async () => {
   const target = fixture();
   const schemas = [
@@ -508,7 +535,11 @@ test("SQLite compaction validates the full prefix before replaying SQL", () => {
   });
 });
 
-test("a fresh database from the SQLite baseline equals one from the full history", async () => {
+/**
+ * A SQLite history whose third migration seeds rows: the fixture of the compaction tests. Returns
+ * the desired schema and the three migrations, the last one holding data statements.
+ */
+const seededHistory = () => {
   const { desired, migrations } = generate([
     "CREATE TABLE a (id integer PRIMARY KEY AUTOINCREMENT, label text);",
     "CREATE TABLE a (id integer PRIMARY KEY AUTOINCREMENT, label text); CREATE INDEX a_label ON a (label);",
@@ -520,6 +551,11 @@ test("a fresh database from the SQLite baseline equals one from the full history
       "BEGIN; INSERT INTO a VALUES (7, 'kept'), (9, 'gone'); DELETE FROM a WHERE id=9; COMMIT;",
     ),
   ];
+  return { desired, seeded };
+};
+
+test("a fresh database from the SQLite baseline equals one from the full history", async () => {
+  const { desired, seeded } = seededHistory();
   const up = compactSqlite(seeded, "__uncutsql_migrations");
   assert.doesNotMatch(up, /uncutsql-down unavailable/);
   const baseline = migrationSource({
@@ -556,11 +592,20 @@ test("SQLite baseline preserves seeded values, row IDs, triggers and the autoinc
       CREATE TABLE t(id INTEGER PRIMARY KEY AUTOINCREMENT, label TEXT, bytes BLOB, n REAL);
       CREATE TABLE audit(msg);
       CREATE TRIGGER log_insert AFTER INSERT ON t BEGIN INSERT INTO audit VALUES(new.label); END;
+      CREATE TABLE a(id INTEGER PRIMARY KEY,
+        b INTEGER NOT NULL REFERENCES b DEFERRABLE INITIALLY DEFERRED);
+      CREATE TABLE b(id INTEGER PRIMARY KEY,
+        a INTEGER NOT NULL REFERENCES a DEFERRABLE INITIALLY DEFERRED);
+      CREATE TABLE tree(id INTEGER PRIMARY KEY, parent INTEGER REFERENCES tree,
+        doubled GENERATED ALWAYS AS (id * 2) STORED);
       COMMIT;`,
     ),
     source(
       2,
       `BEGIN;
+      INSERT INTO a VALUES(1, 1);
+      INSERT INTO b VALUES(1, 1);
+      INSERT INTO tree(id, parent) VALUES(2, 1), (1, NULL);
       INSERT INTO t VALUES(42, CAST(X'610062' AS TEXT), X'00FF', 0.12345678901234567);
       INSERT INTO t(id) VALUES(71);
       DELETE FROM t WHERE id=71;
@@ -582,6 +627,14 @@ test("SQLite baseline preserves seeded values, row IDs, triggers and the autoinc
       },
     );
     assert.equal(db.prepare("SELECT count(*) AS n FROM audit").get()?.n, 3);
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+    assert.deepEqual(
+      db
+        .prepare("SELECT a.b, b.a, sum(tree.doubled) AS doubled FROM a, b, tree")
+        .all()
+        .map((row) => ({ ...row })),
+      [{ a: 1, b: 1, doubled: 6 }],
+    );
     assert.equal(
       db.prepare("SELECT CAST(msg AS TEXT) AS msg FROM audit WHERE rowid=9007199254740993").get()
         ?.msg,
@@ -592,5 +645,33 @@ test("SQLite baseline preserves seeded values, row IDs, triggers and the autoinc
     assert.equal(db.prepare("SELECT count(*) AS n FROM audit WHERE msg='next'").get()?.n, 1);
   } finally {
     db.close();
+  }
+});
+
+test("the authorizer lets the authored DML forms through the script path", async () => {
+  const target = fixture();
+  const ddl = "CREATE TABLE t (id INTEGER PRIMARY KEY, a, b); CREATE TABLE u (x PRIMARY KEY, y)";
+  const sql = `BEGIN; ${ddl};
+    INSERT INTO t VALUES (1, 'a', 'x'), (2, 'b', 'y'), (3, 'c', 'z');
+    INSERT INTO t (id, a) VALUES (4, 'd');
+    INSERT OR IGNORE INTO t (id, a) VALUES (1, 'dup');
+    INSERT OR REPLACE INTO t (id, a, b) VALUES (2, 'B', 'Y');
+    INSERT INTO t (id, a) VALUES (3, 'cc') ON CONFLICT (id) DO UPDATE SET a = excluded.a;
+    INSERT INTO t (id, a) VALUES (4, 'dd') ON CONFLICT DO NOTHING;
+    INSERT INTO u VALUES (1, 10), (2, 20);
+    INSERT INTO u DEFAULT VALUES;
+    UPDATE t SET b = u.y FROM u WHERE u.x = t.id;
+    DELETE FROM t WHERE id = 4;
+    COMMIT;`;
+  try {
+    await Effect.runPromise(applyMigrations(target.path, [source(1, sql)], model(ddl), verify));
+    assert.deepEqual(read(target.path, "SELECT id, a, b FROM t ORDER BY id"), [
+      { a: "a", b: 10, id: 1 },
+      { a: "B", b: 20, id: 2 },
+      { a: "cc", b: "z", id: 3 },
+    ]);
+    assert.equal(read(target.path, "SELECT count(*) AS n FROM u")[0]!.n, 3);
+  } finally {
+    target.close();
   }
 });

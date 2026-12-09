@@ -30,10 +30,12 @@ const generation = (column: DatabaseColumn) => constraint(column, "Generated");
 const limitsOf = (type: DataType) =>
   Object.hasOwn(integerLimits, type.name) ? integerLimits[type.name] : undefined;
 
+/** The columns the generation expression of `column` reads; none for an ordinary column. */
+export const generatedReads = (column: DatabaseColumn) =>
+  expressionColumns(generation(column)?.properties.expression);
+
 export const generatedReaders = (table: DatabaseTable, column: string) =>
-  table.columns.filter((reader) =>
-    expressionColumns(generation(reader)?.properties.expression).includes(column),
-  );
+  table.columns.filter((reader) => generatedReads(reader).includes(column));
 
 type Predicate = (column: string) => string;
 
@@ -1443,6 +1445,9 @@ export const typeChange: TypeChangeSupport = {
     schemaValueEqual(change.before.column.dataType, change.after.column.dataType)
       ? undefined
       : typeConversion(change)?.classification,
+  // `typeChangeAction` writes `USING` exactly when the conversion is not an assignment one.
+  conversionKind: (change) =>
+    typeConversion(change)?.assignment === false ? "explicit" : "implicit",
   displayTypes: ({ after, before }) => ({
     source: typeLabel(typeOf(before.column)),
     target: typeLabel(typeOf(after.column)),

@@ -1,5 +1,6 @@
 import { Data, Effect, Result, Schema } from "effect";
 
+import type { generatedColumns } from "./data-flow.ts";
 import { decodeDatabaseSchema } from "./decode.ts";
 import type { SchemaModelError } from "./decode.ts";
 import type { TypeChange, TypeChangeLiteral, TypeChangeSupport } from "./dialect.ts";
@@ -11,6 +12,7 @@ import {
   diffEnums,
   diffSequences,
   diffTriggers,
+  invertedEnumRenames,
   pairedColumns,
   sequenceRenames,
 } from "./diff.ts";
@@ -19,6 +21,7 @@ import type {
   DropGuard,
   EnumChange,
   EnumRenames,
+  MigratedSubject,
   SchemaDiffError,
   TableAlteration,
   TableChange,
@@ -33,9 +36,10 @@ interface DecisionQuestion {
   readonly candidates: readonly string[];
   readonly id: string;
   readonly question: string;
+  /** `migrate` applies to tables, columns and enum labels. */
   readonly resolution:
     | { readonly action: "pending" }
-    | { readonly action: "drop_if_empty" | "drop" }
+    | { readonly action: "drop_if_empty" | "drop" | "migrate" }
     | { readonly action: "rename"; readonly target: string };
 }
 /** A removed table, or a removed column when `column` is set. */
@@ -43,7 +47,10 @@ export interface TableMigrationDecision extends DecisionQuestion {
   readonly column?: string;
   readonly table: TableIdentity;
 }
-/** A removed enum, or a removed label when `value` is set. `drop_if_empty` does not apply. */
+/**
+ * A removed enum, or a removed label when `value` is set. `drop_if_empty` never applies; `migrate`
+ * applies to labels only.
+ */
 export interface EnumMigrationDecision extends DecisionQuestion {
   /** The enum's identity before the migration. */
   readonly enum: TableIdentity;
@@ -61,6 +68,7 @@ export interface TypeChangeDecision {
     | { readonly action: "accept_loss" }
     | { readonly action: "guard" }
     | { readonly action: "accept_failure" }
+    | { readonly action: "migrate" }
     | { readonly action?: never; readonly fallback: { readonly literal: TypeChangeLiteral } };
   readonly table: TableIdentity;
 }
@@ -164,7 +172,7 @@ const validateFallback = (
 
 interface TypeChangeReview {
   readonly change: TypeChange;
-  readonly classification: TypeChangeAnswer["classification"];
+  readonly classification: NonNullable<TypeChangeAnswer["classification"]>;
   readonly questions: readonly TypeChangeDecision[];
 }
 
@@ -263,18 +271,43 @@ const enumQuestions = (change: EnumChange, diff: DatabaseDiff): EnumMigrationDec
   }
   const { after, before } = change;
   const candidates = missingFrom(after.values, before.values);
-  return candidates.length
-    ? missingFrom(before.values, after.values).map((value) => ({
-        candidates,
-        enum: before.identity,
-        id: valueId(before.identity, after.identity, value),
-        question: `Rename value ${quoted(value)} of ${qualifiedName(before.identity)} to an added value?`,
-        resolution: { action: "pending" },
-        value,
-      }))
-    : [];
+  const name = qualifiedName(before.identity);
+  return missingFrom(before.values, after.values).map((value) => ({
+    candidates,
+    enum: before.identity,
+    id: valueId(before.identity, after.identity, value),
+    question: candidates.length
+      ? `Rename value ${quoted(value)} of ${name} to an added value?`
+      : `Remove value ${quoted(value)} of ${name}?`,
+    resolution: { action: "pending" },
+    value,
+  }));
 };
-const questions = (diff: DatabaseDiff): readonly RemovalDecision[] =>
+/** The parent schema and its generated columns, as `generatedColumns` returns them. */
+interface GeneratedParent {
+  readonly generated: ReturnType<typeof generatedColumns> | undefined;
+  readonly schema: DatabaseSchema;
+}
+
+/** ADR 0047 Decision 5 (9): names the generated columns that read a dropped column. */
+const readersSentence = (table: TableIdentity, column: string, parent?: GeneratedParent) => {
+  const key = tableKey(table);
+  const columns = parent?.schema.tables.find((item) => tableKey(item.identity) === key)?.columns;
+  const names = [...(parent?.generated?.get(key) ?? [])]
+    .filter(([, reads]) => reads.includes(column))
+    // The flows may spell a column by its key; questions show the declared name.
+    .map(([reader]) => columns?.find((item) => item.key === reader)?.name ?? reader)
+    .toSorted()
+    .map((name) => JSON.stringify(name));
+  if (!names.length) {
+    return "";
+  }
+  return names.length === 1
+    ? ` Generated column ${names[0]} reads it.`
+    : ` Generated columns ${names.join(", ")} read it.`;
+};
+
+const questions = (diff: DatabaseDiff, parent?: GeneratedParent): readonly RemovalDecision[] =>
   diff.changes.flatMap<RemovalDecision>((change) => {
     if (
       change._tag === "EnumAdded" ||
@@ -316,9 +349,11 @@ const questions = (diff: DatabaseDiff): readonly RemovalDecision[] =>
         candidates,
         column: item.column.key,
         id: columnId(change, item.column.key),
-        question: candidates.length
-          ? `Drop column ${JSON.stringify(item.column.name)} in ${tableKey(change.table)}, or rename it to an added column?`
-          : `Drop column ${JSON.stringify(item.column.name)} in ${tableKey(change.table)}?`,
+        question:
+          (candidates.length
+            ? `Drop column ${JSON.stringify(item.column.name)} in ${tableKey(change.table)}, or rename it to an added column?`
+            : `Drop column ${JSON.stringify(item.column.name)} in ${tableKey(change.table)}?`) +
+          readersSentence(change.table, item.column.key, parent),
         resolution: { action: "pending" },
         table: change.table,
       }));
@@ -331,8 +366,9 @@ const rootReview = (
   before: DatabaseSchema,
   after: DatabaseSchema,
   typeChange?: TypeChangeSupport,
+  generated?: ReturnType<typeof generatedColumns>,
 ) => {
-  const removals = questions(diff);
+  const removals = questions(diff, { generated, schema: before });
   const typeChanges = defersTypeChanges(removals)
     ? []
     : typeChangeReviews(diff, { after, before }, typeChange, "root");
@@ -353,17 +389,49 @@ export function prepareMigrationDecisions(
   before: DatabaseSchema,
   after: DatabaseSchema,
   typeChange?: TypeChangeSupport,
+  /** `before`'s generated columns, named by the drop-column questions that they read. */
+  generated?: ReturnType<typeof generatedColumns>,
 ): Effect.Effect<MigrationDecisions, SchemaDiffError>;
 export function prepareMigrationDecisions(
   before: DatabaseSchema,
   after: DatabaseSchema,
   typeChange?: TypeChangeSupport,
+  generated?: ReturnType<typeof generatedColumns>,
 ) {
   return Effect.map(
     diffDatabases(before, after),
-    (diff) => rootReview(diff, before, after, typeChange).document,
+    (diff) => rootReview(diff, before, after, typeChange, generated).document,
   );
 }
+
+/** Whether an untrusted resolution is that action and nothing else. */
+const isOnlyAction = (resolution: unknown, action: "migrate" | "pending") =>
+  isRecord(resolution) && resolution.action === action && Object.keys(resolution).length === 1;
+
+/**
+ * The type-change questions answered by a supplied `migrate`, which covers both questions of its
+ * column. Each maps to the id of a question that carries it.
+ */
+const migratedTypeChanges = (
+  decisions: readonly MigrationDecision[],
+  inputs: readonly unknown[],
+): ReadonlyMap<string, string> => {
+  const supplied = new Set(
+    inputs.flatMap((input) =>
+      isRecord(input) && isOnlyAction(input.resolution, "migrate") ? [input.id] : [],
+    ),
+  );
+  const typeChanges = decisions.filter((item) => "kind" in item);
+  const carriers = typeChanges.filter((item) => supplied.has(item.id));
+  return new Map(
+    typeChanges.flatMap((question) => {
+      const carrier = carriers.find(
+        (item) => item.column === question.column && equal(item.table, question.table),
+      );
+      return carrier ? [[question.id, carrier.id] as const] : [];
+    }),
+  );
+};
 
 const readAnswers = (
   pending: MigrationDecisions,
@@ -371,12 +439,17 @@ const readAnswers = (
   allowPending: boolean,
   typeChange?: TypeChangeSupport,
   renames?: EnumRenames,
+  /** Starts the refusal of one entry with its id, for a file the author edits by hand. */
+  namesEntries = false,
 ) =>
   Effect.gen(function* () {
     const fail = (message: string) => Effect.fail(new MigrationDecisionError({ message, pending }));
+    const refuse = (id: string, message: string) =>
+      fail(namesEntries && !message.includes(id) ? `${id}: ${message}` : message);
     const expected = new Map(pending.decisions.map((item) => [item.id, item]));
     const answers = new Map<string, MigrationDecision>();
     const targets = new Set<string>();
+    const migrated = migratedTypeChanges(pending.decisions, inputs);
     for (const input of inputs) {
       if (!isRecord(input) || typeof input.id !== "string") {
         return yield* fail("Each decision needs its original id.");
@@ -396,20 +469,26 @@ const readAnswers = (
             equal(input.table, question.table) &&
             input.column === question.column;
       if (!sameSubject || ("kind" in question && input.kind !== question.kind)) {
-        return yield* fail(`Decision identity changed: ${input.id}`);
+        return yield* refuse(input.id, `Decision identity changed: ${input.id}`);
       }
       const resolution = input.resolution;
-      if (
-        allowPending &&
-        isRecord(resolution) &&
-        resolution.action === "pending" &&
-        Object.keys(resolution).length === 1
-      ) {
+      const carrier = migrated.get(input.id);
+      if ("kind" in question && carrier !== undefined) {
+        if (!isOnlyAction(resolution, "migrate") && !isOnlyAction(resolution, "pending")) {
+          return yield* refuse(
+            input.id,
+            `Conflicting type-change decisions: ${carrier} is migrate, which also answers ${input.id}.`,
+          );
+        }
+        answers.set(input.id, { ...question, resolution: { action: "migrate" } });
+        continue;
+      }
+      if (allowPending && isOnlyAction(resolution, "pending")) {
         answers.set(input.id, question);
         continue;
       }
       if (!isRecord(resolution) || resolution.action === "pending") {
-        return yield* fail(`Unresolved decision: ${question.question}`);
+        return yield* refuse(input.id, `Unresolved decision: ${question.question}`);
       }
       if ("kind" in question) {
         const action = resolution.action;
@@ -434,17 +513,23 @@ const readAnswers = (
           if (!allowPending && typeChange) {
             const reason = validateFallback(pending, question, literal, typeChange, renames);
             if (reason !== undefined) {
-              return yield* fail(`Invalid fallback for ${question.question} ${quoted(reason)}`);
+              return yield* refuse(
+                input.id,
+                `Invalid fallback for ${question.question} ${quoted(reason)}`,
+              );
             }
           }
           answers.set(input.id, { ...question, resolution: { fallback: { literal } } });
           continue;
         }
-        return yield* fail(`Invalid resolution for ${question.question}`);
+        return yield* refuse(input.id, `Invalid resolution for ${question.question}`);
       }
       if (
         (resolution.action === "drop" ||
-          (resolution.action === "drop_if_empty" && !("enum" in question))) &&
+          (resolution.action === "drop_if_empty" && !("enum" in question)) ||
+          // An enum type holds no data to carry; its labels are held by rows.
+          (resolution.action === "migrate" &&
+            (!("enum" in question) || question.value !== undefined))) &&
         Object.keys(resolution).length === 1
       ) {
         answers.set(input.id, { ...question, resolution: { action: resolution.action } });
@@ -463,7 +548,7 @@ const readAnswers = (
               ? ["tables", idFor({ ...question.table, name: resolution.target })]
               : ["columns", idFor(question.table, resolution.target)];
         if (targets.has(target)) {
-          return yield* fail(`Multiple source ${kind} map to ${resolution.target}.`);
+          return yield* refuse(input.id, `Multiple source ${kind} map to ${resolution.target}.`);
         }
         targets.add(target);
         answers.set(input.id, {
@@ -471,7 +556,13 @@ const readAnswers = (
           resolution: { action: "rename", target: resolution.target },
         });
       } else {
-        return yield* fail(`Invalid resolution for ${question.question}`);
+        return yield* refuse(input.id, `Invalid resolution for ${question.question}`);
+      }
+    }
+    // The other question of a migrated column may be absent.
+    for (const question of pending.decisions) {
+      if ("kind" in question && migrated.has(question.id)) {
+        answers.set(question.id, { ...question, resolution: { action: "migrate" } });
       }
     }
     if (answers.size !== expected.size) {
@@ -485,7 +576,11 @@ const readAnswers = (
   });
 
 // Pair tables and enums first. Only then can their removed columns and labels become questions.
-const expandRenames = (diff: DatabaseDiff, answers: ReadonlyMap<string, MigrationDecision>) => {
+const expandRenames = (
+  diff: DatabaseDiff,
+  answers: ReadonlyMap<string, MigrationDecision>,
+  parent?: GeneratedParent,
+) => {
   const tables = new Map(
     diff.changes
       .filter((item) => item._tag === "TableAdded")
@@ -527,7 +622,10 @@ const expandRenames = (diff: DatabaseDiff, answers: ReadonlyMap<string, Migratio
     }
   }
   const changes = diff.changes.filter((item) => !consumed.has(item));
-  return { diff: { changes: [...changes, ...renames] }, nested: questions({ changes: renames }) };
+  return {
+    diff: { changes: [...changes, ...renames] },
+    nested: questions({ changes: renames }, parent),
+  };
 };
 
 const pairColumns = (diff: DatabaseDiff, resolutionFor: (id: string) => unknown): DatabaseDiff => ({
@@ -720,7 +818,8 @@ const reviewAnswers = (
         ),
     );
     const ids = new Set(current.flatMap((input) => (isRecord(input) ? [input.id] : [])));
-    const missing = nested.filter((item) => !ids.has(item.id));
+    const migrated = migratedTypeChanges(review.decisions, current);
+    const missing = nested.filter((item) => !ids.has(item.id) && !migrated.has(item.id));
     if (!merging && missing.length) {
       const required = missing.some((item) => "enum" in item)
         ? "Enum rename requires value decisions"
@@ -818,11 +917,13 @@ export function mergeMigrationDecisions(
   fresh: MigrationDecisions,
   previous: unknown,
   typeChange?: TypeChangeSupport,
+  generated?: ReturnType<typeof generatedColumns>,
 ): Effect.Effect<MigrationDecisions, MigrationDecisionError | SchemaDiffError | SchemaModelError>;
 export function mergeMigrationDecisions(
   fresh: MigrationDecisions,
   previous: unknown,
   typeChange?: TypeChangeSupport,
+  generated?: ReturnType<typeof generatedColumns>,
 ): Effect.Effect<MigrationDecisions, MigrationDecisionError | SchemaDiffError | SchemaModelError> {
   return Effect.gen(function* () {
     if (!isRecord(previous) || previous.version !== 1 || !Array.isArray(previous.decisions)) {
@@ -879,8 +980,12 @@ export function mergeMigrationDecisions(
       fresh.before,
       fresh.after,
       typeChange,
+      generated,
     ).document.decisions.map((question) => carry(question));
-    const expanded = expandRenames(freshDiff, new Map(roots.map((item) => [item.id, item])));
+    const expanded = expandRenames(freshDiff, new Map(roots.map((item) => [item.id, item])), {
+      generated,
+      schema: fresh.before,
+    });
     const decisions = [...roots, ...expanded.nested.map((question) => carry(question))];
     const deferred = defersTypeChanges(roots);
     if (typeChange && (!deferred || enumsAnswered(decisions))) {
@@ -909,9 +1014,12 @@ const resolvedTypeChanges = (
   reviews.map(({ change: { before }, classification, questions }) => {
     let loss: TypeChangeAnswer["loss"];
     let failure: TypeChangeAnswer["failure"];
+    let migrate = false;
     for (const question of questions) {
       const resolution = answers.get(question.id)?.resolution;
-      if (resolution?.action === "accept_loss" || resolution?.action === "guard") {
+      if (resolution?.action === "migrate") {
+        migrate = true;
+      } else if (resolution?.action === "accept_loss" || resolution?.action === "guard") {
         loss = resolution.action;
       } else if (resolution?.action === "accept_failure") {
         failure = { action: "accept_failure" };
@@ -925,6 +1033,7 @@ const resolvedTypeChanges = (
       table: before.table.identity,
       ...(loss ? { loss } : {}),
       ...(failure ? { failure } : {}),
+      ...(migrate ? { migrate } : {}),
     };
   });
 
@@ -961,23 +1070,39 @@ export const resolveMigrationDecisions = (
     const answers = reviewed.answers;
     const typeChanges = resolvedTypeChanges([...roots, ...reviewed.nestedTypeChanges], answers);
     const dropGuards: DropGuard[] = [];
+    const migrations: MigratedSubject[] = [];
+    // A drop guard and a migrated subject name a table or column removal the same way.
+    const recordRemoval = (id: string, subject: DropGuard) => {
+      const action = answers.get(id)?.resolution.action;
+      if (action === "drop_if_empty") {
+        dropGuards.push(subject);
+      } else if (action === "migrate") {
+        migrations.push(subject);
+      }
+    };
     for (const change of reviewed.diff.changes) {
-      if (
-        change._tag === "TableRemoved" &&
-        answers.get(idFor(change.table))?.resolution.action === "drop_if_empty"
-      ) {
-        dropGuards.push({ table: change.table });
+      if (change._tag === "TableRemoved") {
+        recordRemoval(idFor(change.table), { table: change.table });
       }
       if (!("changes" in change)) {
         continue;
       }
       for (const item of change.changes) {
-        if (
-          item._tag === "ColumnRemoved" &&
-          answers.get(columnId(change, item.column.key))?.resolution.action === "drop_if_empty"
-        ) {
-          dropGuards.push({ column: item.column.name, table: change.table });
+        if (item._tag === "ColumnRemoved") {
+          recordRemoval(columnId(change, item.column.key), {
+            column: item.column.name,
+            table: change.table,
+          });
         }
+      }
+    }
+    for (const answer of answers.values()) {
+      if (
+        "enum" in answer &&
+        answer.value !== undefined &&
+        answer.resolution.action === "migrate"
+      ) {
+        migrations.push({ enum: answer.enum, value: answer.value });
       }
     }
     const { changes } = reviewed.paired;
@@ -995,7 +1120,272 @@ export const resolveMigrationDecisions = (
     const resolved: DatabaseDiff = {
       changes: [...withRenames, ...diffComments(before, after, withRenames)],
       ...(dropGuards.length ? { dropGuards } : {}),
+      ...(migrations.length ? { migrations } : {}),
       ...(typeChanges.length ? { typeChanges } : {}),
     };
     return { decisions: { ...pending, decisions: [...answers.values()] }, diff: resolved };
+  });
+
+/** An entry of down's decisions line: up's format without the schema snapshots. */
+export type DownDecision = (
+  | Pick<TableMigrationDecision, "column" | "id" | "resolution" | "table">
+  | Pick<EnumMigrationDecision, "enum" | "id" | "resolution" | "value">
+  | Pick<TypeChangeDecision, "column" | "id" | "kind" | "resolution" | "table">
+) & { readonly kind?: TypeChangeDecision["kind"] };
+
+const invertAlteration = (item: TableAlteration): TableAlteration => {
+  if (item._tag === "ColumnAdded" || item._tag === "ColumnRemoved") {
+    return { ...item, _tag: item._tag === "ColumnAdded" ? "ColumnRemoved" : "ColumnAdded" };
+  }
+  if (item._tag === "IndexAdded" || item._tag === "IndexRemoved") {
+    return { ...item, _tag: item._tag === "IndexAdded" ? "IndexRemoved" : "IndexAdded" };
+  }
+  return { ...item, after: item.before, before: item.after } as TableAlteration;
+};
+
+/** The table and enum changes that undo a resolved diff, renames kept as renames. */
+const invertDiff = (diff: DatabaseDiff): DatabaseDiff => ({
+  changes: diff.changes.flatMap((change): DatabaseDiff["changes"] => {
+    switch (change._tag) {
+      case "TableAdded":
+        return [{ ...change, _tag: "TableRemoved" }];
+      case "TableRemoved":
+        return [{ ...change, _tag: "TableAdded" }];
+      case "TableChanged":
+      case "TableRenamed":
+        return [
+          {
+            ...change,
+            after: change.before,
+            before: change.after,
+            changes: change.changes.map(invertAlteration),
+            table: change.after.identity,
+          },
+        ];
+      case "EnumAdded":
+        return [{ ...change, _tag: "EnumRemoved" }];
+      case "EnumRemoved":
+        return [{ ...change, _tag: "EnumAdded" }];
+      case "EnumRenamed":
+      case "EnumChanged":
+        return [
+          {
+            ...change,
+            after: change.before,
+            before: change.after,
+            values: change.values.map((label) => ({ after: label.before, before: label.after })),
+          },
+        ];
+      default:
+        return [];
+    }
+  }),
+});
+
+/**
+ * Down's label questions: a renamed label is neither a removal nor a candidate. An enum type holds
+ * no data, so down does not ask about it.
+ */
+const downEnumQuestions = (
+  question: EnumMigrationDecision,
+  diff: DatabaseDiff,
+): EnumMigrationDecision[] => {
+  const { value } = question;
+  if (value === undefined) {
+    return [];
+  }
+  const change = diff.changes.find(
+    (item) =>
+      (item._tag === "EnumRenamed" || item._tag === "EnumChanged") &&
+      equal(item.before.identity, question.enum),
+  );
+  const renames = change && "values" in change ? change.values : [];
+  return renames.some((label) => label.before === value)
+    ? []
+    : [
+        {
+          ...question,
+          candidates: question.candidates.filter(
+            (candidate) => !renames.some((label) => label.after === candidate),
+          ),
+        },
+      ];
+};
+
+/**
+ * Resolves up, then asks about its diff inverted (ADR 0047 Decision 6). `defaults` holds the entries
+ * `generate` pre-fills.
+ */
+const reviewDown = (
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+  up: unknown,
+  typeChange?: TypeChangeSupport,
+) =>
+  Effect.map(
+    resolveMigrationDecisions(before, after, up, typeChange),
+    ({ decisions: resolved, diff }) => {
+      const inverted = invertDiff(diff);
+      const schemas = { after: before, before: after };
+      const renames = invertedEnumRenames(
+        diff.changes.flatMap((change) =>
+          change._tag === "EnumRenamed" || change._tag === "EnumChanged" ? [change] : [],
+        ),
+      );
+      const removals = questions(inverted).flatMap<RemovalDecision>((question) =>
+        "enum" in question ? downEnumQuestions(question, inverted) : [question],
+      );
+      const reviews = typeChangeReviews(inverted, schemas, typeChange, "all", renames);
+      const defaults: DownDecision[] = removals.flatMap((question) =>
+        "enum" in question
+          ? []
+          : [
+              {
+                ...(question.column === undefined ? {} : { column: question.column }),
+                id: question.id,
+                resolution: { action: "drop_if_empty" },
+                table: question.table,
+              },
+            ],
+      );
+      for (const { change, questions: asked } of reviews) {
+        // `change.after` is the parent's column, which up's answer names.
+        const migrated = diff.typeChanges?.some(
+          (answer) =>
+            answer.migrate &&
+            answer.column === change.after.column.name &&
+            equal(answer.table, change.after.table.identity),
+        );
+        if (migrated) {
+          defaults.push(
+            ...asked.map(({ column, id, kind, table }): DownDecision => ({
+              column,
+              id,
+              kind,
+              resolution: { action: "migrate" },
+              table,
+            })),
+          );
+        }
+      }
+      const pending: MigrationDecisions = {
+        ...schemas,
+        decisions: [...removals, ...reviews.flatMap((review) => review.questions)],
+        version: 1,
+      };
+      return { defaults, pending, renames, up: resolved.decisions };
+    },
+  );
+
+/**
+ * The entries `generate` pre-fills on down's decisions line: `drop_if_empty` for what up added and
+ * `migrate` for the columns up retyped with `migrate`. Questions without a default are left out.
+ */
+export const prepareDownDecisions = (
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+  up?: unknown,
+  typeChange?: TypeChangeSupport,
+) => Effect.map(reviewDown(before, after, up, typeChange), (review) => review.defaults);
+
+const downSubject = (question: MigrationDecision) => {
+  if ("enum" in question) {
+    return `value ${quoted(question.value!)} of ${qualifiedName(question.enum)}`;
+  }
+  const table = qualifiedName(question.table);
+  if (question.column === undefined) {
+    return `table ${table}`;
+  }
+  const column = `column ${table}.${question.column}`;
+  return "kind" in question ? `${column}, ${question.kind}` : column;
+};
+
+const renameName = (decision: MigrationDecision) => {
+  if ("kind" in decision || decision.resolution.action !== "rename") {
+    return [];
+  }
+  const { target } = decision.resolution;
+  if ("enum" in decision) {
+    const name = qualifiedName(decision.enum);
+    return [
+      decision.value === undefined
+        ? `type ${name} to ${target}`
+        : `value ${quoted(decision.value)} of ${name} to ${quoted(target)}`,
+    ];
+  }
+  const table = qualifiedName(decision.table);
+  return [
+    decision.column === undefined
+      ? `table ${table} to ${target}`
+      : `column ${table}.${decision.column} to ${target}`,
+  ];
+};
+
+/** What an author needs to correct an id: down's questions, and the renames they follow. */
+const downIdHelp = (pending: MigrationDecisions, up: readonly MigrationDecision[]): string => {
+  const listed = pending.decisions.length
+    ? `Down's decision ids are: ${pending.decisions
+        .map((question) => `${question.id} (${downSubject(question)})`)
+        .join(", ")}.`
+    : "Down has no decision questions.";
+  const renames = up.flatMap(renameName);
+  return renames.length
+    ? `${listed} Down's ids follow up's renames: ${renames.join(", ")}.`
+    : listed;
+};
+
+/**
+ * Validates down's untrusted decisions document against down's questions and returns its entries.
+ * An absent entry is not an error; a `migrate` on a type change also answers the column's other
+ * question.
+ */
+export const resolveDownDecisions = (
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+  up: unknown,
+  supplied: unknown,
+  typeChange?: TypeChangeSupport,
+) =>
+  Effect.gen(function* () {
+    const review = yield* reviewDown(before, after, up, typeChange);
+    const { pending } = review;
+    const fail = (message: string) => Effect.fail(new MigrationDecisionError({ message, pending }));
+    if (!isRecord(supplied) || supplied.version !== 1 || !Array.isArray(supplied.decisions)) {
+      return yield* fail("Expected a version 1 migration decision document.");
+    }
+    const expected = new Map(pending.decisions.map((item) => [item.id, item]));
+    const ids = new Set<string>();
+    for (const input of supplied.decisions) {
+      if (!isRecord(input) || typeof input.id !== "string") {
+        return yield* fail(`Each down decision needs an id. ${downIdHelp(pending, review.up)}`);
+      }
+      const question = expected.get(input.id);
+      if (!question) {
+        return yield* fail(`Unknown down decision: ${input.id}. ${downIdHelp(pending, review.up)}`);
+      }
+      if (ids.has(input.id)) {
+        return yield* fail(`Duplicate down decision: ${input.id}`);
+      }
+      // `readAnswers` compares the rest of the subject.
+      if (!("kind" in question) && input.kind !== undefined) {
+        return yield* fail(`Decision identity changed: ${input.id}`);
+      }
+      ids.add(input.id);
+    }
+    const migrated = migratedTypeChanges(pending.decisions, supplied.decisions);
+    const answers = yield* readAnswers(
+      {
+        ...pending,
+        decisions: pending.decisions.filter((item) => ids.has(item.id) || migrated.has(item.id)),
+      },
+      supplied.decisions,
+      false,
+      typeChange,
+      review.renames,
+      true,
+    );
+    return [...answers.values()].map((answer): DownDecision => {
+      const { candidates: _, question: __, ...entry } = answer;
+      return entry;
+    });
   });

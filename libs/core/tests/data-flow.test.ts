@@ -1,0 +1,486 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import {
+  classifyFlows,
+  flowDiagnostic,
+  generatedColumns,
+  overlappingWrites,
+  superficiallyEqual,
+  tableKey,
+} from "../src/index.ts";
+import type {
+  DatabaseSchema,
+  DataFlow,
+  MigrationDecision,
+  StatementFlow,
+  StructureStep,
+  TypeChangeSupport,
+  ValueExpression,
+} from "../src/index.ts";
+
+const table = (name: string, columns: Record<string, string>) => ({
+  columns: Object.entries(columns).map(([column, dataType]) => ({
+    constraints: [],
+    dataType,
+    key: column,
+    name: column,
+  })),
+  constraints: [],
+  identity: { name },
+  name,
+  options: {},
+});
+const schema = (...tables: ReturnType<typeof table>[]) => ({ tables }) as unknown as DatabaseSchema;
+
+const users = { name: "users" };
+const temporary = { name: "__new_users" };
+const before = schema(table("users", { age: "text", id: "integer", name: "text" }));
+const after = schema(
+  table("users", { age: "integer", full_name: "text", id: "integer", score: "integer" }),
+);
+
+const typeChange: TypeChangeSupport = {
+  classify: ({ after: to, before: from }) =>
+    from.column.dataType === to.column.dataType ? undefined : "both",
+  conversionKind: () => "explicit",
+  displayTypes: ({ after: to, before: from }) => ({
+    source: String(from.column.dataType),
+    target: String(to.column.dataType),
+  }),
+  validateFallback: () => undefined,
+};
+
+const column = (name: string, from = users): ValueExpression => ({
+  _tag: "Column",
+  column: name,
+  table: from,
+});
+const convert = (value: ValueExpression): ValueExpression => ({
+  _tag: "Convert",
+  failure: "garbage",
+  from: "text",
+  kind: "explicit",
+  mayError: false,
+  to: "integer",
+  value,
+});
+const zero: ValueExpression = { _tag: "Literal", value: 0 };
+
+const renameName: MigrationDecision = {
+  candidates: ["full_name"],
+  column: "name",
+  id: "rename",
+  question: "",
+  resolution: { action: "rename", target: "full_name" },
+  table: users,
+};
+const typeAnswer = (
+  resolution: Extract<MigrationDecision, { kind: unknown }>["resolution"],
+): MigrationDecision => ({
+  column: "age",
+  id: "type",
+  kind: "type_change_failure",
+  question: "",
+  resolution,
+  table: users,
+});
+
+const create: StatementFlow = {
+  _tag: "StructureFlow",
+  statement: 0,
+  steps: [
+    {
+      _tag: "TableCreated",
+      columns: [
+        { column: "id", content: { _tag: "Null" } },
+        { column: "age", content: { _tag: "Null" } },
+        { column: "full_name", content: { _tag: "Null" } },
+        { column: "score", content: zero },
+      ],
+      table: temporary,
+    },
+  ],
+};
+const swap: StatementFlow = {
+  _tag: "StructureFlow",
+  statement: 2,
+  steps: [
+    { _tag: "TableDropped", table: users },
+    { _tag: "TableRenamed", from: temporary, to: users },
+  ],
+};
+
+const flow = (over: Partial<DataFlow> = {}): DataFlow => ({
+  _tag: "DataFlow",
+  assignments: [],
+  mayAbort: true,
+  reads: [],
+  rows: { shape: { _tag: "Total" }, sources: [users] },
+  sideWrites: [],
+  statement: 1,
+  target: temporary,
+  write: "insert",
+  ...over,
+});
+const copy = (values: Record<string, ValueExpression> = {}, over: Partial<DataFlow> = {}) =>
+  flow({
+    assignments: Object.entries({
+      age: convert(column("age")),
+      full_name: column("name"),
+      id: column("id"),
+      score: zero,
+      ...values,
+    }).map(([name, value]) => ({ column: name, value })),
+    ...over,
+  });
+
+const classify = (data: DataFlow, decisions: readonly MigrationDecision[] = [renameName]) =>
+  classifyFlows({ after, before, decisions, flows: [create, data, swap], typeChange })[0]!.class;
+
+test("a rebuild copy through a temporary table, with an answered rename, is plumbing", () => {
+  assert.deepEqual(
+    classifyFlows({
+      after,
+      before,
+      decisions: [renameName],
+      flows: [create, copy(), swap],
+      typeChange,
+    }),
+    [{ class: "plumbing", statement: 1 }],
+  );
+});
+
+test("a copy of the old column without the rename answer is authored", () => {
+  assert.equal(classify(copy(), []), "authored");
+});
+
+type Branch = Extract<ValueExpression, { _tag: "Case" }>["branches"][number];
+// oxlint-disable-next-line unicorn/no-thenable -- ADR 0048 names the field.
+const branch = (when: Branch["when"], then: ValueExpression): Branch => ({ then, when });
+const fallback = (otherwise: ValueExpression, reads = "age"): ValueExpression => ({
+  _tag: "Case",
+  branches: [
+    branch({ _tag: "IsNull", negated: false, value: column("age") }, { _tag: "Null" }),
+    branch(
+      { _tag: "OpaqueCondition", reads: [{ column: reads, table: users }] },
+      convert(column("age")),
+    ),
+  ],
+  else: otherwise,
+});
+
+test("the fallback Case around the conversion is plumbing when answered", () => {
+  const decisions = [renameName, typeAnswer({ fallback: { literal: 0 } })];
+  assert.equal(classify(copy({ age: fallback(zero) }), decisions), "plumbing");
+  // PostgreSQL writes the literal cast to the target type.
+  assert.equal(classify(copy({ age: fallback(convert(zero)) }), decisions), "plumbing");
+  assert.equal(classify(copy({ age: fallback({ _tag: "Null" }) }), decisions), "authored");
+  assert.equal(classify(copy({ age: fallback(zero, "id") }), decisions), "authored");
+  assert.equal(classify(copy({ age: fallback(zero) })), "authored");
+});
+
+test("the conversion of a column answered migrate is authored", () => {
+  assert.equal(classify(copy(), [renameName, typeAnswer({ action: "migrate" })]), "authored");
+});
+
+test("the expected conversion includes the kind the dialect states", () => {
+  const implicit = (value: ValueExpression): ValueExpression => ({
+    ...(convert(value) as Extract<ValueExpression, { _tag: "Convert" }>),
+    kind: "implicit",
+  });
+  const run = (kind: "explicit" | "implicit", value: ValueExpression) =>
+    classifyFlows({
+      after,
+      before,
+      decisions: [renameName],
+      flows: [create, copy({ age: value }), swap],
+      typeChange: { ...typeChange, conversionKind: () => kind },
+    })[0]!.class;
+  assert.equal(run("explicit", convert(column("age"))), "plumbing");
+  assert.equal(run("implicit", implicit(column("age"))), "plumbing");
+  assert.equal(run("explicit", implicit(column("age"))), "authored");
+  assert.equal(run("implicit", convert(column("age"))), "authored");
+});
+
+test("a fallback Case around a conversion of the wrong kind is authored", () => {
+  const decisions = [renameName, typeAnswer({ fallback: { literal: 0 } })];
+  assert.equal(
+    classifyFlows({
+      after,
+      before,
+      decisions,
+      flows: [create, copy({ age: fallback(zero) }), swap],
+      typeChange: { ...typeChange, conversionKind: () => "implicit" },
+    })[0]!.class,
+    "authored",
+  );
+});
+
+test("semantic changes to a copy are authored", () => {
+  const filtered = {
+    rows: {
+      shape: {
+        _tag: "Filtered" as const,
+        condition: { _tag: "IsNull" as const, negated: true, value: column("id") },
+      },
+      sources: [users],
+    },
+  };
+  for (const data of [
+    copy({}, filtered),
+    copy({ full_name: column("id"), id: column("name") }),
+    copy({ id: convert(column("id")) }),
+    copy({ age: column("age") }),
+    copy({ score: { _tag: "Literal", value: 1 } }),
+    copy({}, { sideWrites: [{ name: "audit" }] }),
+    copy({}, { reads: "every table" }),
+    copy({}, { rows: { shape: { _tag: "Total" }, sources: [{ name: "other" }] } }),
+    copy({}, { target: users }),
+  ]) {
+    assert.equal(classify(data), "authored");
+  }
+});
+
+test("an unmodeled default does not explain an unmodeled value", () => {
+  const opaque: ValueExpression = { _tag: "Opaque", reads: [] };
+  const flows: StatementFlow[] = [
+    {
+      ...create,
+      steps: [
+        { _tag: "TableCreated", columns: [{ column: "score", content: opaque }], table: temporary },
+      ],
+    },
+    flow({ assignments: [{ column: "score", value: opaque }] }),
+    swap,
+  ];
+  assert.equal(
+    classifyFlows({ after, before, decisions: [], flows, typeChange })[0]!.class,
+    "authored",
+  );
+});
+
+test("an added column filled with its default in place is plumbing", () => {
+  const flows: StatementFlow[] = [
+    {
+      _tag: "StructureFlow",
+      statement: 0,
+      steps: [{ _tag: "ColumnAdded", column: "score", content: zero, table: users }],
+    },
+    flow({
+      assignments: [{ column: "score", value: zero }],
+      target: users,
+      write: "update",
+    }),
+  ];
+  assert.equal(
+    classifyFlows({ after, before, decisions: [], flows, typeChange })[0]!.class,
+    "plumbing",
+  );
+});
+
+test("a conversion step is classified like an assignment", () => {
+  const converted = (value: ValueExpression): StatementFlow => ({
+    _tag: "StructureFlow",
+    document: 1,
+    statement: 0,
+    steps: [{ _tag: "ColumnConverted", column: "age", table: users, value }],
+  });
+  const run = (value: ValueExpression) =>
+    classifyFlows({ after, before, decisions: [], flows: [converted(value)], typeChange });
+  assert.deepEqual(run(convert(column("age"))), [{ class: "plumbing", document: 1, statement: 0 }]);
+  assert.equal(run(column("age"))[0]!.class, "authored");
+});
+
+test("guard flows are plumbing and Opaque statements are authored", () => {
+  const guard = flow({ guard: { kind: "drop", table: users }, target: { name: "scratch" } });
+  const opaque = flow({
+    reads: "every table",
+    rows: { shape: { _tag: "Opaque" }, sources: [] },
+    sideWrites: "every table",
+  });
+  assert.equal(classify(guard), "plumbing");
+  assert.equal(
+    classify(flow({ guard: { kind: "integrity" }, reads: "every table", write: "none" })),
+    "plumbing",
+  );
+  assert.equal(classify(opaque), "authored");
+  assert.equal(classify(copy({ age: { _tag: "Opaque", reads: [] } })), "authored");
+});
+
+test("superficial equality ignores location and assignment order only", () => {
+  const data = copy();
+  const reordered = { ...data, assignments: data.assignments.toReversed(), statement: 7 };
+  assert.ok(superficiallyEqual(data, reordered));
+  assert.ok(!superficiallyEqual(data, copy({ age: column("age") })));
+  assert.ok(superficiallyEqual(data, data));
+});
+
+test("superficial equality is false for flows holding an unmodeled part", () => {
+  const opaque = (reads: string): ValueExpression => ({
+    _tag: "Opaque",
+    reads: [{ column: reads, table: users }],
+  });
+  const opaqueCondition = {
+    _tag: "OpaqueCondition",
+    reads: [{ column: "age", table: users }],
+  } as const;
+  const unmodeled: Record<string, DataFlow> = {
+    "a Filtered row shape with an opaque condition": copy(
+      {},
+      { rows: { shape: { _tag: "Filtered", condition: opaqueCondition }, sources: [users] } },
+    ),
+    "an opaque Case branch condition": copy({ age: fallback(zero) }),
+    "an Opaque inside Call": copy({
+      age: {
+        _tag: "Call",
+        args: [opaque("age")],
+        function: "lower",
+        mayError: false,
+        volatile: false,
+      },
+    }),
+    "an Opaque inside Convert": copy({ age: convert(opaque("age")) }),
+    "an Opaque row shape": copy({}, { rows: { shape: { _tag: "Opaque" }, sources: [users] } }),
+    "every table read": copy({}, { reads: "every table" }),
+    "every table side write": copy({}, { sideWrites: "every table" }),
+  };
+  for (const [name, data] of Object.entries(unmodeled)) {
+    assert.ok(!superficiallyEqual(data, data), `${name} is not equal to itself`);
+  }
+  assert.ok(
+    !superficiallyEqual(copy({ age: opaque("age") }), copy({ age: opaque("age") })),
+    "two Opaque values with the same reads are not equal",
+  );
+  assert.ok(
+    !superficiallyEqual(copy({ age: opaque("age") }), copy({ age: opaque("name") })),
+    "Opaque values with different reads are not equal",
+  );
+});
+
+test("writes overlap on the same target and columns", () => {
+  const update = (name: string, over: Partial<DataFlow> = {}) =>
+    flow({
+      assignments: [{ column: name, value: zero }],
+      target: users,
+      write: "update",
+      ...over,
+    });
+  const audit = { name: "audit" };
+  const remove = flow({ target: users, write: "delete" });
+  const overlap: [DataFlow, DataFlow][] = [
+    [update("age"), update("age")],
+    [update("age"), remove],
+    [update("age"), flow({ target: users, write: "truncate" })],
+    [update("age", { sideWrites: "every table" }), update("id", { target: audit })],
+    [update("age", { sideWrites: [audit] }), update("id", { target: audit })],
+    [update("age", { target: audit }), update("id", { sideWrites: [audit] })],
+  ];
+  const disjoint: [DataFlow, DataFlow][] = [
+    [update("age"), update("id")],
+    [update("age"), update("age", { target: audit })],
+    [remove, update("age", { target: audit })],
+    [remove, flow({ target: undefined as never, write: "none" })],
+  ];
+  for (const [a, b] of overlap) {
+    assert.ok(overlappingWrites(a, b) && overlappingWrites(b, a));
+  }
+  for (const [a, b] of disjoint) {
+    assert.ok(!overlappingWrites(a, b) && !overlappingWrites(b, a));
+  }
+});
+
+const structure = (...steps: StructureStep[]): StatementFlow => ({
+  _tag: "StructureFlow",
+  statement: 0,
+  steps,
+});
+const nothing: ValueExpression = { _tag: "Null" };
+const created = (target: { name: string }): StructureStep => ({
+  _tag: "TableCreated",
+  columns: [
+    { column: "first", content: nothing },
+    { column: "full", content: nothing, generated: { reads: ["first", "last"] } },
+    { column: "last", content: nothing },
+  ],
+  table: target,
+});
+const generatedAfter = (...steps: StructureStep[]) =>
+  Object.fromEntries(
+    [...generatedColumns([structure(created(users)), structure(...steps)])].map(
+      ([key, columns]) => [key, Object.fromEntries(columns)],
+    ),
+  );
+const key = tableKey(users);
+
+test("generated columns follow renames, in their reads too, and drops", () => {
+  assert.deepEqual(generatedAfter(), { [key]: { full: ["first", "last"] } });
+  assert.deepEqual(
+    generatedAfter(
+      { _tag: "ColumnRenamed", from: "first", table: users, to: "z" },
+      { _tag: "ColumnRenamed", from: "full", table: users, to: "label" },
+    ),
+    { [key]: { label: ["last", "z"] } },
+  );
+  assert.deepEqual(generatedAfter({ _tag: "TableRenamed", from: users, to: temporary }), {
+    [tableKey(temporary)]: { full: ["first", "last"] },
+  });
+  assert.deepEqual(generatedAfter({ _tag: "ColumnDropped", column: "full", table: users }), {});
+  assert.deepEqual(generatedAfter({ _tag: "TableDropped", table: users }), {});
+});
+
+test("a rebuild carries the replacement's generated columns to the table", () => {
+  const replaced: StructureStep[] = [
+    { _tag: "TableDropped", table: users },
+    { _tag: "TableRenamed", from: temporary, to: users },
+  ];
+  assert.deepEqual(generatedAfter(created(temporary), ...replaced), {
+    [key]: { full: ["first", "last"] },
+  });
+  const plain: StructureStep = {
+    _tag: "TableCreated",
+    columns: [{ column: "full", content: nothing }],
+    table: temporary,
+  };
+  assert.deepEqual(generatedAfter(plain, ...replaced), {});
+});
+
+test("added, recomputed and materialized columns replace the entry; Opaque keeps it", () => {
+  const added: StructureStep = {
+    _tag: "ColumnAdded",
+    column: "initial",
+    content: nothing,
+    generated: { reads: ["first"] },
+    table: users,
+  };
+  assert.deepEqual(
+    generatedAfter(added, { _tag: "ColumnRecomputed", column: "full", reads: [], table: users }),
+    { [key]: { full: [], initial: ["first"] } },
+  );
+  assert.deepEqual(
+    generatedAfter({ _tag: "ColumnMaterialized", column: "full", table: users }),
+    {},
+  );
+  assert.deepEqual(
+    generatedAfter({ _tag: "ColumnAdded", column: "full", content: nothing, table: users }),
+    {},
+  );
+  assert.deepEqual(generatedAfter({ _tag: "Opaque", tables: "every table" }), {
+    [key]: { full: ["first", "last"] },
+  });
+});
+
+test("a finding is located at the statement", () => {
+  assert.deepEqual(flowDiagnostic(flow({ document: 2 }), { code: "Code", message: "Message" }), {
+    code: "Code",
+    document: 2,
+    message: "Message",
+    side: "after",
+    statement: 1,
+    table: temporary,
+  });
+  assert.equal(
+    flowDiagnostic(flow(), { code: "C", column: "age", message: "M", table: users }).column,
+    "age",
+  );
+});

@@ -21,6 +21,7 @@ import type {
   SchemaValue,
   TableAlteration,
   TableIdentity,
+  TypeChangeAnswer,
 } from "@uncutsql/core";
 import { compareCodePoints, stringList } from "@uncutsql/core/utils";
 
@@ -41,7 +42,14 @@ import { extensionByName } from "../model/extensions/catalog.ts";
 import { orderExtensions } from "../model/extensions/declarations.ts";
 import type { ExtensionEntry } from "../model/extensions/entry.ts";
 import { calledFunctionKeys, functionDependents } from "../model/function-calls.ts";
-import { functionSyntax, orderFunctions, typeSyntax } from "../model/functions.ts";
+import {
+  argumentsOf,
+  functionSyntax,
+  isProperties,
+  orderFunctions,
+  replaceableInPlace,
+  typeSyntax,
+} from "../model/functions.ts";
 import { defaultNamespace, predefinedNamespaces, predefinedOption } from "../model/identity.ts";
 import { includeOption, indexSyntax, termColumn } from "../model/indexes.ts";
 import { functionText } from "../model/labels.ts";
@@ -57,14 +65,31 @@ import {
   sameIndexDefinition,
 } from "./canonical.ts";
 import { castable, enumRetype, involvesExtensionType } from "./casts.ts";
-import { commentOperations, constraintSlot, indexSlot, splitIndexComments } from "./comments.ts";
+import {
+  columnSlot,
+  commentOperations,
+  constraintSlot,
+  indexSlot,
+  splitIndexComments,
+} from "./comments.ts";
 import { indexSteps, inTransaction, optedIn } from "./concurrent.ts";
 import type { AddedForeignKey, IndexCreate, IndexDrop } from "./concurrent.ts";
-import { carriedProcedures, enumRenames, newValueDiagnostics } from "./enum-changes.ts";
+import {
+  bodyNames,
+  carriedProcedures,
+  enumKeyOf,
+  enumRenames,
+  newValueDiagnostics,
+  rebuiltEnums,
+  removedLabelDiagnostics,
+  usesEnum,
+} from "./enum-changes.ts";
+import type { RebuiltEnum } from "./enum-changes.ts";
 import {
   checkName,
   derivedNameCollisions,
   expressionColumns,
+  identitySequenceName,
   implicitSequenceCollisions,
   notNullName,
   primaryKeyColumns,
@@ -73,6 +98,15 @@ import {
   tableConstraintNames,
   uniqueName,
 } from "./names.ts";
+import {
+  afterRenames,
+  fillSubjects,
+  relaxedColumn,
+  takenNames,
+  temporaryName,
+  temporaryNames,
+} from "./phases.ts";
+import type { RetypedColumn } from "./phases.ts";
 import { MigrationPlanError } from "./plan.ts";
 import type {
   FunctionSignature,
@@ -83,6 +117,7 @@ import type {
   MigrationStep,
   MigrationWarning,
 } from "./plan.ts";
+import { columnNumberWarnings, copyColumn, tailNames } from "./tail.ts";
 import { generatedReaders, typeChangeAction, typeConversion } from "./type-change.ts";
 
 /*
@@ -94,7 +129,8 @@ import { generatedReaders, typeChangeAction, typeConversion } from "./type-chang
  * Decision 6 with the rules they add to phases 3, 4, 6, 6a, 9, 11 and 12, the extension
  * phases 2b and 12b of ADR 0026 Decision 5, the trigger phases 2c and 12a of ADR 0027
  * Decision 4, the enum phases 2d and 9c of ADR 0028 Decision 4, and the comment phase 12c of
- * ADR 0029 Decision 3.
+ * ADR 0029 Decision 3. A removal answered `migrate` splits the same operations into the expand
+ * and contract of ADR 0047 Decision 2.
  */
 
 /** Names reserved for the history table and the drop guard (Decisions 4 and 5). */
@@ -412,16 +448,6 @@ const ownerKeyOf = (sequence: DatabaseSequence): string | undefined =>
 // ---------------------------------------------------------------------------
 // Functions (ADR 0023 Decision 6).
 
-type Properties = { readonly [key: string]: SchemaValue };
-
-const isProperties = (value: unknown): value is Properties =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-const argumentsOf = (fn: DatabaseFunction): readonly Properties[] => {
-  const args = fn.definition["arguments"];
-  return Array.isArray(args) ? args.filter(isProperties) : [];
-};
-
 /**
  * The `UnsupportedFunction` diagnostics of a JSON-restored function outside ADR 0023 Decision 3:
  * another language, a type outside the subset, or a configuration other than `search_path`.
@@ -462,59 +488,6 @@ const functionDiagnostics = (fn: DatabaseFunction): readonly MigrationDiagnostic
     message: `Function ${functionText(fn)} ${problem}`,
     table: qualified(fn.identity),
   }));
-};
-
-/**
- * The result of a function as `CREATE OR REPLACE` compares it: the type and `setOf`, and the
- * names and types of the columns when there are two or more. A single `TABLE` column is the same
- * result as `SETOF` its type (P7).
- */
-const resultShape = (fn: DatabaseFunction): SchemaValue => {
-  const returns = isProperties(fn.definition["returns"]) ? fn.definition["returns"] : {};
-  const table = returns["table"];
-  if (Array.isArray(table)) {
-    const columns = table.filter(isProperties).map((column) => ({
-      name: column["name"] ?? null,
-      type: column["type"] ?? null,
-    }));
-    return columns.length === 1
-      ? { setOf: true, type: columns[0]!.type }
-      : { columns, setOf: true, type: { name: "record" } };
-  }
-  const outputs = argumentsOf(fn)
-    .filter((argument) => argument["mode"] === "out" || argument["mode"] === "inout")
-    .map((argument) => ({
-      name: argument["name"] ?? null,
-      type: argument["type"] ?? null,
-    }));
-  return {
-    ...(outputs.length >= 2 ? { columns: outputs } : {}),
-    setOf: returns["setOf"] === true,
-    type: returns["type"] ?? null,
-  };
-};
-
-const inputsOf = (fn: DatabaseFunction): readonly Properties[] =>
-  argumentsOf(fn).filter((argument) => argument["mode"] !== "out");
-
-/**
- * Whether `CREATE OR REPLACE FUNCTION` turns `before` into `after` in place (P7, P14): the same
- * result, the same input argument names, and no input argument that loses its default.
- */
-export const replaceableInPlace = (before: DatabaseFunction, after: DatabaseFunction): boolean => {
-  const oldInputs = inputsOf(before);
-  const newInputs = inputsOf(after);
-  return (
-    schemaValueEqual(resultShape(before), resultShape(after)) &&
-    schemaValueEqual(
-      oldInputs.map((argument) => argument["name"] ?? null),
-      newInputs.map((argument) => argument["name"] ?? null),
-    ) &&
-    oldInputs.every(
-      (argument, at) =>
-        argument["default"] === undefined || newInputs[at]?.["default"] !== undefined,
-    )
-  );
 };
 
 /** Whether a change can change what the function returns: anything but cost, rows or parallel. */
@@ -664,13 +637,19 @@ const labelChanges = ({
 /**
  * The enum operations of a migration: `ensure` (phase 2d: type renames, value renames, creates,
  * then added values, each by key) and `drop` (phase 9c). External enums never produce procedures.
+ * A `rebuilt` enum is renamed out of the way and created with its after labels instead, and
+ * `dropRebuilt` removes the old type (ADR 0047 Decision 4).
  */
 const enumOperations = (
   procedures: readonly MigrationProcedure[],
+  rebuilt: ReadonlyMap<string, RebuiltEnum>,
 ): {
   readonly diagnostics: readonly MigrationDiagnostic[];
   readonly drop: readonly MigrationOperation[];
+  readonly dropRebuilt: readonly MigrationOperation[];
   readonly ensure: readonly MigrationOperation[];
+  /** The temporary renames, before `ensure`; `temporaryNames` checks their names. */
+  readonly renameRebuilt: readonly MigrationOperation[];
 } => {
   const created: DatabaseEnum[] = [];
   const dropped: DatabaseEnum[] = [];
@@ -684,11 +663,22 @@ const enumOperations = (
       altered.set(procedure.after, procedure);
     }
   }
-  const alterations = orderEnums([...altered.keys()]).map((item) => altered.get(item)!);
+  const ordered = orderEnums([...altered.keys()]).map((item) => altered.get(item)!);
+  const isRebuilt = ({ before }: EnumAlteration) => rebuilt.has(resolvedTableKey(before.identity));
+  const alterations = ordered.filter((item) => !isRebuilt(item));
+  const rebuilds = ordered.filter(isRebuilt);
   const changes = alterations.map(labelChanges);
+  const create = (item: DatabaseEnum): MigrationOperation => ({
+    _tag: "CreateType",
+    definition: { _tag: "CreateEnumType", labels: item.values, ...qualified(item.identity) },
+  });
   return {
     diagnostics: changes.flatMap((change) => change.diagnostics),
     drop: orderEnums(dropped).map((item) => ({ _tag: "DropType", type: qualified(item.identity) })),
+    dropRebuilt: rebuilds.map(({ before }) => {
+      const type = qualified(before.identity);
+      return { _tag: "DropType", type: { ...type, name: temporaryName(type.name) } };
+    }),
     ensure: [
       ...alterations.flatMap(({ after, before }): MigrationOperation[] =>
         tableKey(before.identity) === tableKey(after.identity)
@@ -696,16 +686,14 @@ const enumOperations = (
           : [{ _tag: "RenameType", target: after.name, type: qualified(before.identity) }],
       ),
       ...changes.flatMap((change) => change.renames),
-      ...orderEnums(created).map((item): MigrationOperation => ({
-        _tag: "CreateType",
-        definition: {
-          _tag: "CreateEnumType",
-          labels: item.values,
-          ...qualified(item.identity),
-        },
-      })),
+      ...orderEnums([...created, ...rebuilds.map((item) => item.after)]).map(create),
       ...changes.flatMap((change) => change.adds),
     ],
+    renameRebuilt: rebuilds.map(({ before }) => ({
+      _tag: "RenameType",
+      target: temporaryName(before.identity.name),
+      type: qualified(before.identity),
+    })),
   };
 };
 
@@ -753,8 +741,88 @@ const triggerColumns = (trigger: DatabaseTrigger): readonly string[] => {
   return columns;
 };
 
+/** Whether a kept column stays of an enum that the migration rebuilds, so it is added again. */
+const rebuiltColumn = (
+  before: DatabaseColumn,
+  after: DatabaseColumn,
+  rebuilt: ReadonlyMap<string, RebuiltEnum>,
+): boolean => {
+  const beforeType = before.dataType as unknown as DataType;
+  const afterType = after.dataType as unknown as DataType;
+  const key = enumKeyOf(beforeType);
+  const type = key === undefined ? undefined : rebuilt.get(key);
+  return (
+    type !== undefined &&
+    enumKeyOf(afterType) === resolvedTableKey(type.after.identity) &&
+    beforeType.dimensions === afterType.dimensions
+  );
+};
+
+/**
+ * Whether a reordering only moves columns that expand adds again for a type change answered
+ * `migrate` or an enum rebuild (ADR 0004 amendment): the other kept columns stay in order. Their position at the end
+ * is checked with the added columns.
+ */
+const movesOnlyMigrated = (
+  {
+    after,
+    before,
+    changes,
+  }: {
+    readonly after: DatabaseTable;
+    readonly before: DatabaseTable;
+    readonly changes: readonly TableAlteration[];
+  },
+  typeChanges: readonly TypeChangeAnswer[],
+  rebuilt: ReadonlyMap<string, RebuiltEnum>,
+): boolean => {
+  const key = resolvedTableKey(before.identity);
+  const migrated = new Set(
+    typeChanges.flatMap((answer) =>
+      answer.migrate && resolvedTableKey(answer.table) === key ? [answer.column] : [],
+    ),
+  );
+  const renames = new Map<string, string>();
+  const gone = new Set<string>();
+  const added = new Set<string>();
+  for (const change of changes) {
+    if (change._tag === "ColumnRenamed") {
+      renames.set(change.before.name, change.after.name);
+    } else if (change._tag === "ColumnRemoved") {
+      gone.add(change.column.name);
+    } else if (change._tag === "ColumnAdded") {
+      added.add(change.column.name);
+    }
+  }
+  for (const column of before.columns) {
+    const name = renames.get(column.name) ?? column.name;
+    const next = after.columns.find((item) => item.name === name);
+    if (!gone.has(column.name) && next !== undefined && rebuiltColumn(column, next, rebuilt)) {
+      migrated.add(column.name);
+    }
+  }
+  if (!migrated.size) {
+    return false;
+  }
+  for (const name of migrated) {
+    added.add(renames.get(name) ?? name);
+  }
+  return schemaValueEqual(
+    before.columns
+      .filter((column) => !gone.has(column.name) && !migrated.has(column.name))
+      .map((column) => renames.get(column.name) ?? column.name),
+    after.columns.filter((column) => !added.has(column.name)).map((column) => column.name),
+  );
+};
+
 /** The diagnostics of procedures this slice cannot lower. */
-const procedureDiagnostics = (procedure: MigrationProcedure): readonly MigrationDiagnostic[] => {
+const procedureDiagnostics = (
+  procedure: MigrationProcedure,
+  typeChanges: readonly TypeChangeAnswer[],
+  rebuilt: ReadonlyMap<string, RebuiltEnum>,
+  /** A down laid out in phases restores the column order itself. */
+  restoresOrder: boolean,
+): readonly MigrationDiagnostic[] => {
   switch (procedure._tag) {
     case "CreateNamespace":
     case "DropNamespace": {
@@ -831,6 +899,9 @@ const procedureDiagnostics = (procedure: MigrationProcedure): readonly Migration
               },
             ];
           case "ColumnOrderChanged":
+            if (restoresOrder || movesOnlyMigrated(procedure, typeChanges, rebuilt)) {
+              return [];
+            }
             return [
               {
                 code: "UnsupportedColumnOrder",
@@ -885,6 +956,63 @@ const constraintColumns = (item: Constraint): readonly string[] =>
     : stringList(item.properties["columns"]);
 
 const typeLabel = (type: DataType): string => dataTypeLabel(type);
+
+/** How a kept column changes its type, and whether PostgreSQL can convert it. */
+const conversionOf = (before: DatabaseColumn, after: DatabaseColumn) => {
+  const beforeType = before.dataType as unknown as DataType;
+  const afterType = after.dataType as unknown as DataType;
+  const typeChanged = !schemaValueEqual(before.dataType, after.dataType);
+  const involvesEnum = isEnumDataType(beforeType) || isEnumDataType(afterType);
+  const conversion = typeChanged && involvesEnum ? enumRetype(beforeType, afterType) : undefined;
+  // PostgreSQL refuses `USING` on a generated column, and without it the generation keeps
+  // casts to the old type.
+  const generatedEnum = conversion !== undefined && findKind(before, "Generated") !== undefined;
+  return {
+    afterType,
+    beforeType,
+    conversion,
+    generatedEnum,
+    involvesEnum,
+    typeChanged,
+    unsupported:
+      typeChanged &&
+      (involvesEnum ? conversion === undefined || generatedEnum : !castable(beforeType, afterType)),
+  };
+};
+
+/** `NULL::type`, the expression of a generation that is not computed yet. */
+const typedNull = (column: DatabaseColumn): Effect.Effect<Expression, EncodeError> => {
+  const type = fromDataType(column.dataType);
+  return Result.isFailure(type)
+    ? Effect.fail(new EncodeError({ message: `Column ${column.name}: ${type.failure.message}` }))
+    : Effect.succeed({
+        _tag: "CastExpression",
+        expression: { _tag: "NullLiteral" },
+        syntax: "::",
+        type: type.success,
+      });
+};
+
+/** `SET NOT NULL`, then the rename of the constraint when its name is not the derived one. */
+const setNotNull = (
+  table: TableIdentity,
+  column: string,
+  name: string | undefined,
+): readonly MigrationOperation[] => {
+  const derived = notNullName(table.name, column);
+  return [
+    { _tag: "AlterTable", action: { _tag: "SetNotNull", column }, table },
+    ...(name === undefined || name === derived
+      ? []
+      : [
+          {
+            _tag: "AlterTable" as const,
+            action: { _tag: "RenameConstraint" as const, name: derived, target: name },
+            table,
+          },
+        ]),
+  ];
+};
 
 /**
  * The `SET GENERATED` and `SET` sequence options that turn one identity into another, comparing
@@ -959,8 +1087,34 @@ export const lowerMigration = (
   Effect.gen(function* () {
     const fail = (diagnostics: readonly MigrationDiagnostic[]) =>
       Effect.fail(new MigrationPlanError({ diagnostics }));
-    const early = [
-      ...migration.procedures.flatMap(procedureDiagnostics),
+    // ADR 0047 Decision 2: a removal or a type change answered `migrate` splits the plan around a
+    // fill, and so does a down that re-creates what up removed (Decision 6).
+    const migrated = migration.migrations ?? [];
+    const recreated = migration.down?.recreated ?? [];
+    const phased =
+      migrated.length > 0 ||
+      recreated.length > 0 ||
+      (migration.typeChanges ?? []).some((item) => item.migrate);
+    const restoresOrder = phased && migration.down !== undefined;
+    // ADR 0047 Decision 4: a removed label answered `migrate` rebuilds its type, and so does the
+    // down that brings it back (Decision 6 (f)). A down names the type as the parent does.
+    const rebuilt = rebuiltEnums(migration.procedures, [
+      ...migrated,
+      ...migration.procedures.flatMap((procedure) =>
+        (procedure._tag === "AlterEnum" || procedure._tag === "RenameEnum") &&
+        recreated.some(
+          (subject) =>
+            "enum" in subject &&
+            resolvedTableKey(subject.enum) === resolvedTableKey(procedure.after.identity),
+        )
+          ? [{ enum: procedure.before.identity, value: "" }]
+          : [],
+      ),
+    ]);
+    const unsupported = [
+      ...migration.procedures.flatMap((procedure) =>
+        procedureDiagnostics(procedure, migration.typeChanges ?? [], rebuilt, restoresOrder),
+      ),
       ...reservedNames(after),
       ...sequenceOwnerDiagnostics(after),
       ...sequenceOwnerDiagnostics(
@@ -968,8 +1122,8 @@ export const lowerMigration = (
         new Set((after.sequences ?? []).map((item) => resolvedTableKey(item.identity))),
       ),
     ];
-    if (early.length) {
-      return yield* fail(early);
+    if (unsupported.length) {
+      return yield* fail(unsupported);
     }
     // Lowering refuses exactly what materialization refuses.
     yield* fromDatabaseSchema(original);
@@ -982,7 +1136,13 @@ export const lowerMigration = (
     const procedures = carries
       ? carriedProcedures(migration.procedures, before, after)
       : migration.procedures;
-    const enums = enumOperations(procedures);
+    const enums = enumOperations(procedures, rebuilt);
+    /** The rebuilt types under their after names, which the carried before model uses. */
+    const rebuiltAfter = new Map(
+      [...rebuilt.values()].map((item) => [resolvedTableKey(item.after.identity), item]),
+    );
+    const rebuiltKeys = new Set(rebuiltAfter.keys());
+    const rebuiltName = [...rebuilt.values()].map((item) => label(item.before.identity)).join(", ");
     if (enums.diagnostics.length) {
       return yield* fail(enums.diagnostics);
     }
@@ -1007,7 +1167,6 @@ export const lowerMigration = (
       }
     }
     const droppedKeys = new Set(dropped.map(resolvedTableKey));
-
     // Renames, and the before model as it is once they are applied (phase 8).
     const tableRenames = new Map<string, string>();
     const columnRenames = new Map<string, Map<string, string>>();
@@ -1248,6 +1407,11 @@ export const lowerMigration = (
       readonly operation: MigrationOperation;
     }[] = [];
     const columnWork: MigrationOperation[] = [];
+    /** With phases: the relaxed additions of expand, and the generations contract moves first. */
+    const expandColumns: MigrationOperation[] = [];
+    const earlyGenerations: MigrationOperation[] = [];
+    /** After keys of the tables a new view cannot read before the fill. */
+    const contracted = new Set<string>();
     /** Phase 6a: `DROP DEFAULT` of defaults reading a removed sequence, and `DROP IDENTITY`. */
     const defaultReleases: MigrationOperation[] = [];
     const identityDrops: MigrationOperation[] = [];
@@ -1268,6 +1432,26 @@ export const lowerMigration = (
     const touched = new Set<string>(created);
     /** After key → after names of the columns `ALTER COLUMN TYPE` rewrites. */
     const retyped = new Map<string, Set<string>>();
+    /**
+     * The columns retyped with `migrate`: expand adds each one again and contract drops the old
+     * one (ADR 0047 Decision 3). By after key and name, and by before key and name.
+     */
+    const readded = new Map<string, Set<string>>();
+    const replaced = new Map<string, Set<string>>();
+    const retypedColumns: RetypedColumn[] = [];
+    /** The tail re-creation of a down: its columns, the identity names it moves aside, its end. */
+    const tailColumns: RetypedColumn[] = [];
+    const identityNames: {
+      readonly kind: "constraint" | "sequence";
+      readonly name: string;
+      readonly table: TableIdentity;
+    }[] = [];
+    const sequenceAside: MigrationOperation[] = [];
+    const tailRestrictions: MigrationOperation[] = [];
+    const tailDrops: MigrationOperation[] = [];
+    /** Before table key → name each column has after expand, where it is not its before name. */
+    const expandedNames = new Map(columnRenames);
+    const createdColumns = new Set<string>();
     /**
      * Phase 12c: constraints of existing tables that phase 11 adds, again or not, and those kept
      * with another comment; indexes of existing tables that phase 12 creates.
@@ -1317,18 +1501,135 @@ export const lowerMigration = (
       const removed = changes.flatMap((change) =>
         change._tag === "ColumnRemoved" ? [change.column] : [],
       );
-      const removedNames = new Set(removed.map((column) => column.name));
-      const added = afterTable.columns.filter((column) => addedNames.has(column.name));
       const renamedByName = new Map(
         renamed.columns.map((column, index) => [
           column.name,
           { before: beforeTable.columns[index]!, renamed: column },
         ]),
       );
-      const pairs = afterTable.columns.flatMap((column) => {
+      const keptPairs = afterTable.columns.flatMap((column) => {
         const found = addedNames.has(column.name) ? undefined : renamedByName.get(column.name);
         return found === undefined ? [] : [{ ...found, after: column }];
       });
+      // A column retyped with `migrate`, or of a rebuilt enum, is not altered: it counts as removed
+      // and added again.
+      const split = keptPairs.filter((pair) => {
+        const answer = typeChanges.get(JSON.stringify([oldKey, pair.before.key]));
+        const { typeChanged, unsupported } = conversionOf(pair.renamed, pair.after);
+        return typeChanged
+          ? answer?.migrate === true && !unsupported
+          : rebuiltColumn(pair.renamed, pair.after, rebuiltAfter);
+      });
+      const splitNames = new Set(split.map((pair) => pair.after.name));
+      // ADR 0047 Decision 6: in a down, the kept columns from the first one out of place are added
+      // again too, as copies or, for generated columns, with their expression.
+      const tail = restoresOrder
+        ? tailNames(
+            afterTable,
+            renamed.columns
+              .map((column) => column.name)
+              .filter(
+                (name) => !splitNames.has(name) && !removed.some((column) => column.name === name),
+              ),
+          )
+        : new Set<string>();
+      const moved = keptPairs.filter(
+        (pair) =>
+          tail.has(pair.after.name) &&
+          !splitNames.has(pair.after.name) &&
+          (findKind(pair.renamed, "Generated") === undefined) ===
+            (findKind(pair.after, "Generated") === undefined),
+      );
+      const movedNames = new Set(moved.map((pair) => pair.after.name));
+      for (const name of movedNames) {
+        splitNames.add(name);
+      }
+      const readdedPairs = [...split, ...moved];
+      /** The old columns of a tail table that hold data, by before name: contract drops them last. */
+      const tailData = new Map(
+        tail.size
+          ? readdedPairs
+              .filter((pair) => findKind(pair.renamed, "Generated") === undefined)
+              .map((pair) => [pair.before.name, pair])
+          : [],
+      );
+      /** After names of the columns added again for an enum rebuild. */
+      const rebuiltNames = new Set(
+        split.flatMap((pair) =>
+          rebuiltColumn(pair.renamed, pair.after, rebuiltAfter) ? [pair.after.name] : [],
+        ),
+      );
+      const pairs = keptPairs.filter((pair) => !splitNames.has(pair.after.name));
+      /** Before name → the name of each old column added again, until contract. */
+      const splitOld = new Map([
+        ...split.map(({ before: { name } }): [string, string] => [
+          name,
+          afterTable.columns.some((column) => column.name === name) ? temporaryName(name) : name,
+        ]),
+        // A tail column is renamed back first, then moved aside.
+        ...moved.map((pair): [string, string] => [
+          pair.before.name,
+          temporaryName(pair.after.name),
+        ]),
+      ]);
+      /** Names, after the renames, of the columns whose old data contract drops. */
+      const removedNames = new Set([...removed.map((column) => column.name), ...splitNames]);
+      /** The same columns by their before names. */
+      const removedBefore = new Set([...removed.map((column) => column.name), ...splitOld.keys()]);
+      const added = afterTable.columns.filter(
+        (column) => addedNames.has(column.name) || splitNames.has(column.name),
+      );
+      if (readdedPairs.length) {
+        readded.set(newKey, splitNames);
+        replaced.set(oldKey, new Set(splitOld.keys()));
+        removedColumns.set(
+          oldKey,
+          new Set([...(removedColumns.get(oldKey) ?? []), ...splitOld.keys()]),
+        );
+        expandedNames.set(oldKey, new Map([...(columnRenames.get(oldKey) ?? []), ...splitOld]));
+      }
+      for (const pair of moved) {
+        createdColumns.add(columnSlot(newId, pair.after.name));
+        tailColumns.push({
+          after: afterTable,
+          before: beforeTable,
+          column: pair.after.name,
+          old: splitOld.get(pair.before.name)!,
+        });
+      }
+      for (const pair of split) {
+        const name = pair.after.name;
+        createdColumns.add(columnSlot(newId, name));
+        retypedColumns.push({
+          after: afterTable,
+          before: beforeTable,
+          column: pair.before.name,
+          old: splitOld.get(pair.before.name)!,
+        });
+        const identity = findKind(pair.after, "Identity");
+        const refused =
+          identity !== undefined &&
+          notNullOf(pair.renamed, new Set(primaryKeyColumns(renamed) ?? []))
+            ? "becomes or stays an identity column while the old column is NOT NULL"
+            : identity?.properties["generation"] === "ALWAYS"
+              ? "becomes GENERATED ALWAYS AS IDENTITY, which a fill cannot write"
+              : (before.sequences ?? []).some(
+                    (sequence) =>
+                      sequence.owner !== undefined &&
+                      resolvedTableKey(sequence.owner.table) === oldKey &&
+                      sequence.owner.column === pair.before.name &&
+                      !droppedSequenceKeys.has(resolvedTableKey(sequence.identity)),
+                  )
+                ? "owns a sequence that the migration keeps"
+                : undefined;
+        if (refused !== undefined) {
+          report(
+            "UnsatisfiableOrder",
+            `Column ${name} of ${label(newId)} ${refused}, so migrate cannot add it again with its new type; change its type without migrate, or in separate migrations`,
+            name,
+          );
+        }
+      }
 
       // Phase 6a: defaults that read a removed sequence, including those of dropped columns.
       for (const column of beforeTable.columns) {
@@ -1360,13 +1661,23 @@ export const lowerMigration = (
         const generated = findKind(column, "Generated");
         const defaultCalls = callsTo(defaultExpression, earlyFunctionDrops);
         const generationCalls = callsTo(generated?.properties["expression"], earlyFunctionDrops);
-        if (!removedNames.has(column.name) && callsTo(defaultExpression, goneFunctions).length) {
+        if (!removedBefore.has(column.name) && callsTo(defaultExpression, goneFunctions).length) {
           resetDefaults.add(column.name);
+        }
+        // An old column of a tail stays until contract ends: its default must not block a drop.
+        if (tailData.has(column.name)) {
+          if (
+            callsTo(defaultExpression, goneFunctions).length &&
+            !released.has(JSON.stringify([oldKey, column.name]))
+          ) {
+            defaultReleases.push(on(oldId, { _tag: "DropDefault", column: column.name }));
+          }
+          continue;
         }
         if (!defaultCalls.length && !generationCalls.length) {
           continue;
         }
-        if (removedNames.has(column.name)) {
+        if (removedBefore.has(column.name)) {
           earlyColumnDrops.push(on(oldId, { _tag: "DropColumn", column: column.name }));
           earlyDropped.add(column.name);
           continue;
@@ -1388,24 +1699,11 @@ export const lowerMigration = (
             generationReleases.push(on(oldId, { _tag: "DropNotNull", column: column.name }));
             releasedNotNulls.add(column.name);
           }
-          const type = fromDataType(column.dataType);
-          if (Result.isFailure(type)) {
-            return yield* Effect.fail(
-              new EncodeError({
-                message: `Column ${column.name}: ${type.failure.message}`,
-              }),
-            );
-          }
           generationReleases.push(
             on(oldId, {
               _tag: "SetExpression",
               column: column.name,
-              expression: {
-                _tag: "CastExpression",
-                expression: { _tag: "NullLiteral" },
-                syntax: "::",
-                type: type.success,
-              },
+              expression: yield* typedNull(column),
             }),
           );
           releasedGenerations.add(column.name);
@@ -1424,13 +1722,16 @@ export const lowerMigration = (
       }
       for (const change of changes) {
         if (change._tag === "ColumnRenamed") {
-          columnRenameOps.push(
-            on(newId, {
-              _tag: "RenameColumn",
-              column: change.before.name,
-              target: change.after.name,
-            }),
-          );
+          // A column added again keeps its old column beside it instead of being renamed.
+          if (!splitNames.has(change.after.name) || movedNames.has(change.after.name)) {
+            columnRenameOps.push(
+              on(newId, {
+                _tag: "RenameColumn",
+                column: change.before.name,
+                target: change.after.name,
+              }),
+            );
+          }
           touched.add(newKey);
           viewSeeds.add(oldKey);
         }
@@ -1438,19 +1739,31 @@ export const lowerMigration = (
       if (added.length) {
         touched.add(newKey);
       }
-      if (removed.length) {
+      if (removedNames.size) {
         viewSeeds.add(oldKey);
       }
 
       // Column positions: PostgreSQL appends columns and never reorders them.
       const lastExisting = afterTable.columns.findLastIndex(
-        (column) => !addedNames.has(column.name),
+        (column) => !addedNames.has(column.name) && !splitNames.has(column.name),
       );
       for (const [position, column] of afterTable.columns.entries()) {
-        if (addedNames.has(column.name) && position < lastExisting) {
+        if (restoresOrder || position >= lastExisting) {
+          break;
+        }
+        if (addedNames.has(column.name)) {
           report(
             "UnsupportedColumnPosition",
             `PostgreSQL appends columns; declare ${column.name} after the last existing column of ${label(newId)}`,
+            column.name,
+          );
+        } else if (splitNames.has(column.name)) {
+          const cause = rebuiltNames.has(column.name)
+            ? "whose enum type is rebuilt"
+            : "retyped with migrate";
+          report(
+            "UnsupportedColumnPosition",
+            `PostgreSQL re-adds column ${column.name}, ${cause}, at the end of ${label(newId)}; declare ${column.name} last in ${label(newId)}, after ${afterTable.columns[lastExisting]!.name}`,
             column.name,
           );
         }
@@ -1459,9 +1772,10 @@ export const lowerMigration = (
         .filter((column) => !removedNames.has(column.name))
         .map((column) => column.name);
       const afterOrder = afterTable.columns
-        .filter((column) => !addedNames.has(column.name))
+        .filter((column) => !addedNames.has(column.name) && !splitNames.has(column.name))
         .map((column) => column.name);
       if (
+        !restoresOrder &&
         !changes.some((change) => change._tag === "ColumnOrderChanged") &&
         !schemaValueEqual(keptOrder, afterOrder)
       ) {
@@ -1505,13 +1819,46 @@ export const lowerMigration = (
       const releasedTypeDefaults = new Set<string>();
       for (const pair of pairs) {
         const name = pair.after.name;
+        for (const kind of ["Default", "Generated"]) {
+          const expression = findKind(pair.renamed, kind)?.properties["expression"];
+          const what = kind === "Default" ? "default" : "generation expression";
+          // One that the migration changes is written again before the old type is dropped.
+          if (
+            usesEnum(expression, rebuiltKeys) &&
+            schemaValueEqual(
+              expression ?? null,
+              findKind(pair.after, kind)?.properties["expression"] ?? null,
+            )
+          ) {
+            report(
+              "UnsatisfiableOrder",
+              `Cannot rebuild ${rebuiltName}: the ${what} of column ${label(newId)}.${name} uses it; change it in a separate migration`,
+              name,
+            );
+          } else if (
+            kind === "Generated" &&
+            expressionColumns(expression).some((column) => rebuiltNames.has(column))
+          ) {
+            report(
+              "UnsatisfiableOrder",
+              `Cannot rebuild ${rebuiltName}: generated column ${label(newId)}.${name} reads a column of it; change it in a separate migration`,
+              name,
+            );
+          }
+        }
         const answer = typeChanges.get(JSON.stringify([oldKey, pair.before.key]));
         const wasNotNull =
           notNullOf(pair.renamed, beforeKeys) && !releasedNotNulls.has(pair.before.name);
         const isNotNull = notNullOf(pair.after, afterKeys);
-        const beforeType = pair.renamed.dataType as unknown as DataType;
-        const afterType = pair.after.dataType as unknown as DataType;
-        const typeChanged = !schemaValueEqual(pair.renamed.dataType, pair.after.dataType);
+        const {
+          afterType,
+          beforeType,
+          conversion,
+          generatedEnum,
+          involvesEnum,
+          typeChanged,
+          unsupported: unsupportedType,
+        } = conversionOf(pair.renamed, pair.after);
         const guardedConversion = typeChanged
           ? typeConversion({
               after: { column: pair.after, schema: after, table: afterTable },
@@ -1529,19 +1876,7 @@ export const lowerMigration = (
           answer.failure.fallback.literal === null;
         const collation = collationOf(pair.after);
         const collationChanged = collationOf(pair.renamed) !== collation;
-        const involvesEnum = isEnumDataType(beforeType) || isEnumDataType(afterType);
-        const conversion =
-          typeChanged && involvesEnum ? enumRetype(beforeType, afterType) : undefined;
-        // PostgreSQL refuses `USING` on a generated column, and without it the generation keeps
-        // casts to the old type.
-        const generatedEnum =
-          conversion !== undefined && findKind(pair.renamed, "Generated") !== undefined;
-        if (
-          typeChanged &&
-          (involvesEnum
-            ? conversion === undefined || generatedEnum
-            : !castable(beforeType, afterType))
-        ) {
+        if (unsupportedType) {
           const dimensions = [beforeType.dimensions ?? 0, afterType.dimensions ?? 0];
           report(
             "UnsupportedTypeChange",
@@ -1557,10 +1892,12 @@ export const lowerMigration = (
             name,
           );
         } else if (
-          ((classification === "may_fail" || classification === "both") &&
+          // A migrated column has no loss or failure answer: the author carries the data (ADR 0047).
+          !answer?.migrate &&
+          (((classification === "may_fail" || classification === "both") &&
             answer?.failure === undefined) ||
-          ((classification === "may_lose" || classification === "both") &&
-            answer?.loss === undefined)
+            ((classification === "may_lose" || classification === "both") &&
+              answer?.loss === undefined))
         ) {
           report(
             "UnresolvedTypeChange",
@@ -1735,7 +2072,13 @@ export const lowerMigration = (
             afterGenerated !== undefined &&
             beforeGenerated.properties["storage"] === afterGenerated.properties["storage"]
           ) {
-            additions.push(
+            // ADR 0047 Decision 2: before the drop of a column that the old generation reads.
+            const readsRemoved =
+              phased &&
+              expressionColumns(beforeGenerated.properties["expression"]).some((column) =>
+                removedNames.has(column),
+              );
+            (readsRemoved ? earlyGenerations : additions).push(
               on(newId, {
                 _tag: "SetExpression",
                 column: name,
@@ -1764,8 +2107,14 @@ export const lowerMigration = (
             beforeGenerated?.properties["expression"],
             rebuildingFunctions,
           );
-          if (releasedGenerations.has(pair.before.name) || recomputed.length) {
-            additions.push(
+          // A generation reading a column added again follows the old one until it is rebound.
+          const rebinds =
+            restoresOrder &&
+            expressionColumns(afterGenerated.properties["expression"]).some((column) =>
+              splitNames.has(column),
+            );
+          if (releasedGenerations.has(pair.before.name) || recomputed.length || rebinds) {
+            (rebinds ? earlyGenerations : additions).push(
               on(newId, {
                 _tag: "SetExpression",
                 column: name,
@@ -1779,17 +2128,7 @@ export const lowerMigration = (
         if (!wasNotNull && isNotNull) {
           // After a released generation is restored, which the NOT NULL check needs.
           const target = releasedGenerations.has(pair.before.name) ? additions : nulls;
-          target.push(on(newId, { _tag: "SetNotNull", column: name }));
-          const derived = notNullName(newId.name, name);
-          if (targetNotNull !== undefined && targetNotNull !== derived) {
-            target.push(
-              on(newId, {
-                _tag: "RenameConstraint",
-                name: derived,
-                target: targetNotNull,
-              }),
-            );
-          }
+          target.push(...setNotNull(newId, name, targetNotNull));
           if (!releasedNotNulls.has(pair.before.name)) {
             alterationWarnings.push({
               code: "RowsMayFail",
@@ -1849,9 +2188,11 @@ export const lowerMigration = (
       // dropped (phases 5 and 6) or added (phase 11).
       const beforeSet = yield* physicalConstraints(renamed, renamedBefore);
       const afterSet = yield* physicalConstraints(afterTable, after);
-      const inline = added.length
-        ? yield* physicalConstraints({ ...afterTable, columns: added, constraints: [] }, after)
-        : [];
+      // With phases a column is added relaxed, so its constraints are added like the others.
+      const inline =
+        added.length && !phased
+          ? yield* physicalConstraints({ ...afterTable, columns: added, constraints: [] }, after)
+          : [];
       const uses = (item: Constraint): boolean =>
         constraintColumns(item).some((column) => removedNames.has(column)) ||
         (item.kind === "ForeignKey" &&
@@ -1904,6 +2245,15 @@ export const lowerMigration = (
           }
         }
       }
+      // A CHECK that stays keeps its dependency on the old type.
+      for (const item of matched.values()) {
+        if (item.kind === "Check" && usesEnum(item.properties["expression"], rebuiltKeys)) {
+          report(
+            "UnsatisfiableOrder",
+            `Cannot rebuild ${rebuiltName}: CHECK constraint ${String(item.properties["name"])} of ${label(newId)} uses it; change it in a separate migration`,
+          );
+        }
+      }
       const droppedConstraints = [
         ...beforeSet.filter(uses),
         ...rebuiltChecks,
@@ -1911,6 +2261,13 @@ export const lowerMigration = (
         ...unmatched,
       ];
       const addedConstraints = desired.filter((item) => !matched.has(item));
+      if (
+        removedNames.size ||
+        retyped.has(newKey) ||
+        addedConstraints.some((item) => item.kind === "PrimaryKey")
+      ) {
+        contracted.add(newKey);
+      }
       for (const item of [...inline, ...addedConstraints]) {
         createdConstraints.add(constraintSlot(newId, nameOf(item)));
       }
@@ -2085,6 +2442,11 @@ export const lowerMigration = (
             included.some((column) => typeof column === "string" && removedNames.has(column)))
         ) {
           dropIndex(index.name);
+          // An index on a column added again is still desired.
+          const target = (afterTable.indexes ?? []).find((item) => item.name === index.name);
+          if (target !== undefined && !createdIndexes.has(indexSlot(newId, index.name))) {
+            yield* createIndex(target);
+          }
         }
       }
       // An index that calls a recreated, removed or rebuilt function (ADR 0023 Decision 6), or
@@ -2111,30 +2473,174 @@ export const lowerMigration = (
         noteRebuilt(calls, `index ${oldId.schema}.${index.name}`);
       }
 
+      for (const index of renamed.indexes ?? []) {
+        if (!droppedIndexes.has(index.name) && usesEnum([index.terms, index.where], rebuiltKeys)) {
+          report(
+            "UnsatisfiableOrder",
+            `Cannot rebuild ${rebuiltName}: index ${newId.schema}.${index.name} uses it; change it in a separate migration`,
+          );
+        }
+      }
+
       // Phase 9: drop columns (generated ones first), add columns, then alter columns. Columns
       // dropped in phase 6a are left out.
-      for (const column of [
-        ...removed.filter((item) => findKind(item, "Generated") !== undefined),
-        ...removed.filter((item) => findKind(item, "Generated") === undefined),
+      const droppedColumns = [
+        ...removed.map((column) => ({ column, name: column.name })),
+        ...readdedPairs.map(({ before }) => ({ column: before, name: splitOld.get(before.name)! })),
+      ];
+      /** The old columns whose values or computation the tail keeps. */
+      const copied = new Set(moved.map((pair) => splitOld.get(pair.before.name)!));
+      for (const { column, name } of [
+        ...droppedColumns.filter((item) => findKind(item.column, "Generated") !== undefined),
+        ...droppedColumns.filter((item) => findKind(item.column, "Generated") === undefined),
       ]) {
         if (!earlyDropped.has(column.name)) {
-          columnWork.push(on(newId, { _tag: "DropColumn", column: column.name }));
+          (tailData.has(column.name) ? tailDrops : columnWork).push(
+            on(newId, { _tag: "DropColumn", column: name }),
+          );
+        }
+        if (copied.has(name)) {
+          continue;
         }
         warnings.push({
           code: "ColumnDataLoss",
-          column: column.name,
-          message: `Dropping column ${label(newId)}.${column.name} removes its data.`,
+          column: name,
+          message: `Dropping column ${label(newId)}.${name} removes its data.`,
           table: newId,
         });
       }
       if (added.length) {
         const named = namedTable(afterTable);
-        for (const column of added) {
-          const definition = yield* columnSyntax(
-            named.columns.find((item) => item.name === column.name)!,
-          );
-          columnWork.push(on(newId, { _tag: "AddColumn", column: definition }));
+        for (const [position, column] of added.entries()) {
+          const full = named.columns.find((item) => item.name === column.name)!;
+          const generation = findKind(column, "Generated")?.properties["expression"];
+          // Decision 6: a kept column of a tail is copied, then gets back what it had.
+          const copy =
+            generation === undefined
+              ? moved.find((pair) => pair.after.name === column.name)
+              : undefined;
+          // A generation reading a column added after it gets its expression once all exist.
+          const deferred =
+            tail.size > 0 &&
+            expressionColumns(generation).some(
+              (read) => added.findIndex((item) => item.name === read) > position,
+            );
+          let written = phased ? relaxedColumn(full) : full;
+          if (copy !== undefined) {
+            written = copyColumn(full, splitOld.get(copy.before.name)!);
+          } else if (deferred) {
+            const expression = (yield* typedNull(column)) as unknown as SchemaValue;
+            written = {
+              ...written,
+              constraints: written.constraints.map((item) =>
+                item.kind === "Generated"
+                  ? { ...item, properties: { ...item.properties, expression } }
+                  : item,
+              ),
+            };
+            earlyGenerations.push(
+              on(newId, {
+                _tag: "SetExpression",
+                column: column.name,
+                expression: generation as unknown as Expression,
+              }),
+            );
+          }
+          const definition = yield* columnSyntax(written);
+          const addition = on(newId, { _tag: "AddColumn", column: definition });
+          if (phased) {
+            expandColumns.push(addition);
+            if (copy !== undefined) {
+              expandColumns.push(on(newId, { _tag: "DropExpression", column: column.name }));
+              const fallback = findKind(column, "Default");
+              if (fallback !== undefined) {
+                defaults.push(
+                  on(newId, {
+                    _tag: "SetDefault",
+                    column: column.name,
+                    expression: defaultSyntax(fallback.properties["expression"]),
+                  }),
+                );
+              }
+            }
+            for (const read of tail.size ? [] : expressionColumns(generation)) {
+              if (retyped.get(newKey)?.has(read)) {
+                report(
+                  "UnsatisfiableOrder",
+                  `Adding generated column ${column.name} to ${label(newId)} runs before the fill, but changing the type of ${read}, which it reads, runs after it and PostgreSQL then refuses it; make the two changes in separate migrations`,
+                  column.name,
+                );
+              } else if (
+                splitNames.has(read) &&
+                added.findIndex((item) => item.name === read) > added.indexOf(column)
+              ) {
+                report(
+                  "UnsatisfiableOrder",
+                  `Generated column ${column.name} of ${label(newId)} is added before ${read}, which it reads and which migrate adds again; declare ${column.name} after ${read}`,
+                  column.name,
+                );
+              }
+            }
+            const identity = findKind(column, "Identity");
+            if (notNullOf(column, afterKeys) && (identity === undefined || copy !== undefined)) {
+              (tail.size ? tailRestrictions : nulls).push(
+                ...setNotNull(newId, column.name, resolvedNotNull(afterNames, column.name)),
+              );
+              if (copy === undefined) {
+                warnings.push({
+                  code: "RowsMayFail",
+                  column: column.name,
+                  message: `Setting NOT NULL on ${label(newId)}.${column.name} fails if a row holds NULL.`,
+                  table: newId,
+                });
+              }
+            }
+            if (identity !== undefined && copy !== undefined) {
+              const { name: _name, ...properties } = identity.properties;
+              const syntax = (yield* columnConstraintSyntax({
+                kind: "Identity",
+                properties,
+              })) as IdentityColumnConstraint;
+              tailRestrictions.push(
+                on(newId, {
+                  _tag: "AddIdentity",
+                  column: column.name,
+                  generation: syntax.generation,
+                  options: syntax.options ?? [],
+                }),
+              );
+              // Decision 6 (j): the old sequence leaves its name, and gives its position.
+              if (findKind(copy.before, "Identity") !== undefined) {
+                const sequence = {
+                  name: identitySequenceName(newId.name, column.name),
+                  schema: newId.schema,
+                };
+                const aside = { ...sequence, name: temporaryName(sequence.name) };
+                identityNames.push({ kind: "sequence", name: sequence.name, table: newId });
+                sequenceAside.push({
+                  _tag: "AlterSequence",
+                  action: { _tag: "Rename", target: aside.name },
+                  sequence,
+                });
+                tailRestrictions.push({
+                  _tag: "CopySequencePosition",
+                  source: aside,
+                  target: sequence,
+                });
+              } else {
+                warnings.push({
+                  code: "RowsMayFail",
+                  column: column.name,
+                  message: `Adding an identity to ${label(newId)}.${column.name} does not move its sequence past existing values; inserts may fail on a unique key until the sequence is restarted.`,
+                  table: newId,
+                });
+              }
+            }
+          } else {
+            columnWork.push(addition);
+          }
           if (
+            !phased &&
             notNullOf(column, afterKeys) &&
             ["Default", "Identity", "Generated"].every(
               (kind) => findKind(column, kind) === undefined,
@@ -2149,6 +2655,53 @@ export const lowerMigration = (
           }
         }
       }
+      if (tail.size) {
+        // The copy takes the default NOT NULL name only once the old constraint left it. An
+        // identity cannot drop its NOT NULL, so that constraint is renamed.
+        for (const [name, pair] of tailData) {
+          if (!notNullOf(pair.after, afterKeys) || !notNullOf(pair.renamed, beforeKeys)) {
+            continue;
+          }
+          const constraint = resolvedNotNull(beforeNames, name);
+          if (findKind(pair.renamed, "Identity") === undefined) {
+            nulls.push(on(newId, { _tag: "DropNotNull", column: splitOld.get(name)! }));
+          } else if (constraint !== undefined) {
+            identityNames.push({ kind: "constraint", name: constraint, table: newId });
+            nulls.push(
+              on(newId, {
+                _tag: "RenameConstraint",
+                name: constraint,
+                target: temporaryName(constraint),
+              }),
+            );
+          }
+        }
+        // A sequence owned by an old column would leave with it.
+        for (const sequence of after.sequences ?? []) {
+          const owner = sequence.owner;
+          if (
+            owner !== undefined &&
+            resolvedTableKey(owner.table) === newKey &&
+            movedNames.has(owner.column) &&
+            (renamedBefore.sequences ?? []).some(
+              (item) =>
+                resolvedTableKey(item.identity) === resolvedTableKey(sequence.identity) &&
+                ownerKeyOf(item) === ownerKeyOf(sequence),
+            )
+          ) {
+            const identity = qualified(sequence.identity);
+            tailRestrictions.push(
+              { _tag: "AlterSequence", action: { _tag: "OwnedBy" }, sequence: identity },
+              {
+                _tag: "AlterSequence",
+                action: { _tag: "OwnedBy", owner: { column: owner.column, table: newId } },
+                sequence: identity,
+              },
+            );
+          }
+        }
+        warnings.push(...columnNumberWarnings(newId, beforeTable.columns.length + added.length));
+      }
       // A default cannot be set on an identity or generated column, nor an identity added to a
       // column with a default, so removals precede defaults and additions follow them.
       columnWork.push(...types, ...nulls, ...removals, ...defaults, ...additions);
@@ -2158,17 +2711,17 @@ export const lowerMigration = (
     // Phases 5 and 11: foreign keys that use a retyped column on either side, or reference a
     // dropped or changed key, are dropped and added again, and are not renamed in between.
     const redropped = new Set<string>();
+    const changesType = (table: string, column: string) =>
+      retyped.get(table)?.has(column) === true || readded.get(table)?.has(column) === true;
     for (const { current, item, name, old, table } of keptForeignKeys) {
-      const own = retyped.get(resolvedTableKey(table));
       const targetKey = resolvedTableKey({
         name: String(item.properties["table"]),
         schema: String(item.properties["schema"]),
       });
-      const target = retyped.get(targetKey);
       const referenced = stringList(item.properties["referencedColumns"]);
       if (
-        constraintColumns(item).some((column) => own?.has(column)) ||
-        referenced.some((column) => target?.has(column)) ||
+        constraintColumns(item).some((column) => changesType(resolvedTableKey(table), column)) ||
+        referenced.some((column) => changesType(targetKey, column)) ||
         droppedUniqueKeys.has(keyOf(targetKey, referenced))
       ) {
         foreignKeyDrops.push({
@@ -2187,6 +2740,30 @@ export const lowerMigration = (
         redropped.add(JSON.stringify([resolvedTableKey(table), current]));
         createdConstraints.add(constraintSlot(table, String(item.properties["name"])));
         addedForeignKeys.push({ constraint: item, table });
+      }
+    }
+    // A dropped table's foreign key to a replaced column would block the drop of the old key.
+    for (const table of replaced.size ? before.tables : []) {
+      if (!droppedKeys.has(resolvedTableKey(table.identity))) {
+        continue;
+      }
+      for (const item of yield* physicalConstraints(table, before)) {
+        const target = replaced.get(
+          resolvedTableKey({
+            name: String(item.properties["table"]),
+            schema: String(item.properties["schema"]),
+          }),
+        );
+        if (
+          item.kind === "ForeignKey" &&
+          stringList(item.properties["referencedColumns"]).some((column) => target?.has(column))
+        ) {
+          foreignKeyDrops.push({
+            _tag: "AlterTable",
+            action: { _tag: "DropConstraint", name: String(item.properties["name"]) },
+            table: qualified(table.identity),
+          });
+        }
       }
     }
     const constraintRenameOps = constraintRenames
@@ -2441,7 +3018,229 @@ export const lowerMigration = (
     });
     warnings.push(...steps.warnings);
 
+    // The statements of phases 8, 8b and 10, built ahead: they take names.
+    const sequenceRenameOps: readonly MigrationOperation[] = renamedSequences.map(
+      ({ after: next, before: old }) => ({
+        _tag: "AlterSequence",
+        action: { _tag: "Rename", target: next.name },
+        sequence: qualified(old.identity),
+      }),
+    );
+    const createSequenceOps: MigrationOperation[] = [];
+    for (const sequence of createdSequences) {
+      createSequenceOps.push({
+        _tag: "CreateSequence",
+        definition: yield* sequenceSyntax(sequence, declared),
+      });
+    }
+    const createTableOps: MigrationOperation[] = [];
+    for (const table of createdTables) {
+      const named = namedTable(table);
+      createTableOps.push({
+        _tag: "CreateTable",
+        definition: yield* tableSyntax(
+          phased ? { ...named, columns: named.columns.map(relaxedColumn), constraints: [] } : named,
+          declared,
+        ),
+      });
+    }
+
+    // ADR 0047 Decisions 2 and 3: temporary names, what a relaxed new table gets after the fill,
+    // the views that can exist during it, and the orders that cannot be satisfied.
+    const temporary = phased
+      ? temporaryNames({
+          after,
+          before,
+          droppedEnums: enums.drop.flatMap((item) => (item._tag === "DropType" ? [item.type] : [])),
+          droppedSequences: droppedSequences.map((sequence) => sequence.identity),
+          droppedTables: dropped,
+          droppedViews: viewDrops.map((key) => beforeViews.get(key)!.identity),
+          identityNames,
+          migrated,
+          rebuiltTypes: [...rebuilt.values()].map((item) => item.before.identity),
+          retyped: retypedColumns,
+          tail: tailColumns,
+          taken: takenNames([
+            ...enums.ensure,
+            ...tableRenameOps,
+            ...sequenceRenameOps,
+            ...createSequenceOps,
+            ...createTableOps,
+          ]),
+        })
+      : undefined;
+    const restrictions: MigrationOperation[] = [];
+    const expandViews = new Set<string>();
+    if (temporary !== undefined) {
+      diagnostics.push(...temporary.diagnostics);
+      for (const table of createdTables) {
+        const identity = qualified(table.identity);
+        for (const column of namedTable(table).columns) {
+          const notNull = findKind(column, "NotNull");
+          if (notNull !== undefined && findKind(column, "Identity") === undefined) {
+            restrictions.push(
+              ...setNotNull(identity, column.name, String(notNull.properties["name"])),
+            );
+          }
+        }
+        for (const constraint of yield* physicalConstraints(table, after)) {
+          if (constraint.kind !== "ForeignKey") {
+            restrictions.push({
+              _tag: "AlterTable",
+              action: {
+                _tag: "AddConstraint",
+                constraint: yield* tableConstraintSyntax(constraint),
+              },
+              table: identity,
+            });
+          }
+        }
+        if (primaryKeyColumns(table) !== undefined) {
+          contracted.add(resolvedTableKey(identity));
+        }
+      }
+      // A recreated function is dropped, then created, after the fill.
+      const callsRecreated = (node: unknown, change: string, table: TableIdentity) => {
+        for (const key of callsTo(node, recreatedFunctions)) {
+          diagnostics.push({
+            code: "UnsatisfiableOrder",
+            message: `${change} runs before the fill, but dropping and creating function ${functionText(afterFunctions.get(key)!)}, which it calls, runs after it; make the two changes in separate migrations`,
+            table,
+          });
+        }
+      };
+      const addedColumns = surviving.flatMap(({ after: table, changes }) => {
+        const names = new Set([
+          ...changes.flatMap((change) =>
+            change._tag === "ColumnAdded" ? [change.column.name] : [],
+          ),
+          ...(readded.get(resolvedTableKey(table.identity)) ?? []),
+        ]);
+        return table.columns.flatMap((column) =>
+          names.has(column.name) ? [{ column, table }] : [],
+        );
+      });
+      for (const { column, table } of [
+        ...addedColumns,
+        ...createdTables.flatMap((table) => table.columns.map((column) => ({ column, table }))),
+      ]) {
+        callsRecreated(
+          [
+            findKind(column, "Default")?.properties["expression"],
+            findKind(column, "Generated")?.properties["expression"],
+          ],
+          `Adding column ${column.name} to ${label(table.identity)}`,
+          qualified(table.identity),
+        );
+      }
+      for (const [key, fn] of afterFunctions) {
+        if (!recreatedFunctions.has(key)) {
+          if (
+            replacedInPlace.has(key) ||
+            addedFunctions.some((item) => functionKey(item) === key)
+          ) {
+            callsRecreated(
+              argumentsOf(fn),
+              `Writing function ${functionText(fn)}`,
+              qualified(fn.identity),
+            );
+          }
+        }
+      }
+      // What still depends on a rebuilt type once its columns are gone.
+      if (rebuiltKeys.size) {
+        const refuse = (dependent: string, table: TableIdentity) =>
+          diagnostics.push({
+            code: "UnsatisfiableOrder",
+            message: `Cannot rebuild ${rebuiltName}: ${dependent} uses it; change it in a separate migration`,
+            table,
+          });
+        diagnostics.push(
+          ...removedLabelDiagnostics(before, rebuilt, (table, column) => {
+            const key = resolvedTableKey(table);
+            // A column added again counts as removed too, but the desired schema keeps it.
+            return (
+              !droppedKeys.has(key) &&
+              (column === undefined ||
+                !removedColumns.get(key)?.has(column) ||
+                replaced.get(key)?.has(column) === true)
+            );
+          }),
+        );
+        const typeNames = [...rebuilt.values()].flatMap((item) => [
+          item.before.name,
+          item.after.name,
+        ]);
+        for (const fn of beforeFunctions) {
+          if (usesEnum([fn.signature, fn.definition], rebuiltKeys) || bodyNames(fn, typeNames)) {
+            refuse(`function ${functionText(fn)}`, qualified(fn.identity));
+          }
+        }
+        for (const table of before.externals?.tables ?? []) {
+          if (usesEnum(table.columns, rebuiltKeys)) {
+            refuse(`external table ${label(table.identity)}`, qualified(table.identity));
+          }
+        }
+        for (const [key, view] of beforeViews) {
+          if (!viewDrops.includes(key) && usesEnum(view.query, rebuiltKeys)) {
+            refuse(`view ${label(view.identity)}`, qualified(view.identity));
+          }
+        }
+        for (const trigger of before.triggers ?? []) {
+          const dropped = triggerDrops.some(
+            (item) =>
+              item._tag === "DropTrigger" &&
+              item.name === trigger.name &&
+              resolvedTableKey(item.table) === resolvedTableKey(trigger.target),
+          );
+          if (!dropped && usesEnum(trigger.definition, rebuiltKeys)) {
+            refuse(
+              `trigger ${trigger.name} on ${label(trigger.target)}`,
+              qualified(trigger.target),
+            );
+          }
+        }
+      }
+      // A new view exists during the fill unless contract changes something it needs.
+      const later = new Set(contracted);
+      for (const key of afterOrder) {
+        if (!viewCreates.has(key)) {
+          continue;
+        }
+        const view = afterViews.get(key)!;
+        if (
+          isMaterialized(view) ||
+          viewDrops.includes(key) ||
+          temporary.held.has(key) ||
+          callsTo(view.query, recreatedFunctions).length > 0 ||
+          viewReferences(view).some((reference) => later.has(resolvedTableKey(reference)))
+        ) {
+          later.add(key);
+        } else {
+          expandViews.add(key);
+        }
+      }
+      if (diagnostics.length) {
+        return yield* fail(diagnostics);
+      }
+    }
+
+    /** The statements after the fill, or the whole transaction without phases. */
     const operations: MigrationOperation[] = [];
+    /** Expand; the same list as `operations` without phases. */
+    const early: MigrationOperation[] = phased ? [] : operations;
+    /** Names what a phase-6 statement works on after the renames that expand ran. */
+    const renamedNow =
+      temporary === undefined
+        ? (operation: MigrationOperation) => operation
+        : afterRenames({
+            columns: expandedNames,
+            sequences: sequenceRenames,
+            tables: new Map([...tableRenames, ...temporary.tables]),
+          });
+    const drop = (items: readonly MigrationOperation[]) => {
+      operations.push(...items.map(renamedNow));
+    };
 
     // Phase 1: drop guards on the before state, every lock before the first check (Decision 4).
     const beforeKeys = new Set(before.tables.map((table) => resolvedTableKey(table.identity)));
@@ -2460,16 +3259,16 @@ export const lowerMigration = (
       const key = resolvedTableKey(guard.table);
       if (!locked.has(key)) {
         locked.add(key);
-        operations.push({ _tag: "LockTable", table: guard.table });
+        early.push({ _tag: "LockTable", table: guard.table });
       }
     }
     for (const guard of guards) {
-      operations.push({ _tag: "CheckEmpty", ...guard });
+      early.push({ _tag: "CheckEmpty", ...guard });
     }
     // Phase 2: create namespaces.
     for (const procedure of procedures) {
       if (procedure._tag === "CreateNamespace" && !isPredefined(procedure.namespace)) {
-        operations.push({
+        early.push({
           _tag: "CreateSchema",
           name: procedure.namespace.name,
         });
@@ -2477,12 +3276,14 @@ export const lowerMigration = (
     }
     // Phase 2b: create and update extensions, before anything that may use their objects.
     const extensions = extensionOperations(procedures);
-    operations.push(...extensions.ensure);
+    early.push(...extensions.ensure);
     // Phase 2c: drop triggers, before they block a column or function change, or a dropped view or
     // table takes them silently.
-    operations.push(...triggerDrops);
+    drop(triggerDrops);
+    // Removed tables answered `migrate` leave their name before anything takes it.
+    early.push(...(temporary?.renames ?? []));
     // Phase 2d: rename, create and extend enum types, before anything that may use them.
-    operations.push(...enums.ensure);
+    early.push(...enums.renameRebuilt, ...enums.ensure);
     // Phase 3: drop affected views.
     for (const key of viewDrops) {
       const view = beforeViews.get(key)!;
@@ -2493,28 +3294,26 @@ export const lowerMigration = (
       });
     }
     // Phases 4 to 6: drop indexes, then foreign keys, then other constraints of surviving tables.
-    operations.push(...steps.drops, ...foreignKeyDrops, ...constraintDrops);
+    drop([...steps.drops, ...foreignKeyDrops, ...constraintDrops]);
     // Phase 6a: release what phases 7 to 9 would otherwise drop with an owner or hold: defaults
     // reading a removed sequence, owners of surviving sequences that are dropped or change, and
     // identities removed from surviving columns (ADR 0022 Decision 5); then the generations that
     // call a function phase 7c drops, and the removed columns that call one (ADR 0023 Decision 6).
-    operations.push(...defaultReleases, ...generationReleases);
+    drop([...defaultReleases, ...generationReleases]);
     for (const { after: next, before: old } of alteredSequences) {
       if (
         old.owner !== undefined &&
         renamedOwners.get(resolvedTableKey(old.identity)) !== ownerKeyOf(next)
       ) {
-        operations.push({
-          _tag: "AlterSequence",
-          action: { _tag: "OwnedBy" },
-          sequence: qualified(old.identity),
-        });
+        drop([
+          { _tag: "AlterSequence", action: { _tag: "OwnedBy" }, sequence: qualified(old.identity) },
+        ]);
       }
     }
-    operations.push(...identityDrops, ...earlyColumnDrops);
+    drop([...identityDrops, ...earlyColumnDrops]);
     // Phase 7: drop tables in one statement; self-references and cycles need no special case.
     if (dropped.length) {
-      operations.push({ _tag: "DropTables", tables: dropped });
+      drop([{ _tag: "DropTables", tables: dropped }]);
       for (const table of dropped) {
         warnings.push({
           code: "TableDataLoss",
@@ -2582,24 +3381,20 @@ export const lowerMigration = (
       }
     }
     // Phase 8: renames of tables, then columns, then sequences, then derived constraint names.
-    operations.push(...tableRenameOps, ...columnRenameOps);
-    for (const { after: next, before: old } of renamedSequences) {
-      operations.push({
-        _tag: "AlterSequence",
-        action: { _tag: "Rename", target: next.name },
-        sequence: qualified(old.identity),
-      });
-    }
+    // Temporary column renames leave their names before a column rename or addition takes them.
+    early.push(
+      ...tableRenameOps,
+      ...(temporary?.columnRenames ?? []),
+      ...columnRenameOps,
+      ...sequenceRenameOps,
+      ...sequenceAside,
+      ...(temporary?.tailRenames ?? []),
+    );
     operations.push(...constraintRenameOps);
     // Phase 8b: create sequences without their owner, then change parameters, before phase 9's
     // defaults and identities and phase 10's tables read them. Never RESTART: the current value
     // is data state.
-    for (const sequence of createdSequences) {
-      operations.push({
-        _tag: "CreateSequence",
-        definition: yield* sequenceSyntax(sequence, declared),
-      });
-    }
+    early.push(...createSequenceOps);
     for (const { after: next, before: old } of [...alteredSequences, ...renamedSequences]) {
       if (schemaValueEqual(old.definition, next.definition)) {
         continue;
@@ -2641,7 +3436,7 @@ export const lowerMigration = (
       for (const fn of orderFunctions(written) ?? written) {
         const key = functionKey(fn);
         writtenFunctions.add(key);
-        operations.push({
+        (recreatedFunctions.has(key) ? operations : early).push({
           _tag: "CreateFunction",
           definition: {
             ...(yield* functionSyntax(fn, declared)),
@@ -2659,23 +3454,26 @@ export const lowerMigration = (
       }
     }
     // Phase 9: column work on surviving tables, per table in model order.
-    operations.push(...columnWork);
+    early.push(...expandColumns);
+    operations.push(...earlyGenerations, ...columnWork);
     // Phase 9b: drop the removed functions, dependents first: phases 3 to 9 removed every
     // dependent the after model no longer has.
     yield* dropFunctions(new Set(lateFunctionDrops));
-    // Phase 9c: drop the removed enum types, once phases 3 to 9b removed their dependents.
-    operations.push(...enums.drop);
-    // Phase 10: create tables in model order, without foreign keys.
-    for (const table of createdTables) {
-      operations.push({
-        _tag: "CreateTable",
-        definition: yield* tableSyntax(namedTable(table), declared),
-      });
+    // Phase 9c: drop the removed and rebuilt enum types, once phases 3 to 9b removed their
+    // dependents. The old columns of a tail are among them, so these drops follow theirs.
+    const typeDrops = [...enums.drop, ...enums.dropRebuilt];
+    if (!tailDrops.length) {
+      operations.push(...typeDrops);
     }
+    // Phase 10: create tables in model order, without foreign keys.
+    early.push(...createTableOps);
+    operations.push(...restrictions);
     // Phase 11: the other constraints of existing tables, then every foreign key of the created
     // tables, once all referenced keys exist.
     // Opted-in unique indexes that a foreign key needs are created before it (ADR 0030).
     operations.push(...constraintAdds, ...steps.early);
+    /** Where every created table exists and no foreign key of phase 11 does. */
+    const beforeForeignKeys = operations.length;
     for (const { constraint, table } of createdForeignKeys) {
       operations.push({
         _tag: "AlterTable",
@@ -2740,7 +3538,7 @@ export const lowerMigration = (
     for (const key of afterOrder) {
       if (viewCreates.has(key)) {
         const view = afterViews.get(key)!;
-        operations.push({
+        (expandViews.has(key) ? early : operations).push({
           _tag: "CreateView",
           definition: yield* viewSyntax(view, declared),
         });
@@ -2777,13 +3575,16 @@ export const lowerMigration = (
       }
     }
     // Phase 12b: drop extensions, once nothing the after model lacks can still use them.
-    operations.push(...extensions.drop);
+    if (!tailDrops.length) {
+      operations.push(...extensions.drop);
+    }
     // Phase 12c: comments, once every object is in its after state.
     const comments = splitIndexComments(
       commentOperations({
         after,
         before,
         changedConstraints,
+        createdColumns,
         createdConstraints,
         createdIndexes,
         procedures,
@@ -2794,20 +3595,45 @@ export const lowerMigration = (
       steps.laterCreates,
     );
     operations.push(...comments.transaction);
+    // ADR 0047 Decision 6: the end of a tail re-creation, NOT NULL last, then the old columns.
+    operations.push(...tailRestrictions, ...tailDrops);
+    if (tailDrops.length) {
+      operations.push(...typeDrops, ...extensions.drop);
+    }
     // Phase 13: drop namespaces after every object they contained.
     for (const procedure of procedures) {
       if (procedure._tag === "DropNamespace") {
         operations.push({ _tag: "DropSchema", name: procedure.namespace.name });
       }
     }
-    const unusable = yield* newValueDiagnostics(after, operations, writtenFunctions);
+    const transaction = phased ? [...early, ...operations] : operations;
+    const unusable = yield* newValueDiagnostics(after, transaction, writtenFunctions);
     if (unusable.length) {
       return yield* fail(unusable);
     }
     // Casts in expressions hold enum model values; the encoders write type names.
     const later: readonly MigrationStep[] = [...steps.laterDrops, ...comments.steps];
     return {
-      operations: enumTypeSyntax(operations),
+      operations: enumTypeSyntax(transaction),
+      ...(createTableOps.length ? { rowsAt: (phased ? early.length : 0) + beforeForeignKeys } : {}),
+      ...(temporary === undefined
+        ? {}
+        : {
+            phases: {
+              contract: early.length,
+              ...(recreated.length ? { recreated: fillSubjects(recreated, new Map(), true) } : {}),
+              subjects: fillSubjects(
+                [
+                  ...migrated,
+                  ...retypedColumns.map((item) => ({
+                    column: item.old,
+                    table: item.before.identity,
+                  })),
+                ],
+                new Map([...tableRenames, ...temporary.tables]),
+              ),
+            },
+          }),
       ...(later.length ? { steps: enumTypeSyntax(later) } : {}),
       ...(optInChanged ? { optInChanged: true as const } : {}),
       warnings,

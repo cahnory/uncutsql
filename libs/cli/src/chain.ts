@@ -1,0 +1,241 @@
+import { join } from "node:path";
+
+import { Data, Effect, Result } from "effect";
+
+import { ParseError } from "@uncutsql/codec";
+import { describeChange, diffDatabases, SchemaDiffError } from "@uncutsql/core";
+import type {
+  DatabaseDiff,
+  DatabaseSchema,
+  DataStatementUse,
+  Dialect,
+  ExternalUse,
+  MigrationCheckpoint,
+  MigrationSource,
+} from "@uncutsql/core";
+
+import { readCompactedBaseline, readMigrationFile } from "./lock.ts";
+import type { SchemaLock } from "./lock.ts";
+import { baselinePairNames, pairNames } from "./migration-pair.ts";
+
+export class ApplicationError extends Data.TaggedError("ApplicationError")<{
+  readonly message: string;
+}> {}
+
+export const loadRange = (
+  directory: string,
+  lock: SchemaLock,
+  checkpoint: MigrationCheckpoint,
+  mode: "up" | "down" | "verify",
+  /** The last migration to load, unless rolling back; the lock's tip when absent. */
+  through = lock.lastMigrationId,
+) =>
+  Effect.tryPromise({
+    catch: (cause) =>
+      new ApplicationError({ message: cause instanceof Error ? cause.message : String(cause) }),
+    try: async () => {
+      if (checkpoint.id > lock.lastMigrationId) {
+        throw new Error("Database checkpoint is ahead of the migration lock");
+      }
+      const files: (MigrationSource & { schemaHash: string })[] = [];
+      const down = mode === "down";
+      const baseline = lock.baseline;
+      if (baseline && checkpoint.id > 0 && checkpoint.id < baseline.id) {
+        throw new Error(
+          `Database is at migration ${checkpoint.id}. Use the pre-compaction migrations to reach ${baseline.id} before upgrading.`,
+        );
+      }
+      if (baseline && checkpoint.id === baseline.id) {
+        if (checkpoint.sha256 !== baseline.checkpoint) {
+          throw new Error("Database checkpoint differs from the compacted prefix");
+        }
+        if (down) {
+          throw new Error(`Cannot roll back past compacted baseline ${baseline.id}.`);
+        }
+      }
+      let first = down ? Math.max(1, checkpoint.id) : checkpoint.id + 1;
+      const last = down ? checkpoint.id : through;
+      let parent = checkpoint.sha256;
+      if (baseline && !down && checkpoint.id === 0) {
+        const file = await readCompactedBaseline(directory, lock);
+        files.push({
+          baselineCheckpoint: baseline.checkpoint,
+          down: file.down,
+          id: baseline.id,
+          schemaHash: file.schemaHash,
+          sha256: file.sha256,
+          sql: file.sql,
+        });
+        parent = baseline.checkpoint;
+        first = baseline.id + 1;
+      }
+      for (let id = first; id <= last; id++) {
+        const path = join(directory, pairNames(id).up);
+        const {
+          down: migrationDown,
+          parent: recordedParent,
+          schemaHash,
+          sha256,
+          sql,
+        } = await readMigrationFile(
+          directory,
+          pairNames(id),
+          id === lock.lastMigrationId ? lock : undefined,
+        );
+        if (down && sha256 !== checkpoint.sha256) {
+          throw new Error(`${path}: migration hash does not match the recorded digest`);
+        }
+        if (!down && recordedParent !== (parent ?? "root")) {
+          throw new Error(`${path}: parent hash does not match migration ${id - 1}`);
+        }
+        parent = sha256;
+        files.push({
+          down: migrationDown,
+          id,
+          schemaHash,
+          sha256,
+          sql,
+        });
+      }
+      if (
+        checkpoint.id === lock.lastMigrationId &&
+        checkpoint.sha256 !== lock.lastMigrationSha256
+      ) {
+        throw new Error("Database checkpoint does not match the migration lock");
+      }
+      return files;
+    },
+  });
+
+export const describeChanges = (diff: DatabaseDiff) => diff.changes.map(describeChange).join(", ");
+
+/** Exported for tests; not part of the public API. */
+export const verifySchema = (actual: DatabaseSchema, expected: DatabaseSchema, label: string) =>
+  Effect.gen(function* () {
+    const diff = yield* diffDatabases(expected, actual);
+    if (diff.changes.length) {
+      return yield* Effect.fail(
+        new ApplicationError({
+          message: `Database schema differs from the ${label}: ${describeChanges(diff)}`,
+        }),
+      );
+    }
+  });
+
+export interface ReplayFile {
+  readonly path: string;
+  readonly sql: string;
+}
+
+export const preconditionMessage = (
+  files: readonly ReplayFile[],
+  error: Error,
+  directory: string,
+) => {
+  if (!(error instanceof SchemaDiffError)) {
+    return `${directory}: ${error.message}`;
+  }
+  return error.diagnostics
+    .map(({ document, message, statement }) =>
+      statement === undefined
+        ? `${directory}: ${message}`
+        : `${files[document ?? 0]!.path}: statement ${statement + 1}: ${message}`,
+    )
+    .join("\n");
+};
+
+/**
+ * The structure of parsed documents applied in order, by the dialect alone. `externals` seeds the
+ * replay (ADR 0036 amendment A2); `onExternalUse` is told what resolves against externals;
+ * `onDataStatement` is told each data statement (ADR 0046 Decision 1.4).
+ */
+export const replayDocuments = <Ast, Plan, E extends Error, R>(
+  dialect: Dialect<Ast, Plan, E, R>,
+  parts: readonly Ast[],
+  externals: DatabaseSchema["externals"],
+  onExternalUse?: (use: ExternalUse) => void,
+  onDataStatement?: (use: DataStatementUse) => void,
+) =>
+  Effect.gen(function* () {
+    if (parts.length > 1 && !dialect.combineSchemas) {
+      return yield* Effect.fail(
+        new ApplicationError({
+          message: `Dialect ${dialect.name} does not support multipart schemas`,
+        }),
+      );
+    }
+    return yield* dialect.toDatabaseSchema(
+      parts.length > 1 ? dialect.combineSchemas!([...parts]) : parts[0]!,
+      "after",
+      (externals || onExternalUse || onDataStatement) && {
+        ...(externals && { externals }),
+        ...(onExternalUse && { onExternalUse }),
+        ...(onDataStatement && { onDataStatement }),
+      },
+    );
+  });
+
+/**
+ * Parses each file as one document. Stops at the first that does not parse and returns it as
+ * `unparsed`; when `strict`, it is an `ApplicationError` instead (ADR 0045 Decision 4).
+ */
+export const parseDocuments = <Ast, Plan, E extends Error, R>(
+  dialect: Dialect<Ast, Plan, E, R>,
+  files: readonly ReplayFile[],
+  strict = false,
+) =>
+  Effect.gen(function* () {
+    const parts: Ast[] = [];
+    for (const { path, sql } of files) {
+      const parsed = yield* Effect.result(dialect.parse(sql));
+      if (Result.isFailure(parsed)) {
+        const error = parsed.failure;
+        const location = error instanceof ParseError ? `${path}:${error.line}` : path;
+        const unparsed = `${location}: ${error.message}`;
+        return strict
+          ? yield* Effect.fail(new ApplicationError({ message: unparsed }))
+          : { parts, unparsed };
+      }
+      parts.push(parsed.success);
+    }
+    return { parts, unparsed: undefined };
+  });
+
+/**
+ * Replays the files as documents seeded with `externals`; statement failures are located by file
+ * and statement. Not strict, a file that does not parse ends the replay and is returned as
+ * `unparsed`; strict, it fails (the mode of finalize and the direct generate path).
+ */
+export const replayChain = <Ast, Plan, E extends Error, R>(
+  directory: string,
+  files: readonly ReplayFile[],
+  dialect: Dialect<Ast, Plan, E, R>,
+  externals: DatabaseSchema["externals"],
+  strict = false,
+  onDataStatement?: (use: DataStatementUse) => void,
+) =>
+  Effect.gen(function* () {
+    const { parts, unparsed } = yield* parseDocuments(dialect, files, strict);
+    let replayed: DatabaseSchema | undefined;
+    if (parts.length) {
+      replayed = yield* replayDocuments(dialect, parts, externals, undefined, onDataStatement).pipe(
+        Effect.mapError((error) =>
+          error instanceof ApplicationError
+            ? error
+            : new ApplicationError({ message: preconditionMessage(files, error, directory) }),
+        ),
+      );
+    }
+    return { parts, replayed, unparsed };
+  });
+
+export const replayFile = (
+  directory: string,
+  { baselineCheckpoint, id, sql }: MigrationSource,
+): ReplayFile => ({
+  path: join(
+    directory,
+    baselineCheckpoint === undefined ? pairNames(id).up : baselinePairNames(id).up,
+  ),
+  sql,
+});

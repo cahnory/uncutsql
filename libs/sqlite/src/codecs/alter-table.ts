@@ -1,4 +1,5 @@
-// `ALTER TABLE [schema.]t RENAME TO n | ADD [COLUMN] <column definition>` (ADR 0036 Decision 1).
+// `ALTER TABLE [schema.]t RENAME TO n | RENAME [COLUMN] a TO b | ADD [COLUMN] <column definition>`
+// (ADR 0036 Decision 1, ADR 0047 Decision 4).
 import { Effect } from "effect";
 
 import { EncodeError, make, prefixed, struct, taggedUnion, transform } from "@uncutsql/codec";
@@ -19,6 +20,18 @@ export interface AlterTableRename {
   readonly schema?: string;
 }
 
+export interface AlterTableRenameColumn {
+  readonly _tag: "AlterTableRenameColumn";
+  /** The column's name before the statement. */
+  readonly column: string;
+  /** Whether the optional word `COLUMN` is written. */
+  readonly columnKeyword: boolean;
+  /** The table's name. */
+  readonly name: string;
+  readonly newColumn: string;
+  readonly schema?: string;
+}
+
 export interface AlterTableAddColumn<Column = ColumnDefinition> {
   readonly _tag: "AlterTableAddColumn";
   readonly column: Column;
@@ -31,10 +44,17 @@ export interface AlterTableAddColumn<Column = ColumnDefinition> {
 
 export type AlterTableStatement<Column = ColumnDefinition> =
   | AlterTableRename
+  | AlterTableRenameColumn
   | AlterTableAddColumn<Column>;
 
 type Action<Column> =
   | { readonly _tag: "AlterTableRename"; readonly newName: string }
+  | {
+      readonly _tag: "AlterTableRenameColumn";
+      readonly column: string;
+      readonly columnKeyword: boolean;
+      readonly newColumn: string;
+    }
   | {
       readonly _tag: "AlterTableAddColumn";
       readonly column: Column;
@@ -44,7 +64,7 @@ type Action<Column> =
 /** The rules ALTER TABLE is built from. */
 export interface AlterTableRules<Column, E = never, R = never> {
   readonly columnDefinition: Codec<Column, E, R>;
-  /** The table reference and the new table name. */
+  /** The table reference, and the new table and column names. */
   readonly lexical: SqliteLexical;
 }
 
@@ -60,6 +80,32 @@ export const alterTableRule = <Column, E = never, R = never>({
     decode: (newName) => ({ _tag: "AlterTableRename" as const, newName }),
     encode: (value: { readonly newName: string }) => value.newName,
   });
+  const renameColumn = transform(
+    prefixed(
+      keyword("RENAME"),
+      struct(
+        {
+          columnKeyword: flag(keyword("COLUMN")),
+          column: nameIdentifier,
+          newColumn: prefixed(keyword("TO"), nameIdentifier, " "),
+        },
+        " ",
+      ),
+      " ",
+    ),
+    {
+      decode: (value) => ({ _tag: "AlterTableRenameColumn" as const, ...value }),
+      encode: ({
+        column,
+        columnKeyword,
+        newColumn,
+      }: {
+        column: string;
+        columnKeyword: boolean;
+        newColumn: string;
+      }) => ({ column, columnKeyword, newColumn }),
+    },
+  );
   const add = transform(
     prefixed(
       keyword("ADD"),
@@ -80,7 +126,11 @@ export const alterTableRule = <Column, E = never, R = never>({
       struct(
         {
           reference: tableReference,
-          action: taggedUnion({ AlterTableRename: rename, AlterTableAddColumn: add }),
+          action: taggedUnion({
+            AlterTableRename: rename,
+            AlterTableRenameColumn: renameColumn,
+            AlterTableAddColumn: add,
+          }),
         },
         " ",
       ),
@@ -100,7 +150,9 @@ export const alterTableRule = <Column, E = never, R = never>({
   return make<AlterTableStatement<Column>, E, R>({
     decode: syntax.decode as Codec<AlterTableStatement<Column>, E, R>["decode"],
     encode: (value) =>
-      value._tag === "AlterTableRename" || value._tag === "AlterTableAddColumn"
+      value._tag === "AlterTableRename" ||
+      value._tag === "AlterTableRenameColumn" ||
+      value._tag === "AlterTableAddColumn"
         ? (syntax.encode(value) as Effect.Effect<string, EncodeError, R>)
         : Effect.fail(new EncodeError({ message: "Expected an ALTER TABLE statement" })),
   });

@@ -44,6 +44,7 @@ import type {
   DeclareExternalFunction,
   DeclareExternalTable,
   DeclareExternalType,
+  Delete,
   DropExtension,
   DropFunction,
   DropIndex,
@@ -66,11 +67,14 @@ import type {
   QueryBody,
   ResultColumn,
   SelectCore,
+  SequencePositionCopy,
   Statement,
   StatementMember,
   TableConstraint,
   TableElement,
   TableReference,
+  Truncate,
+  Update,
 } from "../src/index.ts";
 import type { DataTypeName } from "../src/model/data-type.ts";
 import type { columnTypeDomains } from "../src/semantic/column-type.ts";
@@ -109,6 +113,7 @@ assertType<
     | AlterTypeRename
     | AlterTypeRenameValue
     | CommentOn
+    | SequencePositionCopy
     | CreateEnumType
     | CreateExtension
     | CreateFunction
@@ -135,8 +140,11 @@ assertType<
     | Begin
     | Commit
     | CreateTemporaryTable
+    | Delete
     | Insert
     | LockTable
+    | Truncate
+    | Update
   >
 >();
 assertType<Equal<typeof createSequence, Codec<CreateSequence>>>();

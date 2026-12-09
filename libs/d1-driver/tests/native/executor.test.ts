@@ -475,3 +475,27 @@ test("the exported executor applies to a d1-local target", { skip }, async () =>
     rmSync(directory, { force: true, recursive: true });
   }
 });
+
+test("the authored DML forms run on local D1", { skip }, () =>
+  withTarget(async (target, db) => {
+    const ddl = "CREATE TABLE t (id INTEGER PRIMARY KEY, a, b); CREATE TABLE u (x PRIMARY KEY, y)";
+    const dml = `INSERT INTO t VALUES (1, 'a', 'x'), (2, 'b', 'y'), (3, 'c', 'z');
+INSERT INTO t (id, a) VALUES (4, 'd');
+INSERT OR IGNORE INTO t (id, a) VALUES (1, 'dup');
+INSERT OR REPLACE INTO t (id, a, b) VALUES (2, 'B', 'Y');
+INSERT INTO t (id, a) VALUES (3, 'cc') ON CONFLICT (id) DO UPDATE SET a = excluded.a;
+INSERT INTO t (id, a) VALUES (4, 'dd') ON CONFLICT DO NOTHING;
+INSERT INTO u VALUES (1, 10), (2, 20);
+INSERT INTO u DEFAULT VALUES;
+UPDATE t SET b = u.y FROM u WHERE u.x = t.id;
+DELETE FROM t WHERE id = 4;`;
+    const migration = source(1, `${await script("", ddl)}\n${dml}`);
+    await run(apply(local, target, [migration], await run(model(ddl))));
+    assert.deepEqual(await rows(db, "SELECT id, a, b FROM t ORDER BY id"), [
+      { a: "a", b: 10, id: 1 },
+      { a: "B", b: 20, id: 2 },
+      { a: "cc", b: "z", id: 3 },
+    ]);
+    assert.deepEqual(await rows(db, "SELECT count(*) AS n FROM u"), [{ n: 3 }]);
+  }),
+);

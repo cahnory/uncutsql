@@ -54,6 +54,8 @@ import { trivia } from "../src/tokens.ts";
 import { commented, defaultComments, quotedComments } from "./fixtures/comment-cases.ts";
 import { rejectedTriggers, triggerSetup } from "./fixtures/trigger-cases.ts";
 import { catalogSnapshot } from "./native/catalog.ts";
+import { expandContractTests } from "./native/expand-contract.ts";
+import { expandFillContractTests } from "./native/expand-fill-contract.ts";
 import { extractTests } from "./native/extract.ts";
 import { migrationTests } from "./native/migrations.ts";
 import {
@@ -67,6 +69,7 @@ import {
   serverUnavailable,
   startEmbedded,
 } from "./native/server.ts";
+import { tailRecreationTests } from "./native/tail-recreation.ts";
 import { modelOf, script, upMigration } from "./workflow.ts";
 import type { Resolutions } from "./workflow.ts";
 
@@ -1865,6 +1868,11 @@ migrationTests(
     })),
   (client) => availableExtension(client, "vector"),
 );
+
+// Expand and contract classification probes (ADR 0047 Decision 2).
+expandContractTests(native, server);
+expandFillContractTests(native, server);
+tailRecreationTests(native, server);
 
 // The dialect side of `extract` (ADR 0031 Decisions 5 and 6): H1 and H2.
 extractTests(

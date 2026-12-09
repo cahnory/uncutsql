@@ -7,6 +7,7 @@ import type { ExtractedPart } from "@uncutsql/core";
 import { adoptGenerated, applyGenerated } from "../apply.ts";
 import { compactGenerated } from "../compact.ts";
 import { resolveConfig, UsageError } from "../config.ts";
+import { refuseDraft } from "../draft.ts";
 import { writeExtractedSchema } from "../extract.ts";
 import { baselinePairNames, pairNames } from "../migration-pair.ts";
 import { loadDriver } from "../plugins.ts";
@@ -14,7 +15,7 @@ import { confirmCompaction } from "../prompts/compact.ts";
 import { reportCommand } from "../prompts/conversation.ts";
 import { InputError, loadConfiguredDialect } from "../schema-input.ts";
 import { style } from "../terminal.ts";
-import { outputDirectory, root } from "./shared.ts";
+import { migrationDirectory, outputDirectory, root } from "./shared.ts";
 
 const databaseTarget = Argument.String("database-target").pipe(
   Argument.withDescription("Database target to open with the selected driver."),
@@ -40,21 +41,33 @@ const replayDatabase = Flag.String("replay-database").pipe(
 
 const migrationContext = (outputDirectory: string | undefined) =>
   Effect.gen(function* () {
-    const config = yield* resolveConfig(yield* root, process.cwd());
-    const directory = outputDirectory ?? config.migrations ?? "migrations";
-    if (directory.startsWith("-")) {
-      return yield* new UsageError({ message: "Expected a migration directory." });
-    }
+    const { config, directory } = yield* migrationDirectory(
+      outputDirectory,
+      "Expected a migration directory.",
+    );
     const driver = yield* loadDriver(config.driver);
     return { config, directory, driver };
   });
 
+const ignoreDraft = Flag.Boolean("ignore-draft").pipe(
+  Flag.withoutNegation,
+  Flag.withDescription("Skip a draft in the migrations directory instead of refusing to apply."),
+  Flag.withDefault(false),
+);
+
 const executionInputs = { databaseTarget, outputDirectory };
+const applyInputs = { ...executionInputs, ignoreDraft };
+type ExecutionArguments = Command.Command.Config.Infer<typeof executionInputs> & {
+  readonly ignoreDraft?: boolean;
+};
 const execute =
   (direction: "up" | "down") =>
-  ({ databaseTarget, outputDirectory }: Command.Command.Config.Infer<typeof executionInputs>) =>
+  ({ databaseTarget, ignoreDraft = false, outputDirectory }: ExecutionArguments) =>
     Effect.gen(function* () {
       const { config, directory, driver } = yield* migrationContext(outputDirectory);
+      if (direction === "up" && !ignoreDraft) {
+        yield* refuseDraft(directory);
+      }
       const result = yield* applyGenerated(driver, databaseTarget, directory, direction, {
         dialect: loadConfiguredDialect(config),
         onLockWait: (message) =>
@@ -76,11 +89,11 @@ const execute =
 
 const applyPending = execute("up");
 const applyDescription = "Apply pending files to a database and record applied history.";
-export const apply = Command.make("apply", executionInputs, applyPending).pipe(
+export const apply = Command.make("apply", applyInputs, applyPending).pipe(
   Command.withDescription(applyDescription),
   Command.withExamples([{ command: "uncutsql apply project.sqlite" }]),
 );
-export const up = Command.make("up", executionInputs, applyPending).pipe(
+export const up = Command.make("up", applyInputs, applyPending).pipe(
   Command.withDescription(applyDescription),
   Command.withExamples([{ command: "uncutsql up project.sqlite" }]),
 );
@@ -91,11 +104,32 @@ export const down = Command.make("down", executionInputs, execute("down")).pipe(
 
 export const adopt = Command.make(
   "adopt",
-  { databaseTarget, migrationNumber, outputDirectory, replayDatabase },
-  ({ databaseTarget, migrationNumber, outputDirectory, replayDatabase }) =>
+  {
+    confirmData: Flag.Boolean("confirm-data").pipe(
+      Flag.withoutNegation,
+      Flag.withDescription(
+        "Confirm the database already holds the data effects of migrations that hold authored data statements.",
+      ),
+      Flag.withDefault(false),
+    ),
+    databaseTarget,
+    migrationNumber,
+    outputDirectory,
+    replayDatabase,
+  },
+  ({ confirmData, databaseTarget, migrationNumber, outputDirectory, replayDatabase }) =>
     Effect.gen(function* () {
-      const { directory, driver } = yield* migrationContext(outputDirectory);
-      yield* adoptGenerated(driver, databaseTarget, directory, migrationNumber, replayDatabase);
+      const { config, directory, driver } = yield* migrationContext(outputDirectory);
+      // Without the flag, adopt needs the data statements of the range (ADR 0046 Decision 7.3).
+      const dataDialect = confirmData ? undefined : yield* loadConfiguredDialect(config);
+      yield* adoptGenerated(
+        driver,
+        databaseTarget,
+        directory,
+        migrationNumber,
+        replayDatabase,
+        dataDialect,
+      );
       yield* Console.log(`Initialized database history through migration ${migrationNumber}.`);
     }),
 ).pipe(

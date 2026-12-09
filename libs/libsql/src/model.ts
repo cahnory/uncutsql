@@ -17,7 +17,7 @@ export const model: SqliteModel<LibsqlTableOption> = sqliteModel({
   tableOptions: { ...sqliteModelProfile.tableOptions, "RANDOM ROWID": "sqlite:RANDOM ROWID" },
 });
 
-export const { fromDatabaseSchema, toDatabaseSchema } = model;
+export const { fromDatabaseSchema, toDatabaseSchema, toDataFlow } = model;
 
 /** SQLite's lowering with the libSQL model and grammar; every script field keeps its default. */
 const lowering: SqliteLowering = sqliteLowering({ grammar, model });

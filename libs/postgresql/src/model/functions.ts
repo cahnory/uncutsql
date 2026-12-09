@@ -1,7 +1,7 @@
 import { Effect, Result } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
-import { functionKey } from "@uncutsql/core";
+import { functionKey, schemaValueEqual } from "@uncutsql/core";
 import type { DatabaseFunction, SchemaValue } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
@@ -25,7 +25,86 @@ import { relationIdentity } from "./identity.ts";
  * statement that writes it back. Bodies are opaque text and are never analyzed.
  */
 
-type Properties = { [key: string]: SchemaValue };
+export type Properties = { [key: string]: SchemaValue };
+
+export const isProperties = (value: unknown): value is Properties =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+export const argumentsOf = (fn: DatabaseFunction): readonly Properties[] => {
+  const args = fn.definition["arguments"];
+  return Array.isArray(args) ? args.filter(isProperties) : [];
+};
+
+/**
+ * The result of a function as `CREATE OR REPLACE` compares it: the type and `setOf`, and the
+ * names and types of the columns when there are two or more. A single `TABLE` column is the same
+ * result as `SETOF` its type (P7).
+ */
+export const resultShape = (fn: DatabaseFunction): SchemaValue => {
+  const returns = isProperties(fn.definition["returns"]) ? fn.definition["returns"] : {};
+  const table = returns["table"];
+  if (Array.isArray(table)) {
+    const columns = table.filter(isProperties).map((column) => ({
+      name: column["name"] ?? null,
+      type: column["type"] ?? null,
+    }));
+    return columns.length === 1
+      ? { setOf: true, type: columns[0]!.type }
+      : { columns, setOf: true, type: { name: "record" } };
+  }
+  const outputs = argumentsOf(fn)
+    .filter((argument) => argument["mode"] === "out" || argument["mode"] === "inout")
+    .map((argument) => ({
+      name: argument["name"] ?? null,
+      type: argument["type"] ?? null,
+    }));
+  return {
+    ...(outputs.length >= 2 ? { columns: outputs } : {}),
+    setOf: returns["setOf"] === true,
+    type: returns["type"] ?? null,
+  };
+};
+
+const inputsOf = (fn: DatabaseFunction): readonly Properties[] =>
+  argumentsOf(fn).filter((argument) => argument["mode"] !== "out");
+
+/**
+ * Why `CREATE OR REPLACE FUNCTION` cannot turn `before` into `after` in place (P7, P14): a
+ * different result, different input argument names, or an input argument that loses its default.
+ * Empty when it can.
+ */
+export const replacementRefusals = (
+  before: DatabaseFunction,
+  after: DatabaseFunction,
+): readonly string[] => {
+  const oldInputs = inputsOf(before);
+  const newInputs = inputsOf(after);
+  const refusals: string[] = [];
+  if (!schemaValueEqual(resultShape(before), resultShape(after))) {
+    refusals.push("changes the result");
+  }
+  if (
+    !schemaValueEqual(
+      oldInputs.map((argument) => argument["name"] ?? null),
+      newInputs.map((argument) => argument["name"] ?? null),
+    )
+  ) {
+    refusals.push("changes input argument names");
+  }
+  if (
+    !oldInputs.every(
+      (argument, at) =>
+        argument["default"] === undefined || newInputs[at]?.["default"] !== undefined,
+    )
+  ) {
+    refusals.push("drops an argument default");
+  }
+  return refusals;
+};
+
+/** Whether `CREATE OR REPLACE FUNCTION` turns `before` into `after` in place. */
+export const replaceableInPlace = (before: DatabaseFunction, after: DatabaseFunction): boolean =>
+  replacementRefusals(before, after).length === 0;
 
 /** A problem PostgreSQL reports at creation; `code` is the diagnostic code. */
 interface FunctionProblem {

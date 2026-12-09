@@ -1,0 +1,481 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { Effect } from "effect";
+
+import {
+  classifyFlows,
+  planDatabaseMigration,
+  prepareMigrationDecisions,
+  resolveMigrationDecisions,
+} from "@uncutsql/core";
+import type { DataFlow, MigrationDecision, StatementFlow, StructureStep } from "@uncutsql/core";
+
+import { dialect } from "../src/index.ts";
+
+const flows = (sql: string) =>
+  Effect.runSync(Effect.flatMap(dialect.parse(sql), (ast) => dialect.toDataFlow!(ast)));
+const model = (sql: string) =>
+  Effect.runSync(Effect.flatMap(dialect.parse(sql), (ast) => dialect.toDatabaseSchema(ast)));
+
+const answers = {
+  column: { action: "accept_loss" },
+  table: { action: "accept_loss" },
+  type_change_failure: { action: "accept_failure" },
+  type_change_loss: { action: "guard" },
+};
+
+/** The flows of what `generate` writes from `before` to `after`, over `before`, with classes. */
+const generated = (before: string, after: string, answer: Record<string, object> = {}) => {
+  const pending = Effect.runSync(
+    prepareMigrationDecisions(model(before), model(after), dialect.typeChange),
+  );
+  const decisions = pending.decisions.map((decision) => {
+    const kind =
+      "kind" in decision ? decision.kind! : "column" in decision ? "column" : ("table" as const);
+    return {
+      ...decision,
+      resolution: answer[kind] ?? answers[kind as keyof typeof answers],
+    };
+  }) as MigrationDecision[];
+  const { diff } = Effect.runSync(
+    resolveMigrationDecisions(
+      pending.before,
+      pending.after,
+      { ...pending, decisions },
+      dialect.typeChange,
+    ),
+  );
+  const sql = Effect.runSync(
+    Effect.flatMap(
+      dialect.lowerMigration(planDatabaseMigration(diff), pending.before, pending.after),
+      dialect.encodeMigration,
+    ),
+  );
+  const prefix = Effect.runSync(dialect.parse(before)).length;
+  const own = flows(`${before};\n${sql}`).slice(prefix);
+  const classes = classifyFlows({
+    after: pending.after,
+    before: pending.before,
+    decisions,
+    flows: own,
+    typeChange: dialect.typeChange,
+  });
+  return { classes, flows: own, sql };
+};
+
+const data = (items: readonly StatementFlow[]) =>
+  items.filter((flow): flow is DataFlow => flow._tag === "DataFlow");
+const steps = (items: readonly StatementFlow[]): readonly StructureStep[] =>
+  items.flatMap((flow) => (flow._tag === "StructureFlow" ? flow.steps : []));
+const guards = (items: readonly StatementFlow[]) =>
+  data(items).flatMap((flow) => (flow.guard ? [flow.guard] : []));
+const converted = (items: readonly StatementFlow[]) => {
+  const step = steps(items).find((item) => item._tag === "ColumnConverted");
+  assert.ok(step?._tag === "ColumnConverted");
+  return step;
+};
+const classOf = (result: ReturnType<typeof generated>, of: (flow: StatementFlow) => boolean) =>
+  result.classes
+    .filter(({ statement }) =>
+      of(result.flows.find((flow) => flow.statement === statement) as StatementFlow),
+    )
+    .map((item) => item.class);
+
+const t = { name: "t", schema: "public" };
+const column = (name: string, table = t) => ({ column: name, table });
+
+test("a generated type change gives a guarded ColumnConverted with its USING conversion", () => {
+  const result = generated("CREATE TABLE t (c bigint)", "CREATE TABLE t (c integer)");
+  assert.deepEqual(guards(result.flows), [{ column: "c", kind: "type_change", table: t }]);
+  assert.deepEqual(converted(result.flows), {
+    _tag: "ColumnConverted",
+    classification: "may_fail",
+    column: "c",
+    table: t,
+    value: {
+      _tag: "Convert",
+      failure: "error",
+      from: "bigint",
+      kind: "explicit",
+      mayError: true,
+      to: "integer",
+      value: { _tag: "Column", column: "c", table: t },
+    },
+  });
+  assert.deepEqual(
+    classOf(result, (flow) => flow._tag === "StructureFlow" || flow.guard !== undefined),
+    ["plumbing", "plumbing"],
+  );
+});
+
+test("a fallback and the loss guard of a conversion are recognized", () => {
+  const result = generated("CREATE TABLE t (c double precision)", "CREATE TABLE t (c integer)", {
+    type_change_failure: { fallback: { literal: -1 } },
+  });
+  const { value } = converted(result.flows);
+  assert.ok(value._tag === "Case", result.sql);
+  assert.deepEqual(value.else, { _tag: "Literal", value: -1 });
+  assert.deepEqual(guards(result.flows), [{ column: "c", kind: "type_change", table: t }]);
+  assert.deepEqual(
+    classOf(result, (flow) => flow._tag === "StructureFlow"),
+    ["plumbing"],
+  );
+});
+
+test("a USING the generator does not write stays Opaque, and so does an edited guard", () => {
+  const found = flows(
+    `CREATE TABLE t (c bigint, d bigint);
+     CREATE TEMPORARY TABLE "__uncutsql_drop_guard" (reason text NOT NULL, violation integer NOT NULL CHECK (violation = 0)) ON COMMIT DROP;
+     INSERT INTO pg_temp."__uncutsql_drop_guard" (reason, violation) SELECT 'type_change_failure: public.t.c count=' || count(*), 1 FROM public.t WHERE c > 0 HAVING count(*) > 0;
+     ALTER TABLE t ALTER COLUMN c TYPE integer USING CASE WHEN c IS NULL THEN NULL WHEN false THEN c::integer ELSE 0::integer END;
+     ALTER TABLE t ALTER COLUMN d TYPE integer`,
+  );
+  assert.deepEqual(guards(found), []);
+  const [first, second] = steps(found).filter((step) => step._tag === "ColumnConverted");
+  assert.deepEqual(first?._tag === "ColumnConverted" && first.value, {
+    _tag: "Opaque",
+    reads: [column("c")],
+  });
+  assert.equal(second?._tag === "ColumnConverted" && second.value._tag, "Convert");
+});
+
+test("a generated enum retype through text is one guarded conversion", () => {
+  const types = "CREATE TYPE s AS ENUM ('a','b'); CREATE TYPE r AS ENUM ('a');";
+  const result = generated(`${types} CREATE TABLE t (c s)`, `${types} CREATE TABLE t (c r)`);
+  assert.deepEqual(guards(result.flows), [{ column: "c", kind: "type_change", table: t }]);
+  const { value } = converted(result.flows);
+  assert.deepEqual(value._tag === "Convert" && [value.from, value.to], ["public.s", "public.r"]);
+  assert.deepEqual(
+    classOf(result, (flow) => flow._tag === "StructureFlow" || flow.guard !== undefined),
+    ["plumbing", "plumbing"],
+  );
+});
+
+test("generated drop guards name their table or column", () => {
+  const result = generated(
+    "CREATE TABLE t (a integer, b integer); CREATE TABLE u (a integer)",
+    "CREATE TABLE t (a integer)",
+    { column: { action: "drop_if_empty" }, table: { action: "drop_if_empty" } },
+  );
+  const u = { name: "u", schema: "public" };
+  assert.deepEqual(
+    guards(result.flows).toSorted((a, b) => (a.table!.name < b.table!.name ? -1 : 1)),
+    [
+      { column: "b", kind: "drop", table: t },
+      { kind: "drop", table: u },
+    ],
+    result.sql,
+  );
+  const found = steps(result.flows);
+  assert.ok(found.some((step) => step._tag === "ColumnDropped" && step.column === "b"));
+  assert.ok(found.some((step) => step._tag === "TableDropped" && step.table.name === "u"));
+  assert.ok(found.some((step) => step._tag === "TableCreated" && step.table.schema === "pg_temp"));
+});
+
+test("structural statements give their content steps, one flow per statement and document", () => {
+  const first = Effect.runSync(
+    dialect.parse("CREATE TYPE s AS ENUM ('a'); CREATE TABLE t (a text DEFAULT 'x', b serial)"),
+  );
+  const second = Effect.runSync(
+    dialect.parse(
+      `CREATE INDEX i ON t (a); ALTER TABLE t ADD COLUMN c integer DEFAULT 1;
+       ALTER TABLE t RENAME COLUMN c TO d; ALTER TABLE t DROP COLUMN d;
+       ALTER TABLE t RENAME TO u; DROP TABLE u; DROP TYPE s`,
+    ),
+  );
+  const found = Effect.runSync(dialect.toDataFlow!(dialect.combineSchemas!([first, second])));
+  const u = { name: "u", schema: "public" };
+  assert.deepEqual(
+    found.map((flow) => [
+      flow.document,
+      flow.statement,
+      flow._tag === "StructureFlow" && flow.steps,
+    ]),
+    [
+      [0, 0, []],
+      [
+        0,
+        1,
+        [
+          {
+            _tag: "TableCreated",
+            columns: [
+              { column: "a", content: { _tag: "Literal", value: "x" } },
+              { column: "b", content: { _tag: "Opaque", reads: [] } },
+            ],
+            table: t,
+          },
+        ],
+      ],
+      [1, 0, []],
+      [1, 1, [{ _tag: "ColumnAdded", ...column("c"), content: { _tag: "Literal", value: 1 } }]],
+      [1, 2, [{ _tag: "ColumnRenamed", from: "c", table: t, to: "d" }]],
+      [1, 3, [{ _tag: "ColumnDropped", ...column("d") }]],
+      [1, 4, [{ _tag: "TableRenamed", from: t, to: u }]],
+      [1, 5, [{ _tag: "TableDropped", table: u }]],
+      [1, 6, [{ _tag: "TypeDropped", type: { name: "s", schema: "public" } }]],
+    ],
+  );
+});
+
+const schema = `CREATE TABLE t (id integer, a text, b text DEFAULT 'd');
+CREATE TABLE s (id integer, v text);`;
+const s = { name: "s", schema: "public" };
+const authored = (statement: string) => data(flows(`${schema}\n${statement}`)).at(-1)!;
+
+test("a fill keeps the WHERE reads out of the assignment's reads", () => {
+  const flow = authored("UPDATE t SET b = lower(a) WHERE id > 0");
+  assert.deepEqual(flow.assignments, [
+    { column: "b", value: { _tag: "Opaque", reads: [column("a")] } },
+  ]);
+  assert.deepEqual(flow.rows, {
+    shape: {
+      _tag: "Filtered",
+      condition: { _tag: "OpaqueCondition", reads: [column("id")] },
+    },
+    sources: [t],
+  });
+  assert.deepEqual(flow.reads, [column("a"), column("id")]);
+  assert.deepEqual(flow.sideWrites, []);
+  assert.deepEqual([flow.write, flow.target], ["update", t]);
+});
+
+test("UPDATE … FROM and DELETE … USING may multiply", () => {
+  const update = authored("UPDATE t SET a = s.v FROM s WHERE s.id = t.id");
+  assert.deepEqual(update.rows, { shape: { _tag: "MayMultiply" }, sources: [s, t] });
+  assert.deepEqual(update.assignments, [
+    { column: "a", value: { _tag: "Opaque", reads: [column("v", s)] } },
+  ]);
+  assert.equal(authored("DELETE FROM t USING s WHERE s.id = t.id").rows.shape._tag, "MayMultiply");
+});
+
+test("inserts assign every column", () => {
+  const select = authored("INSERT INTO t (id) SELECT id FROM s WHERE v IS NULL");
+  assert.deepEqual(select.assignments, [
+    { column: "id", value: { _tag: "Opaque", reads: [column("id", s)] } },
+    { column: "a", value: { _tag: "Null" } },
+    { column: "b", value: { _tag: "Literal", value: "d" } },
+  ]);
+  assert.deepEqual(select.rows, {
+    shape: {
+      _tag: "Filtered",
+      condition: { _tag: "OpaqueCondition", reads: [column("v", s)] },
+    },
+    sources: [s],
+  });
+  assert.equal(authored("INSERT INTO t VALUES (1, 'a')").rows.shape._tag, "Total");
+  assert.equal(authored("INSERT INTO t DEFAULT VALUES").rows.shape._tag, "Total");
+  for (const sql of [
+    "INSERT INTO t (id) SELECT count(*) FROM s",
+    "INSERT INTO t (id) SELECT generate_series(1, id) FROM s",
+    "INSERT INTO t (id) VALUES (1) ON CONFLICT DO NOTHING",
+  ]) {
+    assert.equal(authored(sql).rows.shape._tag, "Opaque", sql);
+  }
+  assert.equal(
+    authored("INSERT INTO t (id) SELECT s.id FROM s JOIN t ON t.id = s.id").rows.shape._tag,
+    "MayMultiply",
+  );
+});
+
+test("OVERRIDING SYSTEM VALUE assigns what is supplied, USER VALUE the identity default", () => {
+  const identities = `CREATE TABLE t (a int GENERATED ALWAYS AS IDENTITY,
+    d int GENERATED BY DEFAULT AS IDENTITY, v text); CREATE TABLE s (id integer, v text);`;
+  const assignments = (clause: string, rest = "") =>
+    data(
+      flows(`${identities}\nINSERT INTO t (a, d, v) ${clause} SELECT id, id, v FROM s${rest}`),
+    ).at(-1)!.assignments;
+  const supplied = (name: string) => ({ _tag: "Opaque", reads: [column(name, s)] });
+  const generatedValue = { _tag: "Opaque", reads: [] };
+  assert.deepEqual(assignments("OVERRIDING SYSTEM VALUE"), [
+    { column: "a", value: supplied("id") },
+    { column: "d", value: supplied("id") },
+    { column: "v", value: supplied("v") },
+  ]);
+  assert.deepEqual(assignments("OVERRIDING USER VALUE"), [
+    { column: "a", value: generatedValue },
+    { column: "d", value: generatedValue },
+    { column: "v", value: supplied("v") },
+  ]);
+});
+
+test("TRUNCATE removes rows; LOCK writes nothing", () => {
+  const one = authored("TRUNCATE t");
+  assert.deepEqual([one.write, one.target, one.assignments], ["truncate", t, []]);
+  const two = authored("TRUNCATE t, s");
+  assert.deepEqual([two.target, two.rows.sources], [undefined, [s, t]]);
+  const lock = authored("LOCK TABLE t IN ACCESS EXCLUSIVE MODE");
+  assert.deepEqual([lock.write, lock.target], ["none", undefined]);
+});
+
+test("the generated drop-guard lock is a StructureFlow with no step and no authored entry", () => {
+  const result = generated("CREATE TABLE t (a integer, b integer)", "CREATE TABLE t (a integer)", {
+    column: { action: "drop_if_empty" },
+  });
+  // `sql` parses to one statement per flow, in order.
+  const at = Effect.runSync(dialect.parse(result.sql)).findIndex(
+    (statement) => statement._tag === "LockTable",
+  );
+  const lock = result.flows[at]!;
+  assert.ok(lock && lock._tag === "StructureFlow", result.sql);
+  assert.deepEqual(lock.steps, [], result.sql);
+  assert.deepEqual(
+    result.classes.filter(({ class: kind }) => kind === "authored"),
+    [],
+    result.sql,
+  );
+  assert.ok(
+    !result.classes.some(
+      ({ document, statement }) => document === lock.document && statement === lock.statement,
+    ),
+    result.sql,
+  );
+});
+
+test("only the generated LOCK TABLE is a structure flow; other locks stay write-none data", () => {
+  // The grammar refuses ONLY, NOWAIT and several tables, so these forms are what can reach here.
+  for (const sql of [
+    "LOCK TABLE t IN ACCESS EXCLUSIVE MODE",
+    "LOCK TABLE s IN ACCESS EXCLUSIVE MODE",
+  ]) {
+    const flow = authored(sql);
+    assert.deepEqual([flow.write, flow.target], ["none", undefined], sql);
+  }
+  const lockFlow = flows(`${schema}\nLOCK TABLE public.t IN ACCESS EXCLUSIVE MODE`).at(-1)!;
+  assert.equal(lockFlow._tag, "StructureFlow");
+  assert.deepEqual(steps([lockFlow]), []);
+});
+
+test("reads that cannot be enumerated are every table with opaque rows", () => {
+  for (const sql of [
+    "CREATE VIEW w AS SELECT lower('A'); INSERT INTO s (v) SELECT * FROM w",
+    "CREATE FUNCTION f() RETURNS text LANGUAGE sql AS 'SELECT a FROM t'; UPDATE s SET v = f()",
+  ]) {
+    const flow = authored(sql);
+    assert.equal(flow.reads, "every table", sql);
+    assert.equal(flow.rows.shape._tag, "Opaque", sql);
+  }
+});
+
+test("a statement that does not resolve fails as toDatabaseSchema does", () => {
+  const ast = Effect.runSync(dialect.parse(`${schema}\nUPDATE t SET missing = 1`));
+  assert.deepEqual(
+    Effect.runSync(Effect.flip(dialect.toDataFlow!(ast))),
+    Effect.runSync(Effect.flip(dialect.toDatabaseSchema(ast))),
+  );
+});
+
+const sideWrites = (sql: string) => data(flows(sql)).at(-1)!.sideWrites;
+const parent = "CREATE TABLE p (id integer PRIMARY KEY, a text, b text);";
+const onP = (name: string) => ({ name, schema: "public" });
+const log = (event: string) => `${parent} CREATE TABLE audit (id integer);
+CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO audit VALUES (1); RETURN NEW; END $$;
+CREATE TRIGGER log AFTER ${event} ON p EXECUTE FUNCTION f();`;
+const child = (action: string) =>
+  `${parent} CREATE TABLE c (p integer REFERENCES p (id) ${action});`;
+
+test("a fired trigger writes every table: its function is not modeled", () => {
+  const fill = "UPDATE p SET a = b;";
+  assert.equal(sideWrites(`${log("UPDATE")} ${fill}`), "every table");
+  assert.equal(sideWrites(`${log("UPDATE OF a")} ${fill}`), "every table");
+  assert.deepEqual(sideWrites(`${log("UPDATE OF b")} ${fill}`), []);
+  assert.deepEqual(sideWrites(`${log("DELETE")} ${fill}`), []);
+  assert.equal(sideWrites(`${log("INSERT")} INSERT INTO p (id) VALUES (1);`), "every table");
+  assert.equal(
+    sideWrites(
+      `${log("UPDATE")} INSERT INTO p (id) VALUES (1) ON CONFLICT (id) DO UPDATE SET a = 'x';`,
+    ),
+    "every table",
+  );
+  assert.equal(sideWrites(`${log("TRUNCATE")} TRUNCATE p;`), "every table");
+});
+
+test("foreign-key actions report the child tables", () => {
+  const update = "UPDATE p SET id = 2;";
+  const remove = "DELETE FROM p;";
+  assert.deepEqual(sideWrites(`${child("ON UPDATE CASCADE")} ${update}`), [onP("c")]);
+  assert.deepEqual(sideWrites(`${child("ON DELETE SET NULL")} ${remove}`), [onP("c")]);
+  assert.deepEqual(sideWrites(`${child("ON DELETE CASCADE")} TRUNCATE p;`), [onP("c")]);
+  assert.deepEqual(sideWrites(`${child("ON DELETE SET NULL")} ${update}`), []);
+  assert.deepEqual(sideWrites(`${child("ON DELETE RESTRICT ON UPDATE NO ACTION")} ${remove}`), []);
+});
+
+test("what an action writes fires further ones", () => {
+  const chain = `${child("ON DELETE CASCADE")}
+CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN OLD; END $$;
+CREATE TRIGGER log AFTER DELETE ON c EXECUTE FUNCTION f();`;
+  assert.equal(sideWrites(`${chain} DELETE FROM p;`), "every table");
+});
+
+test("no trigger and no action gives no side write", () => {
+  assert.deepEqual(sideWrites(`${parent} DELETE FROM p;`), []);
+});
+
+test("generated columns are marked, recomputed and materialized", () => {
+  const [create, add, ...rest] = steps(
+    flows(`CREATE TABLE t (b text, a text, g text GENERATED ALWAYS AS (a || b || a) STORED);
+ALTER TABLE t ADD COLUMN h text GENERATED ALWAYS AS (upper(b)) STORED;
+ALTER TABLE t ALTER COLUMN g SET EXPRESSION AS (lower(a));
+ALTER TABLE t ALTER COLUMN g SET EXPRESSION AS (NULL::text);
+ALTER TABLE t ALTER COLUMN h DROP EXPRESSION;`),
+  );
+  assert.ok(create?._tag === "TableCreated" && add?._tag === "ColumnAdded");
+  assert.deepEqual(
+    create.columns.map((item) => item.generated),
+    [undefined, undefined, { reads: ["a", "b"] }],
+  );
+  assert.deepEqual(add.generated, { reads: ["b"] });
+  assert.deepEqual(rest, [
+    { _tag: "ColumnRecomputed", ...column("g"), reads: ["a"] },
+    { _tag: "ColumnRecomputed", ...column("g"), reads: [] },
+    { _tag: "ColumnMaterialized", ...column("h") },
+  ]);
+});
+
+test("a generation that copies a column of the same type is that column", () => {
+  const [, , add, materialized, dropped] = steps(
+    flows(`CREATE TABLE t (c text);
+ALTER TABLE t RENAME COLUMN c TO __uncutsql_old_c;
+ALTER TABLE t ADD COLUMN c text GENERATED ALWAYS AS (__uncutsql_old_c) STORED;
+ALTER TABLE t ALTER COLUMN c DROP EXPRESSION;
+ALTER TABLE t DROP COLUMN __uncutsql_old_c;`),
+  );
+  const old = column("__uncutsql_old_c");
+  assert.deepEqual(add, {
+    _tag: "ColumnAdded",
+    ...column("c"),
+    content: { _tag: "Column", ...old },
+    generated: { reads: [old.column] },
+  });
+  assert.deepEqual(materialized, { _tag: "ColumnMaterialized", ...column("c") });
+  assert.deepEqual(dropped, { _tag: "ColumnDropped", ...old });
+});
+
+test("any other generation stays unknown, a copy across types too", () => {
+  const [, ...added] = steps(
+    flows(`CREATE TABLE t (n numeric);
+ALTER TABLE t ADD COLUMN i integer GENERATED ALWAYS AS (n) STORED;
+ALTER TABLE t ADD COLUMN m numeric GENERATED ALWAYS AS (n + 1) STORED;`),
+  );
+  assert.deepEqual(
+    added.map((step) => step._tag === "ColumnAdded" && step.content._tag),
+    ["Opaque", "Opaque"],
+  );
+});
+
+test("the generated phase 6a release is a recomputation that reads nothing", () => {
+  const declared = (returns: string) =>
+    `CREATE FUNCTION k(integer) RETURNS ${returns} LANGUAGE sql IMMUTABLE AS $$ SELECT $1 $$;
+CREATE TABLE t (a integer, g integer GENERATED ALWAYS AS (k(a)) STORED)`;
+  const result = generated(declared("integer"), declared("bigint"));
+  assert.deepEqual(
+    steps(result.flows),
+    [
+      { _tag: "ColumnRecomputed", ...column("g"), reads: [] },
+      { _tag: "ColumnRecomputed", ...column("g"), reads: ["a"] },
+    ],
+    result.sql,
+  );
+  assert.deepEqual(result.classes, []);
+});

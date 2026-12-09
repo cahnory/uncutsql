@@ -112,3 +112,10 @@ export function hashMigrationPair(up: string | Uint8Array, down: string | Uint8A
   );
   return Array.from(sha256(pair), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
+
+/** The lowercase hex SHA-256 of a text, the hash `hashMigrationPair` is built on. */
+export function sha256Hex(text: string): string {
+  return Array.from(sha256(encoder.encode(text)), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+}

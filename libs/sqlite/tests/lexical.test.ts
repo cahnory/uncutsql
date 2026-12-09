@@ -265,7 +265,8 @@ const assertReservesArray = (sources: string[], reserving: Reader, sqlite: Reade
 
 const arrayLexical = sqliteLexical(withLexicon((reserved) => reserved.add("ARRAY")));
 // The expression keeps SQLite's names: only the query positions follow the record.
-const arrayQueries = queryFamily(grammar.expression, arrayLexical).queries;
+const arrayFamily = queryFamily(grammar.expression, arrayLexical);
+const arrayQueries = arrayFamily.queries;
 
 test("queryFamily reads aliases, CTE names, qualifiers, index hints and windows from its record", () => {
   const sources = [
@@ -294,6 +295,7 @@ test("sqliteSchemaStatements reads INDEX, VIEW and TRIGGER names from its record
   const reserving = sqliteSchemaStatements({
     columnDefinition: grammar.columnDefinition,
     expression: grammar.expression,
+    from: arrayFamily.from,
     lexical: arrayLexical,
     queries: arrayQueries,
   });

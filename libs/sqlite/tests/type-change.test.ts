@@ -306,3 +306,23 @@ test("fallbacks cannot write generated columns or replace primary key values wit
     );
   }
 });
+
+test("a migrated type change lowers to neither a conversion nor a guard", () => {
+  const pending = review(table("TEXT"), table("INTEGER"));
+  const { after, before } = pending;
+  const decisions = pending.decisions.map((decision) => ({
+    ...decision,
+    resolution: { action: "migrate" },
+  }));
+  const { diff } = Effect.runSync(
+    resolveMigrationDecisions(before, after, { ...pending, decisions }, dialect.typeChange),
+  );
+  const sql = Effect.runSync(
+    Effect.flatMap(
+      dialect.lowerMigration(planDatabaseMigration(diff), before, after),
+      dialect.encodeMigration,
+    ),
+  );
+  assert.match(sql, /RENAME COLUMN "v" TO "__uncutsql_old_v"/);
+  assert.doesNotMatch(sql, /CAST|__uncutsql_type_change_guard|type_change_/);
+});

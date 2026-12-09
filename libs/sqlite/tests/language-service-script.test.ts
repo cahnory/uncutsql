@@ -53,6 +53,8 @@ test("does not report statements on objects the document never declares", () => 
     "DROP TABLE t; DROP INDEX i; DROP VIEW v; DROP TRIGGER g;",
     "CREATE TRIGGER g AFTER INSERT ON t BEGIN SELECT 1; END;",
     "INSERT INTO t (a) SELECT 1; SELECT * FROM v; UPDATE t SET a = 1;",
+    "DELETE FROM t WHERE a = 1; INSERT INTO t DEFAULT VALUES; INSERT INTO t (a) VALUES (1);",
+    "INSERT INTO t (a) VALUES (1) ON CONFLICT (a) DO UPDATE SET a = excluded.a; UPDATE t SET a = u.b FROM u;",
     "CREATE TABLE a (x); CREATE VIEW v AS SELECT * FROM other; ALTER TABLE a RENAME TO b;",
   ]) {
     assert.deepEqual(failures(source), [], source);
@@ -257,6 +259,46 @@ test("offers the structure as of the statement, and the final one to foreign key
   assert.deepEqual(candidates(`CREATE TABLE a (x);${later}\nCREATE INDEX i ON ▮`), ["b"]);
 });
 
+test("a column's lifetime ends at RENAME COLUMN and a new one starts at the target", () => {
+  const source = [
+    "CREATE TABLE t (a PRIMARY KEY, other);",
+    "CREATE TABLE early (x REFERENCES t (a));",
+    "CREATE INDEX i ON t (a);",
+    "ALTER TABLE t RENAME COLUMN a TO bb;",
+    "CREATE INDEX j ON t (bb);",
+    "ALTER TABLE t ADD COLUMN a;",
+    "CREATE INDEX k ON t (a);",
+  ].join("\n");
+  assert.deepEqual(failures(source), []);
+  const first = nth(source, "a PRIMARY");
+  const renamed = nth(source, "bb");
+  const again = nth(source, "a;");
+  assert.deepEqual(goesTo(source, nth(source, "a));")), [first]);
+  // Index terms and the rename source are occurrences of the lifetime they name.
+  const analysis = analyze(source);
+  const declaredAt = (offset: number) => {
+    const { key } = analysis.occurrences!.find((item) => item.start === offset)!;
+    return analysis.declarations
+      .filter((item) => item.key === key)
+      .map((item) => item.selection.start);
+  };
+  assert.deepEqual(declaredAt(nth(source, "a);")), [first]);
+  assert.deepEqual(declaredAt(nth(source, "a TO")), [first]);
+  assert.deepEqual(declaredAt(nth(source, "bb);")), [renamed]);
+  assert.deepEqual(declaredAt(source.lastIndexOf("a);")), [again]);
+  const head = "CREATE TABLE t (a);\n";
+  const rename = "ALTER TABLE t RENAME a TO b;";
+  assert.deepEqual(candidates(`${head}CREATE INDEX i ON t (▮);\n${rename}`, false), ["a"]);
+  assert.deepEqual(candidates(`${head}${rename}\nCREATE INDEX i ON t (▮`, false), ["b"]);
+  assert.deepEqual(
+    failures(`${head}${rename}\nCREATE INDEX i ON t (a);`).map(([text]) => text),
+    ["CREATE INDEX i ON t (a);"],
+  );
+  // A view over a relation that another document may declare is not reported.
+  assert.deepEqual(failures(`${head}CREATE VIEW v AS SELECT * FROM Other;\n${rename}`), []);
+  assert.deepEqual(failures("ALTER TABLE elsewhere RENAME a TO b;"), []);
+});
+
 test("adds no completion site to ALTER and DROP", () => {
   for (const marked of ["CREATE TABLE a (x); DROP TABLE ▮", "CREATE TABLE a (x); ALTER TABLE ▮"]) {
     const offset = marked.indexOf("▮");
@@ -276,4 +318,36 @@ test("maps returned declarations to offsets of the document", () => {
       .toSorted(),
     ["bb", "c", "x", "y"],
   );
+});
+
+test("reports the new data forms at their statement, and gives them no symbol", () => {
+  const source = [
+    "CREATE TABLE t (a, b);",
+    "CREATE TABLE u (x);",
+    "DELETE FROM t WHERE y = 1;",
+    "INSERT INTO t (y) VALUES (1);",
+    "INSERT INTO t DEFAULT VALUES ON CONFLICT DO NOTHING;",
+    "INSERT INTO t (a) VALUES (1) ON CONFLICT (a) DO UPDATE SET b = excluded.y;",
+    "UPDATE t SET a = u.y FROM u;",
+    "DELETE FROM t;",
+  ].join("\n");
+  assert.deepEqual(failures(source), [
+    ["DELETE FROM t WHERE y = 1;", "DELETE FROM t: column y is not declared"],
+    ["INSERT INTO t (y) VALUES (1);", "INSERT INTO t: column y is not declared"],
+    [
+      "INSERT INTO t (a) VALUES (1) ON CONFLICT (a) DO UPDATE SET b = excluded.y;",
+      "INSERT INTO t: column excluded.y is not declared",
+    ],
+    ["UPDATE t SET a = u.y FROM u;", "UPDATE t: column u.y is not declared"],
+  ]);
+  assert.deepEqual(
+    analyze(source).symbols.map((item) => item.name),
+    ["t", "u"],
+  );
+});
+
+test("a syntax error in a new data form is reported at the form", () => {
+  const source = "CREATE TABLE t (a); DELETE FROM t RETURNING a;";
+  const [item] = analyze(source).diagnostics;
+  assert.match(item!.message, /not supported yet$/);
 });

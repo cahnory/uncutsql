@@ -40,7 +40,7 @@ import type { SqliteLexical } from "./codecs/lexical.ts";
 import { queryFamily, queryRules } from "./codecs/query/query.ts";
 import type { QueryRules } from "./codecs/query/query.ts";
 import type { ResultColumnContext } from "./codecs/query/result-column.ts";
-import type { Query } from "./codecs/query/types.ts";
+import type { FromClause, Query } from "./codecs/query/types.ts";
 import {
   sqliteTableConstraintMembers,
   tableConstraintRule,
@@ -310,6 +310,8 @@ export interface SqliteGrammar<
     Members,
     TableMembers
   >;
+  /** The FROM clause of the queries. */
+  readonly from: Codec<FromClause<Self>>;
   /** The lexical rules built from `lexicon`: names, DDL leaves and type names. */
   readonly lexical: SqliteLexical;
   /** The reserved and contextual words of this grammar, as a frozen copy. */
@@ -381,7 +383,7 @@ const assemble = <
     }),
   );
   const expression: Codec<Self> = lazy(() => family().expression);
-  const { queries } = queryFamily(expression, lexical, rules);
+  const { from, queries } = queryFamily(expression, lexical, rules);
   const expressions: ExpressionGrammar<Self> = {
     constancy: (value) => family().constancy(value),
     expression,
@@ -405,7 +407,13 @@ const assemble = <
   // CREATE TABLE AS, INDEX, VIEW and TRIGGER read this grammar's expression,
   // queries and lexical record.
   const columnDefinition = columnDefinitionRule({ constraint: columnConstraint, lexical });
-  const statements = sqliteSchemaStatements({ columnDefinition, expression, lexical, queries });
+  const statements = sqliteSchemaStatements({
+    columnDefinition,
+    expression,
+    from,
+    lexical,
+    queries,
+  });
   // The hook's result is copied: changing it after assembly changes no grammar.
   const tableOptions: TableOptionWords<Option> = frozen([
     ...tableOptionsOverride(sqliteTableOptions),
@@ -450,6 +458,7 @@ const assemble = <
     createTableStatement: statementDocument(createTableStatementGrammar),
     createTableStatementBodyGrammar,
     createTableStatementGrammar,
+    from,
     lexical,
     // A further frozen copy: the private Sets above stay unreachable.
     lexicon: freezeLexicon(lexicon),

@@ -84,7 +84,12 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       schema, with its folded name as key and semantic terms (`ASC` and the matching nulls order
       omitted) and `where` (`null` without predicate). Diagnostics: undeclared tables, relation-name
       collisions with tables and indexes, names over 63 UTF-8 bytes and differing
-      `IF NOT EXISTS` definitions. `fromDatabaseSchema` writes each index after its table.
+      `IF NOT EXISTS` definitions. A column that a term, the predicate or `INCLUDE` names and the
+      table does not have is `UndeclaredColumn` (`undeclaredIndexColumns` in `model/indexes.ts`).
+      As probed natively: a missing column is refused even under `IF NOT EXISTS` over an existing
+      name; `a.y` and `public.a.y` resolve, and the table's name alone is its whole row. Not checked, although PostgreSQL refuses them: system columns ("index creation on system
+      columns is not supported") and a qualifier naming another table for an existing column.
+      `fromDatabaseSchema` writes each index after its table.
       `CONCURRENTLY` (PGA-10-2, ADR 0030 Decisions 1 and 2) is the index option
       `postgresql:concurrently`, whose only value is `true`; an absent key means no opt-in.
       `fromDatabaseSchema` writes it back. It is a migration option, not live state:
@@ -316,9 +321,15 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       `configuration: { search_path: names }` (identifiers folded, strings and quoted names kept, `''` is one empty name).
       The body is the string constant's value (`bodyValue`): dollar text verbatim, `'…'` undoubled, `E'…'` decoded
       by the string codec (an invalid `E'…'` is `InvalidFunctionBody`). Diagnostics: `DuplicateFunction` (same key; not an
-      `OR REPLACE` whose model equals the first), `UndeclaredNamespace`, `InvalidDataType`, `InvalidFunctionArguments`
+      `OR REPLACE` whose model equals the first), `InvalidFunctionReplacement` (see below), `UndeclaredNamespace`, `InvalidDataType`, `InvalidFunctionArguments`
       (`OUT` with a default, an input after a default without one), `InvalidFunctionResult`, `InvalidFunctionOptions`,
       `InvalidFunctionBody`. Argument defaults are stored as written; calls are not resolved (PGA-06-5).
+      Replay rule ([ADR 0023](../../docs/adr/0023-postgresql-functions.md) Decision 3): in a document with a
+      `BEGIN … COMMIT` envelope (`transactionEnvelopes`), a different `OR REPLACE` replaces the function when
+      `replaceableInPlace` (`src/model/functions.ts`, shared with lowering) holds, and gives
+      `InvalidFunctionReplacement` otherwise (result, input names or a lost default; the message says to
+      `DROP FUNCTION` first). A plain `CREATE` of an existing key stays `DuplicateFunction`; documents without an
+      envelope (schema files) keep the rule above.
       `fromDatabaseSchema` writes `CREATE FUNCTION s.f(args) RETURNS … LANGUAGE …`, then volatility, `PARALLEL`,
       `STRICT`, `SECURITY DEFINER`, `COST`, `ROWS`, `SET search_path TO …`, then `AS $tag$body$tag$`, after
       sequences and before tables, each function after the functions its argument defaults call (any overload of the
@@ -1208,7 +1219,12 @@ The pgvector migration tests skipped with `extension vector is not available on 
 
 `encodeMigration` writes a script that `@uncutsql/postgresql-driver` executes and that a second
 driver would read. It is `-- WARNING:` lines (when the plan has warnings), then exactly `BEGIN;`
-and exactly `COMMIT;`, with `;`-terminated statements between them. An empty plan encodes to `""`.
+and exactly `COMMIT;`, with `;`-terminated statements between them. An empty plan encodes to
+`BEGIN;`, `COMMIT;`, with no comment.
+
+**Row boundary.** A plan that creates tables has `rowsAt`: the first operation after the table
+creations and before their foreign keys. `encodeMigration(plan, rows)` writes the given statements
+there, without reading them; the PostgreSQL driver's `compact` loads a baseline's rows this way.
 
 Only [concurrent index steps](#concurrent-index-steps) follow `COMMIT;`, one `;`-terminated
 statement per line: `DROP INDEX CONCURRENTLY schema.name`, `CREATE [UNIQUE] INDEX CONCURRENTLY name
@@ -1602,6 +1618,26 @@ union of `AlterSequenceOwner` (tag `AlterSequence`, whose `owner` can be `"NONE"
 table or column changes code as above. `ALTER SEQUENCE … RENAME TO`, options and `OWNED BY NONE`
 are no longer rejected.
 
+### Identity sequence rename and position copy (ADR 0047 Decision 6 (j))
+
+Two forms of a generated down, accepted in migration documents (those with a `BEGIN … COMMIT`
+envelope) only. Tests: `tests/identity-position.test.ts`.
+
+- `ALTER SEQUENCE s RENAME TO n`, `s` being the implicit sequence of an identity column:
+  `renameIdentitySequence` records `n` on the `Identity` constraint (`renamedSequenceProperty`), so
+  the record follows the column and ends with it or its identity. `identitySequences`
+  (`migration/names.ts`) gives each identity's current sequence name. A record left at the end of a
+  document is `RenamedIdentitySequence`, and no replayed schema holds one.
+- `SELECT setval('[schema.]sequence', last_value, is_called) FROM [schema.]sequence`
+  (`SequencePositionCopy`, `codecs/session-data.ts`). Another `SELECT` fails in the codec and
+  `statementRule` reports it as unsupported. Both names must be a declared or identity sequence
+  (`UndeclaredSequence`). It changes no structure, is reported as a `query` data statement that reads
+  the owning tables and writes nothing, and lowers to a `StructureFlow` without steps. After
+  `COMMIT` it is `DataStatementAfterCommit`; in a schema file, `UnsupportedStatement`.
+
+**Breaking changes:** `Statement` gains `SequencePositionCopy`, `PostgresqlStatementMembers`
+`STATEMENT_SELECT`, and the grammar `sequencePositionCopy`.
+
 ## Static replay: schemas, extensions and comments (ADR 0036, S5-5)
 
 `codecs/drop-objects.ts` reads `DROP SCHEMA` and `DROP EXTENSION`, `codecs/create-extension.ts`
@@ -1630,7 +1666,9 @@ replaces the first.
 
 ## Static replay: session, data and normal form (ADR 0036, S5-6)
 
-`codecs/session-data.ts` reads `BEGIN`, `COMMIT`, `LOCK TABLE` and `INSERT … query`,
+`codecs/session-data.ts` reads `BEGIN`, `COMMIT`, `LOCK TABLE` and `INSERT` (with
+`OVERRIDING { SYSTEM | USER } VALUE` before a query or `VALUES`; before `DEFAULT VALUES` it is a
+syntax error, as in PostgreSQL),
 `temporaryTableRule` (`codecs/create-table`) reads temporary tables, and `model/temporary-tables.ts`
 holds their lifetimes and the name checks of data statements.
 
@@ -1641,7 +1679,54 @@ holds their lifetimes and the name checks of data statements.
 - `COMMIT` drops `ON COMMIT DROP` tables. Without a transaction they last to the end of the script,
   though PostgreSQL drops them at once.
 - Data statements check relations and columns only. A column of a relation whose columns are not
-  all known is taken as declared. `INSERT` into a view is not supported yet.
+  all known is taken as declared. A write (`INSERT`, `UPDATE`, `DELETE`) to a view is not supported yet.
+- Data statement codecs (DMG-03-3, `codecs/data-statements.ts`): `Update`, `Delete`, `Truncate`, and `Insert` with `values`, `defaultValues` and `onConflict` next to `query` (exactly one source). A value is an expression or `{ _tag: "DefaultValue" }`. Name checks and read/write sets: see below. `DO` is refused in `statementRule` with `doRefusal`.
+
+**Data statement resolution and read/write sets (ADR 0046 Decisions 1.2–1.4, DMG-03-4).**
+`model/data-resolution.ts` `resolveDataStatement` is the only resolver of `INSERT`, `UPDATE`, `DELETE`,
+`TRUNCATE` and `LOCK TABLE`. It builds on `unresolvedNames` (`model/column-uses.ts`, which also takes
+`NameReads`: the first scope level and the `onColumn` / `onTable` callbacks) and `resolveQuery`. Tables
+resolve through the search path (`public`; `pg_temp` first for a name that a temporary table holds).
+Refusals keep the shape of `INSERT`: `UndeclaredTable` / `UndeclaredColumn` on the written table, with
+`missing` / `object` for ADR 0037's retarget (which does not yet rewrite the new forms).
+`toDatabaseSchema(statements, side, { onDataStatement })` calls it once per data statement, in order,
+also when the replay fails; `print` is `grammar.statement` and `condition` is `grammar.expression` of the
+`WHERE`. The contract (`DataStatementUse`) is in [core](../core/DEVELOPMENT.md).
+
+- `kind`: `insert`, `update`, `delete`, `truncate`, `lock`, and `query` for the identity position copy
+  only, which `database.ts` resolves itself. `target`: the written table, the first one for `TRUNCATE`;
+  absent for `lock` and `query`. A temporary table is `pg_temp.name`.
+- `overwrites`: the `SET` columns of `UPDATE` and of `ON CONFLICT DO UPDATE`; `[]` otherwise (`DELETE` and
+  `TRUNCATE` included); "every column" when a name does not resolve.
+- `reads`: tables and columns read in `FROM`, `USING`, subqueries, `WHERE` and `SET` values; `*` and a
+  whole-row reference read every column of their relation. A view is listed with the tables and
+  columns its query reads, recursively. `UPDATE`, `DELETE` and any `ON CONFLICT` also read the target
+  table; `INSERT … VALUES`, `TRUNCATE` and `LOCK TABLE` do not. `excluded.*` and the conflict-target
+  columns are not reads.
+- `writes`: the target with the assigned columns (`UPDATE`), the listed columns or all of them (`INSERT`
+  without a list, `DEFAULT VALUES`), and for `ON CONFLICT DO UPDATE` the inserted columns followed by
+  the `SET` columns, without duplicates; no columns for `DELETE`; every table of a `TRUNCATE`. Any failed name makes `reads` and `writes` "every table".
+- Not modeled: writes by triggers and by foreign-key actions, inheritance (`ONLY` is ignored) and
+  partitions.
+- DMG-02-3's `NewEnumValueUsed` now covers the label uses of `INSERT … VALUES`, `ON CONFLICT`, `UPDATE`
+  and `DELETE` (`visitDataEnumLiterals` in `model/enum-literals.ts`), and `DataStatementAfterCommit` every
+  data form.
+
+Tests: `tests/data-statement-use.test.ts`.
+
+**Statements that cannot run in the transaction (ADR 0045 Decision 4.3, DMG-02-3).** In a document
+that has a `BEGIN … COMMIT` envelope, `toDatabaseSchema` reports, located at the statement (tests:
+`tests/transaction-rules.test.ts`):
+
+- `ConcurrentlyInTransaction`: `CREATE [UNIQUE] INDEX CONCURRENTLY` or `DROP INDEX CONCURRENTLY`
+  between `BEGIN` and `COMMIT` (the engine refuses it in a transaction block). The ADR 0030 steps
+  after `COMMIT` stay valid.
+- `DataStatementAfterCommit`: `INSERT` or `LOCK TABLE` after `COMMIT` (the driver refuses it).
+- `NewEnumValueUsed`: an `INSERT` that reads an enum label added by `ALTER TYPE … ADD VALUE` earlier
+  in the transaction (casts, comparisons and a bare literal at an enum target column;
+  `visitInsertEnumLiterals`). The message names the type rebuild (ADR 0047) and two migrations.
+
+Documents without an envelope are unaffected; generated history never triggers a rule.
 
 **H9, confirmed** (the list of fixtures not replayable yet is empty): `model/normal-form.ts` folds
 column and table forms of `CHECK`, `PRIMARY KEY`, `UNIQUE` and foreign keys into named table
@@ -1653,6 +1738,190 @@ constraints (`physicalConstraints`, referenced columns resolved), sorted by name
 `LockTable`; `PostgresqlStatementMembers` gains the `STATEMENT_*` members, and `TABLE` also writes
 `CreateTemporaryTable`; `dialect` gains `normalizeSchema`. New codes: `InvalidTemporaryTable`,
 `UnsupportedTemporaryTable`, `UnsupportedStatement`.
+
+## Canonical prints of data statements (ADR 0046 Decision 3, DMG-05-1)
+
+`DataStatementUse.print` is the codec encoding of the parsed statement, and core hashes it into the
+statement key. Keyword case, whitespace, comments, `TABLE` in `TRUNCATE` and `LOCK`, `AS` before an
+alias and parentheses the AST does not keep do not change it, and `encode(decode(print)) === print`
+(`tests/data-statement-print.test.ts`, one spelling table per form: `INSERT` values, query, `DEFAULT
+VALUES`, `OVERRIDING`, `ON CONFLICT`, `UPDATE [FROM]`, `DELETE [USING]`, `TRUNCATE`, `LOCK TABLE`). Spellings the
+AST keeps print differently: a schema qualifier (`t` vs `public.t`), `ONLY`, `OVERRIDING`, and `JOIN` vs `INNER
+JOIN`. The only top-level `SELECT` is the identity position copy, whose literal prints the sequence name
+without spaces, quoted only where needed.
+
+## Data flow lowering (ADR 0048)
+
+`toDataFlow` runs `toDatabaseSchema`'s replay and lowers each statement from the structure at it
+(`src/model/data-flow.ts`).
+
+- Structure: `TableCreated`, `TableDropped` (also temporary tables at `COMMIT` with
+  `ON COMMIT DROP`), `TableRenamed`, `ColumnAdded`, `ColumnRenamed`, `ColumnDropped`,
+  `ColumnConverted`, `TypeDropped`, `ColumnRecomputed` for `SET EXPRESSION` and
+  `ColumnMaterialized` for `DROP EXPRESSION`. Other statements have no step. Columns hold their
+  literal default or `Null`; expression, serial, identity and generated values are `Opaque`, except a
+  generation that is an unqualified reference to another column of the same type, which is that
+  `Column` (the tail copy of ADR 0047 Decision 6; across types the assignment cast stays `Opaque`). With
+  `OVERRIDING USER VALUE`, identity columns of an `INSERT` hold their default whatever is supplied.
+- Generated columns are marked in `TableCreated` and `ColumnAdded` with the table's columns their
+  expression reads (`generatedReads`, `src/migration/type-change.ts`); `ColumnRecomputed` carries
+  the new expression's reads, none for the phase 6a release `NULL::type`.
+- `ALTER COLUMN … TYPE`: `Column` when the type is unchanged, `Convert` for no `USING`, `c::T` or
+  the enum form `c::text::T`, the ADR 0042 fallback `Case` only as `typeChangeAction` writes it,
+  else `Opaque`. `Convert` is `implicit` for no or a bare `USING`, `explicit` for a cast.
+  `typeChange.conversionKind` expects `explicit` exactly when `typeChangeAction` writes `USING`, and
+  `implicit` otherwise (generated columns).
+- Data statements: each written column is `Opaque` over the reads of its value; an insert's omitted
+  columns hold their default. Rows are `Filtered` by a `WHERE` and `MayMultiply` with `FROM`,
+  `USING` or a join. They are `Opaque` for `ON CONFLICT`, `DISTINCT`, grouping, `LIMIT`, `WITH`,
+  compounds, views as sources, and result columns calling a function that is not known to be scalar.
+- `reads` is `every table` and rows `Opaque` when columns cannot be enumerated or a declared
+  function is called.
+- `sideWrites` (ADR 0048, D2): `every table` when a declared trigger fires (functions are not
+  modeled; `UPDATE OF` by assigned column, an upsert also updating), else the child tables of the
+  `ON DELETE` (for `DELETE` and `TRUNCATE`) and `ON UPDATE` actions other than `NO ACTION` and
+  `RESTRICT`, followed through what those writes fire.
+- `TRUNCATE` of several tables has no `target`, which core reads as every table. PostgreSQL parses
+  no standalone query.
+- Guards: an insert into `pg_temp."__uncutsql_drop_guard"` is a `drop` or `type_change` guard only
+  when `dropGuardInsert` or `typeChangeGuardInsert` (`src/migration/encode.ts`) writes the same
+  statement. A type-change guard is matched against the next retype of its column.
+
+- `LOCK TABLE <table> IN ACCESS EXCLUSIVE MODE` written as `lockTableSql` writes it (a qualified
+  name, the form before a guard) is a `StructureFlow` with no step; any other lock is a `write:
+  none` data flow.
+
+## Expand and contract probes (ADR 0047 Decision 2)
+
+`tests/native/expand-contract.ts`, PostgreSQL 18.7. Placements are in the
+[ADR amendment](../../docs/adr/0047-migrate-answer-and-expand-fill-contract.md#decision-2--draft-layout).
+
+| Probe                                                      | Result                                    |
+| ---------------------------------------------------------- | ----------------------------------------- |
+| Stored generated column added over a relaxed column        | `NULL`, recomputed by the fill's `UPDATE` |
+| The same with `NOT NULL`, or an expression that raises     | `23502`, `22012`                          |
+| Existing generated column (stored, virtual), input renamed | follows the rename                        |
+| `SET EXPRESSION` to a still empty column, `NOT NULL`       | `23502`                                   |
+| Drop of a column a generated column reads                  | `2BP01`                                   |
+| `PRIMARY KEY` over an unfilled column                      | `23502`                                   |
+| Second primary key                                         | `42P16`                                   |
+| `DROP NOT NULL` on a primary key column                    | `42P16`                                   |
+| After `DROP CONSTRAINT` of a primary key                   | columns stay `NOT NULL`                   |
+| Drop of one column of a composite primary key              | the key is dropped without `CASCADE`      |
+| Foreign key, referenced or referencing column renamed      | follows the rename                        |
+| New foreign key to a column without a key                  | `42830`                                   |
+| Fill remapping values under the old foreign key            | `23503`                                   |
+| Drop of the referenced key or column                       | `2BP01`                                   |
+| New foreign key under the old one's name                   | `42710`                                   |
+| Drop of the referencing column                             | the foreign key is dropped with it        |
+
+## Down tail re-creation probes (ADR 0047 Decision 6)
+
+`tests/native/tail-recreation.ts`, PostgreSQL 18.7; the introspection probe is
+`libs/postgresql-driver/tests/tail-recreation.native.test.ts`. The copy is `RENAME COLUMN` to
+`__uncutsql_old_c`, `ADD COLUMN c … GENERATED ALWAYS AS (__uncutsql_old_c) STORED`,
+`DROP EXPRESSION`.
+
+| Probe                                                                | Result                                   |
+| -------------------------------------------------------------------- | ---------------------------------------- |
+| Copy of scalar, collated, `jsonb`, array, enum and domain columns    | values identical, no type refused        |
+| `UPDATE` and `UPDATE OF` triggers during the copy                    | none fires                               |
+| `ADD GENERATED … AS IDENTITY` on a nullable copy                     | `55000`                                  |
+| `setval` of the new identity sequence from the old one               | next value continues                     |
+| Name of the new identity sequence                                    | `t_c_seq1`; `t_c_seq` if old renamed     |
+| `NOT NULL` or primary key on the copy, old `NOT NULL` still there    | constraint named `t_c_not_null1`         |
+| The same after `DROP NOT NULL` on the temporary column               | `t_c_not_null`                           |
+| Incoming foreign keys re-created on a copied primary key or `UNIQUE` | validated and enforced                   |
+| Introspected column order after the tail re-creation                 | the parent's                             |
+| Column numbers after dropping the temporary columns, then a rebuild  | holes, then contiguous from 1            |
+| Drop of a temporary column an `UPDATE OF` trigger or a view names    | `2BP01` until dropped or replaced        |
+| Drop of a temporary column a generated column reads                  | `2BP01` until `SET EXPRESSION`           |
+| Drop of a temporary column a policy names                            | `2BP01`; the transaction rolls back      |
+| Column grant                                                         | stays on the old column, dropped with it |
+
+## Expand, fill and contract layout (ADR 0047)
+
+A migration with `DatabaseMigration.migrations` (a table, column or enum label removal answered `migrate`) or a
+`TypeChangeAnswer` with `migrate` is split in two lists inside `lowerMigration`; without them both are
+the same list and the output is unchanged. `MigrationPlan.phases` tells `encodeMigration` where the
+comments go. Helpers are in `src/migration/phases.ts`.
+
+- **Expand**, in this order: drop guards, schemas, extensions, temporary table renames, temporary
+  type renames, enum changes, renames of tables, temporary column renames, renames of columns and sequences, new
+  sequences, new and replaced functions, relaxed columns, relaxed tables, new views.
+- **Contract**: everything else, in the usual order. Statements usually written before the renames
+  use the new names. Constraint renames, sequence parameter changes and recreated functions are
+  here. `SET EXPRESSION` of a generation that read a removed column comes before the column drops.
+- **Relaxed** columns keep default, generation and identity (with its `NOT NULL`). `SET NOT NULL`,
+  keys, `CHECK` and foreign keys follow in contract, for new tables too.
+- **Views.** A new view is in expand unless it is materialized, re-created, calls a recreated
+  function, or reads a relation whose columns contract drops or retypes, that gets its primary key
+  in contract, or that is a contract view.
+- **Retype.** A column retyped with `migrate` is lowered as a removal of the old column and an
+  addition of the new one, not as `ALTER COLUMN … TYPE`: relaxed `ADD COLUMN` in expand; in
+  contract the old column's drop, then the new column's restrictions. Keys, foreign keys (those of
+  dropped tables too), `CHECK`, indexes, views, triggers and comments on it are dropped and created
+  again. No ADR 0042 guard. Conversions that are refused without `migrate` (no assignment cast, or
+  a generated column reading the column) ask no question, so they stay refused.
+- **Declare last** (ADR 0004 amendment). A retyped column must follow every other kept column, else
+  `UnsupportedColumnPosition`. The column order check ignores it; it may interleave with added
+  columns.
+- **Temporary names.** A retyped column is renamed to `__uncutsql_old_<name>` when the desired table
+  reuses its name; a column also renamed otherwise keeps its old name until contract. A removed
+  column's name cannot be reused. A removed table is renamed when a relation or type of the desired
+  schema takes its name. Its primary key and unique constraints are renamed only when expand takes
+  their name; new indexes and constraints are created after the old table is dropped. A plain index
+  cannot be renamed (the dialect has no `ALTER INDEX`), so an expand statement that needs its name
+  is an order error. The PostgreSQL driver accepts `__uncutsql_old_` identifiers.
+- **Codes.** `TemporaryNameCollision`, `TemporaryNameTooLong` and `UnsatisfiableOrder`: a name held
+  until contract, a generated column added over a column altered in place or declared before a
+  retyped column it reads, an expand definition calling a recreated function, or a retype that
+  cannot be split.
+- **Retypes refused** (checked natively): a new identity over a `NOT NULL` old column (constraint and
+  sequence names collide), a new `GENERATED ALWAYS` identity (the fill cannot write it), and a column
+  owning a sequence that the migration keeps (dropping the old column would take it).
+- **Enum type rebuild** (Decision 4). A removed label answered `migrate` rebuilds its type: `RENAME
+  TO __uncutsql_old_<type>` and `CREATE TYPE` with the desired labels in expand (no `ADD VALUE` or
+  `RENAME VALUE`), `DROP TYPE` of the old one in contract. Every column of a kept table that stays of
+  the enum or its array is added again as a retyped column is, declare-last rule included. A column
+  that changes to another type is converted in place. The type always takes the temporary name.
+- **Rebuild refusals** (`UnsatisfiableOrder`, naming the dependent): a function whose signature
+  uses the type or whose body mentions its name (a word match, so a column of that name counts); a
+  default or `CHECK` of a kept table using a removed label; a kept generated column reading a
+  rebuilt column; an external table, or an unchanged default, generation, `CHECK`, index, view or
+  trigger casting to the type that the rebuild does not otherwise write again. The dialect has no
+  domains or composite types.
+- **Not split yet.** An enum without a removed label answered `migrate` still uses `ADD VALUE`, so
+  finalize refuses a fill that uses the value (`NewEnumValueUsed`). The loss check reads enum
+  answers through no column, so an unfilled rebuilt column is reported as `(no answer)`.
+
+Tests: `tests/expand-fill-contract.test.ts`, `tests/native/expand-fill-contract.ts` (cases in
+`tests/fixtures/expand-cases.ts`).
+
+### Down tail re-creation (ADR 0047 Decision 6)
+
+A down (`DatabaseMigration.down`) is laid out in phases when it re-creates something or retypes with
+`migrate`; a re-created enum label rebuilds its type, never `ADD VALUE`. The fill comment lists
+`… is re-created empty.` (a label as `public.mood value 'sad'`) before the retyped columns. There is
+no down when up renames an enum type that a column uses: core reads it as a type change. Instead of `UnsupportedColumnPosition` / `UnsupportedColumnOrder`, every
+column from the first one that appending would misplace is added again, in the parent's order
+(`src/migration/tail.ts`). They go through the retype path (constraints, indexes, foreign keys, views,
+triggers and comments are dropped and created again), with these differences:
+
+- A kept column is renamed back, renamed aside, copied by a stored generation and `DROP EXPRESSION`.
+  Its default is set in contract.
+- A generated column is added with its expression, or with `NULL::type` and `SET EXPRESSION` when it
+  reads a column added after it. A generated column before the tail that reads it is rebound with
+  `SET EXPRESSION`.
+- Contract ends with `SET NOT NULL`, identities, sequence ownership (`OWNED BY NONE`, then the new
+  column), then the old columns, then the type and extension drops they were holding.
+- The old `NOT NULL` is dropped first so the copy gets the default name. An identity cannot drop it,
+  so its constraint is renamed to `__uncutsql_old_<constraint>`.
+- Identity: the old sequence is renamed in expand, and `setval` copies its position (Decision 6 (j)).
+- `ColumnNumberLimit` warns when the table's columns plus those the down adds reach 1400.
+
+Tests: `tests/tail-recreation.test.ts`, `tests/native/expand-fill-contract.ts` (cases in
+`tests/fixtures/tail-cases.ts`).
 
 ## Roadmap
 

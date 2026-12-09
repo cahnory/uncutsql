@@ -1,5 +1,6 @@
 import { Data, Effect } from "effect";
 
+import type { TypeChangeClassification } from "./dialect.ts";
 import {
   commentObjects,
   functionKey,
@@ -232,15 +233,36 @@ export interface DropGuard {
   readonly table: TableIdentity;
 }
 export interface TypeChangeAnswer {
-  readonly classification: "may_lose" | "may_fail" | "both";
+  /**
+   * Up answers are never `lossless` and always classified. A down answer takes the inverted
+   * change's classification, absent when none was computed.
+   */
+  readonly classification?: TypeChangeClassification;
   /** Source column name. */
   readonly column: string;
   readonly failure?:
     | { readonly action: "accept_failure" }
     | { readonly fallback: { readonly literal: SchemaValue } };
   readonly loss?: "accept_loss" | "guard";
+  /** The author carries the data (ADR 0047): there is no `loss` or `failure`. */
+  readonly migrate?: true;
   readonly table: TableIdentity;
 }
+/** A removed table or column whose data the author carries. */
+export interface MigratedTableSubject {
+  /** Source column name. Omit for a removed table. */
+  readonly column?: string;
+  readonly table: TableIdentity;
+}
+/** A removed enum label whose rows the author remaps. */
+export interface MigratedEnumValueSubject {
+  /** The enum's identity before the migration. */
+  readonly enum: TableIdentity;
+  /** The removed label. */
+  readonly value: string;
+}
+/** ADR 0047's migrated subjects. Narrow with `"enum" in subject`. */
+export type MigratedSubject = MigratedTableSubject | MigratedEnumValueSubject;
 export interface DatabaseDiff {
   readonly changes: readonly (
     | NamespaceChange
@@ -254,6 +276,8 @@ export interface DatabaseDiff {
     | CommentChange
   )[];
   readonly dropGuards?: readonly DropGuard[];
+  /** ADR 0047's migrated subjects: removals answered `migrate`. */
+  readonly migrations?: readonly MigratedSubject[];
   readonly typeChanges?: readonly TypeChangeAnswer[];
 }
 
@@ -944,6 +968,24 @@ export interface EnumRenames {
   /** Per enum, each renamed label before and after. */
   readonly values: ReadonlyMap<string, ReadonlyMap<string, string>>;
 }
+
+/** The enum and label renames that undo those of `changes`; undefined when there are none. */
+export const invertedEnumRenames = (
+  changes: readonly Pick<Extract<EnumChange, { values: unknown }>, "after" | "before" | "values">[],
+): EnumRenames | undefined => {
+  const enums = new Map<string, TableIdentity>();
+  const values = new Map<string, ReadonlyMap<string, string>>();
+  for (const { after, before, values: labels } of changes) {
+    const key = tableKey(after.identity);
+    if (key !== tableKey(before.identity)) {
+      enums.set(key, before.identity);
+    }
+    if (labels.length) {
+      values.set(key, new Map(labels.map((label) => [label.after, label.before])));
+    }
+  }
+  return enums.size || values.size ? { enums, values } : undefined;
+};
 
 /**
  * Enum changes, paired by `tableKey`. A renamed enum has one `EnumRenamed`, whether or not its

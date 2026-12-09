@@ -1,7 +1,7 @@
 import { link, lstat, mkdir, open, rename, rm, unlink } from "node:fs/promises";
 import { join } from "node:path";
 
-import { baselinePairNames, pairNames } from "./migration-pair.ts";
+import { baselinePairNames, draftNames, pairNames } from "./migration-pair.ts";
 
 const stageName = ".uncutsql-publication";
 const lockName = "uncutsql.lock.json";
@@ -83,6 +83,7 @@ interface PairWrite extends Pair {
 
 type PublicationPlan = { readonly lock: string } & (
   | { readonly mode: "generate"; readonly pair: PairWrite }
+  | { readonly mode: "finalize"; readonly pair: PairWrite }
   | { readonly mode: "compact"; readonly pair: PairWrite; readonly remove: readonly Pair[] }
   | {
       readonly mode: "rebase";
@@ -135,7 +136,7 @@ export async function publishMigrationPairs(
     ];
   });
   const removals =
-    plan.mode === "generate"
+    plan.mode === "generate" || plan.mode === "finalize"
       ? []
       : plan.mode === "rebase"
         ? plan.remove.toSorted(byId)
@@ -208,4 +209,18 @@ export async function publishMigrationPairs(
     await fs.syncDirectory(directory);
   }
   await removeStage();
+  if (plan.mode === "finalize") {
+    // The stage is gone first: an interruption here leaves a finalized migration and a stale
+    // draft, which `finalize` refuses and `discard` removes.
+    for (const name of Object.values(draftNames)) {
+      try {
+        await fs.unlink(join(directory, name));
+      } catch (cause) {
+        if (!isMissing(cause)) {
+          throw cause;
+        }
+      }
+    }
+    await fs.syncDirectory(directory);
+  }
 }

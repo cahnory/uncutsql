@@ -45,6 +45,8 @@ import { alterTypeRule, createEnumTypeRule } from "./codecs/create-type.ts";
 import type { AlterType, CreateEnumType } from "./codecs/create-type.ts";
 import { createViewRule } from "./codecs/create-view.ts";
 import type { CreateView } from "./codecs/create-view.ts";
+import { deleteRule, truncateRule, updateRule } from "./codecs/data-statements.ts";
+import type { Delete, Truncate, Update } from "./codecs/data-statements.ts";
 import {
   declareExternalExtensionRule,
   declareExternalFunctionRule,
@@ -88,12 +90,25 @@ import {
 import type { Expression } from "./codecs/expression/types.ts";
 import { postgresNames } from "./codecs/lexical.ts";
 import type { PostgresNames } from "./codecs/lexical.ts";
+import { fromItemRule, tableReferenceRule } from "./codecs/query/from.ts";
 import { queryRule } from "./codecs/query/query.ts";
 import type { Query } from "./codecs/query/types.ts";
 import { postgresqlStatementMembers, schemaRule, statementRule } from "./codecs/schema.ts";
 import type { PostgresqlStatementMembers, Statement } from "./codecs/schema.ts";
-import { beginRule, commitRule, insertRule, lockTableRule } from "./codecs/session-data.ts";
-import type { Begin, Commit, Insert, LockTable } from "./codecs/session-data.ts";
+import {
+  beginRule,
+  commitRule,
+  insertRule,
+  lockTableRule,
+  sequencePositionCopyRule,
+} from "./codecs/session-data.ts";
+import type {
+  Begin,
+  Commit,
+  Insert,
+  LockTable,
+  SequencePositionCopy,
+} from "./codecs/session-data.ts";
 import { typeName as typeNameRule } from "./codecs/type-name.ts";
 import type { TypeName } from "./codecs/type-name.ts";
 import { copyLexicon, freezeLexicon, postgresLexicon } from "./lexer/lexicon.ts";
@@ -161,6 +176,8 @@ export interface PostgresqlGrammar {
    * PostgreSQL does in `DEFAULT`.
    */
   readonly defaultExpression: Codec<Expression>;
+  /** `DELETE FROM [ONLY] [schema.]name [[AS] alias] [USING item] [WHERE condition]`. */
+  readonly deleteStatement: Codec<Delete>;
   /** `DROP EXTENSION name`. */
   readonly dropExtension: Codec<DropExtension>;
   /** `DROP FUNCTION [schema.]name(types) [, …] RESTRICT`. */
@@ -181,7 +198,7 @@ export interface PostgresqlGrammar {
   readonly dropView: Codec<DropView>;
   /** The full expression of ADR 0003 Decision 4, subqueries included. */
   readonly expression: Codec<Expression>;
-  /** `INSERT INTO [schema.]name [(columns)] query`. */
+  /** `INSERT INTO [schema.]name [(columns)] query | VALUES … | DEFAULT VALUES [ON CONFLICT …]`. */
   readonly insert: Codec<Insert>;
   /** A frozen copy of the grammar's key words. */
   readonly lexicon: PostgresLexicon;
@@ -195,6 +212,8 @@ export interface PostgresqlGrammar {
   readonly query: Codec<Query>;
   /** A schema document: statements separated by `;`, with empty statements allowed. */
   readonly schema: Codec<readonly Statement[]>;
+  /** The identity position copy, `SELECT setval(…) FROM sequence`. */
+  readonly sequencePositionCopy: Codec<SequencePositionCopy>;
   /** One statement without terminator, dispatched on the key word after `CREATE`. */
   readonly statement: Codec<Statement>;
   /** The statement kinds, by key word. A frozen record. */
@@ -203,7 +222,11 @@ export interface PostgresqlGrammar {
   readonly tableConstraint: Codec<TableConstraint>;
   /** The table constraint forms, by `_tag`. A frozen record. */
   readonly tableConstraints: PostgresqlTableConstraintMembers;
+  /** `TRUNCATE [TABLE] [schema.]name, …`. */
+  readonly truncate: Codec<Truncate>;
   readonly typeName: Codec<TypeName>;
+  /** `UPDATE [ONLY] [schema.]name [[AS] alias] SET … [FROM item] [WHERE condition]`. */
+  readonly update: Codec<Update>;
 }
 
 /** The factories an assembly calls. Internal: tests instrument them; there is no override. */
@@ -267,8 +290,17 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   );
   const begin = beginRule();
   const commit = commitRule();
-  const insert = insertRule({ names, query });
+  const insert = insertRule({ expression, names, query });
+  const dataRules = {
+    expression,
+    from: fromItemRule({ expression, names }, tableReferenceRule(names)),
+    names,
+  };
+  const updateStatement = updateRule(dataRules);
+  const deleteStatement = deleteRule(dataRules);
+  const truncate = truncateRule(names);
   const lockTable = lockTableRule(names);
+  const sequencePositionCopy = sequencePositionCopyRule({ expression, names });
   const createFunction = createFunctionRule({ defaultExpression, names, typeName: type });
   const createIndex = createIndexRule({
     expression: withoutSubqueries(expression, "index expressions"),
@@ -332,6 +364,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       declareExternalFunction,
       declareExternalTable,
       declareExternalType,
+      deleteStatement,
       dropExtension,
       dropFunction,
       dropIndex,
@@ -343,6 +376,9 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       dropView,
       insert,
       lockTable,
+      sequencePositionCopy,
+      truncate,
+      update: updateStatement,
     }),
   );
   const statement = statementRule(statements);
@@ -372,6 +408,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     declareExternalTable,
     declareExternalType,
     defaultExpression,
+    deleteStatement,
     dropExtension,
     dropFunction,
     dropIndex,
@@ -388,11 +425,14 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     names,
     query,
     schema: schemaRule(statement),
+    sequencePositionCopy,
     statement,
     statements,
     tableConstraint,
     tableConstraints,
+    truncate,
     typeName: type,
+    update: updateStatement,
   });
 };
 
@@ -426,6 +466,9 @@ export const createTemporaryTable: Codec<CreateTemporaryTable> = grammar.createT
 
 /** `INSERT INTO … query` of the default grammar. */
 export const insert: Codec<Insert> = grammar.insert;
+
+/** The identity position copy of the default grammar. */
+export const sequencePositionCopy: Codec<SequencePositionCopy> = grammar.sequencePositionCopy;
 
 /** `LOCK TABLE` of the default grammar. */
 export const lockTable: Codec<LockTable> = grammar.lockTable;

@@ -3,10 +3,14 @@
 import { Effect } from "effect";
 
 import { encodeError, located, make, parseError } from "@uncutsql/codec";
-import type { Codec, ParseError } from "@uncutsql/codec";
+import type { Codec } from "@uncutsql/codec";
 
+import { trivia } from "../lexer/trivia.ts";
+import { parseRegclass, regclassLiteral } from "../model/sequences.ts";
 import {
+  closeParen,
   columnList,
+  comma,
   decodeQualifiedName,
   encodeQualifiedName,
   finish,
@@ -17,8 +21,18 @@ import {
   reader,
   take,
 } from "./create-table/clauses.ts";
-import type { Reader } from "./create-table/clauses.ts";
+import type { QualifiedName, Reader } from "./create-table/clauses.ts";
+import {
+  assignmentsRule,
+  notYet,
+  onConflictRule,
+  rejectWords,
+  valueRule,
+  valuesRule,
+} from "./data-statements.ts";
+import type { OnConflict, Value } from "./data-statements.ts";
 import { rejectAt } from "./expression/members.ts";
+import type { Expression } from "./expression/types.ts";
 import { keyword } from "./lexical.ts";
 import type { PostgresNames } from "./lexical.ts";
 import type { Query } from "./query/types.ts";
@@ -40,30 +54,36 @@ export interface LockTable {
   readonly schema?: string;
 }
 
-/** `INSERT INTO [schema.]name [(column, …)] query`. */
+/**
+ * `SELECT setval('[schema.]target', last_value, is_called) FROM [schema.]source`: the identity
+ * position copy (ADR 0047 Decision 6 (j)), the only top-level `SELECT` of the subset.
+ */
+export interface SequencePositionCopy {
+  readonly _tag: "SequencePositionCopy";
+  readonly source: QualifiedName;
+  /** The sequence the string literal names. */
+  readonly target: QualifiedName;
+}
+
+/**
+ * `INSERT INTO [schema.]name [(column, …)] [OVERRIDING { SYSTEM | USER } VALUE] source
+ * [ON CONFLICT …]`, where the source is a query, `VALUES (…), …` or `DEFAULT VALUES`. Exactly one of
+ * `query`, `values` and `defaultValues` is present. As in PostgreSQL, `OVERRIDING` does not go with
+ * `DEFAULT VALUES`.
+ */
 export interface Insert {
   readonly _tag: "Insert";
   /** At least one column when present. */
   readonly columns?: readonly string[];
+  readonly defaultValues?: true;
   readonly name: string;
-  readonly query: Query;
+  readonly onConflict?: OnConflict;
+  readonly overriding?: "system" | "user";
+  readonly query?: Query;
   readonly schema?: string;
+  /** At least one row, each with at least one value. */
+  readonly values?: readonly (readonly Value[])[];
 }
-
-const notYet = (what: string): string => `supported syntax (${what} is not supported yet)`;
-
-const rejectWords = (
-  state: Reader,
-  statement: string,
-  words: readonly string[],
-): Effect.Effect<void, ParseError> =>
-  Effect.gen(function* () {
-    for (const word of words) {
-      if (yield* peek(state, keyword(word))) {
-        return yield* rejectAt(state.cursor, notYet(`${statement} ${word}`));
-      }
-    }
-  });
 
 /** A statement of one key word, refusing the clauses that PostgreSQL accepts after it. */
 const bare = <Tag extends "Begin" | "Commit">(
@@ -105,13 +125,22 @@ export const commitRule = (): Codec<Commit> =>
   bare("Commit", "COMMIT", ["AND", "PREPARED", "TRANSACTION", "WORK"]);
 
 const words = {
+  copied: [comma, keyword("last_value"), comma, keyword("is_called"), closeParen, keyword("FROM")],
+  defaultValues: phrase("DEFAULT VALUES"),
   insert: keyword("INSERT"),
   into: keyword("INTO"),
   lock: keyword("LOCK"),
   mode: phrase("IN ACCESS EXCLUSIVE MODE"),
   nowait: keyword("NOWAIT"),
+  on: keyword("ON"),
   only: keyword("ONLY"),
+  overriding: keyword("OVERRIDING"),
+  select: keyword("SELECT"),
+  setval: keyword("setval"),
+  systemValue: phrase("SYSTEM VALUE"),
   table: keyword("TABLE"),
+  userValue: phrase("USER VALUE"),
+  values: keyword("VALUES"),
 };
 
 export const lockTableRule = (names: PostgresNames): Codec<LockTable> =>
@@ -150,14 +179,92 @@ export const lockTableRule = (names: PostgresNames): Codec<LockTable> =>
     }),
   );
 
+/**
+ * Reads exactly the shape of {@link SequencePositionCopy}. Any other `SELECT` fails, and
+ * `statementRule` reports it as the unsupported statement it is.
+ */
+export const sequencePositionCopyRule = ({
+  expression,
+  names,
+}: {
+  readonly expression: Codec<Expression>;
+  readonly names: PostgresNames;
+}): Codec<SequencePositionCopy> =>
+  located(
+    "SequencePositionCopy",
+    make<SequencePositionCopy>({
+      decode: (cursor) =>
+        Effect.gen(function* () {
+          const state = reader(cursor);
+          const mismatch = Effect.fail(parseError(cursor, "the identity position copy"));
+          for (const word of [words.select, words.setval, openParen]) {
+            if ((yield* take(state, word)) === undefined) {
+              return yield* mismatch;
+            }
+          }
+          const literal = yield* need(state, expression);
+          const target =
+            literal._tag === "StringLiteral" ? parseRegclass(literal.value) : undefined;
+          if (target === undefined) {
+            return yield* mismatch;
+          }
+          for (const word of words.copied) {
+            if ((yield* take(state, word)) === undefined) {
+              return yield* mismatch;
+            }
+          }
+          const source = yield* decodeQualifiedName(names, state);
+          // A clause after the source is another SELECT.
+          const { next } = yield* trivia.decode(state.cursor);
+          if (next.offset < next.source.length && next.source[next.offset] !== ";") {
+            return yield* mismatch;
+          }
+          return finish(state, { _tag: "SequencePositionCopy" as const, source, target });
+        }),
+      encode: (value) =>
+        Effect.gen(function* () {
+          const target = yield* expression.encode({
+            _tag: "StringLiteral",
+            value: regclassLiteral(value.target),
+          });
+          const source = yield* encodeQualifiedName(names, value.source);
+          return `SELECT setval(${target}, last_value, is_called) FROM ${source}`;
+        }),
+    }),
+  );
+
+/** The optional `OVERRIDING { SYSTEM | USER } VALUE` of an `INSERT`. */
+const decodeOverriding = (state: Reader) =>
+  Effect.gen(function* () {
+    if ((yield* take(state, words.overriding)) === undefined) {
+      return undefined;
+    }
+    if ((yield* take(state, words.systemValue)) !== undefined) {
+      return "system" as const;
+    }
+    if ((yield* take(state, words.userValue)) !== undefined) {
+      return "user" as const;
+    }
+    return yield* rejectAt(state.cursor, "SYSTEM VALUE or USER VALUE");
+  });
+
 export const insertRule = ({
+  expression,
   names,
   query,
 }: {
+  readonly expression: Codec<Expression>;
   readonly names: PostgresNames;
   readonly query: Codec<Query>;
 }): Codec<Insert> => {
   const columns = columnList(names);
+  const value = valueRule(expression);
+  const rows = valuesRule(value);
+  const conflict = onConflictRule({
+    assignments: assignmentsRule(names, value),
+    expression,
+    names,
+  });
   return located(
     "Insert",
     make<Insert>({
@@ -173,14 +280,27 @@ export const insertRule = ({
           const target = yield* decodeQualifiedName(names, state);
           yield* rejectWords(state, "INSERT …", ["AS"]);
           const list = (yield* peek(state, openParen)) ? yield* need(state, columns) : undefined;
-          yield* rejectWords(state, "INSERT …", ["DEFAULT", "OVERRIDING", "VALUES"]);
-          const body = yield* need(state, query);
-          yield* rejectWords(state, "INSERT …", ["ON", "RETURNING"]);
+          const overriding = yield* decodeOverriding(state);
+          if (overriding !== undefined && (yield* peek(state, words.defaultValues))) {
+            return yield* rejectAt(state.cursor, "VALUES or a query after OVERRIDING … VALUE");
+          }
+          const source =
+            (yield* take(state, words.defaultValues)) !== undefined
+              ? { defaultValues: true as const }
+              : (yield* peek(state, words.values))
+                ? { values: yield* need(state, rows) }
+                : { query: yield* need(state, query) };
+          const onConflict = (yield* peek(state, words.on))
+            ? { onConflict: yield* need(state, conflict) }
+            : {};
+          yield* rejectWords(state, "INSERT …", ["RETURNING"]);
           return finish(state, {
             _tag: "Insert" as const,
             ...target,
             ...(list === undefined ? {} : { columns: list }),
-            query: body,
+            ...(overriding === undefined ? {} : { overriding }),
+            ...source,
+            ...onConflict,
           });
         }),
       encode: (value) =>
@@ -188,7 +308,28 @@ export const insertRule = ({
           const target = yield* encodeQualifiedName(names, value);
           const list =
             value.columns === undefined ? "" : ` ${yield* columns.encode(value.columns)}`;
-          return `INSERT INTO ${target}${list} ${yield* query.encode(value.query)}`;
+          const sources = [value.defaultValues, value.query, value.values].filter(
+            (item) => item !== undefined,
+          );
+          if (sources.length !== 1) {
+            return yield* encodeError("Expected exactly one of query, values and defaultValues");
+          }
+          if (value.overriding !== undefined && value.defaultValues === true) {
+            return yield* encodeError("OVERRIDING does not go with DEFAULT VALUES");
+          }
+          const overriding =
+            value.overriding === undefined
+              ? ""
+              : ` OVERRIDING ${value.overriding.toUpperCase()} VALUE`;
+          const source =
+            value.defaultValues === true
+              ? "DEFAULT VALUES"
+              : value.values !== undefined
+                ? yield* rows.encode(value.values)
+                : yield* query.encode(value.query!);
+          const onConflict =
+            value.onConflict === undefined ? "" : ` ${yield* conflict.encode(value.onConflict)}`;
+          return `INSERT INTO ${target}${list}${overriding} ${source}${onConflict}`;
         }),
     }),
   );

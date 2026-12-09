@@ -241,6 +241,22 @@ External uses ([ADR 0038](../../docs/adr/0038-externals-at-up-and-down.md) Decis
   defines the type.
 - `MigrationSource.externals` and `down.externals` are what the up and down SQL rely on.
 
+Data statements ([ADR 0046](../../docs/adr/0046-data-statements-in-migrations.md) Decision 1.4):
+
+- `toDatabaseSchema(ast, side, { onDataStatement })`: a dialect that parses data statements calls
+  it once per data statement, in order, with a `DataStatementUse`. The result and the diagnostics
+  do not depend on it; core only defines the types. No other `Dialect` member is added.
+- `document`, `statement` locate it as in `ExternalUse`. `kind` is `insert`, `update`, `delete`,
+  `truncate`, `query` or `lock`; `target` is the written table, absent for `query` and `lock`.
+- `overwrites`: the target's columns whose existing values the statement may replace
+  (`UPDATE` and `ON CONFLICT DO UPDATE` `SET` columns); `"every column"` for a replacing write or
+  one that does not resolve; `[]` otherwise.
+- `reads` and `writes` are a `DataStatementSet`: `"every table"` when a name does not resolve,
+  else `{ tables, columns }`. `writes.tables` includes deleted and truncated tables; a view read
+  is listed with the tables its query reads, recursively.
+- `print` is the dialect codec's encoding of the parsed statement; core hashes it and never parses
+  it. `condition` is the encoding of its `WHERE`, absent without one, for question wording only.
+
 `decodeDatabaseSchema(unknown)` validates JSON-restored/external model shapes and
 serializable semantic values with path-based SchemaModelError failures. Model
 validation is separate from duplicate-identity checking in the diff. Lock versions,
@@ -410,7 +426,7 @@ Column questions list all added keys in that table as candidates; no similarity
 heuristic selects a rename. Each `resolution` starts as `{ "action": "pending" }`.
 
 Table questions list added table names in the same namespace. Consumers choose
-`drop`, `drop_if_empty`, or `rename` with a listed target. After choosing a table
+`drop`, `drop_if_empty`, `migrate`, or `rename` with a listed target. After choosing a table
 rename, `mergeMigrationDecisions` adds questions for columns removed from that
 table and retains reviewed answers for the same source and target. Then
 `resolveMigrationDecisions(before, after, document)` validates the untrusted
@@ -421,11 +437,12 @@ its `pending` field carries the review document. Additions alone need no answers
 `MigrationDecision` includes `TableMigrationDecision` (`table`, `column?`), `TypeChangeDecision`
 (see below), and `EnumMigrationDecision`
 (`enum`, `value?`; [ADR 0028](../../docs/adr/0028-postgresql-enums.md) Decision 2). `enum` is the
-identity before the migration. Enum answers are `drop` or `rename`; `drop_if_empty` is refused.
+identity before the migration. Enum answers are `drop` or `rename`, plus `migrate` on a label;
+`drop_if_empty` is refused.
 
 - A removed enum is asked about only when its namespace has added enums, which are the candidates.
-- A removed label of a kept or renamed enum is asked about only when that enum has added labels.
-  Questions on a renamed enum are nested, like column questions on a renamed table.
+- Each removed label of a kept or renamed enum is asked about; its candidates are the added labels,
+  possibly none. Questions on a renamed enum are nested, like column questions on a renamed table.
 - Resolution recomputes enum changes with `diffEnums` and the accepted renames (`EnumRenamed`,
   `values`). A `drop` answer, or a removal without a question, stays a removal.
 - The format keeps `version: 1`, and documents without enum decisions are unchanged.
@@ -438,7 +455,8 @@ change fields. The desired schema remains authoritative: rename decisions do not
 rewrite desired CHECK expressions or foreign-key references. Custom transformations, similarity ranking and automatic approval are not provided.
 
 Pass the optional `Dialect.typeChange` hook to prepare, merge and resolve to enable type-change
-questions. Its pure synchronous methods classify a paired column, display its types and validate
+questions. Its pure synchronous methods classify a paired column, state the kind of the conversion
+generated migrations write (`conversionKind`, for flow classification), display its types and validate
 fallback JSON literals using both columns, tables and schema snapshots. Core delegates conversion
 semantics to the dialect. See [ADR 0042](../../docs/adr/0042-type-change-guards.md).
 
@@ -457,9 +475,167 @@ literals against the fresh target and returns refused answers to pending.
 The resolved document retains the decisions. The resolved diff and up migration carry answered
 conversions in `typeChanges`, keyed by source table identity and source column name.
 
+`{ "action": "migrate" }` means the author carries the data
+([ADR 0047](../../docs/adr/0047-migrate-answer-and-expand-fill-contract.md) Decision 1). It applies
+to table, column and enum label removals and to both type-change questions.
+
+- A `migrate` on either type-change question of a column answers both. The other may be absent,
+  pending or `migrate`; any other answer is refused naming both ids. The resolved document records
+  `migrate` on both.
+- Migrated removals are listed in `DatabaseDiff.migrations` and get no drop guard. They are not
+  renames. A `MigratedSubject` is a `MigratedTableSubject` (source table identity, plus the column
+  name for a column) or a `MigratedEnumValueSubject` (`enum`, the identity before the migration, and
+  the removed `value`); narrow with `"enum" in subject`. PostgreSQL still refuses the removal itself
+  (`UnsupportedEnumValueRemoval`).
+- A migrated type change is a `TypeChangeAnswer` with `migrate: true` and no `loss` or `failure`.
+  Dialects lower it to the plain conversion, without a guard.
+- `planDatabaseMigration` copies `migrations`.
+
+### Down decisions and the mirrored down
+
+[ADR 0047 Decision 6](../../docs/adr/0047-migrate-answer-and-expand-fill-contract.md#decision-6--down).
+Both functions resolve up from its decisions document, then ask about the resolved diff inverted
+(renames stay renames, with identities swapped). Enum types are not asked about.
+
+- `prepareDownDecisions(before, after, up, typeChange)` returns the pre-filled `DownDecision`
+  entries: `drop_if_empty` for tables and columns up added, `migrate` for the questions of a column up
+  retyped with `migrate`. Questions without a default are left out.
+- `resolveDownDecisions(before, after, up, document, typeChange)` validates down's
+  `{decisions, version: 1, statements?}` and returns its entries. Absent entries pass; a `migrate` on
+  one type-change question also returns the column's other one. It fails with
+  `MigrationDecisionError`:
+  - `Each down decision needs an id. …` and `Unknown down decision: <id>. …`, both listing down's ids
+    with their subjects and, when up holds renames, naming them;
+  - `Duplicate down decision: <id>` and `Decision identity changed: <id>`;
+  - an unaccepted answer: up's message, naming the id.
+- `planDownMigration(up, conversions?)` mirrors what up removed or retyped with `migrate`; other
+  removals and type changes still return why there is no down. Every plan has `down.recreated` (the
+  re-created subjects, parent names). `conversions` (up's schemas and the type-change hook) sets the
+  `classification` of down's `migrate` answers, which may be `lossless` or absent.
+- The CLI uses all three. No dialect reads `down.recreated` yet: re-created subjects are lowered as
+  plain additions, without expand, fill and contract.
+
 Core has no prompts or persistence. `planDatabaseMigration` remains a low-level
 primitive for caller-approved intent; user-facing workflows should resolve
 choices before calling it. The CLI enforces this sequence for migration/generate.
+
+## Finalize decisions (statement questions)
+
+**Statement keys** ([ADR 0046 Decision 3](../../docs/adr/0046-data-statements-in-migrations.md)).
+`dataStatementKeys(uses)` takes one file's data statements in order and returns
+`<sha256 hex of print>.<occurrence>`, the occurrence counted from 1 among equal prints. The file
+(`up` or `down`) is stored next to the key, not in it. `print` is the dialect's canonical print, so
+a key survives whitespace, comments and moves, and changes when the parsed statement does. Each
+dialect documents which spellings print alike.
+
+`statementQuestions({ file, uses, schema, renames })` derives the finalize questions of one file
+([ADR 0046 Decision 4](../../docs/adr/0046-data-statements-in-migrations.md)). It reads only
+`DataStatementUse` values and schemas, never SQL text. `schema` is the schema before the file
+(parent for `up`, post-up for `down`); `renames` are the answers of that file's decisions line
+(only `rename` answers matter). Every use gets a key (`dataStatementKeys`, below); risky ones become a
+`StatementDecision` `{ file, key, question, resolution? }` (`resolution` absent while pending; the
+only answer is `{ action: "accept" }`).
+
+- Always ask: `delete`, `truncate`, and any use whose `writes` is `every table` (one question:
+  it may write or delete anything).
+- Ask when `overwrites` is non-empty and some overwritten column is not created in this
+  migration, or already holds content from an earlier statement of the file. Created = table and
+  column absent from `schema` (matched by column key or name) and not renamed by a `rename`
+  answer (table or column). A hand rename under a `drop` answer is therefore created.
+- Content from earlier statements: an `UPDATE` / `ON CONFLICT DO UPDATE` assigning the column, any
+  `insert` into its table, a use writing `every table`.
+- `INSERT` without overwrites never asks. `overwrites: "every column"` (`INSERT OR REPLACE`)
+  asks on a table of `schema` or a renamed table, else only after earlier content.
+- Wording names the statement (1-based), `draft.<file>.sql`, the abbreviated `print`, the columns
+  and `on every row matching <condition>` or `on every row`.
+
+`prepareStatementDecisions(inputs)` builds the document `{ version: 1, decisions }` (sorted by
+`file` then `key`; `kind` is added by the CLI file layer). `mergeStatementDecisions(fresh,
+previous)` keeps answers whose (file, key) still exist. `resolveStatementDecisions(fresh,
+supplied)` fails with `StatementDecisionError` (message lists unknown, duplicate and pending
+answers; `pending` is the fresh document) or returns the records per file.
+`statementDecisionsRecord(decisions, file)` gives the `statements: [{ key, resolution }]` of a
+decisions line, answered entries sorted by key. Generate's `MigrationDecisions` is unchanged.
+
+## Data flow model
+
+`src/data-flow.ts` is [ADR 0048](../../docs/adr/0048-data-flow-model.md)'s vocabulary:
+`StatementFlow = DataFlow | StructureFlow`, produced by the optional `Dialect.toDataFlow`. Core
+reads only these values.
+
+- `classifyFlows({ before, after, decisions, flows, typeChange })` takes the flows of one file and
+  returns `plumbing` or `authored` per data flow and per `ColumnConverted` step. Names are traced
+  back to `before` and forward to `after` through the file's structure steps.
+  - A guard is of kind `drop` or `type_change` (one table's or column's data) or `integrity` (a
+    check on the database, with an optional table).
+  - A write is plumbing when it is a guard, or a total, single-source copy (`insert` into another
+    relation, `update` of its own) from the target's own predecessor, with no side writes, where
+    every assignment is expected: identity or answered rename, the pair's `Convert` or fallback
+    `Case`, or a new column's `content` from the step that created it.
+  - The pair's `Convert`, inside the fallback `Case` too, has the kind
+    `typeChange.conversionKind` states, so adding or removing a cast makes it authored.
+  - The fallback `Case`'s test is only checked to read the converted column alone.
+  - `Opaque` is authored, an unmodeled default included.
+- `superficiallyEqual` is structural equality ignoring location and assignment order. It is false
+  when either flow holds an unmodeled part (an `Opaque` value anywhere in its assignments, an
+  `OpaqueCondition`, an `Opaque` or opaque-filtered row shape, or `every table` reads or side
+  writes), even against itself. `reads`, `rows.sources` and `sideWrites` compare in order, so a
+  dialect must not order them by the statement's column list.
+- `overlappingWrites`: same target with intersecting columns, a `delete` or `truncate`, a side
+  write on a table the other writes, or a write to `every table` (or to no known target).
+- `flowDiagnostic` builds the `DiffDiagnostic` of a finding at a flow's statement.
+- Generated columns: `TableCreated` columns and `ColumnAdded` carry `generated: { reads }`,
+  `ColumnRecomputed` gives one a new expression and `ColumnMaterialized` makes it hold its own data.
+  Neither step is classified. `generatedColumns(flows)` folds the structure steps into
+  `table key → column → reads`: renames apply to reads too, `TableCreated` and `ColumnAdded`
+  replace an entry, `Opaque` leaves entries as they are.
+
+### Net flow
+
+`composeFlows({ schema, flows })` (`src/net-flow.ts`,
+[ADR 0048](../../docs/adr/0048-data-flow-model.md#decision-4--composition) Decision 4) folds the
+flows of one file from the schema it starts from. `NetFlow` is one `NetTable` per surviving table:
+`{ table, origin?, rows, columns: [{ column, content, writers }], added }`. Contents are over the
+starting schema's column keys.
+
+- A statement's reads see the contents from before it. An unknown read is `Opaque` with no reads.
+- A change of a column's content applies to the added rows too, from each row's own assignments.
+- A column the file generates (`generatedColumns`) holds the dialect's `content`. A later write to a
+  column it reads, inserts included, makes it `Opaque` over their current contents.
+  `ColumnMaterialized` ends this and keeps the content, so a materialized copy of a renamed column
+  is that column's identity.
+- A single-source, non-`Opaque` insert into an empty table is a copy: it takes the source's
+  `origin`, rows and added rows, and each column takes the writers of the source columns it reads.
+  Any other insert goes to `added`.
+- Not modeled (other updates, side writes, writes with no target, `Opaque` steps, upserts on a table
+  with rows) gives `Opaque` contents or rows.
+- `valueReads(value)` is `columnsRead` without `Case` conditions.
+
+Tests: `tests/net-flow.test.ts`.
+
+### Checks on the net flow
+
+`checkDataFlows({ schema, after, answers, before, flows, typeChange })` (`src/data-checks.ts`,
+[ADR 0048](../../docs/adr/0048-data-flow-model.md#decision-7--the-checks-it-enables) Decisions 5
+and 7) checks one file and returns `refusals` (`DiffDiagnostic`, in statement order) and `risks`
+(`{ document?, statement, text }`). `statementQuestions` takes the risks and puts them in the
+statement's question. `invertRenameDecisions` gives the rename answers a down is checked with.
+
+- Correspondence: a column of `after` with a source in `schema` (through the renames) must hold it,
+  or its expected conversion. Not checked: a type change answered `migrate`, an enum column with a
+  label removal answered `migrate`, and generated columns. A column's type names an enum as
+  `{ kind: "enum", name, schema }`.
+- A divergence is a risk on each authored data flow among the column's writers; with none, and for an
+  authored `ColumnConverted` not answered `migrate`, it is refused.
+- Carried: removed data, `migrate` columns and unanswered lossy conversions must be read by an
+  assignment before the destructive step and still be on the value side of a surviving column or
+  added row. A converted column does not carry itself.
+- Row loss: a risk on an authored insert from a source whose rows are not `Total`.
+- A kept table refilled by an insert that is not a copy (several sources, `Opaque` rows) is refused:
+  the net flow gives its columns no data writer.
+- Codes: `UncarriedTable`, `UncarriedColumn`, `UncarriedConversion`, `UnexpectedContent`,
+  `UnmodeledStructure`, `StructuralLossUnchecked` (a `migrate` answer without flows). Tests:
+  `tests/data-checks.test.ts`.
 
 ## Language service contract
 
@@ -478,6 +654,11 @@ See [ADR 0043, Decision 2](../../docs/adr/0043-mapper-types-in-the-editor.md#dec
 
 Decided by [ADR 0025](../../docs/adr/0025-language-service-completion.md).
 
+- `analyze` and `complete` take an optional `SchemaContext`: the documents (and externals) that run
+  before the source, as for a down. `analyze` then reports the diagnostics of the source replayed
+  after them (`followingDiagnostics`; a failure located elsewhere is at offset 0), and `complete`
+  returns every declaration visible at the site, with `document` naming the context document
+  (`followingScript`). The rest of the analysis is that of the source alone.
 - `LanguageService.complete(source, offset)` returns a `SchemaCompletion` (expected kind, scope key,
   `qualify`, typed `span`, statement declarations) or `undefined`. It is pure, synchronous and total,
   and sees one document.

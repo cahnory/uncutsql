@@ -26,12 +26,17 @@ const fixture = (t: TestContext) => {
       name: ${JSON.stringify(name)},
       ${supported ? "supportsManagedSchemas: true," : ""}
       emptyDatabaseSchema: { namespaces: [namespace("public")], tables: [] },
-      parse: source => Effect.succeed(source.split(" ").filter(Boolean)),
+      combineSchemas: parts => parts.at(-1),
+      parse: source => {
+        const found = /^-- schema (.*)$/m.exec(source);
+        return Effect.succeed(found ? JSON.parse(found[1]) : source.split(" ").filter(Boolean));
+      },
       format: () => Effect.succeed(""),
       toDatabaseSchema: names => Effect.succeed({
         namespaces: ["public", ...names].map(namespace), tables: [] }),
-      lowerMigration: logical => Effect.succeed(logical),
-      encodeMigration: () => Effect.succeed("CREATE SCHEMA app;"),
+      lowerMigration: (logical, _before, after) => Effect.succeed({ ...logical, after }),
+      encodeMigration: plan => Effect.succeed("CREATE SCHEMA app;\\n-- schema " +
+        JSON.stringify(plan.after.namespaces.map(item => item.name).filter(name => name !== "public")) + "\\n"),
       resolveSemanticSchema: () => Effect.succeed({ schema: { relations: [] }, diagnostics: [] })
     };`;
   put("dialect.mjs", dialect("postgresql", true));

@@ -18,6 +18,7 @@ import type {
   DatabaseSchema,
   DatabaseTable,
   DatabaseView,
+  DataStatementUse,
   DiffDiagnostic,
   SchemaValue,
   TableIdentity,
@@ -35,7 +36,7 @@ import type { ColumnReference, Expression } from "./codecs/expression/types.ts";
 import type { TableReference } from "./codecs/query/types.ts";
 import type { Statement } from "./codecs/schema.ts";
 import { statementLocation } from "./documents.ts";
-import { expression, schema } from "./grammar.ts";
+import { expression, schema, statement as statementCodec } from "./grammar.ts";
 import { trivia } from "./lexer/trivia.ts";
 import {
   alterTableModel,
@@ -107,6 +108,7 @@ const withoutIndexes = ({ indexes: _indexes, ...table }: DatabaseTable): Databas
 export const toDatabaseSchema = (
   statements: readonly Statement[],
   side: Side = "after",
+  options?: { readonly onDataStatement?: (use: DataStatementUse) => void },
 ): Effect.Effect<DatabaseSchema, SchemaDiffError> =>
   Effect.suspend(() => {
     const diagnostics: DiffDiagnostic[] = [];
@@ -834,6 +836,17 @@ export const toDatabaseSchema = (
     const insert = (statement: Insert) => {
       const what = `INSERT INTO ${statement.schema === undefined ? "" : `${statement.schema}.`}${statement.name}`;
       const target = named(statement, what);
+      // ADR 0046 Decision 2.3: an experimental draft refuses any reported data statement, and this
+      // reports every INSERT as a write to every table, which core treats as touching everything.
+      options?.onDataStatement?.({
+        kind: "insert",
+        overwrites: [],
+        print: Effect.runSync(statementCodec.encode(statement)),
+        reads: "every table",
+        writes: "every table",
+        ...(target === undefined ? {} : { target: target.identity }),
+        ...statementLocation(statements, position),
+      });
       if (target !== undefined && target.table === undefined) {
         report(
           target.identity,

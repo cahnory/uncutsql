@@ -20,8 +20,9 @@ const fingerprint = (...schemas: readonly string[]) =>
 const data: BaselineData = {
   materializedViews: [{ name: "public.mv", populated: true }],
   sequences: [
-    { isCalled: false, lastValue: "1", name: "public.counter" },
-    { isCalled: false, lastValue: "5", name: "public.t.id" },
+    { name: "public.counter", next: "1" },
+    // Beyond the exact range of a JavaScript number.
+    { name: "public.t.id", next: "9007199254740993" },
   ],
   tables: [
     { digest: "a", name: "public.log", rows: "1" },
@@ -48,8 +49,8 @@ test("fingerprint and data differences give their lines", async () => {
       data: {
         materializedViews: [{ name: "public.mv", populated: false }],
         sequences: [
-          { isCalled: false, lastValue: "100", name: "public.counter" },
-          { isCalled: true, lastValue: "5", name: "public.t.id" },
+          { name: "public.counter", next: "100" },
+          { name: "public.t.id", next: "9007199254740992" },
         ],
         tables: [
           { digest: "c", name: "public.log", rows: "2" },
@@ -64,7 +65,7 @@ test("fingerprint and data differences give their lines", async () => {
     "changed rows of table public.log: 2 rows instead of 1",
     "changed rows of table public.other: contents",
     "changed position of sequence public.counter: 100 instead of 1",
-    "changed position of sequence public.t.id: 5 (called) instead of 5",
+    "changed position of sequence public.t.id: 9007199254740992 instead of 9007199254740993",
     "changed population of materialized view public.mv: not populated instead of populated",
   ]);
 });

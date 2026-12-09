@@ -6,6 +6,7 @@ import { Effect, Result } from "effect";
 import {
   mergeMigrationDecisions,
   MigrationDecisionError,
+  planDatabaseMigration,
   prepareMigrationDecisions,
   resolveMigrationDecisions,
 } from "../src/index.ts";
@@ -223,5 +224,126 @@ test("changing a table pairing discards only its dependent column answers", () =
         })),
       }),
     /Multiple source tables/,
+  );
+});
+
+test("migrate on table and column removals lists the subjects and generates no drop guard", () => {
+  const source = {
+    tables: [
+      ...model(["kept", "gone"]).tables,
+      { ...model(["id"]).tables[0]!, identity: { name: "old" }, name: "old" },
+    ],
+  };
+  const target = model(["kept"]);
+  const pending = Effect.runSync(prepareMigrationDecisions(source, target));
+  const document = {
+    ...pending,
+    decisions: pending.decisions.map((item) => ({ ...item, resolution: { action: "migrate" } })),
+  };
+  const resolved = Effect.runSync(resolveMigrationDecisions(source, target, document));
+  assert.deepEqual(resolved.decisions, document);
+  assert.equal(resolved.diff.dropGuards, undefined);
+  assert.deepEqual(resolved.diff.migrations, [
+    { table: { name: "old" } },
+    { column: "gone", table: { catalog: "main", name: "t" } },
+  ]);
+  assert.deepEqual(planDatabaseMigration(resolved.diff).migrations, resolved.diff.migrations);
+  assert.deepEqual(Effect.runSync(mergeMigrationDecisions(pending, document)), document);
+  assert.throws(
+    () =>
+      Effect.runSync(
+        resolveMigrationDecisions(source, target, {
+          ...pending,
+          decisions: pending.decisions.map((item) => ({
+            ...item,
+            resolution: { action: "migrate", extra: true },
+          })),
+        }),
+      ),
+    /Invalid resolution/,
+  );
+});
+
+const enumSchema = (name: string, values: string[]): DatabaseSchema => ({
+  enums: [{ identity: { name }, name, values }],
+  tables: [],
+});
+
+test("enum type questions refuse migrate", () => {
+  const source = enumSchema("old", ["a"]);
+  const target = enumSchema("new", ["a"]);
+  const pending = Effect.runSync(prepareMigrationDecisions(source, target));
+  assert.equal(pending.decisions.length, 1);
+  const document = {
+    ...pending,
+    decisions: [{ ...pending.decisions[0], resolution: { action: "migrate" } }],
+  };
+  assert.throws(
+    () => Effect.runSync(resolveMigrationDecisions(source, target, document)),
+    /Invalid resolution/,
+  );
+});
+
+test("migrate on a removed enum label lists the label as a subject", () => {
+  const source = enumSchema("e", ["a", "b"]);
+  // With and without an added label to rename to.
+  for (const [target, question] of [
+    [enumSchema("e", ["a", "c"]), "Rename value 'b' of e to an added value?"],
+    [enumSchema("e", ["a"]), "Remove value 'b' of e?"],
+  ] as const) {
+    const pending = Effect.runSync(prepareMigrationDecisions(source, target));
+    assert.deepEqual(
+      pending.decisions.map((item) => item.question),
+      [question],
+    );
+    const document = {
+      ...pending,
+      decisions: [{ ...pending.decisions[0]!, resolution: { action: "migrate" as const } }],
+    };
+    const resolved = Effect.runSync(resolveMigrationDecisions(source, target, document));
+    // The resolved document is what the decisions line records.
+    assert.deepEqual(resolved.decisions, document);
+    assert.deepEqual(resolved.diff.migrations, [{ enum: { name: "e" }, value: "b" }]);
+    assert.deepEqual(planDatabaseMigration(resolved.diff).migrations, resolved.diff.migrations);
+    assert.deepEqual(Effect.runSync(mergeMigrationDecisions(pending, document)), document);
+  }
+});
+
+test("drop-column questions name the generated columns that read the column", () => {
+  const source = model(["a", "b", "x", "y"]);
+  const target = model(["x", "y"]);
+  const ask = (generated?: Parameters<typeof prepareMigrationDecisions>[3]) =>
+    Effect.runSync(prepareMigrationDecisions(source, target, undefined, generated));
+  const plain = ask();
+  const key = '["main",null,"t"]';
+  const hinted = ask(
+    new Map([
+      [
+        key,
+        new Map([
+          ["y", ["a"]],
+          ["x", ["a"]],
+        ]),
+      ],
+    ]),
+  );
+  const [first, second] = plain.decisions.map((item) => item.question);
+  assert.equal(first, `Drop column "a" in ${key}?`);
+  assert.deepEqual(
+    hinted.decisions.map((item) => item.question),
+    [`${first} Generated columns "x", "y" read it.`, second],
+  );
+  assert.deepEqual(
+    hinted.decisions.map(({ question: _, ...item }) => item),
+    plain.decisions.map(({ question: _, ...item }) => item),
+  );
+  const single = new Map([[key, new Map([["x", ["b"]]])]]);
+  assert.deepEqual(
+    ask(single).decisions.map((item) => item.question),
+    [first, `${second} Generated column "x" reads it.`],
+  );
+  assert.deepEqual(
+    Effect.runSync(mergeMigrationDecisions(ask(single), plain, undefined, single)).decisions,
+    ask(single).decisions,
   );
 });

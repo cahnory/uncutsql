@@ -284,7 +284,7 @@ const retargetRelation = (statement: Statement, rename: Rename): Statement => {
       const own = denotes(rename, statement.schema, statement.name);
       return result({
         name: relationName(statement.schema, statement.name),
-        query: rewrite(statement.query),
+        ...(statement.query === undefined ? {} : { query: rewrite(statement.query) }),
         ...(statement.columns === undefined
           ? {}
           : { columns: columnNames(own, statement.columns) }),

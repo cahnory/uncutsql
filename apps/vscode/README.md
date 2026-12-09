@@ -103,7 +103,12 @@ workspace folder.
   resolve across them.
 - Without a configured schema, each `*.uncut.sql` file is checked on its own.
 
-The extension skips `*.down.sql` files for schema analysis, even when configured as the schema file.
+A migration down (`NNNNNN.down.sql` or `draft.down.sql`) of a configured project is checked, with
+completion, against the schema after its up, read from the saved files. It shows errors and offers
+completion only. It is skipped, and the **UncutSQL** status item says why, for a baseline or
+unavailable down and when the migrations through its up cannot be read or replayed (for example,
+once you save an edit to the down of the latest migration, it no longer matches the lock). Other
+`*.down.sql` files are left alone, even when configured as the schema file.
 
 ## Dialects
 
@@ -126,7 +131,7 @@ that selects another dialect.
 
 ## Status items
 
-Next to the `SQL` language mode, schema documents show these status items: your `*.uncut.sql` files and a configuration's single `schema` file. Down files and other SQL files show none.
+Next to the `SQL` language mode, schema documents show these status items: your `*.uncut.sql` files a configuration's single `schema` file, and the migration downs of a configured project. Other SQL files show none.
 
 - **UncutSQL** shows the configuration's path, or `No configuration: SQLite defaults`. Select it to open the configuration. It shows an error when the configuration cannot be read.
 - **Dialect** shows the dialect's name and installed version, such as `postgresql 0.9.0`, or its relative path for a local dialect file. It adds `experimental` when the dialect is experimental, and select it to open the package's `package.json`. When the dialect fails to load, it shows an error with the configured name and the reason.
