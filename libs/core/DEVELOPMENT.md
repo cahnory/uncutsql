@@ -470,6 +470,13 @@ generated migrations write (`conversionKind`, for flow classification), display 
 fallback JSON literals using both columns, tables and schema snapshots. Core delegates conversion
 semantics to the dialect. See [ADR 0042](../../docs/adr/0042-type-change-guards.md).
 
+- Breaking: `TypeChangeSupport.conversionKind` is required. A dialect plugin that implements
+  `typeChange`, including one loaded through `loadDialectModule`, must provide it. SQLite returns
+  `explicit`.
+- Breaking: `TypeChangeAnswer.classification` is optional and may be `lossless`. Up answers are
+  always classified and never `lossless`. A down answer takes the inverted change's classification,
+  which is absent when none was computed.
+
 If a root enum or label question offers a rename, merge waits until all enum and label questions
 are answered, including labels of renamed enums, before adding any type-change questions.
 Classification and fallback validation receive the accepted renames in `TypeChange.enumRenames`
@@ -500,6 +507,8 @@ to table, column and enum label removals and to both type-change questions.
 - A migrated type change is a `TypeChangeAnswer` with `migrate: true` and no `loss` or `failure`.
   Dialects lower it to the plain conversion, without a guard.
 - `planDatabaseMigration` copies `migrations`.
+- Breaking: `{ "action": "migrate" }` is a resolution of the `MigrationDecision` union. Exhaustive
+  consumers of the resolution union must handle it.
 
 ### Down decisions and the mirrored down
 
