@@ -109,7 +109,7 @@ Decision 6 corrected: the option is documented in docs/codegen.md and the mapper
 ### LIM-05 — Checks in the Zod and Effect schemas
 
 - [x] Builders in `@uncutsql/typescript` for the decimal regular expression and the `fitsDecimal` declaration, documented in `libs/typescript/DEVELOPMENT.md`.
-      Done (LIM-05-1, [notes](../../libs/typescript/DEVELOPMENT.md#limit-checks)), with the shared value table.
+      Done (LIM-05-1, [notes](../../libs/typescript/DEVELOPMENT.md#limit-checks)).
 - [x] Numbers ([Decision 4](../adr/0052-type-limits.md#decision-4--non-finite-numbers-come-from-the-domain)): Zod `z.number()` or a union with `z.nan()` and `z.literal(±Infinity)`; Effect `Schema.Finite`, `Schema.Number`, or `Schema.Number` with a `makeFilter`.
       Done (LIM-05-2, LIM-05-3).
 - [x] Zod: `limited` renders as `X.check(...)` with `z.int()`, `z.gte`, `z.lte`, `z.maxLength`, `z.regex`, `z.refine(fitsDecimal(…))` ([Decision 7](../adr/0052-type-limits.md#decision-7--rendering-limits)).
