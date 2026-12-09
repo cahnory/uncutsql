@@ -12,8 +12,9 @@ may accept an older Node.js (their `engines.node`); CI checks them on the lowest
 CI runs `pnpm check` and the tests in separate jobs, the tests split into groups of packages
 (`node scripts/test-groups.ts <group>`, which runs one group's tests). A new package needs nothing:
 the `rest` group takes every package the others do not name. Move a package to a named group, or
-add a group, when its tests make the `rest` job the slowest; `pnpm check` fails when the CI
-matrices do not list the groups.
+add a group, when its tests make the `rest` job the slowest. Give a group shards (`shards` in that
+script: `cli-1`, `cli-2`, …, each a job running its share of the test files) when one job is too
+slow for its tests. `pnpm check` fails when the CI matrices do not list the groups.
 
 ```sh
 pnpm install

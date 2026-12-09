@@ -67,7 +67,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        test-group: [cli, postgresql, sqlite, rest]
+        test-group: [cli-1, cli-2, cli-3, postgresql, sqlite, rest]
     steps:
       - uses: actions/checkout@v6
 
@@ -112,7 +112,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        test-group: [cli, postgresql, sqlite, rest]
+        test-group: [cli-1, cli-2, cli-3, postgresql, sqlite, rest]
         # The packed tarballs, in a job of their own.
         include:
           - test-group: packed

@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { root, workspacePackages } from "./release/workspace.ts";
-import { packagesOf, runTests } from "./test-groups.ts";
+import { runGroup, runTests } from "./test-groups.ts";
 
 const [option, group] = process.argv.slice(2);
 if (!(option === undefined || option === "--packed" || (option === "--group" && group))) {
@@ -91,7 +91,11 @@ if (needNewer.length) {
 // 2. Runtime tests.
 if (option !== "--packed") {
   const tested = accepted.filter((p) => p.tested).map((p) => p.name);
-  runTests(option === "--group" ? packagesOf(group!, tested) : tested);
+  if (option === "--group") {
+    runGroup(group!, tested);
+  } else {
+    runTests(tested);
+  }
 }
 if (option === "--group") {
   process.exit(0);
