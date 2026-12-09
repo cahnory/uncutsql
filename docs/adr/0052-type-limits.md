@@ -1,6 +1,6 @@
 # ADR 0052 — Type limits in runtime schemas
 
-**Proposed (2026-12-09).** This ADR decides how the limits of a column's type reach the runtime schemas that the Zod and Effect generators write. The limits are the integer range, the text length, decimal digits and scale, and which non-finite numbers (`NaN`, `Infinity`, `-Infinity`) a type keeps. The ADR covers what the dialects and the mapper record, where in the TypeScript application contract, for which operations and representations, and how each generator renders them. The [type limits roadmap](../roadmaps/type-limits.md) owns implementation status. Paths are relative to the repository root.
+**Accepted (2026-12-09).** This ADR decides how the limits of a column's type reach the runtime schemas that the Zod and Effect generators write. The limits are the integer range, the text length, decimal digits and scale, and which non-finite numbers (`NaN`, `Infinity`, `-Infinity`) a type keeps. The ADR covers what the dialects and the mapper record, where in the TypeScript application contract, for which operations and representations, and how each generator renders them. The [type limits roadmap](../roadmaps/type-limits.md) owns implementation status. Paths are relative to the repository root.
 
 ## Context
 
@@ -20,7 +20,7 @@
   PostgreSQL allows a `numeric` scale above its precision (`numeric(2, 5)`); the model accepts scales 0 to 1000 (`libs/postgresql/src/model/data-type.ts`).
 
 - **A SQLite column type has two facts.** `declared` is the type's expectation; `possibleValues` is what the column can hold after affinity. The data-flow fit checks read `possibleValues` (`acceptedValues` in `libs/sqlite/src/data-flow.ts`). `declared` is read by the mapper in conventional mode, by type-change and column resolution for its `kind` only, and by `typeDomain` in `libs/sqlite/src/data-flow.ts` as the domain of a `CAST` result.
-- **The mapper drops the limits.** `mapDomain` (`libs/typescript/src/value-mapping.ts`) turns a domain into the atoms its kind policy names: `number`, `bigint`, `string`, a literal union for allowed values, or an override. The TypeScript contract (`libs/typescript/src/schema.ts`, version 2) has no place for a limit. Kysely, Effect and Zod therefore check the shape of a value, never its size.
+- **The mapper drops the limits.** Its input decoder (`libs/typescript/src/mapper.ts`) keeps no `maxLength` or `class` of a text domain, and `mapDomain` (`libs/typescript/src/value-mapping.ts`) turns a domain into the atoms its kind policy names: `number`, `bigint`, `string`, a literal union for allowed values, or an override. The TypeScript contract (`libs/typescript/src/schema.ts`, version 2) has no place for a limit. Kysely, Effect and Zod therefore check the shape of a value, never its size.
 - **`number` means different things in the two runtime generators.** Zod's `z.number()` refuses `NaN` and `±Infinity`; Effect's `Schema.Number` accepts them (P2). Neither matches the databases:
 
   | Type                                  | `NaN`                        | `Infinity`, `-Infinity` |
@@ -33,14 +33,14 @@
 
   Zod cannot read a PostgreSQL `double precision` row holding `NaN`. Effect lets `NaN` reach SQLite, which turns it into NULL.
 
-- **Brands are shared named types.** The brand policy (`libs/typescript/src/brand-mapping.ts`) runs after value mapping. A key's brand is one named type used by the `select`, `insert` and `update` of its column and of every foreign key that references it (`AccountsId` in `apps/demo/examples/codegen/generated/models.ts`).
-- **Who reads the contract.** Every consumer that switches over atoms: `libs/typescript/src/value-types.ts` (the type renderer behind Kysely and the editor's mapper types, ADR 0043), `libs/typescript/src/brand-mapping.ts`, `libs/generator-kysely/src/column-types.ts`, `libs/generator-effect/src/effect-module.ts` and `libs/generator-zod/src/zod-module.ts`. `makeTypeScriptFileGenerator` (`libs/typescript/src/file-generator.ts`) accepts contract versions 1 and 2.
-- **Drivers send JavaScript numbers as their shortest decimal text.** node-postgres serializes a number parameter with `toString()` (`prepareValue` in `pg/lib/utils.js`), so PostgreSQL receives `"1.005"` for `1.005` and rounds it to `1.01` in a `numeric(12, 2)` column without an error.
+- **Brands are shared named types.** The brand policy (`libs/typescript/src/brand-mapping.ts`) runs after value mapping. A key's brand is one named type used by the `select`, `insert` and `update` of its column and of every foreign key that references it (`AccountsId` in `apps/demo/examples/codegen-postgresql/generated/models.ts`).
+- **Who reads the contract.** Every consumer that switches over atoms: `libs/typescript/src/value-types.ts` (the type renderer behind Kysely and the editor's mapper types, ADR 0043), `libs/typescript/src/mapper.ts` (`readableBrands` and `renderDescriptionValues`, for editor hovers), `libs/typescript/src/brand-mapping.ts`, `libs/generator-kysely/src/column-types.ts`, `libs/generator-effect/src/effect-module.ts` and `libs/generator-zod/src/zod-module.ts`. `decodeTypeScriptApplicationSchema` (`libs/typescript/src/decode-schema.ts`) decodes it, and `makeTypeScriptFileGenerator` (`libs/typescript/src/file-generator.ts`) accepts contract versions 1 and 2.
+- **Drivers send JavaScript numbers as their shortest decimal text.** node-postgres serializes a number parameter with `toString()` (`prepareValue` in `pg/lib/utils.js`), so PostgreSQL receives `"1.005"` for `1.005` and rounds it to `1.01` in a `numeric(12, 2)` column without an error (P4). `node:sqlite` binds a number as a REAL, not as text (P4).
 - **Rules this builds on.** Never lose data silently, including to the engine's own coercion ([ADR 0049](0049-fit-guards-and-cost-preview.md)); generators decide no data policy ([ADR 0051 Decision 1](0051-zod-generator.md#decision-1--package-and-plugin)); new formats replace old ones outright.
 
 ### Probe P2 — Zod 4.6.7 and Effect 4.1.4 checks
 
-Run on 2026-12-09 with Node 24, `zod@4.6.7`, `effect@4.1.4` and TypeScript 5.9.3 (`strict`, `exactOptionalPropertyTypes`).
+Run on 2026-12-09 with Node 24.22.3, `zod@4.6.7`, `effect@4.1.4` and TypeScript 5.9.3 (`strict`, `exactOptionalPropertyTypes`).
 
 | Probe                                                                                                  | Result                                                                                          |
 | ------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
@@ -61,7 +61,25 @@ Run on 2026-12-09 with Node 24, `zod@4.6.7`, `effect@4.1.4` and TypeScript 5.9.3
 
 ### Probe P3 — SQLite non-finite numbers
 
-Run on 2026-12-09 with `node:sqlite` (Node 24): binding `NaN`, `Infinity` and `-Infinity` into `REAL`, `INTEGER` and `NUMERIC` columns of an ordinary table, and `NaN` into a `REAL` column of a STRICT table. `NaN` is stored as NULL in every column, STRICT included, and fails a `NOT NULL` constraint. `±Infinity` is stored as a REAL in every column, `INTEGER` included.
+Run on 2026-12-09 with `node:sqlite` (Node 24.22.3, SQLite 3.54.1): binding `NaN`, `Infinity` and `-Infinity` into `REAL`, `INTEGER` and `NUMERIC` columns of an ordinary table, and `NaN` into a `REAL` column of a STRICT table. `NaN` is stored as NULL in every column, STRICT included, and fails a `NOT NULL` constraint. `±Infinity` is stored as a REAL in every column, `INTEGER` included.
+
+### Probe P4 — PostgreSQL non-finite numbers and driver serialization
+
+Run on 2026-12-09 with Node 24.22.3, the embedded PostgreSQL 18.7 server (`server_version_num` 180007, the one supported version, ADR 0007), `pg@8.23.1` and `node:sqlite` (SQLite 3.54.1). Each value was inserted both as text and as a JavaScript number parameter, with the same results.
+
+| Column type        | `NaN`             | `Infinity`, `-Infinity` |
+| ------------------ | ----------------- | ----------------------- |
+| `real`             | stored            | stored                  |
+| `double precision` | stored            | stored                  |
+| `numeric`          | stored            | stored                  |
+| `numeric(12, 2)`   | stored            | refused (`22003`)       |
+| `smallint`         | refused (`22P02`) | refused (`22P02`)       |
+| `integer`          | refused (`22P02`) | refused (`22P02`)       |
+| `bigint`           | refused (`22P02`) | refused (`22P02`)       |
+
+- `numeric(12, 2)` stores `1.005` as `1.01` without an error.
+- `prepareValue` in `pg/lib/utils.js` returns `val.toString()` for a number: `1.005`, `0.1 + 0.2`, `1e21` and `1.5e-7` are sent as `String(v)` (`1.005`, `0.30000000000000004`, `1e+21`, `1.5e-7`).
+- The demo's SQLite path (Kysely `SqliteDialect` compiles in `apps/demo/examples/codegen/exercise.ts` and `zod-input.ts`, `node:sqlite` executes) binds a number as a REAL, so `String(v)` does not apply. No SQLite column gets a decimal limit (Decision 5).
 
 ## Decision 1 — The contract carries limits and non-finite numbers
 
@@ -136,7 +154,7 @@ A limit is emitted only when it is exact for the representation: it must never r
 - **Numeric domains gain `nonFinite`.** `SemanticValueDomain` of kind `integer`, `decimal` or `real` gets `nonFinite?: readonly ("NaN" | "Infinity" | "-Infinity")[]`: the non-finite values the type stores unchanged, in that order. Absent means none.
 - **PostgreSQL:** `real` and `double precision` keep all three; bare `numeric` keeps all three (PostgreSQL 14 and later); `numeric(p, s)` keeps `NaN`; integers keep none.
 - **SQLite:** `REAL` and `NUMERIC` affinity domains keep `Infinity` and `-Infinity`. No SQLite domain keeps `NaN` (P3). The `INTEGER` domain keeps none: an `Infinity` written to an `INTEGER` column is stored as a REAL, which is not the declared type.
-- **Core compares it.** In `libs/core/src/value-domain.ts`, a numeric value domain is contained in a column's only if its `nonFinite` is a subset of the column's, so a data migration copying `double precision` into `numeric(12, 2)` reports that `Infinity` may not fit.
+- **Core compares it.** In `libs/core/src/value-domain.ts`, a numeric value domain is contained in a column's only if its `nonFinite` is a subset of the column's, so a data migration copying `double precision` into `numeric(12, 2)` reports that `Infinity` may not fit. `unbounded` in `libs/sqlite/src/data-flow.ts`, which strips a numeric domain's bounds and precision, keeps `nonFinite`.
 - **The mapper copies it** onto the `number` atom of every operation. A `bigint` or `string` representation ignores it.
 - **Rendering:**
 
@@ -157,7 +175,7 @@ A limit is emitted only when it is exact for the representation: it must never r
 
 ## Decision 6 — The `limits` mapper option
 
-`@uncutsql/typescript` takes `limits: boolean` (default `true`) beside `branding` and `comments`. `false` maps no `limited` atom, so a profile can keep shape-only write schemas. `nonFinite` is a representation fact and is mapped either way. The JSON schema of the configuration and `docs/codegen.md` list the option.
+`@uncutsql/typescript` takes `limits: boolean` (default `true`) beside `branding` and `comments`. `false` maps no `limited` atom, so a profile can keep shape-only write schemas. `nonFinite` is a representation fact and is mapped either way. `docs/codegen.md` and `libs/typescript/README.md` document the option, next to `branding` and `comments`. The configuration JSON schema (`libs/cli/schemas/config.schema.json`) does not list it: it leaves mapper `options` opaque ("decoded by the mapper plugin") and lists no mapper option, `branding` and `comments` included. Typing the mapper options in the CLI schema would be new design and is not part of this ADR. (Corrected on acceptance, 2026-12-09: the earlier text assumed the schema listed mapper options.)
 
 ## Decision 7 — Rendering limits
 

@@ -25,7 +25,7 @@ Targets are PostgreSQL and SQLite. The experimental dialects get limits only as 
 
 | ID     | Owner                   | Depends on | Deliverable                                   | Relative effort | Status     |
 | ------ | ----------------------- | ---------- | --------------------------------------------- | --------------- | ---------- |
-| LIM-01 | Docs                    | —          | ADR 0052 accepted                             | Low             | ⬜ Pending |
+| LIM-01 | Docs                    | —          | ADR 0052 accepted                             | Low             | ✅ Done    |
 | LIM-02 | Core / dialects         | LIM-01     | Non-finite domains and SQLite declared length | Medium          | ⬜ Pending |
 | LIM-03 | TypeScript / generators | LIM-02     | Contract version 3 and its consumers          | Medium          | ⬜ Pending |
 | LIM-04 | TypeScript              | LIM-03     | Limits and non-finite numbers in the mapper   | Medium          | ⬜ Pending |
@@ -41,18 +41,21 @@ flowchart TD
     L5 --> L6[LIM-06 Demo, docs, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
+    class L1 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
 
 ### LIM-01 — ADR 0052 accepted
 
-- [ ] Check ADR 0052 against the code (the semantic domains of PostgreSQL and SQLite, `typeDomain` and `acceptedValues` in the SQLite data flow, `value-domain.ts`, `value-mapping.ts`, `brand-mapping.ts`, the contract and every consumer it lists) and refresh every path it cites.
-- [ ] Re-run probes P2 and P3 against the pinned Zod and Effect versions and the bundled SQLite. If either library moved to a new minor or major, record the new version and its results.
-- [ ] Check the PostgreSQL non-finite table against the oldest PostgreSQL version the dialect supports (bare `numeric` `Infinity` needs 14), and that the drivers the demo uses send a JavaScript number as `String(v)`. Record both as probe P4.
-- [ ] If a result changes a decision, return rescope.
-- [ ] Confirm ADR number 0052 is free on `origin/main` and every `roadmap/*` branch; renumber here if not.
-- [ ] Mark ADR 0052 **Accepted** with the date.
+- [x] Check ADR 0052 against the code (the semantic domains of PostgreSQL and SQLite, `typeDomain` and `acceptedValues` in the SQLite data flow, `value-domain.ts`, `value-mapping.ts`, `brand-mapping.ts`, the contract and every consumer it lists) and refresh every path it cites.
+- [x] Re-run probes P2 and P3 against the pinned Zod and Effect versions and the bundled SQLite. If either library moved to a new minor or major, record the new version and its results.
+- [x] Check the PostgreSQL non-finite table against the oldest PostgreSQL version the dialect supports (bare `numeric` `Infinity` needs 14), and that the drivers the demo uses send a JavaScript number as `String(v)`. Record both as probe P4.
+- [x] If a result changes a decision, return rescope.
+- [x] Confirm ADR number 0052 is free on `origin/main` and every `roadmap/*` branch; renumber here if not.
+- [x] Mark ADR 0052 **Accepted** with the date.
+
+Decision 6 corrected on acceptance: the option is documented in docs/codegen.md and the mapper README, not the CLI configuration schema, which keeps mapper options opaque.
 
 **Acceptance:** ADR 0052 is Accepted, cites existing paths, records P2–P4, and links to this roadmap.
 
@@ -93,7 +96,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [ ] `insert` and `update` members wrapped in `limited` atoms from the domains each value was mapped from, never `select` ([Decision 2](../adr/0052-type-limits.md#decision-2--limits-apply-to-inserts-and-updates-only)).
 - [ ] The representation table of [Decision 3](../adr/0052-type-limits.md#decision-3--which-limits-each-representation-gets): safe-integer bounds only on `number`, bigint bounds, integer strings, decimals as `number` and as `string`, `maxLength` on unlabelled text only; none for overrides, literals, labelled text, nested values. Members keep limits only when every domain mapping to them gives the same limits.
 - [ ] Brands: the brand policy wraps the brand inside the `limited` atom, so named brands stay shared.
-- [ ] The `limits: boolean` option (default `true`) in the profile decoder and the configuration JSON schema; `nonFinite` is mapped either way ([Decision 6](../adr/0052-type-limits.md#decision-6--the-limits-mapper-option)).
+- [ ] The `limits: boolean` option (default `true`) in the profile decoder, documented in `docs/codegen.md` and `libs/typescript/README.md` (the CLI configuration schema keeps mapper options opaque); `nonFinite` is mapped either way ([Decision 6](../adr/0052-type-limits.md#decision-6--the-limits-mapper-option)).
 
 **Acceptance:** `pnpm verify` passes. Mapper tests over PostgreSQL and SQLite semantic fixtures cover: `smallint`, `integer` and `bigint` as `number` and as `bigint`; `bigint` as `string`; `numeric(12, 2)` as `number` and as `string`; `numeric(2, 5)`; bare `numeric`; `real` and `double precision`; `varchar(n)`, `character(n)`, `text` and `uuid`; an enum; SQLite non-STRICT `INTEGER`, `REAL` and `VARCHAR(10)`; a column override; conservative mode merging `INTEGER` and `REAL`; a branded key and a foreign key to it; `limits: false`. Select values carry no `limited` atom in any case.
 
@@ -120,7 +123,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 - [ ] Demo: regenerate the SQLite and PostgreSQL codegen examples and commit them. Extend the Zod and Effect examples with refused inserts: a too-long `email` and a `total` with three fractional digits on PostgreSQL, a too-long `VARCHAR` value and `NaN` on SQLite. `codegen --check` stays current.
 - [ ] Documentation: `docs/codegen.md` (the `limits` option, what is checked for which representation, select unchanged apart from non-finite numbers, SQLite declared lengths, the `String(v)` driver assumption), and the `README.md` of `@uncutsql/typescript`, `@uncutsql/generator-zod`, `@uncutsql/generator-effect` and `@uncutsql/sqlite`.
-- [ ] Changesets for `@uncutsql/core`, `@uncutsql/postgresql`, `@uncutsql/sqlite`, `@uncutsql/typescript`, `@uncutsql/generator-zod`, `@uncutsql/generator-effect`, `@uncutsql/generator-kysely` (contract version 3) and `@uncutsql/cli` if its configuration schema changed.
+- [ ] Changesets for `@uncutsql/core`, `@uncutsql/postgresql`, `@uncutsql/sqlite`, `@uncutsql/typescript`, `@uncutsql/generator-zod`, `@uncutsql/generator-effect`, `@uncutsql/generator-kysely` (contract version 3).
 
 **Acceptance:** `pnpm verify` passes and the demo tests run every refused insert. The package READMEs state every limitation of ADR 0052 that users can hit (writes only, the `String(v)` assumption for decimals as numbers, plain decimal notation for decimal strings, labelled text and overrides unchecked, `Schema.Finite` in Effect).
 
