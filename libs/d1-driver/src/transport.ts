@@ -110,28 +110,26 @@ export const openMiniflare = (
         }),
       try: load,
     });
-    return yield* Effect.tryPromise({
-      catch: (cause) =>
-        new D1ExecutionError({ message: `Miniflare could not start: ${describeCause(cause)}` }),
-      try: async () => {
-        const miniflare = new Miniflare({
+    const notStarted = (cause: unknown) =>
+      new D1ExecutionError({ message: `Miniflare could not start: ${describeCause(cause)}` });
+    const miniflare = yield* Effect.try({
+      catch: notStarted,
+      try: () =>
+        new Miniflare({
           ...options,
           d1Databases: { DB: database.databaseId },
           d1Persist: database.persist,
           modules: true,
           script: "export default {};",
-        });
-        try {
-          return {
-            binding: await miniflare.getD1Database("DB"),
-            dispose: () => miniflare.dispose(),
-          };
-        } catch (cause) {
-          await miniflare.dispose().catch(() => undefined);
-          throw cause;
-        }
-      },
+        }),
     });
+    const binding: unknown = yield* Effect.tryPromise({
+      catch: notStarted,
+      try: () => miniflare.getD1Database("DB"),
+    }).pipe(
+      Effect.tapError(() => Effect.promise(() => miniflare.dispose().catch(() => undefined))),
+    );
+    return { binding, dispose: () => miniflare.dispose() };
   });
 
 /** The transport of a `d1-local://` target: Miniflare's D1 in the target's directory. */

@@ -81,22 +81,20 @@ export const parseTarget = (
 export const openClient = (
   target: PostgresTarget,
 ): Effect.Effect<pg.Client, PostgresExecutionError> =>
-  Effect.tryPromise({
-    catch: (cause) =>
+  Effect.gen(function* () {
+    const notConnected = (cause: unknown) =>
       failure(
         `Cannot connect to ${target.redacted}: ${describeCause(cause)}`,
         connectionStrings.get(target),
-      ),
-    try: async () => {
-      const client = new pg.Client({ connectionString: connectionStrings.get(target) });
-      try {
-        await client.connect();
-      } catch (cause) {
-        await client.end().catch(() => undefined);
-        throw cause;
-      }
-      return client;
-    },
+      );
+    const client = yield* Effect.try({
+      catch: notConnected,
+      try: () => new pg.Client({ connectionString: connectionStrings.get(target) }),
+    });
+    yield* Effect.tryPromise({ catch: notConnected, try: () => client.connect() }).pipe(
+      Effect.tapError(() => Effect.promise(() => client.end().catch(() => undefined))),
+    );
+    return client;
   });
 
 /** The part of a client that session setup uses. */

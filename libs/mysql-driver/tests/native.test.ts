@@ -258,7 +258,7 @@ native("a replayed DROP and RENAME script is the live structure (S6-2)", async (
   await withSchema(script, async (session) => {
     const live = await Effect.runPromise(inspectDatabase(session, []));
     const diff = await Effect.runPromise(
-      diffDatabases(canonicalDatabaseSchema(model, live.defaults), live.schema),
+      diffDatabases(Effect.runSync(canonicalDatabaseSchema(model, live.defaults)), live.schema),
     );
     assert.deepEqual(diff.changes, []);
   });
@@ -272,7 +272,10 @@ for (const fixture of schemas) {
       const model = modelOf(fixture.text);
       await withSchema(fixture.text, async (session) => {
         const live = await Effect.runPromise(inspectDatabase(session, databasesOf(model)));
-        assert.deepEqual(live.schema, canonicalDatabaseSchema(model, live.defaults));
+        assert.deepEqual(
+          live.schema,
+          Effect.runSync(canonicalDatabaseSchema(model, live.defaults)),
+        );
       });
     },
   );
@@ -289,7 +292,7 @@ native(
     );
     await withSchema(sql, async (session) => {
       const live = await Effect.runPromise(inspectDatabase(session));
-      assert.deepEqual(live.schema, canonicalDatabaseSchema(model, live.defaults));
+      assert.deepEqual(live.schema, Effect.runSync(canonicalDatabaseSchema(model, live.defaults)));
       assert.ok(live.schema.tables[0]!.indexes!.every((index) => index.options === undefined));
     });
   },
@@ -304,7 +307,7 @@ native("live column types cover the closed list, enum quoting included", async (
   const model = modelOf(sql);
   await withSchema(sql, async (session) => {
     const live = await Effect.runPromise(inspectDatabase(session));
-    assert.deepEqual(live.schema, canonicalDatabaseSchema(model, live.defaults));
+    assert.deepEqual(live.schema, Effect.runSync(canonicalDatabaseSchema(model, live.defaults)));
   });
 });
 
@@ -367,7 +370,7 @@ native("introspection ignores unrelated databases and the history tables", async
       const live = await Effect.runPromise(inspectDatabase(session));
       assert.deepEqual(
         live.schema,
-        canonicalDatabaseSchema(modelOf("CREATE TABLE t (a INT)"), live.defaults),
+        Effect.runSync(canonicalDatabaseSchema(modelOf("CREATE TABLE t (a INT)"), live.defaults)),
       );
       assert.deepEqual(await Effect.runPromise(catalogFingerprint(session)), {});
       // Named, the database is introspected.
@@ -631,7 +634,10 @@ native(
       assert.deepEqual(JSON.parse(String(tip["catalog_json"])), live.fingerprint);
       assert.equal(tip["server_version"], serverVersion);
       assert.ok(tip["applied_at"] instanceof Date);
-      assert.deepEqual(live.live.schema, canonicalDatabaseSchema(models[3]!, live.live.defaults));
+      assert.deepEqual(
+        live.live.schema,
+        Effect.runSync(canonicalDatabaseSchema(models[3]!, live.live.defaults)),
+      );
       assert.deepEqual(await rowsOf(client, "SELECT * FROM __uncutsql_progress"), []);
     });
   },
@@ -899,7 +905,10 @@ for (const statement of [1, 2]) {
           });
           assert.equal(await progressRow(client), undefined);
           const live = await read(client);
-          assert.deepEqual(live.live.schema, canonicalDatabaseSchema(desired, live.live.defaults));
+          assert.deepEqual(
+            live.live.schema,
+            Effect.runSync(canonicalDatabaseSchema(desired, live.live.defaults)),
+          );
         });
       },
     );
@@ -1011,7 +1020,10 @@ native(
       assert.equal(await progressRow(client), undefined);
       assert.deepEqual(await checkpointOf(target), { id: 1, sha256: one.sha256 });
       const live = await read(client);
-      assert.deepEqual(live.live.schema, canonicalDatabaseSchema(oneModel, live.live.defaults));
+      assert.deepEqual(
+        live.live.schema,
+        Effect.runSync(canonicalDatabaseSchema(oneModel, live.live.defaults)),
+      );
     });
   },
 );
@@ -1085,7 +1097,10 @@ native(
       assert.equal(await progressRow(client), undefined);
       assert.deepEqual(await checkpointOf(target), { id: 1, sha256: first.sha256 });
       const live = await read(client);
-      assert.deepEqual(live.live.schema, canonicalDatabaseSchema(firstModel, live.live.defaults));
+      assert.deepEqual(
+        live.live.schema,
+        Effect.runSync(canonicalDatabaseSchema(firstModel, live.live.defaults)),
+      );
 
       // Once the column is empty, the guarded drops succeed; a write between guard and drop that
       // would put data back is refused.
@@ -1201,7 +1216,10 @@ native("rollback undoes the latest migration, down to the empty database", async
       rolledBackId: 2,
     });
     const middle = await read(client, ["app"]);
-    assert.deepEqual(middle.live.schema, canonicalDatabaseSchema(models[1]!, middle.live.defaults));
+    assert.deepEqual(
+      middle.live.schema,
+      Effect.runSync(canonicalDatabaseSchema(models[1]!, middle.live.defaults)),
+    );
     assert.deepEqual(await rollback(await checkpointOf(target), files[0]!), {
       appliedIds: [],
       lastAppliedId: 0,
@@ -1263,7 +1281,7 @@ native(
         const { live } = await read(client);
         assert.deepEqual(
           live.schema,
-          canonicalDatabaseSchema(models[step]!, live.defaults),
+          Effect.runSync(canonicalDatabaseSchema(models[step]!, live.defaults)),
           `${step}`,
         );
       }

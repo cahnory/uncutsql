@@ -4,7 +4,7 @@ import { Effect } from "effect";
 
 import { skipPostgresTrivia } from "@uncutsql/postgresql/tokens";
 
-import { describeCause, PostgresExecutionError } from "./error.ts";
+import { PostgresExecutionError } from "./error.ts";
 import type { ObjectName, StepTarget } from "./progress.ts";
 
 type Token =
@@ -39,7 +39,9 @@ export interface ScriptStatement {
   readonly sql: string;
 }
 
-class ScriptError extends Error {}
+/** A script that fails the protocol: "Invalid migration script: <reason>". */
+const invalid = (reason: string) =>
+  new PostgresExecutionError({ message: `Invalid migration script: ${reason}` });
 
 const word = /[A-Za-z_\u0080-￿][A-Za-z0-9_$\u0080-￿]*/y;
 const number = /[0-9][A-Za-z0-9_.]*/y;
@@ -50,8 +52,16 @@ const match = (pattern: RegExp, source: string, offset: number): string | undefi
   return pattern.exec(source)?.[0];
 };
 
-/** The offset after the quoted token opened at `start`; a doubled quote is an escaped quote. */
-const quotedEnd = (source: string, start: number, quote: string, backslash: boolean): number => {
+/**
+ * The offset after the quoted token opened at `start`, or undefined when it is unterminated; a
+ * doubled quote is an escaped quote.
+ */
+const quotedEnd = (
+  source: string,
+  start: number,
+  quote: string,
+  backslash: boolean,
+): number | undefined => {
   let offset = start + 1;
   while (offset < source.length) {
     const char = source[offset];
@@ -66,13 +76,18 @@ const quotedEnd = (source: string, start: number, quote: string, backslash: bool
       offset++;
     }
   }
-  throw new ScriptError(
-    `unterminated ${quote === '"' ? "quoted identifier" : "string literal"} at offset ${start}`,
-  );
+  return undefined;
 };
 
+const unterminated = (quote: string, start: number) =>
+  Effect.fail(
+    invalid(
+      `unterminated ${quote === '"' ? "quoted identifier" : "string literal"} at offset ${start}`,
+    ),
+  );
+
 /** Splits a script into statements at the semicolons outside comments, strings and identifiers. */
-const split = (source: string): readonly Statement[] => {
+const split = (source: string): Effect.Effect<readonly Statement[], PostgresExecutionError> => {
   const statements: Statement[] = [];
   let tokens: Token[] = [];
   const flush = () => {
@@ -90,7 +105,7 @@ const split = (source: string): readonly Statement[] => {
     const start = offset;
     const char = source[start]!;
     if (source.startsWith("/*", start)) {
-      throw new ScriptError(`unterminated block comment at offset ${start}`);
+      return Effect.fail(invalid(`unterminated block comment at offset ${start}`));
     }
     if (char === ";") {
       flush();
@@ -100,17 +115,29 @@ const split = (source: string): readonly Statement[] => {
     const name = match(word, source, start);
     if (name !== undefined) {
       if ((name === "E" || name === "e") && source[start + 1] === "'") {
-        offset = quotedEnd(source, start + 1, "'", true);
+        const end = quotedEnd(source, start + 1, "'", true);
+        if (end === undefined) {
+          return unterminated("'", start + 1);
+        }
+        offset = end;
         tokens.push({ end: offset, kind: "string", start });
       } else {
         offset = start + name.length;
         tokens.push({ end: offset, kind: "word", start, value: name.toLowerCase() });
       }
     } else if (char === "'") {
-      offset = quotedEnd(source, start, "'", false);
+      const end = quotedEnd(source, start, "'", false);
+      if (end === undefined) {
+        return unterminated("'", start);
+      }
+      offset = end;
       tokens.push({ end: offset, kind: "string", start });
     } else if (char === '"') {
-      offset = quotedEnd(source, start, '"', false);
+      const end = quotedEnd(source, start, '"', false);
+      if (end === undefined) {
+        return unterminated('"', start);
+      }
+      offset = end;
       tokens.push({
         end: offset,
         kind: "quoted",
@@ -121,7 +148,7 @@ const split = (source: string): readonly Statement[] => {
       const tag = match(dollarTag, source, start)!;
       const close = source.indexOf(tag, start + tag.length);
       if (close < 0) {
-        throw new ScriptError(`unterminated dollar-quoted string at offset ${start}`);
+        return Effect.fail(invalid(`unterminated dollar-quoted string at offset ${start}`));
       }
       offset = close + tag.length;
       tokens.push({ end: offset, kind: "string", start });
@@ -132,7 +159,7 @@ const split = (source: string): readonly Statement[] => {
     }
   }
   flush();
-  return statements;
+  return Effect.succeed(statements);
 };
 
 const guardTable = "__uncutsql_drop_guard";
@@ -338,14 +365,17 @@ const allowedStep = (tokens: readonly Token[]): boolean => {
  * A step as it runs inside a transaction (ADR 0032 Decision 2): without its `CONCURRENTLY` key
  * word, at the position {@link allowedStep} checks. `COMMENT ON INDEX` is unchanged.
  */
-export const transactionalStep = ({ sql }: ScriptStatement): string => {
-  const { tokens } = split(sql)[0]!;
-  if (wordAt(tokens, 0) === "comment") {
-    return sql;
-  }
-  const concurrently = tokens[wordAt(tokens, 1) === "unique" ? 3 : 2]!;
-  return sql.slice(0, concurrently.start) + sql.slice(concurrently.end);
-};
+export const transactionalStep = ({
+  sql,
+}: ScriptStatement): Effect.Effect<string, PostgresExecutionError> =>
+  Effect.map(split(sql), ([statement]) => {
+    const { tokens } = statement!;
+    if (wordAt(tokens, 0) === "comment") {
+      return sql;
+    }
+    const concurrently = tokens[wordAt(tokens, 1) === "unique" ? 3 : 2]!;
+    return sql.slice(0, concurrently.start) + sql.slice(concurrently.end);
+  });
 
 /** The name at `index`, qualified or in `public` (the steps' `search_path`), and the next index. */
 const qualifiedAt = (tokens: readonly Token[], index: number): [ObjectName, number] => {
@@ -425,44 +455,41 @@ const hasVersion = (tokens: readonly Token[], index: number): boolean => {
 export const pinnedExtensions = (
   scripts: readonly Script[],
 ): Effect.Effect<ReadonlySet<string>, PostgresExecutionError> =>
-  Effect.try({
-    catch: scriptError,
-    try: () => {
-      const pinned = new Set<string>();
-      for (const { sql } of scripts.flatMap(({ body }) => body)) {
-        const { tokens } = split(sql)[0]!;
-        const verb = wordAt(tokens, 0);
-        if (wordAt(tokens, 1) !== "extension") {
-          continue;
+  Effect.gen(function* () {
+    const pinned = new Set<string>();
+    for (const { sql } of scripts.flatMap(({ body }) => body)) {
+      const { tokens } = (yield* split(sql))[0]!;
+      const verb = wordAt(tokens, 0);
+      if (wordAt(tokens, 1) !== "extension") {
+        continue;
+      }
+      const index = wordAt(tokens, 2) !== "if" ? 2 : verb === "create" ? 5 : 4;
+      const name = nameAt(tokens, index);
+      if (name === undefined) {
+        continue;
+      }
+      if (verb === "create") {
+        if (hasVersion(tokens, index + 1)) {
+          pinned.add(name);
+        } else {
+          pinned.delete(name);
         }
-        const index = wordAt(tokens, 2) !== "if" ? 2 : verb === "create" ? 5 : 4;
-        const name = nameAt(tokens, index);
-        if (name === undefined) {
-          continue;
+      } else if (verb === "alter") {
+        if (wordAt(tokens, index + 1) === "update" && wordAt(tokens, index + 2) === "to") {
+          pinned.add(name);
         }
-        if (verb === "create") {
-          if (hasVersion(tokens, index + 1)) {
-            pinned.add(name);
-          } else {
-            pinned.delete(name);
-          }
-        } else if (verb === "alter") {
-          if (wordAt(tokens, index + 1) === "update" && wordAt(tokens, index + 2) === "to") {
-            pinned.add(name);
-          }
-        } else if (verb === "drop") {
-          // A comma-separated list of names.
-          for (let offset = index; nameAt(tokens, offset) !== undefined; offset += 2) {
-            pinned.delete(nameAt(tokens, offset)!);
-            const next = tokens[offset + 1];
-            if (next?.kind !== "symbol" || next.value !== ",") {
-              break;
-            }
+      } else if (verb === "drop") {
+        // A comma-separated list of names.
+        for (let offset = index; nameAt(tokens, offset) !== undefined; offset += 2) {
+          pinned.delete(nameAt(tokens, offset)!);
+          const next = tokens[offset + 1];
+          if (next?.kind !== "symbol" || next.value !== ",") {
+            break;
           }
         }
       }
-      return pinned;
-    },
+    }
+    return pinned;
   });
 
 /** One line of at most 80 characters of a statement, for error messages. */
@@ -472,48 +499,61 @@ export const excerpt = (sql: string): string => {
 };
 
 /** Refuses the history table and the reserved names, except the table of a drop guard at `guard`. */
-const checkNames = (statement: Statement, guard?: number): void => {
-  const { tokens } = statement;
-  tokens.forEach((token, index) => {
+const checkNames = (
+  statement: Statement,
+  guard?: number,
+): Effect.Effect<void, PostgresExecutionError> => {
+  for (const [index, token] of statement.tokens.entries()) {
     if (token.kind !== "word" && token.kind !== "quoted") {
-      return;
+      continue;
     }
     const name = token.value.toLowerCase();
     if (name === historyTable) {
-      throw new ScriptError(
-        `statement ${statement.number} cannot access the applied-history table ${historyTable}: ${excerpt(statement.sql)}`,
+      return Effect.fail(
+        invalid(
+          `statement ${statement.number} cannot access the applied-history table ${historyTable}: ${excerpt(statement.sql)}`,
+        ),
       );
     }
     if (name.startsWith(reservedPrefix) && !name.startsWith(temporaryPrefix) && index !== guard) {
-      throw new ScriptError(
-        `statement ${statement.number} uses the reserved identifier ${JSON.stringify(token.value)}: ${excerpt(statement.sql)}`,
+      return Effect.fail(
+        invalid(
+          `statement ${statement.number} uses the reserved identifier ${JSON.stringify(token.value)}: ${excerpt(statement.sql)}`,
+        ),
       );
     }
-  });
+  }
+  return Effect.void;
 };
 
-const checkStatement = (statement: Statement): void => {
-  const { tokens } = statement;
-  const guard = guardIndex(tokens);
-  checkNames(statement, guard);
-  if (guard === undefined && !allowed(tokens)) {
-    throw new ScriptError(
-      `statement ${statement.number} is not allowed in a migration: ${excerpt(statement.sql)}`,
-    );
-  }
+const checkStatement = (statement: Statement): Effect.Effect<void, PostgresExecutionError> => {
+  const guard = guardIndex(statement.tokens);
+  return Effect.andThen(
+    checkNames(statement, guard),
+    guard === undefined && !allowed(statement.tokens)
+      ? Effect.fail(
+          invalid(
+            `statement ${statement.number} is not allowed in a migration: ${excerpt(statement.sql)}`,
+          ),
+        )
+      : Effect.void,
+  );
 };
 
 const isExactly = (statement: Statement | undefined, keyword: string) =>
   statement?.tokens.length === 1 && wordAt(statement.tokens, 0) === keyword;
 
-const checkStep = (statement: Statement): void => {
-  checkNames(statement);
-  if (!allowedStep(statement.tokens)) {
-    throw new ScriptError(
-      `statement ${statement.number} is not allowed after COMMIT: ${excerpt(statement.sql)}`,
-    );
-  }
-};
+const checkStep = (statement: Statement): Effect.Effect<void, PostgresExecutionError> =>
+  Effect.andThen(
+    checkNames(statement),
+    allowedStep(statement.tokens)
+      ? Effect.void
+      : Effect.fail(
+          invalid(
+            `statement ${statement.number} is not allowed after COMMIT: ${excerpt(statement.sql)}`,
+          ),
+        ),
+  );
 
 /** A statement after `COMMIT`, with the index it names. */
 export interface ScriptStep extends ScriptStatement {
@@ -532,31 +572,38 @@ export interface Script {
 
 const numbered = ({ number, sql }: Statement): ScriptStatement => ({ number, sql });
 
-const checked = (source: string): Script => {
-  const statements = split(source);
-  if (!isExactly(statements[0], "begin")) {
-    throw new ScriptError("the script must start with exactly BEGIN");
-  }
-  const commit = statements.findIndex((statement) => isExactly(statement, "commit"));
-  if (commit < 0) {
-    throw new ScriptError("the script must end with exactly COMMIT");
-  }
-  const body = statements.slice(1, commit);
-  body.forEach(checkStatement);
-  const steps = statements.slice(commit + 1);
-  steps.forEach(checkStep);
-  return {
-    body: body.map(numbered),
-    commit: commit + 1,
-    steps: steps.map((step) => ({
-      ...numbered(step),
-      target: stepTarget(step),
-    })),
-  };
-};
-
-const scriptError = (cause: unknown) =>
-  new PostgresExecutionError({ message: `Invalid migration script: ${describeCause(cause)}` });
+/**
+ * Checks a migration script before anything executes (Decision 3, steps 1 to 4, and ADR 0030
+ * Decision 4). The envelope, `BEGIN` and the first `COMMIT`, is recognized and never executed
+ * because the driver owns the transaction.
+ */
+export const parseScript = (source: string): Effect.Effect<Script, PostgresExecutionError> =>
+  Effect.gen(function* () {
+    const statements = yield* split(source);
+    if (!isExactly(statements[0], "begin")) {
+      return yield* invalid("the script must start with exactly BEGIN");
+    }
+    const commit = statements.findIndex((statement) => isExactly(statement, "commit"));
+    if (commit < 0) {
+      return yield* invalid("the script must end with exactly COMMIT");
+    }
+    const body = statements.slice(1, commit);
+    for (const statement of body) {
+      yield* checkStatement(statement);
+    }
+    const steps = statements.slice(commit + 1);
+    for (const step of steps) {
+      yield* checkStep(step);
+    }
+    return {
+      body: body.map(numbered),
+      commit: commit + 1,
+      steps: steps.map((step) => ({
+        ...numbered(step),
+        target: stepTarget(step),
+      })),
+    } satisfies Script;
+  });
 
 /**
  * Splits a script into its statements with a scanner built on `skipPostgresTrivia` (nested block
@@ -566,18 +613,7 @@ const scriptError = (cause: unknown) =>
 export const splitScript = (
   source: string,
 ): Effect.Effect<readonly ScriptStatement[], PostgresExecutionError> =>
-  Effect.try({
-    catch: scriptError,
-    try: () => split(source).map(({ number, sql }) => ({ number, sql })),
-  });
-
-/**
- * Checks a migration script before anything executes (Decision 3, steps 1 to 4, and ADR 0030
- * Decision 4). The envelope, `BEGIN` and the first `COMMIT`, is recognized and never executed
- * because the driver owns the transaction.
- */
-export const parseScript = (source: string): Effect.Effect<Script, PostgresExecutionError> =>
-  Effect.try({ catch: scriptError, try: () => checked(source) });
+  Effect.map(split(source), (statements) => statements.map(numbered));
 
 /** The body of a script checked by {@link parseScript}. */
 export const scriptBody = (

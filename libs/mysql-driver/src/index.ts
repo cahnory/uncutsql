@@ -250,11 +250,16 @@ const runMigrations = <V extends Error, RV>(
 
     const verifyDesired = (live: LiveSchema) =>
       Effect.gen(function* () {
-        const expected = yield* Effect.try({
-          catch: (cause) =>
-            new MysqlExecutionError({ message: `Invalid desired model: ${describeCause(cause)}` }),
-          try: () => driver.profile.dialect.canonicalDatabaseSchema(desired, live.defaults),
-        });
+        const expected = yield* driver.profile.dialect
+          .canonicalDatabaseSchema(desired, live.defaults)
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new MysqlExecutionError({
+                  message: `Invalid desired model: ${describeCause(cause)}`,
+                }),
+            ),
+          );
         yield* verifySchema(live.schema, expected, "desired");
       });
 

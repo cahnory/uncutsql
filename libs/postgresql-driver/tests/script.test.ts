@@ -403,7 +403,7 @@ test("the statements after the first COMMIT are the steps", () => {
 
 test("a step in a transaction loses its CONCURRENTLY key word only", () => {
   const inTransaction = (step: string) =>
-    transactionalStep(parsed(`BEGIN; COMMIT; ${step};`).steps[0]!);
+    Effect.runSync(transactionalStep(parsed(`BEGIN; COMMIT; ${step};`).steps[0]!));
   assert.equal(
     inTransaction("CREATE INDEX CONCURRENTLY concurrently ON t (a)"),
     "CREATE INDEX  concurrently ON t (a)",

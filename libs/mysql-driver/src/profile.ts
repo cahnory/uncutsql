@@ -3,9 +3,7 @@
 // 8.4's values.
 import type { Effect } from "effect";
 
-import type { DatabaseSchema } from "@uncutsql/core";
 import { canonicalDatabaseSchema } from "@uncutsql/mysql";
-import type { CharsetDefaults } from "@uncutsql/mysql";
 import { mysqlTrivia } from "@uncutsql/mysql/tokens";
 import type { MysqlTrivia } from "@uncutsql/mysql/tokens";
 
@@ -23,10 +21,7 @@ export interface MysqlDriverDialect {
    * The canonical form of a desired model under the live defaults, compared with the live model
    * (the lowering's `canonicalDatabaseSchema`).
    */
-  readonly canonicalDatabaseSchema: (
-    model: DatabaseSchema,
-    defaults: CharsetDefaults,
-  ) => DatabaseSchema;
+  readonly canonicalDatabaseSchema: typeof canonicalDatabaseSchema;
   /** The dialect record's name: the executor's `dialect` and the history rows' `dialect`. */
   readonly name: string;
 }

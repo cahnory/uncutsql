@@ -121,24 +121,22 @@ const validHistoryRows = (rows: readonly Row[], down: boolean) =>
   );
 
 const decodeSnapshot = (row: Row) =>
-  Effect.try({
-    catch: (cause) =>
-      new D1ExecutionError({
-        message: `Decode applied schema snapshot: ${describeCause(cause)}`,
-      }),
-    try: (): unknown => {
-      if (typeof row.database_json !== "string") {
-        throw new Error("Expected snapshot JSON");
-      }
-      return JSON.parse(row.database_json);
-    },
-  }).pipe(
-    Effect.flatMap((value) =>
-      decodeDatabaseSchema(value).pipe(
-        Effect.mapError((error) => new D1ExecutionError({ message: error.message })),
-      ),
-    ),
-  );
+  Effect.gen(function* () {
+    const json = row.database_json;
+    if (typeof json !== "string") {
+      return yield* fail("Decode applied schema snapshot: Expected snapshot JSON");
+    }
+    const value: unknown = yield* Effect.try({
+      catch: (cause) =>
+        new D1ExecutionError({
+          message: `Decode applied schema snapshot: ${describeCause(cause)}`,
+        }),
+      try: () => JSON.parse(json),
+    });
+    return yield* decodeDatabaseSchema(value).pipe(
+      Effect.mapError((error) => new D1ExecutionError({ message: error.message })),
+    );
+  });
 
 /**
  * Step 1, the read request. A first read of `sqlite_schema` tells whether the history exists; when
@@ -331,21 +329,23 @@ const replayPrefix = (prefix: readonly MigrationSource[]) =>
             migration.sql,
             current.map((object) => String(object.sql)),
           );
-          const objects = yield* Effect.try({
-            catch: (cause) =>
-              new D1ExecutionError({
-                message: `Replay migration ${migration.id}: ${describeCause(cause)}`,
-              }),
-            try: () => {
-              for (const statement of statements) {
-                scratch.exec(statement);
-              }
-              if (scratch.prepare("PRAGMA foreign_key_check").get()) {
-                throw new Error("foreign-key violation");
-              }
-              return scratch.prepare(schemaQuery).all() as Row[];
-            },
+          const replayed = <A>(operation: () => A) =>
+            Effect.try({
+              catch: (cause) =>
+                new D1ExecutionError({
+                  message: `Replay migration ${migration.id}: ${describeCause(cause)}`,
+                }),
+              try: operation,
+            });
+          yield* replayed(() => {
+            for (const statement of statements) {
+              scratch.exec(statement);
+            }
           });
+          if (yield* replayed(() => scratch.prepare("PRAGMA foreign_key_check").get())) {
+            return yield* fail(`Replay migration ${migration.id}: foreign-key violation`);
+          }
+          const objects = yield* replayed(() => scratch.prepare(schemaQuery).all() as Row[]);
           snapshots.push({ migration, schema: yield* decodeObjects(objects) });
         }
         return snapshots;

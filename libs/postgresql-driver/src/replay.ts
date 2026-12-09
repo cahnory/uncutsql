@@ -428,7 +428,7 @@ export const replayScripts = <M extends { readonly id: number }, E = never, R = 
         const snapshot = yield* Effect.gen(function* () {
           scope = yield* executeUp(session, id, script, scope, statementFailure);
           for (const step of script.steps) {
-            const sql = transactionalStep(step);
+            const sql = yield* transactionalStep(step);
             yield* Effect.tryPromise({
               catch: (cause) => statementFailure(id, step, cause),
               try: () => session.query(sql),

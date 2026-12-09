@@ -28,13 +28,19 @@ import {
   rollbackMigration,
 } from "../../src/index.ts";
 import {
-  checkEngine,
-  connector,
+  checkEngine as checkEngineEffect,
+  connector as connectorEffect,
   libsqlInternalObjects,
   pinnedSourceId,
   remoteTargetMessage,
 } from "../../src/profile.ts";
-import { runScriptBody } from "../../src/script.ts";
+import { runScriptBody as runScriptBodyEffect } from "../../src/script.ts";
+
+const checkEngine = (connection: SqliteConnection) => Effect.runSync(checkEngineEffect(connection));
+const connector = (target: string, access: "read" | "write") =>
+  Effect.runSync(connectorEffect(target, access));
+const runScriptBody = (connection: SqliteConnection, sql: string, historyName: string) =>
+  Effect.runSync(runScriptBodyEffect(connection, sql, historyName));
 
 const engine = nativeEngine();
 

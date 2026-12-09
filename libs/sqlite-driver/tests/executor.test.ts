@@ -530,7 +530,7 @@ test("SQLite compaction validates the full prefix before replaying SQL", () => {
     { ...source(2, "BEGIN; CREATE TABLE t(id INTEGER); COMMIT;"), sha256: "0".repeat(64) },
   ];
 
-  assert.throws(() => compactSqlite(prefix, "__uncutsql_migrations"), {
+  assert.throws(() => Effect.runSync(compactSqlite(prefix, "__uncutsql_migrations")), {
     message: "Invalid migration IDs, SQL or checksums",
   });
 });
@@ -556,7 +556,7 @@ const seededHistory = () => {
 
 test("a fresh database from the SQLite baseline equals one from the full history", async () => {
   const { desired, seeded } = seededHistory();
-  const up = compactSqlite(seeded, "__uncutsql_migrations");
+  const up = Effect.runSync(compactSqlite(seeded, "__uncutsql_migrations"));
   assert.doesNotMatch(up, /uncutsql-down unavailable/);
   const baseline = migrationSource({
     baselineCheckpoint: seeded[2]!.sha256,
@@ -613,7 +613,7 @@ test("SQLite baseline preserves seeded values, row IDs, triggers and the autoinc
       COMMIT;`,
     ),
   ];
-  const sql = compactSqlite(prefix, "__uncutsql_migrations");
+  const sql = Effect.runSync(compactSqlite(prefix, "__uncutsql_migrations"));
   const db = new DatabaseSync(":memory:");
   try {
     db.exec(sql);

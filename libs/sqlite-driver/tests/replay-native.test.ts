@@ -18,6 +18,7 @@ import { dialect } from "@uncutsql/sqlite";
 import { schemas } from "@uncutsql/sqlite/conformance";
 
 import { executor, nodeSqliteProfile } from "../src/index.ts";
+import type { NodeSqliteConnection } from "../src/index.ts";
 
 const empty: DatabaseSchema = { tables: [] };
 
@@ -115,12 +116,9 @@ const check = (scripts: readonly string[], target: DatabaseSchema) =>
     yield* assertSame(target, statically, "static against the target model");
   });
 
-const applyTypeChange = (
-  connection: ReturnType<typeof nodeSqliteProfile.connector>,
-  script: string,
-) => {
+const applyTypeChange = (connection: NodeSqliteConnection, script: string) => {
   connection.exec("PRAGMA foreign_keys=OFF; BEGIN;");
-  nodeSqliteProfile.runScriptBody(connection, script, "uncutsql_history");
+  Effect.runSync(nodeSqliteProfile.runScriptBody(connection, script, "uncutsql_history"));
   connection.exec("COMMIT;");
 };
 
@@ -136,7 +134,7 @@ test("SQLite failure guards run first and fallbacks still check convertible valu
     Effect.runSync(assertSame(after, Effect.runSync(replay([source, script])), "static replay"));
   }
   assert.doesNotMatch(fallback, /type_change_failure/);
-  const connection = nodeSqliteProfile.connector(":memory:", "write");
+  const connection = Effect.runSync(nodeSqliteProfile.connector(":memory:", "write"));
   try {
     connection.exec(`${source} INSERT INTO t VALUES ('0012'), ('abc');`);
     const before = connection.all("SELECT rowid, v FROM t ORDER BY rowid");
@@ -206,7 +204,7 @@ const lossCases = [
 
 for (const { exact, from, lossy, moreExact = [], to } of lossCases) {
   test(`SQLite ${from} to ${to} checks exact loss`, (test) => {
-    const connection = nodeSqliteProfile.connector(":memory:", "write");
+    const connection = Effect.runSync(nodeSqliteProfile.connector(":memory:", "write"));
     test.after(() => connection.close());
     const source = `CREATE TABLE t (id INTEGER PRIMARY KEY, v ${from}) WITHOUT ROWID, STRICT;`;
     const target = `CREATE TABLE t (id INTEGER PRIMARY KEY, v ${to}) WITHOUT ROWID, STRICT;`;
@@ -318,7 +316,7 @@ for (const { expected, fallback, insert, name, source, target } of [
       assert.match(script, /THEN CAST\(CAST\("v" AS NUMERIC\) AS INTEGER\)/);
     }
     Effect.runSync(assertSame(after, Effect.runSync(replay([source, script])), "static replay"));
-    const connection = nodeSqliteProfile.connector(":memory:", "write");
+    const connection = Effect.runSync(nodeSqliteProfile.connector(":memory:", "write"));
     try {
       connection.exec(`${source} ${insert}`);
       applyTypeChange(connection, script);

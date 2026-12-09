@@ -226,27 +226,26 @@ const mismatch = () =>
 
 const decodeState = (row: Readonly<Record<string, unknown>>) =>
   Effect.gen(function* () {
-    const parsed = yield* Effect.try({
-      catch: (cause) =>
-        new MysqlExecutionError({
-          message: `Decode applied schema snapshot: ${describeCause(cause)}`,
-        }),
-      try: () => {
-        const fingerprint: unknown = JSON.parse(text(row["catalog_json"]));
-        if (
-          typeof fingerprint !== "object" ||
-          fingerprint === null ||
-          Array.isArray(fingerprint) ||
-          Object.values(fingerprint).some((value) => typeof value !== "string")
-        ) {
-          throw new Error("Expected a catalog fingerprint");
-        }
-        return {
-          database: JSON.parse(text(row["database_json"])) as unknown,
-          fingerprint: fingerprint as CatalogFingerprint,
-        };
-      },
-    });
+    const decodeFailure = (reason: string) =>
+      new MysqlExecutionError({ message: `Decode applied schema snapshot: ${reason}` });
+    const parse = (json: string) =>
+      Effect.try({
+        catch: (cause) => decodeFailure(describeCause(cause)),
+        try: (): unknown => JSON.parse(json),
+      });
+    const fingerprint = yield* parse(text(row["catalog_json"]));
+    if (
+      typeof fingerprint !== "object" ||
+      fingerprint === null ||
+      Array.isArray(fingerprint) ||
+      Object.values(fingerprint).some((value) => typeof value !== "string")
+    ) {
+      return yield* decodeFailure("Expected a catalog fingerprint");
+    }
+    const parsed = {
+      database: yield* parse(text(row["database_json"])),
+      fingerprint: fingerprint as CatalogFingerprint,
+    };
     const snapshot = yield* decodeDatabaseSchema(parsed.database).pipe(
       Effect.mapError((error) => new MysqlExecutionError({ message: error.message })),
     );

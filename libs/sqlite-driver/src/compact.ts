@@ -1,6 +1,9 @@
+import { Effect } from "effect";
+
 import { migrationRun } from "@uncutsql/core";
 import type { MigrationSource } from "@uncutsql/core";
 
+import { library, SqliteExecutionError } from "./error.ts";
 import { invalidMigrationMessage } from "./migration-validation.ts";
 import { nodeSqliteProfile, openConnection } from "./profile.ts";
 import type { SqliteConnection, SqliteProfile } from "./profile.ts";
@@ -81,35 +84,42 @@ export const compactWithProfile = <C extends SqliteConnection, Ast>(
   profile: SqliteProfile<C, Ast>,
   migrations: readonly MigrationSource[],
   historyName: string,
-) => {
+): Effect.Effect<string, SqliteExecutionError> => {
   if (!migrationRun("up", migrations, undefined)) {
-    throw new Error(invalidMigrationMessage);
+    return Effect.fail(new SqliteExecutionError({ message: invalidMigrationMessage }));
   }
-  const db = openConnection(profile, ":memory:", "write");
-  let restored: C | undefined;
-  try {
-    restored = openConnection(profile, ":memory:", "write");
-    const replay = (target: C, sql: string) => {
-      target.exec("PRAGMA foreign_keys=OFF; BEGIN;");
-      profile.runScriptBody(target, sql, historyName);
-      if (target.get("PRAGMA foreign_key_check")) {
-        throw new Error("Foreign key violation during compaction");
+  const replay = (target: C, sql: string) =>
+    Effect.gen(function* () {
+      yield* library(() => target.exec("PRAGMA foreign_keys=OFF; BEGIN;"));
+      yield* profile.runScriptBody(target, sql, historyName);
+      if (yield* library(() => target.get("PRAGMA foreign_key_check"))) {
+        return yield* new SqliteExecutionError({
+          message: "Foreign key violation during compaction",
+        });
       }
-      target.exec("COMMIT");
-    };
-    for (const migration of migrations) {
-      replay(db, migration.sql);
-    }
-    const sql = dump(db, profile, historyName);
-    replay(restored, sql);
-    if (dump(restored, profile, historyName) !== sql) {
-      throw new Error("Restored baseline differs from the replayed prefix");
-    }
-    return sql;
-  } finally {
-    restored?.close();
-    db.close();
-  }
+      yield* library(() => target.exec("COMMIT"));
+    });
+  const scratch = <A>(use: (db: C) => Effect.Effect<A, SqliteExecutionError>) =>
+    Effect.acquireUseRelease(openConnection(profile, ":memory:", "write"), use, (db) =>
+      library(() => db.close()),
+    );
+  return scratch((db) =>
+    scratch((restored) =>
+      Effect.gen(function* () {
+        for (const migration of migrations) {
+          yield* replay(db, migration.sql);
+        }
+        const sql = yield* library(() => dump(db, profile, historyName));
+        yield* replay(restored, sql);
+        if ((yield* library(() => dump(restored, profile, historyName))) !== sql) {
+          return yield* new SqliteExecutionError({
+            message: "Restored baseline differs from the replayed prefix",
+          });
+        }
+        return sql;
+      }),
+    ),
+  );
 };
 
 export const compactSqlite = (migrations: readonly MigrationSource[], historyName: string) =>
