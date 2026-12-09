@@ -15,6 +15,7 @@ import type {
   TypeScriptValueType,
 } from "./schema.ts";
 import { mapTypeScriptValues } from "./value-mapping.ts";
+import { nonFiniteList } from "./value-schemas.ts";
 import { renderValueTypes, union } from "./value-types.ts";
 
 const fact = <S extends Schema.Constraint>(value: S) =>
@@ -46,6 +47,7 @@ const domain: Schema.Codec<SemanticValueDomain> = Schema.Union([
     kind: Schema.Literals(["decimal", "integer", "real"]),
     maximum: Schema.optionalKey(Schema.String),
     minimum: Schema.optionalKey(Schema.String),
+    nonFinite: Schema.optionalKey(nonFiniteList),
     precision: Schema.optionalKey(
       Schema.Struct({
         digits: Schema.Number,

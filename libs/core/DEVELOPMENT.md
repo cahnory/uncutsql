@@ -662,6 +662,10 @@ from all of them. Containment also requires the column's `class`, if any, to be 
 column's `fractionalDigits`, if any, to be at least the value's stated ones. A labelled `opaque`
 column domain contains `opaque` values of its label; a class difference never proves disjointness.
 
+A numeric value domain's `nonFinite` must be a subset of the column's (absent: none), so a column
+keeping only `NaN` does not contain a value that may be `Infinity`. Fit reasons name the list, as
+`real(53) including NaN, Infinity and -Infinity`; disjointness ignores it.
+
 Fit guard hook
 ([ADR 0049](../../docs/adr/0049-fit-guards-and-cost-preview.md#decision-2--deriving-guards), E1–E8):
 `Dialect.fitGuard(request)` is pure and synchronous. `checkDataFlows({ fitGuard })` asks it about

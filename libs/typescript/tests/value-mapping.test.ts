@@ -797,6 +797,21 @@ test("the mapper input decoder refuses invalid nested domains with invalid-input
   }
 });
 
+test("the mapper input decoder keeps numeric non-finite lists and refuses invalid ones", () => {
+  const nonFinite = ["NaN", "Infinity", "-Infinity"] as const;
+  for (const list of [[nonFinite[0]], [nonFinite[1], nonFinite[2]], [...nonFinite]]) {
+    const input = schema(column("value", { type: columnType({ kind: "real", nonFinite: list }) }));
+    assert.deepEqual(Effect.runSync(mapper.decodeInput(input)), input);
+  }
+  for (const list of [[], ["Infinity", "NaN"], ["NaN", "NaN"], ["-Infinity", "Infinity"], ["x"]]) {
+    const input = schema(
+      column("value", { type: columnType({ kind: "real", nonFinite: list as never }) }),
+    );
+    const error = Effect.runSync(Effect.flip(mapper.decodeInput(input)));
+    assert.equal(error.code, "invalid-input");
+  }
+});
+
 const array = (element: TypeScriptValueType) => ({ element, kind: "array" }) as const;
 const object = (...entries: [string, TypeScriptValueType][]) =>
   ({ kind: "object", properties: entries.map(([name, value]) => ({ name, value })) }) as const;
