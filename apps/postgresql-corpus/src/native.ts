@@ -1,6 +1,7 @@
 // Native PostgreSQL validity check of corpus entries (`report --native`). Each entry is loaded,
 // statement by statement, into a fresh database created from template0. Role and extension
 // scanning and the status mapping are pure; `validateEntry` needs a running server.
+import { Effect } from "effect";
 import pg from "pg";
 
 import { compareCodePoints } from "@uncutsql/core/utils";
@@ -328,8 +329,10 @@ const extractLoaded = (
       body({ client, target: cluster.url(database) }),
     );
   return open(name, (source) =>
-    extractStage(source, loaded.entry.managedSchemas, (body) =>
-      withFreshDatabase(admin, (replay) => open(replay, body)),
+    Effect.runPromise(
+      extractStage(source, loaded.entry.managedSchemas, (body) =>
+        withFreshDatabase(admin, (replay) => open(replay, body)),
+      ),
     ),
   );
 };

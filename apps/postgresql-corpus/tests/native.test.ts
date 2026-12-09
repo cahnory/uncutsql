@@ -118,7 +118,9 @@ test(
           }));
       const stage = async (change: (sql: string) => string) =>
         extractCheck(
-          await extractStage({ client, target }, undefined, unused, altered(change)),
+          await Effect.runPromise(
+            extractStage({ client, target }, undefined, unused, altered(change)),
+          ),
           "18.7",
         );
       const spaced = await stage((sql) => sql.replace("CREATE TABLE", "CREATE  TABLE"));

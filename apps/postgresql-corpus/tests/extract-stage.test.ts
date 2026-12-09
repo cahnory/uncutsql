@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { Effect } from "effect";
+
 import type { DatabaseSchema, ExtractOmission } from "@uncutsql/core";
 
 import { extractCheck, firstDifference, unaccounted } from "../src/extract-stage.ts";
@@ -152,7 +154,9 @@ test("validates managedSchemas and extract", () => {
   };
   const extract = { detail: "d", server: "18.7", status: "fails" };
   assert.deepEqual(
-    validateManifest({ entries: [{ ...entry, extract, managedSchemas: ["public", "a"] }] })[0],
+    Effect.runSync(
+      validateManifest({ entries: [{ ...entry, extract, managedSchemas: ["public", "a"] }] }),
+    )[0],
     { ...entry, extract, managedSchemas: ["public", "a"] },
   );
   for (const [change, pattern] of [
@@ -163,7 +167,10 @@ test("validates managedSchemas and extract", () => {
     [{ extract: { server: "18.7", status: "valid" } }, /extract must be \{ status: round-trips/],
     [{ extract: { status: "fails" } }, /extract must be/],
   ] as const) {
-    assert.throws(() => validateManifest({ entries: [{ ...entry, ...change }] }), pattern);
+    assert.match(
+      Effect.runSync(Effect.flip(validateManifest({ entries: [{ ...entry, ...change }] }))).message,
+      pattern,
+    );
   }
 });
 
@@ -173,9 +180,9 @@ test("writes extract after native, and removes it when the entry no longer loads
     cpSync(join(import.meta.dirname, "fixtures/corpus"), directory, { recursive: true });
     const native = { server: "18.7", status: "valid" as const };
     const extract = { server: "18.7", status: "round-trips" as const };
-    writeNativeResults(directory, new Map([["dump", { extract, native }]]));
+    Effect.runSync(writeNativeResults(directory, new Map([["dump", { extract, native }]])));
     assert.deepEqual(
-      loadCorpus(directory).find((item) => item.entry.id === "dump")?.entry.extract,
+      Effect.runSync(loadCorpus(directory)).find((item) => item.entry.id === "dump")?.entry.extract,
       extract,
     );
     const read = () =>
@@ -183,7 +190,7 @@ test("writes extract after native, and removes it when the entry no longer loads
         (entry: { id: string }) => entry.id === "dump",
       );
     assert.deepEqual(Object.keys(read()).slice(-2), ["native", "extract"]);
-    writeNativeResults(directory, new Map([["dump", { native }]]));
+    Effect.runSync(writeNativeResults(directory, new Map([["dump", { native }]])));
     assert.equal(read().extract, undefined);
   } finally {
     rmSync(directory, { force: true, recursive: true });

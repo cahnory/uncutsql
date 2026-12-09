@@ -3,7 +3,7 @@
 // the first migration. The status mapping and completeness are pure; the rest needs a server.
 import { isDeepStrictEqual } from "node:util";
 
-import { Effect } from "effect";
+import { Data, Effect } from "effect";
 import type pg from "pg";
 
 import {
@@ -291,7 +291,7 @@ const applyFirstMigration = async (target: string, sql: string) => {
       [{ down: { reason, text }, id: 1, sha256: hashMigrationPair(script, text), sql: script }],
       desired,
       (actual, expected, stage) =>
-        Effect.flatMap(Effect.orDie(diffDatabases(expected, actual)), (diff) =>
+        Effect.flatMap(diffDatabases(expected, actual), (diff) =>
           diff.changes.length
             ? Effect.fail(
                 new Error(`Database schema differs (${stage}): ${JSON.stringify(diff.changes)}`),
@@ -308,30 +308,34 @@ export interface Loaded {
   readonly target: string;
 }
 
-class StepFailure extends Error {
+/** A check of the extract stage that failed, with its first difference. */
+class StepFailure extends Data.TaggedError("StepFailure")<{
+  readonly difference: string;
   readonly step: ExtractStep;
-  constructor(step: ExtractStep, difference: string) {
-    super(difference);
-    this.step = step;
-  }
-}
+}> {}
 
-const step = async <A>(name: ExtractStep, body: () => Promise<A>): Promise<A> => {
-  try {
-    return await body();
-  } catch (cause) {
-    if (cause instanceof StepFailure) {
-      throw cause;
-    }
-    throw new StepFailure(name, cause instanceof Error ? cause.message : String(cause));
-  }
-};
+/** The managed scope could not be read from the source database. */
+class ScopeError extends Data.TaggedError("ScopeError")<{
+  readonly cause: unknown;
+  readonly message: string;
+}> {}
 
-const check = (name: ExtractStep, difference: string | undefined) => {
-  if (difference !== undefined) {
-    throw new StepFailure(name, difference);
-  }
-};
+const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
+
+/** Runs `body` as the step `name`: a rejection fails the step with its message. */
+const step = <A>(name: ExtractStep, body: () => Promise<A>) =>
+  Effect.tryPromise({
+    catch: (cause) => new StepFailure({ difference: messageOf(cause), step: name }),
+    try: body,
+  });
+
+/** Runs `body` as the step `name`, which fails with the difference `body` returns. */
+const check = (name: ExtractStep, body: () => Promise<string | undefined>) =>
+  Effect.flatMap(step(name, body), (difference) =>
+    difference === undefined
+      ? Effect.void
+      : Effect.fail(new StepFailure({ difference, step: name })),
+  );
 
 /** The managed scope of an entry without `managedSchemas`: every user namespace. */
 const userSchemas = async (client: pg.Client): Promise<string[]> =>
@@ -346,70 +350,77 @@ const userSchemas = async (client: pg.Client): Promise<string[]> =>
  * Extracts the database `source` and checks it (ADR 0031 Decision 9). `withReplay` runs its body
  * on a second fresh database. `extract` is replaceable for tests.
  */
-export const extractStage = async (
+export const extractStage = (
   source: Loaded,
   managedSchemas: readonly string[] | undefined,
   withReplay: (body: (replay: Loaded) => Promise<void>) => Promise<void>,
   extract: NonNullable<typeof executor.extract> = executor.extract!,
-): Promise<ExtractOutcome> => {
-  try {
-    const scope = managedSchemas ?? (await userSchemas(source.client));
-    const result: ExtractResult = await step("extract", () =>
+): Effect.Effect<ExtractOutcome, ScopeError> =>
+  Effect.gen(function* () {
+    const scope =
+      managedSchemas ??
+      (yield* Effect.tryPromise({
+        catch: (cause) => new ScopeError({ cause, message: messageOf(cause) }),
+        try: () => userSchemas(source.client),
+      }));
+    const result: ExtractResult = yield* step("extract", () =>
       run(extract(source.target, { managedSchemas: scope })),
     );
     const sql = result.parts.map((part) => part.sql).join("\n");
-    const model = await step("round trip", async () =>
+    const model = yield* step("round trip", async () =>
       run(canonicalDatabaseSchema(await modelOf(sql))),
     );
     if (result.omitted.length === 0) {
-      await step("round trip", async () => {
+      yield* check("round trip", async () => {
         const live = await reading(source.client, () => run(inspectDatabase(source.client, scope)));
-        check("round trip", firstDifference(live, model));
+        return firstDifference(live, model);
       });
     }
-    await step("fixed point", async () => {
+    yield* check("fixed point", async () => {
       for (const part of result.parts) {
         const formatted = await run(
           Effect.flatMap(dialect.parse(part.sql), (statements) => dialect.format!(statements)),
         );
-        check(
-          "fixed point",
-          firstDifference(part.sql.split("\n"), formatted.split("\n"), `${part.name} line `),
+        const difference = firstDifference(
+          part.sql.split("\n"),
+          formatted.split("\n"),
+          `${part.name} line `,
         );
+        if (difference !== undefined) {
+          return difference;
+        }
       }
+      return undefined;
     });
-    await step("completeness", async () => {
+    yield* check("completeness", async () => {
       const objects = await reading(
         source.client,
         async () => (await source.client.query<CatalogObject>(catalogQuery, [scope])).rows,
       );
       const missing = unaccounted(objects, model, result.omitted);
-      check(
-        "completeness",
-        missing.length === 0
-          ? undefined
-          : `${missing.length} neither extracted nor omitted: ${missing.slice(0, 3).join("; ")}`,
-      );
+      return missing.length === 0
+        ? undefined
+        : `${missing.length} neither extracted nor omitted: ${missing.slice(0, 3).join("; ")}`;
     });
     if (result.omitted.length > 0) {
-      return { kind: "omissions", omitted: result.omitted };
+      return { kind: "omissions", omitted: result.omitted } as const;
     }
-    await step("replay", () =>
-      withReplay(async (replay) => {
+    yield* check("replay", async () => {
+      let difference: string | undefined;
+      await withReplay(async (replay) => {
         await applyFirstMigration(replay.target, sql);
         const fingerprint = (client: pg.Client) =>
           reading(client, () => run(catalogFingerprint(client, scope)));
-        check(
-          "replay",
-          firstDifference(await fingerprint(source.client), await fingerprint(replay.client)),
+        difference = firstDifference(
+          await fingerprint(source.client),
+          await fingerprint(replay.client),
         );
-      }),
-    );
-    return { kind: "round-trips" };
-  } catch (cause) {
-    if (cause instanceof StepFailure) {
-      return { difference: cause.message, kind: "fails", step: cause.step };
-    }
-    throw cause;
-  }
-};
+      });
+      return difference;
+    });
+    return { kind: "round-trips" } as const;
+  }).pipe(
+    Effect.catchTag("StepFailure", ({ difference, step }) =>
+      Effect.succeed<ExtractOutcome>({ difference, kind: "fails", step }),
+    ),
+  );

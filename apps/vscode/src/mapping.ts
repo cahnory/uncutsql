@@ -282,12 +282,11 @@ export function createMapping(options: {
         if (!entry || "error" in entry.result || !entry.mapper.describe) {
           continue;
         }
-        let description: MapperSubjectDescription | undefined;
-        try {
-          description = entry.mapper.describe(entry.result.schema, subject);
-        } catch {
+        const described = entry.mapper.describe(entry.result.schema, subject);
+        if (described._tag === "Failure") {
           continue;
         }
+        const description = described.success;
         if (!description) {
           continue;
         }

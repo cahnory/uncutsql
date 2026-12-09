@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { Effect } from "effect";
+
 import { analyzeEntry, modelForms } from "../src/analyze.ts";
 import type { CorpusEntry } from "../src/manifest.ts";
 import { loadCorpus } from "../src/manifest.ts";
@@ -22,7 +24,7 @@ const entry: CorpusEntry = {
 const analyze = (text: string) => analyzeEntry({ entry, files: [{ path: "s.sql", text }] });
 
 test("accepts a schema whose whole document parses and models", () => {
-  const [accepted] = loadCorpus(join(fixtures, "corpus")).filter(
+  const [accepted] = Effect.runSync(loadCorpus(join(fixtures, "corpus"))).filter(
     (item) => item.entry.id === "accepted",
   );
   const analysis = analyzeEntry(accepted!);
@@ -32,7 +34,9 @@ test("accepts a schema whose whole document parses and models", () => {
 });
 
 test("records parse rejections with their form, category and location", () => {
-  const [dump] = loadCorpus(join(fixtures, "corpus")).filter((item) => item.entry.id === "dump");
+  const [dump] = Effect.runSync(loadCorpus(join(fixtures, "corpus"))).filter(
+    (item) => item.entry.id === "dump",
+  );
   const analysis = analyzeEntry(dump!);
   assert.equal(analysis.accepted, false);
   assert.equal(analysis.statements, 10);

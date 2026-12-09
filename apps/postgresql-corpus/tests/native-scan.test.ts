@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { Effect } from "effect";
+
 import { loadCorpus, writeNativeResults } from "../src/manifest.ts";
 import {
   collectExtensions,
@@ -70,7 +72,7 @@ test("collects the extensions of CREATE EXTENSION", () => {
 
 test("counts meta-commands apart from the SQL statements", () => {
   const { metaCommands, statements } = entryStatements({
-    entry: loadCorpus(join(fixtures, "corpus"))[0]!.entry,
+    entry: Effect.runSync(loadCorpus(join(fixtures, "corpus")))[0]!.entry,
     files: [{ path: "valid.sql", text: readFileSync(join(fixtures, "native/valid.sql"), "utf8") }],
   });
   assert.equal(metaCommands, 2);
@@ -123,21 +125,27 @@ test("writes native results into the manifest, keeping its other fields and orde
   try {
     cpSync(join(fixtures, "corpus"), directory, { recursive: true });
     const before = readFileSync(join(directory, "manifest.json"), "utf8");
-    writeNativeResults(
-      directory,
-      new Map([
-        [
-          "accepted",
-          { native: { detail: "2 statements executed", server: "18.7", status: "valid" as const } },
-        ],
-      ]),
+    Effect.runSync(
+      writeNativeResults(
+        directory,
+        new Map([
+          [
+            "accepted",
+            {
+              native: { detail: "2 statements executed", server: "18.7", status: "valid" as const },
+            },
+          ],
+        ]),
+      ),
     );
     assert.equal(readFileSync(join(directory, "manifest.json"), "utf8"), before);
-    writeNativeResults(
-      directory,
-      new Map([["dump", { native: { server: "18.7", status: "unverified" as const } }]]),
+    Effect.runSync(
+      writeNativeResults(
+        directory,
+        new Map([["dump", { native: { server: "18.7", status: "unverified" as const } }]]),
+      ),
     );
-    const entries = loadCorpus(directory);
+    const entries = Effect.runSync(loadCorpus(directory));
     assert.deepEqual(entries[0]!.entry.native, { server: "18.7", status: "unverified" });
     const after = JSON.parse(readFileSync(join(directory, "manifest.json"), "utf8"));
     assert.deepEqual(Object.keys(after.entries[0]).at(-1), "native");

@@ -468,7 +468,7 @@ export function activate(context: vscode.ExtensionContext) {
   }
   /**
    * Validates a rename at `position` and, with `newName`, builds the edit. Every refusal
-   * throws a message; nothing is edited unless the whole project is understood (invariant 4).
+   * is returned as a message; nothing is edited unless the whole project is understood (invariant 4).
    * Keys, name keys and scopes are compared exactly and never interpreted.
    */
   async function renamePlan(
@@ -476,45 +476,53 @@ export function activate(context: vscode.ExtensionContext) {
     position: vscode.Position,
     token: vscode.CancellationToken,
     newName?: string,
-  ) {
+  ): Promise<
+    | { readonly refusal: string }
+    | {
+        readonly edit: vscode.WorkspaceEdit;
+        readonly placeholder: string;
+        readonly range: vscode.Range;
+      }
+  > {
     const project = await projectFor(doc);
     if (!project) {
-      throw new Error("This file is not part of an UncutSQL project");
+      return { refusal: "This file is not part of an UncutSQL project" };
     }
     const { path, service } = project;
     if (!service.name) {
-      throw new Error("This dialect does not support rename");
+      return { refusal: "This dialect does not support rename" };
     }
     const entries = await index.entries(path, project, token);
     const rel = (entry: IndexEntry) => vscode.workspace.asRelativePath(entry.uri, false);
     const failing = entries.find((entry) => entry.analysis.diagnostics.length > 0);
     if (failing) {
-      throw new Error(`Cannot rename: ${rel(failing)} has errors`);
+      return { refusal: `Cannot rename: ${rel(failing)} has errors` };
     }
     const self = entries.find((entry) => entry.path === doc.uri.fsPath);
     if (!self) {
-      throw new Error("This file is not part of the project schema");
+      return { refusal: "This file is not part of the project schema" };
     }
     const site = project.installation.renameSiteAt(self.analysis, doc.offsetAt(position));
     if (!site) {
-      throw new Error("Only a table or column name can be renamed");
+      return { refusal: "Only a table or column name can be renamed" };
     }
     const declared = entries.flatMap((entry) =>
       entry.analysis.declarations.filter((declaration) => declaration.key === site.key),
     );
     const declaration = declared[0];
     if (declared.length !== 1 || declaration?.nameKey === undefined) {
-      throw new Error(
-        declared.length === 0
-          ? "Cannot rename: this name is not declared in the project"
-          : declared.length > 1
-            ? "Cannot rename: this name is declared more than once in the project"
-            : "This name cannot be renamed",
-      );
+      return {
+        refusal:
+          declared.length === 0
+            ? "Cannot rename: this name is not declared in the project"
+            : declared.length > 1
+              ? "Cannot rename: this name is declared more than once in the project"
+              : "This name cannot be renamed",
+      };
     }
     const target = service.name(newName ?? "");
     if (newName !== undefined && !target) {
-      throw new Error(`${newName} is not a valid name`);
+      return { refusal: `${newName} is not a valid name` };
     }
     // A case-only change keeps every token denoting the same object.
     if (!target || target.nameKey !== declaration.nameKey) {
@@ -523,8 +531,8 @@ export function activate(context: vscode.ExtensionContext) {
           (candidate) => candidate.nameKey === declaration.nameKey,
         );
         if (use) {
-          throw new Error(
-            `Cannot rename ${self.textBetween(site.span.start, site.span.end)}: ${rel(entry)}:${entry.positionAt(use.start).line + 1} uses this name in ${
+          return {
+            refusal: `Cannot rename ${self.textBetween(site.span.start, site.span.end)}: ${rel(entry)}:${entry.positionAt(use.start).line + 1} uses this name in ${
               {
                 check: "a CHECK constraint",
                 comment: "a COMMENT ON target",
@@ -538,7 +546,7 @@ export function activate(context: vscode.ExtensionContext) {
                 view: "a view",
               }[use.context]
             }, which rename cannot update`,
-          );
+          };
         }
       }
     }
@@ -555,7 +563,7 @@ export function activate(context: vscode.ExtensionContext) {
           ),
         );
         if (clash) {
-          throw new Error(`Cannot rename: ${newName} already exists in this scope`);
+          return { refusal: `Cannot rename: ${newName} already exists in this scope` };
         }
       }
       for (const entry of entries) {
@@ -569,6 +577,20 @@ export function activate(context: vscode.ExtensionContext) {
       }
     }
     return { edit, placeholder: doc.getText(span), range: span };
+  }
+  /** The rename plan, or its refusal thrown: VS Code shows a thrown Error's message. */
+  async function renameOrRefuse(
+    doc: vscode.TextDocument,
+    position: vscode.Position,
+    token: vscode.CancellationToken,
+    newName?: string,
+  ) {
+    const plan = await renamePlan(doc, position, token, newName);
+    if ("refusal" in plan) {
+      // oxlint-disable-next-line workspace/no-throw -- RenameProvider contract: VS Code shows a thrown Error's message as the refusal
+      throw new Error(plan.refusal);
+    }
+    return plan;
   }
   const pending = new WeakMap<vscode.TextDocument, object>();
   /** A down shows only its own diagnostics; a skipped one shows none. */
@@ -910,11 +932,11 @@ export function activate(context: vscode.ExtensionContext) {
     }),
     vscode.languages.registerRenameProvider(selector, {
       async prepareRename(doc, position, token) {
-        const plan = await renamePlan(doc, position, token);
+        const plan = await renameOrRefuse(doc, position, token);
         return { placeholder: plan.placeholder, range: plan.range };
       },
       async provideRenameEdits(doc, position, newName, token) {
-        const plan = await renamePlan(doc, position, token, newName);
+        const plan = await renameOrRefuse(doc, position, token, newName);
         return plan.edit;
       },
     }),
