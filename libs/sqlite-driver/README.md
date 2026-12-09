@@ -58,10 +58,13 @@ it in place.
 
 - A first `apply` that fails can leave an empty database file behind. Delete it before trying
   again if you do not need it.
-- Migrations must come from `uncutsql generate`: the driver refuses statements it does not
-  expect, such as `ATTACH` or a `PRAGMA` other than the foreign-key ones.
-- `adopt` checks structure only. If migrations 1 to N also changed data, make sure the database
-  already reflects those changes.
+- Migrations must come from `uncutsql generate` or `uncutsql finalize`: the driver runs the
+  statements between the script's single `BEGIN` and `COMMIT`, and refuses those it does not
+  expect, such as `ATTACH`, `SAVEPOINT`, a `PRAGMA` other than the foreign-key ones, or a
+  statement on the `__uncutsql_migrations` table.
+- `adopt` checks structure only. It refuses migrations 1 to N when they hold data statements you
+  wrote (a seed `INSERT`, a `migrate` fill), unless you pass `--confirm-data`: make sure the
+  database already reflects those changes first.
 
 ## Use as a library
 

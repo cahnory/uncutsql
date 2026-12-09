@@ -25,7 +25,9 @@ To apply those migrations, also install [@uncutsql/mariadb-driver](../mariadb-dr
 ```json
 {
   "dialect": "@uncutsql/mariadb",
-  "driver": "@uncutsql/mariadb-driver"
+  "driver": "@uncutsql/mariadb-driver",
+  "experimentalDialect": "mariadb",
+  "experimentalDriver": "mariadb"
 }
 ```
 
@@ -132,6 +134,9 @@ writes a model back as statements. They follow
 - each table is dropped with its own `DROP TABLE`;
 - converting a `VIRTUAL` generated column to `STORED` or to a plain column, or the reverse, is
   refused: drop the column and add a new one.
+
+Data statements in migrations are not supported yet: `finalize` refuses a draft that holds one,
+`generate --draft` needs a schema change, and `generate` refuses a `migrate` answer.
 
 ## Use as a library
 

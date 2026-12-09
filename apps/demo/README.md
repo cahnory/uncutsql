@@ -62,7 +62,7 @@ pnpm demo:cli --config examples/multipart/uncutsql.config.json generate
 pnpm demo:cli --config examples/multipart/uncutsql.config.json apply .local/multipart/app.sqlite
 ```
 
-The diff should report `{"changes":[]}`. The config selects the schema directory
+The diff should report an empty list, `"changes": []`. The config selects the schema directory
 and keeps this example's migration history under `.local/multipart/migrations`.
 Run the last two commands again to see the up-to-date messages.
 
@@ -178,9 +178,13 @@ CREATE TABLE accounts (
 - A new label cannot be used in the migration that adds it, for example as the
   default. Generate and apply the migration that adds it, then make the change
   that uses it.
-- Labels cannot be removed or reordered. Declare the wanted labels under a new
-  type name and point the columns to it: the migration converts them through
-  `text`, which rewrites the table and fails on rows holding a removed label.
+- Labels cannot be removed or reordered in place. To remove one, answer
+  `migrate`: the draft rebuilds the type and you write the statement that
+  converts the values (see
+  [Migrate](../../libs/cli/README.md#migrate-expand-fill-and-contract)). Or
+  declare the wanted labels under a new type name and point the columns to it:
+  the migration converts them through `text`, which rewrites the table and
+  fails on rows holding a removed label.
 - `apply` fails if the labels were changed in the database.
 
 ## PostgreSQL comments
@@ -285,8 +289,9 @@ example, then copy back `schema/`, `migrations/` and `generated/`.
 
 ## Tests
 
-The demo's tests cover CLI/SQLite integration. Dialect-independent CLI tests live
-in `libs/cli`; native execution tests live in `libs/sqlite-driver`.
+The demo's tests run the CLI end to end on SQLite, PostgreSQL, D1, libSQL, MySQL,
+MariaDB and DuckDB, and check the examples' generated code. Dialect-independent
+CLI tests live in `libs/cli`; native execution tests live in each driver package.
 
 ## Roadmap
 

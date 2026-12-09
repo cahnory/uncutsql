@@ -78,6 +78,13 @@ Migrations follow [@uncutsql/sqlite's script format](../sqlite/README.md). Addin
 `RANDOM ROWID` rebuilds the table and keeps its rowids. A table with a vector index is rebuilt
 like any other, and its indexes are created again afterward.
 
+As with SQLite, `generate` and `finalize` print a [cost preview](../cli/README.md#cost-preview), and
+refuse a write that its column cannot hold or would store altered (see SQLite's
+[limits](../sqlite/README.md#how-migrations-are-generated)).
+
+Data statements in migrations are not supported yet: `finalize` refuses a draft that holds one,
+`generate --draft` needs a schema change, and `generate` refuses a `migrate` answer.
+
 ## Generated types
 
 Vector columns are typed as binary data (their values are BLOBs), whatever SQLite's affinity of

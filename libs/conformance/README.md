@@ -53,6 +53,9 @@ pnpm --filter @uncutsql/conformance check
   With `executor.rollback`, rolling back migration 2 restores the schema's model. Without it, a test
   per schema is skipped with "executor has no rollback". A `skip` reason skips every native test; an empty
   `skip` string throws at registration.
+- `migrationSource({ id, up, down, externals?, downExternals?, baselineCheckpoint? })`
+  (`MigrationSourceInput`): a checksummed migration pair for a driver's own tests. `down` is the
+  down SQL, or `{ reason }` for a down file that says it is unavailable.
 - `ScriptPair` (`name`, script texts `a` and `b`) and `scriptPairs(directoryUrl)`: the
   `<name>.a.sql`/`<name>.b.sql` pairs of a directory, sorted by name; an unpaired or otherwise
   named `.sql` file throws.
@@ -63,12 +66,14 @@ pnpm --filter @uncutsql/conformance check
   Equality is core's `diffStructures`.
 - `checkEquivalence(subject, pair)`: both scripts give equal structures.
   `checkDifference(subject, pair)`: both replay and the structures differ.
-- `replayConformance(name, subject, notReplayableYet)`: `subject` is a `DialectUnderTest` with
-  optional `equivalences` and `differences` pairs. One test per schema (`<file>`) and pair
-  (`equivalence/<name>`, `difference/<name>`). `notReplayableYet` maps such a fixture name to the
-  slice expected to make it pass: a listed fixture must fail to parse, convert or compare (one
+- `replayConformance(name, subject, notReplayableYet)`: `subject` is a `ReplayUnderTest`, a
+  `DialectUnderTest` with optional `equivalences` and `differences` pairs. One test per schema
+  (`<file>`) and pair (`equivalence/<name>`, `difference/<name>`). `notReplayableYet` maps such
+  a fixture name to the slice expected to make it pass: a listed fixture must fail to parse, convert or compare (one
   that passes fails with "remove it from notReplayableYet"; any other error still fails), an
   unlisted one must pass, and a key naming no fixture fails.
+  `registerReplayConformance(name, subject, notReplayableYet, register)` does the same through
+  a `Register` function (`(name, { skip }, body) => void`) instead of `node:test`'s `test`.
 - `snapshotOutputs(subject)`: the outputs of a subject's corpus, taken now, keyed
   `<file> format` (`format(parse(text))`), `<file> model` (model JSON) and `<file> restored`
   (`format(fromDatabaseSchema(model))`). `CoexistingDialect` is the part of `DialectUnderTest`

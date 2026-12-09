@@ -47,6 +47,9 @@ with these differences, because D1 runs each migration as one batch that is its 
   renamed. Rows and links are kept. A `-- WARNING:` line names each table whose rows are copied.
   Tables that reference each other in a cycle cannot be rebuilt this way: the migration is
   refused with `ForeignKeyCycle`.
+- **No data statements.** Data statements in migrations are not supported yet: `finalize`
+  refuses a draft that holds one, `generate --draft` needs a schema change, and `generate`
+  refuses a `migrate` answer.
 
 ## Refused migrations
 
@@ -59,9 +62,10 @@ D1. Each entry has a `code`, the `table` concerned, and a `message` that ends wi
 | `ColumnLimit`      | A table of the new schema has more than 100 columns                               | Split the table                                   |
 | `StatementTooLong` | A statement of the migration is longer than 100,000 bytes in UTF-8                | Shorten the definition (view, trigger or `CHECK`) |
 
-SQLite's own refusals, `ForeignKeyCycle` and `UnsupportedRowCopy`, come unchanged as a
-`MigrationPlanError` of `@uncutsql/sqlite`. The request time limit, the size of a copied row and
-functions that D1 does not allow can only be seen when the migration runs.
+SQLite's own refusals, such as `ForeignKeyCycle`, `UnsupportedRowCopy` and
+`UnsupportedTypeChange`, come unchanged as a `MigrationPlanError` of `@uncutsql/sqlite`. The
+request time limit, the size of a copied row and functions that D1 does not allow can only be
+seen when the migration runs.
 
 ## Use as a library
 

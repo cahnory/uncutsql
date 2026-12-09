@@ -16,6 +16,9 @@ The [Cloudflare D1](https://developers.cloudflare.com/d1/) driver for
 It applies migrations to local and remote D1 databases. `npx uncutsql init` offers it with
 `@uncutsql/d1`.
 
+Requires Node.js 24.11 or later, unlike the CLI and the dialect (22.19): the driver replays and
+checks migrations with `node:sqlite`.
+
 ## Operations
 
 | Operation    | Support                                                   |

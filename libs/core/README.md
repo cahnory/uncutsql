@@ -30,14 +30,18 @@ flowchart LR
 ```
 
 - **`DatabaseSchema`** is a serializable description of namespaces, tables, columns,
-  constraints, indexes, views and triggers. `decodeDatabaseSchema` validates one restored from
-  JSON.
+  constraints, indexes, views, triggers, sequences, enums, functions and extensions.
+  `decodeDatabaseSchema` validates one restored from JSON.
 - **`diffDatabases(before, after)`** reports what changed.
 - **`prepareMigrationDecisions`**, **`mergeMigrationDecisions`** and
   **`resolveMigrationDecisions`** turn removals into explicit questions (drop, drop if empty,
-  rename) and validate the answers. Core never guesses a rename.
+  rename, migrate) and validate the answers. Core never guesses a rename.
 - **`planDatabaseMigration(diff)`** produces logical procedures (`CreateTable`, `AlterTable`,
   `RenameTable`, …). Each dialect decides how to carry them out.
+- **`checkDataFlows`** checks the data statements of a migration file, from the flows a
+  dialect's `toDataFlow` gives: what they delete or overwrite, and whether each written value
+  fits its column. **`costPreview`** words the cost of each statement: rewrites, rows possibly
+  written, scans, index builds, locks and triggers.
 
 ```ts
 import { Effect } from "effect";
@@ -81,7 +85,8 @@ Point the configuration at your own module to use it:
 ```
 
 A dialect can also provide `resolveSemanticSchema`, which derives the facts code generators
-rely on (types, nullability, defaults, keys), and a `languageService` for the editor.
+rely on (types, nullability, defaults, keys), and its module can export a `languageService` for
+the editor.
 
 A mapper can also provide an optional `describe(schema, subject)` that returns a
 `MapperSubjectDescription` (language, labelled type texts, definitions and notes) for a table or
@@ -91,3 +96,10 @@ mapper without `describe` simply contributes no description.
 The full contracts, including migration decision documents and executor helpers, are described
 in [DEVELOPMENT.md](DEVELOPMENT.md). The existing dialect and driver packages are the best
 examples.
+
+## Utilities
+
+`@uncutsql/core/utils` holds helpers that are not about schemas, shared by the dialects, drivers
+and generators: `isRecord`, `stringList`, `stableJson`, `escapeRegExp`, `lowercaseAscii`,
+`uppercaseAscii`, `uniqueSorted`, `taggedNodes`, `compareCodePoints` (the order of every sorted
+output) and `redactUrlTarget` / `redactUrlMessage` (password redaction for URL targets).

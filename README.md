@@ -1,50 +1,106 @@
-# UncutSQL
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
+    <img src="docs/assets/logo.svg" alt="UncutSQL logo" width="112">
+  </picture>
+</p>
 
-**Your database schema, written as plain SQL, is the source of truth.**
+<h1 align="center">UncutSQL</h1>
 
-Describe the schema you want with ordinary `CREATE TABLE`, `CREATE INDEX` and `CREATE VIEW`
-statements. UncutSQL checks and formats those files, compares them with the last generated
-migration, writes the next migration for you, applies it safely, and generates TypeScript
-types from the same schema.
+<p align="center">
+  <strong>Write your schema in plain SQL. Get safe, reviewable migrations and TypeScript types.</strong>
+  <br>
+  No DSL, no ORM, no data lost behind your back. For SQLite and PostgreSQL.
+</p>
+
+<p align="center">
+  <a href="https://www.npmjs.com/package/@uncutsql/cli"><img src="https://img.shields.io/npm/v/@uncutsql/cli?label=npm" alt="npm version"></a>
+  <a href="https://github.com/cahnory/uncutsql/actions/workflows/ci.yml"><img src="https://github.com/cahnory/uncutsql/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/cahnory/uncutsql" alt="License"></a>
+</p>
+
+You keep `CREATE TABLE` files that describe the database you want. UncutSQL works out how to
+get there: it writes each migration as a plain SQL file with its rollback, applies it, and
+stops whenever a change could destroy data you have not agreed to lose.
+
+## Why UncutSQL
+
+- **It is just SQL.** Your schema is the `CREATE TABLE`, `CREATE INDEX` and `CREATE VIEW`
+  statements you would write anyway, and every migration is a SQL file you read in code review.
+  No schema language to learn, no hidden state.
+- **Migrations write themselves.** Edit the schema, run `uncutsql generate`: you get the up
+  script and its down script, including the table rebuilds SQLite needs when it cannot alter a
+  table in place.
+- **Your data is protected.** A removed table or column is never silently dropped or mistaken
+  for a rename: you decide, once, and the decision is recorded. A type change or a data step is
+  checked against the target column, so a value that cannot fit, or that the engine would
+  silently alter, stops the migration instead of being truncated or coerced. A rollback that
+  would lose data refuses to run.
+- **History you can trust.** Migrations are chained by SHA-256 digests: `uncutsql verify`
+  catches an edited, missing or reordered file, and `apply` refuses a database whose live
+  schema drifted from the recorded one.
+- **Offline and CI-friendly.** `generate` compares your schema with a lock file, never with a
+  live database. Nothing to connect to until you apply.
+- **Typed code from the same schema.** Generate [Kysely](https://kysely.dev) database types and
+  [Effect SQL](https://effect.website) models, with branded primary and foreign keys.
+- **Editor support.** The [VS Code extension](apps/vscode/README.md) reports errors as you
+  type, completes table and column names, renames across files and jumps from a `REFERENCES`
+  clause to its target.
+
+## See it
+
+Add a column and an index to your schema:
 
 ```sql
 -- schema.uncut.sql
 CREATE TABLE users (
   id INTEGER PRIMARY KEY,
   email TEXT NOT NULL UNIQUE,
-  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  display_name TEXT
 ) STRICT;
+
+CREATE INDEX users_display_name ON users (display_name);
 ```
 
+Ask UncutSQL for the migration. It also tells you what the migration will cost:
+
+```console
+$ npx uncutsql generate
+Generated migrations/000002.up.sql
+Updated migrations/uncutsql.lock.json
+Cost preview of 000002.up.sql:
+  statement 2: write lock: writes of the database wait until commit
+  statement 3: builds index users_display_name on main.users
+```
+
+```sql
+-- migrations/000002.up.sql
+-- uncutsql-chain v1 e5651aa4… 9ab79241…
+BEGIN;
+ALTER TABLE "main"."users" ADD COLUMN "display_name" TEXT;
+CREATE INDEX "main"."users_display_name" ON "users" ("display_name");
+COMMIT;
+```
+
+The matching `000002.down.sql` removes the column again, and refuses to run once
+`display_name` holds data. Now remove the column from the schema, and generation stops instead
+of guessing:
+
+```console
+$ npx uncutsql generate
+Unresolved migration decisions. Prepare a decision file and resolve each removal before planning.
+Use --write-decisions [new-file] to start a review or --merge-decisions [file] to refresh an existing review. No migration was generated.
+```
+
+Apply when the SQL looks right:
+
 ```sh
-npx uncutsql generate        # writes migrations/000001.up.sql and 000001.down.sql
 npx uncutsql apply app.sqlite
 ```
 
 > [!WARNING]
-> UncutSQL is at an early stage (0.1). Commands, configuration and file formats can still
-> change between releases. Review every generated migration before applying it.
-
-## Features
-
-- **Declarative migrations.** Edit the schema files; `uncutsql generate` works out the
-  difference and writes a numbered SQL migration, including table rebuilds when the engine
-  cannot alter a table in place.
-- **No guessing.** A removed table or column is never silently dropped or treated as a rename.
-  You answer each question once, in a decision file or interactively, and the answer is
-  recorded in the migration.
-- **Reversible.** Every migration carries its down script. `uncutsql down` rolls back the last
-  one, refusing when that would lose data.
-- **Data migrations.** Write data steps in plain SQL in a draft migration. `uncutsql finalize`
-  refuses values that can never fit their column or that the engine may silently alter, and prints a
-  cost preview of rewrites, scans and locks. `uncutsql rebase` carries your data steps onto another branch.
-- **Tamper-evident history.** Migrations are chained by SHA-256 digests. `uncutsql verify`
-  catches an edited, missing or reordered file, and `apply` refuses a database whose live
-  schema drifted from the recorded one.
-- **Typed code from the same schema.** Generate [Kysely](https://kysely.dev) database types
-  and [Effect SQL](https://effect.website) models, with branded primary and foreign keys.
-- **Editor support.** A VS Code extension reports syntax errors, fills the Outline and jumps
-  from a `REFERENCES` clause to the referenced table or column.
+> UncutSQL is young (0.x). Commands, configuration and file formats can still change between
+> releases. Review every generated migration before applying it.
 
 ## Supported databases
 
@@ -158,8 +214,9 @@ flowchart LR
   of `*.uncut.sql` files.
 - The **lock file** records the schema as of the latest generated migration. `generate`
   compares your schema with it, never with a live database, so generation works offline.
-- Each **migration** is a plain SQL file you can read and review. It records its parent's
-  digest, its resulting schema and its down script in leading comments.
+- Each **migration** is a pair of plain SQL files you can read and review: the up file and the
+  down file that undoes it. The up file records its parent's digest and its resulting schema's
+  digest in a leading comment.
 - The **database** records which migrations it has applied in a reserved
   `__uncutsql_migrations` table. `apply` checks that the live schema still matches before
   running anything.

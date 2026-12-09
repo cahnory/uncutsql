@@ -21,7 +21,9 @@ To apply those migrations, also install [@uncutsql/mysql-driver](../mysql-driver
 ```json
 {
   "dialect": "@uncutsql/mysql",
-  "driver": "@uncutsql/mysql-driver"
+  "driver": "@uncutsql/mysql-driver",
+  "experimentalDialect": "mysql",
+  "experimentalDriver": "mysql"
 }
 ```
 
@@ -142,6 +144,10 @@ ends up exactly as described.
 Warnings at the top of the generated file flag data loss, narrowing type conversions, rows
 that may fail a new constraint, and `AUTO_INCREMENT` effects. Removing or renaming a table or
 column needs your [explicit decision](../cli/README.md#review-removals-and-renames).
+
+Data statements in migrations are not supported yet: `finalize` refuses a draft that holds one,
+`generate --draft` needs a schema change, and `generate` refuses a `migrate` answer. See
+[Drafts and data migrations](../cli/README.md#drafts-and-data-migrations).
 
 ## Good to know
 

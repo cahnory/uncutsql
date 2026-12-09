@@ -235,6 +235,9 @@ from one schema to another.
   to do: triggers, schema options, a schema renamed or altered, a foreign-key or view cycle, a
   view over a missing relation, a foreign key to a dropped table, a struct change that keeps no
   field, and names starting with `__uncutsql_`.
+- **No data statements.** Data statements in migrations are not supported yet: `finalize`
+  refuses a draft that holds one, `generate --draft` needs a schema change, and `generate`
+  refuses a `migrate` answer.
 
 ## Column types
 

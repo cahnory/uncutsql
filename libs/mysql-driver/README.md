@@ -18,7 +18,9 @@ The MySQL driver for [UncutSQL](../../README.md). It applies and rolls back migr
 ```json
 {
   "dialect": "@uncutsql/mysql",
-  "driver": "@uncutsql/mysql-driver"
+  "driver": "@uncutsql/mysql-driver",
+  "experimentalDialect": "mysql",
+  "experimentalDriver": "mysql"
 }
 ```
 

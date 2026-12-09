@@ -1,4 +1,4 @@
-# Generate Kysely types and Effect SQL models from a SQLite schema
+# Generate Kysely types and Effect SQL models
 
 The CLI reads your desired SQL schema. The Kysely generator writes a type-only module exporting `DB`. The Effect SQL generator writes runtime model classes. Generation runs offline and needs no database connection, SQLite driver, migration directory or lock.
 
@@ -123,7 +123,7 @@ node-postgres returns `bigint` (`int8`) as a string, so use `integer` keys with 
 > MySQL is an [experimental dialect](../README.md#experimental-dialects): a proof of concept, not
 > actively developed.
 
-Set `"dialect": "@uncutsql/mysql"` to generate from a MySQL 8.4 schema. The mapper and generators are the same. For `mysql2` defaults, which read `TINYINT(1)` as a number and `DECIMAL` as a string, add these `types.byKind` entries to the mapper's `options`:
+Set `"dialect": "@uncutsql/mysql"` and accept it with `"experimentalDialect": "mysql"` to generate from a MySQL 8.4 schema. The mapper and generators are the same. For `mysql2` defaults, which read `TINYINT(1)` as a number and `DECIMAL` as a string, add these `types.byKind` entries to the mapper's `options`:
 
 ```json
 {
@@ -146,7 +146,7 @@ Use `"boolean"` instead if your driver casts `TINYINT(1)` to booleans. The facts
 > DuckDB is an [experimental dialect](../README.md#experimental-dialects): a proof of concept, not
 > actively developed.
 
-Set `"dialect": "@uncutsql/duckdb"` to generate from a DuckDB 2.0.1 schema. The mapper and generators are the same. For the `getRowObjectsJS()` representations of `@duckdb/node-api`, add these `types.byKind` entries to the mapper's `options`:
+Set `"dialect": "@uncutsql/duckdb"` and accept it with `"experimentalDialect": "duckdb"` to generate from a DuckDB 2.0.1 schema. The mapper and generators are the same. For the `getRowObjectsJS()` representations of `@duckdb/node-api`, add these `types.byKind` entries to the mapper's `options`:
 
 ```json
 {
@@ -166,7 +166,7 @@ The client returns `BIGINT`, `UBIGINT`, `HUGEINT` and `UHUGEINT` as `bigint` and
 
 PostgreSQL enum (managed or external), MySQL `enum` and DuckDB `ENUM` columns, the latter also inside DuckDB lists, structs and maps, generate a union of string literals in declaration order, such as `"free" | "pro"`. MySQL `set` stays `string`. A column override takes precedence over the union, and the union over `types.byKind.text`. PostgreSQL enum arrays are not typed yet: they are opaque and need a column override.
 
-**Breaking change.** MySQL and DuckDB enum columns previously generated `string`, so application code that writes arbitrary strings no longer compiles. To keep the previous types, set this in the mapper's `options`:
+To map them with the `text` representation instead (`string` by default), set this in the mapper's `options`:
 
 ```json
 { "types": { "allowedValues": "kind" } }
@@ -181,7 +181,7 @@ When the semantic schema carries table and column comments, they become JSDoc co
 | Kysely     | the table interface and `DB` property | the interface property       |
 | Effect SQL | the model class and `tables` entry    | the field in the model class |
 
-No dialect fills them from SQL yet.
+PostgreSQL fills them from `COMMENT ON TABLE` and `COMMENT ON COLUMN`. The other dialects do not fill them yet.
 
 Comment text is copied as written, except that line endings become `\n`, trailing spaces and surrounding blank lines are removed, and `*/` is written `*\/`. Nothing else is escaped, so editors interpret JSDoc tags: a comment with a line starting with `@deprecated` marks the property deprecated.
 

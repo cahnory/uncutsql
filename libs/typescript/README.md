@@ -158,5 +158,5 @@ brand stable across renames, give the column an explicit key:
 ## Programmatic use
 
 `mapper` (the plugin), `decodeTypeScriptMapperOptions`, `createTypeScriptBrandIdentity`,
-`addJsDocComment` and the application schema types are exported for generator authors. See
-[DEVELOPMENT.md](DEVELOPMENT.md).
+`addJsDocComment`, `makeTypeScriptFileGenerator`, `renderValueTypes` and the application schema
+types are exported for generator authors. See [DEVELOPMENT.md](DEVELOPMENT.md).
