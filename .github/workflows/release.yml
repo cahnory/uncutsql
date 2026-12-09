@@ -49,31 +49,33 @@ jobs:
           sudo apt-get install -y -qq libaio1t64 libnuma1
           sudo ln -sf /usr/lib/x86_64-linux-gnu/libaio.so.1t64 /usr/lib/x86_64-linux-gnu/libaio.so.1
 
-      # The merged release pull request usually has the tree its CI run already checked: the check
-      # is then skipped (.github/actions/earlier-check). Re-running the job checks anyway.
+      # CI splits `pnpm verify` into jobs (scripts/test-groups.ts --commands lists them). The merged
+      # release pull request usually has the tree its CI run already checked: when every part
+      # passed, the check is skipped (.github/actions/earlier-check). Re-running the job checks
+      # anyway.
+      - name: List the parts CI checks pnpm verify as
+        id: parts
+        run: |
+          {
+            echo "commands<<EOF"
+            node scripts/test-groups.ts --commands
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Look for an earlier passing check
         id: earlier
         uses: ./.github/actions/earlier-check
         with:
           command: pnpm verify
+          covered-by: ${{ steps.parts.outputs.commands }}
 
       - name: Check (dead code, format, lint, types)
         if: steps.earlier.outputs.skip != 'true'
         run: pnpm check
 
-      - name: Cache the native test servers
-        id: native-servers
+      - name: Native test servers
         if: steps.earlier.outputs.skip != 'true'
-        uses: actions/cache@v6
-        with:
-          path: |
-            ~/.cache/uncutsql-mysql
-            ~/.cache/uncutsql-mariadb
-          key: native-servers-${{ runner.os }}-${{ hashFiles('libs/mysql/tests/native/download.ts', 'libs/mysql/tests/native/server.ts', 'libs/mariadb/tests/native/server.ts') }}
-
-      - name: Download the native test servers
-        if: steps.native-servers.outcome == 'success' && steps.native-servers.outputs.cache-hit != 'true'
-        run: node scripts/fetch-native-servers.ts
+        uses: ./.github/actions/native-servers
 
       - name: Test
         if: steps.earlier.outputs.skip != 'true'

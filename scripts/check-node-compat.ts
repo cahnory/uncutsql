@@ -6,12 +6,20 @@
 // 3. Built and installed from their packed tarballs, the public ones load, and the CLI generates,
 //    verifies and applies migrations. The build comes after the tests: tsdown's `exports` option
 //    rewrites the package.json files without their test-only entry points (`./conformance`, …).
+// CI splits it into jobs: `--group <name>` runs only 1 and 2, on the packages of a test group
+// (scripts/test-groups.ts); `--packed` runs only 1 and 3.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { root, workspacePackages } from "./release/workspace.ts";
+import { packagesOf, runTests } from "./test-groups.ts";
+
+const [option, group] = process.argv.slice(2);
+if (!(option === undefined || option === "--packed" || (option === "--group" && group))) {
+  throw new Error("Usage: node scripts/check-node-compat.ts [--group <test group> | --packed]");
+}
 
 /** The `[major, minor, patch]` of `version`, with or without a leading `v`. */
 const parse = (version: string): number[] => version.replace(/^v/, "").split(".").map(Number);
@@ -81,20 +89,13 @@ if (needNewer.length) {
 }
 
 // 2. Runtime tests.
-execFileSync(
-  "pnpm",
-  [
-    "--reporter=append-only",
-    "-r",
-    "--no-sort",
-    "--no-bail",
-    "--aggregate-output",
-    ...accepted.filter((p) => p.tested).flatMap((p) => ["--filter", p.name]),
-    "run",
-    "test",
-  ],
-  { cwd: root, stdio: "inherit" },
-);
+if (option !== "--packed") {
+  const tested = accepted.filter((p) => p.tested).map((p) => p.name);
+  runTests(option === "--group" ? packagesOf(group!, tested) : tested);
+}
+if (option === "--group") {
+  process.exit(0);
+}
 
 // 3. Packed packages. Overrides make every @uncutsql/* dependency resolve to its tarball, never to
 // the version on npm.

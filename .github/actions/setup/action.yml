@@ -1,0 +1,33 @@
+name: Set up
+description: >
+  Installs pnpm, Node.js and the workspace's dependencies, and the system libraries the native test
+  servers load. Runs after actions/checkout.
+
+inputs:
+  node-version:
+    description: The Node.js version.
+    default: "24"
+
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/action-setup@v6
+
+    - uses: actions/setup-node@v6
+      with:
+        node-version: ${{ inputs.node-version }}
+        cache: pnpm
+
+    - shell: bash
+      run: pnpm install --frozen-lockfile
+
+    # The MySQL and MariaDB native tests download their pinned servers into ~/.cache. The MySQL
+    # server loads libaio.so.1 and libnuma.so.1. Ubuntu 24.04 ships libaio as libaio1t64
+    # (libaio.so.1t64), so the old name is linked to it. Every job installs them: the earlier-check
+    # environment names their versions.
+    - name: Install the native test servers' system libraries
+      shell: bash
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq libaio1t64 libnuma1
+        sudo ln -sf /usr/lib/x86_64-linux-gnu/libaio.so.1t64 /usr/lib/x86_64-linux-gnu/libaio.so.1

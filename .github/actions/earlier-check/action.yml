@@ -20,6 +20,11 @@ inputs:
   command:
     description: The check command. Part of the environment hash.
     required: true
+  covered-by:
+    description: >
+      Commands, one per line, that together check what `command` checks, such as the parts CI
+      splits `pnpm verify` into. When each of them has a record, `command` is skipped too.
+    default: ""
   force:
     description: "'true' to run the check even if an earlier run passed it."
     default: "false"
@@ -45,6 +50,7 @@ runs:
       shell: bash
       env:
         COMMAND: ${{ inputs.command }}
+        COVERED_BY: ${{ inputs.covered-by }}
         FORCE: ${{ inputs.force }}
         GH_TOKEN: ${{ inputs.token }}
         REPOSITORY_ID: ${{ github.repository_id }}
@@ -58,18 +64,22 @@ runs:
         tree="$(git rev-parse 'HEAD^{tree}')"
         changes="$(git status --porcelain)"
 
-        # Environment: everything outside the tree the outcome may depend on.
+        # Environment: everything outside the tree the outcome may depend on, for the command $1.
         uncutsql_variables="$(env | grep '^UNCUTSQL_' | LC_ALL=C sort || true)"
-        environment="$(
-          echo "command: $COMMAND"
+        environment_of() {
+          echo "command: $1"
           echo "runner: $RUNNER_OS $RUNNER_ARCH ${ImageOS:-unknown-image} ${ImageVersion:-unknown-version}"
           echo "node: $(node --version)"
           echo "pnpm: $(pnpm --version)"
           dpkg-query --show --showformat='library: ${Package} ${Version}\n' libaio1t64 libnuma1
           # Hashed: a variable may hold a secret, such as a remote D1 token.
           echo "UNCUTSQL_* variables: $(printf '%s' "$uncutsql_variables" | sha256sum | cut -c1-16)"
-        )"
-        key="check-$tree-$(printf '%s' "$environment" | sha256sum | cut -c1-16)"
+        }
+        key_of() {
+          echo "check-$tree-$(printf '%s' "$(environment_of "$1")" | sha256sum | cut -c1-16)"
+        }
+        environment="$(environment_of "$COMMAND")"
+        key="$(key_of "$COMMAND")"
         {
           echo "key: $key"
           echo "tree: $tree"
@@ -105,15 +115,36 @@ runs:
 
         # Only records uploaded by runs of this repository count, not by pull requests from forks:
         # their workflow is theirs to change, and could upload a record without checking anything.
-        earlier_run="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/artifacts" \
-          -f name="$key" -f per_page=100 \
-          --jq '[.artifacts[] | select(.expired == false and (.workflow_run.head_repository_id | tostring) == env.REPOSITORY_ID)] | first | .workflow_run.id // empty')"
-        if [ -z "$earlier_run" ]; then
-          check "Check runs: no earlier run passed it on these sources in this environment." "$key"
+        earlier_run_of() {
+          gh api --method GET "repos/$GITHUB_REPOSITORY/actions/artifacts" \
+            -f name="$1" -f per_page=100 \
+            --jq '[.artifacts[] | select(.expired == false and (.workflow_run.head_repository_id | tostring) == env.REPOSITORY_ID)] | first | .workflow_run.id // empty'
+        }
+        skip() {
+          echo "skip=true" >> "$GITHUB_OUTPUT"
+          echo "key=" >> "$GITHUB_OUTPUT"
+          message="Check skipped: $1 on the same sources (tree $tree) in the same environment. Re-run this job to check anyway."
+          echo "::notice::$message"
+          echo "$message" >> "$GITHUB_STEP_SUMMARY"
+        }
+
+        earlier_run="$(earlier_run_of "$key")"
+        if [ -n "$earlier_run" ]; then
+          skip "run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$earlier_run passed it"
           exit 0
         fi
-        echo "skip=true" >> "$GITHUB_OUTPUT"
-        echo "key=" >> "$GITHUB_OUTPUT"
-        message="Check skipped: run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$earlier_run passed it on the same sources (tree $tree) in the same environment. Re-run this job to check anyway."
-        echo "::notice::$message"
-        echo "$message" >> "$GITHUB_STEP_SUMMARY"
+        if [ -n "$COVERED_BY" ]; then
+          runs=""
+          while IFS= read -r part; do
+            [ -z "$part" ] && continue
+            part_run="$(earlier_run_of "$(key_of "$part")")"
+            if [ -z "$part_run" ]; then
+              check "Check runs: no earlier run passed it, nor \`$part\`, one of the parts that cover it, on these sources in this environment." "$key"
+              exit 0
+            fi
+            runs="$runs, \`$part\` in $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$part_run"
+          done <<< "$COVERED_BY"
+          skip "the parts that cover it passed (${runs#, })"
+          exit 0
+        fi
+        check "Check runs: no earlier run passed it on these sources in this environment." "$key"
