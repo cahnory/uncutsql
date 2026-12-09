@@ -1,5 +1,28 @@
 # @uncutsql/sqlite-driver
 
+## 0.4.2
+
+### Patch Changes
+
+- 009b7e4: Applying a migration that adds a column to a `STRICT` table no longer fails with `Unsupported PRAGMA in migration script`.
+- Updated dependencies [127884b]
+- Updated dependencies [9d01889]
+- Updated dependencies [57a876c]
+- Updated dependencies [3580fee]
+- Updated dependencies [bdf04a0]
+- Updated dependencies [7d67169]
+- Updated dependencies [7e609d0]
+- Updated dependencies [e055891]
+- Updated dependencies [98692a5]
+- Updated dependencies [9d01889]
+- Updated dependencies [870358a]
+- Updated dependencies [57a876c]
+- Updated dependencies [bdf04a0]
+- Updated dependencies [9ca6274]
+- Updated dependencies [d55e3b5]
+  - @uncutsql/core@0.10.0
+  - @uncutsql/sqlite@0.7.0
+
 ## 0.4.1
 
 ### Patch Changes

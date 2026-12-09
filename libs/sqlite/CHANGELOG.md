@@ -1,5 +1,47 @@
 # @uncutsql/sqlite
 
+## 0.7.0
+
+### Minor Changes
+
+- e055891: Authored writes are checked to fit their columns on PostgreSQL, SQLite, libSQL and D1:
+
+  - `finalize`, `generate` and `rebase` refuse a value that can never fit its column, a SQLite literal the column would store altered, and a value the engine may alter without a trace. Write the conversion with `CAST` to accept the last one.
+  - Dialects answer through a new `fitGuard` hook. No guard is written into migrations: a dialect that answers `Guard` is refused.
+
+- 9d01889: `toDataFlow` lowers each statement to a data flow, and `carryStatements` puts your data statements into a regenerated migration, which is then split into expand and contract around them.
+- 870358a: `toDataFlow` states the cost of each statement: table rewrites, validation scans, index builds, the database write lock and the triggers that fire.
+- 57a876c: **Breaking:** - Schema files and migrations accept `DELETE`, `INSERT … VALUES | DEFAULT VALUES`, `INSERT OR <verb>`, `ON CONFLICT` and `UPDATE … FROM`, and report each data statement's read and write sets. In the parsed AST, `Insert.or` replaces `orRollback` and `Insert.query` is absent for `DEFAULT VALUES`.
+  - In a script with `BEGIN … COMMIT`, `PRAGMA foreign_keys` inside the transaction and a data statement outside it are errors.
+  - An empty migration plan encodes to `BEGIN;` and `COMMIT;`.
+  - The language service can analyze and complete a script that follows other scripts.
+  - `sqlite_sequence` resolves in a schema that has ever held an `AUTOINCREMENT` table, as in SQLite, so compacted baselines replay in full.
+- bdf04a0: A migration that answers `migrate` to a removed table or column, or to a retyped column, is laid out as expand, fill and contract. When the new schema reuses the old name, the old object is renamed to `__uncutsql_old_<name>` first, and the fill reads it. A down mirrors the answers and re-creates what up removed, empty. A migrated type change of a column in a non-`STRICT` table is mirrored back by its down too.
+- d55e3b5: Data flows model casts, `CASE`, the common text functions, `coalesce`, `nullif` and affinity conversions, and state value domains:
+
+  - `finalize` and `generate` refuse (`NeverFits`) a write of a value that can never fit its column, such as `'12abc'` into a `STRICT` `INTEGER` column.
+  - They refuse (`AlteredLiteral`) a text literal or default that a numeric column would store as a differently spelled number, such as `'0012'`.
+  - Domains follow column affinity, so copies between columns of the same affinity and defaults such as `DATETIME DEFAULT '2020-01-01'` are accepted.
+  - A hand-written table copy no longer asks about the columns it copies unchanged.
+  - Generated TypeScript types are unchanged: non-numeric text in a numeric column is only labelled.
+
+### Patch Changes
+
+- 98692a5: Replay refuses a `CREATE INDEX` that names a column its table does not have (`UndeclaredColumn`), as the database does. It was accepted before, so `generate` and `check` now report such schema sources, and `rebase` asks about such a statement.
+
+  In libSQL, a vector index on a missing column is now `UndeclaredColumn` instead of `VectorIndexColumn`.
+
+- 9ca6274: Schema files and migrations accept `ALTER TABLE [schema.]t RENAME [COLUMN] a TO b`. References follow the new name as in SQLite; renames whose result cannot be predicted are refused.
+- Updated dependencies [127884b]
+- Updated dependencies [9d01889]
+- Updated dependencies [57a876c]
+- Updated dependencies [3580fee]
+- Updated dependencies [bdf04a0]
+- Updated dependencies [7d67169]
+- Updated dependencies [7e609d0]
+- Updated dependencies [e055891]
+  - @uncutsql/core@0.10.0
+
 ## 0.6.0
 
 ### Minor Changes

@@ -1,5 +1,11 @@
 # uncutsql-vscode
 
+## 0.8.0
+
+### Minor Changes
+
+- 57a876c: Migration down files (`NNNNNN.down.sql`, `draft.down.sql`) of a configured project are checked, with completion, against the schema after their up. SQLite files accept `DELETE`, `INSERT … VALUES`, `ON CONFLICT` and `UPDATE … FROM`.
+
 ## 0.7.0
 
 ### Minor Changes

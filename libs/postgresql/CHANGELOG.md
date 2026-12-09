@@ -1,5 +1,53 @@
 # @uncutsql/postgresql
 
+## 0.7.0
+
+### Minor Changes
+
+- e055891: Authored writes are checked to fit their columns on PostgreSQL, SQLite, libSQL and D1:
+
+  - `finalize`, `generate` and `rebase` refuse a value that can never fit its column, a SQLite literal the column would store altered, and a value the engine may alter without a trace. Write the conversion with `CAST` to accept the last one.
+  - Dialects answer through a new `fitGuard` hook. No guard is written into migrations: a dialect that answers `Guard` is refused.
+
+- 9d01889: `toDataFlow` lowers each statement to a data flow, and `carryStatements` puts your data statements into a regenerated migration, which is then split into expand and contract around them. The `LOCK TABLE` that `generate` writes before a guard is recognized as plumbing, not as a statement of yours.
+- 384f34a: `toDataFlow` states the cost of each statement: table rewrites, validation scans, index builds, table locks and the triggers that fire.
+- 57a876c: **Breaking:** - Migrations accept `UPDATE`, `DELETE`, `TRUNCATE`, `INSERT … VALUES | DEFAULT VALUES` and `ON CONFLICT`, check their names and report their read and write sets. The parsed `Statement` type has the new members, and `Insert.query` is optional.
+  - In a script with `BEGIN … COMMIT`, `CONCURRENTLY` inside the transaction, a data statement after `COMMIT` and the use of an enum label added in the same transaction are errors.
+  - A migration can replace a function with `CREATE OR REPLACE FUNCTION`, so `verify` accepts the in-place function changes that `generate` writes.
+  - An empty migration plan encodes to `BEGIN;` and `COMMIT;`.
+  - The language service can analyze and complete a script that follows other scripts.
+- 79b60fa: A PostgreSQL migration that answers `migrate` is laid out as expand, fill and contract, and so is its down:
+
+  - A removed table or column, a retyped column and a removed enum label answered `migrate` are split into expand, fill and contract. A removed label rebuilds its enum type; PostgreSQL still refuses a removed label answered otherwise.
+  - The old object is renamed to `__uncutsql_old_<name>` when the new schema reuses its name. `generate` refuses a temporary name that already exists, or one longer than 63 bytes.
+  - A retyped column keeps its declared position. When it is not the last column, up and down re-create the table's tail, which rewrites the table under an exclusive lock held until the migration commits. A table that reaches 1400 column numbers gets a `ColumnNumberLimit` warning.
+  - The driver accepts the temporary `__uncutsql_old_` names.
+
+- 1a9432b: - Migrations accept `ALTER SEQUENCE … RENAME TO` on an identity column's sequence, which the migration must drop (with the column or the identity) before it ends.
+  - Migrations accept `SELECT setval('sequence', last_value, is_called) FROM sequence`, which copies a sequence position. It is the only accepted top-level `SELECT`, and `apply` and `down` run it inside the transaction.
+- 11f14fe: PostgreSQL migrations accept `INSERT … OVERRIDING { SYSTEM | USER } VALUE` before a query or `VALUES`.
+- 73b3e4a: - `character varying(n)` and `character(n)` columns have `maxLength` in their semantic type.
+  - `toDataFlow` models casts, `CASE`, assignment casts and common text functions, and states value domains, so a data statement writing a value that can never fit its column, such as an over-long string, is refused.
+  - Value domains tell apart `time`, `timestamp` and `interval` precisions, types with and without time zone, `json` and `jsonb`, and `uuid`.
+  - A float written as text, and a float literal with more digits than `extra_float_digits = 0` prints, are no longer taken to be kept as written.
+  - A bare `character` is `character(1)`, so an explicit cast to it, which truncates silently, is no longer taken to keep the value; neither is `json` into `jsonb`, which drops duplicate keys.
+
+### Patch Changes
+
+- 98692a5: Replay refuses a `CREATE INDEX` that names a column its table does not have (`UndeclaredColumn`), as the database does. It was accepted before, so `generate` and `check` now report such schema sources, and `rebase` asks about such a statement.
+
+  In libSQL, a vector index on a missing column is now `UndeclaredColumn` instead of `VectorIndexColumn`.
+
+- Updated dependencies [127884b]
+- Updated dependencies [9d01889]
+- Updated dependencies [57a876c]
+- Updated dependencies [3580fee]
+- Updated dependencies [bdf04a0]
+- Updated dependencies [7d67169]
+- Updated dependencies [7e609d0]
+- Updated dependencies [e055891]
+  - @uncutsql/core@0.10.0
+
 ## 0.6.0
 
 ### Minor Changes
