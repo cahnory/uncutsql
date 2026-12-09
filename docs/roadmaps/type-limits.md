@@ -23,14 +23,14 @@ Targets are PostgreSQL and SQLite. The experimental dialects get limits only as 
 
 ## Milestones
 
-| ID     | Owner                   | Depends on | Deliverable                                   | Relative effort | Status     |
-| ------ | ----------------------- | ---------- | --------------------------------------------- | --------------- | ---------- |
-| LIM-01 | Docs                    | —          | ADR 0052 accepted                             | Low             | ✅ Done    |
-| LIM-02 | Core / dialects         | LIM-01     | Non-finite domains and SQLite declared length | Medium          | ✅ Done    |
-| LIM-03 | TypeScript / generators | LIM-02     | Contract version 3 and its consumers          | Medium          | ✅ Done    |
-| LIM-04 | TypeScript              | LIM-03     | Limits and non-finite numbers in the mapper   | Medium          | ✅ Done    |
-| LIM-05 | generator-zod / -effect | LIM-04     | Checks in the Zod and Effect schemas          | Medium          | ✅ Done    |
-| LIM-06 | All                     | LIM-05     | Demo, documentation and release               | Low–medium      | ⬜ Pending |
+| ID     | Owner                   | Depends on | Deliverable                                   | Relative effort | Status         |
+| ------ | ----------------------- | ---------- | --------------------------------------------- | --------------- | -------------- |
+| LIM-01 | Docs                    | —          | ADR 0052 accepted                             | Low             | ✅ Done        |
+| LIM-02 | Core / dialects         | LIM-01     | Non-finite domains and SQLite declared length | Medium          | ✅ Done        |
+| LIM-03 | TypeScript / generators | LIM-02     | Contract version 3 and its consumers          | Medium          | ✅ Done        |
+| LIM-04 | TypeScript              | LIM-03     | Limits and non-finite numbers in the mapper   | Medium          | ✅ Done        |
+| LIM-05 | generator-zod / -effect | LIM-04     | Checks in the Zod and Effect schemas          | Medium          | ✅ Done        |
+| LIM-06 | All                     | LIM-05     | Demo, documentation and release               | Low–medium      | 🟡 In progress |
 
 ```mermaid
 flowchart TD
@@ -42,6 +42,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class L1,L2,L3,L4,L5 done
+    class L6 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -126,7 +127,8 @@ Decision 6 corrected: the option is documented in docs/codegen.md and the mapper
 
 ### LIM-06 — Demo, documentation and release
 
-- [ ] Demo: regenerate the SQLite and PostgreSQL codegen examples and commit them. Extend the Zod and Effect examples with refused inserts: a too-long `email` and a `total` with three fractional digits on PostgreSQL, a too-long `VARCHAR` value and `NaN` on SQLite. `codegen --check` stays current.
+- [x] Demo: regenerate the SQLite and PostgreSQL codegen examples and commit them. Extend the Zod and Effect examples with refused inserts: a too-long `email` and a `total` with three fractional digits on PostgreSQL, a too-long `VARCHAR` value and `NaN` on SQLite. `codegen --check` stays current.
+      The SQLite generated output stays gitignored; its `VARCHAR` column is `orders.note`, since the STRICT `accounts` table cannot declare one.
 - [ ] Documentation: `docs/codegen.md` (the `limits` option, what is checked for which representation, select unchanged apart from non-finite numbers, SQLite declared lengths, the `String(v)` driver assumption), and the `README.md` of `@uncutsql/typescript`, `@uncutsql/generator-zod`, `@uncutsql/generator-effect` and `@uncutsql/sqlite`.
 - [ ] Changesets for `@uncutsql/core`, `@uncutsql/postgresql`, `@uncutsql/sqlite`, `@uncutsql/typescript`, `@uncutsql/generator-zod`, `@uncutsql/generator-effect`, `@uncutsql/generator-kysely` (contract version 3).
 

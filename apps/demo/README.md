@@ -158,6 +158,20 @@ node apps/demo/examples/codegen/zod-input.ts
 The Effect SQL models and Kysely interfaces share the default branded IDs. A second Kysely module uses plain keys. Generation only reads the desired schemas. The separate
 exercises run Kysely queries and an Effect SQL repository against in-memory SQLite databases. `zod-input.ts` parses untrusted JSON with the generated Zod insert schema before a Kysely insert. See the [queries](examples/codegen/queries.ts) and the [project quick start](../../docs/codegen.md).
 
+`zod-input.ts` and `effect-sql.ts` also show insert schemas refusing a `note`
+longer than its `VARCHAR(200)` and `NaN` as a `customer_id`.
+
+## PostgreSQL insert limits
+
+The Zod and Effect insert schemas of the PostgreSQL example refuse an `email`
+longer than its `varchar(320)` and an order `total` with three fractional digits
+(`numeric(12, 2)`, mapped to `string`). Neither command needs a database:
+
+```sh
+node apps/demo/examples/codegen-postgresql/zod-input.ts
+node apps/demo/examples/codegen-postgresql/effect-sql.ts
+```
+
 ## PostgreSQL `account_plan` enum
 
 [`examples/codegen-postgresql/schema/accounts.uncut.sql`](examples/codegen-postgresql/schema/accounts.uncut.sql)

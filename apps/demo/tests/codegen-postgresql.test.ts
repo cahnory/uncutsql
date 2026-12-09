@@ -127,8 +127,15 @@ test("PostgreSQL codegen demo generates offline, matches checked-in outputs and 
       "ES2023",
       "queries.ts",
       "effect-sql.ts",
+      "zod-input.ts",
     ],
     { cwd, encoding: "utf8" },
   );
   assert.equal(compile.status, 0, compile.stdout + compile.stderr);
+});
+
+// The examples assert on import, against the checked-in outputs that the test above keeps current.
+test("the PostgreSQL insert schemas refuse values the column types cannot hold", async () => {
+  await import("../examples/codegen-postgresql/effect-sql.ts");
+  await import("../examples/codegen-postgresql/zod-input.ts");
 });
