@@ -153,8 +153,11 @@ failure, which names the file and, for a statement, `path: statement N: message`
 `NeverFits` and `AlteredLiteral` assignments. A `NULL` into `NOT NULL` that fails only on a written
 row is a preview line instead. The verdict on an authored `MayNotFit` write comes from the dialect's
 `fitGuard` hook, which `checkPairFlows` passes; for a dialect without one it refuses all
-(`NoGuardPossible`). `NoGuardPossible` refuses as `NoFitGuard`, on rebase too. `Guard` answers are not
-written yet, so finalize adds no statement to up. CLI tests: `tests/finalize-decisions.test.ts`.
+(`NoGuardPossible`). `NoGuardPossible` refuses as `NoFitGuard`, on rebase too. A `Guard` answer is
+refused as `UnwrittenFitGuard` (ADR 0049 Decision 4: writing fit guards is deferred), so finalize adds
+no statement to up. CLI tests: `tests/finalize-decisions.test.ts` (finalize, with a test-only dialect
+in `tests/fixtures/unwritten-guard-dialect.ts`) and `tests/finalize-guard-refusal.test.ts`
+(`checkPairFlows`).
 
 **Cost preview** ([ADR 0049](../../docs/adr/0049-fit-guards-and-cost-preview.md) Decision 7).
 `validateMigrationPair` returns core `costPreview` of the up flows of step 5; `previewLines`

@@ -661,7 +661,8 @@ the hook) and `select`: `"all"` for an `update` with `Total` rows, or the first 
 writes count) into a table the file created; else `"none"`.
 
 - `Guard`: its statements go in `fitGuards` (`{ document?, statement, statements }`, one entry per
-  statement, in assignment order).
+  statement, in assignment order). The CLI currently refuses these entries (`UnwrittenFitGuard`,
+  ADR 0049 Decision 4), since no dialect's fit guards are written yet.
 - `NoGuardNeeded`: nothing.
 - `NoGuardPossible`: refusal `NoFitGuard`, naming the column, the reason and the `coercion`.
 

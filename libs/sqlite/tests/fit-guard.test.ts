@@ -5,9 +5,13 @@ import { test } from "node:test";
 import { dialect } from "../src/index.ts";
 import { answered, fitGuardCases } from "./fit-guard-cases.ts";
 
-for (const { coercion, name, schema, statement } of fitGuardCases) {
+for (const { coercion, name, schema, statement, unasked } of fitGuardCases) {
   test(`fit guard hook: ${name}`, () => {
     const { answers, fitGuards, refusals } = answered(schema, statement);
+    if (unasked) {
+      assert.deepEqual([answers, fitGuards], [[], []]);
+      return;
+    }
     assert.deepEqual(
       answers.map(({ _tag }) => _tag),
       [coercion ? "NoGuardPossible" : "NoGuardNeeded"],

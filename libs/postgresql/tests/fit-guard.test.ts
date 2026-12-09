@@ -44,6 +44,9 @@ const loud: readonly Row[] = [
   ["text", "boolean", "random()"],
   ["text", "uuid", "gen_random_uuid()"],
   ["text", "e", "lower(v) || random()"],
+  // Text that is too long fails loudly, unless the extra characters are spaces (`needed*`).
+  ["integer", "varchar(5)", "CASE WHEN v > 0 THEN 'abcdefgh' ELSE 'ab' END"],
+  ["varchar(3)", "varchar(5)", "COALESCE(v, 'abcdefgh')"],
 ];
 
 const silent: readonly (readonly [...Row, coercion: RegExp])[] = [
@@ -63,8 +66,11 @@ const silent: readonly (readonly [...Row, coercion: RegExp])[] = [
   ["interval", "interval(0)", "v", /rounded to 0 digits/],
   ["timestamptz", "timestamp", "v", /AT TIME ZONE/],
   ["timetz", "time", "v", /AT TIME ZONE/],
+  ["time", "timetz", "v", /AT TIME ZONE/],
   ["timestamp", "timestamptz", "v", /AT TIME ZONE/],
   ["timestamp", "date", "v", /time of day/],
+  ["timestamp", "time", "v", /date is dropped/],
+  ["interval", "time", "v", /days and months/],
   ["json", "jsonb", "v", /duplicate keys/],
   // Of a value that nothing is known of.
   ["text", "text", "random()", /session settings/],
@@ -90,6 +96,12 @@ test("no guard is possible where the engine alters the value, naming how", () =>
     const found = answer(source, target, expression);
     assert.match(String(found), coercion, `${source} ${target} ${expression}`);
   }
+});
+
+test("known date, timestamp and bytea values into text types are not asked about", () => {
+  assert.equal(answer("date", "text"), undefined);
+  assert.equal(answer("timestamp", "varchar(5)"), undefined);
+  assert.equal(answer("bytea", "citext"), undefined);
 });
 
 test("an explicit CAST is not asked about", () => {

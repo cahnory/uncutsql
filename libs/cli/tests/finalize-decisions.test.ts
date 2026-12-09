@@ -31,7 +31,7 @@ const withB = `${base}\nCREATE TABLE b (id integer NOT NULL);`;
 const withC = "CREATE TABLE a (id integer NOT NULL PRIMARY KEY, label text, c integer);";
 const decisionsPrefix = "-- uncutsql-decisions: ";
 
-const project = (name: keyof typeof dialects, parent = base) => {
+const project = (name: keyof typeof dialects, parent = base, dialect: string = dialects[name]) => {
   const cwd = mkdtempSync(join(tmpdir(), `uncutsql-finalize-decisions-${name}-`));
   const path = (...file: string[]) => join(cwd, "migrations", ...file);
   const cmd = (input: string | undefined, ...args: string[]) =>
@@ -43,7 +43,7 @@ const project = (name: keyof typeof dialects, parent = base) => {
   };
   writeFileSync(
     join(cwd, "uncutsql.config.json"),
-    JSON.stringify({ dialect: dialects[name], schema: "schema.sql" }),
+    JSON.stringify({ dialect, schema: "schema.sql" }),
   );
   writeFileSync(join(cwd, "schema.sql"), parent);
   ok("generate");
@@ -597,4 +597,33 @@ test("sqlite: finalize refuses a literal the column would store altered", () => 
     /draft\.up\.sql: statement 2 writes '0012' into main\.a\.c, which would store 12, not '0012'/,
   );
   assert.equal(existsSync(p.path("000002.up.sql")), false);
+});
+
+// ADR 0049 Decision 4: a `Guard` answer is refused until fit guards are written.
+const guardDialect = new URL("./fixtures/unwritten-guard-dialect.ts", import.meta.url).href;
+const guardParent = "CREATE TABLE a (id integer NOT NULL PRIMARY KEY, v text);";
+const guardAfter = "CREATE TABLE a (id integer NOT NULL PRIMARY KEY, v text, n numeric);";
+
+test("sqlite: finalize refuses a Guard answer, naming the dialect, and leaves the draft unchanged", () => {
+  using p = project("sqlite", guardParent, guardDialect);
+  p.draft(guardAfter, ["UPDATE a SET n = v;"]);
+  const draft = p.read("draft.up.sql");
+  const result = p.cmd(undefined, "finalize");
+  assert.equal(result.status, 1);
+  assert.match(
+    result.stderr,
+    /draft\.up\.sql: statement 3 sqlite answers a fit guard for this write, but fit guards are not written yet \(ADR 0049 Decision 4\)\. Write the conversion explicitly, for example with CAST\./,
+  );
+  assert.equal(p.read("draft.up.sql"), draft);
+  assert.equal(existsSync(p.path("000002.up.sql")), false);
+});
+
+test("sqlite: an explicit CAST is accepted where a Guard answer would be refused", () => {
+  using p = project("sqlite", guardParent, guardDialect);
+  const explicit = "UPDATE a SET n = CAST(v AS numeric);";
+  p.draft(guardAfter, [explicit]);
+  p.ok("finalize", "--write-decisions");
+  p.accept();
+  p.ok("finalize");
+  assert.ok(p.read("000002.up.sql").includes(explicit));
 });

@@ -1943,25 +1943,26 @@ value never shows a misfit. No fit guard is written, and `select` is not read.
 The reason is NULL or "it may be …, and the column holds …"; the answer follows what assigning the
 value does. `NoGuardPossible` names the coercion.
 
-| Value into column                                                        | Answer   | Engine                                      |
-| ------------------------------------------------------------------------ | -------- | ------------------------------------------- |
-| NULL into `NOT NULL` or a primary key                                    | needed   | `23502`                                     |
-| integer or `numeric` beyond the range or precision                       | needed   | `22003`                                     |
-| text into an enum, `uuid`, `boolean`, `json`, `bytea`; no cast           | needed   | `22P02` for a literal, else `42804`         |
-| text longer than `varchar(n)` or `character(n)`, not by spaces           | needed\* | `22001`                                     |
-| text longer than the length by spaces only                               | possible | cuts them                                   |
-| `numeric` with more fractional digits than the column's scale            | possible | rounds                                      |
-| `numeric` or float into an integer type (not `numeric(p,0)`)             | possible | rounds                                      |
-| integer, `numeric` or float into a float type that does not hold it      | possible | rounds                                      |
-| float into `numeric`                                                     | possible | keeps 6 or 15 significant digits            |
-| time, timestamp or interval with more fractional digits                  | possible | rounds                                      |
-| `timestamptz` into `timestamp`; `timestamp` or `date` into `timestamptz` | possible | follows the session's `TimeZone`            |
-| `timetz` into `time`; `time` into `timetz`                               | possible | drops the offset; adds the session's        |
-| timestamp into `date` or a time type; `interval` into `time`             | possible | drops the date, the time of day or the days |
-| `json` into `jsonb`                                                      | possible | keeps the last duplicate key, reorders      |
-| float, date, timestamp, interval or `bytea` into a text type or `citext` | possible | the text follows session settings           |
-| any value into another extension type                                    | possible | its casts are not modeled                   |
-| a column the flow does not state                                         | possible | unknown                                     |
+| Value into column                                                                            | Answer   | Engine                                      |
+| -------------------------------------------------------------------------------------------- | -------- | ------------------------------------------- |
+| NULL into `NOT NULL` or a primary key                                                        | needed   | `23502`                                     |
+| integer or `numeric` beyond the range or precision                                           | needed   | `22003`                                     |
+| text into an enum, `uuid`, `boolean`, `json`, `bytea`; no cast                               | needed   | `22P02` for a literal, else `42804`         |
+| text longer than `varchar(n)` or `character(n)`, not by spaces                               | needed\* | `22001`                                     |
+| text longer than the length by spaces only                                                   | possible | cuts them                                   |
+| `numeric` with more fractional digits than the column's scale                                | possible | rounds                                      |
+| `numeric` or float into an integer type (not `numeric(p,0)`)                                 | possible | rounds                                      |
+| integer, `numeric` or float into a float type that does not hold it                          | possible | rounds                                      |
+| float into `numeric`                                                                         | possible | keeps 6 or 15 significant digits            |
+| time, timestamp or interval with more fractional digits                                      | possible | rounds                                      |
+| `timestamptz` into `timestamp`; `timestamp` or `date` into `timestamptz`                     | possible | follows the session's `TimeZone`            |
+| `timetz` into `time`; `time` into `timetz`                                                   | possible | drops the offset; adds the session's        |
+| timestamp into `date` or a time type; `interval` into `time`                                 | possible | drops the date, the time of day or the days |
+| `json` into `jsonb`                                                                          | possible | keeps the last duplicate key, reorders      |
+| float (or an array of floats) into a text type or `citext`                                   | possible | the text follows `extra_float_digits`       |
+| date, timestamp, interval or `bytea`, reached only through a value of which nothing is known | possible | the text follows session settings           |
+| any value into another extension type                                                        | possible | its casts are not modeled                   |
+| a column the flow does not state                                                             | possible | unknown                                     |
 
 \* "needed" only when no silent row applies: a bound that allows longer text also allows trailing
 spaces, so `varchar(255)` into `varchar(50)` is `NoGuardPossible`.
@@ -1970,8 +1971,8 @@ spaces, so `varchar(255)` into `varchar(50)` is `NoGuardPossible`.
   reaches in the column's type (for an array, its element type): `NoGuardNeeded` for enums, `uuid`,
   `boolean`, `bytea` and `json`.
 - Core asks about arrays and extension types only for NULL, as their columns hold `anything`.
-- The lowering calls date, timestamp, interval and `bytea` into unbounded text `Fits`, so core does
-  not ask about them.
+- The lowering calls date, timestamp, interval and `bytea` into any text type `Fits`, a too-short
+  `varchar(n)` or `character(n)` failing loudly with 22001, so core does not ask about them.
 - Identity and `serial` values are `Opaque`: an authored `INSERT` that omits such a column is asked
   about an unknown value, which an integer column refuses.
 - A generated `timestamp(6)` → `timestamp(0)` type change is caught by ADR 0042: it is `may_lose`,

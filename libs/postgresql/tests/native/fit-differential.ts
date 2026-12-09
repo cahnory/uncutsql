@@ -171,6 +171,9 @@ const families: Readonly<Record<string, readonly Case[]>> = {
     { expression: "v", outcomes: ["kept", "22001", "changed"], seeds: [x(50), x(51), `'a${" ".repeat(60)}'`], source: "varchar(255)", target: "varchar(50)", verdict: "MayNotFit" },
     // Excess trailing spaces are truncated without an error.
     { expression: `'a${" ".repeat(60)}'`, outcomes: ["changed"], target: "varchar(50)", verdict: "MayNotFit" },
+    // Text longer than the length, by characters other than spaces, fails loudly: no guard needed.
+    { expression: "CASE WHEN v > 0 THEN 'abcdefgh' ELSE 'ab' END", outcomes: ["22001", "kept"], seeds: ["1", "0"], source: "integer", target: "varchar(5)", verdict: "MayNotFit" },
+    { expression: "COALESCE(v, 'abcdefgh')", outcomes: ["kept", "22001"], seeds: ["'abc'", "NULL"], source: "varchar(3)", target: "varchar(5)", verdict: "MayNotFit" },
   ],
 };
 

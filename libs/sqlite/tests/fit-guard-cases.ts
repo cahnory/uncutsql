@@ -17,6 +17,8 @@ export interface FitGuardCase {
   readonly schema: string;
   readonly seed: string;
   readonly statement: string;
+  /** A known literal that core decides before the hook is asked; the engine still decides the value. */
+  readonly unasked?: true;
 }
 
 const tables = (source: string, target: string, options = "") =>
@@ -134,9 +136,59 @@ const unknown: readonly FitGuardCase[] = (
   statement: anything,
 }));
 
+// Values that are known not to be numeric text, or are blobs: the engine refuses them loudly.
+const kinds: readonly FitGuardCase[] = [
+  {
+    engine: /cannot store TEXT value in INTEGER column/,
+    name: "CURRENT_DATE into STRICT INTEGER",
+    schema: tables("BLOB", "INTEGER", " STRICT"),
+    seed: row("1"),
+    statement: "INSERT INTO t (w) VALUES (CURRENT_DATE);",
+  },
+  {
+    engine: /cannot store TEXT value in REAL column/,
+    name: "CURRENT_DATE into STRICT REAL",
+    schema: tables("BLOB", "REAL", " STRICT"),
+    seed: row("1"),
+    statement: "INSERT INTO t (w) VALUES (CURRENT_DATE);",
+  },
+  {
+    engine: /datatype mismatch/,
+    name: "CURRENT_DATE into the rowid",
+    schema: tables("BLOB", "INTEGER PRIMARY KEY"),
+    seed: row("1"),
+    statement: "INSERT INTO t (w) VALUES (CURRENT_DATE);",
+  },
+  {
+    engine: /cannot store BLOB value in INTEGER column/,
+    name: "a blob into STRICT INTEGER",
+    schema: tables("BLOB", "INTEGER", " STRICT"),
+    seed: row("1"),
+    statement: "INSERT INTO t (w) VALUES (x'00');",
+    unasked: true,
+  },
+  {
+    engine: /cannot store BLOB value in REAL column/,
+    name: "a blob into STRICT REAL",
+    schema: tables("BLOB", "REAL", " STRICT"),
+    seed: row("1"),
+    statement: "INSERT INTO t (w) VALUES (x'00');",
+    unasked: true,
+  },
+  {
+    engine: /datatype mismatch/,
+    name: "a blob into the rowid",
+    schema: tables("BLOB", "INTEGER PRIMARY KEY"),
+    seed: row("1"),
+    statement: "INSERT INTO t (w) VALUES (x'00');",
+    unasked: true,
+  },
+];
+
 export const fitGuardCases: readonly FitGuardCase[] = [
   ...values,
   ...unknown,
+  ...kinds,
   {
     engine: ["1.0"],
     name: "integers within 2^53 into REAL",

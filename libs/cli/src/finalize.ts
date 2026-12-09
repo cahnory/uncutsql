@@ -17,6 +17,7 @@ import type {
   DataChecksInput,
   DataStatementUse,
   Dialect,
+  DiffDiagnostic,
   DownDecision,
   HarmlessWrites,
   MigrationDecision,
@@ -375,6 +376,30 @@ export const validateMigrationPair = <Ast, Plan, E extends Error, R>(
     return { harmlessWrites, preview: costPreview(flows?.up ?? [], emptyOnly), risks, target };
   });
 
+const byStatement = (a: { statement?: number }, b: { statement?: number }) =>
+  (a.statement ?? Number.MAX_SAFE_INTEGER) - (b.statement ?? Number.MAX_SAFE_INTEGER);
+
+/**
+ * A `Guard` answer is refused: fit guards are not written yet (ADR 0049 Decision 4), so the
+ * author writes the conversion. Core still returns the statements; the refusal is here.
+ */
+const unwrittenFitGuards = (
+  name: string,
+  fitGuards: ReturnType<typeof checkDataFlows>["fitGuards"],
+  flows: DataChecksInput["flows"],
+): DiffDiagnostic[] =>
+  fitGuards.map(({ document, statement }) => {
+    const flow = flows?.find((item) => item.statement === statement && item.document === document);
+    return {
+      code: "UnwrittenFitGuard",
+      ...(document === undefined ? {} : { document }),
+      message: `${name} answers a fit guard for this write, but fit guards are not written yet (ADR 0049 Decision 4). Write the conversion explicitly, for example with CAST.`,
+      side: "after",
+      statement,
+      table: (flow?._tag === "DataFlow" && flow.target) || { name: "" },
+    };
+  });
+
 /**
  * `checkDataFlows` on up, from `before` to `after`, and on down back, when the pair has one (`down`).
  * Up's renames hold in reverse for down (ADR 0048 Decision 8).
@@ -401,10 +426,14 @@ export const checkPairFlows = (
   const fitGuard =
     dialect.fitGuard ??
     (() => ({ _tag: "NoGuardPossible" as const, coercion: `${name} writes no fit guards` }));
-  const check = (file: StatementFile, input: Omit<DataChecksInput, "fitGuard" | "typeChange">) => ({
-    file,
-    found: checkDataFlows({ ...input, fitGuard, typeChange }),
-  });
+  const check = (file: StatementFile, input: Omit<DataChecksInput, "fitGuard" | "typeChange">) => {
+    const found = checkDataFlows({ ...input, fitGuard, typeChange });
+    const refusals = [
+      ...found.refusals,
+      ...unwrittenFitGuards(name, found.fitGuards, input.flows),
+    ].toSorted(byStatement);
+    return { file, found: { ...found, refusals } };
+  };
   const up = check("up", {
     after,
     answers: upAnswers,

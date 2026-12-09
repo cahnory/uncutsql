@@ -60,10 +60,10 @@ Value domains extend `SemanticValueDomain` with text length bounds and a three-s
   - inserts each Guard answer's statements right after its write;
   - returns the guarded pair.
 
-  finalize, the direct generate path and rebase write the guarded pair before hashing. Validating a guarded pair gives the same pair. Drafts being written get no guards.
+  finalize, the direct generate path and rebase write the guarded pair before hashing. Validating a guarded pair gives the same pair. Drafts being written get no guards. Deferred (Decision 4).
 
 - E8 `checkDataFlows` takes `fitGuard?` and returns `fitGuards: { document?; statement; statements }[]` plus the E5 refusals. When `fitGuard` is absent, MayNotFit is ignored (callers that derive no guards). The CLI passes the dialect's hook, or a refuse-all function when the dialect has none.
-- E9 Each dialect lists every MayNotFit reason its domains can produce and its answer for each, in its DEVELOPMENT.md. If no dialect answers Guard, the placement work is reported back before it is built.
+- E9 Each dialect lists every MayNotFit reason its domains can produce and its answer for each, in its DEVELOPMENT.md. If no dialect answers Guard, the placement work is reported back before it is built. Result (DMG-16-19, DMG-16-20): no reason gets `Guard` in SQLite or PostgreSQL; placement deferred (Decision 4).
 
 ## Decision 3 — Placement
 
@@ -78,6 +78,10 @@ Value domains extend `SemanticValueDomain` with text length bounds and a three-s
 - Each guard parses with finalize's own strict parser, reuses the dialect's scratch guard mechanism, and is a no-op in the net flow (a read that aborts), so it never becomes a finding of its own. Rebase classifies guards as plumbing.
 - A guard reached again by a re-finalize (after an edit) is re-derived: finalize removes the guards it derived earlier by recognizing them through the data flow model (plumbing explained by the fit rule), not by text or marker.
 - No author-written check in this roadmap: an author who wants a stronger check writes a statement that aborts, which finalize treats as any other read.
+
+**Deferred (decided 2026-12-08, maintainer).** Writing fit guards (the StatementEdit insert, strip and re-derive on re-finalize, the rebase check of kept guards) is deferred while no dialect answers `Guard`: under Decision 2, SQLite and PostgreSQL either store a fitting value or coerce without a trace. The `Guard` answer stays in the hook contract. Until placement exists, a `Guard` answer is refused at generation, naming the statement and the dialect, so a dialect never believes a guard was written.
+
+Encoding (planner, 2026-12-08): the CLI's `checkPairFlows` turns each `fitGuards` entry returned by `checkDataFlows` into a refusal with code `UnwrittenFitGuard` at that statement (and document), with the message `<dialect> answers a fit guard for this write, but fit guards are not written yet (ADR 0049 Decision 4). Write the conversion explicitly, for example with CAST.` It refuses wherever refusals refuse: finalize, the direct generate path, rebase and regenerate, stale drafts. Core is unchanged: `checkDataFlows` still returns `fitGuards`.
 
 ## Decision 5 — Guard cost and folding
 
