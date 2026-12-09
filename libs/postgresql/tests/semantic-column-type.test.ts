@@ -52,8 +52,11 @@ const integer64 = {
   minimum: "-9223372036854775808",
   precision: { digits: 64, radix: 2 },
 } as const;
-const real24 = { kind: "real", precision: { digits: 24, radix: 2 } } as const;
-const real53 = { kind: "real", precision: { digits: 53, radix: 2 } } as const;
+const nonFinite = ["NaN", "Infinity", "-Infinity"] as const;
+const real24 = { kind: "real", nonFinite, precision: { digits: 24, radix: 2 } } as const;
+const real53 = { kind: "real", nonFinite, precision: { digits: 53, radix: 2 } } as const;
+const decimal = (digits: number, scale: number) =>
+  ({ kind: "decimal", nonFinite: ["NaN"], precision: { digits, radix: 10, scale } }) as const;
 const text = { kind: "text" } as const;
 const temporalDomain = (kind: "time" | "timestamp", label: string, fractionalDigits = 6) =>
   ({ class: `postgresql:${label}`, fractionalDigits, kind }) as const;
@@ -73,9 +76,11 @@ const cases: readonly (readonly [string, SemanticValueDomain])[] = [
   ["smallint", integer16],
   ["integer", integer32],
   ["bigint", integer64],
-  ["numeric", { kind: "decimal" }],
-  ["numeric(10)", { kind: "decimal", precision: { digits: 10, radix: 10, scale: 0 } }],
-  ["numeric(10,2)", { kind: "decimal", precision: { digits: 10, radix: 10, scale: 2 } }],
+  ["numeric", { kind: "decimal", nonFinite }],
+  ["numeric(5)", decimal(5, 0)],
+  ["numeric(10)", decimal(10, 0)],
+  ["numeric(10,2)", decimal(10, 2)],
+  ["numeric(12,2)", decimal(12, 2)],
   ["real", real24],
   ["double precision", real53],
   ["text", text],

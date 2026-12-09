@@ -259,7 +259,9 @@ const literalDomain = (
           : written._tag === "UnaryExpression" && written.operand._tag === "NumericLiteral"
             ? `-${written.operand.value}`
             : undefined;
-      return decimal === undefined ? undefined : { ...domain, maximum: decimal, minimum: decimal };
+      // The one value is stated, so the type's non-finite values are not its own.
+      const { nonFinite: _, ...numeric } = domain;
+      return decimal === undefined ? undefined : { ...numeric, maximum: decimal, minimum: decimal };
     }
     default: {
       return domain;

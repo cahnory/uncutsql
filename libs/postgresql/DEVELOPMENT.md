@@ -1814,6 +1814,10 @@ without spaces, quoted only where needed.
   `maxLength` 36) and `interval`. Time, timestamp and interval types state `fractionalDigits` (the
   modifier, else 6). `interval` stays `opaque`, with its codegen warning, but its label makes it a
   domain here. A time or timestamp literal states its own digits.
+- Non-finite values (`nonFinite`, [ADR 0052](../../docs/adr/0052-type-limits.md) Decision 4, probe
+  P4 on PostgreSQL 18, the supported server): `real`, `double precision` and bare `numeric` store
+  `NaN`, `Infinity` and `-Infinity`; `numeric(p)` and `numeric(p, s)` store `NaN`; integers none. A
+  numeric literal carries none.
 - Functions, as core's function table names them:
 
   | PostgreSQL                             | Core               | Operands        |

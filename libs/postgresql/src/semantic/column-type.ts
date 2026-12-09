@@ -52,12 +52,16 @@ const bigint = {
   minimum: "-9223372036854775808",
   precision: { digits: 64, radix: 2 },
 } as const satisfies SemanticValueDomain;
+/** What floating-point types and `numeric` without modifiers store besides finite numbers. */
+const nonFinite = ["NaN", "Infinity", "-Infinity"] as const;
 const real = {
   kind: "real",
+  nonFinite,
   precision: { digits: 24, radix: 2 },
 } as const satisfies SemanticValueDomain;
 const doublePrecision = {
   kind: "real",
+  nonFinite,
   precision: { digits: 53, radix: 2 },
 } as const satisfies SemanticValueDomain;
 const text = { kind: "text" } as const satisfies SemanticValueDomain;
@@ -96,9 +100,11 @@ export const columnTypeDomains = {
   jsonb: fixed(jsonb),
   numeric: ({ modifiers }) =>
     modifiers === undefined
-      ? { kind: "decimal" }
+      ? { kind: "decimal", nonFinite }
       : {
           kind: "decimal",
+          // A precision refuses the infinities, not `NaN`.
+          nonFinite: ["NaN"],
           precision: {
             digits: modifiers[0] ?? 0,
             radix: 10,

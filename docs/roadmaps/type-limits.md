@@ -67,7 +67,7 @@ Decision 6 corrected: the option is documented in docs/codegen.md and the mapper
 ### LIM-02 — Non-finite domains and SQLite declared length
 
 - [x] `SemanticValueDomain`: `nonFinite` on `integer`, `decimal` and `real` domains ([ADR 0052 Decision 4](../adr/0052-type-limits.md#decision-4--non-finite-numbers-come-from-the-domain)), and the mapper's domain decoder (`libs/typescript/src/mapper.ts`). Core and decoder part done (LIM-02-1); no dialect emits it yet.
-- [ ] PostgreSQL: all three for `real`, `double precision` and bare `numeric`; `NaN` for `numeric(p, s)`.
+- [x] PostgreSQL: all three for `real`, `double precision` and bare `numeric`; `NaN` for `numeric(p, s)`. Done (LIM-02-2); literals carry none ([notes](../../libs/postgresql/DEVELOPMENT.md#data-flow-lowering-adr-0048)).
 - [ ] SQLite: `Infinity` and `-Infinity` for the `REAL` and `NUMERIC` affinity domains, none for `INTEGER`, never `NaN`.
 - [x] Core: containment in `libs/core/src/value-domain.ts` requires a subset of `nonFinite`, and `describe` names the non-finite values in fit reasons.
 - [ ] SQLite: `maxLength` on the `declared` text domain of a text-affinity declaration with a positive first modifier, never on `possibleValues`; `typeDomain` drops it ([Decision 5](../adr/0052-type-limits.md#decision-5--sqlite-records-the-declared-text-length)).
