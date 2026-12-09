@@ -85,7 +85,7 @@ export type {
   ExpressionGrammar,
   ExpressionRules,
 } from "./codecs/expression/expression-rule.ts";
-export type { SqliteExpressionMembers } from "./codecs/expression/sqlite-members.ts";
+export type { SqliteExpressionMembers, SubqueryRules } from "./codecs/expression/sqlite-members.ts";
 export { grammar, sqliteGrammar } from "./grammar.ts";
 export type {
   ColumnConstraintsOverride,
@@ -98,6 +98,7 @@ export type {
   TableConstraintsOverride,
   TableOptionsOverride,
 } from "./grammar.ts";
+export type { SqliteLexical } from "./codecs/lexical.ts";
 export type { SqliteLexicon } from "./lexer/lexicon.ts";
 export { tableConstraint } from "./codecs/table-constraint.ts";
 export type { TableConstraint } from "./codecs/table-constraint.ts";
@@ -123,7 +124,10 @@ export {
   columnDefinitionRule,
   columnWithLabelRule,
 } from "./codecs/column-definition/column-definition-rule.ts";
-export type { ColumnDefinitionRules } from "./codecs/column-definition/column-definition-rule.ts";
+export type {
+  ColumnDefinitionRules,
+  ColumnWithLabel,
+} from "./codecs/column-definition/column-definition-rule.ts";
 /** A table name, optionally qualified by its schema, of the default grammar. */
 export const tableReference: Codec<TableReference> = grammar.lexical.tableReference;
 export type { TableReference } from "./codecs/table-reference.ts";

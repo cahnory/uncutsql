@@ -199,6 +199,7 @@ export {
 } from "./language-service.ts";
 export type {
   LanguageService,
+  ParsedScript,
   SchemaAnalysis,
   SchemaCandidate,
   SchemaCompletion,
@@ -213,6 +214,7 @@ export type {
   SchemaSymbol,
   SchemaSymbolKind,
   SourceSpan,
+  SourceTree,
 } from "./language-service.ts";
 export { CodegenError, generatedFileHeader } from "./codegen.ts";
 export type {

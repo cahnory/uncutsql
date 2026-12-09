@@ -56,6 +56,7 @@ export type {
 } from "./codecs/query/types.ts";
 export type { PostgresqlGrammar } from "./grammar.ts";
 export { fromDatabaseSchema, toDatabaseSchema } from "./database.ts";
+export type { ReplayOptions } from "./database.ts";
 export { dialect } from "./dialect.ts";
 export { restoreDefinitions, schemaParts } from "./extract.ts";
 export type {
