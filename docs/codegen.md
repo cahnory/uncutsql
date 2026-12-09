@@ -230,19 +230,24 @@ To map them with the `text` representation instead (`string` by default), set th
 
 ## Write limits
 
-The mapped schema records, on insert and update values only, what a column type accepts beyond its TypeScript type:
+`insert` and `update` schemas check the values that a column type cannot store unchanged. The Zod and Effect generators print these checks. A check is printed only where it is exact for the representation, so it never refuses a value the database keeps as it is. Generated TypeScript types and Kysely output are unaffected.
 
-| Column type                         | Representation       | Limit                                          |
-| ----------------------------------- | -------------------- | ---------------------------------------------- |
-| integer                             | `number`             | a safe integer, within the bounds that are too |
-| integer                             | `bigint`             | its bounds                                     |
-| integer with both bounds            | `string`             | the digits of the wider bound, no fraction     |
-| decimal with a precision and scale  | `number` or `string` | the precision and scale                        |
-| text with a length, such as varchar | `string`             | the length in code points                      |
+| Column type                         | Representation       | Checked on writes                                                      |
+| ----------------------------------- | -------------------- | ---------------------------------------------------------------------- |
+| integer                             | `number`             | a safe integer, and each bound that is one                             |
+| integer                             | `bigint`             | its bounds                                                             |
+| integer with both bounds            | `string`             | the digits of the wider bound, no fraction                             |
+| decimal with a precision and scale  | `number` or `string` | at most `precision − scale` integer digits and `scale` fraction digits |
+| text with a length, such as varchar | `string`             | the length in code points                                              |
 
-There are no limits on reads, column overrides, literal unions, labelled text such as `uuid`, external types or nested values. When several domains of a column share a representation (conservative mode), it is limited only if they all give the same limits. Generated TypeScript types are unaffected, and the Effect and Zod schemas do not check limits yet.
+- **Select is unchanged apart from non-finite numbers.** `select` schemas carry no limits, so existing rows always read. A `number` column accepts `NaN`, `Infinity` or `-Infinity` only where its database keeps that value: PostgreSQL `real`, `double precision` and bare `numeric` keep all three, `numeric(p, s)` keeps `NaN`, and integers keep none; SQLite `REAL` and `NUMERIC` columns keep `Infinity` and `-Infinity`, and no SQLite column keeps `NaN`. Effect renders a number that keeps none as `Schema.Finite`. Non-finite numbers are checked with `limits: false` too.
+- **Decimal numbers are checked as text.** A JavaScript number is checked on `String(v)`, the text the `pg` driver sends, so `1.005` is refused in a `numeric(12, 2)` column, which would round it to `1.01`. This assumes the driver sends numbers that way, as node-postgres does. If your driver sends them differently, convert the value to a decimal string first.
+- **Decimal strings use plain notation.** `"12.50"` passes. Exponent notation such as `"1.25e1"`, `"NaN"` and text with surrounding spaces are refused although PostgreSQL parses them. More fraction digits than the scale are refused too, since PostgreSQL would round them.
+- **SQLite declared lengths.** A `VARCHAR(n)`, `CHARACTER(n)` or `NVARCHAR(n)` column with a positive length checks `n` code points on writes. SQLite stores longer text without an error, so rows already longer still read, and `CAST` is not checked. `NUMERIC(p, s)` modifiers are not checked.
+- **Conservative mode.** When several domains of a column share a representation, the column is limited only if they all give the same limits.
+- **Not checked:** labelled text such as `uuid`, column overrides, external types, nested values (array elements, object and map entries) and literal unions, whose values are already exact.
 
-To map shapes only, set this in the mapper's `options`:
+To map shapes only (non-finite numbers are kept), set this in the mapper's `options`:
 
 ```json
 { "limits": false }

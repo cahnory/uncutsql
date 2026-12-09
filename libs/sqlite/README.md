@@ -176,6 +176,16 @@ The dialect provides the column facts that `uncutsql codegen` uses: types, nulla
 defaults, generated columns, keys and foreign keys. Views are reported and skipped. See the
 [code generation guide](../../docs/codegen.md).
 
+Generated `insert` and `update` schemas check on writes only:
+
+- A `VARCHAR(n)`, `CHARACTER(n)` or `NVARCHAR(n)` column with a positive length refuses text
+  longer than `n` code points. SQLite itself would store it, and rows already longer still read.
+  `NUMERIC(p, s)` modifiers are not checked.
+- `NaN` is never accepted. `Infinity` and `-Infinity` are accepted only in `REAL` and `NUMERIC`
+  columns.
+- An `INTEGER` column read as a `number` accepts only safe integers (beyond 2^53 − 1 they lose
+  precision). Use `"runtime": "bigint"` for the full 64-bit range.
+
 ## Use as a library
 
 All operations return [Effect](https://effect.website) values.

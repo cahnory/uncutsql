@@ -133,6 +133,19 @@ with it, both when reading and when writing:
 - **PostgreSQL** with `pg`, and **MySQL** with `mysql2`: see the settings in the
   [code generation guide](../../docs/codegen.md#postgresql).
 
+## Limits
+
+With `limits` on (the default), `insert` and `update` values carry the
+[write limits](../../docs/codegen.md#write-limits) of their column types, and the Zod and Effect
+generators print them as checks. Select values carry none. What users can hit:
+
+- Decimal numbers are checked on `String(v)`, the text the `pg` driver sends. A driver that sends
+  numbers differently needs the value converted to a decimal string first.
+- Decimal strings must use plain notation (`"12.50"`, not `"1.25e1"`) with no more fraction digits
+  than the scale.
+- Labelled text such as `uuid`, column overrides and nested values get no limits.
+- `"limits": false` removes every write limit and keeps the non-finite numbers.
+
 ## Branded keys
 
 Each single-column primary key gets a brand, and every foreign key that references it,
