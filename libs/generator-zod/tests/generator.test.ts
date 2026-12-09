@@ -537,6 +537,22 @@ test("a __proto__ table property is accepted and is an own property of tables", 
   assert.deepEqual(Object.keys(tables.__proto__), ["select", "insert", "update"]);
 });
 
+test("a table alias never shadows the global Uint8Array used by binary columns", async (t) => {
+  const cwd = workspace(t);
+  const schema: TypeScriptApplicationSchema = {
+    ...schemaOf([]),
+    relations: [tableOf("uint8Array", [["col", { kind: "binary", name: "Uint8Array" }]])],
+  };
+  const content = contentOf(schema);
+  const mod = await load(cwd, content);
+  const select: z.ZodType = mod.tables.uint8Array.select;
+  assert.equal(select.safeParse({ col: Buffer.from([1]) }).success, true);
+  assert.equal(select.safeParse({ col: [1] }).success, false);
+  assert.ok(content.includes("export const Uint8Array_2 ="), content);
+  assert.equal(Object.hasOwn(mod, "Uint8Array"), false);
+  assert.equal(Object.hasOwn(mod, "Uint8Array_2"), true);
+});
+
 test("insert input types follow exactOptionalPropertyTypes", async (t) => {
   const cwd = workspace(t);
   writeFileSync(join(cwd, "schemas.mts"), contentOf(itemsSchema()));

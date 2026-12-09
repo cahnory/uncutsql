@@ -272,7 +272,7 @@ export function renderZodModule(schema: TypeScriptApplicationSchema): string {
           );
       }
     },
-    reserved: ["z", "Brand", "canonicalBrand", "tables"],
+    reserved: ["z", "Brand", "canonicalBrand", "tables", "Uint8Array"],
     schema,
   });
   const entries = tables.map(({ alias, table }) =>
