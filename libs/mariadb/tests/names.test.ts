@@ -6,7 +6,7 @@ import { test } from "node:test";
 
 import { constraintNames, derivedNameCollisions } from "@uncutsql/mysql";
 
-import { mariadbDerivedNames, mariadbRenameRule } from "../src/lowering.ts";
+import { mariadbDerivedNames, mariadbRenameRule } from "../src/model.ts";
 import { mariadbConstraintNameScope } from "../src/model.ts";
 import { modelOf } from "./native/migrations.ts";
 

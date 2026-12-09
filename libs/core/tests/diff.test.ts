@@ -3,10 +3,10 @@ import { test } from "node:test";
 
 import { Effect, Result } from "effect";
 
+import { diffTriggers } from "../src/diff.ts";
 import {
   decodeDatabaseSchema,
   diffDatabases,
-  diffTriggers,
   planDatabaseMigration,
   prepareMigrationDecisions,
   resolveMigrationDecisions,

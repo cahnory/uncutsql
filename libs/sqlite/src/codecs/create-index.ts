@@ -19,4 +19,3 @@ export const createIndexBodyGrammar: Codec<CreateIndex> = createIndexBodyRule(
   indexTerm,
 );
 export const createIndex = document(followedBy(createIndexBodyGrammar, terminator), trivia);
-export type { CreateIndex, IndexTerm } from "./create-index/create-index-rule.ts";

@@ -268,11 +268,11 @@ export const renameSpans = (key: string, analysis: SchemaAnalysis): SourceSpan[]
     .map(({ end, start }) => ({ end, start }))
     .sort((left, right) => left.start - right.start);
 
-interface SourceTree extends SourceSpan {
+export interface SourceTree extends SourceSpan {
   readonly children: readonly SourceTree[];
 }
 
-interface ParsedScript<A> {
+export interface ParsedScript<A> {
   /** One node per statement. */
   readonly sourceMap: readonly SourceTree[];
   readonly value: readonly A[];

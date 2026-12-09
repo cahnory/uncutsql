@@ -3,20 +3,23 @@ import { Effect } from "effect";
 import { document, followedBy } from "@uncutsql/codec";
 import type { Codec, EncodeError, ParseError } from "@uncutsql/codec";
 
-import type { SqliteColumnConstraintMembers } from "./codecs/column-constraint.ts";
+import type { SqliteColumnConstraintMembers } from "./codecs/column-constraint/column-constraint-rule.ts";
 import { columnDefinition } from "./codecs/column-definition.ts";
-import type { ColumnDefinition } from "./codecs/column-definition.ts";
+import type { ColumnDefinition } from "./codecs/column-definition/column-definition-rule.ts";
 import { createIndex } from "./codecs/create-index.ts";
-import type { CreateIndex } from "./codecs/create-index.ts";
+import type { CreateIndex } from "./codecs/create-index/create-index-rule.ts";
 import { createTable } from "./codecs/create-table-statement.ts";
-import type { CreateTable, StatementDocument } from "./codecs/create-table-statement.ts";
+import type {
+  CreateTable,
+  StatementDocument,
+} from "./codecs/create-table-statement/create-table-statement-rule.ts";
 import { createTrigger } from "./codecs/create-trigger.ts";
-import type { CreateTrigger } from "./codecs/create-trigger.ts";
+import type { CreateTrigger } from "./codecs/create-trigger/create-trigger-rule.ts";
 import { createView } from "./codecs/create-view.ts";
-import type { CreateView } from "./codecs/create-view.ts";
+import type { CreateView } from "./codecs/create-view/create-view-rule.ts";
 import type { DataStatement } from "./codecs/data-statements.ts";
 import type { Expression } from "./codecs/expression/types.ts";
-import type { SqliteTableConstraintMembers } from "./codecs/table-constraint.ts";
+import type { SqliteTableConstraintMembers } from "./codecs/table-constraint/table-constraint-rule.ts";
 import type { TableOption } from "./codecs/table-options.ts";
 import { grammar as defaultGrammar } from "./grammar.ts";
 import type { SqliteGrammar } from "./grammar.ts";

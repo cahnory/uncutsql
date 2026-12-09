@@ -3,9 +3,9 @@ import { Effect } from "effect";
 import { EncodeError } from "@uncutsql/codec";
 import type { TypeChangeLiteral } from "@uncutsql/core";
 
-import type { CreateIndex } from "./codecs/create-index.ts";
+import type { CreateIndex } from "./codecs/create-index/create-index-rule.ts";
+import type { CreateTable } from "./codecs/create-table-statement/create-table-statement-rule.ts";
 import { stringLiteral } from "./codecs/string-literal.ts";
-import type { CreateTable } from "./create-table.ts";
 import { defaultCodecs } from "./profile-codecs.ts";
 import type { ProfileCodecs } from "./profile-codecs.ts";
 import type { TableIdentity } from "./schema-identity.ts";

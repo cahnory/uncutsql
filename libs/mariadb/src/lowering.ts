@@ -3,9 +3,6 @@ import type { LoweringProfile, MysqlLowering } from "@uncutsql/mysql";
 
 import { mariadbDerivedNames, mariadbModelProfile, mariadbRenameRule } from "./model.ts";
 
-export { mariadbRenameRule };
-export { mariadbDerivedNames } from "./model.ts";
-
 /*
  * MariaDB's lowering profile (ADR 0012 Decision 4, rows 22, 25 and 31 after P12, P13, P14 and
  * P16), applied to MySQL's lowering. Generated-column conversions are MySQL's: only STORED ↔

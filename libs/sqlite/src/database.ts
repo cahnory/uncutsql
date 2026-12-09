@@ -28,15 +28,18 @@ import type {
 import { refusedAddColumn } from "./add-column.ts";
 import type { AlterTableRenameColumn, AlterTableStatement } from "./codecs/alter-table.ts";
 import type { AlterTableAddColumn, AlterTableRename } from "./codecs/alter-table.ts";
-import type { CreateIndex } from "./codecs/create-index.ts";
-import type { CreateTrigger } from "./codecs/create-trigger.ts";
-import type { CreateView } from "./codecs/create-view.ts";
+import type { CreateIndex } from "./codecs/create-index/create-index-rule.ts";
+import type {
+  CreateTable,
+  CreateTableStatement,
+} from "./codecs/create-table-statement/create-table-statement-rule.ts";
+import type { CreateTrigger } from "./codecs/create-trigger/create-trigger-rule.ts";
+import type { CreateView } from "./codecs/create-view/create-view-rule.ts";
 import type { DataStatement } from "./codecs/data-statements.ts";
 import type { DropStatement } from "./codecs/drop-statement.ts";
 import type { Expression } from "./codecs/expression/types.ts";
-import type { TableDefinition } from "./codecs/table-definition.ts";
+import type { TableDefinition } from "./codecs/table-definition/table-definition-rule.ts";
 import type { TableOption } from "./codecs/table-options.ts";
-import type { CreateTable, CreateTableStatement } from "./create-table.ts";
 import { flowLowering } from "./data-flow.ts";
 import type { StatementStructure } from "./data-flow.ts";
 import { resolveDataStatement, rowidNames, unresolvedIndexColumns } from "./data-resolution.ts";
@@ -64,8 +67,8 @@ import {
 } from "./rename-references.ts";
 import type { ColumnRename, TableRename } from "./rename-references.ts";
 import { foldIdentifier, tableIdentity } from "./schema-identity.ts";
+import type { Statement } from "./schema-rule.ts";
 import { semanticValue, syntaxValue } from "./schema-value.ts";
-import type { Statement } from "./schema.ts";
 import { triggerDefinition, triggerModel, triggersFromDatabaseSchema } from "./triggers.ts";
 import { viewsFromDatabaseSchema } from "./views.ts";
 

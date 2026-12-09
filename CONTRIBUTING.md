@@ -56,6 +56,10 @@ Native tests never skip on their own: a missing server fails the run with the re
 - Sort object properties and named imports and exports alphabetically, except the fields
   passed to `struct` and `taggedUnion`: they stay in grammar order, because that order is the
   parsing order.
+- Only a package's entry points (the modules its `exports` lists) re-export; every other module
+  is imported from where a name is declared. An entry point exports what users of the package
+  call, plus every type those exports reach, so a consumer's declaration emit can name them
+  (TS2742). A type re-exported from a dependency stays: a pnpm consumer cannot name it otherwise.
 - Libraries return Effects; only application boundaries run them.
 - Shipped code never throws: failures travel in Effect's error channel as tagged errors
   (`Data.TaggedError`), and third-party calls that may throw are wrapped in `Effect.try` or

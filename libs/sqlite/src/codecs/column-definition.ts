@@ -9,11 +9,3 @@ import type { ColumnDefinition } from "./column-definition/column-definition-rul
  * grammar assembles must not import this module.
  */
 export const columnDefinition: Codec<ColumnDefinition> = grammar.columnDefinition;
-export {
-  columnDefinitionRule,
-  columnWithLabelRule,
-} from "./column-definition/column-definition-rule.ts";
-export type {
-  ColumnDefinition,
-  ColumnDefinitionRules,
-} from "./column-definition/column-definition-rule.ts";

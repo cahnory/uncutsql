@@ -1,7 +1,7 @@
 import type { Codec } from "@uncutsql/codec";
 
 import { grammar } from "../grammar.ts";
-import type { TriggerAction } from "./create-trigger/create-trigger-rule.ts";
+import type { TriggerAction } from "./create-trigger/trigger-action-rule.ts";
 import { triggerActionRule } from "./create-trigger/trigger-action-rule.ts";
 
 /*
@@ -14,4 +14,3 @@ export const triggerAction: Codec<TriggerAction> = triggerActionRule({
   lexical: grammar.lexical,
   select: grammar.queries.result,
 });
-export type { TriggerAction } from "./create-trigger/create-trigger-rule.ts";

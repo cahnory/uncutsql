@@ -56,6 +56,7 @@ export type {
 } from "./codecs/query/types.ts";
 export type { PostgresqlGrammar } from "./grammar.ts";
 export { fromDatabaseSchema, toDatabaseSchema } from "./database.ts";
+export type { ReplayOptions } from "./database.ts";
 export { dialect } from "./dialect.ts";
 export { restoreDefinitions, schemaParts } from "./extract.ts";
 export type {
@@ -186,13 +187,13 @@ export type {
   CreateFunction,
   FunctionArgument,
   FunctionArgumentMode,
-  FunctionBody,
   FunctionOption,
   FunctionResult,
   FunctionSearchPathValue,
   FunctionStrictness,
   FunctionType,
 } from "./codecs/create-function.ts";
+export type { FunctionBody } from "./lexer/strings.ts";
 export type { CreateSchema } from "./codecs/create-schema.ts";
 export type {
   CreateSequence,

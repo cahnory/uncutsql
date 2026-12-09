@@ -13,15 +13,3 @@ import type {
  */
 export type ColumnConstraint = ColumnConstraintOf<SqliteColumnConstraintMembers>;
 export const columnConstraint: Codec<ColumnConstraint> = grammar.columnConstraint;
-export {
-  columnConstraintRule,
-  sqliteColumnConstraintMembers,
-} from "./column-constraint/column-constraint-rule.ts";
-export type {
-  ColumnConstraintCodec,
-  ColumnConstraintMember,
-  ColumnConstraintMembers,
-  ColumnConstraintOf,
-  SqliteColumnConstraintMembers,
-  TaggedColumnConstraintMembers,
-} from "./column-constraint/column-constraint-rule.ts";

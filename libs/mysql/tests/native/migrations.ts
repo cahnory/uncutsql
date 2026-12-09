@@ -23,7 +23,8 @@ import {
   schema,
   toDatabaseSchema,
 } from "../../src/index.ts";
-import { constraintNames, supportIndexes } from "../../src/migration/names.ts";
+import { constraintNames } from "../../src/model/constraint-names.ts";
+import { supportIndexes } from "../../src/model/indexes.ts";
 import { trivia } from "../../src/tokens.ts";
 import { defaultDatabase } from "./catalog.ts";
 import type { CatalogSnapshot } from "./catalog.ts";

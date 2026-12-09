@@ -3,11 +3,11 @@ import { test } from "node:test";
 
 import { Effect, Result } from "effect";
 
+import { diffEnums } from "../src/diff.ts";
 import {
   checkManagedScope,
   decodeDatabaseSchema,
   diffDatabases,
-  diffEnums,
   enumObjects,
   planDatabaseMigration,
   planDownMigration,

@@ -19,4 +19,3 @@ export const createTriggerBodyGrammar: Codec<CreateTrigger> = createTriggerBodyR
   grammar.lexical,
 );
 export const createTrigger = document(followedBy(createTriggerBodyGrammar, terminator), trivia);
-export type { CreateTrigger } from "./create-trigger/create-trigger-rule.ts";

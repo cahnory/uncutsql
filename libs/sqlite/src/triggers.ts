@@ -5,7 +5,7 @@ import { schemaValueEqual, tableKey } from "@uncutsql/core";
 import type { DatabaseSchema, DatabaseTrigger } from "@uncutsql/core";
 
 import { createTrigger } from "./codecs/create-trigger.ts";
-import type { CreateTrigger } from "./codecs/create-trigger.ts";
+import type { CreateTrigger } from "./codecs/create-trigger/create-trigger-rule.ts";
 import { foldIdentifier } from "./schema-identity.ts";
 import { semanticValue, syntaxValue } from "./schema-value.ts";
 

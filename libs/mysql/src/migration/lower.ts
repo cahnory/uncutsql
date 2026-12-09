@@ -33,6 +33,7 @@ import type {
 import type { Expression } from "../codecs/expression/types.ts";
 import { charsetTypes } from "../codecs/type-name.ts";
 import type { TypeNameKey } from "../codecs/type-name.ts";
+import { constraintNames } from "../model/constraint-names.ts";
 import { indexSyntax } from "../model/constraints.ts";
 import {
   charsetOption,
@@ -40,6 +41,7 @@ import {
   relationIdentity,
   relationLabel,
 } from "../model/identity.ts";
+import { supportIndexes } from "../model/indexes.ts";
 import { foldKey, isSystemDatabase, systemDatabases } from "../model/names.ts";
 import { namespaceStatement } from "../model/namespaces.ts";
 import { optionsPair, tableSyntax } from "../model/tables.ts";
@@ -56,13 +58,7 @@ import {
   renamesOf,
 } from "./alter.ts";
 import type { AlteredTable } from "./alter.ts";
-import {
-  constraintNames,
-  derivedNameCollisions,
-  longDerivedNames,
-  maxNameLength,
-  supportIndexes,
-} from "./names.ts";
+import { derivedNameCollisions, longDerivedNames, maxNameLength } from "./names.ts";
 import { MigrationPlanError } from "./plan.ts";
 import type {
   MigrationDiagnostic,

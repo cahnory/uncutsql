@@ -5,7 +5,7 @@ import type { DatabaseIndex, DatabaseSchema } from "@uncutsql/core";
 import { compareCodePoints } from "@uncutsql/core/utils";
 
 import { createIndex } from "./codecs/create-index.ts";
-import type { CreateIndex } from "./codecs/create-index.ts";
+import type { CreateIndex } from "./codecs/create-index/create-index-rule.ts";
 import { foldIdentifier } from "./schema-identity.ts";
 import { semanticValue, syntaxValue } from "./schema-value.ts";
 

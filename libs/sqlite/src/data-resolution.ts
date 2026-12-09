@@ -1,8 +1,8 @@
 import type { TableIdentity } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
-import type { CreateTrigger } from "./codecs/create-trigger.ts";
-import type { CreateView } from "./codecs/create-view.ts";
+import type { CreateTrigger } from "./codecs/create-trigger/create-trigger-rule.ts";
+import type { CreateView } from "./codecs/create-view/create-view-rule.ts";
 // Name resolution of data statements (ADR 0036 Decision 3): every relation and column they name
 // must resolve in the structure at the statement. Rows, values and types are not checked. The
 // walks read shapes, so the expression forms of a derived grammar are covered.

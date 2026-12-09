@@ -21,7 +21,7 @@ import { followingDiagnostics, followingScript } from "@uncutsql/core";
 import { uppercaseAscii } from "@uncutsql/core/utils";
 
 import type { AlterTableStatement } from "./codecs/alter-table.ts";
-import type { ColumnDefinition } from "./codecs/column-definition.ts";
+import type { ColumnDefinition } from "./codecs/column-definition/column-definition-rule.ts";
 import type { DataStatement } from "./codecs/data-statements.ts";
 import type { DropStatement } from "./codecs/drop-statement.ts";
 import type { SessionStatement } from "./codecs/session-statements.ts";
@@ -30,8 +30,8 @@ import { combineDocuments } from "./documents.ts";
 import { grammar } from "./grammar.ts";
 import { identifierPart } from "./lexer/characters.ts";
 import { foldIdentifier, tableIdentity } from "./schema-identity.ts";
+import type { Statement } from "./schema-rule.ts";
 import { schema } from "./schema.ts";
-import type { Statement } from "./schema.ts";
 import { scriptDiagnostics } from "./script-diagnostics.ts";
 import { keyOf, lifetimes } from "./script-lifetimes.ts";
 import type { Key, Lifetime, ParentKeys, Table } from "./script-lifetimes.ts";

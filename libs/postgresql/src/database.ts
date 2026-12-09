@@ -658,7 +658,7 @@ export const toDataFlow = (
     );
   });
 
-interface ReplayOptions {
+export interface ReplayOptions {
   readonly externals?: DatabaseExternals;
   readonly onDataStatement?: (use: DataStatementUse) => void;
   readonly onExternalUse?: (use: ExternalUse) => void;

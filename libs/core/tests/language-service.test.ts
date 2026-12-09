@@ -5,7 +5,6 @@ import {
   completionCandidates,
   declarationAt,
   definitions,
-  nameSpan,
   referenceAt,
   referencesTo,
   renameSiteAt,
@@ -17,6 +16,7 @@ import type {
   SchemaDeclaration,
   SchemaReference,
 } from "../src/index.ts";
+import { nameSpan } from "../src/language-service.ts";
 
 const analysis: SchemaAnalysis = {
   declarations: [

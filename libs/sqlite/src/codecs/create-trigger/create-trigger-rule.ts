@@ -20,8 +20,6 @@ import type { SqliteLexical } from "../lexical.ts";
 import type { TableReference } from "../table-reference.ts";
 import type { TriggerAction } from "./trigger-action-rule.ts";
 
-export type { TriggerAction } from "./trigger-action-rule.ts";
-
 /** The event that fires a trigger. */
 type TriggerEvent =
   | { readonly _tag: "INSERT" }

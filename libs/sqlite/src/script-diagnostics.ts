@@ -7,7 +7,7 @@ import type { DiffDiagnostic } from "@uncutsql/core";
 import { toDatabaseSchema } from "./database.ts";
 import { triggerReferences, viewReferences } from "./references.ts";
 import { foldIdentifier } from "./schema-identity.ts";
-import type { Statement } from "./schema.ts";
+import type { Statement } from "./schema-rule.ts";
 
 interface Name {
   readonly name: string;

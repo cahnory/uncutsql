@@ -62,7 +62,7 @@ export {
   sessionSqlMode,
   sessionStatements,
 } from "./connection.ts";
-export type { MysqlSession, MysqlTarget } from "./connection.ts";
+export type { MysqlSession, MysqlTarget, MysqlTargetRules } from "./connection.ts";
 export type { MysqlSessionSettings } from "./connection.ts";
 export { MysqlExecutionError } from "./error.ts";
 export { historyTables, inspectDatabase, parseColumnType } from "./inspect.ts";

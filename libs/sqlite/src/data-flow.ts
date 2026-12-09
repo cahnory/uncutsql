@@ -33,13 +33,13 @@ import type {
 } from "@uncutsql/core";
 import { isRecord, taggedNodes, uniqueSorted } from "@uncutsql/core/utils";
 
-import type { ColumnDefinition } from "./codecs/column-definition.ts";
-import type { CreateIndex } from "./codecs/create-index.ts";
-import type { CreateTrigger } from "./codecs/create-trigger.ts";
+import type { ColumnDefinition } from "./codecs/column-definition/column-definition-rule.ts";
+import type { CreateIndex } from "./codecs/create-index/create-index-rule.ts";
+import type { CreateTable } from "./codecs/create-table-statement/create-table-statement-rule.ts";
+import type { CreateTrigger } from "./codecs/create-trigger/create-trigger-rule.ts";
 import type { DataStatement, Insert, Update } from "./codecs/data-statements.ts";
 import type { Expression } from "./codecs/expression/types.ts";
 import type { FromClause, Query, TableSource } from "./codecs/query/types.ts";
-import type { CreateTable } from "./create-table.ts";
 import { resolveDataStatement } from "./data-resolution.ts";
 import type { Catalog } from "./data-resolution.ts";
 import { insertVerbOption } from "./fit-guard.ts";
@@ -61,8 +61,8 @@ import {
   viewCheckSelect,
 } from "./rebuild.ts";
 import { foldIdentifier, tableIdentity } from "./schema-identity.ts";
+import type { Statement } from "./schema-rule.ts";
 import { semanticValue } from "./schema-value.ts";
-import type { Statement } from "./schema.ts";
 import { columnAffinity, nonNumericClass, resolveColumnType } from "./semantic-column-type.ts";
 import { resolveTableColumns } from "./semantic-columns.ts";
 import { deriveTableKeys } from "./semantic-keys.ts";

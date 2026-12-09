@@ -6,36 +6,11 @@ import { foldKey } from "../model/names.ts";
 import { mysqlConstraintNameScope } from "../model/profile.ts";
 import type { ConstraintNameScope } from "../model/profile.ts";
 
-/*
- * Lowering writes derived constraint names (`model/constraint-names.ts`) explicitly, so a
- * database built by migrations has the names of one built from the formatted schema, and every
- * live name is known from the model alone.
- */
-
-export {
-  checkName,
-  constraintNames,
-  foreignKeyName,
-  mysqlDerivedNames,
-} from "../model/constraint-names.ts";
-export type {
-  DerivedNameContext,
-  DerivedNames,
-  NamedConstraint,
-} from "../model/constraint-names.ts";
-
 /** The longest identifier MySQL accepts, in characters (`ER_TOO_LONG_IDENT`). */
 export const maxNameLength = 64;
 
 /** The name of the primary key, which MySQL always uses. */
 export const primaryKeyName = "PRIMARY";
-
-export { renamedConstraintName } from "../model/rename.ts";
-export type { RenameRule } from "../model/rename.ts";
-
-// Supporting foreign-key indexes are computed in the model layer, which names derived `UNIQUE`
-// keys with the same rule.
-export { supportIndexes } from "../model/indexes.ts";
 
 // ---------------------------------------------------------------------------
 // Derived-name problems, which lowering reports (`DerivedNameTooLong`, `DerivedNameCollision`).

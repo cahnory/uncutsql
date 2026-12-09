@@ -17,7 +17,8 @@ import type {
 } from "@uncutsql/typescript";
 import { printNode } from "@uncutsql/typescript";
 
-import { generator, renderColumnTypes as renderNodes } from "../src/index.ts";
+import { renderColumnTypes as renderNodes } from "../src/column-types.ts";
+import { generator } from "../src/index.ts";
 
 const renderColumnTypes = (...args: Parameters<typeof renderNodes>) => {
   const { columns, imports, namedTypes } = Result.getOrThrow(renderNodes(...args));

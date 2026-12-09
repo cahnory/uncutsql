@@ -1,9 +1,11 @@
 import { mysqlModel } from "../database.ts";
 import type { MysqlModel } from "../database.ts";
+import { mysqlDerivedNames } from "../model/constraint-names.ts";
+import type { DerivedNames } from "../model/constraint-names.ts";
 import { modelRules, mysqlModelProfile } from "../model/profile.ts";
 import type { ModelProfile, ModelRules } from "../model/profile.ts";
-import { mysqlDerivedNames, renamedConstraintName } from "./names.ts";
-import type { DerivedNames, RenameRule } from "./names.ts";
+import { renamedConstraintName } from "../model/rename.ts";
+import type { RenameRule } from "../model/rename.ts";
 
 /*
  * The lowering profile of ADR 0012 Decision 4: the data and rules that `mysqlLowering(profile)`

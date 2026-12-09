@@ -3,7 +3,8 @@ import { Effect } from "effect";
 import { EncodeError } from "@uncutsql/codec";
 import type { DatabaseMigration, TableAlteration } from "@uncutsql/core";
 
-import type { ColumnDefinition, CreateTable } from "./create-table.ts";
+import type { ColumnDefinition } from "./codecs/column-definition/column-definition-rule.ts";
+import type { CreateTable } from "./codecs/create-table-statement/create-table-statement-rule.ts";
 import { foldIdentifier, tableIdentity, tableKey } from "./schema-identity.ts";
 import type { TableIdentity } from "./schema-identity.ts";
 
