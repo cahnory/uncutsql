@@ -61,7 +61,6 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 - [x] Move `printModule` into `@uncutsql/typescript` and use it from `generator-effect` and `generator-kysely`; delete both `print.ts` copies (keep Kysely's `printNode` use working).
       **Status:** Item 1 done: `printModule`, `printNode` and `diagnosticError` live in `@uncutsql/typescript`; both `print.ts` copies are gone.
-
 - [x] Extract the Effect generator's named-type walk (sorted, emitted before first use, missing, cyclic and duplicate reported) and its table and column ordering with duplicate-property checks into an exported `@uncutsql/typescript` helper parameterized by diagnostic prefix and value renderer ([ADR 0051 Decision 7](../adr/0051-zod-generator.md#decision-7--shared-rendering-with-the-effect-generator)).
 - [x] The Effect generator uses that helper and `allocateAlias` / `quote` from `@uncutsql/typescript`; its private copies go.
 - [x] Document the helpers in `libs/typescript/DEVELOPMENT.md`.
