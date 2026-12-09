@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, test } from "node:test";
+import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { Effect } from "effect";
@@ -31,17 +31,8 @@ const withB = `${base}\nCREATE TABLE b (id integer NOT NULL);`;
 const withC = "CREATE TABLE a (id integer NOT NULL PRIMARY KEY, label text, c integer);";
 const decisionsPrefix = "-- uncutsql-decisions: ";
 
-// Node 22 has no `using` declarations: temporary projects are removed after the file runs.
-const projects: string[] = [];
-after(() => {
-  for (const cwd of projects) {
-    rmSync(cwd, { force: true, recursive: true });
-  }
-});
-
 const project = (name: keyof typeof dialects) => {
   const cwd = mkdtempSync(join(tmpdir(), `uncutsql-finalize-decisions-${name}-`));
-  projects.push(cwd);
   const path = (...file: string[]) => join(cwd, "migrations", ...file);
   const cmd = (input: string | undefined, ...args: string[]) =>
     spawnSync(process.execPath, [cli, ...args], { cwd, encoding: "utf8", input });
@@ -97,6 +88,7 @@ const project = (name: keyof typeof dialects) => {
     ok,
     path,
     read,
+    [Symbol.dispose]: () => rmSync(cwd, { force: true, recursive: true }),
   };
 };
 
@@ -111,7 +103,7 @@ const decisionsOf = (line: string | undefined) => {
 
 for (const name of ["sqlite", "postgresql"] as const) {
   test(`${name}: finalize asks, records the answers before hashing and removes the file`, async () => {
-    const p = project(name);
+    using p = project(name);
     p.draft(withB, ["DELETE FROM a WHERE id = 1;"], ["DELETE FROM a;"]);
 
     // A missing answer stops finalize, listing every question.
@@ -176,7 +168,7 @@ for (const name of ["sqlite", "postgresql"] as const) {
   });
 
   test(`${name}: whitespace, comments and moving a statement keep an answer; an edit asks again`, () => {
-    const p = project(name);
+    using p = project(name);
     const statements = ["DELETE FROM a WHERE id = 1;", "DELETE FROM a WHERE id = 2;"];
     p.draft(withB, statements);
     p.ok("finalize", "--write-decisions=migrations/answers.json");
@@ -218,7 +210,7 @@ for (const name of ["sqlite", "postgresql"] as const) {
   });
 
   test(`${name}: identical statements get distinct keys`, () => {
-    const p = project(name);
+    using p = project(name);
     p.draft(withB, ["DELETE FROM a WHERE id = 1;", "DELETE FROM a WHERE id = 1;"]);
     p.ok("finalize", "--write-decisions");
     const keys = p.entries().map((item) => item.key);
@@ -232,7 +224,7 @@ for (const name of ["sqlite", "postgresql"] as const) {
   });
 
   test(`${name}: a first write to a created column is free, a second asks`, () => {
-    const p = project(name);
+    using p = project(name);
     p.draft(withC, ["UPDATE a SET c = 1;"]);
     let result = p.ok("finalize", "--write-decisions");
     assert.match(result.stdout, /0 question\(s\)/);
@@ -253,7 +245,7 @@ for (const name of ["sqlite", "postgresql"] as const) {
   });
 
   test(`${name}: each decision file refuses the other kind`, () => {
-    const p = project(name);
+    using p = project(name);
     p.draft(withB, ["DELETE FROM a WHERE id = 1;"]);
     p.ok("finalize", "--write-decisions=migrations/finalize.json");
     writeFileSync(join(p.cwd, "schema.sql"), `${withB}\nCREATE TABLE d (id integer NOT NULL);`);
@@ -286,7 +278,7 @@ for (const name of ["sqlite", "postgresql"] as const) {
   });
 
   test(`${name}: two branches answering different statements merge without conflict`, () => {
-    const p = project(name);
+    using p = project(name);
     p.draft(withB, [
       "DELETE FROM a WHERE id = 1;",
       "DELETE FROM a WHERE id = 2;",
@@ -320,7 +312,7 @@ for (const name of ["sqlite", "postgresql"] as const) {
   });
 
   test(`${name}: two branches answering adjacent statements merge without conflict`, () => {
-    const p = project(name);
+    using p = project(name);
     p.draft(withB, ["DELETE FROM a WHERE id = 1;", "DELETE FROM a WHERE id = 2;"]);
     p.ok("finalize", "--write-decisions=migrations/base.json");
     const [first, second] = p.entries("base.json");
@@ -343,7 +335,7 @@ for (const name of ["sqlite", "postgresql"] as const) {
   });
 
   test(`${name}: --interactive asks each question; cancel leaves the draft`, () => {
-    const p = project(name);
+    using p = project(name);
     p.draft(withB, ["DELETE FROM a WHERE id = 1;"]);
     const cancelled = p.cmd("q\n", "finalize", "--interactive");
     assert.equal(cancelled.status, 1);
@@ -360,7 +352,7 @@ for (const name of ["sqlite", "postgresql"] as const) {
   });
 
   test(`${name}: a draft whose decisions line holds statements is refused`, () => {
-    const p = project(name);
+    using p = project(name);
     p.draft(withB, []);
     const up = p.read("draft.up.sql").split("\n");
     up.splice(1, 0, `${decisionsPrefix}{"decisions":[],"statements":[],"version":1}`);
