@@ -1226,13 +1226,15 @@ fit an `INTEGER` column. Same results on `node:sqlite` (SQLite 3.54.1) and libSQ
 ## Fit differential tests (ADR 0048 Decision 9)
 
 `tests/conformance/fit-differential.ts`, run by both drivers, compares the verdict on the lowering
-(`tests/fit-verdict.ts`) with the engine for `INSERT INTO n (…) SELECT … FROM t`.
+(`tests/fit-verdict.ts`) and the [fit guard answer](#fit-guard-answers-adr-0049-decision-2) with the
+engine for `INSERT INTO n (…) SELECT … FROM t` (ADR 0049 Decision 6).
 
 - Each seed row runs alone in a rolled-back transaction.
 - A row is an error (its message), `kept` (the stored value and its `typeof` are the written
-  expression's) or `changed`.
-- `Fits` changes no row, `NeverFits` and `AlteredLiteral` keep none, and `MayNotFit` has a row not
-  kept.
+  expression's), `equal` (the same number as integer or real) or `changed`.
+- `Fits` and `NoGuardNeeded` change no row, `NoGuardPossible` changes one, `NeverFits` and
+  `AlteredLiteral` keep none, and `MayNotFit` has a row changed or failed unless the case says why not.
+- No hook answers `Guard`; a case that got one would fail.
 
 | Family             | Example                              | Verdict, outcome                       |
 | ------------------ | ------------------------------------ | -------------------------------------- |
@@ -1242,6 +1244,13 @@ fit an `INTEGER` column. Same results on `node:sqlite` (SQLite 3.54.1) and libSQ
 | Same affinity      | text and blob of `INTEGER` into same | fits, kept                             |
 | `TEXT` → `NUMERIC` | `'0012'`, `'abc'`                    | may not fit, changed to 12; kept       |
 | `NOT NULL`         | omitted column of a copy, no default | may not fit, error unless `t` is empty |
+| Storage classes    | each one, copied within an affinity  | fits, kept                             |
+| Collations         | `nullif` under `NOCASE`              | no guard needed, `NOT NULL` error      |
+| `REAL` → `INTEGER` | `2.0`, `-0.0`                        | fits, equal                            |
+| Beyond 2^53        | `9007199254740993` into `REAL`       | no guard possible, rounded             |
+
+Conservative: an explicit `CAST` and the literal 2^53 into `REAL` are `MayNotFit` though nothing
+changes; neither is refused.
 
 ## Roadmap
 

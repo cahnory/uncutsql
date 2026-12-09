@@ -45,6 +45,8 @@ const collation =
 
 const inside = "the cast alters inside the expression, before the value that is compared";
 const spaceless = "no seed has trailing spaces to cut";
+// An exponent, or another spelling than the column type prints, is an unknown value.
+const unstated = "the literal is not stated, so the value is unknown";
 const x = (count: number) => `'${"x".repeat(count)}'`;
 const required = "text NOT NULL DEFAULT 'x'";
 const uuid = "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11";
@@ -114,6 +116,24 @@ const families: Readonly<Record<string, readonly Case[]>> = {
   jsonb: [
     // `jsonb` keeps the last of duplicate keys. The first row is already in the form it prints.
     { expression: "v", outcomes: ["kept", "changed"], seeds: [`'{"a": 2}'`, `'{"a": 1, "a": 2}'`], source: "json", target: "jsonb", verdict: "MayNotFit" },
+  ],
+  // Fills a refusal would be a false positive for, beside the values that justify the refusals.
+  "legitimate fills": [
+    { expression: "v", outcomes: ["kept", "kept"], seeds: ["-2147483648", "2147483647"], source: "integer", target: "double precision", verdict: "Fits" },
+    { expression: "v", outcomes: ["kept", "changed"], seeds: ["9007199254740992", "9007199254740993"], source: "bigint", target: "double precision", verdict: "MayNotFit" },
+    { expression: "v", outcomes: ["kept", "kept"], seeds: ["9007199254740993", "-9223372036854775808"], source: "bigint", target: "numeric", verdict: "Fits" },
+    { expression: "v", outcomes: ["kept", "kept"], seeds: ["9223372036854775807", "-9223372036854775808"], source: "bigint", target: "varchar(20)", verdict: "Fits" },
+    { expression: "v", outcomes: ["kept", "kept"], seeds: ["1e100", "-1e-100"], source: "numeric", target: "numeric", verdict: "Fits" },
+    { expression: "100", outcomes: ["kept"], target: "integer", verdict: "Fits" },
+    { expression: "1.50", outcomes: ["kept"], target: "numeric(6,2)", verdict: "Fits" },
+    { conservative: unstated, expression: "1e2", outcomes: ["kept"], target: "integer", verdict: "MayNotFit" },
+    { conservative: unstated, expression: "1.5", outcomes: ["kept"], target: "numeric(6,2)", verdict: "MayNotFit" },
+    { conservative: unstated, expression: "-0.0", outcomes: ["kept"], target: "numeric", verdict: "MayNotFit" },
+    { conservative: unstated, expression: "1e300", outcomes: ["kept"], target: "double precision", verdict: "MayNotFit" },
+    { conservative: unstated, expression: "9007199254740992", outcomes: ["kept"], target: "double precision", verdict: "MayNotFit" },
+    { expression: "v", outcomes: ["kept", "kept"], seeds: ["' 0012 '", "'1e2'"], source: "text", target: "text", verdict: "Fits" },
+    { expression: "v", outcomes: ["kept", "kept"], seeds: ["'a '", "'A'"], source: 'text COLLATE "C"', target: 'text COLLATE "und-x-icu"', verdict: "Fits" },
+    { expression: "v", outcomes: ["kept", "kept"], seeds: ["'ab '", "NULL"], source: "varchar(3) COLLATE nd", target: "varchar(3)", verdict: "Fits" },
   ],
   "loud overflows": [
     { expression: "v", outcomes: ["kept", "22003"], seeds: ["1.25", "10000.5"], source: "numeric(10,2)", target: "numeric(6,2)", verdict: "MayNotFit" },

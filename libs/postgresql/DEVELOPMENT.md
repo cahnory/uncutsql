@@ -1932,8 +1932,12 @@ Costs (ADR 0049 Decision 7, `src/model/data-flow-costs.ts`). Temporary tables co
 | `uuid`              | an uppercase literal into `uuid`          | may not fit, changed      |
 
 Where core asks the [fit guard hook](#fit-guard-answers-adr-0049-decision-2), the same cases check
-its answer: no row changes under `NoGuardNeeded`, and a row changes under `NoGuardPossible` unless
-the case says why none can.
+its answer (ADR 0049 Decision 6): no row changes under `NoGuardNeeded`, and a row changes under
+`NoGuardPossible` unless the case says why none can. No case gets `Guard`.
+
+Known false refusals: a numeric literal that the column type does not print back is an unknown value,
+so `1e2` into `integer`, `1.5` into `numeric(6,2)`, `-0.0` into `numeric`, and `1e300` or
+`9007199254740992` into `double precision` are refused although the engine keeps them.
 
 ## Fit guard answers (ADR 0049 Decision 2)
 
