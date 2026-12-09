@@ -6,8 +6,6 @@ import { Effect, Result } from "effect";
 import {
   decodeDatabaseSchema,
   diffDatabases,
-  namespaceKey,
-  namespaceOf,
   planDatabaseMigration,
   planDownMigration,
   SchemaModelError,
@@ -21,6 +19,7 @@ import type {
   DatabaseView,
   TableIdentity,
 } from "../src/index.ts";
+import { namespaceKey, namespaceOf } from "../src/model.ts";
 
 const namespace = (name: string, options = {}, catalog?: string): DatabaseNamespace => ({
   identity: catalog === undefined ? { name } : { catalog, name },

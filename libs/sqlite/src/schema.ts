@@ -7,19 +7,3 @@ import { grammar } from "./grammar.ts";
  */
 export const schemaGrammar = grammar.schemaGrammar;
 export const schema = grammar.schema;
-export {
-  schemaGrammarRule,
-  sqliteSchemaStatements,
-  sqliteStatementMembers,
-  statementBodyRule,
-} from "./schema-rule.ts";
-export type {
-  SqliteSchemaStatements,
-  SqliteStatementMembers,
-  SqliteStatementRules,
-  SqliteStatementSources,
-  Statement,
-  StatementMember,
-  StatementMembers,
-  StatementOf,
-} from "./schema-rule.ts";

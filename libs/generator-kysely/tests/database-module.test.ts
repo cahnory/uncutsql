@@ -7,7 +7,7 @@ import { CodegenError } from "@uncutsql/core";
 import { typeScriptApplicationContract } from "@uncutsql/typescript";
 import type { TypeScriptRelation, TypeScriptTable } from "@uncutsql/typescript";
 
-import { renderDatabaseModule } from "../src/index.ts";
+import { renderDatabaseModule } from "../src/database-module.ts";
 
 const table = (name: string, ...keys: string[]): TypeScriptTable => {
   const identity = { name };

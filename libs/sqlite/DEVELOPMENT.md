@@ -641,9 +641,14 @@ transaction envelope and with `envelope: "none"` inside a caller transaction.
 
 ## Breaking changes
 
-Changes to the published entry points (`index.ts`, `tokens.ts`, `create-table.ts`,
-`language-service.ts`) made while the grammar is assembled from factories
+Changes to the published entry points (`index.ts`, `tokens.ts`, `language-service.ts`) made
+while the grammar is assembled from factories
 ([ADR 0002](../../docs/adr/0002-multi-dialect-grammar-composition.md), Decision 11).
+
+### No `create-table` subpath
+
+- `@uncutsql/sqlite/create-table` is removed: every name it exported comes from
+  `@uncutsql/sqlite`.
 
 ### Draft layout (DMG-11-1-c)
 

@@ -1,5 +1,5 @@
-import type { ColumnDefinition } from "./codecs/column-definition.ts";
-import type { Expression } from "./codecs/expression.ts";
+import type { ColumnDefinition } from "./codecs/column-definition/column-definition-rule.ts";
+import type { Expression } from "./codecs/expression/types.ts";
 
 /** Whether a default is a literal or a signed number, which ADD COLUMN can write. */
 export const literalDefault = (value: Expression): boolean => {

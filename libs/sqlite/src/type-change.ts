@@ -7,7 +7,7 @@ import type {
   TypeChangeSupport,
 } from "@uncutsql/core";
 
-import type { Expression } from "./codecs/expression.ts";
+import type { Expression } from "./codecs/expression/types.ts";
 import { foldIdentifier } from "./schema-identity.ts";
 import { syntaxValue } from "./schema-value.ts";
 import {

@@ -5,8 +5,9 @@ import type { DatabaseMigration } from "@uncutsql/core";
 import { taggedNodes } from "@uncutsql/core/utils";
 
 import { literalDefault } from "./add-column.ts";
-import type { CreateView } from "./codecs/create-view.ts";
-import type { ColumnDefinition, CreateTable } from "./create-table.ts";
+import type { ColumnDefinition } from "./codecs/column-definition/column-definition-rule.ts";
+import type { CreateTable } from "./codecs/create-table-statement/create-table-statement-rule.ts";
+import type { CreateView } from "./codecs/create-view/create-view-rule.ts";
 import { generated } from "./rebuild.ts";
 import { viewReferences } from "./references.ts";
 import { renameColumnInTable } from "./rename-references.ts";

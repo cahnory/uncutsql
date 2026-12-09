@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { domainOf, fitsInto, superficiallyEqual } from "../src/index.ts";
+import { superficiallyEqual } from "../src/data-flow.ts";
+import { domainOf, fitsInto } from "../src/index.ts";
 import type {
   ColumnDomain,
   DataFlow,

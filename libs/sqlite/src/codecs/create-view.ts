@@ -17,4 +17,3 @@ export const createViewBodyGrammar: Codec<CreateView> = createViewBodyRule(
   grammar.lexical,
 );
 export const createView = document(followedBy(createViewBodyGrammar, terminator), trivia);
-export type { CreateView } from "./create-view/create-view-rule.ts";

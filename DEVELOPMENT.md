@@ -612,9 +612,9 @@ conflicting constraints and contextual name resolution.
 | `libs/sqlite/src/codecs/type-name.ts` / `type-parameter.ts` | Validated type declarations and numeric dimensions                       |
 | `libs/sqlite/src/codecs/table-options.ts`                   | Ordered STRICT / WITHOUT ROWID options                                   |
 | `libs/sqlite/src/codecs/table-reference.ts`                 | Optional schema qualifier and table name                                 |
-| `libs/sqlite/src/codecs/table-definition.ts`                | Column list followed by ordered table constraints                        |
+| `libs/sqlite/src/codecs/table-definition`                   | Column list followed by ordered table constraints                        |
 | `libs/sqlite/src/codecs/create-table-statement.ts`          | Table grammar composed from its definition                               |
-| `libs/sqlite/src/index.ts`                                  | Public API with `@uncutsql/sqlite/create-table` and `/tokens` subpaths   |
+| `libs/sqlite/src/index.ts`                                  | Public API, with `/tokens` and `/language-service` subpaths              |
 | `libs/*/tests`                                              | Runtime, SQLite compatibility, and compile-only type checks              |
 | `libs/cli/src/index.ts`                                     | CLI file/stdin boundary and diagnostics                                  |
 | `apps/demo/src/index.ts`                                    | Executable example with JSON logging                                     |

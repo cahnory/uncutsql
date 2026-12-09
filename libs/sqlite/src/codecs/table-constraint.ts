@@ -13,13 +13,3 @@ import type {
  */
 export type TableConstraint = TableConstraintOf<SqliteTableConstraintMembers>;
 export const tableConstraint: Codec<TableConstraint> = grammar.tableConstraint;
-export {
-  sqliteTableConstraintMembers,
-  tableConstraintRule,
-} from "./table-constraint/table-constraint-rule.ts";
-export type {
-  SqliteTableConstraintMembers,
-  TableConstraintCodec,
-  TableConstraintMembers,
-  TableConstraintOf,
-} from "./table-constraint/table-constraint-rule.ts";

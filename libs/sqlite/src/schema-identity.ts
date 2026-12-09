@@ -1,6 +1,6 @@
 import { lowercaseAscii } from "@uncutsql/core/utils";
 
-import type { CreateTable } from "./create-table.ts";
+import type { CreateTable } from "./codecs/create-table-statement/create-table-statement-rule.ts";
 export interface TableIdentity {
   readonly name: string;
   readonly schema: string;

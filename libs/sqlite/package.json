@@ -16,7 +16,6 @@
   "types": "./dist/index.d.cts",
   "exports": {
     ".": "./src/index.ts",
-    "./create-table": "./src/create-table.ts",
     "./language-service": "./src/language-service.ts",
     "./tokens": "./src/tokens.ts",
     "./package.json": "./package.json",
@@ -27,10 +26,6 @@
       ".": {
         "import": "./dist/index.js",
         "require": "./dist/index.cjs"
-      },
-      "./create-table": {
-        "import": "./dist/create-table.js",
-        "require": "./dist/create-table.cjs"
       },
       "./language-service": {
         "import": "./dist/language-service.js",

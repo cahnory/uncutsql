@@ -6,7 +6,8 @@ import type { Value } from "@uncutsql/codec";
 import type { diffDatabases, SchemaDiffError } from "@uncutsql/core";
 
 import type { columnConstraint, ColumnConstraint } from "../src/codecs/column-constraint.ts";
-import type { columnDefinition, ColumnDefinition } from "../src/codecs/column-definition.ts";
+import type { columnDefinition } from "../src/codecs/column-definition.ts";
+import type { ColumnDefinition } from "../src/codecs/column-definition/column-definition-rule.ts";
 import type { SqliteLexical } from "../src/codecs/lexical.ts";
 import type {
   ColumnType,

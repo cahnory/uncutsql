@@ -1,6 +1,70 @@
-export * from "./model.ts";
-export * from "./diff.ts";
-export * from "./migration.ts";
+export {
+  commentObjects,
+  enumObjects,
+  extensionObjects,
+  externalObjects,
+  functionKey,
+  functionLabel,
+  schemaValueEqual,
+  tableKey,
+  triggerKey,
+} from "./model.ts";
+export type {
+  CommentObject,
+  CommentTarget,
+  Constraint,
+  DatabaseColumn,
+  DatabaseEnum,
+  DatabaseExtension,
+  DatabaseExternals,
+  DatabaseFunction,
+  DatabaseIndex,
+  DatabaseNamespace,
+  DatabaseSchema,
+  DatabaseSequence,
+  DatabaseTable,
+  DatabaseTrigger,
+  DatabaseView,
+  EnumObject,
+  ExternalObject,
+  NamespaceIdentity,
+  SchemaValue,
+  SequenceOwner,
+  TableIdentity,
+} from "./model.ts";
+export {
+  checkManagedScope,
+  describeChange,
+  diffDatabases,
+  pairedColumns,
+  SchemaDiffError,
+  validateDatabase,
+} from "./diff.ts";
+export type {
+  ColumnPair,
+  CommentChange,
+  DatabaseDiff,
+  DiffDiagnostic,
+  DropGuard,
+  EnumChange,
+  EnumRenames,
+  EnumValueRename,
+  ExtensionChange,
+  FunctionChange,
+  MigratedEnumValueSubject,
+  MigratedSubject,
+  MigratedTableSubject,
+  MissingObject,
+  NamespaceChange,
+  SequenceChange,
+  TableAlteration,
+  TableChange,
+  TriggerChange,
+  TypeChangeAnswer,
+  ViewChange,
+} from "./diff.ts";
+export { planDatabaseMigration, planDownMigration } from "./migration.ts";
+export type { DatabaseMigration, DownConversions, MigrationProcedure } from "./migration.ts";
 export { hashMigrationPair } from "./migration-checksum.ts";
 export {
   dataStatementKeys,
@@ -25,17 +89,14 @@ export {
   anyOfValues,
   classifyFlows,
   firedSideWrites,
-  flowDiagnostic,
   generatedColumns,
   identityCall,
   overlappingWrites,
   readsAfterWrite,
   sameStructuralKey,
   structuralKey,
-  superficiallyEqual,
   tableStatements,
   upsertValue,
-  valueReads,
 } from "./data-flow.ts";
 export type {
   ClassifyFlowsInput,
@@ -57,8 +118,6 @@ export { domainOf, fitsInto } from "./value-domain.ts";
 export type { ColumnDomain, FitOutcome, ValueDomain } from "./value-domain.ts";
 export { costPreview } from "./cost-preview.ts";
 export type { CostLine } from "./cost-preview.ts";
-export { composeFlows } from "./net-flow.ts";
-export type { NetFlow, NetTable } from "./net-flow.ts";
 export { checkDataFlows, invertRenameDecisions } from "./data-checks.ts";
 export type {
   DataChecks,
@@ -110,9 +169,51 @@ export {
   nextMigration,
   sortExtractOmissions,
 } from "./executor.ts";
-
-export * from "./decisions.ts";
-export * from "./language-service.ts";
+export {
+  mergeMigrationDecisions,
+  MigrationDecisionError,
+  prepareDownDecisions,
+  prepareMigrationDecisions,
+  resolveDownDecisions,
+  resolveMigrationDecisions,
+  validateTypeChangeFallback,
+} from "./decisions.ts";
+export type {
+  DownDecision,
+  EnumMigrationDecision,
+  MigrationDecision,
+  MigrationDecisions,
+  TableMigrationDecision,
+  TypeChangeDecision,
+} from "./decisions.ts";
+export {
+  completionCandidates,
+  declarationAt,
+  definitions,
+  followingDiagnostics,
+  followingScript,
+  referenceAt,
+  referencesTo,
+  renameSiteAt,
+  renameSpans,
+} from "./language-service.ts";
+export type {
+  LanguageService,
+  SchemaAnalysis,
+  SchemaCandidate,
+  SchemaCompletion,
+  SchemaCompletionKind,
+  SchemaContext,
+  SchemaDeclaration,
+  SchemaDiagnostic,
+  SchemaName,
+  SchemaNameContext,
+  SchemaNameUse,
+  SchemaReference,
+  SchemaSymbol,
+  SchemaSymbolKind,
+  SourceSpan,
+} from "./language-service.ts";
 export { CodegenError, generatedFileHeader } from "./codegen.ts";
 export type {
   ApplicationContract,

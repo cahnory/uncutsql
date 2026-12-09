@@ -7,7 +7,7 @@ import { Effect, Result } from "effect";
 import { document } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
-import type { SqliteColumnConstraintMembers } from "../src/codecs/column-constraint.ts";
+import type { SqliteColumnConstraintMembers } from "../src/codecs/column-constraint/column-constraint-rule.ts";
 import { createIndexBodyGrammar } from "../src/codecs/create-index.ts";
 import { createTriggerBodyGrammar } from "../src/codecs/create-trigger.ts";
 import { createViewBodyGrammar } from "../src/codecs/create-view.ts";
@@ -18,7 +18,7 @@ import type { Expression } from "../src/codecs/expression/types.ts";
 import { sqliteLexical } from "../src/codecs/lexical.ts";
 import type { SqliteLexical } from "../src/codecs/lexical.ts";
 import { queryFamily } from "../src/codecs/query/query.ts";
-import type { SqliteTableConstraintMembers } from "../src/codecs/table-constraint.ts";
+import type { SqliteTableConstraintMembers } from "../src/codecs/table-constraint/table-constraint-rule.ts";
 import { grammar, sqliteGrammar } from "../src/grammar.ts";
 import type {
   ColumnConstraintsOverride,

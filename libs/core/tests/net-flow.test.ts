@@ -2,19 +2,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { composeFlows, valueReads } from "../src/index.ts";
+import { valueReads } from "../src/data-flow.ts";
 import type {
   ColumnRef,
   Condition,
   DatabaseSchema,
   DataFlow,
-  NetTable,
   RowShape,
   StatementFlow,
   StructureStep,
   TableIdentity,
   ValueExpression,
 } from "../src/index.ts";
+import { composeFlows } from "../src/net-flow.ts";
+import type { NetTable } from "../src/net-flow.ts";
 
 const table = (name: string, columns: readonly string[]) => ({
   columns: columns.map((column) => ({

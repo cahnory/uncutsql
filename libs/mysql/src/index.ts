@@ -56,23 +56,21 @@ export type {
   OmittedActionForm,
 } from "./migration/profile.ts";
 export {
-  checkName,
-  constraintNames,
   derivedNameCollisions,
-  foreignKeyName,
   longDerivedNames,
   maxNameLength,
   primaryKeyName,
-  renamedConstraintName,
-  supportIndexes,
 } from "./migration/names.ts";
+export { checkName, constraintNames, foreignKeyName } from "./model/constraint-names.ts";
+export { renamedConstraintName } from "./model/rename.ts";
+export { supportIndexes } from "./model/indexes.ts";
+export type { DerivedNameIssue } from "./migration/names.ts";
 export type {
   DerivedNameContext,
-  DerivedNameIssue,
   DerivedNames,
   NamedConstraint,
-  RenameRule,
-} from "./migration/names.ts";
+} from "./model/constraint-names.ts";
+export type { RenameRule } from "./model/rename.ts";
 export type { CharsetPair } from "./model/charsets.ts";
 export type { CreateDatabase, DatabaseOption } from "./codecs/create-database.ts";
 export type { CreateIndex } from "./codecs/create-index.ts";

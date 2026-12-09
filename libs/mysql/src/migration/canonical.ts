@@ -19,9 +19,11 @@ import { charsetTypes } from "../codecs/type-name.ts";
 import type { TypeNameKey } from "../codecs/type-name.ts";
 import { inheritCharset } from "../model/charsets.ts";
 import type { CharsetPair, CharsetRules } from "../model/charsets.ts";
+import { constraintNames } from "../model/constraint-names.ts";
 import { charsetOption, charsetOptions, collationOption } from "../model/identity.ts";
+import { supportIndexes } from "../model/indexes.ts";
 import { indexTypeOf, usingOption } from "../model/profile.ts";
-import { constraintNames, primaryKeyName, supportIndexes } from "./names.ts";
+import { primaryKeyName } from "./names.ts";
 import { mysqlLoweringRules } from "./profile.ts";
 import type { LoweringRules } from "./profile.ts";
 

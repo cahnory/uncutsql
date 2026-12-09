@@ -51,8 +51,6 @@ import {
 import { toDesiredSchema } from "./schema-input.ts";
 import { renderEmptyDraft, renderMigrationFile } from "./workflow.ts";
 
-export { writeNew } from "./publication.ts";
-
 const lockName = "uncutsql.lock.json";
 const writerName = ".uncutsql-generation.lock";
 const labelled = (label: string) =>

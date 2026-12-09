@@ -1,8 +1,8 @@
 import { isRecord } from "@uncutsql/core/utils";
 
-import type { CreateTrigger } from "./codecs/create-trigger.ts";
-import type { CreateView } from "./codecs/create-view.ts";
-import type { CreateTable } from "./create-table.ts";
+import type { CreateTable } from "./codecs/create-table-statement/create-table-statement-rule.ts";
+import type { CreateTrigger } from "./codecs/create-trigger/create-trigger-rule.ts";
+import type { CreateView } from "./codecs/create-view/create-view-rule.ts";
 import { foldIdentifier } from "./schema-identity.ts";
 
 /** A name that a declaration reads and SQLite resolves when it is used (ADR 0036, H1). */

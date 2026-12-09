@@ -27,8 +27,6 @@ import type { PostgresNames } from "./lexical.ts";
 import { isUserTypeName } from "./type-name.ts";
 import type { TypeName } from "./type-name.ts";
 
-export type { FunctionBody } from "../lexer/strings.ts";
-
 /** A result type: a built-in type, or `void`, `trigger` or `record`. */
 export type FunctionType = TypeName | { readonly name: "record" | "trigger" | "void" };
 

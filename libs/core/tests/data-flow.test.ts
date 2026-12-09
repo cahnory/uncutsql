@@ -1,15 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { flowDiagnostic, superficiallyEqual } from "../src/data-flow.ts";
 import {
   classifyFlows,
-  flowDiagnostic,
   generatedColumns,
   overlappingWrites,
   readsAfterWrite,
   sameStructuralKey,
   structuralKey,
-  superficiallyEqual,
   tableKey,
   tableStatements,
 } from "../src/index.ts";

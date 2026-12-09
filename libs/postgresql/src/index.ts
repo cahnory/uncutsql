@@ -186,13 +186,13 @@ export type {
   CreateFunction,
   FunctionArgument,
   FunctionArgumentMode,
-  FunctionBody,
   FunctionOption,
   FunctionResult,
   FunctionSearchPathValue,
   FunctionStrictness,
   FunctionType,
 } from "./codecs/create-function.ts";
+export type { FunctionBody } from "./lexer/strings.ts";
 export type { CreateSchema } from "./codecs/create-schema.ts";
 export type {
   CreateSequence,

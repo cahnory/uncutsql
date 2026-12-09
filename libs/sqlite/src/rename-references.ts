@@ -2,10 +2,10 @@ import { isRecord } from "@uncutsql/core/utils";
 
 // The references that SQLite's table and column renames rewrite (ADR 0036, H4; ADR 0047). Like `references.ts`, the
 // walk reads shapes more than tags, so the expression forms of a derived grammar are covered.
-import type { CreateIndex } from "./codecs/create-index.ts";
-import type { CreateTrigger } from "./codecs/create-trigger.ts";
-import type { CreateView } from "./codecs/create-view.ts";
-import type { CreateTable } from "./create-table.ts";
+import type { CreateIndex } from "./codecs/create-index/create-index-rule.ts";
+import type { CreateTable } from "./codecs/create-table-statement/create-table-statement-rule.ts";
+import type { CreateTrigger } from "./codecs/create-trigger/create-trigger-rule.ts";
+import type { CreateView } from "./codecs/create-view/create-view-rule.ts";
 import { foldIdentifier } from "./schema-identity.ts";
 
 export interface TableRename {

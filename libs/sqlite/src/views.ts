@@ -6,7 +6,7 @@ import type { DatabaseMigration, DatabaseSchema } from "@uncutsql/core";
 import { compareCodePoints } from "@uncutsql/core/utils";
 
 import { createView } from "./codecs/create-view.ts";
-import type { CreateView } from "./codecs/create-view.ts";
+import type { CreateView } from "./codecs/create-view/create-view-rule.ts";
 import { planDeclarations } from "./plan-declarations.ts";
 import { foldIdentifier, tableIdentity } from "./schema-identity.ts";
 import { semanticValue, syntaxValue } from "./schema-value.ts";

@@ -810,7 +810,7 @@ const ownerKey = (owner: { column: string; table: TableIdentity } | undefined) =
   owner ? JSON.stringify([tableKey(owner.table), owner.column]) : null;
 
 /** Function changes. A changed signature is another key: a removal and an addition. */
-export const diffFunctions = (
+const diffFunctions = (
   before: DatabaseSchema,
   after: DatabaseSchema,
 ): readonly FunctionChange[] => {

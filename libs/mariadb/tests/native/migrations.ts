@@ -20,7 +20,7 @@ import {
   toDatabaseSchema,
   trivia,
 } from "../../src/index.ts";
-import { mariadbDerivedNames } from "../../src/lowering.ts";
+import { mariadbDerivedNames } from "../../src/model.ts";
 import { mariadbUsableKeyPart } from "../../src/model.ts";
 import { defaultDatabase } from "./catalog.ts";
 import type { CatalogSnapshot } from "./catalog.ts";

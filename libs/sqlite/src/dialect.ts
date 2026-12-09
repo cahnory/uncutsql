@@ -8,8 +8,8 @@ import { fitGuard } from "./fit-guard.ts";
 import { grammar } from "./grammar.ts";
 import { encodeMigration, lowerMigration } from "./migration.ts";
 import type { MigrationPlan, MigrationPlanError } from "./migration.ts";
+import type { Statement } from "./schema-rule.ts";
 import { schema } from "./schema.ts";
-import type { Statement } from "./schema.ts";
 import { resolveSemanticSchema } from "./semantic-schema.ts";
 import { typeChange } from "./type-change.ts";
 

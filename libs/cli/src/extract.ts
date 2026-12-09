@@ -7,7 +7,7 @@ import { Effect } from "effect";
 import type { ExtractedPart } from "@uncutsql/core";
 
 import { FileSystemError, hasCode, tryFileSystem } from "./file-system.ts";
-import { writeNew } from "./generate.ts";
+import { writeNew } from "./publication.ts";
 import { schemaFiles } from "./schema-files.ts";
 
 const hashedStem = (name: string) => "~" + createHash("sha256").update(name).digest("hex");

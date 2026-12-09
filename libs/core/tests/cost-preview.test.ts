@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { costPreview, superficiallyEqual } from "../src/index.ts";
+import { superficiallyEqual } from "../src/data-flow.ts";
+import { costPreview } from "../src/index.ts";
 import type {
   CostItem,
   DataFlow,
