@@ -41,6 +41,7 @@ The [workspace roadmap](docs/roadmaps/workspace.md) tracks shared milestones and
 - `libs/cli` — `@uncutsql/cli`, a CLI package with an `uncutsql` executable and API.
 - `libs/typescript` — application mapping, runtime profiles and canonical key brands.
 - `libs/generator-effect` — Effect SQL models with runtime schemas for reads and writes.
+- `libs/generator-zod` — Zod 4 schemas for reads and writes (unreleased).
 - `libs/generator-kysely` — Kysely interfaces and type-only imports.
 - `libs/sqlite-driver` — `@uncutsql/sqlite-driver`, optional native SQLite execution.
 - [apps/vscode](apps/vscode/DEVELOPMENT.md) — SQLite schema diagnostics, Outline and foreign key navigation for VS Code.

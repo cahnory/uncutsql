@@ -25,7 +25,7 @@ The generator is dialect-neutral: it serves SQLite and PostgreSQL through the ma
 | ------ | ----------------------- | ---------- | ---------------------------------- | --------------- | -------- |
 | ZOD-01 | Docs                    | —          | ADR 0051 accepted                  | Low             | ✅ Done  |
 | ZOD-02 | TypeScript / generators | ZOD-01     | Shared rendering helpers           | Medium          | ✅ Done  |
-| ZOD-03 | generator-zod           | ZOD-02     | Package and value schemas          | Medium          | ⬜ To do |
+| ZOD-03 | generator-zod           | ZOD-02     | Package and value schemas          | Medium          | ✅ Done  |
 | ZOD-04 | generator-zod           | ZOD-03     | Table schemas, brands and refusals | Medium          | ⬜ To do |
 | ZOD-05 | All                     | ZOD-04     | Demo, documentation and release    | Low–medium      | ⬜ To do |
 
@@ -37,7 +37,7 @@ flowchart TD
     Z4 --> Z5[ZOD-05 Demo, docs, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class Z1,Z2 done
+    class Z1,Z2,Z3 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -75,9 +75,11 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### ZOD-03 — Package and value schemas
 
-- [ ] Scaffold `libs/generator-zod` like `libs/generator-effect`: `package.json` (`"private": true`, MIT, `LICENSE` copy, tsdown build, `zod` pinned as a dev dependency), `tsconfig.json`, `README.md`, `DEVELOPMENT.md`, `CHANGELOG.md`. Add `"generator-zod": ["core", "typescript"]` to `scripts/check-codegen-boundaries.ts` and the package to the root `DEVELOPMENT.md` and `CONTRIBUTING.md` lists.
-- [ ] The `zod` generator through `makeTypeScriptFileGenerator` (`schemas.ts` default) and a module renderer using the ZOD-02 helpers.
-- [ ] Value rendering of [ADR 0051 Decision 3](../adr/0051-zod-generator.md#decision-3--values): primitives, binary, date, null, literals (bigint and negative numbers included), unions (`.nullable()` form and `z.union`), arrays, strict objects, named types and their declarations, `zod-opaque-type` and `zod-invalid-literal`.
+- [x] Scaffold `libs/generator-zod` like `libs/generator-effect`: `package.json` (`"private": true`, MIT, `LICENSE` copy, tsdown build, `zod` pinned as a dev dependency), `tsconfig.json`, `README.md`, `DEVELOPMENT.md`, `CHANGELOG.md`. Add `"generator-zod": ["core", "typescript"]` to `scripts/check-codegen-boundaries.ts` and the package to the root `DEVELOPMENT.md` and `CONTRIBUTING.md` lists.
+- [x] The `zod` generator through `makeTypeScriptFileGenerator` (`schemas.ts` default) and a module renderer using the ZOD-02 helpers.
+- [x] Value rendering of [ADR 0051 Decision 3](../adr/0051-zod-generator.md#decision-3--values): primitives, binary, date, null, literals (bigint and negative numbers included), unions (`.nullable()` form and `z.union`), arrays, strict objects, named types and their declarations, `zod-opaque-type` and `zod-invalid-literal`.
+
+**Status:** Done on 2026-12-09: the private package renders value schemas and named types; tables render `select` only until ZOD-04, and brands throw until ZOD-04.
 
 **Acceptance:** `pnpm verify` passes. Tests import the generated module at runtime with the pinned Zod and check each value kind accepting and rejecting values, named declaration order, determinism (same bytes twice), and each error code with qualified subjects. A typecheck test checks `z.output` of each value kind against the expected TypeScript type.
 

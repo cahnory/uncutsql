@@ -94,6 +94,6 @@ a breaking change and is recorded in the package's `DEVELOPMENT.md`.
 - [@uncutsql/sqlite](libs/sqlite/DEVELOPMENT.md) and [@uncutsql/sqlite-driver](libs/sqlite-driver/DEVELOPMENT.md)
 - [@uncutsql/postgresql](libs/postgresql/DEVELOPMENT.md) and [@uncutsql/postgresql-driver](libs/postgresql-driver/DEVELOPMENT.md)
 - [@uncutsql/mysql](libs/mysql/DEVELOPMENT.md) and [@uncutsql/mysql-driver](libs/mysql-driver/DEVELOPMENT.md)
-- [@uncutsql/typescript](libs/typescript/DEVELOPMENT.md), [@uncutsql/generator-kysely](libs/generator-kysely/DEVELOPMENT.md) and [@uncutsql/generator-effect](libs/generator-effect/DEVELOPMENT.md)
+- [@uncutsql/typescript](libs/typescript/DEVELOPMENT.md), [@uncutsql/generator-kysely](libs/generator-kysely/DEVELOPMENT.md), [@uncutsql/generator-effect](libs/generator-effect/DEVELOPMENT.md) and [@uncutsql/generator-zod](libs/generator-zod/DEVELOPMENT.md)
 - [@uncutsql/conformance](libs/conformance/README.md) (private test suite)
 - [VS Code extension](apps/vscode/DEVELOPMENT.md)

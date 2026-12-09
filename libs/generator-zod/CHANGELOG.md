@@ -1,0 +1,1 @@
+# @uncutsql/generator-zod
