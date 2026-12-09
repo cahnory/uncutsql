@@ -55,12 +55,10 @@ const defaults = {
 
 /** The names of a canonical model's constraints, per table. */
 const canonicalNames = (target: MysqlLowering, model: DatabaseSchema) =>
-  target
-    .canonicalDatabaseSchema(model, defaults)
-    .tables.map((table) => [
-      table.name,
-      table.constraints.map((item) => String(item.properties["name"])),
-    ]);
+  Effect.runSync(target.canonicalDatabaseSchema(model, defaults)).tables.map((table) => [
+    table.name,
+    table.constraints.map((item) => String(item.properties["name"])),
+  ]);
 
 const pairs: readonly (readonly [string, string, Resolutions?])[] = [
   [
@@ -227,8 +225,7 @@ test("omittedAction fills an omitted foreign-key action in the canonical form an
     FOREIGN KEY (b) REFERENCES p (id) ON DELETE RESTRICT ON UPDATE RESTRICT)`;
   const restrict = mysqlLowering({ omittedAction: "RESTRICT" });
   const actions = (target: MysqlLowering, sql: string) =>
-    target
-      .canonicalDatabaseSchema(modelOf(sql), defaults)
+    Effect.runSync(target.canonicalDatabaseSchema(modelOf(sql), defaults))
       .tables.find((table) => table.name === "t")!
       .constraints.map((item) => [item.properties["onDelete"], item.properties["onUpdate"]]);
   assert.deepEqual(actions(exports, omitted), [["NO ACTION", "NO ACTION"]]);
@@ -262,8 +259,7 @@ test("model fields reach lowering and the canonical model", () => {
     mysqlModel({ usableKeyPart }).toDatabaseSchema(run(document(schema, trivia).decode(text))),
   );
   const indexes = (lowering: MysqlLowering) =>
-    lowering
-      .canonicalDatabaseSchema(model, defaults)
+    Effect.runSync(lowering.canonicalDatabaseSchema(model, defaults))
       .tables.find((table) => table.name === "t")!
       .indexes!.map((index) => index.name);
   assert.deepEqual(indexes(target), ["x"]);

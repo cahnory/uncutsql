@@ -319,8 +319,13 @@ const walk = (
     );
   }
   const documentNames = declaredNames(statements);
-  const nameOf = (node: SourceNode) =>
-    Effect.runSync(grammar.names.columnLabel.decode({ offset: node.start, source })).value;
+  /** The name a name node of the parsed document reads; its source text if it reads none. */
+  const nameOf = (node: SourceNode) => {
+    const read = Effect.runSync(
+      Effect.result(grammar.names.columnLabel.decode({ offset: node.start, source })),
+    );
+    return Result.isSuccess(read) ? read.success.value : source.slice(node.start, node.end);
+  };
   const report = (context: SchemaNameContext, nodes: Iterable<SourceNode>) => {
     for (const identifier of nodes) {
       unresolvedNames.push({
@@ -459,7 +464,7 @@ const walk = (
     });
   };
   const readName = (cursor: { readonly offset: number; readonly source: string }) =>
-    Effect.runSync(grammar.names.columnLabel.decode(cursor));
+    Effect.runSync(Effect.result(grammar.names.columnLabel.decode(cursor)));
   /** The uses of user type names, resolved once every declaration is known. */
   const typeUses: {
     /** The lifetime a `DROP` or rename names, which it may end. */
@@ -477,10 +482,19 @@ const walk = (
   const addTypes = (node: SourceNode, context: "comment" | "type", statement: number) => {
     for (const type of descendants(node, "TypeName")) {
       // The node may start in the trivia before the name, and extends over modifiers and arrays.
-      const first = readName({ offset: type.start, source });
+      const firstRead = readName({ offset: type.start, source });
+      if (Result.isFailure(firstRead)) {
+        // Every type name starts with a name; a node that does not names no type to record.
+        continue;
+      }
+      const first = firstRead.success;
       const separator = Effect.runSync(Effect.result(dot.decode(first.next)));
       const qualifiedName = separator._tag === "Success";
-      const last = qualifiedName ? readName(separator.success.next) : first;
+      const lastRead = qualifiedName ? readName(separator.success.next) : firstRead;
+      if (Result.isFailure(lastRead)) {
+        continue;
+      }
+      const last = lastRead.success;
       const name = last.nodes[0]!;
       const use = { ...name, start: first.nodes[0]!.start };
       const provided = extensionType(last.value);

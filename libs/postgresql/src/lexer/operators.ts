@@ -69,6 +69,7 @@ export const operatorToken = (table: readonly string[]): Codec<string> => {
  */
 export const exactOperator = (text: string): Codec<void> => {
   if (text === "" || scanOperator(text, 0) !== text.length) {
+    // oxlint-disable-next-line workspace/no-throw -- grammar construction from code-authored tokens; a bad token is a bug in our grammar
     throw new TypeError(`${JSON.stringify(text)} is not one operator token`);
   }
   return make<void>({

@@ -31,6 +31,7 @@ import {
   primaryMember,
   sqliteGrammar,
   sqliteSchemaStatements,
+  statementBodyRule,
   stringValue,
 } from "../src/index.ts";
 import type {
@@ -840,6 +841,9 @@ type _GrammarLexicon = Same<(typeof grammar)["lexicon"], SqliteLexicon>;
 type _GrammarLexical = Same<(typeof grammar)["lexical"], SqliteLexical>;
 type _DerivedGrammarLexical = Same<SqliteGrammar<Ext>["lexical"], SqliteLexical>;
 type _CastTypeName = Same<SqliteLexical["typeNames"]["cast"], Codec<ColumnType>>;
+
+// @ts-expect-error A statement rule needs at least one member.
+statementBodyRule({});
 
 // @ts-expect-error Diff orchestration is owned by the consumer, not exported by the dialect.
 import { diffSchemas } from "../src/index.ts";

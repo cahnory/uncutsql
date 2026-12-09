@@ -25,7 +25,7 @@ test("a commented model is refused by name", () => {
     assert.match(result.failure.message, refusal);
   }
   assert.throws(
-    () => canonicalDatabaseSchema(commented, { connection: pair, server: pair }),
+    () => Effect.runSync(canonicalDatabaseSchema(commented, { connection: pair, server: pair })),
     refusal,
   );
 });

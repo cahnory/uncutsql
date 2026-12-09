@@ -1937,10 +1937,12 @@ export function sqliteModel(
   };
   const missing = grammar.tableOptions.filter((option) => tableOptions[option] === undefined);
   if (missing.length) {
+    // oxlint-disable-next-line workspace/no-throw -- profile factory, called at module load with code-authored profiles; the profile type already requires every key
     throw new TypeError(`SQLite model tableOptions has no key for ${missing.join(", ")}`);
   }
   const keys = Object.values(tableOptions);
   if (new Set(keys).size !== keys.length) {
+    // oxlint-disable-next-line workspace/no-throw -- profile factory, called at module load with code-authored profiles; a shared key is a bug in the dialect
     throw new TypeError("SQLite model tableOptions maps two option words to one key");
   }
   const codecs = codecsOf(grammar);

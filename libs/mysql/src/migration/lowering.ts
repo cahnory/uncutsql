@@ -18,7 +18,7 @@ export interface MysqlLowering {
   readonly canonicalDatabaseSchema: (
     model: DatabaseSchema,
     defaults: CharsetDefaults,
-  ) => DatabaseSchema;
+  ) => Effect.Effect<DatabaseSchema, EncodeError>;
   /** Writes a plan as a script that starts with the profile's header. */
   readonly encodeMigration: (plan: MigrationPlan) => Effect.Effect<string, EncodeError>;
   /** Lowers a migration under the profile and its model profile. */

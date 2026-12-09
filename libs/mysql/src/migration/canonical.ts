@@ -1,3 +1,5 @@
+import { Effect } from "effect";
+
 import { EncodeError } from "@uncutsql/codec";
 import { commentObjects, enumObjects } from "@uncutsql/core";
 import type {
@@ -278,41 +280,46 @@ const canonicalView = (view: DatabaseView): DatabaseView => ({
  *
  * Canonical models are for comparison only: `fromDatabaseSchema` refuses their reduced checks,
  * defaults, expression terms, named primary keys and views. A model with enum types, managed or
- * external, throws an `EncodeError` (`UnsupportedEnum`), as does one with comments
+ * external, fails with an `EncodeError` (`UnsupportedEnum`), as does one with comments
  * (`UnsupportedComment`).
  */
 export const canonicalDatabaseSchema = (
   model: DatabaseSchema,
   defaults: CharsetDefaults,
-): DatabaseSchema => canonicalSchemaOf(mysqlLoweringRules, model, defaults);
+): Effect.Effect<DatabaseSchema, EncodeError> =>
+  canonicalSchemaOf(mysqlLoweringRules, model, defaults);
 
 /** `canonicalDatabaseSchema` under a lowering profile's names and charset table. */
 export const canonicalSchemaOf = (
   rules: LoweringRules,
   model: DatabaseSchema,
   defaults: CharsetDefaults,
-): DatabaseSchema => {
+): Effect.Effect<DatabaseSchema, EncodeError> => {
   const enums = enumObjects(model);
   if (enums.length) {
-    throw new EncodeError({
-      message: enums
-        .map(
-          (item) =>
-            `UnsupportedEnum: ${item.label} cannot be written: the ${rules.model.subsetName} subset has no enum types yet`,
-        )
-        .join("; "),
-    });
+    return Effect.fail(
+      new EncodeError({
+        message: enums
+          .map(
+            (item) =>
+              `UnsupportedEnum: ${item.label} cannot be written: the ${rules.model.subsetName} subset has no enum types yet`,
+          )
+          .join("; "),
+      }),
+    );
   }
   const comments = commentObjects([model]);
   if (comments.length) {
-    throw new EncodeError({
-      message: comments
-        .map(
-          (item) =>
-            `UnsupportedComment: ${item.label}: comments are not supported in ${rules.model.subsetName} yet`,
-        )
-        .join("; "),
-    });
+    return Effect.fail(
+      new EncodeError({
+        message: comments
+          .map(
+            (item) =>
+              `UnsupportedComment: ${item.label}: comments are not supported in ${rules.model.subsetName} yet`,
+          )
+          .join("; "),
+      }),
+    );
   }
   const pairOf = (options: unknown) => pairUnder(rules.model.charsets, options);
   const namespaces: DatabaseNamespace[] = (model.namespaces ?? [])
@@ -336,5 +343,5 @@ export const canonicalSchemaOf = (
   const views = (model.views ?? [])
     .map(canonicalView)
     .toSorted((left, right) => byIdentity(left.identity, right.identity));
-  return { namespaces, tables, ...(views.length ? { views } : {}) };
+  return Effect.succeed({ namespaces, tables, ...(views.length ? { views } : {}) });
 };

@@ -69,6 +69,14 @@ const marker = transform(literal("x"), {
 });
 // @ts-expect-error Union member key must agree with its semantic tag.
 taggedUnion({ Y: marker });
+taggedUnion({ X: marker });
+repeat(custom, { min: 2 });
+// @ts-expect-error The minimum count is a nonnegative integer.
+repeat(custom, { min: -1 });
+// @ts-expect-error The minimum count is a nonnegative integer.
+repeat(custom, { min: 1.5 });
+// @ts-expect-error The minimum count is a literal.
+repeat(custom, { min: 2 as number });
 // @ts-expect-error Required service cannot disappear through composition.
 const _withoutServices: Effect.Effect<unknown, unknown> = composed.decode("x");
 const lazyCustom = lazy(() => custom);

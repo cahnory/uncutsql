@@ -64,21 +64,21 @@ const indexColumn = (term: SchemaValue): string | undefined =>
 
 const nestedNames: ReadonlySet<string> = new Set(["array", "list", "map", "struct", "union"]);
 
+/** The canonical spelling of `dataType`, or `undefined` when the model value is invalid. */
+const canonicalText = (dataType: SchemaValue): string | undefined =>
+  Result.getOrUndefined(Effect.runSync(Effect.result(formatDataType(dataType))));
+
 /** The canonical spelling of a valid nested `dataType`, or undefined for any other value. */
 const nestedTypeText = (dataType: SchemaValue): string | undefined => {
   const syntax = fromDataType(dataType);
   return Result.isSuccess(syntax) && nestedNames.has(toDataType(syntax.success).name)
-    ? Effect.runSync(formatDataType(dataType))
+    ? canonicalText(dataType)
     : undefined;
 };
 
 /** A type for messages: its canonical spelling, or its JSON when the model value is invalid. */
-const typeText = (dataType: SchemaValue): string => {
-  const syntax = fromDataType(dataType);
-  return Result.isSuccess(syntax)
-    ? Effect.runSync(formatDataType(dataType))
-    : JSON.stringify(dataType);
-};
+const typeText = (dataType: SchemaValue): string =>
+  canonicalText(dataType) ?? JSON.stringify(dataType);
 
 const isGenerated = (column: DatabaseColumn): boolean =>
   list(column.constraints).some((item) => item?.kind === "Generated");

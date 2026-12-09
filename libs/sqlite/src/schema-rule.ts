@@ -327,15 +327,13 @@ const firstWord = ({ offset, source }: Cursor): string => {
 /** The untyped implementation of {@link statementBodyRule}. */
 const statementBody = (members: StatementMembers): Codec<AnyStatement, unknown, unknown> => {
   const keys = Object.keys(members);
-  if (keys.length === 0) {
-    throw new TypeError("statementBodyRule requires a statement member");
-  }
   const writers = new Map<string, AnyStatementMember["codec"]>();
   const modifiers = new Set<string>();
   const created: string[] = [];
   const bare = new Map<string, AnyStatementMember>();
   for (const key of keys) {
     if (!/^[A-Z_]+$/.test(uppercaseAscii(key))) {
+      // oxlint-disable-next-line workspace/no-throw -- grammar construction from a code-authored member record; a bad key is a bug in our grammar
       throw new TypeError(`statementBodyRule requires one word as key, not "${key}"`);
     }
     const member = members[key]!;
@@ -349,6 +347,7 @@ const statementBody = (members: StatementMembers): Codec<AnyStatement, unknown, 
     }
     for (const tag of Object.keys(member.tags)) {
       if (writers.has(tag)) {
+        // oxlint-disable-next-line workspace/no-throw -- grammar construction from a code-authored member record; a shared tag is a bug in our grammar
         throw new TypeError(`statementBodyRule found ${tag} in two statement members`);
       }
       writers.set(tag, member.codec);
@@ -414,11 +413,11 @@ const statementBody = (members: StatementMembers): Codec<AnyStatement, unknown, 
  * ending with "is not supported yet".
  * Keys are tried in record order. It writes each statement with the member
  * whose `tags` claim its `_tag`, and fails with `EncodeError` when none does.
- * A tag claimed twice, a key that is not one word, or an empty record throws a
- * `TypeError`. Construction runs no decoder.
+ * A tag claimed twice or a key that is not one word throws a `TypeError`; an empty
+ * record does not type-check. Construction runs no decoder.
  */
 export const statementBodyRule: <Members extends StatementMembers>(
-  members: Members,
+  members: Members & ([keyof Members] extends [never] ? never : unknown),
 ) => StatementCodec<Members> = statementBody as never;
 
 /**

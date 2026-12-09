@@ -9,6 +9,7 @@ export interface MysqlLexicon {
 }
 
 const rejectMutation = (): never => {
+  // oxlint-disable-next-line workspace/no-throw -- a Set mutator can only refuse by throwing; a silent no-op would hide the bug
   throw new TypeError("A frozen lexicon cannot be modified");
 };
 

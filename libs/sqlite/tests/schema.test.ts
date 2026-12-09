@@ -120,7 +120,6 @@ test("statement kinds dispatch by tag and validate their record at assembly", ()
   const { INDEX, TABLE } = grammar.statements;
   // Typed loosely: these calls need not infer member types.
   const rule: (members: StatementMembers) => unknown = statementBodyRule;
-  assert.throws(() => rule({}), TypeError);
   assert.throws(() => rule({ "CREATE TABLE": TABLE! }), TypeError);
   assert.throws(() => rule({ INDEX: INDEX!, KEY: INDEX! }), /CreateIndex in two/);
   assert.doesNotThrow(() => rule({ INDEX: INDEX! }));

@@ -1,5 +1,6 @@
 import { Effect } from "effect";
 
+import type { EncodeError } from "@uncutsql/codec";
 import { schemaValueEqual } from "@uncutsql/core";
 import type {
   DatabaseColumn,
@@ -106,7 +107,21 @@ const inputFits =
 
 const scalarType = (type: DataType): DataType => ({ ...type, dimensions: 0 });
 
-const stringSql = (value: string): string => Effect.runSync(encodeStandardString(value));
+/**
+ * The SQL an encoder writes for a name, type or string the model holds or `validateFallback`
+ * accepted: decoders and `validateFallback` refuse NUL, the only text these encoders reject.
+ */
+const encoded = (effect: Effect.Effect<string, EncodeError>): string =>
+  // oxlint-disable-next-line workspace/no-throw -- the inputs always encode (see above): a failure is a bug in a decoder or validateFallback
+  Effect.runSync(effect);
+
+const stringSql = (value: string): string => encoded(encodeStandardString(value));
+
+/** Whether a string of the literal holds NUL, which a PostgreSQL string constant cannot. */
+const holdsNul = (literal: TypeChangeLiteral): boolean =>
+  Array.isArray(literal)
+    ? literal.some(holdsNul)
+    : typeof literal === "string" && literal.includes("\0");
 const textLike = (type: DataType) =>
   type.schema === undefined && ["text", "character varying", "character"].includes(type.name);
 const lengthOf = (type: DataType) => type.modifiers?.[0] ?? Infinity;
@@ -244,7 +259,7 @@ const vectorConversion = (source: DataType, target: DataType, assignment: boolea
   if (dimension === undefined || dimension === source.modifiers?.[0]) {
     return { assignment, classification: "lossless" };
   }
-  const schema = Effect.runSync(quotedIdentifier.encode(target.schema!));
+  const schema = encoded(quotedIdentifier.encode(target.schema!));
   const fits: Predicate = (value) => {
     if (target.name === "sparsevec") {
       // The one-element array header and element length occupy 24 bytes.
@@ -299,7 +314,7 @@ const temporalConversion = (
   const precision = precisionOf(target);
   const narrows = precision < precisionOf(source);
   const cast = (value: string) => {
-    const type = Effect.runSync(
+    const type = encoded(
       typeNameCodec.encode({
         name: to,
         ...(target.modifiers === undefined ? {} : { modifiers: target.modifiers }),
@@ -1500,6 +1515,9 @@ const validateFallback = (change: TypeChange, literal: TypeChangeLiteral): strin
         !["numeric", "boolean", "json", "jsonb"].includes(type.name)))
   ) {
     return `Fallback literals are not supported for the target type ${target}.`;
+  }
+  if (holdsNul(literal)) {
+    return "A fallback literal cannot contain NUL: PostgreSQL strings cannot hold it.";
   }
   if (literal === null) {
     if (

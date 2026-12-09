@@ -100,6 +100,7 @@ export const duckdbOperatorMembers = (
   const operandAt = (level: number): Codec<Expression> => {
     const codec = operands.get(level);
     if (codec === undefined) {
+      // oxlint-disable-next-line workspace/no-throw -- grammar construction: levels come from the fixed precedence table, a miss is a bug in our grammar
       throw new TypeError(`No operand codec at level ${level}`);
     }
     return codec;

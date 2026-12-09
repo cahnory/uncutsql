@@ -29,9 +29,12 @@ for (const [label, model] of [
   });
 
   test(`canonicalDatabaseSchema refuses: ${label}`, () => {
-    assert.throws(() => canonicalDatabaseSchema(model, { connection: pair, server: pair }), {
-      message: `UnsupportedEnum: ${refusal}`,
-    });
+    assert.throws(
+      () => Effect.runSync(canonicalDatabaseSchema(model, { connection: pair, server: pair })),
+      {
+        message: `UnsupportedEnum: ${refusal}`,
+      },
+    );
   });
 
   test(`lowerMigration refuses either model: ${label}`, () => {

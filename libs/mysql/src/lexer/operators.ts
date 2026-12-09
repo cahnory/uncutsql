@@ -55,6 +55,7 @@ export const rejectedOperatorAt = (source: string, offset: number): string | und
  */
 export const exactOperator = (text: string): Codec<void> => {
   if (!operators.includes(text)) {
+    // oxlint-disable-next-line workspace/no-throw -- grammar construction from code-authored tokens; a bad token is a bug in our grammar
     throw new TypeError(`${JSON.stringify(text)} is not an operator of the subset`);
   }
   return make<void>({
