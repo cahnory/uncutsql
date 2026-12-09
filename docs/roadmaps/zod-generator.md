@@ -23,7 +23,7 @@ The generator is dialect-neutral: it serves SQLite and PostgreSQL through the ma
 
 | ID     | Owner                   | Depends on | Deliverable                        | Relative effort | Status   |
 | ------ | ----------------------- | ---------- | ---------------------------------- | --------------- | -------- |
-| ZOD-01 | Docs                    | —          | ADR 0051 accepted                  | Low             | ⬜ To do |
+| ZOD-01 | Docs                    | —          | ADR 0051 accepted                  | Low             | ✅ Done  |
 | ZOD-02 | TypeScript / generators | ZOD-01     | Shared rendering helpers           | Medium          | ⬜ To do |
 | ZOD-03 | generator-zod           | ZOD-02     | Package and value schemas          | Medium          | ⬜ To do |
 | ZOD-04 | generator-zod           | ZOD-03     | Table schemas, brands and refusals | Medium          | ⬜ To do |
@@ -35,16 +35,21 @@ flowchart TD
     Z2 --> Z3[ZOD-03 Package and values]
     Z3 --> Z4[ZOD-04 Tables, brands, refusals]
     Z4 --> Z5[ZOD-05 Demo, docs, release]
+    classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
+    classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
+    class Z1 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
 
 ### ZOD-01 — ADR 0051 accepted
 
-- [ ] Check ADR 0051 against the code (the TypeScript contract, `makeTypeScriptFileGenerator`, the Effect and Kysely generators, the boundaries script) and refresh every path it cites.
-- [ ] Re-run probe P1 against the Zod version in the ADR. If the npm `latest` tag moved to a new minor or major, record the new version and its results. If a result changes a decision, return rescope.
-- [ ] Confirm ADR number 0051 is free on `origin/main` and every `roadmap/*` branch (`roadmap/data-migrations` holds 0045–0050); renumber here if not.
-- [ ] Mark ADR 0051 **Accepted** with the date.
+- [x] Check ADR 0051 against the code (the TypeScript contract, `makeTypeScriptFileGenerator`, the Effect and Kysely generators, the boundaries script) and refresh every path it cites.
+- [x] Re-run probe P1 against the Zod version in the ADR. If the npm `latest` tag moved to a new minor or major, record the new version and its results. If a result changes a decision, return rescope.
+- [x] Confirm ADR number 0051 is free on `origin/main` and every `roadmap/*` branch (`roadmap/data-migrations` holds 0045–0050); renumber here if not.
+- [x] Mark ADR 0051 **Accepted** with the date.
+
+**Status:** ADR 0051 accepted on 2026-12-09. Zod is still 4.6.7 and every P1 row reproduced; no other branch uses 0051.
 
 **Acceptance:** ADR 0051 is Accepted, cites existing paths, records P1 for the targeted Zod version, and links to this roadmap.
 
