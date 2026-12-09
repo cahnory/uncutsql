@@ -59,9 +59,13 @@ const folder = async (name: string, files: Record<string, string>) => {
   }
 };
 try {
-  await standIn(directory, "@uncutsql/sqlite", "../../libs/sqlite/src/index.ts");
+  await standIn(
+    directory,
+    "@uncutsql/sqlite",
+    join(import.meta.dirname, "../../../libs/sqlite/src/index.ts"),
+  );
   const sqlite = join(directory, "sqlite");
-  await cp("../demo/examples/multipart", sqlite, { recursive: true });
+  await cp(join(import.meta.dirname, "../../demo/examples/multipart"), sqlite, { recursive: true });
   const config = JSON.parse(await readFile(join(sqlite, "uncutsql.config.json"), "utf8"));
   if (config.dialect !== "@uncutsql/sqlite") {
     throw new Error("The multipart demo must select @uncutsql/sqlite");
@@ -73,14 +77,28 @@ try {
     join(sqlite, "schema/blog/tags.uncut.sql"),
     "CREATE TABLE tags (\n  id INTEGER PRIMARY KEY,\n  parent INTEGER REFERENCES tags(id),\n  owner INTEGER REFERENCES nowhere(id)\n);\n",
   );
-  await standIn(directory, "@uncutsql/postgresql", "../../libs/postgresql/src/index.ts");
-  await cp("tests/fixtures/postgresql", join(directory, "postgresql"), { recursive: true });
+  await standIn(
+    directory,
+    "@uncutsql/postgresql",
+    join(import.meta.dirname, "../../../libs/postgresql/src/index.ts"),
+  );
+  await cp(join(import.meta.dirname, "fixtures/postgresql"), join(directory, "postgresql"), {
+    recursive: true,
+  });
   for (const name of ["sqlite-script", "postgresql-script"]) {
-    await cp(join("tests/fixtures", name), join(directory, name), { recursive: true });
+    await cp(join(import.meta.dirname, "fixtures", name), join(directory, name), {
+      recursive: true,
+    });
   }
   // Mapper profiles `application` and `plain` of the SQLite demo, resolved from this workspace.
-  await standIn(directory, "@uncutsql/typescript", "../../libs/typescript/src/index.ts");
-  await cp("../demo/examples/codegen", join(directory, "codegen"), { recursive: true });
+  await standIn(
+    directory,
+    "@uncutsql/typescript",
+    join(import.meta.dirname, "../../../libs/typescript/src/index.ts"),
+  );
+  await cp(join(import.meta.dirname, "../../demo/examples/codegen"), join(directory, "codegen"), {
+    recursive: true,
+  });
   // A mapper module that loads but is not a mapper: mapping is off, the rest keeps working.
   await folder("broken-mapper", {
     "mapper.mjs": "export default {};\n",
@@ -119,8 +137,10 @@ try {
     "uncutsql.config.json": JSON.stringify({ schema: "tables.sql" }),
   });
   // Workspace @uncutsql/cli installations: one in the supported range (the bundled version), one outside it.
-  const cliEntry = "../../libs/cli/src/api.ts";
-  const cliVersion = JSON.parse(await readFile("../../libs/cli/package.json", "utf8")).version;
+  const cliEntry = join(import.meta.dirname, "../../../libs/cli/src/api.ts");
+  const cliVersion = JSON.parse(
+    await readFile(join(import.meta.dirname, "../../../libs/cli/package.json"), "utf8"),
+  ).version;
   const outOfRange = `${Number(cliVersion.split(".")[0]) + 1}.0.0`;
   for (const [name, version] of [
     ["workspace-cli", cliVersion],
@@ -177,8 +197,8 @@ try {
     join(directory, "profile"),
     "--extensions-dir",
     join(directory, "extensions"),
-    "--extensionDevelopmentPath=" + resolve("."),
-    "--extensionTestsPath=" + resolve("tests/host.cjs"),
+    "--extensionDevelopmentPath=" + join(import.meta.dirname, ".."),
+    "--extensionTestsPath=" + join(import.meta.dirname, "host.cjs"),
     workspace,
   ];
   const cli = process.env.VSCODE_CLI ?? "code";

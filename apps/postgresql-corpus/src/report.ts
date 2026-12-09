@@ -11,9 +11,11 @@ import { analyzeEntry } from "./analyze.ts";
 import { loadCorpus, writeNativeResults } from "./manifest.ts";
 import { extractCell, nativeCell, renderReport, reportCommand } from "./render.ts";
 
-const root = resolve(import.meta.dirname, "../../..");
 export const defaultCorpus = resolve(import.meta.dirname, "../corpus");
-export const defaultOutput = resolve(root, "docs/postgresql-corpus-report.md");
+export const defaultOutput = resolve(
+  import.meta.dirname,
+  "../../../docs/postgresql-corpus-report.md",
+);
 
 /** The report text for the corpus at `corpus`. */
 export const generateReport = (corpus: string = defaultCorpus): string =>

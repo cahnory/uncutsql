@@ -25,6 +25,7 @@
     "check:lint": "oxlint --deny-warnings && node scripts/check-codegen-boundaries.ts && node scripts/test-groups.ts --check && node scripts/release/check-publishable.ts",
     "check:types": "tsc --noEmit && pnpm --reporter=append-only -r --no-sort --no-bail --aggregate-output run check:types",
     "test": "pnpm --reporter=append-only -r --no-sort --no-bail --aggregate-output run test",
+    "test:impacted": "node scripts/test-impacted.ts",
     "verify": "pnpm check && pnpm test",
     "demo": "pnpm --filter @uncutsql/demo dev",
     "fix": "pnpm fix:dead-code && concurrently --names lint,format -r -m 1 pnpm:fix:lint pnpm:fix:format",

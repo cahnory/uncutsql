@@ -69,15 +69,43 @@ function shardOf(group: string): string | undefined {
   return count === undefined ? undefined : `${index}/${count}`;
 }
 
-/** Runs the tests of `group` (its share of them, for a shard), among the packages `names`. */
-export function runGroup(group: string, names: string[]): void {
-  runTests(packagesOf(group, names), shardOf(group));
+/**
+ * Runs the tests of `group` (its share of them, for a shard), among the packages `names`; given a
+ * base, only those that the changes since it can affect (scripts/test-impacted.ts).
+ */
+export function runGroup(group: string, names: string[], base?: string): void {
+  const packages = packagesOf(group, names);
+  if (base === undefined) {
+    runTests(packages, shardOf(group));
+    return;
+  }
+  execFileSync(
+    process.execPath,
+    [
+      join(root, "scripts/test-impacted.ts"),
+      "--base",
+      base,
+      ...packages.flatMap((name) => ["--only", name]),
+    ],
+    { cwd: root, env: shardEnv(shardOf(group)), stdio: "inherit" },
+  );
+}
+
+/**
+ * The environment that runs a shard's share of each package's test files. NODE_OPTIONS carries it:
+ * `node --test` takes options before the test files only, and every test script ends with them.
+ */
+function shardEnv(shard: string | undefined): NodeJS.ProcessEnv {
+  if (shard === undefined) {
+    return process.env;
+  }
+  const options = [process.env["NODE_OPTIONS"], `--test-shard=${shard}`];
+  return { ...process.env, NODE_OPTIONS: options.filter(Boolean).join(" ") };
 }
 
 /**
  * Runs the `test` script of `names`, as `pnpm test` does for all packages; given a shard, only its
- * share of each package's test files. NODE_OPTIONS carries it: `node --test` takes options before
- * the test files only, and every test script ends with them.
+ * share of each package's test files.
  */
 export function runTests(names: string[], shard?: string): void {
   if (names.length === 0) {
@@ -98,15 +126,7 @@ export function runTests(names: string[], shard?: string): void {
     ],
     {
       cwd: root,
-      env:
-        shard === undefined
-          ? process.env
-          : {
-              ...process.env,
-              NODE_OPTIONS: [process.env["NODE_OPTIONS"], `--test-shard=${shard}`]
-                .filter(Boolean)
-                .join(" "),
-            },
+      env: shardEnv(shard),
       stdio: "inherit",
     },
   );
