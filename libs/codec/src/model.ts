@@ -1,4 +1,4 @@
-import { Data, Effect } from "effect";
+import { Data, Effect, Result } from "effect";
 
 export interface Cursor {
   /** Zero-based UTF-16 offset. */
@@ -113,7 +113,17 @@ export class EncodeError extends Data.TaggedError("EncodeError")<{
 export interface Codec<A, E = never, R = never> {
   readonly decode: (cursor: Cursor) => Effect.Effect<Read<A>, ParseError | E, R>;
   readonly encode: (value: A) => Effect.Effect<string, EncodeError | E, R>;
+  /**
+   * The error `decode` certainly fails with at `cursor`, found without decoding, or `undefined`
+   * when it may succeed or the codec cannot tell. Leaves that check their first token derive both
+   * from one check; combinators that keep a member's first failure unchanged forward it. Choices
+   * skip a member it refuses but still merge its error, so messages do not change.
+   */
+  readonly refuse?: Refusal;
 }
+
+/** See {@link Codec.refuse}. */
+export type Refusal = (cursor: Cursor) => ParseError | undefined;
 
 // Existential codec type, confined to heterogeneous combinator implementation.
 // Public combinators recover each member's exact value, errors and requirements.
@@ -126,6 +136,7 @@ export type Requirements<C> = C extends Codec<any, any, infer R> ? R : never;
 export const make = <A, E = never, R = never>(codec: Codec<A, E, R>): Codec<A, E, R> => ({
   decode: (cursor) => Effect.suspend(() => codec.decode(cursor)),
   encode: (value) => Effect.suspend(() => codec.encode(value)),
+  ...(codec.refuse === undefined ? {} : { refuse: codec.refuse }),
 });
 
 /**
@@ -141,6 +152,7 @@ export const lazy = <A, E = never, R = never>(thunk: () => Codec<A, E, R>): Code
   return make({
     decode: (cursor) => resolve().decode(cursor),
     encode: (value) => resolve().encode(value),
+    refuse: (cursor) => resolve().refuse?.(cursor),
   });
 };
 
@@ -169,4 +181,15 @@ export const mergeErrors = (left: ParseError, right: ParseError): ParseError => 
     return left.offset > right.offset ? left : right;
   }
   return left.with({ expected: [...new Set([...left.expected, ...right.expected])] });
+};
+
+/** Decodes `codec`, unless it refuses `cursor`: then fails with its refusal without decoding. */
+export const decodeOrRefuse = <A, E, R>(
+  codec: Codec<A, E, R>,
+  cursor: Cursor,
+): Effect.Effect<Result.Result<Read<A>, ParseError | E>, never, R> => {
+  const refused = codec.refuse?.(cursor);
+  return refused === undefined
+    ? Effect.result(codec.decode(cursor))
+    : Effect.succeed(Result.fail(refused));
 };

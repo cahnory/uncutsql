@@ -1,7 +1,5 @@
-import { Effect } from "effect";
-
-import { make, read } from "@uncutsql/codec";
-import type { Codec } from "@uncutsql/codec";
+import { fromTriviaStep } from "@uncutsql/codec";
+import type { Codec, TriviaStep } from "@uncutsql/codec";
 
 export const skipSqliteTrivia = (source: string, start: number): number => {
   let offset = start;
@@ -26,8 +24,10 @@ export const skipSqliteTrivia = (source: string, start: number): number => {
   return offset;
 };
 
-export const trivia: Codec<void> = make<void>({
-  decode: ({ offset, source }) =>
-    Effect.succeed(read(undefined, { offset: skipSqliteTrivia(source, offset), source })),
-  encode: () => Effect.succeed(""),
+/** SQLite trivia never fails: an unclosed block comment runs to the end of the source. */
+export const triviaStep: TriviaStep = ({ offset, source }) => ({
+  offset: skipSqliteTrivia(source, offset),
+  source,
 });
+
+export const trivia: Codec<void> = fromTriviaStep(triviaStep);

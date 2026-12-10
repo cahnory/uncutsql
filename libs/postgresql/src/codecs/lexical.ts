@@ -1,8 +1,16 @@
 import { Effect } from "effect";
 
-import { located, make, ParseError, parseError, read } from "@uncutsql/codec";
+import {
+  exactToken,
+  keywordToken,
+  lexemeOf,
+  located,
+  make,
+  parseError,
+  read,
+} from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
-import { lowercaseAscii, uppercaseAscii } from "@uncutsql/core/utils";
+import { uppercaseAscii } from "@uncutsql/core/utils";
 
 import { identifierPart } from "../lexer/characters.ts";
 import { nameToken } from "../lexer/identifier.ts";
@@ -18,20 +26,7 @@ import { trivia, triviaStep } from "../lexer/trivia.ts";
  * Skips leading trivia, then rejects out-of-scope token starts (`$`, `U&`, `B'`, `X'`) with a
  * committed error before running `codec`. Spans stay on the token itself.
  */
-export const lexeme = <A, E>(codec: Codec<A, E>): Codec<A, E> =>
-  make({
-    decode: (cursor) => {
-      const next = triviaStep(cursor);
-      if (next instanceof ParseError) {
-        return Effect.fail(next);
-      }
-      const unsupported = unsupportedTokenStart(next.source, next.offset);
-      return unsupported === undefined
-        ? codec.decode(next)
-        : Effect.fail(parseError(next, unsupported, true));
-    },
-    encode: codec.encode,
-  });
+export const lexeme = lexemeOf(triviaStep, unsupportedTokenStart);
 
 /** One key word, matched case-insensitively and written in upper case. */
 export const keyword = (text: string): Codec<void> => {
@@ -39,20 +34,7 @@ export const keyword = (text: string): Codec<void> => {
     // oxlint-disable-next-line workspace/no-throw -- grammar construction from code-authored words; a bad word is a bug in our grammar
     throw new TypeError("keyword requires one word");
   }
-  const word = lowercaseAscii(text);
-  const printed = uppercaseAscii(text);
-  return lexeme(
-    make<void>({
-      decode: (cursor) => {
-        const end = cursor.offset + word.length;
-        const matches = lowercaseAscii(cursor.source.slice(cursor.offset, end)) === word;
-        return matches && !identifierPart.test(cursor.source[end] ?? "")
-          ? Effect.succeed(read(undefined, { ...cursor, offset: end }))
-          : Effect.fail(parseError(cursor, printed));
-      },
-      encode: () => Effect.succeed(printed),
-    }),
-  );
+  return lexeme(keywordToken(uppercaseAscii(text), (char) => identifierPart.test(char ?? "")));
 };
 
 /**
@@ -64,15 +46,7 @@ export const punctuation = (text: string): Codec<void> => {
     // oxlint-disable-next-line workspace/no-throw -- grammar construction from code-authored tokens; a bad token is a bug in our grammar
     throw new TypeError(`${JSON.stringify(text)} is an operator token, not punctuation`);
   }
-  return lexeme(
-    make<void>({
-      decode: (cursor) =>
-        cursor.source.startsWith(text, cursor.offset)
-          ? Effect.succeed(read(undefined, { ...cursor, offset: cursor.offset + text.length }))
-          : Effect.fail(parseError(cursor, JSON.stringify(text))),
-      encode: () => Effect.succeed(text),
-    }),
-  );
+  return lexeme(exactToken(text));
 };
 
 /** Exactly the operator token `text`; another token fails uncommitted. */

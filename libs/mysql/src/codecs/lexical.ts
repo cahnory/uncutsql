@@ -2,18 +2,19 @@ import { Effect } from "effect";
 
 import {
   EncodeError,
+  exactToken,
   fromTriviaStep,
+  keywordToken,
+  lexemeOf,
   located,
   make,
-  ParseError,
   parseError,
   prefixed,
-  read,
   repeat,
   transform,
   tuple,
 } from "@uncutsql/codec";
-import type { Codec, Cursor } from "@uncutsql/codec";
+import type { Codec, Cursor, ParseError } from "@uncutsql/codec";
 
 import { identifierCharacter } from "../lexer/characters.ts";
 import { nameToken, quotedIdentifier } from "../lexer/identifier.ts";
@@ -70,38 +71,21 @@ export const mysqlTokens = (triviaRules: MysqlTrivia): MysqlTokens => {
   const triviaStep = triviaStepOf(triviaRules);
   const trivia = fromTriviaStep(triviaStep);
 
-  const lexeme = <A, E>(codec: Codec<A, E>): Codec<A, E> =>
-    make({
-      decode: (cursor) => {
-        const next = triviaStep(cursor);
-        if (next instanceof ParseError) {
-          return Effect.fail(next);
-        }
-        const unsupported = unsupportedTokenStart(next.source, next.offset);
-        return unsupported === undefined
-          ? codec.decode(next)
-          : Effect.fail(parseError(next, unsupported, true));
-      },
-      encode: codec.encode,
-    });
+  const lexeme = lexemeOf(triviaStep, unsupportedTokenStart);
 
   const keyword = (text: string): Codec<void> => {
     if (!keywordShape.test(text)) {
       // oxlint-disable-next-line workspace/no-throw -- grammar construction from code-authored words; a bad word is a bug in our grammar
       throw new TypeError("keyword requires one word");
     }
-    const printed = text.toUpperCase();
+    // MySQL folds case with toUpperCase, which also folds some non-ASCII letters.
     return lexeme(
-      make<void>({
-        decode: (cursor) => {
-          const end = cursor.offset + printed.length;
-          const matches = cursor.source.slice(cursor.offset, end).toUpperCase() === printed;
-          return matches && !identifierCharacter.test(cursor.source[end] ?? "")
-            ? Effect.succeed(read(undefined, { ...cursor, offset: end }))
-            : Effect.fail(parseError(cursor, printed));
-        },
-        encode: () => Effect.succeed(printed),
-      }),
+      keywordToken(
+        text.toUpperCase(),
+        (char) => identifierCharacter.test(char ?? ""),
+        (source, offset, printed) =>
+          source.slice(offset, offset + printed.length).toUpperCase() === printed,
+      ),
     );
   };
 
@@ -110,15 +94,7 @@ export const mysqlTokens = (triviaRules: MysqlTrivia): MysqlTokens => {
       // oxlint-disable-next-line workspace/no-throw -- grammar construction from code-authored tokens; a bad token is a bug in our grammar
       throw new TypeError(`${JSON.stringify(text)} is not punctuation`);
     }
-    return lexeme(
-      make<void>({
-        decode: (cursor) =>
-          cursor.source.startsWith(text, cursor.offset)
-            ? Effect.succeed(read(undefined, { ...cursor, offset: cursor.offset + text.length }))
-            : Effect.fail(parseError(cursor, JSON.stringify(text))),
-        encode: () => Effect.succeed(text),
-      }),
-    );
+    return lexeme(exactToken(text));
   };
 
   const operator = (text: string): Codec<void> => lexeme(exactOperator(text));
