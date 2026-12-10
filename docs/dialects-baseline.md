@@ -215,11 +215,35 @@ Command: `pnpm bench:dialects`. Environment: commit `7387db6` with the EA-04-2 b
 
 All sites meet the EA-03 budget (median ≤ 30 ms, p95 ≤ 60 ms, Ratio ≤ 1.5).
 
+## Parser algorithm pass (2026-12-10)
+
+Command: `pnpm bench:dialects` before and after, same machine and settings. Before: commit `867c036` (the bench change below only). After: the four commits that follow it. The PostgreSQL synthetic `languageService.analyze` row of the full run was noisy (p95 162 ms), so its median comes from two shorter runs (`--tables 2 --synthetic-runs 1`).
+
+A CPU profile showed that the Effect runtime took 36–40% of parse time and that this cost scales with the number of `decode` calls, not with Effect itself. SQLite made 13.4 calls per byte and PostgreSQL 7.3, about two thirds of them failing: keywords tried against the wrong token, trivia skipped again at the same offset, operators re-read at every precedence level, and errors merged into new objects only to be discarded. Effect, the `Codec` type and the grammars stayed as they were; each change only removes repeated work.
+
+1. Trivia is written once per dialect as a `TriviaStep`; `lexeme` calls it directly instead of decoding the trivia codec.
+2. `firstContinuation` remembers which operator continuation applied first at the last position, so a level that returns because the operator is too loose for it does not make the enclosing level scan every continuation again. SQLite, PostgreSQL and the shared engine use it.
+3. A codec may state its refusal, the error its decode certainly fails with at a position. Token leaves (`keywordToken`, `exactToken`, quoted names) derive decode and refusal from one check, wrappers forward it, and choices skip a refused member while still merging its error. Keywords compare ASCII letters without copying the source.
+4. A merged `ParseError` builds its expected forms on first read.
+
+| Document                                       | Operation               | Before ms | After ms |                                             Change |
+| ---------------------------------------------- | ----------------------- | --------: | -------: | -------------------------------------------------: |
+| synthetic SQLite (200 tables, 257 KB)          | parse                   |     1,733 |      863 |                                               −50% |
+| synthetic SQLite (200 tables, 257 KB)          | analyzeSchema           |     2,124 |    1,384 |                                               −35% |
+| synthetic SQLite (200 tables) + trailing error | analyzeSchema           |     1,392 |      891 |                                               −36% |
+| synthetic SQLite (200 tables, 257 KB)          | toDatabaseSchema        |       529 |      398 |                                               −25% |
+| SQLite demo schemas                            | parse                   |   0.6–3.2 |  0.4–3.5 | −23 to −42% except `schema-next.sql` (+8%, 0.3 ms) |
+| synthetic PostgreSQL (25 tables, 20 KB)        | parse                   |        75 |       62 |                                               −18% |
+| synthetic PostgreSQL (25 tables, 20 KB)        | languageService.analyze |        88 |       73 |                                               −17% |
+| PostgreSQL fixtures                            | parse                   |  0.05–7.7 | 0.04–5.3 |                                        −18 to −37% |
+
+Encoding is unchanged. Changes 1 and 2 brought SQLite from 13.4 to 10.0 `decode` calls per byte and PostgreSQL from 7.3 to 5.3; change 3 then skips most of the remaining failed token attempts without decoding them. The 257 KB SQLite schema is analyzed in about 1.4 s instead of 2.1 s.
+
 ## Observations
 
-- Parsing dominates. Encoding runs at about 0.7–1.6 MB/s, while parsing runs at about 80–190 KB/s, so parsing is roughly 10× slower.
+- Parsing dominates. Encoding runs at about 0.7–1.6 MB/s, while parsing runs at about 150–350 KB/s since the [parser algorithm pass](#parser-algorithm-pass-2026-12-10), so parsing is still roughly 5× slower.
 - `analyzeSchema` latency is essentially parse latency. Building symbols and references adds little, and a syntax error near the end of the document saves almost nothing, because the parser still has to read up to the error.
-- For the language service, the demo files stay under 6 ms median. A 30 KB schema takes about 0.4 s and the 257 KB schema about 3 s.
+- For the language service, the demo files stay under 6 ms median. The 257 KB schema takes about 1.4 s.
 - These numbers describe the current implementation and are not a target. A grammar refactor should not make them worse.
 
 ## History
