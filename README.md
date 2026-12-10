@@ -125,7 +125,9 @@ column, never ignored.
 | VS Code language support                   | ✓              | ✓             |
 
 Each README lists exactly what it accepts today: [SQLite](libs/sqlite/README.md),
-[PostgreSQL](libs/postgresql/README.md).
+[PostgreSQL](libs/postgresql/README.md). How much of each engine's grammar the dialect parses is
+measured form by form against the engine itself: [SQLite](docs/syntax-coverage/sqlite.md),
+[PostgreSQL](docs/syntax-coverage/postgresql.md).
 
 ### Experimental dialects
 

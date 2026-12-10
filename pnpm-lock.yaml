@@ -313,6 +313,28 @@ importers:
         specifier: 8.23.1
         version: 8.23.1
 
+  apps/syntax-coverage:
+    dependencies:
+      '@uncutsql/postgresql':
+        specifier: workspace:*
+        version: link:../../libs/postgresql
+      '@uncutsql/sqlite':
+        specifier: workspace:*
+        version: link:../../libs/sqlite
+      effect:
+        specifier: 4.1.4
+        version: 4.1.4
+    devDependencies:
+      '@types/node':
+        specifier: ^24.19.2
+        version: 24.19.2
+      '@types/pg':
+        specifier: 8.23.1
+        version: 8.23.1
+      pg:
+        specifier: 8.23.1
+        version: 8.23.1
+
   apps/vscode:
     devDependencies:
       '@types/vscode':
