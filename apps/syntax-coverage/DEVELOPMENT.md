@@ -6,10 +6,10 @@ UncutSQL's own `DECLARE EXTERNAL …` statements are not engine syntax and have 
 
 ## Commands
 
-- `pnpm coverage:syntax` (root) or `pnpm --filter @uncutsql/syntax-coverage report` writes both reports. It first checks the catalogs and runs every SQLite probe on `node:sqlite`, and stops on any mistake or failing probe.
+- `pnpm coverage:syntax` (root) or `pnpm --filter @uncutsql/syntax-coverage report` writes both reports. It first checks the catalogs, runs every SQLite probe on `node:sqlite` and prepares every SQLite rejection probe there, and stops on any mistake, failing probe or prepared rejection probe.
 - `pnpm coverage:syntax --check` exits with status 1 when a committed report differs from the regenerated one. The tests run it: regenerate and commit the reports whenever a catalog or a dialect's parser changes what parses.
-- `pnpm coverage:syntax --native` also runs every PostgreSQL probe on the embedded PostgreSQL 18.7 server, then records the server version and the catalog digest in `catalogs/postgresql/native.json`. It refuses `UNCUTSQL_POSTGRES_URL`: some probes change cluster-wide state (`ALTER SYSTEM RESET ALL`, `ALTER ROLE CURRENT_USER`), so they run only on a throwaway cluster. The PostgreSQL report says whether the catalog changed since that check. Run it after changing the PostgreSQL catalog.
-- `node src/validate.ts <sqlite|postgresql> <catalog module>` checks one catalog module while it is written: catalog mistakes, engine failures and the parse status of each form. It writes nothing.
+- `pnpm coverage:syntax --native` also runs every PostgreSQL probe and rejection probe on the embedded PostgreSQL 18.7 server, then records the server version and the catalog digest in `catalogs/postgresql/native.json`. It refuses `UNCUTSQL_POSTGRES_URL`: some probes change cluster-wide state (`ALTER SYSTEM RESET ALL`, `ALTER ROLE CURRENT_USER`), so they run only on a throwaway cluster. The PostgreSQL report says whether the catalog changed since that check. Run it after changing the PostgreSQL catalog.
+- `node src/validate.ts <sqlite|postgresql> <catalog module>` checks one catalog module while it is written: catalog mistakes, engine failures, the parse status of each form and the rejection probes the dialect accepts. It writes nothing.
 
 ## Method
 
@@ -18,10 +18,11 @@ UncutSQL's own `DECLARE EXTERNAL …` statements are not engine syntax and have 
 - A probe exercises its form and otherwise uses the most basic syntax, so it fails to parse only because of that form. Expressions and query clauses are measured inside `CREATE VIEW … AS SELECT …`, types inside `CREATE TABLE`, so a missing top-level statement does not hide them.
 - Each probe is parsed alone with the dialect's `parse`. Parsing is syntax only: the model can still refuse a parsed statement.
 - A form is **covered** when all its probes parse, **partial** when some do, **missing** when none do. The headline share is the share of probes that parse.
+- A form can have **rejection probes** ([ADR 0053 Decision 1.4](../../docs/adr/0053-full-grammar-and-statement-outcomes.md#decision-1--what-full-coverage-means)): statements the engine refuses, which the dialect's parser must refuse. Add them where a rule is easy to get too loose (reserved words, clause order, option combinations), not exhaustively. A statement that only replay refuses is not one. The reports count those refused and list those accepted; they do not count in coverage.
 
 ## Catalog fields
 
-See `src/catalog.ts`. `setup` runs before each probe and is never parsed. `cleanup` (PostgreSQL) runs on the admin database after each probe, for cluster-wide objects such as roles; their names start with `cov_`. `skipNative` gives the reason a probe cannot run on the engine here (a file path, an unavailable extension); the reports count those probes. No two probes of a catalog may have the same text.
+See `src/catalog.ts`. `setup` runs before each probe and is never parsed. `cleanup` (PostgreSQL) runs on the admin database after each probe, for cluster-wide objects such as roles; their names start with `cov_`. `rejects` lists the form's rejection probes, one statement each, run after the same `setup`: on SQLite each must fail to prepare, on PostgreSQL each must fail when run. `skipNative` gives the reason a probe cannot run on the engine here (a file path, an unavailable extension); the reports count those probes. No two probes or rejection probes of a catalog may have the same text.
 
 ## Layout
 

@@ -29,24 +29,8 @@ let failures: readonly string[] = [];
 if (dialect === "sqlite") {
   failures = sqliteFailures(catalog);
 } else {
-  const { resolveServerConfig, startEmbedded } =
-    await import("@uncutsql/postgresql/native-testing");
-  const { postgresqlCheck } = await import("./postgresql-native.ts");
-  const config = resolveServerConfig(process.env);
-  // Some probes change cluster-wide state (ALTER SYSTEM RESET ALL, ALTER ROLE CURRENT_USER), so
-  // they only ever run on a throwaway embedded cluster, never on UNCUTSQL_POSTGRES_URL.
-  if (config.kind !== "embedded") {
-    process.stderr.write(
-      `the PostgreSQL probes run only on the embedded server: ${config.kind === "off" ? config.reason : "unset UNCUTSQL_POSTGRES_URL"}\n`,
-    );
-    process.exit(1);
-  }
-  const cluster = await startEmbedded();
-  try {
-    failures = (await postgresqlCheck(cluster, catalog, () => {})).failures;
-  } finally {
-    await cluster.stop();
-  }
+  const { embeddedCheck } = await import("./postgresql-native.ts");
+  failures = (await embeddedCheck(catalog, () => {})).failures;
 }
 
 const results = analyzeCatalog(catalog);
@@ -65,6 +49,13 @@ for (const section of results) {
   }
 }
 process.stdout.write(`\n${forms} forms, ${probes} probes, ${parsed} parsed\n`);
+for (const result of results.flatMap((section) => section.items)) {
+  for (const [index, reject] of (result.item.rejects ?? []).entries()) {
+    if (!result.refused[index]) {
+      process.stdout.write(`rejection probe accepted by the dialect: ${reject.trim()}\n`);
+    }
+  }
+}
 for (const problem of problems) {
   process.stderr.write(`catalog: ${problem}\n`);
 }

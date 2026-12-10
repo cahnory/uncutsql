@@ -11,6 +11,8 @@ export interface ItemResult {
   readonly item: Item;
   /** Per probe, in catalog order: whether the dialect parses it. */
   readonly parsed: readonly boolean[];
+  /** Per rejection probe, in catalog order: whether the dialect refuses it. */
+  readonly refused: readonly boolean[];
   readonly status: Status;
 }
 
@@ -42,7 +44,8 @@ export const analyzeCatalog = (catalog: Catalog): SectionResult[] => {
   return catalog.sections.map((section) => ({
     items: section.items.map((item) => {
       const parsed = item.probes.map((probe) => parses(parse, probe));
-      return { item, parsed, status: statusOf(parsed) };
+      const refused = (item.rejects ?? []).map((reject) => !parses(parse, reject));
+      return { item, parsed, refused, status: statusOf(parsed) };
     }),
     title: section.title,
   }));

@@ -25,17 +25,17 @@ Decided with the user (2026-12-10):
 
 ## Milestones
 
-| ID     | Owner         | Depends on | Deliverable                                       | Relative effort | Status     |
-| ------ | ------------- | ---------- | ------------------------------------------------- | --------------- | ---------- |
-| SQG-01 | Docs          | —          | ADR 0053 accepted, speed budget                   | Low             | ✅ Done    |
-| SQG-02 | Core / CLI    | SQG-01     | Statement outcomes                                | Medium          | ✅ Done    |
-| SQG-03 | SQLite        | SQG-02     | Transactions and savepoints                       | Medium          | ✅ Done    |
-| SQG-04 | SQLite        | SQG-02     | `PRAGMA`                                          | Medium          | ✅ Done    |
-| SQG-05 | SQLite        | SQG-02     | Maintenance, `ATTACH`, `DETACH`, `EXPLAIN`        | Low–medium      | ✅ Done    |
-| SQG-06 | SQLite        | SQG-02     | Queries and data statements                       | Medium–high     | ✅ Done    |
-| SQG-07 | SQLite        | SQG-02     | `ALTER TABLE` actions                             | Medium          | ✅ Done    |
-| SQG-08 | SQLite        | SQG-02     | Virtual tables parsed                             | Low–medium      | ✅ Done    |
-| SQG-09 | Harness / all | SQG-03..08 | Rejection probes, 100%, documentation and release | Medium          | ⏳ Pending |
+| ID     | Owner         | Depends on | Deliverable                                       | Relative effort | Status         |
+| ------ | ------------- | ---------- | ------------------------------------------------- | --------------- | -------------- |
+| SQG-01 | Docs          | —          | ADR 0053 accepted, speed budget                   | Low             | ✅ Done        |
+| SQG-02 | Core / CLI    | SQG-01     | Statement outcomes                                | Medium          | ✅ Done        |
+| SQG-03 | SQLite        | SQG-02     | Transactions and savepoints                       | Medium          | ✅ Done        |
+| SQG-04 | SQLite        | SQG-02     | `PRAGMA`                                          | Medium          | ✅ Done        |
+| SQG-05 | SQLite        | SQG-02     | Maintenance, `ATTACH`, `DETACH`, `EXPLAIN`        | Low–medium      | ✅ Done        |
+| SQG-06 | SQLite        | SQG-02     | Queries and data statements                       | Medium–high     | ✅ Done        |
+| SQG-07 | SQLite        | SQG-02     | `ALTER TABLE` actions                             | Medium          | ✅ Done        |
+| SQG-08 | SQLite        | SQG-02     | Virtual tables parsed                             | Low–medium      | ✅ Done        |
+| SQG-09 | Harness / all | SQG-03..08 | Rejection probes, 100%, documentation and release | Medium          | 🚧 In progress |
 
 ```mermaid
 flowchart TD
@@ -50,6 +50,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class S1,S2,S3,S4,S5,S6,S7,S8 done
+    class S9 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -164,7 +165,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### SQG-09 — Rejection probes, 100%, documentation and release
 
-- [ ] Harness: catalog items accept rejection probes, statements the engine refuses that the dialect must refuse; the native checks prove the engine refuses them; the reports list any rejection probe the dialect accepts ([ADR 0053 Decision 1.4](../adr/0053-full-grammar-and-statement-outcomes.md#decision-1--what-full-coverage-means)).
+- [x] Harness: catalog items accept rejection probes, statements the engine refuses that the dialect must refuse; the native checks prove the engine refuses them; the reports list any rejection probe the dialect accepts ([ADR 0053 Decision 1.4](../adr/0053-full-grammar-and-statement-outcomes.md#decision-1--what-full-coverage-means)).
 - [ ] SQLite rejection probes where a rule is easy to get too loose: reserved words as bare names, clause order, option combinations, the forms SQLite's parser refuses that its diagrams suggest.
 - [ ] The SQLite report shows 100%, and no rejection probe accepted.
 - [ ] `pnpm bench:dialects` is within the SQG-01 budget.
@@ -175,6 +176,8 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 **Depends on:** SQG-03, SQG-04, SQG-05, SQG-06, SQG-07, SQG-08
 
 **Design:** ADR 0053.
+
+**Status:** harness done 2026-12-10 ([record](../../apps/syntax-coverage/DEVELOPMENT.md#method)); no catalog has rejection probes yet.
 
 ## Later, out of scope
 

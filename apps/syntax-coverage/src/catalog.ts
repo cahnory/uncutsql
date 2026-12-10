@@ -16,6 +16,12 @@ export interface Item {
   readonly probes: readonly string[];
   /** The engine documentation of the form. */
   readonly reference: string;
+  /**
+   * Rejection probes: single statements the engine refuses after `setup`, which the dialect's
+   * parser must refuse too. A refusal that only replay gives is not one. They do not count in
+   * coverage.
+   */
+  readonly rejects?: readonly string[];
   /** SQL run on the engine before each probe, never parsed: the objects the probe needs. */
   readonly setup?: string;
   /** Why the native check cannot run these probes (a missing file, extension or privilege). */
@@ -54,11 +60,15 @@ export const catalogProblems = (catalog: Catalog): string[] => {
       if (item.probes.length === 0) {
         problems.push(`no probe in ${where}`);
       }
-      for (const probe of item.probes) {
-        const key = probe.trim();
+      const texts = [
+        ...item.probes.map((sql) => ({ kind: "probe", sql })),
+        ...(item.rejects ?? []).map((sql) => ({ kind: "rejection probe", sql })),
+      ];
+      for (const { kind, sql } of texts) {
+        const key = sql.trim();
         const other = probes.get(key);
         if (other !== undefined) {
-          problems.push(`probe of ${where} repeats one of ${other}: ${key}`);
+          problems.push(`${kind} of ${where} repeats one of ${other}: ${key}`);
         }
         probes.set(key, where);
       }

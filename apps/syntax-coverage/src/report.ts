@@ -31,7 +31,7 @@ const skipped = (catalog: Catalog) =>
   catalog.sections
     .flatMap((section) => section.items)
     .filter((item) => item.skipNative !== undefined)
-    .reduce((sum, item) => sum + item.probes.length, 0);
+    .reduce((sum, item) => sum + item.probes.length + (item.rejects?.length ?? 0), 0);
 
 const except = (catalog: Catalog) => {
   const count = skipped(catalog);
@@ -61,36 +61,20 @@ const fail = (lines: readonly string[]): never => {
 };
 
 const runNative = async (catalog: Catalog) => {
-  const { resolveServerConfig, startEmbedded } =
-    await import("@uncutsql/postgresql/native-testing");
-  const { postgresqlCheck } = await import("./postgresql-native.ts");
-  const config = resolveServerConfig(process.env);
-  // Some probes change cluster-wide state (ALTER SYSTEM RESET ALL, ALTER ROLE CURRENT_USER), so
-  // they only ever run on a throwaway embedded cluster, never on UNCUTSQL_POSTGRES_URL.
-  if (config.kind !== "embedded") {
-    process.stderr.write(
-      `the PostgreSQL probes run only on the embedded server: ${config.kind === "off" ? config.reason : "unset UNCUTSQL_POSTGRES_URL"}\n`,
-    );
-    process.exit(1);
-  }
-  const cluster = await startEmbedded();
-  try {
-    const check = await postgresqlCheck(cluster, catalog, (done, total) => {
-      if (done % 50 === 0 || done === total) {
-        process.stdout.write(`checked ${done} of ${total} forms\n`);
-      }
-    });
-    if (check.failures.length > 0) {
-      fail([
-        `${check.failures.length} probes fail on PostgreSQL ${check.server}:`,
-        ...check.failures,
-      ]);
+  const { embeddedCheck } = await import("./postgresql-native.ts");
+  const check = await embeddedCheck(catalog, (done, total) => {
+    if (done % 50 === 0 || done === total) {
+      process.stdout.write(`checked ${done} of ${total} forms\n`);
     }
-    const record: NativeRecord = { digest: digest(catalog), server: check.server };
-    writeFileSync(nativeRecord, `${JSON.stringify(record, null, 2)}\n`);
-  } finally {
-    await cluster.stop();
+  });
+  if (check.failures.length > 0) {
+    fail([
+      `${check.failures.length} probes fail the check on PostgreSQL ${check.server}:`,
+      ...check.failures,
+    ]);
   }
+  const record: NativeRecord = { digest: digest(catalog), server: check.server };
+  writeFileSync(nativeRecord, `${JSON.stringify(record, null, 2)}\n`);
 };
 
 const { values } = parseArgs({
@@ -110,7 +94,7 @@ if (problems.length > 0) {
 }
 const invalid = sqliteFailures(sqliteCatalog);
 if (invalid.length > 0) {
-  fail([`${invalid.length} SQLite probes fail on node:sqlite:`, ...invalid]);
+  fail([`${invalid.length} SQLite probes fail the check on node:sqlite:`, ...invalid]);
 }
 if (values.native) {
   if (values.check) {
