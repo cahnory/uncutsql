@@ -214,6 +214,76 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
   });
 }
 
+test("sqlite: verify warns on a statement that is not modelled yet", () => {
+  const a = "CREATE TABLE a (id integer);";
+  const f = project(
+    "sqlite",
+    a,
+    `${a} CREATE TABLE b (id integer);`,
+    `${a} CREATE TABLE b (id integer); CREATE TABLE c (id integer);`,
+  );
+  try {
+    const ctas = "CREATE TABLE x AS SELECT 1 AS a;";
+    f.rewrite({ 2: append(ctas), 3: append("DROP TABLE missing;") });
+    const result = f.run("verify");
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, "Verified 3 migration(s).\n");
+    assert.match(
+      result.stderr,
+      /Warning: migrations\/000002\.up\.sql: statement \d+: .*not supported yet\nThe structure is checked up to that statement only; the later migrations and the lock's schema are not compared\./,
+    );
+    assert.doesNotMatch(result.stderr, /missing/);
+
+    // A failure in an earlier file, then earlier in the same file.
+    f.rewrite({ 1: append("DROP TABLE missing;") });
+    const earlier = f.run("verify");
+    assert.equal(earlier.status, 1);
+    assert.match(earlier.stderr, /000001\.up\.sql: statement \d+: .*missing/);
+    f.rewrite({ 1: replaceBody(`${a}\nDROP TABLE missing;\n${ctas}`) });
+    const same = f.run("verify");
+    assert.equal(same.status, 1);
+    assert.match(same.stderr, /000001\.up\.sql: statement 2: .*missing/);
+  } finally {
+    f.close();
+  }
+});
+
+// SQLite has no statement of these outcomes yet, so a dialect reports them in its place.
+for (const code of ["NotModelledYet", "OpaqueStatement", "UnmatchedTransaction"] as const) {
+  test(`check and verify report ${code} at its statement`, () => {
+    const a = "CREATE TABLE a (id integer);";
+    const f = project("sqlite", a, `${a} CREATE TABLE b (id integer);`);
+    try {
+      const module = (specifier: string) => JSON.stringify(import.meta.resolve(specifier));
+      writeFileSync(
+        f.path("stub.mjs"),
+        `import { Effect } from ${module("effect")};
+        import { SchemaDiffError } from ${module("@uncutsql/core")};
+        import { dialect } from ${JSON.stringify(dialects.sqlite)};
+        const diagnostic = { code: "${code}", document: 1, message: "stub", side: "after", statement: 0 };
+        export default {
+          ...dialect,
+          toDatabaseSchema: () => Effect.fail(new SchemaDiffError({ diagnostics: [diagnostic] })),
+        };`,
+      );
+      f.configure({ dialect: "./stub.mjs" });
+      mkdirSync(f.path("schema"));
+      writeFileSync(f.path("schema/a.uncut.sql"), a);
+      writeFileSync(f.path("schema/b.uncut.sql"), "CREATE TABLE b (id integer);");
+
+      const checked = f.run("check", "schema");
+      assert.equal(checked.status, 1);
+      assert.match(checked.stderr, /schema\/b\.uncut\.sql: statement 1: stub/);
+
+      const verified = f.run("verify");
+      assert.equal(verified.status, code === "NotModelledYet" ? 0 : 1, verified.stderr);
+      assert.match(verified.stderr, /migrations\/000002\.up\.sql: statement 1: stub/);
+    } finally {
+      f.close();
+    }
+  });
+}
+
 test("postgresql: verify seeds replay with the externals of the schema files", () => {
   const users = "DECLARE EXTERNAL TABLE auth.users (id uuid NOT NULL PRIMARY KEY);";
   const posts = "CREATE TABLE posts (author uuid REFERENCES auth.users (id));";

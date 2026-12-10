@@ -117,6 +117,33 @@ test("CLI check skips down files outside a migration and still checks schemas an
   assert.match(stdin.stderr, /<stdin>:1:/);
 });
 
+test("CLI check reports a statement not supported yet with its file, and no other failure", (t) => {
+  const f = fixture();
+  t.after(f.close);
+  f.put(
+    "uncutsql.config.json",
+    JSON.stringify({
+      dialect: fileURLToPath(new URL("../../sqlite/src/index.ts", import.meta.url)),
+      schema: "schema",
+    }),
+  );
+  mkdirSync(join(f.cwd, "schema"));
+  f.put("schema/a.uncut.sql", "CREATE TABLE a (id integer);\nDROP TABLE missing;\n");
+  const other = f.run(["check"]);
+  assert.equal(other.status, 0, other.stderr);
+
+  f.put("schema/b.uncut.sql", "CREATE TABLE b (id integer);\nCREATE TABLE x AS SELECT 1 AS a;\n");
+  const result = f.run(["check"]);
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, "");
+  assert.match(result.stderr, /schema\/b\.uncut\.sql: statement 2: .*not supported yet/);
+  assert.doesNotMatch(result.stderr, /missing/);
+
+  const stdin = f.run(["check", "-"], "CREATE TABLE x AS SELECT 1 AS a;");
+  assert.equal(stdin.status, 1);
+  assert.match(stdin.stderr, /<stdin>: statement 1: .*not supported yet/);
+});
+
 test("CLI flags override config and explicit config resolves relative module paths from its directory", () => {
   const f = fixture();
   try {
