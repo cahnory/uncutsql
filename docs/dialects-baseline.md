@@ -239,11 +239,29 @@ A CPU profile showed that the Effect runtime took 36–40% of parse time and tha
 
 Encoding is unchanged. Changes 1 and 2 brought SQLite from 13.4 to 10.0 `decode` calls per byte and PostgreSQL from 7.3 to 5.3; change 3 then skips most of the remaining failed token attempts without decoding them. The 257 KB SQLite schema is analyzed in about 1.4 s instead of 2.1 s.
 
+## Primary expression refusals (2026-12-10)
+
+Command: `pnpm bench:dialects` on `main` at `df26262` (after the parser algorithm pass), then on the branch that follows it, back to back on the same machine.
+
+After the algorithm pass, each operand still tried its dialect's primary forms in turn: about 10 per operand in SQLite and 11 in PostgreSQL, nine in ten failing. Expression members may now carry a refusal, and `firstPrimary`, shared by the three engines, skips a refused form while still merging its error. Every SQLite and PostgreSQL primary form refuses, and `refusalConformance` checks that each refusal matches its decoder's failure.
+
+| Document                                       | Operation               | Before ms | After ms |     Change |
+| ---------------------------------------------- | ----------------------- | --------: | -------: | ---------: |
+| synthetic SQLite (200 tables, 257 KB)          | parse                   |       859 |      676 |       −21% |
+| synthetic SQLite (200 tables, 257 KB)          | analyzeSchema           |     1,389 |    1,118 |       −20% |
+| synthetic SQLite (200 tables) + trailing error | analyzeSchema           |       873 |      679 |       −22% |
+| SQLite demo schemas                            | parse                   |  0.35–2.0 | 0.30–1.5 | −2 to −27% |
+| synthetic PostgreSQL (25 tables, 20 KB)        | parse                   |        57 |       51 |       −10% |
+| synthetic PostgreSQL (25 tables, 20 KB)        | languageService.analyze |        69 |       65 |        −6% |
+| PostgreSQL fixtures                            | parse                   |  0.04–5.4 | 0.04–4.5 | +2 to −18% |
+
+PostgreSQL gains less because its fixtures hold fewer expressions per byte; the fixtures that gain nothing (sequences, columns, functions) are mostly declarations.
+
 ## Observations
 
 - Parsing dominates. Encoding runs at about 0.7–1.6 MB/s, while parsing runs at about 150–350 KB/s since the [parser algorithm pass](#parser-algorithm-pass-2026-12-10), so parsing is still roughly 5× slower.
 - `analyzeSchema` latency is essentially parse latency. Building symbols and references adds little, and a syntax error near the end of the document saves almost nothing, because the parser still has to read up to the error.
-- For the language service, the demo files stay under 6 ms median. The 257 KB schema takes about 1.4 s.
+- For the language service, the demo files stay under 6 ms median. The 257 KB schema takes about 1.1 s.
 - These numbers describe the current implementation and are not a target. A grammar refactor should not make them worse.
 
 ## History
