@@ -671,7 +671,7 @@ type _MiniSchemaStatements = Assert<
     | CreateIndex<MiniExpression>
     | CreateView<MiniExpression>
     | CreateTrigger<MiniExpression>
-    | AlterTableStatement<ColumnDefinition<MiniColumnConstraint>>
+    | AlterTableStatement<ColumnDefinition<MiniColumnConstraint>, MiniExpression>
     | DataStatement<MiniExpression>
     | DropStatement
     | SessionStatement

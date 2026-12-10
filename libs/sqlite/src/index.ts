@@ -180,10 +180,14 @@ export type {
   StatementOf,
 } from "./schema-rule.ts";
 export type {
+  AlterTableAddCheck,
   AlterTableAddColumn,
   AlterTableDropColumn,
+  AlterTableDropConstraint,
+  AlterTableDropNotNull,
   AlterTableRename,
   AlterTableRenameColumn,
+  AlterTableSetNotNull,
   AlterTableStatement,
 } from "./codecs/alter-table.ts";
 export type {

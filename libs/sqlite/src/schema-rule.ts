@@ -40,6 +40,7 @@ import type {
 } from "./codecs/database-statements.ts";
 import { dropStatementRule } from "./codecs/drop-statement.ts";
 import type { DropStatement } from "./codecs/drop-statement.ts";
+import type { ExpressionGrammar } from "./codecs/expression/expression-rule.ts";
 import type { Expression, ExpressionNode } from "./codecs/expression/types.ts";
 import type { SqliteLexical } from "./codecs/lexical.ts";
 import type { ResultColumnContext } from "./codecs/query/result-column.ts";
@@ -59,6 +60,7 @@ import type {
   Savepoint,
   SessionStatement,
 } from "./codecs/session-statements.ts";
+import { checkTableConstraint } from "./codecs/table-constraint/check-table-constraint.ts";
 import type { TableDefinition } from "./codecs/table-definition/table-definition-rule.ts";
 import { identifierPart } from "./lexer/characters.ts";
 import { keywordChoice } from "./operators/keyword-choice.ts";
@@ -78,7 +80,7 @@ export type Statement<
   Self extends ExpressionNode = Expression,
   Column = ColumnDefinition,
 > =
-  | AlterTableStatement<Column>
+  | AlterTableStatement<Column, Self>
   | CreateTableBody
   | CreateIndex<Self>
   | CreateView<Self>
@@ -102,7 +104,7 @@ export interface SqliteSchemaStatements<
   E = never,
   R = never,
 > {
-  readonly alterTable: Codec<AlterTableStatement<Column>, E, R>;
+  readonly alterTable: Codec<AlterTableStatement<Column, Self>, E, R>;
   readonly analyze: Codec<Analyze>;
   readonly attach: Codec<Attach<Self>>;
   readonly createIndexBody: Codec<CreateIndex<Self>>;
@@ -138,6 +140,8 @@ export interface SqliteStatementSources<
   readonly expression: Codec<Self>;
   /** The FROM clause of the queries. */
   readonly from: Codec<FromClause<Self>>;
+  /** Which nodes are expressions of `Self`, as CHECK requires. */
+  readonly isExpression: ExpressionGrammar<Self>["isExpression"];
   /** The names, table references and CREATE headers of the statements. */
   readonly lexical: SqliteLexical;
   readonly queries: Readonly<Record<ResultColumnContext, Codec<Query<Self>>>>;
@@ -153,10 +157,15 @@ export const sqliteSchemaStatements = <
   columnDefinition,
   expression,
   from,
+  isExpression,
   lexical,
   queries,
 }: SqliteStatementSources<Self, Column, E, R>): SqliteSchemaStatements<Self, Column, E, R> => ({
-  alterTable: alterTableRule({ columnDefinition, lexical }),
+  alterTable: alterTableRule({
+    check: checkTableConstraint({ expression, isExpression, query: queries.result }),
+    columnDefinition,
+    lexical,
+  }),
   createIndexBody: createIndexBodyRule(expression, lexical),
   createTableAs: createTableAsRule(queries.schema),
   createTriggerBody: createTriggerBodyRule(
@@ -231,7 +240,7 @@ export type SqliteStatementMembers<
   Self extends ExpressionNode = Expression,
   Column = ColumnDefinition,
 > = {
-  readonly ALTER: StatementMember<AlterTableStatement<Column>, E, R>;
+  readonly ALTER: StatementMember<AlterTableStatement<Column, Self>, E, R>;
   readonly ANALYZE: StatementMember<Analyze>;
   readonly ATTACH: StatementMember<Attach<Self>>;
   readonly BEGIN: StatementMember<Begin>;
@@ -369,10 +378,14 @@ const explainedStatements = ({
     codec: statements.alterTable,
     modifiers: [],
     tags: {
+      AlterTableAddCheck: true,
       AlterTableAddColumn: true,
       AlterTableDropColumn: true,
+      AlterTableDropConstraint: true,
+      AlterTableDropNotNull: true,
       AlterTableRename: true,
       AlterTableRenameColumn: true,
+      AlterTableSetNotNull: true,
     },
     withoutCreate: true,
   },

@@ -436,7 +436,7 @@ const aggregates = new Set([
 ]);
 
 /** `min` and `max` aggregate with one argument only. */
-const aggregated = (value: unknown) =>
+export const aggregated = (value: unknown) =>
   taggedNodes(value, "FunctionCall").some((call) => {
     const name = foldIdentifier(call["name"] as string);
     return (
@@ -1607,7 +1607,8 @@ const foreignKeys = (table: CreateTable) => [
 
 const declaresReplace = (table: CreateTable) =>
   [...table.columns.flatMap((column) => column.constraints), ...table.tableConstraints].some(
-    (item) => "onConflict" in item && item.onConflict === "REPLACE",
+    // SQLite ignores the clause of a CHECK.
+    (item) => item._tag !== "Check" && "onConflict" in item && item.onConflict === "REPLACE",
   );
 
 /**

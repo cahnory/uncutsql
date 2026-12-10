@@ -25,17 +25,17 @@ Decided with the user (2026-12-10):
 
 ## Milestones
 
-| ID     | Owner         | Depends on | Deliverable                                       | Relative effort | Status         |
-| ------ | ------------- | ---------- | ------------------------------------------------- | --------------- | -------------- |
-| SQG-01 | Docs          | —          | ADR 0053 accepted, speed budget                   | Low             | ✅ Done        |
-| SQG-02 | Core / CLI    | SQG-01     | Statement outcomes                                | Medium          | ✅ Done        |
-| SQG-03 | SQLite        | SQG-02     | Transactions and savepoints                       | Medium          | ✅ Done        |
-| SQG-04 | SQLite        | SQG-02     | `PRAGMA`                                          | Medium          | ✅ Done        |
-| SQG-05 | SQLite        | SQG-02     | Maintenance, `ATTACH`, `DETACH`, `EXPLAIN`        | Low–medium      | ✅ Done        |
-| SQG-06 | SQLite        | SQG-02     | Queries and data statements                       | Medium–high     | ✅ Done        |
-| SQG-07 | SQLite        | SQG-02     | `ALTER TABLE` actions                             | Medium          | 🚧 In progress |
-| SQG-08 | SQLite        | SQG-02     | Virtual tables parsed                             | Low–medium      | ⏳ Pending     |
-| SQG-09 | Harness / all | SQG-03..08 | Rejection probes, 100%, documentation and release | Medium          | ⏳ Pending     |
+| ID     | Owner         | Depends on | Deliverable                                       | Relative effort | Status     |
+| ------ | ------------- | ---------- | ------------------------------------------------- | --------------- | ---------- |
+| SQG-01 | Docs          | —          | ADR 0053 accepted, speed budget                   | Low             | ✅ Done    |
+| SQG-02 | Core / CLI    | SQG-01     | Statement outcomes                                | Medium          | ✅ Done    |
+| SQG-03 | SQLite        | SQG-02     | Transactions and savepoints                       | Medium          | ✅ Done    |
+| SQG-04 | SQLite        | SQG-02     | `PRAGMA`                                          | Medium          | ✅ Done    |
+| SQG-05 | SQLite        | SQG-02     | Maintenance, `ATTACH`, `DETACH`, `EXPLAIN`        | Low–medium      | ✅ Done    |
+| SQG-06 | SQLite        | SQG-02     | Queries and data statements                       | Medium–high     | ✅ Done    |
+| SQG-07 | SQLite        | SQG-02     | `ALTER TABLE` actions                             | Medium          | ✅ Done    |
+| SQG-08 | SQLite        | SQG-02     | Virtual tables parsed                             | Low–medium      | ⏳ Pending |
+| SQG-09 | Harness / all | SQG-03..08 | Rejection probes, 100%, documentation and release | Medium          | ⏳ Pending |
 
 ```mermaid
 flowchart TD
@@ -49,8 +49,7 @@ flowchart TD
     S3 & S4 & S5 & S6 & S7 & S8 --> S9[SQG-09 Rejection probes, 100%, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class S1,S2,S3,S4,S5,S6 done
-    class S7 active
+    class S1,S2,S3,S4,S5,S6,S7 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -141,14 +140,16 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 - [x] `ALTER TABLE … DROP [COLUMN] name`, with SQLite's refusals (primary key, `UNIQUE`, indexed, in a foreign key, partial index, view, trigger, check or generated column that uses it, last column) as preconditions.
       Done 2026-12-10; only what SQLite refuses is refused, plus rowid aliases ([record](../../libs/sqlite/DEVELOPMENT.md#static-replay-drop-column-adr-0036-decision-3)).
-- [ ] SQLite 3.53: `ADD [CONSTRAINT name] CHECK (…) [conflict clause]`, `DROP CONSTRAINT name`, `ALTER [COLUMN] name SET NOT NULL [conflict clause]` and `DROP NOT NULL`, modelled with their preconditions. Existing rows are not checked, as for other replayed changes.
-- [ ] `generate` keeps rebuilding tables; its output is unchanged.
+- [x] SQLite 3.53: `ADD [CONSTRAINT name] CHECK (…) [conflict clause]`, `DROP CONSTRAINT name`, `ALTER [COLUMN] name SET NOT NULL [conflict clause]` and `DROP NOT NULL`, modelled with their preconditions. Existing rows are not checked, as for other replayed changes.
+- [x] `generate` keeps rebuilding tables; its output is unchanged.
 
 **Acceptance:** the coverage report shows `ALTER TABLE` covered. Replay tests cover each action and each refusal, checked against `node:sqlite` with a native test per refusal.
 
 **Depends on:** SQG-02
 
 **Design:** ADR 0036 Decision 3 (preconditions), ADR 0053 Decision 2.
+
+**Status:** done 2026-12-10 ([record](../../libs/sqlite/DEVELOPMENT.md#constraint-actions-sqlite-353)).
 
 ### SQG-08 — Virtual tables parsed
 

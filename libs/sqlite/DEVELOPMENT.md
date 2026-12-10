@@ -275,6 +275,34 @@ Corrections to ADR 0036, observed natively:
 
 Tests: `tests/alter-table.test.ts`.
 
+#### Constraint actions (SQLite 3.53)
+
+`ADD [CONSTRAINT n] CHECK (…) [ON CONFLICT …]`, `DROP CONSTRAINT n` and `ALTER [COLUMN] c SET NOT
+NULL [ON CONFLICT …] | DROP NOT NULL` (`src/alter-constraint.ts`). Existing rows are not checked,
+and there is no data-flow step. A table `CHECK` also reads `ON CONFLICT`, which SQLite stores and
+ignores.
+
+Native facts (bundled SQLite 3.54.1; `libs/sqlite-driver/tests/replay-alter.test.ts`):
+
+- Views and triggers are not reparsed: broken ones do not prevent these actions.
+- `ADD CONSTRAINT` refuses a name that any constraint of the table has. `ADD CHECK` refuses
+  undeclared columns (double-quoted ones included), subqueries, parameters, aggregates, window
+  functions and `RAISE`.
+- `DROP CONSTRAINT` takes the first constraint of the name: it drops `CHECK`, `NOT NULL` and
+  foreign keys, drops only the name of `DEFAULT`, `COLLATE` and generated columns, and refuses
+  `PRIMARY KEY` and `UNIQUE`.
+- `DROP NOT NULL` removes the column's first `NOT NULL` and accepts a column without one.
+  `SET NOT NULL` does the same and appends the new one with the statement's conflict clause.
+
+Every refusal is `IncompatibleChange`, except `UndeclaredTable`, `UndeclaredColumn` and
+`WrongObjectKind` (a view).
+
+- [ ] Not mirrored:
+  - Function names, argument counts and collations of an added `CHECK` are not checked.
+  - A label that names no constraint (`a CONSTRAINT x, b`) is not in the model.
+  - Table constraints written after one label without a comma keep its name when SQLite removes
+    the label.
+
 ### Static replay: DROP COLUMN (ADR 0036 Decision 3)
 
 Native facts (bundled SQLite 3.54.1; `libs/sqlite-driver/tests/replay-alter.test.ts`):
@@ -502,7 +530,6 @@ method); compare the element types instead ([record](../../docs/dialects-poc.md#
 | Family                  | Remaining input syntax                                                 |
 | ----------------------- | ---------------------------------------------------------------------- |
 | Queries                 | Contextual-keyword/legacy-quoting compatibility and further edge cases |
-| Schema DDL              | ALTER TABLE ADD/DROP constraint and ALTER COLUMN (SQLite 3.53)         |
 | Data changes            | In trigger bodies: a table alias, row-value `SET`, `UPDATE … FROM`     |
 | Transactions            | The undocumented name after TRANSACTION (`BEGIN TRANSACTION t`)        |
 | Database administration | `ATTACH … KEY`, an expression as the name of `ATTACH` or `DETACH`      |

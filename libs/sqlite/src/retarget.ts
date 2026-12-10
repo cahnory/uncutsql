@@ -34,10 +34,25 @@ const renameRelation = (statement: Statement, missing: Missing, to: string): Sta
     unqualified: true,
   };
   switch (statement._tag) {
+    case "AlterTableAddCheck":
+      return denotes(missing, statement.name, statement.schema)
+        ? {
+            ...statement,
+            constraint: renameInExpression(
+              rename,
+              statement.constraint,
+              true,
+            ) as typeof statement.constraint,
+            name: to,
+          }
+        : statement;
     case "AlterTableAddColumn":
     case "AlterTableDropColumn":
+    case "AlterTableDropConstraint":
+    case "AlterTableDropNotNull":
     case "AlterTableRename":
     case "AlterTableRenameColumn":
+    case "AlterTableSetNotNull":
     case "DropTable":
     case "DropView":
       return denotes(missing, statement.name, statement.schema)
@@ -204,8 +219,19 @@ const renameColumn = (statement: Statement, rename: ColumnRename): Statement => 
   const walk = (value: unknown, levels: Levels) => walkColumns(rename, value, levels, new Set());
   const name = (column: string) => (same(column, rename.from) ? rename.to : column);
   switch (statement._tag) {
+    case "AlterTableAddCheck": {
+      const table = { isTarget: true, name: foldIdentifier(statement.name) };
+      return denotes(rename.table, statement.name, statement.schema)
+        ? {
+            ...statement,
+            constraint: walk(statement.constraint, [[table]]) as typeof statement.constraint,
+          }
+        : statement;
+    }
     case "AlterTableDropColumn":
+    case "AlterTableDropNotNull":
     case "AlterTableRenameColumn":
+    case "AlterTableSetNotNull":
       return denotes(rename.table, statement.name, statement.schema)
         ? { ...statement, column: name(statement.column) }
         : statement;

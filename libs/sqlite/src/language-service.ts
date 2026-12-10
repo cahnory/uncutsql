@@ -385,6 +385,26 @@ const walk = (source: string, parsed = parse(source), probe?: number) => {
     if (found && unconvertedTables.has(found)) {
       unconverted.add(index);
     }
+    if (statement._tag === "AlterTableDropConstraint") {
+      occurrence(token, key);
+      return;
+    }
+    if (statement._tag === "AlterTableAddCheck") {
+      occurrence(token, key);
+      const check = node.children.find((child) => child.kind === "TableConstraint")!;
+      reportConstraints([{ node: check, tag: statement.constraint._tag }]);
+      return;
+    }
+    if (statement._tag === "AlterTableSetNotNull" || statement._tag === "AlterTableDropNotNull") {
+      occurrence(token, key);
+      const table = found ?? tables.external(namespace, statement.name, renamable);
+      columnUse(
+        node.children.find((child) => child.kind === "Identifier")!,
+        index,
+        table,
+      );
+      return;
+    }
     if (statement._tag === "AlterTableRename") {
       const taken = tables.at(namespace, statement.newName);
       if (taken !== undefined) {
@@ -466,7 +486,11 @@ const walk = (source: string, parsed = parse(source), probe?: number) => {
       continue;
     }
     if (
+      statement._tag === "AlterTableAddCheck" ||
       statement._tag === "AlterTableAddColumn" ||
+      statement._tag === "AlterTableDropConstraint" ||
+      statement._tag === "AlterTableDropNotNull" ||
+      statement._tag === "AlterTableSetNotNull" ||
       statement._tag === "AlterTableDropColumn" ||
       statement._tag === "AlterTableRename" ||
       statement._tag === "AlterTableRenameColumn" ||

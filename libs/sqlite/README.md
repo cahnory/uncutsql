@@ -65,6 +65,13 @@ their combined order):
   (except in `WITHOUT ROWID` tables) is refused too. As in SQLite, the column's own constraints go
   with it, and a foreign key that references it, an `UPDATE OF` list or the columns a trigger inserts
   or assigns do not prevent the drop. `uncutsql generate` does not write this statement.
+- **`ALTER TABLE [schema.]t ADD [CONSTRAINT n] CHECK (…) [ON CONFLICT …]`**,
+  **`… DROP CONSTRAINT n`**, **`… ALTER [COLUMN] a SET NOT NULL [ON CONFLICT …]`** and
+  **`… ALTER [COLUMN] a DROP NOT NULL`** (SQLite 3.53), with SQLite's refusals: an added name that a
+  constraint of the table already has; a `CHECK` with an undeclared column, a subquery, a parameter,
+  an aggregate, a window function or `RAISE`; and dropping a missing, `PRIMARY KEY` or `UNIQUE`
+  constraint. As in SQLite, dropping the name of a `DEFAULT`, `COLLATE` or generated column keeps
+  the constraint. Existing rows are not checked. `uncutsql generate` does not write these statements.
 - **`BEGIN [DEFERRED | IMMEDIATE | EXCLUSIVE]`**, **`COMMIT`** or **`END`**, **`ROLLBACK [TO name]`**,
   **`SAVEPOINT name`** and **`RELEASE name`**. `ROLLBACK` and
   `ROLLBACK TO` undo the schema changes made since the matching start; the others have no effect on
@@ -120,7 +127,7 @@ These statements include everything `uncutsql generate` writes for SQLite, table
 drop guards included: a migration's up script, read after the schema it starts from, gives the
 schema it targets.
 
-Other statements (other `ALTER TABLE`, `DROP`, …) are not supported yet: they are rejected with the file, line and column. `CREATE TABLE … AS SELECT` is parsed and
+Other statements are not supported yet: they are rejected with the file, line and column. `CREATE TABLE … AS SELECT` is parsed and
 formatted, but refused with a "not supported yet" error at the statement: declare the table with
 explicit columns.
 

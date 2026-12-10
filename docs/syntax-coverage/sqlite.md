@@ -6,7 +6,7 @@ Each form of the SQLite grammar has example statements (probes) that the engine 
 
 ## Summary
 
-Coverage: **94.7%**. Of 431 forms, 408 are covered, 0 partial and 23 missing; 814 of 855 probes parse.
+Coverage: **95.6%**. Of 431 forms, 412 are covered, 0 partial and 19 missing; 823 of 855 probes parse.
 
 | Section | Coverage | Forms | Covered | Partial | Missing | Probes parsed |
 | ------- | -------- | ----- | ------- | ------- | ------- | ------------- |
@@ -32,14 +32,14 @@ Coverage: **94.7%**. Of 431 forms, 408 are covered, 0 partial and 23 missing; 81
 | [Table constraints](#table-constraints) | 100.0% | 6 | 6 | 0 | 0 | 9 / 9 |
 | [Foreign key clauses](#foreign-key-clauses) | 100.0% | 9 | 9 | 0 | 0 | 20 / 20 |
 | [Table options](#table-options) | 100.0% | 3 | 3 | 0 | 0 | 4 / 4 |
-| [ALTER TABLE](#alter-table) | 50.0% | 8 | 4 | 0 | 4 | 10 / 19 |
+| [ALTER TABLE](#alter-table) | 100.0% | 8 | 8 | 0 | 0 | 19 / 19 |
 | [Indexes, views and triggers](#indexes-views-and-triggers) | 100.0% | 32 | 32 | 0 | 0 | 57 / 57 |
 | [Virtual tables](#virtual-tables) | 5.0% | 20 | 1 | 0 | 19 | 2 / 34 |
 | [Transactions](#transactions) | 100.0% | 10 | 10 | 0 | 0 | 21 / 21 |
 | [Databases and maintenance](#databases-and-maintenance) | 100.0% | 12 | 12 | 0 | 0 | 24 / 24 |
 | [PRAGMA statement](#pragma-statement) | 100.0% | 7 | 7 | 0 | 0 | 15 / 15 |
 | [Pragmas](#pragmas) | 100.0% | 61 | 61 | 0 | 0 | 163 / 163 |
-| **All** | 94.7% | 431 | 408 | 0 | 23 | 814 / 855 |
+| **All** | 95.6% | 431 | 412 | 0 | 19 | 823 / 855 |
 
 ## Lexical structure
 
@@ -440,24 +440,10 @@ Coverage: **94.7%**. Of 431 forms, 408 are covered, 0 partial and 23 missing; 81
 | [ALTER TABLE … RENAME [COLUMN] … TO](https://sqlite.org/lang_altertable.html#altertabmvcol) | covered | 2 / 2 |
 | [ALTER TABLE … ADD [COLUMN]](https://sqlite.org/lang_altertable.html#altertabaddcol) | covered | 4 / 4 |
 | [ALTER TABLE … DROP [COLUMN]](https://sqlite.org/lang_altertable.html#altertabdropcol) | covered | 2 / 2 |
-| [ALTER TABLE … ADD [CONSTRAINT name] CHECK (…)](https://sqlite.org/lang_altertable.html) | missing | 0 / 3 |
-| [ALTER TABLE … DROP CONSTRAINT](https://sqlite.org/lang_altertable.html) | missing | 0 / 1 |
-| [ALTER TABLE … ALTER [COLUMN] … SET NOT NULL](https://sqlite.org/lang_altertable.html) | missing | 0 / 3 |
-| [ALTER TABLE … ALTER [COLUMN] … DROP NOT NULL](https://sqlite.org/lang_altertable.html) | missing | 0 / 2 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- ALTER TABLE … ADD [CONSTRAINT name] CHECK (…): `ALTER TABLE t ADD CHECK (a > 0);`
-- ALTER TABLE … ADD [CONSTRAINT name] CHECK (…): `ALTER TABLE t ADD CONSTRAINT a_positive CHECK (a > 0);`
-- ALTER TABLE … ADD [CONSTRAINT name] CHECK (…): `ALTER TABLE t ADD CONSTRAINT a_small CHECK (a < 10) ON CONFLICT ABORT;`
-- ALTER TABLE … DROP CONSTRAINT: `ALTER TABLE t DROP CONSTRAINT a_positive;`
-- ALTER TABLE … ALTER [COLUMN] … SET NOT NULL: `ALTER TABLE t ALTER COLUMN a SET NOT NULL;`
-- ALTER TABLE … ALTER [COLUMN] … SET NOT NULL: `ALTER TABLE t ALTER b SET NOT NULL;`
-- ALTER TABLE … ALTER [COLUMN] … SET NOT NULL: `ALTER TABLE t ALTER COLUMN c SET NOT NULL ON CONFLICT FAIL;`
-- ALTER TABLE … ALTER [COLUMN] … DROP NOT NULL: `ALTER TABLE t ALTER COLUMN a DROP NOT NULL;`
-- ALTER TABLE … ALTER [COLUMN] … DROP NOT NULL: `ALTER TABLE t ALTER b DROP NOT NULL;`
-
-</details>
+| [ALTER TABLE … ADD [CONSTRAINT name] CHECK (…)](https://sqlite.org/lang_altertable.html) | covered | 3 / 3 |
+| [ALTER TABLE … DROP CONSTRAINT](https://sqlite.org/lang_altertable.html) | covered | 1 / 1 |
+| [ALTER TABLE … ALTER [COLUMN] … SET NOT NULL](https://sqlite.org/lang_altertable.html) | covered | 3 / 3 |
+| [ALTER TABLE … ALTER [COLUMN] … DROP NOT NULL](https://sqlite.org/lang_altertable.html) | covered | 2 / 2 |
 
 ## Indexes, views and triggers
 

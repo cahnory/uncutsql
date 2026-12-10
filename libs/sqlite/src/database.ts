@@ -29,6 +29,8 @@ import type {
 } from "@uncutsql/core";
 
 import { refusedAddColumn } from "./add-column.ts";
+import { alterConstraints, constraintAction } from "./alter-constraint.ts";
+import type { AlterConstraint } from "./alter-constraint.ts";
 import type { AlterTableRenameColumn, AlterTableStatement } from "./codecs/alter-table.ts";
 import type { AlterTableAddColumn, AlterTableRename } from "./codecs/alter-table.ts";
 import type { AlterTableDropColumn } from "./codecs/alter-table.ts";
@@ -1269,6 +1271,38 @@ const structureBuilder = (
     return applied(statement, schema, next);
   };
 
+  const alterConstraint = (statement: AlterConstraint): readonly DiffDiagnostic[] => {
+    const verb = `ALTER TABLE ${written(statement.schema, statement.name)} ${constraintAction(statement)}`;
+    const target = altered(statement, verb, []);
+    if ("diagnostics" in target) {
+      return target.diagnostics;
+    }
+    const { entry, identity, schema } = target;
+    const result = alterConstraints(entry.statement, statement, schema, hasRowid(entry.statement));
+    if ("refusals" in result) {
+      const source: FailedName = { kind: "relation", name: foldIdentifier(statement.name), schema };
+      // A failed statement on the table may be why a column is missing.
+      const silent = isFailed(source) && result.refusals[0]!.code === "UndeclaredColumn";
+      const reported = refuse(
+        [source],
+        result.refusals.map(({ code, column, reason }) => ({
+          code,
+          ...(column === undefined ? {} : { column }),
+          message: `${verb}: ${reason}`,
+          side,
+          table: { catalog: schema, name: entry.model.name },
+        })),
+      );
+      return silent ? [] : reported;
+    }
+    tables.set(identity, {
+      ...entry,
+      model: tableModel(result.table, tableOptions),
+      statement: result.table,
+    });
+    return applied(statement, schema, result.table);
+  };
+
   const renameColumn = (statement: AlterTableRenameColumn): readonly DiffDiagnostic[] => {
     const verb = `ALTER TABLE ${written(statement.schema, statement.name)} RENAME COLUMN ${statement.column} TO ${statement.newColumn}`;
     const target = altered(statement, verb, []);
@@ -1675,6 +1709,12 @@ const structureBuilder = (
     at: number,
   ): Effect.Effect<readonly DiffDiagnostic[], never, never> => {
     switch (statement._tag) {
+      case "AlterTableAddCheck":
+      case "AlterTableDropConstraint":
+      case "AlterTableDropNotNull":
+      case "AlterTableSetNotNull": {
+        return Effect.sync(() => alterConstraint(statement));
+      }
       case "AlterTableAddColumn": {
         return Effect.sync(() => addColumn(statement, at));
       }

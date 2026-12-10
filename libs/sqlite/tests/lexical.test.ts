@@ -296,6 +296,7 @@ test("sqliteSchemaStatements reads INDEX, VIEW and TRIGGER names from its record
     columnDefinition: grammar.columnDefinition,
     expression: grammar.expression,
     from: arrayFamily.from,
+    isExpression: grammar.isExpression,
     lexical: arrayLexical,
     queries: arrayQueries,
   });

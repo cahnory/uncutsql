@@ -354,3 +354,155 @@ test("DROP COLUMN preconditions and refusals", () => {
     assert.match(diagnostics[0]!.message, reason, setup);
   }
 });
+
+test("the constraint actions parse, keep their optional words and format canonically", () => {
+  for (const [source, formatted] of [
+    ["alter table t add check (a > 0)", 'ALTER TABLE "t" ADD CHECK ("a" > 0);'],
+    [
+      "ALTER TABLE t ADD CONSTRAINT a_positive CHECK (a > 0)",
+      'ALTER TABLE "t" ADD CONSTRAINT "a_positive" CHECK ("a" > 0);',
+    ],
+    [
+      "ALTER TABLE t ADD CONSTRAINT a_small CHECK (a < 10) ON CONFLICT ABORT",
+      'ALTER TABLE "t" ADD CONSTRAINT "a_small" CHECK ("a" < 10) ON CONFLICT ABORT;',
+    ],
+    ["ALTER TABLE main.t DROP CONSTRAINT x", 'ALTER TABLE "main"."t" DROP CONSTRAINT "x";'],
+    ["ALTER TABLE t ALTER COLUMN a SET NOT NULL", 'ALTER TABLE "t" ALTER COLUMN "a" SET NOT NULL;'],
+    ["ALTER TABLE t ALTER b SET NOT NULL", 'ALTER TABLE "t" ALTER "b" SET NOT NULL;'],
+    [
+      "ALTER TABLE t ALTER COLUMN c SET NOT NULL ON CONFLICT FAIL",
+      'ALTER TABLE "t" ALTER COLUMN "c" SET NOT NULL ON CONFLICT FAIL;',
+    ],
+    [
+      "ALTER TABLE t ALTER COLUMN a DROP NOT NULL",
+      'ALTER TABLE "t" ALTER COLUMN "a" DROP NOT NULL;',
+    ],
+    ["ALTER TABLE t ALTER b DROP NOT NULL", 'ALTER TABLE "t" ALTER "b" DROP NOT NULL;'],
+    [
+      "CREATE TABLE t (a, CHECK (a) ON CONFLICT IGNORE)",
+      'CREATE TABLE "t" ("a", CHECK ("a") ON CONFLICT IGNORE);',
+    ],
+  ] as const) {
+    assert.equal(format(source), formatted, source);
+    assert.deepEqual(parse(formatted), parse(source), source);
+  }
+  assert.deepEqual(parse("ALTER TABLE t ALTER b DROP NOT NULL; ALTER TABLE t DROP CONSTRAINT x"), [
+    { _tag: "AlterTableDropNotNull", column: "b", name: "t" },
+    { _tag: "AlterTableDropConstraint", constraint: "x", name: "t" },
+  ]);
+});
+
+test("ADD CHECK adds a table constraint", () => {
+  same(
+    `CREATE TABLE t (a, b);
+     ALTER TABLE t ADD CHECK (t.a > _rowid_);
+     ALTER TABLE T ADD CONSTRAINT x CHECK (main.t.b) ON CONFLICT FAIL;`,
+    "CREATE TABLE t (a, b, CHECK (t.a > _rowid_), CONSTRAINT x CHECK (main.t.b) ON CONFLICT FAIL);",
+  );
+  // The label that ends the last column names the constraint, as in the stored declaration.
+  same(
+    "CREATE TABLE t (a CONSTRAINT x NOT NULL); ALTER TABLE t ADD CHECK (a);",
+    "CREATE TABLE t (a CONSTRAINT x NOT NULL, CHECK (a));",
+  );
+});
+
+test("DROP CONSTRAINT drops the first constraint of the name, or its name only", () => {
+  for (const [before, after] of [
+    ["a, CONSTRAINT x CHECK (a)", "a"],
+    ["a CONSTRAINT x CHECK (a), b", "a, b"],
+    ["a CONSTRAINT x NOT NULL, b", "a, b"],
+    ["a CONSTRAINT x REFERENCES p, b", "a, b"],
+    ["a, CONSTRAINT x FOREIGN KEY (a) REFERENCES p", "a"],
+    ["a CONSTRAINT x DEFAULT 1", "a DEFAULT 1"],
+    ["a CONSTRAINT x COLLATE nocase", "a COLLATE nocase"],
+    ["a, b CONSTRAINT x AS (a)", "a, b AS (a)"],
+    ["a CONSTRAINT x CHECK (a), b CONSTRAINT x CHECK (b)", "a, b CONSTRAINT x CHECK (b)"],
+    ["a, CONSTRAINT x CHECK (a), CONSTRAINT x UNIQUE (a)", "a, CONSTRAINT x UNIQUE (a)"],
+    ["a CONSTRAINT x NOT NULL DEFAULT 1", "a DEFAULT 1"],
+    ["a CONSTRAINT x DEFAULT 1 NOT NULL, CHECK (a)", "a DEFAULT 1 NOT NULL, CHECK (a)"],
+  ] as const) {
+    same(
+      `CREATE TABLE t (${before}); ALTER TABLE t DROP CONSTRAINT X;`,
+      `CREATE TABLE t (${after});`,
+    );
+  }
+});
+
+test("SET and DROP NOT NULL change the column's first NOT NULL", () => {
+  for (const [before, action, after] of [
+    ["a, b", "a SET NOT NULL", "a NOT NULL, b"],
+    ["a DEFAULT 1", "a SET NOT NULL ON CONFLICT FAIL", "a DEFAULT 1 NOT NULL ON CONFLICT FAIL"],
+    ["a NOT NULL ON CONFLICT FAIL", "a SET NOT NULL", "a NOT NULL"],
+    [
+      "a CONSTRAINT x NOT NULL ON CONFLICT IGNORE DEFAULT 1",
+      "a SET NOT NULL ON CONFLICT FAIL",
+      "a DEFAULT 1 NOT NULL ON CONFLICT FAIL",
+    ],
+    ["a CONSTRAINT x CHECK (a)", "a SET NOT NULL", "a CONSTRAINT x CHECK (a) NOT NULL"],
+    ["a CONSTRAINT x NOT NULL UNIQUE NOT NULL", "a DROP NOT NULL", "a UNIQUE NOT NULL"],
+    ["a", "a DROP NOT NULL", "a"],
+    ["a PRIMARY KEY NOT NULL", "A DROP NOT NULL", "a PRIMARY KEY"],
+  ] as const) {
+    same(
+      `CREATE TABLE t (${before}); ALTER TABLE t ALTER ${action};`,
+      `CREATE TABLE t (${after});`,
+    );
+  }
+});
+
+test("constraint action preconditions and refusals", () => {
+  const table = "CREATE TABLE t (a CONSTRAINT u UNIQUE, b, CONSTRAINT k PRIMARY KEY (b));";
+  for (const [statement, code, reason] of [
+    ["x ADD CHECK (a)", "UndeclaredTable", /table x is not declared/],
+    ["x DROP CONSTRAINT u", "UndeclaredTable", /table x is not declared/],
+    ["x ALTER a SET NOT NULL", "UndeclaredTable", /table x is not declared/],
+    ["x ALTER a DROP NOT NULL", "UndeclaredTable", /table x is not declared/],
+    ["t ADD CONSTRAINT U CHECK (a)", "IncompatibleChange", /already has constraint U/],
+    ["t ADD CHECK (z > 0)", "UndeclaredColumn", /column z is not declared/],
+    ["t ADD CHECK (x.a)", "UndeclaredColumn", /column x\.a is not declared/],
+    ["t ADD CHECK (temp.t.a)", "UndeclaredColumn", /column temp\.t\.a is not declared/],
+    ['t ADD CHECK (a <> "z")', "UndeclaredColumn", /column z is not declared/],
+    ["t ADD CHECK (a IN (SELECT 1))", "IncompatibleChange", /subqueries/],
+    ["t ADD CHECK (EXISTS (SELECT 1))", "IncompatibleChange", /subqueries/],
+    ["t ADD CHECK (a IN t)", "IncompatibleChange", /subqueries/],
+    ["t ADD CHECK (a > ?)", "IncompatibleChange", /parameters/],
+    ["t ADD CHECK (RAISE(IGNORE))", "IncompatibleChange", /RAISE/],
+    ["t ADD CHECK (count(a))", "IncompatibleChange", /aggregate/],
+    ["t ADD CHECK (sum(a) OVER ())", "IncompatibleChange", /window/],
+    ["t DROP CONSTRAINT z", "IncompatibleChange", /no constraint of this name/],
+    ["t DROP CONSTRAINT u", "IncompatibleChange", /UNIQUE/],
+    ["t DROP CONSTRAINT k", "IncompatibleChange", /PRIMARY KEY/],
+    ["t ALTER z SET NOT NULL", "UndeclaredColumn", /does not have this column/],
+    ["t ALTER rowid DROP NOT NULL", "UndeclaredColumn", /does not have this column/],
+  ] as const) {
+    const [diagnostic, ...rest] = diagnosticsOf(`${table} ALTER TABLE ${statement};`);
+    assert.deepEqual([diagnostic?.code, diagnostic?.statement, rest], [code, 1, []], statement);
+    assert.match(diagnostic!.message, reason, statement);
+  }
+  assert.deepEqual(located("CREATE VIEW v AS SELECT 1 AS a; ALTER TABLE v ALTER a SET NOT NULL;"), [
+    ["WrongObjectKind", 1],
+  ]);
+});
+
+test("the constraint actions refer to their table and column and write no data", () => {
+  const sql = `CREATE TABLE t (a);
+    ALTER TABLE t ADD CONSTRAINT x CHECK (a);
+    ALTER TABLE t ALTER a SET NOT NULL;
+    ALTER TABLE t ALTER a DROP NOT NULL;
+    ALTER TABLE t DROP CONSTRAINT x;`;
+  const { diagnostics, occurrences } = languageService.analyze(sql);
+  assert.deepEqual(diagnostics, []);
+  assert.deepEqual(occurrences!.map(({ end, start }) => sql.slice(start, end)).toSorted(), [
+    "a",
+    "a",
+    "t",
+    "t",
+    "t",
+    "t",
+  ]);
+  const flow = Effect.runSync(dialect.toDataFlow!(parse(sql)));
+  assert.deepEqual(
+    flow.slice(1).map((item) => ("steps" in item ? item.steps.length : item._tag)),
+    [0, 0, 0, 0],
+  );
+});

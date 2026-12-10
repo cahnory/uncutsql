@@ -2,8 +2,6 @@ import { located, taggedUnion } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
 import { lexeme } from "../../operators/lexeme.ts";
-import { checkColumnConstraint as checkTableConstraint } from "../column-constraint/check-column-constraint.ts";
-import type { CheckColumnConstraint as CheckTableConstraint } from "../column-constraint/check-column-constraint.ts";
 import type {
   ColumnConstraintCodec,
   ColumnConstraintMembers,
@@ -13,6 +11,8 @@ import type {
 import type { ExpressionGrammar } from "../expression/expression-rule.ts";
 import type { Expression, ExpressionNode } from "../expression/types.ts";
 import type { SqliteLexical } from "../lexical.ts";
+import { checkTableConstraint } from "./check-table-constraint.ts";
+import type { CheckTableConstraint } from "./check-table-constraint.ts";
 import { foreignKeyTableConstraint } from "./foreign-key-table-constraint.ts";
 import type { ForeignKeyTableConstraint } from "./foreign-key-table-constraint.ts";
 import type { KeyTableConstraint } from "./key-table-constraint.ts";
