@@ -87,7 +87,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 - [x] Parse `BEGIN [DEFERRED | IMMEDIATE | EXCLUSIVE] [TRANSACTION]`, `COMMIT | END [TRANSACTION]`, `ROLLBACK [TRANSACTION]`, `ROLLBACK [TRANSACTION] TO [SAVEPOINT] name`, `SAVEPOINT name`, `RELEASE [SAVEPOINT] name`, keeping the optional words for formatting.
 - [x] Replay: `ROLLBACK` restores the structure at the matching `BEGIN`, `ROLLBACK TO` at the matching savepoint; `RELEASE` drops it; an unmatched rollback or release is `UnmatchedTransaction` ([ADR 0053 Decision 4.2](../adr/0053-full-grammar-and-statement-outcomes.md#decision-4--session-and-transaction-statements)). The existing rules for data statements outside a transaction and `PRAGMA foreign_keys` inside one hold for every `BEGIN` form.
-  - Parse and replay done 2026-12-10 ([rules](../../libs/sqlite/DEVELOPMENT.md#static-replay-transactions-and-savepoints-adr-0053-decision-4)).
+  - Done ([rules](../../libs/sqlite/DEVELOPMENT.md#static-replay-transactions-and-savepoints-adr-0053-decision-4)).
 - [x] Driver: `SAVEPOINT`, `RELEASE` and `ROLLBACK TO` run inside a migration body; `BEGIN`, `COMMIT` and `ROLLBACK` keep the authorizer's current rules. A native test runs a migration with a savepoint rolled back to.
 
 **Status:** done 2026-12-10; savepoints run in the body, and the driver's rules are in [`libs/sqlite-driver/DEVELOPMENT.md`](../../libs/sqlite-driver/DEVELOPMENT.md#profile-seam).
