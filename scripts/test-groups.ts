@@ -24,6 +24,7 @@ const named = {
     "@uncutsql/postgresql",
     "@uncutsql/postgresql-driver",
     "@uncutsql/postgresql-corpus",
+    "@uncutsql/syntax-coverage",
   ],
   sqlite: [
     "@uncutsql/sqlite",

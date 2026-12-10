@@ -1,0 +1,282 @@
+// Lexical forms: identifiers and keywords, comments, statement lists, literals and bind parameters.
+import type { Section } from "../../src/catalog.ts";
+
+const keywords = "https://sqlite.org/lang_keywords.html";
+const expr = "https://sqlite.org/lang_expr.html";
+
+export const lexical: Section = {
+  items: [
+    {
+      form: `Identifier in double quotes ("name")`,
+      probes: [`CREATE TABLE "dq table"("dq col");`],
+      reference: keywords,
+    },
+    {
+      form: "Identifier in brackets ([name])",
+      probes: ["CREATE TABLE [br table]([br col]);"],
+      reference: keywords,
+    },
+    {
+      form: "Identifier in grave accents (`name`)",
+      probes: ["CREATE TABLE `ga table`(`ga col`);"],
+      reference: keywords,
+    },
+    {
+      form: "Identifier in single quotes ('name')",
+      note: "Accepted where an identifier is allowed but a string literal is not.",
+      probes: ["CREATE TABLE 'sq table'('sq col');"],
+      reference: keywords,
+    },
+    {
+      form: `Doubled quote inside a quoted identifier ("a""b")`,
+      probes: [`CREATE TABLE "a""b"(c);`, "CREATE TABLE `a``b`(c);"],
+      reference: keywords,
+    },
+    {
+      form: "Reserved keyword as a quoted identifier",
+      probes: [
+        `CREATE TABLE "select"("from");`,
+        "CREATE TABLE [where]([group]);",
+        "CREATE TABLE `order`(`limit`);",
+        "CREATE TABLE 'table'('values');",
+      ],
+      reference: keywords,
+    },
+    {
+      form: "Non-reserved keyword as a bare identifier",
+      probes: [
+        "CREATE TABLE key(a);",
+        "CREATE TABLE kw(a, abort);",
+        "CREATE TABLE kw(a, action);",
+        "CREATE TABLE kw(a, after);",
+        "CREATE TABLE kw(a, analyze);",
+        "CREATE TABLE kw(a, asc);",
+        "CREATE TABLE kw(a, attach);",
+        "CREATE TABLE kw(a, before);",
+        "CREATE TABLE kw(a, begin);",
+        "CREATE TABLE kw(a, by);",
+        "CREATE TABLE kw(a, cascade);",
+        "CREATE TABLE kw(a, cast);",
+        "CREATE TABLE kw(a, column);",
+        "CREATE TABLE kw(a, conflict);",
+        "CREATE TABLE kw(a, database);",
+        "CREATE TABLE kw(a, deferred);",
+        "CREATE TABLE kw(a, desc);",
+        "CREATE TABLE kw(a, detach);",
+        "CREATE TABLE kw(a, do);",
+        "CREATE TABLE kw(a, each);",
+        "CREATE TABLE kw(a, end);",
+        "CREATE TABLE kw(a, exclusive);",
+        "CREATE TABLE kw(a, explain);",
+        "CREATE TABLE kw(a, fail);",
+        "CREATE TABLE kw(a, for);",
+        "CREATE TABLE kw(a, ignore);",
+        "CREATE TABLE kw(a, immediate);",
+        "CREATE TABLE kw(a, initially);",
+        "CREATE TABLE kw(a, instead);",
+        "CREATE TABLE kw(a, like);",
+        "CREATE TABLE kw(a, glob);",
+        "CREATE TABLE kw(a, regexp);",
+        "CREATE TABLE kw(a, match);",
+        "CREATE TABLE kw(a, no);",
+        "CREATE TABLE kw(a, plan);",
+        "CREATE TABLE kw(a, query);",
+        "CREATE TABLE kw(a, of);",
+        "CREATE TABLE kw(a, offset);",
+        "CREATE TABLE kw(a, pragma);",
+        "CREATE TABLE kw(a, raise);",
+        "CREATE TABLE kw(a, recursive);",
+        "CREATE TABLE kw(a, release);",
+        "CREATE TABLE kw(a, replace);",
+        "CREATE TABLE kw(a, restrict);",
+        "CREATE TABLE kw(a, row);",
+        "CREATE TABLE kw(a, rows);",
+        "CREATE TABLE kw(a, savepoint);",
+        "CREATE TABLE kw(a, temp);",
+        "CREATE TABLE kw(a, trigger);",
+        "CREATE TABLE kw(a, vacuum);",
+        "CREATE TABLE kw(a, view);",
+        "CREATE TABLE kw(a, virtual);",
+        "CREATE TABLE kw(a, with);",
+        "CREATE TABLE kw(a, without);",
+        "CREATE TABLE kw(a, nulls);",
+        "CREATE TABLE kw(a, first);",
+        "CREATE TABLE kw(a, last);",
+        "CREATE TABLE kw(a, current);",
+        "CREATE TABLE kw(a, following);",
+        "CREATE TABLE kw(a, partition);",
+        "CREATE TABLE kw(a, preceding);",
+        "CREATE TABLE kw(a, range);",
+        "CREATE TABLE kw(a, unbounded);",
+        "CREATE TABLE kw(a, exclude);",
+        "CREATE TABLE kw(a, groups);",
+        "CREATE TABLE kw(a, others);",
+        "CREATE TABLE kw(a, ties);",
+        "CREATE TABLE kw(a, generated);",
+        "CREATE TABLE kw(a, always);",
+        "CREATE TABLE kw(a, materialized);",
+        "CREATE TABLE kw(a, reindex);",
+        "CREATE TABLE kw(a, rename);",
+        "CREATE TABLE kw(a, if);",
+        "CREATE TABLE kw(a, window);",
+        "CREATE TABLE kw(a, over);",
+        "CREATE TABLE kw(a, filter);",
+      ],
+      reference: keywords,
+    },
+    {
+      form: "Non-reserved keyword as a bare name in an expression",
+      probes: [
+        "CREATE VIEW v AS SELECT abort FROM key;",
+        "CREATE VIEW v AS SELECT replace FROM key;",
+        "CREATE VIEW v AS SELECT rows FROM key;",
+        "CREATE VIEW v AS SELECT window FROM key;",
+        "CREATE VIEW v AS SELECT filter FROM key;",
+      ],
+      reference: keywords,
+      setup: "CREATE TABLE key(abort, replace, rows, window, filter);",
+    },
+    {
+      form: "Line comment (-- …)",
+      probes: [
+        "CREATE TABLE lc(a); -- trailing comment",
+        "-- leading comment\nCREATE TABLE lc2(a);",
+      ],
+      reference: "https://sqlite.org/lang_comment.html",
+    },
+    {
+      form: "Block comment (/* … */)",
+      probes: [
+        "CREATE /* inside */ TABLE bc(a);",
+        "/* leading\n   comment */ CREATE TABLE bc2(a);",
+      ],
+      reference: "https://sqlite.org/lang_comment.html",
+    },
+    {
+      form: "Block comment left open at the end of input",
+      probes: ["CREATE TABLE bc3(a); /* open to the end"],
+      reference: "https://sqlite.org/lang_comment.html",
+    },
+    {
+      form: "Statement list (several statements)",
+      probes: ["CREATE TABLE sl1(a); CREATE TABLE sl2(a);"],
+      reference: "https://sqlite.org/syntax/sql-stmt-list.html",
+    },
+    {
+      form: "Statement list with empty statements",
+      probes: [";", "CREATE TABLE sl3(a);;", ";CREATE TABLE sl4(a);"],
+      reference: "https://sqlite.org/syntax/sql-stmt-list.html",
+    },
+    {
+      form: "Last statement without a semicolon",
+      probes: ["CREATE TABLE sl5(a)"],
+      reference: "https://sqlite.org/syntax/sql-stmt-list.html",
+    },
+  ],
+  title: "Lexical structure",
+};
+
+export const literals: Section = {
+  items: [
+    {
+      form: "Integer literal",
+      probes: ["CREATE VIEW v AS SELECT 42;", "CREATE VIEW v AS SELECT 0;"],
+      reference: `${expr}#litvalue`,
+    },
+    {
+      form: "Real literal",
+      probes: [
+        "CREATE VIEW v AS SELECT 1.5;",
+        "CREATE VIEW v AS SELECT 1.;",
+        "CREATE VIEW v AS SELECT .5;",
+      ],
+      reference: `${expr}#litvalue`,
+    },
+    {
+      form: "Real literal with an exponent",
+      probes: [
+        "CREATE VIEW v AS SELECT 1e10;",
+        "CREATE VIEW v AS SELECT 1.5E-3;",
+        "CREATE VIEW v AS SELECT .5e+2;",
+      ],
+      reference: `${expr}#litvalue`,
+    },
+    {
+      form: "Hexadecimal integer literal (0x…)",
+      probes: ["CREATE VIEW v AS SELECT 0x1F;", "CREATE VIEW v AS SELECT 0XabCD;"],
+      reference: `${expr}#hexint`,
+    },
+    {
+      form: "Digit separator in numeric literals (_)",
+      probes: [
+        "CREATE VIEW v AS SELECT 1_000_000;",
+        "CREATE VIEW v AS SELECT 1_0.2_5;",
+        "CREATE VIEW v AS SELECT 1e1_0;",
+        "CREATE VIEW v AS SELECT 0xFF_FF;",
+      ],
+      reference: "https://sqlite.org/syntax/numeric-literal.html",
+    },
+    {
+      form: "String literal",
+      probes: ["CREATE VIEW v AS SELECT 'abc';", "CREATE VIEW v AS SELECT '';"],
+      reference: `${expr}#litvalue`,
+    },
+    {
+      form: "String literal with a doubled quote ('it''s')",
+      probes: ["CREATE VIEW v AS SELECT 'it''s';"],
+      reference: `${expr}#litvalue`,
+    },
+    {
+      form: "BLOB literal (X'…')",
+      probes: [
+        "CREATE VIEW v AS SELECT X'0A1B';",
+        "CREATE VIEW v AS SELECT x'ab';",
+        "CREATE VIEW v AS SELECT x'';",
+      ],
+      reference: `${expr}#litvalue`,
+    },
+    { form: "NULL", probes: ["CREATE VIEW v AS SELECT NULL;"], reference: `${expr}#litvalue` },
+    {
+      form: "TRUE and FALSE",
+      probes: ["CREATE VIEW v AS SELECT TRUE;", "CREATE VIEW v AS SELECT FALSE;"],
+      reference: `${expr}#booleanexpr`,
+    },
+    {
+      form: "CURRENT_TIME",
+      probes: ["CREATE VIEW v AS SELECT CURRENT_TIME;"],
+      reference: "https://sqlite.org/syntax/literal-value.html",
+    },
+    {
+      form: "CURRENT_DATE",
+      probes: ["CREATE VIEW v AS SELECT CURRENT_DATE;"],
+      reference: "https://sqlite.org/syntax/literal-value.html",
+    },
+    {
+      form: "CURRENT_TIMESTAMP",
+      probes: ["CREATE VIEW v AS SELECT CURRENT_TIMESTAMP;"],
+      reference: "https://sqlite.org/syntax/literal-value.html",
+    },
+  ],
+  title: "Literals",
+};
+
+// Views refuse parameters, so parameters are carried by a top-level SELECT.
+export const parameters: Section = {
+  items: [
+    { form: "Anonymous parameter (?)", probes: ["SELECT ?;"], reference: `${expr}#varparam` },
+    {
+      form: "Numbered parameter (?NNN)",
+      probes: ["SELECT ?1;", "SELECT ?2, ?2;"],
+      reference: `${expr}#varparam`,
+    },
+    { form: "Named parameter (:name)", probes: ["SELECT :name;"], reference: `${expr}#varparam` },
+    { form: "Named parameter (@name)", probes: ["SELECT @name;"], reference: `${expr}#varparam` },
+    { form: "Named parameter ($name)", probes: ["SELECT $name;"], reference: `${expr}#varparam` },
+    {
+      form: "TCL parameter ($name with :: and (…) suffix)",
+      probes: ["SELECT $ns::name;", "SELECT $arr(key);"],
+      reference: `${expr}#varparam`,
+    },
+  ],
+  title: "Bind parameters",
+};

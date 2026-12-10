@@ -33,7 +33,8 @@
     "fix:format": "oxfmt",
     "fix:lint": "oxlint --fix",
     "cli": "node libs/cli/src/index.ts",
-    "demo:cli": "pnpm --filter @uncutsql/demo cli"
+    "demo:cli": "pnpm --filter @uncutsql/demo cli",
+    "coverage:syntax": "pnpm --filter @uncutsql/syntax-coverage report"
   },
   "devDependencies": {
     "@changesets/cli": "^3.1.0",

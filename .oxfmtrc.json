@@ -6,6 +6,7 @@
     "apps/demo/examples/codegen-postgresql/generated/**",
     "apps/demo/examples/postgresql-adoption/generated/**",
     "apps/demo/examples/postgresql-adoption/migrations/**",
+    "docs/syntax-coverage/**",
     "pnpm-lock.yaml"
   ],
   "sortImports": {
