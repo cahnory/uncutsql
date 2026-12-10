@@ -26,11 +26,16 @@ interface ParseErrorFields {
   readonly offset: number;
 }
 
+/** What an error expects, built on first read: one form, a list, or two merged errors. */
+type Expected = string | readonly string[] | readonly [ParseError, ParseError];
+
 /**
  * A plain class, not an `Error`: backtracking creates and discards many of these, and capturing
  * a stack trace for each one dominated parse time. The stack would only show combinator
  * internals anyway. Line, column and `found` are derived from the source on first access,
- * because scanning the prefix for every discarded error made parsing quadratic.
+ * because scanning the prefix for every discarded error made parsing quadratic. `expected` is
+ * built on first read too: a merge keeps its two errors, and nearly every merged error is
+ * discarded unread.
  */
 export class ParseError {
   readonly _tag = "ParseError";
@@ -38,16 +43,33 @@ export class ParseError {
   // fallow-ignore-next-line unused-class-member
   readonly name = "ParseError";
   readonly committed: boolean;
-  readonly expected: readonly string[];
   readonly offset: number;
   readonly #source: string;
+  #expected: Expected;
   #position: { readonly column: number; readonly line: number } | undefined;
 
-  constructor(fields: ParseErrorFields & { readonly source: string }) {
+  constructor(
+    fields: Omit<ParseErrorFields, "expected"> & {
+      readonly expected: Expected;
+      readonly source: string;
+    },
+  ) {
     this.committed = fields.committed;
-    this.expected = fields.expected;
+    this.#expected = fields.expected;
     this.offset = fields.offset;
     this.#source = fields.source;
+  }
+
+  /** The forms expected here, in first-seen order and without repeats. */
+  get expected(): readonly string[] {
+    const expected = this.#expected;
+    if (typeof expected === "string") {
+      this.#expected = [expected];
+    } else if (expected.length === 2 && expected[0] instanceof ParseError) {
+      const [left, right] = expected as readonly [ParseError, ParseError];
+      this.#expected = [...new Set([...left.expected, ...right.expected])];
+    }
+    return this.#expected as readonly string[];
   }
 
   get line(): number {
@@ -68,11 +90,21 @@ export class ParseError {
     return `Expected ${this.expected.join(" or ")} at ${this.line}:${this.column}, found ${this.found}`;
   }
 
+  /** This error expecting what `other` expects too, at this error's offset. */
+  mergedWith(other: ParseError): ParseError {
+    return new ParseError({
+      committed: this.committed,
+      expected: [this, other],
+      offset: this.offset,
+      source: this.#source,
+    });
+  }
+
   /** Copy with some fields replaced, keeping the source. */
   with(fields: Partial<ParseErrorFields>): ParseError {
     return new ParseError({
       committed: this.committed,
-      expected: this.expected,
+      expected: this.#expected,
       offset: this.offset,
       source: this.#source,
       ...fields,
@@ -167,12 +199,7 @@ export const parseError = (
   expected: string | readonly string[],
   committed = false,
 ): ParseError =>
-  new ParseError({
-    committed,
-    expected: typeof expected === "string" ? [expected] : expected,
-    offset: cursor.offset,
-    source: cursor.source,
-  });
+  new ParseError({ committed, expected, offset: cursor.offset, source: cursor.source });
 
 export const commitError = (error: ParseError): ParseError => error.with({ committed: true });
 
@@ -180,7 +207,7 @@ export const mergeErrors = (left: ParseError, right: ParseError): ParseError => 
   if (left.offset !== right.offset) {
     return left.offset > right.offset ? left : right;
   }
-  return left.with({ expected: [...new Set([...left.expected, ...right.expected])] });
+  return left.mergedWith(right);
 };
 
 /** Decodes `codec`, unless it refuses `cursor`: then fails with its refusal without decoding. */
