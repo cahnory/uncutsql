@@ -127,7 +127,7 @@ Decision 6 corrected: the option is documented in docs/codegen.md and the mapper
 ### LIM-06 — Demo, documentation and release
 
 - [x] Demo: regenerate the SQLite and PostgreSQL codegen examples and commit them. Extend the Zod and Effect examples with refused inserts: a too-long `email` and a `total` with three fractional digits on PostgreSQL, a too-long `VARCHAR` value and `NaN` on SQLite. `codegen --check` stays current.
-      The SQLite generated output stays gitignored; its `VARCHAR` column is `orders.note`, since the STRICT `accounts` table cannot declare one.
+      SQLite output stays gitignored; its `VARCHAR` example is `orders.note` (STRICT `accounts` cannot declare one).
 - [x] Documentation: `docs/codegen.md` (the `limits` option, what is checked for which representation, select unchanged apart from non-finite numbers, SQLite declared lengths, the `String(v)` driver assumption), and the `README.md` of `@uncutsql/typescript`, `@uncutsql/generator-zod`, `@uncutsql/generator-effect` and `@uncutsql/sqlite`. Done (LIM-06-2).
 - [x] Changesets for `@uncutsql/core`, `@uncutsql/postgresql`, `@uncutsql/sqlite`, `@uncutsql/typescript`, `@uncutsql/generator-zod`, `@uncutsql/generator-effect`, `@uncutsql/generator-kysely` (contract version 3). One entry in `.changeset/type-limits-contract-v3.md`. Done (LIM-06-2).
 
