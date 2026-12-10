@@ -63,11 +63,8 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] Record `pnpm bench:dialects` for SQLite and set the speed budget this roadmap must stay within, in `libs/sqlite/DEVELOPMENT.md`.
 
 **Acceptance:** ADR 0053 is Accepted and cites existing paths; the baseline and budget are recorded.
-
 **Depends on:** —
-
 **Design:** ADR 0053, this roadmap's invariants.
-
 **Status:** done 2026-12-10; ADR 0053 [lists the code it relies on](../adr/0053-full-grammar-and-statement-outcomes.md#code-this-relies-on) and the budget is in [`libs/sqlite/DEVELOPMENT.md`](../../libs/sqlite/DEVELOPMENT.md#parser-speed-budget-sqlite-grammar-roadmap-adr-0053-decision-73).
 
 ### SQG-02 — Statement outcomes
