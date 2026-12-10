@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { Effect } from "effect";
+
 import {
   completionCandidates,
   definitions,
@@ -11,7 +13,7 @@ import {
 } from "@uncutsql/core";
 import type { SchemaAnalysis, SourceSpan } from "@uncutsql/core";
 
-import { languageService } from "../src/index.ts";
+import { dialect, languageService } from "../src/index.ts";
 
 const { analyze } = languageService;
 
@@ -43,6 +45,22 @@ test("shows each precondition failure at its statement", () => {
   );
   assert.match(found[0]![1]!, /already has this column/);
   assert.equal(analyze(source).diagnostics[1]!.start, source.lastIndexOf("DROP"));
+});
+
+test("shows a statement that is not modelled yet, and still formats and outlines it", () => {
+  const statement = "CREATE TABLE t2 AS SELECT 1 AS a;";
+  const source = `CREATE TABLE t (a);\n${statement}\nCREATE INDEX i ON t2 (a);`;
+  assert.deepEqual(failures(source), [
+    [statement, "CREATE TABLE main.t2 AS: tables created from a query are not supported yet"],
+  ]);
+  assert.deepEqual(
+    analyze(source).symbols.map((item) => item.name),
+    ["t", "t2", "i"],
+  );
+  const parse = (sql: string) => Effect.runSync(dialect.parse(sql));
+  const formatted = Effect.runSync(dialect.format(parse(statement)));
+  assert.match(formatted, /^CREATE TABLE "t2" AS\b/);
+  assert.deepEqual(parse(formatted), parse(statement));
 });
 
 test("does not report statements on objects the document never declares", () => {

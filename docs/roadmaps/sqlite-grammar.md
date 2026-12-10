@@ -25,17 +25,17 @@ Decided with the user (2026-12-10):
 
 ## Milestones
 
-| ID     | Owner         | Depends on | Deliverable                                       | Relative effort | Status     |
-| ------ | ------------- | ---------- | ------------------------------------------------- | --------------- | ---------- |
-| SQG-01 | Docs          | —          | ADR 0053 accepted, speed budget                   | Low             | ✅ Done    |
-| SQG-02 | Core / CLI    | SQG-01     | Statement outcomes                                | Medium          | ⏳ Pending |
-| SQG-03 | SQLite        | SQG-02     | Transactions and savepoints                       | Medium          | ⏳ Pending |
-| SQG-04 | SQLite        | SQG-02     | `PRAGMA`                                          | Medium          | ⏳ Pending |
-| SQG-05 | SQLite        | SQG-02     | Maintenance, `ATTACH`, `DETACH`, `EXPLAIN`        | Low–medium      | ⏳ Pending |
-| SQG-06 | SQLite        | SQG-02     | Queries and data statements                       | Medium–high     | ⏳ Pending |
-| SQG-07 | SQLite        | SQG-02     | `ALTER TABLE` actions                             | Medium          | ⏳ Pending |
-| SQG-08 | SQLite        | SQG-02     | Virtual tables parsed                             | Low–medium      | ⏳ Pending |
-| SQG-09 | Harness / all | SQG-03..08 | Rejection probes, 100%, documentation and release | Medium          | ⏳ Pending |
+| ID     | Owner         | Depends on | Deliverable                                       | Relative effort | Status         |
+| ------ | ------------- | ---------- | ------------------------------------------------- | --------------- | -------------- |
+| SQG-01 | Docs          | —          | ADR 0053 accepted, speed budget                   | Low             | ✅ Done        |
+| SQG-02 | Core / CLI    | SQG-01     | Statement outcomes                                | Medium          | 🚧 In progress |
+| SQG-03 | SQLite        | SQG-02     | Transactions and savepoints                       | Medium          | ⏳ Pending     |
+| SQG-04 | SQLite        | SQG-02     | `PRAGMA`                                          | Medium          | ⏳ Pending     |
+| SQG-05 | SQLite        | SQG-02     | Maintenance, `ATTACH`, `DETACH`, `EXPLAIN`        | Low–medium      | ⏳ Pending     |
+| SQG-06 | SQLite        | SQG-02     | Queries and data statements                       | Medium–high     | ⏳ Pending     |
+| SQG-07 | SQLite        | SQG-02     | `ALTER TABLE` actions                             | Medium          | ⏳ Pending     |
+| SQG-08 | SQLite        | SQG-02     | Virtual tables parsed                             | Low–medium      | ⏳ Pending     |
+| SQG-09 | Harness / all | SQG-03..08 | Rejection probes, 100%, documentation and release | Medium          | ⏳ Pending     |
 
 ```mermaid
 flowchart TD
@@ -50,6 +50,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class S1 done
+    class S2 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -69,10 +70,11 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### SQG-02 — Statement outcomes
 
-- [ ] Core: the diagnostic codes `NotModelledYet`, `OpaqueStatement` and `UnmatchedTransaction`, located at their statement (ADR 0036 Decision 3.3), with messages ending as ADR 0053 Decisions 3 and 6 state.
+- [x] Core: the diagnostic codes `NotModelledYet`, `OpaqueStatement` and `UnmatchedTransaction`, located at their statement (ADR 0036 Decision 3.3), with messages ending as ADR 0053 Decisions 3 and 6 state.
 - [ ] `verify`: a `NotModelledYet` statement is a warning that stops the structural check at its migration, as an unparsed statement is ([ADR 0053 Decision 3.4](../adr/0053-full-grammar-and-statement-outcomes.md#decision-3--parsed-not-modelled-yet)).
 - [ ] CLI and language services: `check` reports the new codes with file and statement; the editor shows them at the statement in Problems, and still formats, outlines and completes the statement.
-- [ ] SQLite: the existing parse-then-refuse case (`CREATE TABLE … AS SELECT`) uses the outcome that fits it.
+- [x] SQLite: the existing parse-then-refuse case (`CREATE TABLE … AS SELECT`) uses the outcome that fits it.
+  - It is `NotModelledYet`, shown at its statement in the editor.
 
 **Acceptance:** `pnpm verify` passes. Tests cover each code in `check`, `verify` and the language service, with a fixture statement per code.
 

@@ -965,8 +965,8 @@ CreateTableAs. The existing `createTable` API retains its explicit-column type f
 migration rendering. CREATE TABLE with both a column definition and AS is rejected,
 correcting an over-permissive path in the previous implementation.
 
-Schema comparison returns UnsupportedSchemaStatement for CREATE TABLE AS rather
-than guessing result columns or executing data queries. Reverse conversion from
+Schema comparison returns NotModelledYet for CREATE TABLE AS rather than
+guessing result columns or executing data queries. Reverse conversion from
 core models therefore still produces only explicit CreateTable declarations.
 The dialect remains independent of any driver.
 

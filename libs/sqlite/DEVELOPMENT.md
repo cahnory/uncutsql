@@ -108,8 +108,8 @@ context restrictions, including prohibiting subqueries.
 ## Language service inside a script (ADR 0036 Decision 6)
 
 - `src/script-diagnostics.ts` runs `toDatabaseSchema` on the document and drops failures about
-  names the document never declares, and `UnsupportedSchemaStatement` (`CREATE TABLE … AS`). It
-  tells end-of-script failures and the missing name of a refused rename from the message text:
+  names the document never declares. [Statement outcomes](#statement-outcomes-adr-0053) are shown
+  at their statement. It tells end-of-script failures and the missing name of a refused rename from the message text:
   change both together.
 - `src/script-lifetimes.ts` holds tables and their lifetimes. A statement that failed changes
   nothing. Foreign-key parent tokens stay unbound until a rename of the name (SQLite rewrites
@@ -167,6 +167,17 @@ for either explicit columns or AS queries, `schema` for a schema file, and
 rather than being silently discarded. Parsing does not perform full schema
 validation: conflicting constraints, STRICT type restrictions, name resolution
 and generated-column dependencies remain SQLite's responsibility.
+
+### Statement outcomes (ADR 0053)
+
+Statements that parse but that `toDatabaseSchema` refuses, by core code
+([`@uncutsql/core`](../core/DEVELOPMENT.md#replay)):
+
+| Code                   | Statements          |
+| ---------------------- | ------------------- |
+| `NotModelledYet`       | `CREATE TABLE … AS` |
+| `OpaqueStatement`      | none yet            |
+| `UnmatchedTransaction` | none yet            |
 
 ### Static replay (ADR 0036, S3-1)
 
@@ -1056,6 +1067,11 @@ service. No grammar or codec changes.
   `insert`, `update` and `select`, and the record has the members `INSERT`, `UPDATE` and `SELECT`
   (`withoutCreate`).
 - **Migration:** narrow on `_tag`: `Select` has no `name`.
+
+### `CREATE TABLE … AS` is `NotModelledYet` (SQG-02-1)
+
+- The diagnostic code `UnsupportedSchemaStatement` and its message are replaced; the language
+  service now shows the diagnostic.
 
 ## Canonical prints of data statements (ADR 0046 Decision 3, DMG-05-1)
 

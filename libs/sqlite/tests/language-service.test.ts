@@ -146,7 +146,10 @@ test("maps every statement kind to a neutral kind without detail", () => {
     "CREATE VIEW v (c) AS SELECT a FROM t;",
   ].join("\n");
   const analysis = analyze(sql);
-  assert.deepEqual(analysis.diagnostics, []);
+  assert.deepEqual(
+    analysis.diagnostics.map((item) => item.message),
+    ["CREATE TABLE main.s AS: tables created from a query are not supported yet"],
+  );
   assert.deepEqual(
     analysis.symbols.map((symbol) => [symbol.kind, symbol.name, symbol.detail]),
     [
@@ -326,7 +329,12 @@ test("declares scope everywhere and nameKey except for temporary tables", () => 
 
 const uses = (sql: string) => {
   const analysis = analyze(sql);
-  assert.deepEqual(analysis.diagnostics, [], sql);
+  // CREATE TABLE … AS is refused as not modelled, and its names are still reported.
+  assert.deepEqual(
+    analysis.diagnostics.filter((item) => !item.message.endsWith("not supported yet")),
+    [],
+    sql,
+  );
   return (analysis.unresolvedNames ?? []).map((use) => [
     use.context,
     sql.slice(use.start, use.end),
@@ -567,7 +575,12 @@ test("quotes inserted text as needed and replaces an opening quote with the pref
       `${schema}CREATE TABLE c (x REFERENCES "Order" (${candidate.text}));`,
     ]) {
       const analysis = analyze(sql);
-      assert.deepEqual(analysis.diagnostics, [], sql);
+      // CREATE TABLE … AS is refused as not modelled, and its names are still reported.
+      assert.deepEqual(
+        analysis.diagnostics.filter((item) => !item.message.endsWith("not supported yet")),
+        [],
+        sql,
+      );
       assert.ok(
         [...analysis.references, ...(analysis.occurrences ?? [])].some(
           (site) => site.key === candidate.key,

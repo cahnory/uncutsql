@@ -123,7 +123,7 @@ test("a failed statement applies nothing and silences later errors on what it na
         CREATE INDEX k ON missing (a);`),
     ),
     [
-      { code: "UnsupportedSchemaStatement", document: undefined, statement: 0 },
+      { code: "NotModelledYet", document: undefined, statement: 0 },
       { code: "UndeclaredTable", document: undefined, statement: 3 },
     ],
   );

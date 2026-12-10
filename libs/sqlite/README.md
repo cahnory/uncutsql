@@ -96,8 +96,9 @@ schema it targets.
 
 Other statements (other `ALTER TABLE`, `DROP`, `REPLACE INTO`, `UPDATE OR …`, `RETURNING`,
 `WITH` before `INSERT`, `UPDATE` or `DELETE`, a query that starts with `WITH` or `VALUES`, `SAVEPOINT`, `ROLLBACK`, other pragmas, …) are not supported
-yet: they are rejected with the file, line and column. `CREATE TABLE … AS SELECT` can be parsed
-but not used for migrations: tables need explicit columns.
+yet: they are rejected with the file, line and column. `CREATE TABLE … AS SELECT` is parsed and
+formatted, but refused with a "not supported yet" error at the statement: declare the table with
+explicit columns.
 
 **Writing tips**
 

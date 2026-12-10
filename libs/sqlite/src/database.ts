@@ -7,6 +7,7 @@ import {
   extensionObjects,
   externalObjects,
   functionLabel,
+  NotModelledYet,
   SchemaDiffError,
   schemaValueEqual,
   validateDatabase,
@@ -1508,9 +1509,8 @@ const structureBuilder = (
             [{ kind: "relation", ...tableIdentity(statement) }],
             [
               {
-                code: "UnsupportedSchemaStatement",
-                message:
-                  "CREATE TABLE AS queries require SQLite evaluation to determine columns and populate data; use an explicit table definition for declarative schema comparison",
+                code: NotModelledYet,
+                message: `CREATE TABLE ${catalog}.${statement.name} AS: tables created from a query are not supported yet`,
                 side,
                 table: { catalog, name: statement.name },
               },

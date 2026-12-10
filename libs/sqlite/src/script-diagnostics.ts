@@ -121,11 +121,7 @@ export const scriptDiagnostics = (statements: readonly Statement[]): ScriptDiagn
   const isExternal = external(statements);
   for (const diagnostic of result.failure.diagnostics) {
     const index = diagnostic.statement!;
-    // CREATE TABLE AS is a limit of the model, not a failed precondition of the script.
-    if (
-      diagnostic.code === "UnsupportedSchemaStatement" ||
-      isExternal(statements[index]!, diagnostic)
-    ) {
+    if (isExternal(statements[index]!, diagnostic)) {
       continue;
     }
     if (!atEnd(diagnostic)) {

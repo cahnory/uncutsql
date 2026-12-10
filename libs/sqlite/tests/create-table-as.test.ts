@@ -5,7 +5,7 @@ import { test } from "node:test";
 
 import { Effect, Result } from "effect";
 
-import { SchemaDiffError } from "@uncutsql/core";
+import { NotModelledYet, SchemaDiffError } from "@uncutsql/core";
 
 import { createTableStatement, schema, sqlQuery, toDatabaseSchema } from "../src/index.ts";
 const decode = (sql: string) => Effect.runSync(createTableStatement.decode(sql));
@@ -76,7 +76,12 @@ test("AS queries round-trip in schemas but require evaluation before schema comp
     const result = Effect.runSync(Effect.result(toDatabaseSchema(ast, side)));
     assert.ok(Result.isFailure(result));
     assert.ok(result.failure instanceof SchemaDiffError);
-    assert.equal(result.failure.diagnostics[0]!.code, "UnsupportedSchemaStatement");
+    assert.equal(result.failure.diagnostics[0]!.code, NotModelledYet);
+    assert.equal(result.failure.diagnostics[0]!.statement, 1);
+    assert.equal(
+      result.failure.diagnostics[0]!.message,
+      "CREATE TABLE main.result AS: tables created from a query are not supported yet",
+    );
     assert.equal(result.failure.diagnostics[0]!.side, side);
   }
 });
