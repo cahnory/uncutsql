@@ -16,5 +16,7 @@ export {
 } from "./replay.ts";
 export type { ReplayUnderTest, ScriptPair } from "./replay.ts";
 export type { Register } from "./migration.ts";
+export { refusalConformance } from "./refusals.ts";
+export type { RefusingForm } from "./refusals.ts";
 export { coverage, rulesOf } from "./rules.ts";
 export type { Enumeration, RuleCorpus, RuleFixture, TextRule } from "./rules.ts";

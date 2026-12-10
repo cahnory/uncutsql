@@ -3,14 +3,16 @@ import { Effect } from "effect";
 import {
   alternatives,
   EncodeError,
+  guarded,
   located,
   make,
   parseError,
   read,
+  refusalOf,
   transform,
   tuple,
 } from "@uncutsql/codec";
-import type { Codec } from "@uncutsql/codec";
+import type { Codec, Cursor } from "@uncutsql/codec";
 
 import { keyword } from "../../operators/keyword.ts";
 import { lexeme } from "../../operators/lexeme.ts";
@@ -52,22 +54,34 @@ const symbolPattern = /^(?:->>|->|\|\||<<|>>|<=|>=|==|!=|<>|[+~*/%&|<>=-])/;
 const symbol = <A extends string>(
   spellings: Readonly<Record<string, A>>,
   allowed: readonly A[],
-): Codec<A> =>
-  lexeme(
-    make<A>({
-      decode: (cursor) => {
-        const text = symbolPattern.exec(cursor.source.slice(cursor.offset))?.[0];
-        const value = text === undefined ? undefined : spellings[text];
-        return value === undefined
-          ? Effect.fail(parseError(cursor, allowed))
-          : Effect.succeed(read(value, { ...cursor, offset: cursor.offset + text!.length }));
-      },
-      encode: (value) =>
-        allowed.includes(value)
-          ? Effect.succeed(value)
-          : Effect.fail(new EncodeError({ message: `Unsupported operator: ${value}` })),
-    }),
+): Codec<A> => {
+  const found = (cursor: Cursor): { readonly text: string; readonly value: A } | undefined => {
+    const text = symbolPattern.exec(cursor.source.slice(cursor.offset))?.[0];
+    const value = text === undefined ? undefined : spellings[text];
+    return value === undefined ? undefined : { text: text!, value };
+  };
+  return lexeme(
+    guarded(
+      (cursor) => (found(cursor) === undefined ? parseError(cursor, allowed) : undefined),
+      make<A>({
+        decode: (cursor) => {
+          const { text, value } = found(cursor)!;
+          return Effect.succeed(read(value, { ...cursor, offset: cursor.offset + text.length }));
+        },
+        encode: (value) =>
+          allowed.includes(value)
+            ? Effect.succeed(value)
+            : Effect.fail(new EncodeError({ message: `Unsupported operator: ${value}` })),
+      }),
+    ),
   );
+};
+
+/** `codec` written with `encode` instead of its own encoder. */
+const recoded = <A extends B, B>(
+  codec: Pick<Codec<A>, "decode" | "refuse">,
+  encode: (value: B) => Effect.Effect<string, EncodeError>,
+): Codec<B> => make<B>({ decode: codec.decode, encode, ...refusalOf(codec) });
 
 const wordOperator = <A extends string>(spelling: string, value: A): Codec<A> =>
   transform(tuple(spelling.split(" ").map(keyword), " "), {
@@ -116,15 +130,9 @@ export const binaryOperator: Codec<BinaryOperator> = lexeme(
   located(
     "BinaryOperator",
     alternatives(
-      make<BinaryOperator>({
-        decode: symbol(symbols, Object.values(symbols)).decode,
-        encode: binaryEncode,
-      }),
+      recoded(symbol(symbols, Object.values(symbols)), binaryEncode),
       ...binaryWords.map(([spelling, value]) =>
-        make<BinaryOperator>({
-          decode: wordOperator(spelling, value).decode,
-          encode: binaryEncode,
-        }),
+        recoded(wordOperator(spelling, value), binaryEncode),
       ),
     ),
   ),
@@ -139,11 +147,8 @@ export const unaryOperator: Codec<UnaryOperator> = lexeme(
   located(
     "UnaryOperator",
     alternatives(
-      make<UnaryOperator>({
-        decode: symbol({ "-": "-", "+": "+", "~": "~" }, ["+", "-", "~"]).decode,
-        encode: unaryEncode,
-      }),
-      make<UnaryOperator>({ decode: wordOperator("NOT", "NOT").decode, encode: unaryEncode }),
+      recoded(symbol({ "-": "-", "+": "+", "~": "~" }, ["+", "-", "~"]), unaryEncode),
+      recoded(wordOperator("NOT", "NOT"), unaryEncode),
     ),
   ),
 );

@@ -6,6 +6,7 @@ import {
   make,
   optional,
   prefixed,
+  refusalOf,
   repeat,
   struct,
   taggedUnion,
@@ -106,6 +107,7 @@ export const functionCall = <Self>(
     "FunctionCall",
     make<FunctionCall<Self>>({
       decode: mapped.decode,
+      ...refusalOf(mapped),
       encode: (value) =>
         value.star &&
         (value.arguments.length > 0 || value.modifier !== undefined || value.orderBy !== undefined)

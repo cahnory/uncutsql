@@ -1,6 +1,6 @@
 import type { Effect } from "effect";
 
-import type { Codec, Cursor, EncodeError, ParseError, Read } from "@uncutsql/codec";
+import type { Codec, Cursor, EncodeError, ParseError, Read, Refusal } from "@uncutsql/codec";
 
 import type { SqliteLexical } from "../lexical.ts";
 import type { Query } from "../query/types.ts";
@@ -38,6 +38,8 @@ export interface ExpressionForm<Node, Decoded = Node> {
   readonly decode: ExpressionDecoder<Decoded> | undefined;
   readonly encode: (value: Node) => Effect.Effect<string, EncodeError>;
   readonly precedence: ((value: Node) => number) | number;
+  /** The refusal of `decode` (see `Codec.refuse`), so a position can skip the form unread. */
+  readonly refuse?: Refusal;
 }
 
 /**
@@ -130,4 +132,5 @@ export const primaryMember = <Node>(
   decode: codec.decode,
   encode: codec.encode,
   precedence: primaryPrecedence,
+  ...(codec.refuse === undefined ? {} : { refuse: codec.refuse }),
 });

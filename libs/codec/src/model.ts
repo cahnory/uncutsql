@@ -212,7 +212,7 @@ export const mergeErrors = (left: ParseError, right: ParseError): ParseError => 
 
 /** Decodes `codec`, unless it refuses `cursor`: then fails with its refusal without decoding. */
 export const decodeOrRefuse = <A, E, R>(
-  codec: Codec<A, E, R>,
+  codec: Pick<Codec<A, E, R>, "decode" | "refuse">,
   cursor: Cursor,
 ): Effect.Effect<Result.Result<Read<A>, ParseError | E>, never, R> => {
   const refused = codec.refuse?.(cursor);

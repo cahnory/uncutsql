@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 
-import { commit, located, make, read } from "@uncutsql/codec";
+import { commit, located, make, read, refusalOf } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
 import { lexeme } from "../../operators/lexeme.ts";
@@ -28,6 +28,7 @@ export const unaryExpression = <Self extends ExpressionNode>(
     located(
       "UnaryExpression",
       make<UnaryExpression<Self>>({
+        ...refusalOf(unaryOperator),
         decode: (cursor) =>
           Effect.gen(function* () {
             const operator = yield* unaryOperator.decode(cursor);

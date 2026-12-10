@@ -47,7 +47,9 @@ when `refuse` returns an error, `decode` at the same cursor must fail with an eq
 offset, expected forms and commitment).
 
 - Leaves write one check and get both halves from `guarded(refuse, codec)`: `literal`,
-  `exactToken`, `keywordToken` (`src/tokens.ts`) and SQLite's quoted names.
+  `exactToken`, `keywordToken` (`src/tokens.ts`) and the dialects' first-token checks. A leaf
+  whose whole decode is a synchronous scan uses `scanned(scan, encode)` instead: the scan's error
+  is both its failure and its refusal.
 - Combinators that keep a member's first failure unchanged forward its refusal: `transform`,
   `transformEffect`, `located`, `tuple` (its first element), `lazy`, `lexemeOf` (after its own
   trivia and unsupported-start checks) and `commit` (marking it committed). `alternatives` and
@@ -57,6 +59,15 @@ offset, expected forms and commitment).
 
 A codec without `refuse` is always decoded. `tests/refusals.test.ts` checks that skipping
 refused members decodes and fails exactly like trying them.
+
+Expression primaries refuse too. An expression member may carry `refuse`, and `firstPrimary`, which
+the three engines share, tries the primary forms in order with the same skipping. A form whose
+decode starts by decoding a codec at the same cursor, failing with its error unchanged, takes that
+codec's refusal with `...refusalOf(codec)`. Forms that turn a failure into their own message
+(PostgreSQL's `firstOf` forms, `TypedLiteral`, `SpecialSyntax`) write a refusal that mirrors it.
+`refusalConformance` in `@uncutsql/conformance` checks every SQLite and PostgreSQL primary form:
+each one refuses, and where it refuses its decoder fails with the same offset, message and
+commitment.
 
 `ParseError` builds `expected` on first read: a merge at one offset keeps its two errors, and
 nearly every merged error is discarded unread.

@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 
 import { make, ParseError, parseError, read } from "./model.ts";
-import type { Codec, Cursor } from "./model.ts";
+import type { Codec, Cursor, Read } from "./model.ts";
 import { guarded } from "./steps.ts";
 import type { TriviaStep } from "./steps.ts";
 
@@ -96,3 +96,23 @@ export const keywordToken = (
       encode: () => Effect.succeed(printed),
     }),
   );
+
+/**
+ * A leaf whose whole decode is the plain `scan`: the read, or the error it fails with. The error
+ * is also its refusal, so a choice can skip the leaf without decoding it.
+ */
+export const scanned = <A>(
+  scan: (cursor: Cursor) => Read<A> | ParseError,
+  encode: Codec<A>["encode"],
+): Codec<A> =>
+  make({
+    decode: (cursor) => {
+      const result = scan(cursor);
+      return result instanceof ParseError ? Effect.fail(result) : Effect.succeed(result);
+    },
+    encode,
+    refuse: (cursor) => {
+      const result = scan(cursor);
+      return result instanceof ParseError ? result : undefined;
+    },
+  });

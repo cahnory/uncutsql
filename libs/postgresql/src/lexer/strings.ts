@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 
-import { EncodeError, make, parseError, read } from "@uncutsql/codec";
+import { EncodeError, guarded, make, parseError, read } from "@uncutsql/codec";
 import type { Codec, Cursor, ParseError } from "@uncutsql/codec";
 
 import { isDigit } from "./characters.ts";
@@ -201,24 +201,30 @@ export const encodeStandardString = (value: string): Effect.Effect<string, Encod
  * A string constant: `'…'` or `E'…'`, decoded to its value. Encoding always writes a standard
  * string. Trivia and out-of-scope token forms are the lexeme operator's concern.
  */
-export const stringConstant: Codec<string> = make<string>({
-  decode: (cursor) => {
-    const escape = opensEscapeString(cursor.source, cursor.offset);
-    if (!escape && cursor.source[cursor.offset] !== "'") {
-      return Effect.fail(parseError(cursor, "string constant"));
-    }
-    return Effect.flatMap(escape ? scanEscape(cursor) : scanStandard(cursor), ({ end, value }) => {
-      const continuation = rejectContinuation(cursor, end);
-      return continuation === undefined
-        ? Effect.succeed(read(value, { ...cursor, offset: end }))
-        : Effect.fail(continuation);
-    });
-  },
-  encode: (value) =>
-    typeof value === "string"
-      ? encodeStandardString(value)
-      : Effect.fail(new EncodeError({ message: "A string constant must be a string" })),
-});
+export const stringConstant: Codec<string> = guarded(
+  (cursor) =>
+    opensEscapeString(cursor.source, cursor.offset) || cursor.source[cursor.offset] === "'"
+      ? undefined
+      : parseError(cursor, "string constant"),
+  make<string>({
+    decode: (cursor) => {
+      const escape = opensEscapeString(cursor.source, cursor.offset);
+      return Effect.flatMap(
+        escape ? scanEscape(cursor) : scanStandard(cursor),
+        ({ end, value }) => {
+          const continuation = rejectContinuation(cursor, end);
+          return continuation === undefined
+            ? Effect.succeed(read(value, { ...cursor, offset: end }))
+            : Effect.fail(continuation);
+        },
+      );
+    },
+    encode: (value) =>
+      typeof value === "string"
+        ? encodeStandardString(value)
+        : Effect.fail(new EncodeError({ message: "A string constant must be a string" })),
+  }),
+);
 
 /**
  * A function body as written (ADR 0023 Decision 2): the raw text between the delimiters, with

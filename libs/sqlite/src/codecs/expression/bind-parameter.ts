@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 
-import { EncodeError, located, make, parseError, read } from "@uncutsql/codec";
+import { EncodeError, guarded, located, make, parseError, read } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
 import { identifierPart } from "../../lexer/characters.ts";
@@ -43,24 +43,28 @@ const scan = (source: string, start: number): number => {
 export const bindParameter: Codec<BindParameter> = lexeme(
   located(
     "BindParameter",
-    make({
-      decode: (cursor) => {
+    guarded(
+      (cursor) => {
         const end = scan(cursor.source, cursor.offset);
-        return end <= cursor.offset
-          ? Effect.fail(parseError(cursor, "bind parameter", end === -1))
-          : Effect.succeed(
-              read(
-                { _tag: "BindParameter" as const, value: cursor.source.slice(cursor.offset, end) },
-                { ...cursor, offset: end },
-              ),
-            );
+        return end <= cursor.offset ? parseError(cursor, "bind parameter", end === -1) : undefined;
       },
-      encode: (value: BindParameter) =>
-        typeof value.value === "string" &&
-        value.value.length > 0 &&
-        scan(value.value, 0) === value.value.length
-          ? Effect.succeed(value.value)
-          : Effect.fail(new EncodeError({ message: "Invalid bind parameter spelling" })),
-    }),
+      make({
+        decode: (cursor) => {
+          const end = scan(cursor.source, cursor.offset);
+          return Effect.succeed(
+            read(
+              { _tag: "BindParameter" as const, value: cursor.source.slice(cursor.offset, end) },
+              { ...cursor, offset: end },
+            ),
+          );
+        },
+        encode: (value: BindParameter) =>
+          typeof value.value === "string" &&
+          value.value.length > 0 &&
+          scan(value.value, 0) === value.value.length
+            ? Effect.succeed(value.value)
+            : Effect.fail(new EncodeError({ message: "Invalid bind parameter spelling" })),
+      }),
+    ),
   ),
 );
