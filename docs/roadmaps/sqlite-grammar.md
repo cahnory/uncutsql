@@ -139,7 +139,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 ### SQG-07 — `ALTER TABLE` actions
 
 - [x] `ALTER TABLE … DROP [COLUMN] name`, with SQLite's refusals (primary key, `UNIQUE`, indexed, in a foreign key, partial index, view, trigger, check or generated column that uses it, last column) as preconditions.
-      Done 2026-12-10; only what SQLite refuses is refused, plus rowid aliases ([record](../../libs/sqlite/DEVELOPMENT.md#static-replay-drop-column-adr-0036-decision-3)).
+      Done: refuses only what SQLite refuses, plus rowid aliases ([record](../../libs/sqlite/DEVELOPMENT.md#static-replay-drop-column-adr-0036-decision-3)).
 - [x] SQLite 3.53: `ADD [CONSTRAINT name] CHECK (…) [conflict clause]`, `DROP CONSTRAINT name`, `ALTER [COLUMN] name SET NOT NULL [conflict clause]` and `DROP NOT NULL`, modelled with their preconditions. Existing rows are not checked, as for other replayed changes.
 - [x] `generate` keeps rebuilding tables; its output is unchanged.
 
