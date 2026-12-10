@@ -1,5 +1,13 @@
 # @uncutsql/duckdb
 
+## 0.5.5
+
+### Patch Changes
+
+- Updated dependencies [ed0de47]
+- Updated dependencies [f62cf7a]
+  - @uncutsql/core@0.12.0
+
 ## 0.5.4
 
 ### Patch Changes

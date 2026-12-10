@@ -1,5 +1,16 @@
 # @uncutsql/postgresql-driver
 
+## 0.7.2
+
+### Patch Changes
+
+- 080dd04: `InspectOptions`, the options type of `inspectDatabase`, is exported, so a consumer's declaration emit can name it.
+- Updated dependencies [ed0de47]
+- Updated dependencies [080dd04]
+- Updated dependencies [f62cf7a]
+  - @uncutsql/core@0.12.0
+  - @uncutsql/postgresql@0.8.0
+
 ## 0.7.1
 
 ### Patch Changes

@@ -1,5 +1,18 @@
 # @uncutsql/postgresql
 
+## 0.8.0
+
+### Minor Changes
+
+- f62cf7a: **Breaking:** Insert and update schemas now refuse values the database would refuse or silently change: text longer than a declared `VARCHAR(n)` length or a `varchar(n)` length, integers outside their range, decimals with too many digits (as numbers or strings), and non-finite numbers the column does not keep, such as `NaN` on SQLite. Select schemas read every value the column keeps. The mapper's `limits` option (default `true`) turns the write checks off. The contract is version 3 and replaces versions 1 and 2, with no path for older inputs. Effect generates `Schema.Finite` for a plain number, so `NaN` and `Infinity` are refused on reads too. Kysely output is unchanged.
+
+### Patch Changes
+
+- 080dd04: `ReplayOptions`, the options type of `toDatabaseSchema`, is exported, so a consumer's declaration emit can name it.
+- Updated dependencies [ed0de47]
+- Updated dependencies [f62cf7a]
+  - @uncutsql/core@0.12.0
+
 ## 0.7.1
 
 ### Patch Changes

@@ -1,5 +1,15 @@
 # @uncutsql/core
 
+## 0.12.0
+
+### Minor Changes
+
+- ed0de47: **Breaking:** The package entry no longer exports internal diff and data-flow helpers that no other package used: `compareTable`, `composeFlows`, `constraintsEqual`, `diffComments`, `diffEnums`, `diffFunctions`, `diffSequences`, `diffTriggers`, `flowDiagnostic`, `invertedEnumRenames`, `nameSpan`, `namespaceKey`, `namespaceOf`, `sequenceRenames`, `superficiallyEqual` and `valueReads`, with the `NetFlow`, `NetTable` and `SequenceRenames` types. Every type reachable from the remaining exports is still exported.
+
+  `ParsedScript` and `SourceTree`, which `followingScript` and `followingDiagnostics` return, are now exported, so a consumer's declaration emit can name them.
+
+- f62cf7a: **Breaking:** Insert and update schemas now refuse values the database would refuse or silently change: text longer than a declared `VARCHAR(n)` length or a `varchar(n)` length, integers outside their range, decimals with too many digits (as numbers or strings), and non-finite numbers the column does not keep, such as `NaN` on SQLite. Select schemas read every value the column keeps. The mapper's `limits` option (default `true`) turns the write checks off. The contract is version 3 and replaces versions 1 and 2, with no path for older inputs. Effect generates `Schema.Finite` for a plain number, so `NaN` and `Infinity` are refused on reads too. Kysely output is unchanged.
+
 ## 0.11.0
 
 ### Minor Changes
