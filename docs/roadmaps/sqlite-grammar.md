@@ -176,7 +176,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 **Design:** ADR 0053.
 
-**Status:** done 2026-12-10. Speed within budget: parse 1.01, `analyzeSchema` 1.08, demo parse 1.00, against a 1.25 limit ([record](../../libs/sqlite/DEVELOPMENT.md#parser-speed-budget-sqlite-grammar-roadmap-adr-0053-decision-73)). The 100% is of the catalog; SQLite also takes a few [forms outside it](../../libs/sqlite/DEVELOPMENT.md#other-statement-families-still-to-implement).
+**Status:** done 2026-12-10. Speed within budget on the final commit: at most parse 0.96, `analyzeSchema` 1.08, demo parse 1.02 over two runs, against a 1.25 limit ([record](../../libs/sqlite/DEVELOPMENT.md#parser-speed-budget-sqlite-grammar-roadmap-adr-0053-decision-73)). The 100% is of the catalog; SQLite also takes a few [forms outside it](../../libs/sqlite/DEVELOPMENT.md#other-statement-families-still-to-implement).
 
 ## Later, out of scope
 

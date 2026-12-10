@@ -691,16 +691,18 @@ medians, may each be at most 25% higher on the final commit. Comparing both comm
 removes machine variance; the absolute numbers above are for reference only. Above budget, SQG-09
 does not close until the parser is brought back within it.
 
-**Result (SQG-09-3).** `pnpm bench:dialects` with default parameters, both commits measured in one
-session on the same machine (node v24.22.3, Apple M1 Pro), one run each. Medians in ms:
+**Result (SQG-09, rerun on the branch head).** `pnpm bench:dialects` with default parameters, both
+commits measured in one session on the same machine (node v24.22.3, Apple M1 Pro), alternating
+base and head, two runs each. Medians in ms, run 1 / run 2:
 
-| Measure                                                        | `59044e2c` (SQG-01) | `0758087c` (final) | Ratio | Limit |
-| -------------------------------------------------------------- | ------------------- | ------------------ | ----- | ----- |
-| synthetic (200 tables) `parse`                                 | 690.688             | 696.562            | 1.01  | 1.25  |
-| synthetic (200 tables) `analyzeSchema (diagnostics + outline)` | 1127.986            | 1214.535           | 1.08  | 1.25  |
-| sum of the 9 SQLite demo files' `parse`                        | 8.230               | 8.196              | 1.00  | 1.25  |
+| Measure                                                        | `59044e2c` (SQG-01) | `15123e34` (final)  | Ratio       | Limit |
+| -------------------------------------------------------------- | ------------------- | ------------------- | ----------- | ----- |
+| synthetic (200 tables) `parse`                                 | 917.167 / 716.379   | 718.593 / 690.404   | 0.78 / 0.96 | 1.25  |
+| synthetic (200 tables) `analyzeSchema (diagnostics + outline)` | 1241.004 / 1193.617 | 1196.145 / 1289.436 | 0.96 / 1.08 | 1.25  |
+| sum of the 9 SQLite demo files' `parse`                        | 8.077 / 8.547       | 8.253 / 8.193       | 1.02 / 0.96 | 1.25  |
 
-All three are within budget. The SQG-09 documentation changes add no code, so `0758087c` is the final parser.
+All three are within budget in both runs. The base's first synthetic `parse` (917 ms) is an outlier
+of a three-sample measure; the earlier SQG-09-3 run on `0758087c` gave 1.01, 1.08 and 1.00.
 
 ## Migration script format
 
@@ -719,8 +721,8 @@ A plan with no operation is `BEGIN;`, `COMMIT;`, or `""` in a profile without an
 
 Inside the envelope, the scratch tables live in `temp`: `temp.__uncutsql_drop_guard` for a drop
 guard (`CREATE TABLE`, `INSERT OR ROLLBACK INTO`, `DROP TABLE`) and `temp.__uncutsql_migration_guard`
-for a rebuild or view drop. The driver accepts `main` and `temp` names only and no ATTACH,
-DETACH or SAVEPOINT. Its only other body PRAGMA is `foreign_key_check`.
+for a rebuild or view drop. The driver accepts `main` and `temp` names only and no ATTACH or
+DETACH; savepoints are allowed in the body. Its only other body PRAGMA is `foreign_key_check`.
 
 This format is a contract. A change to it is a breaking change of this package and is recorded
 under [Breaking changes](#breaking-changes).
