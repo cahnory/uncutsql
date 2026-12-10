@@ -120,11 +120,8 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] The driver refuses `VACUUM` in a migration before it runs, naming the statement ([ADR 0053 Decision 5.2](../adr/0053-full-grammar-and-statement-outcomes.md#decision-5--operational-statements)).
 
 **Acceptance:** the coverage report shows `Databases and maintenance`, `EXPLAIN` and `EXPLAIN QUERY PLAN` covered. Tests cover the name checks and the driver refusal.
-
 **Depends on:** SQG-02
-
 **Design:** ADR 0053 Decisions 2 and 5.
-
 **Status:** done 2026-12-10 ([parsing and replay](../../libs/sqlite/DEVELOPMENT.md#operational-and-environment-statements-adr-0053-decisions-2-3-5), [driver refusal](../../libs/sqlite-driver/DEVELOPMENT.md#profile-seam)).
 
 ### SQG-06 — Queries and data statements
