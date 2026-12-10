@@ -73,7 +73,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] `verify`: a `NotModelledYet` statement is a warning that stops the structural check at its migration, as an unparsed statement is ([ADR 0053 Decision 3.4](../adr/0053-full-grammar-and-statement-outcomes.md#decision-3--parsed-not-modelled-yet)).
 - [x] CLI and language services: `check` reports the new codes with file and statement; the editor shows them at the statement in Problems, and still formats, outlines and completes the statement.
 - [x] SQLite: the existing parse-then-refuse case (`CREATE TABLE … AS SELECT`) uses the outcome that fits it.
-  - It is `NotModelledYet`, shown at its statement in the editor.
+  - Now `NotModelledYet`.
 
 **Acceptance:** `pnpm verify` passes. Tests cover each code in `check`, `verify` and the language service, with a fixture statement per code.
 
