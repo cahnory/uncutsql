@@ -25,17 +25,17 @@ Decided with the user (2026-12-10):
 
 ## Milestones
 
-| ID     | Owner         | Depends on | Deliverable                                       | Relative effort | Status     |
-| ------ | ------------- | ---------- | ------------------------------------------------- | --------------- | ---------- |
-| SQG-01 | Docs          | —          | ADR 0053 accepted, speed budget                   | Low             | ✅ Done    |
-| SQG-02 | Core / CLI    | SQG-01     | Statement outcomes                                | Medium          | ✅ Done    |
-| SQG-03 | SQLite        | SQG-02     | Transactions and savepoints                       | Medium          | ⏳ Pending |
-| SQG-04 | SQLite        | SQG-02     | `PRAGMA`                                          | Medium          | ⏳ Pending |
-| SQG-05 | SQLite        | SQG-02     | Maintenance, `ATTACH`, `DETACH`, `EXPLAIN`        | Low–medium      | ⏳ Pending |
-| SQG-06 | SQLite        | SQG-02     | Queries and data statements                       | Medium–high     | ⏳ Pending |
-| SQG-07 | SQLite        | SQG-02     | `ALTER TABLE` actions                             | Medium          | ⏳ Pending |
-| SQG-08 | SQLite        | SQG-02     | Virtual tables parsed                             | Low–medium      | ⏳ Pending |
-| SQG-09 | Harness / all | SQG-03..08 | Rejection probes, 100%, documentation and release | Medium          | ⏳ Pending |
+| ID     | Owner         | Depends on | Deliverable                                       | Relative effort | Status         |
+| ------ | ------------- | ---------- | ------------------------------------------------- | --------------- | -------------- |
+| SQG-01 | Docs          | —          | ADR 0053 accepted, speed budget                   | Low             | ✅ Done        |
+| SQG-02 | Core / CLI    | SQG-01     | Statement outcomes                                | Medium          | ✅ Done        |
+| SQG-03 | SQLite        | SQG-02     | Transactions and savepoints                       | Medium          | 🚧 In progress |
+| SQG-04 | SQLite        | SQG-02     | `PRAGMA`                                          | Medium          | ⏳ Pending     |
+| SQG-05 | SQLite        | SQG-02     | Maintenance, `ATTACH`, `DETACH`, `EXPLAIN`        | Low–medium      | ⏳ Pending     |
+| SQG-06 | SQLite        | SQG-02     | Queries and data statements                       | Medium–high     | ⏳ Pending     |
+| SQG-07 | SQLite        | SQG-02     | `ALTER TABLE` actions                             | Medium          | ⏳ Pending     |
+| SQG-08 | SQLite        | SQG-02     | Virtual tables parsed                             | Low–medium      | ⏳ Pending     |
+| SQG-09 | Harness / all | SQG-03..08 | Rejection probes, 100%, documentation and release | Medium          | ⏳ Pending     |
 
 ```mermaid
 flowchart TD
@@ -50,6 +50,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class S1,S2 done
+    class S3 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -85,8 +86,9 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### SQG-03 — Transactions and savepoints
 
-- [ ] Parse `BEGIN [DEFERRED | IMMEDIATE | EXCLUSIVE] [TRANSACTION]`, `COMMIT | END [TRANSACTION]`, `ROLLBACK [TRANSACTION]`, `ROLLBACK [TRANSACTION] TO [SAVEPOINT] name`, `SAVEPOINT name`, `RELEASE [SAVEPOINT] name`, keeping the optional words for formatting.
-- [ ] Replay: `ROLLBACK` restores the structure at the matching `BEGIN`, `ROLLBACK TO` at the matching savepoint; `RELEASE` drops it; an unmatched rollback or release is `UnmatchedTransaction` ([ADR 0053 Decision 4.2](../adr/0053-full-grammar-and-statement-outcomes.md#decision-4--session-and-transaction-statements)). The existing rules for data statements outside a transaction and `PRAGMA foreign_keys` inside one hold for every `BEGIN` form.
+- [x] Parse `BEGIN [DEFERRED | IMMEDIATE | EXCLUSIVE] [TRANSACTION]`, `COMMIT | END [TRANSACTION]`, `ROLLBACK [TRANSACTION]`, `ROLLBACK [TRANSACTION] TO [SAVEPOINT] name`, `SAVEPOINT name`, `RELEASE [SAVEPOINT] name`, keeping the optional words for formatting.
+- [x] Replay: `ROLLBACK` restores the structure at the matching `BEGIN`, `ROLLBACK TO` at the matching savepoint; `RELEASE` drops it; an unmatched rollback or release is `UnmatchedTransaction` ([ADR 0053 Decision 4.2](../adr/0053-full-grammar-and-statement-outcomes.md#decision-4--session-and-transaction-statements)). The existing rules for data statements outside a transaction and `PRAGMA foreign_keys` inside one hold for every `BEGIN` form.
+  - Parse and replay done 2026-12-10 ([rules](../../libs/sqlite/DEVELOPMENT.md#static-replay-transactions-and-savepoints-adr-0053-decision-4)).
 - [ ] Driver: `SAVEPOINT`, `RELEASE` and `ROLLBACK TO` run inside a migration body; `BEGIN`, `COMMIT` and `ROLLBACK` keep the authorizer's current rules. A native test runs a migration with a savepoint rolled back to.
 
 **Acceptance:** the coverage report shows every Transactions form covered. Replay tests show structure created after a savepoint gone after `ROLLBACK TO`, and each `UnmatchedTransaction` case.

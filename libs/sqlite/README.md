@@ -59,8 +59,11 @@ their combined order):
 - **`ALTER TABLE [schema.]t ADD [COLUMN] <column definition>`**. As in SQLite, the new column
   cannot be `PRIMARY KEY`, `UNIQUE`, a stored generated column, or `NOT NULL` without a non-NULL
   default.
-- **`BEGIN`**, **`BEGIN IMMEDIATE`**, **`COMMIT`** and **`PRAGMA foreign_keys=ON | OFF`**. They
-  have no effect on the schema. In a file with `BEGIN … COMMIT`, a `PRAGMA foreign_keys` inside the
+- **`BEGIN [DEFERRED | IMMEDIATE | EXCLUSIVE]`**, **`COMMIT`** or **`END`**, **`ROLLBACK [TO name]`**,
+  **`SAVEPOINT name`**, **`RELEASE name`** and **`PRAGMA foreign_keys=ON | OFF`**. `ROLLBACK` and
+  `ROLLBACK TO` undo the schema changes made since the matching start; the others have no effect on
+  the schema. A statement with no matching transaction or savepoint in its file, or a `BEGIN` inside
+  a transaction, is an error (`UnmatchedTransaction`). In a file with `BEGIN … COMMIT`, a `PRAGMA foreign_keys` inside the
   transaction (`PragmaInTransaction`, SQLite ignores it there) and a data statement outside it
   (`DataStatementOutsideTransaction`) are errors.
 
@@ -95,7 +98,7 @@ drop guards included: a migration's up script, read after the schema it starts f
 schema it targets.
 
 Other statements (other `ALTER TABLE`, `DROP`, `REPLACE INTO`, `UPDATE OR …`, `RETURNING`,
-`WITH` before `INSERT`, `UPDATE` or `DELETE`, a query that starts with `WITH` or `VALUES`, `SAVEPOINT`, `ROLLBACK`, other pragmas, …) are not supported
+`WITH` before `INSERT`, `UPDATE` or `DELETE`, a query that starts with `WITH` or `VALUES`, other pragmas, …) are not supported
 yet: they are rejected with the file, line and column. `CREATE TABLE … AS SELECT` is parsed and
 formatted, but refused with a "not supported yet" error at the statement: declare the table with
 explicit columns.

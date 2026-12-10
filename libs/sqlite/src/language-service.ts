@@ -444,6 +444,9 @@ const walk = (source: string, parsed = parse(source), probe?: number) => {
       statement._tag === "Delete" ||
       statement._tag === "Insert" ||
       statement._tag === "PragmaForeignKeys" ||
+      statement._tag === "Release" ||
+      statement._tag === "Rollback" ||
+      statement._tag === "Savepoint" ||
       statement._tag === "Select" ||
       statement._tag === "Update"
     ) {

@@ -63,6 +63,20 @@ test("shows a statement that is not modelled yet, and still formats and outlines
   assert.deepEqual(parse(formatted), parse(statement));
 });
 
+test("shows an unmatched transaction statement at its statement, without an outline entry", () => {
+  const source = "CREATE TABLE t (a);\nSAVEPOINT sp;\nRELEASE sp;\nROLLBACK TO sp;";
+  assert.deepEqual(failures(source), [
+    ["ROLLBACK TO sp;", "ROLLBACK TO sp: no savepoint sp is open"],
+  ]);
+  assert.deepEqual(
+    analyze(source).symbols.map((item) => item.name),
+    ["t"],
+  );
+  for (const alone of ["COMMIT;", "END;", "ROLLBACK;", "RELEASE sp;"]) {
+    assert.equal(failures(alone).length, 1, alone);
+  }
+});
+
 test("does not report statements on objects the document never declares", () => {
   for (const source of [
     "CREATE INDEX i ON t (a);",

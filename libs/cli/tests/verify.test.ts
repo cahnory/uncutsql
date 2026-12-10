@@ -248,8 +248,33 @@ test("sqlite: verify warns on a statement that is not modelled yet", () => {
   }
 });
 
+test("sqlite: check and verify report UnmatchedTransaction at its statement", () => {
+  const a = "CREATE TABLE a (id integer);";
+  const f = project("sqlite", a, `${a} CREATE TABLE b (id integer);`);
+  try {
+    const statement = "ROLLBACK TO sp;";
+    const message = "ROLLBACK TO sp: no savepoint sp is open";
+    mkdirSync(f.path("schema"));
+    writeFileSync(f.path("schema/a.uncut.sql"), a);
+    writeFileSync(f.path("schema/b.uncut.sql"), statement);
+    const checked = f.run("check", "schema");
+    assert.equal(checked.status, 1);
+    assert.match(checked.stderr, new RegExp(`schema/b\\.uncut\\.sql: statement 1: ${message}`));
+
+    f.rewrite({ 2: replaceBody(statement) });
+    const verified = f.run("verify");
+    assert.equal(verified.status, 1, verified.stderr);
+    assert.match(
+      verified.stderr,
+      new RegExp(`migrations/000002\\.up\\.sql: statement 1: ${message}`),
+    );
+  } finally {
+    f.close();
+  }
+});
+
 // SQLite has no statement of these outcomes yet, so a dialect reports them in its place.
-for (const code of ["NotModelledYet", "OpaqueStatement", "UnmatchedTransaction"] as const) {
+for (const code of ["NotModelledYet", "OpaqueStatement"] as const) {
   test(`check and verify report ${code} at its statement`, () => {
     const a = "CREATE TABLE a (id integer);";
     const f = project("sqlite", a, `${a} CREATE TABLE b (id integer);`);

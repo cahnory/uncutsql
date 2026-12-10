@@ -10,6 +10,7 @@ import {
   NotModelledYet,
   SchemaDiffError,
   schemaValueEqual,
+  UnmatchedTransaction,
   validateDatabase,
 } from "@uncutsql/core";
 import type {
@@ -41,7 +42,7 @@ import type { DropStatement } from "./codecs/drop-statement.ts";
 import type { Expression } from "./codecs/expression/types.ts";
 import type { TableDefinition } from "./codecs/table-definition/table-definition-rule.ts";
 import type { TableOption } from "./codecs/table-options.ts";
-import { flowLowering } from "./data-flow.ts";
+import { flowLowering, rolledBack } from "./data-flow.ts";
 import type { StatementStructure } from "./data-flow.ts";
 import { resolveDataStatement, rowidNames, unresolvedIndexColumns } from "./data-resolution.ts";
 import { traceColumn } from "./data-resolution.ts";
@@ -1539,10 +1540,14 @@ const structureBuilder = (
       case "Update": {
         return Effect.sync(() => resolve(statement));
       }
-      // Session and transaction statements have no structural effect.
+      // Session and transaction statements declare nothing; `transactionReplay` restores the
+      // structure that a rollback undoes.
       case "Begin":
       case "Commit":
-      case "PragmaForeignKeys": {
+      case "PragmaForeignKeys":
+      case "Release":
+      case "Rollback":
+      case "Savepoint": {
         return Effect.succeed([]);
       }
     }
@@ -1560,15 +1565,118 @@ const structureBuilder = (
 
   const table = (schema: string, name: string) => tables.get(key(schema, name));
 
+  /** Saves the structure; the function returned restores it, any number of times. */
+  const snapshot = (): (() => void) => {
+    // `createIndex` and `remove` change a table's index list in place.
+    const copied = (entries: ReadonlyMap<string, TableEntry>) =>
+      new Map(
+        Array.from(entries, ([name, entry]) => [name, { ...entry, indexes: [...entry.indexes] }]),
+      );
+    const saved = {
+      dropped: new Map(dropped),
+      failed: [...failed],
+      relationNames: new Map(relationNames),
+      sequenced: [...sequenced],
+      tables: copied(tables),
+      triggers: new Map(triggers),
+      views: new Map(views),
+    };
+    return () => {
+      replace(dropped, saved.dropped);
+      replace(relationNames, saved.relationNames);
+      replace(tables, copied(saved.tables));
+      replace(triggers, saved.triggers);
+      replace(views, saved.views);
+      failed.splice(0, failed.length, ...saved.failed);
+      sequenced.clear();
+      for (const schema of saved.sequenced) {
+        sequenced.add(schema);
+      }
+    };
+  };
+
   return {
     apply,
     catalog,
     database,
+    snapshot,
     table,
     tables: () => tables.values(),
     takeDataUse,
     triggers: () => triggers.values(),
     unresolved,
+  };
+};
+
+/** An open `BEGIN` or `SAVEPOINT`, with what restores the state it saved. */
+interface OpenTransaction {
+  readonly restore: () => void;
+  /** The folded name of a savepoint. */
+  readonly savepoint?: string;
+}
+
+/**
+ * The transactions and savepoints of each document, as SQLite opens and closes them (ADR 0053
+ * Decision 4.2). `save` saves the replay state and returns what restores it.
+ */
+const transactionReplay = (side: DiffDiagnostic["side"], save: () => () => void) => {
+  const documents = new Map<number, OpenTransaction[]>();
+  const unmatched = (verb: string, message: string): readonly DiffDiagnostic[] => [
+    { code: UnmatchedTransaction, message, side, table: { catalog: "main", name: verb } },
+  ];
+  return (statement: Statement, document: number): readonly DiffDiagnostic[] => {
+    const open = documents.get(document) ?? [];
+    documents.set(document, open);
+    const find = (name: string) =>
+      open.findLastIndex((item) => item.savepoint === foldIdentifier(name));
+    const missing = (verb: string, name: string) =>
+      unmatched(verb, `${verb} ${name}: no savepoint ${name} is open`);
+    switch (statement._tag) {
+      case "Begin": {
+        if (open.length) {
+          return unmatched("BEGIN", "BEGIN: a transaction is already open");
+        }
+        open.push({ restore: save() });
+        return [];
+      }
+      case "Commit": {
+        if (!open.length) {
+          return unmatched(statement.keyword, `${statement.keyword}: no transaction is open`);
+        }
+        open.length = 0;
+        return [];
+      }
+      case "Savepoint": {
+        open.push({ restore: save(), savepoint: foldIdentifier(statement.name) });
+        return [];
+      }
+      case "Release": {
+        const at = find(statement.name);
+        if (at < 0) {
+          return missing("RELEASE", statement.name);
+        }
+        // Releasing the savepoint that opened the transaction ends it.
+        open.length = at;
+        return [];
+      }
+      case "Rollback": {
+        const { to } = statement;
+        const at = to === undefined ? 0 : find(to.name);
+        const target = open[at];
+        if (target === undefined) {
+          return to === undefined
+            ? unmatched("ROLLBACK", "ROLLBACK: no transaction is open")
+            : missing("ROLLBACK TO", to.name);
+        }
+        target.restore();
+        // ROLLBACK TO keeps its savepoint; ROLLBACK ends the transaction.
+        open.length = to === undefined ? 0 : at + 1;
+        return [];
+      }
+      default: {
+        return [];
+      }
+    }
   };
 };
 
@@ -1659,9 +1767,12 @@ const toDatabaseSchemaOf = (
   rule?: SqliteStatementRule,
   {
     onDataStatement,
+    onSave,
     onStatement,
   }: {
     readonly onDataStatement?: ((use: DataStatementUse) => void) | undefined;
+    /** Told that the replay saves its state; returns what to do when it restores it. */
+    readonly onSave?: () => () => void;
     /** Told each statement with the structure before it applies. */
     readonly onStatement?: (
       statement: Statement,
@@ -1675,12 +1786,21 @@ const toDatabaseSchemaOf = (
     const diagnostics: DiffDiagnostic[] = [];
     let failures = 0;
     const envelopes = transactionEnvelopes(statements);
+    const transactions = transactionReplay(side, () => {
+      const restore = structure.snapshot();
+      const undo = onSave?.();
+      return () => {
+        restore();
+        undo?.();
+      };
+    });
     for (const [index, statement] of statements.entries()) {
       if (onStatement !== undefined) {
         yield* onStatement(statement, index, structure);
       }
       const found = [
         ...transactionRules(statement, side, envelopes.get(index)),
+        ...transactions(statement, statementLocation(statements, index).document ?? 0),
         ...(yield* structure.apply(statement, index)),
       ];
       const facts = structure.takeDataUse();
@@ -1962,6 +2082,12 @@ export function sqliteModel(
         const flows: StatementFlow[] = [];
         return Effect.as(
           toDatabaseSchemaOf(codecs, tableOptions, source, "after", rule, {
+            onSave: () => {
+              const from = flows.length;
+              return () => {
+                flows.push(...flows.splice(from).map(rolledBack));
+              };
+            },
             onStatement: (statement, index, structure) =>
               Effect.map(
                 lower(statement, statementLocation(source, index), structure),

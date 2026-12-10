@@ -227,6 +227,7 @@ test("IF NOT EXISTS over another kind of object or another target is refused", (
 
 const session = [
   "BEGIN",
+  "COMMIT",
   "BEGIN IMMEDIATE",
   "COMMIT",
   "PRAGMA foreign_keys=ON",
@@ -257,11 +258,9 @@ test("session statements round-trip and have no structural effect", () => {
 test("a statement that is not read is a parse error at that statement", () => {
   const prefix = "CREATE TABLE t (a);\n  ";
   for (const [statement, word] of [
-    ["SAVEPOINT s", "SAVEPOINT"],
-    ["ROLLBACK", "ROLLBACK"],
-    ["BEGIN EXCLUSIVE", "BEGIN"],
-    ["BEGIN TRANSACTION", "BEGIN"],
-    ["COMMIT TRANSACTION", "COMMIT"],
+    ["VACUUM", "VACUUM"],
+    ["ROLLBACK TO", "ROLLBACK"],
+    ["RELEASE savepoint", "RELEASE"],
     ["PRAGMA journal_mode=WAL", "PRAGMA"],
     ["PRAGMA foreign_keys", "PRAGMA"],
     ["DROP TABLE t, u", "DROP"],

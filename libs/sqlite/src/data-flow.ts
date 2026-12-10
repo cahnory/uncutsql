@@ -2349,6 +2349,9 @@ const writes = (statement: Statement, at: StatementStructure): boolean => {
     case "Begin":
     case "Commit":
     case "PragmaForeignKeys":
+    case "Release":
+    case "Rollback":
+    case "Savepoint":
     case "Select": {
       return false;
     }
@@ -2411,6 +2414,18 @@ const structureCosts = (statement: Statement, at: StatementStructure): readonly 
   }
   return [];
 };
+
+/**
+ * The flow of a statement that a later rollback undoes: no effect on content. It keeps its costs,
+ * since the engine runs it.
+ */
+export const rolledBack = ({ costs, document, statement }: StatementFlow): StatementFlow => ({
+  _tag: "StructureFlow",
+  ...(costs === undefined ? {} : { costs }),
+  ...(document === undefined ? {} : { document }),
+  statement,
+  steps: [],
+});
 
 /**
  * The flow of each statement, given the structure before it applies. One lowering serves one

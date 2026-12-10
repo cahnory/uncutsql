@@ -38,11 +38,15 @@ import {
   beginStatement,
   commitStatement,
   pragmaForeignKeysStatement,
+  savepointStatementRules,
 } from "./codecs/session-statements.ts";
 import type {
   Begin,
   Commit,
   PragmaForeignKeys,
+  Release,
+  Rollback,
+  Savepoint,
   SessionStatement,
 } from "./codecs/session-statements.ts";
 import type { TableDefinition } from "./codecs/table-definition/table-definition-rule.ts";
@@ -76,8 +80,8 @@ export type Statement<
 /**
  * The SQLite statements other than CREATE TABLE with explicit columns: CREATE
  * TABLE AS, INDEX, VIEW and TRIGGER, over the expression type `Self`, ALTER
- * TABLE over the column definition `Column`, the DROP statements and the data
- * statements.
+ * TABLE over the column definition `Column`, the DROP statements, the data
+ * statements and the statements that name a savepoint.
  */
 export interface SqliteSchemaStatements<
   Self extends ExpressionNode = Expression,
@@ -93,6 +97,9 @@ export interface SqliteSchemaStatements<
   readonly delete: Codec<Delete<Self>>;
   readonly dropStatement: Codec<DropStatement>;
   readonly insert: Codec<Insert<Self>>;
+  readonly release: Codec<Release>;
+  readonly rollback: Codec<Rollback>;
+  readonly savepoint: Codec<Savepoint>;
   readonly select: Codec<Select<Self>>;
   readonly update: Codec<Update<Self>>;
 }
@@ -140,6 +147,7 @@ export const sqliteSchemaStatements = <
   createViewBody: createViewBodyRule(queries.schema, lexical),
   dropStatement: dropStatementRule(lexical),
   ...dataStatementRules({ expression, from, lexical, query: queries.result }),
+  ...savepointStatementRules(lexical),
 });
 
 /** A schema statement: tagged. */
@@ -150,6 +158,11 @@ type AnyStatement = { readonly _tag: string };
  * `withoutCreate`, the statements whose first word is the key.
  */
 export interface StatementMember<A extends AnyStatement, E = never, R = never> {
+  /**
+   * Another member writes these tags: this one reads the same statements under a second key, as
+   * END does for COMMIT.
+   */
+  readonly alias?: true;
   /** Reads from the first word and writes the whole statement. */
   readonly codec: Codec<A, E, R>;
   /** Words accepted between CREATE and the key. Used for dispatch only. */
@@ -169,6 +182,7 @@ export interface StatementMember<A extends AnyStatement, E = never, R = never> {
  * member of any tagged statement type is one.
  */
 interface AnyStatementMember {
+  readonly alias?: true;
   readonly codec: {
     decode(cursor: Cursor): Effect.Effect<Read<AnyStatement>, unknown, unknown>;
     encode(value: AnyStatement): Effect.Effect<string, unknown, unknown>;
@@ -200,9 +214,13 @@ export type SqliteStatementMembers<
   readonly COMMIT: StatementMember<Commit>;
   readonly DELETE: StatementMember<Delete<Self>>;
   readonly DROP: StatementMember<DropStatement>;
+  readonly END: StatementMember<Commit>;
   readonly INDEX: StatementMember<CreateIndex<Self>>;
   readonly INSERT: StatementMember<Insert<Self>>;
   readonly PRAGMA: StatementMember<PragmaForeignKeys>;
+  readonly RELEASE: StatementMember<Release>;
+  readonly ROLLBACK: StatementMember<Rollback>;
+  readonly SAVEPOINT: StatementMember<Savepoint>;
   readonly SELECT: StatementMember<Select<Self>>;
   readonly TABLE: StatementMember<CreateTableBody, E, R>;
   readonly TRIGGER: StatementMember<CreateTrigger<Self>>;
@@ -255,6 +273,35 @@ export const sqliteStatements = ({
   BEGIN: { codec: beginStatement, modifiers: [], tags: { Begin: true }, withoutCreate: true },
 
   COMMIT: { codec: commitStatement, modifiers: [], tags: { Commit: true }, withoutCreate: true },
+
+  END: {
+    alias: true,
+    codec: commitStatement,
+    modifiers: [],
+    tags: { Commit: true },
+    withoutCreate: true,
+  },
+
+  ROLLBACK: {
+    codec: statements.rollback,
+    modifiers: [],
+    tags: { Rollback: true },
+    withoutCreate: true,
+  },
+
+  SAVEPOINT: {
+    codec: statements.savepoint,
+    modifiers: [],
+    tags: { Savepoint: true },
+    withoutCreate: true,
+  },
+
+  RELEASE: {
+    codec: statements.release,
+    modifiers: [],
+    tags: { Release: true },
+    withoutCreate: true,
+  },
 
   PRAGMA: {
     codec: pragmaForeignKeysStatement,
@@ -345,7 +392,7 @@ const statementBody = (members: StatementMembers): Codec<AnyStatement, unknown, 
     for (const modifier of member.modifiers) {
       modifiers.add(modifier);
     }
-    for (const tag of Object.keys(member.tags)) {
+    for (const tag of member.alias ? [] : Object.keys(member.tags)) {
       if (writers.has(tag)) {
         // oxlint-disable-next-line workspace/no-throw -- grammar construction from a code-authored member record; a shared tag is a bug in our grammar
         throw new TypeError(`statementBodyRule found ${tag} in two statement members`);

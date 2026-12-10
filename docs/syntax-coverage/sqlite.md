@@ -6,7 +6,7 @@ Each form of the SQLite grammar has example statements (probes) that the engine 
 
 ## Summary
 
-Coverage: **69.1%**. Of 431 forms, 295 are covered, 5 partial and 131 missing; 554 of 855 probes parse.
+Coverage: **71.0%**. Of 431 forms, 305 are covered, 2 partial and 124 missing; 572 of 855 probes parse.
 
 | Section | Coverage | Forms | Covered | Partial | Missing | Probes parsed |
 | ------- | -------- | ----- | ------- | ------- | ------- | ------------- |
@@ -35,11 +35,11 @@ Coverage: **69.1%**. Of 431 forms, 295 are covered, 5 partial and 131 missing; 5
 | [ALTER TABLE](#alter-table) | 37.5% | 8 | 3 | 0 | 5 | 8 / 19 |
 | [Indexes, views and triggers](#indexes-views-and-triggers) | 95.8% | 32 | 30 | 1 | 1 | 55 / 57 |
 | [Virtual tables](#virtual-tables) | 5.0% | 20 | 1 | 0 | 19 | 2 / 34 |
-| [Transactions](#transactions) | 15.0% | 10 | 0 | 3 | 7 | 3 / 21 |
+| [Transactions](#transactions) | 100.0% | 10 | 10 | 0 | 0 | 21 / 21 |
 | [Databases and maintenance](#databases-and-maintenance) | 0.0% | 12 | 0 | 0 | 12 | 0 / 24 |
 | [PRAGMA statement](#pragma-statement) | 0.0% | 7 | 0 | 0 | 7 | 0 / 15 |
 | [Pragmas](#pragmas) | 0.8% | 61 | 0 | 1 | 60 | 1 / 163 |
-| **All** | 69.1% | 431 | 295 | 5 | 131 | 554 / 855 |
+| **All** | 71.0% | 431 | 305 | 2 | 124 | 572 / 855 |
 
 ## Lexical structure
 
@@ -623,39 +623,16 @@ Coverage: **69.1%**. Of 431 forms, 295 are covered, 5 partial and 131 missing; 5
 
 | Form | Status | Parsed |
 | ---- | ------ | ------ |
-| [BEGIN [TRANSACTION]](https://sqlite.org/lang_transaction.html) | partial | 1 / 2 |
-| [BEGIN DEFERRED [TRANSACTION]](https://sqlite.org/lang_transaction.html) | missing | 0 / 2 |
-| [BEGIN IMMEDIATE [TRANSACTION]](https://sqlite.org/lang_transaction.html) | partial | 1 / 2 |
-| [BEGIN EXCLUSIVE [TRANSACTION]](https://sqlite.org/lang_transaction.html) | missing | 0 / 2 |
-| [COMMIT [TRANSACTION]](https://sqlite.org/lang_transaction.html) | partial | 1 / 2 |
-| [END [TRANSACTION]](https://sqlite.org/lang_transaction.html) | missing | 0 / 2 |
-| [ROLLBACK [TRANSACTION]](https://sqlite.org/lang_transaction.html) | missing | 0 / 2 |
-| [ROLLBACK [TRANSACTION] TO [SAVEPOINT]](https://sqlite.org/lang_savepoint.html) | missing | 0 / 4 |
-| [SAVEPOINT](https://sqlite.org/lang_savepoint.html) | missing | 0 / 1 |
-| [RELEASE [SAVEPOINT]](https://sqlite.org/lang_savepoint.html) | missing | 0 / 2 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- BEGIN [TRANSACTION]: `BEGIN TRANSACTION;`
-- BEGIN DEFERRED [TRANSACTION]: `BEGIN DEFERRED;`
-- BEGIN DEFERRED [TRANSACTION]: `BEGIN DEFERRED TRANSACTION;`
-- BEGIN IMMEDIATE [TRANSACTION]: `BEGIN IMMEDIATE TRANSACTION;`
-- BEGIN EXCLUSIVE [TRANSACTION]: `BEGIN EXCLUSIVE;`
-- BEGIN EXCLUSIVE [TRANSACTION]: `BEGIN EXCLUSIVE TRANSACTION;`
-- COMMIT [TRANSACTION]: `COMMIT TRANSACTION;`
-- END [TRANSACTION]: `END;`
-- END [TRANSACTION]: `END TRANSACTION;`
-- ROLLBACK [TRANSACTION]: `ROLLBACK;`
-- ROLLBACK [TRANSACTION]: `ROLLBACK TRANSACTION;`
-- ROLLBACK [TRANSACTION] TO [SAVEPOINT]: `ROLLBACK TO sp;`
-- ROLLBACK [TRANSACTION] TO [SAVEPOINT]: `ROLLBACK TO SAVEPOINT sp;`
-- ROLLBACK [TRANSACTION] TO [SAVEPOINT]: `ROLLBACK TRANSACTION TO sp;`
-- ROLLBACK [TRANSACTION] TO [SAVEPOINT]: `ROLLBACK TRANSACTION TO SAVEPOINT sp;`
-- SAVEPOINT: `SAVEPOINT sp1;`
-- RELEASE [SAVEPOINT]: `RELEASE sp;`
-- RELEASE [SAVEPOINT]: `RELEASE SAVEPOINT sp;`
-
-</details>
+| [BEGIN [TRANSACTION]](https://sqlite.org/lang_transaction.html) | covered | 2 / 2 |
+| [BEGIN DEFERRED [TRANSACTION]](https://sqlite.org/lang_transaction.html) | covered | 2 / 2 |
+| [BEGIN IMMEDIATE [TRANSACTION]](https://sqlite.org/lang_transaction.html) | covered | 2 / 2 |
+| [BEGIN EXCLUSIVE [TRANSACTION]](https://sqlite.org/lang_transaction.html) | covered | 2 / 2 |
+| [COMMIT [TRANSACTION]](https://sqlite.org/lang_transaction.html) | covered | 2 / 2 |
+| [END [TRANSACTION]](https://sqlite.org/lang_transaction.html) | covered | 2 / 2 |
+| [ROLLBACK [TRANSACTION]](https://sqlite.org/lang_transaction.html) | covered | 2 / 2 |
+| [ROLLBACK [TRANSACTION] TO [SAVEPOINT]](https://sqlite.org/lang_savepoint.html) | covered | 4 / 4 |
+| [SAVEPOINT](https://sqlite.org/lang_savepoint.html) | covered | 1 / 1 |
+| [RELEASE [SAVEPOINT]](https://sqlite.org/lang_savepoint.html) | covered | 2 / 2 |
 
 ## Databases and maintenance
 

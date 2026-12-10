@@ -206,6 +206,9 @@ export type {
   Begin,
   Commit,
   PragmaForeignKeys,
+  Release,
+  Rollback,
+  Savepoint,
   SessionStatement,
 } from "./codecs/session-statements.ts";
 export {

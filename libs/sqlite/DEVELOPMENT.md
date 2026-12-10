@@ -387,6 +387,27 @@ Without a catalog, an unqualified column belongs to the innermost query level th
       (up, and up then teardown) and on rebuild, rename, add-column, drop and drop-guard
       transitions. The SQLite list of fixtures not replayable yet is empty.
 
+### Static replay: transactions and savepoints (ADR 0053 Decision 4)
+
+Transaction state is per document, and a document starts with no open transaction.
+
+| Statement          | Effect on replay                                                                        | `UnmatchedTransaction` when |
+| ------------------ | --------------------------------------------------------------------------------------- | --------------------------- |
+| `BEGIN` (any mode) | Saves the state                                                                         | a transaction is open       |
+| `COMMIT`, `END`    | Closes the transaction and clears the savepoints                                        | none is open                |
+| `ROLLBACK`         | Restores the state at the transaction start and clears the savepoints                   | none is open                |
+| `SAVEPOINT name`   | Saves the state; opens a transaction if none is open                                    | never                       |
+| `RELEASE name`     | Drops the latest savepoint of the name and those after it; ends a transaction it opened | no savepoint matches        |
+| `ROLLBACK TO name` | Restores the latest savepoint of the name, keeps it and drops those after it            | no savepoint matches        |
+
+- Names match case-insensitively.
+- The restored state carries no trace of the undone statements: objects, failed names and pending
+  end-of-script references. Diagnostics they already reported stay.
+- `toDataFlow` turns the flow of each undone statement into a `StructureFlow` without steps, keeping
+  its costs. `onDataStatement` still reports every data statement.
+- Every `BEGIN` form opens the envelope of the transaction rules, and `END` closes it as `COMMIT` does.
+- Tests: `tests/transaction-rules.test.ts`.
+
 ### Table options hook
 
 `sqliteGrammar({ tableOptions })` replaces the options read after a CREATE TABLE
@@ -410,7 +431,7 @@ method); compare the element types instead ([record](../../docs/dialects-poc.md#
 | Queries                 | Contextual-keyword/legacy-quoting compatibility and further edge cases |
 | Schema DDL              | ALTER TABLE RENAME COLUMN and DROP COLUMN                              |
 | Data changes            | INSERT/REPLACE, UPSERT, UPDATE, DELETE and RETURNING                   |
-| Transactions            | Other BEGIN forms, END, ROLLBACK, SAVEPOINT and RELEASE                |
+| Transactions            | The undocumented name after TRANSACTION (`BEGIN TRANSACTION t`)        |
 | Database administration | ATTACH/DETACH, other pragmas, VACUUM, ANALYZE, REINDEX and EXPLAIN     |
 
 The migration renderer can emit some of these statements without exposing parsers
@@ -683,6 +704,13 @@ transaction envelope and with `envelope: "none"` inside a caller transaction.
 Changes to the published entry points (`index.ts`, `tokens.ts`, `language-service.ts`) made
 while the grammar is assembled from factories
 ([ADR 0002](../../docs/adr/0002-multi-dialect-grammar-composition.md), Decision 11).
+
+### Transaction statements (SQG-03)
+
+- `Commit` has a required `keyword`; `Begin.mode` and `transaction` cover every form.
+  `SessionStatement` has `Rollback`, `Savepoint` and `Release`.
+- `SqliteStatementMembers` and `SqliteSchemaStatements` have members for the new statements.
+- Replay refuses a `COMMIT` without a transaction and a nested `BEGIN` (`UnmatchedTransaction`).
 
 ### No `create-table` subpath
 

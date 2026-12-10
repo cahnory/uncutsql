@@ -224,10 +224,13 @@ export const shared: RuleCorpus = {
     ],
   },
   "statements.BEGIN.codec": {
-    accepted: ["BEGIN", "BEGIN IMMEDIATE"],
-    rejected: ["BEGIN;", "BEGIN EXCLUSIVE", "COMMIT"],
+    accepted: ["BEGIN", "BEGIN IMMEDIATE", "BEGIN DEFERRED TRANSACTION", "BEGIN EXCLUSIVE"],
+    rejected: ["BEGIN;", "BEGIN CONCURRENT", "COMMIT"],
   },
-  "statements.COMMIT.codec": { accepted: ["COMMIT"], rejected: ["COMMIT;", "ROLLBACK"] },
+  "statements.COMMIT.codec": {
+    accepted: ["COMMIT", "COMMIT TRANSACTION"],
+    rejected: ["COMMIT;", "ROLLBACK"],
+  },
   "statements.DELETE.codec": {
     accepted: [`DELETE FROM "main"."t" WHERE "a" > 0`, "delete from t"],
     rejected: [`DELETE FROM "t";`, "DELETE FROM", "DELETE FROM t RETURNING a"],
@@ -242,6 +245,10 @@ export const shared: RuleCorpus = {
     rejected: [`DROP TABLE "t";`, `DROP TABLE "a", "b"`, `DROP SCHEMA "s"`, "DROP TABLE"],
   },
   // Each other member reads from CREATE, without terminator, and only its own kind.
+  "statements.END.codec": {
+    accepted: ["END", "end transaction"],
+    rejected: ["END;", "ROLLBACK"],
+  },
   "statements.INDEX.codec": {
     accepted: [`CREATE UNIQUE INDEX "i" ON "t" ("a" DESC) WHERE "a" > 0`],
     rejected: [`CREATE INDEX "i" ON "t" ();`, `CREATE VIEW "v" AS SELECT 1`],
@@ -264,6 +271,18 @@ export const shared: RuleCorpus = {
   "statements.PRAGMA.codec": {
     accepted: ["PRAGMA foreign_keys=ON", "pragma FOREIGN_KEYS = off"],
     rejected: ["PRAGMA foreign_keys", "PRAGMA foreign_keys=1", "PRAGMA journal_mode=ON"],
+  },
+  "statements.RELEASE.codec": {
+    accepted: [`RELEASE "sp"`, "release savepoint sp"],
+    rejected: ["RELEASE", "RELEASE savepoint", "RELEASE sp;"],
+  },
+  "statements.ROLLBACK.codec": {
+    accepted: ["ROLLBACK", "ROLLBACK TRANSACTION", `ROLLBACK TRANSACTION TO SAVEPOINT "sp"`],
+    rejected: ["ROLLBACK;", "COMMIT"],
+  },
+  "statements.SAVEPOINT.codec": {
+    accepted: [`SAVEPOINT "sp"`, "savepoint sp"],
+    rejected: ["SAVEPOINT", "SAVEPOINT sp;"],
   },
   "statements.SELECT.codec": {
     accepted: [`SELECT * FROM "main"."v" LIMIT 0`],
