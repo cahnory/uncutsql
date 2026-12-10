@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 
-import { EncodeError, make, parseError, read } from "@uncutsql/codec";
+import { EncodeError, guarded, make, parseError, read } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
 const operatorCharacters = new Set("+-*/<>=~!@#%^&|`?");
@@ -72,11 +72,15 @@ export const exactOperator = (text: string): Codec<void> => {
     // oxlint-disable-next-line workspace/no-throw -- grammar construction from code-authored tokens; a bad token is a bug in our grammar
     throw new TypeError(`${JSON.stringify(text)} is not one operator token`);
   }
-  return make<void>({
-    decode: (cursor) =>
+  return guarded(
+    (cursor) =>
       cursor.source.slice(cursor.offset, scanOperator(cursor.source, cursor.offset)) === text
-        ? Effect.succeed(read(undefined, { ...cursor, offset: cursor.offset + text.length }))
-        : Effect.fail(parseError(cursor, JSON.stringify(text))),
-    encode: () => Effect.succeed(text),
-  });
+        ? undefined
+        : parseError(cursor, JSON.stringify(text)),
+    make<void>({
+      decode: (cursor) =>
+        Effect.succeed(read(undefined, { ...cursor, offset: cursor.offset + text.length })),
+      encode: () => Effect.succeed(text),
+    }),
+  );
 };

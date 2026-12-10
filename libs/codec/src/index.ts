@@ -20,7 +20,7 @@ export type {
 } from "./model.ts";
 export * from "./combinators.ts";
 export { document } from "./document.ts";
-export { exactToken, keywordToken, lexemeOf } from "./tokens.ts";
+export { exactToken, keywordToken, lexemeOf, scanned } from "./tokens.ts";
 export type { UnsupportedStart } from "./tokens.ts";
 export type { Parsed } from "./document.ts";
 export { memoizeByPrecedence } from "./memo.ts";

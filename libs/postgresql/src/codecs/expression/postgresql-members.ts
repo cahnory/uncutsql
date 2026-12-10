@@ -8,14 +8,17 @@ import {
   encodeError,
   expect,
   make,
+  ParseError,
   parseError,
   read,
+  refusalOf,
   transform,
 } from "@uncutsql/codec";
-import type { Codec, Cursor, EncodeError, ParseError, Read, SourceNode } from "@uncutsql/codec";
+import type { Codec, Cursor, EncodeError, Read, Refusal, SourceNode } from "@uncutsql/codec";
 import { lowercaseAscii, uppercaseAscii } from "@uncutsql/core/utils";
 
 import { scanWord } from "../../lexer/identifier.ts";
+import { triviaStep } from "../../lexer/trivia.ts";
 import {
   keyword,
   numberValue,
@@ -183,6 +186,32 @@ const firstOf = (
     }
     return undefined;
   });
+
+/**
+ * The refusal of a form that reads the first of `codecs` with `firstOf` and otherwise fails,
+ * uncommitted, expecting `expected`: what it does when every codec refuses. A committed refusal
+ * stops it, as `attempt` would.
+ */
+const firstOfRefusal = (
+  codecs: readonly { readonly refuse?: Refusal }[],
+  expected: string | readonly string[],
+): { readonly refuse?: Refusal } => {
+  const refusals = codecs.map((codec) => codec.refuse);
+  if (refusals.some((refuse) => refuse === undefined)) {
+    return {};
+  }
+  return {
+    refuse: (cursor) => {
+      for (const refuse of refusals) {
+        const refused = refuse!(cursor);
+        if (refused === undefined || refused.committed) {
+          return refused;
+        }
+      }
+      return parseError(cursor, expected);
+    },
+  };
+};
 
 /** A keyword codec whose value is `value`, written as the keyword. */
 const word = <A extends string>(value: A): Codec<A> =>
@@ -377,6 +406,8 @@ const postgresqlSubqueryMembers = (
         (sql) => `${prefix}${sql}`,
       ),
     precedence: precedence.primary,
+    // Without its lead, or `(` for a bare subquery, the form gives way to the others.
+    ...firstOfRefusal([lead ?? openParen], "expression"),
   });
   const inOperator = make<boolean>({
     decode: (cursor) =>
@@ -600,6 +631,7 @@ export const postgresqlExpressionMembers = (
       ),
     encode: (value) => numberValue.encode(value.value),
     precedence: precedence.primary,
+    ...refusalOf(numberValue),
   };
 
   const StringLiteral: ExpressionMember<StringLiteral, Expression> = {
@@ -619,6 +651,7 @@ export const postgresqlExpressionMembers = (
         ? stringValue.encode(value.value)
         : encodeError("A string literal needs a string value"),
     precedence: precedence.primary,
+    ...refusalOf(stringValue),
   };
 
   const BooleanLiteral: ExpressionMember<BooleanLiteral, Expression> = {
@@ -650,6 +683,7 @@ export const postgresqlExpressionMembers = (
         ? Effect.succeed(value.value ? "TRUE" : "FALSE")
         : encodeError("A boolean literal needs a boolean value"),
     precedence: precedence.primary,
+    ...firstOfRefusal([words.true, words.false], ["TRUE", "FALSE"]),
   };
 
   const NullLiteral: ExpressionMember<NullLiteral, Expression> = {
@@ -660,6 +694,7 @@ export const postgresqlExpressionMembers = (
       ),
     encode: () => Effect.succeed("NULL"),
     precedence: precedence.primary,
+    ...refusalOf(words.null),
   };
 
   // `type 'text'`. The type name is tried first and gives way, uncommitted, to the other forms
@@ -701,6 +736,15 @@ export const postgresqlExpressionMembers = (
         return `${yield* typeName.encode(value.type)} ${yield* stringValue.encode(value.value)}`;
       }),
     precedence: precedence.primary,
+    // Any failure of the type name gives way to the other forms, and a type name needs a word or
+    // a quoted name after trivia.
+    refuse: (cursor) => {
+      const start = triviaStep(cursor);
+      return start instanceof ParseError ||
+        (start.source[start.offset] !== '"' && scanWord(start.source, start.offset) === undefined)
+        ? parseError(cursor, "expression")
+        : undefined;
+    },
   };
 
   const functionName = (cursor: Cursor) =>
@@ -815,6 +859,7 @@ export const postgresqlExpressionMembers = (
         return `${name}(${value.distinct === undefined ? "" : "DISTINCT "}${args})`;
       }),
     precedence: precedence.primary,
+    ...firstOfRefusal([names.columnId, names.typeFunctionName], "function call"),
   };
 
   const conditionalWords = conditionalFunctions.map((name) => [keyword(name), name] as const);
@@ -852,6 +897,10 @@ export const postgresqlExpressionMembers = (
         return `${value.function}(${yield* encodeList(expression, value.arguments, 1)})`;
       }),
     precedence: precedence.primary,
+    ...firstOfRefusal(
+      conditionalWords.map(([codec]) => codec),
+      "expression",
+    ),
   };
 
   const valueFunctionWords = sqlValueFunctions.map((name) => [keyword(name), name] as const);
@@ -876,6 +925,10 @@ export const postgresqlExpressionMembers = (
         ? Effect.succeed(value.name)
         : encodeError(`Unknown SQL value function: ${String(value.name)}`),
     precedence: precedence.primary,
+    ...firstOfRefusal(
+      valueFunctionWords.map(([codec]) => codec),
+      "expression",
+    ),
   };
 
   const CastExpression: InfixMember<CastExpression, Expression> = {
@@ -930,6 +983,7 @@ export const postgresqlExpressionMembers = (
         return yield* encodeError(`Unknown cast syntax: ${String(value.syntax)}`);
       }),
     precedence: (value) => (value.syntax === "::" ? precedence.cast : precedence.primary),
+    ...refusalOf(words.cast),
   };
 
   const signOf = (text: "+" | "-"): Codec<"+" | "-"> =>
@@ -961,6 +1015,7 @@ export const postgresqlExpressionMembers = (
           : `${value.operator}${operand}`;
       }),
     precedence: precedence.unary,
+    ...refusalOf(sign),
   };
 
   const NotExpression: ExpressionMember<NotExpression, Expression> = {
@@ -979,6 +1034,7 @@ export const postgresqlExpressionMembers = (
       }),
     encode: (value) => Effect.map(atNot.encode(value.operand), (sql) => `NOT ${sql}`),
     precedence: precedence.not,
+    ...refusalOf(words.not),
   };
 
   const binaryOperator = transform(operatorOf([...Object.keys(binaryPrecedence), "!="]), {
@@ -1425,6 +1481,7 @@ export const postgresqlExpressionMembers = (
         return parts.join(" ");
       }),
     precedence: precedence.primary,
+    ...refusalOf(words.case),
   };
 
   const ArrayExpression: ExpressionMember<ArrayExpression, Expression> = {
@@ -1456,6 +1513,7 @@ export const postgresqlExpressionMembers = (
     encode: (value) =>
       Effect.map(encodeList(expression, value.elements, 0), (list) => `ARRAY[${list}]`),
     precedence: precedence.primary,
+    ...refusalOf(words.array),
   };
 
   const ColumnReference: ExpressionMember<ColumnReference, Expression> = {
@@ -1513,6 +1571,7 @@ export const postgresqlExpressionMembers = (
         return `${prefix}.${yield* names.columnLabel.encode(value.column)}`;
       }),
     precedence: precedence.primary,
+    ...refusalOf(names.columnId),
   };
 
   const ParenthesizedExpression: ExpressionForm<Expression> = {
@@ -1529,22 +1588,29 @@ export const postgresqlExpressionMembers = (
       }),
     encode: absurd,
     precedence: precedence.primary,
+    ...refusalOf(openParen),
   };
 
   // `word(` where `word` is a COL_NAME_KEYWORD with special syntax (EXTRACT, POSITION,
   // SUBSTRING, TRIM, ROW…), or ANY/ALL/SOME: rejected before the column reference reads the word.
+  /** The special-syntax word at the cursor and where it ends, or `undefined`. */
+  const specialWord = (
+    cursor: Cursor,
+  ): { readonly end: number; readonly name: string } | undefined => {
+    const end = scanWord(cursor.source, cursor.offset);
+    const name = end === undefined ? "" : lowercaseAscii(cursor.source.slice(cursor.offset, end));
+    const special = lexical.columnNameKeywords.has(name) || ["all", "any", "some"].includes(name);
+    return end === undefined || !special ? undefined : { end, name };
+  };
   const SpecialSyntax: ExpressionForm<Expression> = {
     bExpr: true,
     decode: (cursor) =>
       Effect.gen(function* () {
-        const end = scanWord(cursor.source, cursor.offset);
-        const name =
-          end === undefined ? "" : lowercaseAscii(cursor.source.slice(cursor.offset, end));
-        const special =
-          lexical.columnNameKeywords.has(name) || ["all", "any", "some"].includes(name);
-        if (end === undefined || !special) {
+        const word = specialWord(cursor);
+        if (word === undefined) {
           return yield* Effect.fail(parseError(cursor, "expression"));
         }
+        const { end, name } = word;
         const open = yield* attempt(openParen, { ...cursor, offset: end });
         if (open === undefined) {
           return yield* Effect.fail(parseError(cursor, "expression"));
@@ -1559,6 +1625,8 @@ export const postgresqlExpressionMembers = (
       }),
     encode: absurd,
     precedence: precedence.primary,
+    refuse: (cursor) =>
+      specialWord(cursor) === undefined ? parseError(cursor, "expression") : undefined,
   };
 
   const rejection = (operatorCodec: Codec<void>, expected: string): ExpressionForm<Expression> => ({

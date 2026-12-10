@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 
-import { EncodeError, make, parseError, read } from "@uncutsql/codec";
-import type { Codec } from "@uncutsql/codec";
+import { EncodeError, make, parseError, read, scanned } from "@uncutsql/codec";
+import type { Codec, Cursor } from "@uncutsql/codec";
 import { lowercaseAscii } from "@uncutsql/core/utils";
 
 import { identifierPart, identifierStart } from "./characters.ts";
@@ -20,18 +20,18 @@ export const scanWord = (source: string, offset: number): number | undefined => 
 };
 
 /** `"…"` with `""` as the escape, kept verbatim. An empty quoted identifier is a committed error. */
-export const quotedIdentifier: Codec<string> = make({
-  decode: (cursor) => {
+export const quotedIdentifier: Codec<string> = scanned(
+  (cursor) => {
     const { source } = cursor;
     if (source[cursor.offset] !== '"') {
-      return Effect.fail(parseError(cursor, "quoted identifier"));
+      return parseError(cursor, "quoted identifier");
     }
     let offset = cursor.offset + 1;
     let value = "";
     while (offset < source.length) {
       const char = source[offset]!;
       if (char === "\0") {
-        return Effect.fail(parseError({ ...cursor, offset }, "text without NUL", true));
+        return parseError({ ...cursor, offset }, "text without NUL", true);
       }
       if (char === '"') {
         if (source[offset + 1] === '"') {
@@ -40,39 +40,39 @@ export const quotedIdentifier: Codec<string> = make({
           continue;
         }
         return value === ""
-          ? Effect.fail(parseError(cursor, "non-empty quoted identifier", true))
-          : Effect.succeed(read(value, { ...cursor, offset: offset + 1 }));
+          ? parseError(cursor, "non-empty quoted identifier", true)
+          : read(value, { ...cursor, offset: offset + 1 });
       }
       value += char;
       offset++;
     }
-    return Effect.fail(parseError({ ...cursor, offset }, 'closing "', true));
+    return parseError({ ...cursor, offset }, 'closing "', true);
   },
-  encode: (value) => Effect.succeed(`"${value.replaceAll('"', '""')}"`),
-});
+  (value) => Effect.succeed(`"${value.replaceAll('"', '""')}"`),
+);
 
 /**
  * An unquoted identifier folded to lower case. It fails, uncommitted, when the folded word is in
  * `excluded`: a keyword that this grammar position cannot take bare.
  */
 const bareIdentifier = (excluded: ReadonlySet<string>): Codec<string> =>
-  make({
-    decode: (cursor) => {
+  scanned(
+    (cursor) => {
       const end = scanWord(cursor.source, cursor.offset);
       // E'…' is an escape string, not the identifier `e` before a string.
       if (end === undefined || opensEscapeString(cursor.source, cursor.offset)) {
-        return Effect.fail(parseError(cursor, "identifier"));
+        return parseError(cursor, "identifier");
       }
       const name = lowercaseAscii(cursor.source.slice(cursor.offset, end));
       return excluded.has(name)
-        ? Effect.fail(parseError(cursor, `identifier (quote the keyword "${name}")`))
-        : Effect.succeed(read(name, { ...cursor, offset: end }));
+        ? parseError(cursor, `identifier (quote the keyword "${name}")`)
+        : read(name, { ...cursor, offset: end });
     },
-    encode: (value) =>
+    (value) =>
       /^[a-z_][a-z0-9_$]*$/.test(value) && !excluded.has(value)
         ? Effect.succeed(value)
         : Effect.fail(new EncodeError({ message: `"${value}" cannot be written bare` })),
-  });
+  );
 
 /** Whether `name` reads back as itself when written bare. `quoted` holds every non-unreserved keyword. */
 const writesBare = (name: string, quoted: ReadonlySet<string>): boolean =>
@@ -88,9 +88,11 @@ export const nameToken = (
   quoted: ReadonlySet<string>,
 ): Codec<string> => {
   const bare = bareIdentifier(excluded);
+  // The first character picks the form, so it also picks the refusal.
+  const form = (cursor: Cursor): Codec<string> =>
+    cursor.source[cursor.offset] === '"' ? quotedIdentifier : bare;
   return make<string>({
-    decode: (cursor) =>
-      cursor.source[cursor.offset] === '"' ? quotedIdentifier.decode(cursor) : bare.decode(cursor),
+    decode: (cursor) => form(cursor).decode(cursor),
     encode: (value) => {
       if (typeof value !== "string" || value === "" || value.includes("\0")) {
         return Effect.fail(
@@ -99,5 +101,6 @@ export const nameToken = (
       }
       return writesBare(value, quoted) ? Effect.succeed(value) : quotedIdentifier.encode(value);
     },
+    refuse: (cursor) => form(cursor).refuse?.(cursor),
   });
 };
