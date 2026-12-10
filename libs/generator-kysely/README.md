@@ -2,7 +2,9 @@
 
 Generate [Kysely](https://kysely.dev) database types from your UncutSQL schema: one interface per
 table and the `DB` interface to pass to `Kysely<DB>`. Primary and foreign keys get branded
-types, so passing a post ID where an account ID is expected is a type error.
+types, so passing a post ID where an account ID is expected is a type error. The output is types
+only: it checks no [write limits](../../docs/codegen.md#write-limits) at runtime. Pair it with
+[@uncutsql/generator-zod](../generator-zod/README.md) to validate untrusted input.
 
 ## Setup
 
