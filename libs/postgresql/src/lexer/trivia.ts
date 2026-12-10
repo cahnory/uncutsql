@@ -1,7 +1,5 @@
-import { Effect } from "effect";
-
-import { make, parseError, read } from "@uncutsql/codec";
-import type { Codec } from "@uncutsql/codec";
+import { fromTriviaStep, parseError } from "@uncutsql/codec";
+import type { Codec, TriviaStep } from "@uncutsql/codec";
 
 import { isLineEnd, isWhitespace } from "./characters.ts";
 
@@ -54,13 +52,12 @@ export const skipPostgresTrivia = (source: string, offset: number): number => {
   return position;
 };
 
-export const trivia: Codec<void> = make<void>({
-  decode: ({ offset, source }) => {
-    const next = skipPostgresTrivia(source, offset);
-    if (source.startsWith("/*", next)) {
-      return Effect.fail(parseError({ offset: next, source }, '"*/"', true));
-    }
-    return Effect.succeed(read(undefined, { offset: next, source }));
-  },
-  encode: () => Effect.succeed(""),
-});
+/** Skips trivia, then fails committed at an unterminated block comment, at its opening. */
+export const triviaStep: TriviaStep = ({ offset, source }) => {
+  const next = skipPostgresTrivia(source, offset);
+  return source.startsWith("/*", next)
+    ? parseError({ offset: next, source }, '"*/"', true)
+    : { offset: next, source };
+};
+
+export const trivia: Codec<void> = fromTriviaStep(triviaStep);

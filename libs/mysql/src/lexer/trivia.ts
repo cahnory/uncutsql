@@ -1,7 +1,5 @@
-import { Effect } from "effect";
-
-import { make, parseError, read } from "@uncutsql/codec";
-import type { Codec } from "@uncutsql/codec";
+import { fromTriviaStep, parseError } from "@uncutsql/codec";
+import type { Codec, TriviaStep } from "@uncutsql/codec";
 
 import { isControlCharacter, isLineEnd, isWhitespace } from "./characters.ts";
 
@@ -115,26 +113,25 @@ export const triviaSkipper = (
  * Builds the trivia codec of a trivia record: it skips trivia, then fails committed at a rejected
  * opening (with its message) or an unterminated block comment. It writes nothing.
  */
-export const triviaCodec = (trivia: MysqlTrivia): Codec<void> => {
+export const triviaStepOf = (trivia: MysqlTrivia): TriviaStep => {
   const { rejected } = copyTrivia(trivia);
   const skip = triviaSkipper(trivia);
-  return Object.freeze(
-    make<void>({
-      decode: ({ offset, source }) => {
-        const next = skip(source, offset);
-        const rejection = rejectionAt(rejected, source, next);
-        if (rejection !== undefined) {
-          return Effect.fail(parseError({ offset: next, source }, rejection.message, true));
-        }
-        if (source.startsWith("/*", next)) {
-          return Effect.fail(parseError({ offset: next, source }, '"*/"', true));
-        }
-        return Effect.succeed(read(undefined, { offset: next, source }));
-      },
-      encode: () => Effect.succeed(""),
-    }),
-  );
+  return ({ offset, source }) => {
+    const next = skip(source, offset);
+    const rejection = rejectionAt(rejected, source, next);
+    if (rejection !== undefined) {
+      return parseError({ offset: next, source }, rejection.message, true);
+    }
+    if (source.startsWith("/*", next)) {
+      return parseError({ offset: next, source }, '"*/"', true);
+    }
+    return { offset: next, source };
+  };
 };
+
+/** The trivia codec of a trivia record. */
+export const triviaCodec = (trivia: MysqlTrivia): Codec<void> =>
+  fromTriviaStep(triviaStepOf(trivia));
 
 /** The skipper of MySQL's comment rules. */
 export const skipMysqlTrivia: (source: string, offset: number) => number =

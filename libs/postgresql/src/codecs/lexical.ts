@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 
-import { located, make, parseError, read } from "@uncutsql/codec";
+import { located, make, ParseError, parseError, read } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 import { lowercaseAscii, uppercaseAscii } from "@uncutsql/core/utils";
 
@@ -12,7 +12,7 @@ import { numericConstant } from "../lexer/numbers.ts";
 import { exactOperator, isOperatorCharacter, operatorToken } from "../lexer/operators.ts";
 import { functionBodyConstant, stringConstant, unsupportedTokenStart } from "../lexer/strings.ts";
 import type { FunctionBody } from "../lexer/strings.ts";
-import { trivia } from "../lexer/trivia.ts";
+import { trivia, triviaStep } from "../lexer/trivia.ts";
 
 /**
  * Skips leading trivia, then rejects out-of-scope token starts (`$`, `U&`, `B'`, `X'`) with a
@@ -20,13 +20,16 @@ import { trivia } from "../lexer/trivia.ts";
  */
 export const lexeme = <A, E>(codec: Codec<A, E>): Codec<A, E> =>
   make({
-    decode: (cursor) =>
-      Effect.flatMap(trivia.decode(cursor), ({ next }) => {
-        const unsupported = unsupportedTokenStart(next.source, next.offset);
-        return unsupported === undefined
-          ? codec.decode(next)
-          : Effect.fail(parseError(next, unsupported, true));
-      }),
+    decode: (cursor) => {
+      const next = triviaStep(cursor);
+      if (next instanceof ParseError) {
+        return Effect.fail(next);
+      }
+      const unsupported = unsupportedTokenStart(next.source, next.offset);
+      return unsupported === undefined
+        ? codec.decode(next)
+        : Effect.fail(parseError(next, unsupported, true));
+    },
     encode: codec.encode,
   });
 

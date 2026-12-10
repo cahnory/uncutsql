@@ -2,8 +2,10 @@ import { Effect } from "effect";
 
 import {
   EncodeError,
+  fromTriviaStep,
   located,
   make,
+  ParseError,
   parseError,
   prefixed,
   read,
@@ -11,7 +13,7 @@ import {
   transform,
   tuple,
 } from "@uncutsql/codec";
-import type { Codec, Cursor, ParseError } from "@uncutsql/codec";
+import type { Codec, Cursor } from "@uncutsql/codec";
 
 import { identifierCharacter } from "../lexer/characters.ts";
 import { nameToken, quotedIdentifier } from "../lexer/identifier.ts";
@@ -20,7 +22,7 @@ import type { MysqlLexicon } from "../lexer/lexicon.ts";
 import { numericLiteral } from "../lexer/numbers.ts";
 import { exactOperator } from "../lexer/operators.ts";
 import { stringLiteral, unsupportedTokenStart } from "../lexer/strings.ts";
-import { mysqlTrivia, triviaCodec } from "../lexer/trivia.ts";
+import { mysqlTrivia, triviaStepOf } from "../lexer/trivia.ts";
 import type { MysqlTrivia } from "../lexer/trivia.ts";
 
 /**
@@ -65,17 +67,21 @@ const punctuationTokens: readonly string[] = ["(", ")", ",", ".", ";"];
 
 /** Builds the token codecs of a trivia record, once. The record is copied first. */
 export const mysqlTokens = (triviaRules: MysqlTrivia): MysqlTokens => {
-  const trivia = triviaCodec(triviaRules);
+  const triviaStep = triviaStepOf(triviaRules);
+  const trivia = fromTriviaStep(triviaStep);
 
   const lexeme = <A, E>(codec: Codec<A, E>): Codec<A, E> =>
     make({
-      decode: (cursor) =>
-        Effect.flatMap(trivia.decode(cursor), ({ next }) => {
-          const unsupported = unsupportedTokenStart(next.source, next.offset);
-          return unsupported === undefined
-            ? codec.decode(next)
-            : Effect.fail(parseError(next, unsupported, true));
-        }),
+      decode: (cursor) => {
+        const next = triviaStep(cursor);
+        if (next instanceof ParseError) {
+          return Effect.fail(next);
+        }
+        const unsupported = unsupportedTokenStart(next.source, next.offset);
+        return unsupported === undefined
+          ? codec.decode(next)
+          : Effect.fail(parseError(next, unsupported, true));
+      },
       encode: codec.encode,
     });
 

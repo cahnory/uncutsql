@@ -5,7 +5,8 @@ export { document } from "./document.ts";
 export type { Parsed } from "./document.ts";
 export { memoizeByPrecedence } from "./memo.ts";
 export { observe } from "./observe.ts";
-export { absurd, attempt, built, encodeError, expect } from "./steps.ts";
+export { absurd, attempt, built, encodeError, expect, fromTriviaStep } from "./steps.ts";
+export type { TriviaStep } from "./steps.ts";
 export {
   infix,
   precedenceClimbing,
