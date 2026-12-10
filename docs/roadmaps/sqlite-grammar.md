@@ -158,11 +158,8 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] The editor formats them and lists them in the outline.
 
 **Acceptance:** the coverage report shows `Virtual tables` covered.
-
 **Depends on:** SQG-02
-
 **Design:** this roadmap's scope decision, ADR 0053 Decision 3.
-
 **Status:** done 2026-12-10 ([record](../../libs/sqlite/DEVELOPMENT.md#virtual-tables-adr-0053-decision-3)).
 
 ### SQG-09 — Rejection probes, 100%, documentation and release
