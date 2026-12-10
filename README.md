@@ -41,8 +41,10 @@ stops whenever a change could destroy data you have not agreed to lose.
   schema drifted from the recorded one.
 - **Offline and CI-friendly.** `generate` compares your schema with a lock file, never with a
   live database. Nothing to connect to until you apply.
-- **Typed code from the same schema.** Generate [Kysely](https://kysely.dev) database types and
-  [Effect SQL](https://effect.website) models, with branded primary and foreign keys.
+- **Typed code from the same schema.** Generate [Kysely](https://kysely.dev) database types,
+  [Effect SQL](https://effect.website) models and [Zod](https://zod.dev) schemas, with branded
+  primary and foreign keys. Effect and Zod writes check the column limits (integer range, text
+  length, decimal digits) before the value reaches the database.
 - **Editor support.** The [VS Code extension](apps/vscode/README.md) reports errors as you
   type, completes table and column names, renames across files and jumps from a `REFERENCES`
   clause to its target.
@@ -119,7 +121,7 @@ column, never ignored.
 | Data migrations (drafts, `finalize`)       | ✓              | ✓             |
 | Extract the schema of an existing database | ✓              | ✓             |
 | Adopt an existing database, compact        | ✓              | ✓             |
-| Kysely and Effect SQL code generation      | ✓              | ✓             |
+| Kysely, Effect SQL and Zod code generation | ✓              | ✓             |
 | VS Code language support                   | ✓              | ✓             |
 
 Each README lists exactly what it accepts today: [SQLite](libs/sqlite/README.md),
@@ -141,7 +143,7 @@ Each README lists exactly what it accepts today: [SQLite](libs/sqlite/README.md)
 | Data migrations (drafts, `finalize`)     | not yet       | not yet          | not yet    | not yet       | not yet    |
 | Extract, adopt an existing database      | not yet       | not yet          | not yet    | ✓             | ✓          |
 | Compact                                  | not yet       | not yet          | not yet    | not yet       | ✓          |
-| Kysely and Effect SQL code generation    | ✓             | not yet          | ✓          | ✓             | ✓          |
+| Kysely, Effect SQL and Zod generation    | ✓             | not yet          | ✓          | ✓             | ✓          |
 | VS Code language support                 | not yet       | not yet          | not yet    | ✓             | not yet    |
 
 ¹ With `RANDOM ROWID` and vector columns.
@@ -207,7 +209,7 @@ directories, renames and removals, rollbacks and CI usage.
 flowchart LR
   Schema["schema.uncut.sql<br/>(desired state)"] -->|uncutsql generate| Migrations["migrations/000001.up.sql, 000001.down.sql …<br/>+ uncutsql.lock.json"]
   Migrations -->|uncutsql apply| Database[("Database<br/>+ __uncutsql_migrations")]
-  Schema -->|uncutsql codegen| Code["Kysely types<br/>Effect SQL models"]
+  Schema -->|uncutsql codegen| Code["Kysely types<br/>Effect SQL models<br/>Zod schemas"]
 ```
 
 - The **schema files** describe the state you want. They can be a single file or a directory
@@ -290,8 +292,8 @@ export const addUser = (db: Kysely<DB>, email: string) =>
   db.insertInto("users").values({ email }).returning("id").executeTakeFirstOrThrow();
 ```
 
-The [code generation guide](docs/codegen.md) covers Kysely, Effect SQL, PostgreSQL driver
-settings and CI checks.
+The [code generation guide](docs/codegen.md) covers Kysely, Effect SQL, Zod,
+[write limits](docs/codegen.md#write-limits), PostgreSQL driver settings and CI checks.
 
 ## Packages
 

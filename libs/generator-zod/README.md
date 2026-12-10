@@ -2,7 +2,9 @@
 
 Generate [Zod](https://zod.dev) 4 schemas from your UncutSQL schema. Each table becomes three
 object schemas: `select` for rows you read, and `insert` and `update` for writes. Parsing an
-untrusted value with them checks its shape and write rules before it reaches your query.
+untrusted value with them checks its shape and write rules before it reaches your query,
+including the [limits](#limits-and-non-finite-numbers) of each column type: integer range, text
+length, decimal precision and scale.
 
 ## Setup
 

@@ -2,7 +2,9 @@
 
 Generate [Effect SQL](https://effect.website/docs/v4/api/effect/sql/SqlModel) model classes from
 your UncutSQL schema. Each table becomes a `Model.Class` with separate schemas for reading,
-inserting and updating rows, ready for `SqlModel.makeRepository`.
+inserting and updating rows, ready for `SqlModel.makeRepository`. The insert and update schemas
+check the [limits](#limits-and-non-finite-numbers) of each column type: integer range, text
+length, decimal precision and scale.
 
 ## Setup
 
