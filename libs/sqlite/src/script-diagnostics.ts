@@ -42,7 +42,8 @@ const declaredNames = (statements: readonly Statement[]) => {
       case "CreateTable":
       case "CreateTableAs":
       case "CreateTrigger":
-      case "CreateView": {
+      case "CreateView":
+      case "CreateVirtualTable": {
         const temporary = "temporary" in statement && statement.temporary;
         (statement._tag === "CreateTrigger" ? triggers : relations).push({
           name: foldIdentifier(statement.name),

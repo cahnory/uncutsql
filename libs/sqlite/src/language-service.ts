@@ -56,6 +56,7 @@ const kinds: Record<
   CreateTableAs: "table",
   CreateTrigger: "trigger",
   CreateView: "view",
+  CreateVirtualTable: "table",
 };
 
 /** What ANALYZE and REINDEX read as other than a table or index. */
@@ -348,7 +349,8 @@ const walk = (source: string, parsed = parse(source), probe?: number) => {
       (statement) =>
         ((statement._tag === "CreateTable" ||
           statement._tag === "CreateTableAs" ||
-          statement._tag === "CreateView") &&
+          statement._tag === "CreateView" ||
+          statement._tag === "CreateVirtualTable") &&
           uppercaseAscii(statement.name) === uppercaseAscii(name)) ||
         (statement._tag === "AlterTableRename" &&
           uppercaseAscii(statement.newName) === uppercaseAscii(name)),
@@ -602,17 +604,18 @@ const walk = (source: string, parsed = parse(source), probe?: number) => {
         }
       }
     }
-    if (statement._tag !== "CreateTable" && statement._tag !== "CreateTableAs") {
+    if (
+      statement._tag !== "CreateTable" &&
+      statement._tag !== "CreateTableAs" &&
+      statement._tag !== "CreateVirtualTable"
+    ) {
       continue;
     }
-    const namespace = statement.schema ?? (statement.temporary ? "temp" : "main");
+    const temporary = statement._tag !== "CreateVirtualTable" && statement.temporary;
+    const namespace = statement.schema ?? (temporary ? "temp" : "main");
     const existing = tables.at(namespace, symbol.name);
-    const table = tables.create(
-      namespace,
-      symbol.name,
-      !statement.temporary && isRenamable(namespace),
-    );
-    if (statement._tag === "CreateTableAs" || failed.has(index)) {
+    const table = tables.create(namespace, symbol.name, !temporary && isRenamable(namespace));
+    if (statement._tag !== "CreateTable" || failed.has(index)) {
       unconverted.add(index);
       if (existing === undefined) {
         unconvertedTables.add(table);
@@ -621,6 +624,10 @@ const walk = (source: string, parsed = parse(source), probe?: number) => {
       unconvertedTables.delete(table);
     }
     declareTable(table, index, symbol.selection);
+    // The module arguments are unread: a virtual table declares its name only.
+    if (statement._tag === "CreateVirtualTable") {
+      continue;
+    }
     if (statement._tag === "CreateTableAs") {
       report("query", afterHeader(node, header));
     } else {

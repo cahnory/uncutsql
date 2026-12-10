@@ -129,7 +129,8 @@ schema it targets.
 
 Other statements are not supported yet: they are rejected with the file, line and column. `CREATE TABLE … AS SELECT` is parsed and
 formatted, but refused with a "not supported yet" error at the statement: declare the table with
-explicit columns.
+explicit columns. `CREATE VIRTUAL TABLE` (FTS5, R-Tree and other modules) is likewise parsed,
+formatted and listed in the editor outline, but refused as not supported yet.
 
 **Writing tips**
 

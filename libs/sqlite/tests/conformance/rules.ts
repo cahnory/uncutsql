@@ -375,6 +375,13 @@ export const shared: RuleCorpus = {
     accepted: [`CREATE VIEW "v" AS SELECT "a" FROM "t"`],
     rejected: [`CREATE VIEW "v" AS`, createTableSource],
   },
+  "statements.VIRTUAL.codec": {
+    accepted: [
+      `CREATE VIRTUAL TABLE "t" USING fts5(body, tokenize = 'porter')`,
+      "create virtual table if not exists main.t using dbstat",
+    ],
+    rejected: [`CREATE VIRTUAL TABLE "t"`, `CREATE VIRTUAL TABLE "t" USING m(`, createTableSource],
+  },
   "statements.WITH.codec": {
     accepted: [
       "WITH c AS (SELECT 1) SELECT * FROM c",

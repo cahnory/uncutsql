@@ -26,6 +26,8 @@ import type { CreateTrigger } from "./codecs/create-trigger/create-trigger-rule.
 import { triggerActionRule } from "./codecs/create-trigger/trigger-action-rule.ts";
 import { createViewBodyRule } from "./codecs/create-view/create-view-rule.ts";
 import type { CreateView } from "./codecs/create-view/create-view-rule.ts";
+import { createVirtualTableRule } from "./codecs/create-virtual-table.ts";
+import type { CreateVirtualTable } from "./codecs/create-virtual-table.ts";
 import { dataStatementRules } from "./codecs/data-statements.ts";
 import type { DataStatement, Delete, Insert, Select, Update } from "./codecs/data-statements.ts";
 import { databaseStatementRules, explainStatementRule } from "./codecs/database-statements.ts";
@@ -85,6 +87,7 @@ export type Statement<
   | CreateIndex<Self>
   | CreateView<Self>
   | CreateTrigger<Self>
+  | CreateVirtualTable
   | DataStatement<Self>
   | DatabaseStatement<Self>
   | DropStatement
@@ -93,7 +96,7 @@ export type Statement<
 
 /**
  * The SQLite statements other than CREATE TABLE with explicit columns: CREATE
- * TABLE AS, INDEX, VIEW and TRIGGER, over the expression type `Self`, ALTER
+ * TABLE AS, INDEX, VIEW, TRIGGER and VIRTUAL TABLE, over the expression type `Self`, ALTER
  * TABLE over the column definition `Column`, the DROP statements, the data
  * statements, the statements that name a savepoint, maintenance, ATTACH and
  * DETACH.
@@ -111,6 +114,7 @@ export interface SqliteSchemaStatements<
   readonly createTableAs: Codec<CreateTableAsDefinition<Self>>;
   readonly createTriggerBody: Codec<CreateTrigger<Self>>;
   readonly createViewBody: Codec<CreateView<Self>>;
+  readonly createVirtualTable: Codec<CreateVirtualTable>;
   readonly delete: Codec<Delete<Self>>;
   readonly detach: Codec<Detach>;
   readonly dropStatement: Codec<DropStatement>;
@@ -174,6 +178,7 @@ export const sqliteSchemaStatements = <
     lexical,
   ),
   createViewBody: createViewBodyRule(queries.schema, lexical),
+  createVirtualTable: createVirtualTableRule(lexical),
   dropStatement: dropStatementRule(lexical),
   ...dataStatementRules({ cte: queries.cte, expression, from, lexical, query: queries.result }),
   pragma: pragmaStatementRule(lexical),
@@ -265,6 +270,7 @@ export type SqliteStatementMembers<
   readonly VACUUM: StatementMember<Vacuum<Self>>;
   readonly VALUES: StatementMember<Select<Self>>;
   readonly VIEW: StatementMember<CreateView<Self>>;
+  readonly VIRTUAL: StatementMember<CreateVirtualTable>;
   readonly WITH: StatementMember<DataStatement<Self>>;
 };
 
@@ -325,6 +331,12 @@ const explainedStatements = ({
     codec: statements.createTriggerBody,
     modifiers: temporary,
     tags: { CreateTrigger: true },
+  },
+
+  VIRTUAL: {
+    codec: statements.createVirtualTable,
+    modifiers: [],
+    tags: { CreateVirtualTable: true },
   },
 
   BEGIN: { codec: beginStatement, modifiers: [], tags: { Begin: true }, withoutCreate: true },

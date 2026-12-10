@@ -84,8 +84,11 @@ test("schema errors and source maps retain original file positions", () => {
 
 test("statement dispatch keeps its error messages and positions", () => {
   for (const [source, message] of [
-    ["CREATE FOO x", 'Expected TABLE or INDEX or VIEW or TRIGGER at 1:8, found "FOO x"'],
-    ["CREATE UNIQUE FOO", 'Expected TABLE or INDEX or VIEW or TRIGGER at 1:15, found "FOO"'],
+    ["CREATE FOO x", 'Expected TABLE or INDEX or VIEW or TRIGGER or VIRTUAL at 1:8, found "FOO x"'],
+    [
+      "CREATE UNIQUE FOO",
+      'Expected TABLE or INDEX or VIEW or TRIGGER or VIRTUAL at 1:15, found "FOO"',
+    ],
     ["CREATE UNIQUE TABLE t (a)", 'Expected TABLE at 1:8, found "UNIQUE TABLE t ("'],
     ["CREATE TEMP INDEX i ON t (a)", 'Expected INDEX at 1:8, found "TEMP INDEX i ON "'],
     ["CREATE VIEW v AS", "Expected SELECT or VALUES at 1:17, found end of input"],
@@ -107,6 +110,7 @@ test("statement kinds dispatch by tag and validate their record at assembly", ()
     "INDEX",
     "VIEW",
     "TRIGGER",
+    "VIRTUAL",
     "BEGIN",
     "COMMIT",
     "END",

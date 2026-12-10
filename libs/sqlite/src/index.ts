@@ -21,6 +21,11 @@ export { stringLiteral } from "./codecs/string-literal.ts";
 export { literalValue } from "./codecs/literal-value.ts";
 export type { LiteralValue } from "./codecs/literal-value.ts";
 export type { CreateTableAs } from "./codecs/create-table-as/create-table-as-rule.ts";
+export type {
+  CreateVirtualTable,
+  ModuleArgument,
+  ModuleToken,
+} from "./codecs/create-virtual-table.ts";
 export { columnType, identifier, stringValue } from "./tokens.ts";
 export type { ColumnType } from "./tokens.ts";
 export { numericLiteral } from "./codecs/numeric-literal.ts";

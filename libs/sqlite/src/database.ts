@@ -1755,6 +1755,22 @@ const structureBuilder = (
       case "CreateTrigger": {
         return createTrigger(statement, at);
       }
+      case "CreateVirtualTable": {
+        const catalog = statement.schema ?? "main";
+        return Effect.sync(() =>
+          refuse(
+            [{ kind: "relation", ...tableIdentity({ ...statement, temporary: false }) }],
+            [
+              {
+                code: NotModelledYet,
+                message: `CREATE VIRTUAL TABLE ${catalog}.${statement.name} USING ${statement.module}: virtual tables are not supported yet`,
+                side,
+                table: { catalog, name: statement.name },
+              },
+            ],
+          ),
+        );
+      }
       case "DropIndex":
       case "DropTable":
       case "DropTrigger":

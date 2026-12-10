@@ -34,7 +34,7 @@ Decided with the user (2026-12-10):
 | SQG-05 | SQLite        | SQG-02     | Maintenance, `ATTACH`, `DETACH`, `EXPLAIN`        | Low–medium      | ✅ Done    |
 | SQG-06 | SQLite        | SQG-02     | Queries and data statements                       | Medium–high     | ✅ Done    |
 | SQG-07 | SQLite        | SQG-02     | `ALTER TABLE` actions                             | Medium          | ✅ Done    |
-| SQG-08 | SQLite        | SQG-02     | Virtual tables parsed                             | Low–medium      | ⏳ Pending |
+| SQG-08 | SQLite        | SQG-02     | Virtual tables parsed                             | Low–medium      | ✅ Done    |
 | SQG-09 | Harness / all | SQG-03..08 | Rejection probes, 100%, documentation and release | Medium          | ⏳ Pending |
 
 ```mermaid
@@ -49,7 +49,7 @@ flowchart TD
     S3 & S4 & S5 & S6 & S7 & S8 --> S9[SQG-09 Rejection probes, 100%, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class S1,S2,S3,S4,S5,S6,S7 done
+    class S1,S2,S3,S4,S5,S6,S7,S8 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -153,15 +153,17 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### SQG-08 — Virtual tables parsed
 
-- [ ] Parse `CREATE VIRTUAL TABLE [IF NOT EXISTS] [schema.]name USING module [(arguments)]`, module arguments as SQLite's token sequences (balanced parentheses, strings, `key = value`, prefix operators), encoded back canonically.
-- [ ] Replay refuses them with `NotModelledYet`; `DROP TABLE` of a virtual table name is then undeclared, as today.
-- [ ] The editor formats them and lists them in the outline.
+- [x] Parse `CREATE VIRTUAL TABLE [IF NOT EXISTS] [schema.]name USING module [(arguments)]`, module arguments as SQLite's token sequences (balanced parentheses, strings, `key = value`, prefix operators), encoded back canonically.
+- [x] Replay refuses them with `NotModelledYet`; `DROP TABLE` of a virtual table name is then undeclared, as today.
+- [x] The editor formats them and lists them in the outline.
 
 **Acceptance:** the coverage report shows `Virtual tables` covered.
 
 **Depends on:** SQG-02
 
 **Design:** this roadmap's scope decision, ADR 0053 Decision 3.
+
+**Status:** done 2026-12-10 ([record](../../libs/sqlite/DEVELOPMENT.md#virtual-tables-adr-0053-decision-3)).
 
 ### SQG-09 — Rejection probes, 100%, documentation and release
 

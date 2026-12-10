@@ -122,6 +122,7 @@ const ruleWrappers: Readonly<Record<string, Wrap>> = {
   "statements.VACUUM.codec": statement,
   "statements.VALUES.codec": statement,
   "statements.VIEW.codec": statement,
+  "statements.VIRTUAL.codec": statement,
   "statements.WITH.codec": statement,
   tableConstraint,
   "tableConstraints.Check": tableConstraint,
