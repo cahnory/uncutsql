@@ -29,7 +29,7 @@ import type {
 } from "@uncutsql/core";
 
 import { refusedAddColumn } from "./add-column.ts";
-import { alterConstraints, constraintAction } from "./alter-constraint.ts";
+import { alterConstraints, constraintAction, withoutColumn } from "./alter-constraint.ts";
 import type { AlterConstraint } from "./alter-constraint.ts";
 import type { AlterTableRenameColumn, AlterTableStatement } from "./codecs/alter-table.ts";
 import type { AlterTableAddColumn, AlterTableRename } from "./codecs/alter-table.ts";
@@ -1243,10 +1243,10 @@ const structureBuilder = (
     if (refusal) {
       return fail(refusal.code, refusal.reason);
     }
-    const next: CreateTable = {
-      ...entry.statement,
-      columns: entry.statement.columns.filter((item) => foldIdentifier(item.name) !== column),
-    };
+    const next = withoutColumn(
+      entry.statement,
+      entry.statement.columns.findIndex((item) => foldIdentifier(item.name) === column),
+    );
     const nextEntry: TableEntry = {
       ...entry,
       added: new Map([...entry.added].filter(([item]) => item !== column)),

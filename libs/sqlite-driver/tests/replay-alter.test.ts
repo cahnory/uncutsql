@@ -410,8 +410,13 @@ test("the constraint actions leave the structure that SQLite stores", () => {
     ["a NOT NULL ON CONFLICT IGNORE UNIQUE NOT NULL", ["ALTER a SET NOT NULL ON CONFLICT FAIL"]],
     ["a CONSTRAINT x CHECK (a), b", ["ALTER COLUMN a SET NOT NULL"]],
     ["a, b AS (a)", ["ALTER b SET NOT NULL", "ALTER b DROP NOT NULL", "ALTER a DROP NOT NULL"]],
+    ["a, b CONSTRAINT x NOT NULL, CHECK (a)", ["DROP b"]],
+    ["a CONSTRAINT y NOT NULL, b, CHECK (a)", ["DROP b"]],
+    ["a, b CONSTRAINT x NOT NULL, CHECK (a)", ["DROP b", "ADD CONSTRAINT x CHECK (a)"]],
   ] as const) {
-    const script = `CREATE TABLE t (${declaration}); ${broken}
+    // Unlike the constraint actions, DROP COLUMN is refused while a view does not resolve.
+    const view = (actions as readonly string[]).includes("DROP b") ? "" : broken;
+    const script = `CREATE TABLE t (${declaration}); ${view}
       ${actions.map((action) => `ALTER TABLE t ${action};`).join(" ")}`;
     assert.deepEqual(
       structure(script),

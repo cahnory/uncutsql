@@ -106,7 +106,26 @@ const unlabelled = (
   };
 };
 
-/** Where the first constraint that `matches` is, in the order SQLite reads them. */
+/**
+ * The table without the column at index `column`, as SQLite reads it again: the first table
+ * constraint takes the label that ends the last column. A written name equal to the carried one
+ * cannot be told apart from it, so it counts as carried, as in `unlabelled`.
+ */
+export const withoutColumn = (table: CreateTable, column: number): CreateTable => {
+  const columns = table.columns.filter((_, index) => index !== column);
+  const [first, ...rest] = table.tableConstraints;
+  if (column !== table.columns.length - 1 || first === undefined) {
+    return { ...table, columns };
+  }
+  const dropped = table.columns[column]!.constraints.at(-1)?.name;
+  const own =
+    dropped !== undefined && named(first, foldIdentifier(dropped)) ? unnamed(first) : first;
+  const carried = columns.at(-1)?.constraints.at(-1)?.name;
+  const next = own.name === undefined && carried !== undefined ? { ...own, name: carried } : own;
+  return { ...table, columns, tableConstraints: [next, ...rest] };
+};
+
+/** Where the first constraint that `matches` is,in the order SQLite reads them. */
 const find = (table: CreateTable, matches: (item: Item) => boolean) => {
   const lists: readonly (readonly Item[])[] = [
     ...table.columns.map((item) => item.constraints),

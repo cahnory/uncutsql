@@ -328,6 +328,9 @@ Native facts (bundled SQLite 3.54.1; `libs/sqlite-driver/tests/replay-alter.test
   compound column counts included).
 - Accepted: the column's own constraints, a foreign key that names it as parent, and trigger
   `UPDATE OF` lists, `INSERT` column lists and `SET` targets.
+- Dropping the last column rebuilds the label that the first table constraint takes from the last
+  column's last constraint; a matching name on that table constraint is treated as carried
+  (`withoutColumn`, `src/alter-constraint.ts`).
 
 `src/drop-column.ts` holds the table and index checks; views and triggers are traced as for
 `RENAME COLUMN`. The replay adds no `Rewrite` cost, which ADR 0049 Decision 7 gives only to the

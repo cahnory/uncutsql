@@ -428,6 +428,15 @@ test("DROP CONSTRAINT drops the first constraint of the name, or its name only",
   }
 });
 
+test("DROP COLUMN of the last column takes its label off the first table constraint", () => {
+  const [diagnostic, ...rest] = diagnosticsOf(
+    `CREATE TABLE t (a, b CONSTRAINT x NOT NULL, CHECK (a));
+     ALTER TABLE t DROP b;
+     ALTER TABLE t DROP CONSTRAINT x;`,
+  );
+  assert.deepEqual([diagnostic?.code, diagnostic?.statement, rest], ["IncompatibleChange", 2, []]);
+});
+
 test("SET and DROP NOT NULL change the column's first NOT NULL", () => {
   for (const [before, action, after] of [
     ["a, b", "a SET NOT NULL", "a NOT NULL, b"],
