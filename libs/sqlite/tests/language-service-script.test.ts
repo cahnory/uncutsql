@@ -379,7 +379,7 @@ test("reports the new data forms at their statement, and gives them no symbol", 
 });
 
 test("a syntax error in a new data form is reported at the form", () => {
-  const source = "CREATE TABLE t (a); DELETE FROM t RETURNING a;";
+  const source = "CREATE TABLE t (a); DELETE FROM t RETURNING t.*;";
   const [item] = analyze(source).diagnostics;
   assert.match(item!.message, /not supported yet$/);
 });

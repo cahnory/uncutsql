@@ -6,7 +6,7 @@ Each form of the SQLite grammar has example statements (probes) that the engine 
 
 ## Summary
 
-Coverage: **92.1%**. Of 431 forms, 397 are covered, 0 partial and 34 missing; 793 of 855 probes parse.
+Coverage: **94.4%**. Of 431 forms, 407 are covered, 0 partial and 24 missing; 812 of 855 probes parse.
 
 | Section | Coverage | Forms | Covered | Partial | Missing | Probes parsed |
 | ------- | -------- | ----- | ------- | ------- | ------- | ------------- |
@@ -24,7 +24,7 @@ Coverage: **92.1%**. Of 431 forms, 397 are covered, 0 partial and 34 missing; 79
 | [WITH clause](#with-clause) | 100.0% | 11 | 11 | 0 | 0 | 13 / 13 |
 | [Query statements](#query-statements) | 100.0% | 6 | 6 | 0 | 0 | 11 / 11 |
 | [INSERT and REPLACE](#insert-and-replace) | 100.0% | 19 | 19 | 0 | 0 | 33 / 33 |
-| [UPDATE and DELETE](#update-and-delete) | 33.3% | 15 | 5 | 0 | 10 | 10 / 29 |
+| [UPDATE and DELETE](#update-and-delete) | 100.0% | 15 | 15 | 0 | 0 | 29 / 29 |
 | [CREATE TABLE](#create-table) | 100.0% | 7 | 7 | 0 | 0 | 13 / 13 |
 | [Type names](#type-names) | 100.0% | 6 | 6 | 0 | 0 | 7 / 7 |
 | [Column constraints](#column-constraints) | 100.0% | 16 | 16 | 0 | 0 | 26 / 26 |
@@ -39,7 +39,7 @@ Coverage: **92.1%**. Of 431 forms, 397 are covered, 0 partial and 34 missing; 79
 | [Databases and maintenance](#databases-and-maintenance) | 100.0% | 12 | 12 | 0 | 0 | 24 / 24 |
 | [PRAGMA statement](#pragma-statement) | 100.0% | 7 | 7 | 0 | 0 | 15 / 15 |
 | [Pragmas](#pragmas) | 100.0% | 61 | 61 | 0 | 0 | 163 / 163 |
-| **All** | 92.1% | 431 | 397 | 0 | 34 | 793 / 855 |
+| **All** | 94.4% | 431 | 407 | 0 | 24 | 812 / 855 |
 
 ## Lexical structure
 
@@ -330,44 +330,20 @@ Coverage: **92.1%**. Of 431 forms, 397 are covered, 0 partial and 34 missing; 79
 | Form | Status | Parsed |
 | ---- | ------ | ------ |
 | [UPDATE … SET](https://sqlite.org/lang_update.html) | covered | 2 / 2 |
-| [UPDATE SET (column list) = row value](https://sqlite.org/lang_update.html) | missing | 0 / 2 |
-| [UPDATE OR ROLLBACK / ABORT / REPLACE / FAIL / IGNORE](https://sqlite.org/lang_update.html) | missing | 0 / 5 |
+| [UPDATE SET (column list) = row value](https://sqlite.org/lang_update.html) | covered | 2 / 2 |
+| [UPDATE OR ROLLBACK / ABORT / REPLACE / FAIL / IGNORE](https://sqlite.org/lang_update.html) | covered | 5 / 5 |
 | [UPDATE schema.table](https://sqlite.org/lang_update.html) | covered | 2 / 2 |
-| [UPDATE with a table alias](https://sqlite.org/syntax/qualified-table-name.html) | missing | 0 / 1 |
-| [UPDATE … INDEXED BY / NOT INDEXED](https://sqlite.org/lang_indexedby.html) | missing | 0 / 2 |
+| [UPDATE with a table alias](https://sqlite.org/syntax/qualified-table-name.html) | covered | 1 / 1 |
+| [UPDATE … INDEXED BY / NOT INDEXED](https://sqlite.org/lang_indexedby.html) | covered | 2 / 2 |
 | [UPDATE … FROM](https://sqlite.org/lang_update.html#upfrom) | covered | 2 / 2 |
-| [UPDATE … RETURNING](https://sqlite.org/lang_returning.html) | missing | 0 / 2 |
-| [WITH … UPDATE](https://sqlite.org/lang_update.html) | missing | 0 / 1 |
+| [UPDATE … RETURNING](https://sqlite.org/lang_returning.html) | covered | 2 / 2 |
+| [WITH … UPDATE](https://sqlite.org/lang_update.html) | covered | 1 / 1 |
 | [DELETE FROM](https://sqlite.org/lang_delete.html) | covered | 2 / 2 |
 | [DELETE FROM schema.table](https://sqlite.org/lang_delete.html) | covered | 2 / 2 |
-| [DELETE with a table alias](https://sqlite.org/syntax/qualified-table-name.html) | missing | 0 / 1 |
-| [DELETE … INDEXED BY / NOT INDEXED](https://sqlite.org/lang_indexedby.html) | missing | 0 / 2 |
-| [DELETE … RETURNING](https://sqlite.org/lang_returning.html) | missing | 0 / 2 |
-| [WITH … DELETE](https://sqlite.org/lang_delete.html) | missing | 0 / 1 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- UPDATE SET (column list) = row value: `UPDATE t SET (a, b) = (1, 'x');`
-- UPDATE SET (column list) = row value: `UPDATE t SET (a, b) = (SELECT a, d FROM u), c = 0;`
-- UPDATE OR ROLLBACK / ABORT / REPLACE / FAIL / IGNORE: `UPDATE OR ROLLBACK t SET a = 1;`
-- UPDATE OR ROLLBACK / ABORT / REPLACE / FAIL / IGNORE: `UPDATE OR ABORT t SET a = 1;`
-- UPDATE OR ROLLBACK / ABORT / REPLACE / FAIL / IGNORE: `UPDATE OR REPLACE t SET a = 1;`
-- UPDATE OR ROLLBACK / ABORT / REPLACE / FAIL / IGNORE: `UPDATE OR FAIL t SET a = 1;`
-- UPDATE OR ROLLBACK / ABORT / REPLACE / FAIL / IGNORE: `UPDATE OR IGNORE t SET a = 1;`
-- UPDATE with a table alias: `UPDATE t AS x SET a = x.a + 1;`
-- UPDATE … INDEXED BY / NOT INDEXED: `UPDATE t INDEXED BY t_a SET b = 'x' WHERE a = 1;`
-- UPDATE … INDEXED BY / NOT INDEXED: `UPDATE t NOT INDEXED SET b = 'x' WHERE a = 1;`
-- UPDATE … RETURNING: `UPDATE t SET a = 1 RETURNING *;`
-- UPDATE … RETURNING: `UPDATE t SET a = 1 RETURNING a AS x, b;`
-- WITH … UPDATE: `WITH c AS (SELECT 1 AS x) UPDATE t SET a = (SELECT x FROM c);`
-- DELETE with a table alias: `DELETE FROM t AS x WHERE x.a = 1;`
-- DELETE … INDEXED BY / NOT INDEXED: `DELETE FROM t INDEXED BY t_a WHERE a = 1;`
-- DELETE … INDEXED BY / NOT INDEXED: `DELETE FROM t NOT INDEXED WHERE a = 1;`
-- DELETE … RETURNING: `DELETE FROM t RETURNING *;`
-- DELETE … RETURNING: `DELETE FROM t WHERE a = 1 RETURNING a, b AS label;`
-- WITH … DELETE: `WITH c AS (SELECT 1 AS x) DELETE FROM t WHERE a IN c;`
-
-</details>
+| [DELETE with a table alias](https://sqlite.org/syntax/qualified-table-name.html) | covered | 1 / 1 |
+| [DELETE … INDEXED BY / NOT INDEXED](https://sqlite.org/lang_indexedby.html) | covered | 2 / 2 |
+| [DELETE … RETURNING](https://sqlite.org/lang_returning.html) | covered | 2 / 2 |
+| [WITH … DELETE](https://sqlite.org/lang_delete.html) | covered | 1 / 1 |
 
 ## CREATE TABLE
 

@@ -1,6 +1,5 @@
 // The data statements of ADR 0036 Decision 1 and ADR 0046 Decision 1: `INSERT`, `UPDATE`, `DELETE`
-// and queries (`SELECT`, `VALUES`, `WITH`). They have no structural effect. `UPDATE` and `DELETE`
-// read no `RETURNING`, `WITH` or `OR` yet.
+// and queries (`SELECT`, `VALUES`, `WITH`). They have no structural effect.
 import { Effect, Result } from "effect";
 
 import {
@@ -28,11 +27,11 @@ import type { Expression, ExpressionNode } from "./expression/types.ts";
 import type { IndexedColumn } from "./indexed-column.ts";
 import type { SqliteLexical } from "./lexical.ts";
 import { resultColumn } from "./query/result-column.ts";
-import type { FromClause, Query, ResultColumn, WithClause } from "./query/types.ts";
+import type { FromClause, IndexHint, Query, ResultColumn, WithClause } from "./query/types.ts";
 import { withClause } from "./query/with-clause.ts";
 import type { TableReference } from "./table-reference.ts";
 
-/** The conflict resolution verbs of `INSERT OR <verb>`. */
+/** The conflict resolution verbs of `INSERT OR <verb>` and `UPDATE OR <verb>`. */
 export type InsertConflictVerb = "ABORT" | "FAIL" | "IGNORE" | "REPLACE" | "ROLLBACK";
 
 /** How an insert is introduced: `INSERT [OR verb]` or `REPLACE`, never both. */
@@ -120,24 +119,39 @@ export interface Insert<Self extends ExpressionNode = Expression> extends Insert
   readonly with?: WithClause<Self>;
 }
 
-/** `UPDATE [schema.]table SET column = value, … [FROM …] [WHERE …]`. */
-export interface Update<Self extends ExpressionNode = Expression> {
-  readonly _tag: "Update";
-  readonly assignments: readonly { readonly column: string; readonly value: Self }[];
-  readonly from?: FromClause<Self>;
+/** What `UPDATE` and `DELETE` share. */
+interface RowsStatement<Self extends ExpressionNode> {
+  /** The name of the table in the statement, except in RETURNING. */
+  readonly alias?: string;
+  /** `INDEXED BY` or `NOT INDEXED`. */
+  readonly indexed?: IndexHint;
   /** The table's name. */
   readonly name: string;
+  /** The result columns of `RETURNING`; never a `table.*`. */
+  readonly returning?: readonly ResultColumn<Self>[];
   readonly schema?: string;
   readonly where?: Self;
+  readonly with?: WithClause<Self>;
 }
 
-/** `DELETE FROM [schema.]table [WHERE …]`. */
-export interface Delete<Self extends ExpressionNode = Expression> {
+/**
+ * `[WITH …] UPDATE [OR verb] [schema.]table [AS alias] [INDEXED BY index | NOT INDEXED]
+ * SET … [FROM …] [WHERE …] [RETURNING …]`.
+ */
+export interface Update<Self extends ExpressionNode = Expression> extends RowsStatement<Self> {
+  readonly _tag: "Update";
+  readonly assignments: readonly Assignment<Self>[];
+  readonly from?: FromClause<Self>;
+  /** The `OR` verb. */
+  readonly or?: InsertConflictVerb;
+}
+
+/**
+ * `[WITH …] DELETE FROM [schema.]table [AS alias] [INDEXED BY index | NOT INDEXED] [WHERE …]
+ * [RETURNING …]`.
+ */
+export interface Delete<Self extends ExpressionNode = Expression> extends RowsStatement<Self> {
   readonly _tag: "Delete";
-  /** The table's name. */
-  readonly name: string;
-  readonly schema?: string;
-  readonly where?: Self;
 }
 
 /** A query statement: it starts with SELECT, VALUES or WITH. */
@@ -169,8 +183,8 @@ export interface DataStatementCodecs<Self extends ExpressionNode = Expression> {
   readonly insert: Codec<Insert<Self>>;
   readonly select: Codec<Select<Self>>;
   readonly update: Codec<Update<Self>>;
-  /** A statement that starts with WITH: a query, or an insert after the clause. */
-  readonly withStatement: Codec<Insert<Self> | Select<Self>>;
+  /** A statement that starts with WITH: a query, or a write after the clause. */
+  readonly withStatement: Codec<DataStatement<Self>>;
 }
 
 const tagged = <A extends { readonly _tag: string }>(tag: A["_tag"], codec: Codec<A>): Codec<A> =>
@@ -182,24 +196,22 @@ const tagged = <A extends { readonly _tag: string }>(tag: A["_tag"], codec: Code
         : Effect.fail(new EncodeError({ message: `Expected a ${tag} statement` })),
   });
 
+/** The clauses that were read: the others are absent, not `undefined`. */
+const present = <A extends object>(clauses: A) =>
+  Object.fromEntries(Object.entries(clauses).filter(([, value]) => value !== undefined)) as {
+    [K in keyof A]?: Exclude<A[K], undefined>;
+  };
+
 const referenceOf = ({ name, schema }: { readonly name: string; readonly schema?: string }) =>
   (schema === undefined ? { name } : { name, schema }) as TableReference;
 
 const list = <A>(codec: Codec<A>) => repeat(codec, { min: 1, separator: punctuation(",", ", ") });
 
-const orVerb = struct(
-  {
-    insert: keyword("INSERT"),
-    or: optional(
-      prefixed(
-        keyword("OR"),
-        keywordChoice(["ROLLBACK", "ABORT", "FAIL", "IGNORE", "REPLACE"]),
-        " ",
-      ),
-    ),
-  },
-  " ",
+const conflictVerb = optional(
+  prefixed(keyword("OR"), keywordChoice(["ROLLBACK", "ABORT", "FAIL", "IGNORE", "REPLACE"]), " "),
 );
+
+const orVerb = struct({ insert: keyword("INSERT"), or: conflictVerb }, " ");
 
 const replaceVerb = keyword("REPLACE");
 
@@ -347,11 +359,11 @@ export const dataStatementRules = <Self extends ExpressionNode>({
     tableReference,
   } = lexical;
   const where = optional(prefixed(keyword("WHERE"), expression, " "));
-  const assignment = struct(
-    { column: nameIdentifier, value: prefixed(punctuation("="), expression, " ") },
+  const assignments = prefixed(
+    keyword("SET"),
+    list(assignmentRule(expression, nameIdentifier)),
     " ",
   );
-  const assignments = prefixed(keyword("SET"), list(assignment), " ");
   const clause = withClause(cte, lexical);
 
   const defaultValues = transform(keywordSequence(["DEFAULT", "VALUES"]), {
@@ -425,50 +437,88 @@ export const dataStatementRules = <Self extends ExpressionNode>({
     },
   );
 
+  // What follows the table name of UPDATE and DELETE.
+  const alias = optional(prefixed(keyword("AS"), nameIdentifier, " "));
+  const indexed = optional(lexical.indexHint);
+  const returning = optional(returningRule(expression, lexical));
+
   const update = transform(
-    prefixed(
-      keyword("UPDATE"),
-      struct(
-        {
-          reference: tableReference,
-          assignments,
-          from: optional(prefixed(keyword("FROM"), from, " ")),
-          where,
-        },
-        " ",
-      ),
+    struct(
+      {
+        with: optional(clause),
+        rest: prefixed(
+          keyword("UPDATE"),
+          struct(
+            {
+              or: conflictVerb,
+              reference: tableReference,
+              alias,
+              indexed,
+              assignments,
+              from: optional(prefixed(keyword("FROM"), from, " ")),
+              where,
+              returning,
+            },
+            " ",
+          ),
+          " ",
+        ),
+      },
       " ",
     ),
     {
-      decode: ({ assignments: set, from: sources, reference, where: condition }): Update<Self> => ({
-        _tag: "Update",
-        ...reference,
-        assignments: set,
-        ...(sources === undefined ? {} : { from: sources }),
-        ...(condition === undefined ? {} : { where: condition }),
-      }),
+      decode: ({ rest, with: definition }): Update<Self> => {
+        const { assignments: set, reference, ...clauses } = rest;
+        return {
+          _tag: "Update",
+          ...reference,
+          assignments: set,
+          ...present({ ...clauses, with: definition }),
+        };
+      },
       encode: (value: Update<Self>) => ({
-        assignments: value.assignments,
-        from: value.from,
-        reference: referenceOf(value),
-        where: value.where,
+        rest: {
+          alias: value.alias,
+          assignments: value.assignments,
+          from: value.from,
+          indexed: value.indexed,
+          or: value.or,
+          reference: referenceOf(value),
+          returning: value.returning,
+          where: value.where,
+        },
+        with: value.with,
       }),
     },
   );
 
   const remove = transform(
-    prefixed(
-      keywordSequence(["DELETE", "FROM"]),
-      struct({ reference: tableReference, where }, " "),
+    struct(
+      {
+        with: optional(clause),
+        rest: prefixed(
+          keywordSequence(["DELETE", "FROM"]),
+          struct({ reference: tableReference, alias, indexed, where, returning }, " "),
+          " ",
+        ),
+      },
       " ",
     ),
     {
-      decode: ({ reference, where: condition }): Delete<Self> => ({
-        _tag: "Delete",
-        ...reference,
-        ...(condition === undefined ? {} : { where: condition }),
+      decode: ({ rest, with: definition }): Delete<Self> => {
+        const { reference, ...clauses } = rest;
+        return { _tag: "Delete", ...reference, ...present({ ...clauses, with: definition }) };
+      },
+      encode: (value: Delete<Self>) => ({
+        rest: {
+          alias: value.alias,
+          indexed: value.indexed,
+          reference: referenceOf(value),
+          returning: value.returning,
+          where: value.where,
+        },
+        with: value.with,
       }),
-      encode: (value: Delete<Self>) => ({ reference: referenceOf(value), where: value.where }),
     },
   );
 
@@ -479,24 +529,52 @@ export const dataStatementRules = <Self extends ExpressionNode>({
 
   const inserted = tagged("Insert", insert);
   const selected = tagged("Select", select);
-  const withStatement = make<Insert<Self> | Select<Self>>({
+  const updated = tagged("Update", update);
+  const removed = tagged("Delete", remove);
+  /** The write that the word after a WITH clause starts. */
+  const writes = [
+    [insertVerb, inserted],
+    [keyword("UPDATE"), updated],
+    [keyword("DELETE"), removed],
+  ] as const;
+  const withStatement = make<DataStatement<Self>>({
     decode: (cursor) =>
       Effect.gen(function* () {
         const definition = yield* clause.decode(cursor);
-        const verb = yield* Effect.result(insertVerb.decode(definition.next));
-        const result = Result.isSuccess(verb)
-          ? yield* inserted.decode(cursor)
-          : yield* selected.decode(cursor);
-        return read<Insert<Self> | Select<Self>>(result.value, result.next, result.nodes);
+        let statement: Codec<DataStatement<Self>> = selected as Codec<DataStatement<Self>>;
+        for (const [word, write] of writes) {
+          const found = yield* Effect.result((word as Codec<unknown>).decode(definition.next));
+          if (Result.isSuccess(found)) {
+            statement = write as Codec<DataStatement<Self>>;
+            break;
+          }
+        }
+        const result = yield* statement.decode(cursor);
+        return read(result.value, result.next, result.nodes);
       }),
-    encode: (value) => (value._tag === "Insert" ? inserted.encode(value) : selected.encode(value)),
+    encode: (value) => {
+      switch (value._tag) {
+        case "Delete": {
+          return removed.encode(value);
+        }
+        case "Insert": {
+          return inserted.encode(value);
+        }
+        case "Select": {
+          return selected.encode(value);
+        }
+        case "Update": {
+          return updated.encode(value);
+        }
+      }
+    },
   });
 
   return {
-    delete: tagged("Delete", remove),
+    delete: removed,
     insert: inserted,
     select: selected,
-    update: tagged("Update", update),
+    update: updated,
     withStatement,
   };
 };

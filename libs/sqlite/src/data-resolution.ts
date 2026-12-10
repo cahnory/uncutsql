@@ -11,6 +11,7 @@ import type { DataStatement, Upsert } from "./codecs/data-statements.ts";
 import type { Expression } from "./codecs/expression/types.ts";
 import type {
   FromClause,
+  IndexHint,
   Query,
   QueryCore,
   ResultColumn,
@@ -512,6 +513,21 @@ const resolver = (
     return sources;
   };
 
+  /** Reports the index of `INDEXED BY` that the schema of its table does not have. */
+  const hinted = (hint: IndexHint | undefined, schema: string | undefined, env: Environment) => {
+    if (hint?._tag !== "IndexedBy" || schema === undefined) {
+      return;
+    }
+    const index = foldIdentifier(hint.name);
+    if (!catalog.hasIndex(index, schema)) {
+      fail({
+        code: "UndeclaredIndex",
+        message: `${env.verb}: index ${hint.name} is not declared`,
+        relation: { name: index, schema },
+      });
+    }
+  };
+
   const tableSource = (
     item: TableSource,
     outer: Scope | undefined,
@@ -552,16 +568,7 @@ const resolver = (
       return [{ columns: cte(), name: alias ?? folded, rowid: false }];
     }
     const found = named(name, schema, env);
-    if (item.indexHint?._tag === "IndexedBy" && found?.schema !== undefined) {
-      const index = foldIdentifier(item.indexHint.name);
-      if (!catalog.hasIndex(index, found.schema)) {
-        fail({
-          code: "UndeclaredIndex",
-          message: `${env.verb}: index ${item.indexHint.name} is not declared`,
-          relation: { name: index, schema: found.schema },
-        });
-      }
-    }
+    hinted(item.indexHint, found?.schema, env);
     // A missing relation stays a source, so that its columns are not reported too.
     const source = found?.source ?? { columns: undefined, name: folded, rowid: false };
     return [
@@ -744,7 +751,7 @@ const resolver = (
     }
     // The target is never a WITH name; what follows reads them.
     const resolved = named(value.name, value.schema, env, false);
-    if (value._tag === "Insert" && value.with !== undefined) {
+    if (value.with !== undefined) {
       env = withNames(value.with, undefined, env);
     }
     const target = resolved?.source;
@@ -776,24 +783,46 @@ const resolver = (
     ) => {
       write = { columns, overwrites, target: identity, view: resolved?.view ?? false };
     };
+    // The table without an alias or a schema, which is how RETURNING reaches it.
+    const unqualified: Source = {
+      columns: own.columns,
+      name: foldIdentifier(value.name),
+      rowid: own.rowid,
+      ...(target?.table === undefined ? {} : { table: target.table }),
+    };
+    // An alias hides the table's name and schema, except in RETURNING.
+    const aliased =
+      value.alias === undefined ? own : { ...unqualified, name: foldIdentifier(value.alias) };
+    const returning = () => {
+      if (value.returning !== undefined) {
+        readTable(identity);
+        resultColumns(value.returning, scopeOf([unqualified]), env);
+      }
+    };
     if (value._tag === "Delete") {
       readTable(identity);
       setWrite([], []);
-      walk(value.where, scopeOf([own]), env);
+      hinted(value.indexed, resolved?.schema, env);
+      walk(value.where, scopeOf([aliased]), env);
+      returning();
       return;
     }
     if (value._tag === "Update") {
       readTable(identity);
-      const columns = assigned(value.assignments.map((item) => item.column));
-      setWrite(columns, columns);
-      check(value.assignments.map((item) => item.column));
+      const names = value.assignments.flatMap(assignedColumns);
+      const columns = assigned(names);
+      // OR REPLACE deletes the rows that conflict, whatever their columns hold.
+      setWrite(columns, value.or === "REPLACE" ? "every column" : columns);
+      check(names);
+      hinted(value.indexed, resolved?.schema, env);
       const deferred: unknown[] = [];
       const joined = value.from === undefined ? [] : from(value.from, undefined, env, deferred);
       walk(
         [deferred, value.assignments.map((item) => item.value), value.where],
-        scopeOf([own, ...joined]),
+        scopeOf([aliased, ...joined]),
         env,
       );
+      returning();
       return;
     }
     check(value.columns ?? []);
@@ -813,23 +842,8 @@ const resolver = (
         check(columns);
       }
     }
-    // An alias hides the table's name and schema in the upsert clauses, not in RETURNING.
-    const unqualified: Source = {
-      columns: own.columns,
-      name: foldIdentifier(value.name),
-      rowid: own.rowid,
-      ...(target?.table === undefined ? {} : { table: target.table }),
-    };
-    upserts(
-      value.upsert ?? [],
-      value.alias === undefined ? own : { ...unqualified, name: foldIdentifier(value.alias) },
-      undefined,
-      env,
-    );
-    if (value.returning !== undefined) {
-      readTable(identity);
-      resultColumns(value.returning, scopeOf([unqualified]), env);
-    }
+    upserts(value.upsert ?? [], aliased, undefined, env);
+    returning();
     const inserted = value.columns === undefined ? all : assigned(value.columns);
     setWrite(
       replacing ? all : [...new Set([...inserted, ...updated])],

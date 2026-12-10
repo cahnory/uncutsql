@@ -43,7 +43,7 @@ import type { Expression } from "./codecs/expression/types.ts";
 import type { FromClause, Query, TableSource } from "./codecs/query/types.ts";
 import { resolveDataStatement } from "./data-resolution.ts";
 import type { Catalog } from "./data-resolution.ts";
-import { insertVerbOption } from "./fit-guard.ts";
+import { statementVerbOption } from "./fit-guard.ts";
 import { indexModel } from "./indexes.ts";
 import { trivia } from "./operators/trivia.ts";
 import { generatedReads } from "./phases.ts";
@@ -1163,24 +1163,30 @@ const flowDomains = (
   })),
 });
 
+/** The domains with the statement's `OR` verb, which the table states for the fit guard hook. */
+const verbDomains = (
+  domains: NonNullable<DataFlow["domains"]>,
+  verb: Insert["or"],
+): NonNullable<DataFlow["domains"]> =>
+  verb
+    ? {
+        ...domains,
+        table: {
+          ...domains.table!,
+          options: { ...domains.table!.options, [statementVerbOption]: verb },
+        },
+      }
+    : domains;
+
 /**
- * The domains of an insert: a rowid SQLite picks is always valid, so it is not checked, and the
- * table states the statement's `OR` verb for the fit guard hook.
+ * The domains of an insert: a rowid SQLite picks is always valid, so it is not checked.
  */
 const insertDomains = (
   domains: NonNullable<DataFlow["domains"]>,
   assignments: DataFlow["assignments"],
   verb: Insert["or"],
 ): NonNullable<DataFlow["domains"]> => ({
-  ...domains,
-  ...(verb
-    ? {
-        table: {
-          ...domains.table!,
-          options: { ...domains.table!.options, [insertVerbOption]: verb },
-        },
-      }
-    : {}),
+  ...verbDomains(domains, verb),
   targets: domains.targets.filter(
     ({ column }) => !assignments.some((item) => item.column === column && item.value === identity),
   ),
@@ -1263,12 +1269,11 @@ const comparisonAffinity = (value: Expression, scope: readonly ScopedTable[]) =>
  * Whether each target row matches at most one row of the `FROM` table: the `WHERE` equates every
  * column of one of its keys with the target row, as the key compares them.
  */
-const matchesOnce = (statement: Update, target: DeclaredTable, at: StatementStructure) => {
+const matchesOnce = (statement: Update, own: ScopedTable, at: StatementStructure) => {
   const source = fromTable(statement.from, at);
   if (!source || !statement.where) {
     return false;
   }
-  const own: ScopedTable = { table: target };
   const scope = [own, source];
   const { columns, keys } = deriveTableKeys({
     ...source.table.model,
@@ -1763,6 +1768,19 @@ const statementWrites = (
   }
 };
 
+/** Whether a table that `value` names, in a FROM clause, subquery or `IN`, is one of `names`. */
+const readsName = (value: unknown, names: ReadonlySet<string>): boolean =>
+  names.size > 0 &&
+  nodes(value).some((node) => {
+    const table = (node as { readonly table?: unknown }).table;
+    return (
+      isRecord(table) &&
+      table["schema"] === undefined &&
+      typeof table["name"] === "string" &&
+      names.has(foldIdentifier(table["name"]))
+    );
+  });
+
 /** The flow of a data statement that is not a generated form. */
 const ordinaryFlow = (statement: DataStatement, at: StatementStructure): Flow => {
   const { access, failures, readsOf } = resolveDataStatement(
@@ -1777,7 +1795,7 @@ const ordinaryFlow = (statement: DataStatement, at: StatementStructure): Flow =>
   const fired = target
     ? sideWrites(
         at,
-        statement._tag === "Insert" ? verbOf(statement) : undefined,
+        statement._tag === "Insert" || statement._tag === "Update" ? verbOf(statement) : undefined,
         statementWrites(statement, target),
       )
     : undefined;
@@ -1791,7 +1809,27 @@ const ordinaryFlow = (statement: DataStatement, at: StatementStructure): Flow =>
   const domains = (write: DataFlow["write"]) =>
     own ? { domains: flowDomains(own, write, every, at) } : {};
   // Nothing of an unresolved statement is modeled.
-  const modeled = unresolved || !own ? undefined : { table: own };
+  const modeled =
+    unresolved || !own
+      ? undefined
+      : {
+          alias:
+            statement._tag === "Delete" || statement._tag === "Update"
+              ? statement.alias && foldIdentifier(statement.alias)
+              : undefined,
+          table: own,
+        };
+  // A WITH before the statement is a derived source: what reads one of its names is not modeled.
+  const ctes = new Set(
+    statement._tag === "Select"
+      ? []
+      : statement.with?.expressions.map((item) => foldIdentifier(item.name)),
+  );
+  /** The condition of UPDATE without FROM or of DELETE. */
+  const condition = (where: Expression | undefined, feeds: boolean): RowShape =>
+    where !== undefined && feeds
+      ? { _tag: "Filtered", condition: { _tag: "OpaqueCondition", reads: every } }
+      : filtered(where, reads, modeled);
   const shaped = (rows: DataFlow["rows"]): DataFlow["rows"] =>
     unresolved ? { ...rows, shape: { _tag: "Opaque" } } : rows;
   switch (statement._tag) {
@@ -1810,17 +1848,24 @@ const ordinaryFlow = (statement: DataStatement, at: StatementStructure): Flow =>
         _tag: "DataFlow",
         assignments: [],
         ...domains("delete"),
-        rows: shaped({ shape: filtered(statement.where, reads, modeled), sources: [target!] }),
+        rows: shaped({
+          shape: condition(statement.where, readsName(statement.where, ctes)),
+          sources: [target!],
+        }),
         target: target!,
         write: "delete",
       };
     }
     case "Update": {
       const { sources } = fromSources(statement.from, at.catalog);
+      const derived = readsName(statement.from, ctes);
       // Values of an UPDATE … FROM are not modeled, except a top-level explicit cast, which is
       // lowered with no row in scope (ADR 0048 Decision 7).
       const sameRow = statement.from === undefined ? modeled : undefined;
       const assigned = (column: string, value: Expression) => {
+        if (derived || readsName(value, ctes)) {
+          return opaque(every);
+        }
         const side =
           modeled && (sameRow || value._tag === "CastExpression")
             ? sideOf(modeled.table, column)
@@ -1829,23 +1874,35 @@ const ordinaryFlow = (statement: DataStatement, at: StatementStructure): Flow =>
           ? assignedValue(value, side, sameRow ? [sameRow] : [], reads)
           : opaque(reads(value));
       };
+      const shape = (): RowShape => {
+        // Conflicting rows are skipped or replaced instead.
+        if (statement.or === "IGNORE" || statement.or === "REPLACE" || derived) {
+          return { _tag: "Opaque" };
+        }
+        const feeds = readsName(statement.where, ctes);
+        if (statement.from === undefined) {
+          return condition(statement.where, feeds);
+        }
+        return modeled && matchesOnce(statement, modeled, at)
+          ? filtered(statement.where, reads, undefined)
+          : { _tag: "MayMultiply" };
+      };
       return {
         ...base,
         _tag: "DataFlow",
-        assignments: statement.assignments.map(({ column, value }) => ({
+        assignments: columnAssignments(statement.assignments).map(({ column, value }) => ({
           column: foldIdentifier(column),
           value: assigned(foldIdentifier(column), value),
         })),
-        ...(own ? { defaults: columnDefaults(own) } : {}),
-        ...domains("update"),
+        ...(own
+          ? {
+              defaults: columnDefaults(own),
+              domains: verbDomains(flowDomains(own, "update", every, at), statement.or),
+            }
+          : {}),
         rows: shaped({
-          shape:
-            statement.from === undefined
-              ? filtered(statement.where, reads, modeled)
-              : own && matchesOnce(statement, own, at)
-                ? filtered(statement.where, reads, undefined)
-                : { _tag: "MayMultiply" },
-          sources: tables([target!, ...sources]),
+          shape: shape(),
+          sources: tables([target!, ...(derived ? access.readTables : sources)]),
         }),
         target: target!,
         write: "update",

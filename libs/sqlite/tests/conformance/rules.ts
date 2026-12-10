@@ -248,8 +248,12 @@ export const shared: RuleCorpus = {
     rejected: ["COMMIT;", "ROLLBACK"],
   },
   "statements.DELETE.codec": {
-    accepted: [`DELETE FROM "main"."t" WHERE "a" > 0`, "delete from t"],
-    rejected: [`DELETE FROM "t";`, "DELETE FROM", "DELETE FROM t RETURNING a"],
+    accepted: [
+      `DELETE FROM "main"."t" WHERE "a" > 0`,
+      "delete from t",
+      `DELETE FROM "t" AS "x" NOT INDEXED RETURNING *`,
+    ],
+    rejected: [`DELETE FROM "t";`, "DELETE FROM", "DELETE FROM t x"],
   },
   "statements.DETACH.codec": {
     accepted: [`DETACH "x"`, "detach database x"],
@@ -348,12 +352,13 @@ export const shared: RuleCorpus = {
       `UPDATE "main"."t" SET "a" = 1, "b" = "a" WHERE "a" > 0`,
       "update t set a = 1",
       `UPDATE "t" SET "a" = "u"."x" FROM "u" WHERE "u"."x" = "t"."a"`,
+      `UPDATE OR ROLLBACK "t" AS "x" INDEXED BY "i" SET ("a", "b") = (1, 2) RETURNING "a"`,
     ],
     rejected: [
       `UPDATE "t" SET "a" = 1;`,
       "UPDATE t",
-      "UPDATE t SET (a) = 1",
-      "UPDATE OR ROLLBACK t SET a = 1",
+      "UPDATE t x SET a = 1",
+      "UPDATE t SET a = 1 RETURNING t.*",
     ],
   },
   "statements.VACUUM.codec": {
@@ -372,8 +377,10 @@ export const shared: RuleCorpus = {
     accepted: [
       "WITH c AS (SELECT 1) SELECT * FROM c",
       `WITH "c" AS (SELECT 1) INSERT INTO "t" SELECT * FROM "c"`,
+      `WITH "c" AS (SELECT 1) UPDATE "t" SET "a" = 1`,
+      `WITH "c" AS (SELECT 1) DELETE FROM "t"`,
     ],
-    rejected: ["WITH c AS (SELECT 1)", "WITH c AS (SELECT 1) DELETE FROM t"],
+    rejected: ["WITH c AS (SELECT 1)", "WITH c AS (SELECT 1) DROP TABLE t"],
   },
   tableConstraint: {
     accepted: [`PRIMARY KEY ("a", "b")`, "CHECK (a > 0)", `FOREIGN KEY ("a") REFERENCES "u"`],

@@ -86,12 +86,10 @@ test("the authored data forms resolve and leave the structure unchanged", () => 
 
 test("other data forms are not supported yet", () => {
   for (const sql of [
-    "UPDATE OR ROLLBACK t SET a = 1",
-    "UPDATE OR REPLACE t SET a = 1",
-    "UPDATE t SET a = 1 RETURNING a",
-    "DELETE FROM t RETURNING a",
-    "WITH w AS (SELECT 1) DELETE FROM t",
-    "WITH w AS (SELECT 1) UPDATE t SET a = 1",
+    "UPDATE t x SET a = 1",
+    "UPDATE t SET a = 1 RETURNING t.*",
+    "DELETE FROM t RETURNING t.*",
+    "DELETE FROM t ORDER BY a LIMIT 1",
     "INSERT INTO t (a) VALUES (1) RETURNING t.*",
     "REPLACE OR IGNORE INTO t VALUES (1)",
   ]) {

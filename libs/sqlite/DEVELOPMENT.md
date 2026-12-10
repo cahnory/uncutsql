@@ -315,8 +315,7 @@ refuses what no longer resolves or is ambiguous. What cannot be mirrored is `Dep
       (repeatable) and `UPDATE … SET … FROM … [WHERE]`. `Insert.or` replaces `orRollback`; an
       `Insert` without `query` is `DEFAULT VALUES`. Resolution: `excluded.<column>` reads the
       target's columns; `UPDATE … FROM` sources resolve like `SELECT` sources; conflict-target
-      columns and `SET` columns are checked against the target. `UPDATE` and `DELETE` read no
-      `RETURNING`, `WITH`, `OR`, alias, `INDEXED BY` or `SET (a, b) = …` yet.
+      columns and `SET` columns are checked against the target.
       The language service reports their diagnostics and offers no symbols, as for `INSERT`/`UPDATE`.
       Native checks: `sqlite-driver`, `libsql-driver` and `d1-driver` apply every form.
 - [x] Queries and inserts (SQG-06-1): `Select` is any query (`VALUES`, `WITH`); `Insert` has
@@ -326,9 +325,16 @@ refuses what no longer resolves or is ambiguous. What cannot be mirrored is `Dep
       `Insert`. Resolution: an alias hides the table's name in upsert clauses; `RETURNING` reaches
       the table by its unqualified name only, not the alias, `excluded` or result aliases; `WITH`
       names are relations everywhere but as the target.
+- [x] `UPDATE` and `DELETE` (SQG-06-2): both have `with`, `alias`, `indexed` and `returning`;
+      `Update` has `or` and `Assignment` items. An alias hides the table's name in `SET`, `WHERE` and
+      `FROM`; `RETURNING` reaches the target by its table name only, as for `INSERT`, and no `FROM`
+      source. `INDEXED BY` is checked as in `FROM`. Trigger bodies take no `WITH`, `RETURNING` or
+      `INDEXED BY`, as in SQLite. Tests: `tests/update-delete-forms.test.ts`.
 - [ ] Not checked: ambiguous names, column counts, whether a view target has an `INSTEAD OF`
       trigger, and the columns of table-valued functions other than `pragma_foreign_key_check`.
-- [ ] Stricter than SQLite: an unresolved double-quoted name is not read as a string.
+- [ ] Stricter than SQLite: an unresolved double-quoted name is not read as a string, and a `WITH`
+      query is resolved even when nothing reads it.
+- [ ] Looser than SQLite: `INDEXED BY` accepts any index of the table's schema, not only its own.
 
 Tests: `tests/data-statements.test.ts`.
 
@@ -350,7 +356,8 @@ is no second resolver. The contract (`DataStatementUse`) is in
 - `kind`: `insert`, `update`, `delete`, `query`. `target`: the written table, `{ catalog: schema,
   name }` folded; absent for `query`.
 - `overwrites`: the `UPDATE` `SET` columns and the `ON CONFLICT DO UPDATE` `SET` columns;
-  `"every column"` for `INSERT OR REPLACE` and `REPLACE INTO`, for an unresolved write and for a write to a view
+  `"every column"` for `INSERT OR REPLACE`, `REPLACE INTO` and `UPDATE OR REPLACE` (which deletes the
+  rows that conflict), for an unresolved write and for a write to a view
   (its triggers write elsewhere); `[]` otherwise, `DELETE` included.
 - `reads`: tables and columns read anywhere (`FROM`, joins and `USING`, subqueries, `WHERE`, `SET`
   values, conflict clauses, `RETURNING` (which also reads the target table); `*` reads every column of its sources). A view is listed with the
@@ -475,13 +482,13 @@ method); compare the element types instead ([record](../../docs/dialects-poc.md#
 
 ## Other statement families still to implement
 
-| Family                  | Remaining input syntax                                                  |
-| ----------------------- | ----------------------------------------------------------------------- |
-| Queries                 | Contextual-keyword/legacy-quoting compatibility and further edge cases  |
-| Schema DDL              | ALTER TABLE RENAME COLUMN and DROP COLUMN                               |
-| Data changes            | UPDATE and DELETE clauses (SQG-06-2); a table alias in a trigger INSERT |
-| Transactions            | The undocumented name after TRANSACTION (`BEGIN TRANSACTION t`)         |
-| Database administration | `ATTACH … KEY`, an expression as the name of `ATTACH` or `DETACH`       |
+| Family                  | Remaining input syntax                                                 |
+| ----------------------- | ---------------------------------------------------------------------- |
+| Queries                 | Contextual-keyword/legacy-quoting compatibility and further edge cases |
+| Schema DDL              | ALTER TABLE RENAME COLUMN and DROP COLUMN                              |
+| Data changes            | In trigger bodies: a table alias, row-value `SET`, `UPDATE … FROM`     |
+| Transactions            | The undocumented name after TRANSACTION (`BEGIN TRANSACTION t`)        |
+| Database administration | `ATTACH … KEY`, an expression as the name of `ATTACH` or `DETACH`      |
 
 The migration renderer can emit some of these statements without exposing parsers
 for them. For example, generating INSERT … SELECT does **not** mean that
@@ -1204,8 +1211,13 @@ structure before it (`src/data-flow.ts`). `sqliteModel` provides it, so libSQL a
   other than `NO ACTION` and `RESTRICT`, followed through what those writes fire. An upsert also
   updates; `OR REPLACE`, `REPLACE` and `ON CONFLICT REPLACE` also delete. A trigger body writing a
   view or a name not declared at the statement gives `every table`.
-- `REPLACE INTO` lowers as `INSERT OR REPLACE INTO`. An alias and `RETURNING` change nothing
-  written (`RETURNING` adds reads).
+- `REPLACE INTO` lowers as `INSERT OR REPLACE INTO`. An alias, `INDEXED BY` and `RETURNING` change
+  nothing written (`RETURNING` adds reads).
+- `UPDATE OR IGNORE` and `OR REPLACE` rows are `Opaque`; an `UPDATE`'s `OR` verb also governs its
+  side writes and the fit guard, as an insert's does.
+- A `WITH` before `UPDATE` or `DELETE` makes opaque only what reads one of its names: such a value
+  is `Opaque`, such a `WHERE` an `OpaqueCondition`, and such a `FROM` makes every value and the rows
+  `Opaque`.
 - `SET (a, b) = (x, y)` lowers as `a = x, b = y`; from a subquery, `a` and `b` are `Opaque`.
 - A `WITH` before an insert, or starting its source or a query, makes the rows and inserted values
   `Opaque`, casts included. A generated form with a `WITH` or `REPLACE` is an ordinary statement.

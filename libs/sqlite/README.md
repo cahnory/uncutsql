@@ -94,7 +94,8 @@ row values.
 The data statements **`INSERT [OR <verb>] INTO`** and **`REPLACE INTO`** `… [AS alias] [(columns)]`
 with a query or `DEFAULT VALUES`, any number of `ON CONFLICT [(columns) [WHERE …]] DO NOTHING | DO
 UPDATE SET … [WHERE …]` clauses (`SET` also takes `(columns) = row value`), `RETURNING` and a
-`WITH` before them, **`UPDATE … SET … [FROM …] [WHERE …]`**, **`DELETE FROM … [WHERE …]`** and
+`WITH` before them, **`UPDATE [OR <verb>] … SET … [FROM …] [WHERE …]`** and **`DELETE FROM …
+[WHERE …]`** (both with `AS alias`, `INDEXED BY` / `NOT INDEXED`, `RETURNING` and `WITH`) and
 queries (**`SELECT`**, **`VALUES`**, **`WITH`**) are accepted and checked. In a schema file they have no effect: migrations and code
 generation never run them. In a migration [draft](../cli/README.md#drafts-and-data-migrations), they
 are the data steps that `finalize` checks and `apply` runs. Every table and column they name, including those
@@ -106,15 +107,14 @@ Rows, values and types are not checked.
 
 `finalize` does not model the values an insert takes from a `WITH` query, so it refuses one that
 writes a column whose type could alter them, with or without `CAST`: write such an insert without
-`WITH`. Trigger bodies take `INSERT`, `REPLACE` and upserts, without a table alias.
+`WITH`. Trigger bodies take `INSERT`, `REPLACE` and upserts, `UPDATE` and `DELETE`, without a table
+alias, row-value `SET` or `UPDATE … FROM`.
 
 These statements include everything `uncutsql generate` writes for SQLite, table rebuilds and
 drop guards included: a migration's up script, read after the schema it starts from, gives the
 schema it targets.
 
-Other statements (other `ALTER TABLE`, `DROP`, `UPDATE OR …`, `RETURNING` or `WITH` on `UPDATE`
-and `DELETE`, …) are not supported
-yet: they are rejected with the file, line and column. `CREATE TABLE … AS SELECT` is parsed and
+Other statements (other `ALTER TABLE`, `DROP`, …) are not supported yet: they are rejected with the file, line and column. `CREATE TABLE … AS SELECT` is parsed and
 formatted, but refused with a "not supported yet" error at the statement: declare the table with
 explicit columns.
 

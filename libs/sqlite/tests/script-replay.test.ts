@@ -269,7 +269,7 @@ test("a statement that is not read is a parse error at that statement", () => {
     ["DROP TABLE t, u", "DROP"],
     ["DROP SCHEMA s", "DROP"],
     ["alter TABLE t DROP COLUMN b", "ALTER"],
-    ["UPDATE t SET a = 1 RETURNING a", "UPDATE"],
+    ["UPDATE t SET a = 1 RETURNING t.*", "UPDATE"],
   ] as const) {
     const error = Effect.runSync(Effect.flip(dialect.parse(`${prefix}${statement};`)));
     assert.ok(error instanceof ParseError, statement);

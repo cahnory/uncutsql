@@ -121,8 +121,11 @@ const expected = {
   },
   sqlite: {
     ...shared,
+    // All but mixed-extract-table are SQLite forms, added after the measurement.
+    "backfill-row-value": "1 up + 0 down",
+    "cleanup-returning": "2 up + 0 down",
+    "cleanup-with": "2 up + 0 down",
     "mixed-extract-table": "2 up + 0 down",
-    // SQLite forms, added after the measurement.
     "seed-replace-into": "1 up + 2 down",
     "seed-returning": "0 up + 1 down",
     "seed-upsert-row-value": "1 up + 2 down",

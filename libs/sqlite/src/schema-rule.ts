@@ -121,7 +121,7 @@ export interface SqliteSchemaStatements<
   readonly select: Codec<Select<Self>>;
   readonly update: Codec<Update<Self>>;
   readonly vacuum: Codec<Vacuum<Self>>;
-  readonly withStatement: Codec<Insert<Self> | Select<Self>>;
+  readonly withStatement: Codec<DataStatement<Self>>;
 }
 
 /**
@@ -256,7 +256,7 @@ export type SqliteStatementMembers<
   readonly VACUUM: StatementMember<Vacuum<Self>>;
   readonly VALUES: StatementMember<Select<Self>>;
   readonly VIEW: StatementMember<CreateView<Self>>;
-  readonly WITH: StatementMember<Insert<Self> | Select<Self>>;
+  readonly WITH: StatementMember<DataStatement<Self>>;
 };
 
 /** The rules the SQLite statement kinds are built from. */
@@ -400,7 +400,7 @@ const explainedStatements = ({
     alias: true,
     codec: statements.withStatement,
     modifiers: [],
-    tags: { Insert: true, Select: true },
+    tags: { Delete: true, Insert: true, Select: true, Update: true },
     withoutCreate: true,
   },
 
