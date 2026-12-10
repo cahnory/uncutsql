@@ -132,6 +132,10 @@ export const shared: RuleCorpus = {
     accepted: [`INDEXED BY "i"`, "NOT INDEXED"],
     rejected: ["INDEXED", "NOT", "INDEXED BY select"],
   },
+  "lexical.names.bareName": {
+    accepted: ["a", `"a b"`, "'a'", "abort", `"select"`],
+    rejected: ["select", "ON", "1"],
+  },
   "lexical.names.collationName": {
     accepted: ["nocase", `"nocase"`, "'x'"],
     rejected: ["select", "LEFT", "1"],
@@ -147,6 +151,10 @@ export const shared: RuleCorpus = {
   "lexical.names.nameIdentifier": {
     accepted: ["a", `"a"`, "'a'", "abort"],
     rejected: ["select", "1"],
+  },
+  "lexical.names.pragmaValueName": {
+    accepted: ["a", "ON", "delete", "DEFAULT", "FULL", `"a b"`],
+    rejected: ["select", "NULL", "1"],
   },
   "lexical.names.qualifierName": {
     accepted: ["a", `"a"`, "abort"],
@@ -269,8 +277,14 @@ export const shared: RuleCorpus = {
     ],
   },
   "statements.PRAGMA.codec": {
-    accepted: ["PRAGMA foreign_keys=ON", "pragma FOREIGN_KEYS = off"],
-    rejected: ["PRAGMA foreign_keys", "PRAGMA foreign_keys=1", "PRAGMA journal_mode=ON"],
+    accepted: [
+      "PRAGMA foreign_keys=ON",
+      "pragma FOREIGN_KEYS = off",
+      "PRAGMA main.user_version",
+      "PRAGMA table_info('t')",
+      "PRAGMA cache_size=-2000",
+    ],
+    rejected: ["PRAGMA", "PRAGMA a=", "PRAGMA a()", "PRAGMA a=1;"],
   },
   "statements.RELEASE.codec": {
     accepted: [`RELEASE "sp"`, "release savepoint sp"],
@@ -380,8 +394,10 @@ const bareArray: Readonly<Record<string, readonly string[]>> = {
   "lexical.aliases.sourceAlias": ["AS array", "array"],
   "lexical.constraintLabels.constraintLabel": ["CONSTRAINT array"],
   "lexical.indexHint": ["INDEXED BY array"],
+  "lexical.names.bareName": ["array"],
   "lexical.names.collationName": ["array"],
   "lexical.names.nameIdentifier": ["array"],
+  "lexical.names.pragmaValueName": ["array"],
   "lexical.names.qualifierName": ["array"],
   "lexical.names.typeWordName": ["array"],
   "lexical.tableReference": ["array", `"main".array`],

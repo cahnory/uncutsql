@@ -19,6 +19,8 @@ import type { SqliteLexicon } from "../lexer/lexicon.ts";
 import { quoted } from "../lexer/quoted.ts";
 import { lexeme } from "../operators/lexeme.ts";
 
+const bareSpelling = /^[A-Za-z_\u0080-\uffff][A-Za-z_0-9$\u0080-\uffff]*$/;
+
 const bareIdentifier = (
   reserved: ReadonlySet<string>,
   allowedKeywords?: ReadonlySet<string>,
@@ -41,8 +43,7 @@ const bareIdentifier = (
           : Effect.succeed(read(value, { ...cursor, offset: end }));
       },
       encode: (value) =>
-        /^[A-Za-z_\u0080-￿][A-Za-z_0-9$\u0080-￿]*$/.test(value) &&
-        !reserved.has(uppercaseAscii(value))
+        bareSpelling.test(value) && !reserved.has(uppercaseAscii(value))
           ? Effect.succeed(value)
           : Effect.fail(new EncodeError({ message: "Invalid bare identifier" })),
     }),
@@ -78,6 +79,23 @@ export const nameAllowing = (
   allowed: ReadonlySet<string>,
 ): Codec<string> => alternatives(identifierAllowing(reserved, allowed), stringName);
 
+/** A name that is written bare when SQLite reads it so, and quoted otherwise. */
+const writtenBare = (
+  reserved: ReadonlySet<string>,
+  allowed: ReadonlySet<string>,
+): Codec<string> => {
+  const quotedName = identifierAllowing(reserved, allowed);
+  return make<string>({
+    decode: nameAllowing(reserved, allowed).decode,
+    encode: (value) => {
+      const word = uppercaseAscii(value);
+      return bareSpelling.test(value) && (!reserved.has(word) || allowed.has(word))
+        ? Effect.succeed(value)
+        : quotedName.encode(value);
+    },
+  });
+};
+
 /** `words` without `removed`. */
 export const without = (words: ReadonlySet<string>, removed: readonly string[]) => {
   const result = new Set(words);
@@ -88,10 +106,14 @@ export const without = (words: ReadonlySet<string>, removed: readonly string[]) 
 };
 
 export interface SqliteNames {
+  /** A name printed bare when possible, as pragma and schema names of PRAGMA are. */
+  readonly bareName: Codec<string>;
   readonly collationName: Codec<string>;
   readonly functionName: Codec<string>;
   readonly identifier: Codec<string>;
   readonly nameIdentifier: Codec<string>;
+  /** As `bareName`, with the reserved words SQLite also takes as a pragma value. */
+  readonly pragmaValueName: Codec<string>;
   readonly qualifierName: Codec<string>;
   readonly tableKeyColumnName: Codec<string>;
   readonly typeWordName: Codec<string>;
@@ -125,10 +147,15 @@ export const sqliteNames = (lexicon: SqliteLexicon): SqliteNames => {
   ]);
   const expressionName = nameAllowing(reservedWords, expressionNames);
   return frozen({
+    bareName: writtenBare(reservedWords, contextualNames),
     collationName: typeWordName,
     functionName: identifierAllowing(reservedWords, expressionNames),
     identifier: identifierAllowing(reservedWords),
     nameIdentifier: nameAllowing(reservedWords, contextualNames),
+    pragmaValueName: writtenBare(
+      reservedWords,
+      new Set([...contextualNames, "DEFAULT", "DELETE", "ON"]),
+    ),
     qualifierName: expressionName,
     tableKeyColumnName: expressionName,
     typeWordName,

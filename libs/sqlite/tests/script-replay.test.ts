@@ -242,7 +242,11 @@ test("session statements round-trip and have no structural effect", () => {
   assert.deepEqual(parse(formatted), ast);
   assert.deepEqual(parse("begin immediate; pragma Foreign_Keys = off"), [
     { _tag: "Begin", mode: "IMMEDIATE" },
-    { _tag: "PragmaForeignKeys", value: "OFF" },
+    {
+      _tag: "Pragma",
+      name: "Foreign_Keys",
+      value: { form: "=", value: { _tag: "PragmaName", value: "off" } },
+    },
   ]);
   assert.deepEqual(model(source), { tables: [] });
   const table = "CREATE TABLE t (a);";
@@ -261,8 +265,7 @@ test("a statement that is not read is a parse error at that statement", () => {
     ["VACUUM", "VACUUM"],
     ["ROLLBACK TO", "ROLLBACK"],
     ["RELEASE savepoint", "RELEASE"],
-    ["PRAGMA journal_mode=WAL", "PRAGMA"],
-    ["PRAGMA foreign_keys", "PRAGMA"],
+    ["PRAGMA journal_mode=NULL", "PRAGMA"],
     ["DROP TABLE t, u", "DROP"],
     ["DROP SCHEMA s", "DROP"],
     ["alter TABLE t DROP COLUMN b", "ALTER"],

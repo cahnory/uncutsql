@@ -330,9 +330,9 @@ that has a `BEGIN … COMMIT` envelope, `toDatabaseSchema` reports, located at t
 `PragmaInTransaction` for `PRAGMA foreign_keys` between `BEGIN` and `COMMIT` (SQLite ignores it in a
 transaction; before `BEGIN` and after `COMMIT` it stays valid, as the generator writes it) and
 `DataStatementOutsideTransaction` for `INSERT`, `UPDATE`, `DELETE` or `SELECT` before `BEGIN` or after
-`COMMIT`. Scripts without an envelope (no-envelope mode, D1) are unaffected. Only
-`PRAGMA foreign_keys` is parsed; other pragmas are already refused as unsupported. Tests:
-`tests/transaction-rules.test.ts`.
+`COMMIT`. Scripts without an envelope (no-envelope mode, D1) are unaffected. Of the pragmas, only
+setting `PRAGMA foreign_keys` is restricted; the [other pragmas](#pragma-adr-0053-decisions-2-43-6) are
+not. Tests: `tests/transaction-rules.test.ts`.
 
 **Read and write sets (ADR 0046 Decision 1.4, DMG-03-2).** `toDatabaseSchema(statements, side,
 { onDataStatement })` calls it once per `INSERT`, `UPDATE`, `DELETE` and `SELECT`, in order, after
@@ -408,6 +408,28 @@ Transaction state is per document, and a document starts with no open transactio
 - Every `BEGIN` form opens the envelope of the transaction rules, and `END` closes it as `COMMIT` does.
 - Tests: `tests/transaction-rules.test.ts`.
 
+### PRAGMA (ADR 0053 Decisions 2, 4.3, 6)
+
+Any name parses to `Pragma`; the grammar does not enumerate names. The canonical print is
+`PRAGMA [schema.]name`, `…name=value` or `…name(value)`, with names and values as written. Replay
+compares names case-insensitively and ignores the schema.
+
+| Class                                                                                               | Pragmas of [sqlite.org/pragma.html](https://sqlite.org/pragma.html)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| --------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `foreign_keys` rules: no structural effect; setting it inside the envelope is `PragmaInTransaction` | `foreign_keys`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `NotModelledYet` when set to a value SQLite reads as true; otherwise no effect                      | `legacy_alter_table`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `OpaqueStatement`, every form, the query included                                                   | `writable_schema`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| No structural effect, no data-flow step                                                             | `analysis_limit`, `application_id`, `auto_vacuum`, `automatic_index`, `busy_timeout`, `cache_size`, `cache_spill`, `cell_size_check`, `checkpoint_fullfsync`, `collation_list`, `compile_options`, `data_version`, `database_list`, `defer_foreign_keys`, `encoding`, `foreign_key_check`, `foreign_key_list`, `freelist_count`, `fullfsync`, `function_list`, `hard_heap_limit`, `ignore_check_constraints`, `incremental_vacuum`, `index_info`, `index_list`, `index_xinfo`, `integrity_check`, `journal_mode`, `journal_size_limit`, `legacy_file_format`, `locking_mode`, `max_page_count`, `mmap_size`, `module_list`, `optimize`, `page_count`, `page_size`, `pragma_list`, `query_only`, `quick_check`, `read_uncommitted`, `recursive_triggers`, `reverse_unordered_selects`, `schema_version`, `secure_delete`, `shrink_memory`, `soft_heap_limit`, `stats`, `synchronous`, `table_info`, `table_list`, `table_xinfo`, `temp_store`, `threads`, `trusted_schema`, `user_version`, `wal_autocheckpoint`, `wal_checkpoint` |
+
+- Deprecated, debug-only and unknown names have no structural effect, as unknown names have in SQLite.
+- Modelled settings (Decision 4.3): `foreign_keys`, and `legacy_alter_table`, which changes what a
+  later `RENAME` does and is refused when on. No other setting changes how replay reads statements.
+- True is ON, YES, TRUE or a nonzero integer, bare or as a string. As in SQLite, a negative number is
+  false.
+- Parsing does not make a pragma runnable: the [driver](../sqlite-driver/DEVELOPMENT.md) authorizer
+  is unchanged.
+- Tests: `tests/pragma.test.ts`.
+
 ### Table options hook
 
 `sqliteGrammar({ tableOptions })` replaces the options read after a CREATE TABLE
@@ -432,7 +454,7 @@ method); compare the element types instead ([record](../../docs/dialects-poc.md#
 | Schema DDL              | ALTER TABLE RENAME COLUMN and DROP COLUMN                              |
 | Data changes            | INSERT/REPLACE, UPSERT, UPDATE, DELETE and RETURNING                   |
 | Transactions            | The undocumented name after TRANSACTION (`BEGIN TRANSACTION t`)        |
-| Database administration | ATTACH/DETACH, other pragmas, VACUUM, ANALYZE, REINDEX and EXPLAIN     |
+| Database administration | ATTACH/DETACH, VACUUM, ANALYZE, REINDEX and EXPLAIN                    |
 
 The migration renderer can emit some of these statements without exposing parsers
 for them. For example, generating INSERT … SELECT does **not** mean that
@@ -704,6 +726,12 @@ transaction envelope and with `envelope: "none"` inside a caller transaction.
 Changes to the published entry points (`index.ts`, `tokens.ts`, `language-service.ts`) made
 while the grammar is assembled from factories
 ([ADR 0002](../../docs/adr/0002-multi-dialect-grammar-composition.md), Decision 11).
+
+### Generic `PRAGMA` (SQG-04)
+
+- `PragmaForeignKeys` is replaced by `Pragma` (`PragmaValue`, `PragmaName` exported). Names and values
+  print as written, no longer normalized to `foreign_keys=ON | OFF`.
+- `SqliteSchemaStatements` has a `pragma` member; `SqliteNames` has `bareName` and `pragmaValueName`.
 
 ### Transaction statements (SQG-03)
 

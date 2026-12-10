@@ -68,10 +68,12 @@ const ruleWrappers: Readonly<Record<string, Wrap>> = {
   "lexical.foreignKeyOption": (input) => `CREATE TABLE "x" ("a" REFERENCES "u" ${input})`,
   "lexical.indexedColumn": indexedColumn,
   "lexical.indexHint": select((input) => `SELECT 1 FROM t ${input}`),
+  "lexical.names.bareName": (input) => `PRAGMA ${input}`,
   "lexical.names.collationName": select((input) => `SELECT 'a' COLLATE ${input}`),
   "lexical.names.functionName": select((input) => `SELECT ${input}(1)`),
   "lexical.names.identifier": select((input) => `SELECT 1 AS ${input}`),
   "lexical.names.nameIdentifier": (input) => `CREATE TABLE ${input} ("a")`,
+  "lexical.names.pragmaValueName": (input) => `PRAGMA user_version=${input}`,
   "lexical.names.qualifierName": select((input) => `SELECT ${input}.a FROM t AS ${input}`),
   "lexical.names.tableKeyColumnName": (input) =>
     `CREATE TABLE "x" (${input}, PRIMARY KEY (${input}))`,

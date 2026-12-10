@@ -205,7 +205,9 @@ export type {
 export type {
   Begin,
   Commit,
-  PragmaForeignKeys,
+  Pragma,
+  PragmaName,
+  PragmaValue,
   Release,
   Rollback,
   Savepoint,

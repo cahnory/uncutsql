@@ -2,13 +2,19 @@
 // keep their optional words, so that formatting writes them back.
 import { Effect, Result } from "effect";
 
-import { EncodeError, make, read } from "@uncutsql/codec";
+import { EncodeError, make, read, taggedUnion, transform } from "@uncutsql/codec";
 import type { Codec, Cursor } from "@uncutsql/codec";
 
 import { keywordChoice } from "../operators/keyword-choice.ts";
 import { keyword } from "../operators/keyword.ts";
 import { punctuation } from "../operators/punctuation.ts";
 import type { SqliteLexical } from "./lexical.ts";
+import { numericLiteral } from "./numeric-literal.ts";
+import type { NumericLiteral } from "./numeric-literal.ts";
+import { signedNumber } from "./signed-number.ts";
+import type { SignedNumber } from "./signed-number.ts";
+import { stringLiteral } from "./string-literal.ts";
+import type { StringLiteral } from "./string-literal.ts";
 
 /** `BEGIN [DEFERRED | IMMEDIATE | EXCLUSIVE] [TRANSACTION]`. */
 export interface Begin {
@@ -44,13 +50,23 @@ export interface Release {
   readonly savepoint?: true;
 }
 
-/** `PRAGMA foreign_keys=ON` or `OFF`. */
-export interface PragmaForeignKeys {
-  readonly _tag: "PragmaForeignKeys";
-  readonly value: "ON" | "OFF";
+/** A name or keyword as a pragma value, such as `ON`, `WAL` or `DELETE`. */
+export interface PragmaName {
+  readonly _tag: "PragmaName";
+  readonly value: string;
 }
 
-export type SessionStatement = Begin | Commit | Rollback | Savepoint | Release | PragmaForeignKeys;
+export type PragmaValue = NumericLiteral | SignedNumber | StringLiteral | PragmaName;
+
+/** `PRAGMA [schema.]name`, `… = value` or `…(value)`. */
+export interface Pragma {
+  readonly _tag: "Pragma";
+  readonly name: string;
+  readonly schema?: string;
+  readonly value?: { readonly form: "=" | "()"; readonly value: PragmaValue };
+}
+
+export type SessionStatement = Begin | Commit | Rollback | Savepoint | Release | Pragma;
 
 const beginKeyword = keyword("BEGIN");
 const modes = keywordChoice(["DEFERRED", "IMMEDIATE", "EXCLUSIVE"]);
@@ -204,21 +220,69 @@ export const savepointStatementRules = ({
 });
 
 const pragmaKeyword = keyword("PRAGMA");
-const foreignKeys = keyword("FOREIGN_KEYS");
+const dot = punctuation(".");
+// SQLite reads `==` as `=`; the longer token is tried first.
+const doubleEquals = punctuation("==");
 const equals = punctuation("=");
-const onOff = keywordChoice(["ON", "OFF"]);
+const open = punctuation("(");
+const close = punctuation(")");
 
-export const pragmaForeignKeysStatement: Codec<PragmaForeignKeys> = make<PragmaForeignKeys>({
-  decode: (cursor) =>
-    Effect.gen(function* () {
-      let { next } = yield* pragmaKeyword.decode(cursor);
-      next = (yield* foreignKeys.decode(next)).next;
-      next = (yield* equals.decode(next)).next;
-      const value = yield* onOff.decode(next);
-      return read<PragmaForeignKeys>({ _tag: "PragmaForeignKeys", value: value.value }, value.next);
+/** Builds `PRAGMA`, over the names of `lexical`. Any pragma name is read (ADR 0053 Decision 2). */
+export const pragmaStatementRule = ({
+  names: { bareName, pragmaValueName },
+}: SqliteLexical): Codec<Pragma> => {
+  const pragmaValue: Codec<PragmaValue> = taggedUnion({
+    NumericLiteral: numericLiteral,
+    UnaryExpression: signedNumber,
+    // Before names, which also read string tokens.
+    StringLiteral: stringLiteral,
+    PragmaName: transform(pragmaValueName, {
+      decode: (value): PragmaName => ({ _tag: "PragmaName", value }),
+      encode: (name: PragmaName) => name.value,
     }),
-  encode: (value) =>
-    value._tag === "PragmaForeignKeys" && (value.value === "ON" || value.value === "OFF")
-      ? Effect.succeed(`PRAGMA foreign_keys=${value.value}`)
-      : Effect.fail(new EncodeError({ message: "Expected PRAGMA foreign_keys=ON or OFF" })),
-});
+  });
+  return statement<Pragma>(
+    "Pragma",
+    (cursor) =>
+      Effect.gen(function* () {
+        let name = yield* bareName.decode((yield* pragmaKeyword.decode(cursor)).next);
+        let schema: string | undefined;
+        const nodes = [...name.nodes];
+        const qualified = yield* accept(dot, name.next);
+        if (qualified.found) {
+          schema = name.value;
+          name = yield* bareName.decode(qualified.next);
+          nodes.push(...name.nodes);
+        }
+        const base: Pragma = {
+          _tag: "Pragma",
+          name: name.value,
+          ...(schema === undefined ? {} : { schema }),
+        };
+        const doubled = yield* accept(doubleEquals, name.next);
+        const assigned = doubled.found ? doubled : yield* accept(equals, name.next);
+        const called = assigned.found ? assigned : yield* accept(open, name.next);
+        if (!called.found) {
+          return read(base, name.next, nodes);
+        }
+        const value = yield* pragmaValue.decode(called.next);
+        const next = assigned.found ? value.next : (yield* close.decode(value.next)).next;
+        nodes.push(...value.nodes);
+        return read<Pragma>(
+          { ...base, value: { form: assigned.found ? "=" : "()", value: value.value } },
+          next,
+          nodes,
+        );
+      }),
+    ({ name, schema, value }) =>
+      Effect.gen(function* () {
+        const prefix = schema === undefined ? "" : `${yield* bareName.encode(schema)}.`;
+        const head = `PRAGMA ${prefix}${yield* bareName.encode(name)}`;
+        if (value === undefined) {
+          return head;
+        }
+        const written = yield* pragmaValue.encode(value.value);
+        return value.form === "=" ? `${head}=${written}` : `${head}(${written})`;
+      }),
+  );
+};

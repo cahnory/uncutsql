@@ -8,6 +8,7 @@ import {
   externalObjects,
   functionLabel,
   NotModelledYet,
+  OpaqueStatement,
   SchemaDiffError,
   schemaValueEqual,
   UnmatchedTransaction,
@@ -40,6 +41,7 @@ import type { CreateView } from "./codecs/create-view/create-view-rule.ts";
 import type { DataStatement } from "./codecs/data-statements.ts";
 import type { DropStatement } from "./codecs/drop-statement.ts";
 import type { Expression } from "./codecs/expression/types.ts";
+import type { Pragma, PragmaValue } from "./codecs/session-statements.ts";
 import type { TableDefinition } from "./codecs/table-definition/table-definition-rule.ts";
 import type { TableOption } from "./codecs/table-options.ts";
 import { flowLowering, rolledBack } from "./data-flow.ts";
@@ -1544,11 +1546,13 @@ const structureBuilder = (
       // structure that a rollback undoes.
       case "Begin":
       case "Commit":
-      case "PragmaForeignKeys":
       case "Release":
       case "Rollback":
       case "Savepoint": {
         return Effect.succeed([]);
+      }
+      case "Pragma": {
+        return Effect.succeed(pragmaOutcome(statement, side));
       }
     }
   };
@@ -1680,6 +1684,43 @@ const transactionReplay = (side: DiffDiagnostic["side"], save: () => () => void)
   };
 };
 
+/**
+ * Whether SQLite reads the value of a boolean pragma as true: a nonzero 32-bit integer prefix, or
+ * ON, YES or TRUE. A negative number is false, as SQLite does not read the sign.
+ */
+const isTrue = (value: PragmaValue): boolean => {
+  if (value._tag === "UnaryExpression") {
+    return value.operator === "+" && isTrue(value.operand);
+  }
+  const text = foldIdentifier(value.value);
+  const digits = /^(?:0x[0-9a-f_]+|[0-9_]+)/.exec(text)?.[0];
+  if (digits === undefined) {
+    return text === "on" || text === "yes" || text === "true";
+  }
+  const number = Number(digits.replaceAll("_", ""));
+  return number !== 0 && number <= (digits.startsWith("0x") ? 0xffffffff : 0x7fffffff);
+};
+
+/** The refusal of a pragma whose effect the replay cannot follow (ADR 0053 Decisions 4.3 and 6). */
+const pragmaOutcome = (
+  { name, schema = "main", value }: Pragma,
+  side: DiffDiagnostic["side"],
+): readonly DiffDiagnostic[] => {
+  const folded = foldIdentifier(name);
+  const table = { catalog: schema, name: folded };
+  if (folded === "writable_schema") {
+    const message =
+      "PRAGMA writable_schema: edits of the schema table cannot be checked; write the statements directly";
+    return [{ code: OpaqueStatement, message, side, table }];
+  }
+  if (folded === "legacy_alter_table" && value !== undefined && isTrue(value.value)) {
+    const message =
+      "PRAGMA legacy_alter_table=ON: legacy ALTER TABLE renames are not supported yet";
+    return [{ code: NotModelledYet, message, side, table }];
+  }
+  return [];
+};
+
 /** Where a statement stands against the `BEGIN … COMMIT` envelope of its document. */
 type EnvelopePlace = "before" | "inside" | "after";
 
@@ -1724,7 +1765,12 @@ const transactionRules = (
   if (place === undefined) {
     return [];
   }
-  if (statement._tag === "PragmaForeignKeys" && place === "inside") {
+  if (
+    statement._tag === "Pragma" &&
+    foldIdentifier(statement.name) === "foreign_keys" &&
+    statement.value !== undefined &&
+    place === "inside"
+  ) {
     return [
       {
         code: "PragmaInTransaction",

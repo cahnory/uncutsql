@@ -60,12 +60,16 @@ their combined order):
   cannot be `PRIMARY KEY`, `UNIQUE`, a stored generated column, or `NOT NULL` without a non-NULL
   default.
 - **`BEGIN [DEFERRED | IMMEDIATE | EXCLUSIVE]`**, **`COMMIT`** or **`END`**, **`ROLLBACK [TO name]`**,
-  **`SAVEPOINT name`**, **`RELEASE name`** and **`PRAGMA foreign_keys=ON | OFF`**. `ROLLBACK` and
+  **`SAVEPOINT name`** and **`RELEASE name`**. `ROLLBACK` and
   `ROLLBACK TO` undo the schema changes made since the matching start; the others have no effect on
   the schema. A statement with no matching transaction or savepoint in its file, or a `BEGIN` inside
   a transaction, is an error (`UnmatchedTransaction`). In a file with `BEGIN … COMMIT`, a `PRAGMA foreign_keys` inside the
   transaction (`PragmaInTransaction`, SQLite ignores it there) and a data statement outside it
   (`DataStatementOutsideTransaction`) are errors.
+- **`PRAGMA [schema.]name`**, **`… = value`** and **`…(value)`**, for any name. Pragmas have no effect
+  on the schema, with two refusals: turning `legacy_alter_table` on is not supported yet, and
+  `writable_schema` is refused (`OpaqueStatement`): write the statements directly. A migration can
+  still run only the pragmas that its driver allows.
 
 The table of a `CREATE INDEX`, the table or view of a `CREATE TRIGGER` and the target of a `DROP`
 or `ALTER TABLE` must be declared by an earlier statement; in a schema directory, which is read in sorted path
@@ -98,7 +102,7 @@ drop guards included: a migration's up script, read after the schema it starts f
 schema it targets.
 
 Other statements (other `ALTER TABLE`, `DROP`, `REPLACE INTO`, `UPDATE OR …`, `RETURNING`,
-`WITH` before `INSERT`, `UPDATE` or `DELETE`, a query that starts with `WITH` or `VALUES`, other pragmas, …) are not supported
+`WITH` before `INSERT`, `UPDATE` or `DELETE`, a query that starts with `WITH` or `VALUES`, …) are not supported
 yet: they are rejected with the file, line and column. `CREATE TABLE … AS SELECT` is parsed and
 formatted, but refused with a "not supported yet" error at the statement: declare the table with
 explicit columns.

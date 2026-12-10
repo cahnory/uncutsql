@@ -37,13 +37,13 @@ import type { FromClause, Query } from "./codecs/query/types.ts";
 import {
   beginStatement,
   commitStatement,
-  pragmaForeignKeysStatement,
+  pragmaStatementRule,
   savepointStatementRules,
 } from "./codecs/session-statements.ts";
 import type {
   Begin,
   Commit,
-  PragmaForeignKeys,
+  Pragma,
   Release,
   Rollback,
   Savepoint,
@@ -97,6 +97,7 @@ export interface SqliteSchemaStatements<
   readonly delete: Codec<Delete<Self>>;
   readonly dropStatement: Codec<DropStatement>;
   readonly insert: Codec<Insert<Self>>;
+  readonly pragma: Codec<Pragma>;
   readonly release: Codec<Release>;
   readonly rollback: Codec<Rollback>;
   readonly savepoint: Codec<Savepoint>;
@@ -147,6 +148,7 @@ export const sqliteSchemaStatements = <
   createViewBody: createViewBodyRule(queries.schema, lexical),
   dropStatement: dropStatementRule(lexical),
   ...dataStatementRules({ expression, from, lexical, query: queries.result }),
+  pragma: pragmaStatementRule(lexical),
   ...savepointStatementRules(lexical),
 });
 
@@ -217,7 +219,7 @@ export type SqliteStatementMembers<
   readonly END: StatementMember<Commit>;
   readonly INDEX: StatementMember<CreateIndex<Self>>;
   readonly INSERT: StatementMember<Insert<Self>>;
-  readonly PRAGMA: StatementMember<PragmaForeignKeys>;
+  readonly PRAGMA: StatementMember<Pragma>;
   readonly RELEASE: StatementMember<Release>;
   readonly ROLLBACK: StatementMember<Rollback>;
   readonly SAVEPOINT: StatementMember<Savepoint>;
@@ -304,9 +306,9 @@ export const sqliteStatements = ({
   },
 
   PRAGMA: {
-    codec: pragmaForeignKeysStatement,
+    codec: statements.pragma,
     modifiers: [],
-    tags: { PragmaForeignKeys: true },
+    tags: { Pragma: true },
     withoutCreate: true,
   },
 

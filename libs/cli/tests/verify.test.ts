@@ -248,61 +248,45 @@ test("sqlite: verify warns on a statement that is not modelled yet", () => {
   }
 });
 
-test("sqlite: check and verify report UnmatchedTransaction at its statement", () => {
-  const a = "CREATE TABLE a (id integer);";
-  const f = project("sqlite", a, `${a} CREATE TABLE b (id integer);`);
-  try {
-    const statement = "ROLLBACK TO sp;";
-    const message = "ROLLBACK TO sp: no savepoint sp is open";
-    mkdirSync(f.path("schema"));
-    writeFileSync(f.path("schema/a.uncut.sql"), a);
-    writeFileSync(f.path("schema/b.uncut.sql"), statement);
-    const checked = f.run("check", "schema");
-    assert.equal(checked.status, 1);
-    assert.match(checked.stderr, new RegExp(`schema/b\\.uncut\\.sql: statement 1: ${message}`));
-
-    f.rewrite({ 2: replaceBody(statement) });
-    const verified = f.run("verify");
-    assert.equal(verified.status, 1, verified.stderr);
-    assert.match(
-      verified.stderr,
-      new RegExp(`migrations/000002\\.up\\.sql: statement 1: ${message}`),
-    );
-  } finally {
-    f.close();
-  }
-});
-
-// SQLite has no statement of these outcomes yet, so a dialect reports them in its place.
-for (const code of ["NotModelledYet", "OpaqueStatement"] as const) {
-  test(`check and verify report ${code} at its statement`, () => {
+// `NotModelledYet` is a limit of UncutSQL, so verify only warns; the other outcomes fail it.
+for (const { code, message, statement, verifyStatus } of [
+  {
+    code: "UnmatchedTransaction",
+    message: "ROLLBACK TO sp: no savepoint sp is open",
+    statement: "ROLLBACK TO sp;",
+    verifyStatus: 1,
+  },
+  {
+    code: "NotModelledYet",
+    message: "CREATE TABLE main\\.x AS: tables created from a query are not supported yet",
+    statement: "CREATE TABLE x AS SELECT 1 AS a;",
+    verifyStatus: 0,
+  },
+  {
+    code: "OpaqueStatement",
+    message: "PRAGMA writable_schema: .*write the statements directly",
+    statement: "PRAGMA writable_schema = ON;",
+    verifyStatus: 1,
+  },
+]) {
+  test(`sqlite: check and verify report ${code} at its statement`, () => {
     const a = "CREATE TABLE a (id integer);";
     const f = project("sqlite", a, `${a} CREATE TABLE b (id integer);`);
     try {
-      const module = (specifier: string) => JSON.stringify(import.meta.resolve(specifier));
-      writeFileSync(
-        f.path("stub.mjs"),
-        `import { Effect } from ${module("effect")};
-        import { SchemaDiffError } from ${module("@uncutsql/core")};
-        import { dialect } from ${JSON.stringify(dialects.sqlite)};
-        const diagnostic = { code: "${code}", document: 1, message: "stub", side: "after", statement: 0 };
-        export default {
-          ...dialect,
-          toDatabaseSchema: () => Effect.fail(new SchemaDiffError({ diagnostics: [diagnostic] })),
-        };`,
-      );
-      f.configure({ dialect: "./stub.mjs" });
       mkdirSync(f.path("schema"));
       writeFileSync(f.path("schema/a.uncut.sql"), a);
-      writeFileSync(f.path("schema/b.uncut.sql"), "CREATE TABLE b (id integer);");
-
+      writeFileSync(f.path("schema/b.uncut.sql"), statement);
       const checked = f.run("check", "schema");
       assert.equal(checked.status, 1);
-      assert.match(checked.stderr, /schema\/b\.uncut\.sql: statement 1: stub/);
+      assert.match(checked.stderr, new RegExp(`schema/b\\.uncut\\.sql: statement 1: ${message}`));
 
+      f.rewrite({ 2: replaceBody(statement) });
       const verified = f.run("verify");
-      assert.equal(verified.status, code === "NotModelledYet" ? 0 : 1, verified.stderr);
-      assert.match(verified.stderr, /migrations\/000002\.up\.sql: statement 1: stub/);
+      assert.equal(verified.status, verifyStatus, verified.stderr);
+      assert.match(
+        verified.stderr,
+        new RegExp(`migrations/000002\\.up\\.sql: statement 1: ${message}`),
+      );
     } finally {
       f.close();
     }

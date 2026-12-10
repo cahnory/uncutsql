@@ -349,6 +349,26 @@ for (const sql of [
   });
 }
 
+test("a parsed pragma that the authorizer does not allow is still refused", async () => {
+  const target = fixture();
+  try {
+    await assert.rejects(
+      Effect.runPromise(
+        applyMigrations(
+          target.path,
+          [source(1, "BEGIN;\nPRAGMA user_version = 7;\nCOMMIT;")],
+          model("CREATE TABLE t (id)"),
+          verify,
+        ),
+      ),
+      /Unsupported PRAGMA/,
+    );
+    assert.deepEqual(read(target.path, "PRAGMA user_version"), [{ user_version: 0 }]);
+  } finally {
+    target.close();
+  }
+});
+
 test("ATTACH in a migration body is refused by name", async () => {
   const target = fixture();
   try {

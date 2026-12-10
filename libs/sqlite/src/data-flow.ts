@@ -2348,7 +2348,7 @@ const writes = (statement: Statement, at: StatementStructure): boolean => {
   switch (statement._tag) {
     case "Begin":
     case "Commit":
-    case "PragmaForeignKeys":
+    case "Pragma":
     case "Release":
     case "Rollback":
     case "Savepoint":

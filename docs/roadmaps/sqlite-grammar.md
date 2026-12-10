@@ -30,7 +30,7 @@ Decided with the user (2026-12-10):
 | SQG-01 | Docs          | —          | ADR 0053 accepted, speed budget                   | Low             | ✅ Done    |
 | SQG-02 | Core / CLI    | SQG-01     | Statement outcomes                                | Medium          | ✅ Done    |
 | SQG-03 | SQLite        | SQG-02     | Transactions and savepoints                       | Medium          | ✅ Done    |
-| SQG-04 | SQLite        | SQG-02     | `PRAGMA`                                          | Medium          | ⏳ Pending |
+| SQG-04 | SQLite        | SQG-02     | `PRAGMA`                                          | Medium          | ✅ Done    |
 | SQG-05 | SQLite        | SQG-02     | Maintenance, `ATTACH`, `DETACH`, `EXPLAIN`        | Low–medium      | ⏳ Pending |
 | SQG-06 | SQLite        | SQG-02     | Queries and data statements                       | Medium–high     | ⏳ Pending |
 | SQG-07 | SQLite        | SQG-02     | `ALTER TABLE` actions                             | Medium          | ⏳ Pending |
@@ -49,7 +49,7 @@ flowchart TD
     S3 & S4 & S5 & S6 & S7 & S8 --> S9[SQG-09 Rejection probes, 100%, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class S1,S2,S3 done
+    class S1,S2,S3,S4 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -100,15 +100,17 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### SQG-04 — `PRAGMA`
 
-- [ ] Parse `PRAGMA [schema.]name`, `= value` and `(value)`, with a signed number, a name or keyword, or a string as the value, for every pragma name: the grammar does not enumerate names.
-- [ ] Classify each documented pragma in `libs/sqlite/DEVELOPMENT.md`: no structural effect (the default, including pragmas that only return rows), `foreign_keys` (current rules), `legacy_alter_table = ON` (`NotModelledYet`: it changes what a later `RENAME` does), `writable_schema` (`OpaqueStatement`). An unknown pragma name has no effect, as in SQLite.
-- [ ] The driver's authorizer keeps refusing pragmas in migrations except those it allows today.
+- [x] Parse `PRAGMA [schema.]name`, `= value` and `(value)`, with a signed number, a name or keyword, or a string as the value, for every pragma name: the grammar does not enumerate names.
+- [x] Classify each documented pragma in `libs/sqlite/DEVELOPMENT.md`: no structural effect (the default, including pragmas that only return rows), `foreign_keys` (current rules), `legacy_alter_table = ON` (`NotModelledYet`: it changes what a later `RENAME` does), `writable_schema` (`OpaqueStatement`). An unknown pragma name has no effect, as in SQLite.
+- [x] The driver's authorizer keeps refusing pragmas in migrations except those it allows today.
 
 **Acceptance:** the coverage report shows the `PRAGMA statement` and `Pragmas` sections covered. Replay tests cover each class.
 
 **Depends on:** SQG-02
 
 **Design:** ADR 0053 Decisions 2, 4.3 and 6.
+
+**Status:** done 2026-12-10; the classes are in [`libs/sqlite/DEVELOPMENT.md`](../../libs/sqlite/DEVELOPMENT.md#pragma-adr-0053-decisions-2-43-6).
 
 ### SQG-05 — Maintenance, `ATTACH`, `DETACH`, `EXPLAIN`
 
