@@ -15,7 +15,9 @@ import type {
   TypeScriptValueType,
 } from "./schema.ts";
 import { mapTypeScriptValues } from "./value-mapping.ts";
+import { nonFiniteList, positiveInteger } from "./value-schemas.ts";
 import { renderValueTypes, union } from "./value-types.ts";
+import { foldNonFiniteBrands, mapChildValues } from "./value-walk.ts";
 
 const fact = <S extends Schema.Constraint>(value: S) =>
   Schema.Union([
@@ -46,6 +48,7 @@ const domain: Schema.Codec<SemanticValueDomain> = Schema.Union([
     kind: Schema.Literals(["decimal", "integer", "real"]),
     maximum: Schema.optionalKey(Schema.String),
     minimum: Schema.optionalKey(Schema.String),
+    nonFinite: Schema.optionalKey(nonFiniteList),
     precision: Schema.optionalKey(
       Schema.Struct({
         digits: Schema.Number,
@@ -57,11 +60,16 @@ const domain: Schema.Codec<SemanticValueDomain> = Schema.Union([
   Schema.Struct({
     kind: Schema.Literals(["binary", "boolean", "date", "json", "opaque", "time", "timestamp"]),
   }),
-  Schema.Struct({ kind: Schema.Literal("text"), values: Schema.optionalKey(allowedValues) }),
+  Schema.Struct({
+    class: Schema.optionalKey(Schema.String),
+    kind: Schema.Literal("text"),
+    maxLength: Schema.optionalKey(positiveInteger),
+    values: Schema.optionalKey(allowedValues),
+  }),
   Schema.Struct({
     element,
     kind: Schema.Literal("list"),
-    length: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
+    length: Schema.optionalKey(positiveInteger),
   }),
   Schema.Struct({ fields, kind: Schema.Literal("struct") }),
   Schema.Struct({ key: nestedDomain, kind: Schema.Literal("map"), value: element }),
@@ -161,32 +169,10 @@ const readableBrandIdentity = (identity: string): string => {
 
 /** The value with every brand identity made readable, for a hover. */
 const readableBrands = <Value extends TypeScriptValueType>(value: Value): Value => {
-  // Only brand nodes change; every other node keeps its kind, so the result has the input's type.
-  const rewrite = (value: TypeScriptValueType): unknown => {
-    switch (value.kind) {
-      case "array":
-        return { ...value, element: rewrite(value.element) };
-      case "brand":
-        return {
-          ...value,
-          base: rewrite(value.base),
-          identity: readableBrandIdentity(value.identity),
-        };
-      case "object":
-        return {
-          ...value,
-          properties: value.properties.map((property) => ({
-            ...property,
-            value: rewrite(property.value),
-          })),
-        };
-      case "union":
-        return { ...value, members: value.members.map(rewrite) };
-      default:
-        return value;
-    }
-  };
-  return rewrite(value) as Value;
+  const rewritten = mapChildValues(value, readableBrands);
+  return rewritten.kind === "brand"
+    ? { ...rewritten, identity: readableBrandIdentity(rewritten.identity) }
+    : rewritten;
 };
 
 /** A declaration for a hover, which is not a module: no `export`. */
@@ -201,8 +187,10 @@ const hoverDeclaration = (declaration: ts.TypeAliasDeclaration) =>
 
 const renderDescriptionValues = (
   schema: TypeScriptApplicationSchema,
-  values: readonly TypeScriptValueType[],
+  mapped: readonly TypeScriptValueType[],
 ) => {
+  // Before the definitions are collected and brand identities are rewritten.
+  const values = mapped.map(foldNonFiniteBrands(schema.namedTypes));
   const definitions = new Map(schema.namedTypes.map((definition) => [definition.id, definition]));
   const used = new Set<string>();
   const visit = (value: TypeScriptValueType): void => {
@@ -212,6 +200,9 @@ const renderDescriptionValues = (
         break;
       case "brand":
         visit(value.base);
+        break;
+      case "limited":
+        visit(value.value);
         break;
       case "named": {
         const definition = definitions.get(value.id);

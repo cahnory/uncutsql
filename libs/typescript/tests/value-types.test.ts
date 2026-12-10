@@ -332,3 +332,21 @@ const wrongOpaque: QuotedImport = "other";
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stdout + result.stderr);
 });
+
+test("renders a limited atom as its value and any number as number", () => {
+  const brand = { base: number, identity: "account", kind: "brand" } as const;
+  const limits = { integer: true } as const;
+  assert.deepEqual(
+    print(
+      renderValueTypes(
+        [{ id: "account", name: "AccountId", value: brand }],
+        [
+          { kind: "limited", limits, value: { ...number, nonFinite: ["NaN"] } },
+          { kind: "limited", limits, value: { id: "account", kind: "named" } },
+          { kind: "limited", limits, value: brand },
+        ],
+      ),
+    ).values,
+    ["number", "AccountId", 'Brand<number, "account">'],
+  );
+});

@@ -8,31 +8,31 @@ const canonicalBrand = <S extends Schema.Constraint, const Id extends string>(ba
 
 const sqlField = <S extends Schema.Top, I extends Schema.Top, U extends Schema.Top>(select: S, insert: I, update: U) => Model.Field({ select, insert, update, json: select, jsonCreate: insert, jsonUpdate: update });
 
-export const AccountsId = canonicalBrand(Schema.Number, "[\"column\",null,null,null,\"accounts\",\"id\"]");
+export const AccountsId = canonicalBrand(Schema.Finite, "[\"column\",null,null,null,\"accounts\",\"id\"]");
 export type AccountsId = typeof AccountsId.Type;
 
 export class Accounts extends Model.Class<Accounts>("accounts")({
-    ["active"]: sqlField(Schema.Number, Schema.optionalKey(Schema.Number), Schema.optionalKey(Schema.Number)),
+    ["active"]: sqlField(Schema.Finite, Schema.optionalKey(Schema.Finite), Schema.optionalKey(Schema.Finite)),
     ["created_at"]: sqlField(Schema.Date, Schema.optionalKey(Schema.Date), Schema.optionalKey(Schema.Date)),
     ["display_name"]: sqlField(Schema.Union([Schema.String, Schema.Null]), Schema.optionalKey(Schema.Never), Schema.optionalKey(Schema.Never)),
     ["email"]: sqlField(Schema.String, Schema.String, Schema.optionalKey(Schema.String)),
-    ["id"]: sqlField(AccountsId, Schema.optionalKey(AccountsId), Schema.optionalKey(AccountsId)),
+    ["id"]: sqlField(AccountsId, Schema.optionalKey(AccountsId.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(4294967295))), Schema.optionalKey(AccountsId.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(4294967295)))),
     ["plan"]: sqlField(Schema.Union([Schema.Literal("free"), Schema.Literal("pro")]), Schema.optionalKey(Schema.Union([Schema.Literal("free"), Schema.Literal("pro")])), Schema.optionalKey(Schema.Union([Schema.Literal("free"), Schema.Literal("pro")]))),
     ["public_id"]: sqlField(Schema.String, Schema.optionalKey(Schema.String), Schema.optionalKey(Schema.String)),
     ["updated_at"]: sqlField(Schema.Date, Schema.optionalKey(Schema.Date), Schema.optionalKey(Schema.Date))
 }) {
 }
 
-export const OrdersId = canonicalBrand(Schema.Number, "[\"column\",null,null,null,\"orders\",\"id\"]");
+export const OrdersId = canonicalBrand(Schema.Finite, "[\"column\",null,null,null,\"orders\",\"id\"]");
 export type OrdersId = typeof OrdersId.Type;
 
 export class Orders extends Model.Class<Orders>("orders")({
-    ["customer_id"]: sqlField(AccountsId, AccountsId, Schema.optionalKey(AccountsId)),
-    ["id"]: sqlField(OrdersId, Schema.optionalKey(OrdersId), Schema.optionalKey(OrdersId)),
+    ["customer_id"]: sqlField(AccountsId, AccountsId.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(4294967295)), Schema.optionalKey(AccountsId.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(4294967295)))),
+    ["id"]: sqlField(OrdersId, Schema.optionalKey(OrdersId.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(4294967295))), Schema.optionalKey(OrdersId.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(4294967295)))),
     ["note"]: sqlField(Schema.Union([Schema.String, Schema.Null]), Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])), Schema.optionalKey(Schema.Union([Schema.String, Schema.Null]))),
     ["placed_on"]: sqlField(Schema.Date, Schema.optionalKey(Schema.Date), Schema.optionalKey(Schema.Date)),
-    ["reviewer_id"]: sqlField(Schema.Union([AccountsId, Schema.Null]), Schema.optionalKey(Schema.Union([AccountsId, Schema.Null])), Schema.optionalKey(Schema.Union([AccountsId, Schema.Null]))),
-    ["total"]: sqlField(Schema.String, Schema.String, Schema.optionalKey(Schema.String))
+    ["reviewer_id"]: sqlField(Schema.Union([AccountsId, Schema.Null]), Schema.optionalKey(Schema.Union([AccountsId.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(4294967295)), Schema.Null])), Schema.optionalKey(Schema.Union([AccountsId.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(4294967295)), Schema.Null]))),
+    ["total"]: sqlField(Schema.String, Schema.String.check(Schema.isPattern(/^(?=[+-]?\.?\d)[+-]?0*\d{0,10}(?:\.\d{0,2})?$/)), Schema.optionalKey(Schema.String.check(Schema.isPattern(/^(?=[+-]?\.?\d)[+-]?0*\d{0,10}(?:\.\d{0,2})?$/))))
 }) {
 }
 

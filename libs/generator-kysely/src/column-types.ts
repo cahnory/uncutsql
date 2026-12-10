@@ -2,7 +2,14 @@ import { Result } from "effect";
 import ts from "typescript";
 
 import { CodegenError } from "@uncutsql/core";
-import { allocateAlias, renderValueTypes, typeImport, union } from "@uncutsql/typescript";
+import {
+  allocateAlias,
+  foldNonFiniteBrands,
+  renderValueTypes,
+  typeImport,
+  union,
+  withoutLimits,
+} from "@uncutsql/typescript";
 import type {
   TypeScriptColumn,
   TypeScriptNamedType,
@@ -88,7 +95,28 @@ const sameValue = (a: TypeScriptValueType, b: TypeScriptValueType): boolean => {
         a.members.length === b.members.length &&
         a.members.every((member, index) => sameValue(member, b.members[index]!))
       );
+    // `renderColumnTypes` removes limits before comparing.
+    case "limited":
+      return false;
   }
+};
+
+/**
+ * Limits and a brand's `nonFinite` do not change a TypeScript type, so they must not tell
+ * operations apart.
+ */
+const typeOnly = (
+  column: TypeScriptColumn,
+  fold: (value: TypeScriptValueType) => TypeScriptValueType,
+): TypeScriptColumn => {
+  const { insert, select, update } = column;
+  const strip = (value: TypeScriptValueType) => fold(withoutLimits(value));
+  return {
+    ...column,
+    insert: insert.allowed ? { ...insert, value: strip(insert.value) } : insert,
+    select: strip(select),
+    update: update.allowed ? { ...update, value: strip(update.value) } : update,
+  };
 };
 
 const insertIssues = {
@@ -124,11 +152,14 @@ export interface RenderedColumnTypes {
 
 /** Render the column types that will share a single output module. */
 export const renderColumnTypes = (
-  namedTypes: readonly TypeScriptNamedType[],
-  columns: readonly TypeScriptColumn[],
+  mappedTypes: readonly TypeScriptNamedType[],
+  mappedColumns: readonly TypeScriptColumn[],
   reservedNames: readonly string[] = [],
 ): Result.Result<RenderedColumnTypes, CodegenError> =>
   Result.gen(function* () {
+    const namedTypes = mappedTypes.map((type) => ({ ...type, value: withoutLimits(type.value) }));
+    const fold = foldNonFiniteBrands(namedTypes);
+    const columns = mappedColumns.map((column) => typeOnly(column, fold));
     const reserved = new Set(reservedNames);
     const helpers = {
       ColumnType: allocateAlias("ColumnType", reserved),

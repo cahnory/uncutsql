@@ -5,7 +5,7 @@
 
 This package owns the mapped TypeScript schema that generators consume. Its
 application contract ID is `@uncutsql/typescript` and its current version is
-`2` (see [Breaking changes](#breaking-changes)). Use the exported `typeScriptApplicationContract` for schema and plugin
+`3` (see [Breaking changes](#breaking-changes)). Use the exported `typeScriptApplicationContract` for schema and plugin
 metadata. The contract version is independent of the npm package version.
 Implementation status lives in the [codegen roadmap](../../docs/roadmaps/codegen.md).
 
@@ -30,7 +30,7 @@ present. Omission belongs to the write policy.
 
 The mapper records the sources of non-null representations in optional column
 `notes`. The decoder requires a non-empty array of non-empty strings when the
-field is present. Generators ignore it and the contract stays at version 2.
+field is present. Generators ignore it.
 
 Value nodes describe primitives, `Uint8Array`, `Date`, literals, flat unions,
 null, named references, external references, brands, arrays and objects. An
@@ -54,8 +54,26 @@ Mapped tables and columns carry an optional, non-empty `comment`, copied from
 the semantic contract ([ADR 0029](../../docs/adr/0029-postgresql-comments.md)
 Decision 5). Both decoders refuse an empty string. The profile option
 `comments` (default `true`, resolved as `ResolvedTypeScriptProfile.comments`)
-drops them in the mapper, so generators have no option of their own. The fields
-are additive, so the contract stays at version 2.
+drops them in the mapper, so generators have no option of their own.
+
+**Limits and non-finite numbers** (contract version 3,
+[ADR 0052](../../docs/adr/0052-type-limits.md) Decision 1). A `number` is finite
+unless its `nonFinite` lists more values. A `limited` atom wraps a primitive, a
+brand or a named brand with `TypeScriptLimits`. The mapper copies a numeric
+domain's `nonFinite` onto the `number` mapped from it, kind policies included,
+never for column overrides (Decision 4). On top-level `insert` and `update`
+values it also wraps each primitive member in the limits of its domain
+(Decisions 2 and 3, `domainLimits`), unless the profile option `limits` is
+`false`. Members differing only by `nonFinite` and limits merge: the union of
+`nonFinite`, and limits only when all are equal. A decimal with a negative scale
+gets none, since the contract has no such scale.
+The decoder checks that the limit fields fit the base primitive: for a primitive
+or inline brand on the atom itself, and for a named reference in a filter over the
+whole decoded document, which resolves the id in `namedTypes`. Unknown ids are
+left to the missing-type errors of the renderers. `withoutLimits(value)` returns
+a value with every `limited` atom replaced by its `value`, at any depth, for
+consumers that only need the TypeScript type. `renderValueTypes` renders a
+`limited` atom as its value and any `number` as `number`.
 
 Generators attach a comment with `addJsDocComment(node, comment)`, which
 changes the node in place through `ts.addSyntheticLeadingComment`; use a new
@@ -168,6 +186,17 @@ target is not in the semantic `relations` (an external table) passes on no
 brand. Cycles need an unambiguous
 root. Conflicting roots and incompatible mapped bases carry column diagnostics.
 
+Limits wrap a brand. The policy compares and names bases with limits stripped,
+then puts each write's own limits around the brand, so keys whose limits differ
+share one named type. A write whose base is a union of several non-null members
+loses its limits.
+
+Bases differing only by `nonFinite` are compatible. The named type takes the base
+of the column defining the brand; a use whose `nonFinite` differs gets an inline
+brand of the same identity. `foldNonFiniteBrands(namedTypes)` turns such inline
+brands back into the named reference for type output (`renderValueTypes`, hovers,
+Kysely).
+
 ## Brand identity
 
 Install `@uncutsql/typescript` where generated types are consumed. Consumers
@@ -219,6 +248,26 @@ modules; they order names with `compareCodePoints` from `@uncutsql/core/utils`. 
 
 The expression builders are `literalExpression` (negative numbers, `-0` and negative bigints as a prefix minus; no finiteness check, which `renderValueTypes` and the generators do themselves), `computedEntry` (a computed string-literal key that defines an own property even for `__proto__`), `objectLiteral` (multiline when non-empty), `constStatement` and `namedImport`. `renderValueTypes` reuses `literalExpression` for the sign logic.
 
+## Limit checks
+
+Runtime generators print `decimal` limits with these builders and keep no copy of
+their own ([ADR 0052](../../docs/adr/0052-type-limits.md) Decisions 3 and 7):
+
+- `decimalPattern(digits, scale)`: the `RegExp` for decimal strings, in plain notation only.
+- `fitsDecimalDeclaration()`: the module-local `const fitsDecimal` statement, for decimals
+  as `number`. It passes non-finite numbers. A module declaring it must reserve
+  `fitsDecimal` and must not shadow `Math`, `Number` or `String`.
+- `fitsDecimalCall(digits, scale)`: the `fitsDecimal(digits, scale)` expression.
+- `basePrimitive(value, namedValues)`: the primitive under a limited value, through brands and
+  named types, which selects each limit's check.
+
+`tests/limit-values.ts` is the table both runtime generators are tested against:
+`limitSchema` (a version-3 schema with one table of omittable inserts) and `limitRows`
+(`{ column, value, accepted }`). Workspace tests import it as
+`@uncutsql/typescript/limit-values`; the published package does not export it.
+
+## Descriptions
+
 `mapper.describe` returns a `Result`. It looks up semantic identities in the mapped schema and renders
 column select, insert and update types or a table's select row type. It includes
 the type-only imports and named declarations those types use. An omittable
@@ -231,6 +280,18 @@ one line when all permitted operations use the same sources. See
 [ADR 0043, Decision 1](../../docs/adr/0043-mapper-types-in-the-editor.md#decision-1--mappers-describe-their-own-output).
 
 ## Breaking changes
+
+**Contract version 3 (LIM-03, [ADR 0052](../../docs/adr/0052-type-limits.md) Decision 1).**
+`TypeScriptNonNullValueAtom` gains `{ kind: "limited", limits, value }` and the
+`number` primitive gains `nonFinite`, with the exported `TypeScriptLimits` and
+`TypeScriptNonFinite`. A consumer that switches over every value kind must handle
+`limited`. The decoder and `makeTypeScriptFileGenerator` accept version 3 only.
+
+**Write limits (LIM-04, ADR 0052 Decisions 2, 3 and 6).**
+`ResolvedTypeScriptProfile` gains the required `limits`. Mapped `insert` and
+`update` values may be `limited` atoms. The mapper input decoder now keeps a text
+domain's `maxLength` and `class`, and refuses a `maxLength` that is not a positive
+integer.
 
 **Mapper descriptions (ETS-05, [ADR 0043](../../docs/adr/0043-mapper-types-in-the-editor.md) Decision 1).**
 `ResolvedTypeScriptProfile` gains the required `resolveValueType(identity, operation, kind?)`, which returns the representation and its source. `TypeScriptColumn` gains the optional `notes`. The application contract stays at version 2.

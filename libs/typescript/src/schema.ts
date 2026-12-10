@@ -7,7 +7,7 @@ import type {
 
 export const typeScriptApplicationContract = {
   id: "@uncutsql/typescript",
-  version: 2,
+  version: 3,
 } as const satisfies ApplicationContract;
 
 /** An opaque type-only import. Use "default" for a default export. */
@@ -22,7 +22,29 @@ export interface TypeScriptObjectProperty {
   readonly value: TypeScriptValueType;
 }
 
+export type TypeScriptNonFinite = "NaN" | "Infinity" | "-Infinity";
+
+export type TypeScriptLimits = {
+  /** At most `digits − scale` integral and `scale` fractional digits (number and string bases). */
+  readonly decimal?: { readonly digits: number; readonly scale: number };
+  /** A safe integer (number base only). */
+  readonly integer?: true;
+  /** Inclusive upper bound as an exact integer string (number and bigint bases). */
+  readonly maximum?: string;
+  /** The most code points (string base only), a positive integer. */
+  readonly maxLength?: number;
+  /** Inclusive lower bound as an exact integer string (number and bigint bases). */
+  readonly minimum?: string;
+};
+
 type TypeScriptNonNullValueAtom =
+  | {
+      readonly kind: "limited";
+      /** At least one field, allowed by the base primitive of `value`. */
+      readonly limits: TypeScriptLimits;
+      /** A primitive, a brand or a named brand. */
+      readonly value: TypeScriptNonNullValueAtom;
+    }
   | { readonly element: TypeScriptValueType; readonly kind: "array" }
   | { readonly kind: "object"; readonly properties: readonly TypeScriptObjectProperty[] }
   | {
@@ -36,7 +58,13 @@ type TypeScriptNonNullValueAtom =
   | { readonly kind: "external"; readonly reference: TypeScriptImportReference }
   | { readonly kind: "literal"; readonly value: boolean | number | string | bigint }
   | { readonly id: string; readonly kind: "named" }
-  | { readonly kind: "primitive"; readonly name: "bigint" | "boolean" | "number" | "string" };
+  | { readonly kind: "primitive"; readonly name: "bigint" | "boolean" | "string" }
+  | {
+      readonly kind: "primitive";
+      readonly name: "number";
+      /** Non-finite numbers accepted besides finite ones, in this order, non-empty. Absent: none. */
+      readonly nonFinite?: readonly TypeScriptNonFinite[];
+    };
 
 type TypeScriptNull = { readonly kind: "null" };
 type TypeScriptUnion<Member> = {

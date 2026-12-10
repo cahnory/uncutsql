@@ -194,7 +194,7 @@ test("an UPDATE lowers same-typed columns, NULL and kept literals", () => {
       integer(4),
       {
         _tag: "Convert",
-        domain: { kind: "real" },
+        domain: { kind: "real", nonFinite: ["Infinity", "-Infinity"] },
         failure: "garbage",
         from: "INTEGER",
         kind: "implicit",

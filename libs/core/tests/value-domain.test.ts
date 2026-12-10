@@ -341,3 +341,41 @@ test("a column may list several domains", () => {
   // An unlabelled opaque domain in the list makes it anything.
   assert.equal(fit({ kind: "boolean" }, [integer(), { kind: "opaque" }]), "Fits");
 });
+
+test("a non-finite value must be one the column keeps", () => {
+  const all = ["NaN", "Infinity", "-Infinity"] as const;
+  const numeric = (
+    kind: "decimal" | "real",
+    nonFinite?: readonly ("NaN" | "Infinity" | "-Infinity")[],
+    precision: { digits: number; radix: 2 | 10; scale?: number } = {
+      digits: kind === "real" ? 53 : 12,
+      radix: kind === "real" ? 2 : 10,
+      ...(kind === "decimal" ? { scale: 2 } : {}),
+    },
+  ): SemanticValueDomain => ({ kind, precision, ...(nonFinite ? { nonFinite } : {}) });
+  const decimal12 = numeric("decimal", ["NaN"]);
+  assert.deepEqual(fitsInto(of(numeric("real", [...all])), column(decimal12)), {
+    _tag: "MayNotFit",
+    reason:
+      "it may be real(53) including NaN, Infinity and -Infinity, and the column holds decimal(12,2) including NaN",
+  });
+  assert.deepEqual(fitsInto(of(numeric("decimal", [...all])), column(decimal12)), {
+    _tag: "MayNotFit",
+    reason:
+      "it may be decimal(12,2) including NaN, Infinity and -Infinity, and the column holds decimal(12,2) including NaN",
+  });
+  assert.equal(fit(numeric("decimal", ["NaN"]), numeric("decimal", [...all])), "Fits");
+  assert.equal(
+    fit(numeric("real", [...all], { digits: 24, radix: 2 }), numeric("real", [...all])),
+    "Fits",
+  );
+  // An integer keeps no non-finite values, so the column's list does not change its outcome.
+  const counted: SemanticValueDomain = {
+    kind: "integer",
+    maximum: "5",
+    minimum: "5",
+    precision: { digits: 10, radix: 10, scale: 0 },
+  };
+  assert.equal(fit(counted, decimal12), fit(counted, numeric("decimal", undefined)));
+  assert.equal(fit(counted, decimal12), "Fits");
+});

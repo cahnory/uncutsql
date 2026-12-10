@@ -284,6 +284,9 @@ const keptBy = (value: SemanticValueDomain, column: SemanticValueDomain) => {
   );
 };
 
+/** The non-finite values a numeric domain keeps; none when absent. */
+const nonFiniteOf = (domain: NumericDomain): readonly string[] => domain.nonFinite ?? [];
+
 /** Whether every value of `value` is one of `column`'s. */
 const contained = (value: SemanticValueDomain, column: SemanticValueDomain): boolean => {
   if (schemaValueEqual(value as unknown as SchemaValue, column as unknown as SchemaValue)) {
@@ -297,7 +300,8 @@ const contained = (value: SemanticValueDomain, column: SemanticValueDomain): boo
       (value.kind === column.kind || (value.kind === "integer" && column.kind === "decimal")) &&
       within(value.minimum, column.minimum, -1) &&
       within(value.maximum, column.maximum, 1) &&
-      precisionContained(value, column)
+      precisionContained(value, column) &&
+      nonFiniteOf(value).every((item) => nonFiniteOf(column).includes(item))
     );
   }
   if (value.kind === "text" && column.kind === "text") {
@@ -369,8 +373,16 @@ const describeValues = (domain: SemanticValueDomain): string => {
     minimum !== undefined && minimum === maximum
       ? ` ${minimum}`
       : `${minimum === undefined ? "" : ` from ${minimum}`}${maximum === undefined ? "" : ` up to ${maximum}`}`;
-  return `${kind}${digits ?? ""}${range}`;
+  const nonFinite = nonFiniteOf(domain);
+  const including = nonFinite.length === 0 ? "" : ` including ${listed(nonFinite)}`;
+  return `${kind}${digits ?? ""}${range}${including}`;
 };
+
+/** Items joined as `A`, `A and B` or `A, B and C`. */
+const listed = (items: readonly string[]): string =>
+  items.length < 2
+    ? items.join("")
+    : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 
 const fits: FitOutcome = { _tag: "Fits" };
 

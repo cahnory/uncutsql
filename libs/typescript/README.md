@@ -85,6 +85,7 @@ is optional on update. Reading, inserting and updating can each have their own t
 | `types.byKind`        | Representation per kind of value: `integer`, `real`, `text`, `binary`, `boolean`, `date`, `time`, `timestamp`, `decimal`, `json`, `opaque`, and the nested kinds `list`, `struct`, `map` (see below). An entry for a nested kind replaces the whole nested value. |
 | `branding`            | `false` for plain keys, or `{ "namespace": "…" }` to keep brands of separate applications apart.                                                                                                                                                                  |
 | `columns`             | Overrides for individual columns, selected by table and column name.                                                                                                                                                                                              |
+| `limits`              | `true` (default): insert and update values of the mapped schema carry the [limits](../../docs/codegen.md#write-limits) of their column types. `false`: shape only.                                                                                                |
 | `comments`            | `true` (default): table and column comments of the semantic schema become [documentation comments](../../docs/codegen.md#documentation-comments). `false`: drop them.                                                                                             |
 
 **Representations** are `"number"`, `"bigint"`, `"string"`, `"boolean"`, `"Date"`,
@@ -131,6 +132,19 @@ with it, both when reading and when writing:
   `"mode": "conservative"` types columns with every possibility.
 - **PostgreSQL** with `pg`, and **MySQL** with `mysql2`: see the settings in the
   [code generation guide](../../docs/codegen.md#postgresql).
+
+## Limits
+
+With `limits` on (the default), `insert` and `update` values carry the
+[write limits](../../docs/codegen.md#write-limits) of their column types, and the Zod and Effect
+generators print them as checks. Select values carry none. What users can hit:
+
+- Decimal numbers are checked on `String(v)`, the text the `pg` driver sends. A driver that sends
+  numbers differently needs the value converted to a decimal string first.
+- Decimal strings must use plain notation (`"12.50"`, not `"1.25e1"`) with no more fraction digits
+  than the scale.
+- Labelled text such as `uuid`, column overrides and nested values get no limits.
+- `"limits": false` removes every write limit and keeps the non-finite numbers.
 
 ## Branded keys
 

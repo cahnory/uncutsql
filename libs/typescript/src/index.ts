@@ -10,6 +10,12 @@ export {
   namedImport,
   objectLiteral,
 } from "./expressions.ts";
+export {
+  basePrimitive,
+  decimalPattern,
+  fitsDecimalCall,
+  fitsDecimalDeclaration,
+} from "./limit-checks.ts";
 export { walkMappedModule } from "./module-walk.ts";
 export type { MappedModuleWalk, MappedModuleWalkOptions } from "./module-walk.ts";
 export { addJsDocComment } from "./jsdoc.ts";
@@ -23,7 +29,9 @@ export type {
   TypeScriptColumn,
   TypeScriptImportReference,
   TypeScriptInsert,
+  TypeScriptLimits,
   TypeScriptNamedType,
+  TypeScriptNonFinite,
   TypeScriptNonNullValueType,
   TypeScriptObjectProperty,
   TypeScriptRelation,
@@ -35,3 +43,4 @@ export type {
 export { mapTypeScriptValues } from "./value-mapping.ts";
 export { allocateAlias, quote, renderValueTypes, typeImport, union } from "./value-types.ts";
 export type { RenderedValueTypes } from "./value-types.ts";
+export { foldNonFiniteBrands, withoutLimits } from "./value-walk.ts";

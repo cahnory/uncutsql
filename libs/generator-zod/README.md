@@ -53,12 +53,12 @@ export const Accounts = {
   insert: z.strictObject({
     ["created_at"]: z.exactOptional(z.string()),
     ["email"]: z.string(),
-    ["id"]: z.exactOptional(AccountsId),
+    ["id"]: z.exactOptional(AccountsId.check(z.int())),
   }),
   update: z.strictObject({
     ["created_at"]: z.exactOptional(z.string()),
     ["email"]: z.exactOptional(z.string()),
-    ["id"]: z.exactOptional(AccountsId),
+    ["id"]: z.exactOptional(AccountsId.check(z.int())),
   }),
 } as const;
 export type Accounts = z.output<typeof Accounts.select>;
@@ -106,6 +106,20 @@ Type mappings are set in the mapper profile: see [@uncutsql/typescript](../types
   value may be `null`.
 - **`update` uses the same rules.** Its keys are exactly optional, so a partial update passes
   only the keys it changes, and a prohibited column stays typed `never`.
+
+### Limits and non-finite numbers
+
+`insert` and `update` also check the limits the mapper derives from the column type, such as an
+integer range, a text length or a decimal precision. `select` checks none. A number column
+accepts `NaN`, `Infinity` or `-Infinity` only if the database stores that value unchanged.
+
+- Decimal numbers are checked on `String(v)`, the text the `pg` driver sends. If your driver
+  sends numbers differently, convert the value to a decimal string in your code first.
+- Decimal strings must use plain notation (`"12.50"`, not `"1.25e1"`) with no more fraction digits
+  than the scale.
+- Labelled text such as `uuid`, column overrides and nested values get no limits. `limits: false`
+  in the mapper removes every write limit and keeps the non-finite numbers.
+- Text lengths count code points, as PostgreSQL counts `varchar(n)` characters.
 
 ### `exactOptionalPropertyTypes`
 

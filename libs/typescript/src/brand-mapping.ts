@@ -1,4 +1,4 @@
-import { Effect, Equal } from "effect";
+import { Effect } from "effect";
 
 import { CodegenError, tableKey } from "@uncutsql/core";
 import type { ColumnIdentity, SemanticDatabaseSchema } from "@uncutsql/core";
@@ -13,25 +13,34 @@ import type {
   TypeScriptNonNullValueType,
   TypeScriptValueType,
 } from "./schema.ts";
+import { sameBase, withoutLimits, withoutNonFinite } from "./value-walk.ts";
 
 const keyOf = (column: ColumnIdentity) => createTypeScriptBrandIdentity({ column, kind: "column" });
 
-const baseOf = (value: TypeScriptValueType): TypeScriptNonNullValueType | undefined => {
-  if (value.kind !== "union") {
-    return value.kind === "null" ? undefined : value;
+const nonNullMembers = (value: TypeScriptValueType) => {
+  if (value.kind === "union") {
+    return value.members.filter((member) => member.kind !== "null");
   }
-  const [first, second, ...rest] = value.members.filter((member) => member.kind !== "null");
-  return first && second ? { kind: "union", members: [first, second, ...rest] } : first;
+  return value.kind === "null" ? [] : [value];
 };
 
-const sameBase = (a: TypeScriptNonNullValueType, b: TypeScriptNonNullValueType) => {
-  const left = a.kind === "union" ? a.members : [a];
-  const right = b.kind === "union" ? b.members : [b];
-  return (
-    left.every((x) => right.some((y) => Equal.equals(x, y))) &&
-    right.every((x) => left.some((y) => Equal.equals(x, y)))
-  );
+/** The non-null domain a brand wraps. Limits are never part of it. */
+const baseOf = (value: TypeScriptValueType): TypeScriptNonNullValueType | undefined => {
+  const [first, second, ...rest] = nonNullMembers(value);
+  const base: TypeScriptNonNullValueType | undefined =
+    first && second ? { kind: "union", members: [first, second, ...rest] } : first;
+  return base && withoutLimits(base);
 };
+
+/** The limits to put back around the brand: only those of a sole non-null member. */
+const limitsOf = (value: TypeScriptValueType) => {
+  const [only, other] = nonNullMembers(value);
+  return only?.kind === "limited" && !other ? only.limits : undefined;
+};
+
+/** Columns may share a brand when their bases differ only by `nonFinite`. */
+const compatibleBases = (a: TypeScriptNonNullValueType, b: TypeScriptNonNullValueType) =>
+  sameBase(withoutNonFinite(a), withoutNonFinite(b));
 
 const issue = (code: string, message: string, ...columns: ColumnIdentity[]) =>
   new CodegenError({
@@ -176,6 +185,8 @@ export const applyTypeScriptBrands = (
     const operations = new Map<string, TypeScriptNonNullValueType>();
     const branded = new Map<string, TypeScriptColumn>();
     const resolved = new Map<string, readonly [string, string]>();
+    // Columns whose own policy names an identity, as opposed to inheriting it.
+    const declared = new Map<string, string>();
     const namespace =
       profile.branding.namespace === undefined ? {} : { namespace: profile.branding.namespace };
     for (const group of components(nodes)) {
@@ -198,23 +209,25 @@ export const applyTypeScriptBrands = (
           }
         }
         if (typeof override === "object") {
-          roots.set(
-            createTypeScriptBrandIdentity({ key: override.key, kind: "explicit", ...namespace }),
-            override.key,
-          );
+          const id = createTypeScriptBrandIdentity({
+            key: override.key,
+            kind: "explicit",
+            ...namespace,
+          });
+          roots.set(id, override.key);
+          declared.set(key, id);
         } else if (primary || override === true) {
           const label =
             column.identity.table.name +
             column.propertyName.charAt(0).toUpperCase() +
             column.propertyName.slice(1);
-          automatic.set(
-            createTypeScriptBrandIdentity({
-              column: column.identity,
-              kind: "column",
-              ...namespace,
-            }),
-            label,
-          );
+          const id = createTypeScriptBrandIdentity({
+            column: column.identity,
+            kind: "column",
+            ...namespace,
+          });
+          automatic.set(id, label);
+          declared.set(key, id);
         }
       }
       const candidates = roots.size ? roots : automatic;
@@ -240,7 +253,17 @@ export const applyTypeScriptBrands = (
       }
     }
 
-    for (const key of [...resolved.keys()].sort(compareCodePoints)) {
+    // The named type takes the base of the column defining the brand: one that declares its
+    // identity, preferably without referencing another column. Those come first.
+    const rank = (key: string) => {
+      if (declared.get(key) !== resolved.get(key)![0]) {
+        return 2;
+      }
+      return nodes.get(key)!.parents.length ? 1 : 0;
+    };
+    for (const key of [...resolved.keys()].sort(
+      (a, b) => rank(a) - rank(b) || compareCodePoints(a, b),
+    )) {
       const [id, name] = resolved.get(key)!;
       const { column } = nodes.get(key)!;
       const select = baseOf(column.select);
@@ -251,26 +274,26 @@ export const applyTypeScriptBrands = (
           column.identity,
         );
       }
-      const definition = definitions.get(id);
-      if (
-        definition &&
-        definition.value.kind === "brand" &&
-        !sameBase(definition.value.base, select)
-      ) {
+      const definition = definitions.get(id)?.value;
+      const namedBase = definition?.kind === "brand" ? definition.base : select;
+      if (!compatibleBases(namedBase, select)) {
         return yield* issue(
           "typescript-incompatible-brand",
           "Columns sharing a brand need compatible non-null select types. Align their mapping overrides.",
           column.identity,
         );
       }
-      definitions.set(id, { id, name, value: { base: select, identity: id, kind: "brand" } });
+      definitions.set(id, { id, name, value: { base: namedBase, identity: id, kind: "brand" } });
       const apply = (
         value: TypeScriptValueType,
         base: TypeScriptNonNullValueType,
       ): TypeScriptValueType => {
-        const atom = sameBase(base, select)
+        // A base with other `nonFinite` values stays inline, so that schemas stay exact.
+        const brand = sameBase(base, namedBase)
           ? ({ id, kind: "named" } as const)
           : ({ base, identity: id, kind: "brand" } as const);
+        const limits = limitsOf(value);
+        const atom = limits ? ({ kind: "limited", limits, value: brand } as const) : brand;
         return value.kind === "union" && value.members.some((member) => member.kind === "null")
           ? { kind: "union", members: [atom, { kind: "null" }] }
           : atom;
@@ -287,7 +310,7 @@ export const applyTypeScriptBrands = (
         }
         const opKey = JSON.stringify([id, op]);
         const previous = operations.get(opKey);
-        if (previous && !sameBase(base, previous)) {
+        if (previous && !compatibleBases(base, previous)) {
           return yield* issue(
             "typescript-incompatible-brand",
             `Columns sharing a brand need compatible ${op} types. Align their mapping overrides.`,

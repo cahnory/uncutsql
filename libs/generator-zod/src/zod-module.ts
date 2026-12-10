@@ -5,9 +5,13 @@ import type { CodegenDiagnostic, CodegenError } from "@uncutsql/core";
 import { compareCodePoints } from "@uncutsql/core/utils";
 import {
   addJsDocComment,
+  basePrimitive,
   computedEntry,
   constStatement,
+  decimalPattern,
   diagnosticError,
+  fitsDecimalCall,
+  fitsDecimalDeclaration,
   literalExpression,
   namedImport,
   objectLiteral,
@@ -18,6 +22,8 @@ import {
 import type {
   TypeScriptApplicationSchema,
   TypeScriptColumn,
+  TypeScriptLimits,
+  TypeScriptNonFinite,
   TypeScriptValueType,
 } from "@uncutsql/typescript";
 
@@ -94,6 +100,37 @@ const primitives = {
   string: "string",
 } as const;
 
+const nonFiniteSchemas: Record<TypeScriptNonFinite, () => ts.Expression> = {
+  "-Infinity": () =>
+    z("literal", [factory.createPrefixUnaryExpression(ts.SyntaxKind.MinusToken, id("Infinity"))]),
+  Infinity: () => z("literal", [id("Infinity")]),
+  NaN: () => z("nan"),
+};
+
+/** One check per limit, in the order of ADR 0052 Decision 7. */
+const limitChecks = (limits: TypeScriptLimits, base: string | undefined): ts.Expression[] => {
+  const { decimal, integer, maximum, maxLength, minimum } = limits;
+  const bound = (name: "gte" | "lte", value: string) =>
+    z(name, [literalExpression(base === "bigint" ? BigInt(value) : Number(value))]);
+  return [
+    ...(integer ? [z("int")] : []),
+    ...(minimum === undefined ? [] : [bound("gte", minimum)]),
+    ...(maximum === undefined ? [] : [bound("lte", maximum)]),
+    ...(maxLength === undefined ? [] : [z("maxLength", [literalExpression(maxLength)])]),
+    ...(decimal === undefined
+      ? []
+      : [
+          base === "string"
+            ? z("regex", [
+                factory.createRegularExpressionLiteral(
+                  String(decimalPattern(decimal.digits, decimal.scale)),
+                ),
+              ])
+            : z("refine", [fitsDecimalCall(decimal.digits, decimal.scale)]),
+        ]),
+  ];
+};
+
 type Subjects = CodegenDiagnostic["subjects"];
 
 const unrepresentableKey = (where: string, subjects: Subjects) =>
@@ -110,6 +147,8 @@ const protoPath = (value: TypeScriptValueType, path: string): string | undefined
       return protoPath(value.element, `${path}[]`);
     case "brand":
       return protoPath(value.base, path);
+    case "limited":
+      return protoPath(value.value, path);
     case "object":
       for (const property of value.properties) {
         const next = `${path}.${quote(property.name)}`;
@@ -179,6 +218,8 @@ export const renderZodModule = (
   Result.gen(function* () {
     yield* refuseUnrepresentableKeys(schema);
     let usesBrand = false;
+    let usesFitsDecimal = false;
+    const namedValues = new Map(schema.namedTypes.map(({ id, value }) => [id, value]));
     const { declarations, tables } = yield* walkMappedModule({
       declareNamed: (alias, expression) => [
         constStatement(alias, expression, exported),
@@ -252,13 +293,29 @@ export const renderZodModule = (
                 ),
               ]);
             case "primitive":
-              return z(primitives[value.name]);
+              return value.name === "number" && value.nonFinite
+                ? z("union", [
+                    factory.createArrayLiteralExpression([
+                      z("number"),
+                      ...value.nonFinite.map((name) => nonFiniteSchemas[name]()),
+                    ]),
+                  ])
+                : z(primitives[value.name]);
             case "binary":
               return z("instanceof", [id("Uint8Array")]);
             case "date":
               return z("date");
             case "null":
               return z("null");
+            case "limited": {
+              const base = basePrimitive(value.value, namedValues);
+              usesFitsDecimal ||= value.limits.decimal !== undefined && base === "number";
+              return factory.createCallExpression(
+                factory.createPropertyAccessExpression(yield* render(value.value), "check"),
+                undefined,
+                limitChecks(value.limits, base),
+              );
+            }
             case "literal":
               if (typeof value.value === "number" && !Number.isFinite(value.value)) {
                 return yield* Result.fail(
@@ -299,7 +356,18 @@ export const renderZodModule = (
               );
           }
         }),
-      reserved: ["z", "Brand", "canonicalBrand", "tables", "Uint8Array"],
+      reserved: [
+        "z",
+        "Brand",
+        "canonicalBrand",
+        "fitsDecimal",
+        "tables",
+        "Uint8Array",
+        "Infinity",
+        "Math",
+        "Number",
+        "String",
+      ],
       schema,
     });
     const entries = tables.map(({ alias, table }) =>
@@ -309,6 +377,7 @@ export const renderZodModule = (
       schema.namedTypes.length || tables.length ? [namedImport("z", "zod")] : [],
       usesBrand ? [namedImport("Brand", "@uncutsql/typescript", true)] : [],
       usesBrand ? [canonicalBrandHelper()] : [],
+      usesFitsDecimal ? [fitsDecimalDeclaration()] : [],
       ...declarations,
       [constStatement("tables", asConst(objectLiteral(entries)), exported)],
     ]);

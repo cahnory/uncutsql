@@ -12,17 +12,23 @@ import type {
   SemanticValueDomain,
 } from "@uncutsql/core";
 import {
+  decodeTypeScriptApplicationSchema,
   decodeTypeScriptMapperOptions,
   mapper,
   mapTypeScriptValues,
+  renderValueTypes,
   resolveTypeScriptProfile,
   typeScriptApplicationContract,
 } from "@uncutsql/typescript";
 import type {
   TypeScriptApplicationSchema,
+  TypeScriptLimits,
   TypeScriptMapperOptions,
   TypeScriptValueType,
 } from "@uncutsql/typescript";
+
+import { applyTypeScriptBrands } from "../src/brand-mapping.ts";
+import { printNode } from "../src/print.ts";
 
 const known = <T>(value: T) => ({ status: "known", value }) as const;
 const unknown = { status: "unknown" } as const;
@@ -283,7 +289,8 @@ test("write permission, omission and explicit NULL are independent of read nulla
     insert: generated.insert,
     update: { allowed: known(true), explicitNull: known("accepted") },
   });
-  const mapped = columnsOf(Effect.runSync(map(schema(required, identity, generated, updateOnly))));
+  const input = schema(required, identity, generated, updateOnly);
+  const mapped = columnsOf(Effect.runSync(map(input, { limits: false })));
   const nullableNumber = { kind: "union", members: [numberValue, nullValue] };
   assert.deepEqual(
     mapped.map(({ insert, select, update }) => [select, insert, update]),
@@ -647,6 +654,12 @@ test("mapper brands transitive shared keys across all permitted operations", () 
   assert.deepEqual(schema.namedTypes, [
     { id, name: "Account", value: { base: numberValue, identity: id, kind: "brand" } },
   ]);
+  // The 64-bit key as `number` is limited on writes, around the shared named type.
+  const written = {
+    kind: "limited",
+    limits: { integer: true },
+    value: { id, kind: "named" },
+  } as const;
   for (const relation of schema.relations.slice(0, 3)) {
     assert.ok(relation.status === "mapped");
     assert.deepEqual(relation.columns[0]?.select, {
@@ -656,12 +669,12 @@ test("mapper brands transitive shared keys across all permitted operations", () 
     assert.deepEqual(relation.columns[0]?.insert, {
       allowed: true,
       omission: "required",
-      value: { id, kind: "named" },
+      value: written,
     });
     assert.deepEqual(relation.columns[0]?.update, {
       allowed: true,
       omission: "allowed",
-      value: { id, kind: "named" },
+      value: written,
     });
   }
   const plain = Effect.runSync(mapper.map(input, { branding: false })).schema;
@@ -792,6 +805,21 @@ test("the mapper input decoder refuses invalid nested domains with invalid-input
   ] as const;
   for (const domain of invalid) {
     const input = schema(column("value", { type: columnType(domain as never) }));
+    const error = Effect.runSync(Effect.flip(mapper.decodeInput(input)));
+    assert.equal(error.code, "invalid-input");
+  }
+});
+
+test("the mapper input decoder keeps numeric non-finite lists and refuses invalid ones", () => {
+  const nonFinite = ["NaN", "Infinity", "-Infinity"] as const;
+  for (const list of [[nonFinite[0]], [nonFinite[1], nonFinite[2]], [...nonFinite]]) {
+    const input = schema(column("value", { type: columnType({ kind: "real", nonFinite: list }) }));
+    assert.deepEqual(Effect.runSync(mapper.decodeInput(input)), input);
+  }
+  for (const list of [[], ["Infinity", "NaN"], ["NaN", "NaN"], ["-Infinity", "Infinity"], ["x"]]) {
+    const input = schema(
+      column("value", { type: columnType({ kind: "real", nonFinite: list as never }) }),
+    );
     const error = Effect.runSync(Effect.flip(mapper.decodeInput(input)));
     assert.equal(error.code, "invalid-input");
   }
@@ -1040,4 +1068,465 @@ test("top-level unsupported kinds keep their message", () => {
     flatDiagnostic?.message,
     'Column "Tenant"."main"."Records.List"."VALUE": No TypeScript representation for the select domains boolean, json. Configure a semantic-kind or qualified column type override for this operation.',
   );
+});
+
+const limited = (
+  maximum: string,
+  value: typeof numberValue | { readonly id: string; readonly kind: "named" } = numberValue,
+) => ({ kind: "limited", limits: { integer: true, maximum }, value }) as const;
+
+/** Brand a `root` key and the `child` foreign key to it, with the given `id` write values. */
+const brandWrites = (
+  writes: Record<string, { insert: TypeScriptValueType; update: TypeScriptValueType }>,
+) => {
+  const input = graph([
+    { key: "root", pk: true },
+    { key: "child", parents: ["root"] },
+  ]);
+  const profile = Effect.runSync(
+    resolveTypeScriptProfile(input, Effect.runSync(decodeTypeScriptMapperOptions(undefined))),
+  );
+  const values = Effect.runSync(mapTypeScriptValues(input, profile));
+  const relations = values.relations.map((relation) => {
+    assert.ok(relation.status === "mapped");
+    const { insert, update } = writes[relation.identity.name]!;
+    return {
+      ...relation,
+      columns: relation.columns.map((c) => {
+        assert.ok(c.insert.allowed && c.update.allowed);
+        return c.identity.key === "id"
+          ? {
+              ...c,
+              insert: { ...c.insert, value: insert },
+              update: { ...c.update, value: update },
+            }
+          : c;
+      }),
+    };
+  });
+  const branded = Effect.runSync(applyTypeScriptBrands(input, { ...values, relations }, profile));
+  const ids = branded.relations.map((relation) => {
+    assert.ok(relation.status === "mapped");
+    const { insert, select, update } = relation.columns[0]!;
+    assert.ok(insert.allowed && update.allowed);
+    return { insert: insert.value, select, update: update.value };
+  });
+  return { ids, schema: branded };
+};
+
+const rootId = JSON.stringify(["column", null, null, null, "root", "id"]);
+const rootRef = { id: rootId, kind: "named" } as const;
+
+test("brands wrap in each write's own limits and share one named type", () => {
+  const { ids, schema } = brandWrites({
+    child: {
+      insert: limited("9"),
+      update: { kind: "union", members: [limited("99"), nullValue] },
+    },
+    root: { insert: limited("2147483647"), update: numberValue },
+  });
+  assert.deepEqual(schema.namedTypes, [
+    { id: rootId, name: "rootID", value: { base: numberValue, identity: rootId, kind: "brand" } },
+  ]);
+  const select = { kind: "union", members: [rootRef, nullValue] };
+  assert.deepEqual(ids, [
+    { insert: limited("2147483647", rootRef), select, update: rootRef },
+    {
+      insert: limited("9", rootRef),
+      select,
+      update: { kind: "union", members: [limited("99", rootRef), nullValue] },
+    },
+  ]);
+});
+
+test("a branded union of several representations drops its limits", () => {
+  const mixed: TypeScriptValueType = {
+    kind: "union",
+    members: [limited("9"), stringValue, nullValue],
+  };
+  const writes = { insert: mixed, update: mixed };
+  const { ids } = brandWrites({ child: writes, root: writes });
+  assert.deepEqual(ids[0]?.insert, {
+    kind: "union",
+    members: [
+      {
+        base: { kind: "union", members: [numberValue, stringValue] },
+        identity: rootId,
+        kind: "brand",
+      },
+      nullValue,
+    ],
+  });
+});
+
+test("branded limits leave the rendered types unchanged", () => {
+  const render = (insert: TypeScriptValueType, update: TypeScriptValueType) => {
+    const writes = { insert, update };
+    const { ids, schema } = brandWrites({ child: writes, root: writes });
+    const rendered = Result.getOrThrow(
+      renderValueTypes(
+        schema.namedTypes,
+        ids.flatMap((id) => [id.select, id.insert, id.update]),
+      ),
+    );
+    return [rendered.imports, rendered.namedTypes, rendered.values].map((nodes) =>
+      nodes.map(printNode),
+    );
+  };
+  assert.deepEqual(
+    render(limited("9"), { kind: "union", members: [limited("99"), nullValue] }),
+    render(numberValue, { kind: "union", members: [numberValue, nullValue] }),
+  );
+});
+
+const allNonFinite = ["NaN", "Infinity", "-Infinity"] as const;
+const infinities = ["Infinity", "-Infinity"] as const;
+const numberWith = (nonFinite: readonly ("NaN" | "Infinity" | "-Infinity")[]) =>
+  ({ ...numberValue, nonFinite }) as const;
+const integerOf = (maximum: string): SemanticValueDomain => ({
+  kind: "integer",
+  maximum,
+  minimum: `-${maximum}`,
+});
+
+/** The select, insert and update values of one column. */
+const operationsOf = (type: SemanticColumn["type"], options?: unknown) => {
+  const [mapped] = columnsOf(Effect.runSync(map(schema(column("value", { type })), options)));
+  assert.ok(mapped?.insert.allowed && mapped.update.allowed);
+  return [mapped.select, mapped.insert.value, mapped.update.value];
+};
+const everywhere = (value: TypeScriptValueType) => [value, value, value];
+
+test("PostgreSQL numbers carry the nonFinite of their domain in every operation", () => {
+  const asNumber = {
+    types: { byKind: { decimal: { value: "number" }, integer: { value: "number" } } },
+  };
+  const doublePrecision: SemanticValueDomain = { kind: "real", nonFinite: allNonFinite };
+  const bare: SemanticValueDomain = { kind: "decimal", nonFinite: allNonFinite };
+  const money: SemanticValueDomain = {
+    kind: "decimal",
+    nonFinite: ["NaN"],
+    precision: { digits: 12, radix: 10, scale: 2 },
+  };
+  for (const [domain, options, expected] of [
+    [doublePrecision, undefined, numberWith(allNonFinite)],
+    [bare, asNumber, numberWith(allNonFinite)],
+    [money, asNumber, numberWith(["NaN"])],
+    [money, { types: { byKind: { decimal: { value: "string" } } } }, stringValue],
+    [integerOf("32767"), asNumber, numberValue],
+    [integerOf("2147483647"), asNumber, numberValue],
+    [integer, asNumber, numberValue],
+    [integer, { runtime: "bigint" }, bigintValue],
+    [doublePrecision, { types: { byKind: { real: { value: "bigint" } } } }, bigintValue],
+  ] as const) {
+    const shapes = operationsOf(columnType(domain), { ...options, limits: false });
+    assert.deepEqual(shapes, everywhere(expected));
+  }
+});
+
+test("SQLite numbers carry ±Infinity and domains mapping to one number merge", () => {
+  const sqliteReal: SemanticValueDomain = { kind: "real", nonFinite: infinities };
+  const asNumber = { limits: false, types: { integer: "number" } };
+  assert.deepEqual(
+    operationsOf(columnType(sqliteReal), asNumber),
+    everywhere(numberWith(infinities)),
+  );
+  assert.deepEqual(operationsOf(columnType(integer), asNumber), everywhere(numberValue));
+  const conservative = { mode: "conservative", ...asNumber };
+  const affinity = columnType(integer, [integer, sqliteReal]);
+  assert.deepEqual(operationsOf(affinity, conservative), everywhere(numberWith(infinities)));
+  // The union is ordered whatever the order of the domains, nested values included.
+  const mixed = columnType(null, [{ kind: "decimal", nonFinite: ["NaN"] }, sqliteReal]);
+  assert.deepEqual(
+    operationsOf(mixed, {
+      ...conservative,
+      types: { byKind: { decimal: { value: "number" } } },
+    }),
+    everywhere(numberWith(allNonFinite)),
+  );
+  const lists = columnType(null, [listOf(integer, false), listOf(sqliteReal, false)]);
+  assert.deepEqual(operationsOf(lists, conservative), everywhere(array(numberWith(infinities))));
+});
+
+test("a column override gets no nonFinite", () => {
+  const selector = { key: "value", table: { name: "records" } };
+  const domain: SemanticValueDomain = { kind: "real", nonFinite: allNonFinite };
+  assert.deepEqual(
+    operationsOf(columnType(domain), { columns: [{ selector, types: { value: "number" } }] }),
+    everywhere(numberValue),
+  );
+});
+
+/** A `root` primary key of one domain, referenced by a `child` column of another. */
+const references = (key: SemanticValueDomain, reference: SemanticValueDomain) => {
+  const input = graph([
+    { key: "root", pk: true },
+    { key: "child", parents: ["root"] },
+  ]);
+  return {
+    relations: input.relations.map((relation) => {
+      assert.ok(relation.status === "resolved");
+      const domain = relation.name === "root" ? key : reference;
+      return {
+        ...relation,
+        columns: relation.columns.map((c) => ({
+          ...c,
+          readNullable: known(false),
+          type: columnType(domain),
+        })),
+      };
+    }),
+  };
+};
+
+test("a column whose nonFinite differs from the named brand gets an exact inline brand", () => {
+  const sqliteReal: SemanticValueDomain = { kind: "real", nonFinite: infinities };
+  const decimal = (nonFinite: readonly ("NaN" | "Infinity" | "-Infinity")[]) =>
+    ({ kind: "decimal", nonFinite }) as const;
+  for (const [key, reference, options, keyBase, referenceBase] of [
+    [integer, sqliteReal, { types: { integer: "number" } }, numberValue, numberWith(infinities)],
+    [
+      decimal(["NaN"]),
+      decimal(allNonFinite),
+      { types: { byKind: { decimal: { value: "number" } } } },
+      numberWith(["NaN"]),
+      numberWith(allNonFinite),
+    ],
+  ] as const) {
+    const input = references(key, reference);
+    const { schema: mapped } = Effect.runSync(mapper.map(input, { ...options, limits: false }));
+    assert.deepEqual(mapped.namedTypes, [
+      { id: rootId, name: "rootID", value: { base: keyBase, identity: rootId, kind: "brand" } },
+    ]);
+    const values = mapped.relations.map((relation) => {
+      assert.ok(relation.status === "mapped");
+      const { insert, select, update } = relation.columns[0]!;
+      assert.ok(insert.allowed && update.allowed);
+      return [select, insert.value, update.value];
+    });
+    const inline = { base: referenceBase, identity: rootId, kind: "brand" } as const;
+    assert.deepEqual(values, [everywhere(rootRef), everywhere(inline)]);
+
+    // The type renderer and hovers show the one named type.
+    const rendered = Result.getOrThrow(renderValueTypes(mapped.namedTypes, values.flat()));
+    assert.deepEqual(
+      rendered.values.map(printNode),
+      Array.from({ length: 6 }, () => "RootID"),
+    );
+    const hover = (table: string) => {
+      const description = describe(mapped, { column: { key: "id", table: { name: table } } });
+      return [description?.definitions, description?.types];
+    };
+    assert.deepEqual(hover("child"), hover("root"));
+  }
+});
+
+const within = (limits: TypeScriptLimits, value: TypeScriptValueType = numberValue) =>
+  ({ kind: "limited", limits, value }) as TypeScriptValueType;
+/** A select value without limits, and one write value for both insert and update. */
+const readAndWrite = (select: TypeScriptValueType, write: TypeScriptValueType) => [
+  select,
+  write,
+  write,
+];
+
+// The domains the PostgreSQL and SQLite semantic column types produce.
+const pgInteger = (digits: number, maximum: string): SemanticValueDomain => ({
+  kind: "integer",
+  maximum,
+  minimum: `-${BigInt(maximum) + 1n}`,
+  precision: { digits, radix: 2 },
+});
+const pgSmallint = pgInteger(16, "32767");
+const pgInt = pgInteger(32, "2147483647");
+const pgBigint = pgInteger(64, "9223372036854775807");
+const pgNumeric = (digits: number, scale: number): SemanticValueDomain => ({
+  kind: "decimal",
+  nonFinite: ["NaN"],
+  precision: { digits, radix: 10, scale },
+});
+const varchar: SemanticValueDomain = { kind: "text", maxLength: 10 };
+const uuid: SemanticValueDomain = { class: "postgresql:uuid", kind: "text", maxLength: 36 };
+const enumeration: SemanticValueDomain = { kind: "text", values: ["draft", "sent"] };
+const draftOrSent: TypeScriptValueType = {
+  kind: "union",
+  members: [
+    { kind: "literal", value: "draft" },
+    { kind: "literal", value: "sent" },
+  ],
+};
+const decimalAs = (name: "number" | "string") => ({
+  types: { byKind: { decimal: { value: name } } },
+});
+const integerAsString = { types: { byKind: { integer: { value: "string" } } } };
+
+test("writes carry the limits of PostgreSQL types, and reads none", () => {
+  const bounded = (minimum: string, maximum: string) => within({ integer: true, maximum, minimum });
+  const bigintBounded = (minimum: string, maximum: string) =>
+    within({ maximum, minimum }, bigintValue);
+  const digits = (digits: number, scale: number, value: TypeScriptValueType) =>
+    within({ decimal: { digits, scale } }, value);
+  const allValues = numberWith(allNonFinite);
+  for (const [domain, options, select, write] of [
+    [pgSmallint, undefined, numberValue, bounded("-32768", "32767")],
+    [pgInt, undefined, numberValue, bounded("-2147483648", "2147483647")],
+    // 64-bit bounds are not safe integers: only the safe-integer check remains.
+    [pgBigint, undefined, numberValue, within({ integer: true })],
+    [pgSmallint, { runtime: "bigint" }, bigintValue, bigintBounded("-32768", "32767")],
+    [pgInt, { runtime: "bigint" }, bigintValue, bigintBounded("-2147483648", "2147483647")],
+    [
+      pgBigint,
+      { runtime: "bigint" },
+      bigintValue,
+      bigintBounded("-9223372036854775808", "9223372036854775807"),
+    ],
+    [pgSmallint, integerAsString, stringValue, digits(5, 0, stringValue)],
+    [pgBigint, integerAsString, stringValue, digits(19, 0, stringValue)],
+    [{ kind: "integer", maximum: "9" }, integerAsString, stringValue, stringValue],
+    [
+      pgNumeric(12, 2),
+      decimalAs("number"),
+      numberWith(["NaN"]),
+      digits(12, 2, numberWith(["NaN"])),
+    ],
+    [pgNumeric(12, 2), decimalAs("string"), stringValue, digits(12, 2, stringValue)],
+    [pgNumeric(2, 5), decimalAs("string"), stringValue, digits(2, 5, stringValue)],
+    // The contract has no negative scale.
+    [pgNumeric(2, -3), decimalAs("string"), stringValue, stringValue],
+    [{ kind: "decimal", nonFinite: allNonFinite }, decimalAs("number"), allValues, allValues],
+    [
+      { kind: "real", nonFinite: allNonFinite, precision: { digits: 24, radix: 2 } },
+      undefined,
+      allValues,
+      allValues,
+    ],
+    [
+      { kind: "real", nonFinite: allNonFinite, precision: { digits: 53, radix: 2 } },
+      undefined,
+      allValues,
+      allValues,
+    ],
+    // `varchar(n)` and `character(n)` have the same domain.
+    [varchar, undefined, stringValue, within({ maxLength: 10 }, stringValue)],
+    [{ kind: "text" }, undefined, stringValue, stringValue],
+    [uuid, undefined, stringValue, stringValue],
+    [enumeration, undefined, draftOrSent, draftOrSent],
+    [
+      { ...enumeration, maxLength: 5 },
+      { types: { allowedValues: "kind" } },
+      stringValue,
+      stringValue,
+    ],
+    [
+      varchar,
+      { types: { byKind: { text: { value: externalValue } } } },
+      externalValue,
+      externalValue,
+    ],
+    [listOf(pgSmallint, false), undefined, array(numberValue), array(numberValue)],
+    [
+      mapOf(varchar, varchar, false),
+      undefined,
+      entries(stringValue, stringValue),
+      entries(stringValue, stringValue),
+    ],
+  ] as const) {
+    assert.deepEqual(operationsOf(columnType(domain), options), readAndWrite(select, write));
+    // Without limits every operation has the shape of the read.
+    assert.deepEqual(
+      operationsOf(columnType(domain), { ...options, limits: false }),
+      everywhere(select),
+    );
+  }
+});
+
+test("a kind policy union is limited member by member", () => {
+  const union = (...members: TypeScriptValueType[]) => ({ kind: "union", members }) as never;
+  const options = {
+    types: { byKind: { integer: { value: { kind: "union", members: ["number", "string"] } } } },
+  };
+  assert.deepEqual(
+    operationsOf(columnType(pgSmallint), options),
+    readAndWrite(
+      union(numberValue, stringValue),
+      union(
+        within({ integer: true, maximum: "32767", minimum: "-32768" }),
+        within({ decimal: { digits: 5, scale: 0 } }, stringValue),
+      ),
+    ),
+  );
+});
+
+test("SQLite writes carry the limits of declared types", () => {
+  const sqliteInteger = pgBigint;
+  const sqliteReal: SemanticValueDomain = {
+    kind: "real",
+    nonFinite: infinities,
+    precision: { digits: 53, radix: 2 },
+  };
+  const otherText: SemanticValueDomain = { class: "sqlite:non-numeric", kind: "text" };
+  const loose = columnType(sqliteInteger, [sqliteInteger, sqliteReal, otherText, binary]);
+  assert.deepEqual(operationsOf(loose), readAndWrite(numberValue, within({ integer: true })));
+  assert.deepEqual(
+    operationsOf(columnType(sqliteReal, [sqliteReal, otherText, binary])),
+    everywhere(numberWith(infinities)),
+  );
+  // Only the declared domain of `VARCHAR(10)` has a length.
+  const sqliteVarchar = columnType(varchar, [{ kind: "text" }, binary]);
+  assert.deepEqual(
+    operationsOf(sqliteVarchar),
+    readAndWrite(stringValue, within({ maxLength: 10 }, stringValue)),
+  );
+  assert.deepEqual(
+    operationsOf(sqliteVarchar, { mode: "conservative" }),
+    everywhere({ kind: "union", members: [bytesValue, stringValue] }),
+  );
+});
+
+test("merged members keep limits only when every domain gives the same ones", () => {
+  const conservative = { mode: "conservative" };
+  const merged = (...domains: SemanticValueDomain[]) =>
+    operationsOf(columnType(null, domains), conservative);
+  const sqliteReal: SemanticValueDomain = { kind: "real", nonFinite: infinities };
+  const merges = everywhere(numberWith(infinities));
+  assert.deepEqual(merged(pgBigint, sqliteReal), merges);
+  assert.deepEqual(merged(sqliteReal, pgBigint), merges);
+  const limitedText = within({ maxLength: 10 }, stringValue);
+  assert.deepEqual(merged(varchar, { ...varchar }), readAndWrite(stringValue, limitedText));
+  assert.deepEqual(merged(varchar, { kind: "text", maxLength: 20 }), everywhere(stringValue));
+  // One domain without limits drops them for good.
+  assert.deepEqual(merged(varchar, { kind: "text" }, varchar), everywhere(stringValue));
+});
+
+test("a column override gets no limits", () => {
+  const selector = { key: "value", table: { name: "records" } };
+  assert.deepEqual(
+    operationsOf(columnType(pgSmallint), { columns: [{ selector, types: { value: "number" } }] }),
+    everywhere(numberValue),
+  );
+});
+
+test("a branded key and a foreign key to it are limited around the one named type", () => {
+  const input = references(pgInt, pgSmallint);
+  const { schema: mapped } = Effect.runSync(mapper.map(input, {}));
+  assert.deepEqual(mapped.namedTypes, [
+    { id: rootId, name: "rootID", value: { base: numberValue, identity: rootId, kind: "brand" } },
+  ]);
+  const values = mapped.relations.map((relation) => {
+    assert.ok(relation.status === "mapped");
+    const { insert, select, update } = relation.columns[0]!;
+    assert.ok(insert.allowed && update.allowed);
+    return [select, insert.value, update.value];
+  });
+  const written = (minimum: string, maximum: string) =>
+    readAndWrite(rootRef, within({ integer: true, maximum, minimum }, rootRef));
+  assert.deepEqual(values, [written("-2147483648", "2147483647"), written("-32768", "32767")]);
+  Effect.runSync(decodeTypeScriptApplicationSchema(mapped));
+});
+
+test("the mapper input decoder keeps a text domain's length and class", () => {
+  const input = schema(column("value", { type: columnType(uuid) }));
+  assert.deepEqual(Effect.runSync(mapper.decodeInput(input)), input);
+  const empty = schema(column("value", { type: columnType({ kind: "text", maxLength: 0 }) }));
+  assert.equal(Effect.runSync(Effect.flip(mapper.decodeInput(empty))).code, "invalid-input");
 });

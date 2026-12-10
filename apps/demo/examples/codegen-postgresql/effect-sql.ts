@@ -1,3 +1,5 @@
+import assert from "node:assert/strict";
+
 import { Effect, Schema } from "effect";
 import { SqlModel } from "effect/sql";
 
@@ -29,3 +31,9 @@ export const placeOrder = (email: string, total: string) =>
 export const rejectsComputedWrites =
   !Schema.is(Accounts.insert)({ email: "a@example.org", id: 1 }) &&
   !Schema.is(Accounts.update)({ display_name: "computed" });
+
+// The insert schemas refuse values the declared column types cannot hold.
+assert.equal(Schema.is(Accounts.insert)({ email: "x".repeat(320) }), true);
+assert.equal(Schema.is(Accounts.insert)({ email: "x".repeat(321) }), false);
+assert.equal(Schema.is(Orders.insert)({ customer_id: 1, total: "9.99" }), true);
+assert.equal(Schema.is(Orders.insert)({ customer_id: 1, total: "9.999" }), false);

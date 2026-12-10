@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { Kysely, SqliteDialect } from "kysely";
 
 import type { AccountsId, DB } from "./generated/database.js";
-import { Accounts } from "./generated/schemas.ts";
+import { Accounts, Orders } from "./generated/schemas.ts";
 
 // Untrusted input is parsed by the Zod insert schema before it reaches Kysely.
 const untrusted = '{"email":"reader@example.org"}';
@@ -16,6 +16,14 @@ const misspelled = Accounts.insert.safeParse({ displya_name: "x", email: input.e
 assert.equal(misspelled.success, false);
 assert.equal(misspelled.error?.issues[0]?.code, "unrecognized_keys");
 assert.equal(Accounts.insert.safeParse({ email: input.email, id: undefined }).success, false);
+
+// Declared limits are checked on inserts, even where SQLite would store the value.
+assert.equal(Orders.insert.safeParse({ customer_id: 1, note: "x".repeat(200) }).success, true);
+const tooLong = Orders.insert.safeParse({ customer_id: 1, note: "x".repeat(201) });
+assert.equal(tooLong.error?.issues[0]?.code, "too_big");
+// No SQLite column keeps NaN.
+const notANumber = Orders.insert.safeParse({ customer_id: Number.NaN });
+assert.deepEqual(notANumber.error?.issues[0]?.path, ["customer_id"]);
 
 // Compile using Kysely, execute the resulting SQL against the native SQLite oracle.
 using connection = new DatabaseSync(":memory:");

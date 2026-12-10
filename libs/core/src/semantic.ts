@@ -38,6 +38,11 @@ export type SemanticValueDomain =
       readonly kind: "decimal" | "integer" | "real";
       readonly maximum?: string;
       readonly minimum?: string;
+      /**
+       * The non-finite values the type stores unchanged, in the order NaN, Infinity, -Infinity,
+       * non-empty. Absent: none.
+       */
+      readonly nonFinite?: readonly ("NaN" | "Infinity" | "-Infinity")[];
       readonly precision?: {
         readonly digits: number;
         readonly radix: 2 | 10;

@@ -19,10 +19,13 @@ import { typeScriptApplicationContract } from "./schema.ts";
 import type {
   TypeScriptApplicationSchema,
   TypeScriptColumn,
+  TypeScriptLimits,
   TypeScriptNonNullValueType,
   TypeScriptRelation,
   TypeScriptValueType,
 } from "./schema.ts";
+import { exactInteger, nonFiniteOrder } from "./value-schemas.ts";
+import { withoutLimits, withoutNonFinite } from "./value-walk.ts";
 
 type Operation = Parameters<ResolvedTypeScriptProfile["resolveValueType"]>[1];
 type ResolveValue = (kind?: SemanticValueDomain["kind"]) => TypeScriptNonNullValueType | undefined;
@@ -78,12 +81,118 @@ const mappingDomains = (
 const nonNullMembers = (value: TypeScriptNonNullValueType): readonly NonNullAtom[] =>
   value.kind === "union" ? value.members : [value];
 
-const pushDistinct = <T>(members: T[], additions: readonly T[]): void => {
+/** Two values equal apart from `nonFinite`, with the union of it on each number. */
+const mergeNonFinite = <Value extends TypeScriptValueType>(a: Value, b: Value): Value => {
+  const merge = (a: TypeScriptValueType, b: TypeScriptValueType): unknown => {
+    switch (a.kind) {
+      case "primitive": {
+        if (a.name !== "number") {
+          return a;
+        }
+        const { nonFinite = [] } = b as typeof a;
+        const union = nonFiniteOrder.filter(
+          (value) => a.nonFinite?.includes(value) || nonFinite.includes(value),
+        );
+        return union.length === 0 ? a : { ...a, nonFinite: union };
+      }
+      case "array":
+        return { ...a, element: merge(a.element, (b as typeof a).element) };
+      case "object":
+        return {
+          ...a,
+          properties: a.properties.map(({ name, value }, index) => ({
+            name,
+            value: merge(value, (b as typeof a).properties[index]!.value),
+          })),
+        };
+      case "union":
+        return {
+          ...a,
+          members: a.members.map((member, index) => merge(member, (b as typeof a).members[index]!)),
+        };
+      default:
+        return a;
+    }
+  };
+  return merge(a, b) as Value;
+};
+
+/** Merges two members of one type, keeping their limits only when both have the same. */
+const mergeMembers = (a: NonNullAtom, b: NonNullAtom): NonNullAtom => {
+  const value = mergeNonFinite(withoutLimits(a), withoutLimits(b));
+  return a.kind === "limited" && b.kind === "limited" && Equal.equals(a.limits, b.limits)
+    ? { kind: "limited", limits: a.limits, value }
+    : value;
+};
+
+/** Adds members, merging those that differ only by `nonFinite` and limits. */
+const pushDistinct = (members: NonNullAtom[], additions: readonly NonNullAtom[]): void => {
+  const typeOf = (member: NonNullAtom) => withoutNonFinite(withoutLimits(member));
   for (const member of additions) {
-    if (!members.some((existing) => Equal.equals(existing, member))) {
+    const type = typeOf(member);
+    const index = members.findIndex((existing) => Equal.equals(typeOf(existing), type));
+    if (index === -1) {
       members.push(member);
+    } else {
+      members[index] = mergeMembers(members[index]!, member);
     }
   }
+};
+
+/** The bound when it is an exact integer string that `representation` holds exactly. */
+const exactBound = (
+  bound: string | undefined,
+  representation: "bigint" | "number" | "string",
+): string | undefined =>
+  bound !== undefined &&
+  exactInteger.test(bound) &&
+  (representation !== "number" || Number.isSafeInteger(Number(bound)))
+    ? bound
+    : undefined;
+
+/**
+ * The limits of a domain on a primitive representation (ADR 0052 Decision 3): only those that never
+ * refuse a value the database stores unchanged.
+ */
+const domainLimits = (
+  domain: SemanticValueDomain,
+  representation: "bigint" | "boolean" | "number" | "string",
+): TypeScriptLimits | undefined => {
+  if (representation === "boolean") {
+    return undefined;
+  }
+  if (domain.kind === "integer") {
+    const minimum = exactBound(domain.minimum, representation);
+    const maximum = exactBound(domain.maximum, representation);
+    if (representation === "string") {
+      if (minimum === undefined || maximum === undefined) {
+        return undefined;
+      }
+      const digits = Math.max(...[minimum, maximum].map((bound) => bound.replace("-", "").length));
+      return { decimal: { digits, scale: 0 } };
+    }
+    const limits: TypeScriptLimits = {
+      ...(representation === "number" ? { integer: true } : {}),
+      ...(minimum === undefined ? {} : { minimum }),
+      ...(maximum === undefined ? {} : { maximum }),
+    };
+    return Object.keys(limits).length === 0 ? undefined : limits;
+  }
+  if (domain.kind === "decimal") {
+    const { digits, radix, scale } = domain.precision ?? {};
+    // The contract has no negative scale.
+    return representation !== "bigint" && radix === 10 && scale !== undefined && scale >= 0
+      ? { decimal: { digits: digits!, scale } }
+      : undefined;
+  }
+  // A class marks a subset whose input forms differ from its stored form; values are literals.
+  return domain.kind === "text" &&
+    representation === "string" &&
+    domain.class === undefined &&
+    domain.values === undefined &&
+    domain.maxLength !== undefined
+    ? { maxLength: domain.maxLength }
+    : undefined;
 };
 
 /** Builds a value type from at least one member. */
@@ -105,6 +214,8 @@ interface DomainMapping {
   /** Paths of nested values that have no non-null member and cannot be NULL. */
   readonly empty: string[];
   readonly kindValue: (kind: SemanticValueDomain["kind"]) => TypeScriptNonNullValueType | undefined;
+  /** Whether top-level values carry limits: writes only, unless the profile drops them. */
+  readonly limits: boolean;
   /** `kind at path`, or the bare kind at the top level. */
   readonly unsupported: string[];
 }
@@ -123,9 +234,19 @@ const mapDomain = (
   ) {
     return domain.values.map((value) => ({ kind: "literal", value }));
   }
+  // Only numeric domains have `nonFinite`, and only a `number` representation keeps it.
+  const nonFinite = "nonFinite" in domain ? domain.nonFinite : undefined;
+  const refine = (atom: NonNullAtom): NonNullAtom => {
+    if (atom.kind !== "primitive") {
+      return atom;
+    }
+    const value = nonFinite !== undefined && atom.name === "number" ? { ...atom, nonFinite } : atom;
+    const limits = mapping.limits && path === "" ? domainLimits(domain, atom.name) : undefined;
+    return limits === undefined ? value : { kind: "limited", limits, value };
+  };
   const configured = mapping.kindValue(domain.kind);
   if (configured !== undefined) {
-    return nonNullMembers(configured);
+    return nonNullMembers(configured).map(refine);
   }
   const nonEmpty = (
     members: readonly (NonNullAtom | typeof nullValue)[] | undefined,
@@ -181,7 +302,7 @@ const mapDomain = (
         mapping.unsupported.push(path === "" ? domain.kind : `${domain.kind} at ${path}`);
         return undefined;
       }
-      return [value];
+      return [refine(value)];
     }
   }
 };
@@ -208,6 +329,7 @@ const mapNonNullMembers = (
     empty: [],
     // The column override is ruled out, so this reaches the per-operation kind policy.
     kindValue: resolve,
+    limits: profile.limits && operation !== "select",
     unsupported: [],
   };
   const kinds = [...new Set(domains.map(({ kind }) => kind))].sort(compareCodePoints);

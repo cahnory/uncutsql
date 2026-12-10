@@ -16,8 +16,11 @@ const integer = {
   minimum: "-9223372036854775808",
   precision: { digits: 64, radix: 2 },
 } as const satisfies SemanticValueDomain;
+// Every column stores ±Infinity as a REAL, and NaN as NULL (ADR 0052 probe P3).
+const infinities = ["Infinity", "-Infinity"] as const;
 const real = {
   kind: "real",
+  nonFinite: infinities,
   precision: { digits: 53, radix: 2 },
 } as const satisfies SemanticValueDomain;
 const text = { kind: "text" } as const;
@@ -83,6 +86,13 @@ export const columnAffinity = (dataType: string | null): ColumnAffinity => {
   return affinityOf(declaration, typeNames(declaration).affinity);
 };
 
+/** A text declaration's domain, with its first type argument as length when a positive integer. */
+const declaredText = (declaration: string): SemanticValueDomain => {
+  const argument = /\(([^()]*)\)$/.exec(declaration)?.[1]?.split(",")[0]!.trim() ?? "";
+  const length = /^\+?\d+$/.test(argument) ? Number(argument) : 0;
+  return length >= 1 && Number.isSafeInteger(length) ? { ...text, maxLength: length } : text;
+};
+
 export const rowidColumnType: SemanticColumnType = {
   declared: known(integer),
   enforcement: known("enforced"),
@@ -137,7 +147,7 @@ export const resolveColumnType = (
   }
   if (resolvedAffinity === "text") {
     return {
-      declared: known(text),
+      declared: known(declaredText(declaration)),
       enforcement: known("advisory"),
       possibleValues: known([text, binary]),
     };
@@ -159,7 +169,7 @@ export const resolveColumnType = (
   // NUMERIC affinity prefers integer or approximate real values. Declared dimensions
   // grant no fixed decimal precision or scale.
   return {
-    declared: known({ kind: "real" }),
+    declared: known({ kind: "real", nonFinite: infinities }),
     enforcement: known("advisory"),
     possibleValues: known(numericValues),
   };

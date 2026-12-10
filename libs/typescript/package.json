@@ -16,7 +16,8 @@
   "types": "./dist/index.d.cts",
   "exports": {
     ".": "./src/index.ts",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./limit-values": "./tests/limit-values.ts"
   },
   "publishConfig": {
     "exports": {

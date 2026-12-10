@@ -6,7 +6,7 @@ import { Effect, Schema } from "effect";
 import { SqlClient, SqlModel } from "effect/sql";
 
 import type { AccountsId } from "./generated/database.js";
-import { Accounts } from "./generated/models.ts";
+import { Accounts, Orders } from "./generated/models.ts";
 
 const program = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -25,6 +25,10 @@ const program = Effect.gen(function* () {
   assert.equal((yield* accounts.findById(id)).email, updated.email);
   assert.equal(Schema.is(Accounts.insert)({}), false);
   assert.equal(Schema.is(Accounts.update)({ display_name: "computed" }), false);
+  // Declared limits are checked on inserts; no SQLite column keeps NaN.
+  assert.equal(Schema.is(Orders.insert)({ customer_id: 1, note: "x".repeat(200) }), true);
+  assert.equal(Schema.is(Orders.insert)({ customer_id: 1, note: "x".repeat(201) }), false);
+  assert.equal(Schema.is(Orders.insert)({ customer_id: Number.NaN }), false);
   yield* accounts.delete(id);
 });
 

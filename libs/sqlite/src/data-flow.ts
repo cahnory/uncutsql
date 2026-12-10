@@ -786,8 +786,13 @@ const storedLiteral = (
 };
 
 /** Every SQLite INTEGER and REAL is within the bounds and precision of the declared ones. */
-const unbounded = (domain: SemanticValueDomain): SemanticValueDomain =>
-  domain.kind === "integer" || domain.kind === "real" ? { kind: domain.kind } : domain;
+const unbounded = (domain: SemanticValueDomain): SemanticValueDomain => {
+  if (domain.kind !== "integer" && domain.kind !== "real") {
+    return domain;
+  }
+  const { kind, nonFinite } = domain;
+  return nonFinite ? { kind, nonFinite } : { kind };
+};
 
 /** What a column keeps intact: its possible values, `anything` when it keeps every one. */
 const acceptedValues = ({ possibleValues }: SemanticColumnType): ColumnDomain["values"] => {
@@ -805,7 +810,11 @@ const acceptedValues = ({ possibleValues }: SemanticColumnType): ColumnDomain["v
 const typeDomain = ({ column, table }: Declaration) => {
   const { declared } = resolveColumnType(column, table.options);
   const found = declared.status === "known" ? declared.value : null;
-  return found === null || found.kind === "opaque" ? {} : { domain: unbounded(found) };
+  if (found === null || found.kind === "opaque") {
+    return {};
+  }
+  // A conversion does not shorten text to the declared length.
+  return { domain: found.kind === "text" ? { kind: found.kind } : unbounded(found) };
 };
 
 const resolvedColumns = ({ model }: DeclaredTable) =>

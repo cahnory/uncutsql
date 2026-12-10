@@ -42,7 +42,7 @@ column with a default, `src/generated/models.ts` contains (abridged):
 
 ```ts
 export const AccountsId = canonicalBrand(
-  Schema.Number,
+  Schema.Finite,
   '["column",null,"main",null,"accounts","id"]',
 );
 export type AccountsId = typeof AccountsId.Type;
@@ -54,7 +54,11 @@ export class Accounts extends Model.Class<Accounts>("accounts")({
     Schema.optionalKey(Schema.String),
   ),
   ["email"]: sqlField(Schema.String, Schema.String, Schema.optionalKey(Schema.String)),
-  ["id"]: sqlField(AccountsId, Schema.optionalKey(AccountsId), Schema.optionalKey(AccountsId)),
+  ["id"]: sqlField(
+    AccountsId,
+    Schema.optionalKey(AccountsId.check(Schema.isInt())),
+    Schema.optionalKey(AccountsId.check(Schema.isInt())),
+  ),
 }) {}
 
 export const tables = { ["accounts"]: Accounts } as const;
@@ -87,6 +91,24 @@ repository's `update`.
 - The exported `tables` object maps each table name to its class.
 - Key types carry the same brand as the Kysely types generated from the same mapper profile,
   so both can be used in one application.
+
+### Limits and non-finite numbers
+
+`insert` and `update` also check the limits the mapper derives from the column type, such as an
+integer range, a text length or a decimal precision. The class itself, which reads rows, checks
+none. A number column accepts `NaN`, `Infinity` or `-Infinity` only if the database stores that
+value unchanged.
+
+- A plain number column is `Schema.Finite`, so it refuses `NaN` and `Infinity` when reading as well
+  as writing. A column that keeps some non-finite numbers is `Schema.Number`, with a filter for the
+  ones it refuses.
+- Decimal numbers are checked on `String(v)`, the text the `pg` driver sends. If your driver
+  sends numbers differently, convert the value to a decimal string in your code first.
+- Decimal strings must use plain notation (`"12.50"`, not `"1.25e1"`) with no more fraction digits
+  than the scale.
+- Labelled text such as `uuid`, column overrides and nested values get no limits. `limits: false`
+  in the mapper removes every write limit and keeps the non-finite numbers.
+- Text lengths count code points, as PostgreSQL counts `varchar(n)` characters.
 
 ## Options
 

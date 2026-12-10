@@ -10,6 +10,7 @@ import type {
   TypeScriptNamedType,
   TypeScriptValueType,
 } from "./schema.ts";
+import { foldNonFiniteBrands } from "./value-walk.ts";
 
 const { factory } = ts;
 
@@ -96,6 +97,9 @@ const collectImports = (
       imports.set(importKey(brandImport), brandImport);
       collectImports(value.base, imports);
       break;
+    case "limited":
+      collectImports(value.value, imports);
+      break;
     case "external":
       imports.set(importKey(value.reference), value.reference);
       break;
@@ -162,7 +166,8 @@ export const renderValueTypes = (
     for (const { value } of definitions.values()) {
       collectImports(value, references);
     }
-    for (const value of values) {
+    const folded = values.map(foldNonFiniteBrands(namedTypes));
+    for (const value of folded) {
       collectImports(value, references);
     }
 
@@ -257,6 +262,8 @@ export const renderValueTypes = (
             ]);
           case "external":
             return factory.createTypeReferenceNode(importAliases.get(importKey(value.reference))!);
+          case "limited":
+            return yield* renderValue(value.value);
           case "literal":
             return yield* renderLiteral(value.value);
           case "named":
@@ -279,5 +286,5 @@ export const renderValueTypes = (
       yield* renderNamedType(id);
       named.push(declarations.get(id)!);
     }
-    return { imports, namedTypes: named, values: yield* Result.all(values.map(renderValue)) };
+    return { imports, namedTypes: named, values: yield* Result.all(folded.map(renderValue)) };
   });

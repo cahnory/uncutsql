@@ -81,11 +81,16 @@ for (const [owner, allowed] of Object.entries(boundaries)) {
       const contractExports = new Set([
         "addJsDocComment",
         "allocateAlias",
+        "basePrimitive",
         "compare",
         "computedEntry",
         "constStatement",
+        "decimalPattern",
         "decodeTypeScriptApplicationSchema",
         "diagnosticError",
+        "fitsDecimalCall",
+        "fitsDecimalDeclaration",
+        "foldNonFiniteBrands",
         "literalExpression",
         "makeTypeScriptFileGenerator",
         "namedImport",
@@ -98,6 +103,7 @@ for (const [owner, allowed] of Object.entries(boundaries)) {
         "typeScriptApplicationContract",
         "union",
         "walkMappedModule",
+        "withoutLimits",
       ]);
       for (const statement of tree.statements) {
         if (

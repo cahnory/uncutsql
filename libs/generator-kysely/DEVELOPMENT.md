@@ -3,7 +3,7 @@
 > Maintainer notes: implementation details, contracts, tests and roadmap.
 > For installation and usage, see the [README](README.md).
 
-The named `generator` export accepts version 1 of the `@uncutsql/typescript`
+The named `generator` export accepts version 3 of the `@uncutsql/typescript`
 application contract. It returns one type-only artifact, `database.ts` by
 default. Set `options.fileName` to a relative path such as `types/db.ts` to
 choose its destination under the configured output directory. The generator
@@ -28,6 +28,7 @@ type-only import declarations and named type aliases. The caller supplies reserv
 binding names for other declarations in the module. The renderer uses plain
 types, `Generated`, `GeneratedAlways` and `ColumnType` to preserve the supplied
 select and write types. The operation encoding is tested against Kysely 0.29.5.
+It applies `withoutLimits` first, so limits never separate select, insert and update types.
 
 The renderers build source with the `typescript` factory API and print it with
 the compiler printer, which owns quoting, escaping and layout.

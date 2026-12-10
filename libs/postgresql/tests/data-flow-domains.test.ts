@@ -117,6 +117,25 @@ test("number and enum literals fit; a text column into an enum column may not", 
   assert.equal(fit("name::e", "s"), "Fits");
 });
 
+test("a cast keeps the type's non-finite values; a literal has none", () => {
+  const double = { kind: "real", precision: { digits: 53, radix: 2 } };
+  const domainOf = (expression: string) => {
+    const sql = `CREATE TABLE u (n integer, d double precision); UPDATE u SET d = ${expression}`;
+    const { value } = lastFlow(sql).assignments[0]!;
+    assert.ok(value._tag === "Convert" || value._tag === "Literal", expression);
+    return value.domain;
+  };
+  assert.deepEqual(domainOf("n::double precision"), {
+    ...double,
+    nonFinite: ["NaN", "Infinity", "-Infinity"],
+  });
+  assert.deepEqual(domainOf("1.5"), {
+    ...double,
+    maximum: "1.5",
+    minimum: "1.5",
+  });
+});
+
 test("explicit casts raise or alter silently", () => {
   const cast = (expression: string, into: string) => conversion(valueOf(expression, into));
   assert.deepEqual(cast("CAST(name AS integer)", "n"), ["explicit", "error", "text", "integer"]);
