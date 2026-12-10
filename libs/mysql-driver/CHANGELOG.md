@@ -1,5 +1,15 @@
 # @uncutsql/mysql-driver
 
+## 0.6.4
+
+### Patch Changes
+
+- 080dd04: `MysqlTargetRules`, the target rules `parseTarget` takes, is exported, so a consumer's declaration emit can name it.
+- Updated dependencies [ed0de47]
+- Updated dependencies [f62cf7a]
+  - @uncutsql/core@0.12.0
+  - @uncutsql/mysql@0.7.1
+
 ## 0.6.3
 
 ### Patch Changes
