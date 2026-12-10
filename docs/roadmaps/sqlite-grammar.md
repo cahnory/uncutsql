@@ -132,9 +132,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] Each form keeps the data class and name resolution ([ADR 0046 Decision 1](../adr/0046-data-statements-in-migrations.md#decision-1--parser-coverage)): reads, writes and overwrites reported through `onDataStatement` (`REPLACE` overwrites every column, as `INSERT OR REPLACE`). Data-flow lowering ([ADR 0048](../adr/0048-data-flow-model.md)) covers each form or reports it unmodelled, which asks; a fit check never passes because a form is unknown.
 
 **Acceptance:** the coverage report shows `Query statements` (except `EXPLAIN`, SQG-05), `INSERT and REPLACE`, `UPDATE and DELETE` and the trigger body forms covered. The data-migration corpus tests pass unchanged, and new cases cover `RETURNING`, `REPLACE`, row-value `SET` and `WITH` before a write.
-
 **Depends on:** SQG-02
-
 **Design:** ADR 0046, ADR 0048, ADR 0053 Decision 2.
 **Status:** done 2026-12-10 ([record](../../libs/sqlite/DEVELOPMENT.md#data-flow-lowering-adr-0048)).
 
