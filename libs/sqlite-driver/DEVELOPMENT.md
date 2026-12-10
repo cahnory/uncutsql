@@ -45,6 +45,8 @@ effects of `connector`, `runScriptBody` and `checkEngine` fail with a `SqliteExe
 
 Inside the body, the authorizer allows `SAVEPOINT`, `RELEASE` and `ROLLBACK TO` (the `SQLITE_SAVEPOINT` action, run through `statement.run()`); a full `ROLLBACK`, `ATTACH` and `DETACH` are refused. Outside the body, savepoints are refused like other statements.
 
+Before running anything, `src/script.ts` refuses a top-level `VACUUM` ([ADR 0053 Decision 5.2](../../docs/adr/0053-full-grammar-and-statement-outcomes.md#decision-5--operational-statements)): `statement <n> cannot run inside the migration transaction: <excerpt>`, numbered from 1 over the whole script. `EXPLAIN VACUUM` is left to the engine. It finds the statements without preparing them with `splitScript` (`src/split.ts`, the states of `sqlite3_complete`), which the libSQL driver also uses. `ANALYZE` and `ANALYZE main` are authorized on the history table too, so the history rule refuses them; `ANALYZE <table-or-index>` and `REINDEX` run (`tests/operational.test.ts`).
+
 `inTransaction` lets cleanup roll back only a transaction SQLite has not already ended; it is the one
 member beyond ADR 0017's `exec`/`all`/`get`/`run`/`close`. The file-backed check reads
 `pragma_database_list` instead of `DatabaseSync.location`. Compaction (`compactWithProfile`) reads

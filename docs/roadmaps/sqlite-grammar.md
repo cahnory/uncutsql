@@ -25,17 +25,17 @@ Decided with the user (2026-12-10):
 
 ## Milestones
 
-| ID     | Owner         | Depends on | Deliverable                                       | Relative effort | Status         |
-| ------ | ------------- | ---------- | ------------------------------------------------- | --------------- | -------------- |
-| SQG-01 | Docs          | —          | ADR 0053 accepted, speed budget                   | Low             | ✅ Done        |
-| SQG-02 | Core / CLI    | SQG-01     | Statement outcomes                                | Medium          | ✅ Done        |
-| SQG-03 | SQLite        | SQG-02     | Transactions and savepoints                       | Medium          | ✅ Done        |
-| SQG-04 | SQLite        | SQG-02     | `PRAGMA`                                          | Medium          | ✅ Done        |
-| SQG-05 | SQLite        | SQG-02     | Maintenance, `ATTACH`, `DETACH`, `EXPLAIN`        | Low–medium      | 🚧 In progress |
-| SQG-06 | SQLite        | SQG-02     | Queries and data statements                       | Medium–high     | ⏳ Pending     |
-| SQG-07 | SQLite        | SQG-02     | `ALTER TABLE` actions                             | Medium          | ⏳ Pending     |
-| SQG-08 | SQLite        | SQG-02     | Virtual tables parsed                             | Low–medium      | ⏳ Pending     |
-| SQG-09 | Harness / all | SQG-03..08 | Rejection probes, 100%, documentation and release | Medium          | ⏳ Pending     |
+| ID     | Owner         | Depends on | Deliverable                                       | Relative effort | Status     |
+| ------ | ------------- | ---------- | ------------------------------------------------- | --------------- | ---------- |
+| SQG-01 | Docs          | —          | ADR 0053 accepted, speed budget                   | Low             | ✅ Done    |
+| SQG-02 | Core / CLI    | SQG-01     | Statement outcomes                                | Medium          | ✅ Done    |
+| SQG-03 | SQLite        | SQG-02     | Transactions and savepoints                       | Medium          | ✅ Done    |
+| SQG-04 | SQLite        | SQG-02     | `PRAGMA`                                          | Medium          | ✅ Done    |
+| SQG-05 | SQLite        | SQG-02     | Maintenance, `ATTACH`, `DETACH`, `EXPLAIN`        | Low–medium      | ✅ Done    |
+| SQG-06 | SQLite        | SQG-02     | Queries and data statements                       | Medium–high     | ⏳ Pending |
+| SQG-07 | SQLite        | SQG-02     | `ALTER TABLE` actions                             | Medium          | ⏳ Pending |
+| SQG-08 | SQLite        | SQG-02     | Virtual tables parsed                             | Low–medium      | ⏳ Pending |
+| SQG-09 | Harness / all | SQG-03..08 | Rejection probes, 100%, documentation and release | Medium          | ⏳ Pending |
 
 ```mermaid
 flowchart TD
@@ -49,8 +49,7 @@ flowchart TD
     S3 & S4 & S5 & S6 & S7 & S8 --> S9[SQG-09 Rejection probes, 100%, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class S1,S2,S3,S4 done
-    class S5 active
+    class S1,S2,S3,S4,S5 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -118,7 +117,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] Parse `ANALYZE [schema | [schema.]table-or-index]`, `REINDEX [collation | [schema.]table-or-index]` (and `REINDEX EXPRESSIONS`), `VACUUM [schema] [INTO file]`: operational, names checked at the statement, no structural effect.
 - [x] Parse `ATTACH [DATABASE] expr AS name` and `DETACH [DATABASE] name`: environment, `NotModelledYet`.
 - [x] Parse `EXPLAIN [QUERY PLAN] statement`: operational; the inner statement is checked as written and has no effect.
-- [ ] The driver refuses `VACUUM` in a migration before it runs, naming the statement ([ADR 0053 Decision 5.2](../adr/0053-full-grammar-and-statement-outcomes.md#decision-5--operational-statements)).
+- [x] The driver refuses `VACUUM` in a migration before it runs, naming the statement ([ADR 0053 Decision 5.2](../adr/0053-full-grammar-and-statement-outcomes.md#decision-5--operational-statements)).
 
 **Acceptance:** the coverage report shows `Databases and maintenance`, `EXPLAIN` and `EXPLAIN QUERY PLAN` covered. Tests cover the name checks and the driver refusal.
 
@@ -126,7 +125,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 **Design:** ADR 0053 Decisions 2 and 5.
 
-**Status:** parsing and replay done 2026-12-10 ([record](../../libs/sqlite/DEVELOPMENT.md#operational-and-environment-statements-adr-0053-decisions-2-3-5)); the driver refusal remains.
+**Status:** done 2026-12-10 ([parsing and replay](../../libs/sqlite/DEVELOPMENT.md#operational-and-environment-statements-adr-0053-decisions-2-3-5), [driver refusal](../../libs/sqlite-driver/DEVELOPMENT.md#profile-seam)).
 
 ### SQG-06 — Queries and data statements
 

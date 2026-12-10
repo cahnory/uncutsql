@@ -36,7 +36,7 @@ the next write ("database is locked").
 ## Script runner
 
 `src/script.ts`. `prepare` reads only the first statement and libSQL has no `sourceSQL` (L11), so
-`splitScript` splits the script with `sqlite3_complete`'s state table (complete.c: SEMI, WS,
+`splitScript` of `@uncutsql/sqlite-driver` (`src/split.ts` there) splits it with `sqlite3_complete`'s state table (complete.c: SEMI, WS,
 OTHER, EXPLAIN, CREATE, TEMP, TRIGGER, END), with `skipSqliteTrivia` as whitespace and comments and
 `'…'`, `"…"`, `` `…` `` and `[…]` as single tokens. A statement ends where a `;` returns to the
 START state, so `CREATE [TEMP] TRIGGER … BEGIN …; END;` stays whole. Text after the last `;`

@@ -31,6 +31,8 @@ export type {
 } from "./profile.ts";
 
 export { SqliteExecutionError } from "./error.ts";
+export { splitScript } from "./split.ts";
+export type { ScriptStatement, ScriptToken } from "./split.ts";
 
 const historyName = "__uncutsql_migrations";
 const historyTable = `main."${historyName}"`;
