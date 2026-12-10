@@ -161,6 +161,56 @@ const hasMember = <Self extends ExpressionNode>(
 const levelOf = <Node>(member: ExpressionMember<Node, unknown>, value: Node): number =>
   typeof member.precedence === "number" ? member.precedence : member.precedence(value);
 
+/** Something that may continue after a left operand: its step, or `undefined` when absent. */
+export interface Continuation<Left, Step> {
+  readonly match: (left: Left) => Effect.Effect<Step | undefined, ParseError>;
+}
+
+/**
+ * What one expression family remembers between scans: which continuation the last scan found
+ * first, or `none`, at which position.
+ */
+export interface ContinuationScans {
+  last: { readonly found: number; readonly offset: number; readonly source: string };
+}
+
+const none = -1;
+
+/** Fresh scan memory, owned by the family that creates it. */
+export const continuationScans = (): ContinuationScans => ({
+  last: { found: none, offset: -1, source: "" },
+});
+
+/**
+ * The first of `continuations` that applies after `left`, in order. A level that returns because
+ * the operator is too loose for it hands the same position to the enclosing level, which would
+ * try every continuation again. Whether a continuation applies must depend only on the source and
+ * the position after `left` (the left node may only go into the node the step builds): the scan
+ * result is then a fact about the position, and `scans` reuses it.
+ */
+export const firstContinuation = <Left extends { readonly next: Cursor }, Step>(
+  continuations: readonly Continuation<Left, Step>[],
+  left: Left,
+  scans: ContinuationScans,
+): Effect.Effect<Step | undefined, ParseError> =>
+  Effect.gen(function* () {
+    const { offset, source } = left.next;
+    const { last } = scans;
+    const known = last.offset === offset && last.source === source ? last.found : undefined;
+    if (known === none) {
+      return undefined;
+    }
+    for (let index = known ?? 0; index < continuations.length; index++) {
+      const step = yield* continuations[index]!.match(left);
+      if (step !== undefined) {
+        scans.last = { found: index, offset, source };
+        return step;
+      }
+    }
+    scans.last = { found: none, offset, source };
+    return undefined;
+  });
+
 /** A primary decoder and the tightest position it may start in. */
 interface Primary<Self> {
   readonly admitted: number;
@@ -201,6 +251,8 @@ export const precedenceClimbing =
         return yield* Effect.fail(best);
       });
 
+    const scans = continuationScans();
+
     const at = memoizeByPrecedence((maximum) =>
       make<Self>({
         decode: (cursor) =>
@@ -210,25 +262,16 @@ export const precedenceClimbing =
             // The level the node read so far counts as. A prefix form absorbs every operator its
             // operand admits, so what follows a primary never needs a tighter left operand.
             let built: number = primaryLevel;
-            continuing: while (true) {
-              for (const continuation of continuations) {
-                const step = yield* continuation.match(left);
-                if (step === undefined) {
-                  continue;
-                }
-                if (step.level > maximum) {
-                  return left;
-                }
-                if (step.left < built) {
-                  return yield* Effect.fail(
-                    parseError(step.operatorStart, levels.misgrouped, true),
-                  );
-                }
-                left = yield* step.read(start);
-                built = step.result;
-                continue continuing;
+            while (true) {
+              const step = yield* firstContinuation(continuations, left, scans);
+              if (step === undefined || step.level > maximum) {
+                return left;
               }
-              return left;
+              if (step.left < built) {
+                return yield* Effect.fail(parseError(step.operatorStart, levels.misgrouped, true));
+              }
+              left = yield* step.read(start);
+              built = step.result;
             }
           }),
         encode: (value) => {

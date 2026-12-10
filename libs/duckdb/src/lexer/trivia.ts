@@ -1,7 +1,5 @@
-import { Effect } from "effect";
-
-import { make, parseError, read } from "@uncutsql/codec";
-import type { Codec } from "@uncutsql/codec";
+import { fromTriviaStep, parseError } from "@uncutsql/codec";
+import type { Codec, TriviaStep } from "@uncutsql/codec";
 
 import { isLineEnd, isWhitespace } from "./characters.ts";
 
@@ -62,16 +60,12 @@ export const skipDuckdbTrivia = (source: string, offset: number): number => {
  * DuckDB trivia: it skips whitespace and comments, then fails committed at a block comment that
  * is nested or unclosed, at the comment's opening. It writes nothing, so it encodes to `""`.
  */
-export const trivia: Codec<void> = Object.freeze(
-  make<void>({
-    decode: ({ offset, source }) => {
-      const next = skipDuckdbTrivia(source, offset);
-      const problem = source.startsWith("/*", next) ? blockCommentProblem(source, next) : undefined;
-      if (problem !== undefined) {
-        return Effect.fail(parseError({ offset: next, source }, problem, true));
-      }
-      return Effect.succeed(read(undefined, { offset: next, source }));
-    },
-    encode: () => Effect.succeed(""),
-  }),
-);
+export const triviaStep: TriviaStep = ({ offset, source }) => {
+  const next = skipDuckdbTrivia(source, offset);
+  const problem = source.startsWith("/*", next) ? blockCommentProblem(source, next) : undefined;
+  return problem === undefined
+    ? { offset: next, source }
+    : parseError({ offset: next, source }, problem, true);
+};
+
+export const trivia: Codec<void> = fromTriviaStep(triviaStep);

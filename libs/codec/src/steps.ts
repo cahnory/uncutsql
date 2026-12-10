@@ -1,7 +1,7 @@
 import { Effect, Result } from "effect";
 
-import { EncodeError, read } from "./model.ts";
-import type { Codec, Cursor, ParseError, Read, SourceNode } from "./model.ts";
+import { decodeOrRefuse, EncodeError, make, ParseError, read } from "./model.ts";
+import type { Codec, Cursor, Read, Refusal, SourceNode } from "./model.ts";
 
 /** Writes nothing: the encoder of a form that has no node of its own. */
 export const absurd = (value: never): never => value;
@@ -14,7 +14,7 @@ export const attempt = <A>(
   codec: Codec<A>,
   cursor: Cursor,
 ): Effect.Effect<Read<A> | undefined, ParseError> =>
-  Effect.flatMap(Effect.result(codec.decode(cursor)), (result) =>
+  Effect.flatMap(decodeOrRefuse(codec, cursor), (result) =>
     Result.isSuccess(result)
       ? Effect.succeed(result.success)
       : result.failure.committed
@@ -34,3 +34,38 @@ export const built = <A>(
   next: Cursor,
   children: readonly SourceNode[],
 ): Read<A> => read(value, next, [{ children, end: next.offset, kind, start: start.offset }]);
+
+/**
+ * A dialect's trivia written once, as a plain step: the cursor after whitespace and comments, or
+ * the committed error where trivia stops. A `lexeme` calls the step directly, because it runs
+ * before every token attempt, and the trivia codec is built from the same step.
+ */
+export type TriviaStep = (cursor: Cursor) => Cursor | ParseError;
+
+/** The trivia codec of `step`: it writes nothing, so it encodes to `""`. */
+export const fromTriviaStep = (step: TriviaStep): Codec<void> =>
+  Object.freeze(
+    make<void>({
+      decode: (cursor) => {
+        const next = step(cursor);
+        return next instanceof ParseError
+          ? Effect.fail(next)
+          : Effect.succeed(read(undefined, next));
+      },
+      encode: () => Effect.succeed(""),
+    }),
+  );
+
+/**
+ * `codec` behind the check `refuse`, which is also its refusal: decoding fails with the check's
+ * error, and runs `codec` only when the check passes. A leaf writes its first-token check once.
+ */
+export const guarded = <A, E, R>(refuse: Refusal, codec: Codec<A, E, R>): Codec<A, E, R> =>
+  make({
+    decode: (cursor) => {
+      const refused = refuse(cursor);
+      return refused === undefined ? codec.decode(cursor) : Effect.fail(refused);
+    },
+    encode: codec.encode,
+    refuse,
+  });

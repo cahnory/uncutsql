@@ -24,11 +24,42 @@ whose `left`/`level`/`result` shape turns a misgrouped operand into a committed 
 for parentheses. Levels count up from 0 (primary) to `levels.loosest`. The module also holds the
 member types, `tokenPositions`, `infix`, `rejectedInfix` and `rejectedOperator`.
 PostgreSQL keeps its own engine: its levels run the other way, it has a restricted `b_expr` mode,
-and it refuses non-associative chains instead of using `left` limits.
+and it refuses non-associative chains instead of using `left` limits. SQLite keeps its own too.
+All three find the next operator with `firstContinuation`, which remembers which continuation
+applied first at the last position (or that none did): a level that returns because the operator
+is too loose for it hands the same position to the enclosing level, which then resumes from that
+answer instead of trying every continuation again. A continuation's `match` must therefore depend
+only on the source and the position after the left operand; the left node may only go into the
+node its step builds.
 
 `src/steps.ts` holds the decode and encode steps every dialect codec uses: `attempt` (an
 uncommitted failure gives `undefined`), `expect` (a failure is committed), `built` (a read with
-one source node), `encodeError` and `absurd`.
+one source node), `encodeError` and `absurd`. It also holds `TriviaStep` and `fromTriviaStep`: a
+dialect writes its trivia once as a plain step, which its `lexeme` calls directly (it runs before
+every token attempt) and its trivia codec is built from.
+
+## Refusals
+
+`Codec.refuse` is optional: the error `decode` certainly fails with at a position, found without
+decoding, or `undefined` when the codec may succeed or cannot tell. It exists because most decode
+calls are token attempts that fail, each through several wrapper layers. The contract is strict:
+when `refuse` returns an error, `decode` at the same cursor must fail with an equal error (same
+offset, expected forms and commitment).
+
+- Leaves write one check and get both halves from `guarded(refuse, codec)`: `literal`,
+  `exactToken`, `keywordToken` (`src/tokens.ts`) and SQLite's quoted names.
+- Combinators that keep a member's first failure unchanged forward its refusal: `transform`,
+  `transformEffect`, `located`, `tuple` (its first element), `lazy`, `lexemeOf` (after its own
+  trivia and unsupported-start checks) and `commit` (marking it committed). `alternatives` and
+  `taggedUnion` refuse only when every member does.
+- `alternatives`, `optional`, `repeat` and `attempt` call `decodeOrRefuse`: a refused member is not
+  decoded, but its error is merged as if it had been, so messages do not change.
+
+A codec without `refuse` is always decoded. `tests/refusals.test.ts` checks that skipping
+refused members decodes and fails exactly like trying them.
+
+`ParseError` builds `expected` on first read: a merge at one offset keeps its two errors, and
+nearly every merged error is discarded unread.
 
 ## Roadmap
 
