@@ -31,6 +31,7 @@ import type {
 import { refusedAddColumn } from "./add-column.ts";
 import type { AlterTableRenameColumn, AlterTableStatement } from "./codecs/alter-table.ts";
 import type { AlterTableAddColumn, AlterTableRename } from "./codecs/alter-table.ts";
+import type { AlterTableDropColumn } from "./codecs/alter-table.ts";
 import type { CreateIndex } from "./codecs/create-index/create-index-rule.ts";
 import type {
   CreateTable,
@@ -52,7 +53,9 @@ import { resolveDataStatement, rowidNames, unresolvedIndexColumns } from "./data
 import { resolveExpression, traceColumn } from "./data-resolution.ts";
 import type { Access, Resolution, SchemaBody } from "./data-resolution.ts";
 import type { Catalog, Relation } from "./data-resolution.ts";
+import type { ColumnTrace, WatchedColumn } from "./data-resolution.ts";
 import { statementLocation } from "./documents.ts";
+import { refusedDropColumn } from "./drop-column.ts";
 import { grammar as defaultGrammar } from "./grammar.ts";
 import { indexesFromDatabaseSchema, indexModel } from "./indexes.ts";
 import { codecsOf } from "./profile-codecs.ts";
@@ -1183,6 +1186,89 @@ const structureBuilder = (
       })),
     ].filter((body) => body.schema === schema || body.schema === "temp");
 
+  /**
+   * The first view or trigger that does not resolve `watch` as SQLite would, with the reason.
+   * `inspect` adds reasons of its own to a body that resolves.
+   */
+  const untraceable = (
+    checked: ReturnType<typeof bodies>,
+    catalogNow: Catalog,
+    watch: WatchedColumn,
+    when: string,
+    inspect: (trace: ColumnTrace, holder: string) => string | undefined = () => undefined,
+  ) => {
+    for (const body of checked) {
+      const trace = traceColumn(body, catalogNow, watch);
+      // SQLite's own tables and table-valued pragmas are not declared by statements.
+      const failure = trace.failures.find(
+        (item) => !/^(?:sqlite_|pragma_)/.test(item.relation?.name ?? ""),
+      );
+      const reason = failure
+        ? `${body.holder} does not resolve ${when} (${failure.message})`
+        : inspect(trace, body.holder);
+      if (reason) {
+        const silent = trace.relations.some((item) => isFailed({ kind: "relation", ...item }));
+        return { reason, silent };
+      }
+    }
+    return undefined;
+  };
+
+  const dropColumn = (statement: AlterTableDropColumn): readonly DiffDiagnostic[] => {
+    const verb = `ALTER TABLE ${written(statement.schema, statement.name)} DROP COLUMN ${statement.column}`;
+    const target = altered(statement, verb, []);
+    if ("diagnostics" in target) {
+      return target.diagnostics;
+    }
+    const { entry, identity, schema } = target;
+    const column = foldIdentifier(statement.column);
+    const name = foldIdentifier(statement.name);
+    const table = { catalog: schema, name: entry.model.name };
+    const fail = (code: string, reason: string) =>
+      refuse(
+        [{ kind: "relation", name, schema }],
+        [{ code, column, message: `${verb}: ${reason}`, side, table }],
+      );
+    if (!entry.model.columns.some((item) => item.key === column)) {
+      return fail("UndeclaredColumn", "the table does not have this column");
+    }
+    const refusal = refusedDropColumn(
+      entry.statement,
+      entry.indexes,
+      column,
+      hasRowid(entry.statement),
+    );
+    if (refusal) {
+      return fail(refusal.code, refusal.reason);
+    }
+    const next: CreateTable = {
+      ...entry.statement,
+      columns: entry.statement.columns.filter((item) => foldIdentifier(item.name) !== column),
+    };
+    const nextEntry: TableEntry = {
+      ...entry,
+      added: new Map([...entry.added].filter(([item]) => item !== column)),
+      model: tableModel(next, tableOptions),
+      statement: next,
+    };
+    const watch = { column, table: { name, schema } };
+    const checked = bodies(schema, views, triggers);
+    const broken =
+      untraceable(checked, catalog, watch, "before the drop") ??
+      untraceable(
+        checked,
+        catalogOf(new Map(tables).set(identity, nextEntry), views),
+        watch,
+        "after the drop",
+      );
+    if (broken) {
+      const reported = fail("DependentObject", broken.reason);
+      return broken.silent ? [] : reported;
+    }
+    tables.set(identity, nextEntry);
+    return applied(statement, schema, next);
+  };
+
   const renameColumn = (statement: AlterTableRenameColumn): readonly DiffDiagnostic[] => {
     const verb = `ALTER TABLE ${written(statement.schema, statement.name)} RENAME COLUMN ${statement.column} TO ${statement.newColumn}`;
     const target = altered(statement, verb, []);
@@ -1222,30 +1308,28 @@ const structureBuilder = (
       catalogNow: Catalog,
       checked: ReturnType<typeof bodies>,
     ): readonly DiffDiagnostic[] | undefined => {
-      for (const body of checked) {
-        const trace = traceColumn(body, catalogNow, {
-          column,
-          table: { name, schema },
-        });
-        // SQLite's own tables and table-valued pragmas are not declared by statements.
-        const failure = trace.failures.find(
-          (item) => !/^(?:sqlite_|pragma_)/.test(item.relation?.name ?? ""),
-        );
-        const reason = failure
-          ? `${body.holder} does not resolve ${when} the rename (${failure.message})`
-          : trace.problem && `${body.holder} ${trace.problem}`;
-        if (reason) {
-          const silent = trace.relations.some((item) => isFailed({ kind: "relation", ...item }));
-          const reported = fail("DependentObject", reason);
-          return silent ? [] : reported;
-        }
-        if (when === "before") {
-          for (const node of trace.bound) {
-            bound.add(node);
+      const found = untraceable(
+        checked,
+        catalogNow,
+        { column, table: { name, schema } },
+        `${when} the rename`,
+        (trace, holder) => {
+          if (trace.problem) {
+            return `${holder} ${trace.problem}`;
           }
-        }
+          if (when === "before") {
+            for (const node of trace.bound) {
+              bound.add(node);
+            }
+          }
+          return undefined;
+        },
+      );
+      if (!found) {
+        return undefined;
       }
-      return undefined;
+      const reported = fail("DependentObject", found.reason);
+      return found.silent ? [] : reported;
     };
     const before = bodies(schema, views, triggers);
     const broken = check(from, "before", catalog, before);
@@ -1593,6 +1677,9 @@ const structureBuilder = (
     switch (statement._tag) {
       case "AlterTableAddColumn": {
         return Effect.sync(() => addColumn(statement, at));
+      }
+      case "AlterTableDropColumn": {
+        return Effect.sync(() => dropColumn(statement));
       }
       case "AlterTableRename": {
         return Effect.sync(() => renameTable(statement));

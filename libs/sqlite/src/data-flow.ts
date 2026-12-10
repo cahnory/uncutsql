@@ -312,6 +312,18 @@ const structureSteps = (statement: Statement, at: StatementStructure): readonly 
         { _tag: "TableRenamed", from, to: { ...from, name: foldIdentifier(statement.newName) } },
       ];
     }
+    case "AlterTableDropColumn": {
+      const table = declared(statement.name, statement.schema);
+      return table
+        ? [
+            {
+              _tag: "ColumnDropped",
+              column: foldIdentifier(statement.column),
+              table: table.model.identity,
+            },
+          ]
+        : [];
+    }
     case "AlterTableRenameColumn": {
       const table = declared(statement.name, statement.schema);
       return table

@@ -89,7 +89,10 @@ const external = (statements: readonly Statement[]) => {
     if (diagnostic.code === "DependentObject" && statement._tag === "AlterTableRename") {
       return missingReads().some((name) => diagnostic.message.includes(` reads ${name}, `));
     }
-    if (diagnostic.code === "DependentObject" && statement._tag === "AlterTableRenameColumn") {
+    if (
+      diagnostic.code === "DependentObject" &&
+      (statement._tag === "AlterTableDropColumn" || statement._tag === "AlterTableRenameColumn")
+    ) {
       const message = foldIdentifier(diagnostic.message);
       return missingReads().some((name) => message.includes(`: table ${name} is not declared`));
     }

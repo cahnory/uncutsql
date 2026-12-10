@@ -37,9 +37,9 @@ export interface Catalog {
   readonly relation: (name: string, schema: string | undefined) => Relation | undefined;
 }
 
-/** A name that did not resolve. */
+/** A name that did not resolve, or a query that a column trace refuses. */
 interface ResolutionFailure {
-  readonly code: "UndeclaredColumn" | "UndeclaredIndex" | "UndeclaredTable";
+  readonly code: "IncompatibleChange" | "UndeclaredColumn" | "UndeclaredIndex" | "UndeclaredTable";
   readonly column?: string;
   readonly message: string;
   /** The relation that misses the column, when the reference tells which one it is. */
@@ -153,7 +153,9 @@ const bareColumn = (term: unknown): { readonly parts: readonly string[] } | unde
     : undefined;
 };
 
-const columnReferences = (value: unknown): readonly { readonly parts: readonly string[] }[] => {
+export const columnReferences = (
+  value: unknown,
+): readonly { readonly parts: readonly string[] }[] => {
   if (Array.isArray(value)) {
     return value.flatMap(columnReferences);
   }
@@ -628,7 +630,10 @@ const resolver = (
             readColumn(source, name);
           }
         }
-        return concat(sources.map((source) => source.columns));
+        // `*` lists a column that NATURAL or USING merges once.
+        return concat(
+          sources.map(({ columns, merged }) => columns?.filter((name) => !merged?.has(name))),
+        );
       }
       if (item._tag === "TableStarColumn") {
         const table = foldIdentifier(item.table);
@@ -702,6 +707,16 @@ const resolver = (
     const head = core(value.head, outer, inner);
     const rest = value.rest.map((item) => core(item.query, outer, inner));
     const all = [head, ...rest];
+    // A dropped column may leave `*` with fewer columns than the other queries.
+    if (
+      watch !== undefined &&
+      new Set(all.flatMap((item) => (item.columns ? [item.columns.length] : []))).size > 1
+    ) {
+      fail({
+        code: "IncompatibleChange",
+        message: `${env.verb}: the queries of a compound query differ in their number of columns`,
+      });
+    }
     compoundOrder(value.orderBy, [value.head, ...value.rest.map((item) => item.query)]);
     // ORDER BY of a compound query names a column of any of its queries.
     walk(
@@ -879,7 +894,7 @@ const resolver = (
 
   /**
    * The body of a view or trigger. SQLite does not resolve the columns that a trigger's INSERT
-   * lists or its UPDATE assigns.
+   * lists or its UPDATE assigns; it resolves those of a conflict target.
    */
   const body = (value: SchemaBody) => {
     const { schema } = value;
@@ -927,6 +942,13 @@ const resolver = (
           name: foldIdentifier(action.value.table),
           rowid: false,
         };
+        for (const { target: conflict } of action.value.upsert ?? []) {
+          for (const item of conflict?.columns ?? []) {
+            if (!has(own, foldIdentifier(item.column))) {
+              noColumn(env, [item.column], own);
+            }
+          }
+        }
         upserts(action.value.upsert ?? [], own, rows, env);
         continue;
       }

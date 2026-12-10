@@ -291,6 +291,17 @@ test("offers the structure as of the statement, and the final one to foreign key
   assert.deepEqual(candidates(`CREATE TABLE a (x);${later}\nCREATE INDEX i ON ▮`), ["b"]);
 });
 
+/** Where the occurrence at `offset` is declared. */
+const declarationsOf = (source: string) => {
+  const analysis = analyze(source);
+  return (offset: number) => {
+    const { key } = analysis.occurrences!.find((item) => item.start === offset)!;
+    return analysis.declarations
+      .filter((item) => item.key === key)
+      .map((item) => item.selection.start);
+  };
+};
+
 test("a column's lifetime ends at RENAME COLUMN and a new one starts at the target", () => {
   const source = [
     "CREATE TABLE t (a PRIMARY KEY, other);",
@@ -307,13 +318,7 @@ test("a column's lifetime ends at RENAME COLUMN and a new one starts at the targ
   const again = nth(source, "a;");
   assert.deepEqual(goesTo(source, nth(source, "a));")), [first]);
   // Index terms and the rename source are occurrences of the lifetime they name.
-  const analysis = analyze(source);
-  const declaredAt = (offset: number) => {
-    const { key } = analysis.occurrences!.find((item) => item.start === offset)!;
-    return analysis.declarations
-      .filter((item) => item.key === key)
-      .map((item) => item.selection.start);
-  };
+  const declaredAt = declarationsOf(source);
   assert.deepEqual(declaredAt(nth(source, "a);")), [first]);
   assert.deepEqual(declaredAt(nth(source, "a TO")), [first]);
   assert.deepEqual(declaredAt(nth(source, "bb);")), [renamed]);
@@ -382,4 +387,16 @@ test("a syntax error in a new data form is reported at the form", () => {
   const source = "CREATE TABLE t (a); DELETE FROM t RETURNING t.*;";
   const [item] = analyze(source).diagnostics;
   assert.match(item!.message, /not supported yet$/);
+});
+
+test("a column's lifetime ends at DROP COLUMN", () => {
+  const head = "CREATE TABLE t (a, b);\n";
+  const drop = "ALTER TABLE t DROP COLUMN a;";
+  const source = `${head}${drop}`;
+  assert.deepEqual(failures(source), []);
+  assert.deepEqual(declarationsOf(source)(nth(source, "a;")), [nth(source, "a, b")]);
+  assert.deepEqual(candidates(`${head}CREATE INDEX i ON t (▮);\n${drop}`, false), ["a", "b"]);
+  assert.deepEqual(candidates(`${source}\nCREATE INDEX i ON t (▮`, false), ["b"]);
+  // A view over a relation that another document may declare is not reported.
+  assert.deepEqual(failures(`${head}CREATE VIEW v AS SELECT * FROM Other;\n${drop}`), []);
 });

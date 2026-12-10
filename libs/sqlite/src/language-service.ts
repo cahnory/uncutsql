@@ -402,16 +402,21 @@ const walk = (source: string, parsed = parse(source), probe?: number) => {
       declareTable(renamed, index, span(node.children.at(-1)!));
       return;
     }
-    if (statement._tag === "AlterTableRenameColumn") {
-      const [from, to] = [statement.column, statement.newColumn].map(uppercaseAscii);
-      if (from !== to && found?.columns.has(to!)) {
-        return;
+    if (statement._tag === "AlterTableDropColumn" || statement._tag === "AlterTableRenameColumn") {
+      if (statement._tag === "AlterTableRenameColumn") {
+        const [from, to] = [statement.column, statement.newColumn].map(uppercaseAscii);
+        if (from !== to && found?.columns.has(to!)) {
+          return;
+        }
       }
       occurrence(token, key);
       const table = found ?? tables.external(namespace, statement.name, renamable);
       const [source, target] = node.children.filter((child) => child.kind === "Identifier");
-      occurrence(source!, tables.renameColumn(table, statement.column, index));
-      declareColumn(table, index, target!);
+      occurrence(source!, tables.endColumn(table, statement.column, index));
+      // DROP COLUMN writes no new name.
+      if (target !== undefined) {
+        declareColumn(table, index, target);
+      }
       return;
     }
     const column = uppercaseAscii(statement.column.name);
@@ -462,6 +467,7 @@ const walk = (source: string, parsed = parse(source), probe?: number) => {
     }
     if (
       statement._tag === "AlterTableAddColumn" ||
+      statement._tag === "AlterTableDropColumn" ||
       statement._tag === "AlterTableRename" ||
       statement._tag === "AlterTableRenameColumn" ||
       statement._tag === "DropTable"

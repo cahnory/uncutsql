@@ -1,5 +1,5 @@
-// `ALTER TABLE [schema.]t RENAME TO n | RENAME [COLUMN] a TO b | ADD [COLUMN] <column definition>`
-// (ADR 0036 Decision 1, ADR 0047 Decision 4).
+// `ALTER TABLE [schema.]t RENAME TO n | RENAME [COLUMN] a TO b | ADD [COLUMN] <column definition> |
+// DROP [COLUMN] a` (ADR 0036 Decision 1, ADR 0047 Decision 4).
 import { Effect } from "effect";
 
 import { EncodeError, make, prefixed, struct, taggedUnion, transform } from "@uncutsql/codec";
@@ -42,12 +42,28 @@ export interface AlterTableAddColumn<Column = ColumnDefinition> {
   readonly schema?: string;
 }
 
+export interface AlterTableDropColumn {
+  readonly _tag: "AlterTableDropColumn";
+  readonly column: string;
+  /** Present when the optional word `COLUMN` is written. */
+  readonly columnKeyword?: true;
+  /** The table's name. */
+  readonly name: string;
+  readonly schema?: string;
+}
+
 export type AlterTableStatement<Column = ColumnDefinition> =
+  | AlterTableDropColumn
   | AlterTableRename
   | AlterTableRenameColumn
   | AlterTableAddColumn<Column>;
 
 type Action<Column> =
+  | {
+      readonly _tag: "AlterTableDropColumn";
+      readonly column: string;
+      readonly columnKeyword?: true;
+    }
   | { readonly _tag: "AlterTableRename"; readonly newName: string }
   | {
       readonly _tag: "AlterTableRenameColumn";
@@ -120,6 +136,24 @@ export const alterTableRule = <Column, E = never, R = never>({
       }),
     },
   );
+  const drop = transform(
+    prefixed(
+      keyword("DROP"),
+      struct({ columnKeyword: flag(keyword("COLUMN")), column: nameIdentifier }, " "),
+      " ",
+    ),
+    {
+      decode: ({ column, columnKeyword }) => ({
+        _tag: "AlterTableDropColumn" as const,
+        column,
+        ...(columnKeyword ? { columnKeyword: true as const } : {}),
+      }),
+      encode: ({ column, columnKeyword }: { column: string; columnKeyword?: true }) => ({
+        column,
+        columnKeyword: columnKeyword === true,
+      }),
+    },
+  );
   const syntax = prefixed(
     keywordSequence(["ALTER", "TABLE"]),
     transform(
@@ -130,6 +164,7 @@ export const alterTableRule = <Column, E = never, R = never>({
             AlterTableRename: rename,
             AlterTableRenameColumn: renameColumn,
             AlterTableAddColumn: add,
+            AlterTableDropColumn: drop,
           }),
         },
         " ",
@@ -152,7 +187,8 @@ export const alterTableRule = <Column, E = never, R = never>({
     encode: (value) =>
       value._tag === "AlterTableRename" ||
       value._tag === "AlterTableRenameColumn" ||
-      value._tag === "AlterTableAddColumn"
+      value._tag === "AlterTableAddColumn" ||
+      value._tag === "AlterTableDropColumn"
         ? (syntax.encode(value) as Effect.Effect<string, EncodeError, R>)
         : Effect.fail(new EncodeError({ message: "Expected an ALTER TABLE statement" })),
   });

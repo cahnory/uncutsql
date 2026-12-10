@@ -256,3 +256,90 @@ test("static replay refuses the column renames it cannot mirror, naming the depe
     assert.match(JSON.stringify(result), /DependentObject.*view v /, holder);
   }
 });
+
+const engine = String(
+  new DatabaseSync(":memory:").prepare("SELECT sqlite_version() v").get()!["v"],
+);
+
+test("static replay refuses each DROP COLUMN that SQLite refuses", () => {
+  const base = "CREATE TABLE t (a, b, c); CREATE TABLE u (x, b)";
+  const table = (body: string) => `CREATE TABLE t (${body}); CREATE TABLE u (x, b)`;
+  for (const [declarations, code, column = "b"] of [
+    [base, "UndeclaredColumn", "z"],
+    [table("a, b PRIMARY KEY"), "IncompatibleChange"],
+    [table("a, b, PRIMARY KEY (a, b)"), "IncompatibleChange"],
+    [table("a, b UNIQUE"), "IncompatibleChange"],
+    [table("a, b, UNIQUE (a, b)"), "IncompatibleChange"],
+    [table("b"), "IncompatibleChange"],
+    [table("b, g AS (1)"), "IncompatibleChange"],
+    [`${base}; CREATE INDEX i ON t (b)`, "DependentObject"],
+    [`${base}; CREATE INDEX i ON t (lower(b))`, "DependentObject"],
+    [`${base}; CREATE INDEX i ON t ('b' COLLATE NOCASE)`, "DependentObject"],
+    [`${base}; CREATE INDEX i ON t (a) WHERE b > 0`, "DependentObject"],
+    [table("a CHECK (b > 0), b"), "DependentObject"],
+    [table("a, b, CHECK (t.b > 0)"), "DependentObject"],
+    [
+      `CREATE TABLE p (id PRIMARY KEY); ${table("a, b, FOREIGN KEY (b) REFERENCES p")}`,
+      "DependentObject",
+    ],
+    [table("a, b, c AS (b)"), "DependentObject"],
+    [`${base}; CREATE VIEW v AS SELECT b FROM t`, "DependentObject"],
+    [`${base}; CREATE TEMP VIEW v AS SELECT b FROM t`, "DependentObject"],
+    [
+      `${base}; CREATE VIEW v AS SELECT * FROM t; CREATE VIEW w AS SELECT b FROM v`,
+      "DependentObject",
+    ],
+    [`${base}; CREATE VIEW v AS SELECT * FROM t UNION SELECT 1, 2, 3`, "DependentObject"],
+    [`${base}; CREATE VIEW v AS SELECT a FROM t JOIN u USING (b)`, "DependentObject"],
+    [`${base}; CREATE VIEW v AS SELECT missing FROM u`, "DependentObject"],
+    [`${base}; CREATE TRIGGER g AFTER INSERT ON t BEGIN SELECT new.b; END`, "DependentObject"],
+    [
+      `${base}; CREATE TRIGGER g AFTER INSERT ON u BEGIN DELETE FROM t WHERE b; END`,
+      "DependentObject",
+    ],
+    [
+      `${base}; CREATE TRIGGER g AFTER INSERT ON u BEGIN INSERT INTO t (a) VALUES (1) ON CONFLICT (b) DO NOTHING; END`,
+      "DependentObject",
+    ],
+  ] as const) {
+    const statement = `ALTER TABLE t DROP COLUMN ${column}`;
+    assert.equal(accepts(declarations, statement), false, declarations);
+    const result = replay(`${declarations}; ${statement};`);
+    assert.match(JSON.stringify(result), new RegExp(`"code":"${code}"`), declarations);
+  }
+});
+
+test("static replay accepts the DROP COLUMN that SQLite accepts", () => {
+  const base = "CREATE TABLE t (a, b, c); CREATE TABLE u (x, b)";
+  const table = (body: string) => `CREATE TABLE t (${body}); CREATE TABLE u (x, b)`;
+  for (const declarations of [
+    base,
+    `CREATE TABLE p (id PRIMARY KEY); ${table("a, b REFERENCES p")}`,
+    // A foreign key that names the column as its parent.
+    `${base}; CREATE TABLE child (p REFERENCES t (b))`,
+    table("a, b, c, FOREIGN KEY (c) REFERENCES t (b)"),
+    table("a, b CHECK (a > 0) DEFAULT 1 NOT NULL"),
+    table("a, b AS (a)"),
+    `${base}; CREATE INDEX i ON t (a) WHERE a <> 'b'; CREATE INDEX j ON u (b)`,
+    `${base}; CREATE VIEW v AS SELECT * FROM t; CREATE VIEW w (p, q, r) AS SELECT * FROM t`,
+    `${base}; CREATE VIEW v AS SELECT * FROM t NATURAL JOIN u UNION SELECT 1, 2, 3, 4`,
+    `${base}; CREATE VIEW v AS SELECT (SELECT b FROM t) FROM u`,
+    `${base}; CREATE TRIGGER g AFTER UPDATE OF b ON t BEGIN SELECT 1; END`,
+    `${base}; CREATE TRIGGER g AFTER INSERT ON u BEGIN UPDATE t SET b = 1; INSERT INTO t (b) VALUES (1); END`,
+  ]) {
+    const statement = "ALTER TABLE t DROP b";
+    assert.ok(accepts(declarations, statement), declarations);
+    const result = replay(`${declarations}; ${statement};`);
+    assert.equal(result._tag, "Success", `${declarations}: ${JSON.stringify(result)}`);
+  }
+});
+
+test("static replay refuses to drop a rowid alias, on which SQLite versions disagree", () => {
+  const declarations = "CREATE TABLE t (rowid, a)";
+  // SQLite 3.50 accepts it; 3.54 refuses it.
+  if (engine.startsWith("3.54")) {
+    assert.equal(accepts(declarations, "ALTER TABLE t DROP rowid"), false);
+  }
+  const result = replay(`${declarations}; ALTER TABLE t DROP rowid;`);
+  assert.match(JSON.stringify(result), /"code":"IncompatibleChange"/);
+});

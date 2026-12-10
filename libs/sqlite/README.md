@@ -59,6 +59,12 @@ their combined order):
 - **`ALTER TABLE [schema.]t ADD [COLUMN] <column definition>`**. As in SQLite, the new column
   cannot be `PRIMARY KEY`, `UNIQUE`, a stored generated column, or `NOT NULL` without a non-NULL
   default.
+- **`ALTER TABLE [schema.]t DROP [COLUMN] a`**, with SQLite's refusals: a `PRIMARY KEY` or `UNIQUE`
+  column, the last column that is not generated, and a column that an index, a `CHECK`, a table
+  `FOREIGN KEY`, a generated column, a view or a trigger uses. Dropping `rowid`, `_rowid_` or `oid`
+  (except in `WITHOUT ROWID` tables) is refused too. As in SQLite, the column's own constraints go
+  with it, and a foreign key that references it, an `UPDATE OF` list or the columns a trigger inserts
+  or assigns do not prevent the drop. `uncutsql generate` does not write this statement.
 - **`BEGIN [DEFERRED | IMMEDIATE | EXCLUSIVE]`**, **`COMMIT`** or **`END`**, **`ROLLBACK [TO name]`**,
   **`SAVEPOINT name`** and **`RELEASE name`**. `ROLLBACK` and
   `ROLLBACK TO` undo the schema changes made since the matching start; the others have no effect on

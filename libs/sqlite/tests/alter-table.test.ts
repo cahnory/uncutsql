@@ -271,3 +271,86 @@ test("ADD COLUMN preconditions", () => {
     ["IncompatibleChange", 2],
   ]);
 });
+
+test("DROP COLUMN parses with and without COLUMN, and formats canonically", () => {
+  for (const [source, formatted] of [
+    ["alter table main.t drop column c", 'ALTER TABLE "main"."t" DROP COLUMN "c";'],
+    ["ALTER TABLE t DROP b", 'ALTER TABLE "t" DROP "b";'],
+  ] as const) {
+    assert.equal(format(source), formatted, source);
+    assert.deepEqual(parse(formatted), parse(source), source);
+  }
+  assert.deepEqual(parse("ALTER TABLE t DROP b; ALTER TABLE t DROP COLUMN b"), [
+    { _tag: "AlterTableDropColumn", column: "b", name: "t" },
+    { _tag: "AlterTableDropColumn", column: "b", columnKeyword: true, name: "t" },
+  ]);
+});
+
+test("DROP COLUMN removes the column", () => {
+  same(
+    `CREATE TABLE p (id INTEGER PRIMARY KEY);
+     CREATE TABLE t (a, b REFERENCES p CHECK (b > a), c);
+     CREATE INDEX i ON t (a);
+     ALTER TABLE T DROP COLUMN B;
+     ALTER TABLE main.t ADD d REFERENCES p;
+     ALTER TABLE t DROP d;
+     DROP TABLE p;`,
+    `CREATE TABLE t (a, c);
+     CREATE INDEX i ON t (a);`,
+  );
+});
+
+test("DROP COLUMN preconditions and refusals", () => {
+  for (const [setup, statement, code, reason] of [
+    ["CREATE TABLE t (a, b)", "x DROP a", "UndeclaredTable", /table x is not declared/],
+    ["CREATE TABLE t (a, b)", "t DROP z", "UndeclaredColumn", /does not have this column/],
+    ["CREATE TABLE t (a PRIMARY KEY, b)", "t DROP a", "IncompatibleChange", /PRIMARY KEY/],
+    ["CREATE TABLE t (a UNIQUE, b)", "t DROP a", "IncompatibleChange", /UNIQUE/],
+    ["CREATE TABLE t (a)", "t DROP a", "IncompatibleChange", /another column/],
+    [
+      "CREATE TABLE t (a, b); CREATE INDEX i ON t (a)",
+      "t DROP a",
+      "DependentObject",
+      /index i uses the column/,
+    ],
+    [
+      "CREATE TABLE t (a, b CHECK (a))",
+      "t DROP a",
+      "DependentObject",
+      /CHECK constraint of column b/,
+    ],
+    [
+      "CREATE TABLE t (a, b, CHECK (a))",
+      "t DROP a",
+      "DependentObject",
+      /CHECK constraint of the table/,
+    ],
+    [
+      "CREATE TABLE t (a, b, FOREIGN KEY (a) REFERENCES t (b))",
+      "t DROP a",
+      "DependentObject",
+      /foreign key of the table/,
+    ],
+    ["CREATE TABLE t (a, b AS (a), c)", "t DROP a", "DependentObject", /generated column b/],
+    [
+      "CREATE TABLE t (a, b); CREATE VIEW v AS SELECT a FROM t",
+      "t DROP a",
+      "DependentObject",
+      /view v does not resolve after the drop/,
+    ],
+    [
+      "CREATE TABLE t (a, b); CREATE TRIGGER g AFTER DELETE ON t BEGIN SELECT old.a; END",
+      "t DROP a",
+      "DependentObject",
+      /trigger g does not resolve after the drop/,
+    ],
+  ] as const) {
+    const diagnostics = diagnosticsOf(`${setup}; ALTER TABLE ${statement};`);
+    assert.deepEqual(
+      diagnostics.map((item) => item.code),
+      [code],
+      setup,
+    );
+    assert.match(diagnostics[0]!.message, reason, setup);
+  }
+});

@@ -368,7 +368,12 @@ const explainedStatements = ({
   ALTER: {
     codec: statements.alterTable,
     modifiers: [],
-    tags: { AlterTableAddColumn: true, AlterTableRename: true, AlterTableRenameColumn: true },
+    tags: {
+      AlterTableAddColumn: true,
+      AlterTableDropColumn: true,
+      AlterTableRename: true,
+      AlterTableRenameColumn: true,
+    },
     withoutCreate: true,
   },
 

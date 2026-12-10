@@ -181,6 +181,7 @@ export type {
 } from "./schema-rule.ts";
 export type {
   AlterTableAddColumn,
+  AlterTableDropColumn,
   AlterTableRename,
   AlterTableRenameColumn,
   AlterTableStatement,

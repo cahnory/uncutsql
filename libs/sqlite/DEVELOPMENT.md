@@ -275,6 +275,23 @@ Corrections to ADR 0036, observed natively:
 
 Tests: `tests/alter-table.test.ts`.
 
+### Static replay: DROP COLUMN (ADR 0036 Decision 3)
+
+Native facts (bundled SQLite 3.54.1; `libs/sqlite-driver/tests/replay-alter.test.ts`):
+
+- Refused (`IncompatibleChange`): a `PRIMARY KEY` or `UNIQUE` column, the last column that is not
+  generated, and a rowid alias on a rowid table (3.50.4 accepts that one).
+- Refused (`DependentObject`): an index (a string term and the partial `WHERE` included), a `CHECK`
+  of the table or of another column, a table `FOREIGN KEY` child column, a generated column, and a
+  view or trigger that does not resolve before or after the drop (conflict targets, `USING` and
+  compound column counts included).
+- Accepted: the column's own constraints, a foreign key that names it as parent, and trigger
+  `UPDATE OF` lists, `INSERT` column lists and `SET` targets.
+
+`src/drop-column.ts` holds the table and index checks; views and triggers are traced as for
+`RENAME COLUMN`. The replay adds no `Rewrite` cost, which ADR 0049 Decision 7 gives only to the
+rebuild copy.
+
 ### Static replay: RENAME COLUMN (ADR 0047 Decision 4)
 
 Native facts, on bundled SQLite and libSQL (SQLite 3.45.1), with foreign keys on or off
@@ -485,7 +502,7 @@ method); compare the element types instead ([record](../../docs/dialects-poc.md#
 | Family                  | Remaining input syntax                                                 |
 | ----------------------- | ---------------------------------------------------------------------- |
 | Queries                 | Contextual-keyword/legacy-quoting compatibility and further edge cases |
-| Schema DDL              | ALTER TABLE RENAME COLUMN and DROP COLUMN                              |
+| Schema DDL              | ALTER TABLE ADD/DROP constraint and ALTER COLUMN (SQLite 3.53)         |
 | Data changes            | In trigger bodies: a table alias, row-value `SET`, `UPDATE … FROM`     |
 | Transactions            | The undocumented name after TRANSACTION (`BEGIN TRANSACTION t`)        |
 | Database administration | `ATTACH … KEY`, an expression as the name of `ATTACH` or `DETACH`      |
@@ -1184,7 +1201,7 @@ spelling table per form: `INSERT` values, query, `DEFAULT VALUES`, `ON CONFLICT`
 `toDataFlow` replays a script with `toDatabaseSchema`'s loop and lowers each statement from the
 structure before it (`src/data-flow.ts`). `sqliteModel` provides it, so libSQL and D1 share it.
 
-- Structure: `TableCreated`, `TableDropped`, `TableRenamed`, `ColumnAdded` and `ColumnRenamed`;
+- Structure: `TableCreated`, `TableDropped`, `TableRenamed`, `ColumnAdded`, `ColumnRenamed` and `ColumnDropped`;
   other structural statements have no step. Columns hold their default or `Null`; expression
   defaults and generated values are `Opaque`.
 - Generated columns are marked with the table's columns their expression reads (`generatedReads`,

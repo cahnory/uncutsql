@@ -76,7 +76,7 @@ test("CLI check skips down files outside a migration and still checks schemas an
         schema,
       }),
     );
-  const down = "ALTER TABLE t DROP COLUMN c;\n";
+  const down = "ALTER TABLE t DROP;\n";
   f.put("undo.down.sql", down);
   f.put("schema.sql", down);
   config("schema.sql");
