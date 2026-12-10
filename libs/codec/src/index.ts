@@ -8,6 +8,8 @@ export { observe } from "./observe.ts";
 export { absurd, attempt, built, encodeError, expect, fromTriviaStep } from "./steps.ts";
 export type { TriviaStep } from "./steps.ts";
 export {
+  continuationScans,
+  firstContinuation,
   infix,
   precedenceClimbing,
   rejectedInfix,
@@ -15,6 +17,8 @@ export {
   tokenPositions,
 } from "./expression.ts";
 export type {
+  Continuation,
+  ContinuationScans,
   ExpressionContext,
   ExpressionDecoder,
   ExpressionFamily,

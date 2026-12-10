@@ -1,6 +1,14 @@
 import { Effect, Result } from "effect";
 
-import { EncodeError, make, memoizeByPrecedence, mergeErrors, parseError } from "@uncutsql/codec";
+import {
+  continuationScans,
+  EncodeError,
+  firstContinuation,
+  make,
+  memoizeByPrecedence,
+  mergeErrors,
+  parseError,
+} from "@uncutsql/codec";
 import type { Codec, Cursor, ParseError, Read } from "@uncutsql/codec";
 
 import { trivia } from "../../lexer/trivia.ts";
@@ -83,6 +91,8 @@ const climb = <Self extends ExpressionNode>(
       return yield* Effect.fail(best);
     });
 
+  const scans = continuationScans();
+
   const at = memoizeByPrecedence((minimum) =>
     make<Self>({
       decode: (cursor) =>
@@ -92,29 +102,22 @@ const climb = <Self extends ExpressionNode>(
           // The level of the last node built here, when it ends with an operand at a
           // non-associative level: an operator of that level cannot follow it.
           let open: number | undefined;
-          continuing: while (true) {
-            for (const continuation of continuations) {
-              const step = yield* continuation.match(left);
-              if (step === undefined) {
-                continue;
-              }
-              if (step.binding < minimum) {
-                return left;
-              }
-              if (step.binding === open) {
-                return yield* Effect.fail(
-                  parseError(
-                    step.operatorStart,
-                    "parentheses (the operator is non-associative with the one before it)",
-                    true,
-                  ),
-                );
-              }
-              left = yield* step.read(start);
-              open = !step.postfix && nonAssociative.has(step.binding) ? step.binding : undefined;
-              continue continuing;
+          while (true) {
+            const step = yield* firstContinuation(continuations, left, scans);
+            if (step === undefined || step.binding < minimum) {
+              return left;
             }
-            return left;
+            if (step.binding === open) {
+              return yield* Effect.fail(
+                parseError(
+                  step.operatorStart,
+                  "parentheses (the operator is non-associative with the one before it)",
+                  true,
+                ),
+              );
+            }
+            left = yield* step.read(start);
+            open = !step.postfix && nonAssociative.has(step.binding) ? step.binding : undefined;
           }
         }),
       encode: (value) => {

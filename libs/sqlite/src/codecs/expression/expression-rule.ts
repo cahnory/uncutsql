@@ -1,14 +1,16 @@
 import { Effect, Result } from "effect";
 
 import {
+  continuationScans,
   EncodeError,
+  firstContinuation,
   make,
   memoizeByPrecedence,
   mergeErrors,
   optional,
   parseError,
 } from "@uncutsql/codec";
-import type { Codec, Cursor, ParseError, Read } from "@uncutsql/codec";
+import type { Codec, Continuation, Cursor, ParseError, Read } from "@uncutsql/codec";
 
 import { trivia } from "../../operators/trivia.ts";
 import type { SqliteLexical } from "../lexical.ts";
@@ -19,6 +21,7 @@ import type {
   ExpressionDecoder,
   ExpressionMember,
   ExpressionMembers,
+  InfixContinuation,
   InfixExpressionMembers,
   TaggedExpressionMembers,
 } from "./members.ts";
@@ -70,6 +73,33 @@ export interface ExpressionGrammar<Self extends ExpressionNode> extends Expressi
   readonly query: Codec<Query<Self>>;
 }
 
+/** One application of an infix continuation, found after a left operand. */
+interface InfixStep<Self> {
+  /** The precedence that decides whether the step applies at a position. */
+  readonly binding: number;
+  /** Reads the rest of the node; `start` is where the left operand began. */
+  readonly read: (start: Cursor) => Effect.Effect<Read<Self>, ParseError>;
+}
+
+/** The continuation of an infix member: its operator, when present, gives the step. */
+const continuationOf = <Self, Operator>(
+  member: InfixContinuation<Self, Operator>,
+): Continuation<Read<Self>, InfixStep<Self>> => {
+  const operator = optional(member.operator);
+  return {
+    match: (left) =>
+      Effect.map(operator.decode(left.next), (found) => {
+        const { value } = found;
+        return value === undefined
+          ? undefined
+          : {
+              binding: member.binding(value),
+              read: (start: Cursor) => member.read(start, left, { ...found, value }),
+            };
+      }),
+  };
+};
+
 /**
  * Builds an expression codec by precedence climbing over a member record, with
  * the classifiers that the record's data defines.
@@ -109,72 +139,11 @@ export const expressionFamily = <Self extends ExpressionNode>(
           const start = (yield* trivia.decode(cursor)).next;
           let left = yield* readPrimary(start);
           while (true) {
-            const collate = yield* maybeCollate.decode(left.next);
-            if (collate.value !== undefined) {
-              if (infix.CollateExpression.binding(collate.value) < minimumPrecedence) {
-                return left;
-              }
-              left = yield* infix.CollateExpression.read(start, left, {
-                ...collate,
-                value: collate.value,
-              });
-              continue;
-            }
-            const nullTest = yield* maybeNullTest.decode(left.next);
-            if (nullTest.value !== undefined) {
-              if (infix.NullTestExpression.binding(nullTest.value) < minimumPrecedence) {
-                return left;
-              }
-              left = yield* infix.NullTestExpression.read(start, left, {
-                ...nullTest,
-                value: nullTest.value,
-              });
-              continue;
-            }
-            const between = yield* maybeBetween.decode(left.next);
-            if (between.value !== undefined) {
-              if (infix.BetweenExpression.binding(between.value) < minimumPrecedence) {
-                return left;
-              }
-              left = yield* infix.BetweenExpression.read(start, left, {
-                ...between,
-                value: between.value,
-              });
-              continue;
-            }
-            const membership = yield* maybeIn.decode(left.next);
-            if (membership.value !== undefined) {
-              if (infix.InExpression.binding(membership.value) < minimumPrecedence) {
-                return left;
-              }
-              left = yield* infix.InExpression.read(start, left, {
-                ...membership,
-                value: membership.value,
-              });
-              continue;
-            }
-            const pattern = yield* maybePattern.decode(left.next);
-            if (pattern.value !== undefined) {
-              if (infix.PatternExpression.binding(pattern.value) < minimumPrecedence) {
-                return left;
-              }
-              left = yield* infix.PatternExpression.read(start, left, {
-                ...pattern,
-                value: pattern.value,
-              });
-              continue;
-            }
-            const operator = yield* maybeBinary.decode(left.next);
-            if (
-              operator.value === undefined ||
-              infix.BinaryExpression.binding(operator.value) < minimumPrecedence
-            ) {
+            const step = yield* firstContinuation(continuations, left, scans);
+            if (step === undefined || step.binding < minimumPrecedence) {
               return left;
             }
-            left = yield* infix.BinaryExpression.read(start, left, {
-              ...operator,
-              value: operator.value,
-            });
+            left = yield* step.read(start);
           }
         }),
       encode: (value) => {
@@ -218,12 +187,16 @@ export const expressionFamily = <Self extends ExpressionNode>(
       primaries.push(decode);
     }
   }
-  const maybeCollate = optional(infix.CollateExpression.operator);
-  const maybeNullTest = optional(infix.NullTestExpression.operator);
-  const maybeBetween = optional(infix.BetweenExpression.operator);
-  const maybeIn = optional(infix.InExpression.operator);
-  const maybePattern = optional(infix.PatternExpression.operator);
-  const maybeBinary = optional(infix.BinaryExpression.operator);
+  // Tried in this order after every operand.
+  const continuations: readonly Continuation<Read<Self>, InfixStep<Self>>[] = [
+    continuationOf(infix.CollateExpression),
+    continuationOf(infix.NullTestExpression),
+    continuationOf(infix.BetweenExpression),
+    continuationOf(infix.InExpression),
+    continuationOf(infix.PatternExpression),
+    continuationOf(infix.BinaryExpression),
+  ];
+  const scans = continuationScans();
   return { constancy, expression: at(0), isExpression };
 };
 
