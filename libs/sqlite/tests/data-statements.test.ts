@@ -86,20 +86,14 @@ test("the authored data forms resolve and leave the structure unchanged", () => 
 
 test("other data forms are not supported yet", () => {
   for (const sql of [
-    "INSERT INTO t WITH w AS (SELECT 1) SELECT * FROM w",
-    "INSERT INTO t VALUES (1) RETURNING a",
-    "INSERT INTO t DEFAULT VALUES RETURNING *",
-    "INSERT INTO t (a) VALUES (1) ON CONFLICT DO NOTHING RETURNING a",
-    "REPLACE INTO t VALUES (1)",
     "UPDATE OR ROLLBACK t SET a = 1",
     "UPDATE OR REPLACE t SET a = 1",
     "UPDATE t SET a = 1 RETURNING a",
     "DELETE FROM t RETURNING a",
     "WITH w AS (SELECT 1) DELETE FROM t",
     "WITH w AS (SELECT 1) UPDATE t SET a = 1",
-    "WITH w AS (SELECT 1) INSERT INTO t SELECT * FROM w",
-    "VALUES (1)",
-    "WITH w AS (SELECT 1) SELECT * FROM w",
+    "INSERT INTO t (a) VALUES (1) RETURNING t.*",
+    "REPLACE OR IGNORE INTO t VALUES (1)",
   ]) {
     const error = Effect.runSync(Effect.flip(dialect.parse(`${sql};`)));
     assert.ok(error instanceof ParseError, sql);

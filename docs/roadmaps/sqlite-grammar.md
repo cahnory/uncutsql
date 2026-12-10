@@ -25,17 +25,17 @@ Decided with the user (2026-12-10):
 
 ## Milestones
 
-| ID     | Owner         | Depends on | Deliverable                                       | Relative effort | Status     |
-| ------ | ------------- | ---------- | ------------------------------------------------- | --------------- | ---------- |
-| SQG-01 | Docs          | —          | ADR 0053 accepted, speed budget                   | Low             | ✅ Done    |
-| SQG-02 | Core / CLI    | SQG-01     | Statement outcomes                                | Medium          | ✅ Done    |
-| SQG-03 | SQLite        | SQG-02     | Transactions and savepoints                       | Medium          | ✅ Done    |
-| SQG-04 | SQLite        | SQG-02     | `PRAGMA`                                          | Medium          | ✅ Done    |
-| SQG-05 | SQLite        | SQG-02     | Maintenance, `ATTACH`, `DETACH`, `EXPLAIN`        | Low–medium      | ✅ Done    |
-| SQG-06 | SQLite        | SQG-02     | Queries and data statements                       | Medium–high     | ⏳ Pending |
-| SQG-07 | SQLite        | SQG-02     | `ALTER TABLE` actions                             | Medium          | ⏳ Pending |
-| SQG-08 | SQLite        | SQG-02     | Virtual tables parsed                             | Low–medium      | ⏳ Pending |
-| SQG-09 | Harness / all | SQG-03..08 | Rejection probes, 100%, documentation and release | Medium          | ⏳ Pending |
+| ID     | Owner         | Depends on | Deliverable                                       | Relative effort | Status         |
+| ------ | ------------- | ---------- | ------------------------------------------------- | --------------- | -------------- |
+| SQG-01 | Docs          | —          | ADR 0053 accepted, speed budget                   | Low             | ✅ Done        |
+| SQG-02 | Core / CLI    | SQG-01     | Statement outcomes                                | Medium          | ✅ Done        |
+| SQG-03 | SQLite        | SQG-02     | Transactions and savepoints                       | Medium          | ✅ Done        |
+| SQG-04 | SQLite        | SQG-02     | `PRAGMA`                                          | Medium          | ✅ Done        |
+| SQG-05 | SQLite        | SQG-02     | Maintenance, `ATTACH`, `DETACH`, `EXPLAIN`        | Low–medium      | ✅ Done        |
+| SQG-06 | SQLite        | SQG-02     | Queries and data statements                       | Medium–high     | 🚧 In progress |
+| SQG-07 | SQLite        | SQG-02     | `ALTER TABLE` actions                             | Medium          | ⏳ Pending     |
+| SQG-08 | SQLite        | SQG-02     | Virtual tables parsed                             | Low–medium      | ⏳ Pending     |
+| SQG-09 | Harness / all | SQG-03..08 | Rejection probes, 100%, documentation and release | Medium          | ⏳ Pending     |
 
 ```mermaid
 flowchart TD
@@ -50,6 +50,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class S1,S2,S3,S4,S5 done
+    class S6 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -126,8 +127,8 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### SQG-06 — Queries and data statements
 
-- [ ] Top-level `VALUES …` and `WITH … SELECT`.
-- [ ] `INSERT`: `AS alias`, `REPLACE INTO`, `WITH` before it, upsert `SET (columns) = row value`, `RETURNING` (also after an upsert), and an upsert inside a trigger body.
+- [x] Top-level `VALUES …` and `WITH … SELECT`.
+- [x] `INSERT`: `AS alias`, `REPLACE INTO`, `WITH` before it, upsert `SET (columns) = row value`, `RETURNING` (also after an upsert), and an upsert inside a trigger body.
 - [ ] `UPDATE`: `OR` verbs, alias, `INDEXED BY` / `NOT INDEXED`, `SET (columns) = row value`, `RETURNING`, `WITH` before it. `DELETE`: alias, `INDEXED BY` / `NOT INDEXED`, `RETURNING`, `WITH` before it.
 - [ ] Each form keeps the data class and name resolution ([ADR 0046 Decision 1](../adr/0046-data-statements-in-migrations.md#decision-1--parser-coverage)): reads, writes and overwrites reported through `onDataStatement` (`REPLACE` overwrites every column, as `INSERT OR REPLACE`). Data-flow lowering ([ADR 0048](../adr/0048-data-flow-model.md)) covers each form or reports it unmodelled, which asks; a fit check never passes because a form is unknown.
 
@@ -136,6 +137,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 **Depends on:** SQG-02
 
 **Design:** ADR 0046, ADR 0048, ADR 0053 Decision 2.
+**Status:** queries and `INSERT` done 2026-12-10 ([record](../../libs/sqlite/DEVELOPMENT.md#data-flow-lowering-adr-0048)); `UPDATE` and `DELETE` pending.
 
 ### SQG-07 — `ALTER TABLE` actions
 

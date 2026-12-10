@@ -77,7 +77,7 @@ test("CLI handles help, usage errors, empty input and unsupported SQL", () => {
   const empty = run(["check"]);
   assert.equal(empty.status, 0);
   assert.match(empty.stdout, /Valid supported SQL syntax/);
-  const unsupported = run(["check"], "REPLACE INTO t VALUES (1);");
+  const unsupported = run(["check"], "FROBNICATE t;");
   assert.equal(unsupported.status, 1);
   assert.match(unsupported.stderr, /<stdin>:1:1/);
 });
@@ -103,7 +103,7 @@ test("CLI diff reports structured changes and supports one stdin input", () => {
     assert.equal(invalid.status, 1);
     assert.equal(invalid.stdout, "");
     assert.match(invalid.stderr, /Duplicate column/);
-    const malformed = run(["diff", before, "-"], "REPLACE INTO t VALUES (1)");
+    const malformed = run(["diff", before, "-"], "FROBNICATE t");
     assert.equal(malformed.status, 1);
     assert.equal(malformed.stdout, "");
     assert.match(malformed.stderr, /<stdin>:1:1/);

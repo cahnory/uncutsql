@@ -293,7 +293,7 @@ export const shared: RuleCorpus = {
     rejected: [
       `INSERT INTO "t" SELECT 1;`,
       "INSERT INTO t",
-      "INSERT INTO t VALUES (1) RETURNING a",
+      "INSERT INTO t VALUES (1) RETURNING t.*",
       "INSERT OR NOTHING INTO t VALUES (1)",
     ],
   },
@@ -315,6 +315,10 @@ export const shared: RuleCorpus = {
     accepted: [`RELEASE "sp"`, "release savepoint sp"],
     rejected: ["RELEASE", "RELEASE savepoint", "RELEASE sp;"],
   },
+  "statements.REPLACE.codec": {
+    accepted: [`REPLACE INTO "t" ("a") VALUES (1) RETURNING *`],
+    rejected: ["REPLACE OR IGNORE INTO t VALUES (1)", "REPLACE t VALUES (1)"],
+  },
   "statements.ROLLBACK.codec": {
     accepted: ["ROLLBACK", "ROLLBACK TRANSACTION", `ROLLBACK TRANSACTION TO SAVEPOINT "sp"`],
     rejected: ["ROLLBACK;", "COMMIT"],
@@ -324,8 +328,12 @@ export const shared: RuleCorpus = {
     rejected: ["SAVEPOINT", "SAVEPOINT sp;"],
   },
   "statements.SELECT.codec": {
-    accepted: [`SELECT * FROM "main"."v" LIMIT 0`],
-    rejected: ["SELECT 1;", "VALUES (1)", "SELECT"],
+    accepted: [
+      `SELECT * FROM "main"."v" LIMIT 0`,
+      "VALUES (1)",
+      "WITH c AS (SELECT 1) SELECT * FROM c",
+    ],
+    rejected: ["SELECT 1;", "SELECT"],
   },
   "statements.TABLE.codec": {
     accepted: [createTableSource, createTableAsSource],
@@ -352,9 +360,20 @@ export const shared: RuleCorpus = {
     accepted: ["VACUUM", `VACUUM "main"`, "vacuum main into ''"],
     rejected: ["VACUUM;", "VACUUM main.t", "VACUUM INTO"],
   },
+  "statements.VALUES.codec": {
+    accepted: ["VALUES (1), (2)"],
+    rejected: ["VALUES", "VALUES (1);"],
+  },
   "statements.VIEW.codec": {
     accepted: [`CREATE VIEW "v" AS SELECT "a" FROM "t"`],
     rejected: [`CREATE VIEW "v" AS`, createTableSource],
+  },
+  "statements.WITH.codec": {
+    accepted: [
+      "WITH c AS (SELECT 1) SELECT * FROM c",
+      `WITH "c" AS (SELECT 1) INSERT INTO "t" SELECT * FROM "c"`,
+    ],
+    rejected: ["WITH c AS (SELECT 1)", "WITH c AS (SELECT 1) DELETE FROM t"],
   },
   tableConstraint: {
     accepted: [`PRIMARY KEY ("a", "b")`, "CHECK (a > 0)", `FOREIGN KEY ("a") REFERENCES "u"`],

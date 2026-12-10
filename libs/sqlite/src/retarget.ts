@@ -4,6 +4,7 @@ import type { DiffDiagnostic } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
 import { renameInExpression, renameInTable, renameInTrigger } from "./rename-references.ts";
+import { renameUpsertColumns } from "./rename-references.ts";
 import { renameInIndex, renameInView } from "./rename-references.ts";
 import type { TableRename } from "./rename-references.ts";
 import { foldIdentifier } from "./schema-identity.ts";
@@ -57,11 +58,25 @@ const renameRelation = (statement: Statement, missing: Missing, to: string): Sta
         denotes(missing, statement.target.name, statement.target.schema),
       );
     case "Delete":
-    case "Insert":
     case "Update": {
       const written = denotes(missing, statement.name, statement.schema);
       const next = renameInExpression(rename, statement, written) as typeof statement;
       return written ? { ...next, name: to } : next;
+    }
+    case "Insert": {
+      const written = denotes(missing, statement.name, statement.schema);
+      const { returning, ...rest } = statement;
+      // An alias hides the table's name, except in RETURNING.
+      const next = renameInExpression(rename, rest, written && !statement.alias) as typeof rest;
+      return {
+        ...next,
+        ...(returning === undefined
+          ? {}
+          : {
+              returning: renameInExpression(rename, returning, written) as typeof returning,
+            }),
+        ...(written ? { name: to } : {}),
+      };
     }
     default:
       return statement;
@@ -193,43 +208,21 @@ const renameColumn = (statement: Statement, rename: ColumnRename): Statement => 
       return walk(statement, []) as Statement;
     case "Insert": {
       const written = denotes(rename.table, statement.name, statement.schema);
-      const { upsert, ...rest } = statement;
+      const { returning, upsert, ...rest } = statement;
       const next = walk(rest, []) as typeof rest;
-      const own = { isTarget: written, name: foldIdentifier(statement.name) };
+      const table = { isTarget: written, name: foldIdentifier(statement.name) };
+      const own = { ...table, name: foldIdentifier(statement.alias ?? statement.name) };
       // `excluded` names the row proposed for insertion, which has the target's columns.
       const upserts = upsert?.map((clause) => {
         const done = walk(clause, [[own, { ...own, name: "excluded" }]]) as typeof clause;
-        if (!written) {
-          return done;
-        }
-        return {
-          ...done,
-          action:
-            done.action._tag === "DoUpdate"
-              ? {
-                  ...done.action,
-                  assignments: done.action.assignments.map((item) => ({
-                    ...item,
-                    column: name(item.column),
-                  })),
-                }
-              : done.action,
-          ...(done.target === undefined
-            ? {}
-            : {
-                target: {
-                  ...done.target,
-                  columns: done.target.columns.map((item) => ({
-                    ...item,
-                    column: name(item.column),
-                  })),
-                },
-              }),
-        };
+        return written ? renameUpsertColumns(done, name) : done;
       });
       return {
         ...(written && next.columns ? { ...next, columns: next.columns.map(name) } : next),
         ...(upserts === undefined ? {} : { upsert: upserts }),
+        ...(returning === undefined
+          ? {}
+          : { returning: walk(returning, [[table]]) as typeof returning }),
       };
     }
     case "Delete": {

@@ -6,7 +6,8 @@ import type { CreateView } from "./codecs/create-view/create-view-rule.ts";
 // Name resolution of data statements (ADR 0036 Decision 3): every relation and column they name
 // must resolve in the structure at the statement. Rows, values and types are not checked. The
 // walks read shapes, so the expression forms of a derived grammar are covered.
-import type { DataStatement } from "./codecs/data-statements.ts";
+import { assignedColumns } from "./codecs/data-statements.ts";
+import type { DataStatement, Upsert } from "./codecs/data-statements.ts";
 import type { Expression } from "./codecs/expression/types.ts";
 import type {
   FromClause,
@@ -14,6 +15,7 @@ import type {
   QueryCore,
   ResultColumn,
   TableSource,
+  WithClause,
 } from "./codecs/query/types.ts";
 import { foldIdentifier } from "./schema-identity.ts";
 
@@ -596,8 +598,23 @@ const resolver = (
       ),
     );
     const scope: Scope = { aliases, parent: outer, sources };
-    const unaliased: Scope = { aliases: new Set(), parent: outer, sources };
-    const columns = value.columns.map((item): Columns => {
+    const columns = resultColumns(
+      value.columns,
+      { aliases: new Set(), parent: outer, sources },
+      env,
+    );
+    walk([deferred, value.where, value.groupBy, value.having, value.windows], scope, env);
+    return { columns, scope };
+  };
+
+  /** Resolves the result columns of a SELECT core or RETURNING, and returns their names. */
+  const resultColumns = (
+    items: readonly ResultColumn[],
+    scope: Scope,
+    env: Environment,
+  ): Columns => {
+    const { sources } = scope;
+    const columns = items.map((item): Columns => {
       if (item._tag === "StarColumn") {
         for (const source of sources) {
           for (const name of source.columns ?? []) {
@@ -624,37 +641,43 @@ const resolver = (
         }
         return concat(found.map((source) => source.columns));
       }
-      walk(item.expression, unaliased, env);
+      walk(item.expression, scope, env);
       return [columnName(item)];
     });
-    walk([deferred, value.where, value.groupBy, value.having, value.windows], scope, env);
-    return { columns: concat(columns), scope };
+    return concat(columns);
+  };
+
+  /** The environment of what follows a WITH clause: its names are relations. */
+  const withNames = (
+    clause: WithClause,
+    outer: Scope | undefined,
+    env: Environment,
+  ): Environment => {
+    const ctes = new Map(env.ctes);
+    const inner = { ...env, ctes };
+    const resolved = clause.expressions.map((expression) => {
+      let result: { readonly columns: Columns } | undefined;
+      let running = false;
+      const columns = (): Columns => {
+        // A recursive reference reads the declared columns, if any.
+        if (result === undefined && !running) {
+          running = true;
+          result = { columns: query(expression.query, outer, inner) };
+        }
+        return expression.columns?.map(foldIdentifier) ?? result?.columns;
+      };
+      ctes.set(foldIdentifier(expression.name), columns);
+      return columns;
+    });
+    for (const columns of resolved) {
+      columns();
+    }
+    return inner;
   };
 
   /** Resolves a query inside the scope `outer`, and returns its columns. */
   const query = (value: Query, outer: Scope | undefined, env: Environment): Columns => {
-    let inner = env;
-    if (value.with !== undefined) {
-      const ctes = new Map(env.ctes);
-      inner = { ...env, ctes };
-      const resolved = value.with.expressions.map((expression) => {
-        let result: { readonly columns: Columns } | undefined;
-        let running = false;
-        const columns = (): Columns => {
-          // A recursive reference reads the declared columns, if any.
-          if (result === undefined && !running) {
-            running = true;
-            result = { columns: query(expression.query, outer, inner) };
-          }
-          return expression.columns?.map(foldIdentifier) ?? result?.columns;
-        };
-        ctes.set(foldIdentifier(expression.name), columns);
-        return columns;
-      });
-      for (const columns of resolved) {
-        columns();
-      }
-    }
+    const inner = value.with === undefined ? env : withNames(value.with, outer, env);
     const limit = "limit" in value ? value.limit : undefined;
     walk(limit, outer, inner);
     if (value._tag !== "CompoundQuery") {
@@ -686,17 +709,44 @@ const resolver = (
     return head.columns;
   };
 
+  /**
+   * Resolves the expressions of upsert clauses over the target `own`. `excluded`, the row proposed
+   * for insertion, has the target's columns and only its name reaches it.
+   */
+  const upserts = (
+    clauses: readonly Upsert[],
+    own: Source,
+    parent: Scope | undefined,
+    env: Environment,
+  ) => {
+    const excluded: Source = { ...own, name: "excluded", proposed: true, qualifiedOnly: true };
+    for (const { action, target } of clauses) {
+      walk(target?.where, { aliases: new Set(), parent, sources: [own] }, env);
+      if (action._tag === "DoUpdate") {
+        walk(
+          [action.assignments.map((item) => item.value), action.where],
+          { aliases: new Set(), parent, sources: [own, excluded] },
+          env,
+        );
+      }
+    }
+  };
+
   const statement = (value: DataStatement<Expression>) => {
     const verb =
       value._tag === "Select"
         ? "SELECT"
-        : `${{ Delete: "DELETE FROM", Insert: "INSERT INTO", Update: "UPDATE" }[value._tag]} ${written(value.schema, value.name)}`;
-    const env: Environment = { ctes: new Map(), home: undefined, verb, views: new Set() };
+        : `${value._tag === "Insert" && value.replace ? "REPLACE INTO" : { Delete: "DELETE FROM", Insert: "INSERT INTO", Update: "UPDATE" }[value._tag]} ${written(value.schema, value.name)}`;
+    let env: Environment = { ctes: new Map(), home: undefined, verb, views: new Set() };
     if (value._tag === "Select") {
       query(value.query, undefined, env);
       return;
     }
+    // The target is never a WITH name; what follows reads them.
     const resolved = named(value.name, value.schema, env, false);
+    if (value._tag === "Insert" && value.with !== undefined) {
+      env = withNames(value.with, undefined, env);
+    }
     const target = resolved?.source;
     const schemaName =
       resolved?.schema ?? (value.schema === undefined ? undefined : foldIdentifier(value.schema));
@@ -748,29 +798,37 @@ const resolver = (
     }
     check(value.columns ?? []);
     const updated: string[] = [];
-    const replacing = value.or === "REPLACE";
+    const replacing = value.or === "REPLACE" || value.replace === true;
     if (value.query !== undefined) {
       query(value.query, undefined, env);
     }
     for (const { action, target: conflict } of value.upsert ?? []) {
       readTable(identity);
-      if (action._tag === "DoUpdate") {
-        updated.push(...assigned(action.assignments.map((item) => item.column)));
-      }
       if (conflict !== undefined) {
         check(conflict.columns.map((item) => item.column));
-        walk(conflict.where, scopeOf([own]), env);
       }
       if (action._tag === "DoUpdate") {
-        check(action.assignments.map((item) => item.column));
-        // `excluded` is the row proposed for insertion, with the target's columns.
-        const excluded: Source = { ...own, name: "excluded", proposed: true };
-        walk(
-          [action.assignments.map((item) => item.value), action.where],
-          scopeOf([own, excluded]),
-          env,
-        );
+        const columns = action.assignments.flatMap(assignedColumns);
+        updated.push(...assigned(columns));
+        check(columns);
       }
+    }
+    // An alias hides the table's name and schema in the upsert clauses, not in RETURNING.
+    const unqualified: Source = {
+      columns: own.columns,
+      name: foldIdentifier(value.name),
+      rowid: own.rowid,
+      ...(target?.table === undefined ? {} : { table: target.table }),
+    };
+    upserts(
+      value.upsert ?? [],
+      value.alias === undefined ? own : { ...unqualified, name: foldIdentifier(value.alias) },
+      undefined,
+      env,
+    );
+    if (value.returning !== undefined) {
+      readTable(identity);
+      resultColumns(value.returning, scopeOf([unqualified]), env);
     }
     const inserted = value.columns === undefined ? all : assigned(value.columns);
     setWrite(
@@ -850,6 +908,12 @@ const resolver = (
       const found = named(action.value.table, undefined, env, false);
       if (action._tag === "TriggerInsert") {
         query(action.value.source, rows, env);
+        const own = found?.source ?? {
+          columns: undefined,
+          name: foldIdentifier(action.value.table),
+          rowid: false,
+        };
+        upserts(action.value.upsert ?? [], own, rows, env);
         continue;
       }
       const scope: Scope = {

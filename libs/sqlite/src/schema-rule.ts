@@ -121,6 +121,7 @@ export interface SqliteSchemaStatements<
   readonly select: Codec<Select<Self>>;
   readonly update: Codec<Update<Self>>;
   readonly vacuum: Codec<Vacuum<Self>>;
+  readonly withStatement: Codec<Insert<Self> | Select<Self>>;
 }
 
 /**
@@ -165,7 +166,7 @@ export const sqliteSchemaStatements = <
   ),
   createViewBody: createViewBodyRule(queries.schema, lexical),
   dropStatement: dropStatementRule(lexical),
-  ...dataStatementRules({ expression, from, lexical, query: queries.result }),
+  ...dataStatementRules({ cte: queries.cte, expression, from, lexical, query: queries.result }),
   pragma: pragmaStatementRule(lexical),
   ...savepointStatementRules(lexical),
   ...databaseStatementRules(expression, lexical),
@@ -245,6 +246,7 @@ export type SqliteStatementMembers<
   readonly PRAGMA: StatementMember<Pragma>;
   readonly REINDEX: StatementMember<Reindex>;
   readonly RELEASE: StatementMember<Release>;
+  readonly REPLACE: StatementMember<Insert<Self>>;
   readonly ROLLBACK: StatementMember<Rollback>;
   readonly SAVEPOINT: StatementMember<Savepoint>;
   readonly SELECT: StatementMember<Select<Self>>;
@@ -252,7 +254,9 @@ export type SqliteStatementMembers<
   readonly TRIGGER: StatementMember<CreateTrigger<Self>>;
   readonly UPDATE: StatementMember<Update<Self>>;
   readonly VACUUM: StatementMember<Vacuum<Self>>;
+  readonly VALUES: StatementMember<Select<Self>>;
   readonly VIEW: StatementMember<CreateView<Self>>;
+  readonly WITH: StatementMember<Insert<Self> | Select<Self>>;
 };
 
 /** The rules the SQLite statement kinds are built from. */
@@ -375,6 +379,30 @@ const explainedStatements = ({
   UPDATE: { codec: statements.update, modifiers: [], tags: { Update: true }, withoutCreate: true },
 
   SELECT: { codec: statements.select, modifiers: [], tags: { Select: true }, withoutCreate: true },
+
+  REPLACE: {
+    alias: true,
+    codec: statements.insert,
+    modifiers: [],
+    tags: { Insert: true },
+    withoutCreate: true,
+  },
+
+  VALUES: {
+    alias: true,
+    codec: statements.select,
+    modifiers: [],
+    tags: { Select: true },
+    withoutCreate: true,
+  },
+
+  WITH: {
+    alias: true,
+    codec: statements.withStatement,
+    modifiers: [],
+    tags: { Insert: true, Select: true },
+    withoutCreate: true,
+  },
 
   ANALYZE: {
     codec: statements.analyze,

@@ -6,7 +6,7 @@ Each form of the SQLite grammar has example statements (probes) that the engine 
 
 ## Summary
 
-Coverage: **89.9%**. Of 431 forms, 387 are covered, 1 partial and 43 missing; 777 of 855 probes parse.
+Coverage: **92.1%**. Of 431 forms, 397 are covered, 0 partial and 34 missing; 793 of 855 probes parse.
 
 | Section | Coverage | Forms | Covered | Partial | Missing | Probes parsed |
 | ------- | -------- | ----- | ------- | ------- | ------- | ------------- |
@@ -22,8 +22,8 @@ Coverage: **89.9%**. Of 431 forms, 387 are covered, 1 partial and 43 missing; 77
 | [Joins](#joins) | 100.0% | 12 | 12 | 0 | 0 | 22 / 22 |
 | [Compound SELECT, ORDER BY and LIMIT](#compound-select-order-by-and-limit) | 100.0% | 14 | 14 | 0 | 0 | 19 / 19 |
 | [WITH clause](#with-clause) | 100.0% | 11 | 11 | 0 | 0 | 13 / 13 |
-| [Query statements](#query-statements) | 66.7% | 6 | 4 | 0 | 2 | 7 / 11 |
-| [INSERT and REPLACE](#insert-and-replace) | 68.4% | 19 | 13 | 0 | 6 | 23 / 33 |
+| [Query statements](#query-statements) | 100.0% | 6 | 6 | 0 | 0 | 11 / 11 |
+| [INSERT and REPLACE](#insert-and-replace) | 100.0% | 19 | 19 | 0 | 0 | 33 / 33 |
 | [UPDATE and DELETE](#update-and-delete) | 33.3% | 15 | 5 | 0 | 10 | 10 / 29 |
 | [CREATE TABLE](#create-table) | 100.0% | 7 | 7 | 0 | 0 | 13 / 13 |
 | [Type names](#type-names) | 100.0% | 6 | 6 | 0 | 0 | 7 / 7 |
@@ -33,13 +33,13 @@ Coverage: **89.9%**. Of 431 forms, 387 are covered, 1 partial and 43 missing; 77
 | [Foreign key clauses](#foreign-key-clauses) | 100.0% | 9 | 9 | 0 | 0 | 20 / 20 |
 | [Table options](#table-options) | 100.0% | 3 | 3 | 0 | 0 | 4 / 4 |
 | [ALTER TABLE](#alter-table) | 37.5% | 8 | 3 | 0 | 5 | 8 / 19 |
-| [Indexes, views and triggers](#indexes-views-and-triggers) | 95.8% | 32 | 30 | 1 | 1 | 55 / 57 |
+| [Indexes, views and triggers](#indexes-views-and-triggers) | 100.0% | 32 | 32 | 0 | 0 | 57 / 57 |
 | [Virtual tables](#virtual-tables) | 5.0% | 20 | 1 | 0 | 19 | 2 / 34 |
 | [Transactions](#transactions) | 100.0% | 10 | 10 | 0 | 0 | 21 / 21 |
 | [Databases and maintenance](#databases-and-maintenance) | 100.0% | 12 | 12 | 0 | 0 | 24 / 24 |
 | [PRAGMA statement](#pragma-statement) | 100.0% | 7 | 7 | 0 | 0 | 15 / 15 |
 | [Pragmas](#pragmas) | 100.0% | 61 | 61 | 0 | 0 | 163 / 163 |
-| **All** | 89.9% | 431 | 387 | 1 | 43 | 777 / 855 |
+| **All** | 92.1% | 431 | 397 | 0 | 34 | 793 / 855 |
 
 ## Lexical structure
 
@@ -295,20 +295,11 @@ Coverage: **89.9%**. Of 431 forms, 387 are covered, 1 partial and 43 missing; 77
 | Form | Status | Parsed |
 | ---- | ------ | ------ |
 | [SELECT statement](https://sqlite.org/lang_select.html) | covered | 2 / 2 |
-| [VALUES statement](https://sqlite.org/lang_select.html#values) | missing | 0 / 2 |
+| [VALUES statement](https://sqlite.org/lang_select.html#values) | covered | 2 / 2 |
 | [Compound SELECT statement](https://sqlite.org/lang_select.html#compound) | covered | 1 / 1 |
-| [WITH … SELECT statement](https://sqlite.org/lang_with.html) | missing | 0 / 2 |
+| [WITH … SELECT statement](https://sqlite.org/lang_with.html) | covered | 2 / 2 |
 | [EXPLAIN](https://sqlite.org/lang_explain.html) | covered | 2 / 2 |
 | [EXPLAIN QUERY PLAN](https://sqlite.org/eqp.html) | covered | 2 / 2 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- VALUES statement: `VALUES (1, 2);`
-- VALUES statement: `VALUES (1), (2);`
-- WITH … SELECT statement: `WITH c AS (SELECT a FROM t) SELECT a FROM c;`
-- WITH … SELECT statement: `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3) SELECT i FROM n;`
-
-</details>
 
 ## INSERT and REPLACE
 
@@ -317,37 +308,22 @@ Coverage: **89.9%**. Of 431 forms, 387 are covered, 1 partial and 43 missing; 77
 | [INSERT INTO … VALUES](https://sqlite.org/lang_insert.html) | covered | 2 / 2 |
 | [INSERT with a column list](https://sqlite.org/lang_insert.html) | covered | 2 / 2 |
 | [INSERT into schema.table](https://sqlite.org/lang_insert.html) | covered | 2 / 2 |
-| [INSERT with a table alias (AS alias)](https://sqlite.org/lang_insert.html) | missing | 0 / 1 |
+| [INSERT with a table alias (AS alias)](https://sqlite.org/lang_insert.html) | covered | 1 / 1 |
 | [INSERT … SELECT](https://sqlite.org/lang_insert.html) | covered | 2 / 2 |
 | [INSERT … DEFAULT VALUES](https://sqlite.org/lang_insert.html) | covered | 1 / 1 |
 | [INSERT OR ROLLBACK / ABORT / FAIL / IGNORE / REPLACE](https://sqlite.org/lang_insert.html) | covered | 5 / 5 |
-| [REPLACE INTO](https://sqlite.org/lang_replace.html) | missing | 0 / 2 |
-| [WITH … INSERT](https://sqlite.org/lang_insert.html) | missing | 0 / 2 |
+| [REPLACE INTO](https://sqlite.org/lang_replace.html) | covered | 2 / 2 |
+| [WITH … INSERT](https://sqlite.org/lang_insert.html) | covered | 2 / 2 |
 | [Upsert ON CONFLICT DO NOTHING](https://sqlite.org/lang_upsert.html) | covered | 2 / 2 |
 | [Upsert ON CONFLICT (target) DO UPDATE SET](https://sqlite.org/lang_upsert.html) | covered | 2 / 2 |
 | [Upsert DO UPDATE without a conflict target](https://sqlite.org/lang_upsert.html) | covered | 1 / 1 |
 | [Upsert conflict target with COLLATE / order / WHERE](https://sqlite.org/lang_upsert.html) | covered | 1 / 1 |
 | [Upsert DO UPDATE … WHERE](https://sqlite.org/lang_upsert.html) | covered | 1 / 1 |
-| [Upsert DO UPDATE SET (column list) = row value](https://sqlite.org/lang_upsert.html) | missing | 0 / 1 |
+| [Upsert DO UPDATE SET (column list) = row value](https://sqlite.org/lang_upsert.html) | covered | 1 / 1 |
 | [Several upsert clauses](https://sqlite.org/lang_upsert.html) | covered | 1 / 1 |
 | [Upsert after INSERT … SELECT … WHERE](https://sqlite.org/lang_upsert.html#parseambig) | covered | 1 / 1 |
-| [INSERT … RETURNING](https://sqlite.org/lang_returning.html) | missing | 0 / 3 |
-| [Upsert … RETURNING](https://sqlite.org/lang_returning.html) | missing | 0 / 1 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- INSERT with a table alias (AS alias): `INSERT INTO t AS n(a) VALUES (3);`
-- REPLACE INTO: `REPLACE INTO t(a) VALUES (1);`
-- REPLACE INTO: `REPLACE INTO t DEFAULT VALUES;`
-- WITH … INSERT: `WITH c AS (SELECT 1 AS x) INSERT INTO t(a) SELECT x FROM c;`
-- WITH … INSERT: `WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 3) INSERT INTO t(a) SELECT x FROM c;`
-- Upsert DO UPDATE SET (column list) = row value: `INSERT INTO k VALUES (1, 1, 'a') ON CONFLICT (id) DO UPDATE SET (n, m) = (excluded.n, excluded.m);`
-- INSERT … RETURNING: `INSERT INTO t(a) VALUES (1) RETURNING *;`
-- INSERT … RETURNING: `INSERT INTO t(a) VALUES (1) RETURNING a, b;`
-- INSERT … RETURNING: `INSERT INTO t(a) VALUES (1) RETURNING a + 1 AS next, b label;`
-- Upsert … RETURNING: `INSERT INTO k VALUES (1, 1, 'a') ON CONFLICT (id) DO UPDATE SET n = 2 RETURNING id, n;`
-
-</details>
+| [INSERT … RETURNING](https://sqlite.org/lang_returning.html) | covered | 3 / 3 |
+| [Upsert … RETURNING](https://sqlite.org/lang_returning.html) | covered | 1 / 1 |
 
 ## UPDATE and DELETE
 
@@ -536,8 +512,8 @@ Coverage: **89.9%**. Of 431 forms, 387 are covered, 1 partial and 43 missing; 77
 | [FOR EACH ROW](https://sqlite.org/lang_createtrigger.html) | covered | 1 / 1 |
 | [Trigger WHEN condition](https://sqlite.org/lang_createtrigger.html) | covered | 2 / 2 |
 | [Trigger body: UPDATE](https://sqlite.org/lang_createtrigger.html) | covered | 2 / 2 |
-| [Trigger body: INSERT](https://sqlite.org/lang_createtrigger.html) | partial | 2 / 3 |
-| [Trigger body: upsert](https://sqlite.org/lang_createtrigger.html) | missing | 0 / 1 |
+| [Trigger body: INSERT](https://sqlite.org/lang_createtrigger.html) | covered | 3 / 3 |
+| [Trigger body: upsert](https://sqlite.org/lang_createtrigger.html) | covered | 1 / 1 |
 | [Trigger body: DELETE](https://sqlite.org/lang_createtrigger.html) | covered | 1 / 1 |
 | [Trigger body: SELECT](https://sqlite.org/lang_createtrigger.html) | covered | 1 / 1 |
 | [Trigger body with several statements](https://sqlite.org/lang_createtrigger.html) | covered | 1 / 1 |
@@ -545,13 +521,6 @@ Coverage: **89.9%**. Of 431 forms, 387 are covered, 1 partial and 43 missing; 77
 | [DROP VIEW](https://sqlite.org/lang_dropview.html) | covered | 3 / 3 |
 | [DROP TRIGGER](https://sqlite.org/lang_droptrigger.html) | covered | 3 / 3 |
 | [DROP TABLE](https://sqlite.org/lang_droptable.html) | covered | 3 / 3 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- Trigger body: INSERT: `CREATE TRIGGER tr_bi3 AFTER INSERT ON t BEGIN REPLACE INTO u(a) VALUES (new.a); END;`
-- Trigger body: upsert: `CREATE TRIGGER tr_bup AFTER INSERT ON t BEGIN INSERT INTO k VALUES (new.a, 1) ON CONFLICT (id) DO UPDATE SET n = n + 1; END;`
-
-</details>
 
 ## Virtual tables
 

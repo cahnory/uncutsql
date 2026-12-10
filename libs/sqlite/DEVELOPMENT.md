@@ -154,7 +154,7 @@ Limits:
 - [x] CREATE TABLE AS SELECT/VALUES/WITH, with schema qualification and TEMP/IF NOT EXISTS.
       Parsing/formatting supports these statements; declarative schema comparison rejects them
       because deriving columns and populating data requires query evaluation.
-- [x] CREATE TRIGGER with optional timing, UPDATE OF columns, FOR EACH ROW and WHEN. Use `createTrigger` for one declaration or `schema` for a file. Bodies support queries, INSERT from VALUES or a query, UPDATE assignments and DELETE with an optional WHERE. UPSERT and UPDATE FROM are outside the current body grammar.
+- [x] CREATE TRIGGER with optional timing, UPDATE OF columns, FOR EACH ROW and WHEN. Use `createTrigger` for one declaration or `schema` for a file. Bodies support queries, INSERT from VALUES or a query, UPDATE assignments and DELETE with an optional WHERE. INSERT takes REPLACE and upsert clauses; as SQLite, it has no WITH before it, DEFAULT VALUES, RETURNING or schema. SQLite also accepts a table alias there, not read yet (its renames then fail). UPDATE FROM is outside the current body grammar. Renaming an upsert's target table rewrites its `excluded.<column>` to the new name, as SQLite 3.54.1 does.
 - [x] Contextual and single-quoted names for trigger UPDATE OF columns, INSERT targets and column lists, UPDATE targets and SET columns, and DELETE targets.
 - [x] CREATE VIEW, including TEMP, IF NOT EXISTS, schema qualification, optional column names and AS queries. Use `createView` for one declaration.
 - [ ] CREATE VIRTUAL TABLE and module-specific arguments.
@@ -315,10 +315,17 @@ refuses what no longer resolves or is ambiguous. What cannot be mirrored is `Dep
       (repeatable) and `UPDATE … SET … FROM … [WHERE]`. `Insert.or` replaces `orRollback`; an
       `Insert` without `query` is `DEFAULT VALUES`. Resolution: `excluded.<column>` reads the
       target's columns; `UPDATE … FROM` sources resolve like `SELECT` sources; conflict-target
-      columns and `SET` columns are checked against the target. `RETURNING`, `WITH`,
-      `UPDATE OR <verb>`, `REPLACE INTO`, a target alias and `SET (a, b) = …` stay not supported yet.
+      columns and `SET` columns are checked against the target. `UPDATE` and `DELETE` read no
+      `RETURNING`, `WITH`, `OR`, alias, `INDEXED BY` or `SET (a, b) = …` yet.
       The language service reports their diagnostics and offers no symbols, as for `INSERT`/`UPDATE`.
       Native checks: `sqlite-driver`, `libsql-driver` and `d1-driver` apply every form.
+- [x] Queries and inserts (SQG-06-1): `Select` is any query (`VALUES`, `WITH`); `Insert` has
+      `with`, `replace` (`REPLACE INTO`, never with `or`), `alias` and `returning` (no `table.*`). An
+      upsert `SET` item is `Assignment`: `column` or `columns`, with `columnAssignments` splitting a
+      row value. The `WITH`, `REPLACE` and `VALUES` statement members are aliases of `Select` and
+      `Insert`. Resolution: an alias hides the table's name in upsert clauses; `RETURNING` reaches
+      the table by its unqualified name only, not the alias, `excluded` or result aliases; `WITH`
+      names are relations everywhere but as the target.
 - [ ] Not checked: ambiguous names, column counts, whether a view target has an `INSTEAD OF`
       trigger, and the columns of table-valued functions other than `pragma_foreign_key_check`.
 - [ ] Stricter than SQLite: an unresolved double-quoted name is not read as a string.
@@ -343,15 +350,15 @@ is no second resolver. The contract (`DataStatementUse`) is in
 - `kind`: `insert`, `update`, `delete`, `query`. `target`: the written table, `{ catalog: schema,
   name }` folded; absent for `query`.
 - `overwrites`: the `UPDATE` `SET` columns and the `ON CONFLICT DO UPDATE` `SET` columns;
-  `"every column"` for `INSERT OR REPLACE`, for an unresolved write and for a write to a view
+  `"every column"` for `INSERT OR REPLACE` and `REPLACE INTO`, for an unresolved write and for a write to a view
   (its triggers write elsewhere); `[]` otherwise, `DELETE` included.
 - `reads`: tables and columns read anywhere (`FROM`, joins and `USING`, subqueries, `WHERE`, `SET`
-  values, conflict clauses; `*` reads every column of its sources). A view is listed with the
+  values, conflict clauses, `RETURNING` (which also reads the target table); `*` reads every column of its sources). A view is listed with the
   tables its query reads, recursively. `UPDATE`, `DELETE` and any `ON CONFLICT` also read the
   target table; `INSERT … VALUES` does not. `excluded.*` and the conflict-target columns are not
   reads. A table-valued function reads "every table".
 - `writes`: the target table with the assigned columns (`UPDATE`, `ON CONFLICT DO UPDATE`), the
-  listed columns or all of them (`INSERT` without a list, `DEFAULT VALUES`, `OR REPLACE`); no
+  listed columns or all of them (`INSERT` without a list, `DEFAULT VALUES`, `OR REPLACE`, `REPLACE`); no
   columns for `DELETE`.
 - Any failed name makes `reads` and `writes` "every table", the statement being reported even
   when the replay fails.
@@ -468,13 +475,13 @@ method); compare the element types instead ([record](../../docs/dialects-poc.md#
 
 ## Other statement families still to implement
 
-| Family                  | Remaining input syntax                                                 |
-| ----------------------- | ---------------------------------------------------------------------- |
-| Queries                 | Contextual-keyword/legacy-quoting compatibility and further edge cases |
-| Schema DDL              | ALTER TABLE RENAME COLUMN and DROP COLUMN                              |
-| Data changes            | INSERT/REPLACE, UPSERT, UPDATE, DELETE and RETURNING                   |
-| Transactions            | The undocumented name after TRANSACTION (`BEGIN TRANSACTION t`)        |
-| Database administration | `ATTACH … KEY`, an expression as the name of `ATTACH` or `DETACH`      |
+| Family                  | Remaining input syntax                                                  |
+| ----------------------- | ----------------------------------------------------------------------- |
+| Queries                 | Contextual-keyword/legacy-quoting compatibility and further edge cases  |
+| Schema DDL              | ALTER TABLE RENAME COLUMN and DROP COLUMN                               |
+| Data changes            | UPDATE and DELETE clauses (SQG-06-2); a table alias in a trigger INSERT |
+| Transactions            | The undocumented name after TRANSACTION (`BEGIN TRANSACTION t`)         |
+| Database administration | `ATTACH … KEY`, an expression as the name of `ATTACH` or `DETACH`       |
 
 The migration renderer can emit some of these statements without exposing parsers
 for them. For example, generating INSERT … SELECT does **not** mean that
@@ -1195,8 +1202,13 @@ structure before it (`src/data-flow.ts`). `sqliteModel` provides it, so libSQL a
 - `sideWrites` (ADR 0048, D2): the tables written by the declared triggers the statement fires
   (`UPDATE OF` by assigned column, rowid names being one) and by `ON DELETE` and `ON UPDATE` actions
   other than `NO ACTION` and `RESTRICT`, followed through what those writes fire. An upsert also
-  updates; `OR REPLACE` and `ON CONFLICT REPLACE` also delete. A trigger body writing a view or a
-  name not declared at the statement gives `every table`.
+  updates; `OR REPLACE`, `REPLACE` and `ON CONFLICT REPLACE` also delete. A trigger body writing a
+  view or a name not declared at the statement gives `every table`.
+- `REPLACE INTO` lowers as `INSERT OR REPLACE INTO`. An alias and `RETURNING` change nothing
+  written (`RETURNING` adds reads).
+- `SET (a, b) = (x, y)` lowers as `a = x, b = y`; from a subquery, `a` and `b` are `Opaque`.
+- A `WITH` before an insert, or starting its source or a query, makes the rows and inserted values
+  `Opaque`, casts included. A generated form with a `WITH` or `REPLACE` is an ordinary statement.
 
 ### Values and domains
 
@@ -1440,6 +1452,7 @@ are documented in the [workspace README](../../DEVELOPMENT.md).
 ## Query progress
 
 - [x] Standalone VALUES queries, with one or more nonempty rows.
+- [x] VALUES and WITH queries as statements.
 - [x] Reuse expression codecs for each cell, including bind parameters.
 - [x] SELECT cores, DISTINCT/ALL, wildcards and explicit/implicit aliases.
 - [x] FROM tables and table functions, with schema qualifiers and comma-separated sources.

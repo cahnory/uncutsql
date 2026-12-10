@@ -119,7 +119,15 @@ const expected = {
     "cleanup-rebuild-derived-table": "2 up + 0 down",
     "mixed-extract-table": "2 up + 0 down",
   },
-  sqlite: { ...shared, "mixed-extract-table": "2 up + 0 down" },
+  sqlite: {
+    ...shared,
+    "mixed-extract-table": "2 up + 0 down",
+    // SQLite forms, added after the measurement.
+    "seed-replace-into": "1 up + 2 down",
+    "seed-returning": "0 up + 1 down",
+    "seed-upsert-row-value": "1 up + 2 down",
+    "seed-with-insert": "1 up + 1 down",
+  },
 };
 
 // ADR 0046 Decision 4.7: the cap is a corpus exit criterion, up and down together.

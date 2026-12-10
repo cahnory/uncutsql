@@ -112,6 +112,7 @@ const ruleWrappers: Readonly<Record<string, Wrap>> = {
   "statements.PRAGMA.codec": statement,
   "statements.REINDEX.codec": statement,
   "statements.RELEASE.codec": (input) => `SAVEPOINT sp; ${input}`,
+  "statements.REPLACE.codec": statement,
   "statements.ROLLBACK.codec": (input) => `SAVEPOINT sp; ${input}`,
   "statements.SAVEPOINT.codec": statement,
   "statements.SELECT.codec": statement,
@@ -119,7 +120,9 @@ const ruleWrappers: Readonly<Record<string, Wrap>> = {
   "statements.TRIGGER.codec": statement,
   "statements.UPDATE.codec": statement,
   "statements.VACUUM.codec": statement,
+  "statements.VALUES.codec": statement,
   "statements.VIEW.codec": statement,
+  "statements.WITH.codec": statement,
   tableConstraint,
   "tableConstraints.Check": tableConstraint,
   "tableConstraints.ForeignKey": tableConstraint,
@@ -205,7 +208,7 @@ const terminated = (sql: string): string => (/;\s*$/.test(sql) ? sql : `${sql};`
 const succeeds = <A, E>(effect: Effect.Effect<A, E>): boolean =>
   Result.isSuccess(Effect.runSync(Effect.result(effect)));
 
-/** Whether `grammar` reads `sql`: a query document, or a schema of CREATE statements. */
+/** Whether `grammar` reads `sql`: a query document, or a schema of statements. */
 const reads = <
   G extends Pick<SqliteGrammar, "queries"> & {
     readonly schema: { readonly decode: (source: string) => Effect.Effect<unknown, unknown> };
@@ -214,9 +217,8 @@ const reads = <
   grammar: G,
   sql: string,
 ): boolean =>
-  isQuery(sql)
-    ? succeeds(document(grammar.queries.result, trivia).decode(sql))
-    : succeeds(grammar.schema.decode(terminated(sql)));
+  (isQuery(sql) && succeeds(document(grammar.queries.result, trivia).decode(sql))) ||
+  succeeds(grammar.schema.decode(terminated(sql)));
 const sqliteReads = (sql: string) => reads(sqliteGrammar, sql);
 const libsqlReads = (sql: string) => reads(libsqlGrammar, sql);
 

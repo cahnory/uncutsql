@@ -6,6 +6,8 @@ import type { CreateIndex } from "./codecs/create-index/create-index-rule.ts";
 import type { CreateTable } from "./codecs/create-table-statement/create-table-statement-rule.ts";
 import type { CreateTrigger } from "./codecs/create-trigger/create-trigger-rule.ts";
 import type { CreateView } from "./codecs/create-view/create-view-rule.ts";
+import { renameAssigned } from "./codecs/data-statements.ts";
+import type { Upsert } from "./codecs/data-statements.ts";
 import { foldIdentifier } from "./schema-identity.ts";
 
 export interface TableRename {
@@ -169,6 +171,26 @@ export const renameInView = (rename: TableRename, view: CreateView): CreateView 
   query: walk(rename, view.query, empty) as CreateView["query"],
 });
 
+/**
+ * Renaming the target of a trigger's upsert, SQLite (3.54) also rewrites `excluded.column` to the
+ * table's new name: it is written as the target, for the walk to rename.
+ */
+const excludedAs = (table: string, value: unknown): unknown => {
+  if (Array.isArray(value)) {
+    return value.map((item) => excludedAs(table, item));
+  }
+  if (!isRecord(value)) {
+    return value;
+  }
+  const parts = value["_tag"] === "ColumnReference" ? (value["parts"] as readonly string[]) : [];
+  if (parts.length === 2 && foldIdentifier(parts[0]!) === "excluded") {
+    return { ...value, parts: [table, parts[1]] };
+  }
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [key, excludedAs(table, item)]),
+  );
+};
+
 /** The WHEN clause and actions of a trigger, and its target when `onTable`. */
 export const renameInTrigger = (
   rename: TableRename,
@@ -189,14 +211,18 @@ export const renameInTrigger = (
     const { table } = action.value;
     const renamed = isTable(rename, { name: table }, empty.ctes);
     // UPDATE and DELETE name the columns of their table; INSERT only its source's.
-    const scope =
-      action._tag === "TriggerInsert"
-        ? rows
-        : { ...rows, bindings: new Map([...rows.bindings, [foldIdentifier(table), renamed]]) };
+    const targeted = {
+      ...rows,
+      bindings: new Map([...rows.bindings, [foldIdentifier(table), renamed]]),
+    };
+    const { upsert, ...value } = action.value as { readonly upsert?: unknown };
     return {
       ...action,
       value: {
-        ...(walk(rename, action.value, scope) as object),
+        ...(walk(rename, value, action._tag === "TriggerInsert" ? rows : targeted) as object),
+        ...(upsert === undefined
+          ? {}
+          : { upsert: walk(rename, renamed ? excludedAs(table, upsert) : upsert, targeted) }),
         table: renamed ? rename.to : table,
       },
     };
@@ -366,6 +392,29 @@ export const renameColumnInView = (
   query: mapColumns(rename, view.query, (node) => bound.has(node)) as CreateView["query"],
 });
 
+/** An upsert clause with the columns that its conflict target and SET name renamed. */
+export const renameUpsertColumns = <A extends Upsert>(
+  clause: A,
+  name: (column: string) => string,
+): A => ({
+  ...clause,
+  action:
+    clause.action._tag === "DoUpdate"
+      ? {
+          ...clause.action,
+          assignments: clause.action.assignments.map((item) => renameAssigned(item, name)),
+        }
+      : clause.action,
+  ...(clause.target === undefined
+    ? {}
+    : {
+        target: {
+          ...clause.target,
+          columns: clause.target.columns.map((item) => ({ ...item, column: name(item.column) })),
+        },
+      }),
+});
+
 /**
  * A trigger: the references that resolved to the column and the column lists that name it, those
  * of UPDATE OF when `onTable` and of the actions that `writes` the table.
@@ -390,12 +439,16 @@ export const renameColumnInTrigger = (
       const written = value as {
         readonly assignments?: readonly { readonly column: string }[];
         readonly columns?: readonly string[];
+        readonly upsert?: readonly Upsert[];
       };
       return {
         ...action,
         value: {
           ...written,
           ...(written.columns ? { columns: written.columns.map(name) } : {}),
+          ...(written.upsert
+            ? { upsert: written.upsert.map((clause) => renameUpsertColumns(clause, name)) }
+            : {}),
           ...(written.assignments
             ? {
                 assignments: written.assignments.map((item) => ({

@@ -37,7 +37,8 @@ import type { ColumnDefinition } from "./codecs/column-definition/column-definit
 import type { CreateIndex } from "./codecs/create-index/create-index-rule.ts";
 import type { CreateTable } from "./codecs/create-table-statement/create-table-statement-rule.ts";
 import type { CreateTrigger } from "./codecs/create-trigger/create-trigger-rule.ts";
-import type { DataStatement, Insert, Update } from "./codecs/data-statements.ts";
+import { assignedColumns, columnAssignments } from "./codecs/data-statements.ts";
+import type { DataStatement, Insert, Update, UpsertAction } from "./codecs/data-statements.ts";
 import type { Expression } from "./codecs/expression/types.ts";
 import type { FromClause, Query, TableSource } from "./codecs/query/types.ts";
 import { resolveDataStatement } from "./data-resolution.ts";
@@ -1503,7 +1504,7 @@ const insertAssignments = (
     return every;
   };
   const updates = (statement.upsert ?? []).flatMap(({ action }) =>
-    action._tag === "DoUpdate" ? action.assignments : [],
+    action._tag === "DoUpdate" ? columnAssignments(action.assignments) : [],
   );
   const columns = new Set([
     ...listed,
@@ -1567,6 +1568,13 @@ const insertAssignments = (
 
 type WriteKind = "delete" | "insert" | "update";
 type ForeignKey = Extract<CreateTable["tableConstraints"][number], { readonly _tag: "ForeignKey" }>;
+
+/** The conflict verb of an insert: `REPLACE INTO` is `INSERT OR REPLACE INTO`. */
+const verbOf = (insert: {
+  readonly conflict?: Insert["or"];
+  readonly or?: Insert["or"];
+  readonly replace?: true;
+}): Insert["or"] => (insert.replace ? "REPLACE" : (insert.or ?? insert.conflict));
 
 /** The foreign keys of a table, with their referencing columns. */
 const foreignKeys = (table: CreateTable) => [
@@ -1654,13 +1662,24 @@ const sideWrites = (
           unresolved = true;
           continue;
         }
+        const upserted = action._tag === "TriggerInsert" ? (action.value.upsert ?? []) : [];
         found.push(
+          ...upserted.flatMap(({ action: done }) =>
+            done._tag === "DoUpdate"
+              ? expanded({
+                  columns: done.assignments.flatMap(assignedColumns).map(foldIdentifier),
+                  kind: "update",
+                  or: verbOf(action.value as Parameters<typeof verbOf>[0]),
+                  table: { catalog: relation.schema!, name },
+                })
+              : [],
+          ),
           ...expanded({
             table: { catalog: relation.schema, name },
             ...(action._tag === "TriggerDelete"
               ? { kind: "delete" }
               : action._tag === "TriggerInsert"
-                ? { kind: "insert", or: action.value.conflict }
+                ? { kind: "insert", or: verbOf(action.value) }
                 : {
                     columns: action.value.assignments.map((item) => foldIdentifier(item.column)),
                     kind: "update",
@@ -1718,8 +1737,8 @@ const statementWrites = (
   statement: DataStatement,
   table: TableIdentity,
 ): Parameters<typeof sideWrites>[2] => {
-  const updated = (assignments: readonly { readonly column: string }[]) => ({
-    columns: assignments.map((item) => foldIdentifier(item.column)),
+  const updated = (assignments: Extract<UpsertAction, { _tag: "DoUpdate" }>["assignments"]) => ({
+    columns: assignments.flatMap(assignedColumns).map(foldIdentifier),
     kind: "update" as const,
     table,
   });
@@ -1758,7 +1777,7 @@ const ordinaryFlow = (statement: DataStatement, at: StatementStructure): Flow =>
   const fired = target
     ? sideWrites(
         at,
-        statement._tag === "Insert" ? statement.or : undefined,
+        statement._tag === "Insert" ? verbOf(statement) : undefined,
         statementWrites(statement, target),
       )
     : undefined;
@@ -1833,20 +1852,25 @@ const ordinaryFlow = (statement: DataStatement, at: StatementStructure): Flow =>
       };
     }
     case "Insert": {
+      const verb = verbOf(statement);
+      // A WITH before the insert makes its rows a derived source, as a WITH of the source does.
+      const source =
+        statement.query && statement.with
+          ? { ...statement.query, with: statement.with }
+          : statement.query;
       const rows: DataFlow["rows"] =
-        statement.query === undefined
+        source === undefined
           ? { shape: { _tag: "Total" }, sources: [] }
-          : queryRows(statement.query, at.catalog, reads, access.readTables, at);
+          : queryRows(source, at.catalog, reads, access.readTables, at);
       // Conflicting rows are skipped, replaced or updated instead.
-      const conflicts =
-        statement.upsert !== undefined || statement.or === "IGNORE" || statement.or === "REPLACE";
+      const conflicts = statement.upsert !== undefined || verb === "IGNORE" || verb === "REPLACE";
       const assignments = insertAssignments(
-        statement,
+        source === statement.query ? statement : { ...statement, query: source! },
         own,
         access.write!.columns,
         reads,
         every,
-        modeled && insertedValue(statement.query, at, reads),
+        modeled && insertedValue(source, at, reads),
         modeled !== undefined,
       );
       return {
@@ -1855,11 +1879,7 @@ const ordinaryFlow = (statement: DataStatement, at: StatementStructure): Flow =>
         assignments,
         ...(own
           ? {
-              domains: insertDomains(
-                flowDomains(own, "insert", every, at),
-                assignments,
-                statement.or,
-              ),
+              domains: insertDomains(flowDomains(own, "insert", every, at), assignments, verb),
             }
           : {}),
         rows: shaped(conflicts ? { ...rows, shape: { _tag: "Opaque" } } : rows),
@@ -1991,6 +2011,7 @@ const recognizer = (codecs: ProfileCodecs) => {
       const { columns, query } = statement;
       if (
         statement.schema === undefined ||
+        statement.with !== undefined ||
         !columns ||
         query?._tag !== "SelectQuery" ||
         Object.entries(query).some(
@@ -2174,6 +2195,9 @@ const recognizer = (codecs: ProfileCodecs) => {
       if (
         statement.columns ||
         statement.upsert ||
+        statement.replace ||
+        statement.with ||
+        statement.returning ||
         (statement.or !== undefined && statement.or !== "ROLLBACK") ||
         foldIdentifier(source.table.name) !== "sqlite_schema" ||
         source.table.schema === undefined ||
@@ -2296,7 +2320,7 @@ const recognizer = (codecs: ProfileCodecs) => {
         statement._tag === "Insert" &&
         scratch(statement.name, "rebuild") &&
         !statement.upsert &&
-        (statement.or === undefined || statement.or === "ROLLBACK")
+        (verbOf(statement) === undefined || verbOf(statement) === "ROLLBACK")
       ) {
         const copy = yield* rebuildCopyFlow(statement, at);
         return copy

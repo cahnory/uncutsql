@@ -372,12 +372,11 @@ test("sqlite: verify warns on a baseline statement not supported yet", async () 
   const c = "CREATE TABLE c (id integer);";
   const f = project("sqlite", a, `${a}\n${b}`, `${a}\n${b}\n${c}`);
   try {
-    // A baseline from a driver that writes a statement the dialect does not parse (`RETURNING`).
+    // A baseline from a driver that writes a statement the dialect does not parse.
     await Effect.runPromise(
       compactGenerated(
         {
-          compact: () =>
-            Effect.succeed(`${a}\n${b}\nINSERT INTO a (id) VALUES (1) RETURNING id;\n`),
+          compact: () => Effect.succeed(`${a}\n${b}\nFROBNICATE a;\n`),
           dialect: "sqlite",
         } as unknown as MigrationExecutor,
         f.path("migrations"),

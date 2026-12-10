@@ -91,10 +91,11 @@ and comparison operators, function calls (including aggregates with `FILTER` and
 `CASE`, `CAST`, `IN`, `BETWEEN`, `LIKE` / `GLOB`, `EXISTS`, JSON `->` / `->>`, `COLLATE` and
 row values.
 
-The data statements **`INSERT [OR <verb>] INTO … [(columns)]`** with `SELECT …`, `VALUES (…), …` or
-`DEFAULT VALUES` and any number of `ON CONFLICT [(columns) [WHERE …]] DO NOTHING | DO UPDATE SET …
-[WHERE …]` clauses, **`UPDATE … SET … [FROM …] [WHERE …]`**, **`DELETE FROM … [WHERE …]`** and
-**`SELECT …`** are accepted and checked. In a schema file they have no effect: migrations and code
+The data statements **`INSERT [OR <verb>] INTO`** and **`REPLACE INTO`** `… [AS alias] [(columns)]`
+with a query or `DEFAULT VALUES`, any number of `ON CONFLICT [(columns) [WHERE …]] DO NOTHING | DO
+UPDATE SET … [WHERE …]` clauses (`SET` also takes `(columns) = row value`), `RETURNING` and a
+`WITH` before them, **`UPDATE … SET … [FROM …] [WHERE …]`**, **`DELETE FROM … [WHERE …]`** and
+queries (**`SELECT`**, **`VALUES`**, **`WITH`**) are accepted and checked. In a schema file they have no effect: migrations and code
 generation never run them. In a migration [draft](../cli/README.md#drafts-and-data-migrations), they
 are the data steps that `finalize` checks and `apply` runs. Every table and column they name, including those
 of a view they read and `excluded.<column>` in `DO UPDATE`, must exist at that point (`UndeclaredTable`, `UndeclaredColumn`, or
@@ -103,12 +104,16 @@ of a view they read and `excluded.<column>` in `DO UPDATE`, must exist at that p
 double-quoted name that matches no column is an error, although SQLite would read it as a string.
 Rows, values and types are not checked.
 
+`finalize` does not model the values an insert takes from a `WITH` query, so it refuses one that
+writes a column whose type could alter them, with or without `CAST`: write such an insert without
+`WITH`. Trigger bodies take `INSERT`, `REPLACE` and upserts, without a table alias.
+
 These statements include everything `uncutsql generate` writes for SQLite, table rebuilds and
 drop guards included: a migration's up script, read after the schema it starts from, gives the
 schema it targets.
 
-Other statements (other `ALTER TABLE`, `DROP`, `REPLACE INTO`, `UPDATE OR …`, `RETURNING`,
-`WITH` before `INSERT`, `UPDATE` or `DELETE`, a query that starts with `WITH` or `VALUES`, …) are not supported
+Other statements (other `ALTER TABLE`, `DROP`, `UPDATE OR …`, `RETURNING` or `WITH` on `UPDATE`
+and `DELETE`, …) are not supported
 yet: they are rejected with the file, line and column. `CREATE TABLE … AS SELECT` is parsed and
 formatted, but refused with a "not supported yet" error at the statement: declare the table with
 explicit columns.
