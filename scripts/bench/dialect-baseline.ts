@@ -467,10 +467,11 @@ const postgresqlCompletionSites = (schemaSource: string, tables: number): Comple
   ];
 };
 
-// Every demo is SQLite except the `codegen-<dialect>` examples, which SQLite cannot parse.
+// Every demo is SQLite except the `codegen-<dialect>` examples and the PostgreSQL adoption
+// example, which SQLite cannot parse.
 const demoFiles = globSync("apps/demo/examples/**/*.sql", {
   cwd: root,
-  exclude: ["apps/demo/examples/codegen-*/**"],
+  exclude: ["apps/demo/examples/codegen-*/**", "apps/demo/examples/postgresql-adoption/**"],
 }).sort();
 const synthetic = synthesize(tableCount);
 const syntheticBytes = Buffer.byteLength(synthetic);
