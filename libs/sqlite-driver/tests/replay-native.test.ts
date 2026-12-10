@@ -348,6 +348,24 @@ for (const fixture of schemas) {
     ));
 }
 
+test("a savepoint rolled back to and released runs in a migration body and replays alike", () => {
+  const script =
+    "BEGIN; SAVEPOINT sp; CREATE TABLE gone (a); ROLLBACK TO sp; RELEASE sp; CREATE TABLE kept (a); COMMIT;";
+  const connection = Effect.runSync(nodeSqliteProfile.connector(":memory:", "write"));
+  try {
+    applyTypeChange(connection, script);
+    assert.deepEqual(
+      connection
+        .all("SELECT name FROM sqlite_schema WHERE type = 'table'")
+        .map((row) => row["name"]),
+      ["kept"],
+    );
+  } finally {
+    connection.close();
+  }
+  return Effect.runPromise(check([script], Effect.runSync(model("CREATE TABLE kept (a)"))));
+});
+
 const log = `CREATE TABLE log (id INTEGER);
   CREATE TRIGGER t_log AFTER INSERT ON t BEGIN INSERT INTO log VALUES (new.id); END;`;
 const family = (type: string) => `CREATE TABLE parent (id INTEGER PRIMARY KEY, label ${type});

@@ -43,6 +43,8 @@ effects of `connector`, `runScriptBody` and `checkEngine` fail with a `SqliteExe
 | `internalObjects` | `(object, { historyName, objects })` → true for objects left out of inspection (main and temp), extraction and compaction.                                                                                                                                   | `sqliteInternalObjects`: `sqlite_*` (case-sensitive) and a table named like the history (ASCII-nocase) |
 | `checkEngine`     | optional, runs on every opened connection; failing closes it and fails the operation.                                                                                                                                                                        | none                                                                                                   |
 
+Inside the body, the authorizer allows `SAVEPOINT`, `RELEASE` and `ROLLBACK TO` (the `SQLITE_SAVEPOINT` action, run through `statement.run()`); a full `ROLLBACK`, `ATTACH` and `DETACH` are refused. Outside the body, savepoints are refused like other statements.
+
 `inTransaction` lets cleanup roll back only a transaction SQLite has not already ended; it is the one
 member beyond ADR 0017's `exec`/`all`/`get`/`run`/`close`. The file-backed check reads
 `pragma_database_list` instead of `DatabaseSync.location`. Compaction (`compactWithProfile`) reads

@@ -60,12 +60,12 @@ export const executeScriptBody = (
       if (phase !== "body") {
         return deny("Only foreign-key settings may appear outside the script transaction");
       }
-      if (
-        action === constants.SQLITE_ATTACH ||
-        action === constants.SQLITE_DETACH ||
-        action === constants.SQLITE_SAVEPOINT
-      ) {
-        return deny("Attached databases and savepoints are not supported by this executor");
+      // SAVEPOINT, RELEASE and ROLLBACK TO: `first` is the operation, `second` the name.
+      if (action === constants.SQLITE_SAVEPOINT) {
+        return constants.SQLITE_OK;
+      }
+      if (action === constants.SQLITE_ATTACH || action === constants.SQLITE_DETACH) {
+        return deny("Attached databases are not supported by this executor");
       }
       if (namespace !== null && namespace !== "main" && namespace !== "temp") {
         return deny("Only the main database may be migrated");
