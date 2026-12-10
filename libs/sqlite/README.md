@@ -36,7 +36,7 @@ their combined order). Every statement has one class, and the class sets its eff
 | Opaque                  | `PRAGMA writable_schema`                                                    | Refused: write the statements directly                                                             |
 | Not modelled yet        | `CREATE TABLE … AS`, `CREATE VIRTUAL TABLE`, `PRAGMA legacy_alter_table` on | Refused: not supported yet                                                                         |
 
-A refused statement fails at its file, line and column. A statement the parser does not read yet is
+A refused statement fails at its file and statement number (the editor marks the statement). A statement the parser does not read yet is
 a parse error at its position.
 
 **Structural statements:**

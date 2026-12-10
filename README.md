@@ -109,8 +109,9 @@ npx uncutsql apply app.sqlite
 UncutSQL is built for **SQLite** and **PostgreSQL 18**. They are where the development effort
 goes: the goal is full coverage of their schema SQL. SQLite's [syntax report](docs/syntax-coverage/sqlite.md)
 reads 100% of its catalog; a few SQLite forms outside the catalog are not parsed yet, and PostgreSQL
-covers part of its grammar, growing release by release. Anything not covered yet is rejected with a
-file, line and column, never ignored.
+covers part of its grammar, growing release by release. A form not parsed yet is rejected with a file,
+line and column; a parsed form the model does not support yet is refused with its file and
+statement number. Neither is ever ignored.
 
 |                                            | SQLite         | PostgreSQL 18 |
 | ------------------------------------------ | -------------- | ------------- |
