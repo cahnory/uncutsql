@@ -8,26 +8,27 @@ Bidirectional SQLite syntax codecs and migration rendering, built on
 
 ## Progress at a glance
 
-The current focus is **table-schema management**, not a general-purpose SQLite
-query parser. Schema files support table, standalone index and view declarations. Expression support is substantial but incomplete.
+The dialect parses every statement class of ADR 0053 Decision 2 and gives each parsed statement
+its effect. The [syntax report](../../docs/syntax-coverage/sqlite.md) reads 100.0% of its catalog
+(431 forms, every probe parsed, every rejection probe refused). Forms outside the catalog are
+listed under [other statement families](#other-statement-families-still-to-implement).
 
-| Area                   | Status                    | Current boundary                                                                                      |
-| ---------------------- | ------------------------- | ----------------------------------------------------------------------------------------------------- |
-| Lexical syntax         | Supported subset          | Comments, quoted identifiers, literals and operators; contextual keyword fallbacks remain limited     |
-| Expressions            | Partial                   | Arithmetic, comparisons, calls, IN/BETWEEN, COLLATE and JSON extraction; remaining forms listed below |
-| CREATE TABLE           | Supported subset          | Columns, constraints, references, generated columns and table options; including AS queries           |
-| Schema files           | Supported subset          | Ordered table, index and view declarations, empty statements and optional final semicolon             |
-| Queries                | Supported subset          | SELECT/VALUES, joins, compounds, subqueries and WITH/recursive CTEs                                   |
-| Other input statements | Not implemented           | Other DDL, DML and administrative statements                                                          |
-| AST ↔ database model   | Tables, indexes and views | Columns, constraints, options, view queries and schema identity                                       |
-| Migration output       | Supported subset          | Create, drop, add column and rebuild; this is separate from input parsing                             |
-| Database execution     | Separate package          | `@uncutsql/sqlite-driver` owns native SQLite access                                                   |
+| Area                   | Status                 | Current boundary                                                                                       |
+| ---------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------ |
+| Lexical syntax         | Covered by the catalog | Comments, quoted identifiers, literals, operators and contextual keywords; legacy quoting remains      |
+| Expressions            | Covered by the catalog | Operators, calls, CASE, CAST, RAISE, windows, subqueries and row values                                |
+| CREATE TABLE           | Covered by the catalog | Columns, constraints, references, generated columns, table options and `AS` queries (not modelled)     |
+| Schema files           | Covered by the catalog | Every statement class: structural, data, session, operational, environment and opaque (see the README) |
+| Queries                | Covered by the catalog | SELECT/VALUES, joins, compounds, subqueries and WITH/recursive CTEs                                    |
+| Other input statements | Covered by the catalog | DDL, DML, pragmas, transactions, maintenance, `ALTER TABLE`, `ATTACH`/`DETACH`, virtual tables         |
+| AST ↔ database model   | Partial                | Structural statements, transactions and savepoints, `foreign_keys`; the others are `NotModelledYet`    |
+| Migration output       | Supported subset       | Create, drop, add column and rebuild; this is separate from input parsing                              |
+| Database execution     | Separate package       | `@uncutsql/sqlite-driver` owns native SQLite access                                                    |
 
-There is no overall syntax percentage yet: a keyword count would overstate
-coverage, and a grammar-production count would give very different weights to
-small clauses and entire SELECT statements. The checklists below track concrete
-capabilities. **Checked means implemented within the stated limits, not complete
-SQLite conformance.** Update this checklist when adding a grammar feature.
+The coverage report counts forms, not statements or conformance: a parsed form can still
+be refused by replay. The checklists below track concrete capabilities.
+**Checked means implemented within the stated limits, not complete SQLite conformance.**
+Update this checklist when adding a grammar feature.
 
 ## Lexical syntax
 
@@ -152,7 +153,7 @@ Limits:
 - [x] STRICT and WITHOUT ROWID, retaining order and repeated options.
 - [x] Semicolon-separated schema statements, comments and empty statements.
 - [x] CREATE TABLE AS SELECT/VALUES/WITH, with schema qualification and TEMP/IF NOT EXISTS.
-      Parsing/formatting supports these statements; declarative schema comparison rejects them
+      Parsing and formatting support these statements; replay refuses them with `NotModelledYet`,
       because deriving columns and populating data requires query evaluation.
 - [x] CREATE TRIGGER with optional timing, UPDATE OF columns, FOR EACH ROW and WHEN. Use `createTrigger` for one declaration or `schema` for a file. Bodies support queries, INSERT from VALUES or a query, UPDATE assignments and DELETE with an optional WHERE. INSERT takes REPLACE and upsert clauses; as SQLite, it has no WITH before it, DEFAULT VALUES, RETURNING or schema. SQLite also accepts a table alias there, not read yet (its renames then fail). UPDATE FROM is outside the current body grammar. Renaming an upsert's target table rewrites its `excluded.<column>` to the new name, as SQLite 3.54.1 does.
 - [x] Contextual and single-quoted names for trigger UPDATE OF columns, INSERT targets and column lists, UPDATE targets and SET columns, and DELETE targets.
@@ -173,11 +174,11 @@ and generated-column dependencies remain SQLite's responsibility.
 Statements that parse but that `toDatabaseSchema` refuses, by core code
 ([`@uncutsql/core`](../core/DEVELOPMENT.md#replay)):
 
-| Code                   | Statements                                  |
-| ---------------------- | ------------------------------------------- |
-| `NotModelledYet`       | `CREATE TABLE … AS`, `CREATE VIRTUAL TABLE` |
-| `OpaqueStatement`      | none yet                                    |
-| `UnmatchedTransaction` | none yet                                    |
+| Code                   | Statements                                                                                             |
+| ---------------------- | ------------------------------------------------------------------------------------------------------ |
+| `NotModelledYet`       | `CREATE TABLE … AS`, `CREATE VIRTUAL TABLE`, `ATTACH`, `DETACH`, `PRAGMA legacy_alter_table` turned on |
+| `OpaqueStatement`      | `PRAGMA writable_schema`                                                                               |
+| `UnmatchedTransaction` | `COMMIT`, `END`, `ROLLBACK`, `RELEASE` and `ROLLBACK TO` without a match; `BEGIN` inside a transaction |
 
 ### Virtual tables (ADR 0053 Decision 3)
 
@@ -553,6 +554,9 @@ on decoding and encoding.
 
 ## Other statement families still to implement
 
+Forms that the catalog does not list, so the syntax report does not count them. Each is a parse
+error today.
+
 | Family                  | Remaining input syntax                                                 |
 | ----------------------- | ---------------------------------------------------------------------- |
 | Queries                 | Contextual-keyword/legacy-quoting compatibility and further edge cases |
@@ -636,7 +640,9 @@ transactional batch SQL on bundled SQLite.
 Tests combine fixtures from the previous implementation, parse/encode round trips,
 source-map assertions, compile-only type checks and native SQLite behavior checks.
 SQLite is used **in tests**, not imported by the dialect's production code.
-Coverage is evidence for the implemented subset, not an exhaustive conformance score.
+The syntax report ([SQLite](../../docs/syntax-coverage/sqlite.md)) measures the grammar form by form
+against node:sqlite; `tests/rejections.test.ts` checks the rejection probes. It is not a conformance
+score: the [forms outside the catalog](#other-statement-families-still-to-implement) are not counted.
 
 `tests/conformance.test.ts` runs the shared `@uncutsql/conformance` grammar and model checks.
 The development-only export `@uncutsql/sqlite/conformance` (`tests/conformance/corpus.ts`)
@@ -681,6 +687,17 @@ median and `analyzeSchema (diagnostics + outline)` median, and the sum of the de
 medians, may each be at most 25% higher on the final commit. Comparing both commits on one machine
 removes machine variance; the absolute numbers above are for reference only. Above budget, SQG-09
 does not close until the parser is brought back within it.
+
+**Result (SQG-09-3).** `pnpm bench:dialects` with default parameters, both commits measured in one
+session on the same machine (node v24.22.3, Apple M1 Pro), one run each. Medians in ms:
+
+| Measure                                                        | `59044e2c` (SQG-01) | `0758087c` (final) | Ratio | Limit |
+| -------------------------------------------------------------- | ------------------- | ------------------ | ----- | ----- |
+| synthetic (200 tables) `parse`                                 | 690.688             | 696.562            | 1.01  | 1.25  |
+| synthetic (200 tables) `analyzeSchema (diagnostics + outline)` | 1127.986            | 1214.535           | 1.08  | 1.25  |
+| sum of the 9 SQLite demo files' `parse`                        | 8.230               | 8.196              | 1.00  | 1.25  |
+
+All three are within budget. The SQG-09 documentation changes add no code, so `0758087c` is the final parser.
 
 ## Migration script format
 
