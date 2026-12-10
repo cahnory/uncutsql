@@ -27,7 +27,7 @@ Decided with the user (2026-12-10):
 
 | ID     | Owner         | Depends on | Deliverable                                       | Relative effort | Status     |
 | ------ | ------------- | ---------- | ------------------------------------------------- | --------------- | ---------- |
-| SQG-01 | Docs          | —          | ADR 0053 accepted, speed budget                   | Low             | ⏳ Pending |
+| SQG-01 | Docs          | —          | ADR 0053 accepted, speed budget                   | Low             | ✅ Done    |
 | SQG-02 | Core / CLI    | SQG-01     | Statement outcomes                                | Medium          | ⏳ Pending |
 | SQG-03 | SQLite        | SQG-02     | Transactions and savepoints                       | Medium          | ⏳ Pending |
 | SQG-04 | SQLite        | SQG-02     | `PRAGMA`                                          | Medium          | ⏳ Pending |
@@ -49,23 +49,26 @@ flowchart TD
     S3 & S4 & S5 & S6 & S7 & S8 --> S9[SQG-09 Rejection probes, 100%, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
+    class S1 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
 
 ### SQG-01 — ADR 0053 accepted, speed budget
 
-- [ ] Check ADR 0053 against the code: the statement classes and replay of both target dialects, `DiffDiagnostic` and its location fields, `verify`'s handling of unparsed migrations, the SQLite driver's authorizer (`libs/sqlite-driver/src/script.ts`) and the PostgreSQL driver's allowlist. Cite the paths it relies on.
-- [ ] Confirm ADR number 0053 is free on `origin/main` and every `roadmap/*` branch; renumber here if not.
-- [ ] If a finding contradicts a decision, return rescope.
-- [ ] Mark ADR 0053 **Accepted** with the date, linking this roadmap.
-- [ ] Record `pnpm bench:dialects` for SQLite and set the speed budget this roadmap must stay within, in `libs/sqlite/DEVELOPMENT.md`.
+- [x] Check ADR 0053 against the code: the statement classes and replay of both target dialects, `DiffDiagnostic` and its location fields, `verify`'s handling of unparsed migrations, the SQLite driver's authorizer (`libs/sqlite-driver/src/script.ts`) and the PostgreSQL driver's allowlist. Cite the paths it relies on.
+- [x] Confirm ADR number 0053 is free on `origin/main` and every `roadmap/*` branch; renumber here if not.
+- [x] If a finding contradicts a decision, return rescope.
+- [x] Mark ADR 0053 **Accepted** with the date, linking this roadmap.
+- [x] Record `pnpm bench:dialects` for SQLite and set the speed budget this roadmap must stay within, in `libs/sqlite/DEVELOPMENT.md`.
 
 **Acceptance:** ADR 0053 is Accepted and cites existing paths; the baseline and budget are recorded.
 
 **Depends on:** —
 
 **Design:** ADR 0053, this roadmap's invariants.
+
+**Status:** done 2026-12-10; ADR 0053 [lists the code it relies on](../adr/0053-full-grammar-and-statement-outcomes.md#code-this-relies-on) and the budget is in [`libs/sqlite/DEVELOPMENT.md`](../../libs/sqlite/DEVELOPMENT.md#parser-speed-budget-sqlite-grammar-roadmap-adr-0053-decision-73).
 
 ### SQG-02 — Statement outcomes
 

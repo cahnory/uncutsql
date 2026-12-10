@@ -496,6 +496,34 @@ test files has its own `notReplayableYet` literal, from fixture name to the ADR'
 make it pass. A listed fixture that starts passing fails the test until it is removed from the list,
 in every target that lists it.
 
+## Parser speed budget (SQLite grammar roadmap, ADR 0053 Decision 7.3)
+
+Baseline of the [SQLite grammar roadmap](../../docs/roadmaps/sqlite-grammar.md), from
+`pnpm bench:dialects`:
+
+- command: `pnpm bench:dialects --runs 30 --warmup 5 --tables 200 --synthetic-runs 3 --synthetic-warmup 0 --postgresql-tables 25`
+- commit: 59044e2c
+- node: v24.22.3
+- os: darwin 25.6.0 arm64
+- cpu: Apple M1 Pro (10 logical cores)
+
+| Document                                       | Bytes  | Stmts | Operation                             | Median ms | p95 ms   |
+| ---------------------------------------------- | ------ | ----- | ------------------------------------- | --------- | -------- |
+| synthetic (200 tables)                         | 257203 | 766   | parse                                 | 671.809   | 678.532  |
+| synthetic (200 tables)                         | 257203 | 766   | format (encode)                       | 117.953   | 132.871  |
+| synthetic (200 tables)                         | 257203 | 766   | toDatabaseSchema                      | 337.316   | 460.066  |
+| synthetic (200 tables)                         | 257203 | 766   | analyzeSchema (diagnostics + outline) | 1163.747  | 1337.641 |
+| synthetic (200 tables) + trailing syntax error | 257249 | 767   | analyzeSchema (diagnostics + outline) | 672.268   | 680.294  |
+
+Sum of the `parse` medians of the 9 SQLite demo files: 8.058 ms.
+
+Budget: at SQG-09, run `pnpm bench:dialects` with default parameters on the SQG-01 commit and on the
+final commit, on the same machine, in the same session. The SQLite synthetic (200 tables) `parse`
+median and `analyzeSchema (diagnostics + outline)` median, and the sum of the demo files' `parse`
+medians, may each be at most 25% higher on the final commit. Comparing both commits on one machine
+removes machine variance; the absolute numbers above are for reference only. Above budget, SQG-09
+does not close until the parser is brought back within it.
+
 ## Migration script format
 
 `encodeMigration` writes a script that `@uncutsql/sqlite-driver` executes and that a second driver
