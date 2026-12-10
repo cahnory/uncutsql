@@ -1,6 +1,14 @@
 import { Effect } from "effect";
 
-import { alternatives, EncodeError, located, make, parseError, read } from "@uncutsql/codec";
+import {
+  alternatives,
+  EncodeError,
+  guarded,
+  located,
+  make,
+  parseError,
+  read,
+} from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 import { uppercaseAscii } from "@uncutsql/core/utils";
 
@@ -15,27 +23,30 @@ const bareIdentifier = (
   reserved: ReadonlySet<string>,
   allowedKeywords?: ReadonlySet<string>,
 ): Codec<string> =>
-  make({
-    decode: (cursor) => {
-      if (!identifierStart.test(cursor.source[cursor.offset] ?? "")) {
-        return Effect.fail(parseError(cursor, "identifier"));
-      }
-      let end = cursor.offset + 1;
-      while (identifierPart.test(cursor.source[end] ?? "")) {
-        end++;
-      }
-      const value = cursor.source.slice(cursor.offset, end);
-      const word = uppercaseAscii(value);
-      return reserved.has(word) && !allowedKeywords?.has(word)
-        ? Effect.fail(parseError(cursor, "quoted identifier (reserved keyword)"))
-        : Effect.succeed(read(value, { ...cursor, offset: end }));
-    },
-    encode: (value) =>
-      /^[A-Za-z_\u0080-￿][A-Za-z_0-9$\u0080-￿]*$/.test(value) &&
-      !reserved.has(uppercaseAscii(value))
-        ? Effect.succeed(value)
-        : Effect.fail(new EncodeError({ message: "Invalid bare identifier" })),
-  });
+  guarded(
+    (cursor) =>
+      identifierStart.test(cursor.source[cursor.offset] ?? "")
+        ? undefined
+        : parseError(cursor, "identifier"),
+    make({
+      decode: (cursor) => {
+        let end = cursor.offset + 1;
+        while (identifierPart.test(cursor.source[end] ?? "")) {
+          end++;
+        }
+        const value = cursor.source.slice(cursor.offset, end);
+        const word = uppercaseAscii(value);
+        return reserved.has(word) && !allowedKeywords?.has(word)
+          ? Effect.fail(parseError(cursor, "quoted identifier (reserved keyword)"))
+          : Effect.succeed(read(value, { ...cursor, offset: end }));
+      },
+      encode: (value) =>
+        /^[A-Za-z_\u0080-￿][A-Za-z_0-9$\u0080-￿]*$/.test(value) &&
+        !reserved.has(uppercaseAscii(value))
+          ? Effect.succeed(value)
+          : Effect.fail(new EncodeError({ message: "Invalid bare identifier" })),
+    }),
+  );
 
 /**
  * An identifier whose bare form cannot spell a reserved word unless it is allowed.

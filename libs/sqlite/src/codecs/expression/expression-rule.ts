@@ -1,16 +1,15 @@
-import { Effect, Result } from "effect";
+import { Effect } from "effect";
 
 import {
   continuationScans,
   EncodeError,
   firstContinuation,
+  firstPrimary,
   make,
   memoizeByPrecedence,
-  mergeErrors,
   optional,
-  parseError,
 } from "@uncutsql/codec";
-import type { Codec, Continuation, Cursor, ParseError, Read } from "@uncutsql/codec";
+import type { Codec, Continuation, Cursor, ParseError, PrimaryForm, Read } from "@uncutsql/codec";
 
 import { trivia } from "../../operators/trivia.ts";
 import type { SqliteLexical } from "../lexical.ts";
@@ -18,7 +17,6 @@ import type { Query } from "../query/types.ts";
 import type {
   Constancy,
   ExpressionContext,
-  ExpressionDecoder,
   ExpressionMember,
   ExpressionMembers,
   InfixContinuation,
@@ -117,20 +115,7 @@ export const expressionFamily = <Self extends ExpressionNode>(
   rules: ExpressionRules<Self>,
 ): ExpressionFamily<Self> => {
   const readPrimary = (cursor: Cursor): Effect.Effect<Read<Self>, ParseError> =>
-    Effect.gen(function* () {
-      let best = parseError(cursor, "expression");
-      for (const decode of primaries) {
-        const result = yield* Effect.result(decode(cursor));
-        if (Result.isSuccess(result)) {
-          return result.success;
-        }
-        if (result.failure.committed) {
-          return yield* Effect.fail(result.failure);
-        }
-        best = mergeErrors(best, result.failure);
-      }
-      return yield* Effect.fail(best);
-    });
+    firstPrimary(primaries, cursor);
 
   const at: ExpressionAt<Self> = memoizeByPrecedence((minimumPrecedence) =>
     make<Self>({
@@ -180,11 +165,12 @@ export const expressionFamily = <Self extends ExpressionNode>(
   // The same record seen two ways: by node tag, and by infix continuation.
   const members: TaggedExpressionMembers<Self> = all;
   const infix: InfixExpressionMembers<Self> = all;
-  const forms: Readonly<Record<string, Pick<ExpressionMember<never, Self>, "decode">>> = members;
-  const primaries: ExpressionDecoder<Self>[] = [];
-  for (const { decode } of Object.values(forms)) {
+  const forms: Readonly<Record<string, Pick<ExpressionMember<never, Self>, "decode" | "refuse">>> =
+    members;
+  const primaries: PrimaryForm<Self>[] = [];
+  for (const { decode, refuse } of Object.values(forms)) {
     if (decode !== undefined) {
-      primaries.push(decode);
+      primaries.push({ decode, ...(refuse === undefined ? {} : { refuse }) });
     }
   }
   // Tried in this order after every operand.

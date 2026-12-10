@@ -1,3 +1,5 @@
+import { refusalOf } from "@uncutsql/codec";
+
 import { frozen } from "../../lexer/frozen.ts";
 import type { BlobLiteral } from "../blob-literal.ts";
 import { blobLiteral } from "../blob-literal.ts";
@@ -134,6 +136,7 @@ export const sqliteExpressionMembers = <Self extends ExpressionNode>(
 ): SqliteExpressionMembers<Self> => {
   const expression = at(0);
   const unary = unaryExpression(at);
+  const parenthesized = rules.parenthesizedExpression(expression, query);
   const membership = rules.inExpression(at, query, lexical);
   // A node built from expressions is a constant when its children are, and
   // DEFAULT writes it in parentheses.
@@ -146,7 +149,8 @@ export const sqliteExpressionMembers = <Self extends ExpressionNode>(
     // group, so each blank line below fixes a position: keep them.
     RowValueExpression: {
       constant: (value) => grouped(...value.values),
-      decode: rules.parenthesizedExpression(expression, query).decode,
+      decode: parenthesized.decode,
+      ...refusalOf(parenthesized),
       encode: rowValueExpression(expression).encode,
       precedence: primaryPrecedence,
     },
@@ -162,6 +166,7 @@ export const sqliteExpressionMembers = <Self extends ExpressionNode>(
             : "grouped",
       decode: unary.decode,
       encode: unary.encode,
+      ...refusalOf(unary),
       precedence: (value) => unaryPrecedence[value.operator],
     },
 

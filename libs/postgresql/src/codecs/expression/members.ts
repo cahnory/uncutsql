@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 
 import { attempt, parseError } from "@uncutsql/codec";
-import type { Codec, Cursor, EncodeError, ParseError, Read } from "@uncutsql/codec";
+import type { Codec, Cursor, EncodeError, ParseError, Read, Refusal } from "@uncutsql/codec";
 
 import { trivia } from "../../lexer/trivia.ts";
 import type { ExpressionNode } from "./types.ts";
@@ -26,6 +26,8 @@ export interface ExpressionMember<Node, Decoded = Node> {
   readonly decode: ExpressionDecoder<Decoded> | undefined;
   readonly encode: (value: Node) => Effect.Effect<string, EncodeError>;
   readonly precedence: ((value: Node) => number) | number;
+  /** The refusal of `decode` (see `Codec.refuse`), so a position can skip the form unread. */
+  readonly refuse?: Refusal;
 }
 
 /** One application of an infix continuation, found after a left operand. */

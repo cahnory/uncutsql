@@ -1,20 +1,19 @@
-import { Effect, Result } from "effect";
+import { Effect } from "effect";
 
 import {
   continuationScans,
   EncodeError,
   firstContinuation,
+  firstPrimary,
   make,
   memoizeByPrecedence,
-  mergeErrors,
   parseError,
 } from "@uncutsql/codec";
-import type { Codec, Cursor, ParseError, Read } from "@uncutsql/codec";
+import type { Codec, Cursor, ParseError, PrimaryForm, Read } from "@uncutsql/codec";
 
 import { trivia } from "../../lexer/trivia.ts";
 import type {
   ExpressionContext,
-  ExpressionDecoder,
   ExpressionForm,
   ExpressionMember,
   ExpressionMembers,
@@ -76,20 +75,7 @@ const climb = <Self extends ExpressionNode>(
   const restricted = full !== undefined;
 
   const readPrimary = (cursor: Cursor): Effect.Effect<Read<Self>, ParseError> =>
-    Effect.gen(function* () {
-      let best = parseError(cursor, "expression");
-      for (const decode of primaries) {
-        const result = yield* Effect.result(decode(cursor));
-        if (Result.isSuccess(result)) {
-          return result.success;
-        }
-        if (result.failure.committed) {
-          return yield* Effect.fail(result.failure);
-        }
-        best = mergeErrors(best, result.failure);
-      }
-      return yield* Effect.fail(best);
-    });
+    firstPrimary(primaries, cursor);
 
   const scans = continuationScans();
 
@@ -143,14 +129,17 @@ const climb = <Self extends ExpressionNode>(
   // The same record seen two ways: by node tag, and as forms in key order.
   const members: TaggedExpressionMembers<Self> = all;
   const forms: Readonly<Record<string, ExpressionForm<Self>>> = all;
-  const primaries: ExpressionDecoder<Self>[] = [];
+  const primaries: PrimaryForm<Self>[] = [];
   const continuations: InfixContinuation<Self>[] = [];
   for (const form of Object.values(forms)) {
     if (restricted && !form.bExpr) {
       continue;
     }
     if (form.decode !== undefined) {
-      primaries.push(form.decode);
+      primaries.push({
+        decode: form.decode,
+        ...(form.refuse === undefined ? {} : { refuse: form.refuse }),
+      });
     }
     if (form.continuation !== undefined) {
       continuations.push(form.continuation);

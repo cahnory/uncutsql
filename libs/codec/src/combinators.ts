@@ -23,8 +23,11 @@ import type {
 } from "./model.ts";
 import { guarded } from "./steps.ts";
 
-/** The refusal of `codec`, for a combinator that keeps its first failure unchanged. */
-const refusalOf = (codec: AnyCodec): { readonly refuse?: Refusal } =>
+/**
+ * The refusal of `codec`, to spread into a codec or an expression form whose decode starts by
+ * decoding `codec` at the same cursor and fails with its error unchanged when it fails.
+ */
+export const refusalOf = (codec: Pick<AnyCodec, "refuse">): { readonly refuse?: Refusal } =>
   codec.refuse === undefined ? {} : { refuse: codec.refuse };
 
 export const literal = <const S extends string>(text: S): Codec<S> =>

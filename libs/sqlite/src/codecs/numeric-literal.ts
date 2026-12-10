@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 
-import { EncodeError, located, make, parseError, read } from "@uncutsql/codec";
+import { EncodeError, guarded, located, make, parseError, read } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
 import { identifierPart } from "../lexer/characters.ts";
@@ -30,26 +30,29 @@ const isRepresentable = (value: string): boolean => {
 export const numericLiteral: Codec<NumericLiteral> = lexeme(
   located(
     "NumericLiteral",
-    make<NumericLiteral>({
-      decode: (cursor) => {
-        const remaining = cursor.source.slice(cursor.offset);
-        if (!/^(?:[0-9]|\.[0-9])/.test(remaining)) {
-          return Effect.fail(parseError(cursor, "numeric literal"));
-        }
-        const value = numeric.exec(remaining)?.[0] ?? "";
-        const next = { ...cursor, offset: cursor.offset + value.length };
-        const following = cursor.source[next.offset] ?? "";
-        if (!isRepresentable(value) || identifierPart.test(following) || following === ".") {
-          return Effect.fail(parseError(next, "valid numeric literal", true));
-        }
-        return Effect.succeed(read({ _tag: "NumericLiteral", value }, next));
-      },
-      encode: ({ value }) =>
-        typeof value === "string" && isRepresentable(value)
-          ? Effect.succeed(value)
-          : Effect.fail(
-              new EncodeError({ message: "Expected an unsigned SQLite numeric literal" }),
-            ),
-    }),
+    guarded(
+      (cursor) =>
+        /^(?:[0-9]|\.[0-9])/.test(cursor.source.slice(cursor.offset, cursor.offset + 2))
+          ? undefined
+          : parseError(cursor, "numeric literal"),
+      make<NumericLiteral>({
+        decode: (cursor) => {
+          const remaining = cursor.source.slice(cursor.offset);
+          const value = numeric.exec(remaining)?.[0] ?? "";
+          const next = { ...cursor, offset: cursor.offset + value.length };
+          const following = cursor.source[next.offset] ?? "";
+          if (!isRepresentable(value) || identifierPart.test(following) || following === ".") {
+            return Effect.fail(parseError(next, "valid numeric literal", true));
+          }
+          return Effect.succeed(read({ _tag: "NumericLiteral", value }, next));
+        },
+        encode: ({ value }) =>
+          typeof value === "string" && isRepresentable(value)
+            ? Effect.succeed(value)
+            : Effect.fail(
+                new EncodeError({ message: "Expected an unsigned SQLite numeric literal" }),
+              ),
+      }),
+    ),
   ),
 );

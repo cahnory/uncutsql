@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 
-import { make, parseError, repeat, taggedUnion, transform } from "@uncutsql/codec";
-import type { Codec } from "@uncutsql/codec";
+import { make, parseError, refusalOf, repeat, taggedUnion, transform } from "@uncutsql/codec";
+import type { Codec, Refusal } from "@uncutsql/codec";
 
 import { parenthesized } from "../../operators/parenthesized.ts";
 import { punctuation } from "../../operators/punctuation.ts";
@@ -19,6 +19,7 @@ import type { ExpressionNode, RowValueExpression, SubqueryExpression } from "./t
 export interface ParenthesizedExpression<Self> {
   readonly decode: ExpressionDecoder<RowValueExpression<Self> | Self | SubqueryExpression<Self>>;
   readonly encode: Codec<Self>["encode"];
+  readonly refuse?: Refusal;
 }
 
 /**
@@ -79,6 +80,8 @@ export const parenthesizedExpression = <Self>(
         ),
       ),
     encode: parenthesized(expression).encode,
+    // The items skip trivia themselves, so they refuse at the cursor before it.
+    ...refusalOf(items),
   };
 };
 

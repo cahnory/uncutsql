@@ -30,6 +30,7 @@ export type { TriviaStep } from "./steps.ts";
 export {
   continuationScans,
   firstContinuation,
+  firstPrimary,
   infix,
   precedenceClimbing,
   rejectedInfix,
@@ -52,6 +53,7 @@ export type {
   InfixMember,
   InfixShape,
   InfixStep,
+  PrimaryForm,
   SubqueryMembers,
   TaggedExpressionMembers,
   TokenPositions,

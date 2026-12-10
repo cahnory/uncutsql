@@ -1,8 +1,8 @@
 import { Effect, Result } from "effect";
 
 import { memoizeByPrecedence } from "./memo.ts";
-import { EncodeError, make, mergeErrors, parseError } from "./model.ts";
-import type { Codec, Cursor, ParseError, Read } from "./model.ts";
+import { decodeOrRefuse, EncodeError, make, mergeErrors, parseError } from "./model.ts";
+import type { Codec, Cursor, ParseError, Read, Refusal } from "./model.ts";
 import { attempt } from "./steps.ts";
 
 /**
@@ -42,6 +42,8 @@ export interface ExpressionMember<Node, Decoded = Node> {
   readonly decode: ExpressionDecoder<Decoded> | undefined;
   readonly encode: (value: Node) => Effect.Effect<string, EncodeError>;
   readonly precedence: ((value: Node) => number) | number;
+  /** The refusal of `decode` (see `Codec.refuse`), so a position can skip the form unread. */
+  readonly refuse?: Refusal;
 }
 
 /** The levels of one infix application. */
@@ -211,10 +213,43 @@ export const firstContinuation = <Left extends { readonly next: Cursor }, Step>(
     return undefined;
   });
 
-/** A primary decoder and the tightest position it may start in. */
-interface Primary<Self> {
-  readonly admitted: number;
+/** A primary form: its decoder and, when it has one, its refusal (see `Codec.refuse`). */
+export interface PrimaryForm<Self> {
   readonly decode: ExpressionDecoder<Self>;
+  readonly refuse?: Refusal;
+}
+
+/**
+ * The node of the first of `forms` that reads at `cursor`, in order, among those `admits`. A
+ * committed failure stops the search. Otherwise the error merges every tried form's error with
+ * "expression"; a form that refuses is not decoded, but its error is merged all the same.
+ */
+export const firstPrimary = <Self, Form extends PrimaryForm<Self>>(
+  forms: readonly Form[],
+  cursor: Cursor,
+  admits: (form: Form) => boolean = () => true,
+): Effect.Effect<Read<Self>, ParseError> =>
+  Effect.gen(function* () {
+    let best = parseError(cursor, "expression");
+    for (const form of forms) {
+      if (!admits(form)) {
+        continue;
+      }
+      const result = yield* decodeOrRefuse(form, cursor);
+      if (Result.isSuccess(result)) {
+        return result.success;
+      }
+      if (result.failure.committed) {
+        return yield* Effect.fail(result.failure);
+      }
+      best = mergeErrors(best, result.failure);
+    }
+    return yield* Effect.fail(best);
+  });
+
+/** A primary form and the tightest position it may start in. */
+interface Primary<Self> extends PrimaryForm<Self> {
+  readonly admitted: number;
 }
 
 /**
@@ -233,23 +268,7 @@ export const precedenceClimbing =
   (levels: ExpressionLevels) =>
   <Self extends ExpressionNode>(rules: ExpressionRules<Self>): ExpressionFamily<Self> => {
     const readPrimary = (cursor: Cursor, maximum: number): Effect.Effect<Read<Self>, ParseError> =>
-      Effect.gen(function* () {
-        let best = parseError(cursor, "expression");
-        for (const primary of primaries) {
-          if (primary.admitted > maximum) {
-            continue;
-          }
-          const result = yield* Effect.result(primary.decode(cursor));
-          if (Result.isSuccess(result)) {
-            return result.success;
-          }
-          if (result.failure.committed) {
-            return yield* Effect.fail(result.failure);
-          }
-          best = mergeErrors(best, result.failure);
-        }
-        return yield* Effect.fail(best);
-      });
+      firstPrimary(primaries, cursor, (primary) => primary.admitted <= maximum);
 
     const scans = continuationScans();
 
@@ -298,7 +317,11 @@ export const precedenceClimbing =
     const continuations: InfixContinuation<Self>[] = [];
     for (const form of Object.values(forms)) {
       if (form.decode !== undefined) {
-        primaries.push({ admitted: form.admitted ?? primaryLevel, decode: form.decode });
+        primaries.push({
+          admitted: form.admitted ?? primaryLevel,
+          decode: form.decode,
+          ...(form.refuse === undefined ? {} : { refuse: form.refuse }),
+        });
       }
       if (form.continuation !== undefined) {
         continuations.push(form.continuation);

@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 
-import { EncodeError, located, make, parseError, read } from "@uncutsql/codec";
+import { EncodeError, guarded, located, make, parseError, read } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
 import { lexeme } from "../operators/lexeme.ts";
@@ -14,31 +14,36 @@ export interface BlobLiteral {
 export const blobLiteral: Codec<BlobLiteral> = lexeme(
   located(
     "BlobLiteral",
-    make<BlobLiteral>({
-      decode: (cursor) => {
-        if (!/^[xX]'/.test(cursor.source.slice(cursor.offset, cursor.offset + 2))) {
-          return Effect.fail(parseError(cursor, "blob literal"));
-        }
-        let end = cursor.offset + 2;
-        while (/[0-9a-fA-F]/.test(cursor.source[end] ?? "")) {
-          end++;
-        }
-        const value = cursor.source.slice(cursor.offset + 2, end);
-        if (cursor.source[end] !== "'" || value.length % 2 !== 0) {
-          return Effect.fail(
-            parseError(
-              { ...cursor, offset: end },
-              "hexadecimal byte pairs and closing quote",
-              true,
-            ),
+    guarded(
+      (cursor) =>
+        /^[xX]'/.test(cursor.source.slice(cursor.offset, cursor.offset + 2))
+          ? undefined
+          : parseError(cursor, "blob literal"),
+      make<BlobLiteral>({
+        decode: (cursor) => {
+          let end = cursor.offset + 2;
+          while (/[0-9a-fA-F]/.test(cursor.source[end] ?? "")) {
+            end++;
+          }
+          const value = cursor.source.slice(cursor.offset + 2, end);
+          if (cursor.source[end] !== "'" || value.length % 2 !== 0) {
+            return Effect.fail(
+              parseError(
+                { ...cursor, offset: end },
+                "hexadecimal byte pairs and closing quote",
+                true,
+              ),
+            );
+          }
+          return Effect.succeed(
+            read({ _tag: "BlobLiteral", value }, { ...cursor, offset: end + 1 }),
           );
-        }
-        return Effect.succeed(read({ _tag: "BlobLiteral", value }, { ...cursor, offset: end + 1 }));
-      },
-      encode: ({ value }) =>
-        typeof value === "string" && /^(?:[0-9a-fA-F]{2})*$/.test(value)
-          ? Effect.succeed(`X'${value}'`)
-          : Effect.fail(new EncodeError({ message: "Expected hexadecimal byte pairs" })),
-    }),
+        },
+        encode: ({ value }) =>
+          typeof value === "string" && /^(?:[0-9a-fA-F]{2})*$/.test(value)
+            ? Effect.succeed(`X'${value}'`)
+            : Effect.fail(new EncodeError({ message: "Expected hexadecimal byte pairs" })),
+      }),
+    ),
   ),
 );

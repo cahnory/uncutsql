@@ -8,6 +8,7 @@ import {
   parseError,
   prefixed,
   read,
+  refusalOf,
   struct,
 } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
@@ -31,6 +32,7 @@ export const raiseExpression = <Self>(expression: Codec<Self>): Codec<RaiseExpre
   return located(
     "RaiseExpression",
     make<RaiseExpression<Self>>({
+      ...refusalOf(syntax),
       decode: (cursor) =>
         Effect.gen(function* () {
           const result = yield* syntax.decode(cursor);
