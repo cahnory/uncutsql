@@ -120,6 +120,12 @@ test("statement kinds dispatch by tag and validate their record at assembly", ()
     "DELETE",
     "UPDATE",
     "SELECT",
+    "ANALYZE",
+    "REINDEX",
+    "VACUUM",
+    "ATTACH",
+    "DETACH",
+    "EXPLAIN",
   ]);
   const { INDEX, TABLE } = grammar.statements;
   // Typed loosely: these calls need not infer member types.

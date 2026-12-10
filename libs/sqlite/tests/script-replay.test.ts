@@ -262,7 +262,7 @@ test("session statements round-trip and have no structural effect", () => {
 test("a statement that is not read is a parse error at that statement", () => {
   const prefix = "CREATE TABLE t (a);\n  ";
   for (const [statement, word] of [
-    ["VACUUM", "VACUUM"],
+    ["VACUUM main.t", "VACUUM"],
     ["ROLLBACK TO", "ROLLBACK"],
     ["RELEASE savepoint", "RELEASE"],
     ["PRAGMA journal_mode=NULL", "PRAGMA"],

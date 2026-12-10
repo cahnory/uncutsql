@@ -186,6 +186,15 @@ export type {
   AlterTableStatement,
 } from "./codecs/alter-table.ts";
 export type {
+  Analyze,
+  Attach,
+  DatabaseStatement,
+  Detach,
+  Explain,
+  Reindex,
+  Vacuum,
+} from "./codecs/database-statements.ts";
+export type {
   DataStatement,
   Delete,
   Insert,

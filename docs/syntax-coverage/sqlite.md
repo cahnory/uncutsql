@@ -6,7 +6,7 @@ Each form of the SQLite grammar has example statements (probes) that the engine 
 
 ## Summary
 
-Coverage: **86.7%**. Of 431 forms, 373 are covered, 1 partial and 57 missing; 749 of 855 probes parse.
+Coverage: **89.9%**. Of 431 forms, 387 are covered, 1 partial and 43 missing; 777 of 855 probes parse.
 
 | Section | Coverage | Forms | Covered | Partial | Missing | Probes parsed |
 | ------- | -------- | ----- | ------- | ------- | ------- | ------------- |
@@ -22,7 +22,7 @@ Coverage: **86.7%**. Of 431 forms, 373 are covered, 1 partial and 57 missing; 74
 | [Joins](#joins) | 100.0% | 12 | 12 | 0 | 0 | 22 / 22 |
 | [Compound SELECT, ORDER BY and LIMIT](#compound-select-order-by-and-limit) | 100.0% | 14 | 14 | 0 | 0 | 19 / 19 |
 | [WITH clause](#with-clause) | 100.0% | 11 | 11 | 0 | 0 | 13 / 13 |
-| [Query statements](#query-statements) | 33.3% | 6 | 2 | 0 | 4 | 3 / 11 |
+| [Query statements](#query-statements) | 66.7% | 6 | 4 | 0 | 2 | 7 / 11 |
 | [INSERT and REPLACE](#insert-and-replace) | 68.4% | 19 | 13 | 0 | 6 | 23 / 33 |
 | [UPDATE and DELETE](#update-and-delete) | 33.3% | 15 | 5 | 0 | 10 | 10 / 29 |
 | [CREATE TABLE](#create-table) | 100.0% | 7 | 7 | 0 | 0 | 13 / 13 |
@@ -36,10 +36,10 @@ Coverage: **86.7%**. Of 431 forms, 373 are covered, 1 partial and 57 missing; 74
 | [Indexes, views and triggers](#indexes-views-and-triggers) | 95.8% | 32 | 30 | 1 | 1 | 55 / 57 |
 | [Virtual tables](#virtual-tables) | 5.0% | 20 | 1 | 0 | 19 | 2 / 34 |
 | [Transactions](#transactions) | 100.0% | 10 | 10 | 0 | 0 | 21 / 21 |
-| [Databases and maintenance](#databases-and-maintenance) | 0.0% | 12 | 0 | 0 | 12 | 0 / 24 |
+| [Databases and maintenance](#databases-and-maintenance) | 100.0% | 12 | 12 | 0 | 0 | 24 / 24 |
 | [PRAGMA statement](#pragma-statement) | 100.0% | 7 | 7 | 0 | 0 | 15 / 15 |
 | [Pragmas](#pragmas) | 100.0% | 61 | 61 | 0 | 0 | 163 / 163 |
-| **All** | 86.7% | 431 | 373 | 1 | 57 | 749 / 855 |
+| **All** | 89.9% | 431 | 387 | 1 | 43 | 777 / 855 |
 
 ## Lexical structure
 
@@ -298,8 +298,8 @@ Coverage: **86.7%**. Of 431 forms, 373 are covered, 1 partial and 57 missing; 74
 | [VALUES statement](https://sqlite.org/lang_select.html#values) | missing | 0 / 2 |
 | [Compound SELECT statement](https://sqlite.org/lang_select.html#compound) | covered | 1 / 1 |
 | [WITH … SELECT statement](https://sqlite.org/lang_with.html) | missing | 0 / 2 |
-| [EXPLAIN](https://sqlite.org/lang_explain.html) | missing | 0 / 2 |
-| [EXPLAIN QUERY PLAN](https://sqlite.org/eqp.html) | missing | 0 / 2 |
+| [EXPLAIN](https://sqlite.org/lang_explain.html) | covered | 2 / 2 |
+| [EXPLAIN QUERY PLAN](https://sqlite.org/eqp.html) | covered | 2 / 2 |
 
 <details><summary>Probes not parsed yet</summary>
 
@@ -307,10 +307,6 @@ Coverage: **86.7%**. Of 431 forms, 373 are covered, 1 partial and 57 missing; 74
 - VALUES statement: `VALUES (1), (2);`
 - WITH … SELECT statement: `WITH c AS (SELECT a FROM t) SELECT a FROM c;`
 - WITH … SELECT statement: `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3) SELECT i FROM n;`
-- EXPLAIN: `EXPLAIN SELECT 1;`
-- EXPLAIN: `EXPLAIN DELETE FROM t;`
-- EXPLAIN QUERY PLAN: `EXPLAIN QUERY PLAN SELECT a FROM t WHERE a = 1;`
-- EXPLAIN QUERY PLAN: `EXPLAIN QUERY PLAN UPDATE t SET b = 'x';`
 
 </details>
 
@@ -638,47 +634,18 @@ Coverage: **86.7%**. Of 431 forms, 373 are covered, 1 partial and 57 missing; 74
 
 | Form | Status | Parsed |
 | ---- | ------ | ------ |
-| [ATTACH [DATABASE]](https://sqlite.org/lang_attach.html) | missing | 0 / 3 |
-| [DETACH [DATABASE]](https://sqlite.org/lang_detach.html) | missing | 0 / 2 |
-| [ANALYZE](https://sqlite.org/lang_analyze.html) | missing | 0 / 1 |
-| [ANALYZE schema](https://sqlite.org/lang_analyze.html) | missing | 0 / 2 |
-| [ANALYZE [schema.]table-or-index](https://sqlite.org/lang_analyze.html) | missing | 0 / 4 |
-| [REINDEX](https://sqlite.org/lang_reindex.html) | missing | 0 / 1 |
-| [REINDEX collation-name](https://sqlite.org/lang_reindex.html) | missing | 0 / 1 |
-| [REINDEX [schema.]table-or-index](https://sqlite.org/lang_reindex.html) | missing | 0 / 4 |
-| [REINDEX EXPRESSIONS](https://sqlite.org/lang_reindex.html) | missing | 0 / 1 |
-| [VACUUM](https://sqlite.org/lang_vacuum.html) | missing | 0 / 1 |
-| [VACUUM schema](https://sqlite.org/lang_vacuum.html) | missing | 0 / 2 |
-| [VACUUM INTO](https://sqlite.org/lang_vacuum.html#vacuuminto) | missing | 0 / 2 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- ATTACH [DATABASE]: `ATTACH ':memory:' AS a1;`
-- ATTACH [DATABASE]: `ATTACH DATABASE ':memory:' AS a2;`
-- ATTACH [DATABASE]: `ATTACH ':mem' \|\| 'ory:' AS a3;`
-- DETACH [DATABASE]: `DETACH aux;`
-- DETACH [DATABASE]: `DETACH DATABASE aux;`
-- ANALYZE: `ANALYZE;`
-- ANALYZE schema: `ANALYZE main;`
-- ANALYZE schema: `ANALYZE aux;`
-- ANALYZE [schema.]table-or-index: `ANALYZE t;`
-- ANALYZE [schema.]table-or-index: `ANALYZE main.t;`
-- ANALYZE [schema.]table-or-index: `ANALYZE t_a;`
-- ANALYZE [schema.]table-or-index: `ANALYZE main.t_a;`
-- REINDEX: `REINDEX;`
-- REINDEX collation-name: `REINDEX NOCASE;`
-- REINDEX [schema.]table-or-index: `REINDEX t;`
-- REINDEX [schema.]table-or-index: `REINDEX main.t;`
-- REINDEX [schema.]table-or-index: `REINDEX t_a;`
-- REINDEX [schema.]table-or-index: `REINDEX main.t_a;`
-- REINDEX EXPRESSIONS: `REINDEX EXPRESSIONS;`
-- VACUUM: `VACUUM;`
-- VACUUM schema: `VACUUM main;`
-- VACUUM schema: `VACUUM aux;`
-- VACUUM INTO: `VACUUM INTO '';`
-- VACUUM INTO: `VACUUM main INTO '';`
-
-</details>
+| [ATTACH [DATABASE]](https://sqlite.org/lang_attach.html) | covered | 3 / 3 |
+| [DETACH [DATABASE]](https://sqlite.org/lang_detach.html) | covered | 2 / 2 |
+| [ANALYZE](https://sqlite.org/lang_analyze.html) | covered | 1 / 1 |
+| [ANALYZE schema](https://sqlite.org/lang_analyze.html) | covered | 2 / 2 |
+| [ANALYZE [schema.]table-or-index](https://sqlite.org/lang_analyze.html) | covered | 4 / 4 |
+| [REINDEX](https://sqlite.org/lang_reindex.html) | covered | 1 / 1 |
+| [REINDEX collation-name](https://sqlite.org/lang_reindex.html) | covered | 1 / 1 |
+| [REINDEX [schema.]table-or-index](https://sqlite.org/lang_reindex.html) | covered | 4 / 4 |
+| [REINDEX EXPRESSIONS](https://sqlite.org/lang_reindex.html) | covered | 1 / 1 |
+| [VACUUM](https://sqlite.org/lang_vacuum.html) | covered | 1 / 1 |
+| [VACUUM schema](https://sqlite.org/lang_vacuum.html) | covered | 2 / 2 |
+| [VACUUM INTO](https://sqlite.org/lang_vacuum.html#vacuuminto) | covered | 2 / 2 |
 
 ## PRAGMA statement
 

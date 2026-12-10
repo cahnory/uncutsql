@@ -2,12 +2,13 @@
 // keep their optional words, so that formatting writes them back.
 import { Effect, Result } from "effect";
 
-import { EncodeError, make, read, taggedUnion, transform } from "@uncutsql/codec";
-import type { Codec, Cursor } from "@uncutsql/codec";
+import { read, taggedUnion, transform } from "@uncutsql/codec";
+import type { Codec } from "@uncutsql/codec";
 
 import { keywordChoice } from "../operators/keyword-choice.ts";
 import { keyword } from "../operators/keyword.ts";
 import { punctuation } from "../operators/punctuation.ts";
+import { accept, statement, words } from "../operators/statement-words.ts";
 import type { SqliteLexical } from "./lexical.ts";
 import { numericLiteral } from "./numeric-literal.ts";
 import type { NumericLiteral } from "./numeric-literal.ts";
@@ -76,32 +77,6 @@ const savepointKeyword = keyword("SAVEPOINT");
 const releaseKeyword = keyword("RELEASE");
 const transactionKeyword = keyword("TRANSACTION");
 const toKeyword = keyword("TO");
-
-/** Whether `word` is next, and the cursor after it when it is. */
-const accept = <A>(word: Codec<A>, cursor: Cursor) =>
-  Effect.map(Effect.result(word.decode(cursor)), (result) =>
-    Result.isSuccess(result)
-      ? { found: true, next: result.success.next }
-      : { found: false, next: cursor },
-  );
-
-/** The words that are present, as the statement is written. */
-const words = (...items: readonly (string | false | undefined)[]) =>
-  items.filter(Boolean).join(" ");
-
-/** `codec`, which fails to write a value of another statement. */
-const statement = <A extends SessionStatement>(
-  tag: A["_tag"],
-  decode: Codec<A>["decode"],
-  encode: (value: A) => Effect.Effect<string, EncodeError>,
-): Codec<A> =>
-  make<A>({
-    decode,
-    encode: (value) =>
-      value._tag === tag
-        ? encode(value)
-        : Effect.fail(new EncodeError({ message: `Expected a ${tag} statement` })),
-  });
 
 export const beginStatement: Codec<Begin> = statement<Begin>(
   "Begin",

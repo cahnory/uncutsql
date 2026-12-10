@@ -70,6 +70,12 @@ their combined order):
   on the schema, with two refusals: turning `legacy_alter_table` on is not supported yet, and
   `writable_schema` is refused (`OpaqueStatement`): write the statements directly. A migration can
   still run only the pragmas that its driver allows.
+- **`ANALYZE`**, **`REINDEX`** and **`VACUUM [schema] [INTO file]`** have no effect on the schema, but
+  what they name must exist at that point: a table, view or index (or `main` / `temp` for `ANALYZE`,
+  a built-in collation or `EXPRESSIONS` for `REINDEX`), and `main` or `temp` for `VACUUM`.
+- **`EXPLAIN [QUERY PLAN] statement`** checks the statement as written and applies none of its effect.
+- **`ATTACH`** and **`DETACH`** are parsed and formatted, but refused: attached databases are not
+  supported yet.
 
 The table of a `CREATE INDEX`, the table or view of a `CREATE TRIGGER` and the target of a `DROP`
 or `ALTER TABLE` must be declared by an earlier statement; in a schema directory, which is read in sorted path

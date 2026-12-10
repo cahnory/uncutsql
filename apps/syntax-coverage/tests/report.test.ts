@@ -21,10 +21,14 @@ const sample: Catalog = {
           probes: ["CREATE TABLE t (a INTEGER);", "CREATE TABLE u (a ANY) STRICT;"],
           reference: "https://sqlite.org/lang_createtable.html",
         },
-        { form: "VACUUM", probes: ["VACUUM;"], reference: "https://sqlite.org/lang_vacuum.html" },
+        {
+          form: "ATTACH KEY",
+          probes: ["ATTACH ':memory:' AS a KEY 'k';"],
+          reference: "https://sqlite.org/lang_attach.html",
+        },
         {
           form: "DROP TABLE",
-          probes: ["DROP TABLE t;", "VACUUM main;"],
+          probes: ["DROP TABLE t;", "ATTACH ':memory:' AS b KEY 'k';"],
           reference: "https://sqlite.org/lang_droptable.html",
           setup: "CREATE TABLE t (a);",
         },
@@ -95,9 +99,9 @@ test("the report counts probes and forms and lists the probes not parsed", () =>
   );
   assert.match(
     report,
-    /\| \[VACUUM\]\(https:\/\/sqlite\.org\/lang_vacuum\.html\) \| missing \| 0 \/ 1 \|/,
+    /\| \[ATTACH KEY\]\(https:\/\/sqlite\.org\/lang_attach\.html\) \| missing \| 0 \/ 1 \|/,
   );
-  assert.match(report, /- DROP TABLE: `VACUUM main;`/);
+  assert.match(report, /- DROP TABLE: `ATTACH ':memory:' AS b KEY 'k';`/);
 });
 
 test("the committed reports equal the regenerated ones", () => {

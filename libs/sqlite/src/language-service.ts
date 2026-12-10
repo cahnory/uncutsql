@@ -23,9 +23,10 @@ import { uppercaseAscii } from "@uncutsql/core/utils";
 import type { AlterTableStatement } from "./codecs/alter-table.ts";
 import type { ColumnDefinition } from "./codecs/column-definition/column-definition-rule.ts";
 import type { DataStatement } from "./codecs/data-statements.ts";
+import type { Analyze, DatabaseStatement, Explain, Reindex } from "./codecs/database-statements.ts";
 import type { DropStatement } from "./codecs/drop-statement.ts";
 import type { SessionStatement } from "./codecs/session-statements.ts";
-import { toDatabaseSchema } from "./database.ts";
+import { reindexNames, schemaNames, toDatabaseSchema } from "./database.ts";
 import { combineDocuments } from "./documents.ts";
 import { grammar } from "./grammar.ts";
 import { identifierPart } from "./lexer/characters.ts";
@@ -41,7 +42,12 @@ type MutableSymbol = Omit<SchemaSymbol, "children"> & { children: SchemaSymbol[]
 const kinds: Record<
   Exclude<
     Statement,
-    AlterTableStatement | DataStatement | DropStatement | SessionStatement
+    | AlterTableStatement
+    | DatabaseStatement
+    | DataStatement
+    | DropStatement
+    | Explain<Statement>
+    | SessionStatement
   >["_tag"],
   SchemaSymbolKind
 > = {
@@ -51,6 +57,9 @@ const kinds: Record<
   CreateTrigger: "trigger",
   CreateView: "view",
 };
+
+/** What ANALYZE and REINDEX read as other than a table or index. */
+const nonTables = { Analyze: schemaNames, Reindex: reindexNames } as const;
 
 function* descendants(node: SourceNode, kind: string): Generator<SourceNode> {
   for (const child of node.children) {
@@ -417,8 +426,40 @@ const walk = (source: string, parsed = parse(source), probe?: number) => {
     foreignKeys(definition, index, table);
   };
 
+  /**
+   * The name of ANALYZE or REINDEX, which may be that of a table. As for DROP INDEX, an index name
+   * is not a reference.
+   */
+  const maintained = (statement: Analyze | Reindex, index: number, node: SourceNode) => {
+    const { target } = statement;
+    if (target === undefined || failed.has(index)) {
+      return;
+    }
+    const found = tables.find(target.name, target.schema);
+    const namespace = found?.namespace ?? target.schema ?? "main";
+    const name = uppercaseAscii(target.name);
+    // Without a declaration here, a schema, a collation, an index or a view is no table.
+    if (
+      found === undefined &&
+      (creates(target.name) ||
+        relations.some((item) => uppercaseAscii(item.name) === name) ||
+        (target.schema === undefined && nonTables[statement._tag].has(foldIdentifier(target.name))))
+    ) {
+      return;
+    }
+    const header = node.children.find((child) => child.kind === "TableReference")!;
+    occurrence(
+      header.children.at(-1)!,
+      found ? tables.tableKey(found, target.name) : () => keyOf(namespace, target.name),
+    );
+  };
+
   for (const [index, statement] of statements.entries()) {
     const node = parsed.success.sourceMap[index]!;
+    if (statement._tag === "Analyze" || statement._tag === "Reindex") {
+      maintained(statement, index, node);
+      continue;
+    }
     if (
       statement._tag === "AlterTableAddColumn" ||
       statement._tag === "AlterTableRename" ||
@@ -437,11 +478,15 @@ const walk = (source: string, parsed = parse(source), probe?: number) => {
       changes = true;
       continue;
     }
-    // Data, session and transaction statements declare no symbol.
+    // Data, session, transaction, environment and EXPLAIN statements declare no symbol.
     if (
+      statement._tag === "Attach" ||
       statement._tag === "Begin" ||
       statement._tag === "Commit" ||
       statement._tag === "Delete" ||
+      statement._tag === "Detach" ||
+      statement._tag === "Explain" ||
+      statement._tag === "Vacuum" ||
       statement._tag === "Insert" ||
       statement._tag === "Pragma" ||
       statement._tag === "Release" ||

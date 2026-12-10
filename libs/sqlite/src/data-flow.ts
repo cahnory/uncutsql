@@ -2348,12 +2348,17 @@ const writes = (statement: Statement, at: StatementStructure): boolean => {
   switch (statement._tag) {
     case "Begin":
     case "Commit":
+    case "Explain":
     case "Pragma":
     case "Release":
     case "Rollback":
     case "Savepoint":
     case "Select": {
       return false;
+    }
+    // VACUUM INTO only reads the database.
+    case "Vacuum": {
+      return statement.into === undefined;
     }
     // Creating what exists and dropping what does not have no effect.
     case "CreateTable": {

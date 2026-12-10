@@ -430,6 +430,26 @@ compares names case-insensitively and ignores the schema.
   is unchanged.
 - Tests: `tests/pragma.test.ts`.
 
+### Operational and environment statements (ADR 0053 Decisions 2, 3, 5)
+
+| Statement | Replay                                                                                   |
+| --------- | ---------------------------------------------------------------------------------------- |
+| `ANALYZE` | `main` or `temp` alone is a schema; any other name is a table, view or index             |
+| `REINDEX` | `BINARY`, `NOCASE`, `RTRIM` and `EXPRESSIONS` alone; any other name as for `ANALYZE`     |
+| `VACUUM`  | The schema is `main` or `temp`; the names in the `INTO` expression resolve with no table |
+| `EXPLAIN` | Applies its statement, keeps the diagnostics and restores the structure (`snapshot`)     |
+| `ATTACH`  | `NotModelledYet`                                                                         |
+| `DETACH`  | `NotModelledYet`                                                                         |
+
+- A missing name is `UndeclaredTable` (`UndeclaredColumn` inside `INTO`). SQLite's autoindex names
+  and `sqlite_stat1` are not modelled, so they count as missing.
+- The explained statement never reaches `transactionReplay`, `transactionRules` or
+  `onDataStatement`, and has no data-flow step. `EXPLAIN EXPLAIN` is a parse error, as in SQLite.
+- The language service gives a table name of `ANALYZE` and `REINDEX` as an occurrence of the table,
+  and nothing inside `EXPLAIN`.
+- Parsing does not make a statement runnable in a migration: that is the driver's decision.
+- Tests: `tests/database-statements.test.ts`.
+
 ### Table options hook
 
 `sqliteGrammar({ tableOptions })` replaces the options read after a CREATE TABLE
@@ -454,7 +474,7 @@ method); compare the element types instead ([record](../../docs/dialects-poc.md#
 | Schema DDL              | ALTER TABLE RENAME COLUMN and DROP COLUMN                              |
 | Data changes            | INSERT/REPLACE, UPSERT, UPDATE, DELETE and RETURNING                   |
 | Transactions            | The undocumented name after TRANSACTION (`BEGIN TRANSACTION t`)        |
-| Database administration | ATTACH/DETACH, VACUUM, ANALYZE, REINDEX and EXPLAIN                    |
+| Database administration | `ATTACH … KEY`, an expression as the name of `ATTACH` or `DETACH`      |
 
 The migration renderer can emit some of these statements without exposing parsers
 for them. For example, generating INSERT … SELECT does **not** mean that
@@ -726,6 +746,11 @@ transaction envelope and with `envelope: "none"` inside a caller transaction.
 Changes to the published entry points (`index.ts`, `tokens.ts`, `language-service.ts`) made
 while the grammar is assembled from factories
 ([ADR 0002](../../docs/adr/0002-multi-dialect-grammar-composition.md), Decision 11).
+
+### Maintenance, `ATTACH`, `DETACH` and `EXPLAIN` (SQG-05)
+
+- `Statement` has `DatabaseStatement` (`Analyze`, `Reindex`, `Vacuum`, `Attach`, `Detach`) and
+  `Explain`; `SqliteStatementMembers` and `SqliteSchemaStatements` have members for them.
 
 ### Generic `PRAGMA` (SQG-04)
 

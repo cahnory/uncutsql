@@ -39,16 +39,18 @@ import type {
 import type { CreateTrigger } from "./codecs/create-trigger/create-trigger-rule.ts";
 import type { CreateView } from "./codecs/create-view/create-view-rule.ts";
 import type { DataStatement } from "./codecs/data-statements.ts";
+import type { Vacuum } from "./codecs/database-statements.ts";
 import type { DropStatement } from "./codecs/drop-statement.ts";
 import type { Expression } from "./codecs/expression/types.ts";
 import type { Pragma, PragmaValue } from "./codecs/session-statements.ts";
 import type { TableDefinition } from "./codecs/table-definition/table-definition-rule.ts";
 import type { TableOption } from "./codecs/table-options.ts";
+import type { TableReference } from "./codecs/table-reference.ts";
 import { flowLowering, rolledBack } from "./data-flow.ts";
 import type { StatementStructure } from "./data-flow.ts";
 import { resolveDataStatement, rowidNames, unresolvedIndexColumns } from "./data-resolution.ts";
-import { traceColumn } from "./data-resolution.ts";
-import type { Access, SchemaBody } from "./data-resolution.ts";
+import { resolveExpression, traceColumn } from "./data-resolution.ts";
+import type { Access, Resolution, SchemaBody } from "./data-resolution.ts";
 import type { Catalog, Relation } from "./data-resolution.ts";
 import { statementLocation } from "./documents.ts";
 import { grammar as defaultGrammar } from "./grammar.ts";
@@ -324,6 +326,17 @@ interface TableEntry extends Entry<DatabaseTable, CreateTable> {
 
 const hasRowid = (statement: CreateTable): boolean =>
   !(statement.options as readonly string[] | undefined)?.includes("WITHOUT ROWID");
+
+/** The schemas that exist without ATTACH. */
+export const schemaNames: ReadonlySet<string> = new Set(["main", "temp"]);
+
+/** What REINDEX reads as other than a table or index: SQLite's collations, and EXPRESSIONS. */
+export const reindexNames: ReadonlySet<string> = new Set([
+  "binary",
+  "nocase",
+  "rtrim",
+  "expressions",
+]);
 
 /**
  * The structure as statements build it, one at a time in source order (ADR 0036 Decision 3). A
@@ -1450,13 +1463,15 @@ const structureBuilder = (
   /** A data statement changes nothing: its names must resolve in the structure. */
   let lastUse: DataStatementFacts | undefined;
 
-  const resolve = (statement: DataStatement): readonly DiffDiagnostic[] => {
-    const { access, failures, relations: read } = resolveDataStatement(statement, catalog);
-    lastUse = dataStatementFacts(statement, access, failures.length > 0);
+  /**
+   * The diagnostics of the names that do not resolve. A column without a relation of its own is
+   * reported on `target`.
+   */
+  const unresolvedNames = (
+    { failures, relations: read }: Pick<Resolution, "failures" | "relations">,
+    target: { readonly name: string; readonly schema?: string },
+  ): readonly DiffDiagnostic[] => {
     const affected = read.some((item) => isFailed({ kind: "relation", ...item }));
-    // A column is reported on the written table; for SELECT, on the first relation read.
-    const target: { readonly name: string; readonly schema?: string } =
-      statement._tag === "Select" ? (read[0] ?? { name: "" }) : statement;
     const reported: DiffDiagnostic[] = [];
     const missing: FailedName[] = [];
     for (const { code, column, message, owner, relation } of failures) {
@@ -1486,6 +1501,89 @@ const structureBuilder = (
     failed.push(...missing);
     return reported;
   };
+
+  const resolve = (statement: DataStatement): readonly DiffDiagnostic[] => {
+    const resolution = resolveDataStatement(statement, catalog);
+    lastUse = dataStatementFacts(statement, resolution.access, resolution.failures.length > 0);
+    // A column is reported on the written table; for SELECT, on the first relation read.
+    return unresolvedNames(
+      resolution,
+      statement._tag === "Select" ? (resolution.relations[0] ?? { name: "" }) : statement,
+    );
+  };
+
+  /**
+   * ANALYZE or REINDEX of a name: a table, view or index, as SQLite finds them. A name without a
+   * schema may also be one of `others`, which the statement reads first.
+   */
+  const maintain = (
+    verb: "ANALYZE" | "REINDEX",
+    reference: TableReference | undefined,
+    others: ReadonlySet<string>,
+  ): readonly DiffDiagnostic[] => {
+    if (reference === undefined) {
+      return [];
+    }
+    const name = foldIdentifier(reference.name);
+    const schema = reference.schema === undefined ? undefined : foldIdentifier(reference.schema);
+    if (
+      (schema === undefined && others.has(name)) ||
+      search(relationNames.keys(), name, schema).length ||
+      // SQLite's own tables; a table-valued pragma is not one of them.
+      (!name.startsWith("pragma_") && catalog.relation(name, schema))
+    ) {
+      return [];
+    }
+    const target = written(reference.schema, reference.name);
+    return refuse(
+      [{ kind: "relation", name, ...(schema === undefined ? {} : { schema }) }],
+      [
+        {
+          code: "UndeclaredTable",
+          message: `${verb} ${target}: table or index ${target} is not declared`,
+          side,
+          table: { catalog: reference.schema ?? "main", name: reference.name },
+        },
+      ],
+    );
+  };
+
+  const vacuum = ({ into, schema }: Vacuum): readonly DiffDiagnostic[] => [
+    ...(schema === undefined || schemaNames.has(foldIdentifier(schema))
+      ? []
+      : [
+          {
+            code: "UndeclaredTable",
+            message: `VACUUM ${schema}: schema ${schema} is not declared`,
+            side,
+            table: { catalog: schema, name: schema },
+          },
+        ]),
+    ...(into === undefined
+      ? []
+      : unresolvedNames(resolveExpression(into, catalog, "VACUUM"), { name: "VACUUM" })),
+  ];
+
+  /** The refusal of ATTACH and DETACH, which the replay cannot follow (ADR 0053 Decision 3). */
+  const attachment = (verb: string, name: string): readonly DiffDiagnostic[] => [
+    {
+      code: NotModelledYet,
+      message: `${verb} ${name}: attached databases are not supported yet`,
+      side,
+      table: { catalog: name, name },
+    },
+  ];
+
+  /** EXPLAIN checks its statement as written, then restores what that statement changed. */
+  const explain = (statement: Statement, at: number) =>
+    Effect.suspend(() => {
+      const restore = snapshot();
+      return Effect.map(apply(statement, at), (diagnostics) => {
+        restore();
+        lastUse = undefined;
+        return diagnostics;
+      });
+    });
 
   /** The diagnostics of a statement that cannot apply; `[]` when it applied or has no effect. */
   const apply = (
@@ -1553,6 +1651,25 @@ const structureBuilder = (
       }
       case "Pragma": {
         return Effect.succeed(pragmaOutcome(statement, side));
+      }
+      // Operational statements declare nothing: their names must resolve (Decision 5).
+      case "Analyze": {
+        return Effect.sync(() => maintain("ANALYZE", statement.target, schemaNames));
+      }
+      case "Reindex": {
+        return Effect.sync(() => maintain("REINDEX", statement.target, reindexNames));
+      }
+      case "Vacuum": {
+        return Effect.sync(() => vacuum(statement));
+      }
+      case "Explain": {
+        return explain(statement.statement, at);
+      }
+      case "Attach": {
+        return Effect.succeed(attachment("ATTACH DATABASE … AS", statement.name));
+      }
+      case "Detach": {
+        return Effect.succeed(attachment("DETACH DATABASE", statement.name));
       }
     }
   };

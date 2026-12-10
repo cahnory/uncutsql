@@ -215,7 +215,6 @@ export const shared: RuleCorpus = {
     ],
     rejected: [`${createTableSource}\n${createTableSource}`],
   },
-  // The ALTER, data, session, transaction and DROP statements read from their first word.
   "statements.ALTER.codec": {
     accepted: [
       `ALTER TABLE "main"."t" RENAME TO "u"`,
@@ -231,6 +230,15 @@ export const shared: RuleCorpus = {
       `ALTER TABLE "t" ADD`,
     ],
   },
+  // The ALTER, data, session, transaction and DROP statements read from their first word.
+  "statements.ANALYZE.codec": {
+    accepted: ["ANALYZE", `ANALYZE "main"."t"`, "analyze t"],
+    rejected: ["ANALYZE;", "ANALYZE a.b.c", "REINDEX"],
+  },
+  "statements.ATTACH.codec": {
+    accepted: [`ATTACH ':memory:' AS "x"`, "attach database ':mem' || 'ory:' as x"],
+    rejected: [`ATTACH ':memory:'`, `ATTACH ':memory:' AS "x";`, `DETACH "x"`],
+  },
   "statements.BEGIN.codec": {
     accepted: ["BEGIN", "BEGIN IMMEDIATE", "BEGIN DEFERRED TRANSACTION", "BEGIN EXCLUSIVE"],
     rejected: ["BEGIN;", "BEGIN CONCURRENT", "COMMIT"],
@@ -242,6 +250,10 @@ export const shared: RuleCorpus = {
   "statements.DELETE.codec": {
     accepted: [`DELETE FROM "main"."t" WHERE "a" > 0`, "delete from t"],
     rejected: [`DELETE FROM "t";`, "DELETE FROM", "DELETE FROM t RETURNING a"],
+  },
+  "statements.DETACH.codec": {
+    accepted: [`DETACH "x"`, "detach database x"],
+    rejected: ["DETACH", "DETACH x;", `ATTACH ':memory:' AS "x"`],
   },
   "statements.DROP.codec": {
     accepted: [
@@ -256,6 +268,15 @@ export const shared: RuleCorpus = {
   "statements.END.codec": {
     accepted: ["END", "end transaction"],
     rejected: ["END;", "ROLLBACK"],
+  },
+  "statements.EXPLAIN.codec": {
+    accepted: ["EXPLAIN SELECT 1", `explain query plan DELETE FROM "t"`, "EXPLAIN VACUUM"],
+    rejected: [
+      "EXPLAIN",
+      "EXPLAIN SELECT 1;",
+      "EXPLAIN EXPLAIN SELECT 1",
+      "EXPLAIN QUERY SELECT 1",
+    ],
   },
   "statements.INDEX.codec": {
     accepted: [`CREATE UNIQUE INDEX "i" ON "t" ("a" DESC) WHERE "a" > 0`],
@@ -285,6 +306,10 @@ export const shared: RuleCorpus = {
       "PRAGMA cache_size=-2000",
     ],
     rejected: ["PRAGMA", "PRAGMA a=", "PRAGMA a()", "PRAGMA a=1;"],
+  },
+  "statements.REINDEX.codec": {
+    accepted: ["REINDEX", `REINDEX "main"."t"`, "reindex nocase"],
+    rejected: ["REINDEX;", "REINDEX a.b.c", "ANALYZE"],
   },
   "statements.RELEASE.codec": {
     accepted: [`RELEASE "sp"`, "release savepoint sp"],
@@ -322,6 +347,10 @@ export const shared: RuleCorpus = {
       "UPDATE t SET (a) = 1",
       "UPDATE OR ROLLBACK t SET a = 1",
     ],
+  },
+  "statements.VACUUM.codec": {
+    accepted: ["VACUUM", `VACUUM "main"`, "vacuum main into ''"],
+    rejected: ["VACUUM;", "VACUUM main.t", "VACUUM INTO"],
   },
   "statements.VIEW.codec": {
     accepted: [`CREATE VIEW "v" AS SELECT "a" FROM "t"`],

@@ -796,6 +796,15 @@ const resolver = (
     walk(value.where, scopeOf(table.rowid), env);
   };
 
+  /** An expression that no relation is in scope of. */
+  const expression = (value: Expression, verb: string) => {
+    walk(
+      value,
+      { aliases: new Set(), parent: undefined, sources: [] },
+      { ctes: new Map(), home: undefined, verb, views: new Set() },
+    );
+  };
+
   /**
    * The body of a view or trigger. SQLite does not resolve the columns that a trigger's INSERT
    * lists or its UPDATE assigns.
@@ -877,7 +886,7 @@ const resolver = (
     relations,
   });
 
-  return { access, body, failures, index, readsOf, relations, statement, trace };
+  return { access, body, expression, failures, index, readsOf, relations, statement, trace };
 };
 
 interface IndexExpressions {
@@ -928,4 +937,15 @@ export const resolveDataStatement = (
   const { access, failures, readsOf, relations } = resolving;
   resolving.statement(statement);
   return { access: access(), failures, readsOf, relations };
+};
+
+/** Resolves every name of an expression that stands alone, as the file of VACUUM INTO does. */
+export const resolveExpression = (
+  value: Expression,
+  catalog: Catalog,
+  verb: string,
+): Pick<Resolution, "failures" | "relations"> => {
+  const { expression, failures, relations } = resolver(catalog);
+  expression(value, verb);
+  return { failures, relations };
 };

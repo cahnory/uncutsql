@@ -28,6 +28,16 @@ import { createViewBodyRule } from "./codecs/create-view/create-view-rule.ts";
 import type { CreateView } from "./codecs/create-view/create-view-rule.ts";
 import { dataStatementRules } from "./codecs/data-statements.ts";
 import type { DataStatement, Delete, Insert, Select, Update } from "./codecs/data-statements.ts";
+import { databaseStatementRules, explainStatementRule } from "./codecs/database-statements.ts";
+import type {
+  Analyze,
+  Attach,
+  DatabaseStatement,
+  Detach,
+  Explain,
+  Reindex,
+  Vacuum,
+} from "./codecs/database-statements.ts";
 import { dropStatementRule } from "./codecs/drop-statement.ts";
 import type { DropStatement } from "./codecs/drop-statement.ts";
 import type { Expression, ExpressionNode } from "./codecs/expression/types.ts";
@@ -74,14 +84,17 @@ export type Statement<
   | CreateView<Self>
   | CreateTrigger<Self>
   | DataStatement<Self>
+  | DatabaseStatement<Self>
   | DropStatement
-  | SessionStatement;
+  | SessionStatement
+  | Explain<Statement<CreateTableBody, Self, Column>>;
 
 /**
  * The SQLite statements other than CREATE TABLE with explicit columns: CREATE
  * TABLE AS, INDEX, VIEW and TRIGGER, over the expression type `Self`, ALTER
  * TABLE over the column definition `Column`, the DROP statements, the data
- * statements and the statements that name a savepoint.
+ * statements, the statements that name a savepoint, maintenance, ATTACH and
+ * DETACH.
  */
 export interface SqliteSchemaStatements<
   Self extends ExpressionNode = Expression,
@@ -90,19 +103,24 @@ export interface SqliteSchemaStatements<
   R = never,
 > {
   readonly alterTable: Codec<AlterTableStatement<Column>, E, R>;
+  readonly analyze: Codec<Analyze>;
+  readonly attach: Codec<Attach<Self>>;
   readonly createIndexBody: Codec<CreateIndex<Self>>;
   readonly createTableAs: Codec<CreateTableAsDefinition<Self>>;
   readonly createTriggerBody: Codec<CreateTrigger<Self>>;
   readonly createViewBody: Codec<CreateView<Self>>;
   readonly delete: Codec<Delete<Self>>;
+  readonly detach: Codec<Detach>;
   readonly dropStatement: Codec<DropStatement>;
   readonly insert: Codec<Insert<Self>>;
   readonly pragma: Codec<Pragma>;
+  readonly reindex: Codec<Reindex>;
   readonly release: Codec<Release>;
   readonly rollback: Codec<Rollback>;
   readonly savepoint: Codec<Savepoint>;
   readonly select: Codec<Select<Self>>;
   readonly update: Codec<Update<Self>>;
+  readonly vacuum: Codec<Vacuum<Self>>;
 }
 
 /**
@@ -150,6 +168,7 @@ export const sqliteSchemaStatements = <
   ...dataStatementRules({ expression, from, lexical, query: queries.result }),
   pragma: pragmaStatementRule(lexical),
   ...savepointStatementRules(lexical),
+  ...databaseStatementRules(expression, lexical),
 });
 
 /** A schema statement: tagged. */
@@ -212,14 +231,19 @@ export type SqliteStatementMembers<
   Column = ColumnDefinition,
 > = {
   readonly ALTER: StatementMember<AlterTableStatement<Column>, E, R>;
+  readonly ANALYZE: StatementMember<Analyze>;
+  readonly ATTACH: StatementMember<Attach<Self>>;
   readonly BEGIN: StatementMember<Begin>;
   readonly COMMIT: StatementMember<Commit>;
   readonly DELETE: StatementMember<Delete<Self>>;
+  readonly DETACH: StatementMember<Detach>;
   readonly DROP: StatementMember<DropStatement>;
   readonly END: StatementMember<Commit>;
+  readonly EXPLAIN: StatementMember<Explain<Statement<CreateTableBody, Self, Column>>, E, R>;
   readonly INDEX: StatementMember<CreateIndex<Self>>;
   readonly INSERT: StatementMember<Insert<Self>>;
   readonly PRAGMA: StatementMember<Pragma>;
+  readonly REINDEX: StatementMember<Reindex>;
   readonly RELEASE: StatementMember<Release>;
   readonly ROLLBACK: StatementMember<Rollback>;
   readonly SAVEPOINT: StatementMember<Savepoint>;
@@ -227,6 +251,7 @@ export type SqliteStatementMembers<
   readonly TABLE: StatementMember<CreateTableBody, E, R>;
   readonly TRIGGER: StatementMember<CreateTrigger<Self>>;
   readonly UPDATE: StatementMember<Update<Self>>;
+  readonly VACUUM: StatementMember<Vacuum<Self>>;
   readonly VIEW: StatementMember<CreateView<Self>>;
 };
 
@@ -250,7 +275,24 @@ const temporary = ["TEMP", "TEMPORARY"];
  * calls it directly: it types `schema` through `Statement` (ADR 0002, fallback
  * F2), so inferring the typed record there would only cost instantiations.
  */
-export const sqliteStatements = ({
+export const sqliteStatements = (rules: SqliteStatementRules<AnyStatement>): StatementMembers => {
+  const explained = explainedStatements(rules);
+  return {
+    ...explained,
+    EXPLAIN: {
+      // SQLite reads one EXPLAIN: its statements are all the others.
+      codec: explainStatementRule(
+        statementBodyRule<StatementMembers>(explained) as Codec<AnyStatement>,
+      ),
+      modifiers: [],
+      tags: { Explain: true },
+      withoutCreate: true,
+    },
+  };
+};
+
+/** The statement kinds that EXPLAIN can prefix: all but EXPLAIN. */
+const explainedStatements = ({
   createTable,
   statements,
 }: SqliteStatementRules<AnyStatement>): StatementMembers => ({
@@ -333,6 +375,26 @@ export const sqliteStatements = ({
   UPDATE: { codec: statements.update, modifiers: [], tags: { Update: true }, withoutCreate: true },
 
   SELECT: { codec: statements.select, modifiers: [], tags: { Select: true }, withoutCreate: true },
+
+  ANALYZE: {
+    codec: statements.analyze,
+    modifiers: [],
+    tags: { Analyze: true },
+    withoutCreate: true,
+  },
+
+  REINDEX: {
+    codec: statements.reindex,
+    modifiers: [],
+    tags: { Reindex: true },
+    withoutCreate: true,
+  },
+
+  VACUUM: { codec: statements.vacuum, modifiers: [], tags: { Vacuum: true }, withoutCreate: true },
+
+  ATTACH: { codec: statements.attach, modifiers: [], tags: { Attach: true }, withoutCreate: true },
+
+  DETACH: { codec: statements.detach, modifiers: [], tags: { Detach: true }, withoutCreate: true },
 });
 
 /**
