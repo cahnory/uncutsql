@@ -8,7 +8,7 @@ Each form of the SQLite grammar has example statements (probes) that the engine 
 
 Coverage: **100.0%**. Of 431 forms, 431 are covered, 0 partial and 0 missing; 855 of 855 probes parse.
 
-Rejection probes: the dialect refuses 0 of 0.
+Rejection probes: the dialect refuses 85 of 85.
 
 | Section | Coverage | Forms | Covered | Partial | Missing | Probes parsed |
 | ------- | -------- | ----- | ------- | ------- | ------- | ------------- |

@@ -15,7 +15,8 @@ const scan = (source: string, start: number): number => {
     while (/[0-9]/.test(source[end] ?? "")) {
       end++;
     }
-    return end;
+    // Numbered parameters start at 1.
+    return end > start + 1 && Number(source.slice(start + 1, end)) === 0 ? -1 : end;
   }
   if (sigil !== ":" && sigil !== "@" && sigil !== "$") {
     return start;

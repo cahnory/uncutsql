@@ -14,7 +14,7 @@ import { keywordSequence } from "../../operators/keyword-sequence.ts";
 import { keyword } from "../../operators/keyword.ts";
 import { parenthesized } from "../../operators/parenthesized.ts";
 import { punctuation } from "../../operators/punctuation.ts";
-import { insertVerb, upsertRule } from "../data-statements.ts";
+import { insertVerb, upsertClauses } from "../data-statements.ts";
 import type { Upsert } from "../data-statements.ts";
 import type { Expression, ExpressionNode } from "../expression/types.ts";
 import type { SqliteLexical } from "../lexical.ts";
@@ -108,7 +108,7 @@ export const triggerActionRule = <Self extends ExpressionNode>({
               table: prefixed(keyword("INTO"), nameIdentifier, " "),
               columns: optional(parenthesized(list(nameIdentifier))),
               source: select,
-              upsert: repeat(upsertRule(expression, lexical), { join: " " }),
+              upsert: upsertClauses(expression, lexical),
             },
             " ",
           ),

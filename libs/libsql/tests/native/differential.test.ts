@@ -70,6 +70,7 @@ const ruleWrappers: Readonly<Record<string, Wrap>> = {
   "lexical.indexHint": select((input) => `SELECT 1 FROM t ${input}`),
   "lexical.names.bareName": (input) => `PRAGMA ${input}`,
   "lexical.names.collationName": select((input) => `SELECT 'a' COLLATE ${input}`),
+  "lexical.names.databaseName": (input) => `ATTACH ':memory:' AS ${input}`,
   "lexical.names.functionName": select((input) => `SELECT ${input}(1)`),
   "lexical.names.identifier": select((input) => `SELECT 1 AS ${input}`),
   "lexical.names.nameIdentifier": (input) => `CREATE TABLE ${input} ("a")`,

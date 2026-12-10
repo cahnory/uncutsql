@@ -12,6 +12,11 @@ export const virtualTables: Section = {
       form: "CREATE VIRTUAL TABLE … USING module(arguments)",
       probes: ["CREATE VIRTUAL TABLE docs USING fts5(body);"],
       reference: vtab,
+      rejects: [
+        "CREATE TEMP VIRTUAL TABLE q USING fts5(body);",
+        "CREATE VIRTUAL TABLE q USING main.fts5(body);",
+        "CREATE VIRTUAL TABLE q USING fts5(body) STRICT;",
+      ],
     },
     {
       form: "CREATE VIRTUAL TABLE … USING module without arguments",

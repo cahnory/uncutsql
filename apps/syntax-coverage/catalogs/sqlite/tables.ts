@@ -399,6 +399,10 @@ export const tableOptions: Section = {
         "CREATE TABLE so2(a INTEGER PRIMARY KEY, b TEXT) WITHOUT ROWID, STRICT;",
       ],
       reference: "https://sqlite.org/syntax/table-options.html",
+      rejects: [
+        "CREATE TABLE q(a PRIMARY KEY) WITHOUT ROWID STRICT;",
+        "CREATE TABLE q(a INTEGER) STRICT,;",
+      ],
     },
   ],
   title: "Table options",

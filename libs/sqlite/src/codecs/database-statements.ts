@@ -100,7 +100,7 @@ const targetedRule = <A extends Analyze | Reindex>(
 /** Builds the statements, over the expression and the names of `lexical`. */
 export const databaseStatementRules = <Self extends ExpressionNode>(
   expression: Codec<Self>,
-  { names: { nameIdentifier }, tableReference }: SqliteLexical,
+  { names: { databaseName, nameIdentifier }, tableReference }: SqliteLexical,
 ): {
   readonly analyze: Codec<Analyze>;
   readonly attach: Codec<Attach<Self>>;
@@ -120,7 +120,7 @@ export const databaseStatementRules = <Self extends ExpressionNode>(
         Effect.gen(function* () {
           const database = yield* afterDatabase(attachKeyword, cursor);
           const file = yield* expression.decode(database.next);
-          const name = yield* nameIdentifier.decode((yield* asKeyword.decode(file.next)).next);
+          const name = yield* databaseName.decode((yield* asKeyword.decode(file.next)).next);
           return read<Attach<Self>>(
             {
               _tag: "Attach",
@@ -135,7 +135,7 @@ export const databaseStatementRules = <Self extends ExpressionNode>(
       (value) =>
         Effect.gen(function* () {
           const file = yield* expression.encode(value.expression);
-          const name = yield* nameIdentifier.encode(value.name);
+          const name = yield* databaseName.encode(value.name);
           return words("ATTACH", value.database && "DATABASE", file, "AS", name);
         }),
     ),
@@ -144,7 +144,7 @@ export const databaseStatementRules = <Self extends ExpressionNode>(
       (cursor) =>
         Effect.gen(function* () {
           const database = yield* afterDatabase(detachKeyword, cursor);
-          const name = yield* nameIdentifier.decode(database.next);
+          const name = yield* databaseName.decode(database.next);
           return read<Detach>(
             { _tag: "Detach", ...(database.found ? { database: true } : {}), name: name.value },
             name.next,
@@ -152,7 +152,7 @@ export const databaseStatementRules = <Self extends ExpressionNode>(
           );
         }),
       (value) =>
-        Effect.map(nameIdentifier.encode(value.name), (name) =>
+        Effect.map(databaseName.encode(value.name), (name) =>
           words("DETACH", value.database && "DATABASE", name),
         ),
     ),

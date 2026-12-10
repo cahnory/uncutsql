@@ -537,6 +537,20 @@ and `tests/types.typecheck.ts`. Type checks that compare option arrays of a new
 option type cost about 1,800 instantiations (TypeScript instantiates every array
 method); compare the element types instead ([record](../../docs/dialects-poc.md#dia-13-2-table-options-hook)).
 
+## Parser refusals (ADR 0053 Decision 1.4)
+
+The rejection probes of `apps/syntax-coverage/catalogs/sqlite` hold the grammar to what SQLite's
+parser refuses; `tests/rejections.test.ts` compares these rules with `node:sqlite`. A rule that
+depends on several parts of a node uses `restricted` (`src/operators/restricted.ts`), which refuses
+on decoding and encoding.
+
+- Only the last `ON CONFLICT` clause may omit its target, and `DEFAULT VALUES` takes none.
+- A window frame cannot go from `CURRENT ROW` to `PRECEDING`, or from `FOLLOWING` to `PRECEDING` or
+  `CURRENT ROW`. Without `BETWEEN`, it ends at `CURRENT ROW`.
+- `?0` is not a parameter. The upper bound is a build option of SQLite and is not checked.
+- `ATTACH` and `DETACH` names are expressions to SQLite, so bare `CAST` and `RAISE` are refused
+  (`names.databaseName`).
+
 ## Other statement families still to implement
 
 | Family                  | Remaining input syntax                                                 |
@@ -1513,6 +1527,7 @@ See the [workspace roadmap](../../docs/roadmaps/workspace.md) for the core and e
 
 - [ ] Match SQLite's declared-type trimming when bare GENERATED ALWAYS ends a type without AS or when comments immediately precede GENERATED or occur between GENERATED and ALWAYS.
 - [ ] Match SQLite's acceptance of standalone NULL and DEFERRABLE column constraints.
+- [ ] Read the `ON INSERT` action of a foreign key clause, which SQLite takes and ignores.
 
 ```sh
 pnpm --filter @uncutsql/sqlite check

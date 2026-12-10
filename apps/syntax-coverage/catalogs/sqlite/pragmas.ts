@@ -32,6 +32,11 @@ export const pragmaStatement: Section = {
         "PRAGMA user_version(-4);",
       ],
       reference: "https://sqlite.org/syntax/pragma-value.html",
+      rejects: [
+        "PRAGMA user_version = 1 + 1;",
+        "PRAGMA user_version = 1, 2;",
+        "PRAGMA user_version();",
+      ],
     },
     {
       form: "Pragma value: name or keyword",

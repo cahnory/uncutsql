@@ -109,6 +109,8 @@ export interface SqliteNames {
   /** A name printed bare when possible, as pragma and schema names of PRAGMA are. */
   readonly bareName: Codec<string>;
   readonly collationName: Codec<string>;
+  /** The name of `ATTACH` and `DETACH`, which SQLite reads as an expression. */
+  readonly databaseName: Codec<string>;
   readonly functionName: Codec<string>;
   readonly identifier: Codec<string>;
   readonly nameIdentifier: Codec<string>;
@@ -149,6 +151,7 @@ export const sqliteNames = (lexicon: SqliteLexicon): SqliteNames => {
   return frozen({
     bareName: writtenBare(reservedWords, contextualNames),
     collationName: typeWordName,
+    databaseName: nameAllowing(reservedWords, without(contextualNames, ["CAST", "RAISE"])),
     functionName: identifierAllowing(reservedWords, expressionNames),
     identifier: identifierAllowing(reservedWords),
     nameIdentifier: nameAllowing(reservedWords, contextualNames),

@@ -140,6 +140,10 @@ export const shared: RuleCorpus = {
     accepted: ["nocase", `"nocase"`, "'x'"],
     rejected: ["select", "LEFT", "1"],
   },
+  "lexical.names.databaseName": {
+    accepted: ["a", `"cast"`, "'a'", "current_date"],
+    rejected: ["select", "CAST", "RAISE", "1"],
+  },
   "lexical.names.functionName": {
     accepted: ["abs", `"abs"`, "replace"],
     rejected: ["select", "CAST", "'x'"],
@@ -460,6 +464,7 @@ const bareArray: Readonly<Record<string, readonly string[]>> = {
   "lexical.indexHint": ["INDEXED BY array"],
   "lexical.names.bareName": ["array"],
   "lexical.names.collationName": ["array"],
+  "lexical.names.databaseName": ["array"],
   "lexical.names.nameIdentifier": ["array"],
   "lexical.names.pragmaValueName": ["array"],
   "lexical.names.qualifierName": ["array"],

@@ -23,6 +23,7 @@ import { keywordSequence } from "../operators/keyword-sequence.ts";
 import { keyword } from "../operators/keyword.ts";
 import { parenthesized } from "../operators/parenthesized.ts";
 import { punctuation } from "../operators/punctuation.ts";
+import { restricted } from "../operators/restricted.ts";
 import type { Expression, ExpressionNode } from "./expression/types.ts";
 import type { IndexedColumn } from "./indexed-column.ts";
 import type { SqliteLexical } from "./lexical.ts";
@@ -258,7 +259,7 @@ const assignmentRule = <Self extends ExpressionNode>(
 };
 
 /** Builds one `ON CONFLICT` clause. */
-export const upsertRule = <Self extends ExpressionNode>(
+const upsertRule = <Self extends ExpressionNode>(
   expression: Codec<Self>,
   { indexedColumn, names: { nameIdentifier } }: Pick<SqliteLexical, "indexedColumn" | "names">,
 ): Codec<Upsert<Self>> => {
@@ -323,6 +324,17 @@ export const upsertRule = <Self extends ExpressionNode>(
     },
   );
 };
+
+/** The `ON CONFLICT` clauses of an insert. Only the last one may omit its target. */
+export const upsertClauses = <Self extends ExpressionNode>(
+  expression: Codec<Self>,
+  lexical: Pick<SqliteLexical, "indexedColumn" | "names">,
+): Codec<readonly Upsert<Self>[]> =>
+  restricted<readonly Upsert<Self>[]>(
+    repeat(upsertRule(expression, lexical), { join: " " }),
+    "a conflict target on every ON CONFLICT clause but the last",
+    (clauses) => clauses.slice(0, -1).every(({ target }) => target !== undefined),
+  );
 
 /** `RETURNING` result columns. SQLite refuses `table.*` there. */
 const returningRule = <Self extends ExpressionNode>(
@@ -392,16 +404,20 @@ export const dataStatementRules = <Self extends ExpressionNode>({
         with: optional(clause),
         verb: insertVerb,
         rest: commit(
-          struct(
-            {
-              reference: prefixed(keyword("INTO"), tableReference, " "),
-              alias: optional(prefixed(keyword("AS"), nameIdentifier, " ")),
-              columns: optional(parenthesized(list(nameIdentifier))),
-              query: body,
-              upsert: repeat(upsertRule(expression, lexical), { join: " " }),
-              returning: optional(returningRule(expression, lexical)),
-            },
-            " ",
+          restricted(
+            struct(
+              {
+                reference: prefixed(keyword("INTO"), tableReference, " "),
+                alias: optional(prefixed(keyword("AS"), nameIdentifier, " ")),
+                columns: optional(parenthesized(list(nameIdentifier))),
+                query: body,
+                upsert: upsertClauses(expression, lexical),
+                returning: optional(returningRule(expression, lexical)),
+              },
+              " ",
+            ),
+            "no ON CONFLICT clause after DEFAULT VALUES",
+            ({ query: source, upsert: clauses }) => source !== undefined || clauses.length === 0,
           ),
         ),
       },

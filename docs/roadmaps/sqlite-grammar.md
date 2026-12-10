@@ -166,8 +166,8 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 ### SQG-09 — Rejection probes, 100%, documentation and release
 
 - [x] Harness: catalog items accept rejection probes, statements the engine refuses that the dialect must refuse; the native checks prove the engine refuses them; the reports list any rejection probe the dialect accepts ([ADR 0053 Decision 1.4](../adr/0053-full-grammar-and-statement-outcomes.md#decision-1--what-full-coverage-means)).
-- [ ] SQLite rejection probes where a rule is easy to get too loose: reserved words as bare names, clause order, option combinations, the forms SQLite's parser refuses that its diagrams suggest.
-- [ ] The SQLite report shows 100%, and no rejection probe accepted.
+- [x] SQLite rejection probes where a rule is easy to get too loose: reserved words as bare names, clause order, option combinations, the forms SQLite's parser refuses that its diagrams suggest.
+- [x] The SQLite report shows 100%, and no rejection probe accepted.
 - [ ] `pnpm bench:dialects` is within the SQG-01 budget.
 - [ ] `libs/sqlite/README.md` "What you can write" covers every class and its effect; `libs/sqlite/DEVELOPMENT.md` checklists match; the root README is current. Changesets for each changed package.
 
@@ -177,7 +177,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 **Design:** ADR 0053.
 
-**Status:** harness done 2026-12-10 ([record](../../apps/syntax-coverage/DEVELOPMENT.md#method)); no catalog has rejection probes yet.
+**Status:** harness and SQLite rejection probes done 2026-12-10 ([parser refusals](../../libs/sqlite/DEVELOPMENT.md#parser-refusals-adr-0053-decision-14)). The 100% is of the catalog; SQLite also takes a few [forms outside it](../../libs/sqlite/DEVELOPMENT.md#other-statement-families-still-to-implement).
 
 ## Later, out of scope
 

@@ -37,6 +37,11 @@ export const queryStatements: Section = {
       form: "EXPLAIN",
       probes: ["EXPLAIN SELECT 1;", "EXPLAIN DELETE FROM t;"],
       reference: doc("lang_explain"),
+      rejects: [
+        "EXPLAIN EXPLAIN SELECT 1;",
+        "EXPLAIN QUERY PLAN EXPLAIN SELECT 1;",
+        "EXPLAIN QUERY SELECT 1;",
+      ],
       setup: tables,
     },
     {
@@ -100,6 +105,7 @@ export const insertStatements: Section = {
       form: "INSERT … DEFAULT VALUES",
       probes: ["INSERT INTO t DEFAULT VALUES;"],
       reference: insert,
+      rejects: ["INSERT INTO t DEFAULT VALUES ON CONFLICT DO NOTHING;"],
       setup: tables,
     },
     {
@@ -112,6 +118,10 @@ export const insertStatements: Section = {
         "INSERT OR REPLACE INTO t(a) VALUES (1);",
       ],
       reference: insert,
+      rejects: [
+        "INSERT OR REPLACE OR IGNORE INTO t(a) VALUES (1);",
+        "REPLACE OR IGNORE INTO t(a) VALUES (1);",
+      ],
       setup: tables,
     },
     {
@@ -184,6 +194,10 @@ CREATE UNIQUE INDEX k_m ON k(m COLLATE NOCASE) WHERE n > 0;`,
         "INSERT INTO k VALUES (1, 1, 'a') ON CONFLICT (id) DO NOTHING ON CONFLICT (m) DO UPDATE SET n = 0 ON CONFLICT DO NOTHING;",
       ],
       reference: upsert,
+      rejects: [
+        "INSERT INTO k VALUES (1, 1, 'a') ON CONFLICT DO NOTHING ON CONFLICT (id) DO NOTHING;",
+        "INSERT INTO k VALUES (1, 1, 'a') ON CONFLICT DO UPDATE SET n = 1 ON CONFLICT (id) DO NOTHING;",
+      ],
       setup: "CREATE TABLE k(id INTEGER PRIMARY KEY, n INTEGER, m TEXT UNIQUE);",
     },
     {
@@ -200,6 +214,7 @@ CREATE UNIQUE INDEX k_m ON k(m COLLATE NOCASE) WHERE n > 0;`,
         "INSERT INTO t(a) VALUES (1) RETURNING a + 1 AS next, b label;",
       ],
       reference: returning,
+      rejects: ["INSERT INTO t(a) VALUES (1) RETURNING a ON CONFLICT DO NOTHING;"],
       setup: tables,
     },
     {
@@ -241,6 +256,7 @@ export const updateDelete: Section = {
         "UPDATE OR IGNORE t SET a = 1;",
       ],
       reference: update,
+      rejects: ["UPDATE OR REPLACE OR IGNORE t SET a = 1;", "UPDATE OR t SET a = 1;"],
       setup: tables,
     },
     {
@@ -277,6 +293,10 @@ export const updateDelete: Section = {
       form: "UPDATE … RETURNING",
       probes: ["UPDATE t SET a = 1 RETURNING *;", "UPDATE t SET a = 1 RETURNING a AS x, b;"],
       reference: returning,
+      rejects: [
+        "UPDATE t SET a = 1 RETURNING * WHERE a = 1;",
+        "UPDATE t SET a = 1 WHERE a = 1 FROM u;",
+      ],
       setup: tables,
     },
     {
@@ -289,6 +309,8 @@ export const updateDelete: Section = {
       form: "DELETE FROM",
       probes: ["DELETE FROM t;", "DELETE FROM t WHERE a > 1;"],
       reference: remove,
+      // The default build has no SQLITE_ENABLE_UPDATE_DELETE_LIMIT.
+      rejects: ["DELETE FROM t LIMIT 1;", "DELETE OR IGNORE FROM t;"],
       setup: tables,
     },
     {
@@ -310,12 +332,17 @@ export const updateDelete: Section = {
         "DELETE FROM t NOT INDEXED WHERE a = 1;",
       ],
       reference: "https://sqlite.org/lang_indexedby.html",
+      rejects: [
+        "DELETE FROM t INDEXED BY t_a NOT INDEXED;",
+        "DELETE FROM t WHERE a = 1 INDEXED BY t_a;",
+      ],
       setup: tables,
     },
     {
       form: "DELETE … RETURNING",
       probes: ["DELETE FROM t RETURNING *;", "DELETE FROM t WHERE a = 1 RETURNING a, b AS label;"],
       reference: returning,
+      rejects: ["DELETE FROM t RETURNING * WHERE a = 1;"],
       setup: tables,
     },
     {
@@ -479,6 +506,7 @@ export const schemaStatements: Section = {
       form: "FOR EACH ROW",
       probes: ["CREATE TRIGGER tr_fer AFTER INSERT ON t FOR EACH ROW BEGIN DELETE FROM u; END;"],
       reference: doc("lang_createtrigger"),
+      rejects: ["CREATE TRIGGER r AFTER INSERT ON t FOR EACH STATEMENT BEGIN DELETE FROM u; END;"],
       setup: tables,
     },
     {
@@ -497,6 +525,12 @@ export const schemaStatements: Section = {
         "CREATE TRIGGER tr_bu2 AFTER INSERT ON t BEGIN UPDATE OR IGNORE u SET d = 1; END;",
       ],
       reference: doc("lang_createtrigger"),
+      rejects: [
+        "CREATE TRIGGER r AFTER INSERT ON t BEGIN WITH c AS (SELECT 1) UPDATE u SET d = 1; END;",
+        "CREATE TRIGGER r AFTER INSERT ON t BEGIN UPDATE main.u SET d = 1; END;",
+        "CREATE TRIGGER r AFTER INSERT ON t BEGIN UPDATE u INDEXED BY u_a SET d = 1; END;",
+        "CREATE TRIGGER r AFTER INSERT ON t BEGIN UPDATE u SET d = 1 RETURNING d; END;",
+      ],
       setup: tables,
     },
     {
@@ -507,6 +541,11 @@ export const schemaStatements: Section = {
         "CREATE TRIGGER tr_bi3 AFTER INSERT ON t BEGIN REPLACE INTO u(a) VALUES (new.a); END;",
       ],
       reference: doc("lang_createtrigger"),
+      rejects: [
+        "CREATE TRIGGER r AFTER INSERT ON t BEGIN INSERT INTO main.u(a) VALUES (1); END;",
+        "CREATE TRIGGER r AFTER INSERT ON t BEGIN INSERT INTO u DEFAULT VALUES; END;",
+        "CREATE TRIGGER r AFTER INSERT ON t BEGIN INSERT INTO u(a) VALUES (1) RETURNING a; END;",
+      ],
       setup: tables,
     },
     {
@@ -521,6 +560,12 @@ export const schemaStatements: Section = {
       form: "Trigger body: DELETE",
       probes: ["CREATE TRIGGER tr_bd AFTER INSERT ON t BEGIN DELETE FROM u WHERE a = new.a; END;"],
       reference: doc("lang_createtrigger"),
+      rejects: [
+        "CREATE TRIGGER r AFTER INSERT ON t BEGIN WITH c AS (SELECT 1) DELETE FROM u; END;",
+        "CREATE TRIGGER r AFTER INSERT ON t BEGIN DELETE FROM main.u; END;",
+        "CREATE TRIGGER r AFTER INSERT ON t BEGIN DELETE FROM u NOT INDEXED; END;",
+        "CREATE TRIGGER r AFTER INSERT ON t BEGIN DELETE FROM u RETURNING *; END;",
+      ],
       setup: tables,
     },
     {
@@ -537,6 +582,11 @@ export const schemaStatements: Section = {
         "CREATE TRIGGER tr_many AFTER INSERT ON t BEGIN DELETE FROM u; INSERT INTO u(a) VALUES (new.a); UPDATE u SET d = 0; SELECT 1; END;",
       ],
       reference: doc("lang_createtrigger"),
+      rejects: [
+        "CREATE TRIGGER r AFTER INSERT ON t BEGIN END;",
+        "CREATE TRIGGER r AFTER INSERT ON t BEGIN SELECT 1 END;",
+        "CREATE TRIGGER r AFTER INSERT ON t BEGIN EXPLAIN SELECT 1; END;",
+      ],
       setup: tables,
     },
     {
@@ -594,6 +644,11 @@ export const alterTable: Section = {
         "ALTER TABLE main.t ADD COLUMN h;",
       ],
       reference: `${doc("lang_altertable")}#altertabaddcol`,
+      rejects: [
+        "ALTER TABLE t ADD COLUMN e, ADD COLUMN f;",
+        "ALTER TABLE t ADD UNIQUE (a);",
+        "ALTER TABLE t ADD COLUMN where;",
+      ],
       setup: tables,
     },
     {
@@ -652,6 +707,7 @@ export const transactions: Section = {
       form: "BEGIN DEFERRED [TRANSACTION]",
       probes: ["BEGIN DEFERRED;", "BEGIN DEFERRED TRANSACTION;"],
       reference: doc("lang_transaction"),
+      rejects: ["BEGIN DEFERRED IMMEDIATE;", "BEGIN IMMEDIATE EXCLUSIVE TRANSACTION;"],
     },
     {
       form: "BEGIN IMMEDIATE [TRANSACTION]",
@@ -690,6 +746,7 @@ export const transactions: Section = {
         "ROLLBACK TRANSACTION TO SAVEPOINT sp;",
       ],
       reference: doc("lang_savepoint"),
+      rejects: ["ROLLBACK TO;", "ROLLBACK TO TRANSACTION sp;", "ROLLBACK SAVEPOINT sp;"],
       setup: "SAVEPOINT sp;",
     },
     { form: "SAVEPOINT", probes: ["SAVEPOINT sp1;"], reference: doc("lang_savepoint") },
@@ -713,11 +770,13 @@ export const databaseStatements: Section = {
         "ATTACH ':mem' || 'ory:' AS a3;",
       ],
       reference: doc("lang_attach"),
+      rejects: ["ATTACH ':memory:';", "ATTACH ':memory:' AS CAST;", "ATTACH ':memory:' AS RAISE;"],
     },
     {
       form: "DETACH [DATABASE]",
       probes: ["DETACH aux;", "DETACH DATABASE aux;"],
       reference: doc("lang_detach"),
+      rejects: ["DETACH CAST;"],
       setup: attached,
     },
     { form: "ANALYZE", probes: ["ANALYZE;"], reference: doc("lang_analyze"), setup: tables },
@@ -764,6 +823,7 @@ export const databaseStatements: Section = {
       note: "An empty file name is a private temporary database, so the probes leave no file behind.",
       probes: ["VACUUM INTO '';", "VACUUM main INTO '';"],
       reference: `${doc("lang_vacuum")}#vacuuminto`,
+      rejects: ["VACUUM INTO;", "VACUUM main INTO;"],
       setup: tables,
     },
   ],
