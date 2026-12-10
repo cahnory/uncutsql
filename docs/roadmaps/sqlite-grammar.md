@@ -81,7 +81,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 **Design:** [ADR 0053 Decisions 3, 4.2 and 6](../adr/0053-full-grammar-and-statement-outcomes.md).
 
-**Status:** done 2026-12-10; `verify` and `check` behaviour is recorded in [`libs/cli/DEVELOPMENT.md`](../../libs/cli/DEVELOPMENT.md#static-replay-in-verify).
+**Status:** done 2026-12-10; `verify` and `check` behaviour is recorded in [`libs/cli/DEVELOPMENT.md`](../../libs/cli/DEVELOPMENT.md#static-replay-in-verify); the PostgreSQL language service shows the codes too; language-service tests of `OpaqueStatement` and `UnmatchedTransaction` land with their first producer (SQG-04, SQG-03).
 
 ### SQG-03 — Transactions and savepoints
 
@@ -92,7 +92,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 **Status:** done 2026-12-10; savepoints run in the body, and the driver's rules are in [`libs/sqlite-driver/DEVELOPMENT.md`](../../libs/sqlite-driver/DEVELOPMENT.md#profile-seam).
 
-**Acceptance:** the coverage report shows every Transactions form covered. Replay tests show structure created after a savepoint gone after `ROLLBACK TO`, and each `UnmatchedTransaction` case.
+**Acceptance:** the coverage report shows every Transactions form covered. Replay tests show structure created after a savepoint gone after `ROLLBACK TO`, and each `UnmatchedTransaction` case. A language-service test shows `UnmatchedTransaction` at its statement in Problems.
 
 **Depends on:** SQG-02
 
@@ -104,7 +104,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] Classify each documented pragma in `libs/sqlite/DEVELOPMENT.md`: no structural effect (the default, including pragmas that only return rows), `foreign_keys` (current rules), `legacy_alter_table = ON` (`NotModelledYet`: it changes what a later `RENAME` does), `writable_schema` (`OpaqueStatement`). An unknown pragma name has no effect, as in SQLite.
 - [x] The driver's authorizer keeps refusing pragmas in migrations except those it allows today.
 
-**Acceptance:** the coverage report shows the `PRAGMA statement` and `Pragmas` sections covered. Replay tests cover each class.
+**Acceptance:** the coverage report shows the `PRAGMA statement` and `Pragmas` sections covered. Replay tests cover each class. A language-service test shows `OpaqueStatement` (`PRAGMA writable_schema`) at its statement in Problems.
 
 **Depends on:** SQG-02
 
