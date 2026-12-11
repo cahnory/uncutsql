@@ -141,7 +141,9 @@ test("ANALYZE, REINDEX and VACUUM check their names as SQLite does", () => {
   ];
   for (const sql of accepted) {
     // `REINDEX EXPRESSIONS` is recent: Node 22's SQLite (3.50) does not know it.
-    if (sql !== "REINDEX EXPRESSIONS" || reindexExpressions) assert.equal(runs(sql), true, sql);
+    if (sql !== "REINDEX EXPRESSIONS" || reindexExpressions) {
+      assert.equal(runs(sql), true, sql);
+    }
     assert.deepEqual(refusals(`${setup} ${sql};`), [], sql);
     assert.deepEqual(model(`${setup} ${sql};`), model(setup), sql);
   }
