@@ -147,11 +147,11 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 ### PGQ-08 — Query result typing, `CREATE TABLE … AS`, `SELECT … INTO`
 
 - [x] One query result typing helper in the dialect, typing result columns as [ADR 0054 Decision 6.3](../adr/0054-postgresql-queries-and-data-statements.md#decision-6--create-table--as-and-select--into) states; an untyped column makes the statement `NotModelledYet` with the cast hint.
-      Status (PGQ-08-1): `queryResultTypes` in `model/query-result-types.ts` names and types the columns; a native test compares each rule with `pg_attribute`. The `NotModelledYet` use is PGQ-08-2; see [`libs/postgresql/DEVELOPMENT.md`](../../libs/postgresql/DEVELOPMENT.md).
+      Done (PGQ-08-1): `queryResultTypes` (`model/query-result-types.ts`), checked against `pg_attribute`; see [`libs/postgresql/DEVELOPMENT.md`](../../libs/postgresql/DEVELOPMENT.md).
 - [x] Parse every `CREATE TABLE AS` form (temporary, unlogged, `IF NOT EXISTS`, column list, `USING`, `WITH (…)`, `WITHOUT OIDS`, `ON COMMIT`, `TABLESPACE`, `WITH [NO] DATA`) and `SELECT … INTO [TEMPORARY | TEMP | UNLOGGED] [TABLE]` with other clauses. `CREATE TABLE … AS EXECUTE` parses and is `NotModelledYet`.
-      Status (PGQ-08-2): `CreateTableAs` and the `into` of a select core parse and print; `INTO` outside the first core of a top-level query is refused with PostgreSQL's messages. See [`libs/postgresql/DEVELOPMENT.md`](../../libs/postgresql/DEVELOPMENT.md).
+      Done (PGQ-08-2): `CreateTableAs` and the select core `into` parse and print; misplaced `INTO` is refused with PostgreSQL's messages.
 - [x] Replay creates the table (Decision 6.1–6.2, temporary tables as today); flows as Decision 6.4. Codegen sees the columns.
-      Status (PGQ-08-2): `SELECT … INTO` replays as the equivalent `CREATE TABLE … AS`; flows are `TableCreated`, then an `insert` from the query. Coverage report: both sections covered.
+      Done (PGQ-08-2): `SELECT … INTO` replays as `CREATE TABLE … AS`; flows `TableCreated` then `insert`; both coverage sections covered.
 
 **Acceptance:** the coverage report shows `CREATE TABLE AS` and `Query: VALUES, TABLE and SELECT INTO` covered. Typing tests compare each typed column with PostgreSQL's (`pg_attribute` after the statement runs natively), one case per rule.
 **Depends on:** PGQ-02, PGQ-07
