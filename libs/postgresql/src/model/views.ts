@@ -37,7 +37,10 @@ export const rewriteReferences = (
   const record = node as Record<string, unknown>;
   if (record["_tag"] === "TableReference") {
     return rewrite(
-      record,
+      // `TABLESAMPLE` takes expressions, which may hold subqueries.
+      record["sample"] === undefined
+        ? record
+        : { ...record, sample: rewriteReferences(record["sample"], rewrite, scope) },
       record["schema"] === undefined && typeof record["table"] === "string"
         ? scope.has(record["table"])
         : false,

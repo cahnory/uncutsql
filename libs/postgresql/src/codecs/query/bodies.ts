@@ -103,9 +103,9 @@ export const tableBodyRule = (names: PostgresNames): Codec<TableBody> =>
         }),
       encode: (body) =>
         Effect.gen(function* () {
-          const { alias, schema, table } = body.relation;
-          if (alias !== undefined) {
-            return yield* encodeError("The table of TABLE has no alias");
+          const { alias, columnAliases, only, sample, schema, table } = body.relation;
+          if ([alias, columnAliases, only, sample].some((part) => part !== undefined)) {
+            return yield* encodeError("The table of TABLE has only a name");
           }
           const target = yield* encodeQualifiedName(
             names,

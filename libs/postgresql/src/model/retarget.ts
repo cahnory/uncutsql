@@ -6,7 +6,7 @@ import { isRecord } from "@uncutsql/core/utils";
 
 import type { Statement } from "../codecs/schema.ts";
 import { relationIdentity } from "./identity.ts";
-import { renameLocked } from "./query-nodes.ts";
+import { fromOperands, renameLocked } from "./query-nodes.ts";
 
 type Record_ = Readonly<Record<string, unknown>>;
 
@@ -41,10 +41,14 @@ const sources = (rename: Rename, item: unknown, ctes: ReadonlySet<string>): read
   if (!isRecord(item)) {
     return [];
   }
-  if (item["_tag"] === "Join") {
-    return [...sources(rename, item["left"], ctes), ...sources(rename, item["right"], ctes)];
+  const operands = fromOperands(item);
+  if (operands !== undefined) {
+    return operands.flatMap((operand) => sources(rename, operand, ctes));
   }
   const { alias, schema, table } = item as { alias?: string; schema?: string; table: string };
+  if (item["_tag"] === "DerivedTable") {
+    return [{ aliased: true, isTarget: false, name: alias ?? "" }];
+  }
   return [
     {
       aliased: alias !== undefined,

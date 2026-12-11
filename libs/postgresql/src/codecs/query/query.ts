@@ -37,7 +37,11 @@ export const queryRule = ({ expression, lexicon, names }: QueryRules): Codec<Que
     expression,
     names,
   });
-  const from = fromItemRule({ expression, names }, tableReferenceRule(names));
+  // Derived tables hold the query built below.
+  const from = fromItemRule(
+    { expression, names, query: () => query },
+    tableReferenceRule({ expression, names }),
+  );
   const orderTerm = orderTermRule(expression, names);
   const syntax = querySyntax(
     {
@@ -54,7 +58,7 @@ export const queryRule = ({ expression, lexicon, names }: QueryRules): Codec<Que
     { expression, orderTerm },
     names,
   );
-  return located(
+  const query = located(
     "Query",
     make<Query>({
       decode: (cursor) =>
@@ -68,4 +72,5 @@ export const queryRule = ({ expression, lexicon, names }: QueryRules): Codec<Que
       encode: syntax.encode,
     }),
   );
+  return query;
 };

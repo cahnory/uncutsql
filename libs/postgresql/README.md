@@ -188,8 +188,10 @@ To apply those migrations, also install
   quantified form with an array, `x = ANY (ARRAY[…])`, works anywhere an expression does (`op` is
   `=`, `<>`, `<`, `<=`, `>` or `>=`); `SOME` is kept as written.
   As in PostgreSQL, subqueries are rejected in `CHECK`, `DEFAULT`, generated columns and index
-  expressions and predicates, with a message naming the position. Derived tables in `FROM`
-  (`FROM (SELECT …) x`), `LATERAL`, table functions and an alias on a parenthesized join are not
+  expressions and predicates, with a message naming the position. In views, queries and data
+  statements, `ONLY` in `FROM`, column alias lists, `TABLESAMPLE`, derived tables (`LATERAL` too),
+  comma-separated `FROM` lists, `NATURAL` joins, `USING (…) AS alias` and an alias on a parenthesized
+  join are parsed but refused as `NotModelledYet`. Table functions and `ROWS FROM` are not
   supported yet.
   A query can start with `WITH name [(column, …)] AS (query) [, …]`, also inside a parenthesized
   operand or a subquery. A `FROM` reference to a CTE name reads the CTE, never a table of that

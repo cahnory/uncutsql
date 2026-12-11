@@ -213,16 +213,15 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       after the tables; native tests compare `pg_get_viewdef`.
 - [x] 10a. Parenthesized joins and compound operands (PGA-08-5, ADR 0019 Decision 2):
       `fromItemRule` reads `( join )` as a FROM item at any depth; it must hold a join (PostgreSQL's
-      `joined_table`), and an alias after it is a committed error `(an alias of a parenthesized
-    join is not supported)`. No node keeps parentheses: left nesting gives the plain chain, and
+      `joined_table`); an alias after it is kept on the `Join` (PGQ-04). Without an alias no node
+      keeps parentheses: left nesting gives the plain chain, and
       `Join.right` is a `FromItem`, a join there being written in parentheses. `querySyntax`
       (`codecs/query/compound.ts`) reads a parenthesized query as an operand: without its own
       `ORDER BY`/`LIMIT`/`OFFSET` it is its body; with them it is a `Query` operand
       (`QueryOperand`), always written in parentheses. A compound is parenthesized only against
       precedence or association. When the whole query is one parenthesized operand, its clauses
       merge with the outer ones as in PostgreSQL, each at most once. AST change for readers of
-      `Join.right` and `CompoundSelect.left`/`right`: both are wider unions now. Derived tables,
-      `LATERAL` and table functions keep their messages, inside parentheses too.
+      `Join.right` and `CompoundSelect.left`/`right`: both are wider unions now.
 - [x] 10b. Subqueries (PGA-08-6, ADR 0019 Decision 2, ADR 0003 Decision 4): the expression ↔
       query knot is tied once in `assemblePostgresqlGrammar` with `lazy(() => query)`, passed to
       `postgresqlExpressionMembers` as its third argument (replacing the `rejectedSubqueries`
@@ -1808,7 +1807,25 @@ it, and `OF` completes any table. `FOR READ ONLY` is not supported yet.
 Relation names, the rule for every statement of the PostgreSQL queries roadmap: `ONLY` is kept per
 relation (`ONLY (t)` prints as `ONLY t`) and `*` is not, since descendants are the default. Likewise
 `TRUNCATE` keeps `RESTART IDENTITY` and `CASCADE`, and drops `TABLE`, `CONTINUE IDENTITY` and
-`RESTRICT`. `UPDATE`, `DELETE` and `FROM` items do not read `*` yet.
+`RESTRICT`. `UPDATE` and `DELETE` targets do not read `*` yet.
+
+`FROM` items and joins (`codecs/query/from.ts`) print as:
+
+- `[ONLY ]name[ AS alias[ (c, …)]][ TABLESAMPLE method (arg, …)[ REPEATABLE (seed)]]`
+- `[LATERAL ](query)[ AS alias[ (c, …)]]`, `VALUES` included
+- `left [NATURAL ]JOIN | LEFT JOIN | RIGHT JOIN | FULL JOIN | CROSS JOIN right[ ON expr | USING (c, …)[ AS alias]]`
+- `(join) AS alias[ (c, …)]`; without an alias, parentheses stay only around a join on the right
+- `item, item[, …]` (`FromList`), looser than `JOIN`
+
+Table functions and `ROWS FROM` are not read yet. Until name resolution models them, replay refuses
+every statement that holds, at any depth, `ONLY`, a column alias list, `TABLESAMPLE`, a derived
+table, a `FromList`, `NATURAL`, a `USING` alias or a join alias with `NotModelledYet`
+(`model/not-modelled.ts`), as `<verb and target>: <form> is not modelled yet`.
+
+**Breaking changes:** `FromItem` adds `FromList`, and its other members are `TableExpression`
+(`DerivedTable`, `Join`, `TableReference`), which `Join.left` and `right` now hold; `TableReference`
+gains `only`, `columnAliases` and `sample`; `Join` gains `alias`, `columnAliases`, `natural` and
+`usingAlias`.
 
 ## Data flow lowering (ADR 0048)
 

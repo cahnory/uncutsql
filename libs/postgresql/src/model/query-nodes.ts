@@ -81,8 +81,17 @@ export const renameLocked = (locking: unknown, from: string, to: string): unknow
     ),
   );
 
-/** Whether a `FROM` item is or contains a `USING` join. */
+/** The items a join or a comma list is made of; `undefined` for a table or a derived table. */
+export const fromOperands = (item: Readonly<Record<string, unknown>>) =>
+  item["_tag"] === "Join"
+    ? [item["left"], item["right"]]
+    : item["_tag"] === "FromList"
+      ? (item["items"] as readonly unknown[])
+      : undefined;
+
+/** Whether a `FROM` item is or contains a `USING` or `NATURAL` join, which merges columns. */
 export const hasUsing = (item: unknown): boolean =>
   isRecord(item) &&
-  item["_tag"] === "Join" &&
-  (item["using"] !== undefined || hasUsing(item["left"]) || hasUsing(item["right"]));
+  (item["using"] !== undefined ||
+    item["natural"] === true ||
+    (fromOperands(item)?.some(hasUsing) ?? false));

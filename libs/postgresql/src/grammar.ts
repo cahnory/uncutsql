@@ -294,7 +294,10 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const insert = insertRule({ expression, names, query });
   const dataRules = {
     expression,
-    from: fromItemRule({ expression, names }, tableReferenceRule(names)),
+    from: fromItemRule(
+      { expression, names, query: () => query },
+      tableReferenceRule({ expression, names }),
+    ),
     names,
   };
   const updateStatement = updateRule(dataRules);

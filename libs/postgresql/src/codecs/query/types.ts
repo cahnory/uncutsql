@@ -22,35 +22,76 @@ export interface ExpressionColumn {
 /** One result column of a SELECT core. */
 export type ResultColumn = AllColumns | ExpressionColumn;
 
-/** `[schema.]table [[AS] alias]`. The alias is always written after `AS`. */
+/** `method (argument [, …]) [REPEATABLE (seed)]` after `TABLESAMPLE`; at least one argument. */
+export interface TableSample {
+  readonly arguments: readonly Expression[];
+  readonly method: string;
+  readonly repeatable?: Expression;
+  readonly schema?: string;
+}
+
+/**
+ * `[ONLY] [schema.]table [[AS] alias [(column, …)]] [TABLESAMPLE …]`. The alias is always written
+ * after `AS`; `*` and the parentheses of `ONLY (name)` are not kept.
+ */
 export interface TableReference {
   readonly _tag: "TableReference";
   readonly alias?: string;
+  /** At least one name when present, and then `alias` is present. */
+  readonly columnAliases?: readonly string[];
+  readonly only?: true;
+  readonly sample?: TableSample;
   readonly schema?: string;
   readonly table: string;
+}
+
+/** `[LATERAL] (query) [[AS] alias [(column, …)]]`; a `VALUES` list is a query. */
+export interface DerivedTable {
+  readonly _tag: "DerivedTable";
+  readonly alias?: string;
+  /** At least one name when present, and then `alias` is present. */
+  readonly columnAliases?: readonly string[];
+  readonly lateral?: true;
+  readonly query: Query;
 }
 
 /** The join kinds. `JOIN` and `INNER JOIN` are `INNER`; `OUTER` is not kept. */
 export type JoinKind = "CROSS" | "FULL" | "INNER" | "LEFT" | "RIGHT";
 
 /**
- * `left kind JOIN right ON expr | USING (columns)`, or `left CROSS JOIN right`. Joins are left
+ * `left [NATURAL] kind JOIN right [ON expr | USING (columns) [AS usingAlias]]`. Joins are left
  * associative: `a JOIN b ON … JOIN c ON …` and `(a JOIN b ON …) JOIN c ON …` both have the first
- * join as the `left` of the second, and no node keeps the parentheses. A join as `right` comes
- * from a parenthesized join, `a JOIN (b JOIN c ON …) ON …`, and is written in parentheses. A CROSS
- * join has neither `on` nor `using`; every other kind has exactly one.
+ * join as the `left` of the second, and no node keeps those parentheses. A join as `right` comes
+ * from a parenthesized join, `a JOIN (b JOIN c ON …) ON …`, and is written in parentheses, as is a
+ * join with an `alias`: `(a JOIN b ON …) AS j`. A CROSS or NATURAL join has neither `on` nor
+ * `using` (and no join is both); every other join has exactly one.
  */
 export interface Join {
   readonly _tag: "Join";
+  readonly alias?: string;
+  /** At least one name when present, and then `alias` is present. */
+  readonly columnAliases?: readonly string[];
   readonly kind: JoinKind;
-  readonly left: FromItem;
+  readonly left: TableExpression;
+  readonly natural?: true;
   readonly on?: Expression;
-  readonly right: FromItem;
+  readonly right: TableExpression;
   readonly using?: readonly string[];
+  /** Needs `using`. */
+  readonly usingAlias?: string;
 }
 
-/** What `FROM` reads: one table, or a chain of joins. */
-export type FromItem = Join | TableReference;
+/** One item of a FROM list: a table, a derived table, or a chain of joins. */
+export type TableExpression = DerivedTable | Join | TableReference;
+
+/** `item, item [, …]`: at least two items. */
+export interface FromList {
+  readonly _tag: "FromList";
+  readonly items: readonly TableExpression[];
+}
+
+/** What `FROM` reads. */
+export type FromItem = FromList | TableExpression;
 
 /** `(expr, expr [, …])` in `GROUP BY`: at least two expressions; `(expr)` is its expression. */
 export interface GroupingList {

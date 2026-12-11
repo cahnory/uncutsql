@@ -412,7 +412,11 @@ const walk = (
    * a reference to its table; any other is only a completion site.
    */
   const addLocked = (node: SourceNode, statement: number, completes: boolean) => {
-    const items = [...descendants(node, "TableReference")];
+    // By end, so that the alias of a derived table comes after the tables inside it.
+    const items = [
+      ...descendants(node, "TableReference"),
+      ...descendants(node, "DerivedTable"),
+    ].toSorted((a, b) => a.end - b.end);
     for (const clause of descendants(node, "LockingClause")) {
       for (const written of clause.children.filter((child) => child.kind === "QualifiedName")) {
         const token = qualified(written).name;
@@ -420,9 +424,11 @@ const walk = (
           if (candidate.start > written.start) {
             return false;
           }
+          // A derived table has no name but its alias.
           const alias = identifiers(candidate)[0];
-          const target = candidate.children.find((child) => child.kind === "QualifiedName")!;
-          return nameOf(alias ?? qualified(target).name) === nameOf(token);
+          const target = candidate.children.find((child) => child.kind === "QualifiedName");
+          const named = alias ?? (target && qualified(target).name);
+          return named !== undefined && nameOf(named) === nameOf(token);
         });
         const target = item?.children.find((child) => child.kind === "QualifiedName");
         if (item !== undefined && identifiers(item)[0] === undefined) {

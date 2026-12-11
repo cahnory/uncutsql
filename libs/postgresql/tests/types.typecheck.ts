@@ -45,6 +45,7 @@ import type {
   DeclareExternalTable,
   DeclareExternalType,
   Delete,
+  DerivedTable,
   DropExtension,
   DropFunction,
   DropIndex,
@@ -57,6 +58,7 @@ import type {
   Expression,
   ExpressionColumn,
   FromItem,
+  FromList,
   Insert,
   Join,
   LockTable,
@@ -74,6 +76,7 @@ import type {
   TableBody,
   TableConstraint,
   TableElement,
+  TableExpression,
   TableReference,
   Truncate,
   Update,
@@ -159,7 +162,8 @@ assertType<Equal<typeof query, Codec<Query>>>();
 assertType<Equal<typeof grammar.query, Codec<Query>>>();
 assertType<Equal<QueryBody, CompoundSelect | SelectCore | TableBody | ValuesBody>>();
 assertType<Equal<ResultColumn, AllColumns | ExpressionColumn>>();
-assertType<Equal<FromItem, Join | TableReference>>();
+assertType<Equal<FromItem, FromList | TableExpression>>();
+assertType<Equal<TableExpression, DerivedTable | Join | TableReference>>();
 
 // Tag dispatch is total: every constraint and statement tag has exactly one member.
 assertType<Equal<ColumnConstraint["_tag"], keyof PostgresqlColumnConstraintMembers>>();

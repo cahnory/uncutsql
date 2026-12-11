@@ -129,7 +129,8 @@ const aggregates = (node: unknown): boolean => {
 
 interface Locked {
   readonly cte: boolean;
-  readonly name: string;
+  /** Absent where `OF` cannot name the item. */
+  readonly name?: string | undefined;
   /** On the nullable side of an outer join. */
   readonly nullable: boolean;
 }
@@ -139,15 +140,25 @@ const lockable = (
   ctes: ReadonlySet<string>,
   nullable: boolean,
 ): readonly Locked[] => {
-  if (item._tag === "Join") {
-    const { kind, left, right } = item;
-    return [
-      ...lockable(left, ctes, nullable || kind === "RIGHT" || kind === "FULL"),
-      ...lockable(right, ctes, nullable || kind === "LEFT" || kind === "FULL"),
-    ];
+  switch (item._tag) {
+    case "FromList":
+      return item.items.flatMap((entry) => lockable(entry, ctes, nullable));
+    case "Join": {
+      const { alias, kind, left, right } = item;
+      const inner = [
+        ...lockable(left, ctes, nullable || kind === "RIGHT" || kind === "FULL"),
+        ...lockable(right, ctes, nullable || kind === "LEFT" || kind === "FULL"),
+      ];
+      // The alias of a join hides the names inside it.
+      return alias === undefined ? inner : inner.map((entry) => ({ ...entry, name: undefined }));
+    }
+    case "DerivedTable":
+      return [{ cte: false, name: item.alias, nullable }];
+    case "TableReference": {
+      const { alias, schema, table } = item;
+      return [{ cte: schema === undefined && ctes.has(table), name: alias ?? table, nullable }];
+    }
   }
-  const { alias, schema, table } = item;
-  return [{ cte: schema === undefined && ctes.has(table), name: alias ?? table, nullable }];
 };
 
 /** Whether a parenthesized operand of the set operation `body` locks rows. */
@@ -193,7 +204,9 @@ const lockingError = (query: Query): string | undefined => {
   const items = from === undefined ? [] : lockable(from, ctes, false);
   for (const { of, strength } of locking!) {
     // Without `OF`, a CTE reference is not locked; naming one is refused.
-    const targets = items.filter((item) => (of === undefined ? !item.cte : of.includes(item.name)));
+    const targets = items.filter((item) =>
+      of === undefined ? !item.cte : item.name !== undefined && of.includes(item.name),
+    );
     if (targets.some((item) => item.cte)) {
       return `FOR ${strength} cannot be applied to a WITH query`;
     }

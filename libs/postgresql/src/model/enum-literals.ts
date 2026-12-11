@@ -14,7 +14,7 @@ import { isRecord } from "@uncutsql/core/utils";
 
 import { isEnumDataType } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
-import { hasUsing, mapChildren, starEntries, tableBodyCore } from "./query-nodes.ts";
+import { fromOperands, hasUsing, mapChildren, starEntries, tableBodyCore } from "./query-nodes.ts";
 
 /** The enum a literal resolves to. */
 interface EnumName {
@@ -225,10 +225,14 @@ const fromEntries = (item: unknown, environment: Environment): readonly Entry[] 
   if (!isRecord(item)) {
     return [];
   }
-  if (item["_tag"] === "Join") {
-    return [...fromEntries(item["left"], environment), ...fromEntries(item["right"], environment)];
+  const operands = fromOperands(item);
+  if (operands !== undefined) {
+    return operands.flatMap((operand) => fromEntries(operand, environment));
   }
   const { alias, schema, table } = item as { alias?: string; schema?: string; table: string };
+  if (item["_tag"] === "DerivedTable") {
+    return [{ columns: undefined, name: alias ?? "" }];
+  }
   return [
     {
       columns:

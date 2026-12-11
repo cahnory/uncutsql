@@ -283,7 +283,7 @@ test("parenthesized joins: left nesting is not kept, right nesting is", () => {
     "SELECT * FROM (a JOIN (b JOIN c ON TRUE) ON TRUE) JOIN d ON TRUE",
     "SELECT * FROM a JOIN (b JOIN c ON TRUE) ON TRUE JOIN d ON TRUE",
   );
-  // The parentheses must hold a join, and take no alias.
+  // The parentheses must hold a join.
   for (const source of [
     "SELECT * FROM (a)",
     "SELECT * FROM (a JOIN b ON TRUE",
@@ -291,12 +291,8 @@ test("parenthesized joins: left nesting is not kept, right nesting is", () => {
   ]) {
     failure(source);
   }
-  unsupported("SELECT * FROM (a JOIN b ON TRUE) AS j", "an alias of a parenthesized join");
-  unsupported("SELECT * FROM (a JOIN b ON TRUE) j", "an alias of a parenthesized join");
-  // Derived tables, LATERAL and table functions stay rejected inside parentheses.
-  unsupported("SELECT * FROM (a JOIN (SELECT 1) x ON TRUE)", "a derived table");
-  unsupported("SELECT * FROM ((SELECT 1)) x", "a derived table");
-  unsupported("SELECT * FROM a JOIN (LATERAL f() JOIN b ON TRUE) ON TRUE", "LATERAL");
+  // Table functions stay rejected inside parentheses.
+  unsupported("SELECT * FROM a JOIN (LATERAL f() JOIN b ON TRUE) ON TRUE", "a table function");
   unsupported("SELECT * FROM (a JOIN f() ON TRUE)", "a table function");
 });
 
@@ -391,19 +387,11 @@ test("WITH queries reject duplicate names, long column lists and a second WITH",
 });
 
 test("every Out form of Decision 4 is a committed error naming the form", () => {
-  unsupported("SELECT * FROM (SELECT 1) AS x", "a derived table");
-  unsupported("SELECT * FROM (VALUES (1)) AS x", "a derived table");
-  unsupported("SELECT * FROM a, LATERAL f(a.x)", "a comma-separated FROM list");
-  unsupported("SELECT * FROM LATERAL f()", "LATERAL");
-  unsupported("SELECT * FROM a CROSS JOIN LATERAL f()", "LATERAL");
-  unsupported("SELECT a FROM t TABLESAMPLE system (10)", "TABLESAMPLE");
-  unsupported("SELECT a FROM t AS x TABLESAMPLE bernoulli (5)", "TABLESAMPLE");
+  unsupported("SELECT * FROM a, LATERAL f(a.x)", "a table function");
+  unsupported("SELECT * FROM LATERAL f()", "a table function");
+  unsupported("SELECT * FROM a CROSS JOIN LATERAL f()", "a table function");
   // Forms beside the Out list, rejected by name too.
-  unsupported("SELECT * FROM a, b", "a comma-separated FROM list");
-  unsupported("SELECT * FROM a NATURAL JOIN b", "NATURAL JOIN");
-  unsupported("SELECT * FROM ONLY t", "ONLY");
   unsupported("SELECT * FROM generate_series(1, 2)", "a table function");
-  unsupported("SELECT * FROM t AS x (a, b)", "a column alias list");
   unsupported("SELECT a INTO b FROM t", "SELECT INTO");
 });
 
@@ -563,12 +551,10 @@ test("subqueries read in every expression position of a query", () => {
   });
 });
 
-test("derived tables and LATERAL stay rejected inside subqueries", () => {
-  unsupported("SELECT (SELECT 1 FROM (SELECT 1) x)", "a derived table");
-  assert.match(failure("SELECT a FROM t WHERE EXISTS (SELECT 1 FROM LATERAL f(a))"), /LATERAL/);
+test("table functions stay rejected inside subqueries", () => {
   assert.match(
-    failure("SELECT a FROM t WHERE a = ANY (SELECT 1 FROM (SELECT 1) x)"),
-    /derived table/,
+    failure("SELECT a FROM t WHERE EXISTS (SELECT 1 FROM LATERAL f(a))"),
+    /table function/,
   );
 });
 

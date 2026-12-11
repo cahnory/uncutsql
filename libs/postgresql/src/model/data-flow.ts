@@ -517,6 +517,14 @@ const fromSources = (item: FromItem | undefined, { structure, temporaries }: Rep
       visit(from.right);
       return;
     }
+    if (from._tag === "FromList") {
+      from.items.forEach(visit);
+      return;
+    }
+    if (from._tag === "DerivedTable") {
+      derived = true;
+      return;
+    }
     const temporary = temporaryOf(temporaries, from.schema, from.table);
     const identity = temporary
       ? { name: from.table, schema: temporarySchema }
@@ -602,7 +610,7 @@ const queryRows = (query: Query, resolution: Resolution, state: ReplayState): Da
   return {
     shape: unknown
       ? { _tag: "Opaque" }
-      : core.from?._tag === "Join"
+      : core.from?._tag === "Join" || core.from?._tag === "FromList"
         ? { _tag: "MayMultiply" }
         : filtered(
             core.where,

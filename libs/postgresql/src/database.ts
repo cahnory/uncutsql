@@ -192,6 +192,7 @@ import {
 import { indexModel, methodViolations, undeclaredIndexColumns } from "./model/indexes.ts";
 import { dropNamespace } from "./model/namespace-changes.ts";
 import { namespaceStatement } from "./model/namespaces.ts";
+import { unmodelledFrom } from "./model/not-modelled.ts";
 import { seedExternals } from "./model/seeded-externals.ts";
 import {
   alteredSequenceModel,
@@ -501,6 +502,20 @@ const dataVerbs = {
   Truncate: "TRUNCATE",
   Update: "UPDATE",
 } as const;
+
+/** The verb and target of a statement, as messages write them. A query names no object. */
+const statementSubject = (statement: Statement, { name, schema }: TableIdentity): string => {
+  if (statement._tag === "QueryStatement") {
+    return queryVerb(statement);
+  }
+  const verb =
+    statement._tag === "CreateView" && statement.materialized === true
+      ? "CREATE MATERIALIZED VIEW"
+      : statement._tag === "Delete" || statement._tag === "Insert" || statement._tag === "Update"
+        ? dataVerbs[statement._tag]
+        : statement._tag.replaceAll(/(?<=[a-z])(?=[A-Z])/g, " ").toUpperCase();
+  return `${verb} ${schema}.${name}`;
+};
 
 /**
  * Calls `visit` for each string literal of an `INSERT`, `UPDATE` or `DELETE` that PostgreSQL
@@ -2448,6 +2463,13 @@ const replay = (
           "UnsupportedTemporaryTable",
           `${onTemporary.verb} on temporary table ${temporarySchema}.${onTemporary.name} is not supported yet`,
         );
+        locate(before, position);
+        continue;
+      }
+      const unmodelled = unmodelledFrom(statement);
+      if (unmodelled !== undefined) {
+        const identity = statementIdentity(statement);
+        refused(identity, statementSubject(statement, identity), unmodelled);
         locate(before, position);
         continue;
       }

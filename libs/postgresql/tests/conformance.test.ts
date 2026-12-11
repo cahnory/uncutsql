@@ -288,7 +288,7 @@ const insert = {
 };
 const deleteStatement = {
   accepted: ["DELETE FROM t", "DELETE FROM ONLY s.t AS x USING u WHERE x.a = u.a"],
-  rejected: ["DELETE t", "DELETE FROM t RETURNING a", "DELETE FROM t USING a, b", "DELETE FROM"],
+  rejected: ["DELETE t", "DELETE FROM t RETURNING a", "DELETE FROM t USING a,", "DELETE FROM"],
 };
 const truncate = {
   accepted: [
@@ -318,7 +318,7 @@ const update = {
     "UPDATE t SET",
     "UPDATE t SET a = 1 RETURNING a",
     "UPDATE t SET (a, b) = (1, 2)",
-    "UPDATE t SET a = 1 FROM u, v",
+    "UPDATE t SET a = 1 FROM u,",
     "UPDATE t SET a = 1 WHERE CURRENT OF c",
   ],
 };
@@ -743,12 +743,12 @@ const postgresqlCorpus: RuleCorpus = {
       "WITH x AS (DELETE FROM t RETURNING 1) SELECT 1",
       "WITH x AS (SELECT 1), x AS (SELECT 2) SELECT 1",
       "VALUES (1), (1, 2)",
-      "SELECT * FROM (SELECT 1) x",
-      "SELECT * FROM a, b",
+      "SELECT * FROM f()",
+      "SELECT * FROM a,",
       "SELECT a WINDOW w AS (v)",
       "SELECT a FROM t FOR DELETE",
-      "SELECT * FROM (a JOIN b ON TRUE) AS j",
-      "SELECT * FROM LATERAL (SELECT 1) x",
+      "SELECT * FROM (a) AS x",
+      "SELECT * FROM LATERAL t",
     ],
   },
   schema: {

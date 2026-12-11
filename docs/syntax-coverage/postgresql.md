@@ -6,7 +6,7 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **23.5%**. Of 1856 forms, 406 are covered, 63 partial and 1387 missing; 839 of 3989 probes parse.
+Coverage: **24.6%**. Of 1856 forms, 429 are covered, 59 partial and 1368 missing; 875 of 3989 probes parse.
 
 Rejection probes: the dialect refuses 8 of 8.
 
@@ -70,17 +70,17 @@ Rejection probes: the dialect refuses 8 of 8.
 | [OWNED, ALTER SYSTEM, LARGE OBJECT](#owned-alter-system-large-object) | 0.0% | 6 | 0 | 0 | 6 | 0 / 27 |
 | [Query statements](#query-statements) | 100.0% | 6 | 6 | 0 | 0 | 12 / 12 |
 | [Query: select list and DISTINCT](#query-select-list-and-distinct) | 100.0% | 8 | 8 | 0 | 0 | 14 / 14 |
-| [Query: FROM items](#query-from-items) | 10.3% | 26 | 2 | 1 | 23 | 6 / 41 |
-| [Query: joins](#query-joins) | 69.7% | 11 | 7 | 1 | 3 | 15 / 27 |
+| [Query: FROM items](#query-from-items) | 59.6% | 26 | 15 | 1 | 10 | 23 / 41 |
+| [Query: joins](#query-joins) | 100.0% | 11 | 11 | 0 | 0 | 27 / 27 |
 | [Query: WHERE, GROUP BY, HAVING, WINDOW](#query-where-group-by-having-window) | 100.0% | 13 | 13 | 0 | 0 | 22 / 22 |
 | [Query: set operations](#query-set-operations) | 100.0% | 7 | 7 | 0 | 0 | 16 / 16 |
 | [Query: ORDER BY, LIMIT, OFFSET, FETCH](#query-order-by-limit-offset-fetch) | 100.0% | 11 | 11 | 0 | 0 | 31 / 31 |
-| [Query: locking clause](#query-locking-clause) | 72.2% | 9 | 6 | 1 | 2 | 9 / 13 |
-| [Query: WITH](#query-with) | 17.6% | 17 | 3 | 0 | 14 | 4 / 21 |
+| [Query: locking clause](#query-locking-clause) | 100.0% | 9 | 9 | 0 | 0 | 13 / 13 |
+| [Query: WITH](#query-with) | 23.5% | 17 | 4 | 0 | 13 | 5 / 21 |
 | [Query: VALUES, TABLE and SELECT INTO](#query-values-table-and-select-into) | 55.6% | 9 | 5 | 0 | 4 | 14 / 24 |
 | [INSERT](#insert) | 51.9% | 27 | 14 | 0 | 13 | 23 / 47 |
-| [UPDATE](#update) | 37.8% | 15 | 5 | 1 | 9 | 10 / 29 |
-| [DELETE](#delete) | 42.4% | 11 | 4 | 1 | 6 | 8 / 19 |
+| [UPDATE](#update) | 40.0% | 15 | 6 | 0 | 9 | 11 / 29 |
+| [DELETE](#delete) | 45.5% | 11 | 5 | 0 | 6 | 9 / 19 |
 | [MERGE](#merge) | 0.0% | 22 | 0 | 0 | 22 | 0 / 43 |
 | [TRUNCATE](#truncate) | 100.0% | 5 | 5 | 0 | 0 | 12 / 12 |
 | [COPY](#copy) | 0.0% | 33 | 0 | 0 | 33 | 0 / 73 |
@@ -110,7 +110,7 @@ Rejection probes: the dialect refuses 8 of 8.
 | [XML functions and predicates](#xml-functions-and-predicates) | 7.9% | 19 | 1 | 1 | 17 | 2 / 42 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 |
 | [Data types](#data-types) | 41.4% | 122 | 50 | 1 | 71 | 71 / 160 |
-| **All** | 23.5% | 1856 | 406 | 63 | 1387 | 839 / 3989 |
+| **All** | 24.6% | 1856 | 429 | 59 | 1368 | 875 / 3989 |
 
 ## CREATE TABLE
 
@@ -3587,20 +3587,20 @@ Rejection probes: the dialect refuses 8 of 8.
 | Form | Status | Parsed |
 | ---- | ------ | ------ |
 | [FROM table_name](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | covered | 2 / 2 |
-| [FROM ONLY table_name](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | missing | 0 / 1 |
-| [FROM table_name *](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | missing | 0 / 1 |
-| [FROM ONLY ( table_name )](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | missing | 0 / 1 |
+| [FROM ONLY table_name](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | covered | 1 / 1 |
+| [FROM table_name *](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | covered | 1 / 1 |
+| [FROM ONLY ( table_name )](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | covered | 1 / 1 |
 | [FROM table_name [ AS ] alias](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLE-ALIASES) | covered | 2 / 2 |
-| [FROM table_name [ AS ] alias ( column_alias [, ...] )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLE-ALIASES) | missing | 0 / 2 |
-| [FROM … TABLESAMPLE SYSTEM ( argument )](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | missing | 0 / 2 |
-| [FROM … TABLESAMPLE BERNOULLI ( argument )](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | missing | 0 / 1 |
-| [FROM … TABLESAMPLE … REPEATABLE ( seed )](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | missing | 0 / 1 |
-| [FROM ( select ) [ AS ] alias](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-SUBQUERIES) | missing | 0 / 2 |
-| [FROM ( select ) without alias](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-SUBQUERIES) | missing | 0 / 1 |
-| [FROM ( select ) alias ( column_alias [, ...] )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-SUBQUERIES) | missing | 0 / 1 |
-| [FROM ( VALUES … ) alias ( column_alias [, ...] )](https://www.postgresql.org/docs/18/queries-values.html) | missing | 0 / 1 |
-| [FROM LATERAL ( select )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-LATERAL) | missing | 0 / 1 |
-| [FROM with_query_name [ [ AS ] alias ]](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | partial | 2 / 3 |
+| [FROM table_name [ AS ] alias ( column_alias [, ...] )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLE-ALIASES) | covered | 2 / 2 |
+| [FROM … TABLESAMPLE SYSTEM ( argument )](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | covered | 2 / 2 |
+| [FROM … TABLESAMPLE BERNOULLI ( argument )](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | covered | 1 / 1 |
+| [FROM … TABLESAMPLE … REPEATABLE ( seed )](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | covered | 1 / 1 |
+| [FROM ( select ) [ AS ] alias](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-SUBQUERIES) | covered | 2 / 2 |
+| [FROM ( select ) without alias](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-SUBQUERIES) | covered | 1 / 1 |
+| [FROM ( select ) alias ( column_alias [, ...] )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-SUBQUERIES) | covered | 1 / 1 |
+| [FROM ( VALUES … ) alias ( column_alias [, ...] )](https://www.postgresql.org/docs/18/queries-values.html) | covered | 1 / 1 |
+| [FROM LATERAL ( select )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-LATERAL) | covered | 1 / 1 |
+| [FROM with_query_name [ [ AS ] alias ]](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | covered | 3 / 3 |
 | [FROM function_name ( argument [, ...] )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLEFUNCTIONS) | missing | 0 / 2 |
 | [FROM function_name ( … ) [ AS ] alias [ ( column_alias [, ...] ) ]](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLEFUNCTIONS) | missing | 0 / 3 |
 | [FROM function_name ( … ) WITH ORDINALITY](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLEFUNCTIONS) | missing | 0 / 2 |
@@ -3611,26 +3611,10 @@ Rejection probes: the dialect refuses 8 of 8.
 | [FROM ROWS FROM ( function_name ( … ) AS ( column_definition [, ...] ) )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLEFUNCTIONS) | missing | 0 / 1 |
 | [FROM ROWS FROM ( … ) WITH ORDINALITY](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLEFUNCTIONS) | missing | 0 / 2 |
 | [FROM LATERAL ROWS FROM ( … )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-LATERAL) | missing | 0 / 1 |
-| [FROM from_item, from_item (comma list)](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-FROM) | missing | 0 / 2 |
+| [FROM from_item, from_item (comma list)](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-FROM) | partial | 1 / 2 |
 
 <details><summary>Probes not parsed yet</summary>
 
-- FROM ONLY table_name: `CREATE VIEW st_v AS SELECT a FROM ONLY st_t;`
-- FROM table_name *: `CREATE VIEW st_v AS SELECT a FROM st_t *;`
-- FROM ONLY ( table_name ): `CREATE VIEW st_v AS SELECT a FROM ONLY (st_t);`
-- FROM table_name [ AS ] alias ( column_alias [, ...] ): `CREATE VIEW st_v AS SELECT x.p FROM st_t AS x (p);`
-- FROM table_name [ AS ] alias ( column_alias [, ...] ): `CREATE VIEW st_v AS SELECT x.q FROM st_t x (p, q);`
-- FROM … TABLESAMPLE SYSTEM ( argument ): `CREATE VIEW st_v AS SELECT a FROM st_t TABLESAMPLE SYSTEM (50);`
-- FROM … TABLESAMPLE SYSTEM ( argument ): `CREATE VIEW st_v AS SELECT x.a FROM st_t AS x TABLESAMPLE SYSTEM (50);`
-- FROM … TABLESAMPLE BERNOULLI ( argument ): `CREATE VIEW st_v AS SELECT a FROM st_t TABLESAMPLE BERNOULLI (50);`
-- FROM … TABLESAMPLE … REPEATABLE ( seed ): `CREATE VIEW st_v AS SELECT a FROM st_t TABLESAMPLE BERNOULLI (50) REPEATABLE (7);`
-- FROM ( select ) [ AS ] alias: `CREATE VIEW st_v AS SELECT s.a FROM (SELECT a FROM st_t) AS s;`
-- FROM ( select ) [ AS ] alias: `CREATE VIEW st_v AS SELECT s.a FROM (SELECT a FROM st_t) s;`
-- FROM ( select ) without alias: `CREATE VIEW st_v AS SELECT a FROM (SELECT a FROM st_t);`
-- FROM ( select ) alias ( column_alias [, ...] ): `CREATE VIEW st_v AS SELECT s.p FROM (SELECT a, b FROM st_t) AS s (p, q);`
-- FROM ( VALUES … ) alias ( column_alias [, ...] ): `CREATE VIEW st_v AS SELECT s.p FROM (VALUES (1, 'x'), (2, 'y')) AS s (p, q);`
-- FROM LATERAL ( select ): `CREATE VIEW st_v AS SELECT s.c FROM st_t, LATERAL (SELECT c FROM st_u WHERE st_u.a = st_t.a) AS s;`
-- FROM with_query_name [ [ AS ] alias ]: `CREATE VIEW st_v AS WITH w AS (SELECT a FROM st_t) SELECT x.p FROM w x (p);`
 - FROM function_name ( argument [, ...] ): `CREATE VIEW st_v AS SELECT * FROM generate_series(1, 3);`
 - FROM function_name ( argument [, ...] ): `CREATE VIEW st_v AS SELECT * FROM pg_catalog.generate_series(1, 3);`
 - FROM function_name ( … ) [ AS ] alias [ ( column_alias [, ...] ) ]: `CREATE VIEW st_v AS SELECT g FROM generate_series(1, 3) AS g;`
@@ -3648,7 +3632,6 @@ Rejection probes: the dialect refuses 8 of 8.
 - FROM ROWS FROM ( … ) WITH ORDINALITY: `CREATE VIEW st_v AS SELECT * FROM ROWS FROM (generate_series(1, 3)) WITH ORDINALITY;`
 - FROM ROWS FROM ( … ) WITH ORDINALITY: `CREATE VIEW st_v AS SELECT r.o FROM ROWS FROM (generate_series(1, 3)) WITH ORDINALITY AS r (n, o);`
 - FROM LATERAL ROWS FROM ( … ): `CREATE VIEW st_v AS SELECT r FROM st_t, LATERAL ROWS FROM (generate_series(1, st_t.a)) AS r;`
-- FROM from_item, from_item (comma list): `CREATE VIEW st_v AS SELECT st_t.a FROM st_t, st_u;`
 - FROM from_item, from_item (comma list): `CREATE VIEW st_v AS SELECT st_t.a FROM st_t, st_u, generate_series(1, 2) AS g;`
 
 </details>
@@ -3662,29 +3645,12 @@ Rejection probes: the dialect refuses 8 of 8.
 | [from_item RIGHT [ OUTER ] JOIN from_item](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-JOIN) | covered | 2 / 2 |
 | [from_item FULL [ OUTER ] JOIN from_item](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-JOIN) | covered | 2 / 2 |
 | [from_item CROSS JOIN from_item](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-JOIN) | covered | 1 / 1 |
-| [from_item join_type from_item USING ( join_column [, ...] )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-JOIN) | partial | 2 / 3 |
-| [from_item join_type from_item USING ( … ) AS join_using_alias](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-JOIN) | missing | 0 / 1 |
-| [from_item NATURAL join_type from_item](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-JOIN) | missing | 0 / 8 |
+| [from_item join_type from_item USING ( join_column [, ...] )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-JOIN) | covered | 3 / 3 |
+| [from_item join_type from_item USING ( … ) AS join_using_alias](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-JOIN) | covered | 1 / 1 |
+| [from_item NATURAL join_type from_item](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-JOIN) | covered | 8 / 8 |
 | [Chained joins](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-JOIN) | covered | 2 / 2 |
 | [( joined_table )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-JOIN) | covered | 2 / 2 |
-| [( joined_table ) [ AS ] alias [ ( column_alias [, ...] ) ]](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLE-ALIASES) | missing | 0 / 2 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- from_item join_type from_item USING ( join_column [, ...] ): `CREATE VIEW st_v AS SELECT a FROM st_t JOIN (SELECT a, c AS b FROM st_u) AS s USING (a, b);`
-- from_item join_type from_item USING ( … ) AS join_using_alias: `CREATE VIEW st_v AS SELECT j.a FROM st_t JOIN st_u USING (a) AS j;`
-- from_item NATURAL join_type from_item: `CREATE VIEW st_v AS SELECT a FROM st_t NATURAL JOIN st_u;`
-- from_item NATURAL join_type from_item: `CREATE VIEW st_v AS SELECT a FROM st_t NATURAL INNER JOIN st_u;`
-- from_item NATURAL join_type from_item: `CREATE VIEW st_v AS SELECT a FROM st_t NATURAL LEFT JOIN st_u;`
-- from_item NATURAL join_type from_item: `CREATE VIEW st_v AS SELECT a FROM st_t NATURAL LEFT OUTER JOIN st_u;`
-- from_item NATURAL join_type from_item: `CREATE VIEW st_v AS SELECT a FROM st_t NATURAL RIGHT JOIN st_u;`
-- from_item NATURAL join_type from_item: `CREATE VIEW st_v AS SELECT a FROM st_t NATURAL RIGHT OUTER JOIN st_u;`
-- from_item NATURAL join_type from_item: `CREATE VIEW st_v AS SELECT a FROM st_t NATURAL FULL JOIN st_u;`
-- from_item NATURAL join_type from_item: `CREATE VIEW st_v AS SELECT a FROM st_t NATURAL FULL OUTER JOIN st_u;`
-- ( joined_table ) [ AS ] alias [ ( column_alias [, ...] ) ]: `CREATE VIEW st_v AS SELECT j.a FROM (st_t JOIN st_u USING (a)) AS j;`
-- ( joined_table ) [ AS ] alias [ ( column_alias [, ...] ) ]: `CREATE VIEW st_v AS SELECT j.p FROM (st_t JOIN st_u USING (a)) j (p, q, r);`
-
-</details>
+| [( joined_table ) [ AS ] alias [ ( column_alias [, ...] ) ]](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLE-ALIASES) | covered | 2 / 2 |
 
 ## Query: WHERE, GROUP BY, HAVING, WINDOW
 
@@ -3740,20 +3706,11 @@ Rejection probes: the dialect refuses 8 of 8.
 | [FOR NO KEY UPDATE](https://www.postgresql.org/docs/18/sql-select.html#SQL-FOR-UPDATE-SHARE) | covered | 1 / 1 |
 | [FOR SHARE](https://www.postgresql.org/docs/18/sql-select.html#SQL-FOR-UPDATE-SHARE) | covered | 1 / 1 |
 | [FOR KEY SHARE](https://www.postgresql.org/docs/18/sql-select.html#SQL-FOR-UPDATE-SHARE) | covered | 1 / 1 |
-| [FOR lock_strength OF from_reference [, ...]](https://www.postgresql.org/docs/18/sql-select.html#SQL-FOR-UPDATE-SHARE) | missing | 0 / 2 |
-| [FOR lock_strength … NOWAIT](https://www.postgresql.org/docs/18/sql-select.html#SQL-FOR-UPDATE-SHARE) | partial | 1 / 2 |
+| [FOR lock_strength OF from_reference [, ...]](https://www.postgresql.org/docs/18/sql-select.html#SQL-FOR-UPDATE-SHARE) | covered | 2 / 2 |
+| [FOR lock_strength … NOWAIT](https://www.postgresql.org/docs/18/sql-select.html#SQL-FOR-UPDATE-SHARE) | covered | 2 / 2 |
 | [FOR lock_strength … SKIP LOCKED](https://www.postgresql.org/docs/18/sql-select.html#SQL-FOR-UPDATE-SHARE) | covered | 2 / 2 |
-| [Several locking clauses](https://www.postgresql.org/docs/18/sql-select.html#SQL-FOR-UPDATE-SHARE) | missing | 0 / 1 |
+| [Several locking clauses](https://www.postgresql.org/docs/18/sql-select.html#SQL-FOR-UPDATE-SHARE) | covered | 1 / 1 |
 | [Locking clause after LIMIT / OFFSET](https://www.postgresql.org/docs/18/sql-select.html#SQL-FOR-UPDATE-SHARE) | covered | 2 / 2 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- FOR lock_strength OF from_reference [, ...]: `SELECT st_t.a FROM st_t, st_u FOR UPDATE OF st_t;`
-- FOR lock_strength OF from_reference [, ...]: `SELECT x.a FROM st_t AS x, st_u FOR SHARE OF x, st_u;`
-- FOR lock_strength … NOWAIT: `SELECT st_t.a FROM st_t, st_u FOR SHARE OF st_t NOWAIT;`
-- Several locking clauses: `SELECT st_t.a FROM st_t, st_u FOR UPDATE OF st_t FOR SHARE OF st_u NOWAIT;`
-
-</details>
 
 ## Query: WITH
 
@@ -3770,7 +3727,7 @@ Rejection probes: the dialect refuses 8 of 8.
 | [WITH RECURSIVE … CYCLE … SET … USING …](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-CYCLE) | missing | 0 / 2 |
 | [WITH RECURSIVE … CYCLE … SET … TO … DEFAULT … USING …](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-CYCLE) | missing | 0 / 1 |
 | [WITH RECURSIVE … SEARCH … CYCLE …](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-CYCLE) | missing | 0 / 1 |
-| [WITH in a subquery](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-SELECT) | missing | 0 / 1 |
+| [WITH in a subquery](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-SELECT) | covered | 1 / 1 |
 | [WITH … AS ( INSERT … )](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-MODIFYING) | missing | 0 / 2 |
 | [WITH … AS ( UPDATE … )](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-MODIFYING) | missing | 0 / 1 |
 | [WITH … AS ( DELETE … )](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-MODIFYING) | missing | 0 / 1 |
@@ -3789,7 +3746,6 @@ Rejection probes: the dialect refuses 8 of 8.
 - WITH RECURSIVE … CYCLE … SET … USING …: `CREATE VIEW st_v AS WITH RECURSIVE r (id, parent) AS (SELECT id, parent FROM st_tree UNION ALL SELECT t.id, t.parent FROM st_tree AS t JOIN r ON t.parent = r.id) CYCLE id, parent SET seen USING path SELECT id FROM r;`
 - WITH RECURSIVE … CYCLE … SET … TO … DEFAULT … USING …: `CREATE VIEW st_v AS WITH RECURSIVE r (id) AS (SELECT id FROM st_tree UNION ALL SELECT t.id FROM st_tree AS t JOIN r ON t.parent = r.id) CYCLE id SET seen TO 'Y' DEFAULT 'N' USING path SELECT id FROM r;`
 - WITH RECURSIVE … SEARCH … CYCLE …: `CREATE VIEW st_v AS WITH RECURSIVE r (id) AS (SELECT id FROM st_tree UNION ALL SELECT t.id FROM st_tree AS t JOIN r ON t.parent = r.id) SEARCH DEPTH FIRST BY id SET ord CYCLE id SET seen USING path SELECT id FROM r;`
-- WITH in a subquery: `CREATE VIEW st_v AS SELECT s.a FROM (WITH w AS (SELECT a FROM st_t) SELECT a FROM w) AS s;`
 - WITH … AS ( INSERT … ): `WITH w AS (INSERT INTO st_t VALUES (1, 'x') RETURNING a) SELECT a FROM w;`
 - WITH … AS ( INSERT … ): `WITH w AS (INSERT INTO st_t VALUES (1, 'x')) SELECT 1 AS st_done;`
 - WITH … AS ( UPDATE … ): `WITH w AS (UPDATE st_t SET b = 'z' RETURNING a) SELECT a FROM w;`
@@ -3901,7 +3857,7 @@ Rejection probes: the dialect refuses 8 of 8.
 | [UPDATE ONLY table_name](https://www.postgresql.org/docs/18/sql-update.html) | covered | 1 / 1 |
 | [UPDATE table_name *](https://www.postgresql.org/docs/18/sql-update.html) | missing | 0 / 1 |
 | [UPDATE table_name [ AS ] alias](https://www.postgresql.org/docs/18/sql-update.html) | covered | 2 / 2 |
-| [UPDATE … FROM from_item [, ...]](https://www.postgresql.org/docs/18/sql-update.html) | partial | 2 / 3 |
+| [UPDATE … FROM from_item [, ...]](https://www.postgresql.org/docs/18/sql-update.html) | covered | 3 / 3 |
 | [UPDATE … WHERE condition](https://www.postgresql.org/docs/18/sql-update.html) | covered | 1 / 1 |
 | [UPDATE … WHERE CURRENT OF cursor_name](https://www.postgresql.org/docs/18/sql-update.html) | missing | 0 / 1 |
 | [UPDATE … RETURNING](https://www.postgresql.org/docs/18/sql-update.html) | missing | 0 / 3 |
@@ -3918,7 +3874,6 @@ Rejection probes: the dialect refuses 8 of 8.
 - UPDATE … SET column with subfield or subscript: `UPDATE st_c SET arr[1] = 5;`
 - UPDATE … SET column with subfield or subscript: `UPDATE st_c SET p.x = 3;`
 - UPDATE table_name *: `UPDATE st_t * SET b = 'z';`
-- UPDATE … FROM from_item [, ...]: `UPDATE st_t SET b = s.c FROM st_u AS s, st_u AS z WHERE st_t.a = s.a AND s.a = z.a;`
 - UPDATE … WHERE CURRENT OF cursor_name: `UPDATE st_t SET b = 'z' WHERE CURRENT OF st_cur;`
 - UPDATE … RETURNING: `UPDATE st_t SET b = 'z' RETURNING *;`
 - UPDATE … RETURNING: `UPDATE st_t SET b = 'z' RETURNING a AS x, b y;`
@@ -3941,7 +3896,7 @@ Rejection probes: the dialect refuses 8 of 8.
 | [DELETE FROM ONLY table_name](https://www.postgresql.org/docs/18/sql-delete.html) | covered | 1 / 1 |
 | [DELETE FROM table_name *](https://www.postgresql.org/docs/18/sql-delete.html) | missing | 0 / 1 |
 | [DELETE FROM table_name [ AS ] alias](https://www.postgresql.org/docs/18/sql-delete.html) | covered | 2 / 2 |
-| [DELETE … USING from_item [, ...]](https://www.postgresql.org/docs/18/sql-delete.html) | partial | 2 / 3 |
+| [DELETE … USING from_item [, ...]](https://www.postgresql.org/docs/18/sql-delete.html) | covered | 3 / 3 |
 | [DELETE … WHERE condition](https://www.postgresql.org/docs/18/sql-delete.html) | covered | 1 / 1 |
 | [DELETE … WHERE CURRENT OF cursor_name](https://www.postgresql.org/docs/18/sql-delete.html) | missing | 0 / 1 |
 | [DELETE … RETURNING](https://www.postgresql.org/docs/18/sql-delete.html) | missing | 0 / 3 |
@@ -3952,7 +3907,6 @@ Rejection probes: the dialect refuses 8 of 8.
 <details><summary>Probes not parsed yet</summary>
 
 - DELETE FROM table_name *: `DELETE FROM st_t *;`
-- DELETE … USING from_item [, ...]: `DELETE FROM st_t USING st_u AS s, st_u AS z WHERE st_t.a = s.a AND s.a = z.a;`
 - DELETE … WHERE CURRENT OF cursor_name: `DELETE FROM st_t WHERE CURRENT OF st_cur;`
 - DELETE … RETURNING: `DELETE FROM st_t RETURNING *;`
 - DELETE … RETURNING: `DELETE FROM st_t RETURNING a AS x, b y;`

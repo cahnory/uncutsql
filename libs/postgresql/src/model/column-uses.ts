@@ -5,6 +5,7 @@ import { isRecord } from "@uncutsql/core/utils";
 
 import type { LockingClause } from "../codecs/query/types.ts";
 import {
+  fromOperands,
   groupingExpressions,
   hasUsing,
   mapChildren,
@@ -62,13 +63,14 @@ const fromEntries = (item: unknown, scope: Scope, columnsOf: ColumnsOf): readonl
   if (!isRecord(item)) {
     return [];
   }
-  if (item["_tag"] === "Join") {
-    return [
-      ...fromEntries(item["left"], scope, columnsOf),
-      ...fromEntries(item["right"], scope, columnsOf),
-    ];
+  const operands = fromOperands(item);
+  if (operands !== undefined) {
+    return operands.flatMap((operand) => fromEntries(operand, scope, columnsOf));
   }
   const { alias, schema, table } = item as { alias?: string; schema?: string; table: string };
+  if (item["_tag"] === "DerivedTable") {
+    return [{ columns: undefined, name: alias ?? "" }];
+  }
   return [
     schema === undefined
       ? { columns: scope.ctes.get(table), name: alias ?? table }
