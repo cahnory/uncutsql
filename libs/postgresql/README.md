@@ -237,9 +237,10 @@ To apply those migrations, also install
   query; the rows and values of a recursive one are unknown. An `INSERT`, `UPDATE`, `DELETE` or
   `MERGE` in a `WITH` writes on the statement's snapshot: the main statement and the later CTEs read
   the state before it. Each such write that deletes, truncates or overwrites is asked about by
-  `finalize`, naming its table. A reference to a data-modifying CTE reads the values it writes, as
-  its `RETURNING` columns. Duplicate CTE names, a column list longer than the query's columns, a
-  data-modifying `WITH` in a view or materialized view, a nested one, a CTE read without
+  `finalize`, naming its table. A reference to a data-modifying CTE reads its `RETURNING` columns:
+  an `UPDATE` or `DELETE` carries the values it writes (`new` in a `DELETE` is NULL), while those of
+  an `INSERT` or `MERGE` are unknown. Duplicate CTE names, a column list longer than the query's
+  columns, a data-modifying `WITH` in a view or materialized view, a nested one, a CTE read without
   `RETURNING`, and the recursion PostgreSQL refuses are refused with its words.
 - **`CREATE MATERIALIZED VIEW [IF NOT EXISTS] name [(…)] AS query [WITH [NO] DATA]`**, with the
   queries of `CREATE VIEW`. Schema files, formatting and code generation accept it (generated code

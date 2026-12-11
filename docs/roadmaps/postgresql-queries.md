@@ -138,7 +138,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] Parse `AS (values)`, `MATERIALIZED`, `NOT MATERIALIZED`, `RECURSIVE` with `SEARCH DEPTH | BREADTH FIRST` and `CYCLE` (both forms), `WITH` in subqueries, `WITH` before `INSERT`, `UPDATE`, `DELETE` and `MERGE`, and data-modifying CTEs (`INSERT`, `UPDATE`, `DELETE`, `MERGE`, also under `RECURSIVE`).
       Done: read-only `WITH` (PGQ-07-1) and data-modifying CTEs (PGQ-07-2) parse; PostgreSQL's placement refusals are parse errors.
 - [x] Lowering as [ADR 0054 Decision 4](../adr/0054-postgresql-queries-and-data-statements.md#decision-4--with): read-only CTEs inline, recursive ones `opaque`; each data-modifying CTE gives its own flows on the statement's snapshot; `RETURNING` read by another part carries the written values.
-      Done (PGQ-07-2): finalize asks once per destructive CTE; see [`libs/postgresql/DEVELOPMENT.md`](../../libs/postgresql/DEVELOPMENT.md).
+      Done (PGQ-07-2): finalize asks once per destructive CTE; see [`libs/postgresql/DEVELOPMENT.md`](../../libs/postgresql/DEVELOPMENT.md). PGQ-07-4: the README documents it.
 
 **Acceptance:** the coverage report shows `Query: WITH` and the `WITH …` forms of `INSERT`, `UPDATE`, `DELETE` and `MERGE` covered. The corpus report's `WITH` blocker is gone. Tests cover one-snapshot reads across CTEs and the same-table rule.
 **Depends on:** PGQ-06
