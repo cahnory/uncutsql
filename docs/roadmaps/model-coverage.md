@@ -29,7 +29,7 @@ This roadmap builds the measure for both dialects, makes SQLite 100% modelled (i
 
 ### MCV-01 — ADR accepted, replay entry point, time budget
 
-Entry point: `replayProbe` in `@uncutsql/core` (no public single path exists; MCV-02 adds it). Budget: 3 s ([DEVELOPMENT.md](../../apps/syntax-coverage/DEVELOPMENT.md#time-budget)).
+Entry point `replayProbe` (`@uncutsql/core`, added by MCV-02); budget 3 s ([DEVELOPMENT.md](../../apps/syntax-coverage/DEVELOPMENT.md#time-budget)).
 
 - [x] Check the ADR against the code: the analyzer and renderer, the outcome codes, `toDatabaseSchema` for both dialects, the CLI's chain replay (`libs/cli/src/chain.ts`) and how a migration's data statements reach the data-flow lowering. Choose the public entry point that replays "setup as schema, probe as migration" for both dialects; cite it in "Code this relies on". If no public path exists, the ADR says which small public function is added and where.
 - [x] Confirm the ADR number is free on `origin/main` and every `roadmap/*` branch; rename the file and links.
