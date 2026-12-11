@@ -1,0 +1,162 @@
+# PostgreSQL queries roadmap
+
+## Goal and scope
+
+The PostgreSQL dialect parses 21.3% of PostgreSQL 18's grammar ([syntax coverage report](../syntax-coverage/postgresql.md)). Queries and data statements are what data migrations are made of, and the [corpus report](../postgresql-corpus-report.md) shows them blocking real schemas (`WITH`, derived tables, `LATERAL`, the comma `FROM` list, table functions).
+
+This roadmap brings these report sections to 100%, parsed and modelled as [ADR 0054](../adr/0054-postgresql-queries-and-data-statements.md) decides: `Query statements`, the nine `Query:` sections, `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `TRUNCATE` and `CREATE TABLE AS` (210 forms, about 59 covered today; the report goes from 21.3% to about 29%). It is the second step of [ADR 0053 Decision 7](../adr/0053-full-grammar-and-statement-outcomes.md#decision-7--order-of-the-work).
+
+Decided with the user (2026-12-11):
+
+- **`MERGE` and `TRUNCATE` are in; `COPY` is not.** `COPY` goes to the operational roadmap.
+- **Everything is modelled.** Each form is checked in replay and lowered in the data-flow model, including `MERGE`, data-modifying `WITH`, `CREATE TABLE … AS` and `SELECT … INTO`. Only `WHERE CURRENT OF` and `CREATE TABLE … AS EXECUTE`, which need cursors and prepared statements, are `NotModelledYet` (ADR 0054 Decision 7).
+
+## Architectural invariants
+
+1. **The engine is the reference.** A form is in scope when PostgreSQL 18 accepts and runs it. The syntax coverage catalog lists the forms; a probe added to it is checked on the engine first (`pnpm coverage:syntax --native`). Refusals mirror PostgreSQL's.
+2. **Typed and canonical.** Every form parses to a typed AST node whose codec encodes it back canonically. No generic fallback reads an unknown statement or clause as tokens.
+3. **Never ignored, sound before exact.** Every parsed statement gets its ADR 0053 class and its effect in replay and in the data-flow model. What the lowering cannot know is `Opaque` (values), `opaque` (rows) or `OpaqueCondition`, which asks; a fit check never passes because a form is unknown.
+4. **One snapshot per statement.** The flows of one statement read the state before it (ADR 0054 Decision 2).
+5. **One language.** No statement is refused because of the file it is in (ADR 0036 Decision 2.1).
+6. **Generated migrations unchanged.** Generator output stays byte-identical; the demo's checks show it. Existing single-flow statements keep their data-flow outcomes, except where ADR 0054 changes them (several-table `TRUNCATE`, writes to views).
+7. **The report is current.** A change to what parses regenerates `docs/syntax-coverage/postgresql.md` in the same task; the coverage test fails otherwise.
+8. **Parser speed has a budget,** set at PGQ-01 from `pnpm bench:dialects` and checked at PGQ-09.
+9. **No backward compatibility.** A changed message, AST shape or flow contract replaces the old one.
+
+## Milestones
+
+| ID     | Owner             | Depends on     | Deliverable                                               | Relative effort | Status     |
+| ------ | ----------------- | -------------- | --------------------------------------------------------- | --------------- | ---------- |
+| PGQ-01 | Docs              | —              | ADR 0054 accepted, speed budget                           | Low             | ⏳ Pending |
+| PGQ-02 | Core / PostgreSQL | PGQ-01         | Several flows per statement, `TRUNCATE`                   | Medium          | ⏳ Pending |
+| PGQ-03 | PostgreSQL        | PGQ-01         | Query statements and clauses                              | Medium          | ⏳ Pending |
+| PGQ-04 | PostgreSQL        | PGQ-03         | `FROM` items and joins                                    | Medium–high     | ⏳ Pending |
+| PGQ-05 | PostgreSQL        | PGQ-02, PGQ-04 | `INSERT`, `UPDATE`, `DELETE`, writes to views             | Medium–high     | ⏳ Pending |
+| PGQ-06 | PostgreSQL        | PGQ-05         | `MERGE`                                                   | Medium–high     | ⏳ Pending |
+| PGQ-07 | PostgreSQL        | PGQ-06         | `WITH`, read-only and data-modifying                      | High            | ⏳ Pending |
+| PGQ-08 | PostgreSQL        | PGQ-02, PGQ-07 | Query result typing, `CREATE TABLE … AS`, `SELECT … INTO` | High            | ⏳ Pending |
+| PGQ-09 | Harness / all     | PGQ-02..08     | Rejection probes, 100%, documentation, release            | Medium          | ⏳ Pending |
+
+```mermaid
+flowchart TD
+    Q1[PGQ-01 ADR 0054] --> Q2[PGQ-02 Flows, TRUNCATE]
+    Q1 --> Q3[PGQ-03 Query clauses]
+    Q3 --> Q4[PGQ-04 FROM items]
+    Q2 & Q4 --> Q5[PGQ-05 INSERT, UPDATE, DELETE]
+    Q5 --> Q6[PGQ-06 MERGE]
+    Q6 --> Q7[PGQ-07 WITH]
+    Q2 & Q7 --> Q8[PGQ-08 Result typing, CREATE TABLE AS]
+    Q8 --> Q9[PGQ-09 Rejection probes, 100%, release]
+    classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
+    classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
+```
+
+Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
+
+### PGQ-01 — ADR 0054 accepted, speed budget
+
+- [ ] Check ADR 0054 against the code: `resolveDataStatement` and its read and write sets, `toDataFlow` and `data-flow-values.ts`, core's `StatementFlow` and the composition, fit, loss and cost checks that consume flows (`libs/core/src/data-flow.ts` and its callers), view resolution (`model/views.ts`), the existing diagnostic codes ADR 0054 reuses (`UndeclaredTable`, `UndeclaredColumn`, `DuplicateColumn`, the view-write refusal). Cite the paths it relies on in a "Code this relies on" section.
+- [ ] List each refusal ADR 0054 mirrors from PostgreSQL (non-updatable view column, `ON CONFLICT` with no matching index, `TRUNCATE` without `CASCADE`, duplicate result column) with the existing code it uses. A refusal no existing code fits returns rescope.
+- [ ] Confirm ADR number 0054 is free on `origin/main` and every `roadmap/*` branch; renumber here if not.
+- [ ] If a finding contradicts a decision, return rescope.
+- [ ] Mark ADR 0054 **Accepted** with the date, linking this roadmap.
+- [ ] Record `pnpm bench:dialects` for PostgreSQL and set the speed budget in `libs/postgresql/DEVELOPMENT.md`, as SQLite's (synthetic `parse` and `analyzeSchema` medians, demo `parse` sum; both commits measured in one session at PGQ-09).
+
+**Acceptance:** ADR 0054 is Accepted and cites existing paths; the baseline and budget are recorded.
+**Depends on:** —
+**Design:** ADR 0054, this roadmap's invariants.
+
+### PGQ-02 — Several flows per statement, `TRUNCATE`
+
+- [ ] Core: a statement may lower to several flows; composition applies them on one snapshot, and two flows of one statement writing the same table make those flows `opaque` unless the dialect marks them as disjoint ([ADR 0054 Decision 2](../adr/0054-postgresql-queries-and-data-statements.md#decision-2--several-flows-per-statement-one-snapshot)). The fit, loss and cost checks read them so. SQLite flows are unchanged.
+- [ ] `TRUNCATE`: `ONLY name`, `name *`, `RESTART IDENTITY`, `CONTINUE IDENTITY`, `CASCADE`, `RESTRICT`. One `truncate` flow per table, `CASCADE` adding the referencing tables recursively; `RESTRICT` refused as PostgreSQL refuses it (ADR 0054 Decision 5.4).
+
+**Acceptance:** the coverage report shows `TRUNCATE` covered. Core tests cover one-snapshot reads and the same-table rule; the existing data-flow, fit and data-migration corpus tests pass unchanged except the several-table `TRUNCATE` cases, which now name their targets.
+**Depends on:** PGQ-01
+**Design:** ADR 0054 Decisions 2 and 5.4; ADR 0048 Decision 4.
+
+### PGQ-03 — Query statements and clauses
+
+- [ ] Top-level `SELECT` (with and without `FROM`, empty select list), parenthesized query, `VALUES` (with `ORDER BY`, `LIMIT`, `OFFSET`, `FETCH`), `TABLE [ONLY] name [*]`: data, `write: none`, reads reported (ADR 0054 Decision 3.1).
+- [ ] Select list: `table.*` everywhere it is accepted, `DISTINCT ON (…)`.
+- [ ] `GROUP BY ALL | DISTINCT`, `()`, parenthesized lists, `GROUPING SETS`, `ROLLUP`, `CUBE`, nested elements; `WINDOW name AS (…)`.
+- [ ] Set operations with `VALUES` and `TABLE` operands, and the partial `UNION` / `INTERSECT` / `EXCEPT` forms.
+- [ ] `ORDER BY … USING operator`, `NULLS FIRST | LAST` everywhere, `LIMIT ALL`, `OFFSET … ROW | ROWS`, `FETCH FIRST | NEXT … ROW | ROWS ONLY | WITH TIES`.
+- [ ] Locking clause: `FOR UPDATE | NO KEY UPDATE | SHARE | KEY SHARE`, `OF`, `NOWAIT`, `SKIP LOCKED`, several clauses, after `LIMIT` / `OFFSET`.
+- [ ] Data flow: the row rules of ADR 0054 Decision 3.3 for these clauses.
+
+**Acceptance:** the coverage report shows `Query statements`, `Query: select list and DISTINCT`, `Query: WHERE, GROUP BY, HAVING, WINDOW`, `Query: set operations`, `Query: ORDER BY, LIMIT, OFFSET, FETCH`, `Query: locking clause` and the `VALUES` and `TABLE` forms of `Query: VALUES, TABLE and SELECT INTO` covered. The language service highlights, outlines and completes inside a top-level query.
+**Depends on:** PGQ-01
+**Design:** ADR 0054 Decision 3.
+
+### PGQ-04 — `FROM` items and joins
+
+- [ ] `ONLY`, `*`, `ONLY (name)`, alias with column list, `TABLESAMPLE SYSTEM | BERNOULLI … [REPEATABLE]`.
+- [ ] Derived tables: `(select)` with and without alias, with column aliases, `(VALUES …) alias (…)`, `LATERAL (select)`.
+- [ ] Table functions: `f(…)` with alias and column aliases, `WITH ORDINALITY`, column definition lists, `LATERAL`, `ROWS FROM (…)` with column definitions and `WITH ORDINALITY`. Result columns from the declared function or the built-in catalog, or from the definition list.
+- [ ] Comma-separated `FROM` lists; `NATURAL` joins; `USING (…) AS alias`; parenthesized joined tables with alias.
+- [ ] Name resolution and scopes as ADR 0054 Decision 3.2 states, in queries, views and data statements alike; data-flow rows as Decision 3.3.
+
+**Acceptance:** the coverage report shows `Query: FROM items` and `Query: joins` covered. The corpus report's `derived table`, `LATERAL`, `comma-separated FROM list` and `table function` blockers are gone.
+**Depends on:** PGQ-03
+**Design:** ADR 0054 Decision 3.
+
+### PGQ-05 — `INSERT`, `UPDATE`, `DELETE`, writes to views
+
+- [ ] `INSERT … AS alias`; subfield and subscript targets; `ON CONFLICT` on index expressions, `COLLATE`, operator classes and `ON CONSTRAINT name`, resolved against declared unique indexes and constraints; `DO UPDATE SET (…) = (…)` and `= (subquery)`.
+- [ ] `UPDATE`: `SET (…) = ROW (…)` / `(subquery)`, subfield and subscript targets, `name *`, every `FROM` item. `DELETE`: `name *`, every `USING` item.
+- [ ] `RETURNING` on all three: `*`, expressions with aliases, `old` / `new`, `WITH (OLD AS …, NEW AS …)`.
+- [ ] `WHERE CURRENT OF cursor` parses; replay refuses it with `NotModelledYet` (ADR 0054 Decision 7).
+- [ ] Writes through automatically updatable views, `WITH CHECK OPTION`, `INSTEAD OF` triggers, and the refusals, as [ADR 0054 Decision 5.2](../adr/0054-postgresql-queries-and-data-statements.md#decision-5--insert-update-delete-merge-truncate) states, in name resolution, read and write sets and data flow.
+
+**Acceptance:** the coverage report shows `INSERT`, `UPDATE` and `DELETE` covered, except the `WITH …` forms (PGQ-07). Tests cover each view-write outcome against PostgreSQL with a native test per refusal, and the data-migration corpus passes unchanged.
+**Depends on:** PGQ-02, PGQ-04
+**Design:** ADR 0054 Decisions 5.1, 5.2 and 7; ADR 0046; ADR 0048.
+
+### PGQ-06 — `MERGE`
+
+- [ ] Parse every `MERGE` form of the catalog: `ONLY`, aliases, table or query source, `WHEN MATCHED`, `WHEN NOT MATCHED [BY TARGET]`, `WHEN NOT MATCHED BY SOURCE`, `AND` conditions, `UPDATE SET` (row-value forms included), `DELETE`, `INSERT` (column list, `OVERRIDING`, `DEFAULT VALUES`), `DO NOTHING`, several `WHEN` clauses, `RETURNING` with `merge_action()` and `old` / `new`.
+- [ ] Name checks, read and write sets, and the flows of ADR 0054 Decision 5.3; triggers and foreign-key actions as for the other writes.
+
+**Acceptance:** the coverage report shows `MERGE` covered, except `WITH … MERGE` (PGQ-07). Data-flow tests cover each action kind and a mixed `MERGE`; a differential test against PostgreSQL checks the written values of a representative `MERGE`.
+**Depends on:** PGQ-05
+**Design:** ADR 0054 Decisions 2 and 5.3.
+
+### PGQ-07 — `WITH`, read-only and data-modifying
+
+- [ ] Parse `AS (values)`, `MATERIALIZED`, `NOT MATERIALIZED`, `RECURSIVE` with `SEARCH DEPTH | BREADTH FIRST` and `CYCLE` (both forms), `WITH` in subqueries, `WITH` before `INSERT`, `UPDATE`, `DELETE` and `MERGE`, and data-modifying CTEs (`INSERT`, `UPDATE`, `DELETE`, `MERGE`, also under `RECURSIVE`).
+- [ ] Lowering as [ADR 0054 Decision 4](../adr/0054-postgresql-queries-and-data-statements.md#decision-4--with): read-only CTEs inline, recursive ones `opaque`; each data-modifying CTE gives its own flows on the statement's snapshot; `RETURNING` read by another part carries the written values.
+
+**Acceptance:** the coverage report shows `Query: WITH` and the `WITH …` forms of `INSERT`, `UPDATE`, `DELETE` and `MERGE` covered. The corpus report's `WITH` blocker is gone. Tests cover one-snapshot reads across CTEs and the same-table rule.
+**Depends on:** PGQ-06
+**Design:** ADR 0054 Decisions 2 and 4.
+
+### PGQ-08 — Query result typing, `CREATE TABLE … AS`, `SELECT … INTO`
+
+- [ ] One query result typing helper in the dialect, typing result columns as [ADR 0054 Decision 6.3](../adr/0054-postgresql-queries-and-data-statements.md#decision-6--create-table--as-and-select--into) states; an untyped column makes the statement `NotModelledYet` with the cast hint.
+- [ ] Parse every `CREATE TABLE AS` form (temporary, unlogged, `IF NOT EXISTS`, column list, `USING`, `WITH (…)`, `WITHOUT OIDS`, `ON COMMIT`, `TABLESPACE`, `WITH [NO] DATA`) and `SELECT … INTO [TEMPORARY | TEMP | UNLOGGED] [TABLE]` with other clauses. `CREATE TABLE … AS EXECUTE` parses and is `NotModelledYet`.
+- [ ] Replay creates the table (Decision 6.1–6.2, temporary tables as today); flows as Decision 6.4. Codegen sees the columns.
+
+**Acceptance:** the coverage report shows `CREATE TABLE AS` and `Query: VALUES, TABLE and SELECT INTO` covered. Typing tests compare each typed column with PostgreSQL's (`pg_attribute` after the statement runs natively), one case per rule.
+**Depends on:** PGQ-02, PGQ-07
+**Design:** ADR 0054 Decision 6.
+
+### PGQ-09 — Rejection probes, 100%, documentation and release
+
+- [ ] PostgreSQL rejection probes for these sections where a rule is easy to get too loose: clause order, reserved words as bare aliases, option combinations (`FETCH … WITH TIES` without `ORDER BY`, `SKIP LOCKED` with `NOWAIT`, `DEFAULT VALUES` with `OVERRIDING`), forms the grammar diagrams suggest that PostgreSQL refuses. Checked with `--native`.
+- [ ] The sections of this roadmap read 100%, and no rejection probe is accepted.
+- [ ] `pnpm bench:dialects` is within the PGQ-01 budget.
+- [ ] `libs/postgresql/README.md` covers queries, data statements, `CREATE TABLE … AS` and their effects; `libs/postgresql/DEVELOPMENT.md` and `libs/core/DEVELOPMENT.md` match; the root README is current. Changesets for each changed package.
+
+**Acceptance:** `pnpm verify` passes; the sections of this roadmap read 100% in the PostgreSQL report.
+**Depends on:** PGQ-02, PGQ-03, PGQ-04, PGQ-05, PGQ-06, PGQ-07, PGQ-08
+**Design:** ADR 0053, ADR 0054.
+
+## Later, out of scope
+
+- `COPY` (operational roadmap); cursors and prepared statements, which make `WHERE CURRENT OF` and `CREATE TABLE … AS EXECUTE` modelled.
+- Value expressions, type names, SQL/JSON and XML, `JSON_TABLE` and `XMLTABLE` (types and expressions roadmap).
+- Inheritance and partitions in name resolution and data flow.
+- Typing view columns with the query result typing helper.
+- `generate` writing any of these forms.
+- Experimental dialects.
