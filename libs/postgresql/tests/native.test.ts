@@ -64,6 +64,7 @@ import { foldedGuardTests } from "./native/folded-guard.ts";
 import { fromScopeTests } from "./native/from-scopes.ts";
 import { migrationTests } from "./native/migrations.ts";
 import { queryTailTests } from "./native/query-tail.ts";
+import { returningTests } from "./native/returning.ts";
 import {
   externalCluster,
   leftoverAction,
@@ -1889,6 +1890,7 @@ arbiterTests(native, server);
 windowTests(native, server);
 queryTailTests(native, server);
 fromScopeTests(native, server);
+returningTests(native, server);
 
 // The dialect side of `extract` (ADR 0031 Decisions 5 and 6): H1 and H2.
 extractTests(

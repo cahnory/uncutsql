@@ -271,12 +271,19 @@ const insert = {
     "INSERT INTO t VALUES (1) ON CONFLICT (a) WHERE a > 0 DO NOTHING",
     "INSERT INTO t VALUES (1) ON CONFLICT (a, b) DO UPDATE SET a = 2, b = DEFAULT WHERE t.a < 3",
     "INSERT INTO t AS x (p.f) VALUES (1) ON CONFLICT ON CONSTRAINT c DO NOTHING",
+    "INSERT INTO t SELECT 1 RETURNING a",
+    "INSERT INTO t VALUES (1) ON CONFLICT DO NOTHING RETURNING *, s.t.*, new.a AS x, a + 1 y",
   ],
   rejected: [
     "INSERT INTO t",
     "INSERT INTO t (a) DEFAULT",
-    "INSERT INTO t SELECT 1 RETURNING a",
-    "INSERT INTO t VALUES (1) RETURNING a",
+    "INSERT INTO t VALUES (1) RETURNING",
+    "INSERT INTO t VALUES (1) RETURNING a ON CONFLICT DO NOTHING",
+    "INSERT INTO t VALUES (1) RETURNING WITH () a",
+    "INSERT INTO t VALUES (1) RETURNING WITH (OLD o) a",
+    "INSERT INTO t VALUES (1) RETURNING WITH (OLD AS o, OLD AS p) a",
+    "INSERT INTO t VALUES (1) RETURNING WITH (NEW AS n, NEW AS m) a",
+    "INSERT INTO t VALUES (1) RETURNING WITH (OLD AS o)",
     "INSERT INTO t OVERRIDING VALUE VALUES (1)",
     "INSERT INTO t OVERRIDING SYSTEM VALUES (1)",
     "INSERT INTO t OVERRIDING SYSTEM VALUE DEFAULT VALUES",
@@ -288,8 +295,12 @@ const insert = {
   ],
 };
 const deleteStatement = {
-  accepted: ["DELETE FROM t", "DELETE FROM ONLY s.t AS x USING u WHERE x.a = u.a"],
-  rejected: ["DELETE t", "DELETE FROM t RETURNING a", "DELETE FROM t USING a,", "DELETE FROM"],
+  accepted: [
+    "DELETE FROM t",
+    "DELETE FROM ONLY s.t AS x USING u WHERE x.a = u.a",
+    "DELETE FROM t RETURNING WITH (NEW AS n, OLD AS o) o.*, n.a",
+  ],
+  rejected: ["DELETE t", "DELETE FROM t RETURNING", "DELETE FROM t USING a,", "DELETE FROM"],
 };
 const truncate = {
   accepted: [
@@ -314,11 +325,12 @@ const update = {
     "UPDATE ONLY s.t AS x SET a = DEFAULT, b = x.b + 1 FROM u WHERE x.a = u.a",
     "UPDATE t x SET a = (SELECT max(b) FROM u) FROM u JOIN v ON u.a = v.a",
     "UPDATE t * SET (a, b) = (1, DEFAULT), c[1:2] = '{1}' WHERE CURRENT OF c",
+    "UPDATE t SET a = 1 WHERE a = 2 RETURNING old.*, new.a",
   ],
   rejected: [
     "UPDATE t",
     "UPDATE t SET",
-    "UPDATE t SET a = 1 RETURNING a",
+    "UPDATE t SET a = 1 RETURNING a WHERE a = 2",
     "UPDATE t SET (a) = (1)",
     "UPDATE t SET a = 1 FROM u,",
     "UPDATE t SET a = 1 WHERE CURRENT OF",

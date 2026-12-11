@@ -1762,6 +1762,21 @@ Tests: `tests/data-statement-use.test.ts`.
 
 Tests: `tests/data-statement-clauses.test.ts`, `tests/native/arbiters.ts`.
 
+### RETURNING (ADR 0054 Decision 5.1, PGQ-05-2)
+
+- AST: `Insert`, `Update` and `Delete` have `returning?: Returning` (`oldAlias?`, `newAlias?`,
+  `outputs: ResultColumn[]`), one codec (`returningRule`). It prints `OLD` before `NEW`.
+- Names (`withReturnedRows` in `model/column-uses.ts`), as PostgreSQL: `old` and `new` answer
+  qualified names only; one without an alias is left out when its name is taken; an alias that is
+  already a name of the statement is `DuplicateRelation`. `OLD` or `NEW` twice is a parse error.
+- Effect: column reads are added to `reads` (`old`, `new` and the target read the target); no write.
+  `DataResolution.sourceReads` leaves an `INSERT`'s `RETURNING` out of its row sources and values.
+- A call of a declared function in `RETURNING` makes the flow unresolved, as in any other clause.
+- Not refused: aggregate and window calls in `RETURNING`. Not rewritten by retargeting.
+
+Tests: `tests/data-statement-clauses.test.ts`, `tests/data-statement-print.test.ts`,
+`tests/native/returning.ts`.
+
 **Statements that cannot run in the transaction (ADR 0045 Decision 4.3, DMG-02-3).** In a document
 that has a `BEGIN … COMMIT` envelope, `toDatabaseSchema` reports, located at the statement (tests:
 `tests/transaction-rules.test.ts`):

@@ -26,14 +26,16 @@ import type { QualifiedName, Reader } from "./create-table/clauses.ts";
 import {
   assignmentsRule,
   defaultRefusal,
+  encodeReturning,
   notYet,
   onConflictRule,
+  optionalReturning,
   rejectWords,
   targetListRule,
   valueRule,
   valuesRule,
 } from "./data-statements.ts";
-import type { OnConflict, SetTarget, Value } from "./data-statements.ts";
+import type { OnConflict, Returning, SetTarget, Value } from "./data-statements.ts";
 import { rejectAt } from "./expression/members.ts";
 import type { Expression } from "./expression/types.ts";
 import { keyword } from "./lexical.ts";
@@ -90,6 +92,7 @@ export interface Insert {
   readonly onConflict?: OnConflict;
   readonly overriding?: "system" | "user";
   readonly query?: Query;
+  readonly returning?: Returning;
   readonly schema?: string;
   /** At least one row, each with at least one value. */
   readonly values?: readonly (readonly Value[])[];
@@ -323,11 +326,13 @@ export const insertRule = ({
   expression,
   names,
   query,
+  returning,
   term,
 }: {
   readonly expression: Codec<Expression>;
   readonly names: PostgresNames;
   readonly query: Codec<Query>;
+  readonly returning: Codec<Returning>;
   /** An index term, as `ON CONFLICT` names it. */
   readonly term: Codec<IndexTerm>;
 }): Codec<Insert> => {
@@ -401,7 +406,7 @@ export const insertRule = ({
           const onConflict = (yield* peek(state, words.on))
             ? { onConflict: yield* need(state, conflict) }
             : {};
-          yield* rejectWords(state, "INSERT …", ["RETURNING"]);
+          const output = yield* optionalReturning(state, returning);
           for (const row of "values" in source ? source.values : []) {
             for (const [at, item] of (list ?? []).entries()) {
               const refused = defaultRefusal(item, row[at]);
@@ -418,6 +423,7 @@ export const insertRule = ({
             ...(overriding === undefined ? {} : { overriding }),
             ...source,
             ...onConflict,
+            ...output,
           });
         }),
       encode: (value) =>
@@ -448,7 +454,8 @@ export const insertRule = ({
                 : yield* query.encode(value.query!);
           const onConflict =
             value.onConflict === undefined ? "" : ` ${yield* conflict.encode(value.onConflict)}`;
-          return `INSERT INTO ${target}${list}${overriding} ${source}${onConflict}`;
+          const output = yield* encodeReturning(returning, value.returning);
+          return `INSERT INTO ${target}${list}${overriding} ${source}${onConflict}${output}`;
         }),
     }),
   );

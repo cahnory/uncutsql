@@ -45,7 +45,7 @@ import { alterTypeRule, createEnumTypeRule } from "./codecs/create-type.ts";
 import type { AlterType, CreateEnumType } from "./codecs/create-type.ts";
 import { createViewRule } from "./codecs/create-view.ts";
 import type { CreateView } from "./codecs/create-view.ts";
-import { deleteRule, truncateRule, updateRule } from "./codecs/data-statements.ts";
+import { deleteRule, returningRule, truncateRule, updateRule } from "./codecs/data-statements.ts";
 import type { Delete, Truncate, Update } from "./codecs/data-statements.ts";
 import {
   declareExternalExtensionRule,
@@ -92,6 +92,7 @@ import { postgresNames } from "./codecs/lexical.ts";
 import type { PostgresNames } from "./codecs/lexical.ts";
 import { fromItemRule, tableReferenceRule } from "./codecs/query/from.ts";
 import { queryRule } from "./codecs/query/query.ts";
+import { bareLabelRule, resultColumnRule } from "./codecs/query/result-columns.ts";
 import type { Query } from "./codecs/query/types.ts";
 import { postgresqlStatementMembers, schemaRule, statementRule } from "./codecs/schema.ts";
 import type { PostgresqlStatementMembers, Statement } from "./codecs/schema.ts";
@@ -292,10 +293,15 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const begin = beginRule();
   const commit = commitRule();
   const indexExpression = withoutSubqueries(expression, "index expressions");
+  const returning = returningRule({
+    names,
+    output: resultColumnRule({ bareLabel: bareLabelRule(lexicon), expression, names }),
+  });
   const insert = insertRule({
     expression,
     names,
     query,
+    returning,
     term: indexTermRule({ expression: indexExpression, names }),
   });
   const dataRules = {
@@ -305,6 +311,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       tableReferenceRule({ expression, names }),
     ),
     names,
+    returning,
   };
   const updateStatement = updateRule(dataRules);
   const deleteStatement = deleteRule(dataRules);

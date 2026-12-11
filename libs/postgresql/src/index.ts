@@ -179,6 +179,7 @@ export type {
   Delete,
   Indirection,
   OnConflict,
+  Returning,
   RowAssignment,
   SetClause,
   SetTarget,

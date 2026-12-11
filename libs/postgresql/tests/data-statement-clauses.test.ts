@@ -9,6 +9,7 @@ import type { DataFlow, DataStatementUse, SchemaDiffError } from "@uncutsql/core
 
 import { dialect } from "../src/index.ts";
 import { arbiters, arbiterSetup, refusedArbiters } from "./fixtures/arbiters.ts";
+import { refusedReturned, returned, returningSetup } from "./fixtures/returning.ts";
 
 const replay = (sql: string, found: DataStatementUse[] = []) =>
   Effect.runSync(
@@ -124,4 +125,64 @@ test("a several-item FROM may multiply unless a key matches each row once", () =
     flow("DELETE FROM t USING s, s AS r WHERE s.id = t.id").rows.shape._tag,
     "MayMultiply",
   );
+});
+
+const use = (sql: string) => {
+  const found: DataStatementUse[] = [];
+  replay(`${schema}${sql};`, found);
+  return found[0]!;
+};
+
+test("RETURNING sees the target, the FROM items and the old and new rows", () => {
+  for (const accepted of returned) {
+    assert.deepEqual(diagnostics(`${returningSetup}${accepted};`), [], accepted);
+  }
+});
+
+test("RETURNING refuses unknown names and clashing aliases", () => {
+  for (const [source, code] of refusedReturned) {
+    assert.deepEqual(
+      diagnostics(`${returningSetup}${source};`).map(([found]) => found),
+      [code],
+      source,
+    );
+  }
+});
+
+test("RETURNING adds reads of the target and no write", () => {
+  for (const statement of [
+    "INSERT INTO t (id) VALUES (1)",
+    "INSERT INTO t (id) SELECT id FROM s UNION SELECT 2",
+    "UPDATE t SET c = 1",
+    "DELETE FROM t",
+  ]) {
+    const plain = use(statement);
+    const returned = use(`${statement} RETURNING WITH (OLD AS o) o.b, new.c, a`);
+    assert.deepEqual(returned.writes, plain.writes, statement);
+    assert.deepEqual(returned.overwrites, plain.overwrites, statement);
+    const before = flow(statement);
+    const after = flow(`${statement} RETURNING WITH (OLD AS o) o.b, new.c, a`);
+    // The domains of the columns read follow the reads; nothing else changes.
+    const unread = ({ domains, ...found }: DataFlow) => ({
+      ...found,
+      domains: domains && { ...domains, reads: [] },
+      reads: [],
+    });
+    assert.deepEqual(unread(after), unread(before), statement);
+    const reads = after.reads as readonly { column: string; table: unknown }[];
+    for (const name of ["a", "b", "c"]) {
+      assert.ok(
+        reads.some((item) => item.column === name),
+        `${statement}: ${name}`,
+      );
+    }
+  }
+  assert.deepEqual(use("INSERT INTO t (id) VALUES (1) RETURNING b").reads, {
+    columns: [column("b")],
+    tables: [t],
+  });
+  assert.deepEqual(use("INSERT INTO t (id) VALUES (1) RETURNING 1").reads, {
+    columns: [],
+    tables: [],
+  });
 });

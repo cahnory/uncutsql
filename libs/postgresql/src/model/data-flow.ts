@@ -635,10 +635,11 @@ const queryRows = (query: Query, resolution: Resolution, state: ReplayState): Da
   const placed = placedQuery(query, namesOf(state));
   const core = placed && plainCore(placed);
   if (!core || opaqueSource(core.from, namesOf(state))) {
-    const read = resolution.facts.reads;
     return {
       shape: { _tag: "Opaque" },
-      sources: read === "every table" ? [] : tables(read.tables),
+      // A refused statement names no set: the replay then fails and drops the flows.
+      sources:
+        resolution.facts.reads === "every table" ? [] : tables(resolution.sourceReads.tables),
     };
   }
   const { derived, sources } = fromSources(core.from, state);
@@ -1195,7 +1196,14 @@ const dataFlow = (statement: DataStatement, state: ReplayState): Flow | readonly
         ? queryRows(inserted.query, resolution, state)
         : { shape: { _tag: "Total" }, sources: [] };
       return writing("insert", [target!], {
-        assignments: insertAssignments(inserted, own?.table, resolution, every, state, !unresolved),
+        assignments: insertAssignments(
+          inserted,
+          own?.table,
+          resolution,
+          facts.reads === "every table" ? [] : columnRefs(resolution.sourceReads.columns),
+          state,
+          !unresolved,
+        ),
         // Conflicting rows are skipped or updated instead.
         rows: shaped(statement.onConflict ? { ...rows, shape: { _tag: "Opaque" } } : rows),
         target: target!,

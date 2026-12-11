@@ -6,7 +6,7 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **26.0%**. Of 1856 forms, 455 are covered, 58 partial and 1343 missing; 916 of 3989 probes parse.
+Coverage: **26.5%**. Of 1856 forms, 465 are covered, 58 partial and 1333 missing; 939 of 3989 probes parse.
 
 Rejection probes: the dialect refuses 8 of 8.
 
@@ -78,9 +78,9 @@ Rejection probes: the dialect refuses 8 of 8.
 | [Query: locking clause](#query-locking-clause) | 100.0% | 9 | 9 | 0 | 0 | 13 / 13 |
 | [Query: WITH](#query-with) | 23.5% | 17 | 4 | 0 | 13 | 5 / 21 |
 | [Query: VALUES, TABLE and SELECT INTO](#query-values-table-and-select-into) | 55.6% | 9 | 5 | 0 | 4 | 14 / 24 |
-| [INSERT](#insert) | 81.5% | 27 | 22 | 0 | 5 | 36 / 47 |
-| [UPDATE](#update) | 73.3% | 15 | 11 | 0 | 4 | 19 / 29 |
-| [DELETE](#delete) | 63.6% | 11 | 7 | 0 | 4 | 11 / 19 |
+| [INSERT](#insert) | 96.3% | 27 | 26 | 0 | 1 | 45 / 47 |
+| [UPDATE](#update) | 93.3% | 15 | 14 | 0 | 1 | 27 / 29 |
+| [DELETE](#delete) | 90.9% | 11 | 10 | 0 | 1 | 17 / 19 |
 | [MERGE](#merge) | 0.0% | 22 | 0 | 0 | 22 | 0 / 43 |
 | [TRUNCATE](#truncate) | 100.0% | 5 | 5 | 0 | 0 | 12 / 12 |
 | [COPY](#copy) | 0.0% | 33 | 0 | 0 | 33 | 0 / 73 |
@@ -110,7 +110,7 @@ Rejection probes: the dialect refuses 8 of 8.
 | [XML functions and predicates](#xml-functions-and-predicates) | 7.9% | 19 | 1 | 1 | 17 | 2 / 42 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 |
 | [Data types](#data-types) | 41.4% | 122 | 50 | 1 | 71 | 71 / 160 |
-| **All** | 26.0% | 1856 | 455 | 58 | 1343 | 916 / 3989 |
+| **All** | 26.5% | 1856 | 465 | 58 | 1333 | 939 / 3989 |
 
 ## CREATE TABLE
 
@@ -3788,24 +3788,15 @@ Rejection probes: the dialect refuses 8 of 8.
 | [ON CONFLICT … DO UPDATE SET ( column_name [, ...] ) = [ ROW ] ( … )](https://www.postgresql.org/docs/18/sql-insert.html#SQL-ON-CONFLICT) | covered | 3 / 3 |
 | [ON CONFLICT … DO UPDATE SET ( column_name [, ...] ) = ( sub-SELECT )](https://www.postgresql.org/docs/18/sql-insert.html#SQL-ON-CONFLICT) | covered | 1 / 1 |
 | [ON CONFLICT … DO UPDATE … WHERE condition](https://www.postgresql.org/docs/18/sql-insert.html#SQL-ON-CONFLICT) | covered | 1 / 1 |
-| [INSERT … RETURNING *](https://www.postgresql.org/docs/18/sql-insert.html) | missing | 0 / 1 |
-| [INSERT … RETURNING output_expression [ [ AS ] output_name ]](https://www.postgresql.org/docs/18/sql-insert.html) | missing | 0 / 3 |
-| [INSERT … RETURNING old / new references](https://www.postgresql.org/docs/18/sql-insert.html) | missing | 0 / 2 |
-| [INSERT … RETURNING WITH ( { OLD \| NEW } AS output_alias [, ...] )](https://www.postgresql.org/docs/18/sql-insert.html) | missing | 0 / 3 |
+| [INSERT … RETURNING *](https://www.postgresql.org/docs/18/sql-insert.html) | covered | 1 / 1 |
+| [INSERT … RETURNING output_expression [ [ AS ] output_name ]](https://www.postgresql.org/docs/18/sql-insert.html) | covered | 3 / 3 |
+| [INSERT … RETURNING old / new references](https://www.postgresql.org/docs/18/sql-insert.html) | covered | 2 / 2 |
+| [INSERT … RETURNING WITH ( { OLD \| NEW } AS output_alias [, ...] )](https://www.postgresql.org/docs/18/sql-insert.html) | covered | 3 / 3 |
 
 <details><summary>Probes not parsed yet</summary>
 
 - WITH … INSERT: `WITH w AS (SELECT a FROM st_t) INSERT INTO st_i (a) SELECT a FROM w;`
 - WITH … INSERT: `WITH RECURSIVE w (n) AS (SELECT 1) INSERT INTO st_i (a) SELECT n FROM w;`
-- INSERT … RETURNING *: `INSERT INTO st_i (a) VALUES (1) RETURNING *;`
-- INSERT … RETURNING output_expression [ [ AS ] output_name ]: `INSERT INTO st_i (a) VALUES (1) RETURNING a;`
-- INSERT … RETURNING output_expression [ [ AS ] output_name ]: `INSERT INTO st_i (a) VALUES (1) RETURNING a AS x, i + 1 y;`
-- INSERT … RETURNING output_expression [ [ AS ] output_name ]: `INSERT INTO st_i (a) VALUES (1) RETURNING st_i.a, st_i.*;`
-- INSERT … RETURNING old / new references: `INSERT INTO st_i (a) VALUES (1) RETURNING old.b, new.b;`
-- INSERT … RETURNING old / new references: `INSERT INTO st_i (a) VALUES (1) RETURNING new.*;`
-- INSERT … RETURNING WITH ( { OLD \| NEW } AS output_alias [, ...] ): `INSERT INTO st_i (a) VALUES (1) RETURNING WITH (OLD AS o, NEW AS n) o.b, n.b;`
-- INSERT … RETURNING WITH ( { OLD \| NEW } AS output_alias [, ...] ): `INSERT INTO st_i (a) VALUES (1) RETURNING WITH (NEW AS n) n.a;`
-- INSERT … RETURNING WITH ( { OLD \| NEW } AS output_alias [, ...] ): `INSERT INTO st_i (a) VALUES (1) RETURNING WITH (OLD AS o) o.a, a;`
 
 </details>
 
@@ -3824,21 +3815,13 @@ Rejection probes: the dialect refuses 8 of 8.
 | [UPDATE … FROM from_item [, ...]](https://www.postgresql.org/docs/18/sql-update.html) | covered | 3 / 3 |
 | [UPDATE … WHERE condition](https://www.postgresql.org/docs/18/sql-update.html) | covered | 1 / 1 |
 | [UPDATE … WHERE CURRENT OF cursor_name](https://www.postgresql.org/docs/18/sql-update.html) | covered | 1 / 1 |
-| [UPDATE … RETURNING](https://www.postgresql.org/docs/18/sql-update.html) | missing | 0 / 3 |
-| [UPDATE … RETURNING old / new references](https://www.postgresql.org/docs/18/sql-update.html) | missing | 0 / 2 |
-| [UPDATE … RETURNING WITH ( { OLD \| NEW } AS output_alias [, ...] )](https://www.postgresql.org/docs/18/sql-update.html) | missing | 0 / 3 |
+| [UPDATE … RETURNING](https://www.postgresql.org/docs/18/sql-update.html) | covered | 3 / 3 |
+| [UPDATE … RETURNING old / new references](https://www.postgresql.org/docs/18/sql-update.html) | covered | 2 / 2 |
+| [UPDATE … RETURNING WITH ( { OLD \| NEW } AS output_alias [, ...] )](https://www.postgresql.org/docs/18/sql-update.html) | covered | 3 / 3 |
 | [WITH … UPDATE](https://www.postgresql.org/docs/18/sql-update.html) | missing | 0 / 2 |
 
 <details><summary>Probes not parsed yet</summary>
 
-- UPDATE … RETURNING: `UPDATE st_t SET b = 'z' RETURNING *;`
-- UPDATE … RETURNING: `UPDATE st_t SET b = 'z' RETURNING a AS x, b y;`
-- UPDATE … RETURNING: `UPDATE st_t SET b = st_u.c FROM st_u WHERE st_t.a = st_u.a RETURNING st_t.a, st_u.*;`
-- UPDATE … RETURNING old / new references: `UPDATE st_t SET b = 'z' RETURNING old.b, new.b;`
-- UPDATE … RETURNING old / new references: `UPDATE st_t SET b = 'z' RETURNING old.*, new.*;`
-- UPDATE … RETURNING WITH ( { OLD \| NEW } AS output_alias [, ...] ): `UPDATE st_t SET b = 'z' RETURNING WITH (OLD AS o, NEW AS n) o.b, n.b;`
-- UPDATE … RETURNING WITH ( { OLD \| NEW } AS output_alias [, ...] ): `UPDATE st_t SET b = 'z' RETURNING WITH (NEW AS n) n.b;`
-- UPDATE … RETURNING WITH ( { OLD \| NEW } AS output_alias [, ...] ): `UPDATE st_t SET b = 'z' RETURNING WITH (OLD AS o) o.*;`
 - WITH … UPDATE: `WITH w AS (SELECT a FROM st_u) UPDATE st_t SET b = 'z' FROM w WHERE st_t.a = w.a;`
 - WITH … UPDATE: `WITH RECURSIVE w (n) AS (SELECT 1) UPDATE st_t SET b = 'z' WHERE a IN (SELECT n FROM w);`
 
@@ -3855,19 +3838,13 @@ Rejection probes: the dialect refuses 8 of 8.
 | [DELETE … USING from_item [, ...]](https://www.postgresql.org/docs/18/sql-delete.html) | covered | 3 / 3 |
 | [DELETE … WHERE condition](https://www.postgresql.org/docs/18/sql-delete.html) | covered | 1 / 1 |
 | [DELETE … WHERE CURRENT OF cursor_name](https://www.postgresql.org/docs/18/sql-delete.html) | covered | 1 / 1 |
-| [DELETE … RETURNING](https://www.postgresql.org/docs/18/sql-delete.html) | missing | 0 / 3 |
-| [DELETE … RETURNING old / new references](https://www.postgresql.org/docs/18/sql-delete.html) | missing | 0 / 1 |
-| [DELETE … RETURNING WITH ( { OLD \| NEW } AS output_alias [, ...] )](https://www.postgresql.org/docs/18/sql-delete.html) | missing | 0 / 2 |
+| [DELETE … RETURNING](https://www.postgresql.org/docs/18/sql-delete.html) | covered | 3 / 3 |
+| [DELETE … RETURNING old / new references](https://www.postgresql.org/docs/18/sql-delete.html) | covered | 1 / 1 |
+| [DELETE … RETURNING WITH ( { OLD \| NEW } AS output_alias [, ...] )](https://www.postgresql.org/docs/18/sql-delete.html) | covered | 2 / 2 |
 | [WITH … DELETE](https://www.postgresql.org/docs/18/sql-delete.html) | missing | 0 / 2 |
 
 <details><summary>Probes not parsed yet</summary>
 
-- DELETE … RETURNING: `DELETE FROM st_t RETURNING *;`
-- DELETE … RETURNING: `DELETE FROM st_t RETURNING a AS x, b y;`
-- DELETE … RETURNING: `DELETE FROM st_t USING st_u WHERE st_t.a = st_u.a RETURNING st_t.a, st_u.*;`
-- DELETE … RETURNING old / new references: `DELETE FROM st_t RETURNING old.a, new.a;`
-- DELETE … RETURNING WITH ( { OLD \| NEW } AS output_alias [, ...] ): `DELETE FROM st_t RETURNING WITH (OLD AS o, NEW AS n) o.a, n.a;`
-- DELETE … RETURNING WITH ( { OLD \| NEW } AS output_alias [, ...] ): `DELETE FROM st_t RETURNING WITH (OLD AS o) o.*;`
 - WITH … DELETE: `WITH w AS (SELECT a FROM st_u) DELETE FROM st_t USING w WHERE st_t.a = w.a;`
 - WITH … DELETE: `WITH RECURSIVE w (n) AS (SELECT 1) DELETE FROM st_t WHERE a IN (SELECT n FROM w);`
 

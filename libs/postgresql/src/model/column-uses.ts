@@ -140,7 +140,55 @@ export interface NameReads {
   readonly onColumn?: (entry: Entry, column: string | undefined) => void;
   /** A relation read in `FROM`, at any depth, as written (qualified). */
   readonly onTable?: (relation: { readonly name: string; readonly schema: string }) => void;
+  /** The `RETURNING` of a data statement, resolved after the node, in the same first level. */
+  readonly returning?: ReturningReads;
 }
+
+export interface ReturningReads {
+  readonly newAlias?: string;
+  readonly oldAlias?: string;
+  readonly outputs: unknown;
+  /** The written table, whose columns the old and new rows have. */
+  readonly row: Entry;
+}
+
+/**
+ * `level` with the old and new rows of `RETURNING`, reached by qualified names only, as PostgreSQL
+ * adds them: an alias of `WITH` must not be a name of the level, and `old` or `new` without one is
+ * left out when the name is taken.
+ */
+const withReturnedRows = (
+  level: Level,
+  { newAlias, oldAlias, row }: ReturningReads,
+  report: (problem: UnresolvedName) => void,
+): Level => {
+  const named = [...level.named];
+  const taken = (name: string) => named.some((entry) => entry.name === name);
+  const add = (name: string) => named.push({ columns: row.columns, name, relation: row.relation! });
+  for (const alias of [oldAlias, newAlias]) {
+    if (alias === undefined) {
+      continue;
+    }
+    if (taken(alias)) {
+      report({
+        code: "DuplicateRelation",
+        name: alias,
+        reason: `table name "${alias}" specified more than once`,
+      });
+    } else {
+      add(alias);
+    }
+  }
+  for (const [alias, name] of [
+    [oldAlias, "old"],
+    [newAlias, "new"],
+  ] as const) {
+    if (alias === undefined && !taken(name)) {
+      add(name);
+    }
+  }
+  return { ...level, named };
+};
 
 /**
  * The relations and columns that a resolved query reads and that are not declared, and the
@@ -325,6 +373,10 @@ export const unresolvedNames = (
 
   const top = fromLevel(reads.from, emptyScope, resolver, reads.entries ?? []).level;
   walk(query, { ctes: new Map(), levels: [top] });
+  if (reads.returning !== undefined) {
+    const level = withReturnedRows(top, reads.returning, add);
+    walk(reads.returning.outputs, { ctes: new Map(), levels: [level] });
+  }
   return [...found.values()];
 };
 

@@ -531,7 +531,17 @@ const visitDataLabels = (
   };
   const typeOf = (column: string | undefined) =>
     table?.columns.find((item) => item.name === column)?.dataType ?? null;
-  const target = { ...(table === undefined ? {} : { columns: table.columns }), identity };
+  /** The written table and `RETURNING`, as every data statement has them. */
+  const written = {
+    ...(statement.returning === undefined
+      ? {}
+      : { returning: modelUserTypes(statement.returning) }),
+    target: {
+      ...(table === undefined ? {} : { columns: table.columns }),
+      ...(statement.alias === undefined ? {} : { alias: statement.alias }),
+      identity,
+    },
+  };
   /** The literals of a `SET` list: those of `= (query)` by the position of its result columns. */
   const assigned = (clauses: readonly SetClause[]) => {
     for (const clause of clauses) {
@@ -563,7 +573,11 @@ const visitDataLabels = (
       );
     }
     const conflict = statement.onConflict;
-    if (statement.values !== undefined || conflict !== undefined) {
+    if (
+      statement.values !== undefined ||
+      conflict !== undefined ||
+      statement.returning !== undefined
+    ) {
       visitDataEnumLiterals(
         {
           assigned: [
@@ -574,10 +588,7 @@ const visitDataLabels = (
           ],
           excluded: true,
           read: modelUserTypes([conflict?.target, conflict?.update?.where]),
-          target: {
-            ...target,
-            ...(statement.alias === undefined ? {} : { alias: statement.alias }),
-          },
+          ...written,
         },
         tables,
         visit,
@@ -592,7 +603,7 @@ const visitDataLabels = (
       assigned: update ? assigned(statement.assignments) : [],
       from: modelUserTypes(update ? statement.from : statement.using),
       read: modelUserTypes([statement.where]),
-      target: { ...target, ...(statement.alias === undefined ? {} : { alias: statement.alias }) },
+      ...written,
     },
     tables,
     visit,

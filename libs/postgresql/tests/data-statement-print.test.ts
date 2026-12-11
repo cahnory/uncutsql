@@ -27,6 +27,11 @@ const groups: Record<string, string[]> = {
     "DELETE FROM t WHERE (a = 1);",
   ],
   "delete all": ["DELETE FROM t;", "delete from t"],
+  "delete returning": [
+    "DELETE FROM t RETURNING *;",
+    "delete from t returning *",
+    "DELETE FROM t /* c */ RETURNING /* c */ *",
+  ],
   "delete star": ["DELETE FROM t;", "delete from t *"],
   "delete using": [
     "DELETE FROM t USING u WHERE t.id = u.x;",
@@ -61,6 +66,14 @@ const groups: Record<string, string[]> = {
     "insert into t (a,b) select x,'k' from u where x>1",
     "INSERT INTO t (a, b) SELECT x, 'k' FROM u WHERE (x > 1);",
   ],
+  "insert query returning": [
+    "INSERT INTO t (a) SELECT x FROM u RETURNING old.a, new.*;",
+    "insert into t(a) select x from u returning old.a,new.*",
+  ],
+  "insert returning": [
+    "INSERT INTO t (a) VALUES (1) ON CONFLICT DO NOTHING RETURNING a AS x, a + 1 AS y, t.*, public.t.*;",
+    "insert into t(a) values(1) on conflict do nothing returning a x,(a+1) y,t . *,public.t.*",
+  ],
   "insert subscript": [
     "INSERT INTO t (a[1], b.f) VALUES (1, 2);",
     "insert into t(a[1],b.f)values(1,2)",
@@ -93,6 +106,14 @@ const groups: Record<string, string[]> = {
   "query empty list": ["SELECT FROM t;", "select all from t"],
   "query table": ["TABLE t;", "table t *", "(table t)"],
   "query values": ["VALUES (1, 'a');", "values(1,'a')"],
+  "returning with": [
+    "UPDATE t SET a = 1 RETURNING WITH (OLD AS o, NEW AS n) o.a, n.*;",
+    "update t set a=1 returning with(new as n,old as o) o.a,n.*",
+  ],
+  "returning with one alias": [
+    "DELETE FROM t RETURNING WITH (OLD AS o) o.a;",
+    "delete from t returning with ( old as o ) o.a",
+  ],
   "row set": ["UPDATE t SET (a, b) = (1, DEFAULT);", "update t set (a,b) = row(1, default)"],
   "row set from a query": [
     "UPDATE t SET (a, b) = (SELECT x, 'k' FROM u);",
@@ -133,6 +154,10 @@ const groups: Record<string, string[]> = {
   "update from": [
     "UPDATE t SET a = u.x FROM u WHERE t.id = u.y;",
     "update t set a = u.x from u where t.id=u.y",
+  ],
+  "update from returning": [
+    "UPDATE t SET a = u.x FROM u WHERE t.id = u.y RETURNING t.a, u.*;",
+    "update t set a=u.x from u where t.id=u.y returning t.a,u.*",
   ],
   "update star": ["UPDATE t SET a = 1;", "UPDATE t * SET a = 1;"],
 };

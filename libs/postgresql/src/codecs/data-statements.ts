@@ -1,6 +1,5 @@
 // The data statements of migrations (ADR 0046 Decision 1, ADR 0054 Decision 5.1): UPDATE, DELETE,
-// TRUNCATE, the SET, VALUES and ON CONFLICT parts of INSERT, and the refusal of DO. RETURNING is a
-// committed "not supported yet" error.
+// TRUNCATE, the SET, VALUES and ON CONFLICT parts of INSERT, RETURNING, and the refusal of DO.
 import { Effect } from "effect";
 
 import { encodeError, located, make, parseError } from "@uncutsql/codec";
@@ -28,7 +27,7 @@ import { rejectAt } from "./expression/members.ts";
 import type { Expression, ScalarSubquery } from "./expression/types.ts";
 import { keyword, operator, punctuation } from "./lexical.ts";
 import type { PostgresNames } from "./lexical.ts";
-import type { FromItem, Query } from "./query/types.ts";
+import type { FromItem, Query, ResultColumn } from "./query/types.ts";
 
 /** `DEFAULT` where a value is written: a `VALUES` cell or the right side of an assignment. */
 export interface DefaultValue {
@@ -115,8 +114,21 @@ export interface OnConflict {
 }
 
 /**
+ * `RETURNING [WITH ({OLD | NEW} AS alias [, …])] output, …`, of `INSERT`, `UPDATE` and `DELETE`. An
+ * output is `*`, `[schema.]name.*` or `expression [[AS] label]`.
+ */
+export interface Returning {
+  /** The name of the new row, when `WITH` gives one. */
+  readonly newAlias?: string;
+  /** The name of the old row, when `WITH` gives one. */
+  readonly oldAlias?: string;
+  /** At least one output. */
+  readonly outputs: readonly ResultColumn[];
+}
+
+/**
  * `UPDATE [ONLY] [schema.]name [[AS] alias] SET clause, … [FROM item] [WHERE condition | WHERE
- * CURRENT OF cursor]`. `name *` and `ONLY (name)` read as `name` and `ONLY name`.
+ * CURRENT OF cursor] [RETURNING …]`. `name *` and `ONLY (name)` read as `name` and `ONLY name`.
  */
 export interface Update {
   readonly _tag: "Update";
@@ -128,13 +140,14 @@ export interface Update {
   readonly from?: FromItem;
   readonly name: string;
   readonly only?: true;
+  readonly returning?: Returning;
   readonly schema?: string;
   readonly where?: Expression;
 }
 
 /**
  * `DELETE FROM [ONLY] [schema.]name [[AS] alias] [USING item] [WHERE condition | WHERE CURRENT OF
- * cursor]`.
+ * cursor] [RETURNING …]`.
  */
 export interface Delete {
   readonly _tag: "Delete";
@@ -143,6 +156,7 @@ export interface Delete {
   readonly cursor?: string;
   readonly name: string;
   readonly only?: true;
+  readonly returning?: Returning;
   readonly schema?: string;
   readonly using?: FromItem;
   readonly where?: Expression;
@@ -191,6 +205,10 @@ const words = {
   onConstraint: phrase("ON CONSTRAINT"),
   restartIdentity: phrase("RESTART IDENTITY"),
   restrict: keyword("RESTRICT"),
+  returning: keyword("RETURNING"),
+  returningNew: keyword("NEW"),
+  returningOld: keyword("OLD"),
+  returningWith: keyword("WITH"),
   row: keyword("ROW"),
   set: keyword("SET"),
   table: keyword("TABLE"),
@@ -212,7 +230,89 @@ export interface DataRules {
   /** The FROM item read after `UPDATE … FROM` and `DELETE … USING`. */
   readonly from: Codec<FromItem>;
   readonly names: PostgresNames;
+  readonly returning: Codec<Returning>;
 }
+
+/** The `RETURNING` clause. */
+export const returningRule = ({
+  names,
+  output,
+}: {
+  readonly names: PostgresNames;
+  /** One output, as the result column of a `SELECT`. */
+  readonly output: Codec<ResultColumn>;
+}): Codec<Returning> => {
+  /** `(OLD AS alias, NEW AS alias)`, each at most once. */
+  const decodeAliases = (state: Reader) =>
+    Effect.gen(function* () {
+      const aliases: { newAlias?: string; oldAlias?: string } = {};
+      yield* need(state, openParen);
+      do {
+        const start = state.cursor;
+        const old = (yield* take(state, words.returningOld)) !== undefined;
+        if (!old && (yield* take(state, words.returningNew)) === undefined) {
+          return yield* rejectAt(start, "OLD or NEW");
+        }
+        const key = old ? "oldAlias" : "newAlias";
+        if (aliases[key] !== undefined) {
+          const word = old ? "OLD" : "NEW";
+          return yield* rejectAt(
+            start,
+            `${word} once (PostgreSQL: ${word} cannot be specified multiple times)`,
+          );
+        }
+        yield* need(state, words.as);
+        aliases[key] = yield* need(state, names.columnId);
+      } while ((yield* take(state, comma)) !== undefined);
+      yield* need(state, closeParen);
+      return aliases;
+    });
+  return make<Returning>({
+    decode: (cursor) =>
+      Effect.gen(function* () {
+        const state = reader(cursor);
+        yield* need(state, words.returning);
+        const aliases =
+          (yield* take(state, words.returningWith)) === undefined
+            ? {}
+            : yield* decodeAliases(state);
+        const outputs: ResultColumn[] = [];
+        do {
+          outputs.push(yield* need(state, output));
+        } while ((yield* take(state, comma)) !== undefined);
+        return finish(state, { ...aliases, outputs });
+      }),
+    encode: ({ newAlias, oldAlias, outputs }) =>
+      Effect.gen(function* () {
+        const aliases: string[] = [];
+        if (oldAlias !== undefined) {
+          aliases.push(`OLD AS ${yield* names.columnId.encode(oldAlias)}`);
+        }
+        if (newAlias !== undefined) {
+          aliases.push(`NEW AS ${yield* names.columnId.encode(newAlias)}`);
+        }
+        const printed: string[] = [];
+        for (const item of yield* nonEmpty(outputs, "output")) {
+          printed.push(yield* output.encode(item));
+        }
+        const renamed = aliases.length ? ` WITH (${aliases.join(", ")})` : "";
+        return `RETURNING${renamed} ${printed.join(", ")}`;
+      }),
+  });
+};
+
+/** The optional `RETURNING` of a data statement. */
+export const optionalReturning = (state: Reader, returning: Codec<Returning>) =>
+  Effect.gen(function* () {
+    return (yield* peek(state, words.returning))
+      ? { returning: yield* need(state, returning) }
+      : {};
+  });
+
+export const encodeReturning = (returning: Codec<Returning>, value: Returning | undefined) =>
+  value === undefined
+    ? Effect.succeed("")
+    : Effect.map(returning.encode(value), (printed) => ` ${printed}`);
 
 /** `DEFAULT` or an expression. */
 export const valueRule = (expression: Codec<Expression>): Codec<Value> =>
@@ -603,7 +703,7 @@ const encodeWhere = (
     return where === undefined ? "" : ` WHERE ${yield* expression.encode(where)}`;
   });
 
-export const updateRule = ({ expression, from, names }: DataRules): Codec<Update> => {
+export const updateRule = ({ expression, from, names, returning }: DataRules): Codec<Update> => {
   const assignments = assignmentsRule(names, expression);
   return located(
     "Update",
@@ -622,13 +722,14 @@ export const updateRule = ({ expression, from, names }: DataRules): Codec<Update
               ? {}
               : { from: yield* need(state, from) };
           const where = yield* optionalWhere(names, state, expression);
-          yield* rejectWords(state, "UPDATE …", ["RETURNING"]);
+          const output = yield* optionalReturning(state, returning);
           return finish(state, {
             _tag: "Update" as const,
             ...target,
             assignments: set,
             ...source,
             ...where,
+            ...output,
           });
         }),
       encode: (value) =>
@@ -637,13 +738,14 @@ export const updateRule = ({ expression, from, names }: DataRules): Codec<Update
           if (value.from !== undefined) {
             text += ` FROM ${yield* from.encode(value.from)}`;
           }
-          return text + (yield* encodeWhere(names, expression, value));
+          text += yield* encodeWhere(names, expression, value);
+          return text + (yield* encodeReturning(returning, value.returning));
         }),
     }),
   );
 };
 
-export const deleteRule = ({ expression, from, names }: DataRules): Codec<Delete> =>
+export const deleteRule = ({ expression, from, names, returning }: DataRules): Codec<Delete> =>
   located(
     "Delete",
     make<Delete>({
@@ -662,8 +764,14 @@ export const deleteRule = ({ expression, from, names }: DataRules): Codec<Delete
               ? {}
               : { using: yield* need(state, from) };
           const where = yield* optionalWhere(names, state, expression);
-          yield* rejectWords(state, "DELETE …", ["RETURNING"]);
-          return finish(state, { _tag: "Delete" as const, ...target, ...source, ...where });
+          const output = yield* optionalReturning(state, returning);
+          return finish(state, {
+            _tag: "Delete" as const,
+            ...target,
+            ...source,
+            ...where,
+            ...output,
+          });
         }),
       encode: (value) =>
         Effect.gen(function* () {
@@ -671,7 +779,8 @@ export const deleteRule = ({ expression, from, names }: DataRules): Codec<Delete
           if (value.using !== undefined) {
             text += ` USING ${yield* from.encode(value.using)}`;
           }
-          return text + (yield* encodeWhere(names, expression, value));
+          text += yield* encodeWhere(names, expression, value);
+          return text + (yield* encodeReturning(returning, value.returning));
         }),
     }),
   );

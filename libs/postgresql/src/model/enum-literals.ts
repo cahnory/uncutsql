@@ -691,6 +691,12 @@ export const visitDataEnumLiterals = (
     readonly excluded?: true;
     readonly from?: unknown;
     readonly read: readonly unknown[];
+    /** `RETURNING`, which also reads the old and new rows of the target. */
+    readonly returning?: {
+      readonly newAlias?: string;
+      readonly oldAlias?: string;
+      readonly outputs: unknown;
+    };
     readonly target: {
       readonly alias?: string;
       readonly columns?: readonly { readonly dataType: unknown; readonly name: string }[];
@@ -731,4 +737,15 @@ export const visitDataEnumLiterals = (
   }
   walk(parts.from, environment);
   walk(parts.read, environment);
+  const { returning } = parts;
+  if (returning !== undefined) {
+    const rows = [returning.oldAlias ?? "old", returning.newAlias ?? "new"].map((name) => ({
+      columns: own,
+      name,
+    }));
+    walk(returning.outputs, {
+      ...environment,
+      levels: [[...environment.levels![0]!, ...rows]],
+    });
+  }
 };

@@ -54,7 +54,6 @@ test("forms that are not read end with 'is not supported yet'", () => {
     "ALTER TABLE t DROP COLUMN IF EXISTS c",
     "ALTER TABLE t DROP COLUMN c CASCADE",
     "ALTER TABLE t DROP CONSTRAINT c RESTRICT",
-    "INSERT INTO t VALUES (1) RETURNING a",
     "DROP ROLE s",
   ]) {
     const result = Effect.runSync(Effect.result(dialect.parse(source)));

@@ -10,7 +10,7 @@ import type {
 } from "@uncutsql/core";
 
 import { assignedColumns } from "../codecs/data-statements.ts";
-import type { Delete, SetClause, Truncate, Update } from "../codecs/data-statements.ts";
+import type { Delete, Returning, SetClause, Truncate, Update } from "../codecs/data-statements.ts";
 import type { Insert, LockTable, QueryStatement } from "../codecs/session-data.ts";
 import { identitySequenceOf } from "../migration/names.ts";
 import {
@@ -22,6 +22,7 @@ import {
 } from "./alterations.ts";
 import type { Refusal, Structure } from "./alterations.ts";
 import { unresolvedNames } from "./column-uses.ts";
+import type { ReturningReads } from "./column-uses.ts";
 import { relationIdentity } from "./identity.ts";
 import { termColumn } from "./indexes.ts";
 import { relationOfKey } from "./scopes.ts";
@@ -76,6 +77,11 @@ export interface DataResolution {
   readonly refusals: readonly DataRefusal[];
   /** The scope of a `FROM` item alone, for `readsOf`. */
   readonly scopeOf: (item: unknown) => NodeScope;
+  /** The reads without those of an `INSERT`'s `RETURNING`: what its rows and values come from. */
+  readonly sourceReads: {
+    readonly columns: readonly { readonly column: string; readonly table: TableIdentity }[];
+    readonly tables: readonly TableIdentity[];
+  };
 }
 
 const kinds = {
@@ -178,6 +184,7 @@ export const resolveDataStatement = (
     { entries, from }: NodeScope,
     outer: boolean,
     into = statementReads,
+    returning?: ReturningReads,
   ): readonly UnresolvedName[] =>
     unresolvedNames(
       node,
@@ -191,6 +198,7 @@ export const resolveDataStatement = (
       {
         entries,
         ...(from === undefined ? {} : { from }),
+        ...(returning === undefined ? {} : { returning }),
         isView,
         onColumn: (entry, column) => onColumn(into, entry, column),
         onTable: (relation) => {
@@ -268,8 +276,16 @@ export const resolveDataStatement = (
     nodes: readonly unknown[],
     nodeScope: NodeScope,
     into = statementReads,
+    returning?: ReturningReads,
   ) => {
-    for (const item of reads(qualified(nodes, temporaries), nodeScope, true, into)) {
+    const found = reads(
+      qualified(nodes, temporaries),
+      nodeScope,
+      true,
+      into,
+      returning && { ...returning, outputs: qualified(returning.outputs, temporaries) },
+    );
+    for (const item of found) {
       refusals.push({
         identity: place?.identity ?? item.relation ?? { name: "" },
         refusal: {
@@ -305,6 +321,13 @@ export const resolveDataStatement = (
     ];
   };
 
+  /** The `RETURNING` of a statement on `own`, the written table; none when it is not declared. */
+  const returningOf = (
+    returning: Returning | undefined,
+    own: readonly Entry[],
+  ): ReturningReads | undefined =>
+    returning === undefined || own[0] === undefined ? undefined : { ...returning, row: own[0] };
+
   /** What a `SET` list evaluates: values, subqueries and the subscripts of its targets. */
   const evaluated = (clauses: readonly SetClause[]): readonly unknown[] =>
     clauses.flatMap((clause): readonly unknown[] =>
@@ -339,6 +362,7 @@ export const resolveDataStatement = (
   let written: readonly { column: string; table: TableIdentity }[] = [];
   let writes: readonly TableIdentity[] = [];
   let reading = false;
+  let sourced: DataResolution["sourceReads"] | undefined;
   switch (statement._tag) {
     case "Insert": {
       const verb = (identity: TableIdentity) => `INSERT INTO ${labelOf(identity)}`;
@@ -396,7 +420,18 @@ export const resolveDataStatement = (
           refusals.push({ identity: place.identity, refusal, verb: where });
         }
       }
-      reading = onConflict !== undefined;
+      sourced = {
+        columns: [...readColumns.values()],
+        tables: tables([...readTables.values(), ...(onConflict ? [place.identity] : [])]),
+      };
+      const returning = returningOf(statement.returning, own);
+      if (returning !== undefined) {
+        // `excluded` is not visible in `RETURNING`.
+        resolveNodes(place, where, [], { entries: own }, statementReads, returning);
+      }
+      reading =
+        onConflict !== undefined ||
+        [...readColumns.values()].some((item) => tableKey(item.table) === tableKey(place.identity));
       target = place.identity;
       overwrites = updated;
       writes = [place.identity];
@@ -428,6 +463,8 @@ export const resolveDataStatement = (
           where,
           [update ? evaluated(statement.assignments) : [], statement.where],
           scope,
+          statementReads,
+          returningOf(statement.returning, own),
         );
       }
       if (statement.cursor !== undefined) {
@@ -509,5 +546,9 @@ export const resolveDataStatement = (
       entries: [],
       ...(item === undefined ? {} : { from: qualified(item, temporaries) }),
     }),
+    sourceReads: sourced ?? {
+      columns: [...readColumns.values()],
+      tables: [...readTables.values()],
+    },
   };
 };

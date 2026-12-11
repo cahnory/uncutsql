@@ -118,7 +118,8 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] `INSERT … AS alias`; subfield and subscript targets; `ON CONFLICT` on index expressions, `COLLATE`, operator classes and `ON CONSTRAINT name`, resolved against declared unique indexes and constraints; `DO UPDATE SET (…) = (…)` and `= (subquery)`.
       PGQ-05-1 done; what arbiter inference does not decide is in [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#insert-update-and-delete-clauses-adr-0054-decisions-51-and-7-pgq-05-1).
 - [x] `UPDATE`: `SET (…) = ROW (…)` / `(subquery)`, subfield and subscript targets, `name *`, every `FROM` item. `DELETE`: `name *`, every `USING` item.
-- [ ] `RETURNING` on all three: `*`, expressions with aliases, `old` / `new`, `WITH (OLD AS …, NEW AS …)`.
+- [x] `RETURNING` on all three: `*`, expressions with aliases, `old` / `new`, `WITH (OLD AS …, NEW AS …)`.
+      PGQ-05-2 done; see [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#returning-adr-0054-decision-51-pgq-05-2).
 - [x] `WHERE CURRENT OF cursor` parses; replay refuses it with `NotModelledYet` (ADR 0054 Decision 7).
 - [ ] Writes through automatically updatable views, `WITH CHECK OPTION`, `INSTEAD OF` triggers, and the refusals, as [ADR 0054 Decision 5.2](../adr/0054-postgresql-queries-and-data-statements.md#decision-5--insert-update-delete-merge-truncate) states, in name resolution, read and write sets and data flow.
 

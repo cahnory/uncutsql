@@ -117,6 +117,9 @@ To apply those migrations, also install
     unique index of the table matches is refused;
   - in `SET` and in an `INSERT` column list, a subfield or element (`c.f`, `c[1]`, `c[1:2]`); in
     `SET`, `(a, b) = (…)` and `(a, b) = (SELECT …)`;
+  - on `INSERT`, `UPDATE` and `DELETE`, `RETURNING [WITH (OLD AS a, NEW AS b)]` followed by `*`,
+    `table.*` or expressions with optional aliases. Its names are the written table (by its alias),
+    the `FROM` or `USING` items, and `old` and `new` or their aliases;
   - `UPDATE` and `DELETE … WHERE CURRENT OF cursor` are read, but refused (`NotModelledYet`):
     cursors are not supported yet;
   - `TRUNCATE [TABLE] [ONLY] t [*] [, …] [RESTART IDENTITY | CONTINUE IDENTITY]
@@ -140,7 +143,7 @@ To apply those migrations, also install
 
 - **Not supported yet**: other statements on a temporary table, its foreign keys, other lock modes,
   other session statements (`SAVEPOINT`, `ROLLBACK`, `SET`, `BEGIN` or `COMMIT` with options),
-  `RETURNING`, `WITH` before a data statement, `MERGE`, and
+  `WITH` before a data statement, `MERGE`, and
   `DO` blocks, refused with "DO blocks are not supported yet: their body is PL/pgSQL, so write the
   statements directly".
 - **`CREATE [UNIQUE] INDEX name ON table [USING method] (…) [INCLUDE (…)] [WHERE …]`** on columns or

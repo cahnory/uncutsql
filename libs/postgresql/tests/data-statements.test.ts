@@ -74,9 +74,6 @@ test("each data statement form parses, round-trips and keeps its tag", () => {
 
 test("the written variants stay not supported yet", () => {
   const variants: readonly (readonly [string, string])[] = [
-    ["UPDATE t SET a = 1 RETURNING a", "RETURNING"],
-    ["DELETE FROM t RETURNING a", "RETURNING"],
-    ["INSERT INTO t VALUES (1) RETURNING a", "RETURNING"],
     ["MERGE INTO t USING u ON t.a = u.a WHEN MATCHED THEN DELETE", "MERGE"],
   ];
   for (const [source, form] of variants) {
