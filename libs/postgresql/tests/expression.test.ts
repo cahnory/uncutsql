@@ -465,7 +465,7 @@ test("a malformed or unsupported subquery is a committed error", () => {
     ["(SELECT 1", /\)/],
     ["EXISTS (1)", /SELECT/],
     ["(VALUES (1)", /\)/],
-    ["1 + (WITH RECURSIVE x AS (SELECT 1) SELECT 1)", /WITH RECURSIVE/],
+    ["1 + (WITH x AS (DELETE FROM t) SELECT 1)", /data-modifying CTE/],
     ["a IN (TABLE t", /\)/],
     ["a = ANY (SELECT 1", /\)/],
     ["a = ANY (VALUES (1), (1, 2))", /same length/],

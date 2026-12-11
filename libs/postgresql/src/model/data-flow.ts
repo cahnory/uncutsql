@@ -65,12 +65,19 @@ import {
   typeDomain,
 } from "./data-flow-values.ts";
 import type { ScopedTable, ValueContext } from "./data-flow-values.ts";
-import { mergeAssignments, mergeSides, resolveDataStatement } from "./data-resolution.ts";
+import {
+  mergeAssignments,
+  mergeSides,
+  qualified,
+  resolveDataStatement,
+} from "./data-resolution.ts";
 import type { DataStatement } from "./data-resolution.ts";
 import { dataTypeLabel } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
 import {
   conjunction,
+  hasWith,
+  inlinedCtes,
   opaqueSource,
   placedQuery,
   placedSource,
@@ -85,6 +92,7 @@ import { nextvalDefault } from "./sequences.ts";
 import { externalTable, temporaryOf, temporarySchema } from "./temporary-tables.ts";
 import type { Temporaries } from "./temporary-tables.ts";
 import type { TypeStructure } from "./type-changes.ts";
+import { rewriteReferences } from "./views.ts";
 
 /** The replay's state. It is the structure before the statement until the statement applies. */
 export interface ReplayState {
@@ -540,13 +548,14 @@ const fromSources = (
   let derived = false;
   /** The relations of the subqueries under `node`. */
   const nested = (node: unknown) => {
-    for (const found of taggedNodes(node, "TableReference")) {
+    rewriteReferences(node, (found, cte) => {
       const reference = found as unknown as TableReference;
       // A name that is no relation is a CTE.
-      if (scopedTable({ structure, temporaries }, identityOf(temporaries, reference))) {
+      if (!cte && scopedTable({ structure, temporaries }, identityOf(temporaries, reference))) {
         visit(reference);
       }
-    }
+      return found;
+    });
   };
   const visit = (from: FromItem) => {
     if (from._tag === "TableFunction") {
@@ -563,7 +572,8 @@ const fromSources = (
       return;
     }
     if (from._tag === "DerivedTable") {
-      const core = selectBody(from.query);
+      // A recursive CTE keeps its `WITH`: its relations are those its query reads.
+      const core = from.query.with ? undefined : selectBody(from.query);
       if (core) {
         if (core.from) {
           visit(core.from);
@@ -699,7 +709,7 @@ const insertedValue = (
     const [last, ...others] = [...new Map(rows.map((row) => [JSON.stringify(row), row])).values()];
     return anyOfValues([...others, last!]);
   }
-  const core = query && query.with === undefined ? selectBody(query) : undefined;
+  const core = query && selectBody(query);
   const item = core?.columns[index];
   if (
     item?._tag !== "ExpressionColumn" ||
@@ -1032,11 +1042,25 @@ const valueDomains = (
 
 /** The flow of a data statement, guards apart; one per truncated table for a `TRUNCATE`. */
 const dataFlow = (authored: DataStatement, state: ReplayState): Flow | readonly Flow[] => {
-  const resolution = resolveDataStatement(state.structure, state.temporaries, authored);
+  const resolved = resolveDataStatement(state.structure, state.temporaries, authored);
+  // The lowering reads the CTEs as derived tables; what the statement reads and writes is as
+  // written, unreferenced CTEs included.
+  const inlined = hasWith(authored)
+    ? inlinedCtes(qualified(authored, state.temporaries))
+    : authored;
+  const resolution =
+    inlined === authored
+      ? resolved
+      : {
+          ...resolveDataStatement(state.structure, state.temporaries, inlined),
+          facts: resolved.facts,
+          opaque: resolved.opaque,
+          sourceReads: resolved.sourceReads,
+        };
   const { facts, view } = resolution;
   const through = view?._tag === "Table" ? view : undefined;
   // A write through a view is lowered as the write of its base table.
-  const statement: DataStatement = through?.statement ?? authored;
+  const statement: DataStatement = through?.statement ?? inlined;
   const unresolved =
     facts.reads === "every table" ||
     resolution.opaque ||

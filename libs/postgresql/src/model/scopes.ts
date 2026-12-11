@@ -7,9 +7,9 @@ import { isRecord } from "@uncutsql/core/utils";
 
 import type { FunctionCall } from "../codecs/expression/types.ts";
 import { functionItemName } from "../codecs/query/from.ts";
-import type { TableFunction } from "../codecs/query/types.ts";
+import type { CommonTableExpression, TableFunction, WithClause } from "../codecs/query/types.ts";
 import type { ResultColumns } from "./builtin-functions.ts";
-import { tableBodyCore, valuesColumns } from "./query-nodes.ts";
+import { addedColumns, orderedCtes, tableBodyCore, valuesColumns } from "./query-nodes.ts";
 
 type Record_ = Readonly<Record<string, unknown>>;
 
@@ -411,19 +411,31 @@ export const starItems = (star: Record_, scope: Scope): Omit<Found, "origins"> =
     : namedItem(scope, table, star["schema"] as string | undefined);
 };
 
-/** The scope of a query's CTEs: a CTE sees those before it. */
-export const withCtes = (query: Record_, scope: Scope, columnsOf: ColumnsOf): Scope =>
-  ((query["with"] ?? []) as readonly Record_[]).reduce<Scope>((inner, cte) => {
-    const names = outputList(cte["query"] as Record_, inner, columnsOf);
-    const listed = (cte["columns"] ?? []) as readonly string[];
-    return {
-      ...inner,
-      ctes: new Map([
-        ...inner.ctes,
-        [cte["name"] as string, names?.map((name, at) => listed[at] ?? name)],
-      ]),
-    };
+/**
+ * The scope of a `WITH`: every CTE with the names of its columns, those `SEARCH` and `CYCLE` add
+ * included. A recursive CTE takes its names from its non-recursive term, the leftmost one.
+ */
+export const withCtes = (clause: WithClause, scope: Scope, columnsOf: ColumnsOf): Scope =>
+  orderedCtes(clause).reduce<Scope>((inner, cte) => {
+    const names = outputList(cte.query as unknown as Record_, inner, columnsOf);
+    const listed = cte.columns ?? [];
+    const own = names && [...names.map((name, at) => listed[at] ?? name), ...addedColumns(cte)];
+    return { ...inner, ctes: new Map([...inner.ctes, [cte.name, own]]) };
   }, scope);
+
+/**
+ * The scope each CTE of a `WITH` is read in: the CTEs before it, or all of them with `RECURSIVE`.
+ * As in PostgreSQL, a recursive term reads the columns `SEARCH` and `CYCLE` add to itself.
+ */
+export const cteScopes = (
+  clause: WithClause,
+  scope: Scope,
+  columnsOf: ColumnsOf,
+): ((cte: CommonTableExpression) => Scope) => {
+  const items = clause.with ?? [];
+  const all = clause.recursive === true ? withCtes(clause, scope, columnsOf) : undefined;
+  return (cte) => all ?? withCtes({ with: items.slice(0, items.indexOf(cte)) }, scope, columnsOf);
+};
 
 /** The column an unlabelled result column is named after: a column reference or a cast of one. */
 export const namingColumn = (expression: unknown): string | undefined => {
@@ -451,7 +463,7 @@ export const outputNames = (
  * column references); `undefined` when their number is not known.
  */
 const outputList = (query: Record_, scope: Scope, columnsOf: ColumnsOf): Columns | undefined => {
-  const inner = withCtes(query, scope, columnsOf);
+  const inner = withCtes(query as WithClause, scope, columnsOf);
   let body = query["body"] as Record_;
   while (body["_tag"] === "CompoundSelect") {
     const left = body["left"] as Record_;

@@ -20,8 +20,8 @@ import { defaultNamespace } from "./identity.ts";
  * The node with every `TableReference` replaced by `rewrite(reference, cte)`, at any depth: FROM
  * items of the query, of its compound operands, and of the subqueries in its expressions. Only
  * FROM reads a `TableReference`. `cte` is true for a reference without a schema to a name that a
- * `WITH` in scope declares: a CTE sees the CTEs before it, and the query that holds the `WITH`
- * sees them all.
+ * `WITH` in scope declares: a CTE sees the CTEs before it (with `RECURSIVE`, all of them), and the
+ * query or data statement that holds the `WITH` sees them all. `scope` are names already in scope.
  */
 export const rewriteReferences = (
   node: unknown,
@@ -46,18 +46,22 @@ export const rewriteReferences = (
         : false,
     );
   }
-  const ctes = record["_tag"] === "Query" ? record["with"] : undefined;
+  const ctes = record["with"];
   if (!Array.isArray(ctes)) {
     return Object.fromEntries(
       Object.entries(record).map(([key, value]) => [key, rewriteReferences(value, rewrite, scope)]),
     );
   }
-  let inner = scope;
+  const nameOf = (cte: unknown) => (isRecord(cte) ? cte["name"] : undefined);
+  const recursive = record["recursive"] === true;
+  let inner: ReadonlySet<string> = recursive
+    ? new Set([...scope, ...ctes.map(nameOf).filter((name) => typeof name === "string")])
+    : scope;
   const rewritten: unknown[] = [];
   for (const cte of ctes) {
-    // A CTE reads the ones before it, not itself.
+    // Without RECURSIVE, a CTE reads the ones before it, not itself.
     rewritten.push(rewriteReferences(cte, rewrite, inner));
-    const name = isRecord(cte) ? cte["name"] : undefined;
+    const name = nameOf(cte);
     inner = typeof name === "string" ? new Set([...inner, name]) : inner;
   }
   return Object.fromEntries(
@@ -72,11 +76,14 @@ export const rewriteReferences = (
  * The query with every FROM table reference qualified, subqueries included. A reference to a CTE
  * stays as written: it names no table.
  */
-export const resolveQuery = <Node>(query: Node): Node =>
-  rewriteReferences(query, (reference, cte) =>
-    cte || reference["schema"] !== undefined
-      ? reference
-      : { ...reference, schema: defaultNamespace },
+export const resolveQuery = <Node>(query: Node, ctes?: ReadonlySet<string>): Node =>
+  rewriteReferences(
+    query,
+    (reference, cte) =>
+      cte || reference["schema"] !== undefined
+        ? reference
+        : { ...reference, schema: defaultNamespace },
+    ctes,
   ) as Node;
 
 /**

@@ -20,7 +20,8 @@ import type {
 } from "../codecs/data-statements.ts";
 import type { Expression } from "../codecs/expression/types.ts";
 import type { Merge, MergeAction, MergeWhen } from "../codecs/merge.ts";
-import { resultCount } from "../codecs/query/compound.ts";
+import { resultCount } from "../codecs/query/result-count.ts";
+import type { WithClause } from "../codecs/query/types.ts";
 import type { Insert, LockTable, QueryStatement } from "../codecs/session-data.ts";
 import { identitySequenceOf } from "../migration/names.ts";
 import {
@@ -159,6 +160,13 @@ const kinds = {
   Update: "update",
 } as const;
 
+const writeVerbs = {
+  Delete: "DELETE FROM",
+  Insert: "INSERT INTO",
+  Merge: "MERGE INTO",
+  Update: "UPDATE",
+} as const;
+
 /** The leading word of a query, as messages write it. */
 export const queryVerb = ({ query }: QueryStatement): string =>
   query.body._tag === "ValuesBody"
@@ -174,14 +182,25 @@ const tables = (items: readonly TableIdentity[]): readonly TableIdentity[] => [
   ...new Map(items.map((item) => [tableKey(item), item])).values(),
 ];
 
-/** Every unqualified table name that a temporary table holds reads `pg_temp` before `public`. */
-const qualified = <Node>(node: Node, temporaries: Temporaries): Node =>
+/**
+ * Every unqualified table name that a temporary table holds reads `pg_temp` before `public`.
+ * `ctes` are the CTE names `node` sees from outside it.
+ */
+export const qualified = <Node>(
+  node: Node,
+  temporaries: Temporaries,
+  ctes?: ReadonlySet<string>,
+): Node =>
   resolveQuery(
-    rewriteReferences(node, (reference, cte) =>
-      !cte && reference["schema"] === undefined && temporaries.has(reference["table"] as string)
-        ? { ...reference, schema: temporarySchema }
-        : reference,
+    rewriteReferences(
+      node,
+      (reference, cte) =>
+        !cte && reference["schema"] === undefined && temporaries.has(reference["table"] as string)
+          ? { ...reference, schema: temporarySchema }
+          : reference,
+      ctes,
     ) as Node,
+    ctes,
   );
 
 /**
@@ -256,12 +275,20 @@ export const resolveDataStatement = (
     const view = state.views.get(tableKey({ name, schema }));
     return view !== undefined && !isMaterialized(view);
   };
+  // The `WITH` of a data statement: its CTEs are in scope everywhere but at the written name.
+  const statementWith: WithClause =
+    "with" in statement && statement.with !== undefined
+      ? { ...(statement.recursive ? { recursive: true } : {}), with: statement.with }
+      : {};
+  const cteNames = new Set((statementWith.with ?? []).map((cte) => cte.name));
+  const clause = qualified(statementWith, temporaries);
   const reads = (
     node: unknown,
     { entries, from, merge }: NodeScope,
     outer: boolean,
     into = statementReads,
     returning?: ReturningReads,
+    ctes = clause,
   ): readonly UnresolvedName[] =>
     unresolvedNames(
       node,
@@ -287,12 +314,13 @@ export const resolveDataStatement = (
             reads(view.query, { entries: [] }, false, into);
           }
         },
+        with: ctes,
       },
     );
 
   const ownReads = (node: unknown, nodeScope: NodeScope) => {
     const into = collector();
-    reads(qualified(node, temporaries), nodeScope, false, into);
+    reads(qualified(node, temporaries, cteNames), nodeScope, false, into);
     return [...into.columns.values()];
   };
 
@@ -565,13 +593,16 @@ export const resolveDataStatement = (
     nodeScope: NodeScope,
     into = statementReads,
     returning?: ReturningReads,
+    ctes = clause,
   ) => {
+    const names = new Set((ctes.with ?? []).map((cte) => cte.name));
     const found = reads(
-      qualified(nodes, temporaries),
+      qualified(nodes, temporaries, names),
       nodeScope,
       true,
       into,
-      returning && { ...returning, outputs: qualified(returning.outputs, temporaries) },
+      returning && { ...returning, outputs: qualified(returning.outputs, temporaries, names) },
+      ctes,
     );
     for (const item of found) {
       refusals.push({
@@ -641,6 +672,30 @@ export const resolveDataStatement = (
   let writes: readonly TableIdentity[] = [];
   let reading = false;
   let sourced: DataResolution["sourceReads"] | undefined;
+  // PostgreSQL analyzes the CTEs first, as a query of their own.
+  if (
+    statementWith.with !== undefined &&
+    (statement._tag === "Delete" ||
+      statement._tag === "Insert" ||
+      statement._tag === "Merge" ||
+      statement._tag === "Update")
+  ) {
+    const identity = relationIdentity(statement.schema, statement.name);
+    const query = {
+      _tag: "Query",
+      ...statementWith,
+      body: { _tag: "SelectCore", columns: [], distinct: false },
+    };
+    resolveNodes(
+      { identity },
+      `${writeVerbs[statement._tag]} ${labelOf(identity)}`,
+      [query],
+      { entries: [] },
+      statementReads,
+      undefined,
+      {},
+    );
+  }
   switch (statement._tag) {
     case "Insert": {
       const verb = (identity: TableIdentity) => `INSERT INTO ${labelOf(identity)}`;
@@ -656,7 +711,8 @@ export const resolveDataStatement = (
       const count =
         statement.values?.[0]?.length ??
         (statement.query &&
-          (queryColumns(qualified(statement.query, temporaries), columns)?.length ??
+          (queryColumns(qualified(statement.query, temporaries, cteNames), columns, clause)
+            ?.length ??
             resultCount(statement.query)));
       const positional =
         listed === undefined && !statement.defaultValues
@@ -801,7 +857,7 @@ export const resolveDataStatement = (
       // The written table comes first in the level of the `FROM` or `USING` item.
       scope = {
         entries: own,
-        ...(item === undefined ? {} : { from: qualified(item, temporaries) }),
+        ...(item === undefined ? {} : { from: qualified(item, temporaries, cteNames) }),
       };
       if (place.table !== undefined || place.isView) {
         resolveNodes(
@@ -884,7 +940,11 @@ export const resolveDataStatement = (
         viewWrite = throughTo.path;
       }
       const { own, writtenTo } = writtenAs(place, statement.alias, throughTo);
-      scope = { entries: own, from: qualified(statement.source, temporaries), merge: "both" };
+      scope = {
+        entries: own,
+        from: qualified(statement.source, temporaries, cteNames),
+        merge: "both",
+      };
       if (place.table !== undefined || place.isView) {
         resolveNodes(
           place,
@@ -1031,7 +1091,7 @@ export const resolveDataStatement = (
     ...(viewWrite === undefined ? {} : { view: viewWrite }),
     scopeOf: (item) => ({
       entries: [],
-      ...(item === undefined ? {} : { from: qualified(item, temporaries) }),
+      ...(item === undefined ? {} : { from: qualified(item, temporaries, cteNames) }),
     }),
     sidesOf: (sides) => ({ ...scope, merge: sides }),
     sourceReads: sourced ?? {

@@ -96,6 +96,7 @@ import { fromItemRule, tableReferenceRule } from "./codecs/query/from.ts";
 import { queryRule } from "./codecs/query/query.ts";
 import { bareLabelRule, resultColumnRule } from "./codecs/query/result-columns.ts";
 import type { Query, TableExpression } from "./codecs/query/types.ts";
+import { withRule } from "./codecs/query/with.ts";
 import { postgresqlStatementMembers, schemaRule, statementRule } from "./codecs/schema.ts";
 import type { PostgresqlStatementMembers, Statement } from "./codecs/schema.ts";
 import {
@@ -302,12 +303,14 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     names,
     output: resultColumnRule({ bareLabel, expression, names }),
   });
+  const withClause = withRule({ expression, names, query });
   const insert = insertRule({
     expression,
     names,
     query,
     returning,
     term: indexTermRule({ expression: indexExpression, names }),
+    withClause,
   });
   const dataRules = {
     expression,
@@ -317,6 +320,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     ),
     names,
     returning,
+    withClause,
   };
   // The RETURNING list of MERGE reads `merge_action()`, its subqueries included, so it has its
   // own expression and query.
@@ -340,6 +344,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       tableReferenceRule({ expression, names }),
       { single: true },
     ) as Codec<TableExpression>,
+    withClause,
   });
   const updateStatement = updateRule(dataRules);
   const deleteStatement = deleteRule(dataRules);
@@ -427,6 +432,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       sequencePositionCopy,
       truncate,
       update: updateStatement,
+      withClause,
     }),
   );
   const statement = statementRule(statements);

@@ -1,20 +1,23 @@
 // A query as the data flow lowering reads it where another query reads its rows (ADR 0054
-// Decision 3.3): a derived table now, a CTE with PGQ-07. The query is placed there, and today's
-// lowering reads the result; what it cannot place is `opaque`.
+// Decisions 3.3 and 4.1): a derived table, or a CTE, which is the derived table of its query. The
+// query is placed there, and today's lowering reads the result; what it cannot place is `opaque`.
 import { isRecord, taggedNodes } from "@uncutsql/core/utils";
 
 import { subqueryTags } from "../codecs/expression/types.ts";
 import type { Expression } from "../codecs/expression/types.ts";
 import type {
+  CommonTableExpression,
+  DerivedTable,
   FromItem,
   Query,
   ResultColumn,
   SelectCore,
   TableReference,
   ValuesBody,
+  WithClause,
 } from "../codecs/query/types.ts";
 import { scalarFunctions } from "./data-flow-values.ts";
-import { mapChildren, tableBodyCore } from "./query-nodes.ts";
+import { mapChildren, orderedCtes, selfReferencing, tableBodyCore } from "./query-nodes.ts";
 import { namingColumn } from "./scopes.ts";
 
 /** The column names of the table a reference reads; `undefined` when not known. */
@@ -27,6 +30,96 @@ export interface Source {
   readonly lateral?: true;
   readonly query: Query;
 }
+
+/** Whether `node` or anything in it has a `WITH`. */
+export const hasWith = (node: unknown): boolean =>
+  Array.isArray(node)
+    ? node.some(hasWith)
+    : isRecord(node) && (Array.isArray(node["with"]) || Object.values(node).some(hasWith));
+
+/** What a CTE name reads: its derived table, without a name. */
+type Cte = Pick<DerivedTable, "columnAliases" | "query">;
+
+/**
+ * The derived table a recursive CTE is read as. It keeps its `WITH`, which nothing places, so its
+ * rows are `opaque`.
+ */
+const recursiveSource = (cte: CommonTableExpression): Cte => ({
+  query: {
+    _tag: "Query",
+    body: {
+      _tag: "SelectCore",
+      columns: [{ _tag: "AllColumns" }],
+      distinct: false,
+      from: { _tag: "TableReference", table: cte.name },
+    },
+    recursive: true,
+    with: [cte],
+  },
+});
+
+/**
+ * `node` with no `WITH` left (ADR 0054 Decision 4.1): each reference to a CTE is the derived table
+ * of its query, a recursive one as `recursiveSource`. `node` has its tables qualified, so a name
+ * without a schema is a CTE and nothing inside a CTE is captured where it is placed.
+ */
+export const inlinedCtes = <Node>(node: Node, ctes: ReadonlyMap<string, Cte> = new Map()): Node => {
+  const walk = (value: unknown, scope: ReadonlyMap<string, Cte>): unknown => {
+    if (!isRecord(value)) {
+      return mapChildren(value, (item) => walk(item, scope));
+    }
+    const placed = (reference: TableReference): DerivedTable | undefined => {
+      const cte = reference.schema === undefined ? scope.get(reference.table) : undefined;
+      if (cte === undefined) {
+        return undefined;
+      }
+      const own = cte.columnAliases ?? [];
+      const read = reference.columnAliases ?? [];
+      const columnAliases = [...read, ...own.slice(read.length)];
+      return {
+        _tag: "DerivedTable",
+        alias: reference.alias ?? reference.table,
+        ...(columnAliases.length ? { columnAliases } : {}),
+        query: cte.query,
+      };
+    };
+    if (value["_tag"] === "TableReference") {
+      return (
+        placed(value as unknown as TableReference) ??
+        mapChildren(value, (item) => walk(item, scope))
+      );
+    }
+    if (value["_tag"] === "TableBody") {
+      const derived = placed(value["relation"] as TableReference);
+      return derived ? { ...tableBodyCore(value), from: derived } : value;
+    }
+    const clause = value as WithClause;
+    if (!Array.isArray(clause.with)) {
+      return mapChildren(value, (item) => walk(item, scope));
+    }
+    const inner = new Map(scope);
+    if (clause.recursive) {
+      clause.with.forEach((cte) => inner.delete(cte.name));
+    }
+    for (const cte of orderedCtes(clause)) {
+      const recursive = selfReferencing(clause, cte);
+      const visible = new Map(inner);
+      if (recursive) {
+        visible.delete(cte.name);
+      }
+      const query = walk(cte.query, visible) as Query;
+      inner.set(
+        cte.name,
+        recursive
+          ? recursiveSource({ ...cte, query })
+          : { ...(cte.columns ? { columnAliases: cte.columns } : {}), query },
+      );
+    }
+    const { recursive: _, with: __, ...rest } = value;
+    return mapChildren(rest, (item) => walk(item, inner));
+  };
+  return walk(node, ctes) as Node;
+};
 
 /** The select core of a body: its own, or the one `TABLE` stands for. */
 export const selectBody = ({ body }: Query): SelectCore | undefined =>
@@ -199,14 +292,18 @@ export const placedQuery = (query: Query, namesOf: NamesOf): Query | undefined =
     return undefined;
   }
   const read = (node: Expression) => substituted(node, exposed, alias, "refused");
+  // A column keeps the name it has before its value replaces it: a query around may read it.
+  const named = (name: string | undefined, expression: Expression): ResultColumn => ({
+    _tag: "ExpressionColumn",
+    expression,
+    ...(name === undefined || name === namingColumn(expression) ? {} : { label: name }),
+  });
   const columns = body.columns.flatMap((item): readonly (ResultColumn | undefined)[] => {
     if (item._tag === "AllColumns") {
-      return own(item)
-        ? exposed.map(([, expression]) => ({ _tag: "ExpressionColumn", expression }))
-        : [undefined];
+      return own(item) ? exposed.map(([name, expression]) => named(name, expression)) : [undefined];
     }
     const expression = read(item.expression);
-    return [expression && { ...item, expression }];
+    return [expression && named(item.label ?? namingColumn(item.expression), expression)];
   });
   const condition = body.where && read(body.where);
   if (!columns.every((item) => item !== undefined) || (body.where && !condition)) {

@@ -1,6 +1,11 @@
 import { isRecord } from "@uncutsql/core/utils";
 
-import type { TableBody, ValuesBody } from "../codecs/query/types.ts";
+import type {
+  CommonTableExpression,
+  TableBody,
+  ValuesBody,
+  WithClause,
+} from "../codecs/query/types.ts";
 
 // Generic walks over decoded query nodes, shared by the column-use and enum-literal rewrites.
 
@@ -80,6 +85,91 @@ export const renameLocked = (locking: unknown, from: string, to: string): unknow
       key === "of" ? mapChildren(names, (name) => (name === from ? to : name)) : names,
     ),
   );
+
+/**
+ * The names of `names` that `node` reads in a `FROM` without a schema, once per reference; a `WITH`
+ * inside `node` hides the names it declares again.
+ */
+export const cteReferences = (node: unknown, names: ReadonlySet<string>): readonly string[] => {
+  if (names.size === 0) {
+    return [];
+  }
+  if (Array.isArray(node)) {
+    return node.flatMap((item) => cteReferences(item, names));
+  }
+  if (!isRecord(node)) {
+    return [];
+  }
+  const { schema, table } = node;
+  const own =
+    node["_tag"] === "TableReference" && schema === undefined && names.has(table as string)
+      ? [table as string]
+      : [];
+  const { recursive, with: ctes } = node as WithClause;
+  if (!Array.isArray(ctes)) {
+    return [...own, ...Object.values(node).flatMap((item) => cteReferences(item, names))];
+  }
+  let visible = new Set(names);
+  if (recursive) {
+    ctes.forEach((cte) => visible.delete(cte.name));
+  }
+  const found = ctes.flatMap((cte) => {
+    const inside = cteReferences(cte, visible);
+    visible = new Set([...visible].filter((name) => name !== cte.name));
+    return inside;
+  });
+  return [
+    ...found,
+    ...Object.entries(node).flatMap(([key, item]) =>
+      key === "with" ? [] : cteReferences(item, visible),
+    ),
+  ];
+};
+
+/** Whether a CTE of a `WITH RECURSIVE` reads itself, which makes it a recursive one. */
+export const selfReferencing = (clause: WithClause, cte: CommonTableExpression): boolean =>
+  clause.recursive === true && cteReferences(cte.query, new Set([cte.name])).length > 0;
+
+/** The other CTEs of a `WITH RECURSIVE` that `cte` reads. */
+export const cteDependencies = (
+  clause: WithClause,
+  cte: CommonTableExpression,
+): readonly string[] =>
+  cteReferences(
+    cte.query,
+    new Set((clause.with ?? []).flatMap(({ name }) => (name === cte.name ? [] : [name]))),
+  );
+
+/**
+ * The CTEs of a `WITH`, each after those it reads: as written, but with `RECURSIVE`, where a CTE
+ * may read a later one.
+ */
+export const orderedCtes = (clause: WithClause): readonly CommonTableExpression[] => {
+  const items = clause.with ?? [];
+  if (clause.recursive !== true) {
+    return items;
+  }
+  const ordered: CommonTableExpression[] = [];
+  const seen = new Set<string>();
+  const visit = (cte: CommonTableExpression) => {
+    if (seen.has(cte.name)) {
+      return;
+    }
+    seen.add(cte.name);
+    for (const name of cteDependencies(clause, cte)) {
+      visit(items.find((item) => item.name === name)!);
+    }
+    ordered.push(cte);
+  };
+  items.forEach(visit);
+  return ordered;
+};
+
+/** The columns `SEARCH` and `CYCLE` add to a CTE, in order. */
+export const addedColumns = ({ cycle, search }: CommonTableExpression): readonly string[] => [
+  ...(search === undefined ? [] : [search.set]),
+  ...(cycle === undefined ? [] : [cycle.set, cycle.using]),
+];
 
 /** The items a join or a comma list is made of; `undefined` for a table or a derived table. */
 export const fromOperands = (item: Readonly<Record<string, unknown>>) =>

@@ -4,16 +4,19 @@
 import { tableKey } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
-import type { LockingClause } from "../codecs/query/types.ts";
+import type { CommonTableExpression, LockingClause, WithClause } from "../codecs/query/types.ts";
 import {
+  addedColumns,
   groupingExpressions,
   mapChildren,
   renameLocked,
   tableBodyCore,
   valuesColumns,
 } from "./query-nodes.ts";
+import { recursionProblem } from "./recursion.ts";
 import {
   concealedReference,
+  cteScopes,
   emptyScope,
   fromLevel,
   knownCount,
@@ -122,9 +125,13 @@ const namesOutput = (expression: Record_, outputs: Outputs): boolean => {
   return name !== undefined && outputs.list.some((output) => output.name === name);
 };
 
-/** The output column names of a view's query. */
-export const queryColumns = (query: unknown, columnsOf: ColumnsOf): readonly string[] | undefined =>
-  outputNames(query as Record_, emptyScope, columnsOf);
+/** The output column names of a query, after the CTEs of `outer`. */
+export const queryColumns = (
+  query: unknown,
+  columnsOf: ColumnsOf,
+  outer: WithClause = {},
+): readonly string[] | undefined =>
+  outputNames(query as Record_, withCtes(outer, emptyScope, columnsOf), columnsOf);
 
 /** What `unresolvedNames` also tells about the names it resolves. */
 export interface NameReads {
@@ -145,6 +152,8 @@ export interface NameReads {
   readonly onTable?: (relation: { readonly name: string; readonly schema: string }) => void;
   /** The `RETURNING` of a data statement, resolved after the node, in the same first level. */
   readonly returning?: ReturningReads;
+  /** The `WITH` of a data statement, whose CTEs the node sees. It is not itself checked. */
+  readonly with?: WithClause;
 }
 
 /** `ON`, `WHEN MATCHED` and `RETURNING` see both; each `NOT MATCHED` kind sees one side. */
@@ -313,7 +322,8 @@ export const unresolvedNames = (
         walk(tableBodyCore(value), scope);
         return;
       case "Query": {
-        const inner = withCtes(value, scope, columnsOf);
+        const clause = value as WithClause;
+        const inner = withCtes(clause, scope, columnsOf);
         const body = value["body"] as Record_;
         const core = coreOf(body);
         // `ORDER BY` of `VALUES` reads its columns.
@@ -329,10 +339,17 @@ export const unresolvedNames = (
               : { ctes: inner.ctes, levels: [plainLevel([rows]), ...inner.levels] };
         const outputs: Outputs =
           core === undefined ? { complete: true, list: [] } : outputsOf(core, order);
-        let before = scope;
-        for (const cte of (value["with"] ?? []) as readonly Record_[]) {
-          walk(cte, before);
-          before = withCtes({ with: [cte] }, before, columnsOf);
+        const refused = recursionProblem(clause, (cte: CommonTableExpression) => {
+          const names = inner.ctes.get(cte.name);
+          const own = names?.slice(0, names.length - addedColumns(cte).length);
+          return own?.every((name) => name !== undefined) === true ? (own as string[]) : undefined;
+        });
+        if (refused !== undefined) {
+          add({ code: "IncompatibleChange", ...refused });
+        }
+        const seenBy = cteScopes(clause, scope, columnsOf);
+        for (const cte of clause.with ?? []) {
+          walk(cte, seenBy(cte));
         }
         walk(body, inner);
         // `LIMIT` and `OFFSET` do not see the columns of their own query.
@@ -381,9 +398,10 @@ export const unresolvedNames = (
   };
 
   const leading = reads.entries ?? [];
+  const root = withCtes(reads.with ?? {}, emptyScope, columnsOf);
   const top = fromLevel(
     reads.from,
-    emptyScope,
+    root,
     reads.merge === undefined ? resolver : { ...resolver, separateNames: true },
     leading,
   ).level;
@@ -408,10 +426,10 @@ export const unresolvedNames = (
       };
     }
   }
-  walk(query, { ctes: new Map(), levels: [visible] });
+  walk(query, { ctes: root.ctes, levels: [visible] });
   if (reads.returning !== undefined) {
     const level = withReturnedRows(top, reads.returning, add);
-    walk(reads.returning.outputs, { ctes: new Map(), levels: [level] });
+    walk(reads.returning.outputs, { ctes: root.ctes, levels: [level] });
   }
   return [...found.values()];
 };
@@ -610,7 +628,8 @@ export const rewriteRelation = <T>(
             : { ...value, relation: next.from };
       }
       case "Query": {
-        const inner = withCtes(value, scope, columnsOf);
+        const clause = value as WithClause;
+        const inner = withCtes(clause, scope, columnsOf);
         const outputs = outputNames(value, scope, columnsOf) ?? [];
         const core = coreOf(value["body"] as Record_);
         const order = core === undefined ? inner : coreScope(core, inner, columnsOf);
@@ -628,12 +647,8 @@ export const rewriteRelation = <T>(
               : renameLocked(item, renamed, table);
           }
           if (key === "with") {
-            let before = scope;
-            return mapChildren(item, (cte) => {
-              const result = walk(cte, before);
-              before = withCtes({ with: [cte] }, before, columnsOf);
-              return result;
-            });
+            const seenBy = cteScopes(clause, scope, columnsOf);
+            return mapChildren(item, (cte) => walk(cte, seenBy(cte as CommonTableExpression)));
           }
           if (key === "orderBy") {
             // A bare name of an output column reads the output, whose name does not change.

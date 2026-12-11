@@ -41,6 +41,7 @@ import type {
 } from "./drop-objects.ts";
 import type { DropTable } from "./drop-table.ts";
 import type { Merge } from "./merge.ts";
+import type { WithClause } from "./query/types.ts";
 import type {
   Begin,
   Commit,
@@ -206,21 +207,40 @@ const anyTableRule = (
       value._tag === "CreateTemporaryTable" ? temporary.encode(value) : createTable.encode(value),
   });
 
-/** The identity position copy when the text is exactly it, else a query. */
+/**
+ * The identity position copy when the text is exactly it, else a query; after a `WITH`, the data
+ * statement of `writes` whose first word follows the clause.
+ */
 const selectRule = (
   copy: Codec<SequencePositionCopy>,
   query: Codec<QueryStatement>,
-): Codec<QueryStatement | SequencePositionCopy> =>
-  make<QueryStatement | SequencePositionCopy>({
+  withClause: Codec<WithClause>,
+  writes: Readonly<Record<string, Codec<Delete> | Codec<Insert> | Codec<Merge> | Codec<Update>>>,
+): Codec<QueryStatement | SequencePositionCopy> => {
+  const select = (cursor: Cursor) =>
+    Effect.flatMap(Effect.option(copy.decode(cursor)), (found) =>
+      Option.isSome(found)
+        ? Effect.succeed(found.value as Read<QueryStatement | SequencePositionCopy>)
+        : query.decode(cursor),
+    );
+  return make<QueryStatement | SequencePositionCopy>({
     decode: (cursor) =>
-      Effect.flatMap(Effect.option(copy.decode(cursor)), (found) =>
-        Option.isSome(found)
-          ? Effect.succeed(found.value as Read<QueryStatement | SequencePositionCopy>)
-          : query.decode(cursor),
-      ),
+      Effect.gen(function* () {
+        if (word(cursor)?.word !== "with") {
+          return yield* select(cursor);
+        }
+        const clause = yield* withClause.decode(cursor);
+        const next = word((yield* trivia.decode(clause.next)).next)?.word;
+        const write = next !== undefined && Object.hasOwn(writes, next) ? writes[next] : undefined;
+        return write === undefined
+          ? yield* select(cursor)
+          : // The statement member of the write's own tag encodes it.
+            ((yield* write.decode(cursor)) as unknown as Read<QueryStatement>);
+      }),
     encode: (value) =>
       value._tag === "SequencePositionCopy" ? copy.encode(value) : query.encode(value),
   });
+};
 
 /** Builds the statement kinds of the subset. Keys are tried in record order. */
 export const postgresqlStatementMembers = (codecs: {
@@ -262,6 +282,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly sequencePositionCopy: Codec<SequencePositionCopy>;
   readonly truncate: Codec<Truncate>;
   readonly update: Codec<Update>;
+  readonly withClause: Codec<WithClause>;
 }): PostgresqlStatementMembers => ({
   ALTER_EXTENSION: {
     codec: codecs.alterExtension,
@@ -330,7 +351,12 @@ export const postgresqlStatementMembers = (codecs: {
   STATEMENT_LOCK: { codec: codecs.lockTable, modifiers: [], tags: { LockTable: true } },
   STATEMENT_MERGE: { codec: codecs.merge, modifiers: [], tags: { Merge: true } },
   STATEMENT_SELECT: {
-    codec: selectRule(codecs.sequencePositionCopy, codecs.queryStatement),
+    codec: selectRule(codecs.sequencePositionCopy, codecs.queryStatement, codecs.withClause, {
+      delete: codecs.deleteStatement,
+      insert: codecs.insert,
+      merge: codecs.merge,
+      update: codecs.update,
+    }),
     modifiers: [],
     tags: { QueryStatement: true, SequencePositionCopy: true },
   },

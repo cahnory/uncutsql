@@ -25,17 +25,17 @@ Decided with the user (2026-12-11):
 
 ## Milestones
 
-| ID     | Owner             | Depends on     | Deliverable                                               | Relative effort | Status     |
-| ------ | ----------------- | -------------- | --------------------------------------------------------- | --------------- | ---------- |
-| PGQ-01 | Docs              | —              | ADR 0054 accepted, speed budget                           | Low             | ✅ Done    |
-| PGQ-02 | Core / PostgreSQL | PGQ-01         | Several flows per statement, `TRUNCATE`                   | Medium          | ✅ Done    |
-| PGQ-03 | PostgreSQL        | PGQ-01         | Query statements and clauses                              | Medium          | ✅ Done    |
-| PGQ-04 | PostgreSQL        | PGQ-03         | `FROM` items and joins                                    | Medium–high     | ✅ Done    |
-| PGQ-05 | PostgreSQL        | PGQ-02, PGQ-04 | `INSERT`, `UPDATE`, `DELETE`, writes to views             | Medium–high     | ✅ Done    |
-| PGQ-06 | PostgreSQL        | PGQ-05         | `MERGE`                                                   | Medium–high     | ✅ Done    |
-| PGQ-07 | PostgreSQL        | PGQ-06         | `WITH`, read-only and data-modifying                      | High            | ⏳ Pending |
-| PGQ-08 | PostgreSQL        | PGQ-02, PGQ-07 | Query result typing, `CREATE TABLE … AS`, `SELECT … INTO` | High            | ⏳ Pending |
-| PGQ-09 | Harness / all     | PGQ-02..08     | Rejection probes, 100%, documentation, release            | Medium          | ⏳ Pending |
+| ID     | Owner             | Depends on     | Deliverable                                               | Relative effort | Status         |
+| ------ | ----------------- | -------------- | --------------------------------------------------------- | --------------- | -------------- |
+| PGQ-01 | Docs              | —              | ADR 0054 accepted, speed budget                           | Low             | ✅ Done        |
+| PGQ-02 | Core / PostgreSQL | PGQ-01         | Several flows per statement, `TRUNCATE`                   | Medium          | ✅ Done        |
+| PGQ-03 | PostgreSQL        | PGQ-01         | Query statements and clauses                              | Medium          | ✅ Done        |
+| PGQ-04 | PostgreSQL        | PGQ-03         | `FROM` items and joins                                    | Medium–high     | ✅ Done        |
+| PGQ-05 | PostgreSQL        | PGQ-02, PGQ-04 | `INSERT`, `UPDATE`, `DELETE`, writes to views             | Medium–high     | ✅ Done        |
+| PGQ-06 | PostgreSQL        | PGQ-05         | `MERGE`                                                   | Medium–high     | ✅ Done        |
+| PGQ-07 | PostgreSQL        | PGQ-06         | `WITH`, read-only and data-modifying                      | High            | 🚧 In progress |
+| PGQ-08 | PostgreSQL        | PGQ-02, PGQ-07 | Query result typing, `CREATE TABLE … AS`, `SELECT … INTO` | High            | ⏳ Pending     |
+| PGQ-09 | Harness / all     | PGQ-02..08     | Rejection probes, 100%, documentation, release            | Medium          | ⏳ Pending     |
 
 ```mermaid
 flowchart TD
@@ -50,6 +50,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class Q1,Q2,Q3,Q4,Q5,Q6 done
+    class Q7 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -141,6 +142,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 ### PGQ-07 — `WITH`, read-only and data-modifying
 
 - [ ] Parse `AS (values)`, `MATERIALIZED`, `NOT MATERIALIZED`, `RECURSIVE` with `SEARCH DEPTH | BREADTH FIRST` and `CYCLE` (both forms), `WITH` in subqueries, `WITH` before `INSERT`, `UPDATE`, `DELETE` and `MERGE`, and data-modifying CTEs (`INSERT`, `UPDATE`, `DELETE`, `MERGE`, also under `RECURSIVE`).
+      Status (PGQ-07-1): read-only `WITH` parses, resolves and lowers; data-modifying CTEs remain (PGQ-07-2).
 - [ ] Lowering as [ADR 0054 Decision 4](../adr/0054-postgresql-queries-and-data-statements.md#decision-4--with): read-only CTEs inline, recursive ones `opaque`; each data-modifying CTE gives its own flows on the statement's snapshot; `RETURNING` read by another part carries the written values.
 
 **Acceptance:** the coverage report shows `Query: WITH` and the `WITH …` forms of `INSERT`, `UPDATE`, `DELETE` and `MERGE` covered. The corpus report's `WITH` blocker is gone. Tests cover one-snapshot reads across CTEs and the same-table rule.

@@ -40,7 +40,9 @@ export {
 } from "./grammar.ts";
 export type {
   AllColumns,
+  CommonTableExpression,
   CompoundSelect,
+  CycleClause,
   DerivedTable,
   ExpressionColumn,
   FrameBound,
@@ -59,6 +61,7 @@ export type {
   QueryBody,
   QueryOperand,
   ResultColumn,
+  SearchClause,
   SelectCore,
   SetOperator,
   SortOperator,
@@ -71,6 +74,7 @@ export type {
   ValuesBody,
   WindowDefinition,
   WindowFrame,
+  WithClause,
 } from "./codecs/query/types.ts";
 export type { PostgresqlGrammar } from "./grammar.ts";
 export { fromDatabaseSchema, toDatabaseSchema } from "./database.ts";

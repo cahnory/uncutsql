@@ -336,9 +336,6 @@ test("WITH queries round trip and keep their structure", () => {
 });
 
 test("WITH queries reject the forms outside the subset by name", () => {
-  unsupported("WITH RECURSIVE a AS (SELECT 1) SELECT * FROM a", "WITH RECURSIVE");
-  unsupported("WITH a AS MATERIALIZED (SELECT 1) SELECT * FROM a", "MATERIALIZED");
-  unsupported("WITH a AS NOT MATERIALIZED (SELECT 1) SELECT * FROM a", "NOT MATERIALIZED");
   unsupported(
     "WITH a AS (INSERT INTO t VALUES (1) RETURNING *) SELECT * FROM a",
     "a data-modifying CTE (INSERT)",
@@ -352,10 +349,9 @@ test("WITH queries reject the forms outside the subset by name", () => {
     "WITH a AS (MERGE INTO t USING u ON TRUE WHEN MATCHED THEN DELETE) SELECT 1",
     "a data-modifying CTE (MERGE)",
   );
-  unsupported("WITH a AS (SELECT 1) SEARCH DEPTH FIRST BY x SET o SELECT 1", "SEARCH");
-  unsupported("WITH a AS (SELECT 1) CYCLE x SET c USING p SELECT 1", "CYCLE");
   roundTrip("WITH a AS (VALUES (1)) SELECT 1");
-  unsupported("WITH a AS (SELECT 1) UPDATE t SET x = 1", "WITH … UPDATE");
+  // A data statement is not a query.
+  failure("WITH a AS (SELECT 1) UPDATE t SET x = 1");
 });
 
 test("WITH queries reject duplicate names, long column lists and a second WITH", () => {

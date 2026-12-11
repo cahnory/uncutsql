@@ -6,7 +6,7 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **27.6%**. Of 1856 forms, 486 are covered, 58 partial and 1312 missing; 981 of 3989 probes parse.
+Coverage: **28.3%**. Of 1856 forms, 499 are covered, 58 partial and 1299 missing; 999 of 3989 probes parse.
 
 Rejection probes: the dialect refuses 8 of 8.
 
@@ -76,12 +76,12 @@ Rejection probes: the dialect refuses 8 of 8.
 | [Query: set operations](#query-set-operations) | 100.0% | 7 | 7 | 0 | 0 | 16 / 16 |
 | [Query: ORDER BY, LIMIT, OFFSET, FETCH](#query-order-by-limit-offset-fetch) | 100.0% | 11 | 11 | 0 | 0 | 31 / 31 |
 | [Query: locking clause](#query-locking-clause) | 100.0% | 9 | 9 | 0 | 0 | 13 / 13 |
-| [Query: WITH](#query-with) | 23.5% | 17 | 4 | 0 | 13 | 5 / 21 |
+| [Query: WITH](#query-with) | 76.5% | 17 | 13 | 0 | 4 | 16 / 21 |
 | [Query: VALUES, TABLE and SELECT INTO](#query-values-table-and-select-into) | 55.6% | 9 | 5 | 0 | 4 | 14 / 24 |
-| [INSERT](#insert) | 96.3% | 27 | 26 | 0 | 1 | 45 / 47 |
-| [UPDATE](#update) | 93.3% | 15 | 14 | 0 | 1 | 27 / 29 |
-| [DELETE](#delete) | 90.9% | 11 | 10 | 0 | 1 | 17 / 19 |
-| [MERGE](#merge) | 95.5% | 22 | 21 | 0 | 1 | 42 / 43 |
+| [INSERT](#insert) | 100.0% | 27 | 27 | 0 | 0 | 47 / 47 |
+| [UPDATE](#update) | 100.0% | 15 | 15 | 0 | 0 | 29 / 29 |
+| [DELETE](#delete) | 100.0% | 11 | 11 | 0 | 0 | 19 / 19 |
+| [MERGE](#merge) | 100.0% | 22 | 22 | 0 | 0 | 43 / 43 |
 | [TRUNCATE](#truncate) | 100.0% | 5 | 5 | 0 | 0 | 12 / 12 |
 | [COPY](#copy) | 0.0% | 33 | 0 | 0 | 33 | 0 / 73 |
 | [Transactions](#transactions) | 2.8% | 24 | 0 | 2 | 22 | 2 / 71 |
@@ -110,7 +110,7 @@ Rejection probes: the dialect refuses 8 of 8.
 | [XML functions and predicates](#xml-functions-and-predicates) | 7.9% | 19 | 1 | 1 | 17 | 2 / 42 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 |
 | [Data types](#data-types) | 41.4% | 122 | 50 | 1 | 71 | 71 / 160 |
-| **All** | 27.6% | 1856 | 486 | 58 | 1312 | 981 / 3989 |
+| **All** | 28.3% | 1856 | 499 | 58 | 1299 | 999 / 3989 |
 
 ## CREATE TABLE
 
@@ -3696,39 +3696,28 @@ Rejection probes: the dialect refuses 8 of 8.
 | [WITH with_query [, ...]](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-SELECT) | covered | 2 / 2 |
 | [with_query_name ( column_name [, ...] )](https://www.postgresql.org/docs/18/sql-select.html#SQL-WITH) | covered | 1 / 1 |
 | [with_query AS ( values )](https://www.postgresql.org/docs/18/sql-select.html#SQL-WITH) | covered | 1 / 1 |
-| [with_query AS MATERIALIZED](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-CTE-MATERIALIZATION) | missing | 0 / 1 |
-| [with_query AS NOT MATERIALIZED](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-CTE-MATERIALIZATION) | missing | 0 / 1 |
-| [WITH RECURSIVE](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-RECURSIVE) | missing | 0 / 2 |
-| [WITH RECURSIVE … SEARCH DEPTH FIRST BY … SET …](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-SEARCH) | missing | 0 / 1 |
-| [WITH RECURSIVE … SEARCH BREADTH FIRST BY … SET …](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-SEARCH) | missing | 0 / 1 |
-| [WITH RECURSIVE … CYCLE … SET … USING …](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-CYCLE) | missing | 0 / 2 |
-| [WITH RECURSIVE … CYCLE … SET … TO … DEFAULT … USING …](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-CYCLE) | missing | 0 / 1 |
-| [WITH RECURSIVE … SEARCH … CYCLE …](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-CYCLE) | missing | 0 / 1 |
+| [with_query AS MATERIALIZED](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-CTE-MATERIALIZATION) | covered | 1 / 1 |
+| [with_query AS NOT MATERIALIZED](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-CTE-MATERIALIZATION) | covered | 1 / 1 |
+| [WITH RECURSIVE](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-RECURSIVE) | covered | 2 / 2 |
+| [WITH RECURSIVE … SEARCH DEPTH FIRST BY … SET …](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-SEARCH) | covered | 1 / 1 |
+| [WITH RECURSIVE … SEARCH BREADTH FIRST BY … SET …](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-SEARCH) | covered | 1 / 1 |
+| [WITH RECURSIVE … CYCLE … SET … USING …](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-CYCLE) | covered | 2 / 2 |
+| [WITH RECURSIVE … CYCLE … SET … TO … DEFAULT … USING …](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-CYCLE) | covered | 1 / 1 |
+| [WITH RECURSIVE … SEARCH … CYCLE …](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-CYCLE) | covered | 1 / 1 |
 | [WITH in a subquery](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-SELECT) | covered | 1 / 1 |
 | [WITH … AS ( INSERT … )](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-MODIFYING) | missing | 0 / 2 |
 | [WITH … AS ( UPDATE … )](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-MODIFYING) | missing | 0 / 1 |
 | [WITH … AS ( DELETE … )](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-MODIFYING) | missing | 0 / 1 |
 | [WITH … AS ( MERGE … )](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-MODIFYING) | missing | 0 / 1 |
-| [WITH RECURSIVE with a data-modifying statement](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-MODIFYING) | missing | 0 / 1 |
+| [WITH RECURSIVE with a data-modifying statement](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-MODIFYING) | covered | 1 / 1 |
 
 <details><summary>Probes not parsed yet</summary>
 
-- with_query AS MATERIALIZED: `CREATE VIEW st_v AS WITH w AS MATERIALIZED (SELECT a FROM st_t) SELECT a FROM w;`
-- with_query AS NOT MATERIALIZED: `CREATE VIEW st_v AS WITH w AS NOT MATERIALIZED (SELECT a FROM st_t) SELECT a FROM w;`
-- WITH RECURSIVE: `CREATE VIEW st_v AS WITH RECURSIVE r (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r WHERE n < 3) SELECT n FROM r;`
-- WITH RECURSIVE: `CREATE VIEW st_v AS WITH RECURSIVE r (n) AS (VALUES (1) UNION SELECT n + 1 FROM r WHERE n < 3) SELECT n FROM r;`
-- WITH RECURSIVE … SEARCH DEPTH FIRST BY … SET …: `CREATE VIEW st_v AS WITH RECURSIVE r (id) AS (SELECT id FROM st_tree WHERE parent IS NULL UNION ALL SELECT t.id FROM st_tree AS t JOIN r ON t.parent = r.id) SEARCH DEPTH FIRST BY id SET ord SELECT id FROM r ORDER BY ord;`
-- WITH RECURSIVE … SEARCH BREADTH FIRST BY … SET …: `CREATE VIEW st_v AS WITH RECURSIVE r (id, parent) AS (SELECT id, parent FROM st_tree WHERE parent IS NULL UNION ALL SELECT t.id, t.parent FROM st_tree AS t JOIN r ON t.parent = r.id) SEARCH BREADTH FIRST BY id, parent SET ord SELECT id FROM r ORDER BY ord;`
-- WITH RECURSIVE … CYCLE … SET … USING …: `CREATE VIEW st_v AS WITH RECURSIVE r (id) AS (SELECT id FROM st_tree UNION ALL SELECT t.id FROM st_tree AS t JOIN r ON t.parent = r.id) CYCLE id SET seen USING path SELECT id FROM r;`
-- WITH RECURSIVE … CYCLE … SET … USING …: `CREATE VIEW st_v AS WITH RECURSIVE r (id, parent) AS (SELECT id, parent FROM st_tree UNION ALL SELECT t.id, t.parent FROM st_tree AS t JOIN r ON t.parent = r.id) CYCLE id, parent SET seen USING path SELECT id FROM r;`
-- WITH RECURSIVE … CYCLE … SET … TO … DEFAULT … USING …: `CREATE VIEW st_v AS WITH RECURSIVE r (id) AS (SELECT id FROM st_tree UNION ALL SELECT t.id FROM st_tree AS t JOIN r ON t.parent = r.id) CYCLE id SET seen TO 'Y' DEFAULT 'N' USING path SELECT id FROM r;`
-- WITH RECURSIVE … SEARCH … CYCLE …: `CREATE VIEW st_v AS WITH RECURSIVE r (id) AS (SELECT id FROM st_tree UNION ALL SELECT t.id FROM st_tree AS t JOIN r ON t.parent = r.id) SEARCH DEPTH FIRST BY id SET ord CYCLE id SET seen USING path SELECT id FROM r;`
 - WITH … AS ( INSERT … ): `WITH w AS (INSERT INTO st_t VALUES (1, 'x') RETURNING a) SELECT a FROM w;`
 - WITH … AS ( INSERT … ): `WITH w AS (INSERT INTO st_t VALUES (1, 'x')) SELECT 1 AS st_done;`
 - WITH … AS ( UPDATE … ): `WITH w AS (UPDATE st_t SET b = 'z' RETURNING a) SELECT a FROM w;`
 - WITH … AS ( DELETE … ): `WITH w AS (DELETE FROM st_t RETURNING a) SELECT a FROM w;`
 - WITH … AS ( MERGE … ): `WITH w AS (MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN MATCHED THEN DELETE RETURNING st_t.a) SELECT a FROM w;`
-- WITH RECURSIVE with a data-modifying statement: `WITH RECURSIVE r (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r WHERE n < 3) INSERT INTO st_t (a) SELECT n FROM r;`
 
 </details>
 
@@ -3775,7 +3764,7 @@ Rejection probes: the dialect refuses 8 of 8.
 | [INSERT … query](https://www.postgresql.org/docs/18/sql-insert.html) | covered | 5 / 5 |
 | [INSERT … OVERRIDING SYSTEM VALUE](https://www.postgresql.org/docs/18/sql-insert.html) | covered | 1 / 1 |
 | [INSERT … OVERRIDING USER VALUE](https://www.postgresql.org/docs/18/sql-insert.html) | covered | 2 / 2 |
-| [WITH … INSERT](https://www.postgresql.org/docs/18/sql-insert.html) | missing | 0 / 2 |
+| [WITH … INSERT](https://www.postgresql.org/docs/18/sql-insert.html) | covered | 2 / 2 |
 | [ON CONFLICT DO NOTHING (no conflict target)](https://www.postgresql.org/docs/18/sql-insert.html#SQL-ON-CONFLICT) | covered | 1 / 1 |
 | [ON CONFLICT ( index_column_name [, ...] )](https://www.postgresql.org/docs/18/sql-insert.html#SQL-ON-CONFLICT) | covered | 1 / 1 |
 | [ON CONFLICT ( ( index_expression ) )](https://www.postgresql.org/docs/18/sql-insert.html#SQL-ON-CONFLICT) | covered | 1 / 1 |
@@ -3792,13 +3781,6 @@ Rejection probes: the dialect refuses 8 of 8.
 | [INSERT … RETURNING output_expression [ [ AS ] output_name ]](https://www.postgresql.org/docs/18/sql-insert.html) | covered | 3 / 3 |
 | [INSERT … RETURNING old / new references](https://www.postgresql.org/docs/18/sql-insert.html) | covered | 2 / 2 |
 | [INSERT … RETURNING WITH ( { OLD \| NEW } AS output_alias [, ...] )](https://www.postgresql.org/docs/18/sql-insert.html) | covered | 3 / 3 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- WITH … INSERT: `WITH w AS (SELECT a FROM st_t) INSERT INTO st_i (a) SELECT a FROM w;`
-- WITH … INSERT: `WITH RECURSIVE w (n) AS (SELECT 1) INSERT INTO st_i (a) SELECT n FROM w;`
-
-</details>
 
 ## UPDATE
 
@@ -3818,14 +3800,7 @@ Rejection probes: the dialect refuses 8 of 8.
 | [UPDATE … RETURNING](https://www.postgresql.org/docs/18/sql-update.html) | covered | 3 / 3 |
 | [UPDATE … RETURNING old / new references](https://www.postgresql.org/docs/18/sql-update.html) | covered | 2 / 2 |
 | [UPDATE … RETURNING WITH ( { OLD \| NEW } AS output_alias [, ...] )](https://www.postgresql.org/docs/18/sql-update.html) | covered | 3 / 3 |
-| [WITH … UPDATE](https://www.postgresql.org/docs/18/sql-update.html) | missing | 0 / 2 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- WITH … UPDATE: `WITH w AS (SELECT a FROM st_u) UPDATE st_t SET b = 'z' FROM w WHERE st_t.a = w.a;`
-- WITH … UPDATE: `WITH RECURSIVE w (n) AS (SELECT 1) UPDATE st_t SET b = 'z' WHERE a IN (SELECT n FROM w);`
-
-</details>
+| [WITH … UPDATE](https://www.postgresql.org/docs/18/sql-update.html) | covered | 2 / 2 |
 
 ## DELETE
 
@@ -3841,14 +3816,7 @@ Rejection probes: the dialect refuses 8 of 8.
 | [DELETE … RETURNING](https://www.postgresql.org/docs/18/sql-delete.html) | covered | 3 / 3 |
 | [DELETE … RETURNING old / new references](https://www.postgresql.org/docs/18/sql-delete.html) | covered | 1 / 1 |
 | [DELETE … RETURNING WITH ( { OLD \| NEW } AS output_alias [, ...] )](https://www.postgresql.org/docs/18/sql-delete.html) | covered | 2 / 2 |
-| [WITH … DELETE](https://www.postgresql.org/docs/18/sql-delete.html) | missing | 0 / 2 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- WITH … DELETE: `WITH w AS (SELECT a FROM st_u) DELETE FROM st_t USING w WHERE st_t.a = w.a;`
-- WITH … DELETE: `WITH RECURSIVE w (n) AS (SELECT 1) DELETE FROM st_t WHERE a IN (SELECT n FROM w);`
-
-</details>
+| [WITH … DELETE](https://www.postgresql.org/docs/18/sql-delete.html) | covered | 2 / 2 |
 
 ## MERGE
 
@@ -3875,13 +3843,7 @@ Rejection probes: the dialect refuses 8 of 8.
 | [MERGE … RETURNING merge_action()](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 1 / 1 |
 | [MERGE … RETURNING old / new references](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 1 / 1 |
 | [MERGE … RETURNING WITH ( { OLD \| NEW } AS output_alias [, ...] )](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 2 / 2 |
-| [WITH … MERGE](https://www.postgresql.org/docs/18/sql-merge.html) | missing | 0 / 1 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- WITH … MERGE: `WITH w AS (SELECT a FROM st_u) MERGE INTO st_t USING w ON st_t.a = w.a WHEN MATCHED THEN DELETE;`
-
-</details>
+| [WITH … MERGE](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 1 / 1 |
 
 ## TRUNCATE
 

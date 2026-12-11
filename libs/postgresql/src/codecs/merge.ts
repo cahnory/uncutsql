@@ -25,7 +25,8 @@ import { rejectAt } from "./expression/members.ts";
 import type { Expression } from "./expression/types.ts";
 import { keyword, punctuation } from "./lexical.ts";
 import type { PostgresNames } from "./lexical.ts";
-import type { TableExpression } from "./query/types.ts";
+import type { TableExpression, WithClause } from "./query/types.ts";
+import { encodeWith, optionalWith } from "./query/with.ts";
 
 /**
  * `INSERT [(target, …)] [OVERRIDING { SYSTEM | USER } VALUE] VALUES (value, …)`, or `INSERT DEFAULT
@@ -61,10 +62,11 @@ export interface MergeWhen {
 }
 
 /**
- * `MERGE INTO [ONLY] [schema.]name [[AS] alias] USING source ON condition when … [RETURNING …]`.
- * `name *` and `ONLY (name)` read as `name` and `ONLY name`.
+ * `[WITH …] MERGE INTO [ONLY] [schema.]name [[AS] alias] USING source ON condition when …
+ * [RETURNING …]`. `name *` and `ONLY (name)` read as `name` and `ONLY name`. As in PostgreSQL, the
+ * `WITH` is never `RECURSIVE`.
  */
-export interface Merge {
+export interface Merge extends WithClause {
   readonly _tag: "Merge";
   readonly alias?: string;
   readonly name: string;
@@ -112,6 +114,7 @@ const kindText: Readonly<Record<MergeWhen["kind"], string>> = {
 };
 
 const unreachable = "unreachable WHEN clause specified after unconditional WHEN clause";
+const recursiveRefusal = "WITH RECURSIVE is not supported for MERGE statement";
 
 /** Whether a clause follows one of its kind that has no condition. */
 const isUnreachable = (before: readonly MergeWhen[], { kind }: MergeWhen): boolean =>
@@ -126,6 +129,7 @@ export const mergeRule = ({
   names,
   returning,
   source,
+  withClause,
 }: {
   readonly expression: Codec<Expression>;
   readonly names: PostgresNames;
@@ -133,6 +137,7 @@ export const mergeRule = ({
   readonly returning: Codec<Returning>;
   /** One `FROM` item, never a list. */
   readonly source: Codec<TableExpression>;
+  readonly withClause: Codec<WithClause>;
 }): Codec<Merge> => {
   const assignments = assignmentsRule(names, expression);
   const columns = targetListRule(names, expression);
@@ -241,11 +246,18 @@ export const mergeRule = ({
       decode: (cursor) =>
         Effect.gen(function* () {
           const state = reader(cursor);
+          const prefix = yield* optionalWith(state, withClause);
           if (
             (yield* take(state, words.merge)) === undefined ||
             (yield* take(state, words.into)) === undefined
           ) {
             return yield* Effect.fail(parseError(cursor, "MERGE INTO"));
+          }
+          if (prefix.recursive) {
+            return yield* rejectAt(
+              cursor,
+              `WITH without RECURSIVE (PostgreSQL: ${recursiveRefusal})`,
+            );
           }
           const target = yield* decodeTarget(names, state, words.using);
           yield* need(state, words.using);
@@ -270,6 +282,7 @@ export const mergeRule = ({
           const output = yield* optionalReturning(state, returning);
           return finish(state, {
             _tag: "Merge" as const,
+            ...prefix,
             ...target,
             on,
             source: from,
@@ -279,7 +292,10 @@ export const mergeRule = ({
         }),
       encode: (merge) =>
         Effect.gen(function* () {
-          let text = `MERGE INTO ${yield* encodeTarget(names, merge)} USING ${yield* source.encode(merge.source)} ON ${yield* expression.encode(merge.on)}`;
+          if (merge.recursive !== undefined) {
+            return yield* encodeError(recursiveRefusal);
+          }
+          let text = `${yield* encodeWith(withClause, merge)}MERGE INTO ${yield* encodeTarget(names, merge)} USING ${yield* source.encode(merge.source)} ON ${yield* expression.encode(merge.on)}`;
           const whens = yield* nonEmpty(merge.whens, "WHEN clause");
           for (const [at, when] of whens.entries()) {
             const { action, condition, kind } = when;

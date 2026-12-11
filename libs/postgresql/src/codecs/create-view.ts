@@ -17,7 +17,7 @@ import {
 import { rejectAt } from "./expression/members.ts";
 import { keyword } from "./lexical.ts";
 import type { PostgresNames } from "./lexical.ts";
-import { resultCount } from "./query/compound.ts";
+import { resultCount } from "./query/result-count.ts";
 import type { Query } from "./query/types.ts";
 
 /**

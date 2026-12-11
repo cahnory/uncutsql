@@ -13,10 +13,19 @@ import type {
 import { isRecord } from "@uncutsql/core/utils";
 
 import { functionItemName } from "../codecs/query/from.ts";
-import type { TableFunction } from "../codecs/query/types.ts";
+import type { CommonTableExpression, TableFunction, WithClause } from "../codecs/query/types.ts";
 import { isEnumDataType } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
-import { fromOperands, hasUsing, mapChildren, starEntries, tableBodyCore } from "./query-nodes.ts";
+import {
+  addedColumns,
+  fromOperands,
+  hasUsing,
+  mapChildren,
+  orderedCtes,
+  selfReferencing,
+  starEntries,
+  tableBodyCore,
+} from "./query-nodes.ts";
 
 /** The enum a literal resolves to. */
 interface EnumName {
@@ -251,18 +260,39 @@ const fromEntries = (item: unknown, environment: Environment): readonly Entry[] 
 const renamed = (columns: Columns | undefined, names: unknown): Columns | undefined =>
   columns?.map(([name, type], at) => [(names as string[] | undefined)?.[at] ?? name, type]);
 
-/** The environment of a query's body: its CTEs, each of which reads the ones before it. */
-const withCtes = (query: Record_, environment: Environment): Environment =>
-  ((query["with"] ?? []) as readonly Record_[]).reduce<Environment>(
+/**
+ * The columns of a CTE. A recursive one has those of its non-recursive term, then those `SEARCH`
+ * and `CYCLE` add, of which only a mark of constants can be an enum.
+ */
+const cteColumns = (
+  clause: WithClause,
+  cte: CommonTableExpression,
+  environment: Environment,
+): Columns | undefined => {
+  const query = cte.query as unknown as Record_;
+  const body = query["body"] as Record_;
+  const term =
+    selfReferencing(clause, cte) && body["_tag"] === "CompoundSelect"
+      ? { _tag: "Query", body: body["left"] }
+      : query;
+  const own = renamed(outputColumns(term, environment), cte.columns);
+  const mark = cte.cycle?.mark?.to as { readonly type?: unknown } | undefined;
+  return (
+    own && [
+      ...own,
+      ...addedColumns(cte).map(
+        (name) => [name, name === cte.cycle?.set ? scalarEnum(mark?.type) : undefined] as const,
+      ),
+    ]
+  );
+};
+
+/** The environment of a query's body: its CTEs, each after those it reads. */
+const withCtes = (clause: WithClause, environment: Environment): Environment =>
+  orderedCtes(clause).reduce<Environment>(
     (inner, cte) => ({
       ...inner,
-      ctes: new Map([
-        ...inner.ctes,
-        [
-          cte["name"] as string,
-          renamed(outputColumns(cte["query"] as Record_, inner), cte["columns"]),
-        ],
-      ]),
+      ctes: new Map([...inner.ctes, [cte.name, cteColumns(clause, cte, inner)]]),
     }),
     environment,
   );
@@ -411,10 +441,13 @@ const walker = (visit: VisitEnumLiteral, owner: EnumLiteralOwner) => {
             : { ctes: inner.ctes, relation: inner.relation };
         return mapChildren(node, (item, key) => {
           if (key === "with") {
-            let before = environment;
+            // With RECURSIVE every CTE sees all of them, else those before it.
+            let before = node["recursive"] === true ? inner : environment;
             return mapChildren(item, (cte) => {
               const result = walk(cte, before);
-              before = withCtes({ with: [cte] }, before);
+              if (node["recursive"] !== true) {
+                before = withCtes({ with: [cte as CommonTableExpression] }, before);
+              }
               return result;
             });
           }

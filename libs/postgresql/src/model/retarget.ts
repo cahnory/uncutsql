@@ -305,9 +305,15 @@ const retargetRelation = (statement: Statement, rename: Rename): Statement => {
       return result({ name: relationName(statement.schema, statement.name) });
     case "Insert": {
       const own = denotes(rename, statement.schema, statement.name);
+      // The CTEs of the statement's `WITH` hide the relations of their names.
+      const scope: Scope = {
+        ctes: new Set((statement.with ?? []).map((cte) => cte.name)),
+        levels: [],
+      };
       return result({
         name: relationName(statement.schema, statement.name),
-        ...(statement.query === undefined ? {} : { query: rewrite(statement.query) }),
+        ...(statement.with === undefined ? {} : { with: rewrite(statement.with, scope) }),
+        ...(statement.query === undefined ? {} : { query: rewrite(statement.query, scope) }),
         ...(statement.columns === undefined
           ? {}
           : {

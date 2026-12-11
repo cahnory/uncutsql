@@ -152,7 +152,7 @@ To apply those migrations, also install
 
 - **Not supported yet**: other statements on a temporary table, its foreign keys, other lock modes,
   other session statements (`SAVEPOINT`, `ROLLBACK`, `SET`, `BEGIN` or `COMMIT` with options),
-  `WITH` before a data statement, and
+  data-modifying `WITH` queries, and
   `DO` blocks, refused with "DO blocks are not supported yet: their body is PL/pgSQL, so write the
   statements directly".
 - **`CREATE [UNIQUE] INDEX name ON table [USING method] (…) [INCLUDE (…)] [WHERE …]`** on columns or
@@ -221,12 +221,15 @@ To apply those migrations, also install
   list (except `INSERT … SELECT *` from it), of table functions and of `ROWS FROM` are unknown. A
   function's columns come from its definition list, its declared result or a short list of built-ins
   (`generate_series`, `unnest`, `json_each` …); for any other function every column name is accepted.
-  A query can start with `WITH name [(column, …)] AS (query) [, …]`, also inside a parenthesized
-  operand or a subquery. A `FROM` reference to a CTE name reads the CTE, never a table of that
-  name, and adds no dependency; the tables read in the CTE bodies do. A CTE sees the ones before
-  it. `WITH RECURSIVE`, `[NOT] MATERIALIZED`, `SEARCH` / `CYCLE` and `INSERT` / `UPDATE` /
-  `DELETE` / `MERGE` bodies are not supported yet; duplicate CTE names and a column list longer
-  than the query's columns are refused.
+  A query can start with `WITH [RECURSIVE] name [(column, …)] AS [[NOT] MATERIALIZED] (query)
+  [SEARCH …] [CYCLE …] [, …]`, also inside a parenthesized operand or a subquery, and so can
+  `INSERT`, `UPDATE`, `DELETE` and `MERGE` (without `RECURSIVE` for `MERGE`, as in PostgreSQL). A
+  `FROM` reference to a CTE name reads the CTE, never a table of that name, and adds no dependency;
+  the tables read in the CTE bodies do. A CTE sees the ones before it, and all of them with
+  `RECURSIVE`. In data migrations, a CTE that is not recursive is read as a derived table of its
+  query; the rows and values of a recursive one are unknown. `INSERT` / `UPDATE` / `DELETE` /
+  `MERGE` bodies are not supported yet; duplicate CTE names, a column list longer than the query's
+  columns and the recursion PostgreSQL refuses are refused with its words.
 - **`CREATE MATERIALIZED VIEW [IF NOT EXISTS] name [(…)] AS query [WITH [NO] DATA]`**, with the
   queries of `CREATE VIEW`. Schema files, formatting and code generation accept it (generated code
   reads it as a view). `WITH [NO] DATA` is kept as written but means nothing to UncutSQL:

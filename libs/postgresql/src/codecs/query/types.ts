@@ -265,27 +265,61 @@ export interface LockingClause {
   readonly wait?: "NOWAIT" | "SKIP LOCKED";
 }
 
+/** `SEARCH {DEPTH | BREADTH} FIRST BY column [, …] SET set`: adds the sequence column `set`. */
+export interface SearchClause {
+  /** At least one column of the CTE. */
+  readonly by: readonly string[];
+  readonly order: "BREADTH" | "DEPTH";
+  readonly set: string;
+}
+
 /**
- * `name [(column [, …])] AS (query)`: a non-recursive common table expression. A FROM reference
- * to `name` without a schema, in the query that holds the `WITH` and in the CTEs after this one,
- * reads the CTE and hides any table of that name. Fewer column names than the query has columns
- * rename the first ones, as in PostgreSQL; more are rejected.
+ * `CYCLE column [, …] SET set [TO value DEFAULT value] USING using`: adds the mark column `set` and
+ * the path column `using`.
+ */
+export interface CycleClause {
+  /** At least one column of the CTE. */
+  readonly columns: readonly string[];
+  /** The constants of `TO` and `DEFAULT`; without them the mark is boolean. */
+  readonly mark?: { readonly default: Expression; readonly to: Expression };
+  readonly set: string;
+  readonly using: string;
+}
+
+/**
+ * `name [(column [, …])] AS [[NOT] MATERIALIZED] (query) [SEARCH …] [CYCLE …]`: a common table
+ * expression. A FROM reference to `name` without a schema, in the statement that holds the `WITH`
+ * and in the CTEs after this one (in all of them with `RECURSIVE`), reads the CTE and hides any
+ * table of that name. Fewer column names than the query has columns rename the first ones, as in
+ * PostgreSQL; more are rejected.
  */
 export interface CommonTableExpression {
   readonly _tag: "CommonTableExpression";
   /** At least one name when present. */
   readonly columns?: readonly string[];
+  readonly cycle?: CycleClause;
+  /** `MATERIALIZED` or `NOT MATERIALIZED` (`false`). */
+  readonly materialized?: boolean;
   readonly name: string;
   readonly query: Query;
+  readonly search?: SearchClause;
+}
+
+/** `[WITH [RECURSIVE] cte [, …]]`. */
+export interface WithClause {
+  /** Needs `with`. */
+  readonly recursive?: true;
+  /** At least one CTE when present, with distinct names. */
+  readonly with?: readonly CommonTableExpression[];
 }
 
 /**
- * A query: `[WITH cte [, …]]`, a body, then `[ORDER BY term [, …]] [LIMIT expr] [OFFSET expr]
+ * A query: `[WITH [RECURSIVE] cte [, …]]`, a body, then `[ORDER BY term [, …]] [LIMIT expr] [OFFSET expr]
  * [locking …]`, written in that order. `FETCH … ONLY` is the `limit`; `LIMIT ALL` is no limit.
  * With `withTies` the limit is written `FETCH FIRST count ROWS WITH TIES`, after `OFFSET`. A query
  * with a `WITH` is always written in parentheses as a compound operand.
  */
-export interface Query {
+export interface Query extends WithClause {
   readonly _tag: "Query";
   readonly body: QueryBody;
   readonly limit?: Expression;
@@ -294,8 +328,6 @@ export interface Query {
   readonly offset?: Expression;
   /** At least one term when present. */
   readonly orderBy?: readonly OrderTerm[];
-  /** At least one CTE when present, with distinct names. */
-  readonly with?: readonly CommonTableExpression[];
   /** Needs `limit` and `orderBy`. */
   readonly withTies?: true;
 }

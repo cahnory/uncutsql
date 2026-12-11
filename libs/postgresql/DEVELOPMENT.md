@@ -247,6 +247,9 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       `Query` operand, always parenthesized in a compound. `rewriteReferences`
       (`model/views.ts`) tracks the CTE scope: a schema-less `TableReference` to a name in scope
       stays unqualified in the model and is skipped by `viewReferences`. AST change: `Query.with`.
+      PGQ-07-1 moved the clause to `withRule` (`codecs/query/with.ts`), shared with `INSERT`,
+      `UPDATE`, `DELETE` and `MERGE`. AST change: `WithClause` (`with`, `recursive`) on `Query` and
+      those four, and `materialized`, `search` and `cycle` on `CommonTableExpression`.
 - [x] 10c. JSON operators `->` and `->>` (PGA-08-8, ADR 0019 Decision 2 step 5): both are in
       `binaryPrecedence` at the other-operator level (7, with `||`), left associative, so the
       binary operator codec reads them as tokens and the encoder parenthesizes them only where the
@@ -2018,7 +2021,17 @@ item (`unsupported`).
   reads, the subscripts' and, for `UPDATE` and `DO UPDATE`, the old value. A row-value `SET` gives
   each column its element, lowered as a single `SET`; `= (subquery)` is `Opaque` over the subquery's
   reads. Rows are `Opaque` for `ON CONFLICT`, `DISTINCT [ON]`, grouping (grouping
-  sets, `ROLLUP` and `CUBE` included), a `WINDOW` clause, `LIMIT`, `OFFSET`, `FETCH`, `SKIP LOCKED`, `WITH`, compounds, views as sources, and result columns calling a function that is not known to be scalar.
+  sets, `ROLLUP` and `CUBE` included), a `WINDOW` clause, `LIMIT`, `OFFSET`, `FETCH`, `SKIP LOCKED`, recursive CTEs, compounds, views as sources, and result columns calling a function that is not known to be scalar.
+- `WITH` (ADR 0054 Decision 4.1, `inlinedCtes` in `src/model/derived-tables.ts`): the lowering reads
+  each reference to a CTE as the derived table of its query, so the rules below apply to it;
+  `MATERIALIZED` changes nothing. A recursive CTE (one that reads itself under `RECURSIVE`) keeps
+  its `WITH` in that derived table, which nothing places: `Opaque` rows. What the statement reads is
+  as written, unreferenced CTEs included. This replaced the rule that any `WITH` made the rows of an
+  `INSERT … SELECT` `Opaque` (no test or corpus expectation held it). A placed derived table keeps
+  its column names, so a chain of CTEs or derived tables lowers.
+- Recursion refusals are PostgreSQL's words under `IncompatibleChange` (`src/model/recursion.ts`);
+  `WITH RECURSIVE` before `MERGE` is a parse error. A data statement checks its CTEs first, as a
+  query of their own.
 - `FROM` items (ADR 0054 Decision 3.3): `ONLY`, `*`, alias column lists, `USING … AS` and aliased
   joins lower as the table or join they name; a comma list or `NATURAL` join is a join
   (`MayMultiply`). `TABLESAMPLE`, table function, `ROWS FROM` and `LATERAL` rows are `Opaque` (a scalar subquery is an

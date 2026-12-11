@@ -81,6 +81,7 @@ import { tailRecreationTests } from "./native/tail-recreation.ts";
 import { truncateTests } from "./native/truncate.ts";
 import { viewWriteTests } from "./native/view-writes.ts";
 import { windowTests } from "./native/windows.ts";
+import { withTests } from "./native/with.ts";
 import { modelOf, script, upMigration } from "./workflow.ts";
 import type { Resolutions } from "./workflow.ts";
 
@@ -1895,6 +1896,7 @@ queryTailTests(native, server);
 fromScopeTests(native, server);
 returningTests(native, server);
 mergeTests(native, server);
+withTests(native, server);
 
 // The dialect side of `extract` (ADR 0031 Decisions 5 and 6): H1 and H2.
 extractTests(

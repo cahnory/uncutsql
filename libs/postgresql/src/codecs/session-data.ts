@@ -42,7 +42,8 @@ import { rejectAt } from "./expression/members.ts";
 import type { Expression } from "./expression/types.ts";
 import { keyword } from "./lexical.ts";
 import type { PostgresNames } from "./lexical.ts";
-import type { Query } from "./query/types.ts";
+import type { Query, WithClause } from "./query/types.ts";
+import { encodeWith, optionalWith } from "./query/with.ts";
 
 /** `BEGIN`. */
 export interface Begin {
@@ -79,12 +80,12 @@ export interface SequencePositionCopy {
 }
 
 /**
- * `INSERT INTO [schema.]name [AS alias] [(target, …)] [OVERRIDING { SYSTEM | USER } VALUE] source
- * [ON CONFLICT …]`, where the source is a query, `VALUES (…), …` or `DEFAULT VALUES`. Exactly one of
+ * `[WITH …] INSERT INTO [schema.]name [AS alias] [(target, …)] [OVERRIDING { SYSTEM | USER }
+ * VALUE] source [ON CONFLICT …]`, where the source is a query, `VALUES (…), …` or `DEFAULT VALUES`. Exactly one of
  * `query`, `values` and `defaultValues` is present. As in PostgreSQL, `OVERRIDING` does not go with
  * `DEFAULT VALUES`.
  */
-export interface Insert {
+export interface Insert extends WithClause {
   readonly _tag: "Insert";
   readonly alias?: string;
   /** At least one target when present. */
@@ -312,6 +313,7 @@ export const insertRule = ({
   query,
   returning,
   term,
+  withClause,
 }: {
   readonly expression: Codec<Expression>;
   readonly names: PostgresNames;
@@ -319,6 +321,7 @@ export const insertRule = ({
   readonly returning: Codec<Returning>;
   /** An index term, as `ON CONFLICT` names it. */
   readonly term: Codec<IndexTerm>;
+  readonly withClause: Codec<WithClause>;
 }): Codec<Insert> => {
   const columns = targetListRule(names, expression);
   const rows = valuesRule(valueRule(expression));
@@ -360,6 +363,7 @@ export const insertRule = ({
       decode: (cursor) =>
         Effect.gen(function* () {
           const state = reader(cursor);
+          const prefix = yield* optionalWith(state, withClause);
           if (
             (yield* take(state, words.insert)) === undefined ||
             (yield* take(state, words.into)) === undefined
@@ -401,6 +405,7 @@ export const insertRule = ({
           }
           return finish(state, {
             _tag: "Insert" as const,
+            ...prefix,
             ...target,
             ...(alias === undefined ? {} : { alias }),
             ...(list === undefined ? {} : { columns: list }),
@@ -436,7 +441,7 @@ export const insertRule = ({
           const onConflict =
             value.onConflict === undefined ? "" : ` ${yield* conflict.encode(value.onConflict)}`;
           const output = yield* encodeReturning(returning, value.returning);
-          return `INSERT INTO ${target}${list}${overriding} ${source}${onConflict}${output}`;
+          return `${yield* encodeWith(withClause, value)}INSERT INTO ${target}${list}${overriding} ${source}${onConflict}${output}`;
         }),
     }),
   );

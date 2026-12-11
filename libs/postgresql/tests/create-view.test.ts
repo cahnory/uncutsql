@@ -308,8 +308,6 @@ test("every Out form is a committed error naming it", () => {
   ]) {
     unsupported(`CREATE VIEW v AS SELECT a FROM t ${tail}`, "WITH [CASCADED | LOCAL] CHECK OPTION");
   }
-  // The query's own Out forms keep their messages.
-  unsupported("CREATE VIEW v AS WITH RECURSIVE x AS (SELECT 1) SELECT 1", "WITH RECURSIVE");
   roundTrip(
     "CREATE VIEW v AS WITH x AS (SELECT 1 AS a) SELECT a FROM x",
     "CREATE VIEW v AS WITH x AS (SELECT 1 AS a) SELECT a FROM x",

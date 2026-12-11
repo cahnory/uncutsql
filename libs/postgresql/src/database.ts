@@ -531,6 +531,15 @@ const visitDataLabels = (
     place: `${dataVerbs[statement._tag]} ${identity.schema}.${identity.name}`,
     source: statement,
   };
+  if (statement.with !== undefined) {
+    const ctes = {
+      _tag: "Query" as const,
+      body: { _tag: "SelectCore" as const, columns: [], distinct: false },
+      ...(statement.recursive === undefined ? {} : { recursive: statement.recursive }),
+      with: statement.with,
+    };
+    visitInsertEnumLiterals(resolveQuery(modelUserTypes(ctes)), tables, [], visit, owner);
+  }
   const typeOf = (column: string | undefined) =>
     table?.columns.find((item) => item.name === column)?.dataType ?? null;
   /** The written table and `RETURNING`, as every data statement has them. */

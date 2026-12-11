@@ -27,7 +27,8 @@ import { rejectAt } from "./expression/members.ts";
 import type { Expression, ScalarSubquery } from "./expression/types.ts";
 import { keyword, operator, punctuation } from "./lexical.ts";
 import type { PostgresNames } from "./lexical.ts";
-import type { FromItem, Query, ResultColumn } from "./query/types.ts";
+import type { FromItem, Query, ResultColumn, WithClause } from "./query/types.ts";
+import { encodeWith, optionalWith } from "./query/with.ts";
 
 /** `DEFAULT` where a value is written: a `VALUES` cell or the right side of an assignment. */
 export interface DefaultValue {
@@ -127,10 +128,11 @@ export interface Returning {
 }
 
 /**
- * `UPDATE [ONLY] [schema.]name [[AS] alias] SET clause, … [FROM item] [WHERE condition | WHERE
- * CURRENT OF cursor] [RETURNING …]`. `name *` and `ONLY (name)` read as `name` and `ONLY name`.
+ * `[WITH …] UPDATE [ONLY] [schema.]name [[AS] alias] SET clause, … [FROM item] [WHERE condition |
+ * WHERE CURRENT OF cursor] [RETURNING …]`. `name *` and `ONLY (name)` read as `name` and `ONLY
+ * name`.
  */
-export interface Update {
+export interface Update extends WithClause {
   readonly _tag: "Update";
   readonly alias?: string;
   /** At least one clause. */
@@ -146,10 +148,10 @@ export interface Update {
 }
 
 /**
- * `DELETE FROM [ONLY] [schema.]name [[AS] alias] [USING item] [WHERE condition | WHERE CURRENT OF
- * cursor] [RETURNING …]`.
+ * `[WITH …] DELETE FROM [ONLY] [schema.]name [[AS] alias] [USING item] [WHERE condition | WHERE
+ * CURRENT OF cursor] [RETURNING …]`.
  */
-export interface Delete {
+export interface Delete extends WithClause {
   readonly _tag: "Delete";
   readonly alias?: string;
   /** The cursor of `WHERE CURRENT OF`, never with `where`. */
@@ -234,6 +236,7 @@ export interface DataRules {
   readonly from: Codec<FromItem>;
   readonly names: PostgresNames;
   readonly returning: Codec<Returning>;
+  readonly withClause: Codec<WithClause>;
 }
 
 /** The `RETURNING` clause. */
@@ -728,7 +731,8 @@ const encodeWhere = (
     return where === undefined ? "" : ` WHERE ${yield* expression.encode(where)}`;
   });
 
-export const updateRule = ({ expression, from, names, returning }: DataRules): Codec<Update> => {
+export const updateRule = (rules: DataRules): Codec<Update> => {
+  const { expression, from, names, returning, withClause } = rules;
   const assignments = assignmentsRule(names, expression);
   return located(
     "Update",
@@ -736,6 +740,7 @@ export const updateRule = ({ expression, from, names, returning }: DataRules): C
       decode: (cursor) =>
         Effect.gen(function* () {
           const state = reader(cursor);
+          const prefix = yield* optionalWith(state, withClause);
           if ((yield* take(state, words.update)) === undefined) {
             return yield* Effect.fail(parseError(cursor, "UPDATE"));
           }
@@ -750,6 +755,7 @@ export const updateRule = ({ expression, from, names, returning }: DataRules): C
           const output = yield* optionalReturning(state, returning);
           return finish(state, {
             _tag: "Update" as const,
+            ...prefix,
             ...target,
             assignments: set,
             ...source,
@@ -759,7 +765,7 @@ export const updateRule = ({ expression, from, names, returning }: DataRules): C
         }),
       encode: (value) =>
         Effect.gen(function* () {
-          let text = `UPDATE ${yield* encodeTarget(names, value)} SET ${yield* assignments.encode(value.assignments)}`;
+          let text = `${yield* encodeWith(withClause, value)}UPDATE ${yield* encodeTarget(names, value)} SET ${yield* assignments.encode(value.assignments)}`;
           if (value.from !== undefined) {
             text += ` FROM ${yield* from.encode(value.from)}`;
           }
@@ -770,13 +776,15 @@ export const updateRule = ({ expression, from, names, returning }: DataRules): C
   );
 };
 
-export const deleteRule = ({ expression, from, names, returning }: DataRules): Codec<Delete> =>
-  located(
+export const deleteRule = (rules: DataRules): Codec<Delete> => {
+  const { expression, from, names, returning, withClause } = rules;
+  return located(
     "Delete",
     make<Delete>({
       decode: (cursor) =>
         Effect.gen(function* () {
           const state = reader(cursor);
+          const prefix = yield* optionalWith(state, withClause);
           if (
             (yield* take(state, words.delete)) === undefined ||
             (yield* take(state, words.from)) === undefined
@@ -792,6 +800,7 @@ export const deleteRule = ({ expression, from, names, returning }: DataRules): C
           const output = yield* optionalReturning(state, returning);
           return finish(state, {
             _tag: "Delete" as const,
+            ...prefix,
             ...target,
             ...source,
             ...where,
@@ -800,7 +809,7 @@ export const deleteRule = ({ expression, from, names, returning }: DataRules): C
         }),
       encode: (value) =>
         Effect.gen(function* () {
-          let text = `DELETE FROM ${yield* encodeTarget(names, value)}`;
+          let text = `${yield* encodeWith(withClause, value)}DELETE FROM ${yield* encodeTarget(names, value)}`;
           if (value.using !== undefined) {
             text += ` USING ${yield* from.encode(value.using)}`;
           }
@@ -809,6 +818,7 @@ export const deleteRule = ({ expression, from, names, returning }: DataRules): C
         }),
     }),
   );
+};
 
 export const truncateRule = (names: PostgresNames): Codec<Truncate> =>
   located(
