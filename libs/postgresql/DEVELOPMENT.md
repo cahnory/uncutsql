@@ -2140,6 +2140,23 @@ item (`unsupported`).
   joins lower as the table or join they name; a comma list or `NATURAL` join is a join
   (`MayMultiply`). `TABLESAMPLE`, table function, `ROWS FROM` and `LATERAL` rows are `Opaque` (a scalar subquery is an
   expression, not a `FROM` item, and does not count).
+- The reads of one value or condition (`DataResolution.readsOf`, decision 2026-12-11, PGQ-04-3). A
+  node reads the columns it references. For each `FROM` item one of those columns reaches, it also
+  reads what that item's values come from: for a relation, the column itself (and for a view,
+  everything its query reads, followed as `onTable` follows it); for a derived table (a CTE placed
+  as one included), everything its query reads; for a table function, everything its arguments
+  read. A `FROM` item the node does not reference, a join's `ON` condition and `TABLESAMPLE`
+  arguments are not its reads. They choose or match rows, and the rows' shape (`Filtered`,
+  `MayMultiply`, `Opaque`) already tells that; they do not give values. So in
+  `UPDATE z SET k = t.a FROM t JOIN u ON t.b = u.d` the value is `Opaque` over `t.a` alone, as
+  before PGQ-04, and in `INSERT INTO z (k) SELECT t.a FROM t JOIN u ON t.b = u.d` it is `Opaque`
+  over `t.a` alone. In `UPDATE z SET k = d.p FROM (SELECT a AS p FROM t WHERE t.b > 0) AS d` it
+  stays `Opaque` over `t.a` and `t.b`. Why: a `FROM` item's own reads are not the node's (review of
+  PGQ-04). Skipping the `FROM` level entirely is unsound, because it loses the columns that a
+  derived table, a placed recursive CTE, a table function or a view computes from. Reading the
+  whole body of each referenced item is sound and keeps the outcomes the existing tests hold. Reads
+  per output column of a derived query are not computed. The statement's own reads (`facts.reads`,
+  `sourceReads`) and its refusals still walk every part of its `FROM`.
 - Derived tables (`placedQuery` and `placedSource` in `src/model/derived-tables.ts`, the helper for
   CTEs too): the query is placed where it is read, so its `FROM` becomes the outer one, its columns
   replace the references to them and its `WHERE` joins the outer one. This needs a single `SELECT`
