@@ -21,7 +21,7 @@ This roadmap builds the measure for both dialects, makes SQLite 100% modelled (i
 | ID     | Owner      | Depends on | Deliverable                                          | Relative effort | Status     |
 | ------ | ---------- | ---------- | ---------------------------------------------------- | --------------- | ---------- |
 | MCV-01 | Docs       | —          | ADR accepted, replay entry point chosen, time budget | Low             | ✅ Done    |
-| MCV-02 | Harness    | MCV-01     | Per-probe model outcome, both dialects               | Medium          | ⏳ Pending |
+| MCV-02 | Harness    | MCV-01     | Per-probe model outcome, both dialects               | Medium          | ✅ Done    |
 | MCV-03 | Harness    | MCV-02     | Modelled column in the reports, `--check`            | Low–medium      | ⏳ Pending |
 | MCV-04 | SQLite     | MCV-03     | SQLite 100% modelled                                 | Medium          | ⏳ Pending |
 | MCV-05 | PostgreSQL | MCV-03     | PostgreSQL defects fixed, figure published           | Medium          | ⏳ Pending |
@@ -41,9 +41,11 @@ Entry point `replayProbe` (`@uncutsql/core`, added by MCV-02); budget 3 s ([DEVE
 
 ### MCV-02 — Per-probe model outcome
 
-- [ ] `analyze.ts`: for each probe that parses, replay setup + probe through the chosen entry point and classify it as `modelled`, `refused by design`, `not modelled yet`, `blocked by setup` or `defect`, with the diagnostic code and message (ADR Decision 1). Probes that do not parse are `not parsed`.
-- [ ] Setup replay is cached per form; one probe's failure never stops the run.
-- [ ] Tests: one fixture catalog per outcome, both dialects.
+- [x] `analyze.ts`: for each probe that parses, replay setup + probe through the chosen entry point and classify it as `modelled`, `refused by design`, `not modelled yet`, `blocked by setup` or `defect`, with the diagnostic code and message (ADR Decision 1). Probes that do not parse are `not parsed`.
+- [x] Setup replay is cached per form; one probe's failure never stops the run.
+- [x] Tests: one fixture catalog per outcome, both dialects.
+
+Status: ✅ Done. `replayProbe` in `@uncutsql/core`; `analyzeCatalog` returns `model` per probe. PostgreSQL has no form that replays as `OpaqueStatement` yet, so `refused by design` is tested on SQLite only.
 
 **Acceptance:** the analyzer returns a model outcome for every probe of both catalogs; tests cover each outcome.
 

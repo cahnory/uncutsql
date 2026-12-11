@@ -17,6 +17,7 @@ UncutSQL's own `DECLARE EXTERNAL …` statements are not engine syntax and have 
 - Each form has **probes**: example SQL, one per variant the grammar distinguishes (an optional keyword, an alternative spelling, a list). Every probe is valid on the engine after the form's `setup`, which only the engine runs.
 - A probe exercises its form and otherwise uses the most basic syntax, so it fails to parse only because of that form. Expressions and query clauses are measured inside `CREATE VIEW … AS SELECT …`, types inside `CREATE TABLE`, so a missing top-level statement does not hide them.
 - Each probe is parsed alone with the dialect's `parse`. Parsing is syntax only: the model can still refuse a parsed statement.
+- Each parsed probe is also replayed with `replayProbe` from `@uncutsql/core` (the setup as schema, the probe as migration, data statements lowered to flows) and gets a model outcome ([ADR 0055](../../docs/adr/0055-model-coverage.md)): `modelled`, `refused by design` (`OpaqueStatement`), `not modelled yet`, `blocked by setup`, `defect` (any other diagnostic or a thrown error) or `not parsed`. A setup that does not parse or replay blocks every probe of its form, replayed once. Rejection probes are parse only.
 - A form is **covered** when all its probes parse, **partial** when some do, **missing** when none do. The headline share is the share of probes that parse.
 - A form can have **rejection probes** ([ADR 0053 Decision 1.4](../../docs/adr/0053-full-grammar-and-statement-outcomes.md#decision-1--what-full-coverage-means)): statements the engine refuses, which the dialect's parser must refuse. Add them where a rule is easy to get too loose (reserved words, clause order, option combinations), not exhaustively. A statement that only replay refuses is not one. The reports count those refused and list those accepted; they do not count in coverage.
 
@@ -26,7 +27,7 @@ See `src/catalog.ts`. `setup` runs before each probe and is never parsed. `clean
 
 ## Layout
 
-- `src/catalog.ts`: the catalog types and the catalog checks. `src/analyze.ts`: parsing and statuses. `src/render.ts`: the pure Markdown renderer. `src/sqlite-native.ts`, `src/postgresql-native.ts`: the engine checks. `src/report.ts`: the CLI. `src/validate.ts`: the per-module check.
+- `src/catalog.ts`: the catalog types and the catalog checks. `src/analyze.ts`: parsing, replay and statuses. `src/render.ts`: the pure Markdown renderer. `src/sqlite-native.ts`, `src/postgresql-native.ts`: the engine checks. `src/report.ts`: the CLI. `src/validate.ts`: the per-module check.
 - `catalogs/sqlite/`: the SQLite catalog. `catalogs/postgresql/`: `relations.ts` (tables, indexes, views, sequences, schemas, types, domains), `objects.ts` (every other object kind, privileges), `statements.ts` (queries, DML, transactions, session and maintenance statements), `expressions.ts` (lexical structure, expressions, operators, data types).
 
 ## Time budget

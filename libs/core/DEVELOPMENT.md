@@ -328,6 +328,17 @@ every replay diagnostic (ADR 0036 Decision 3.3).
   instead ("write the statements directly").
 - `UnmatchedTransaction`: a precondition failure, a rollback without a matching start.
 
+### Probe replay
+
+Decided by [ADR 0055](../../docs/adr/0055-model-coverage.md) Decision 2.
+
+- `replayProbe(dialect, setup, probe)` (`src/replay-probe.ts`) parses both, combines them with
+  `combineSchemas` (setup as schema document 0, probe as migration document 1) and replays them
+  with `toDatabaseSchema` then `toDataFlow`, as the CLI chain does. It returns a `ProbeReplay`:
+  `SetupUnparsed`, `ProbeUnparsed`, `SetupFailed` (diagnostics of a setup statement) or `Replayed`
+  (the other diagnostics, or the probe's flows). Diagnostics are in replay order.
+- Used by `apps/syntax-coverage`. It adds no dialect behaviour and does not change the CLI.
+
 ### Compact result
 
 - `compact` returns the baseline up SQL only, without a chain header or down record. The caller
