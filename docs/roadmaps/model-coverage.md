@@ -22,7 +22,7 @@ This roadmap builds the measure for both dialects, makes SQLite 100% modelled (i
 | ------ | ---------- | ---------- | ---------------------------------------------------- | --------------- | ---------- |
 | MCV-01 | Docs       | —          | ADR accepted, replay entry point chosen, time budget | Low             | ✅ Done    |
 | MCV-02 | Harness    | MCV-01     | Per-probe model outcome, both dialects               | Medium          | ✅ Done    |
-| MCV-03 | Harness    | MCV-02     | Modelled column in the reports, `--check`            | Low–medium      | ⏳ Pending |
+| MCV-03 | Harness    | MCV-02     | Modelled column in the reports, `--check`            | Low–medium      | ✅ Done    |
 | MCV-04 | SQLite     | MCV-03     | SQLite 100% modelled                                 | Medium          | ⏳ Pending |
 | MCV-05 | PostgreSQL | MCV-03     | PostgreSQL defects fixed, figure published           | Medium          | ⏳ Pending |
 | MCV-06 | Docs / all | MCV-04, 05 | Documentation, ADR 0053 consequence closed, release  | Low             | ⏳ Pending |
@@ -51,9 +51,11 @@ Status: ✅ Done. `replayProbe` (`@uncutsql/core`) gives `analyzeCatalog` its pe
 
 ### MCV-03 — Modelled column in the reports
 
-- [ ] `render.ts`: summary and per-section **Modelled** share and counts; per-form model status; non-modelled probes listed with code and message; defects listed in their own subsection.
-- [ ] `--check` covers the new content; regenerate both reports.
-- [ ] The time budget holds.
+- [x] `render.ts`: summary and per-section **Modelled** share and counts; per-form model status; non-modelled probes listed with code and message; defects listed in their own subsection.
+- [x] `--check` covers the new content; regenerate both reports.
+- [x] The time budget holds.
+
+Status: ✅ Done. Both reports render the Modelled share, counts, per-form Model status and the lists; the median of three runs is 2.66 s ([DEVELOPMENT.md](../../apps/syntax-coverage/DEVELOPMENT.md#time-budget)).
 
 **Acceptance:** both reports show the parse and model figures; `pnpm coverage:syntax --check` passes; the run is within budget.
 
