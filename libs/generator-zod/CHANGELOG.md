@@ -1,5 +1,13 @@
 # @uncutsql/generator-zod
 
+## 0.2.1
+
+### Patch Changes
+
+- Updated dependencies [1a94b2a]
+  - @uncutsql/core@0.13.0
+  - @uncutsql/typescript@0.8.1
+
 ## 0.2.0
 
 ### Minor Changes

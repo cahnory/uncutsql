@@ -1,5 +1,35 @@
 # @uncutsql/sqlite
 
+## 0.9.0
+
+### Minor Changes
+
+- 1a94b2a: **Breaking:** SQLite schemas parse every form of the syntax catalog (431 forms, 100% of the catalog, with rejection probes refused), and every statement gets a class and an effect:
+
+  - New statements: `ANALYZE`, `REINDEX`, `VACUUM`, `ATTACH`, `DETACH`, `EXPLAIN [QUERY PLAN]`, `SAVEPOINT`, `RELEASE`, `ROLLBACK TO`, `CREATE VIRTUAL TABLE` and the SQLite 3.53 `ALTER TABLE` constraint actions and `DROP COLUMN`. `ROLLBACK` and `ROLLBACK TO` restore the schema of their transaction or savepoint.
+  - `ATTACH`, `DETACH`, `CREATE VIRTUAL TABLE`, `CREATE TABLE … AS` and `PRAGMA legacy_alter_table = on` are refused with `NotModelledYet`; `PRAGMA writable_schema` with `OpaqueStatement`.
+  - Breaking: `PragmaForeignKeys` is replaced by `Pragma`, which reads any pragma name and prints names and values as written. `CREATE TABLE … AS` is refused with `NotModelledYet` instead of `UnsupportedSchemaStatement`.
+
+### Patch Changes
+
+- c526f6d: Parsing is faster: a 200-table SQLite schema parses in half the time, and PostgreSQL schemas in about 20–35% less. Errors and their messages are unchanged.
+
+  `@uncutsql/codec` adds what made it faster, for grammars built on it:
+
+  - `Codec.refuse`, the error a codec's decode certainly fails with at a position, found without decoding. `alternatives`, `optional`, `repeat` and `attempt` skip a member that refuses and still report its error. `guarded(refuse, codec)` builds a token from one check.
+  - `lexemeOf`, `keywordToken` and `exactToken`, the token leaves of a dialect, and `TriviaStep` with `fromTriviaStep` to write trivia once.
+  - `firstContinuation` and `continuationScans`, for an expression engine that reuses its last operator scan at the same position.
+
+- 45a120c: Expressions parse faster: about 20% on SQLite schemas and up to 18% on PostgreSQL ones. Errors and their messages are unchanged.
+
+  `@uncutsql/codec` lets expression forms refuse like other codecs: an `ExpressionMember` may carry `refuse`, and `firstPrimary` tries primary forms in order, skipping those that refuse while still reporting their errors. `refusalOf(codec)` passes a codec's refusal to a form that starts with it, and `scanned(scan, encode)` builds a token from one synchronous scan.
+
+- Updated dependencies [c526f6d]
+- Updated dependencies [45a120c]
+- Updated dependencies [1a94b2a]
+  - @uncutsql/codec@0.4.0
+  - @uncutsql/core@0.13.0
+
 ## 0.8.0
 
 ### Minor Changes
