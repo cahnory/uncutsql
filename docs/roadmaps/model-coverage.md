@@ -20,7 +20,7 @@ This roadmap builds the measure for both dialects, makes SQLite 100% modelled (i
 
 | ID     | Owner      | Depends on | Deliverable                                          | Relative effort | Status     |
 | ------ | ---------- | ---------- | ---------------------------------------------------- | --------------- | ---------- |
-| MCV-01 | Docs       | —          | ADR accepted, replay entry point chosen, time budget | Low             | ⏳ Pending |
+| MCV-01 | Docs       | —          | ADR accepted, replay entry point chosen, time budget | Low             | ✅ Done    |
 | MCV-02 | Harness    | MCV-01     | Per-probe model outcome, both dialects               | Medium          | ⏳ Pending |
 | MCV-03 | Harness    | MCV-02     | Modelled column in the reports, `--check`            | Low–medium      | ⏳ Pending |
 | MCV-04 | SQLite     | MCV-03     | SQLite 100% modelled                                 | Medium          | ⏳ Pending |
@@ -29,11 +29,13 @@ This roadmap builds the measure for both dialects, makes SQLite 100% modelled (i
 
 ### MCV-01 — ADR accepted, replay entry point, time budget
 
-- [ ] Check the ADR against the code: the analyzer and renderer, the outcome codes, `toDatabaseSchema` for both dialects, the CLI's chain replay (`libs/cli/src/chain.ts`) and how a migration's data statements reach the data-flow lowering. Choose the public entry point that replays "setup as schema, probe as migration" for both dialects; cite it in "Code this relies on". If no public path exists, the ADR says which small public function is added and where.
-- [ ] Confirm the ADR number is free on `origin/main` and every `roadmap/*` branch; rename the file and links.
-- [ ] If a finding contradicts a decision, return rescope.
-- [ ] Mark the ADR **Accepted** with the date, linking this roadmap.
-- [ ] Record the current `pnpm coverage:syntax` duration and set the time budget for the report run (at most twice today's, or a stated absolute figure) in `apps/syntax-coverage/DEVELOPMENT.md`.
+Entry point: `replayProbe` in `@uncutsql/core` (no public single path exists; MCV-02 adds it). Budget: 3 s ([DEVELOPMENT.md](../../apps/syntax-coverage/DEVELOPMENT.md#time-budget)).
+
+- [x] Check the ADR against the code: the analyzer and renderer, the outcome codes, `toDatabaseSchema` for both dialects, the CLI's chain replay (`libs/cli/src/chain.ts`) and how a migration's data statements reach the data-flow lowering. Choose the public entry point that replays "setup as schema, probe as migration" for both dialects; cite it in "Code this relies on". If no public path exists, the ADR says which small public function is added and where.
+- [x] Confirm the ADR number is free on `origin/main` and every `roadmap/*` branch; rename the file and links.
+- [x] If a finding contradicts a decision, return rescope.
+- [x] Mark the ADR **Accepted** with the date, linking this roadmap.
+- [x] Record the current `pnpm coverage:syntax` duration and set the time budget for the report run (at most twice today's, or a stated absolute figure) in `apps/syntax-coverage/DEVELOPMENT.md`.
 
 **Acceptance:** the ADR is Accepted and cites existing paths; the entry point and the time budget are recorded.
 

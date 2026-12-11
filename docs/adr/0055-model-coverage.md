@@ -1,6 +1,6 @@
 # ADR 0055 — Model coverage in the syntax coverage reports
 
-**Proposed (2026-12-11)** ([model coverage roadmap](../roadmaps/model-coverage.md)). [ADR 0053](0053-full-grammar-and-statement-outcomes.md#consequences) lets parsing land before modelling and says model coverage needs its own measure later. This ADR decides that measure: what "modelled" means for a probe, how it is computed and where it is reported. SQLite and PostgreSQL only. Paths are relative to the repository root.
+**Accepted (2026-12-12)** ([model coverage roadmap](../roadmaps/model-coverage.md)). [ADR 0053](0053-full-grammar-and-statement-outcomes.md#consequences) lets parsing land before modelling and says model coverage needs its own measure later. This ADR decides that measure: what "modelled" means for a probe, how it is computed and where it is reported. SQLite and PostgreSQL only. Paths are relative to the repository root.
 
 ## Context
 
@@ -22,7 +22,7 @@
 1. One measure per probe, run in the same pass as parsing, by the dialect's public entry points the CLI uses for `check` (no harness-only path into dialect internals).
 2. The setup is replayed as a schema file, the probe as a one-statement migration on top of it, so data statements get their data flows. Cluster-wide `cleanup` SQL is never read by the dialect.
 3. Rejection probes are unchanged: parse only.
-4. The report run stays within a time budget recorded at the first milestone; the measure may cache the replayed setup per form.
+4. The report run stays within a time budget recorded at the first milestone; the measure may cache the replayed setup per form. The budget is in [apps/syntax-coverage/DEVELOPMENT.md](../../apps/syntax-coverage/DEVELOPMENT.md#time-budget).
 
 ## Decision 3 — Where it is reported
 
@@ -39,4 +39,13 @@
 
 ## Code this relies on
 
-To be completed by the first milestone, with the paths it checks: the analyzer (`apps/syntax-coverage/src/analyze.ts`), the renderer (`apps/syntax-coverage/src/render.ts`), the outcome codes (`libs/core/src/statement-outcomes.ts`), and the replay entry points the CLI uses (`libs/cli/src/chain.ts`).
+Checked against the code on 2026-12-12; every claim of Context and Decisions holds.
+
+- **Analyzer:** `apps/syntax-coverage/src/analyze.ts` (`analyzeCatalog`) parses each probe alone with `dialect.parse`; it never reads `setup` or `cleanup`. `setup` and `cleanup` are fields of `Item` in `apps/syntax-coverage/src/catalog.ts`; no dialect code reads either.
+- **Renderer and report:** `apps/syntax-coverage/src/render.ts` (pure renderer), `apps/syntax-coverage/src/report.ts` (CLI, `--check`).
+- **Outcome codes:** `NotModelledYet` and `OpaqueStatement` in `libs/core/src/statement-outcomes.ts`, exported by `@uncutsql/core`. A refused replay is a `SchemaDiffError` whose `diagnostics` carry `code`, `document` and `statement`.
+- **Dialect replay:** `toDatabaseSchema` in `libs/sqlite/src/database.ts` and in `libs/postgresql/src/database.ts`, exposed as `dialect.toDatabaseSchema` (`libs/sqlite/src/dialect.ts`, `libs/postgresql/src/dialect.ts`). Both also expose `parse`, `combineSchemas` (`combineDocuments`, `documents.ts`) and `toDataFlow`.
+- **The CLI's replay:** `parseDocuments`, `replayDocuments`, `replayChain` and `notModelledStop` in `libs/cli/src/chain.ts`, and `collectFlows` in `libs/cli/src/data-tables.ts`. Each document is parsed alone; `combineSchemas` joins them; `toDatabaseSchema(…, "after", { onDataStatement })` replays them; `toDataFlow` lowers the data statements of every document and tags each `StatementFlow` with its `document` index (`libs/core/src/data-flow.ts`). `notModelledStop` keeps a `NotModelledYet` diagnostic only when no other code comes before it. A data statement has the same structural effect (none) in every document: the schema/migration difference of ADR 0036 Decision 2.2 is only which document's flows are read, so the probe's flows are those with `document` equal to the probe's index.
+- **No public single entry point exists.** `@uncutsql/cli` exports only `src/api.ts`, which has none of the functions above, and they sit on `Effect` plumbing of the CLI. The path the CLI uses is the `Dialect` interface of `@uncutsql/core` (`libs/core/src/dialect.ts`), which `apps/syntax-coverage` already imports through `dialect` of `@uncutsql/sqlite` and `@uncutsql/postgresql`.
+- **Chosen entry point, added by MCV-02:** `replayProbe(dialect, setup, probe)` in a new `libs/core/src/replay-probe.ts`, exported from `@uncutsql/core`. It parses both texts, replays `combineSchemas([setup, probe])` with `toDatabaseSchema` and `toDataFlow` exactly as `replayDocuments` and `collectFlows` do, and returns the probe's outcome: parsed or not, the diagnostics of the probe's statement, the flows with `document` 1, and the failing setup statement when the setup does not replay. It adds no behaviour to a dialect and does not change the CLI.
+- **Data-flow lowering:** `dialect.toDataFlow` (`toDataFlow` in each dialect's `database.ts`), reached on the CLI path by `collectFlows` and `partFlows` in `libs/cli/src/data-tables.ts`; the data statements' uses come through `onDataStatement` (`DataStatementUse`, `libs/core/src/dialect.ts`).

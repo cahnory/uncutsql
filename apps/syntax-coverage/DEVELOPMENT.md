@@ -28,3 +28,7 @@ See `src/catalog.ts`. `setup` runs before each probe and is never parsed. `clean
 
 - `src/catalog.ts`: the catalog types and the catalog checks. `src/analyze.ts`: parsing and statuses. `src/render.ts`: the pure Markdown renderer. `src/sqlite-native.ts`, `src/postgresql-native.ts`: the engine checks. `src/report.ts`: the CLI. `src/validate.ts`: the per-module check.
 - `catalogs/sqlite/`: the SQLite catalog. `catalogs/postgresql/`: `relations.ts` (tables, indexes, views, sequences, schemas, types, domains), `objects.ts` (every other object kind, privileges), `statements.ts` (queries, DML, transactions, session and maintenance statements), `expressions.ts` (lexical structure, expressions, operators, data types).
+
+## Time budget
+
+`pnpm coverage:syntax` must finish within **3 s**, the model measure of [ADR 0055](../../docs/adr/0055-model-coverage.md) included. Measured 2026-12-12 on darwin arm64, three runs of the parse-only report: 1.42 s, 1.18 s, 1.17 s; median 1.18 s. The budget is twice the median, rounded up to the next whole second.
