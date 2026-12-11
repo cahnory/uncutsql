@@ -2524,7 +2524,9 @@ const replay = (
         return;
       }
       const schema = modelUserTypes<DatabaseSchema>(declaredSchema());
-      const result = queryResultTypes(qualified(query, temporaries), {
+      // The query runs before the table exists: it is qualified before the table is registered.
+      const source = qualified(query, temporaries);
+      const result = queryResultTypes(source, {
         ...schema,
         externals: {
           ...schema.externals,
@@ -2625,7 +2627,10 @@ const replay = (
         relations.set(key, table);
       }
       if (statement.noData !== true) {
-        data(createTableInsert(statement, query), position);
+        data(
+          createTableInsert({ name: identity.name, schema: identity.schema! }, source),
+          position,
+        );
       }
     };
     /** At the end of a document: the schema holds no renamed identity sequence. */

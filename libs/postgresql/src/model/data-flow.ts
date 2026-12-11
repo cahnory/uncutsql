@@ -1715,6 +1715,14 @@ export const flowLowering = (statements: readonly Statement[]) => {
         return () => flows;
       }
       case "CreateTableAs": {
+        const { query } = statement;
+        // The query runs before the table exists: its names resolve without the new table.
+        const source =
+          query._tag === "ExecutePrepared" ? query : qualified(query, state.temporaries);
+        const target =
+          statement.persistence === "TEMP" || statement.persistence === "TEMPORARY"
+            ? { name: statement.name, schema: temporarySchema }
+            : relationIdentity(statement.schema, statement.name);
         const steps = structureSteps(statement, statements[position]!, state);
         return () => {
           const own = steps();
@@ -1723,12 +1731,11 @@ export const flowLowering = (statements: readonly Statement[]) => {
             steps: own,
             ...location,
           };
-          const { query } = statement;
           // A table that existed is not created, and its query does not run.
-          if (statement.noData === true || !own.length || query._tag === "ExecutePrepared") {
+          if (statement.noData === true || !own.length || source._tag === "ExecutePrepared") {
             return structural;
           }
-          const written = writeFlows(createTableInsert(statement, query), state);
+          const written = writeFlows(createTableInsert(target, source), state);
           return [structural, ...written.map((flow) => ({ ...flow, ...location }))];
         };
       }

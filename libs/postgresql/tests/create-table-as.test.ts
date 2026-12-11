@@ -218,6 +218,25 @@ test("the flows read the state before the statement", () => {
   );
 });
 
+test("a temporary table reading a same-named permanent table reads the permanent one", () => {
+  const sql = `CREATE TABLE public.t (a integer);\nCREATE TEMP TABLE t AS SELECT * FROM t`;
+  const result = replay(sql);
+  assert.ok(Result.isSuccess(result), String(Result.isFailure(result) && result.failure));
+  const insert = flows(sql).find((flow) => flow._tag === "DataFlow");
+  assert.deepEqual(insert?._tag === "DataFlow" && insert.target, { name: "t", schema: "pg_temp" });
+  assert.deepEqual(insert?._tag === "DataFlow" && insert.rows.sources, [
+    { name: "t", schema: "public" },
+  ]);
+});
+
+test("a permanent table created beside a same-named temporary one is the target", () => {
+  const sql = `CREATE TEMP TABLE t (a integer);\nCREATE TABLE t AS SELECT 1 AS a`;
+  const result = replay(sql);
+  assert.ok(Result.isSuccess(result), String(Result.isFailure(result) && result.failure));
+  const insert = flows(sql).find((flow) => flow._tag === "DataFlow");
+  assert.deepEqual(insert?._tag === "DataFlow" && insert.target, { name: "t", schema: "public" });
+});
+
 test("a query that reads through a CTE and joins types its columns", () => {
   assert.deepEqual(
     columnsOf(
