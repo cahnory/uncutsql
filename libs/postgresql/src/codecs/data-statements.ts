@@ -82,11 +82,16 @@ export interface Delete {
   readonly where?: Expression;
 }
 
-/** `TRUNCATE [TABLE] [schema.]name, …`. `TABLE` is not kept. */
+/**
+ * `TRUNCATE [TABLE] [ONLY] name [*] [, …] [RESTART IDENTITY | CONTINUE IDENTITY] [CASCADE | RESTRICT]`.
+ * The noise and the defaults are not kept: `TABLE`, `*`, `CONTINUE IDENTITY` and `RESTRICT`.
+ */
 export interface Truncate {
   readonly _tag: "Truncate";
+  readonly cascade?: true;
+  readonly restartIdentity?: true;
   /** At least one table. */
-  readonly tables: readonly QualifiedName[];
+  readonly tables: readonly (QualifiedName & { readonly only?: true })[];
 }
 
 export const notYet = (what: string): string => `supported syntax (${what} is not supported yet)`;
@@ -107,7 +112,9 @@ export const rejectWords = (
 
 const words = {
   as: keyword("AS"),
+  cascade: keyword("CASCADE"),
   conflict: keyword("CONFLICT"),
+  continueIdentity: phrase("CONTINUE IDENTITY"),
   default: keyword("DEFAULT"),
   delete: keyword("DELETE"),
   doNothing: phrase("DO NOTHING"),
@@ -115,6 +122,8 @@ const words = {
   from: keyword("FROM"),
   on: keyword("ON"),
   only: keyword("ONLY"),
+  restartIdentity: phrase("RESTART IDENTITY"),
+  restrict: keyword("RESTRICT"),
   set: keyword("SET"),
   table: keyword("TABLE"),
   truncate: keyword("TRUNCATE"),
@@ -125,6 +134,7 @@ const words = {
 };
 
 const equals = operator("=");
+const star = operator("*");
 
 /** What the data statements are built from. */
 export interface DataRules {
@@ -299,7 +309,7 @@ const decodeTarget = (
   Effect.gen(function* () {
     const only = (yield* take(state, words.only)) !== undefined;
     const target = yield* decodeQualifiedName(names, state);
-    if (yield* peek(state, operator("*"))) {
+    if (yield* peek(state, star)) {
       return yield* rejectAt(state.cursor, notYet(`${statement} … *`));
     }
     let alias: string | undefined;
@@ -420,18 +430,33 @@ export const truncateRule = (names: PostgresNames): Codec<Truncate> =>
             return yield* Effect.fail(parseError(cursor, "TRUNCATE"));
           }
           yield* take(state, words.table);
-          if (yield* peek(state, words.only)) {
-            return yield* rejectAt(state.cursor, notYet("TRUNCATE ONLY"));
-          }
-          const tables: QualifiedName[] = [];
+          const tables: Truncate["tables"][number][] = [];
           do {
-            tables.push(yield* decodeQualifiedName(names, state));
-            if (yield* peek(state, operator("*"))) {
-              return yield* rejectAt(state.cursor, notYet("TRUNCATE … *"));
+            const only = (yield* take(state, words.only)) !== undefined;
+            // PostgreSQL also reads `ONLY (name)`, and `*` only without `ONLY`.
+            const parenthesized = only && (yield* take(state, openParen)) !== undefined;
+            const table = yield* decodeQualifiedName(names, state);
+            if (parenthesized) {
+              yield* need(state, closeParen);
+            } else if (!only) {
+              yield* take(state, star);
             }
+            tables.push(only ? { ...table, only: true } : table);
           } while ((yield* take(state, comma)) !== undefined);
-          yield* rejectWords(state, "TRUNCATE", ["RESTART", "CONTINUE", "CASCADE", "RESTRICT"]);
-          return finish(state, { _tag: "Truncate" as const, tables });
+          const restart = (yield* take(state, words.restartIdentity)) !== undefined;
+          if (!restart) {
+            yield* take(state, words.continueIdentity);
+          }
+          const cascade = (yield* take(state, words.cascade)) !== undefined;
+          if (!cascade) {
+            yield* take(state, words.restrict);
+          }
+          return finish(state, {
+            _tag: "Truncate" as const,
+            tables,
+            ...(restart ? { restartIdentity: true as const } : {}),
+            ...(cascade ? { cascade: true as const } : {}),
+          });
         }),
       encode: (value) =>
         Effect.gen(function* () {
@@ -440,9 +465,11 @@ export const truncateRule = (names: PostgresNames): Codec<Truncate> =>
           }
           const printed: string[] = [];
           for (const table of value.tables) {
-            printed.push(yield* encodeQualifiedName(names, table));
+            printed.push(yield* encodeTarget(names, table));
           }
-          return `TRUNCATE TABLE ${printed.join(", ")}`;
+          const restart = value.restartIdentity ? " RESTART IDENTITY" : "";
+          const cascade = value.cascade ? " CASCADE" : "";
+          return `TRUNCATE TABLE ${printed.join(", ")}${restart}${cascade}`;
         }),
     }),
   );

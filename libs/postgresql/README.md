@@ -112,7 +112,9 @@ To apply those migrations, also install
   - `INSERT INTO t [(columns)] <query> | VALUES (…), … | DEFAULT VALUES`, with an optional
     `OVERRIDING { SYSTEM | USER } VALUE` before a query or `VALUES`, an optional
     `ON CONFLICT [(columns) [WHERE …]] DO NOTHING | DO UPDATE SET … [WHERE …]`, and `DEFAULT` allowed as a value;
-  - `TRUNCATE [TABLE] t, …`.
+  - `TRUNCATE [TABLE] [ONLY] t [*] [, …] [RESTART IDENTITY | CONTINUE IDENTITY]
+    [CASCADE | RESTRICT]`. As in PostgreSQL, it is refused (`DependentObject`) without `CASCADE`
+    when a table outside the list references a listed one.
 
   Data statements must sit between `BEGIN` and `COMMIT`. The tables and columns they name must
   resolve in the schema at that statement. A write to a view is not supported yet. `finalize`,
@@ -129,7 +131,7 @@ To apply those migrations, also install
 - **Not supported yet**: other statements on a temporary table, its foreign keys, other lock modes,
   other session statements (`SAVEPOINT`, `ROLLBACK`, `SET`, `BEGIN` or `COMMIT` with options),
   `RETURNING`, `WITH`, `MERGE`, `ON CONFLICT ON CONSTRAINT`, `SET (columns) = …`,
-  `FROM` or `USING` lists with commas, `TRUNCATE ONLY`, `RESTART IDENTITY` and `CASCADE`, and
+  `FROM` or `USING` lists with commas, and
   `DO` blocks, refused with "DO blocks are not supported yet: their body is PL/pgSQL, so write the
   statements directly".
 - **`CREATE [UNIQUE] INDEX name ON table [USING method] (…) [INCLUDE (…)] [WHERE …]`** on columns or

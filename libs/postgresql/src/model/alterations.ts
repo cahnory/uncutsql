@@ -33,7 +33,7 @@ import {
 import type { NamedConstraint } from "../migration/names.ts";
 import { queryColumns, rewriteRelation } from "./column-uses.ts";
 import type { ColumnsOf, Entry, RelationChange } from "./column-uses.ts";
-import { collateKind } from "./constraints.ts";
+import { collateKind, foreignKeyReferences } from "./constraints.ts";
 import { dataTypeLabel } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
 import { functionDependents } from "./function-calls.ts";
@@ -280,6 +280,46 @@ const setIndexes = (state: Structure, table: string, next: readonly DatabaseInde
   } else {
     state.tableIndexes.delete(table);
   }
+};
+
+/**
+ * What a `TRUNCATE` of `listed` empties (ADR 0054 Decision 5.4): each listed table once, then with
+ * `CASCADE` the tables that reference one of them, recursively. Without it, such a table refuses
+ * the statement on the table it references, in the words of PostgreSQL.
+ */
+export const truncatedTables = (
+  state: Structure,
+  listed: readonly TableIdentity[],
+  cascade: boolean,
+):
+  | { readonly tables: readonly TableIdentity[] }
+  | { readonly identity: TableIdentity; readonly refusal: Refusal } => {
+  const truncated = new Map(listed.map((identity) => [tableKey(identity), identity]));
+  const children = [...state.relations.values(), ...state.externalTables];
+  // The map grows while it is read, which follows the references recursively.
+  for (const [key, identity] of truncated) {
+    for (const child of children) {
+      const childKey = tableKey(child.identity);
+      if (
+        truncated.has(childKey) ||
+        !foreignKeyReferences(child).some((item) => tableKey(item.target) === key)
+      ) {
+        continue;
+      }
+      if (!cascade) {
+        const name = JSON.stringify(child.identity.name);
+        return {
+          identity,
+          refusal: refusal(
+            "DependentObject",
+            `cannot truncate a table referenced in a foreign key constraint. Table ${name} references ${JSON.stringify(identity.name)}. Truncate table ${name} at the same time, or use TRUNCATE ... CASCADE.`,
+          ),
+        };
+      }
+      truncated.set(childKey, child.identity);
+    }
+  }
+  return { tables: [...truncated.values()] };
 };
 
 /**

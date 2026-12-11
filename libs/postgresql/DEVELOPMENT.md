@@ -1709,7 +1709,13 @@ also when the replay fails; `print` is `grammar.statement` and `condition` is `g
   columns are not reads.
 - `writes`: the target with the assigned columns (`UPDATE`), the listed columns or all of them (`INSERT`
   without a list, `DEFAULT VALUES`), and for `ON CONFLICT DO UPDATE` the inserted columns followed by
-  the `SET` columns, without duplicates; no columns for `DELETE`; every table of a `TRUNCATE`. Any failed name makes `reads` and `writes` "every table".
+  the `SET` columns, without duplicates; no columns for `DELETE`; every truncated table of a `TRUNCATE`. Any
+  refusal makes `reads` and `writes` "every table".
+- `TRUNCATE` (ADR 0054 Decision 5.4, `truncatedTables` in `model/alterations.ts`): the truncated set is
+  the listed tables, once each, then with `CASCADE` every managed or external table with a foreign key
+  to one of them, recursively. Without `CASCADE` such a table outside the list is `DependentObject`,
+  in PostgreSQL's message, detail and hint; a self-reference does not refuse. A view is
+  `WrongObjectKind`.
 - Not modeled: writes by triggers and by foreign-key actions, inheritance (`ONLY` is ignored) and
   partitions.
 - DMG-02-3's `NewEnumValueUsed` now covers the label uses of `INSERT … VALUES`, `ON CONFLICT`, `UPDATE`
@@ -1747,12 +1753,17 @@ constraints (`physicalConstraints`, referenced columns resolved), sorted by name
 
 `DataStatementUse.print` is the codec encoding of the parsed statement, and core hashes it into the
 statement key. Keyword case, whitespace, comments, `TABLE` in `TRUNCATE` and `LOCK`, `AS` before an
-alias and parentheses the AST does not keep do not change it, and `encode(decode(print)) === print`
+alias, the `TRUNCATE` defaults below and parentheses the AST does not keep do not change it, and `encode(decode(print)) === print`
 (`tests/data-statement-print.test.ts`, one spelling table per form: `INSERT` values, query, `DEFAULT
 VALUES`, `OVERRIDING`, `ON CONFLICT`, `UPDATE [FROM]`, `DELETE [USING]`, `TRUNCATE`, `LOCK TABLE`). Spellings the
 AST keeps print differently: a schema qualifier (`t` vs `public.t`), `ONLY`, `OVERRIDING`, and `JOIN` vs `INNER
 JOIN`. The only top-level `SELECT` is the identity position copy, whose literal prints the sequence name
 without spaces, quoted only where needed.
+
+Relation names, the rule for every statement of the PostgreSQL queries roadmap: `ONLY` is kept per
+relation (`ONLY (t)` prints as `ONLY t`) and `*` is not, since descendants are the default. Likewise
+`TRUNCATE` keeps `RESTART IDENTITY` and `CASCADE`, and drops `TABLE`, `CONTINUE IDENTITY` and
+`RESTRICT`. `UPDATE` and `DELETE` do not read `*` yet.
 
 ## Data flow lowering (ADR 0048)
 
@@ -1861,8 +1872,10 @@ without spaces, quoted only where needed.
   modeled; `UPDATE OF` by assigned column, an upsert also updating), else the child tables of the
   `ON DELETE` (for `DELETE` and `TRUNCATE`) and `ON UPDATE` actions other than `NO ACTION` and
   `RESTRICT`, followed through what those writes fire.
-- `TRUNCATE` of several tables has no `target`, which core reads as every table. PostgreSQL parses
-  no standalone query.
+- `TRUNCATE` gives one `truncate` flow per truncated table (list order, then cascade order), each with
+  its `target` and the statement's index; `sideWrites`, triggers and costs are those of that table.
+  `RESTART IDENTITY` and `CONTINUE IDENTITY` give the same flows. PostgreSQL parses no standalone
+  query.
 - Guards: an insert into `pg_temp."__uncutsql_drop_guard"` is a `drop` or `type_change` guard only
   when `dropGuardInsert` or `typeChangeGuardInsert` (`src/migration/encode.ts`) writes the same
   statement. A type-change guard is matched against the next retype of its column.

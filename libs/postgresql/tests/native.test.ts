@@ -73,6 +73,7 @@ import {
   startEmbedded,
 } from "./native/server.ts";
 import { tailRecreationTests } from "./native/tail-recreation.ts";
+import { truncateTests } from "./native/truncate.ts";
 import { modelOf, script, upMigration } from "./workflow.ts";
 import type { Resolutions } from "./workflow.ts";
 
@@ -1879,6 +1880,7 @@ tailRecreationTests(native, server);
 foldedGuardTests(native, server);
 collationTests(native, server);
 fitDifferentialTests(native, server);
+truncateTests(native, server);
 
 // The dialect side of `extract` (ADR 0031 Decisions 5 and 6): H1 and H2.
 extractTests(

@@ -11,7 +11,7 @@ import type {
 
 import type { Delete, Truncate, Update } from "../codecs/data-statements.ts";
 import type { Insert, LockTable } from "../codecs/session-data.ts";
-import { columnsOf, missingColumn, tableEntry } from "./alterations.ts";
+import { columnsOf, missingColumn, tableEntry, truncatedTables } from "./alterations.ts";
 import type { Refusal, Structure } from "./alterations.ts";
 import { fromItemEntries, relationOfKey, unresolvedNames } from "./column-uses.ts";
 import type { ColumnsOf, Entry, UnresolvedName } from "./column-uses.ts";
@@ -71,6 +71,11 @@ const kinds = {
 } as const;
 
 const labelOf = ({ name, schema }: TableIdentity): string => `${schema}.${name}`;
+
+/** Each table once, in the order first named. */
+const tables = (items: readonly TableIdentity[]): readonly TableIdentity[] => [
+  ...new Map(items.map((item) => [tableKey(item), item])).values(),
+];
 
 /** Every unqualified table name that a temporary table holds reads `pg_temp` before `public`. */
 const qualified = <Node>(node: Node, temporaries: Temporaries): Node =>
@@ -168,11 +173,14 @@ export const resolveDataStatement = (
     readonly identity: TableIdentity;
     readonly table: DatabaseTable | undefined;
   }
-  /** The table a statement writes or locks; the refusal when it names none. */
+  /**
+   * The table a statement writes or locks; the refusal when it names none. `view` words the
+   * refusal of a view where PostgreSQL would accept one.
+   */
   const targetOf = (
     named: { readonly name: string; readonly schema?: string },
     verb: (identity: TableIdentity) => string,
-    view: string,
+    view?: string,
   ): Target => {
     const temporary = temporaryOf(temporaries, named.schema, named.name)?.table;
     const identity =
@@ -186,7 +194,7 @@ export const resolveDataStatement = (
       refusals.push({
         identity,
         refusal:
-          found !== undefined && !isMaterialized(found)
+          view !== undefined && found !== undefined && !isMaterialized(found)
             ? { code: "UnsupportedStatement", reason: `${view} is not supported yet` }
             : undeclared(state, key, labelOf(identity)),
         verb: verb(identity),
@@ -348,9 +356,17 @@ export const resolveDataStatement = (
     }
     case "Truncate": {
       const verb = (identity: TableIdentity) => `TRUNCATE ${labelOf(identity)}`;
-      const places = statement.tables.map((named) => targetOf(named, verb, "a TRUNCATE of a view"));
+      const places = statement.tables.map((named) => targetOf(named, verb));
       target = places[0]?.identity;
-      writes = places.map((place) => place.identity);
+      writes = tables(places.map((place) => place.identity));
+      if (places.every((place) => place.table !== undefined)) {
+        const found = truncatedTables(state, writes, statement.cascade === true);
+        if ("refusal" in found) {
+          refusals.push({ ...found, verb: verb(found.identity) });
+        } else {
+          writes = found.tables;
+        }
+      }
       break;
     }
     case "LockTable": {

@@ -6,7 +6,7 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **21.3%**. Of 1856 forms, 361 are covered, 71 partial and 1424 missing; 754 of 3989 probes parse.
+Coverage: **21.5%**. Of 1856 forms, 365 are covered, 70 partial and 1421 missing; 763 of 3989 probes parse.
 
 Rejection probes: the dialect refuses 0 of 0.
 
@@ -82,7 +82,7 @@ Rejection probes: the dialect refuses 0 of 0.
 | [UPDATE](#update) | 37.8% | 15 | 5 | 1 | 9 | 10 / 29 |
 | [DELETE](#delete) | 42.4% | 11 | 4 | 1 | 6 | 8 / 19 |
 | [MERGE](#merge) | 0.0% | 22 | 0 | 0 | 22 | 0 / 43 |
-| [TRUNCATE](#truncate) | 30.0% | 5 | 1 | 1 | 3 | 3 / 12 |
+| [TRUNCATE](#truncate) | 100.0% | 5 | 5 | 0 | 0 | 12 / 12 |
 | [COPY](#copy) | 0.0% | 33 | 0 | 0 | 33 | 0 / 73 |
 | [Transactions](#transactions) | 2.8% | 24 | 0 | 2 | 22 | 2 / 71 |
 | [Session: SET, RESET, SHOW](#session-set-reset-show) | 0.0% | 23 | 0 | 0 | 23 | 0 / 61 |
@@ -110,7 +110,7 @@ Rejection probes: the dialect refuses 0 of 0.
 | [XML functions and predicates](#xml-functions-and-predicates) | 7.9% | 19 | 1 | 1 | 17 | 2 / 42 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 |
 | [Data types](#data-types) | 41.4% | 122 | 50 | 1 | 71 | 71 / 160 |
-| **All** | 21.3% | 1856 | 361 | 71 | 1424 | 754 / 3989 |
+| **All** | 21.5% | 1856 | 365 | 70 | 1421 | 763 / 3989 |
 
 ## CREATE TABLE
 
@@ -4146,24 +4146,10 @@ Rejection probes: the dialect refuses 0 of 0.
 | Form | Status | Parsed |
 | ---- | ------ | ------ |
 | [TRUNCATE [ TABLE ] name](https://www.postgresql.org/docs/18/sql-truncate.html) | covered | 2 / 2 |
-| [TRUNCATE ONLY name / name *](https://www.postgresql.org/docs/18/sql-truncate.html) | missing | 0 / 3 |
-| [TRUNCATE name [, ...]](https://www.postgresql.org/docs/18/sql-truncate.html) | partial | 1 / 2 |
-| [TRUNCATE … RESTART IDENTITY \| CONTINUE IDENTITY](https://www.postgresql.org/docs/18/sql-truncate.html) | missing | 0 / 2 |
-| [TRUNCATE … CASCADE \| RESTRICT](https://www.postgresql.org/docs/18/sql-truncate.html) | missing | 0 / 3 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- TRUNCATE ONLY name / name *: `TRUNCATE ONLY st_t;`
-- TRUNCATE ONLY name / name *: `TRUNCATE st_t *;`
-- TRUNCATE ONLY name / name *: `TRUNCATE TABLE ONLY st_t;`
-- TRUNCATE name [, ...]: `TRUNCATE TABLE ONLY st_t, st_u *;`
-- TRUNCATE … RESTART IDENTITY \| CONTINUE IDENTITY: `TRUNCATE st_t RESTART IDENTITY;`
-- TRUNCATE … RESTART IDENTITY \| CONTINUE IDENTITY: `TRUNCATE st_t CONTINUE IDENTITY;`
-- TRUNCATE … CASCADE \| RESTRICT: `TRUNCATE st_t CASCADE;`
-- TRUNCATE … CASCADE \| RESTRICT: `TRUNCATE st_t RESTRICT;`
-- TRUNCATE … CASCADE \| RESTRICT: `TRUNCATE st_t RESTART IDENTITY CASCADE;`
-
-</details>
+| [TRUNCATE ONLY name / name *](https://www.postgresql.org/docs/18/sql-truncate.html) | covered | 3 / 3 |
+| [TRUNCATE name [, ...]](https://www.postgresql.org/docs/18/sql-truncate.html) | covered | 2 / 2 |
+| [TRUNCATE … RESTART IDENTITY \| CONTINUE IDENTITY](https://www.postgresql.org/docs/18/sql-truncate.html) | covered | 2 / 2 |
+| [TRUNCATE … CASCADE \| RESTRICT](https://www.postgresql.org/docs/18/sql-truncate.html) | covered | 3 / 3 |
 
 ## COPY
 

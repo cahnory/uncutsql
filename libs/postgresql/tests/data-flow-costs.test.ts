@@ -162,5 +162,6 @@ test("triggers of referencing tables fire through actions, but not for TRUNCATE"
   assert.deepEqual(costs(before, "DELETE FROM p; TRUNCATE p, t"), [
     ["triggers wiped p", "triggers gone t"],
     [],
+    [],
   ]);
 });

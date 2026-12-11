@@ -899,8 +899,8 @@ const valueDomains = (
   };
 };
 
-/** The flow of a data statement, guards apart. */
-const dataFlow = (statement: DataStatement, state: ReplayState): Flow => {
+/** The flow of a data statement, guards apart; one per truncated table for a `TRUNCATE`. */
+const dataFlow = (statement: DataStatement, state: ReplayState): Flow | readonly Flow[] => {
   const resolution = resolveDataStatement(state.structure, state.temporaries, statement);
   const { facts } = resolution;
   const unresolved =
@@ -970,17 +970,15 @@ const dataFlow = (statement: DataStatement, state: ReplayState): Flow => {
       return { ...base, rows: { shape: { _tag: "Total" }, sources: [] }, write: "none" };
     }
     case "Truncate": {
-      const sources = statement.tables.map(({ name, schema }) =>
-        temporaryOf(state.temporaries, schema, name)
-          ? { name, schema: temporarySchema }
-          : relationIdentity(schema, name),
+      // A refused statement names no set: the replay then fails and drops the flows.
+      const truncated = facts.writes === "every table" ? [target!] : facts.writes.tables;
+      return truncated.map((table) =>
+        writing("truncate", [table], {
+          assignments: [],
+          rows: shaped({ shape: { _tag: "Total" }, sources: [table] }),
+          target: table,
+        }),
       );
-      return writing("truncate", sources, {
-        assignments: [],
-        rows: shaped({ shape: { _tag: "Total" }, sources: tables(sources) }),
-        // A flow has one target: several tables leave it absent, which stands for every table.
-        ...(sources.length === 1 ? { target: sources[0]! } : {}),
-      });
     }
     case "Delete": {
       const item = statement.using;
@@ -1182,9 +1180,13 @@ export const flowLowering = (statements: readonly Statement[]) => {
   };
 
   /**
-   * Reads `statement` before it applies; the returned function gives its flow once it applied.
+   * Reads `statement` before it applies; the returned function gives its flows once it applied.
    */
-  return (position: number, statement: Statement, state: ReplayState): (() => StatementFlow) => {
+  return (
+    position: number,
+    statement: Statement,
+    state: ReplayState,
+  ): (() => StatementFlow | readonly StatementFlow[]) => {
     const location = statementLocation(statements, position);
     // A lock changes no content inside the transaction (ADR 0048 Decision 3), and sequence
     // positions are not modeled (ADR 0047 Decision 6 (j)).
@@ -1211,8 +1213,10 @@ export const flowLowering = (statements: readonly Statement[]) => {
         const guarded: Pick<DataFlow, "costs" | "guard"> = guard
           ? { costs: [{ _tag: "Scan", reason: "guard", table: guard.table! }], guard }
           : {};
-        const flow = { ...dataFlow(statement, state), ...guarded, ...location };
-        return () => flow;
+        const flows = [dataFlow(statement, state)]
+          .flat()
+          .map((flow) => ({ ...flow, ...guarded, ...location }));
+        return () => flows;
       }
       default: {
         const steps = structureSteps(statement, statements[position]!, state);

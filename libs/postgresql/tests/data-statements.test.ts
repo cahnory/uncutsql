@@ -52,6 +52,11 @@ const roundTrips: readonly (readonly [string, string, string?])[] = [
   ["Truncate", "TRUNCATE TABLE a"],
   ["Truncate", "TRUNCATE TABLE a, s.b"],
   ["Truncate", "TRUNCATE a, s.b", "TRUNCATE TABLE a, s.b"],
+  ["Truncate", "TRUNCATE TABLE ONLY a, ONLY s.b, c RESTART IDENTITY CASCADE"],
+  ["Truncate", "TRUNCATE ONLY (a), b *", "TRUNCATE TABLE ONLY a, b"],
+  ["Truncate", "TRUNCATE a CONTINUE IDENTITY RESTRICT", "TRUNCATE TABLE a"],
+  ["Truncate", "TRUNCATE a RESTART IDENTITY RESTRICT", "TRUNCATE TABLE a RESTART IDENTITY"],
+  ["Truncate", "TRUNCATE a CONTINUE IDENTITY CASCADE", "TRUNCATE TABLE a CASCADE"],
 ];
 
 test("each data statement form parses, round-trips and keeps its tag", () => {
@@ -72,9 +77,6 @@ test("the written variants stay not supported yet", () => {
     ["DELETE FROM t RETURNING a", "RETURNING"],
     ["INSERT INTO t VALUES (1) RETURNING a", "RETURNING"],
     ["INSERT INTO t VALUES (1) ON CONFLICT ON CONSTRAINT c DO NOTHING", "ON CONFLICT ON"],
-    ["TRUNCATE ONLY t", "TRUNCATE ONLY"],
-    ["TRUNCATE t RESTART IDENTITY", "TRUNCATE RESTART"],
-    ["TRUNCATE t CASCADE", "TRUNCATE CASCADE"],
     ["WITH x AS (SELECT 1) DELETE FROM t", "WITH"],
     ["MERGE INTO t USING u ON t.a = u.a WHEN MATCHED THEN DELETE", "MERGE"],
   ];

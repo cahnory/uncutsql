@@ -291,14 +291,20 @@ const deleteStatement = {
   rejected: ["DELETE t", "DELETE FROM t RETURNING a", "DELETE FROM t USING a, b", "DELETE FROM"],
 };
 const truncate = {
-  accepted: ["TRUNCATE a", "TRUNCATE TABLE a, s.b"],
+  accepted: [
+    "TRUNCATE a",
+    "TRUNCATE TABLE a, s.b",
+    "TRUNCATE ONLY a, b *",
+    "TRUNCATE ONLY (a)",
+    "TRUNCATE a RESTART IDENTITY CASCADE",
+    "TRUNCATE a CONTINUE IDENTITY RESTRICT",
+  ],
   rejected: [
     "TRUNCATE",
-    "TRUNCATE ONLY a",
-    "TRUNCATE a RESTART IDENTITY",
-    "TRUNCATE a CONTINUE IDENTITY",
-    "TRUNCATE a CASCADE",
-    "TRUNCATE a RESTRICT",
+    "TRUNCATE ONLY a *",
+    "TRUNCATE a RESTART",
+    "TRUNCATE a CASCADE RESTRICT",
+    "TRUNCATE a CASCADE RESTART IDENTITY",
   ],
 };
 const update = {

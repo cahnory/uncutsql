@@ -652,7 +652,7 @@ export const toDataFlow = (
     return Effect.as(
       replay(statements, "after", options, (position, statement, state) => {
         const flow = lower(position, statement, state);
-        return () => void flows.push(flow());
+        return () => void flows.push(...[flow()].flat());
       }),
       flows,
     );

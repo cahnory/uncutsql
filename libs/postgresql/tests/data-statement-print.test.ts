@@ -61,7 +61,22 @@ const groups: Record<string, string[]> = {
     "INSERT /* c */ INTO t (id, a) -- c\n VALUES (1, 2), (3, 4);",
   ],
   lock: ["LOCK TABLE t IN ACCESS EXCLUSIVE MODE;", "lock table t in access exclusive mode"],
-  truncate: ["TRUNCATE t;", "TRUNCATE TABLE t;", "truncate  table t", "TRUNCATE /* c */ t"],
+  truncate: [
+    "TRUNCATE t;",
+    "TRUNCATE TABLE t;",
+    "truncate  table t",
+    "TRUNCATE /* c */ t",
+    "TRUNCATE t *",
+    "TRUNCATE t CONTINUE IDENTITY",
+    "TRUNCATE t RESTRICT",
+    "TRUNCATE TABLE t * CONTINUE IDENTITY RESTRICT",
+  ],
+  "truncate cascade": ["TRUNCATE t CASCADE;", "truncate table t * continue identity cascade"],
+  "truncate only": ["TRUNCATE ONLY t;", "truncate table only (t)", "TRUNCATE ONLY ( t ) RESTRICT"],
+  "truncate restart identity": [
+    "TRUNCATE t RESTART IDENTITY;",
+    "truncate t restart  identity restrict",
+  ],
   "truncate several tables": ["TRUNCATE t, u;", "truncate table t,u"],
   update: [
     "UPDATE t SET a = 1, b = 'x' WHERE id = 3;",
@@ -95,6 +110,9 @@ test("spellings the AST distinguishes print differently", () => {
     ["DELETE FROM t", "DELETE FROM public.t"],
     ["UPDATE t SET a = 1", "UPDATE public.t SET a = 1"],
     ["DELETE FROM t", "DELETE FROM ONLY t"],
+    ["TRUNCATE t", "TRUNCATE ONLY t"],
+    ["TRUNCATE t", "TRUNCATE t RESTART IDENTITY"],
+    ["TRUNCATE t", "TRUNCATE t CASCADE"],
     ["INSERT INTO t VALUES (1)", "INSERT INTO t OVERRIDING SYSTEM VALUE VALUES (1)"],
     ["INSERT INTO t VALUES (1)", "INSERT INTO t OVERRIDING USER VALUE VALUES (1)"],
     [
