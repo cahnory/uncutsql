@@ -735,6 +735,7 @@ const postgresqlCorpus: RuleCorpus = {
       "SELECT 1 UNION (SELECT 2 LIMIT 1)",
       "SELECT (SELECT 1), ARRAY(SELECT a FROM t) FROM u WHERE EXISTS (SELECT 1)",
       "WITH x AS (SELECT 1), y (a) AS (SELECT * FROM x) SELECT * FROM y",
+      "SELECT DISTINCT ON (a) public.t.* FROM t GROUP BY DISTINCT ROLLUP (a), () WINDOW w AS (ORDER BY a)",
     ],
     rejected: [
       "SELECT DISTINCT",
@@ -744,7 +745,7 @@ const postgresqlCorpus: RuleCorpus = {
       "VALUES (1), (1, 2)",
       "SELECT * FROM (SELECT 1) x",
       "SELECT * FROM a, b",
-      "SELECT DISTINCT ON (a) a",
+      "SELECT a WINDOW w AS (v)",
       "SELECT a FROM t FOR UPDATE",
       "SELECT * FROM (a JOIN b ON TRUE) AS j",
       "SELECT * FROM LATERAL (SELECT 1) x",

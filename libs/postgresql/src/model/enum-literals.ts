@@ -14,7 +14,7 @@ import { isRecord } from "@uncutsql/core/utils";
 
 import { isEnumDataType } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
-import { hasUsing, mapChildren, tableBodyCore } from "./query-nodes.ts";
+import { hasUsing, mapChildren, starEntries, tableBodyCore } from "./query-nodes.ts";
 
 /** The enum a literal resolves to. */
 interface EnumName {
@@ -277,9 +277,7 @@ const outputColumns = (query: Record_, environment: Environment): Columns | unde
   const columns: (readonly [string, EnumName | undefined])[] = [];
   for (const item of core["columns"] as readonly Record_[]) {
     if (item["_tag"] === "AllColumns") {
-      const entries = inner.levels![0]!.filter(
-        (entry) => item["table"] === undefined || entry.name === item["table"],
-      );
+      const entries = starEntries(item, inner.levels!);
       if (
         entries.length === 0 ||
         entries.some((entry) => entry.columns === undefined) ||

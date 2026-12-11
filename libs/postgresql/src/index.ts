@@ -42,9 +42,14 @@ export type {
   AllColumns,
   CompoundSelect,
   ExpressionColumn,
+  FrameBound,
   FromItem,
+  GroupingElement,
+  GroupingItem,
+  GroupingList,
   Join,
   JoinKind,
+  NamedWindow,
   OrderTerm,
   Query,
   QueryBody,
@@ -55,6 +60,8 @@ export type {
   TableBody,
   TableReference,
   ValuesBody,
+  WindowDefinition,
+  WindowFrame,
 } from "./codecs/query/types.ts";
 export type { PostgresqlGrammar } from "./grammar.ts";
 export { fromDatabaseSchema, toDatabaseSchema } from "./database.ts";

@@ -5,9 +5,10 @@ import type { Expression } from "../expression/types.ts";
  * omitted when absent, never `undefined`, so an AST survives a JSON round trip unchanged.
  */
 
-/** `*` or `table.*`. */
+/** `*` or `[schema.]table.*`. A `schema` needs a `table`. */
 export interface AllColumns {
   readonly _tag: "AllColumns";
+  readonly schema?: string;
   readonly table?: string;
 }
 
@@ -51,19 +52,77 @@ export interface Join {
 /** What `FROM` reads: one table, or a chain of joins. */
 export type FromItem = Join | TableReference;
 
+/** `(expr, expr [, …])` in `GROUP BY`: at least two expressions; `(expr)` is its expression. */
+export interface GroupingList {
+  readonly _tag: "GroupingList";
+  readonly expressions: readonly Expression[];
+}
+
+/** What `ROLLUP` and `CUBE` list. */
+export type GroupingItem = Expression | GroupingList;
+
+/** One element of `GROUP BY`. Every list holds at least one item. */
+export type GroupingElement =
+  | GroupingItem
+  | { readonly _tag: "Cube"; readonly items: readonly GroupingItem[] }
+  | { readonly _tag: "EmptyGroupingSet" }
+  | { readonly _tag: "GroupingSets"; readonly elements: readonly GroupingElement[] }
+  | { readonly _tag: "Rollup"; readonly items: readonly GroupingItem[] };
+
+/** A bound of a window frame. `offset` is present exactly for `PRECEDING` and `FOLLOWING`. */
+export interface FrameBound {
+  readonly bound:
+    | "CURRENT ROW"
+    | "FOLLOWING"
+    | "PRECEDING"
+    | "UNBOUNDED FOLLOWING"
+    | "UNBOUNDED PRECEDING";
+  readonly offset?: Expression;
+}
+
+/** `mode start` or `mode BETWEEN start AND end`, with its exclusion. */
+export interface WindowFrame {
+  readonly end?: FrameBound;
+  readonly exclude?: "CURRENT ROW" | "GROUP" | "TIES";
+  readonly mode: "GROUPS" | "RANGE" | "ROWS";
+  readonly start: FrameBound;
+}
+
+/** What a window holds between its parentheses. Lists hold at least one item. */
+export interface WindowDefinition {
+  /** The window this one copies. */
+  readonly existing?: string;
+  readonly frame?: WindowFrame;
+  readonly orderBy?: readonly OrderTerm[];
+  readonly partitionBy?: readonly Expression[];
+}
+
+/** `name AS (definition)` of a `WINDOW` clause. */
+export interface NamedWindow {
+  readonly definition: WindowDefinition;
+  readonly name: string;
+}
+
 /**
- * `SELECT [ALL | DISTINCT] [column [, …]] [FROM item] [WHERE expr] [GROUP BY expr [, …]]
- * [HAVING expr]`. `ALL` is the default and is not kept. Only a `DISTINCT` list cannot be empty.
+ * `SELECT [ALL | DISTINCT [ON (expr [, …])]] [column [, …]] [FROM item] [WHERE expr]
+ * [GROUP BY [ALL | DISTINCT] element [, …]] [HAVING expr] [WINDOW name AS (…) [, …]]`. `ALL` is
+ * the default and is not kept. Only a `DISTINCT` list cannot be empty.
  */
 export interface SelectCore {
   readonly _tag: "SelectCore";
   readonly columns: readonly ResultColumn[];
   readonly distinct: boolean;
+  /** At least one expression when present, and then `distinct` is true. */
+  readonly distinctOn?: readonly Expression[];
   readonly from?: FromItem;
-  /** At least one expression when present. */
-  readonly groupBy?: readonly Expression[];
+  /** At least one element when present. */
+  readonly groupBy?: readonly GroupingElement[];
+  /** `GROUP BY DISTINCT`. */
+  readonly groupByDistinct?: true;
   readonly having?: Expression;
   readonly where?: Expression;
+  /** At least one window when present, with distinct names. */
+  readonly windows?: readonly NamedWindow[];
 }
 
 export type SetOperator = "EXCEPT" | "INTERSECT" | "UNION";

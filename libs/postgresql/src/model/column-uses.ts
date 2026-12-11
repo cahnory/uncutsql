@@ -3,7 +3,14 @@
 import { tableKey } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
-import { hasUsing, mapChildren, tableBodyCore, valuesColumns } from "./query-nodes.ts";
+import {
+  groupingExpressions,
+  hasUsing,
+  mapChildren,
+  starEntries,
+  tableBodyCore,
+  valuesColumns,
+} from "./query-nodes.ts";
 
 /** A change of one relation: its new name, or one of its columns. */
 export interface RelationChange {
@@ -135,9 +142,7 @@ const outputNames = (
   const names: string[] = [];
   for (const item of body["columns"] as readonly Record_[]) {
     if (item["_tag"] === "AllColumns") {
-      const covered = entries.filter(
-        (entry) => item["table"] === undefined || entry.name === item["table"],
-      );
+      const covered = starEntries(item, [entries, ...inner.levels]);
       if (
         covered.some((entry) => entry.columns === undefined) ||
         (item["table"] === undefined && hasUsing(body["from"]))
@@ -292,23 +297,35 @@ export const unresolvedNames = (
         return;
       }
       case "AllColumns": {
-        for (const entry of scope.levels[0] ?? []) {
-          if (value["table"] === undefined || entry.name === value["table"]) {
-            reads.onColumn?.(entry, undefined);
-          }
+        const covered = starEntries(value, scope.levels);
+        const table = value["table"] as string | undefined;
+        if (table !== undefined && covered.length === 0) {
+          const schema = value["schema"] as string | undefined;
+          add({
+            code: "UndeclaredTable",
+            name: schema === undefined ? table : `${schema}.${table}`,
+          });
         }
+        covered.forEach((entry) => reads.onColumn?.(entry, undefined));
         return;
       }
       case "SelectCore": {
         const inner = coreScope(value, scope, columnsOf);
         const labels = outputLabels(value);
+        // A bare name in GROUP BY is an input column first, else an output column; in DISTINCT ON
+        // it is an output column first.
+        const input = (term: Record_) =>
+          inner.levels[0]!.some((entry) => entry.columns?.includes(term["column"] as string));
         for (const [key, item] of Object.entries(value)) {
-          // A bare name in GROUP BY can name an output column.
-          const grouped =
+          const read =
             key === "groupBy"
-              ? (item as readonly Record_[]).filter((term) => !namesOutput(term, labels))
-              : item;
-          walk(grouped, inner);
+              ? (item as readonly unknown[])
+                  .flatMap(groupingExpressions)
+                  .filter((term) => !namesOutput(term, labels) || input(term))
+              : key === "distinctOn"
+                ? (item as readonly Record_[]).filter((term) => !namesOutput(term, labels))
+                : item;
+          walk(read, inner);
         }
         return;
       }
@@ -431,9 +448,7 @@ export const rewriteRelation = <T>(
   };
 
   const allColumns = (item: Record_, core: Record_, scope: Scope): readonly unknown[] => {
-    const covered = scope.levels[0]!.filter(
-      (entry) => item["table"] === undefined || entry.name === item["table"],
-    );
+    const covered = starEntries(item, scope.levels);
     const hit = covered.find((entry) => entry.relation === relation);
     if (hit === undefined) {
       return [item];
@@ -496,7 +511,14 @@ export const rewriteRelation = <T>(
       }
       case "SelectCore": {
         const inner = coreScope(value, scope, columnsOf);
+        const labels = outputLabels(value);
         return mapChildren(value, (item, key) => {
+          if (key === "distinctOn") {
+            // A bare name of an output column reads the output, whose name does not change.
+            return mapChildren(item, (term) =>
+              namesOutput(term as Record_, labels) ? term : walk(term, inner),
+            );
+          }
           if (key !== "columns") {
             return walk(item, inner);
           }

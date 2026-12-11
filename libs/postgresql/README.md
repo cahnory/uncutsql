@@ -178,8 +178,9 @@ To apply those migrations, also install
   `GENERATED ALWAYS AS (…)` or a later `ALTER TABLE … SET DEFAULT`. If the derived name equals a
   table, view, index or sequence of the same schema, or another serial column's, the schema is
   refused (`SerialSequenceNameCollision`): declare the sequence and the default explicitly.
-- **`CREATE VIEW`** with `SELECT`, `VALUES` and `TABLE` queries: joins, `GROUP BY` / `HAVING`, `UNION` / `INTERSECT` /
-  `EXCEPT [ALL | DISTINCT]`, `ORDER BY`, `LIMIT` / `OFFSET`. Joins and compound operands can be parenthesized, as
+- **`CREATE VIEW`** with `SELECT`, `VALUES` and `TABLE` queries: `[schema.]table.*`, `DISTINCT [ON (…)]`,
+  joins, `GROUP BY` (with `GROUPING SETS`, `ROLLUP`, `CUBE`) / `HAVING`, `WINDOW` (calls with `OVER` are
+  not supported yet), `UNION` / `INTERSECT` / `EXCEPT [ALL | DISTINCT]`, `ORDER BY`, `LIMIT` / `OFFSET`. Joins and compound operands can be parenthesized, as
   `pg_dump` writes them (`FROM (a JOIN b ON …)`, `… UNION (SELECT … LIMIT 1)`); formatting keeps
   only the parentheses that change the meaning. Expressions in view queries can use subqueries:
   scalar `(SELECT …)`, `[NOT] EXISTS (SELECT …)`, `ARRAY(SELECT …)`, `x [NOT] IN (SELECT …)` and `x op ANY | SOME | ALL (SELECT …)`. The

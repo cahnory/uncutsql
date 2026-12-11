@@ -171,6 +171,77 @@ test("the language service highlights the tables of a query and outlines nothing
   }
 });
 
+test("select-list, grouping and WINDOW names are checked and read", () => {
+  const columns = (sql: string) => {
+    const { reads } = only(sql).use;
+    return reads === "every table" ? [] : reads.columns.map(({ column }) => column).sort();
+  };
+  for (const [sql, read] of [
+    ["SELECT public.t.* FROM t;", ["a", "b", "id"]],
+    ["SELECT t.* FROM public.t CROSS JOIN u;", ["a", "b", "id"]],
+    ["SELECT EXISTS (SELECT t.* FROM u) FROM t;", ["a", "b", "id"]],
+    ["SELECT DISTINCT ON (id) a FROM t;", ["a", "id"]],
+    ["SELECT DISTINCT ON (x) a AS x FROM t;", ["a"]],
+    ["SELECT FROM t GROUP BY GROUPING SETS (a, ROLLUP ((b, id)));", ["a", "b", "id"]],
+    ["SELECT b AS a FROM t GROUP BY a, CUBE (b);", ["a", "b"]],
+    ["SELECT b AS x FROM t GROUP BY x;", ["b"]],
+    [
+      "SELECT FROM t WINDOW w AS (PARTITION BY a ORDER BY b ROWS (SELECT x FROM u) PRECEDING);",
+      ["a", "b", "x"],
+    ],
+  ] as const) {
+    assert.deepEqual(columns(sql), read, sql);
+  }
+  for (const sql of [
+    "SELECT DISTINCT ON (nope) a FROM t;",
+    "SELECT FROM t GROUP BY ROLLUP (a, (a, nope));",
+    "SELECT FROM t WINDOW w AS (PARTITION BY nope);",
+    "SELECT FROM t WINDOW w AS (ORDER BY nope);",
+  ]) {
+    assert.deepEqual(failures(sql), [["UndeclaredColumn", "SELECT: column nope is not declared"]]);
+  }
+  for (const [sql, name] of [
+    ["SELECT nope.* FROM t;", "nope"],
+    ["SELECT public.t.* FROM t AS x;", "public.t"],
+    ["SELECT other.t.* FROM t;", "other.t"],
+  ] as const) {
+    assert.deepEqual(failures(sql), [
+      ["UndeclaredTable", `SELECT: relation ${name} is not declared by an earlier statement`],
+    ]);
+  }
+});
+
+test("DISTINCT ON, grouping sets and WINDOW make rows opaque", () => {
+  for (const sql of [
+    "SELECT DISTINCT ON (a) a FROM t;",
+    "SELECT a FROM t GROUP BY a;",
+    "SELECT FROM t GROUP BY ();",
+    "SELECT a FROM t GROUP BY GROUPING SETS (a);",
+    "SELECT a FROM t GROUP BY ROLLUP (a);",
+    "SELECT a FROM t GROUP BY CUBE (a);",
+    "SELECT a FROM t WINDOW w AS ();",
+    "INSERT INTO u (x) SELECT a FROM t WINDOW w AS (ORDER BY a);",
+  ]) {
+    assert.equal(only(sql).flow.rows.shape._tag, "Opaque", sql);
+  }
+});
+
+test("a column rename reaches the new clauses of a view", () => {
+  const { result } = replay(
+    "CREATE VIEW v AS SELECT DISTINCT ON (a) public.t.a FROM t GROUP BY ROLLUP (a) WINDOW w AS (PARTITION BY a);\n" +
+      "ALTER TABLE t RENAME COLUMN a TO z;",
+  );
+  assert.equal(result._tag, "Success");
+  const view =
+    result._tag === "Success" ? result.success.views?.find((item) => item.name === "v") : undefined;
+  const { body } = view!.query as unknown as { body: Record<string, unknown> };
+  const z = { _tag: "ColumnReference", column: "z" };
+  // DISTINCT ON names the output column, which keeps its name.
+  assert.deepEqual(body["distinctOn"], [{ _tag: "ColumnReference", column: "a" }]);
+  assert.deepEqual(body["groupBy"], [{ _tag: "Rollup", items: [z] }]);
+  assert.deepEqual(body["windows"], [{ definition: { partitionBy: [z] }, name: "w" }]);
+});
+
 test("the language service completes table names in a query", () => {
   for (const typed of ["SELECT * FROM ", "TABLE ", "SELECT 1 UNION SELECT a FROM "]) {
     const text = `${structure}${typed}`;

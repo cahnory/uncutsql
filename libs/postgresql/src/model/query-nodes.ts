@@ -32,6 +32,47 @@ export const tableBodyCore = (body: unknown) => ({
 export const valuesColumns = (body: unknown): readonly string[] =>
   (body as ValuesBody).rows[0]!.map((_, at) => `column${at + 1}`);
 
+/**
+ * The scope entries `*` or `[schema.]table.*` covers: every entry of the innermost level for `*`,
+ * else the items of that name at the innermost level that has one. An aliased item has no schema.
+ */
+export const starEntries = <E extends { readonly name: string; readonly schema?: string }>(
+  star: unknown,
+  levels: readonly (readonly E[])[],
+): readonly E[] => {
+  const { schema, table } = star as { readonly schema?: string; readonly table?: string };
+  if (table === undefined) {
+    return levels[0] ?? [];
+  }
+  for (const level of levels) {
+    const named = level.filter(
+      (entry) => entry.name === table && (schema === undefined || entry.schema === schema),
+    );
+    if (named.length > 0) {
+      return named;
+    }
+  }
+  return [];
+};
+
+/** The expressions of a `GROUP BY` element, at any depth. */
+export const groupingExpressions = (element: unknown): readonly Record<string, unknown>[] => {
+  const node = element as Record<string, unknown>;
+  switch (node["_tag"]) {
+    case "EmptyGroupingSet":
+      return [];
+    case "GroupingList":
+      return node["expressions"] as readonly Record<string, unknown>[];
+    case "GroupingSets":
+      return (node["elements"] as readonly unknown[]).flatMap(groupingExpressions);
+    case "Cube":
+    case "Rollup":
+      return (node["items"] as readonly unknown[]).flatMap(groupingExpressions);
+    default:
+      return [node];
+  }
+};
+
 /** Whether a `FROM` item is or contains a `USING` join. */
 export const hasUsing = (item: unknown): boolean =>
   isRecord(item) &&

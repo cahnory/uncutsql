@@ -10,10 +10,12 @@ import type { PostgresNames } from "../lexical.ts";
 import { tableBodyRule, valuesBodyRule } from "./bodies.ts";
 import { querySyntax } from "./compound.ts";
 import { fromItemRule, tableReferenceRule } from "./from.ts";
+import { groupingElementRule } from "./grouping.ts";
 import { orderTermRule } from "./order-limit.ts";
 import { bareLabelRule, resultColumnRule } from "./result-columns.ts";
 import { selectCoreRule } from "./select-core.ts";
 import type { Query } from "./types.ts";
+import { windowListRule } from "./window.ts";
 
 /** What the query is built from: the grammar's expression, names and key words. */
 export interface QueryRules {
@@ -38,13 +40,20 @@ export const queryRule = ({ expression, lexicon, names }: QueryRules): Codec<Que
     names,
   });
   const from = fromItemRule({ expression, names }, tableReferenceRule(names));
+  const orderTerm = orderTermRule(expression);
   const syntax = querySyntax(
     {
-      SelectCore: selectCoreRule({ expression, from, resultColumn }),
+      SelectCore: selectCoreRule({
+        expression,
+        from,
+        grouping: groupingElementRule(expression),
+        resultColumn,
+        windows: windowListRule({ expression, names, orderTerm }),
+      }),
       TableBody: tableBodyRule(names),
       ValuesBody: valuesBodyRule(expression),
     },
-    orderTermRule(expression),
+    orderTerm,
     names,
   );
   return located(

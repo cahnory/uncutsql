@@ -83,8 +83,8 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 ### PGQ-03 — Query statements and clauses
 
 - [x] Top-level `SELECT` (with and without `FROM`, empty select list), parenthesized query, `VALUES` (with `ORDER BY`, `LIMIT`, `OFFSET`, `FETCH`), `TABLE [ONLY] name [*]`: data, `write: none`, reads reported (ADR 0054 Decision 3.1). Done; `FETCH` comes with the `ORDER BY … FETCH` item below.
-- [ ] Select list: `table.*` everywhere it is accepted, `DISTINCT ON (…)`.
-- [ ] `GROUP BY ALL | DISTINCT`, `()`, parenthesized lists, `GROUPING SETS`, `ROLLUP`, `CUBE`, nested elements; `WINDOW name AS (…)`.
+- [x] Select list: `table.*` everywhere it is accepted, `DISTINCT ON (…)`. Done.
+- [x] `GROUP BY ALL | DISTINCT`, `()`, parenthesized lists, `GROUPING SETS`, `ROLLUP`, `CUBE`, nested elements; `WINDOW name AS (…)`. Done.
 - [x] Set operations with `VALUES` and `TABLE` operands, and the partial `UNION` / `INTERSECT` / `EXCEPT` forms. Done.
 - [ ] `ORDER BY … USING operator`, `NULLS FIRST | LAST` everywhere, `LIMIT ALL`, `OFFSET … ROW | ROWS`, `FETCH FIRST | NEXT … ROW | ROWS ONLY | WITH TIES`.
 - [ ] Locking clause: `FOR UPDATE | NO KEY UPDATE | SHARE | KEY SHARE`, `OF`, `NOWAIT`, `SKIP LOCKED`, several clauses, after `LIMIT` / `OFFSET`.

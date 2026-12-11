@@ -594,6 +594,7 @@ const queryRows = (query: Query, resolution: Resolution, state: ReplayState): Da
     core.distinct ||
     core.groupBy !== undefined ||
     core.having !== undefined ||
+    core.windows !== undefined ||
     taggedNodes(core.columns, "FunctionCall").some(
       (call) => call["schema"] !== undefined || !scalarFunctions.has(call["name"] as string),
     );

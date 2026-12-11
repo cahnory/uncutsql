@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **22.2%**. Of 1856 forms, 379 are covered, 68 partial and 1409 missing; 791 of 3989 probes parse.
+Coverage: **22.7%**. Of 1856 forms, 390 are covered, 67 partial and 1399 missing; 808 of 3989 probes parse.
 
-Rejection probes: the dialect refuses 0 of 0.
+Rejection probes: the dialect refuses 8 of 8.
 
 | Section | Coverage | Forms | Covered | Partial | Missing | Probes parsed |
 | ------- | -------- | ----- | ------- | ------- | ------- | ------------- |
@@ -69,10 +69,10 @@ Rejection probes: the dialect refuses 0 of 0.
 | [SECURITY LABEL](#security-label) | 0.0% | 25 | 0 | 0 | 25 | 0 / 27 |
 | [OWNED, ALTER SYSTEM, LARGE OBJECT](#owned-alter-system-large-object) | 0.0% | 6 | 0 | 0 | 6 | 0 / 27 |
 | [Query statements](#query-statements) | 100.0% | 6 | 6 | 0 | 0 | 12 / 12 |
-| [Query: select list and DISTINCT](#query-select-list-and-distinct) | 81.3% | 8 | 6 | 1 | 1 | 11 / 14 |
+| [Query: select list and DISTINCT](#query-select-list-and-distinct) | 100.0% | 8 | 8 | 0 | 0 | 14 / 14 |
 | [Query: FROM items](#query-from-items) | 10.3% | 26 | 2 | 1 | 23 | 6 / 41 |
 | [Query: joins](#query-joins) | 69.7% | 11 | 7 | 1 | 3 | 15 / 27 |
-| [Query: WHERE, GROUP BY, HAVING, WINDOW](#query-where-group-by-having-window) | 30.8% | 13 | 4 | 0 | 9 | 8 / 22 |
+| [Query: WHERE, GROUP BY, HAVING, WINDOW](#query-where-group-by-having-window) | 100.0% | 13 | 13 | 0 | 0 | 22 / 22 |
 | [Query: set operations](#query-set-operations) | 100.0% | 7 | 7 | 0 | 0 | 16 / 16 |
 | [Query: ORDER BY, LIMIT, OFFSET, FETCH](#query-order-by-limit-offset-fetch) | 50.8% | 11 | 4 | 3 | 4 | 14 / 31 |
 | [Query: locking clause](#query-locking-clause) | 0.0% | 9 | 0 | 0 | 9 | 0 / 13 |
@@ -110,7 +110,7 @@ Rejection probes: the dialect refuses 0 of 0.
 | [XML functions and predicates](#xml-functions-and-predicates) | 7.9% | 19 | 1 | 1 | 17 | 2 / 42 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 |
 | [Data types](#data-types) | 41.4% | 122 | 50 | 1 | 71 | 71 / 160 |
-| **All** | 22.2% | 1856 | 379 | 68 | 1409 | 791 / 3989 |
+| **All** | 22.7% | 1856 | 390 | 67 | 1399 | 808 / 3989 |
 
 ## CREATE TABLE
 
@@ -3574,21 +3574,13 @@ Rejection probes: the dialect refuses 0 of 0.
 | Form | Status | Parsed |
 | ---- | ------ | ------ |
 | [SELECT *](https://www.postgresql.org/docs/18/sql-select.html#SQL-SELECT-LIST) | covered | 1 / 1 |
-| [SELECT table_name.*](https://www.postgresql.org/docs/18/sql-select.html#SQL-SELECT-LIST) | partial | 1 / 2 |
+| [SELECT table_name.*](https://www.postgresql.org/docs/18/sql-select.html#SQL-SELECT-LIST) | covered | 2 / 2 |
 | [SELECT expression](https://www.postgresql.org/docs/18/sql-select.html#SQL-SELECT-LIST) | covered | 2 / 2 |
 | [SELECT expression AS output_name](https://www.postgresql.org/docs/18/sql-select.html#SQL-SELECT-LIST) | covered | 2 / 2 |
 | [SELECT expression output_name (without AS)](https://www.postgresql.org/docs/18/sql-select.html#SQL-SELECT-LIST) | covered | 2 / 2 |
 | [SELECT ALL](https://www.postgresql.org/docs/18/sql-select.html#SQL-DISTINCT) | covered | 1 / 1 |
 | [SELECT DISTINCT](https://www.postgresql.org/docs/18/sql-select.html#SQL-DISTINCT) | covered | 2 / 2 |
-| [SELECT DISTINCT ON ( expression [, ...] )](https://www.postgresql.org/docs/18/sql-select.html#SQL-DISTINCT) | missing | 0 / 2 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- SELECT table_name.*: `CREATE VIEW st_v AS SELECT public.st_t.* FROM st_t;`
-- SELECT DISTINCT ON ( expression [, ...] ): `CREATE VIEW st_v AS SELECT DISTINCT ON (a) a, b FROM st_t;`
-- SELECT DISTINCT ON ( expression [, ...] ): `CREATE VIEW st_v AS SELECT DISTINCT ON (a, b) a, b FROM st_t ORDER BY a, b;`
-
-</details>
+| [SELECT DISTINCT ON ( expression [, ...] )](https://www.postgresql.org/docs/18/sql-select.html#SQL-DISTINCT) | covered | 2 / 2 |
 
 ## Query: FROM items
 
@@ -3701,35 +3693,16 @@ Rejection probes: the dialect refuses 0 of 0.
 | [WHERE condition](https://www.postgresql.org/docs/18/sql-select.html#SQL-WHERE) | covered | 1 / 1 |
 | [GROUP BY expression [, ...]](https://www.postgresql.org/docs/18/sql-select.html#SQL-GROUPBY) | covered | 3 / 3 |
 | [GROUP BY output column position or name](https://www.postgresql.org/docs/18/sql-select.html#SQL-GROUPBY) | covered | 2 / 2 |
-| [GROUP BY ALL](https://www.postgresql.org/docs/18/sql-select.html#SQL-GROUPBY) | missing | 0 / 1 |
-| [GROUP BY DISTINCT](https://www.postgresql.org/docs/18/sql-select.html#SQL-GROUPBY) | missing | 0 / 1 |
-| [GROUP BY ( )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-GROUPING-SETS) | missing | 0 / 1 |
-| [GROUP BY ( expression [, ...] )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-GROUPING-SETS) | missing | 0 / 1 |
-| [GROUP BY GROUPING SETS ( grouping_element [, ...] )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-GROUPING-SETS) | missing | 0 / 2 |
-| [GROUP BY ROLLUP ( … )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-GROUPING-SETS) | missing | 0 / 2 |
-| [GROUP BY CUBE ( … )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-GROUPING-SETS) | missing | 0 / 2 |
-| [GROUP BY nested grouping elements](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-GROUPING-SETS) | missing | 0 / 2 |
+| [GROUP BY ALL](https://www.postgresql.org/docs/18/sql-select.html#SQL-GROUPBY) | covered | 1 / 1 |
+| [GROUP BY DISTINCT](https://www.postgresql.org/docs/18/sql-select.html#SQL-GROUPBY) | covered | 1 / 1 |
+| [GROUP BY ( )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-GROUPING-SETS) | covered | 1 / 1 |
+| [GROUP BY ( expression [, ...] )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-GROUPING-SETS) | covered | 1 / 1 |
+| [GROUP BY GROUPING SETS ( grouping_element [, ...] )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-GROUPING-SETS) | covered | 2 / 2 |
+| [GROUP BY ROLLUP ( … )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-GROUPING-SETS) | covered | 2 / 2 |
+| [GROUP BY CUBE ( … )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-GROUPING-SETS) | covered | 2 / 2 |
+| [GROUP BY nested grouping elements](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-GROUPING-SETS) | covered | 2 / 2 |
 | [HAVING condition](https://www.postgresql.org/docs/18/sql-select.html#SQL-HAVING) | covered | 2 / 2 |
-| [WINDOW window_name AS ( window_definition ) [, ...]](https://www.postgresql.org/docs/18/sql-select.html#SQL-WINDOW) | missing | 0 / 2 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- GROUP BY ALL: `CREATE VIEW st_v AS SELECT a FROM st_t GROUP BY ALL a;`
-- GROUP BY DISTINCT: `CREATE VIEW st_v AS SELECT a, b FROM st_t GROUP BY DISTINCT ROLLUP (a, b), ROLLUP (a);`
-- GROUP BY ( ): `CREATE VIEW st_v AS SELECT count(*) FROM st_t GROUP BY ();`
-- GROUP BY ( expression [, ...] ): `CREATE VIEW st_v AS SELECT a, b FROM st_t GROUP BY (a, b);`
-- GROUP BY GROUPING SETS ( grouping_element [, ...] ): `CREATE VIEW st_v AS SELECT a, b FROM st_t GROUP BY GROUPING SETS (a, b);`
-- GROUP BY GROUPING SETS ( grouping_element [, ...] ): `CREATE VIEW st_v AS SELECT a, b FROM st_t GROUP BY GROUPING SETS ((a), (a, b), ());`
-- GROUP BY ROLLUP ( … ): `CREATE VIEW st_v AS SELECT a, b FROM st_t GROUP BY ROLLUP (a, b);`
-- GROUP BY ROLLUP ( … ): `CREATE VIEW st_v AS SELECT a, b FROM st_t GROUP BY ROLLUP (a, (a, b));`
-- GROUP BY CUBE ( … ): `CREATE VIEW st_v AS SELECT a, b FROM st_t GROUP BY CUBE (a, b);`
-- GROUP BY CUBE ( … ): `CREATE VIEW st_v AS SELECT a, b FROM st_t GROUP BY CUBE ((a, b));`
-- GROUP BY nested grouping elements: `CREATE VIEW st_v AS SELECT a, b FROM st_t GROUP BY a, CUBE (b), GROUPING SETS ((a), ());`
-- GROUP BY nested grouping elements: `CREATE VIEW st_v AS SELECT a, b FROM st_t GROUP BY GROUPING SETS (a, ROLLUP (b), CUBE (a, b), GROUPING SETS (b));`
-- WINDOW window_name AS ( window_definition ) [, ...]: `CREATE VIEW st_v AS SELECT sum(a) OVER w FROM st_t WINDOW w AS (PARTITION BY b ORDER BY a);`
-- WINDOW window_name AS ( window_definition ) [, ...]: `CREATE VIEW st_v AS SELECT sum(a) OVER w2 FROM st_t WINDOW w1 AS (PARTITION BY b), w2 AS (w1 ORDER BY a);`
-
-</details>
+| [WINDOW window_name AS ( window_definition ) [, ...]](https://www.postgresql.org/docs/18/sql-select.html#SQL-WINDOW) | covered | 2 / 2 |
 
 ## Query: set operations
 

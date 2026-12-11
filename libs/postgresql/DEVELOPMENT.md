@@ -1778,6 +1778,19 @@ JOIN`. A query prints without `ALL` after `SELECT`, `DISTINCT` after a set opera
 The identity position copy's literal prints the sequence name without spaces, quoted only where
 needed.
 
+Select list, grouping and `WINDOW` (`codecs/query/grouping.ts`, `window.ts`): `GROUP BY ALL` and
+`EXCLUDE NO OTHERS` are dropped, `(expr)` is its expression, and a call of a function named `cube` or
+`rollup` is parenthesized in `GROUP BY`. An existing window named `partition`, `range`, `rows` or
+`groups` is quoted. `windowDefinitionRule` reads `( … )` and is the codec for `OVER (…)`. The `WINDOW`
+refusals are parse errors in PostgreSQL's words (`tests/native/windows.ts`). Names: `[schema.]table.*`
+covers the `FROM` item of that name (an aliased item has no schema) or is `UndeclaredTable`; a bare
+name is an output column first in `DISTINCT ON`, an input column first in `GROUP BY`, and always an
+input column in a window.
+
+**Breaking changes:** `AllColumns` gains `schema`; `SelectCore` gains `distinctOn`, `groupByDistinct`
+and `windows`, and `groupBy` holds `GroupingElement`s; a `table.*` that names no `FROM` item is now
+refused.
+
 Relation names, the rule for every statement of the PostgreSQL queries roadmap: `ONLY` is kept per
 relation (`ONLY (t)` prints as `ONLY t`) and `*` is not, since descendants are the default. Likewise
 `TRUNCATE` keeps `RESTART IDENTITY` and `CASCADE`, and drops `TABLE`, `CONTINUE IDENTITY` and
@@ -1807,8 +1820,8 @@ relation (`ONLY (t)` prints as `ONLY t`) and `*` is not, since descendants are t
   `implicit` otherwise (generated columns).
 - Data statements: a written column is `Opaque` over the reads of its value, except as below; an
   insert's omitted columns hold their default. Rows are `Filtered` by a `WHERE` and `MayMultiply`
-  with `USING` or a join. They are `Opaque` for `ON CONFLICT`, `DISTINCT`, grouping, `LIMIT`, `WITH`,
-  compounds, views as sources, and result columns calling a function that is not known to be scalar.
+  with `USING` or a join. They are `Opaque` for `ON CONFLICT`, `DISTINCT [ON]`, grouping (grouping
+  sets, `ROLLUP` and `CUBE` included), a `WINDOW` clause, `LIMIT`, `WITH`, compounds, views as sources, and result columns calling a function that is not known to be scalar.
 - Queries: one `DataFlow` with `write: "none"`, the query's reads, rows as for the query of an
   `INSERT`, and no cost. `TABLE name` lowers as `SELECT * FROM name`, also in an `INSERT`.
 - ADR 0048 Decision 7 (4): a single `SELECT` not from one table (or grouped, aggregated, `LIMIT`ed)

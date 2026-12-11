@@ -547,12 +547,20 @@ export const statementSections: Section[] = [
       {
         form: "WINDOW window_name AS ( window_definition ) [, ...]",
         probes: [
-          view("SELECT sum(a) OVER w FROM st_t WINDOW w AS (PARTITION BY b ORDER BY a)"),
-          view(
-            "SELECT sum(a) OVER w2 FROM st_t WINDOW w1 AS (PARTITION BY b), w2 AS (w1 ORDER BY a)",
-          ),
+          view("SELECT a FROM st_t WINDOW w AS (PARTITION BY b ORDER BY a)"),
+          view("SELECT a FROM st_t WINDOW w1 AS (PARTITION BY b), w2 AS (w1 ORDER BY a)"),
         ],
         reference: `${select}#SQL-WINDOW`,
+        rejects: [
+          view("SELECT a FROM st_t WINDOW w AS (v)"),
+          view("SELECT a FROM st_t WINDOW w AS (), w AS ()"),
+          view("SELECT a FROM st_t WINDOW w AS (), v AS (w PARTITION BY a)"),
+          view("SELECT a FROM st_t WINDOW w AS (ORDER BY a), v AS (w ORDER BY a)"),
+          view("SELECT a FROM st_t WINDOW w AS (ROWS CURRENT ROW), v AS (w)"),
+          view("SELECT a FROM st_t WINDOW w AS (ROWS 1 FOLLOWING)"),
+          view("SELECT a FROM st_t WINDOW w AS (RANGE 1 PRECEDING)"),
+          view("SELECT a FROM st_t WINDOW w AS (GROUPS CURRENT ROW)"),
+        ],
         setup: tables,
       },
     ],
