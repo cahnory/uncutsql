@@ -34,7 +34,7 @@ import { taggedNodes, uniqueSorted } from "@uncutsql/core/utils";
 import type { AlterTable, AlterTableColumnType } from "../codecs/alter-table.ts";
 import type { Update } from "../codecs/data-statements.ts";
 import type { Expression } from "../codecs/expression/types.ts";
-import type { FromItem, Query } from "../codecs/query/types.ts";
+import type { FromItem, Query, SelectCore } from "../codecs/query/types.ts";
 import type { Statement } from "../codecs/schema.ts";
 import type { Insert } from "../codecs/session-data.ts";
 import { statementLocation } from "../documents.ts";
@@ -68,6 +68,7 @@ import type { DataStatement } from "./data-resolution.ts";
 import { dataTypeLabel } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
+import { tableBodyCore } from "./query-nodes.ts";
 import { nextvalDefault } from "./sequences.ts";
 import { externalTable, temporaryOf, temporarySchema } from "./temporary-tables.ts";
 import type { Temporaries } from "./temporary-tables.ts";
@@ -568,13 +569,14 @@ const columnDefaults = (
     .filter((column) => constraintOf(column, "Default") || constraintOf(column, "Identity"))
     .map((column) => ({ column: column.name, value: defaultContent(column, schema) }));
 
+/** The select core of a body: its own, or the one `TABLE` stands for. */
+const selectBody = ({ body }: Query): SelectCore | undefined =>
+  body._tag === "SelectCore" ? body : body._tag === "TableBody" ? tableBodyCore(body) : undefined;
+
 /** The select core of a query without `WITH`, `LIMIT`, `OFFSET` or a set operator. */
 const plainCore = (query: Query) =>
-  query.with === undefined &&
-  query.limit === undefined &&
-  query.offset === undefined &&
-  query.body._tag === "SelectCore"
-    ? query.body
+  query.with === undefined && query.limit === undefined && query.offset === undefined
+    ? selectBody(query)
     : undefined;
 
 const queryRows = (query: Query, resolution: Resolution, state: ReplayState): DataFlow["rows"] => {
@@ -610,7 +612,7 @@ const queryRows = (query: Query, resolution: Resolution, state: ReplayState): Da
 };
 
 /** Whether the select core groups its rows or aggregates them. */
-const grouped = (core: Extract<Query["body"], { readonly _tag: "SelectCore" }>) =>
+const grouped = (core: SelectCore) =>
   core.groupBy !== undefined ||
   core.having !== undefined ||
   taggedNodes(core.columns, "FunctionCall").some((call) =>
@@ -645,8 +647,7 @@ const insertedValue = (
     const [last, ...others] = [...new Map(rows.map((row) => [JSON.stringify(row), row])).values()];
     return anyOfValues([...others, last!]);
   }
-  const core =
-    query?.with === undefined && query?.body._tag === "SelectCore" ? query.body : undefined;
+  const core = query && query.with === undefined ? selectBody(query) : undefined;
   const item = core?.columns[index];
   if (
     item?._tag !== "ExpressionColumn" ||
@@ -691,7 +692,13 @@ const insertAssignments = (
   const names = table?.columns.map((column) => column.name) ?? [];
   const listed = statement.defaultValues
     ? []
-    : (statement.columns ?? names.slice(0, values?.[0]?.length ?? results?.length));
+    : (statement.columns ??
+      names.slice(
+        0,
+        values?.[0]?.length ??
+          results?.length ??
+          (query?.body._tag === "ValuesBody" ? query.body.rows[0]!.length : undefined),
+      ));
   const inserted = (index: number): readonly ColumnRef[] => {
     if (values) {
       return values.flatMap((row) => resolution.readsOf(row[index]));
@@ -969,6 +976,13 @@ const dataFlow = (statement: DataStatement, state: ReplayState): Flow | readonly
     case "LockTable": {
       return { ...base, rows: { shape: { _tag: "Total" }, sources: [] }, write: "none" };
     }
+    case "QueryStatement": {
+      return {
+        ...base,
+        rows: shaped(queryRows(statement.query, resolution, state)),
+        write: "none",
+      };
+    }
     case "Truncate": {
       // A refused statement names no set: the replay then fails and drops the flows.
       const truncated = facts.writes === "every table" ? [target!] : facts.writes.tables;
@@ -1207,6 +1221,7 @@ export const flowLowering = (statements: readonly Statement[]) => {
       case "Delete":
       case "Insert":
       case "LockTable":
+      case "QueryStatement":
       case "Truncate":
       case "Update": {
         const guard = guardOf(statements[position]!, position, state);

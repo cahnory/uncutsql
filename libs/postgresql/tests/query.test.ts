@@ -249,7 +249,7 @@ test("a parenthesized operand with its own ORDER BY, LIMIT or OFFSET is a Query 
   ]) {
     failure(source);
   }
-  unsupported("SELECT 1 UNION (VALUES (1))", "VALUES");
+  roundTrip("SELECT 1 UNION (VALUES (1))", "SELECT 1 UNION VALUES (1)");
   unsupported("(SELECT 1 FOR UPDATE)", "a locking clause");
 });
 
@@ -363,8 +363,8 @@ test("WITH queries reject the forms outside the subset by name", () => {
   );
   unsupported("WITH a AS (SELECT 1) SEARCH DEPTH FIRST BY x SET o SELECT 1", "SEARCH");
   unsupported("WITH a AS (SELECT 1) CYCLE x SET c USING p SELECT 1", "CYCLE");
-  unsupported("WITH a AS (VALUES (1)) SELECT 1", "VALUES");
-  failure("WITH a AS (SELECT 1) UPDATE t SET x = 1");
+  roundTrip("WITH a AS (VALUES (1)) SELECT 1");
+  unsupported("WITH a AS (SELECT 1) UPDATE t SET x = 1", "WITH … UPDATE");
 });
 
 test("WITH queries reject duplicate names, long column lists and a second WITH", () => {
@@ -393,8 +393,6 @@ test("WITH queries reject duplicate names, long column lists and a second WITH",
 });
 
 test("every Out form of Decision 4 is a committed error naming the form", () => {
-  unsupported("VALUES (1)", "VALUES");
-  unsupported("SELECT 1 UNION VALUES (1)", "VALUES");
   unsupported("SELECT * FROM (SELECT 1) AS x", "a derived table");
   unsupported("SELECT * FROM (VALUES (1)) AS x", "a derived table");
   unsupported("SELECT * FROM a, LATERAL f(a.x)", "a comma-separated FROM list");
@@ -420,14 +418,33 @@ test("every Out form of Decision 4 is a committed error naming the form", () => 
   unsupported("SELECT * FROM t AS x (a, b)", "a column alias list");
   unsupported("SELECT s.t.* FROM s.t", "schema.table.*");
   unsupported("SELECT a FROM t ORDER BY a USING <", "ORDER BY … USING");
-  unsupported("TABLE t", "TABLE");
   unsupported("SELECT a INTO b FROM t", "SELECT INTO");
+});
+
+test("VALUES and TABLE are query bodies, and the select list may be empty", () => {
+  roundTrip("values (1, 'a'), (2, 'b')", "VALUES (1, 'a'), (2, 'b')");
+  roundTrip("VALUES (1) ORDER BY column1 LIMIT 1 OFFSET 2");
+  roundTrip("table s.t *", "TABLE s.t");
+  roundTrip("TABLE ONLY (t)", "TABLE ONLY t");
+  roundTrip("TABLE t UNION DISTINCT VALUES (1)", "TABLE t UNION VALUES (1)");
+  roundTrip("SELECT 1 INTERSECT DISTINCT SELECT 2", "SELECT 1 INTERSECT SELECT 2");
+  roundTrip("SELECT 1 EXCEPT DISTINCT TABLE t ORDER BY 1", "SELECT 1 EXCEPT TABLE t ORDER BY 1");
+  roundTrip("(VALUES (1)) LIMIT 1", "VALUES (1) LIMIT 1");
+  roundTrip("SELECT (VALUES (1)) FROM t WHERE a IN (TABLE u)");
+  roundTrip("SELECT");
+  roundTrip("select from t where true", "SELECT FROM t WHERE TRUE");
+  roundTrip("SELECT ALL FROM t", "SELECT FROM t");
+  roundTrip("SELECT UNION SELECT");
+  assert.match(failure("VALUES (1), (1, 2)"), /VALUES lists must all be the same length/);
+  for (const source of ["VALUES ()", "VALUES (DEFAULT)", "TABLE ONLY t *", "TABLE t AS x"]) {
+    failure(source);
+  }
 });
 
 test("invalid queries are rejected", () => {
   for (const source of [
     "",
-    "SELECT",
+    "SELECT DISTINCT",
     "SELECT a,",
     "SELECT a FROM",
     "SELECT a FROM t JOIN u",
@@ -485,7 +502,13 @@ test("query is a field of every grammar and reads alike in each", () => {
 
 test("encoding rejects malformed nodes", () => {
   const bad: readonly unknown[] = [
-    { _tag: "Query", body: { ...core("a"), columns: [] } },
+    { _tag: "Query", body: { ...core("a"), columns: [], distinct: true } },
+    { _tag: "Query", body: { _tag: "ValuesBody", rows: [] } },
+    { _tag: "Query", body: { _tag: "ValuesBody", rows: [[column("a")], []] } },
+    {
+      _tag: "Query",
+      body: { _tag: "TableBody", relation: { _tag: "TableReference", alias: "x", table: "t" } },
+    },
     { _tag: "Query", body: core("a"), limit: "-1" },
     { _tag: "Query", body: core("a"), orderBy: [] },
     { _tag: "Query", body: { ...core("a"), groupBy: [] } },

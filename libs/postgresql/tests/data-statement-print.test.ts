@@ -55,12 +55,26 @@ const groups: Record<string, string[]> = {
     "insert into t (a,b) select x,'k' from u where x>1",
     "INSERT INTO t (a, b) SELECT x, 'k' FROM u WHERE (x > 1);",
   ],
+  "insert table": ["INSERT INTO t (id, a) TABLE u;", "insert into t(id,a) table u *"],
   "insert values": [
     "INSERT INTO t (id, a) VALUES (1, 2), (3, 4);",
     "insert  into t(id,a)\n values (1,2),\n (3,4)",
     "INSERT /* c */ INTO t (id, a) -- c\n VALUES (1, 2), (3, 4);",
   ],
+  "insert values with clauses": [
+    "INSERT INTO t (id) VALUES (1), (2) ORDER BY 1 LIMIT 1;",
+    "insert into t(id) (values(1),(2)) order by 1 limit 1",
+  ],
   lock: ["LOCK TABLE t IN ACCESS EXCLUSIVE MODE;", "lock table t in access exclusive mode"],
+  query: [
+    "SELECT a FROM t WHERE a = 1;",
+    "select a from t where (a=1)",
+    "(SELECT a FROM t WHERE a = 1)",
+  ],
+  "query compound": ["TABLE u UNION VALUES (1, 2);", "(table u) union distinct (values (1,2))"],
+  "query empty list": ["SELECT FROM t;", "select all from t"],
+  "query table": ["TABLE t;", "table t *", "(table t)"],
+  "query values": ["VALUES (1, 'a');", "values(1,'a')"],
   truncate: [
     "TRUNCATE t;",
     "TRUNCATE TABLE t;",

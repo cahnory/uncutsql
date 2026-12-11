@@ -2,7 +2,7 @@
 // the written forms are read; their variants are committed "not supported yet" errors.
 import { Effect } from "effect";
 
-import { encodeError, located, make, parseError } from "@uncutsql/codec";
+import { encodeError, located, make, parseError, read } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
 import { trivia } from "../lexer/trivia.ts";
@@ -45,6 +45,12 @@ export interface Begin {
 /** `COMMIT`. */
 export interface Commit {
   readonly _tag: "Commit";
+}
+
+/** A query as a statement: `SELECT`, `VALUES`, `TABLE`, `WITH …` or a parenthesized query. */
+export interface QueryStatement {
+  readonly _tag: "QueryStatement";
+  readonly query: Query;
 }
 
 /** `LOCK TABLE [schema.]name IN ACCESS EXCLUSIVE MODE`. */
@@ -135,6 +141,16 @@ const words = {
   on: keyword("ON"),
   only: keyword("ONLY"),
   overriding: keyword("OVERRIDING"),
+  queryContinuations: [
+    "UNION",
+    "INTERSECT",
+    "EXCEPT",
+    "ORDER",
+    "LIMIT",
+    "OFFSET",
+    "FETCH",
+    "FOR",
+  ].map((word) => keyword(word)),
   select: keyword("SELECT"),
   setval: keyword("setval"),
   systemValue: phrase("SYSTEM VALUE"),
@@ -181,7 +197,7 @@ export const lockTableRule = (names: PostgresNames): Codec<LockTable> =>
 
 /**
  * Reads exactly the shape of {@link SequencePositionCopy}. Any other `SELECT` fails, and
- * `statementRule` reports it as the unsupported statement it is.
+ * `statementRule` reads it as a query.
  */
 export const sequencePositionCopyRule = ({
   expression,
@@ -233,6 +249,50 @@ export const sequencePositionCopyRule = ({
     }),
   );
 
+/** The identity position copy as the ordinary query it is outside a migration. */
+export const positionCopyQuery = ({ source, target }: SequencePositionCopy): QueryStatement => ({
+  _tag: "QueryStatement",
+  query: {
+    _tag: "Query",
+    body: {
+      _tag: "SelectCore",
+      columns: [
+        {
+          _tag: "ExpressionColumn",
+          expression: {
+            _tag: "FunctionCall",
+            arguments: [
+              { _tag: "StringLiteral", value: regclassLiteral(target) },
+              { _tag: "ColumnReference", column: "last_value" },
+              { _tag: "ColumnReference", column: "is_called" },
+            ],
+            name: "setval",
+          },
+        },
+      ],
+      distinct: false,
+      from: {
+        _tag: "TableReference",
+        ...(source.schema === undefined ? {} : { schema: source.schema }),
+        table: source.name,
+      },
+    },
+  },
+});
+
+/** A query as a top-level statement. */
+export const queryStatementRule = (query: Codec<Query>): Codec<QueryStatement> =>
+  located(
+    "QueryStatement",
+    make<QueryStatement>({
+      decode: (cursor) =>
+        Effect.map(query.decode(cursor), (found) =>
+          read({ _tag: "QueryStatement" as const, query: found.value }, found.next, found.nodes),
+        ),
+      encode: (value) => query.encode(value.query),
+    }),
+  );
+
 /** The optional `OVERRIDING { SYSTEM | USER } VALUE` of an `INSERT`. */
 const decodeOverriding = (state: Reader) =>
   Effect.gen(function* () {
@@ -265,6 +325,32 @@ export const insertRule = ({
     expression,
     names,
   });
+  /**
+   * A bare `VALUES` list, which may hold `DEFAULT`, is `values`; every other source is `query`,
+   * `VALUES` with clauses or set operators included.
+   */
+  const decodeSource = (state: Reader) =>
+    Effect.gen(function* () {
+      const { cursor } = state;
+      const read = state.nodes.length;
+      if (yield* peek(state, words.values)) {
+        const found = yield* need(state, rows);
+        let continued = false;
+        for (const word of words.queryContinuations) {
+          continued ||= yield* peek(state, word);
+        }
+        if (!continued) {
+          return { values: found };
+        }
+        state.cursor = cursor;
+        state.nodes.length = read;
+      }
+      const found = yield* need(state, query);
+      // Parentheses around a bare VALUES list change nothing.
+      return found.body._tag === "ValuesBody" && Object.keys(found).length === 2
+        ? { values: found.body.rows }
+        : { query: found };
+    });
   return located(
     "Insert",
     make<Insert>({
@@ -287,9 +373,7 @@ export const insertRule = ({
           const source =
             (yield* take(state, words.defaultValues)) !== undefined
               ? { defaultValues: true as const }
-              : (yield* peek(state, words.values))
-                ? { values: yield* need(state, rows) }
-                : { query: yield* need(state, query) };
+              : yield* decodeSource(state);
           const onConflict = (yield* peek(state, words.on))
             ? { onConflict: yield* need(state, conflict) }
             : {};

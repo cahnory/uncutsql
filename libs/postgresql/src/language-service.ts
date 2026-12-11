@@ -408,10 +408,10 @@ const walk = (
     }
   };
   /**
-   * The tables the `FROM` items under a `CREATE VIEW` read. An unqualified name that a `WITH` of
-   * the view shadows anywhere gives no reference.
+   * The tables the `FROM` items under a `CREATE VIEW` or a query read. An unqualified name that a
+   * `WITH` of it shadows anywhere gives no reference. `completes` makes each a completion site.
    */
-  const addRelations = (node: SourceNode, value: unknown, statement: number) => {
+  const addRelations = (node: SourceNode, value: unknown, statement: number, completes = false) => {
     const shadowed = new Set<unknown>();
     rewriteReferences(value, (reference, cte) => {
       if (cte) {
@@ -425,7 +425,7 @@ const walk = (
       if (schema === undefined && shadowed.has(nameOf(name))) {
         continue;
       }
-      addTarget(references, target, statement, false);
+      addTarget(references, target, statement, completes);
     }
   };
   /** The function calls under `node`, resolved once every declaration is known. */
@@ -924,6 +924,16 @@ const walk = (
     const node = outer.children.find((child) => child.kind === outer.kind) ?? outer;
     const applies = !failed.has(statement);
     switch (value._tag) {
+      case "QueryStatement": {
+        // A query declares and outlines nothing. Its FROM tables are references and completion
+        // sites; its other names stay unresolved, so rename refuses them.
+        addRelations(node, value, statement, true);
+        addCalls(node, statement);
+        if (!completing) {
+          report("query", identifiersIn(node, new Set()));
+        }
+        return true;
+      }
       case "CreateTemporaryTable": {
         if (applies) {
           temporaries.set(value.table.name, value.onCommitDrop === true);

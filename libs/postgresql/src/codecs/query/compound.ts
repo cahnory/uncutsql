@@ -28,23 +28,20 @@ import type {
   QueryOperand,
   SelectCore,
   SetOperator,
+  TableBody,
+  ValuesBody,
 } from "./types.ts";
 
 const words = {
   all: keyword("ALL"),
   as: keyword("AS"),
+  distinct: keyword("DISTINCT"),
   limit: keyword("LIMIT"),
   offset: keyword("OFFSET"),
   orderBy: phrase("ORDER BY"),
   recursive: keyword("RECURSIVE"),
   with: keyword("WITH"),
 };
-
-/** Query starts outside the subset, rejected wherever a core can start. */
-const rejectedOperands: readonly (readonly [Codec<void>, string])[] = [
-  [keyword("VALUES"), "VALUES"],
-  [keyword("TABLE"), "TABLE"],
-];
 
 /** What a CTE may hold before its query, outside the subset. */
 const rejectedCteOptions: readonly (readonly [Codec<void>, string])[] = [
@@ -58,6 +55,14 @@ const rejectedCteBodies: readonly (readonly [Codec<void>, string])[] = [
   [keyword("UPDATE"), "a data-modifying CTE (UPDATE)"],
   [keyword("DELETE"), "a data-modifying CTE (DELETE)"],
   [keyword("MERGE"), "a data-modifying CTE (MERGE)"],
+];
+
+/** Data statements after a `WITH`, outside the subset. */
+const rejectedWithStatements: readonly (readonly [Codec<void>, string])[] = [
+  [keyword("INSERT"), "WITH … INSERT"],
+  [keyword("UPDATE"), "WITH … UPDATE"],
+  [keyword("DELETE"), "WITH … DELETE"],
+  [keyword("MERGE"), "WITH … MERGE"],
 ];
 
 /** Clauses after a CTE's query, outside the subset. */
@@ -98,7 +103,8 @@ const hasClauses = (query: Query): boolean =>
 
 /**
  * The number of result columns of `query` when it is known without the catalog: the columns of
- * its leftmost SELECT core, unless one of them is `*` or `table.*`.
+ * its leftmost SELECT core, unless one of them is `*` or `table.*`, or the length of its leftmost
+ * `VALUES` rows. A `TABLE` body's count is not known.
  */
 export const resultCount = (query: Query): number | undefined => {
   // Encoding meets asserted values: a malformed body is left to the query encoder.
@@ -106,12 +112,22 @@ export const resultCount = (query: Query): number | undefined => {
   while (body?._tag === "CompoundSelect" || body?._tag === "Query") {
     body = body._tag === "Query" ? body.body : body.left;
   }
-  return body === undefined ||
+  if (body?._tag === "ValuesBody") {
+    return body.rows?.[0]?.length;
+  }
+  return body?._tag !== "SelectCore" ||
     !Array.isArray(body.columns) ||
     body.columns.some((column) => column?._tag === "AllColumns")
     ? undefined
     : body.columns.length;
 };
+
+/** The codec of each body that is not a compound, by `_tag`. */
+export interface QueryPrimaries {
+  readonly SelectCore: Codec<SelectCore>;
+  readonly TableBody: Codec<TableBody>;
+  readonly ValuesBody: Codec<ValuesBody>;
+}
 
 /** Reading and writing a whole query, built by `querySyntax`. */
 export interface QuerySyntax {
@@ -124,22 +140,22 @@ export interface QuerySyntax {
 }
 
 /**
- * Builds the query syntax of ADR 0003 Decision 4: SELECT cores joined by
- * `UNION | INTERSECT | EXCEPT [ALL]`, with PostgreSQL's precedence (INTERSECT tighter) and left
+ * Builds the query syntax of ADR 0003 Decision 4: SELECT cores, `VALUES` and `TABLE` joined by
+ * `UNION | INTERSECT | EXCEPT [ALL | DISTINCT]`, with PostgreSQL's precedence (INTERSECT tighter) and left
  * associativity, then `[ORDER BY term [, …]]` and `LIMIT n` / `OFFSET n` in either order.
  *
  * An operand may be a parenthesized query, nested to any depth. Parentheses that hold only a body
  * keep no node: `(SELECT …)` is its core and `(a UNION b)` its compound. A parenthesized query with
  * its own clauses is a `Query` operand. When the whole query is one parenthesized operand, its
- * clauses and the outer ones form a single query, as in PostgreSQL: each clause at most once. The
- * query starts `WITH`, `VALUES` and `TABLE` are committed errors.
+ * clauses and the outer ones form a single query, as in PostgreSQL: each clause at most once.
  */
 export const querySyntax = (
-  core: Codec<SelectCore>,
+  primaries: QueryPrimaries,
   orderTerm: Codec<OrderTerm>,
   names: PostgresNames,
 ): QuerySyntax => {
   const columns = columnList(names);
+  const core = primaries.SelectCore;
 
   /** The clauses at the reader, added to `inner`'s; a clause given twice is a committed error. */
   const decodeClauses = (state: Reader, inner: Clauses): Effect.Effect<Clauses, ParseError> =>
@@ -180,19 +196,25 @@ export const querySyntax = (
       };
     });
 
-  /** One core or parenthesized query; `first` says whether a missing core fails uncommitted. */
+  /** One primary or parenthesized query; `first` says whether a missing one fails uncommitted. */
   const decodeOperand = (
     state: Reader,
     first: boolean,
   ): Effect.Effect<QueryOperand | undefined, ParseError> =>
     Effect.gen(function* () {
-      yield* rejectForms(state, rejectedOperands);
       if ((yield* take(state, openParen)) !== undefined) {
         const inner = (yield* decodeQuery(state, true)) as Query;
         yield* need(state, closeParen);
         return hasClauses(inner) ? inner : inner.body;
       }
-      return first ? (yield* take(state, core))?.value : yield* need(state, core);
+      const found =
+        (yield* take(state, core)) ??
+        (yield* take(state, primaries.ValuesBody)) ??
+        (yield* take(state, primaries.TableBody));
+      if (found !== undefined) {
+        return found.value;
+      }
+      return first ? undefined : yield* need(state, core);
     });
 
   const decodeLevel = (
@@ -221,6 +243,9 @@ export const querySyntax = (
           return left;
         }
         const isAll = (yield* take(state, words.all)) !== undefined;
+        if (!isAll) {
+          yield* take(state, words.distinct);
+        }
         const right = yield* decodeLevel(state, level + 1, false);
         if (right === undefined) {
           return yield* rejectAt(state.cursor, "SELECT");
@@ -283,6 +308,9 @@ export const querySyntax = (
     Effect.gen(function* () {
       const start = state.cursor;
       const ctes = yield* decodeWith(state);
+      if (ctes !== undefined) {
+        yield* rejectForms(state, rejectedWithStatements);
+      }
       const body = yield* decodeLevel(state, 0, ctes === undefined && !required);
       if (body === undefined) {
         return undefined;
@@ -314,7 +342,14 @@ export const querySyntax = (
           : yield* encodeAt(operand.body, level);
       }
       if (operand._tag !== "CompoundSelect") {
-        return yield* core.encode(operand);
+        switch (operand._tag) {
+          case "TableBody":
+            return yield* primaries.TableBody.encode(operand);
+          case "ValuesBody":
+            return yield* primaries.ValuesBody.encode(operand);
+          default:
+            return yield* core.encode(operand);
+        }
       }
       if (!isOperator(operand.operator)) {
         return yield* encodeError(`Unknown set operator ${String(operand.operator)}`);

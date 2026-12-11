@@ -24,6 +24,7 @@ import { builtinAggregateNames, builtinTriggerFunctions } from "./builtin-functi
 import { resolveCalls, resolveTriggerFunction } from "./function-calls.ts";
 import type { CallProblem, CallScope } from "./function-calls.ts";
 import { defaultNamespace, maxNameBytes, nameTooLong, relationIdentity } from "./identity.ts";
+import { valuesColumns } from "./query-nodes.ts";
 
 /*
  * Triggers of ADR 0027 Decisions 2 and 3. A trigger's name is unique on its target, so the model
@@ -60,9 +61,12 @@ const argumentText = ({ kind, value }: TriggerArgument): string =>
  */
 export const viewColumns = (view: DatabaseView): ReadonlySet<string> | undefined => {
   let body: unknown = (view.query as Record_ | null)?.["body"];
-  while (isRecord(body) && body["_tag"] !== "SelectCore") {
+  while (isRecord(body) && body["_tag"] === "CompoundSelect") {
     const left: unknown = body["left"];
     body = isRecord(left) && left["_tag"] === "Query" ? left["body"] : left;
+  }
+  if (isRecord(body) && body["_tag"] === "ValuesBody") {
+    return new Set(valuesColumns(body).map((name, at) => view.columns?.[at] ?? name));
   }
   const items = isRecord(body) ? body["columns"] : undefined;
   if (!Array.isArray(items)) {

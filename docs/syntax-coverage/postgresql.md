@@ -6,7 +6,7 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **21.5%**. Of 1856 forms, 365 are covered, 70 partial and 1421 missing; 763 of 3989 probes parse.
+Coverage: **22.2%**. Of 1856 forms, 379 are covered, 68 partial and 1409 missing; 791 of 3989 probes parse.
 
 Rejection probes: the dialect refuses 0 of 0.
 
@@ -68,17 +68,17 @@ Rejection probes: the dialect refuses 0 of 0.
 | [COMMENT ON](#comment-on) | 27.7% | 47 | 13 | 0 | 34 | 15 / 53 |
 | [SECURITY LABEL](#security-label) | 0.0% | 25 | 0 | 0 | 25 | 0 / 27 |
 | [OWNED, ALTER SYSTEM, LARGE OBJECT](#owned-alter-system-large-object) | 0.0% | 6 | 0 | 0 | 6 | 0 / 27 |
-| [Query statements](#query-statements) | 0.0% | 6 | 0 | 0 | 6 | 0 / 12 |
+| [Query statements](#query-statements) | 100.0% | 6 | 6 | 0 | 0 | 12 / 12 |
 | [Query: select list and DISTINCT](#query-select-list-and-distinct) | 81.3% | 8 | 6 | 1 | 1 | 11 / 14 |
 | [Query: FROM items](#query-from-items) | 10.3% | 26 | 2 | 1 | 23 | 6 / 41 |
 | [Query: joins](#query-joins) | 69.7% | 11 | 7 | 1 | 3 | 15 / 27 |
 | [Query: WHERE, GROUP BY, HAVING, WINDOW](#query-where-group-by-having-window) | 30.8% | 13 | 4 | 0 | 9 | 8 / 22 |
-| [Query: set operations](#query-set-operations) | 71.4% | 7 | 3 | 3 | 1 | 11 / 16 |
+| [Query: set operations](#query-set-operations) | 100.0% | 7 | 7 | 0 | 0 | 16 / 16 |
 | [Query: ORDER BY, LIMIT, OFFSET, FETCH](#query-order-by-limit-offset-fetch) | 50.8% | 11 | 4 | 3 | 4 | 14 / 31 |
 | [Query: locking clause](#query-locking-clause) | 0.0% | 9 | 0 | 0 | 9 | 0 / 13 |
-| [Query: WITH](#query-with) | 11.8% | 17 | 2 | 0 | 15 | 3 / 21 |
-| [Query: VALUES, TABLE and SELECT INTO](#query-values-table-and-select-into) | 0.0% | 9 | 0 | 0 | 9 | 0 / 24 |
-| [INSERT](#insert) | 51.1% | 27 | 13 | 1 | 13 | 22 / 47 |
+| [Query: WITH](#query-with) | 17.6% | 17 | 3 | 0 | 14 | 4 / 21 |
+| [Query: VALUES, TABLE and SELECT INTO](#query-values-table-and-select-into) | 35.2% | 9 | 2 | 2 | 5 | 9 / 24 |
+| [INSERT](#insert) | 51.9% | 27 | 14 | 0 | 13 | 23 / 47 |
 | [UPDATE](#update) | 37.8% | 15 | 5 | 1 | 9 | 10 / 29 |
 | [DELETE](#delete) | 42.4% | 11 | 4 | 1 | 6 | 8 / 19 |
 | [MERGE](#merge) | 0.0% | 22 | 0 | 0 | 22 | 0 / 43 |
@@ -110,7 +110,7 @@ Rejection probes: the dialect refuses 0 of 0.
 | [XML functions and predicates](#xml-functions-and-predicates) | 7.9% | 19 | 1 | 1 | 17 | 2 / 42 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 |
 | [Data types](#data-types) | 41.4% | 122 | 50 | 1 | 71 | 71 / 160 |
-| **All** | 21.5% | 1856 | 365 | 70 | 1421 | 763 / 3989 |
+| **All** | 22.2% | 1856 | 379 | 68 | 1409 | 791 / 3989 |
 
 ## CREATE TABLE
 
@@ -3562,29 +3562,12 @@ Rejection probes: the dialect refuses 0 of 0.
 
 | Form | Status | Parsed |
 | ---- | ------ | ------ |
-| [SELECT](https://www.postgresql.org/docs/18/sql-select.html) | missing | 0 / 2 |
-| [SELECT without FROM](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | missing | 0 / 1 |
-| [SELECT with an empty select list](https://www.postgresql.org/docs/18/sql-select.html#SQL-SELECT-LIST) | missing | 0 / 2 |
-| [( select ) at top level](https://www.postgresql.org/docs/18/sql-select.html#SQL-UNION) | missing | 0 / 2 |
-| [VALUES](https://www.postgresql.org/docs/18/sql-values.html) | missing | 0 / 2 |
-| [TABLE name](https://www.postgresql.org/docs/18/sql-select.html#SQL-TABLE) | missing | 0 / 3 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- SELECT: `SELECT a FROM st_t;`
-- SELECT: `SELECT a, b FROM st_t WHERE a = 1;`
-- SELECT without FROM: `SELECT 1 AS st_one;`
-- SELECT with an empty select list: `SELECT FROM st_t;`
-- SELECT with an empty select list: `CREATE VIEW st_v AS SELECT FROM st_t;`
-- ( select ) at top level: `(SELECT a FROM st_t);`
-- ( select ) at top level: `((SELECT a FROM st_t));`
-- VALUES: `VALUES (1, 'st');`
-- VALUES: `VALUES (1, 'st'), (2, 'su');`
-- TABLE name: `TABLE st_t;`
-- TABLE name: `TABLE ONLY st_t;`
-- TABLE name: `TABLE st_t *;`
-
-</details>
+| [SELECT](https://www.postgresql.org/docs/18/sql-select.html) | covered | 2 / 2 |
+| [SELECT without FROM](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | covered | 1 / 1 |
+| [SELECT with an empty select list](https://www.postgresql.org/docs/18/sql-select.html#SQL-SELECT-LIST) | covered | 2 / 2 |
+| [( select ) at top level](https://www.postgresql.org/docs/18/sql-select.html#SQL-UNION) | covered | 2 / 2 |
+| [VALUES](https://www.postgresql.org/docs/18/sql-values.html) | covered | 2 / 2 |
+| [TABLE name](https://www.postgresql.org/docs/18/sql-select.html#SQL-TABLE) | covered | 3 / 3 |
 
 ## Query: select list and DISTINCT
 
@@ -3752,23 +3735,13 @@ Rejection probes: the dialect refuses 0 of 0.
 
 | Form | Status | Parsed |
 | ---- | ------ | ------ |
-| [select UNION [ ALL \| DISTINCT ] select](https://www.postgresql.org/docs/18/sql-select.html#SQL-UNION) | partial | 2 / 3 |
-| [select INTERSECT [ ALL \| DISTINCT ] select](https://www.postgresql.org/docs/18/sql-select.html#SQL-INTERSECT) | partial | 2 / 3 |
-| [select EXCEPT [ ALL \| DISTINCT ] select](https://www.postgresql.org/docs/18/sql-select.html#SQL-EXCEPT) | partial | 2 / 3 |
+| [select UNION [ ALL \| DISTINCT ] select](https://www.postgresql.org/docs/18/sql-select.html#SQL-UNION) | covered | 3 / 3 |
+| [select INTERSECT [ ALL \| DISTINCT ] select](https://www.postgresql.org/docs/18/sql-select.html#SQL-INTERSECT) | covered | 3 / 3 |
+| [select EXCEPT [ ALL \| DISTINCT ] select](https://www.postgresql.org/docs/18/sql-select.html#SQL-EXCEPT) | covered | 3 / 3 |
 | [Chained set operations](https://www.postgresql.org/docs/18/queries-union.html) | covered | 1 / 1 |
 | [Set operation with parenthesized operands](https://www.postgresql.org/docs/18/queries-union.html) | covered | 3 / 3 |
-| [Set operation with VALUES and TABLE operands](https://www.postgresql.org/docs/18/queries-union.html) | missing | 0 / 2 |
+| [Set operation with VALUES and TABLE operands](https://www.postgresql.org/docs/18/queries-union.html) | covered | 2 / 2 |
 | [Set operation followed by ORDER BY / LIMIT](https://www.postgresql.org/docs/18/sql-select.html#SQL-UNION) | covered | 1 / 1 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- select UNION [ ALL \| DISTINCT ] select: `CREATE VIEW st_v AS SELECT a FROM st_t UNION DISTINCT SELECT a FROM st_u;`
-- select INTERSECT [ ALL \| DISTINCT ] select: `CREATE VIEW st_v AS SELECT a FROM st_t INTERSECT DISTINCT SELECT a FROM st_u;`
-- select EXCEPT [ ALL \| DISTINCT ] select: `CREATE VIEW st_v AS SELECT a FROM st_t EXCEPT DISTINCT SELECT a FROM st_u;`
-- Set operation with VALUES and TABLE operands: `CREATE VIEW st_v AS SELECT a FROM st_t UNION VALUES (1);`
-- Set operation with VALUES and TABLE operands: `CREATE VIEW st_v AS TABLE st_t UNION TABLE st_t;`
-
-</details>
 
 ## Query: ORDER BY, LIMIT, OFFSET, FETCH
 
@@ -3846,7 +3819,7 @@ Rejection probes: the dialect refuses 0 of 0.
 | ---- | ------ | ------ |
 | [WITH with_query [, ...]](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-SELECT) | covered | 2 / 2 |
 | [with_query_name ( column_name [, ...] )](https://www.postgresql.org/docs/18/sql-select.html#SQL-WITH) | covered | 1 / 1 |
-| [with_query AS ( values )](https://www.postgresql.org/docs/18/sql-select.html#SQL-WITH) | missing | 0 / 1 |
+| [with_query AS ( values )](https://www.postgresql.org/docs/18/sql-select.html#SQL-WITH) | covered | 1 / 1 |
 | [with_query AS MATERIALIZED](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-CTE-MATERIALIZATION) | missing | 0 / 1 |
 | [with_query AS NOT MATERIALIZED](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-CTE-MATERIALIZATION) | missing | 0 / 1 |
 | [WITH RECURSIVE](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-RECURSIVE) | missing | 0 / 2 |
@@ -3864,7 +3837,6 @@ Rejection probes: the dialect refuses 0 of 0.
 
 <details><summary>Probes not parsed yet</summary>
 
-- with_query AS ( values ): `CREATE VIEW st_v AS WITH w (p) AS (VALUES (1), (2)) SELECT p FROM w;`
 - with_query AS MATERIALIZED: `CREATE VIEW st_v AS WITH w AS MATERIALIZED (SELECT a FROM st_t) SELECT a FROM w;`
 - with_query AS NOT MATERIALIZED: `CREATE VIEW st_v AS WITH w AS NOT MATERIALIZED (SELECT a FROM st_t) SELECT a FROM w;`
 - WITH RECURSIVE: `CREATE VIEW st_v AS WITH RECURSIVE r (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r WHERE n < 3) SELECT n FROM r;`
@@ -3889,11 +3861,11 @@ Rejection probes: the dialect refuses 0 of 0.
 
 | Form | Status | Parsed |
 | ---- | ------ | ------ |
-| [VALUES ( expression [, ...] ) [, ...] as a query](https://www.postgresql.org/docs/18/sql-values.html) | missing | 0 / 2 |
-| [VALUES … ORDER BY](https://www.postgresql.org/docs/18/sql-values.html) | missing | 0 / 3 |
-| [VALUES … LIMIT / OFFSET](https://www.postgresql.org/docs/18/sql-values.html) | missing | 0 / 4 |
+| [VALUES ( expression [, ...] ) [, ...] as a query](https://www.postgresql.org/docs/18/sql-values.html) | covered | 2 / 2 |
+| [VALUES … ORDER BY](https://www.postgresql.org/docs/18/sql-values.html) | partial | 2 / 3 |
+| [VALUES … LIMIT / OFFSET](https://www.postgresql.org/docs/18/sql-values.html) | partial | 2 / 4 |
 | [VALUES … FETCH { FIRST \| NEXT } … ONLY](https://www.postgresql.org/docs/18/sql-values.html) | missing | 0 / 2 |
-| [TABLE [ ONLY ] table_name [ * ] as a query](https://www.postgresql.org/docs/18/sql-select.html#SQL-TABLE) | missing | 0 / 3 |
+| [TABLE [ ONLY ] table_name [ * ] as a query](https://www.postgresql.org/docs/18/sql-select.html#SQL-TABLE) | covered | 3 / 3 |
 | [SELECT … INTO [ TABLE ] new_table](https://www.postgresql.org/docs/18/sql-selectinto.html) | missing | 0 / 2 |
 | [SELECT … INTO { TEMPORARY \| TEMP } [ TABLE ] new_table](https://www.postgresql.org/docs/18/sql-selectinto.html) | missing | 0 / 3 |
 | [SELECT … INTO UNLOGGED [ TABLE ] new_table](https://www.postgresql.org/docs/18/sql-selectinto.html) | missing | 0 / 2 |
@@ -3901,20 +3873,11 @@ Rejection probes: the dialect refuses 0 of 0.
 
 <details><summary>Probes not parsed yet</summary>
 
-- VALUES ( expression [, ...] ) [, ...] as a query: `CREATE VIEW st_v AS VALUES (1, 'x');`
-- VALUES ( expression [, ...] ) [, ...] as a query: `CREATE VIEW st_v AS VALUES (1, 'x'), (2, 'y');`
-- VALUES … ORDER BY: `CREATE VIEW st_v AS VALUES (1), (2) ORDER BY 1;`
-- VALUES … ORDER BY: `CREATE VIEW st_v AS VALUES (1), (2) ORDER BY column1 DESC;`
 - VALUES … ORDER BY: `CREATE VIEW st_v AS VALUES (1), (2) ORDER BY 1 USING >;`
-- VALUES … LIMIT / OFFSET: `CREATE VIEW st_v AS VALUES (1), (2) LIMIT 1;`
 - VALUES … LIMIT / OFFSET: `CREATE VIEW st_v AS VALUES (1), (2) LIMIT ALL;`
-- VALUES … LIMIT / OFFSET: `CREATE VIEW st_v AS VALUES (1), (2) OFFSET 1;`
 - VALUES … LIMIT / OFFSET: `CREATE VIEW st_v AS VALUES (1), (2) OFFSET 1 ROWS;`
 - VALUES … FETCH { FIRST \| NEXT } … ONLY: `CREATE VIEW st_v AS VALUES (1), (2) FETCH FIRST 1 ROW ONLY;`
 - VALUES … FETCH { FIRST \| NEXT } … ONLY: `CREATE VIEW st_v AS VALUES (1), (2) FETCH NEXT 1 ROWS ONLY;`
-- TABLE [ ONLY ] table_name [ * ] as a query: `CREATE VIEW st_v AS TABLE st_t;`
-- TABLE [ ONLY ] table_name [ * ] as a query: `CREATE VIEW st_v AS TABLE ONLY st_t;`
-- TABLE [ ONLY ] table_name [ * ] as a query: `CREATE VIEW st_v AS TABLE st_t *;`
 - SELECT … INTO [ TABLE ] new_table: `SELECT a INTO st_new FROM st_t;`
 - SELECT … INTO [ TABLE ] new_table: `SELECT a INTO TABLE st_new FROM st_t;`
 - SELECT … INTO { TEMPORARY \| TEMP } [ TABLE ] new_table: `SELECT a INTO TEMPORARY st_new FROM st_t;`
@@ -3939,7 +3902,7 @@ Rejection probes: the dialect refuses 0 of 0.
 | [INSERT column with subfield or subscript](https://www.postgresql.org/docs/18/sql-insert.html) | missing | 0 / 2 |
 | [INSERT … VALUES ( DEFAULT )](https://www.postgresql.org/docs/18/sql-insert.html) | covered | 2 / 2 |
 | [INSERT … DEFAULT VALUES](https://www.postgresql.org/docs/18/sql-insert.html) | covered | 1 / 1 |
-| [INSERT … query](https://www.postgresql.org/docs/18/sql-insert.html) | partial | 4 / 5 |
+| [INSERT … query](https://www.postgresql.org/docs/18/sql-insert.html) | covered | 5 / 5 |
 | [INSERT … OVERRIDING SYSTEM VALUE](https://www.postgresql.org/docs/18/sql-insert.html) | covered | 1 / 1 |
 | [INSERT … OVERRIDING USER VALUE](https://www.postgresql.org/docs/18/sql-insert.html) | covered | 2 / 2 |
 | [WITH … INSERT](https://www.postgresql.org/docs/18/sql-insert.html) | missing | 0 / 2 |
@@ -3966,7 +3929,6 @@ Rejection probes: the dialect refuses 0 of 0.
 - INSERT INTO table_name AS alias: `INSERT INTO st_i AS x VALUES (1);`
 - INSERT column with subfield or subscript: `INSERT INTO st_c (arr[1]) VALUES (5);`
 - INSERT column with subfield or subscript: `INSERT INTO st_c (p.x, p.y) VALUES (1, 2);`
-- INSERT … query: `INSERT INTO st_i (a, b) TABLE st_u;`
 - WITH … INSERT: `WITH w AS (SELECT a FROM st_t) INSERT INTO st_i (a) SELECT a FROM w;`
 - WITH … INSERT: `WITH RECURSIVE w (n) AS (SELECT 1) INSERT INTO st_i (a) SELECT n FROM w;`
 - ON CONFLICT ( ( index_expression ) ): `INSERT INTO st_i (a, b) VALUES (1, 'x') ON CONFLICT ((lower(b))) DO NOTHING;`

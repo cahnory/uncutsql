@@ -76,7 +76,8 @@ import type {
 import type { DropTable } from "./codecs/drop-table.ts";
 import type { Expression } from "./codecs/expression/types.ts";
 import type { Statement } from "./codecs/schema.ts";
-import type { Insert, SequencePositionCopy } from "./codecs/session-data.ts";
+import { positionCopyQuery } from "./codecs/session-data.ts";
+import type { Insert, QueryStatement, SequencePositionCopy } from "./codecs/session-data.ts";
 import { serialSpelling, serialTypes } from "./codecs/type-name.ts";
 import type { TypeName } from "./codecs/type-name.ts";
 import { statementLocation } from "./documents.ts";
@@ -126,7 +127,7 @@ import {
 } from "./model/constraints.ts";
 import { flowLowering } from "./model/data-flow.ts";
 import type { ReplayState } from "./model/data-flow.ts";
-import { resolveDataStatement } from "./model/data-resolution.ts";
+import { queryVerb, resolveDataStatement } from "./model/data-resolution.ts";
 import type { DataFacts, DataStatement } from "./model/data-resolution.ts";
 import { toDataType } from "./model/data-type.ts";
 import type { DataType } from "./model/data-type.ts";
@@ -212,7 +213,13 @@ import type { Temporaries } from "./model/temporary-tables.ts";
 import { orderTriggers, triggerModel, triggerStatements } from "./model/triggers.ts";
 import { dropType, renameType, renameValue } from "./model/type-changes.ts";
 import type { TypeStructure } from "./model/type-changes.ts";
-import { isMaterialized, queryRelations, viewModel, viewSyntax } from "./model/views.ts";
+import {
+  isMaterialized,
+  queryRelations,
+  resolveQuery,
+  viewModel,
+  viewSyntax,
+} from "./model/views.ts";
 
 type Side = DiffDiagnostic["side"];
 
@@ -500,12 +507,20 @@ const dataVerbs = {
  * comparisons of conditions and the casts.
  */
 const visitDataLabels = (
-  statement: Delete | Insert | Update,
+  statement: Delete | Insert | QueryStatement | Update,
   identity: TableIdentity,
   table: DatabaseTable | undefined,
   tables: readonly DatabaseTable[],
   visit: VisitEnumLiteral,
 ): void => {
+  if (statement._tag === "QueryStatement") {
+    visitInsertEnumLiterals(resolveQuery(modelUserTypes(statement.query)), tables, [], visit, {
+      identity,
+      place: queryVerb(statement),
+      source: statement,
+    });
+    return;
+  }
   const owner = {
     identity,
     place: `${dataVerbs[statement._tag]} ${identity.schema}.${identity.name}`,
@@ -584,6 +599,7 @@ const statementIdentity = (statement: Statement): TableIdentity => {
       return relationIdentity(statement.target.schema, statement.target.name);
     case "Begin":
     case "Commit":
+    case "QueryStatement":
       // Names no object.
       return { name: "" };
     case "CreateTemporaryTable":
@@ -2171,7 +2187,12 @@ const replay = (
     /** What the data statements read and write, told at the end of the replay. */
     const dataFacts: { facts: DataFacts; position: number; statement: Statement }[] = [];
     const data = (statement: DataStatement, position: number) => {
-      const named = statement._tag === "Truncate" ? statement.tables : [statement];
+      const named =
+        statement._tag === "Truncate"
+          ? statement.tables
+          : statement._tag === "QueryStatement"
+            ? []
+            : [statement];
       const columns =
         statement._tag === "Insert"
           ? statement.columns
@@ -2196,14 +2217,6 @@ const replay = (
     };
     /** The identity position copy (ADR 0047 Decision 6 (j)): it reads, and changes no structure. */
     const copyPosition = (statement: SequencePositionCopy, position: number) => {
-      if (!inMigration(position)) {
-        report(
-          statementIdentity(statement),
-          "UnsupportedStatement",
-          "The SELECT statement is not supported yet",
-        );
-        return;
-      }
       const owners = new Map<string, TableIdentity>();
       let unresolved = false;
       for (const written of [statement.target, statement.source]) {
@@ -2322,15 +2335,22 @@ const replay = (
         statement._tag === "Delete" ||
         statement._tag === "Truncate" ||
         statement._tag === "LockTable" ||
+        statement._tag === "QueryStatement" ||
         statement._tag === "SequencePositionCopy"
       ) {
         const identity = statementIdentity(statement);
-        const verb = dataVerbs[statement._tag];
+        const verb =
+          statement._tag === "QueryStatement" ? queryVerb(statement) : dataVerbs[statement._tag];
+        // A query names no object of its own.
+        const subject =
+          statement._tag === "QueryStatement"
+            ? verb
+            : `${verb} ${identity.schema}.${identity.name}`;
         if (at > envelope.commit) {
           report(
             identity,
             "DataStatementAfterCommit",
-            `${verb} ${identity.schema}.${identity.name} comes after COMMIT: the migration runner refuses a data statement outside the transaction, so it must be written between BEGIN and COMMIT`,
+            `${subject} comes after COMMIT: the migration runner refuses a data statement outside the transaction, so it must be written between BEGIN and COMMIT`,
           );
         } else if (
           inside &&
@@ -2357,7 +2377,7 @@ const replay = (
             report(
               identity,
               "NewEnumValueUsed",
-              `${verb} ${identity.schema}.${identity.name} uses the label '${label!.replaceAll("'", "''")}' added to ${type} earlier in the same transaction: PostgreSQL requires the new value to be committed first. Rebuild the type instead (ADR 0047, a transactional alternative), or split the change into two migrations: one that adds the value, then one that uses it`,
+              `${subject} uses the label '${label!.replaceAll("'", "''")}' added to ${type} earlier in the same transaction: PostgreSQL requires the new value to be committed first. Rebuild the type instead (ADR 0047, a transactional alternative), or split the change into two migrations: one that adds the value, then one that uses it`,
             );
           }
         }
@@ -2407,13 +2427,18 @@ const replay = (
           problem.column,
         );
       }
-      const { problems, statement } = resolveUserTypes(
+      const { problems, statement: resolved } = resolveUserTypes(
         extended.statement,
         statementIdentity(extended.statement),
         enumTypes,
         uses.enum,
       );
       problems.forEach(reportEnum);
+      // Outside a migration, the identity position copy is an ordinary query (ADR 0036 Decision 2.1).
+      const statement =
+        resolved._tag === "SequencePositionCopy" && !inMigration(position)
+          ? positionCopyQuery(resolved)
+          : resolved;
       transactionRules(statement, position);
       const onTemporary = temporaryTarget(temporaries, statement);
       if (onTemporary !== undefined) {
@@ -2437,6 +2462,7 @@ const replay = (
           break;
         case "Insert":
         case "LockTable":
+        case "QueryStatement":
         case "Update":
         case "Delete":
         case "Truncate":

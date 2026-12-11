@@ -11,6 +11,7 @@ import {
   columnList,
   comma,
   decodeQualifiedName,
+  decodeRelationExpr,
   encodeQualifiedName,
   finish,
   need,
@@ -432,16 +433,11 @@ export const truncateRule = (names: PostgresNames): Codec<Truncate> =>
           yield* take(state, words.table);
           const tables: Truncate["tables"][number][] = [];
           do {
-            const only = (yield* take(state, words.only)) !== undefined;
-            // PostgreSQL also reads `ONLY (name)`, and `*` only without `ONLY`.
-            const parenthesized = only && (yield* take(state, openParen)) !== undefined;
-            const table = yield* decodeQualifiedName(names, state);
-            if (parenthesized) {
-              yield* need(state, closeParen);
-            } else if (!only) {
-              yield* take(state, star);
-            }
-            tables.push(only ? { ...table, only: true } : table);
+            const { only, value } = yield* decodeRelationExpr(
+              state,
+              decodeQualifiedName(names, state),
+            );
+            tables.push(only ? { ...value, only: true } : value);
           } while ((yield* take(state, comma)) !== undefined);
           const restart = (yield* take(state, words.restartIdentity)) !== undefined;
           if (!restart) {

@@ -90,6 +90,9 @@ export const closeParen = punctuation(")");
 export const comma = punctuation(",");
 export const dot = punctuation(".");
 
+const onlyKeyword = keyword("ONLY");
+const star = operator("*");
+
 /** Requires a value to be a nonempty array. */
 export const nonEmpty = <A>(
   values: readonly A[] | undefined,
@@ -142,19 +145,46 @@ export const decodeQualifiedName = (
     return { name: second, schema: first };
   });
 
+/** Runs `reading`, a read of `state`, and emits its nodes inside one `kind` node. */
+export const wrapped = <A>(
+  state: Reader,
+  kind: string,
+  reading: Effect.Effect<A, ParseError>,
+): Effect.Effect<A, ParseError> =>
+  Effect.gen(function* () {
+    const from = state.nodes.length;
+    const start = yield* tokenStart(state);
+    const value = yield* reading;
+    wrapNodes(state, from, kind, start);
+    return value;
+  });
+
+/**
+ * PostgreSQL's `relation_expr` around the name `target` reads: `name [*]`, `ONLY name` or
+ * `ONLY (name)`. `*` is the default and is not kept.
+ */
+export const decodeRelationExpr = <A>(
+  state: Reader,
+  target: Effect.Effect<A, ParseError>,
+): Effect.Effect<{ readonly only: boolean; readonly value: A }, ParseError> =>
+  Effect.gen(function* () {
+    const only = (yield* take(state, onlyKeyword)) !== undefined;
+    const parenthesized = only && (yield* take(state, openParen)) !== undefined;
+    const value = yield* target;
+    if (parenthesized) {
+      yield* need(state, closeParen);
+    } else if (!only) {
+      yield* take(state, star);
+    }
+    return { only, value };
+  });
+
 /** Reads a required `codec` and emits its nodes inside one `kind` node (the list is not renamed). */
 export const needWrapped = <A>(
   state: Reader,
   codec: Codec<A>,
   kind: string,
-): Effect.Effect<A, ParseError> =>
-  Effect.gen(function* () {
-    const from = state.nodes.length;
-    const start = yield* tokenStart(state);
-    const value = yield* need(state, codec);
-    wrapNodes(state, from, kind, start);
-    return value;
-  });
+): Effect.Effect<A, ParseError> => wrapped(state, kind, need(state, codec));
 
 export const encodeQualifiedName = (
   names: PostgresNames,

@@ -1,5 +1,7 @@
 import { isRecord } from "@uncutsql/core/utils";
 
+import type { TableBody, ValuesBody } from "../codecs/query/types.ts";
+
 // Generic walks over decoded query nodes, shared by the column-use and enum-literal rewrites.
 
 /** `value` with `map` applied to each item or property, and the same object if none changed. */
@@ -17,6 +19,18 @@ export const mapChildren = (
   const entries = Object.entries(value).map(([key, item]) => [key, map(item, key)] as const);
   return entries.some(([key, item]) => item !== value[key]) ? Object.fromEntries(entries) : value;
 };
+
+/** The SELECT core a `TABLE` body stands for: `SELECT * FROM name`. */
+export const tableBodyCore = (body: unknown) => ({
+  _tag: "SelectCore" as const,
+  columns: [{ _tag: "AllColumns" as const }],
+  distinct: false,
+  from: (body as TableBody).relation,
+});
+
+/** `column1`, `column2`, …: the columns of a `VALUES` body. */
+export const valuesColumns = (body: unknown): readonly string[] =>
+  (body as ValuesBody).rows[0]!.map((_, at) => `column${at + 1}`);
 
 /** Whether a `FROM` item is or contains a `USING` join. */
 export const hasUsing = (item: unknown): boolean =>

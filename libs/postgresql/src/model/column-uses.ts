@@ -3,7 +3,7 @@
 import { tableKey } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
-import { hasUsing, mapChildren } from "./query-nodes.ts";
+import { hasUsing, mapChildren, tableBodyCore, valuesColumns } from "./query-nodes.ts";
 
 /** A change of one relation: its new name, or one of its columns. */
 export interface RelationChange {
@@ -89,6 +89,14 @@ const coreScope = (core: Record_, scope: Scope, columnsOf: ColumnsOf): Scope => 
   levels: [fromEntries(core["from"], scope, columnsOf), ...scope.levels],
 });
 
+/** The SELECT core of a body that reads relations of its own; `undefined` for other bodies. */
+const coreOf = (body: Record_): Record_ | undefined =>
+  body["_tag"] === "SelectCore"
+    ? body
+    : body["_tag"] === "TableBody"
+      ? tableBodyCore(body)
+      : undefined;
+
 const withCtes = (query: Record_, scope: Scope, columnsOf: ColumnsOf): Scope =>
   ((query["with"] ?? []) as readonly Record_[]).reduce<Scope>((inner, cte) => {
     const names = outputNames(cte["query"] as Record_, inner, columnsOf);
@@ -116,6 +124,12 @@ const outputNames = (
       return outputNames(left, inner, columnsOf);
     }
     body = left;
+  }
+  if (body["_tag"] === "ValuesBody") {
+    return valuesColumns(body);
+  }
+  if (body["_tag"] === "TableBody") {
+    body = tableBodyCore(body);
   }
   const entries = fromEntries(body["from"], inner, columnsOf);
   const names: string[] = [];
@@ -298,12 +312,25 @@ export const unresolvedNames = (
         }
         return;
       }
+      case "TableBody":
+        walk(tableBodyCore(value), scope);
+        return;
       case "Query": {
         const inner = withCtes(value, scope, columnsOf);
         const body = value["body"] as Record_;
-        const core = body["_tag"] === "SelectCore" ? body : undefined;
-        const order = core === undefined ? inner : coreScope(core, inner, columnsOf);
-        const labels = core === undefined ? undefined : outputLabels(core);
+        const core = coreOf(body);
+        // `ORDER BY` of `VALUES` reads its columns.
+        const rows =
+          body["_tag"] === "ValuesBody"
+            ? { columns: valuesColumns(body), name: "*VALUES*" }
+            : undefined;
+        const order =
+          core !== undefined
+            ? coreScope(core, inner, columnsOf)
+            : rows === undefined
+              ? inner
+              : { ctes: inner.ctes, levels: [[rows], ...inner.levels] };
+        const labels = core === undefined ? new Set<string>() : outputLabels(core);
         let before = scope;
         for (const cte of (value["with"] ?? []) as readonly Record_[]) {
           walk(cte, before);
@@ -311,10 +338,10 @@ export const unresolvedNames = (
         }
         walk(body, inner);
         // The order of a compound query only names its outputs.
-        for (const term of (core === undefined
+        for (const term of (core === undefined && rows === undefined
           ? []
           : (value["orderBy"] ?? [])) as readonly Record_[]) {
-          if (!namesOutput(term["expression"] as Record_, labels!)) {
+          if (!namesOutput(term["expression"] as Record_, labels)) {
             walk(term, order);
           }
         }
@@ -489,11 +516,21 @@ export const rewriteRelation = <T>(
             : columns;
         });
       }
+      case "TableBody": {
+        const core = tableBodyCore(value);
+        const next = walk(core, scope) as typeof core;
+        // A rename that reaches the `*` writes the columns out, as a SELECT core.
+        return next.columns !== core.columns
+          ? next
+          : next.from === core.from
+            ? value
+            : { ...value, relation: next.from };
+      }
       case "Query": {
         const inner = withCtes(value, scope, columnsOf);
-        const body = value["body"] as Record_;
         const outputs = outputNames(value, scope, columnsOf) ?? [];
-        const order = body["_tag"] === "SelectCore" ? coreScope(body, inner, columnsOf) : inner;
+        const core = coreOf(value["body"] as Record_);
+        const order = core === undefined ? inner : coreScope(core, inner, columnsOf);
         return mapChildren(value, (item, key) => {
           if (key === "with") {
             let before = scope;

@@ -1633,11 +1633,12 @@ envelope) only. Tests: `tests/identity-position.test.ts`.
   (`migration/names.ts`) gives each identity's current sequence name. A record left at the end of a
   document is `RenamedIdentitySequence`, and no replayed schema holds one.
 - `SELECT setval('[schema.]sequence', last_value, is_called) FROM [schema.]sequence`
-  (`SequencePositionCopy`, `codecs/session-data.ts`). Another `SELECT` fails in the codec and
-  `statementRule` reports it as unsupported. Both names must be a declared or identity sequence
-  (`UndeclaredSequence`). It changes no structure, is reported as a `query` data statement that reads
-  the owning tables and writes nothing, and lowers to a `StructureFlow` without steps. After
-  `COMMIT` it is `DataStatementAfterCommit`; in a schema file, `UnsupportedStatement`.
+  (`SequencePositionCopy`, `codecs/session-data.ts`; any other `SELECT` is a query). In a
+  migration, both names must be a declared or identity sequence (`UndeclaredSequence`), it changes
+  no structure, is reported as a `query` data statement that reads the owning tables and writes
+  nothing, and lowers to a `StructureFlow` without steps. After `COMMIT` it is
+  `DataStatementAfterCommit`. Outside a migration, the replay reads it as the ordinary query it is
+  (`positionCopyQuery`).
 
 **Breaking changes:** `Statement` gains `SequencePositionCopy`, `PostgresqlStatementMembers`
 `STATEMENT_SELECT`, and the grammar `sequencePositionCopy`.
@@ -1670,6 +1671,20 @@ replaces the first.
 
 ## Static replay: session, data and normal form (ADR 0036, S5-6)
 
+**Queries (ADR 0054 Decision 3.1).** `QueryStatement` wraps the query AST of views; `STATEMENT_SELECT`
+writes it and is also read under `VALUES`, `TABLE`, `WITH` and `(`. Bodies: `SelectCore` (the list may
+be empty), `ValuesBody` (columns `column1`, …), `TableBody` (`SELECT * FROM name`; `tableBodyCore` in
+`model/query-nodes.ts` gives walks that core, and a column rename that reaches its `*` rewrites it
+to one) and compounds. A query is a data statement of kind `query` without target: it writes and
+overwrites nothing, changes no structure in any document, and `ONLY` and `*` read the named table.
+Its refusals are reported on the missing relation. After `COMMIT` it is `DataStatementAfterCommit`.
+A data statement may read an identity sequence. In an `INSERT`, a bare `VALUES` list is `values`;
+with clauses or set operators it is a `query`. Tests: `tests/top-level-query.test.ts`.
+
+**Breaking changes:** `Statement` gains `QueryStatement`; `QueryBody` gains `TableBody` and
+`ValuesBody`; `STATEMENT_SELECT` also writes `QueryStatement`; a query in a schema file is no longer
+refused.
+
 `codecs/session-data.ts` reads `BEGIN`, `COMMIT`, `LOCK TABLE` and `INSERT` (with
 `OVERRIDING { SYSTEM | USER } VALUE` before a query or `VALUES`; before `DEFAULT VALUES` it is a
 syntax error, as in PostgreSQL),
@@ -1697,8 +1712,8 @@ Refusals keep the shape of `INSERT`: `UndeclaredTable` / `UndeclaredColumn` on t
 also when the replay fails; `print` is `grammar.statement` and `condition` is `grammar.expression` of the
 `WHERE`. The contract (`DataStatementUse`) is in [core](../core/DEVELOPMENT.md).
 
-- `kind`: `insert`, `update`, `delete`, `truncate`, `lock`, and `query` for the identity position copy
-  only, which `database.ts` resolves itself. `target`: the written table, the first one for `TRUNCATE`;
+- `kind`: `insert`, `update`, `delete`, `truncate`, `lock` and `query` (the identity position copy
+  of a migration is a `query` too, which `database.ts` resolves itself). `target`: the written table, the first one for `TRUNCATE`;
   absent for `lock` and `query`. A temporary table is `pg_temp.name`.
 - `overwrites`: the `SET` columns of `UPDATE` and of `ON CONFLICT DO UPDATE`; `[]` otherwise (`DELETE` and
   `TRUNCATE` included); "every column" when a name does not resolve.
@@ -1755,15 +1770,18 @@ constraints (`physicalConstraints`, referenced columns resolved), sorted by name
 statement key. Keyword case, whitespace, comments, `TABLE` in `TRUNCATE` and `LOCK`, `AS` before an
 alias, the `TRUNCATE` defaults below and parentheses the AST does not keep do not change it, and `encode(decode(print)) === print`
 (`tests/data-statement-print.test.ts`, one spelling table per form: `INSERT` values, query, `DEFAULT
-VALUES`, `OVERRIDING`, `ON CONFLICT`, `UPDATE [FROM]`, `DELETE [USING]`, `TRUNCATE`, `LOCK TABLE`). Spellings the
+VALUES`, `OVERRIDING`, `ON CONFLICT`, `UPDATE [FROM]`, `DELETE [USING]`, `TRUNCATE`, `LOCK TABLE`,
+queries). Spellings the
 AST keeps print differently: a schema qualifier (`t` vs `public.t`), `ONLY`, `OVERRIDING`, and `JOIN` vs `INNER
-JOIN`. The only top-level `SELECT` is the identity position copy, whose literal prints the sequence name
-without spaces, quoted only where needed.
+JOIN`. A query prints without `ALL` after `SELECT`, `DISTINCT` after a set operator, `*` after a
+`TABLE` name or parentheses that change nothing; `TABLE t` and `SELECT * FROM t` print differently.
+The identity position copy's literal prints the sequence name without spaces, quoted only where
+needed.
 
 Relation names, the rule for every statement of the PostgreSQL queries roadmap: `ONLY` is kept per
 relation (`ONLY (t)` prints as `ONLY t`) and `*` is not, since descendants are the default. Likewise
 `TRUNCATE` keeps `RESTART IDENTITY` and `CASCADE`, and drops `TABLE`, `CONTINUE IDENTITY` and
-`RESTRICT`. `UPDATE` and `DELETE` do not read `*` yet.
+`RESTRICT`. `UPDATE`, `DELETE` and `FROM` items do not read `*` yet.
 
 ## Data flow lowering (ADR 0048)
 
@@ -1791,6 +1809,8 @@ relation (`ONLY (t)` prints as `ONLY t`) and `*` is not, since descendants are t
   insert's omitted columns hold their default. Rows are `Filtered` by a `WHERE` and `MayMultiply`
   with `USING` or a join. They are `Opaque` for `ON CONFLICT`, `DISTINCT`, grouping, `LIMIT`, `WITH`,
   compounds, views as sources, and result columns calling a function that is not known to be scalar.
+- Queries: one `DataFlow` with `write: "none"`, the query's reads, rows as for the query of an
+  `INSERT`, and no cost. `TABLE name` lowers as `SELECT * FROM name`, also in an `INSERT`.
 - ADR 0048 Decision 7 (4): a single `SELECT` not from one table (or grouped, aggregated, `LIMIT`ed)
   lowers only its top-level casts, with no row in scope. A column a `DO UPDATE` assigns is a `Case`
   of the inserted and updated values (`upsertValue` in core): `excluded.c` adds nothing, and casts to

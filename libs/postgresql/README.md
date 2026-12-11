@@ -122,15 +122,18 @@ To apply those migrations, also install
   string longer than its `varchar(n)`, or may be altered without an error, such as a `varchar(255)`
   written into a `varchar(50)`; write the conversion with `CAST` to accept it.
 
-- **Identity position copy**, in migrations only: generated downs that re-create an identity column
+- **Queries** (`SELECT`, with or without a select list or `FROM`; `VALUES`; `TABLE [ONLY] t`; set
+  operations and parenthesized queries), in the forms of view queries below. They change nothing: the
+  names they read must resolve, and in a migration they sit between `BEGIN` and `COMMIT`.
+- **Identity position copy**: generated downs that re-create an identity column
   rename its sequence (`ALTER SEQUENCE table_column_seq RENAME TO name`) and copy its position with
   `SELECT setval('sequence', last_value, is_called) FROM sequence`, between `BEGIN` and `COMMIT`.
-  This is the only accepted top-level `SELECT`. The renamed sequence must be gone, with its column or
+  In a migration, the renamed sequence must be gone, with its column or
   identity, by the end of the migration.
 
 - **Not supported yet**: other statements on a temporary table, its foreign keys, other lock modes,
   other session statements (`SAVEPOINT`, `ROLLBACK`, `SET`, `BEGIN` or `COMMIT` with options),
-  `RETURNING`, `WITH`, `MERGE`, `ON CONFLICT ON CONSTRAINT`, `SET (columns) = …`,
+  `RETURNING`, `WITH` before a data statement, `MERGE`, `ON CONFLICT ON CONSTRAINT`, `SET (columns) = …`,
   `FROM` or `USING` lists with commas, and
   `DO` blocks, refused with "DO blocks are not supported yet: their body is PL/pgSQL, so write the
   statements directly".
@@ -175,8 +178,8 @@ To apply those migrations, also install
   `GENERATED ALWAYS AS (…)` or a later `ALTER TABLE … SET DEFAULT`. If the derived name equals a
   table, view, index or sequence of the same schema, or another serial column's, the schema is
   refused (`SerialSequenceNameCollision`): declare the sequence and the default explicitly.
-- **`CREATE VIEW`** with `SELECT` queries: joins, `GROUP BY` / `HAVING`, `UNION` / `INTERSECT` /
-  `EXCEPT`, `ORDER BY`, `LIMIT` / `OFFSET`. Joins and compound operands can be parenthesized, as
+- **`CREATE VIEW`** with `SELECT`, `VALUES` and `TABLE` queries: joins, `GROUP BY` / `HAVING`, `UNION` / `INTERSECT` /
+  `EXCEPT [ALL | DISTINCT]`, `ORDER BY`, `LIMIT` / `OFFSET`. Joins and compound operands can be parenthesized, as
   `pg_dump` writes them (`FROM (a JOIN b ON …)`, `… UNION (SELECT … LIMIT 1)`); formatting keeps
   only the parentheses that change the meaning. Expressions in view queries can use subqueries:
   scalar `(SELECT …)`, `[NOT] EXISTS (SELECT …)`, `ARRAY(SELECT …)`, `x [NOT] IN (SELECT …)` and `x op ANY | SOME | ALL (SELECT …)`. The

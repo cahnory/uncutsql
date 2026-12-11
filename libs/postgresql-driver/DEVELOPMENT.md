@@ -771,7 +771,8 @@ statements must start with an allowed form
 `CREATE|ALTER|DROP EXTENSION`, `CREATE [CONSTRAINT] TRIGGER`, `DROP TRIGGER`, `LOCK TABLE`, the
 data statements `UPDATE`, `DELETE FROM`, `INSERT INTO` and `TRUNCATE [TABLE] name, …` (DMG-03-3, ADR 0046
 Decision 2.1: exactly the forms the parser reads, so no `RETURNING`, `TRUNCATE ONLY`, `CASCADE`,
-`RESTRICT` or identity options; `DO`, `MERGE` and a leading `WITH` stay refused; checked on key words
+`RESTRICT` or identity options), queries (`SELECT`, `VALUES`, `TABLE`, `(` and a read-only `WITH`,
+never with `INTO`; ADR 0054) (`DO` and `MERGE` stay refused; checked on key words
 only, finalize's parse is the full check; tests in `tests/data-statements.native.test.ts`) and the
 drop-guard forms; not `CREATE OR REPLACE TRIGGER` or `ALTER TRIGGER`), never `CONCURRENTLY`, and
 must not name `__uncutsql_migrations` or another `__uncutsql_` identifier, except the temporary
@@ -805,6 +806,7 @@ available on this server", and run when `UNCUTSQL_POSTGRES_URL` points at a serv
   `CREATE CONSTRAINT TRIGGER` and `DROP TRIGGER`, a change of the script format contract.
 - DMG-03-3 (ADR 0046 Decision 2.1): the script protocol also accepts `UPDATE`, `DELETE FROM`,
   `INSERT INTO` and `TRUNCATE` in the body, never after `COMMIT`.
+- ADR 0054: the script protocol also accepts queries in the body, never after `COMMIT`.
 
 ### Conformance
 

@@ -52,8 +52,8 @@ export interface Join {
 export type FromItem = Join | TableReference;
 
 /**
- * `SELECT [ALL | DISTINCT] column [, …] [FROM item] [WHERE expr] [GROUP BY expr [, …]]
- * [HAVING expr]`. `ALL` is the default and is not kept.
+ * `SELECT [ALL | DISTINCT] [column [, …]] [FROM item] [WHERE expr] [GROUP BY expr [, …]]
+ * [HAVING expr]`. `ALL` is the default and is not kept. Only a `DISTINCT` list cannot be empty.
  */
 export interface SelectCore {
   readonly _tag: "SelectCore";
@@ -69,7 +69,7 @@ export interface SelectCore {
 export type SetOperator = "EXCEPT" | "INTERSECT" | "UNION";
 
 /**
- * `left operator [ALL] right`. `INTERSECT` binds tighter than `UNION` and `EXCEPT`, and every
+ * `left operator [ALL | DISTINCT] right`; `DISTINCT` is the default and is not kept. `INTERSECT` binds tighter than `UNION` and `EXCEPT`, and every
  * operator is left associative. No node keeps parentheses: `(SELECT …)` is its core, and a
  * compound operand is written in parentheses only when precedence needs them (a compound `right`
  * of the same or a looser level, or a `UNION`/`EXCEPT` operand of `INTERSECT`).
@@ -82,8 +82,27 @@ export interface CompoundSelect {
   readonly right: QueryOperand;
 }
 
-/** A SELECT core or a compound of cores. */
-export type QueryBody = CompoundSelect | SelectCore;
+/**
+ * `VALUES (expr [, …]) [, …]`: at least one row, every row of the same, non-zero length. Its columns
+ * are named `column1`, `column2`, …, as in PostgreSQL.
+ */
+export interface ValuesBody {
+  readonly _tag: "ValuesBody";
+  readonly rows: readonly (readonly Expression[])[];
+}
+
+/**
+ * `TABLE [ONLY] name [*]`: `SELECT * FROM [ONLY] name`. `*` is the default and is not kept.
+ * `relation` has no alias.
+ */
+export interface TableBody {
+  readonly _tag: "TableBody";
+  readonly only?: true;
+  readonly relation: TableReference;
+}
+
+/** A SELECT core, `VALUES`, `TABLE` or a compound of them. */
+export type QueryBody = CompoundSelect | SelectCore | TableBody | ValuesBody;
 
 /**
  * An operand of a compound: a body, or a parenthesized query with its own `ORDER BY`, `LIMIT` or

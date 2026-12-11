@@ -100,6 +100,7 @@ import {
   commitRule,
   insertRule,
   lockTableRule,
+  queryStatementRule,
   sequencePositionCopyRule,
 } from "./codecs/session-data.ts";
 import type {
@@ -206,8 +207,8 @@ export interface PostgresqlGrammar {
   readonly lockTable: Codec<LockTable>;
   readonly names: PostgresNames;
   /**
-   * The query of ADR 0003 Decision 4, used by views: SELECT cores, joins, set operators, then
-   * `ORDER BY`, `LIMIT` and `OFFSET`. It reads expressions, whose subqueries read it back.
+   * The query of ADR 0003 Decision 4, used by views and statements: SELECT cores, `VALUES`,
+   * `TABLE`, joins, set operators, then `ORDER BY`, `LIMIT` and `OFFSET`. It reads expressions, whose subqueries read it back.
    */
   readonly query: Codec<Query>;
   /** A schema document: statements separated by `;`, with empty statements allowed. */
@@ -301,6 +302,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const truncate = truncateRule(names);
   const lockTable = lockTableRule(names);
   const sequencePositionCopy = sequencePositionCopyRule({ expression, names });
+  const queryStatement = queryStatementRule(query);
   const createFunction = createFunctionRule({ defaultExpression, names, typeName: type });
   const createIndex = createIndexRule({
     expression: withoutSubqueries(expression, "index expressions"),
@@ -376,6 +378,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       dropView,
       insert,
       lockTable,
+      queryStatement,
       sequencePositionCopy,
       truncate,
       update: updateStatement,

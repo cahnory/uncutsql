@@ -737,11 +737,11 @@ const postgresqlCorpus: RuleCorpus = {
       "WITH x AS (SELECT 1), y (a) AS (SELECT * FROM x) SELECT * FROM y",
     ],
     rejected: [
-      "SELECT",
+      "SELECT DISTINCT",
       "WITH RECURSIVE x AS (SELECT 1) SELECT 1",
       "WITH x AS (DELETE FROM t RETURNING 1) SELECT 1",
       "WITH x AS (SELECT 1), x AS (SELECT 2) SELECT 1",
-      "VALUES (1)",
+      "VALUES (1), (1, 2)",
       "SELECT * FROM (SELECT 1) x",
       "SELECT * FROM a, b",
       "SELECT DISTINCT ON (a) a",
@@ -855,7 +855,17 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.STATEMENT_DELETE.codec": deleteStatement,
   "statements.STATEMENT_INSERT.codec": insert,
   "statements.STATEMENT_LOCK.codec": lockTable,
-  "statements.STATEMENT_SELECT.codec": sequencePositionCopy,
+  "statements.STATEMENT_SELECT.codec": {
+    accepted: [
+      ...sequencePositionCopy.accepted,
+      "SELECT 1",
+      "VALUES (1)",
+      "TABLE t",
+      "WITH x AS (SELECT 1) SELECT * FROM x",
+      "(SELECT 1) UNION SELECT 2",
+    ],
+    rejected: ["CREATE SCHEMA s", "SELECT a INTO b"],
+  },
   "statements.STATEMENT_TRUNCATE.codec": truncate,
   "statements.STATEMENT_UPDATE.codec": update,
   "statements.TABLE.codec": {

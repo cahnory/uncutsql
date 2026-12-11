@@ -464,11 +464,11 @@ test("a malformed or unsupported subquery is a committed error", () => {
   const cases: readonly (readonly [string, RegExp])[] = [
     ["(SELECT 1", /\)/],
     ["EXISTS (1)", /SELECT/],
-    ["(VALUES (1))", /VALUES/],
+    ["(VALUES (1)", /\)/],
     ["1 + (WITH RECURSIVE x AS (SELECT 1) SELECT 1)", /WITH RECURSIVE/],
-    ["a IN (TABLE t)", /TABLE/],
+    ["a IN (TABLE t", /\)/],
     ["a = ANY (SELECT 1", /\)/],
-    ["a = ANY (VALUES (1))", /VALUES/],
+    ["a = ANY (VALUES (1), (1, 2))", /same length/],
     ["EXISTS (SELECT 1 FROM (SELECT 1) x)", /derived table/],
     ["(SELECT 1 FROM LATERAL (SELECT 1) x)", /LATERAL/],
   ];

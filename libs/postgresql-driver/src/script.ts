@@ -243,25 +243,29 @@ const plainTruncate = (tokens: readonly Token[]): boolean => {
 };
 
 /**
- * Whether a `SELECT` is the identity position copy (ADR 0047 Decision 6 (j)), the only one the
- * parser reads: `SELECT setval('…', last_value, is_called) FROM [schema.]name`.
+ * Whether a statement that starts as a query is one the parser reads: no `SELECT … INTO`, and no
+ * data statement in or after a `WITH`.
  */
-const positionCopy = (tokens: readonly Token[]): boolean =>
-  wordAt(tokens, 1) === "setval" &&
-  isSymbol(tokens[2], "(") &&
-  tokens[3]?.kind === "string" &&
-  isSymbol(tokens[4], ",") &&
-  wordAt(tokens, 5) === "last_value" &&
-  isSymbol(tokens[6], ",") &&
-  wordAt(tokens, 7) === "is_called" &&
-  isSymbol(tokens[8], ")") &&
-  wordAt(tokens, 9) === "from" &&
-  isIdentifier(tokens[10]) &&
-  (tokens.length === 11 ||
-    (tokens.length === 13 && isSymbol(tokens[11], ".") && isIdentifier(tokens[12])));
+const readOnlyQuery = (tokens: readonly Token[]): boolean => {
+  let depth = 0;
+  return tokens.every((token, index) => {
+    depth += isSymbol(token, "(") ? 1 : isSymbol(token, ")") ? -1 : 0;
+    const word = wordAt(tokens, index);
+    if (word === "into") {
+      return false;
+    }
+    // At the start of a parenthesis or of the main statement after the `WITH` list.
+    const starts =
+      isSymbol(tokens[index - 1], "(") || (depth === 0 && isSymbol(tokens[index - 1], ")"));
+    return !(starts && ["delete", "insert", "merge", "update"].includes(word ?? ""));
+  });
+};
 
 /** Whether the leading key words are allowed (Decision 3, step 3). */
 const allowed = (tokens: readonly Token[]): boolean => {
+  if (isSymbol(tokens[0], "(")) {
+    return readOnlyQuery(tokens);
+  }
   const [first, second, third, fourth] = [0, 1, 2, 3].map((index) => wordAt(tokens, index));
   switch (first) {
     case "create":
@@ -314,7 +318,10 @@ const allowed = (tokens: readonly Token[]): boolean => {
     case "truncate":
       return plainTruncate(tokens);
     case "select":
-      return positionCopy(tokens);
+    case "table":
+    case "values":
+    case "with":
+      return readOnlyQuery(tokens);
     case "comment":
       // ADR 0029 Decision 3: the target kinds of its Decision 1, never a shared object.
       return (

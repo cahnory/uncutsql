@@ -7,6 +7,7 @@ import type { PostgresLexicon } from "../../lexer/lexicon.ts";
 import { finish, reader } from "../create-table/clauses.ts";
 import type { Expression } from "../expression/types.ts";
 import type { PostgresNames } from "../lexical.ts";
+import { tableBodyRule, valuesBodyRule } from "./bodies.ts";
 import { querySyntax } from "./compound.ts";
 import { fromItemRule, tableReferenceRule } from "./from.ts";
 import { orderTermRule } from "./order-limit.ts";
@@ -24,7 +25,8 @@ export interface QueryRules {
 }
 
 /**
- * Builds the query of ADR 0003 Decision 4: a body of SELECT cores and set operators, then
+ * Builds the query of ADR 0003 Decision 4: a body of SELECT cores, `VALUES`, `TABLE`
+ * and set operators, then
  * `[ORDER BY term [, …]]` and `LIMIT n` / `OFFSET n` in either order, each at most once (see
  * `querySyntax`). Every sub-rule is built once here, over the expression passed in; reading and
  * writing build nothing.
@@ -37,7 +39,11 @@ export const queryRule = ({ expression, lexicon, names }: QueryRules): Codec<Que
   });
   const from = fromItemRule({ expression, names }, tableReferenceRule(names));
   const syntax = querySyntax(
-    selectCoreRule({ expression, from, resultColumn }),
+    {
+      SelectCore: selectCoreRule({ expression, from, resultColumn }),
+      TableBody: tableBodyRule(names),
+      ValuesBody: valuesBodyRule(expression),
+    },
     orderTermRule(expression),
     names,
   );

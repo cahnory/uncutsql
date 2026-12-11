@@ -10,7 +10,8 @@ import type {
 } from "@uncutsql/core";
 
 import type { Delete, Truncate, Update } from "../codecs/data-statements.ts";
-import type { Insert, LockTable } from "../codecs/session-data.ts";
+import type { Insert, LockTable, QueryStatement } from "../codecs/session-data.ts";
+import { identitySequenceOf } from "../migration/names.ts";
 import { columnsOf, missingColumn, tableEntry, truncatedTables } from "./alterations.ts";
 import type { Refusal, Structure } from "./alterations.ts";
 import { fromItemEntries, relationOfKey, unresolvedNames } from "./column-uses.ts";
@@ -26,7 +27,7 @@ import {
 import type { Temporaries } from "./temporary-tables.ts";
 import { isMaterialized, resolveQuery, rewriteReferences } from "./views.ts";
 
-export type DataStatement = Delete | Insert | LockTable | Truncate | Update;
+export type DataStatement = Delete | Insert | LockTable | QueryStatement | Truncate | Update;
 
 /** A name of a data statement that does not resolve, with the object it is reported on. */
 export interface DataRefusal {
@@ -66,9 +67,18 @@ const kinds = {
   Delete: "delete",
   Insert: "insert",
   LockTable: "lock",
+  QueryStatement: "query",
   Truncate: "truncate",
   Update: "update",
 } as const;
+
+/** The leading word of a query, as messages write it. */
+export const queryVerb = ({ query }: QueryStatement): string =>
+  query.body._tag === "ValuesBody"
+    ? "VALUES"
+    : query.body._tag === "TableBody"
+      ? "TABLE"
+      : "SELECT";
 
 const labelOf = ({ name, schema }: TableIdentity): string => `${schema}.${name}`;
 
@@ -124,6 +134,7 @@ export const resolveDataStatement = (
       state.relations.has(relation) ||
       state.views.has(relation) ||
       state.sequences.has(relation) ||
+      identitySequenceOf(state.relations.values(), relation) !== undefined ||
       externalTable(state, relation) !== undefined
     );
   };
@@ -223,16 +234,19 @@ export const resolveDataStatement = (
       }
     }
   };
-  /** The names of `nodes` that do not resolve, reported on the written table. */
+  /**
+   * The names of `nodes` that do not resolve, reported on the written table; a query, which has
+   * none, reports on the missing relation.
+   */
   const resolveNodes = (
-    { identity }: Target,
+    place: Pick<Target, "identity"> | undefined,
     verb: string,
     nodes: readonly unknown[],
     entries: readonly Entry[],
   ) => {
     for (const item of reads(qualified(nodes, temporaries), entries, true)) {
       refusals.push({
-        identity,
+        identity: place?.identity ?? item.relation ?? { name: "" },
         refusal: {
           code: item.code,
           ...(item.column === undefined ? {} : { column: item.column }),
@@ -354,6 +368,10 @@ export const resolveDataStatement = (
       written = assigned.map((column) => ({ column, table: place.identity }));
       break;
     }
+    case "QueryStatement": {
+      resolveNodes(undefined, queryVerb(statement), [statement.query], []);
+      break;
+    }
     case "Truncate": {
       const verb = (identity: TableIdentity) => `TRUNCATE ${labelOf(identity)}`;
       const places = statement.tables.map((named) => targetOf(named, verb));
@@ -391,12 +409,18 @@ export const resolveDataStatement = (
     entriesOf: (item) => fromItemEntries(qualified(item, temporaries), columns),
     facts: {
       kind,
-      overwrites: unknown && statement._tag !== "LockTable" ? "every column" : overwrites,
+      overwrites:
+        unknown && statement._tag !== "LockTable" && statement._tag !== "QueryStatement"
+          ? "every column"
+          : overwrites,
       reads: unknown
         ? "every table"
         : { columns: [...readColumns.values()], tables: [...readTables.values()] },
       ...(target === undefined ? {} : { target }),
-      writes: unknown ? "every table" : { columns: written, tables: writes },
+      writes:
+        unknown && statement._tag !== "QueryStatement"
+          ? "every table"
+          : { columns: written, tables: writes },
     },
     // The statement's own walk above has met every read `readsOf` can.
     opaque,

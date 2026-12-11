@@ -77,7 +77,6 @@ test("the written variants stay not supported yet", () => {
     ["DELETE FROM t RETURNING a", "RETURNING"],
     ["INSERT INTO t VALUES (1) RETURNING a", "RETURNING"],
     ["INSERT INTO t VALUES (1) ON CONFLICT ON CONSTRAINT c DO NOTHING", "ON CONFLICT ON"],
-    ["WITH x AS (SELECT 1) DELETE FROM t", "WITH"],
     ["MERGE INTO t USING u ON t.a = u.a WHEN MATCHED THEN DELETE", "MERGE"],
   ];
   for (const [source, form] of variants) {

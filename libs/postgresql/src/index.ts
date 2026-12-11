@@ -52,7 +52,9 @@ export type {
   ResultColumn,
   SelectCore,
   SetOperator,
+  TableBody,
   TableReference,
+  ValuesBody,
 } from "./codecs/query/types.ts";
 export type { PostgresqlGrammar } from "./grammar.ts";
 export { fromDatabaseSchema, toDatabaseSchema } from "./database.ts";
@@ -168,6 +170,7 @@ export type {
   Commit,
   Insert,
   LockTable,
+  QueryStatement,
   SequencePositionCopy,
 } from "./codecs/session-data.ts";
 export type {

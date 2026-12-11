@@ -56,7 +56,7 @@ const rejectedClauses: readonly (readonly [Codec<void>, string])[] = [
 ];
 
 /**
- * Builds `SELECT [ALL | DISTINCT] column [, …] [FROM item] [WHERE expr] [GROUP BY expr [, …]]
+ * Builds `SELECT [ALL | DISTINCT] [column [, …]] [FROM item] [WHERE expr] [GROUP BY expr [, …]]
  * [HAVING expr]`. A text that does not start with SELECT fails uncommitted; `DISTINCT ON`,
  * grouping sets, `INTO` and `WINDOW` are committed errors.
  */
@@ -82,9 +82,16 @@ export const selectCoreRule = ({
             yield* take(state, words.all);
           }
           const columns: ResultColumn[] = [];
-          do {
-            columns.push(yield* need(state, resultColumn));
-          } while ((yield* take(state, comma)) !== undefined);
+          // The list may be empty, except after DISTINCT.
+          const first = distinct
+            ? yield* need(state, resultColumn)
+            : (yield* take(state, resultColumn))?.value;
+          if (first !== undefined) {
+            columns.push(first);
+            while ((yield* take(state, comma)) !== undefined) {
+              columns.push(yield* need(state, resultColumn));
+            }
+          }
           yield* rejectForms(state, rejectedClauses);
           const source =
             (yield* take(state, words.from)) === undefined ? undefined : yield* need(state, from);
@@ -121,12 +128,14 @@ export const selectCoreRule = ({
             return yield* encodeError("Expected a SELECT core");
           }
           const columns: string[] = [];
-          for (const column of yield* nonEmpty(core.columns, "result column")) {
+          if (core.distinct === true) {
+            yield* nonEmpty(core.columns, "result column");
+          }
+          for (const column of core.columns) {
             columns.push(yield* resultColumn.encode(column));
           }
-          const parts = [
-            `SELECT${core.distinct === true ? " DISTINCT" : ""} ${columns.join(", ")}`,
-          ];
+          const list = columns.length === 0 ? "" : ` ${columns.join(", ")}`;
+          const parts = [`SELECT${core.distinct === true ? " DISTINCT" : ""}${list}`];
           if (core.from !== undefined) {
             parts.push(`FROM ${yield* from.encode(core.from)}`);
           }

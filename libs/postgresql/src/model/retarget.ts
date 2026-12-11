@@ -99,10 +99,16 @@ const walk = (rename: Rename, value: unknown, scope: Scope): unknown => {
       ]);
       inner = { ctes, levels: scope.levels };
       const body = value["body"] as Record_;
-      const core =
+      const from =
         body["_tag"] === "SelectCore"
-          ? { ctes, levels: [sources(rename, body["from"], ctes), ...scope.levels] }
-          : inner;
+          ? body["from"]
+          : body["_tag"] === "TableBody"
+            ? body["relation"]
+            : undefined;
+      const core =
+        from === undefined
+          ? inner
+          : { ctes, levels: [sources(rename, from, ctes), ...scope.levels] };
       return Object.fromEntries(
         Object.entries(value).map(([key, item]) => [
           key,
@@ -262,6 +268,7 @@ const retargetRelation = (statement: Statement, rename: Rename): Statement => {
       });
     }
     case "CreateView":
+    case "QueryStatement":
       return result({ query: rewrite(statement.query) });
     case "DropTable":
       return result({

@@ -14,7 +14,7 @@ import { isRecord } from "@uncutsql/core/utils";
 
 import { isEnumDataType } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
-import { hasUsing, mapChildren } from "./query-nodes.ts";
+import { hasUsing, mapChildren, tableBodyCore } from "./query-nodes.ts";
 
 /** The enum a literal resolves to. */
 interface EnumName {
@@ -268,7 +268,8 @@ const coreEnvironment = (core: Record_, environment: Environment): Environment =
  * `*` over an unknown relation or a `USING` join, or an unlabelled expression other than a column.
  */
 const outputColumns = (query: Record_, environment: Environment): Columns | undefined => {
-  const core = query["body"] as Record_;
+  const body = query["body"] as Record_;
+  const core: Record_ = body["_tag"] === "TableBody" ? tableBodyCore(body) : body;
   if (core["_tag"] !== "SelectCore") {
     return undefined;
   }
@@ -398,8 +399,8 @@ const walker = (visit: VisitEnumLiteral, owner: EnumLiteralOwner) => {
         const body = node["body"] as Record_;
         // `ORDER BY` of a SELECT reads its FROM; that of a compound reads only output names.
         const order =
-          body["_tag"] === "SelectCore"
-            ? coreEnvironment(body, inner)
+          body["_tag"] === "SelectCore" || body["_tag"] === "TableBody"
+            ? coreEnvironment(body["_tag"] === "TableBody" ? tableBodyCore(body) : body, inner)
             : { ctes: inner.ctes, relation: inner.relation };
         return mapChildren(node, (item, key) => {
           if (key === "with") {
