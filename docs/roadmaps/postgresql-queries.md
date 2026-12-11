@@ -90,9 +90,10 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [ ] Locking clause: `FOR UPDATE | NO KEY UPDATE | SHARE | KEY SHARE`, `OF`, `NOWAIT`, `SKIP LOCKED`, several clauses, after `LIMIT` / `OFFSET`.
 - [ ] Data flow: the row rules of ADR 0054 Decision 3.3 for these clauses.
 
-**Acceptance:** the coverage report shows `Query statements`, `Query: select list and DISTINCT`, `Query: WHERE, GROUP BY, HAVING, WINDOW`, `Query: set operations`, `Query: ORDER BY, LIMIT, OFFSET, FETCH`, `Query: locking clause` and the `VALUES` and `TABLE` forms of `Query: VALUES, TABLE and SELECT INTO` covered. The language service highlights, outlines and completes inside a top-level query.
+**Acceptance:** the coverage report shows `Query statements`, `Query: select list and DISTINCT`, `Query: WHERE, GROUP BY, HAVING, WINDOW`, `Query: set operations`, `Query: ORDER BY, LIMIT, OFFSET, FETCH`, `Query: locking clause` (except the three forms whose probes use a comma-separated FROM list, accepted at PGQ-04) and the `VALUES` and `TABLE` forms of `Query: VALUES, TABLE and SELECT INTO` covered. The language service highlights, outlines and completes inside a top-level query.
 **Depends on:** PGQ-01
 **Design:** ADR 0054 Decision 3.
+**Status:** Decision 2026-12-11: the locking-clause forms whose probes need a comma `FROM` list are accepted at PGQ-04 (comma lists are PGQ-04 scope); PGQ-03 implements `OF`, `NOWAIT` and several clauses and tests them with joins.
 
 ### PGQ-04 — `FROM` items and joins
 
@@ -102,7 +103,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [ ] Comma-separated `FROM` lists; `NATURAL` joins; `USING (…) AS alias`; parenthesized joined tables with alias.
 - [ ] Name resolution and scopes as ADR 0054 Decision 3.2 states, in queries, views and data statements alike; data-flow rows as Decision 3.3.
 
-**Acceptance:** the coverage report shows `Query: FROM items` and `Query: joins` covered. The corpus report's `derived table`, `LATERAL`, `comma-separated FROM list` and `table function` blockers are gone.
+**Acceptance:** the coverage report shows `Query: FROM items` and `Query: joins` covered. The corpus report's `derived table`, `LATERAL`, `comma-separated FROM list` and `table function` blockers are gone. The three `Query: locking clause` forms whose probes use a comma-separated `FROM` list (`FOR lock_strength OF from_reference [, ...]`, `FOR lock_strength … NOWAIT`, `Several locking clauses`) are covered too; `OF` resolves against comma-list items.
 **Depends on:** PGQ-03
 **Design:** ADR 0054 Decision 3.
 
