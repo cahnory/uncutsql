@@ -283,7 +283,7 @@ const fromEntries = (item: unknown, environment: Environment): readonly Entry[] 
       : [
           {
             columns: renamed(
-              entries.some((entry) => entry.columns === undefined)
+              hasUsing(item) || entries.some((entry) => entry.columns === undefined)
                 ? undefined
                 : entries.flatMap((entry) => entry.columns!),
               columnAliases,
