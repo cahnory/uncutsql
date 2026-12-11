@@ -155,12 +155,21 @@ export const statementSections: Section[] = [
         form: "FROM table_name",
         probes: [view("SELECT b FROM st_t"), view("SELECT a FROM public.st_t")],
         reference: `${select}#SQL-FROM`,
+        rejects: [
+          view("SELECT a WHERE a > 1 FROM st_t"),
+          view("SELECT a FROM st_t GROUP BY a WHERE a > 1"),
+          view("SELECT a FROM st_t ORDER BY a GROUP BY a"),
+          view("SELECT a FROM st_t user"),
+          view("SELECT a order FROM st_t"),
+          view("SELECT a limit FROM st_t"),
+        ],
         setup: tables,
       },
       {
         form: "FROM ONLY table_name",
         probes: [view("SELECT a FROM ONLY st_t")],
         reference: `${select}#SQL-FROM`,
+        rejects: [view("SELECT a FROM ONLY st_t *"), view("SELECT a FROM ONLY (st_t) *")],
         setup: inherited,
       },
       {
@@ -685,6 +694,12 @@ export const statementSections: Section[] = [
         form: "LIMIT count",
         probes: [view("SELECT a FROM st_t LIMIT 2"), view("SELECT a FROM st_t LIMIT (1 + 1)")],
         reference: `${select}#SQL-LIMIT`,
+        rejects: [
+          view("SELECT a FROM st_t LIMIT 1 ORDER BY a"),
+          view("SELECT a FROM st_t LIMIT 1 LIMIT 2"),
+          view("SELECT a FROM st_t LIMIT 1 FETCH FIRST 1 ROW ONLY"),
+          view("SELECT a FROM st_t OFFSET 1 OFFSET 2"),
+        ],
         setup: tables,
       },
       {
@@ -724,6 +739,10 @@ export const statementSections: Section[] = [
           view("SELECT a FROM st_t FETCH FIRST (1 + 1) ROWS ONLY"),
         ],
         reference: `${select}#SQL-LIMIT`,
+        rejects: [
+          view("SELECT a FROM st_t FETCH FIRST 1 ROW ONLY FETCH FIRST 1 ROW ONLY"),
+          view("SELECT a FROM st_t FETCH FIRST 1 ROW ONLY ORDER BY a"),
+        ],
         setup: tables,
       },
       {
@@ -733,6 +752,10 @@ export const statementSections: Section[] = [
           view("SELECT a FROM st_t ORDER BY a FETCH NEXT ROW WITH TIES"),
         ],
         reference: `${select}#SQL-LIMIT`,
+        rejects: [
+          view("SELECT a FROM st_t FETCH FIRST 1 ROWS WITH TIES"),
+          view("SELECT a FROM st_t ORDER BY a FETCH FIRST 1 ROWS ONLY WITH TIES"),
+        ],
         setup: tables,
       },
     ],
@@ -789,6 +812,10 @@ export const statementSections: Section[] = [
           "SELECT a FROM st_t FOR KEY SHARE SKIP LOCKED;",
         ],
         reference: `${select}#SQL-FOR-UPDATE-SHARE`,
+        rejects: [
+          "SELECT a FROM st_t FOR UPDATE NOWAIT SKIP LOCKED;",
+          "SELECT a FROM st_t FOR UPDATE SKIP LOCKED NOWAIT;",
+        ],
         setup: tables,
       },
       {
@@ -967,6 +994,7 @@ export const statementSections: Section[] = [
         form: "VALUES ( expression [, ...] ) [, ...] as a query",
         probes: [view("VALUES (1, 'x')"), view("VALUES (1, 'x'), (2, 'y')")],
         reference: `${docs}sql-values.html`,
+        rejects: [view("VALUES ()"), view("VALUES (1), ()")],
       },
       {
         form: "VALUES … ORDER BY",
@@ -999,6 +1027,7 @@ export const statementSections: Section[] = [
         form: "TABLE [ ONLY ] table_name [ * ] as a query",
         probes: [view("TABLE st_t"), view("TABLE ONLY st_t"), view("TABLE st_t *")],
         reference: `${select}#SQL-TABLE`,
+        rejects: [view("TABLE st_t WHERE a > 1")],
         setup: tables,
       },
       {
@@ -1034,6 +1063,10 @@ export const statementSections: Section[] = [
           "SELECT * INTO st_new FROM st_t;",
         ],
         reference: `${docs}sql-selectinto.html`,
+        rejects: [
+          "SELECT * FROM (SELECT a INTO st_new FROM st_t) s;",
+          "WITH w AS (SELECT a INTO st_new FROM st_t) SELECT a FROM w;",
+        ],
         setup: tables,
       },
     ],
@@ -1087,6 +1120,10 @@ export const statementSections: Section[] = [
         form: "INSERT … DEFAULT VALUES",
         probes: ["INSERT INTO st_i DEFAULT VALUES;"],
         reference: insert,
+        rejects: [
+          "INSERT INTO st_i OVERRIDING SYSTEM VALUE DEFAULT VALUES;",
+          "INSERT INTO st_i DEFAULT VALUES OVERRIDING USER VALUE;",
+        ],
         setup: insertSetup,
       },
       {
@@ -1517,6 +1554,9 @@ export const statementSections: Section[] = [
           "MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN MATCHED AND st_u.c = 'z' THEN DELETE;",
         ],
         reference: merge,
+        rejects: [
+          "MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN MATCHED THEN INSERT VALUES (st_u.a, st_u.c);",
+        ],
         setup: rows,
       },
       {
@@ -1570,6 +1610,11 @@ export const statementSections: Section[] = [
           "MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN NOT MATCHED BY TARGET AND st_u.a > 0 THEN INSERT VALUES (st_u.a, st_u.c);",
         ],
         reference: merge,
+        rejects: [
+          "MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN NOT MATCHED THEN UPDATE SET b = 'x';",
+          "MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN NOT MATCHED THEN DELETE;",
+          "MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN NOT MATCHED BY SOURCE THEN INSERT VALUES (1, 'x');",
+        ],
         setup: rows,
       },
       {
@@ -1587,6 +1632,10 @@ export const statementSections: Section[] = [
           "MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN NOT MATCHED THEN INSERT DEFAULT VALUES;",
         ],
         reference: merge,
+        rejects: [
+          "MERGE INTO st_m USING st_u ON st_m.a = st_u.a WHEN NOT MATCHED THEN INSERT OVERRIDING SYSTEM VALUE DEFAULT VALUES;",
+          "MERGE INTO st_m USING st_u ON st_m.a = st_u.a WHEN NOT MATCHED THEN INSERT DEFAULT VALUES OVERRIDING USER VALUE;",
+        ],
         setup: rows,
       },
       {
@@ -1698,6 +1747,7 @@ WHEN NOT MATCHED THEN INSERT VALUES (st_u.a, st_u.c);`,
           "TRUNCATE st_t RESTART IDENTITY CASCADE;",
         ],
         reference: `${docs}sql-truncate.html`,
+        rejects: ["TRUNCATE st_t CASCADE RESTRICT;"],
         setup: tables,
       },
     ],
