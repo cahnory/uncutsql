@@ -59,9 +59,16 @@ const plain = (type: Typed, names: readonly string[]): boolean =>
 const numerics = ["smallint", "integer", "bigint", "numeric", "real", "double precision"];
 const strings = ["text", "character varying", "character"];
 const integers = numerics.slice(0, 3);
+const dateTimes = ["date", "timestamp without time zone", "timestamp with time zone"];
 const families: readonly (readonly string[])[] = [
-  ["date", "timestamp without time zone", "timestamp with time zone"],
+  dateTimes,
   ["time without time zone", "time with time zone"],
+];
+/** Groups whose members have a cross-type `=` operator, so `NULLIF` keeps its left type. */
+const crossEqual: readonly (readonly string[])[] = [
+  integers,
+  ["real", "double precision"],
+  dateTimes,
 ];
 
 const same = (left: DataType, right: DataType): boolean =>
@@ -414,6 +421,13 @@ const resultRules = (structure: DatabaseSchema): OutputRules => {
         const left = typeOf(expression.left, env);
         const right = typeOf(expression.right, env);
         if (operator === "||") {
+          // An unknown literal takes the type of a bytea or jsonb operand: the exact operator.
+          if (left === literal && plain(right, ["bytea", "jsonb"])) {
+            return right;
+          }
+          if (right === literal && plain(left, ["bytea", "jsonb"])) {
+            return left;
+          }
           const both = [left, right];
           if (
             both.every(
@@ -422,16 +436,18 @@ const resultRules = (structure: DatabaseSchema): OutputRules => {
           ) {
             return text;
           }
+          if (
+            both.every((type) => plain(type, ["bytea"])) ||
+            both.every((type) => plain(type, ["jsonb"]))
+          ) {
+            return left;
+          }
           // `text || anynonarray` and `anynonarray || text` are text too.
           const scalar = (type: Typed) =>
             type !== undefined && type !== literal && type.dimensions === undefined;
-          if ((plain(left, strings) && scalar(right)) || (scalar(left) && plain(right, strings))) {
-            return text;
-          }
-          if (both.every((type) => plain(type, ["bytea"]))) {
-            return left;
-          }
-          return both.every((type) => plain(type, ["jsonb"])) ? left : undefined;
+          return (plain(left, strings) && scalar(right)) || (scalar(left) && plain(right, strings))
+            ? text
+            : undefined;
         }
         if (operator === "->" || operator === "#>") {
           return plain(left, ["json", "jsonb"]) ? left : undefined;
@@ -447,6 +463,9 @@ const resultRules = (structure: DatabaseSchema): OutputRules => {
           const [left, right] = types;
           if (left === undefined || right === undefined || left === literal) {
             return left === literal && right === literal ? literal : undefined;
+          }
+          if (crossEqual.some((names) => plain(left, names) && plain(right, names))) {
+            return left;
           }
           const common = right === literal ? left : pairType(left, right);
           if (common === undefined) {

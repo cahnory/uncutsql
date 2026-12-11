@@ -1883,7 +1883,8 @@ literals) as a parameter; `enumRules` keep the enum walk as it was, and views go
   integer literal is `integer` within int4, `bigint` within int8, else `numeric` (a `-` before it is
   part of it), a decimal or exponent is `numeric`, a string or `NULL` is `text` once nothing else
   resolves it; comparisons, `IS`, `IN`, `LIKE`, `BETWEEN`, `EXISTS` and logical operators are
-  `boolean`; `||` is `text` (also `bytea`, `jsonb`), `->`, `#>` and `->>` follow `json` and `jsonb`;
+  `boolean`; `||` is `text`, or the `bytea` or `jsonb` type when both operands are that type or one is
+  an unknown literal (PostgreSQL resolves the literal to the other side's exact operator), `->`, `#>` and `->>` follow `json` and `jsonb`;
   arithmetic is the wider integer, `numeric`, `real` or `double precision` without modifiers.
   Date and time arithmetic, other operators and unknown functions are untyped.
 - Functions: the function table of [Data flow lowering](#data-flow-lowering-adr-0048)
@@ -1903,7 +1904,9 @@ literals) as a parameter; `enumRules` keep the enum walk as it was, and views go
   PostgreSQL fails or the dialect does not model the cast. Modifiers stay only when every input has
   the same type and modifiers, a `NULL` argument of `COALESCE` being dropped first; a bare
   `character` (PostgreSQL's `bpchar`) is untyped. `NULLIF` has the type of its first argument after
-  the operator's conversion (`text` for strings).
+  the operator's conversion (`text` for strings); when both are integers, both `real`/`double
+  precision`, or both `date`, `timestamp` or `timestamptz`, PostgreSQL's cross-type
+  `=` keeps the left type with its modifiers.
 - Known limits: the `SEARCH` and `CYCLE` columns of a recursive CTE, and columns of table functions
   and `USING` joins of different types, are untyped; a lateral item does not see the items before it.
 

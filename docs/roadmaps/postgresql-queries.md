@@ -148,6 +148,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 - [x] One query result typing helper in the dialect, typing result columns as [ADR 0054 Decision 6.3](../adr/0054-postgresql-queries-and-data-statements.md#decision-6--create-table--as-and-select--into) states; an untyped column makes the statement `NotModelledYet` with the cast hint.
       Done (PGQ-08-1): `queryResultTypes` (`model/query-result-types.ts`), checked against `pg_attribute`; see [`libs/postgresql/DEVELOPMENT.md`](../../libs/postgresql/DEVELOPMENT.md).
+      Done (PGQ-08-4): `||` with an unknown literal types as the bytea or jsonb operand; `NULLIF` of integer, real/double or date/timestamp pairs keeps the left type. Cases in `tests/fixtures/query-result-cases.ts`, native suite green.
 - [x] Parse every `CREATE TABLE AS` form (temporary, unlogged, `IF NOT EXISTS`, column list, `USING`, `WITH (…)`, `WITHOUT OIDS`, `ON COMMIT`, `TABLESPACE`, `WITH [NO] DATA`) and `SELECT … INTO [TEMPORARY | TEMP | UNLOGGED] [TABLE]` with other clauses. `CREATE TABLE … AS EXECUTE` parses and is `NotModelledYet`.
       Done (PGQ-08-2): `CreateTableAs` and the select core `into` parse and print; misplaced `INTO` is refused with PostgreSQL's messages.
 - [x] Replay creates the table (Decision 6.1–6.2, temporary tables as today); flows as Decision 6.4. Codegen sees the columns.

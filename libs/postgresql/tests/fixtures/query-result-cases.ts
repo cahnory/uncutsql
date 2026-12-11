@@ -185,6 +185,12 @@ export const queryResultCases: readonly QueryResultCase[] = [
       "x7:jsonb",
     ],
     [
+      "SELECT j || '{\"b\":1}' AS x8, '{\"b\":1}' || j AS x9, 'x'::bytea || 'y' AS x10 FROM s",
+      "x8:jsonb",
+      "x9:jsonb",
+      "x10:bytea",
+    ],
+    [
       "SELECT i + si AS x1, si + si AS x2, i + bi AS x3, i + a AS x4, r + r AS x5, r + i AS x6, dp + i AS x7, i / 2 AS x8, i % 2 AS x9, i ^ 2 AS x10, a ^ 2 AS x11, -a AS x12, -i AS x13, NULL + 1 AS x14, '1' + 1 AS x15 FROM s",
       "x1:integer",
       "x2:smallint",
@@ -259,6 +265,13 @@ export const queryResultCases: readonly QueryResultCase[] = [
       "x3:text",
       "x4:numeric",
       "x5:numeric(10,2)",
+    ],
+    [
+      "SELECT nullif(i, bi) AS n1, nullif(si, i) AS n2, nullif(r, dp) AS n3, nullif(d, ts) AS n4 FROM s",
+      "n1:integer",
+      "n2:smallint",
+      "n3:real",
+      "n4:date",
     ],
     [
       "SELECT greatest(a, b) AS x1, least(v, w) AS x2, greatest(a, 1) AS x3, greatest(i, bi, si) AS x4 FROM s",
