@@ -254,6 +254,9 @@ Data statements ([ADR 0046](../../docs/adr/0046-data-statements-in-migrations.md
 - `reads` and `writes` are a `DataStatementSet`: `"every table"` when a name does not resolve,
   else `{ tables, columns }`. `writes.tables` includes deleted and truncated tables; a view read
   is listed with the tables its query reads, recursively.
+- `parts` (`DataStatementPart`): the writes of a data-modifying `WITH`, one per CTE, each with its
+  `kind`, `target` and `overwrites` (ADR 0054 Decision 4.2). The statement's own `kind` and `target`
+  stay the top-level ones; `reads` and `writes` include the parts. Absent without such a part.
 - `print` is the dialect codec's encoding of the parsed statement; core hashes it and never parses
   it. `condition` is the encoding of its `WHERE`, absent without one, for question wording only.
 

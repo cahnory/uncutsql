@@ -141,7 +141,10 @@ To apply those migrations, also install
   Data statements must sit between `BEGIN` and `COMMIT`. The tables and columns they name must
   resolve in the schema at that statement. A view is written as in PostgreSQL: by its
   `INSTEAD OF` trigger, or into its base table when it is automatically updatable; any other write
-  to it is refused. `finalize`,
+  to it is refused. A `TRUNCATE` of several tables writes each one, a `MERGE` writes by action kind,
+  and every flow of a statement, including those of its `WITH` parts, reads the state before the
+  statement. Where two flows of one statement can write the same row, the rows and values they
+  write are unknown, and fit checks do not pass them. `finalize`,
   `generate` and `rebase` refuse an authored write whose value can never fit its column, such as a
   string longer than its `varchar(n)`, or may be altered without an error, such as a `varchar(255)`
   written into a `varchar(50)`; write the conversion with `CAST` to accept it.
@@ -157,8 +160,7 @@ To apply those migrations, also install
 
 - **Not supported yet**: other statements on a temporary table, its foreign keys, other lock modes,
   other session statements (`SAVEPOINT`, `ROLLBACK`, `SET`, `BEGIN` or `COMMIT` with options),
-  data-modifying `WITH` queries, and
-  `DO` blocks, refused with "DO blocks are not supported yet: their body is PL/pgSQL, so write the
+  and `DO` blocks, refused with "DO blocks are not supported yet: their body is PL/pgSQL, so write the
   statements directly".
 - **`CREATE [UNIQUE] INDEX name ON table [USING method] (…) [INCLUDE (…)] [WHERE …]`** on columns or
   expressions, with `COLLATE`, `ASC | DESC` and `NULLS FIRST | LAST`. The index name is required.
@@ -232,9 +234,13 @@ To apply those migrations, also install
   `FROM` reference to a CTE name reads the CTE, never a table of that name, and adds no dependency;
   the tables read in the CTE bodies do. A CTE sees the ones before it, and all of them with
   `RECURSIVE`. In data migrations, a CTE that is not recursive is read as a derived table of its
-  query; the rows and values of a recursive one are unknown. `INSERT` / `UPDATE` / `DELETE` /
-  `MERGE` bodies are not supported yet; duplicate CTE names, a column list longer than the query's
-  columns and the recursion PostgreSQL refuses are refused with its words.
+  query; the rows and values of a recursive one are unknown. An `INSERT`, `UPDATE`, `DELETE` or
+  `MERGE` in a `WITH` writes on the statement's snapshot: the main statement and the later CTEs read
+  the state before it. Each such write that deletes, truncates or overwrites is asked about by
+  `finalize`, naming its table. A reference to a data-modifying CTE reads the values it writes, as
+  its `RETURNING` columns. Duplicate CTE names, a column list longer than the query's columns, a
+  data-modifying `WITH` in a view or materialized view, a nested one, a CTE read without
+  `RETURNING`, and the recursion PostgreSQL refuses are refused with its words.
 - **`CREATE MATERIALIZED VIEW [IF NOT EXISTS] name [(…)] AS query [WITH [NO] DATA]`**, with the
   queries of `CREATE VIEW`. Schema files, formatting and code generation accept it (generated code
   reads it as a view). `WITH [NO] DATA` is kept as written but means nothing to UncutSQL:

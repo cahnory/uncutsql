@@ -25,17 +25,17 @@ Decided with the user (2026-12-11):
 
 ## Milestones
 
-| ID     | Owner             | Depends on     | Deliverable                                               | Relative effort | Status         |
-| ------ | ----------------- | -------------- | --------------------------------------------------------- | --------------- | -------------- |
-| PGQ-01 | Docs              | —              | ADR 0054 accepted, speed budget                           | Low             | ✅ Done        |
-| PGQ-02 | Core / PostgreSQL | PGQ-01         | Several flows per statement, `TRUNCATE`                   | Medium          | ✅ Done        |
-| PGQ-03 | PostgreSQL        | PGQ-01         | Query statements and clauses                              | Medium          | ✅ Done        |
-| PGQ-04 | PostgreSQL        | PGQ-03         | `FROM` items and joins                                    | Medium–high     | ✅ Done        |
-| PGQ-05 | PostgreSQL        | PGQ-02, PGQ-04 | `INSERT`, `UPDATE`, `DELETE`, writes to views             | Medium–high     | ✅ Done        |
-| PGQ-06 | PostgreSQL        | PGQ-05         | `MERGE`                                                   | Medium–high     | ✅ Done        |
-| PGQ-07 | PostgreSQL        | PGQ-06         | `WITH`, read-only and data-modifying                      | High            | ✅ Done        |
-| PGQ-08 | PostgreSQL        | PGQ-02, PGQ-07 | Query result typing, `CREATE TABLE … AS`, `SELECT … INTO` | High            | ✅ Done        |
-| PGQ-09 | Harness / all     | PGQ-02..08     | Rejection probes, 100%, documentation, release            | Medium          | 🚧 In progress |
+| ID     | Owner             | Depends on     | Deliverable                                               | Relative effort | Status  |
+| ------ | ----------------- | -------------- | --------------------------------------------------------- | --------------- | ------- |
+| PGQ-01 | Docs              | —              | ADR 0054 accepted, speed budget                           | Low             | ✅ Done |
+| PGQ-02 | Core / PostgreSQL | PGQ-01         | Several flows per statement, `TRUNCATE`                   | Medium          | ✅ Done |
+| PGQ-03 | PostgreSQL        | PGQ-01         | Query statements and clauses                              | Medium          | ✅ Done |
+| PGQ-04 | PostgreSQL        | PGQ-03         | `FROM` items and joins                                    | Medium–high     | ✅ Done |
+| PGQ-05 | PostgreSQL        | PGQ-02, PGQ-04 | `INSERT`, `UPDATE`, `DELETE`, writes to views             | Medium–high     | ✅ Done |
+| PGQ-06 | PostgreSQL        | PGQ-05         | `MERGE`                                                   | Medium–high     | ✅ Done |
+| PGQ-07 | PostgreSQL        | PGQ-06         | `WITH`, read-only and data-modifying                      | High            | ✅ Done |
+| PGQ-08 | PostgreSQL        | PGQ-02, PGQ-07 | Query result typing, `CREATE TABLE … AS`, `SELECT … INTO` | High            | ✅ Done |
+| PGQ-09 | Harness / all     | PGQ-02..08     | Rejection probes, 100%, documentation, release            | Medium          | ✅ Done |
 
 ```mermaid
 flowchart TD
@@ -49,8 +49,7 @@ flowchart TD
     Q8 --> Q9[PGQ-09 Rejection probes, 100%, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class Q1,Q2,Q3,Q4,Q5,Q6,Q7,Q8 done
-    class Q9 active
+    class Q1,Q2,Q3,Q4,Q5,Q6,Q7,Q8,Q9 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -167,8 +166,8 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 - [x] PostgreSQL rejection probes for these sections where a rule is easy to get too loose: clause order, reserved words as bare aliases, option combinations (`FETCH … WITH TIES` without `ORDER BY`, `SKIP LOCKED` with `NOWAIT`, `DEFAULT VALUES` with `OVERRIDING`), forms the grammar diagrams suggest that PostgreSQL refuses. Checked with `--native`. About 35 probes in `statements.ts` and `relations.ts`; the parser already refused all of them.
 - [x] The sections of this roadmap read 100%, and no rejection probe is accepted. All 49 rejection probes are refused (report).
-- [ ] `pnpm bench:dialects` is within the PGQ-01 budget.
-- [ ] `libs/postgresql/README.md` covers queries, data statements, `CREATE TABLE … AS` and their effects; `libs/postgresql/DEVELOPMENT.md` and `libs/core/DEVELOPMENT.md` match; the root README is current. Changesets for each changed package.
+- [x] `pnpm bench:dialects` is within the PGQ-01 budget. Done: all three measures are within +25% of 02afb0f2 ([record](../../libs/postgresql/DEVELOPMENT.md#budget-check-at-pgq-09-2026-12-11)).
+- [x] `libs/postgresql/README.md` covers queries, data statements, `CREATE TABLE … AS` and their effects; `libs/postgresql/DEVELOPMENT.md` and `libs/core/DEVELOPMENT.md` match; the root README is current. Changesets for each changed package. Done: README and changesets updated; the root README needed no change.
 
 **Acceptance:** `pnpm verify` passes; the sections of this roadmap read 100% in the PostgreSQL report.
 **Depends on:** PGQ-02, PGQ-03, PGQ-04, PGQ-05, PGQ-06, PGQ-07, PGQ-08

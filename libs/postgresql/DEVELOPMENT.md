@@ -2583,6 +2583,22 @@ medians (the fixtures that both commits have), may each be at most 25% higher on
 Comparing both commits on one machine removes machine variance; the absolute numbers above are for
 reference only. Above budget, PGQ-09 does not close until the parser is brought back within it.
 
+### Budget check at PGQ-09 (2026-12-11)
+
+One `pnpm bench:dialects` run per commit, default parameters, in one session on one machine:
+
+- commits: 02afb0f2 (PGQ-01 baseline, from a temporary worktree, removed afterwards) and 7860a48a
+  (final; this task changes no parser code after it)
+- node: v24.22.3; os: darwin 25.6.0 arm64; cpu: Apple M1 Pro (10 logical cores)
+
+| Measure (ms, median)                                      | 02afb0f2 | 7860a48a | Ratio |
+| --------------------------------------------------------- | -------- | -------- | ----- |
+| PostgreSQL synthetic (25 tables), parse                   | 54.873   | 53.927   | 0.98  |
+| PostgreSQL synthetic (25 tables), languageService.analyze | 64.501   | 67.938   | 1.05  |
+| Sum of `parse` over the 28 fixtures                       | 39.368   | 40.778   | 1.04  |
+
+All three are within the budget (at most 1.25).
+
 ## Roadmap
 
 See [docs/roadmaps/dialects.md](../../docs/roadmaps/dialects.md), section DIA-04, for the status of the
