@@ -89,35 +89,6 @@ export const fromOperands = (item: Readonly<Record<string, unknown>>) =>
       ? (item["items"] as readonly unknown[])
       : undefined;
 
-/**
- * Whether `node` is a `FROM` form whose rows the data-flow lowering does not model yet (ADR 0054
- * Decision 3.3): `ONLY`, a column alias list, `TABLESAMPLE`, a derived table, a comma list,
- * `NATURAL`, a `USING` alias or an aliased join.
- */
-const rowsUnmodelled = (node: Readonly<Record<string, unknown>>): boolean => {
-  switch (node["_tag"]) {
-    case "DerivedTable":
-    case "FromList":
-      return true;
-    case "Join":
-      return (
-        node["natural"] === true || node["usingAlias"] !== undefined || node["alias"] !== undefined
-      );
-    case "TableReference":
-      return (
-        node["only"] === true || node["sample"] !== undefined || node["columnAliases"] !== undefined
-      );
-    default:
-      return false;
-  }
-};
-
-/** Whether `node` holds, at any depth, a `FROM` form whose rows are not modelled yet. */
-export const holdsUnmodelledRows = (node: unknown): boolean =>
-  Array.isArray(node)
-    ? node.some(holdsUnmodelledRows)
-    : isRecord(node) && (rowsUnmodelled(node) || Object.values(node).some(holdsUnmodelledRows));
-
 /** Whether a `FROM` item is or contains a `USING` or `NATURAL` join, which merges columns. */
 export const hasUsing = (item: unknown): boolean =>
   isRecord(item) &&

@@ -34,7 +34,7 @@ import { taggedNodes, uniqueSorted } from "@uncutsql/core/utils";
 import type { AlterTable, AlterTableColumnType } from "../codecs/alter-table.ts";
 import type { Update } from "../codecs/data-statements.ts";
 import type { Expression } from "../codecs/expression/types.ts";
-import type { FromItem, Query, SelectCore } from "../codecs/query/types.ts";
+import type { FromItem, Query, SelectCore, TableReference } from "../codecs/query/types.ts";
 import type { Statement } from "../codecs/schema.ts";
 import type { Insert } from "../codecs/session-data.ts";
 import { statementLocation } from "../documents.ts";
@@ -59,7 +59,6 @@ import {
   dataTypeOf,
   loweredCondition,
   matchesOnce,
-  scalarFunctions,
   typeDomain,
 } from "./data-flow-values.ts";
 import type { ScopedTable, ValueContext } from "./data-flow-values.ts";
@@ -67,8 +66,18 @@ import { resolveDataStatement } from "./data-resolution.ts";
 import type { DataStatement } from "./data-resolution.ts";
 import { dataTypeLabel } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
+import {
+  conjunction,
+  opaqueSource,
+  placedQuery,
+  placedSource,
+  plainCore,
+  reshapesRows,
+  selectBody,
+  substituted,
+} from "./derived-tables.ts";
+import type { NamesOf } from "./derived-tables.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
-import { holdsUnmodelledRows, tableBodyCore } from "./query-nodes.ts";
 import { nextvalDefault } from "./sequences.ts";
 import { externalTable, temporaryOf, temporarySchema } from "./temporary-tables.ts";
 import type { Temporaries } from "./temporary-tables.ts";
@@ -507,8 +516,23 @@ const callsDeclared = (node: unknown, { structure }: ReplayState) => {
   );
 };
 
-/** The relations of a `FROM` item; `derived` when one has rows of its own, such as a view. */
-const fromSources = (item: FromItem | undefined, { structure, temporaries }: ReplayState) => {
+/** The relation a table reference reads. */
+const identityOf = (
+  temporaries: Temporaries,
+  { schema, table }: { readonly schema?: string; readonly table: string },
+): TableIdentity =>
+  temporaryOf(temporaries, schema, table)
+    ? { name: table, schema: temporarySchema }
+    : relationIdentity(schema, table);
+
+/**
+ * The relations of a `FROM` item, those inside its derived tables included; `derived` when one has
+ * rows of its own, such as a view.
+ */
+const fromSources = (
+  item: FromItem | undefined,
+  { structure, temporaries }: Pick<ReplayState, "structure" | "temporaries">,
+) => {
   const sources: TableIdentity[] = [];
   let derived = false;
   const visit = (from: FromItem) => {
@@ -522,15 +546,28 @@ const fromSources = (item: FromItem | undefined, { structure, temporaries }: Rep
       return;
     }
     if (from._tag === "DerivedTable") {
-      derived = true;
+      const core = selectBody(from.query);
+      if (core) {
+        if (core.from) {
+          visit(core.from);
+        }
+        return;
+      }
+      for (const node of taggedNodes(from.query, "TableReference")) {
+        const reference = node as unknown as TableReference;
+        // A name that is no relation is a CTE.
+        if (scopedTable({ structure, temporaries }, identityOf(temporaries, reference))) {
+          visit(reference);
+        }
+      }
       return;
     }
-    const temporary = temporaryOf(temporaries, from.schema, from.table);
-    const identity = temporary
-      ? { name: from.table, schema: temporarySchema }
-      : relationIdentity(from.schema, from.table);
+    const identity = identityOf(temporaries, from);
     const key = tableKey(identity);
-    derived ||= !temporary && !structure.relations.has(key) && !externalTable(structure, key);
+    derived ||=
+      identity.schema !== temporarySchema &&
+      !structure.relations.has(key) &&
+      !externalTable(structure, key);
     sources.push(identity);
   };
   if (item) {
@@ -541,17 +578,25 @@ const fromSources = (item: FromItem | undefined, { structure, temporaries }: Rep
 
 /** The table at the statement as a scope; `undefined` for a view or an unknown relation. */
 const scopedTable = (
-  { structure, temporaries }: ReplayState,
+  { structure, temporaries }: Pick<ReplayState, "structure" | "temporaries">,
   identity: TableIdentity,
   alias?: string,
+  columnAliases?: readonly string[],
 ): ScopedTable | undefined => {
   const key = tableKey(identity);
   const table =
     identity.schema === temporarySchema
       ? temporaries.get(identity.name)?.table
       : (structure.relations.get(key) ?? externalTable(structure, key));
-  return table && { alias, identity, schema: enumSchema(structure), table };
+  return table && { alias, columnAliases, identity, schema: enumSchema(structure), table };
 };
+
+const namesOf =
+  (state: ReplayState): NamesOf =>
+  (reference) =>
+    scopedTable(state, identityOf(state.temporaries, reference))?.table.columns.map(
+      (column) => column.name,
+    );
 
 /** `scoped` is the table whose rows the condition reads, when it is modeled. */
 const filtered = (
@@ -577,19 +622,10 @@ const columnDefaults = (
     .filter((column) => constraintOf(column, "Default") || constraintOf(column, "Identity"))
     .map((column) => ({ column: column.name, value: defaultContent(column, schema) }));
 
-/** The select core of a body: its own, or the one `TABLE` stands for. */
-const selectBody = ({ body }: Query): SelectCore | undefined =>
-  body._tag === "SelectCore" ? body : body._tag === "TableBody" ? tableBodyCore(body) : undefined;
-
-/** The select core of a query without `WITH`, `LIMIT`, `OFFSET` or a set operator. */
-const plainCore = (query: Query) =>
-  query.with === undefined && query.limit === undefined && query.offset === undefined
-    ? selectBody(query)
-    : undefined;
-
 const queryRows = (query: Query, resolution: Resolution, state: ReplayState): DataFlow["rows"] => {
-  const core = plainCore(query);
-  if (!core) {
+  const placed = placedQuery(query, namesOf(state));
+  const core = placed && plainCore(placed);
+  if (!core || opaqueSource(core.from, namesOf(state))) {
     const read = resolution.facts.reads;
     return {
       shape: { _tag: "Opaque" },
@@ -597,26 +633,20 @@ const queryRows = (query: Query, resolution: Resolution, state: ReplayState): Da
     };
   }
   const { derived, sources } = fromSources(core.from, state);
-  const unknown =
-    derived ||
-    core.distinct ||
-    core.groupBy !== undefined ||
-    core.having !== undefined ||
-    core.windows !== undefined ||
-    query.locking?.some((clause) => clause.wait === "SKIP LOCKED") === true ||
-    taggedNodes(core.columns, "FunctionCall").some(
-      (call) => call["schema"] !== undefined || !scalarFunctions.has(call["name"] as string),
-    );
+  const { from } = core;
   return {
-    shape: unknown
-      ? { _tag: "Opaque" }
-      : core.from?._tag === "Join" || core.from?._tag === "FromList"
-        ? { _tag: "MayMultiply" }
-        : filtered(
-            core.where,
-            (node) => columnRefs(resolution.readsOf(node, resolution.scopeOf(core.from))),
-            core.from && scopedTable(state, sources[0]!, core.from.alias),
-          ),
+    shape:
+      derived || reshapesRows(placed, core)
+        ? { _tag: "Opaque" }
+        : from?._tag === "Join" || from?._tag === "FromList"
+          ? { _tag: "MayMultiply" }
+          : filtered(
+              core.where,
+              (node) => columnRefs(resolution.readsOf(node, resolution.scopeOf(from))),
+              from?._tag === "TableReference"
+                ? scopedTable(state, sources[0]!, from.alias, from.columnAliases)
+                : undefined,
+            ),
     sources: tables(sources),
   };
 };
@@ -668,12 +698,27 @@ const insertedValue = (
   const { from } = core!;
   const scoped =
     plainCore(query!) && from?._tag === "TableReference" && !grouped(core!)
-      ? scopedTable(state, fromSources(from, state).sources[0]!, from.alias)
+      ? scopedTable(state, fromSources(from, state).sources[0]!, from.alias, from.columnAliases)
       : undefined;
   const reads: Reads = (node) => columnRefs(resolution.readsOf(node, resolution.scopeOf(from)));
   return scoped || item.expression._tag === "CastExpression"
     ? assignedValue(item.expression, column, { reads, schema, scoped })
     : undefined;
+};
+
+/**
+ * `statement` with the derived table its query selects from placed in it; `SELECT *` over `VALUES`
+ * inserts those rows. A query that cannot be placed stays as written.
+ */
+const placedInsert = (statement: Insert, state: ReplayState): Insert => {
+  const { query, ...rest } = statement;
+  const placed = query && placedQuery(query, namesOf(state));
+  if (!placed || placed === query) {
+    return statement;
+  }
+  return placed.body._tag === "ValuesBody"
+    ? { ...rest, values: placed.body.rows }
+    : { ...rest, query: placed };
 };
 
 /** Whether `node` reads the row an upsert failed to insert. */
@@ -974,17 +1019,14 @@ const dataFlow = (statement: DataStatement, state: ReplayState): Flow | readonly
     const domains = own.target && !replaced ? valueDomains(state, own) : undefined;
     return domains ? { ...own, domains } : own;
   };
-  // Until PGQ-04-1-d, the rows and values of a statement over the new FROM forms are not modeled:
-  // rows `opaque`, values `Opaque` over their reads.
-  const opaqueRows = unresolved || holdsUnmodelledRows(statement);
   const shaped = (rows: DataFlow["rows"]): DataFlow["rows"] =>
-    opaqueRows ? { ...rows, shape: { _tag: "Opaque" } } : rows;
+    unresolved ? { ...rows, shape: { _tag: "Opaque" } } : rows;
   const target = facts.target;
   const own =
     target &&
     scopedTable(state, target, "alias" in statement ? (statement.alias as string) : undefined);
   // Nothing of an unresolved statement is modeled.
-  const modeled = opaqueRows ? undefined : own;
+  const modeled = unresolved ? undefined : own;
   switch (statement._tag) {
     case "LockTable": {
       return { ...base, rows: { shape: { _tag: "Total" }, sources: [] }, write: "none" };
@@ -1012,7 +1054,11 @@ const dataFlow = (statement: DataStatement, state: ReplayState): Flow | readonly
       return writing("delete", [target!], {
         assignments: [],
         rows: shaped({
-          shape: item ? { _tag: "MayMultiply" } : filtered(statement.where, reads, modeled),
+          shape: opaqueSource(item, namesOf(state))
+            ? { _tag: "Opaque" }
+            : item
+              ? { _tag: "MayMultiply" }
+              : filtered(statement.where, reads, modeled),
           sources: tables([target!, ...fromSources(item, state).sources]),
         }),
         target: target!,
@@ -1021,21 +1067,53 @@ const dataFlow = (statement: DataStatement, state: ReplayState): Flow | readonly
     case "Update": {
       const { from, where } = statement;
       const { sources } = fromSources(from, state);
-      /** Whether the `FROM` is one table that matches each updated row at most once. */
-      const keyed = () => {
-        const source =
-          from?._tag === "TableReference" ? scopedTable(state, sources[0]!, from.alias) : undefined;
-        return (
-          where !== undefined &&
-          modeled !== undefined &&
-          source !== undefined &&
+      /** The condition of an UPDATE … FROM that matches each updated row at most once. */
+      const keyed = (): RowShape | undefined => {
+        if (!modeled || !from) {
+          return undefined;
+        }
+        // A derived table that is the whole FROM matches as its query placed there does.
+        const placed =
+          from._tag === "DerivedTable" ? placedSource(from, namesOf(state)) : undefined;
+        let item: FromItem | undefined = from;
+        let condition = where;
+        let inner: readonly ColumnRef[] = [];
+        if (from._tag === "DerivedTable") {
+          if (placed?._tag !== "Select") {
+            return undefined;
+          }
+          const exposed = where && placed.columns();
+          const outer = exposed && substituted(where, exposed, from.alias, "kept");
+          if (where && !outer) {
+            return undefined;
+          }
+          item = placed.core.from;
+          condition = conjunction(placed.where, outer);
+          inner = resolution.readsOf(placed.where, resolution.scopeOf(item));
+        }
+        const matches =
+          condition !== undefined &&
+          item !== undefined &&
           matchesOnce(
-            where,
+            condition,
             modeled,
-            source,
-            state.structure.tableIndexes.get(tableKey(source.identity)) ?? [],
-          )
-        );
+            resolution.scopeOf(item).from as FromItem,
+            (reference) => {
+              const identity = identityOf(state.temporaries, reference);
+              const found = scopedTable(state, identity);
+              const indexes = state.structure.tableIndexes.get(tableKey(identity)) ?? [];
+              return found && { ...found, indexes };
+            },
+          );
+        return matches
+          ? {
+              _tag: "Filtered",
+              condition: {
+                _tag: "OpaqueCondition",
+                reads: columnRefs([...reads(where), ...inner]),
+              },
+            }
+          : undefined;
       };
       // Values of an UPDATE … FROM are not modeled, except a top-level explicit cast, which is
       // lowered with no row in scope (ADR 0048 Decision 7).
@@ -1055,30 +1133,23 @@ const dataFlow = (statement: DataStatement, state: ReplayState): Flow | readonly
         })),
         ...(own ? { defaults: columnDefaults(own.table, own.schema) } : {}),
         rows: shaped({
-          shape:
-            from === undefined
+          shape: opaqueSource(from, namesOf(state))
+            ? { _tag: "Opaque" }
+            : from === undefined
               ? filtered(where, reads, modeled)
-              : keyed()
-                ? filtered(where, reads, undefined)
-                : { _tag: "MayMultiply" },
+              : (keyed() ?? { _tag: "MayMultiply" }),
           sources: tables([target!, ...sources]),
         }),
         target: target!,
       });
     }
     case "Insert": {
-      const rows: DataFlow["rows"] = statement.query
-        ? queryRows(statement.query, resolution, state)
+      const inserted = placedInsert(statement, state);
+      const rows: DataFlow["rows"] = inserted.query
+        ? queryRows(inserted.query, resolution, state)
         : { shape: { _tag: "Total" }, sources: [] };
       return writing("insert", [target!], {
-        assignments: insertAssignments(
-          statement,
-          own?.table,
-          resolution,
-          every,
-          state,
-          !opaqueRows,
-        ),
+        assignments: insertAssignments(inserted, own?.table, resolution, every, state, !unresolved),
         // Conflicting rows are skipped or updated instead.
         rows: shaped(statement.onConflict ? { ...rows, shape: { _tag: "Opaque" } } : rows),
         target: target!,

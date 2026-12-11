@@ -195,8 +195,11 @@ To apply those migrations, also install
   with PostgreSQL's names and scopes. What PostgreSQL refuses there is refused with its message: a
   duplicate `FROM` name (`DuplicateRelation`); too many column aliases, a `LATERAL` reference across
   a `RIGHT` or `FULL` join, or an ambiguous reference (`IncompatibleChange`, ambiguity only when
-  certain); a name that part of the query cannot see (`UndeclaredTable`). Data checks treat the rows
-  and values of a statement over these forms as unknown. Table functions and `ROWS FROM` are not
+  certain); a name that part of the query cannot see (`UndeclaredTable`). Data checks read `ONLY`,
+  alias column lists and derived tables as the tables and queries they stand for; a comma list or
+  join may repeat rows unless keys show that each updated row matches once; the rows of
+  `TABLESAMPLE`, `LATERAL` and of a derived table that is grouped, limited, compound or a `VALUES`
+  list (except `INSERT … SELECT *` from it) are unknown. Table functions and `ROWS FROM` are not
   supported yet.
   A query can start with `WITH name [(column, …)] AS (query) [, …]`, also inside a parenthesized
   operand or a subquery. A `FROM` reference to a CTE name reads the CTE, never a table of that

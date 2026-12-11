@@ -1869,11 +1869,6 @@ columns stay unchecked there. A rename does not rewrite a `NATURAL` join over th
 join on the column, or a `*` over a join with merged columns, an alias column list or an unnamed
 item (`unsupported`).
 
-Until PGQ-04-1-d, a data statement that holds, at any depth, `ONLY`, a column alias list,
-`TABLESAMPLE`, a derived table, a comma list, `NATURAL`, a `USING` alias or an aliased join lowers
-with rows `opaque` and every value `Opaque` over its reads (`holdsUnmodelledRows` in
-`model/query-nodes.ts`).
-
 **Breaking changes:** `model/column-uses.ts` no longer exports `fromItemEntries`, `ColumnsOf`,
 `Entry`, `UnresolvedName`, `relationOfKey` or `systemColumns` (they are in `scopes.ts`);
 `DataResolution.entriesOf` is `scopeOf`, and `readsOf` takes a `NodeScope`.
@@ -1904,6 +1899,20 @@ with rows `opaque` and every value `Opaque` over its reads (`holdsUnmodelledRows
   insert's omitted columns hold their default. Rows are `Filtered` by a `WHERE` and `MayMultiply`
   with `USING` or a join. They are `Opaque` for `ON CONFLICT`, `DISTINCT [ON]`, grouping (grouping
   sets, `ROLLUP` and `CUBE` included), a `WINDOW` clause, `LIMIT`, `OFFSET`, `FETCH`, `SKIP LOCKED`, `WITH`, compounds, views as sources, and result columns calling a function that is not known to be scalar.
+- `FROM` items (ADR 0054 Decision 3.3): `ONLY`, `*`, alias column lists, `USING … AS` and aliased
+  joins lower as the table or join they name; a comma list or `NATURAL` join is a join
+  (`MayMultiply`). `TABLESAMPLE` and `LATERAL` rows are `Opaque` (a scalar subquery is an
+  expression, not a `FROM` item, and does not count).
+- Derived tables (`placedQuery` and `placedSource` in `src/model/derived-tables.ts`, the helper for
+  CTEs too): the query is placed where it is read, so its `FROM` becomes the outer one, its columns
+  replace the references to them and its `WHERE` joins the outer one. This needs a single `SELECT`
+  or `TABLE` without `LATERAL`, `WITH`, `LIMIT`, `OFFSET`, `SKIP LOCKED`, grouping, `DISTINCT`,
+  windows or non-scalar calls, and an outer query without grouping, `DISTINCT`, windows or, when it
+  names columns, subqueries. `SELECT *` over `(VALUES …)` without a `WHERE` inserts as
+  `INSERT … VALUES`. Anything else, `VALUES` elsewhere included, makes rows `Opaque` and leaves
+  values `Opaque` over their reads (a top-level cast stays a `Convert`). A derived table beside
+  other `FROM` items is not placed: the join is `MayMultiply`, or `Opaque` when its query does not
+  lower.
 - Queries: one `DataFlow` with `write: "none"`, the query's reads, rows as for the query of an
   `INSERT`, and no cost. `TABLE name` lowers as `SELECT * FROM name`, also in an `INSERT`.
 - ADR 0048 Decision 7 (4): a single `SELECT` not from one table (or grouped, aggregated, `LIMIT`ed)
@@ -1974,9 +1983,13 @@ with rows `opaque` and every value `Opaque` over its reads (`holdsUnmodelledRows
   (`from` "unknown", `garbage`, `mayError`). In `UPDATE … FROM` only a top-level cast is lowered, with
   no row in scope; every other value is `Opaque` (ADR 0048 Decision 7).
 - `update` flows carry the declared `defaults`, lowered as omitted insert values.
-- `UPDATE … FROM` is `Filtered` when the `FROM` is one table and `=` conjuncts equate every column of
-  its primary key, a unique constraint (neither `DEFERRABLE`) or a unique index (not partial, on
-  expressions, or with a collation or operator class) with the target row; otherwise `MayMultiply`.
+- `UPDATE … FROM` is `Filtered` when each table of the `FROM` is matched once (`matchesOnce`):
+  equalities cover every column of its primary key, a unique constraint (neither `DEFERRABLE`) or a
+  unique index (not partial, on expressions, or with a collation or operator class) with the target
+  row or tables already matched. The equalities are the `=` conjuncts of the `WHERE` and the `USING`
+  or `NATURAL` columns (in a `LEFT` join, only toward the right side). The `FROM` may be tables,
+  comma lists and `INNER` or `LEFT` joins with `USING` or `NATURAL`, or one derived table over them;
+  `ON`, `CROSS`, `RIGHT` and `FULL` joins and views are `MayMultiply`, as is `DELETE … USING` a join.
   An equality does not count when PostgreSQL may compare otherwise than the key: a float against a
   non-float key, `character` against a text key, another type against a temporal key, a collation
   that may be nondeterministic and is not the key's, a subquery, an SQL value function or a function

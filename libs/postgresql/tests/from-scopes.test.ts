@@ -1,11 +1,11 @@
 // FROM scopes (ADR 0054 Decision 3.2): names and refusals in views, top-level queries and
-// `UPDATE … FROM` / `DELETE … USING`, and the data flow of the new forms until PGQ-04-1-d.
+// `UPDATE … FROM` / `DELETE … USING`. Their data flow is in `data-flow-from.test.ts`.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { Effect, Result } from "effect";
 
-import type { DataFlow, DataStatementUse } from "@uncutsql/core";
+import type { DataStatementUse } from "@uncutsql/core";
 
 import { dialect } from "../src/index.ts";
 
@@ -325,34 +325,4 @@ test("FOR … OF resolves against comma-list items and the tables of an aliased 
   assert.ok(
     Result.isFailure(refused) && /cannot be applied to a join/.test(String(refused.failure)),
   );
-});
-
-const flows = (source: string) =>
-  Effect.runSync(
-    Effect.flatMap(dialect.parse(`${tables}${source}`), (ast) => dialect.toDataFlow!(ast)),
-  ).at(-1) as DataFlow;
-
-test("a statement over a new FROM form lowers with opaque rows and Opaque values", () => {
-  for (const source of [
-    "UPDATE z SET k = t.a FROM t, u WHERE t.a = u.a",
-    "UPDATE z SET k = CAST(1 AS int) FROM ONLY t",
-    "DELETE FROM z USING (SELECT a FROM t) AS d WHERE k = d.a",
-    "INSERT INTO z SELECT p FROM t AS x (p)",
-    "INSERT INTO z SELECT a FROM t NATURAL JOIN u",
-    "SELECT 1 FROM t JOIN u USING (a) AS j",
-  ]) {
-    const flow = flows(`${source};`);
-    assert.equal(flow.rows.shape._tag, "Opaque", source);
-    assert.notEqual(flow.reads, "every table", source);
-    for (const { value } of flow.assignments) {
-      assert.equal(value._tag, "Opaque", source);
-    }
-  }
-  const update = flows("UPDATE z SET k = t.a FROM t, u WHERE t.a = u.a;");
-  assert.deepEqual(update.assignments, [
-    {
-      column: "k",
-      value: { _tag: "Opaque", reads: [{ column: "a", table: { name: "t", schema: "public" } }] },
-    },
-  ]);
 });
