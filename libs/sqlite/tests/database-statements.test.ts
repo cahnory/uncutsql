@@ -103,6 +103,15 @@ test("forms that SQLite does not read are parse errors", () => {
   }
 });
 
+const reindexExpressions = (() => {
+  try {
+    new DatabaseSync(":memory:").exec("REINDEX EXPRESSIONS");
+    return true;
+  } catch {
+    return false;
+  }
+})();
+
 test("ANALYZE, REINDEX and VACUUM check their names as SQLite does", () => {
   const accepted = [
     "ANALYZE",
@@ -131,7 +140,8 @@ test("ANALYZE, REINDEX and VACUUM check their names as SQLite does", () => {
     "VACUUM main INTO (SELECT '')",
   ];
   for (const sql of accepted) {
-    assert.equal(runs(sql), true, sql);
+    // `REINDEX EXPRESSIONS` is recent: Node 22's SQLite (3.50) does not know it.
+    if (sql !== "REINDEX EXPRESSIONS" || reindexExpressions) assert.equal(runs(sql), true, sql);
     assert.deepEqual(refusals(`${setup} ${sql};`), [], sql);
     assert.deepEqual(model(`${setup} ${sql};`), model(setup), sql);
   }
