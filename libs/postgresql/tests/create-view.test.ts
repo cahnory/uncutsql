@@ -124,7 +124,6 @@ test("parenthesized joins and compound operands keep only the parentheses struct
     `CREATE VIEW v AS SELECT o.id, c.name FROM (shop.orders o JOIN shop.customers c ON ((o.customer_id = c.id))) UNION ( SELECT s.id, s.name FROM suppliers s ORDER BY s.name LIMIT 1)`,
     "CREATE VIEW v AS SELECT o.id, c.name FROM shop.orders AS o JOIN shop.customers AS c ON o.customer_id = c.id UNION (SELECT s.id, s.name FROM suppliers AS s ORDER BY s.name LIMIT 1)",
   );
-  unsupported("CREATE VIEW v AS SELECT * FROM (a CROSS JOIN LATERAL f())", "a table function");
 });
 
 test("view queries read subqueries, as pg_get_viewdef writes them", () => {

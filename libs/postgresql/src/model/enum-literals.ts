@@ -12,6 +12,8 @@ import type {
 } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
+import { functionItemName } from "../codecs/query/from.ts";
+import type { TableFunction } from "../codecs/query/types.ts";
 import { isEnumDataType } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
 import { fromOperands, hasUsing, mapChildren, starEntries, tableBodyCore } from "./query-nodes.ts";
@@ -232,6 +234,9 @@ const fromEntries = (item: unknown, environment: Environment): readonly Entry[] 
   const { alias, schema, table } = item as { alias?: string; schema?: string; table: string };
   if (item["_tag"] === "DerivedTable") {
     return [{ columns: undefined, name: alias ?? "" }];
+  }
+  if (item["_tag"] === "TableFunction") {
+    return [{ columns: undefined, name: functionItemName(item as unknown as TableFunction) }];
   }
   return [
     {

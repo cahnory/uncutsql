@@ -8,6 +8,7 @@ import {
   comma,
   decodeQualifiedName,
   decodeRelationExpr,
+  dot,
   encodeQualifiedName,
   finish,
   need,
@@ -22,28 +23,38 @@ import {
 } from "../create-table/clauses.ts";
 import type { Reader } from "../create-table/clauses.ts";
 import { rejectAt } from "../expression/members.ts";
-import type { Expression } from "../expression/types.ts";
+import type { Expression, FunctionCall } from "../expression/types.ts";
 import { keyword } from "../lexical.ts";
 import type { PostgresNames } from "../lexical.ts";
+import type { TypeName } from "../type-name.ts";
 import type {
   DerivedTable,
   FromItem,
+  FunctionColumnDefinition,
   Join,
   JoinKind,
   Query,
   TableExpression,
+  TableFunction,
+  TableFunctionCall,
   TableReference,
   TableSample,
 } from "./types.ts";
 
 /** The codecs FROM is built from. */
 export interface FromRules {
-  /** The expression of `ON` and `TABLESAMPLE`. */
+  /** The expression of `ON`, `TABLESAMPLE` and the calls of table functions. */
   readonly expression: Codec<Expression>;
   readonly names: PostgresNames;
   /** The query of a derived table. It holds this FROM, so it is read lazily. */
   readonly query: () => Codec<Query>;
+  /** The types of column definition lists. */
+  readonly typeName: Codec<TypeName>;
 }
+
+/** The name a table function goes by: its alias, else its first function's name. */
+export const functionItemName = ({ alias, functions }: TableFunction): string =>
+  alias ?? functions[0]!.call.name;
 
 const words = {
   as: keyword("AS"),
@@ -52,8 +63,11 @@ const words = {
   natural: keyword("NATURAL"),
   on: keyword("ON"),
   only: keyword("ONLY"),
+  ordinality: phrase("WITH ORDINALITY"),
   outer: keyword("OUTER"),
   repeatable: keyword("REPEATABLE"),
+  rows: keyword("ROWS"),
+  rowsFrom: phrase("ROWS FROM"),
   tablesample: keyword("TABLESAMPLE"),
   using: keyword("USING"),
 };
@@ -195,10 +209,181 @@ const encodeSample = (
     return ` TABLESAMPLE ${name} (${printed.join(", ")})${seed}`;
   });
 
+/** `(name type [, …])`: a column definition list. */
+const decodeDefinitions = (
+  { names, typeName }: Pick<FromRules, "names" | "typeName">,
+  state: Reader,
+): Effect.Effect<readonly FunctionColumnDefinition[], ParseError> =>
+  Effect.gen(function* () {
+    yield* need(state, openParen);
+    const definitions: FunctionColumnDefinition[] = [];
+    do {
+      const name = yield* need(state, names.columnId);
+      definitions.push({ name, type: yield* need(state, typeName) });
+    } while ((yield* take(state, comma)) !== undefined);
+    yield* need(state, closeParen);
+    return definitions;
+  });
+
+const encodeDefinitions = (
+  { names, typeName }: Pick<FromRules, "names" | "typeName">,
+  definitions: readonly FunctionColumnDefinition[],
+): Effect.Effect<string, EncodeError> =>
+  Effect.gen(function* () {
+    const printed: string[] = [];
+    for (const { name, type } of yield* nonEmpty(definitions, "column definition")) {
+      printed.push(`${yield* names.columnId.encode(name)} ${yield* typeName.encode(type)}`);
+    }
+    return `(${printed.join(", ")})`;
+  });
+
+interface FunctionAlias extends Alias {
+  readonly definitions?: readonly FunctionColumnDefinition[];
+}
+
+/** PostgreSQL's `func_alias_clause`: an `alias_clause`, or `[AS [alias]] (name type, …)`. */
+const decodeFunctionAlias = (
+  rules: Pick<FromRules, "names" | "typeName">,
+  state: Reader,
+): Effect.Effect<FunctionAlias, ParseError> =>
+  Effect.gen(function* () {
+    const { names } = rules;
+    const as = (yield* take(state, words.as)) !== undefined;
+    if (as && (yield* peek(state, openParen))) {
+      return { definitions: yield* decodeDefinitions(rules, state) };
+    }
+    const alias = as
+      ? yield* need(state, names.columnId)
+      : (yield* take(state, names.columnId))?.value;
+    if (alias === undefined) {
+      return {};
+    }
+    if (!(yield* peek(state, openParen))) {
+      return { alias };
+    }
+    // A name alone is a column alias; a name before a type starts a definition list.
+    const probe = reader(state.cursor);
+    yield* take(probe, openParen);
+    yield* take(probe, names.columnId);
+    return (yield* peek(probe, comma)) || (yield* peek(probe, closeParen))
+      ? { alias, columnAliases: yield* decodeNameList(names, state) }
+      : { alias, definitions: yield* decodeDefinitions(rules, state) };
+  });
+
+/** A function call of FROM: the call expression, and nothing built on it. */
+const decodeCall = (
+  expression: Codec<Expression>,
+  state: Reader,
+): Effect.Effect<FunctionCall, ParseError> =>
+  Effect.gen(function* () {
+    const start = state.cursor;
+    const call = yield* need(state, expression);
+    return call._tag === "FunctionCall"
+      ? call
+      : yield* rejectAt(start, unsupported("this expression as a table function"));
+  });
+
+/** `ROWS FROM (…)` or a call, with `WITH ORDINALITY` and the alias, after any `LATERAL`. */
+const decodeTableFunction = (
+  rules: Pick<FromRules, "expression" | "names" | "typeName">,
+  state: Reader,
+  lateral: boolean,
+): Effect.Effect<TableFunction, ParseError> =>
+  Effect.gen(function* () {
+    const rowsFrom = (yield* take(state, words.rowsFrom)) !== undefined;
+    const functions: TableFunctionCall[] = [];
+    if (rowsFrom) {
+      yield* need(state, openParen);
+      do {
+        const call = yield* decodeCall(rules.expression, state);
+        functions.push(
+          (yield* take(state, words.as)) === undefined
+            ? { call }
+            : { call, definitions: yield* decodeDefinitions(rules, state) },
+        );
+      } while ((yield* take(state, comma)) !== undefined);
+      yield* need(state, closeParen);
+    } else {
+      functions.push({ call: yield* decodeCall(rules.expression, state) });
+    }
+    const ordinality = (yield* take(state, words.ordinality)) !== undefined;
+    const at = state.cursor;
+    const { definitions, ...alias } = yield* decodeFunctionAlias(rules, state);
+    if (definitions !== undefined) {
+      // One list after `ROWS FROM (f(…))` is the list of its only function.
+      const [first] = functions;
+      const { name, schema } = first!.call;
+      const refusal =
+        functions.length > 1
+          ? "ROWS FROM() with multiple functions cannot have a column definition list"
+          : name === "unnest" &&
+              (schema === undefined || schema === "pg_catalog") &&
+              first!.call.arguments.length > 1
+            ? "UNNEST() with multiple arguments cannot have a column definition list"
+            : ordinality
+              ? "WITH ORDINALITY cannot be used with a column definition list"
+              : first!.definitions !== undefined
+                ? "multiple column definition lists are not allowed for the same function"
+                : undefined;
+      if (refusal !== undefined) {
+        return yield* rejectAt(at, refusal);
+      }
+      functions[0] = { call: first!.call, definitions };
+    }
+    return {
+      _tag: "TableFunction",
+      ...alias,
+      functions,
+      ...(lateral ? { lateral: true as const } : {}),
+      ...(ordinality ? { ordinality: true as const } : {}),
+      ...(rowsFrom ? { rowsFrom: true as const } : {}),
+    };
+  });
+
+const encodeTableFunction = (
+  rules: Pick<FromRules, "expression" | "names" | "typeName">,
+  value: TableFunction,
+): Effect.Effect<string, EncodeError> =>
+  Effect.gen(function* () {
+    const { expression, names } = rules;
+    const functions = yield* nonEmpty(value.functions, "table function");
+    const rowsFrom = value.rowsFrom === true;
+    const printed: string[] = [];
+    for (const { call, definitions } of functions) {
+      if (call._tag !== "FunctionCall") {
+        return yield* encodeError("A table function needs a function call");
+      }
+      const list =
+        rowsFrom && definitions !== undefined
+          ? ` AS ${yield* encodeDefinitions(rules, definitions)}`
+          : "";
+      printed.push(`${yield* expression.encode(call)}${list}`);
+    }
+    const lateral = value.lateral === true ? "LATERAL " : "";
+    const ordinality = value.ordinality === true ? " WITH ORDINALITY" : "";
+    if (rowsFrom) {
+      const alias = yield* encodeAlias(names, value);
+      return `${lateral}ROWS FROM (${printed.join(", ")})${ordinality}${alias}`;
+    }
+    if (functions.length > 1) {
+      return yield* encodeError("Several functions need ROWS FROM");
+    }
+    const head = `${lateral}${printed[0]!}`;
+    const { definitions } = functions[0]!;
+    if (definitions === undefined) {
+      return `${head}${ordinality}${yield* encodeAlias(names, value)}`;
+    }
+    if (value.ordinality === true || value.columnAliases !== undefined) {
+      return yield* encodeError("A column definition list excludes ordinality and column aliases");
+    }
+    const alias = value.alias === undefined ? "" : ` ${yield* names.columnId.encode(value.alias)}`;
+    return `${head} AS${alias} ${yield* encodeDefinitions(rules, definitions)}`;
+  });
+
 /**
  * Builds `[ONLY] [schema.]table [*] [[AS] alias [(column, …)]] [TABLESAMPLE …]`, also `ONLY (name)`.
  * An alias is a `ColId`, as PostgreSQL's `alias_clause`, so join key words never read as aliases.
- * A table function is a committed error; anything else that is not a name fails uncommitted.
+ * A function call, and anything else that is not a name, fails uncommitted.
  */
 export const tableReferenceRule = (
   rules: Pick<FromRules, "expression" | "names">,
@@ -218,7 +403,9 @@ export const tableReferenceRule = (
             decodeQualifiedName(names, state),
           );
           if (yield* peek(state, openParen)) {
-            return yield* rejectAt(state.cursor, unsupported("a table function"));
+            return only
+              ? yield* rejectAt(state.cursor, "a table name without arguments")
+              : yield* Effect.fail(parseError(cursor, "a table name"));
           }
           const alias = yield* decodeAlias(names, state);
           const sample =
@@ -327,19 +514,52 @@ export const fromItemRule = (rules: FromRules, table: Codec<TableReference>): Co
       return found.success;
     });
 
+  const takeFunction = (state: Reader, lateral: boolean) =>
+    wrapped(state, "TableFunction", decodeTableFunction(rules, state, lateral));
+
+  /** Whether `ROWS FROM (` starts here; `rows` alone is a table name. */
+  const startsRowsFrom = (state: Reader): Effect.Effect<boolean, ParseError> =>
+    Effect.gen(function* () {
+      if (!(yield* peek(state, words.rows))) {
+        return false;
+      }
+      const probe = reader(state.cursor);
+      return (yield* take(probe, words.rowsFrom)) !== undefined && (yield* peek(probe, openParen));
+    });
+
+  /** Whether `[schema.]name (` starts here. */
+  const startsCall = (state: Reader): Effect.Effect<boolean, ParseError> =>
+    Effect.gen(function* () {
+      const probe = reader(state.cursor);
+      if (
+        (yield* take(probe, names.columnId)) === undefined &&
+        (yield* take(probe, names.typeFunctionName)) === undefined
+      ) {
+        return false;
+      }
+      if ((yield* take(probe, dot)) !== undefined) {
+        yield* take(probe, names.columnLabel);
+      }
+      return yield* peek(probe, openParen);
+    });
+
   const decodePrimary = (state: Reader): Effect.Effect<TableExpression, ParseError> =>
     Effect.gen(function* () {
-      if ((yield* take(state, words.lateral)) !== undefined) {
-        return (yield* peek(state, openParen))
-          ? yield* wrapped(state, "DerivedTable", decodeDerived(state, true))
-          : yield* rejectAt(state.cursor, unsupported("a table function"));
+      const lateral = (yield* take(state, words.lateral)) !== undefined;
+      if (lateral && (yield* peek(state, openParen))) {
+        return yield* wrapped(state, "DerivedTable", decodeDerived(state, true));
       }
-      const found = yield* take(state, table);
+      if (yield* startsRowsFrom(state)) {
+        return yield* takeFunction(state, lateral);
+      }
+      const found = lateral ? undefined : yield* take(state, table);
       if (found !== undefined) {
         return found.value;
       }
       if (!(yield* peek(state, openParen))) {
-        return yield* rejectAt(state.cursor, "a table name");
+        return (yield* startsCall(state))
+          ? yield* takeFunction(state, lateral)
+          : yield* rejectAt(state.cursor, lateral ? "a function call" : "a table name");
       }
       const derived = yield* takeDerived(state);
       if (derived !== undefined) {
@@ -426,6 +646,8 @@ export const fromItemRule = (rules: FromRules, table: Codec<TableReference>): Co
         return yield* encodeError("A FROM item must be an object");
       }
       switch (value._tag) {
+        case "TableFunction":
+          return yield* encodeTableFunction(rules, value);
         case "DerivedTable": {
           const lateral = value.lateral === true ? "LATERAL " : "";
           const inner = yield* query.encode(value.query);
@@ -449,6 +671,7 @@ export const fromItemRule = (rules: FromRules, table: Codec<TableReference>): Co
         // Words only: peeking the table rule would read the first item twice.
         if (
           !(yield* peek(state, names.columnId)) &&
+          !(yield* peek(state, names.typeFunctionName)) &&
           !(yield* peek(state, openParen)) &&
           !(yield* peek(state, words.only)) &&
           !(yield* peek(state, words.lateral))

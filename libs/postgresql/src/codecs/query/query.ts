@@ -7,6 +7,7 @@ import type { PostgresLexicon } from "../../lexer/lexicon.ts";
 import { finish, reader } from "../create-table/clauses.ts";
 import type { Expression } from "../expression/types.ts";
 import type { PostgresNames } from "../lexical.ts";
+import type { TypeName } from "../type-name.ts";
 import { tableBodyRule, valuesBodyRule } from "./bodies.ts";
 import { querySyntax } from "./compound.ts";
 import { fromItemRule, tableReferenceRule } from "./from.ts";
@@ -24,6 +25,8 @@ export interface QueryRules {
   /** The assembly's key words, for the bare labels of result columns. */
   readonly lexicon: PostgresLexicon;
   readonly names: PostgresNames;
+  /** The types of the column definition lists of table functions. */
+  readonly typeName: Codec<TypeName>;
 }
 
 /**
@@ -31,7 +34,7 @@ export interface QueryRules {
  * and set operators, then the clauses of `querySyntax`. Every sub-rule is built once here, over the expression passed in; reading and
  * writing build nothing.
  */
-export const queryRule = ({ expression, lexicon, names }: QueryRules): Codec<Query> => {
+export const queryRule = ({ expression, lexicon, names, typeName }: QueryRules): Codec<Query> => {
   const resultColumn = resultColumnRule({
     bareLabel: bareLabelRule(lexicon),
     expression,
@@ -39,7 +42,7 @@ export const queryRule = ({ expression, lexicon, names }: QueryRules): Codec<Que
   });
   // Derived tables hold the query built below.
   const from = fromItemRule(
-    { expression, names, query: () => query },
+    { expression, names, query: () => query, typeName },
     tableReferenceRule({ expression, names }),
   );
   const orderTerm = orderTermRule(expression, names);

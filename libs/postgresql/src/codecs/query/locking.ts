@@ -19,6 +19,7 @@ import {
 import { rejectAt } from "../expression/members.ts";
 import { keyword } from "../lexical.ts";
 import type { PostgresNames } from "../lexical.ts";
+import { functionItemName } from "./from.ts";
 import type { FromItem, LockingClause, Query, QueryOperand } from "./types.ts";
 
 const words = {
@@ -129,6 +130,8 @@ const aggregates = (node: unknown): boolean => {
 
 interface Locked {
   readonly cte: boolean;
+  /** A table function, which cannot be locked. */
+  readonly function?: true;
   /** The alias of a joined table or of its `USING`, which cannot be locked. */
   readonly join?: true;
   /** Absent where `OF` cannot name the item. */
@@ -158,6 +161,8 @@ const lockable = (
     }
     case "DerivedTable":
       return [{ cte: false, name: item.alias, nullable }];
+    case "TableFunction":
+      return [{ cte: false, function: true, name: functionItemName(item), nullable }];
     case "TableReference": {
       const { alias, schema, table } = item;
       return [{ cte: schema === undefined && ctes.has(table), name: alias ?? table, nullable }];
@@ -210,9 +215,12 @@ const lockingError = (query: Query): string | undefined => {
     // Without `OF`, a CTE reference is not locked; naming one is refused.
     const targets = items.filter((item) =>
       of === undefined
-        ? !item.cte && item.join === undefined
+        ? !item.cte && item.join === undefined && item.function === undefined
         : item.name !== undefined && of.includes(item.name),
     );
+    if (targets.some((item) => item.function)) {
+      return `FOR ${strength} cannot be applied to a function`;
+    }
     if (targets.some((item) => item.cte)) {
       return `FOR ${strength} cannot be applied to a WITH query`;
     }

@@ -1,4 +1,5 @@
-import type { Expression } from "../expression/types.ts";
+import type { Expression, FunctionCall } from "../expression/types.ts";
+import type { TypeName } from "../type-name.ts";
 
 /**
  * The query AST of ADR 0003 Decision 4 ("Queries, used only by views"). Optional fields are
@@ -81,8 +82,39 @@ export interface Join {
   readonly usingAlias?: string;
 }
 
-/** One item of a FROM list: a table, a derived table, or a chain of joins. */
-export type TableExpression = DerivedTable | Join | TableReference;
+/** `name type` of a column definition list. */
+export interface FunctionColumnDefinition {
+  readonly name: string;
+  readonly type: TypeName;
+}
+
+/** A function of a `TableFunction`, with its column definition list. */
+export interface TableFunctionCall {
+  readonly call: FunctionCall;
+  /** At least one column when present. */
+  readonly definitions?: readonly FunctionColumnDefinition[];
+}
+
+/**
+ * `[LATERAL] f(…) [WITH ORDINALITY] [alias]`, `[LATERAL] f(…) [AS [alias]] (name type, …)`, or
+ * `[LATERAL] ROWS FROM (f(…) [AS (name type, …)] [, …]) [WITH ORDINALITY] [alias]`. Without
+ * `rowsFrom` there is one function, and its definition list excludes `ordinality` and
+ * `columnAliases`.
+ */
+export interface TableFunction {
+  readonly _tag: "TableFunction";
+  readonly alias?: string;
+  /** At least one name when present, and then `alias` is present. */
+  readonly columnAliases?: readonly string[];
+  /** At least one function. */
+  readonly functions: readonly TableFunctionCall[];
+  readonly lateral?: true;
+  readonly ordinality?: true;
+  readonly rowsFrom?: true;
+}
+
+/** One item of a FROM list: a table, a derived table, a table function, or a chain of joins. */
+export type TableExpression = DerivedTable | Join | TableFunction | TableReference;
 
 /** `item, item [, …]`: at least two items. */
 export interface FromList {

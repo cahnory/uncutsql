@@ -36,7 +36,7 @@ import type { RelationChange } from "./column-uses.ts";
 import { collateKind, foreignKeyReferences } from "./constraints.ts";
 import { dataTypeLabel } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
-import { functionDependents } from "./function-calls.ts";
+import { functionDependents, functionResultColumns } from "./function-calls.ts";
 import type { FunctionDependent } from "./function-calls.ts";
 import { maxNameBytes, nameTooLong, relationIdentity } from "./identity.ts";
 import { includeOption, termColumn } from "./indexes.ts";
@@ -48,9 +48,12 @@ import { isMaterialized, queryRelations } from "./views.ts";
 export interface Structure {
   /** By slot, as `resolveComment` writes them. */
   readonly comments: Map<string, string>;
+  /** The external functions declared so far. */
+  readonly declaredExternalFunctions: readonly DatabaseFunction[];
   readonly enums: ReadonlyMap<string, DatabaseEnum>;
   /** Every external table of the document (ADR 0024 Decision 3). */
   readonly externalTables: readonly DatabaseTable[];
+  readonly functions: ReadonlyMap<string, DatabaseFunction>;
   readonly indexes: Map<string, { readonly index: DatabaseIndex; readonly table: string }>;
   readonly relations: Map<string, DatabaseTable>;
   readonly sequences: Map<string, DatabaseSequence>;
@@ -145,29 +148,32 @@ const holderOfName = (state: Structure, identity: TableIdentity): string | undef
   return backed ? "the index of a constraint" : undefined;
 };
 
-export const columnsOf =
-  (state: Structure): ColumnsOf =>
-  (schema, name) => {
-    const seen = new Set<string>();
-    const read: ColumnsOf = (inSchema, relation) => {
-      const key = tableKey({ name: relation, schema: inSchema });
-      const table =
-        state.relations.get(key) ??
-        state.externalTables.find((item) => tableKey(item.identity) === key);
-      if (table !== undefined) {
-        return table.columns.map((column) => column.name);
-      }
-      const view = state.views.get(key);
-      if (view === undefined || seen.has(key)) {
-        return undefined;
-      }
-      seen.add(key);
-      const names = queryColumns(view.query, read);
-      seen.delete(key);
-      return names?.map((item, at) => view.columns?.[at] ?? item);
-    };
-    return read(schema, name);
+export const columnsOf = (state: Structure): ColumnsOf => {
+  const resultOf = functionResultColumns(() => [
+    ...state.functions.values(),
+    ...state.declaredExternalFunctions,
+  ]);
+  const seen = new Set<string>();
+  const read = (inSchema: string, relation: string): readonly string[] | undefined => {
+    const key = tableKey({ name: relation, schema: inSchema });
+    const table =
+      state.relations.get(key) ??
+      state.externalTables.find((item) => tableKey(item.identity) === key);
+    if (table !== undefined) {
+      return table.columns.map((column) => column.name);
+    }
+    const view = state.views.get(key);
+    if (view === undefined || seen.has(key)) {
+      return undefined;
+    }
+    seen.add(key);
+    const names = queryColumns(view.query, columns);
+    seen.delete(key);
+    return names?.map((item, at) => view.columns?.[at] ?? item);
   };
+  const columns: ColumnsOf = Object.assign(read, { resultOf });
+  return columns;
+};
 
 export const tableEntry = (table: DatabaseTable): Entry => ({
   columns: table.columns.map((column) => column.name),

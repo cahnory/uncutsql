@@ -5,12 +5,20 @@
 import { tableKey } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
+import type { FunctionCall } from "../codecs/expression/types.ts";
+import { functionItemName } from "../codecs/query/from.ts";
+import type { TableFunction } from "../codecs/query/types.ts";
+import type { ResultColumns } from "./builtin-functions.ts";
 import { tableBodyCore, valuesColumns } from "./query-nodes.ts";
 
 type Record_ = Readonly<Record<string, unknown>>;
 
 /** The column names of a table or view, `undefined` when they are not all known. */
-export type ColumnsOf = (schema: string, name: string) => readonly string[] | undefined;
+export interface ColumnsOf {
+  (schema: string, name: string): readonly string[] | undefined;
+  /** The result columns of the function a call of FROM reaches; absent: not known. */
+  readonly resultOf?: (call: FunctionCall) => ResultColumns;
+}
 
 /** The sides of a joined table and the columns it merges. */
 interface Joined {
@@ -542,6 +550,34 @@ export const fromLevel = (
       renames: { aliases, item: entry },
     };
   };
+  /**
+   * The columns of a table function: of each function its definition list or its result, then
+   * `ordinality`; `undefined` when one function's are not known.
+   */
+  const functionColumns = (item: TableFunction): readonly string[] | undefined => {
+    const name = functionItemName(item);
+    const lists = item.functions.map(({ call, definitions }) => {
+      if (definitions !== undefined) {
+        const names = definitions.map((definition) => definition.name);
+        const twice = names.find((column, at) => names.indexOf(column) !== at);
+        if (twice !== undefined) {
+          report({
+            code: "DuplicateColumn",
+            column: twice,
+            name: twice,
+            reason: `column name "${twice}" specified more than once`,
+          });
+        }
+        return names;
+      }
+      const result = columnsOf.resultOf?.(call);
+      // Only a function alone takes the alias for its one column.
+      return result === "scalar" ? [item.functions.length === 1 ? name : call.name] : result;
+    });
+    return lists.every((list) => list !== undefined)
+      ? [...lists.flat(), ...(item.ordinality === true ? ["ordinality"] : [])]
+      : undefined;
+  };
   /** The merged columns of a join, refusing what PostgreSQL refuses; the first refusal only. */
   const mergedColumns = (node: Record_, left: Entry, right: Entry) => {
     const sides = [
@@ -613,6 +649,22 @@ export const fromLevel = (
           item: entry,
           named: alias === undefined ? [] : [entry],
           node: query === node["query"] ? node : { ...node, query },
+          rtable: [entry],
+        };
+      }
+      case "TableFunction": {
+        const item = node as unknown as TableFunction;
+        // PostgreSQL reads every function of FROM as LATERAL, written so or not.
+        const functions = visit(node["functions"], within(lateral));
+        const entry = renamed(
+          { columns: functionColumns(item), name: functionItemName(item) },
+          aliases,
+          "table",
+        );
+        return {
+          item: entry,
+          named: [entry],
+          node: functions === node["functions"] ? node : { ...node, functions },
           rtable: [entry],
         };
       }

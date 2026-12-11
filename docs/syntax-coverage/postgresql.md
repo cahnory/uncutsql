@@ -6,7 +6,7 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **24.6%**. Of 1856 forms, 429 are covered, 59 partial and 1368 missing; 875 of 3989 probes parse.
+Coverage: **25.1%**. Of 1856 forms, 440 are covered, 58 partial and 1358 missing; 893 of 3989 probes parse.
 
 Rejection probes: the dialect refuses 8 of 8.
 
@@ -70,7 +70,7 @@ Rejection probes: the dialect refuses 8 of 8.
 | [OWNED, ALTER SYSTEM, LARGE OBJECT](#owned-alter-system-large-object) | 0.0% | 6 | 0 | 0 | 6 | 0 / 27 |
 | [Query statements](#query-statements) | 100.0% | 6 | 6 | 0 | 0 | 12 / 12 |
 | [Query: select list and DISTINCT](#query-select-list-and-distinct) | 100.0% | 8 | 8 | 0 | 0 | 14 / 14 |
-| [Query: FROM items](#query-from-items) | 59.6% | 26 | 15 | 1 | 10 | 23 / 41 |
+| [Query: FROM items](#query-from-items) | 100.0% | 26 | 26 | 0 | 0 | 41 / 41 |
 | [Query: joins](#query-joins) | 100.0% | 11 | 11 | 0 | 0 | 27 / 27 |
 | [Query: WHERE, GROUP BY, HAVING, WINDOW](#query-where-group-by-having-window) | 100.0% | 13 | 13 | 0 | 0 | 22 / 22 |
 | [Query: set operations](#query-set-operations) | 100.0% | 7 | 7 | 0 | 0 | 16 / 16 |
@@ -110,7 +110,7 @@ Rejection probes: the dialect refuses 8 of 8.
 | [XML functions and predicates](#xml-functions-and-predicates) | 7.9% | 19 | 1 | 1 | 17 | 2 / 42 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 |
 | [Data types](#data-types) | 41.4% | 122 | 50 | 1 | 71 | 71 / 160 |
-| **All** | 24.6% | 1856 | 429 | 59 | 1368 | 875 / 3989 |
+| **All** | 25.1% | 1856 | 440 | 58 | 1358 | 893 / 3989 |
 
 ## CREATE TABLE
 
@@ -3601,40 +3601,17 @@ Rejection probes: the dialect refuses 8 of 8.
 | [FROM ( VALUES … ) alias ( column_alias [, ...] )](https://www.postgresql.org/docs/18/queries-values.html) | covered | 1 / 1 |
 | [FROM LATERAL ( select )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-LATERAL) | covered | 1 / 1 |
 | [FROM with_query_name [ [ AS ] alias ]](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | covered | 3 / 3 |
-| [FROM function_name ( argument [, ...] )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLEFUNCTIONS) | missing | 0 / 2 |
-| [FROM function_name ( … ) [ AS ] alias [ ( column_alias [, ...] ) ]](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLEFUNCTIONS) | missing | 0 / 3 |
-| [FROM function_name ( … ) WITH ORDINALITY](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLEFUNCTIONS) | missing | 0 / 2 |
-| [FROM function_name ( … ) [ AS ] alias ( column_definition [, ...] )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLEFUNCTIONS) | missing | 0 / 2 |
-| [FROM function_name ( … ) AS ( column_definition [, ...] )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLEFUNCTIONS) | missing | 0 / 1 |
-| [FROM LATERAL function_name ( … )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-LATERAL) | missing | 0 / 1 |
-| [FROM ROWS FROM ( function_name ( … ) [, ...] )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLEFUNCTIONS) | missing | 0 / 2 |
-| [FROM ROWS FROM ( function_name ( … ) AS ( column_definition [, ...] ) )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLEFUNCTIONS) | missing | 0 / 1 |
-| [FROM ROWS FROM ( … ) WITH ORDINALITY](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLEFUNCTIONS) | missing | 0 / 2 |
-| [FROM LATERAL ROWS FROM ( … )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-LATERAL) | missing | 0 / 1 |
-| [FROM from_item, from_item (comma list)](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-FROM) | partial | 1 / 2 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- FROM function_name ( argument [, ...] ): `CREATE VIEW st_v AS SELECT * FROM generate_series(1, 3);`
-- FROM function_name ( argument [, ...] ): `CREATE VIEW st_v AS SELECT * FROM pg_catalog.generate_series(1, 3);`
-- FROM function_name ( … ) [ AS ] alias [ ( column_alias [, ...] ) ]: `CREATE VIEW st_v AS SELECT g FROM generate_series(1, 3) AS g;`
-- FROM function_name ( … ) [ AS ] alias [ ( column_alias [, ...] ) ]: `CREATE VIEW st_v AS SELECT g FROM generate_series(1, 3) g;`
-- FROM function_name ( … ) [ AS ] alias [ ( column_alias [, ...] ) ]: `CREATE VIEW st_v AS SELECT g.n FROM generate_series(1, 3) AS g (n);`
-- FROM function_name ( … ) WITH ORDINALITY: `CREATE VIEW st_v AS SELECT * FROM generate_series(1, 3) WITH ORDINALITY;`
-- FROM function_name ( … ) WITH ORDINALITY: `CREATE VIEW st_v AS SELECT g.n, g.o FROM generate_series(1, 3) WITH ORDINALITY AS g (n, o);`
-- FROM function_name ( … ) [ AS ] alias ( column_definition [, ...] ): `CREATE VIEW st_v AS SELECT r.x FROM json_to_record('{"x": 1}') AS r (x integer, y text);`
-- FROM function_name ( … ) [ AS ] alias ( column_definition [, ...] ): `CREATE VIEW st_v AS SELECT r.x FROM json_to_record('{"x": 1}') r (x integer);`
-- FROM function_name ( … ) AS ( column_definition [, ...] ): `CREATE VIEW st_v AS SELECT x FROM json_to_record('{"x": 1}') AS (x integer);`
-- FROM LATERAL function_name ( … ): `CREATE VIEW st_v AS SELECT g FROM st_t, LATERAL generate_series(1, st_t.a) AS g;`
-- FROM ROWS FROM ( function_name ( … ) [, ...] ): `CREATE VIEW st_v AS SELECT * FROM ROWS FROM (generate_series(1, 3));`
-- FROM ROWS FROM ( function_name ( … ) [, ...] ): `CREATE VIEW st_v AS SELECT * FROM ROWS FROM (generate_series(1, 3), generate_series(1, 2)) AS r (p, q);`
-- FROM ROWS FROM ( function_name ( … ) AS ( column_definition [, ...] ) ): `CREATE VIEW st_v AS SELECT * FROM ROWS FROM (json_to_record('{"x": 1}') AS (x integer), generate_series(1, 2));`
-- FROM ROWS FROM ( … ) WITH ORDINALITY: `CREATE VIEW st_v AS SELECT * FROM ROWS FROM (generate_series(1, 3)) WITH ORDINALITY;`
-- FROM ROWS FROM ( … ) WITH ORDINALITY: `CREATE VIEW st_v AS SELECT r.o FROM ROWS FROM (generate_series(1, 3)) WITH ORDINALITY AS r (n, o);`
-- FROM LATERAL ROWS FROM ( … ): `CREATE VIEW st_v AS SELECT r FROM st_t, LATERAL ROWS FROM (generate_series(1, st_t.a)) AS r;`
-- FROM from_item, from_item (comma list): `CREATE VIEW st_v AS SELECT st_t.a FROM st_t, st_u, generate_series(1, 2) AS g;`
-
-</details>
+| [FROM function_name ( argument [, ...] )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLEFUNCTIONS) | covered | 2 / 2 |
+| [FROM function_name ( … ) [ AS ] alias [ ( column_alias [, ...] ) ]](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLEFUNCTIONS) | covered | 3 / 3 |
+| [FROM function_name ( … ) WITH ORDINALITY](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLEFUNCTIONS) | covered | 2 / 2 |
+| [FROM function_name ( … ) [ AS ] alias ( column_definition [, ...] )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLEFUNCTIONS) | covered | 2 / 2 |
+| [FROM function_name ( … ) AS ( column_definition [, ...] )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLEFUNCTIONS) | covered | 1 / 1 |
+| [FROM LATERAL function_name ( … )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-LATERAL) | covered | 1 / 1 |
+| [FROM ROWS FROM ( function_name ( … ) [, ...] )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLEFUNCTIONS) | covered | 2 / 2 |
+| [FROM ROWS FROM ( function_name ( … ) AS ( column_definition [, ...] ) )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLEFUNCTIONS) | covered | 1 / 1 |
+| [FROM ROWS FROM ( … ) WITH ORDINALITY](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLEFUNCTIONS) | covered | 2 / 2 |
+| [FROM LATERAL ROWS FROM ( … )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-LATERAL) | covered | 1 / 1 |
+| [FROM from_item, from_item (comma list)](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-FROM) | covered | 2 / 2 |
 
 ## Query: joins
 

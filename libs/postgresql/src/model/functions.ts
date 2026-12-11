@@ -17,6 +17,7 @@ import { isUserTypeName } from "../codecs/type-name.ts";
 import type { TypeName } from "../codecs/type-name.ts";
 import { stringConstant } from "../lexer/strings.ts";
 import type { FunctionBody } from "../lexer/strings.ts";
+import type { ResultColumns } from "./builtin-functions.ts";
 import { fromDataType, isEnumDataType, toDataType } from "./data-type.ts";
 import { relationIdentity } from "./identity.ts";
 
@@ -67,6 +68,31 @@ export const resultShape = (fn: DatabaseFunction): SchemaValue => {
 
 const inputsOf = (fn: DatabaseFunction): readonly Properties[] =>
   argumentsOf(fn).filter((argument) => argument["mode"] !== "out");
+
+/**
+ * The result columns of a declared function in FROM: those of `RETURNS TABLE` or of its OUT
+ * parameters (PostgreSQL names an unnamed one `columnN`), else one column. `record` without them
+ * has columns that only the caller knows.
+ */
+export const declaredResultColumns = (fn: DatabaseFunction): ResultColumns => {
+  const returns = isProperties(fn.definition["returns"]) ? fn.definition["returns"] : {};
+  const table = returns["table"];
+  if (Array.isArray(table)) {
+    return table.filter(isProperties).map((column) => String(column["name"]));
+  }
+  const outputs = argumentsOf(fn).filter(
+    (argument) => argument["mode"] === "out" || argument["mode"] === "inout",
+  );
+  const [first, ...others] = outputs;
+  if (others.length) {
+    return outputs.map((output, at) => (output["name"] as string | undefined) ?? `column${at + 1}`);
+  }
+  if (first !== undefined) {
+    return first["name"] === undefined ? "scalar" : [first["name"] as string];
+  }
+  const type = isProperties(returns["type"]) ? returns["type"] : {};
+  return type["name"] === "record" && type["kind"] === undefined ? undefined : "scalar";
+};
 
 /**
  * Why `CREATE OR REPLACE FUNCTION` cannot turn `before` into `after` in place (P7, P14): a

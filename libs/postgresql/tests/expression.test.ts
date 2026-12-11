@@ -469,8 +469,6 @@ test("a malformed or unsupported subquery is a committed error", () => {
     ["a IN (TABLE t", /\)/],
     ["a = ANY (SELECT 1", /\)/],
     ["a = ANY (VALUES (1), (1, 2))", /same length/],
-    ["EXISTS (SELECT 1 FROM f())", /table function/],
-    ["(SELECT 1 FROM LATERAL f())", /table function/],
   ];
   for (const [source, message] of cases) {
     const error = failure(source);

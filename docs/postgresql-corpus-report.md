@@ -38,16 +38,15 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | 18   | `CREATE FUNCTION`                            | 1       | 2           |
 | 19   | `EXCLUDE`                                    | 1       | 2           |
 | 20   | `model: UndeclaredIndex`                     | 1       | 2           |
-| 21   | `table function`                             | 1       | 2           |
-| 22   | `ALTER TABLE IF EXISTS`                      | 1       | 1           |
-| 23   | `CREATE TABLE`                               | 1       | 1           |
-| 24   | `CREATE TYPE … AS RANGE`                     | 1       | 1           |
-| 25   | `DROP FUNCTION`                              | 1       | 1           |
-| 26   | `UPDATE`                                     | 1       | 1           |
-| 27   | `model: DuplicateTrigger`                    | 1       | 1           |
-| 28   | `model: NameTooLong`                         | 1       | 1           |
-| 29   | `model: UnboundSequenceReference`            | 1       | 1           |
-| 30   | `tsvector`                                   | 1       | 1           |
+| 21   | `ALTER TABLE IF EXISTS`                      | 1       | 1           |
+| 22   | `CREATE TABLE`                               | 1       | 1           |
+| 23   | `CREATE TYPE … AS RANGE`                     | 1       | 1           |
+| 24   | `DROP FUNCTION`                              | 1       | 1           |
+| 25   | `UPDATE`                                     | 1       | 1           |
+| 26   | `model: DuplicateTrigger`                    | 1       | 1           |
+| 27   | `model: NameTooLong`                         | 1       | 1           |
+| 28   | `model: UnboundSequenceReference`            | 1       | 1           |
+| 29   | `tsvector`                                   | 1       | 1           |
 
 ## Blocking forms: pg_dump
 
@@ -123,25 +122,24 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | 31   | `CREATE INDEX`                                | 1       | 2           |
 | 32   | `EXCLUDE`                                     | 1       | 2           |
 | 33   | `model: UndeclaredIndex`                      | 1       | 2           |
-| 34   | `table function`                              | 1       | 2           |
-| 35   | `ALTER INDEX`                                 | 1       | 1           |
-| 36   | `ALTER TABLE IF EXISTS`                       | 1       | 1           |
-| 37   | `ALTER TABLE … ALTER COLUMN … SET STATISTICS` | 1       | 1           |
-| 38   | `ALTER TABLE … ALTER COLUMN … SET STORAGE`    | 1       | 1           |
-| 39   | `CREATE AGGREGATE`                            | 1       | 1           |
-| 40   | `CREATE OPERATOR`                             | 1       | 1           |
-| 41   | `CREATE PUBLICATION`                          | 1       | 1           |
-| 42   | `CREATE TYPE … AS RANGE`                      | 1       | 1           |
-| 43   | `DROP FUNCTION`                               | 1       | 1           |
-| 44   | `FILTER`                                      | 1       | 1           |
-| 45   | `UNLOGGED`                                    | 1       | 1           |
-| 46   | `UPDATE`                                      | 1       | 1           |
-| 47   | `bit`                                         | 1       | 1           |
-| 48   | `model: DuplicateTrigger`                     | 1       | 1           |
-| 49   | `model: NameTooLong`                          | 1       | 1           |
-| 50   | `model: UnboundSequenceReference`             | 1       | 1           |
-| 51   | `model: UnknownExtension`                     | 1       | 1           |
-| 52   | `model: UnsupportedMaterializedViewIndex`     | 1       | 1           |
+| 34   | `ALTER INDEX`                                 | 1       | 1           |
+| 35   | `ALTER TABLE IF EXISTS`                       | 1       | 1           |
+| 36   | `ALTER TABLE … ALTER COLUMN … SET STATISTICS` | 1       | 1           |
+| 37   | `ALTER TABLE … ALTER COLUMN … SET STORAGE`    | 1       | 1           |
+| 38   | `CREATE AGGREGATE`                            | 1       | 1           |
+| 39   | `CREATE OPERATOR`                             | 1       | 1           |
+| 40   | `CREATE PUBLICATION`                          | 1       | 1           |
+| 41   | `CREATE TYPE … AS RANGE`                      | 1       | 1           |
+| 42   | `DROP FUNCTION`                               | 1       | 1           |
+| 43   | `FILTER`                                      | 1       | 1           |
+| 44   | `UNLOGGED`                                    | 1       | 1           |
+| 45   | `UPDATE`                                      | 1       | 1           |
+| 46   | `bit`                                         | 1       | 1           |
+| 47   | `model: DuplicateTrigger`                     | 1       | 1           |
+| 48   | `model: NameTooLong`                          | 1       | 1           |
+| 49   | `model: UnboundSequenceReference`             | 1       | 1           |
+| 50   | `model: UnknownExtension`                     | 1       | 1           |
+| 51   | `model: UnsupportedMaterializedViewIndex`     | 1       | 1           |
 
 ## Environment forms
 
@@ -178,5 +176,5 @@ Session and ownership forms (`SET`, `set_config`, `OWNER TO`, `GRANT`, `REVOKE`,
 | supabase-postgres   | pg_dump | other       | PostgreSQL   | 17.12       | 80         | 27       | no       | unverified on 18.7: extension "supabase_vault" not available on the server                         | not checked                                                   |
 | temporal            | ddl     | application | MIT          | 12          | 43         | 0        | yes      | valid on 18.7                                                                                      | round-trips on 18.7                                           |
 | temporal-visibility | ddl     | application | MIT          | 12          | 79         | 2        | no       | valid on 18.7                                                                                      | omissions on 18.7: 1 unsupported, 76 dependent                |
-| umami               | ddl     | prisma      | MIT          | 15          | 216        | 19       | no       | valid on 18.7                                                                                      | omissions on 18.7: 5 unsupported                              |
+| umami               | ddl     | prisma      | MIT          | 15          | 216        | 17       | no       | valid on 18.7                                                                                      | omissions on 18.7: 5 unsupported                              |
 | vercel-ai-chatbot   | ddl     | drizzle     | Apache-2.0   | unspecified | 7          | 0        | yes      | valid on 18.7                                                                                      | round-trips on 18.7                                           |

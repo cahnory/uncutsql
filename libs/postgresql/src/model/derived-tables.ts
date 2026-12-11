@@ -218,13 +218,17 @@ export const placedQuery = (query: Query, namesOf: NamesOf): Query | undefined =
 };
 
 /**
- * Whether a `FROM` item makes rows `opaque`: `TABLESAMPLE`, `LATERAL` (a scalar subquery is an
- * expression, not a `FROM` item), or a derived table whose query does not lower.
+ * Whether a `FROM` item makes rows `opaque`: `TABLESAMPLE`, a table function or `ROWS FROM`,
+ * `LATERAL` (a scalar subquery is an expression, not a `FROM` item), or a derived table whose
+ * query does not lower.
  */
 export const opaqueSource = (item: FromItem | undefined, namesOf: NamesOf): boolean => {
   switch (item?._tag) {
     case "TableReference": {
       return item.sample !== undefined;
+    }
+    case "TableFunction": {
+      return true;
     }
     case "Join": {
       return opaqueSource(item.left, namesOf) || opaqueSource(item.right, namesOf);

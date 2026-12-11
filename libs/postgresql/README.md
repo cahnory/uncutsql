@@ -191,7 +191,8 @@ To apply those migrations, also install
   expressions and predicates, with a message naming the position. In views, queries and data
   statements (`UPDATE … FROM`, `DELETE … USING`), `FROM` takes `ONLY`, column alias lists,
   `TABLESAMPLE SYSTEM | BERNOULLI`, derived tables (`LATERAL` too, `VALUES` included),
-  comma-separated lists, `NATURAL` joins, `USING (…) AS alias` and an alias on a parenthesized join,
+  comma-separated lists, `NATURAL` joins, `USING (…) AS alias`, an alias on a parenthesized join, and
+  table functions and `ROWS FROM` (`LATERAL`, `WITH ORDINALITY`, column definition lists),
   with PostgreSQL's names and scopes. What PostgreSQL refuses there is refused with its message: a
   duplicate `FROM` name (`DuplicateRelation`); too many column aliases, a `LATERAL` reference across
   a `RIGHT` or `FULL` join, or an ambiguous reference (`IncompatibleChange`, ambiguity only when
@@ -199,8 +200,9 @@ To apply those migrations, also install
   alias column lists and derived tables as the tables and queries they stand for; a comma list or
   join may repeat rows unless keys show that each updated row matches once; the rows of
   `TABLESAMPLE`, `LATERAL` and of a derived table that is grouped, limited, compound or a `VALUES`
-  list (except `INSERT … SELECT *` from it) are unknown. Table functions and `ROWS FROM` are not
-  supported yet.
+  list (except `INSERT … SELECT *` from it), of table functions and of `ROWS FROM` are unknown. A
+  function's columns come from its definition list, its declared result or a short list of built-ins
+  (`generate_series`, `unnest`, `json_each` …); for any other function every column name is accepted.
   A query can start with `WITH name [(column, …)] AS (query) [, …]`, also inside a parenthesized
   operand or a subquery. A `FROM` reference to a CTE name reads the CTE, never a table of that
   name, and adds no dependency; the tables read in the CTE bodies do. A CTE sees the ones before

@@ -55,6 +55,26 @@ test("TABLESAMPLE and LATERAL make rows opaque", () => {
   shapes("Total", ["SELECT (SELECT d FROM u WHERE u.a = t.a) FROM t"]);
 });
 
+test("table functions and ROWS FROM make rows opaque", () => {
+  shapes("Opaque", [
+    "SELECT * FROM generate_series(1, 2)",
+    "SELECT * FROM ROWS FROM (generate_series(1, 2)) WITH ORDINALITY",
+    "SELECT * FROM t, LATERAL generate_series(1, t.a) AS g",
+    "SELECT * FROM (SELECT g FROM generate_series(1, 2) AS g) AS x",
+    "INSERT INTO z (k) SELECT g FROM generate_series(1, 2) AS g",
+    "INSERT INTO z (k) SELECT g::int FROM t JOIN generate_series(1, 2) AS g ON g = t.a",
+    "UPDATE z SET k = 1 FROM generate_series(1, 2) AS g WHERE z.k = g",
+    "UPDATE z SET k = 1 FROM t, generate_series(1, 2) AS g WHERE z.k = t.a",
+    "DELETE FROM z USING generate_series(1, 2) AS g WHERE z.k = g",
+  ]);
+  // The reads are those of the arguments, subqueries included.
+  const read = flow("DELETE FROM z USING generate_series(1, (SELECT d FROM u)) AS g");
+  assert.deepEqual(read.rows.sources, [identity("u"), identity("z")]);
+  assert.deepEqual(flow("SELECT 1 FROM t, generate_series(1, t.b) AS g").reads, [
+    { column: "b", table: identity("t") },
+  ]);
+});
+
 test("comma lists and joins may multiply", () => {
   shapes("MayMultiply", [
     "SELECT 1 FROM t, u",

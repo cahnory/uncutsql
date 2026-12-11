@@ -266,7 +266,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     expression,
     members: (context) => rules.expressionMembers(context, lexical, subquery),
   });
-  const query = rules.query({ expression, lexicon, names });
+  const query = rules.query({ expression, lexicon, names, typeName: type });
   // Statements: each member record is built once, a plain record inside the assembly. PostgreSQL
   // forbids subqueries outside views, so every DDL position reads a guarded expression.
   const checkExpression = withoutSubqueries(expression, "CHECK constraints");
@@ -295,7 +295,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const dataRules = {
     expression,
     from: fromItemRule(
-      { expression, names, query: () => query },
+      { expression, names, query: () => query, typeName: type },
       tableReferenceRule({ expression, names }),
     ),
     names,

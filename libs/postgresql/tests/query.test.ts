@@ -291,9 +291,6 @@ test("parenthesized joins: left nesting is not kept, right nesting is", () => {
   ]) {
     failure(source);
   }
-  // Table functions stay rejected inside parentheses.
-  unsupported("SELECT * FROM a JOIN (LATERAL f() JOIN b ON TRUE) ON TRUE", "a table function");
-  unsupported("SELECT * FROM (a JOIN f() ON TRUE)", "a table function");
 });
 
 test("ORDER BY, LIMIT and OFFSET", () => {
@@ -387,11 +384,7 @@ test("WITH queries reject duplicate names, long column lists and a second WITH",
 });
 
 test("every Out form of Decision 4 is a committed error naming the form", () => {
-  unsupported("SELECT * FROM a, LATERAL f(a.x)", "a table function");
-  unsupported("SELECT * FROM LATERAL f()", "a table function");
-  unsupported("SELECT * FROM a CROSS JOIN LATERAL f()", "a table function");
   // Forms beside the Out list, rejected by name too.
-  unsupported("SELECT * FROM generate_series(1, 2)", "a table function");
   unsupported("SELECT a INTO b FROM t", "SELECT INTO");
 });
 
@@ -549,13 +542,6 @@ test("subqueries read in every expression position of a query", () => {
     _tag: "ScalarSubquery",
     query: decode("SELECT 1"),
   });
-});
-
-test("table functions stay rejected inside subqueries", () => {
-  assert.match(
-    failure("SELECT a FROM t WHERE EXISTS (SELECT 1 FROM LATERAL f(a))"),
-    /table function/,
-  );
 });
 
 test("query is a field of every grammar and reads alike in each", () => {

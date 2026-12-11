@@ -128,10 +128,13 @@ export const resolveDataStatement = (
   let opaque = false;
   let scope: NodeScope = { entries: [] };
   const read = columnsOf(state);
-  const columns: ColumnsOf = (schema, name) =>
-    schema === temporarySchema
-      ? temporaries.get(name)?.table.columns.map((column) => column.name)
-      : read(schema, name);
+  const columns: ColumnsOf = Object.assign(
+    (schema: string, name: string) =>
+      schema === temporarySchema
+        ? temporaries.get(name)?.table.columns.map((column) => column.name)
+        : read(schema, name),
+    { resultOf: read.resultOf! },
+  );
   const exists = (schema: string, name: string): boolean => {
     if (schema === temporarySchema) {
       return temporaries.has(name);

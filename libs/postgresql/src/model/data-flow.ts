@@ -535,7 +535,21 @@ const fromSources = (
 ) => {
   const sources: TableIdentity[] = [];
   let derived = false;
+  /** The relations of the subqueries under `node`. */
+  const nested = (node: unknown) => {
+    for (const found of taggedNodes(node, "TableReference")) {
+      const reference = found as unknown as TableReference;
+      // A name that is no relation is a CTE.
+      if (scopedTable({ structure, temporaries }, identityOf(temporaries, reference))) {
+        visit(reference);
+      }
+    }
+  };
   const visit = (from: FromItem) => {
+    if (from._tag === "TableFunction") {
+      nested(from.functions);
+      return;
+    }
     if (from._tag === "Join") {
       visit(from.left);
       visit(from.right);
@@ -553,13 +567,7 @@ const fromSources = (
         }
         return;
       }
-      for (const node of taggedNodes(from.query, "TableReference")) {
-        const reference = node as unknown as TableReference;
-        // A name that is no relation is a CTE.
-        if (scopedTable({ structure, temporaries }, identityOf(temporaries, reference))) {
-          visit(reference);
-        }
-      }
+      nested(from.query);
       return;
     }
     const identity = identityOf(temporaries, from);

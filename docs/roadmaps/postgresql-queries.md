@@ -25,17 +25,17 @@ Decided with the user (2026-12-11):
 
 ## Milestones
 
-| ID     | Owner             | Depends on     | Deliverable                                               | Relative effort | Status         |
-| ------ | ----------------- | -------------- | --------------------------------------------------------- | --------------- | -------------- |
-| PGQ-01 | Docs              | —              | ADR 0054 accepted, speed budget                           | Low             | ✅ Done        |
-| PGQ-02 | Core / PostgreSQL | PGQ-01         | Several flows per statement, `TRUNCATE`                   | Medium          | ✅ Done        |
-| PGQ-03 | PostgreSQL        | PGQ-01         | Query statements and clauses                              | Medium          | ✅ Done        |
-| PGQ-04 | PostgreSQL        | PGQ-03         | `FROM` items and joins                                    | Medium–high     | 🚧 In progress |
-| PGQ-05 | PostgreSQL        | PGQ-02, PGQ-04 | `INSERT`, `UPDATE`, `DELETE`, writes to views             | Medium–high     | ⏳ Pending     |
-| PGQ-06 | PostgreSQL        | PGQ-05         | `MERGE`                                                   | Medium–high     | ⏳ Pending     |
-| PGQ-07 | PostgreSQL        | PGQ-06         | `WITH`, read-only and data-modifying                      | High            | ⏳ Pending     |
-| PGQ-08 | PostgreSQL        | PGQ-02, PGQ-07 | Query result typing, `CREATE TABLE … AS`, `SELECT … INTO` | High            | ⏳ Pending     |
-| PGQ-09 | Harness / all     | PGQ-02..08     | Rejection probes, 100%, documentation, release            | Medium          | ⏳ Pending     |
+| ID     | Owner             | Depends on     | Deliverable                                               | Relative effort | Status     |
+| ------ | ----------------- | -------------- | --------------------------------------------------------- | --------------- | ---------- |
+| PGQ-01 | Docs              | —              | ADR 0054 accepted, speed budget                           | Low             | ✅ Done    |
+| PGQ-02 | Core / PostgreSQL | PGQ-01         | Several flows per statement, `TRUNCATE`                   | Medium          | ✅ Done    |
+| PGQ-03 | PostgreSQL        | PGQ-01         | Query statements and clauses                              | Medium          | ✅ Done    |
+| PGQ-04 | PostgreSQL        | PGQ-03         | `FROM` items and joins                                    | Medium–high     | ✅ Done    |
+| PGQ-05 | PostgreSQL        | PGQ-02, PGQ-04 | `INSERT`, `UPDATE`, `DELETE`, writes to views             | Medium–high     | ⏳ Pending |
+| PGQ-06 | PostgreSQL        | PGQ-05         | `MERGE`                                                   | Medium–high     | ⏳ Pending |
+| PGQ-07 | PostgreSQL        | PGQ-06         | `WITH`, read-only and data-modifying                      | High            | ⏳ Pending |
+| PGQ-08 | PostgreSQL        | PGQ-02, PGQ-07 | Query result typing, `CREATE TABLE … AS`, `SELECT … INTO` | High            | ⏳ Pending |
+| PGQ-09 | Harness / all     | PGQ-02..08     | Rejection probes, 100%, documentation, release            | Medium          | ⏳ Pending |
 
 ```mermaid
 flowchart TD
@@ -49,8 +49,7 @@ flowchart TD
     Q8 --> Q9[PGQ-09 Rejection probes, 100%, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class Q1,Q2,Q3 done
-    class Q4 active
+    class Q1,Q2,Q3,Q4 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -99,13 +98,14 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 - [x] `ONLY`, `*`, `ONLY (name)`, alias with column list, `TABLESAMPLE SYSTEM | BERNOULLI … [REPEATABLE]`.
       Done: [FROM items](../../libs/postgresql/DEVELOPMENT.md#from-scopes-adr-0054-decision-32-pgq-04-1-c), [data flow](../../libs/postgresql/DEVELOPMENT.md#data-flow-lowering-adr-0048).
-- [ ] Derived tables: `(select)` with and without alias, with column aliases, `(VALUES …) alias (…)`, `LATERAL (select)`.
+- [x] Derived tables: `(select)` with and without alias, with column aliases, `(VALUES …) alias (…)`, `LATERAL (select)`.
       Done: [data flow](../../libs/postgresql/DEVELOPMENT.md#data-flow-lowering-adr-0048).
-- [ ] Table functions: `f(…)` with alias and column aliases, `WITH ORDINALITY`, column definition lists, `LATERAL`, `ROWS FROM (…)` with column definitions and `WITH ORDINALITY`. Result columns from the declared function or the built-in catalog, or from the definition list.
+- [x] Table functions: `f(…)` with alias and column aliases, `WITH ORDINALITY`, column definition lists, `LATERAL`, `ROWS FROM (…)` with column definitions and `WITH ORDINALITY`. Result columns from the declared function or the built-in catalog, or from the definition list.
+      Done: [column sources](../../libs/postgresql/DEVELOPMENT.md#from-scopes-adr-0054-decision-32-pgq-04-1-c).
 - [x] Comma-separated `FROM` lists; `NATURAL` joins; `USING (…) AS alias`; parenthesized joined tables with alias.
       Done: [data flow](../../libs/postgresql/DEVELOPMENT.md#data-flow-lowering-adr-0048).
-- [ ] Name resolution and scopes as ADR 0054 Decision 3.2 states, in queries, views and data statements alike; data-flow rows as Decision 3.3.
-      Every form above except table functions parses. Names and scopes are done, with PostgreSQL's reference refusals ([FROM scopes](../../libs/postgresql/DEVELOPMENT.md#from-scopes-adr-0054-decision-32-pgq-04-1-c)); Decision 3.3 is lowered for these forms ([data flow](../../libs/postgresql/DEVELOPMENT.md#data-flow-lowering-adr-0048)).
+- [x] Name resolution and scopes as ADR 0054 Decision 3.2 states, in queries, views and data statements alike; data-flow rows as Decision 3.3.
+      Done: [FROM scopes](../../libs/postgresql/DEVELOPMENT.md#from-scopes-adr-0054-decision-32-pgq-04-1-c), [data flow](../../libs/postgresql/DEVELOPMENT.md#data-flow-lowering-adr-0048).
 
 **Acceptance:** the coverage report shows `Query: FROM items` and `Query: joins` covered. The corpus report's `derived table`, `LATERAL`, `comma-separated FROM list` and `table function` blockers are gone. The three `Query: locking clause` forms whose probes use a comma-separated `FROM` list (`FOR lock_strength OF from_reference [, ...]`, `FOR lock_strength … NOWAIT`, `Several locking clauses`) are covered too; `OF` resolves against comma-list items.
 **Depends on:** PGQ-03

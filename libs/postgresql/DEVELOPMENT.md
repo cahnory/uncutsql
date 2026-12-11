@@ -1817,10 +1817,17 @@ relation (`ONLY (t)` prints as `ONLY t`) and `*` is not, since descendants are t
 - `(join) AS alias[ (c, …)]`; without an alias, parentheses stay only around a join on the right
 - `item, item[, …]` (`FromList`), looser than `JOIN`
 
-Table functions and `ROWS FROM` are not read yet.
+- `[LATERAL ]call[ WITH ORDINALITY][ AS alias[ (c, …)]]`, or `[LATERAL ]call AS[ alias] (name type, …)`
+- `[LATERAL ]ROWS FROM (call[ AS (name type, …)], …)[ WITH ORDINALITY][ AS alias[ (c, …)]]`; a
+  list written after a one-function `ROWS FROM` moves inside it
+
+A table function is a `TableFunction` node. Its calls are plain `FunctionCall`s: the other forms
+PostgreSQL takes there (`coalesce(…)`, `CAST`, `current_date`) are refused, and so is `COLLATE` in a
+definition list. PostgreSQL's refusals of definition lists and of `FOR … OF` a function are parse
+errors in its words.
 
 **Breaking changes:** `FromItem` adds `FromList`, and its other members are `TableExpression`
-(`DerivedTable`, `Join`, `TableReference`), which `Join.left` and `right` now hold; `TableReference`
+(`DerivedTable`, `Join`, `TableFunction`, `TableReference`), which `Join.left` and `right` now hold; `TableReference`
 gains `only`, `columnAliases` and `sample`; `Join` gains `alias`, `columnAliases`, `natural` and
 `usingAlias`.
 
@@ -1838,8 +1845,27 @@ is a relation, a CTE, a derived table, a join (`join`) or one of them under an a
 renames. `ONLY` and `*` read the table. `outputNames` and `queryColumns` read derived tables, CTEs
 and `*` over joins through the same levels.
 
+The columns of a table function, decided for each of its functions:
+
+1. A column definition list gives them.
+2. Else a declared function gives its `RETURNS TABLE` or OUT columns (`columnN` for an unnamed one
+   of several), and any other result one column, named by the alias of a function alone, else by the
+   function. `record` without OUT parameters is not known, nor are overloads that disagree. A table
+   or composite result type would give its columns, but no function can declare one today
+   (`UndeclaredType`).
+3. Else a built-in function reads `builtinResultColumns` (`model/builtin-functions.ts`):
+   `generate_series`, `generate_subscripts`, one-argument `unnest`, `regexp_matches`,
+   `regexp_split_to_table`, `string_to_table`, `json[b]_object_keys` (one column),
+   `json[b]_array_elements[_text]` (`value`) and `json[b]_each[_text]` (`key`, `value`). Any other
+   built-in or extension function is not known. `unnest(tsvector)` reads as the one-column `unnest`.
+4. `WITH ORDINALITY` adds `ordinality`; `ROWS FROM` concatenates. One function not known makes the
+   whole item's columns not all known, so any column name resolves.
+
+Definition lists are not checked against function results. An undeclared function is refused where
+calls are checked (`model/function-calls.ts`).
+
 Parts see what PostgreSQL lets them: a non-LATERAL derived table and `TABLESAMPLE` arguments see
-none of the items before them, a LATERAL one sees them, `ON` sees the two sides of its join, and the
+none of the items before them, a LATERAL one and every table function see them, `ON` sees the two sides of its join, and the
 written table of a data statement is not for its FROM items. The tables inside an aliased join are
 hidden from names but not from `FOR … OF`, which reaches every FROM item of its level; `OF` a join
 alias is a parse error, as in PostgreSQL.
@@ -1901,7 +1927,7 @@ item (`unsupported`).
   sets, `ROLLUP` and `CUBE` included), a `WINDOW` clause, `LIMIT`, `OFFSET`, `FETCH`, `SKIP LOCKED`, `WITH`, compounds, views as sources, and result columns calling a function that is not known to be scalar.
 - `FROM` items (ADR 0054 Decision 3.3): `ONLY`, `*`, alias column lists, `USING … AS` and aliased
   joins lower as the table or join they name; a comma list or `NATURAL` join is a join
-  (`MayMultiply`). `TABLESAMPLE` and `LATERAL` rows are `Opaque` (a scalar subquery is an
+  (`MayMultiply`). `TABLESAMPLE`, table function, `ROWS FROM` and `LATERAL` rows are `Opaque` (a scalar subquery is an
   expression, not a `FROM` item, and does not count).
 - Derived tables (`placedQuery` and `placedSource` in `src/model/derived-tables.ts`, the helper for
   CTEs too): the query is placed where it is read, so its `FROM` becomes the outer one, its columns

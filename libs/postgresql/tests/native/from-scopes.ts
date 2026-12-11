@@ -32,6 +32,7 @@ const refusals: Readonly<
       ["CREATE VIEW w AS SELECT 1 FROM t, public.t", "View public.w"],
       ["UPDATE z SET k = 1 FROM z", "UPDATE public.z"],
       ["DELETE FROM z USING u, u", "DELETE FROM public.z"],
+      ["SELECT 1 FROM generate_series(1, 2), generate_series(1, 2)", "SELECT"],
     ],
     code: "DuplicateRelation",
   },
@@ -73,6 +74,7 @@ const refusals: Readonly<
       ["SELECT 1 FROM t JOIN u USING (zz)", "SELECT"],
       ["SELECT 1 FROM t JOIN u USING (a, a)", "SELECT"],
       ["SELECT 1 FROM t TABLESAMPLE foo (1)", "SELECT"],
+      ["SELECT 1 FROM json_to_record('{}') AS (x integer, x text)", "SELECT"],
       ["WITH c AS (SELECT 1) SELECT 1 FROM c TABLESAMPLE system (1)", "SELECT"],
     ],
     code: "",
@@ -80,6 +82,7 @@ const refusals: Readonly<
   "too many column aliases": {
     cases: [
       ["SELECT 1 FROM t AS x (p, q, r, y)", "SELECT"],
+      ["SELECT 1 FROM generate_series(1, 2) AS g (p, q)", "SELECT"],
       ["WITH c AS (SELECT 1) SELECT 1 FROM c AS x (p, q)", "SELECT"],
       ["SELECT 1 FROM (SELECT 1) AS x (p, q)", "SELECT"],
       ["CREATE VIEW w AS SELECT 1 FROM (VALUES (1)) AS x (p, q)", "View public.w"],
@@ -101,7 +104,57 @@ const codes: Readonly<Record<string, string>> = {
 const replay = (sql: string) =>
   Effect.flatMap(dialect.parse(`${tables}\n${sql};`), (ast) => dialect.toDatabaseSchema(ast));
 
+const functions = `CREATE FUNCTION pairs(n integer) RETURNS TABLE (x integer, y text)
+  LANGUAGE sql AS 'SELECT 1, ''a''';
+CREATE FUNCTION outs(n integer, OUT p integer, OUT integer) LANGUAGE sql AS 'SELECT 1, 2';
+CREATE FUNCTION one(OUT q integer) LANGUAGE sql AS 'SELECT 1';`;
+
+/** Queries whose columns both PostgreSQL and the replay find. */
+const functionColumns: readonly string[] = [
+  "SELECT p, column2 FROM outs(1)",
+  "SELECT q FROM one() AS o",
+  "SELECT x, p.y, p FROM pairs(1) AS p",
+  "SELECT g, g.g FROM generate_series(1, 2) AS g",
+  "SELECT unnest FROM unnest(ARRAY[1])",
+  "SELECT key, value FROM json_each('{}') AS j",
+  "SELECT value FROM jsonb_array_elements_text('[]')",
+  "SELECT json_object_keys FROM json_object_keys('{}')",
+  "SELECT regexp_matches, string_to_table FROM regexp_matches('a', 'a'), string_to_table('a', ',')",
+  "SELECT n, o FROM generate_series(1, 2) WITH ORDINALITY AS g (n, o)",
+  "SELECT generate_series, x, z, ordinality FROM ROWS FROM (generate_series(1, 2), pairs(1), json_to_record('{}') AS (z integer)) WITH ORDINALITY",
+  "SELECT r FROM t, LATERAL ROWS FROM (generate_series(1, t.a)) AS r",
+  "SELECT g FROM t, generate_series(1, t.a) AS g",
+  "SELECT x FROM ROWS FROM (json_to_record('{}')) AS r (x integer)",
+  "SELECT 1 FROM generate_series(1, 2) FOR UPDATE",
+];
+
+/** Table function syntax PostgreSQL refuses while it analyzes, and the parser with its words. */
+const functionSyntax: readonly string[] = [
+  "SELECT 1 FROM json_to_record('{}') WITH ORDINALITY AS (x integer)",
+  "SELECT 1 FROM ROWS FROM (generate_series(1, 2), generate_series(1, 2)) AS r (x integer)",
+  "SELECT 1 FROM ROWS FROM (json_to_record('{}') AS (x integer)) AS r (y integer)",
+  "SELECT 1 FROM unnest(ARRAY[1], ARRAY[2]) AS r (x integer)",
+  "SELECT 1 FROM generate_series(1, 2) FOR UPDATE OF generate_series",
+];
+
 export const fromScopeTests = (native: Native, server: NativeServer): void => {
+  native("table function columns and refusals match PostgreSQL", () =>
+    server.withDatabase(async (client) => {
+      await client.query(`${tables}\n${functions}`);
+      for (const sql of functionColumns) {
+        await client.query(sql);
+        await Effect.runPromise(replay(`${functions}\n${sql}`));
+      }
+      for (const sql of functionSyntax) {
+        const { message } = (await client.query(sql).then(
+          () => assert.fail(`${sql} was accepted`),
+          (error: unknown) => error,
+        )) as Error;
+        const error = await Effect.runPromise(Effect.flip(dialect.parse(sql)));
+        assert.ok(error.message.includes(message), `${sql}: ${error.message} / ${message}`);
+      }
+    }),
+  );
   for (const [name, { cases, code }] of Object.entries(refusals)) {
     native(`${name} is refused by PostgreSQL and the replay alike`, () =>
       server.withDatabase(async (client) => {
