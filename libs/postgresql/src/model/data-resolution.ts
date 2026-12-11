@@ -225,14 +225,12 @@ export const callsDeclared = (node: unknown, structure: Structure): boolean =>
   declaredCalled(node, structure).length > 0;
 
 /**
- * Whether `node` calls a declared function that may write: without a declared volatility, or
- * `VOLATILE`. Its body is not modeled, so it may write any table.
+ * Whether `node` calls a declared function that may write: a volatile one, which the structure
+ * stores without a volatility (`VOLATILE` is the default and is not kept). Its body is not modeled,
+ * so it may write any table.
  */
 export const callsVolatileDeclared = (node: unknown, structure: Structure): boolean =>
-  declaredCalled(node, structure).some(({ definition }) => {
-    const volatility = definition["volatility"];
-    return volatility === undefined || String(volatility).toLowerCase() === "volatile";
-  });
+  declaredCalled(node, structure).some(({ definition }) => definition["volatility"] === undefined);
 
 /**
  * Every name of a data statement that does not resolve in the structure at the statement, and what
