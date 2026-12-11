@@ -1,4 +1,7 @@
+import type { Delete, Update } from "../data-statements.ts";
 import type { Expression, FunctionCall } from "../expression/types.ts";
+import type { Merge } from "../merge.ts";
+import type { Insert } from "../session-data.ts";
 import type { TypeName } from "../type-name.ts";
 
 /**
@@ -301,9 +304,19 @@ export interface CommonTableExpression {
   /** `MATERIALIZED` or `NOT MATERIALIZED` (`false`). */
   readonly materialized?: boolean;
   readonly name: string;
-  readonly query: Query;
+  /** A query, or a data-modifying statement (ADR 0054 Decision 4.2). */
+  readonly query: CteBody;
   readonly search?: SearchClause;
 }
+
+/** The data-modifying statements a CTE may hold. */
+export type CteWrite = Delete | Insert | Merge | Update;
+
+/** What a CTE holds. */
+export type CteBody = CteWrite | Query;
+
+/** Whether a CTE body modifies data. */
+export const isCteWrite = (body: CteBody): body is CteWrite => body._tag !== "Query";
 
 /** `[WITH [RECURSIVE] cte [, …]]`. */
 export interface WithClause {

@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **28.3%**. Of 1856 forms, 499 are covered, 58 partial and 1299 missing; 999 of 3989 probes parse.
+Coverage: **28.5%**. Of 1856 forms, 503 are covered, 58 partial and 1295 missing; 1004 of 3989 probes parse.
 
-Rejection probes: the dialect refuses 8 of 8.
+Rejection probes: the dialect refuses 13 of 13.
 
 | Section | Coverage | Forms | Covered | Partial | Missing | Probes parsed |
 | ------- | -------- | ----- | ------- | ------- | ------- | ------------- |
@@ -76,7 +76,7 @@ Rejection probes: the dialect refuses 8 of 8.
 | [Query: set operations](#query-set-operations) | 100.0% | 7 | 7 | 0 | 0 | 16 / 16 |
 | [Query: ORDER BY, LIMIT, OFFSET, FETCH](#query-order-by-limit-offset-fetch) | 100.0% | 11 | 11 | 0 | 0 | 31 / 31 |
 | [Query: locking clause](#query-locking-clause) | 100.0% | 9 | 9 | 0 | 0 | 13 / 13 |
-| [Query: WITH](#query-with) | 76.5% | 17 | 13 | 0 | 4 | 16 / 21 |
+| [Query: WITH](#query-with) | 100.0% | 17 | 17 | 0 | 0 | 21 / 21 |
 | [Query: VALUES, TABLE and SELECT INTO](#query-values-table-and-select-into) | 55.6% | 9 | 5 | 0 | 4 | 14 / 24 |
 | [INSERT](#insert) | 100.0% | 27 | 27 | 0 | 0 | 47 / 47 |
 | [UPDATE](#update) | 100.0% | 15 | 15 | 0 | 0 | 29 / 29 |
@@ -110,7 +110,7 @@ Rejection probes: the dialect refuses 8 of 8.
 | [XML functions and predicates](#xml-functions-and-predicates) | 7.9% | 19 | 1 | 1 | 17 | 2 / 42 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 |
 | [Data types](#data-types) | 41.4% | 122 | 50 | 1 | 71 | 71 / 160 |
-| **All** | 28.3% | 1856 | 499 | 58 | 1299 | 999 / 3989 |
+| **All** | 28.5% | 1856 | 503 | 58 | 1295 | 1004 / 3989 |
 
 ## CREATE TABLE
 
@@ -3705,21 +3705,11 @@ Rejection probes: the dialect refuses 8 of 8.
 | [WITH RECURSIVE … CYCLE … SET … TO … DEFAULT … USING …](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-CYCLE) | covered | 1 / 1 |
 | [WITH RECURSIVE … SEARCH … CYCLE …](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-CYCLE) | covered | 1 / 1 |
 | [WITH in a subquery](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-SELECT) | covered | 1 / 1 |
-| [WITH … AS ( INSERT … )](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-MODIFYING) | missing | 0 / 2 |
-| [WITH … AS ( UPDATE … )](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-MODIFYING) | missing | 0 / 1 |
-| [WITH … AS ( DELETE … )](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-MODIFYING) | missing | 0 / 1 |
-| [WITH … AS ( MERGE … )](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-MODIFYING) | missing | 0 / 1 |
+| [WITH … AS ( INSERT … )](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-MODIFYING) | covered | 2 / 2 |
+| [WITH … AS ( UPDATE … )](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-MODIFYING) | covered | 1 / 1 |
+| [WITH … AS ( DELETE … )](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-MODIFYING) | covered | 1 / 1 |
+| [WITH … AS ( MERGE … )](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-MODIFYING) | covered | 1 / 1 |
 | [WITH RECURSIVE with a data-modifying statement](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-MODIFYING) | covered | 1 / 1 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- WITH … AS ( INSERT … ): `WITH w AS (INSERT INTO st_t VALUES (1, 'x') RETURNING a) SELECT a FROM w;`
-- WITH … AS ( INSERT … ): `WITH w AS (INSERT INTO st_t VALUES (1, 'x')) SELECT 1 AS st_done;`
-- WITH … AS ( UPDATE … ): `WITH w AS (UPDATE st_t SET b = 'z' RETURNING a) SELECT a FROM w;`
-- WITH … AS ( DELETE … ): `WITH w AS (DELETE FROM st_t RETURNING a) SELECT a FROM w;`
-- WITH … AS ( MERGE … ): `WITH w AS (MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN MATCHED THEN DELETE RETURNING st_t.a) SELECT a FROM w;`
-
-</details>
 
 ## Query: VALUES, TABLE and SELECT INTO
 

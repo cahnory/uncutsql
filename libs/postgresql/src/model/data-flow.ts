@@ -37,7 +37,14 @@ import { assignedColumns } from "../codecs/data-statements.ts";
 import type { AssignedColumn, SetClause, SetTarget } from "../codecs/data-statements.ts";
 import type { Expression } from "../codecs/expression/types.ts";
 import type { Merge, MergeInsert, MergeWhen } from "../codecs/merge.ts";
-import type { FromItem, Query, SelectCore, TableReference } from "../codecs/query/types.ts";
+import type {
+  FromItem,
+  Query,
+  SelectCore,
+  TableReference,
+  WithClause,
+} from "../codecs/query/types.ts";
+import { isCteWrite } from "../codecs/query/types.ts";
 import type { Statement } from "../codecs/schema.ts";
 import type { Insert } from "../codecs/session-data.ts";
 import { statementLocation } from "../documents.ts";
@@ -54,6 +61,7 @@ import {
 import { trivia } from "../tokens.ts";
 import { builtinAggregateNames } from "./builtin-functions.ts";
 import { foreignKeyReferences } from "./constraints.ts";
+import { carriedWrite } from "./cte-sources.ts";
 import { structureCosts, tableLock } from "./data-flow-costs.ts";
 import {
   assignedValue,
@@ -1041,12 +1049,17 @@ const valueDomains = (
 };
 
 /** The flow of a data statement, guards apart; one per truncated table for a `TRUNCATE`. */
-const dataFlow = (authored: DataStatement, state: ReplayState): Flow | readonly Flow[] => {
+const dataFlow = (
+  authored: DataStatement,
+  state: ReplayState,
+  /** The group of the flows of a `MERGE`: one per `MERGE` of a statement. */
+  disjointGroup = 0,
+): Flow | readonly Flow[] => {
   const resolved = resolveDataStatement(state.structure, state.temporaries, authored);
   // The lowering reads the CTEs as derived tables; what the statement reads and writes is as
   // written, unreferenced CTEs included.
   const inlined = hasWith(authored)
-    ? inlinedCtes(qualified(authored, state.temporaries))
+    ? inlinedCtes(qualified(authored, state.temporaries), undefined, carriedWrite(namesOf(state)))
     : authored;
   const resolution =
     inlined === authored
@@ -1142,7 +1155,6 @@ const dataFlow = (authored: DataStatement, state: ReplayState): Flow | readonly 
       ] as const
     ).flatMap(([tag, kind]) => (whens.some(({ action }) => action._tag === tag) ? [kind] : []));
   /** PostgreSQL keeps the rows of the actions of one `MERGE` apart. */
-  const disjointGroup = 0;
   if (view?._tag === "Trigger") {
     const flow = {
       assignments: [],
@@ -1644,7 +1656,34 @@ export const flowLowering = (statements: readonly Statement[]) => {
         const guarded: Pick<DataFlow, "costs" | "guard"> = guard
           ? { costs: [{ _tag: "Scan", reason: "guard", table: guard.table! }], guard }
           : {};
-        const flows = [dataFlow(statement, state)]
+        // The flows of the data-modifying CTEs come first, all on the statement's snapshot.
+        const holder: WithClause =
+          statement._tag === "QueryStatement"
+            ? statement.query
+            : "with" in statement
+              ? statement
+              : {};
+        const ctes = holder.with ?? [];
+        const parts = ctes.flatMap((cte, at) =>
+          isCteWrite(cte.query)
+            ? [
+                dataFlow(
+                  {
+                    ...cte.query,
+                    ...(at === 0
+                      ? {}
+                      : {
+                          ...(holder.recursive ? { recursive: true as const } : {}),
+                          with: [...ctes.slice(0, at), ...(cte.query.with ?? [])],
+                        }),
+                  },
+                  state,
+                  at,
+                ),
+              ]
+            : [],
+        );
+        const flows = [...parts, dataFlow(statement, state, ctes.length)]
           .flat()
           .map((flow) => ({ ...flow, ...guarded, ...location }));
         return () => flows;

@@ -18,6 +18,7 @@ import { isEnumDataType } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
 import {
   addedColumns,
+  cteQuery,
   fromOperands,
   hasUsing,
   mapChildren,
@@ -269,7 +270,7 @@ const cteColumns = (
   cte: CommonTableExpression,
   environment: Environment,
 ): Columns | undefined => {
-  const query = cte.query as unknown as Record_;
+  const query = cteQuery(cte.query) as unknown as Record_;
   const body = query["body"] as Record_;
   const term =
     selfReferencing(clause, cte) && body["_tag"] === "CompoundSelect"

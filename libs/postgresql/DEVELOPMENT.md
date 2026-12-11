@@ -250,6 +250,16 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       PGQ-07-1 moved the clause to `withRule` (`codecs/query/with.ts`), shared with `INSERT`,
       `UPDATE`, `DELETE` and `MERGE`. AST change: `WithClause` (`with`, `recursive`) on `Query` and
       those four, and `materialized`, `search` and `cycle` on `CommonTableExpression`.
+      PGQ-07-2: `CommonTableExpression.query` is a `CteBody`, a `Query` or a `CteWrite` (`Insert`,
+      `Update`, `Delete`, `Merge`); the write codecs reach `withRule` through a `lazy` knot
+      (`write`), and `placed` (`codecs/query/with-placement.ts`) wraps the statement members to refuse
+      PostgreSQL's placements as parse errors: a data-modifying CTE in a view (`views must not
+      contain data-modifying statements in WITH`, `materialized views must not use data-modifying
+      statements in WITH`), in a `WITH` that is not the statement's own (`WITH clause containing a
+      data-modifying statement must be at the top level`), a read of one without `RETURNING`
+      (`WITH query "w" does not have a RETURNING clause`) and a self-reference under `RECURSIVE`
+      (`recursive query "w" must not contain data-modifying statements`). The expression and query
+      codecs alone do not check placement; the statement does.
 - [x] 10c. JSON operators `->` and `->>` (PGA-08-8, ADR 0019 Decision 2 step 5): both are in
       `binaryPrecedence` at the other-operator level (7, with `||`), left associative, so the
       binary operator codec reads them as tokens and the encoder parenthesizes them only where the
@@ -2029,6 +2039,19 @@ item (`unsupported`).
   as written, unreferenced CTEs included. This replaced the rule that any `WITH` made the rows of an
   `INSERT … SELECT` `Opaque` (no test or corpus expectation held it). A placed derived table keeps
   its column names, so a chain of CTEs or derived tables lowers.
+- Data-modifying CTEs (ADR 0054 Decisions 4.2 and 4.3): `resolveDataStatement` resolves each as the
+  same statement over the CTEs before it; its reads and writes join the statement's, and
+  `DataFacts.parts` (core `DataStatementPart`) lists its kind, target and overwrites, which finalize
+  asks about one by one (kind and target of the use stay the statement's). Name checks see the
+  structure before the statement. `flowLowering` gives the CTEs' flows first, in `WITH` order, then
+  the statement's, each `MERGE` with its own `disjointGroup` (its position in the `WITH`); core's
+  same-table rule makes two parts writing one table `opaque`. A reference to a data-modifying CTE
+  is placed as `carriedWrite` (`src/model/cte-sources.ts`): for `DELETE` and `UPDATE`, the query of
+  its target, `FROM` or `USING` and `WHERE` whose `RETURNING` columns are the assigned value (`new`,
+  unqualified) or the column before the statement (`old`, `DELETE`). `INSERT`, `MERGE`, `WHERE
+  CURRENT OF`, a column set to `DEFAULT` or to a subfield, a subquery in `RETURNING` and a `*`
+  beside several `FROM` items have no exact carry: the source is `opaque` (as a recursive CTE).
+  Harmless overwrites are per statement, so a CTE's overwrites always ask.
 - Recursion refusals are PostgreSQL's words under `IncompatibleChange` (`src/model/recursion.ts`);
   `WITH RECURSIVE` before `MERGE` is a parse error. A data statement checks its CTEs first, as a
   query of their own.

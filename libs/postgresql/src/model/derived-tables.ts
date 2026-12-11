@@ -16,8 +16,15 @@ import type {
   ValuesBody,
   WithClause,
 } from "../codecs/query/types.ts";
+import { isCteWrite } from "../codecs/query/types.ts";
 import { scalarFunctions } from "./data-flow-values.ts";
-import { mapChildren, orderedCtes, selfReferencing, tableBodyCore } from "./query-nodes.ts";
+import {
+  mapChildren,
+  orderedCtes,
+  selfReferencing,
+  tableBodyCore,
+  writeOutputs,
+} from "./query-nodes.ts";
 import { namingColumn } from "./scopes.ts";
 
 /** The column names of the table a reference reads; `undefined` when not known. */
@@ -63,7 +70,12 @@ const recursiveSource = (cte: CommonTableExpression): Cte => ({
  * of its query, a recursive one as `recursiveSource`. `node` has its tables qualified, so a name
  * without a schema is a CTE and nothing inside a CTE is captured where it is placed.
  */
-export const inlinedCtes = <Node>(node: Node, ctes: ReadonlyMap<string, Cte> = new Map()): Node => {
+export const inlinedCtes = <Node>(
+  node: Node,
+  ctes: ReadonlyMap<string, Cte> = new Map(),
+  /** The query a data-modifying CTE reads as, when its written values are known (Decision 4.3). */
+  carried: (cte: CommonTableExpression) => Query | undefined = () => undefined,
+): Node => {
   const walk = (value: unknown, scope: ReadonlyMap<string, Cte>): unknown => {
     if (!isRecord(value)) {
       return mapChildren(value, (item) => walk(item, scope));
@@ -106,6 +118,17 @@ export const inlinedCtes = <Node>(node: Node, ctes: ReadonlyMap<string, Cte> = n
       const visible = new Map(inner);
       if (recursive) {
         visible.delete(cte.name);
+      }
+      if (isCteWrite(cte.query)) {
+        const rows = carried(cte);
+        const query = walk(rows ?? writeOutputs(cte.query), visible) as Query;
+        inner.set(
+          cte.name,
+          rows === undefined
+            ? recursiveSource({ ...cte, query })
+            : { ...(cte.columns ? { columnAliases: cte.columns } : {}), query },
+        );
+        continue;
       }
       const query = walk(cte.query, visible) as Query;
       inner.set(

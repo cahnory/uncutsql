@@ -335,20 +335,11 @@ test("WITH queries round trip and keep their structure", () => {
   roundTrip("WITH a (x, y) AS (SELECT * FROM t) SELECT * FROM a");
 });
 
-test("WITH queries reject the forms outside the subset by name", () => {
-  unsupported(
-    "WITH a AS (INSERT INTO t VALUES (1) RETURNING *) SELECT * FROM a",
-    "a data-modifying CTE (INSERT)",
-  );
-  unsupported(
-    "WITH a AS (UPDATE t SET x = 1 RETURNING *) SELECT 1",
-    "a data-modifying CTE (UPDATE)",
-  );
-  unsupported("WITH a AS (DELETE FROM t RETURNING *) SELECT 1", "a data-modifying CTE (DELETE)");
-  unsupported(
-    "WITH a AS (MERGE INTO t USING u ON TRUE WHEN MATCHED THEN DELETE) SELECT 1",
-    "a data-modifying CTE (MERGE)",
-  );
+test("WITH queries hold data-modifying statements, and refuse a data statement after a query", () => {
+  roundTrip("WITH a AS (INSERT INTO t VALUES (1) RETURNING *) SELECT * FROM a");
+  roundTrip("WITH a AS (UPDATE t SET x = 1 RETURNING x) SELECT 1");
+  roundTrip("WITH a AS (DELETE FROM t RETURNING *) SELECT 1");
+  roundTrip("WITH a AS (MERGE INTO t USING u ON TRUE WHEN MATCHED THEN DELETE) SELECT 1");
   roundTrip("WITH a AS (VALUES (1)) SELECT 1");
   // A data statement is not a query.
   failure("WITH a AS (SELECT 1) UPDATE t SET x = 1");

@@ -2,8 +2,10 @@
 import { Effect } from "effect";
 
 import { encodeError, make, parseError } from "@uncutsql/codec";
-import type { Codec } from "@uncutsql/codec";
+import type { Codec, ParseError } from "@uncutsql/codec";
 
+import { word } from "../../lexer/identifier.ts";
+import { trivia } from "../../lexer/trivia.ts";
 import {
   closeParen,
   columnList,
@@ -15,7 +17,6 @@ import {
   peek,
   phrase,
   reader,
-  rejectForms,
   take,
 } from "../create-table/clauses.ts";
 import type { Reader } from "../create-table/clauses.ts";
@@ -26,11 +27,14 @@ import type { PostgresNames } from "../lexical.ts";
 import { resultCount } from "./result-count.ts";
 import type {
   CommonTableExpression,
+  CteBody,
+  CteWrite,
   CycleClause,
   Query,
   SearchClause,
   WithClause,
 } from "./types.ts";
+import { isCteWrite } from "./types.ts";
 
 const words = {
   as: keyword("AS"),
@@ -52,13 +56,8 @@ const orders = [
   [phrase("BREADTH FIRST"), "BREADTH"],
 ] as const;
 
-/** CTE bodies that modify data, outside the subset. */
-const rejectedCteBodies: readonly (readonly [Codec<void>, string])[] = [
-  [keyword("INSERT"), "a data-modifying CTE (INSERT)"],
-  [keyword("UPDATE"), "a data-modifying CTE (UPDATE)"],
-  [keyword("DELETE"), "a data-modifying CTE (DELETE)"],
-  [keyword("MERGE"), "a data-modifying CTE (MERGE)"],
-];
+/** The first words of a data-modifying CTE body. */
+const writeWords: ReadonlySet<string> = new Set(["delete", "insert", "merge", "update"]);
 
 /** What PostgreSQL reads as a constant, which `TO` and `DEFAULT` of `CYCLE` take. */
 const constants: ReadonlySet<string> = new Set([
@@ -74,10 +73,13 @@ export const withRule = ({
   expression,
   names,
   query,
+  write,
 }: {
   readonly expression: Codec<Expression>;
   readonly names: PostgresNames;
   readonly query: Codec<Query>;
+  /** The data-modifying statements a CTE may hold, read through a `lazy` knot. */
+  readonly write: Codec<CteWrite>;
 }): Codec<WithClause> => {
   const columns = columnList(names);
 
@@ -138,6 +140,23 @@ export const withRule = ({
       return { cycle: { columns: listed, ...(mark === undefined ? {} : { mark }), set, using } };
     });
 
+  /** A CTE body: after an optional `WITH`, a data-modifying statement or a query. */
+  const decodeBody = (state: Reader): Effect.Effect<CteBody, ParseError> =>
+    Effect.gen(function* () {
+      let ahead = state.cursor;
+      if (word(ahead)?.word === "with") {
+        ahead = yield* Effect.orElseSucceed(
+          Effect.map(self.decode(ahead), (clause) => clause.next),
+          () => ahead,
+        );
+        ahead = (yield* trivia.decode(ahead)).next;
+      }
+      const first = word(ahead)?.word;
+      return first !== undefined && writeWords.has(first)
+        ? yield* need(state, write)
+        : yield* need(state, query);
+    });
+
   const decodeItem = (state: Reader, before: readonly CommonTableExpression[]) =>
     Effect.gen(function* () {
       const start = state.cursor;
@@ -158,8 +177,7 @@ export const withRule = ({
             ? true
             : undefined;
       yield* need(state, openParen);
-      yield* rejectForms(state, rejectedCteBodies);
-      const body = yield* need(state, query);
+      const body: CteBody = yield* decodeBody(state);
       yield* need(state, closeParen);
       const search = yield* decodeSearch(state);
       const cycle = yield* decodeCycle(state);
@@ -206,7 +224,7 @@ export const withRule = ({
       return ` CYCLE ${listed.join(", ")} SET ${yield* names.columnId.encode(set)}${marked} USING ${yield* names.columnId.encode(using)}`;
     });
 
-  return make<WithClause>({
+  const self = make<WithClause>({
     decode: (cursor) =>
       Effect.gen(function* () {
         const state = reader(cursor);
@@ -233,7 +251,9 @@ export const withRule = ({
           }
           seen.add(item.name);
           const renamed = item.columns === undefined ? "" : yield* columns.encode(item.columns);
-          const body = yield* query.encode(item.query);
+          const body = yield* isCteWrite(item.query)
+            ? write.encode(item.query)
+            : query.encode(item.query);
           const count = resultCount(item.query);
           if (item.columns !== undefined && count !== undefined && item.columns.length > count) {
             return yield* encodeError(`WITH query ${item.name} has more column names than columns`);
@@ -253,6 +273,7 @@ export const withRule = ({
         return `WITH ${clause.recursive === true ? "RECURSIVE " : ""}${items.join(", ")}`;
       }),
   });
+  return self;
 };
 
 /** The optional `WITH` of a data statement. */

@@ -2,6 +2,9 @@ import { isRecord } from "@uncutsql/core/utils";
 
 import type {
   CommonTableExpression,
+  CteBody,
+  CteWrite,
+  Query,
   TableBody,
   ValuesBody,
   WithClause,
@@ -185,3 +188,47 @@ export const hasUsing = (item: unknown): boolean =>
   (item["using"] !== undefined ||
     item["natural"] === true ||
     (fromOperands(item)?.some(hasUsing) ?? false));
+
+/**
+ * The query a data-modifying CTE reads as: `SELECT <returning> FROM <target> [, <from>]`, a
+ * `MERGE` with its source first, as `RETURNING *` lists them. `old` and `new` stand for the
+ * target. A write without `RETURNING` gives no columns; it cannot be read.
+ */
+export const writeOutputs = (write: CteWrite): Query => {
+  const target = {
+    _tag: "TableReference" as const,
+    ...(write.alias === undefined ? {} : { alias: write.alias }),
+    ...(write.schema === undefined ? {} : { schema: write.schema }),
+    table: write.name,
+  };
+  const other =
+    write._tag === "Merge"
+      ? write.source
+      : write._tag === "Update"
+        ? write.from
+        : write._tag === "Delete"
+          ? write.using
+          : undefined;
+  const items =
+    other === undefined ? [target] : write._tag === "Merge" ? [other, target] : [target, other];
+  const returning = write.returning;
+  const names = new Set(["old", "new", returning?.oldAlias, returning?.newAlias]);
+  const columns = (returning?.outputs ?? []).map((output) =>
+    output._tag === "AllColumns" && output.table !== undefined && names.has(output.table)
+      ? { _tag: "AllColumns" as const, table: target.alias ?? target.table }
+      : output,
+  );
+  return {
+    _tag: "Query",
+    body: {
+      _tag: "SelectCore",
+      columns,
+      distinct: false,
+      from: items.length === 1 ? items[0]! : { _tag: "FromList", items: items as never },
+    },
+  };
+};
+
+/** What a CTE body reads as: itself, or the output of a data-modifying statement. */
+export const cteQuery = (body: CteBody): Query =>
+  body._tag === "Query" ? body : writeOutputs(body);

@@ -769,11 +769,12 @@ const postgresqlCorpus: RuleCorpus = {
       "SELECT (SELECT 1), ARRAY(SELECT a FROM t) FROM u WHERE EXISTS (SELECT 1)",
       "WITH x AS (SELECT 1), y (a) AS (SELECT * FROM x) SELECT * FROM y",
       "WITH RECURSIVE x AS (SELECT 1) SELECT 1",
+      "WITH x AS (DELETE FROM t RETURNING 1) SELECT 1",
       "SELECT DISTINCT ON (a) public.t.* FROM t GROUP BY DISTINCT ROLLUP (a), () WINDOW w AS (ORDER BY a)",
     ],
     rejected: [
       "SELECT DISTINCT",
-      "WITH x AS (DELETE FROM t RETURNING 1) SELECT 1",
+      "WITH x AS (DELETE FROM t RETURNING 1)",
       "WITH x AS (SELECT 1), x AS (SELECT 2) SELECT 1",
       "VALUES (1), (1, 2)",
       "SELECT * FROM a,",

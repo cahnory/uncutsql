@@ -933,6 +933,13 @@ export const statementSections: Section[] = [
         form: "WITH … AS ( DELETE … )",
         probes: ["WITH w AS (DELETE FROM st_t RETURNING a) SELECT a FROM w;"],
         reference: `${withQueries}#QUERIES-WITH-MODIFYING`,
+        rejects: [
+          "WITH w AS (DELETE FROM st_t) SELECT a FROM w;",
+          "SELECT (WITH w AS (DELETE FROM st_t RETURNING a) SELECT a FROM w);",
+          "WITH RECURSIVE w AS (DELETE FROM st_t WHERE a IN (SELECT a FROM w) RETURNING a) SELECT a FROM w;",
+          "CREATE VIEW st_v AS WITH w AS (DELETE FROM st_t RETURNING a) SELECT a FROM w;",
+          "CREATE MATERIALIZED VIEW st_v AS WITH w AS (DELETE FROM st_t RETURNING a) SELECT a FROM w;",
+        ],
         setup: tables,
       },
       {

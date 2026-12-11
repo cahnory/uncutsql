@@ -77,6 +77,8 @@ import type {
 import type { DropTable } from "./codecs/drop-table.ts";
 import type { Expression } from "./codecs/expression/types.ts";
 import type { Merge } from "./codecs/merge.ts";
+import { isCteWrite } from "./codecs/query/types.ts";
+import type { WithClause } from "./codecs/query/types.ts";
 import type { Statement } from "./codecs/schema.ts";
 import { positionCopyQuery } from "./codecs/session-data.ts";
 import type { Insert, QueryStatement, SequencePositionCopy } from "./codecs/session-data.ts";
@@ -195,6 +197,7 @@ import {
 import { indexModel, methodViolations, undeclaredIndexColumns } from "./model/indexes.ts";
 import { dropNamespace } from "./model/namespace-changes.ts";
 import { namespaceStatement } from "./model/namespaces.ts";
+import { cteQuery } from "./model/query-nodes.ts";
 import { seedExternals } from "./model/seeded-externals.ts";
 import {
   alteredSequenceModel,
@@ -506,6 +509,12 @@ const dataVerbs = {
   Update: "UPDATE",
 } as const;
 
+/** `query` with its data-modifying CTEs read as the queries of their outputs. */
+const readableCtes = <Q extends WithClause>(query: Q): Q =>
+  query.with === undefined
+    ? query
+    : { ...query, with: query.with.map((cte) => ({ ...cte, query: cteQuery(cte.query) })) };
+
 /**
  * Calls `visit` for each string literal of an `INSERT`, `UPDATE` or `DELETE` that PostgreSQL
  * reads as an enum label (ADR 0028 Decision 3): the values written to enum columns, the
@@ -518,12 +527,32 @@ const visitDataLabels = (
   tables: readonly DatabaseTable[],
   visit: VisitEnumLiteral,
 ): void => {
+  // A data-modifying CTE is visited as the statement it is, and read by the others as its output.
+  const holder: WithClause = statement._tag === "QueryStatement" ? statement.query : statement;
+  for (const part of holder.with ?? []) {
+    if (isCteWrite(part.query)) {
+      const written = relationIdentity(part.query.schema, part.query.name);
+      visitDataLabels(
+        part.query,
+        written,
+        tables.find((item) => tableKey(item.identity) === tableKey(written)),
+        tables,
+        visit,
+      );
+    }
+  }
   if (statement._tag === "QueryStatement") {
-    visitInsertEnumLiterals(resolveQuery(modelUserTypes(statement.query)), tables, [], visit, {
-      identity,
-      place: queryVerb(statement),
-      source: statement,
-    });
+    visitInsertEnumLiterals(
+      resolveQuery(modelUserTypes(readableCtes(statement.query))),
+      tables,
+      [],
+      visit,
+      {
+        identity,
+        place: queryVerb(statement),
+        source: statement,
+      },
+    );
     return;
   }
   const owner = {
@@ -538,7 +567,13 @@ const visitDataLabels = (
       ...(statement.recursive === undefined ? {} : { recursive: statement.recursive }),
       with: statement.with,
     };
-    visitInsertEnumLiterals(resolveQuery(modelUserTypes(ctes)), tables, [], visit, owner);
+    visitInsertEnumLiterals(
+      resolveQuery(modelUserTypes(readableCtes(ctes))),
+      tables,
+      [],
+      visit,
+      owner,
+    );
   }
   const typeOf = (column: string | undefined) =>
     table?.columns.find((item) => item.name === column)?.dataType ?? null;
@@ -2253,7 +2288,8 @@ const replay = (
     };
     /** What the data statements read and write, told at the end of the replay. */
     const dataFacts: { facts: DataFacts; position: number; statement: Statement }[] = [];
-    const data = (statement: DataStatement, position: number) => {
+    /** The external uses of the tables a data statement, or one of its data-modifying CTEs, names. */
+    const relate = (statement: DataStatement) => {
       const named =
         statement._tag === "Truncate"
           ? statement.tables
@@ -2278,6 +2314,20 @@ const replay = (
           uses.relation(relationIdentity(schema, name), columns);
         }
       }
+      const holder: WithClause =
+        statement._tag === "QueryStatement"
+          ? statement.query
+          : "with" in statement
+            ? statement
+            : {};
+      for (const part of holder.with ?? []) {
+        if (isCteWrite(part.query)) {
+          relate(part.query);
+        }
+      }
+    };
+    const data = (statement: DataStatement, position: number) => {
+      relate(statement);
       const { facts, refusals } = resolveDataStatement(
         structure,
         temporaries,

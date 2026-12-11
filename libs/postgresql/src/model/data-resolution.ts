@@ -4,6 +4,7 @@
 import { NotModelledYet, tableKey } from "@uncutsql/core";
 import type {
   DatabaseTable,
+  DataStatementPart,
   DataStatementSet,
   DataStatementUse,
   TableIdentity,
@@ -21,6 +22,7 @@ import type {
 import type { Expression } from "../codecs/expression/types.ts";
 import type { Merge, MergeAction, MergeWhen } from "../codecs/merge.ts";
 import { resultCount } from "../codecs/query/result-count.ts";
+import { isCteWrite } from "../codecs/query/types.ts";
 import type { WithClause } from "../codecs/query/types.ts";
 import type { Insert, LockTable, QueryStatement } from "../codecs/session-data.ts";
 import { identitySequenceOf } from "../migration/names.ts";
@@ -37,6 +39,7 @@ import type { MergeSides, ReturningReads } from "./column-uses.ts";
 import { mapReferences } from "./derived-tables.ts";
 import { relationIdentity } from "./identity.ts";
 import { termColumn } from "./indexes.ts";
+import { cteQuery } from "./query-nodes.ts";
 import { relationOfKey } from "./scopes.ts";
 import type { ColumnsOf, Entry, UnresolvedName } from "./scopes.ts";
 import {
@@ -86,6 +89,8 @@ export interface DataRefusal {
 export interface DataFacts {
   readonly kind: DataStatementUse["kind"];
   readonly overwrites: DataStatementUse["overwrites"];
+  /** The writes of the data-modifying CTEs, in order; their reads and writes are joined below. */
+  readonly parts?: readonly DataStatementPart[];
   readonly reads: DataStatementSet;
   readonly target?: TableIdentity;
   readonly writes: DataStatementSet;
@@ -225,6 +230,7 @@ export const resolveDataStatement = (
   const statementReads = collector();
   const { columns: readColumns, tables: readTables } = statementReads;
   let opaque = false;
+  let partReadsEvery = false;
   let scope: NodeScope = { entries: [] };
   const read = columnsOf(state);
   const columns: ColumnsOf = Object.assign(
@@ -696,6 +702,60 @@ export const resolveDataStatement = (
       {},
     );
   }
+  // Each data-modifying CTE is resolved like the same statement, over the CTEs before it.
+  const parts: DataStatementPart[] = [];
+  const partWrites = {
+    columns: [] as { column: string; table: TableIdentity }[],
+    every: false,
+    tables: [] as TableIdentity[],
+  };
+  const holder = statement._tag === "QueryStatement" ? statement.query : statementWith;
+  const ctes = holder.with ?? [];
+  for (const [at, cte] of ctes.entries()) {
+    if (!isCteWrite(cte.query)) {
+      continue;
+    }
+    const before = ctes.slice(0, at).map((item) => ({ ...item, query: cteQuery(item.query) }));
+    const inner = resolveDataStatement(
+      state,
+      temporaries,
+      {
+        ...cte.query,
+        ...(before.length
+          ? {
+              ...(holder.recursive ? { recursive: true as const } : {}),
+              with: [...before, ...(cte.query.with ?? [])],
+            }
+          : {}),
+      },
+      onRead,
+    );
+    refusals.push(...inner.refusals);
+    opaque ||= inner.opaque;
+    if (inner.facts.reads === "every table") {
+      partReadsEvery = true;
+    } else {
+      for (const item of inner.facts.reads.columns) {
+        readColumns.set(JSON.stringify([tableKey(item.table), item.column]), item);
+      }
+      for (const table of inner.facts.reads.tables) {
+        readTables.set(tableKey(table), table);
+      }
+    }
+    if (inner.facts.writes === "every table") {
+      partWrites.every = true;
+    } else {
+      partWrites.columns.push(...inner.facts.writes.columns);
+      partWrites.tables.push(...inner.facts.writes.tables);
+    }
+    if (inner.facts.kind !== "lock" && inner.facts.kind !== "query") {
+      parts.push({
+        kind: inner.facts.kind,
+        overwrites: inner.facts.overwrites,
+        ...(inner.facts.target === undefined ? {} : { target: inner.facts.target }),
+      });
+    }
+  }
   switch (statement._tag) {
     case "Insert": {
       const verb = (identity: TableIdentity) => `INSERT INTO ${labelOf(identity)}`;
@@ -1064,9 +1124,9 @@ export const resolveDataStatement = (
   if (reading && target !== undefined) {
     readTables.set(tableKey(target), target);
   }
-  const unknown = refusals.length > 0;
+  const unknown = refusals.length > 0 || partReadsEvery;
   // An `INSTEAD OF` trigger may write anything.
-  const unbounded = viewWrite?._tag === "Trigger";
+  const unbounded = viewWrite?._tag === "Trigger" || partWrites.every;
   return {
     facts: {
       kind,
@@ -1082,7 +1142,11 @@ export const resolveDataStatement = (
       writes:
         unbounded || (unknown && statement._tag !== "QueryStatement")
           ? "every table"
-          : { columns: written, tables: writes },
+          : {
+              columns: [...written, ...partWrites.columns],
+              tables: [...writes, ...partWrites.tables],
+            },
+      ...(parts.length ? { parts } : {}),
     },
     // The statement's own walk above has met every read `readsOf` can.
     opaque,

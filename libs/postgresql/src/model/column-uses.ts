@@ -4,6 +4,7 @@
 import { tableKey } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
+import { isCteWrite } from "../codecs/query/types.ts";
 import type { CommonTableExpression, LockingClause, WithClause } from "../codecs/query/types.ts";
 import {
   addedColumns,
@@ -349,7 +350,10 @@ export const unresolvedNames = (
         }
         const seenBy = cteScopes(clause, scope, columnsOf);
         for (const cte of clause.with ?? []) {
-          walk(cte, seenBy(cte));
+          // A data-modifying CTE is resolved as the statement it is.
+          if (!isCteWrite(cte.query)) {
+            walk(cte, seenBy(cte));
+          }
         }
         walk(body, inner);
         // `LIMIT` and `OFFSET` do not see the columns of their own query.

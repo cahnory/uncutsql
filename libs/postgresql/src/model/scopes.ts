@@ -9,7 +9,13 @@ import type { FunctionCall } from "../codecs/expression/types.ts";
 import { functionItemName } from "../codecs/query/from.ts";
 import type { CommonTableExpression, TableFunction, WithClause } from "../codecs/query/types.ts";
 import type { ResultColumns } from "./builtin-functions.ts";
-import { addedColumns, orderedCtes, tableBodyCore, valuesColumns } from "./query-nodes.ts";
+import {
+  addedColumns,
+  cteQuery,
+  orderedCtes,
+  tableBodyCore,
+  valuesColumns,
+} from "./query-nodes.ts";
 
 type Record_ = Readonly<Record<string, unknown>>;
 
@@ -417,7 +423,7 @@ export const starItems = (star: Record_, scope: Scope): Omit<Found, "origins"> =
  */
 export const withCtes = (clause: WithClause, scope: Scope, columnsOf: ColumnsOf): Scope =>
   orderedCtes(clause).reduce<Scope>((inner, cte) => {
-    const names = outputList(cte.query as unknown as Record_, inner, columnsOf);
+    const names = outputList(cteQuery(cte.query) as unknown as Record_, inner, columnsOf);
     const listed = cte.columns ?? [];
     const own = names && [...names.map((name, at) => listed[at] ?? name), ...addedColumns(cte)];
     return { ...inner, ctes: new Map([...inner.ctes, [cte.name, own]]) };

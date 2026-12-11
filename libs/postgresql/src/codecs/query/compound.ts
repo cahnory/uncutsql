@@ -24,6 +24,7 @@ import { lockingClauseRule, tailError } from "./locking.ts";
 import { limitsRule } from "./order-limit.ts";
 import type { Limits } from "./order-limit.ts";
 import type {
+  CteWrite,
   LockingClause,
   OrderTerm,
   Query,
@@ -97,7 +98,11 @@ export interface QuerySyntax {
  */
 export const querySyntax = (
   primaries: QueryPrimaries,
-  { expression, orderTerm }: { expression: Codec<Expression>; orderTerm: Codec<OrderTerm> },
+  {
+    expression,
+    orderTerm,
+    write,
+  }: { expression: Codec<Expression>; orderTerm: Codec<OrderTerm>; write: Codec<CteWrite> },
   names: PostgresNames,
 ): QuerySyntax => {
   // The query a CTE holds is the one built here.
@@ -112,6 +117,7 @@ export const querySyntax = (
         }),
       encode: (value) => encodeQuery(value),
     }),
+    write,
   });
   const limits = limitsRule(expression);
   const lockingClause = lockingClauseRule(names);

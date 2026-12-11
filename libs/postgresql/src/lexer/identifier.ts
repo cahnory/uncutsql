@@ -20,6 +20,19 @@ export const scanWord = (source: string, offset: number): number | undefined => 
 };
 
 /** `"…"` with `""` as the escape, kept verbatim. An empty quoted identifier is a committed error. */
+/** The next bare word at `cursor`, folded, and the cursor after it. */
+export const word = (
+  cursor: Cursor,
+): { readonly next: Cursor; readonly word: string } | undefined => {
+  const end = scanWord(cursor.source, cursor.offset);
+  return end === undefined
+    ? undefined
+    : {
+        next: { ...cursor, offset: end },
+        word: lowercaseAscii(cursor.source.slice(cursor.offset, end)),
+      };
+};
+
 export const quotedIdentifier: Codec<string> = scanned(
   (cursor) => {
     const { source } = cursor;

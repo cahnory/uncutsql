@@ -2,9 +2,8 @@ import { Effect, Option } from "effect";
 
 import { EncodeError, make, ParseError, parseError, read } from "@uncutsql/codec";
 import type { Codec, Cursor, Read, SourceNode } from "@uncutsql/codec";
-import { lowercaseAscii } from "@uncutsql/core/utils";
 
-import { scanWord } from "../lexer/identifier.ts";
+import { word } from "../lexer/identifier.ts";
 import { trivia } from "../lexer/trivia.ts";
 import type { AlterSequence } from "./alter-sequence.ts";
 import type { AlterTable } from "./alter-table.ts";
@@ -394,17 +393,6 @@ interface AnyStatementMember {
   readonly modifiers: readonly string[];
   readonly tags: Readonly<Record<string, true>>;
 }
-
-/** The next bare word at `cursor`, folded, and the cursor after it. */
-const word = (cursor: Cursor): { readonly next: Cursor; readonly word: string } | undefined => {
-  const end = scanWord(cursor.source, cursor.offset);
-  return end === undefined
-    ? undefined
-    : {
-        next: { ...cursor, offset: end },
-        word: lowercaseAscii(cursor.source.slice(cursor.offset, end)),
-      };
-};
 
 /**
  * Builds one statement, without terminator, from a member record: it reads `CREATE`, the

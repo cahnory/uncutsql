@@ -2,7 +2,7 @@
 import { isRecord } from "@uncutsql/core/utils";
 
 import { subqueryTags } from "../codecs/expression/types.ts";
-import type { CommonTableExpression, WithClause } from "../codecs/query/types.ts";
+import type { CommonTableExpression, Query, WithClause } from "../codecs/query/types.ts";
 import { builtinAggregateNames } from "./builtin-functions.ts";
 import { cteDependencies, cteReferences, selfReferencing } from "./query-nodes.ts";
 
@@ -143,7 +143,7 @@ const clauseError = (
   { cycle, query, search }: CommonTableExpression,
   names: readonly string[] | undefined,
 ): string | undefined => {
-  const body = query.body as unknown as Record_;
+  const body = (query as Query).body as unknown as Record_;
   for (const [side, term] of [
     ["left", body["left"] as Record_],
     ["right", body["right"] as Record_],

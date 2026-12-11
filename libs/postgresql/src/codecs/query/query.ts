@@ -15,7 +15,7 @@ import { groupingElementRule } from "./grouping.ts";
 import { orderTermRule } from "./order-limit.ts";
 import { bareLabelRule, resultColumnRule } from "./result-columns.ts";
 import { selectCoreRule } from "./select-core.ts";
-import type { Query } from "./types.ts";
+import type { CteWrite, Query } from "./types.ts";
 import { windowListRule } from "./window.ts";
 
 /** What the query is built from: the grammar's expression, names and key words. */
@@ -27,6 +27,8 @@ export interface QueryRules {
   readonly names: PostgresNames;
   /** The types of the column definition lists of table functions. */
   readonly typeName: Codec<TypeName>;
+  /** The data-modifying statements a CTE may hold, through the assembly's `lazy` knot. */
+  readonly write: Codec<CteWrite>;
 }
 
 /**
@@ -34,7 +36,13 @@ export interface QueryRules {
  * and set operators, then the clauses of `querySyntax`. Every sub-rule is built once here, over the expression passed in; reading and
  * writing build nothing.
  */
-export const queryRule = ({ expression, lexicon, names, typeName }: QueryRules): Codec<Query> => {
+export const queryRule = ({
+  expression,
+  lexicon,
+  names,
+  typeName,
+  write,
+}: QueryRules): Codec<Query> => {
   const resultColumn = resultColumnRule({
     bareLabel: bareLabelRule(lexicon),
     expression,
@@ -58,7 +66,7 @@ export const queryRule = ({ expression, lexicon, names, typeName }: QueryRules):
       TableBody: tableBodyRule(names),
       ValuesBody: valuesBodyRule(expression),
     },
-    { expression, orderTerm },
+    { expression, orderTerm, write },
     names,
   );
   const query = located(

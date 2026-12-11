@@ -1,4 +1,4 @@
-import { lazy } from "@uncutsql/codec";
+import { lazy, taggedUnion } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
 import { alterSequenceRule } from "./codecs/alter-sequence.ts";
@@ -95,7 +95,8 @@ import type { Merge } from "./codecs/merge.ts";
 import { fromItemRule, tableReferenceRule } from "./codecs/query/from.ts";
 import { queryRule } from "./codecs/query/query.ts";
 import { bareLabelRule, resultColumnRule } from "./codecs/query/result-columns.ts";
-import type { Query, TableExpression } from "./codecs/query/types.ts";
+import type { CteWrite, Query, TableExpression } from "./codecs/query/types.ts";
+import { placed } from "./codecs/query/with-placement.ts";
 import { withRule } from "./codecs/query/with.ts";
 import { postgresqlStatementMembers, schemaRule, statementRule } from "./codecs/schema.ts";
 import type { PostgresqlStatementMembers, Statement } from "./codecs/schema.ts";
@@ -272,7 +273,8 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     expression,
     members: (context) => rules.expressionMembers(context, lexical, subquery),
   });
-  const query = rules.query({ expression, lexicon, names, typeName: type });
+  const write: Codec<CteWrite> = lazy(() => cteWrite);
+  const query = rules.query({ expression, lexicon, names, typeName: type, write });
   // Statements: each member record is built once, a plain record inside the assembly. PostgreSQL
   // forbids subqueries outside views, so every DDL position reads a guarded expression.
   const checkExpression = withoutSubqueries(expression, "CHECK constraints");
@@ -303,8 +305,8 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     names,
     output: resultColumnRule({ bareLabel, expression, names }),
   });
-  const withClause = withRule({ expression, names, query });
-  const insert = insertRule({
+  const withClause = withRule({ expression, names, query, write });
+  const plainInsert = insertRule({
     expression,
     names,
     query,
@@ -331,8 +333,14 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     members: (context) =>
       rules.expressionMembers(context, { ...lexical, mergeAction: true }, mergeSubquery),
   });
-  const mergeQuery = rules.query({ expression: mergeOutput, lexicon, names, typeName: type });
-  const merge = mergeRule({
+  const mergeQuery = rules.query({
+    expression: mergeOutput,
+    lexicon,
+    names,
+    typeName: type,
+    write,
+  });
+  const plainMerge = mergeRule({
     expression,
     names,
     returning: returningRule({
@@ -346,12 +354,22 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     ) as Codec<TableExpression>,
     withClause,
   });
-  const updateStatement = updateRule(dataRules);
-  const deleteStatement = deleteRule(dataRules);
+  const plainUpdate = updateRule(dataRules);
+  const plainDelete = deleteRule(dataRules);
+  const cteWrite = taggedUnion({
+    Delete: plainDelete,
+    Insert: plainInsert,
+    Merge: plainMerge,
+    Update: plainUpdate,
+  });
+  const insert = placed(plainInsert);
+  const merge = placed(plainMerge);
+  const updateStatement = placed(plainUpdate);
+  const deleteStatement = placed(plainDelete);
   const truncate = truncateRule(names);
   const lockTable = lockTableRule(names);
   const sequencePositionCopy = sequencePositionCopyRule({ expression, names });
-  const queryStatement = queryStatementRule(query);
+  const queryStatement = placed(queryStatementRule(query));
   const createFunction = createFunctionRule({ defaultExpression, names, typeName: type });
   const createIndex = createIndexRule({
     expression: indexExpression,
@@ -362,7 +380,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     names,
     whenExpression: withoutSubqueries(expression, "trigger WHEN conditions"),
   });
-  const createView = createViewRule({ names, query });
+  const createView = placed(createViewRule({ names, query }));
   const dropTable = dropTableRule(names);
   const dropIndex = dropIndexRule(names);
   const dropTrigger = dropTriggerRule(names);
