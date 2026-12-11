@@ -1,5 +1,14 @@
 # @uncutsql/mariadb-driver
 
+## 0.6.5
+
+### Patch Changes
+
+- Updated dependencies [1a94b2a]
+  - @uncutsql/core@0.13.0
+  - @uncutsql/mariadb@0.7.2
+  - @uncutsql/mysql-driver@0.6.5
+
 ## 0.6.4
 
 ### Patch Changes

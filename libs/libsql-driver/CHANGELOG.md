@@ -1,5 +1,20 @@
 # @uncutsql/libsql-driver
 
+## 0.4.5
+
+### Patch Changes
+
+- 1a94b2a: Migration scripts are split by the `splitScript` of `@uncutsql/sqlite-driver`, which follows SQLite's statement boundaries. What runs is unchanged.
+- Updated dependencies [c526f6d]
+- Updated dependencies [45a120c]
+- Updated dependencies [1a94b2a]
+- Updated dependencies [1a94b2a]
+- Updated dependencies [1a94b2a]
+  - @uncutsql/sqlite@0.9.0
+  - @uncutsql/core@0.13.0
+  - @uncutsql/sqlite-driver@0.6.0
+  - @uncutsql/libsql@0.6.3
+
 ## 0.4.4
 
 ### Patch Changes
