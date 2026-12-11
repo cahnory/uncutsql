@@ -189,9 +189,14 @@ To apply those migrations, also install
   `=`, `<>`, `<`, `<=`, `>` or `>=`); `SOME` is kept as written.
   As in PostgreSQL, subqueries are rejected in `CHECK`, `DEFAULT`, generated columns and index
   expressions and predicates, with a message naming the position. In views, queries and data
-  statements, `ONLY` in `FROM`, column alias lists, `TABLESAMPLE`, derived tables (`LATERAL` too),
-  comma-separated `FROM` lists, `NATURAL` joins, `USING (…) AS alias` and an alias on a parenthesized
-  join are parsed but refused as `NotModelledYet`. Table functions and `ROWS FROM` are not
+  statements (`UPDATE … FROM`, `DELETE … USING`), `FROM` takes `ONLY`, column alias lists,
+  `TABLESAMPLE SYSTEM | BERNOULLI`, derived tables (`LATERAL` too, `VALUES` included),
+  comma-separated lists, `NATURAL` joins, `USING (…) AS alias` and an alias on a parenthesized join,
+  with PostgreSQL's names and scopes. What PostgreSQL refuses there is refused with its message: a
+  duplicate `FROM` name (`DuplicateRelation`); too many column aliases, a `LATERAL` reference across
+  a `RIGHT` or `FULL` join, or an ambiguous reference (`IncompatibleChange`, ambiguity only when
+  certain); a name that part of the query cannot see (`UndeclaredTable`). Data checks treat the rows
+  and values of a statement over these forms as unknown. Table functions and `ROWS FROM` are not
   supported yet.
   A query can start with `WITH name [(column, …)] AS (query) [, …]`, also inside a parenthesized
   operand or a subquery. A `FROM` reference to a CTE name reads the CTE, never a table of that

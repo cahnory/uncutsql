@@ -1797,7 +1797,7 @@ TIES`, with `count` in parentheses unless PostgreSQL reads it bare. `USING OPERA
 schema prints `USING op`, `!=` prints `<>`; the operator is not resolved. Locking clauses print after
 `LIMIT`/`OFFSET`. PostgreSQL's refusals are parse errors in its words (`tests/native/query-tail.ts`);
 of the aggregates, only built-in ones are known. An `OF` name that is no `FROM` item of its query
-level is `UndeclaredTable`, in views too (their only checked names). `LIMIT` and `OFFSET` do not
+level is `UndeclaredTable`, in views too. `LIMIT` and `OFFSET` do not
 see their own query's columns. In the language service an `OF` name of an unaliased table refers to
 it, and `OF` completes any table. `FOR READ ONLY` is not supported yet.
 
@@ -1817,15 +1817,66 @@ relation (`ONLY (t)` prints as `ONLY t`) and `*` is not, since descendants are t
 - `(join) AS alias[ (c, …)]`; without an alias, parentheses stay only around a join on the right
 - `item, item[, …]` (`FromList`), looser than `JOIN`
 
-Table functions and `ROWS FROM` are not read yet. Until name resolution models them, replay refuses
-every statement that holds, at any depth, `ONLY`, a column alias list, `TABLESAMPLE`, a derived
-table, a `FromList`, `NATURAL`, a `USING` alias or a join alias with `NotModelledYet`
-(`model/not-modelled.ts`), as `<verb and target>: <form> is not modelled yet`.
+Table functions and `ROWS FROM` are not read yet.
 
 **Breaking changes:** `FromItem` adds `FromList`, and its other members are `TableExpression`
 (`DerivedTable`, `Join`, `TableReference`), which `Join.left` and `right` now hold; `TableReference`
 gains `only`, `columnAliases` and `sample`; `Join` gains `alias`, `columnAliases`, `natural` and
 `usingAlias`.
+
+### FROM scopes (ADR 0054 Decision 3.2, PGQ-04-1-c)
+
+`model/scopes.ts` is the one name resolution of views, top-level queries and data statements: it
+mirrors PostgreSQL's parse namespace. `fromLevel` builds a query level from a FROM item, after the
+written table of an `UPDATE … FROM` or `DELETE … USING` (`NameReads.from` in `column-uses.ts`,
+`NodeScope` in `data-resolution.ts`). A `Level` holds the items bare names and `*` reach (`items`:
+one per comma-list element, a join being one item whose columns are its merged ones, then the
+left's, then the right's), the items qualified names reach (`named`), the FROM items this part
+cannot reference (`hidden`) and the items a LATERAL reference may not use (`blocked`). An `Entry`
+is a relation, a CTE, a derived table, a join (`join`) or one of them under an alias column list
+(`renames`); `originsOf` maps its columns to the relation columns they read, for read sets and
+renames. `ONLY` and `*` read the table. `outputNames` and `queryColumns` read derived tables, CTEs
+and `*` over joins through the same levels.
+
+Parts see what PostgreSQL lets them: a non-LATERAL derived table and `TABLESAMPLE` arguments see
+none of the items before them, a LATERAL one sees them, `ON` sees the two sides of its join, and the
+written table of a data statement is not for its FROM items. The tables inside an aliased join are
+hidden from names but not from `FOR … OF`, which reaches every FROM item of its level; `OF` a join
+alias is a parse error, as in PostgreSQL.
+
+Refusals, each PostgreSQL 18's message after the statement (`tests/native/from-scopes.ts`):
+
+| PostgreSQL refusal                                                                                                                                                  | Code                 |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------- |
+| `table name "t" specified more than once` (the written table counts)                                                                                                | `DuplicateRelation`  |
+| `table "x" has 3 columns available but 4 columns specified`, `join expression "j" …`                                                                                | `IncompatibleChange` |
+| `invalid reference to FROM-clause entry for table "t". <detail or hint>`, a LATERAL reference across a `RIGHT`/`FULL` join or to the written table                  | `IncompatibleChange` |
+| `column reference "a" is ambiguous`, `table reference "t" is ambiguous`, `ORDER BY "a" is ambiguous`, `common column name "a" appears more than once in left table` | `IncompatibleChange` |
+| `invalid reference to FROM-clause entry for table "t"` (a name not visible from that part)                                                                          | `UndeclaredTable`    |
+| `column "c" specified in USING clause does not exist in left table`                                                                                                 | `UndeclaredColumn`   |
+| `column name "a" appears more than once in USING clause`                                                                                                            | `DuplicateColumn`    |
+| `TABLESAMPLE clause can only be applied to tables and materialized views`                                                                                           | `WrongObjectKind`    |
+| `tablesample method foo does not exist` (any method but `system` and `bernoulli`)                                                                                   | `UndeclaredFunction` |
+
+Ambiguity is refused only when certain: two known columns of the name at the same level, after
+PostgreSQL's precedence (merged columns count once; a bare `ORDER BY` or `DISTINCT ON` name is an
+output first, and an `ORDER BY` name is ambiguous only when two outputs read different columns; a
+`GROUP BY` name is an input first; an outer level only when no inner one has the name). A column
+not known (a relation whose columns are unknown, an output PostgreSQL names but the model does not,
+such as `count(*)`) makes it uncertain, and it is not refused. In a view, only these reason-bearing
+refusals and `FOR … OF` are reported, against the whole document's columns; plain undeclared
+columns stay unchecked there. A rename does not rewrite a `NATURAL` join over the table, a `USING`
+join on the column, or a `*` over a join with merged columns, an alias column list or an unnamed
+item (`unsupported`).
+
+Until PGQ-04-1-d, a data statement that holds, at any depth, `ONLY`, a column alias list,
+`TABLESAMPLE`, a derived table, a comma list, `NATURAL`, a `USING` alias or an aliased join lowers
+with rows `opaque` and every value `Opaque` over its reads (`holdsUnmodelledRows` in
+`model/query-nodes.ts`).
+
+**Breaking changes:** `model/column-uses.ts` no longer exports `fromItemEntries`, `ColumnsOf`,
+`Entry`, `UnresolvedName`, `relationOfKey` or `systemColumns` (they are in `scopes.ts`);
+`DataResolution.entriesOf` is `scopeOf`, and `readsOf` takes a `NodeScope`.
 
 ## Data flow lowering (ADR 0048)
 

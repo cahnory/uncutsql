@@ -14,9 +14,10 @@ import type { Insert, LockTable, QueryStatement } from "../codecs/session-data.t
 import { identitySequenceOf } from "../migration/names.ts";
 import { columnsOf, missingColumn, tableEntry, truncatedTables } from "./alterations.ts";
 import type { Refusal, Structure } from "./alterations.ts";
-import { fromItemEntries, relationOfKey, unresolvedNames } from "./column-uses.ts";
-import type { ColumnsOf, Entry, UnresolvedName } from "./column-uses.ts";
+import { unresolvedNames } from "./column-uses.ts";
 import { relationIdentity } from "./identity.ts";
+import { relationOfKey } from "./scopes.ts";
+import type { ColumnsOf, Entry, UnresolvedName } from "./scopes.ts";
 import {
   externalTable,
   lockRefusal,
@@ -46,21 +47,27 @@ export interface DataFacts {
   readonly writes: DataStatementSet;
 }
 
+/** The first scope level of a node: entries, then a `FROM` item (ADR 0054 Decision 3.2). */
+export interface NodeScope {
+  readonly entries: readonly Entry[];
+  readonly from?: unknown;
+}
+
 export interface DataResolution {
-  /** The scope entries of a `FROM` item, for `readsOf`. */
-  readonly entriesOf: (item: unknown) => readonly Entry[];
   readonly facts: DataFacts;
   /** Whether a read cannot be enumerated: every column of a relation whose columns are unknown. */
   readonly opaque: boolean;
   /**
-   * The columns `node` alone reads. `entries` are the relations in its scope: by default the
-   * written table and the `FROM` or `USING` item (for an `INSERT`, the table and `excluded`).
+   * The columns `node` alone reads. `scope` is its first scope level: by default the written table
+   * and the `FROM` or `USING` item (for an `INSERT`, the table and `excluded`).
    */
   readonly readsOf: (
     node: unknown,
-    entries?: readonly Entry[],
+    scope?: NodeScope,
   ) => readonly { readonly column: string; readonly table: TableIdentity }[];
   readonly refusals: readonly DataRefusal[];
+  /** The scope of a `FROM` item alone, for `readsOf`. */
+  readonly scopeOf: (item: unknown) => NodeScope;
 }
 
 const kinds = {
@@ -119,7 +126,7 @@ export const resolveDataStatement = (
   const statementReads = collector();
   const { columns: readColumns, tables: readTables } = statementReads;
   let opaque = false;
-  let scope: readonly Entry[] = [];
+  let scope: NodeScope = { entries: [] };
   const read = columnsOf(state);
   const columns: ColumnsOf = (schema, name) =>
     schema === temporarySchema
@@ -151,9 +158,13 @@ export const resolveDataStatement = (
     }
   };
   /** The relations and columns of `node`, and a view's own reads, recursively. */
+  const isView = (schema: string, name: string) => {
+    const view = state.views.get(tableKey({ name, schema }));
+    return view !== undefined && !isMaterialized(view);
+  };
   const reads = (
     node: unknown,
-    entries: readonly Entry[],
+    { entries, from }: NodeScope,
     outer: boolean,
     into = statementReads,
   ): readonly UnresolvedName[] =>
@@ -168,13 +179,15 @@ export const resolveDataStatement = (
       columns,
       {
         entries,
+        ...(from === undefined ? {} : { from }),
+        isView,
         onColumn: (entry, column) => onColumn(into, entry, column),
         onTable: (relation) => {
           into.tables.set(tableKey(relation), relation);
           const view = state.views.get(tableKey(relation));
           if (view !== undefined && !into.views.has(tableKey(relation))) {
             into.views.add(tableKey(relation));
-            reads(view.query, [], false, into);
+            reads(view.query, { entries: [] }, false, into);
           }
         },
       },
@@ -242,9 +255,9 @@ export const resolveDataStatement = (
     place: Pick<Target, "identity"> | undefined,
     verb: string,
     nodes: readonly unknown[],
-    entries: readonly Entry[],
+    nodeScope: NodeScope,
   ) => {
-    for (const item of reads(qualified(nodes, temporaries), entries, true)) {
+    for (const item of reads(qualified(nodes, temporaries), nodeScope, true)) {
       refusals.push({
         identity: place?.identity ?? item.relation ?? { name: "" },
         refusal: {
@@ -301,15 +314,15 @@ export const resolveDataStatement = (
       );
       const own = entryOf(place, undefined);
       const excluded = own.map((entry) => ({ columns: entry.columns, name: "excluded" }));
-      scope = [...own, ...excluded];
+      scope = { entries: [...own, ...excluded] };
       if (statement.query !== undefined) {
-        resolveNodes(place, where, [statement.query], []);
+        resolveNodes(place, where, [statement.query], { entries: [] });
       }
       if (statement.values !== undefined) {
-        resolveNodes(place, where, [statement.values], []);
+        resolveNodes(place, where, [statement.values], { entries: [] });
       }
       if (onConflict?.target?.where !== undefined) {
-        resolveNodes(place, where, [onConflict.target.where], own);
+        resolveNodes(place, where, [onConflict.target.where], { entries: own });
       }
       if (onConflict?.update !== undefined) {
         resolveNodes(
@@ -319,7 +332,7 @@ export const resolveDataStatement = (
             onConflict.update.assignments.map((assignment) => assignment.value),
             onConflict.update.where,
           ],
-          [...own, ...excluded],
+          scope,
         );
       }
       reading = onConflict !== undefined;
@@ -344,22 +357,20 @@ export const resolveDataStatement = (
       const assigned = update ? statement.assignments.map((assignment) => assignment.column) : [];
       checkColumns(place, where, assigned);
       const item = update ? statement.from : statement.using;
-      const qualifiedItem = qualified(item, temporaries);
-      const entries = [
-        ...entryOf(place, statement.alias),
-        ...fromItemEntries(qualifiedItem, columns),
-      ];
-      scope = entries;
+      // The written table comes first in the level of the `FROM` or `USING` item.
+      scope = {
+        entries: entryOf(place, statement.alias),
+        ...(item === undefined ? {} : { from: qualified(item, temporaries) }),
+      };
       if (place.table !== undefined) {
         resolveNodes(
           place,
           where,
           [
             update ? statement.assignments.map((assignment) => assignment.value) : [],
-            item,
             statement.where,
           ],
-          entries,
+          scope,
         );
       }
       reading = true;
@@ -370,7 +381,7 @@ export const resolveDataStatement = (
       break;
     }
     case "QueryStatement": {
-      resolveNodes(undefined, queryVerb(statement), [statement.query], []);
+      resolveNodes(undefined, queryVerb(statement), [statement.query], { entries: [] });
       break;
     }
     case "Truncate": {
@@ -407,7 +418,6 @@ export const resolveDataStatement = (
   }
   const unknown = refusals.length > 0;
   return {
-    entriesOf: (item) => fromItemEntries(qualified(item, temporaries), columns),
     facts: {
       kind,
       overwrites:
@@ -425,11 +435,15 @@ export const resolveDataStatement = (
     },
     // The statement's own walk above has met every read `readsOf` can.
     opaque,
-    readsOf: (node, entries = scope) => {
+    readsOf: (node, nodeScope = scope) => {
       const into = collector();
-      reads(qualified(node, temporaries), entries, false, into);
+      reads(qualified(node, temporaries), nodeScope, false, into);
       return [...into.columns.values()];
     },
     refusals,
+    scopeOf: (item) => ({
+      entries: [],
+      ...(item === undefined ? {} : { from: qualified(item, temporaries) }),
+    }),
   };
 };

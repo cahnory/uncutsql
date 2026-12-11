@@ -60,6 +60,7 @@ import { expandFillContractTests } from "./native/expand-fill-contract.ts";
 import { extractTests } from "./native/extract.ts";
 import { fitDifferentialTests } from "./native/fit-differential.ts";
 import { foldedGuardTests } from "./native/folded-guard.ts";
+import { fromScopeTests } from "./native/from-scopes.ts";
 import { migrationTests } from "./native/migrations.ts";
 import { queryTailTests } from "./native/query-tail.ts";
 import {
@@ -1885,6 +1886,7 @@ fitDifferentialTests(native, server);
 truncateTests(native, server);
 windowTests(native, server);
 queryTailTests(native, server);
+fromScopeTests(native, server);
 
 // The dialect side of `extract` (ADR 0031 Decisions 5 and 6): H1 and H2.
 extractTests(

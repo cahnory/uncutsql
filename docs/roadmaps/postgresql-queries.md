@@ -102,7 +102,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [ ] Table functions: `f(…)` with alias and column aliases, `WITH ORDINALITY`, column definition lists, `LATERAL`, `ROWS FROM (…)` with column definitions and `WITH ORDINALITY`. Result columns from the declared function or the built-in catalog, or from the definition list.
 - [ ] Comma-separated `FROM` lists; `NATURAL` joins; `USING (…) AS alias`; parenthesized joined tables with alias.
 - [ ] Name resolution and scopes as ADR 0054 Decision 3.2 states, in queries, views and data statements alike; data-flow rows as Decision 3.3.
-      Every form above except table functions parses; replay [refuses the new ones](../../libs/postgresql/DEVELOPMENT.md#canonical-prints-of-data-statements-adr-0046-decision-3-dmg-05-1) with `NotModelledYet` until then.
+      Every form above except table functions parses. Names and scopes are done, with PostgreSQL's reference refusals ([FROM scopes](../../libs/postgresql/DEVELOPMENT.md#from-scopes-adr-0054-decision-32-pgq-04-1-c)); data-flow rows stay `opaque` until Decision 3.3 is lowered.
 
 **Acceptance:** the coverage report shows `Query: FROM items` and `Query: joins` covered. The corpus report's `derived table`, `LATERAL`, `comma-separated FROM list` and `table function` blockers are gone. The three `Query: locking clause` forms whose probes use a comma-separated `FROM` list (`FOR lock_strength OF from_reference [, ...]`, `FOR lock_strength … NOWAIT`, `Several locking clauses`) are covered too; `OF` resolves against comma-list items.
 **Depends on:** PGQ-03

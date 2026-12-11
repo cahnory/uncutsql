@@ -32,7 +32,7 @@ import {
 } from "../migration/names.ts";
 import type { NamedConstraint } from "../migration/names.ts";
 import { queryColumns, rewriteRelation } from "./column-uses.ts";
-import type { ColumnsOf, Entry, RelationChange } from "./column-uses.ts";
+import type { RelationChange } from "./column-uses.ts";
 import { collateKind, foreignKeyReferences } from "./constraints.ts";
 import { dataTypeLabel } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
@@ -40,6 +40,7 @@ import { functionDependents } from "./function-calls.ts";
 import type { FunctionDependent } from "./function-calls.ts";
 import { maxNameBytes, nameTooLong, relationIdentity } from "./identity.ts";
 import { includeOption, termColumn } from "./indexes.ts";
+import type { ColumnsOf, Entry } from "./scopes.ts";
 import { canonicalSequenceValues, sequenceProperties } from "./sequences.ts";
 import { isMaterialized, queryRelations } from "./views.ts";
 

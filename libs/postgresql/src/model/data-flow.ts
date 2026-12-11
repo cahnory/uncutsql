@@ -68,7 +68,7 @@ import type { DataStatement } from "./data-resolution.ts";
 import { dataTypeLabel } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
-import { tableBodyCore } from "./query-nodes.ts";
+import { holdsUnmodelledRows, tableBodyCore } from "./query-nodes.ts";
 import { nextvalDefault } from "./sequences.ts";
 import { externalTable, temporaryOf, temporarySchema } from "./temporary-tables.ts";
 import type { Temporaries } from "./temporary-tables.ts";
@@ -614,7 +614,7 @@ const queryRows = (query: Query, resolution: Resolution, state: ReplayState): Da
         ? { _tag: "MayMultiply" }
         : filtered(
             core.where,
-            (node) => columnRefs(resolution.readsOf(node, resolution.entriesOf(core.from))),
+            (node) => columnRefs(resolution.readsOf(node, resolution.scopeOf(core.from))),
             core.from && scopedTable(state, sources[0]!, core.from.alias),
           ),
     sources: tables(sources),
@@ -670,7 +670,7 @@ const insertedValue = (
     plainCore(query!) && from?._tag === "TableReference" && !grouped(core!)
       ? scopedTable(state, fromSources(from, state).sources[0]!, from.alias)
       : undefined;
-  const reads: Reads = (node) => columnRefs(resolution.readsOf(node, resolution.entriesOf(from)));
+  const reads: Reads = (node) => columnRefs(resolution.readsOf(node, resolution.scopeOf(from)));
   return scoped || item.expression._tag === "CastExpression"
     ? assignedValue(item.expression, column, { reads, schema, scoped })
     : undefined;
@@ -715,7 +715,7 @@ const insertAssignments = (
     }
     const item = results?.[index];
     return item?._tag === "ExpressionColumn"
-      ? resolution.readsOf(item.expression, resolution.entriesOf(core!.from))
+      ? resolution.readsOf(item.expression, resolution.scopeOf(core!.from))
       : every;
   };
   const updates = onConflict?.update?.assignments ?? [];
@@ -974,14 +974,17 @@ const dataFlow = (statement: DataStatement, state: ReplayState): Flow | readonly
     const domains = own.target && !replaced ? valueDomains(state, own) : undefined;
     return domains ? { ...own, domains } : own;
   };
+  // Until PGQ-04-1-d, the rows and values of a statement over the new FROM forms are not modeled:
+  // rows `opaque`, values `Opaque` over their reads.
+  const opaqueRows = unresolved || holdsUnmodelledRows(statement);
   const shaped = (rows: DataFlow["rows"]): DataFlow["rows"] =>
-    unresolved ? { ...rows, shape: { _tag: "Opaque" } } : rows;
+    opaqueRows ? { ...rows, shape: { _tag: "Opaque" } } : rows;
   const target = facts.target;
   const own =
     target &&
     scopedTable(state, target, "alias" in statement ? (statement.alias as string) : undefined);
   // Nothing of an unresolved statement is modeled.
-  const modeled = unresolved ? undefined : own;
+  const modeled = opaqueRows ? undefined : own;
   switch (statement._tag) {
     case "LockTable": {
       return { ...base, rows: { shape: { _tag: "Total" }, sources: [] }, write: "none" };
@@ -1074,7 +1077,7 @@ const dataFlow = (statement: DataStatement, state: ReplayState): Flow | readonly
           resolution,
           every,
           state,
-          !unresolved,
+          !opaqueRows,
         ),
         // Conflicting rows are skipped or updated instead.
         rows: shaped(statement.onConflict ? { ...rows, shape: { _tag: "Opaque" } } : rows),

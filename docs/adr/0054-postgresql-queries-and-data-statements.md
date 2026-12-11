@@ -76,7 +76,7 @@ ADR 0048 Decisions 2 and 4 are amended.
 | `libs/cli/src/generate.ts`, `draft.ts`          | `dialect.toDataFlow`                                                           | Flows exist only for a dialect that lowers them.                                            |
 | `libs/core/src/statement-outcomes.ts`           | `NotModelledYet`                                                               | Decisions 6.3 and 7.                                                                        |
 
-`UndeclaredTable`, `UndeclaredColumn` (Decision 3.2) and `DuplicateColumn` are produced by `data-resolution.ts`, `database.ts` and `model/alterations.ts` under `libs/postgresql/src`.
+`UndeclaredTable`, `UndeclaredColumn` (Decision 3.2) and `DuplicateColumn` are produced by `model/data-resolution.ts`, `model/scopes.ts`, `database.ts` and `model/alterations.ts` under `libs/postgresql/src`.
 
 ### Refusals mirrored from PostgreSQL
 
@@ -92,10 +92,10 @@ Codes are those of [ADR 0036 Decision 3](0036-script-semantics.md#decision-3--pr
 | `ON CONSTRAINT` naming a constraint with no unique index (5.1)                                                            | `IncompatibleChange`   | `libs/postgresql/src/model/alterations.ts`                                |
 | `TRUNCATE` without `CASCADE`, referencing table not listed (5.4)                                                          | `DependentObject`      | `libs/postgresql/src/model/alterations.ts`                                |
 | Two result columns of one name (6.2)                                                                                      | `DuplicateColumn`      | `libs/postgresql/src/database.ts`, `libs/core/src/diff.ts`                |
-| Two `FROM` items exposing one name (`FROM t, t`, a repeated alias) (3.2)                                                  | `DuplicateRelation`    | `libs/postgresql/src/model/` scopes (PGQ-04)                              |
-| Alias column list longer than the item's columns: table, view, CTE reference, derived table, `VALUES`, joined table (3.2) | `IncompatibleChange`   | `libs/postgresql/src/model/` scopes (PGQ-04)                              |
-| `LATERAL` reference to an item across a `RIGHT` or `FULL` join (3.2)                                                      | `IncompatibleChange`   | `libs/postgresql/src/model/` scopes (PGQ-04)                              |
-| Ambiguous column or table reference; a `NATURAL` / `USING` common column appearing twice on one side (3.2)                | `IncompatibleChange`   | `libs/postgresql/src/model/` scopes (PGQ-04)                              |
+| Two `FROM` items exposing one name (`FROM t, t`, a repeated alias) (3.2)                                                  | `DuplicateRelation`    | `libs/postgresql/src/model/scopes.ts`                                     |
+| Alias column list longer than the item's columns: table, view, CTE reference, derived table, `VALUES`, joined table (3.2) | `IncompatibleChange`   | `libs/postgresql/src/model/scopes.ts`                                     |
+| `LATERAL` reference to an item across a `RIGHT` or `FULL` join (3.2)                                                      | `IncompatibleChange`   | `libs/postgresql/src/model/scopes.ts`                                     |
+| Ambiguous column or table reference; a `NATURAL` / `USING` common column appearing twice on one side (3.2)                | `IncompatibleChange`   | `libs/postgresql/src/model/scopes.ts`, `column-uses.ts` (`ORDER BY`)      |
 | `WHERE CURRENT OF`, `CREATE TABLE … AS EXECUTE` (7)                                                                       | `NotModelledYet`       | `libs/core/src/statement-outcomes.ts` (a limit, not a PostgreSQL refusal) |
 | Result column the dialect cannot type (6.3)                                                                               | `NotModelledYet`       | `libs/core/src/statement-outcomes.ts` (a limit, not a PostgreSQL refusal) |
 

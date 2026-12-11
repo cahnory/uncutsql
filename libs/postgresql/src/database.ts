@@ -87,6 +87,7 @@ import { identitySequenceOf, serialSequenceName, tableConstraintNames } from "./
 import {
   addedConstraintProblem,
   alterColumn,
+  columnsOf,
   dropColumn,
   dropConstraint,
   dropFunctions,
@@ -192,7 +193,6 @@ import {
 import { indexModel, methodViolations, undeclaredIndexColumns } from "./model/indexes.ts";
 import { dropNamespace } from "./model/namespace-changes.ts";
 import { namespaceStatement } from "./model/namespaces.ts";
-import { unmodelledFrom } from "./model/not-modelled.ts";
 import { seedExternals } from "./model/seeded-externals.ts";
 import {
   alteredSequenceModel,
@@ -502,20 +502,6 @@ const dataVerbs = {
   Truncate: "TRUNCATE",
   Update: "UPDATE",
 } as const;
-
-/** The verb and target of a statement, as messages write them. A query names no object. */
-const statementSubject = (statement: Statement, { name, schema }: TableIdentity): string => {
-  if (statement._tag === "QueryStatement") {
-    return queryVerb(statement);
-  }
-  const verb =
-    statement._tag === "CreateView" && statement.materialized === true
-      ? "CREATE MATERIALIZED VIEW"
-      : statement._tag === "Delete" || statement._tag === "Insert" || statement._tag === "Update"
-        ? dataVerbs[statement._tag]
-        : statement._tag.replaceAll(/(?<=[a-z])(?=[A-Z])/g, " ").toUpperCase();
-  return `${verb} ${schema}.${name}`;
-};
 
 /**
  * Calls `visit` for each string literal of an `INSERT`, `UPDATE` or `DELETE` that PostgreSQL
@@ -2466,13 +2452,6 @@ const replay = (
         locate(before, position);
         continue;
       }
-      const unmodelled = unmodelledFrom(statement);
-      if (unmodelled !== undefined) {
-        const identity = statementIdentity(statement);
-        refused(identity, statementSubject(statement, identity), unmodelled);
-        locate(before, position);
-        continue;
-      }
       const applied = onStatement?.(position, statement, replayState);
       switch (statement._tag) {
         case "Begin":
@@ -2600,7 +2579,8 @@ const replay = (
     }
     /**
      * Foreign key targets and view relations resolve against the whole document, in any order
-     * (ADR 0024 Decision 3). Column references inside view queries are not checked.
+     * (ADR 0024 Decision 3). Of the column references inside view queries, only those PostgreSQL
+     * refuses with a reason are checked: `FOR … OF` and the FROM scopes (ADR 0054 Decision 3.2).
      */
     const resolveReferences = () => {
       const targets = new Map(
@@ -2637,15 +2617,25 @@ const replay = (
           }
         }
       }
+      const documentColumns = columnsOf(structure);
+      const isView = (schema: string, name: string) => {
+        const found = views.get(tableKey({ name, schema }));
+        return found !== undefined && !isMaterialized(found);
+      };
       for (const view of views.values()) {
-        // Of a view's names, only those of `FOR … OF` are checked: they need no catalog.
-        for (const { code, reason } of unresolvedNames(
+        for (const { code, column, reason } of unresolvedNames(
           view.query,
           () => true,
-          () => undefined,
+          documentColumns,
+          { isView },
         )) {
-          if (code === "UndeclaredTable" && reason !== undefined) {
-            report(view.identity, code, `View ${view.identity.schema}.${view.name}: ${reason}`);
+          if (reason !== undefined) {
+            report(
+              view.identity,
+              code,
+              `View ${view.identity.schema}.${view.name}: ${reason}`,
+              column,
+            );
           }
         }
         for (const relation of queryRelations(view.query)) {

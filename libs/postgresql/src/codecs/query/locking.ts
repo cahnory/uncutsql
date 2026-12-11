@@ -129,6 +129,8 @@ const aggregates = (node: unknown): boolean => {
 
 interface Locked {
   readonly cte: boolean;
+  /** The alias of a joined table or of its `USING`, which cannot be locked. */
+  readonly join?: true;
   /** Absent where `OF` cannot name the item. */
   readonly name?: string | undefined;
   /** On the nullable side of an outer join. */
@@ -144,13 +146,15 @@ const lockable = (
     case "FromList":
       return item.items.flatMap((entry) => lockable(entry, ctes, nullable));
     case "Join": {
-      const { alias, kind, left, right } = item;
-      const inner = [
+      const { alias, kind, left, right, usingAlias } = item;
+      // `OF` names the tables inside an aliased join too, as PostgreSQL reads its range table.
+      return [
         ...lockable(left, ctes, nullable || kind === "RIGHT" || kind === "FULL"),
         ...lockable(right, ctes, nullable || kind === "LEFT" || kind === "FULL"),
+        ...[usingAlias, alias].flatMap((name) =>
+          name === undefined ? [] : [{ cte: false, join: true as const, name, nullable }],
+        ),
       ];
-      // The alias of a join hides the names inside it.
-      return alias === undefined ? inner : inner.map((entry) => ({ ...entry, name: undefined }));
     }
     case "DerivedTable":
       return [{ cte: false, name: item.alias, nullable }];
@@ -205,10 +209,15 @@ const lockingError = (query: Query): string | undefined => {
   for (const { of, strength } of locking!) {
     // Without `OF`, a CTE reference is not locked; naming one is refused.
     const targets = items.filter((item) =>
-      of === undefined ? !item.cte : item.name !== undefined && of.includes(item.name),
+      of === undefined
+        ? !item.cte && item.join === undefined
+        : item.name !== undefined && of.includes(item.name),
     );
     if (targets.some((item) => item.cte)) {
       return `FOR ${strength} cannot be applied to a WITH query`;
+    }
+    if (targets.some((item) => item.join)) {
+      return `FOR ${strength} cannot be applied to a join`;
     }
     if (targets.some((item) => item.nullable)) {
       return `FOR ${strength} cannot be applied to the nullable side of an outer join`;

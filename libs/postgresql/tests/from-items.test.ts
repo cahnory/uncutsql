@@ -4,7 +4,6 @@ import { test } from "node:test";
 import { Effect, Result } from "effect";
 
 import { document } from "@uncutsql/codec";
-import { NotModelledYet } from "@uncutsql/core";
 
 import { dialect, languageService, query } from "../src/index.ts";
 import type { Query, SelectCore } from "../src/index.ts";
@@ -116,33 +115,24 @@ const diagnose = (source: string) => {
 
 const tables = "CREATE TABLE t (a int); CREATE TABLE u (a int);\n";
 
-test("replay refuses the new FROM forms as not modelled yet", () => {
-  const cases: readonly (readonly [source: string, subject: string, form: string])[] = [
-    ["SELECT * FROM ONLY t", "SELECT", "ONLY in FROM"],
-    ["SELECT * FROM t AS x (p)", "SELECT", "a column alias list"],
-    ["SELECT * FROM t TABLESAMPLE system (1)", "SELECT", "TABLESAMPLE"],
-    ["SELECT * FROM (SELECT 1) AS s", "SELECT", "a derived table"],
-    ["SELECT * FROM LATERAL (SELECT 1) AS s", "SELECT", "a LATERAL derived table"],
-    ["SELECT * FROM t, u", "SELECT", "a comma-separated FROM list"],
-    ["SELECT * FROM t NATURAL JOIN u", "SELECT", "NATURAL JOIN"],
-    ["SELECT * FROM t JOIN u USING (a) AS j", "SELECT", "an alias of USING"],
-    ["SELECT * FROM (t JOIN u USING (a)) AS j", "SELECT", "an alias of a parenthesized join"],
-    ["CREATE VIEW v AS SELECT * FROM t, u", "CREATE VIEW public.v", "a comma-separated FROM list"],
-    [
-      "CREATE MATERIALIZED VIEW v AS SELECT 1 WHERE EXISTS (SELECT 1 FROM ONLY t)",
-      "CREATE MATERIALIZED VIEW public.v",
-      "ONLY in FROM",
-    ],
-    ["UPDATE t SET a = 1 FROM ONLY u", "UPDATE public.t", "ONLY in FROM"],
-    ["DELETE FROM t USING (SELECT 1) AS s", "DELETE FROM public.t", "a derived table"],
-    ["INSERT INTO t SELECT a FROM t, u", "INSERT INTO public.t", "a comma-separated FROM list"],
-  ];
-  for (const [source, subject, form] of cases) {
-    assert.deepEqual(
-      diagnose(`${tables}${source};`),
-      [[NotModelledYet, `${subject}: ${form} is not modelled yet`]],
-      source,
-    );
+test("replay accepts every new FROM form", () => {
+  for (const source of [
+    "SELECT * FROM ONLY t",
+    "SELECT * FROM t AS x (p)",
+    "SELECT * FROM t TABLESAMPLE system (1)",
+    "SELECT * FROM (SELECT 1) AS s",
+    "SELECT * FROM LATERAL (SELECT 1) AS s",
+    "SELECT t.a FROM t, u",
+    "SELECT * FROM t NATURAL JOIN u",
+    "SELECT * FROM t JOIN u USING (a) AS j",
+    "SELECT * FROM (t JOIN u USING (a)) AS j",
+    "CREATE VIEW v AS SELECT t.a FROM t, u",
+    "CREATE MATERIALIZED VIEW v AS SELECT 1 WHERE EXISTS (SELECT 1 FROM ONLY t)",
+    "UPDATE t SET a = 1 FROM ONLY u",
+    "DELETE FROM t USING (SELECT 1) AS s",
+    "INSERT INTO t SELECT t.a FROM t, u",
+  ]) {
+    assert.deepEqual(diagnose(`${tables}${source};`), [], source);
   }
 });
 
@@ -166,6 +156,6 @@ test("the language service reads the tables of the new forms", () => {
   );
   assert.deepEqual(
     diagnostics.map((item) => item.message),
-    ["CREATE VIEW public.v: a comma-separated FROM list is not modelled yet"],
+    [],
   );
 });

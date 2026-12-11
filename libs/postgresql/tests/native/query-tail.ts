@@ -20,6 +20,7 @@ const accepted = [
   "WITH c AS (SELECT 1) SELECT 1 FROM c FOR KEY SHARE",
   "(SELECT a FROM t FOR UPDATE) LIMIT 1",
   "TABLE t FOR UPDATE OF t",
+  "SELECT 1 FROM (t CROSS JOIN u) AS j FOR UPDATE OF t",
 ];
 
 const refused = [
@@ -36,6 +37,9 @@ const refused = [
   "SELECT 1 FROM t RIGHT JOIN u ON true FOR UPDATE OF t",
   "WITH c AS (SELECT 1) SELECT 1 FROM c FOR UPDATE OF c",
   "SELECT a FROM t FOR UPDATE OF public.t",
+  "SELECT 1 FROM (t CROSS JOIN u) AS j FOR UPDATE OF j",
+  "SELECT 1 FROM t JOIN u USING (a) AS j FOR SHARE OF j",
+  "SELECT 1 FROM t LEFT JOIN (u CROSS JOIN t AS x) AS j ON true FOR UPDATE OF u",
 ];
 
 export const queryTailTests = (native: Native, server: NativeServer): void => {
