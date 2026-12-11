@@ -2,4 +2,4 @@
 "@uncutsql/postgresql-driver": minor
 ---
 
-Migration scripts accept queries before `COMMIT`: `SELECT`, `VALUES`, `TABLE` and a `WITH` that only reads. `SELECT … INTO` and a data-modifying `WITH` are still refused.
+Migration scripts accept, before `COMMIT`, every query and data statement form the PostgreSQL dialect parses: queries, `SELECT … INTO`, data-modifying `WITH`, `RETURNING`, `MERGE` and every `TRUNCATE` form.

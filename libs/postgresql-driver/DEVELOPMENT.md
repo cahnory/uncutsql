@@ -769,11 +769,11 @@ statements must start with an allowed form
 `CREATE OR REPLACE FUNCTION`,
 `DROP SCHEMA|SEQUENCE|TABLE|VIEW|MATERIALIZED VIEW|INDEX|FUNCTION`, `ALTER TABLE|SEQUENCE`,
 `CREATE|ALTER|DROP EXTENSION`, `CREATE [CONSTRAINT] TRIGGER`, `DROP TRIGGER`, `LOCK TABLE`, the
-data statements `UPDATE`, `DELETE FROM`, `INSERT INTO` and `TRUNCATE [TABLE] name, …` (DMG-03-3, ADR 0046
-Decision 2.1: exactly the forms the parser reads, so no `RETURNING`, `TRUNCATE ONLY`, `CASCADE`,
-`RESTRICT` or identity options), queries (`SELECT`, `VALUES`, `TABLE`, `(` and a read-only `WITH`,
-never with `INTO`; ADR 0054) (`DO` and `MERGE` stay refused; checked on key words
-only, finalize's parse is the full check; tests in `tests/data-statements.native.test.ts`) and the
+query and data statements (ADR 0046 Decision 2.1: every query and data statement form the dialect
+parses: `SELECT`, `VALUES`, `TABLE`, `(`, `WITH` including data-modifying CTEs, `SELECT … INTO`,
+`INSERT`, `UPDATE`, `DELETE` with `RETURNING`, `MERGE`, every `TRUNCATE` form; finalize's parse is
+the full check, the allowlist only checks the leading key words. Data statements after `COMMIT` stay
+refused; `DO` stays refused; tests in `tests/data-statements.native.test.ts`) and the
 drop-guard forms; not `CREATE OR REPLACE TRIGGER` or `ALTER TRIGGER`), never `CONCURRENTLY`, and
 must not name `__uncutsql_migrations` or another `__uncutsql_` identifier, except the temporary
 names `__uncutsql_old_…` (ADR 0047 Decision 3). This protocol targets trusted, generated migrations;

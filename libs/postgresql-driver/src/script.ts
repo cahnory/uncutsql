@@ -220,51 +220,12 @@ const isSymbol = (token: Token | undefined, value: string) =>
   token?.kind === "symbol" && token.value === value;
 
 /**
- * Whether a `TRUNCATE` is the form the parser reads: `TRUNCATE [TABLE] name [, …]`. `ONLY`, `*` and
- * the trailing `RESTART IDENTITY`, `CONTINUE IDENTITY`, `CASCADE` and `RESTRICT` are not (DMG-03-3).
+ * Whether the leading key words are allowed (Decision 3, step 3). The allowlist only checks those
+ * key words: finalize's parse is the full check of the rest of the statement.
  */
-const plainTruncate = (tokens: readonly Token[]): boolean => {
-  let index = wordAt(tokens, 1) === "table" ? 2 : 1;
-  let expectName = true;
-  for (; index < tokens.length; index += 1) {
-    const token = tokens[index];
-    if (expectName) {
-      if (!isIdentifier(token) || wordAt(tokens, index) === "only") {
-        return false;
-      }
-      expectName = false;
-    } else if (isSymbol(token, ".") || isSymbol(token, ",")) {
-      expectName = true;
-    } else {
-      return false;
-    }
-  }
-  return !expectName;
-};
-
-/**
- * Whether a statement that starts as a query is one the parser reads: no `SELECT … INTO`, and no
- * data statement in or after a `WITH`.
- */
-const readOnlyQuery = (tokens: readonly Token[]): boolean => {
-  let depth = 0;
-  return tokens.every((token, index) => {
-    depth += isSymbol(token, "(") ? 1 : isSymbol(token, ")") ? -1 : 0;
-    const word = wordAt(tokens, index);
-    if (word === "into") {
-      return false;
-    }
-    // At the start of a parenthesis or of the main statement after the `WITH` list.
-    const starts =
-      isSymbol(tokens[index - 1], "(") || (depth === 0 && isSymbol(tokens[index - 1], ")"));
-    return !(starts && ["delete", "insert", "merge", "update"].includes(word ?? ""));
-  });
-};
-
-/** Whether the leading key words are allowed (Decision 3, step 3). */
 const allowed = (tokens: readonly Token[]): boolean => {
   if (isSymbol(tokens[0], "(")) {
-    return readOnlyQuery(tokens);
+    return true;
   }
   const [first, second, third, fourth] = [0, 1, 2, 3].map((index) => wordAt(tokens, index));
   switch (first) {
@@ -307,21 +268,23 @@ const allowed = (tokens: readonly Token[]): boolean => {
       );
     case "lock":
       return second === "table";
-    // ADR 0046 Decision 2.1: the data statements the parser reads, never with RETURNING (a
-    // reserved word, so a name never spells it).
+    // ADR 0046 Decision 2.1: every data form the dialect parses: `SELECT … INTO`, data-modifying
+    // `WITH`, `RETURNING`, `MERGE` and every `TRUNCATE` form.
     case "insert":
-      return second === "into" && !tokens.some((_, index) => wordAt(tokens, index) === "returning");
+      return second === "into";
     case "update":
-      return !tokens.some((_, index) => wordAt(tokens, index) === "returning");
+      return true;
     case "delete":
-      return second === "from" && !tokens.some((_, index) => wordAt(tokens, index) === "returning");
+      return second === "from";
+    case "merge":
+      return second === "into";
     case "truncate":
-      return plainTruncate(tokens);
+      return tokens.length > 1;
     case "select":
     case "table":
     case "values":
     case "with":
-      return readOnlyQuery(tokens);
+      return true;
     case "comment":
       // ADR 0029 Decision 3: the target kinds of its Decision 1, never a shared object.
       return (
