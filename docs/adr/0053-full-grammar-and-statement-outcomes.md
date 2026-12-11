@@ -1,11 +1,11 @@
 # ADR 0053 — Full grammar coverage and what a parsed statement does
 
-**Proposed (2026-12-10).** The goal for SQLite and PostgreSQL is to parse everything the engine accepts. This ADR decides what "parsed" means, what every parsed statement does once read, and how coverage is measured and grown. It amends [ADR 0036](0036-script-semantics.md) Decisions 1, 2 and 7. Experimental dialects are out of scope. Paths are relative to the repository root.
+**Accepted (2026-12-10)** ([SQLite grammar roadmap](../roadmaps/sqlite-grammar.md)). The goal for SQLite and PostgreSQL is to parse everything the engine accepts. This ADR decides what "parsed" means, what every parsed statement does once read, and how coverage is measured and grown. It amends [ADR 0036](0036-script-semantics.md) Decisions 1, 2 and 7. Experimental dialects are out of scope. Paths are relative to the repository root.
 
 ## Context
 
 - **Coverage is measured.** `apps/syntax-coverage` lists every syntax form of each engine with example statements (probes) proven valid on the engine, and parses each probe alone with the dialect ([SQLite report](../syntax-coverage/sqlite.md), [PostgreSQL report](../syntax-coverage/postgresql.md)). First measurement, every form weighted the same: SQLite 69.1% (431 forms), PostgreSQL 18 21.3% (1856 forms).
-- **Parsing and modelling are one step today.** A statement is either supported (parsed and given an effect by `toDatabaseSchema`) or "not supported yet", a parse error ([ADR 0036 Decision 1.2](0036-script-semantics.md#decision-1--statement-classes)). One exception exists: SQLite `CREATE TABLE … AS SELECT` parses and is refused for migrations.
+- **Parsing and modelling are one step today.** A statement is either supported (parsed and given an effect by `toDatabaseSchema`) or "not supported yet", a parse error ([ADR 0036 Decision 1.2](0036-script-semantics.md#decision-1--statement-classes)). The exceptions are few: SQLite `CREATE TABLE … AS SELECT` parses and `toDatabaseSchema` refuses it, in schema files and migrations alike, and PostgreSQL likewise refuses some uses of statements it parses (for example on temporary tables).
 - **Not every statement has a schema meaning.** Of the 1495 PostgreSQL forms not covered yet, 154 are privileges, roles, databases, tablespaces and cluster settings, and 181 are transactions, session settings, cursors, prepared statements, maintenance, `EXPLAIN`, `COPY`, `DO` and `CALL`. The other 1160 are structural forms, queries and expressions. On the SQLite side, pragmas and the database and maintenance statements (`ATTACH`, `DETACH`, `VACUUM`, `REINDEX`, `ANALYZE`) are 80 of the 136 forms not covered.
 - **Promises this builds on.** The README promises that a form not covered yet "is rejected with a file, line and column, never ignored". ADR 0036 Decision 2.1: one language for schema files and migrations, no statement refused because of the file it is in. [ADR 0046](0046-data-statements-in-migrations.md#rejected-alternatives) refuses `DO` because its body hides every effect from the checks.
 - **Classes today** ([ADR 0036 Decision 1](0036-script-semantics.md#decision-1--statement-classes)): structural, data, session and transaction, not supported yet. `SAVEPOINT`, `RELEASE`, `ROLLBACK`, `SET` and other pragmas are not supported yet, partly because `ROLLBACK` undoes structure.
@@ -61,6 +61,18 @@ A statement the dialect does not parse yet stays a parse error ending with "is n
 1. **SQLite first**, in one roadmap: the generic `PRAGMA` rule, transactions and savepoints, `ATTACH`/`DETACH`, maintenance and `EXPLAIN`, top-level `VALUES` and `WITH`, the missing write clauses, `ALTER TABLE` (`DROP COLUMN` and the SQLite 3.53 constraint actions), and virtual tables. It is small enough to reach 100% and tests the method.
 2. **PostgreSQL next**, in roadmaps ordered by what blocks real schemas (the [corpus report](../postgresql-corpus-report.md)): queries; `ALTER TABLE`; types and expressions; the other object kinds; operational and session statements. Each roadmap states which forms it parses only and which it models.
 3. **Parser speed.** The grammar grows several times. Each roadmap records `pnpm bench:dialects` at its first and last milestone; its first milestone sets the budget it must stay within.
+
+## Code this relies on
+
+As of acceptance:
+
+- **Classes and replay, SQLite.** `toDatabaseSchema` in `libs/sqlite/src/database.ts`: statements apply in source order; `BEGIN`, `COMMIT` and `PRAGMA foreign_keys` (`libs/sqlite/src/codecs/session-statements.ts`) have no structural effect; `transactionRules` raises `PragmaInTransaction` and `DataStatementOutsideTransaction`; `CREATE TABLE … AS` is `UnsupportedSchemaStatement`. A statement the grammar does not read fails in `libs/sqlite/src/unsupported-statement.ts`.
+- **Classes and replay, PostgreSQL.** `toDatabaseSchema` in `libs/postgresql/src/database.ts`; `BEGIN`, `COMMIT` and `LOCK TABLE` are in `libs/postgresql/src/codecs/session-data.ts`.
+- **Location.** `DiffDiagnostic` in `libs/core/src/diff.ts` has the optional `statement` and `document` indexes and no line; each dialect fills them with `statementLocation` (`libs/sqlite/src/documents.ts`, `libs/postgresql/src/documents.ts`), and `preconditionMessage` (`libs/cli/src/chain.ts`) prints the file and statement number.
+- **`verify`.** `parseDocuments` and `replayChain` in `libs/cli/src/chain.ts` stop at the first file that does not parse; `verifyChain` in `libs/cli/src/apply.ts` turns it into the warning.
+- **SQLite driver.** The authorizer in `libs/sqlite-driver/src/script.ts` allows one `BEGIN` and `COMMIT`; denies other transaction statements, savepoints, `ATTACH`, `DETACH`, and every pragma except `foreign_keys` off before and on after the transaction, `foreign_key_check`, and `quick_check` for `ALTER TABLE`. It filters actions, not forms: inside the transaction, what it does not deny runs whether the dialect parses it or not.
+- **PostgreSQL driver.** The allowlist in `libs/postgresql-driver/src/script.ts` checks every statement before any runs; `CONCURRENTLY` index steps run after `COMMIT`.
+- **Measure.** `apps/syntax-coverage` and `docs/syntax-coverage/`.
 
 ## Consequences
 

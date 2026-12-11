@@ -81,7 +81,7 @@ test("the lexical record and its default are frozen", () => {
 test("a lexicon reserving a word rejects it bare in every name class and accepts it quoted", () => {
   const reserving = sqliteLexical(withLexicon((reserved) => reserved.add("array")));
   const classes = nameClasses(reserving);
-  assert.equal(classes.length, 14);
+  assert.equal(classes.length, 17);
   for (const [label, codec, spell] of classes) {
     assert.ok(!accepts(codec, spell("array")), `${label} rejects a bare array`);
     assert.ok(!accepts(codec, spell("ArRaY")), `${label} folds case`);
@@ -296,6 +296,7 @@ test("sqliteSchemaStatements reads INDEX, VIEW and TRIGGER names from its record
     columnDefinition: grammar.columnDefinition,
     expression: grammar.expression,
     from: arrayFamily.from,
+    isExpression: grammar.isExpression,
     lexical: arrayLexical,
     queries: arrayQueries,
   });

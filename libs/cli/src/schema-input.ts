@@ -103,10 +103,16 @@ export const combineSchemaParts = (dialect: Dialect<unknown, unknown>, parts: re
     return dialect.combineSchemas(parts);
   });
 
-export const readSchemaWith = (dialect: Dialect<unknown, unknown>, path: string, stdin: Readable) =>
+/** The parsed schema, with its files in the order of their documents. */
+export const readSchemaDocuments = (
+  dialect: Dialect<unknown, unknown>,
+  path: string,
+  stdin: Readable,
+) =>
   Effect.gen(function* () {
     if (path === "-") {
-      return yield* readFileWith(dialect, path, stdin);
+      const ast = yield* readFileWith(dialect, path, stdin);
+      return { ast, files: [{ path: "<stdin>" }] };
     }
     const files = yield* Effect.tryPromise({
       catch: (cause) => new InputError({ message: `${path}: ${String(cause)}` }),
@@ -122,5 +128,9 @@ export const readSchemaWith = (dialect: Dialect<unknown, unknown>, path: string,
       return yield* multipartUnsupported(dialect);
     }
     const parts = yield* Effect.forEach(files, (file) => readFileWith(dialect, file, stdin));
-    return yield* combineSchemaParts(dialect, parts);
+    const ast = yield* combineSchemaParts(dialect, parts);
+    return { ast, files: files.map((file) => ({ path: file })) };
   });
+
+export const readSchemaWith = (dialect: Dialect<unknown, unknown>, path: string, stdin: Readable) =>
+  Effect.map(readSchemaDocuments(dialect, path, stdin), ({ ast }) => ast);

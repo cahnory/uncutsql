@@ -1128,7 +1128,9 @@ is synchronous and total:
 ## Language service inside a script (ADR 0036 Decision 6)
 
 - `src/script-diagnostics.ts` runs `toDatabaseSchema` on the document and shows the failed
-  preconditions (by code), at the statement. Model limits (names too long, unsupported
+  preconditions (by code), at the statement. It also shows the statement outcomes `NotModelledYet`,
+  `OpaqueStatement` and `UnmatchedTransaction` (ADR 0053 Decision 3.3) at their statement; no
+  PostgreSQL statement emits them yet. Model limits (names too long, unsupported
   constructs) are not shown. An `Undeclared…` failure is hidden unless the document declares what
   is missing, which is read from the message: every `schema.name` in it must be declared, or it
   says "declared later" or "is provided by extension x,". Change messages and this file together.

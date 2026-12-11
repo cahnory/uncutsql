@@ -13,9 +13,23 @@ import type { Codec } from "@uncutsql/codec";
 
 import { keywordChoice } from "../operators/keyword-choice.ts";
 import { keyword } from "../operators/keyword.ts";
+import { restricted } from "../operators/restricted.ts";
 import type { FrameBoundary, WindowFrame } from "./expression/types.ts";
 
 const specialBoundaryPrefix = optional(keywordChoice(["UNBOUNDED", "CURRENT"]));
+
+const side = <Self>(boundary: FrameBoundary<Self>) =>
+  boundary._tag === "OffsetBoundary" ? boundary.direction : boundary.value;
+
+/** SQLite's "unsupported frame specification". Without `AND`, a frame ends at the current row. */
+const ordered = <Self>({ end, start }: WindowFrame<Self>): boolean => {
+  const first = side(start);
+  const last = end === undefined ? "CURRENT ROW" : side(end);
+  return !(
+    (first === "CURRENT ROW" && last === "PRECEDING") ||
+    (first === "FOLLOWING" && (last === "PRECEDING" || last === "CURRENT ROW"))
+  );
+};
 
 export const windowFrame = <Self>(expression: Codec<Self>): Codec<WindowFrame<Self>> => {
   const offsetExpression = make<Self>({
@@ -72,7 +86,7 @@ export const windowFrame = <Self>(expression: Codec<Self>): Codec<WindowFrame<Se
       encode: (value) => value.start,
     }),
   });
-  return transform(
+  const frame = transform(
     struct(
       {
         unit: keywordChoice(["ROWS", "RANGE", "GROUPS"]),
@@ -104,4 +118,5 @@ export const windowFrame = <Self>(expression: Codec<Self>): Codec<WindowFrame<Se
       }),
     },
   );
+  return restricted(frame, "a frame whose end is not before its start", ordered);
 };

@@ -327,6 +327,8 @@ for (const sql of [
   "BEGIN;\vCREATE TABLE t (id); COMMIT;",
   "BEGIN; DROP TABLE __uncutsql_migrations; COMMIT;",
   "BEGIN; PRAGMA writable_schema=ON; CREATE TABLE t (id); COMMIT;",
+  "BEGIN; CREATE TABLE t (id); ROLLBACK; COMMIT;",
+  "SAVEPOINT sp; BEGIN; CREATE TABLE t (id); COMMIT;",
 ]) {
   test(`unsupported script envelope cannot commit: ${sql}`, async () => {
     const target = fixture();
@@ -346,6 +348,46 @@ for (const sql of [
     }
   });
 }
+
+test("a parsed pragma that the authorizer does not allow is still refused", async () => {
+  const target = fixture();
+  try {
+    await assert.rejects(
+      Effect.runPromise(
+        applyMigrations(
+          target.path,
+          [source(1, "BEGIN;\nPRAGMA user_version = 7;\nCOMMIT;")],
+          model("CREATE TABLE t (id)"),
+          verify,
+        ),
+      ),
+      /Unsupported PRAGMA/,
+    );
+    assert.deepEqual(read(target.path, "PRAGMA user_version"), [{ user_version: 0 }]);
+  } finally {
+    target.close();
+  }
+});
+
+test("ATTACH in a migration body is refused by name", async () => {
+  const target = fixture();
+  try {
+    const result = await Effect.runPromise(
+      Effect.result(
+        applyMigrations(
+          target.path,
+          [source(1, "BEGIN; ATTACH ':memory:' AS aux; COMMIT;")],
+          model("CREATE TABLE t (id)"),
+          verify,
+        ),
+      ),
+    );
+    assert.ok(Result.isFailure(result));
+    assert.match(result.failure.message, /Attached databases are not supported by this executor$/);
+  } finally {
+    target.close();
+  }
+});
 
 test("untracked nonempty databases and non-main targets are not adopted", async () => {
   const target = fixture();

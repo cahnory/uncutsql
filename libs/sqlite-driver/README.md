@@ -60,8 +60,12 @@ it in place.
   again if you do not need it.
 - Migrations must come from `uncutsql generate` or `uncutsql finalize`: the driver runs the
   statements between the script's single `BEGIN` and `COMMIT`, and refuses those it does not
-  expect, such as `ATTACH`, `SAVEPOINT`, a `PRAGMA` other than the foreign-key ones, or a
-  statement on the `__uncutsql_migrations` table.
+  expect, such as `ATTACH`, a `ROLLBACK` of the whole transaction, a `PRAGMA` other than the
+  foreign-key ones, or a statement on the `__uncutsql_migrations` table. Savepoints
+  (`SAVEPOINT`, `RELEASE`, `ROLLBACK TO`) are allowed inside the body.
+- `VACUUM` cannot run inside a transaction: a migration holding it is refused before any of its
+  statements runs, with the statement's number. `REINDEX` runs, and so does `ANALYZE` on a table
+  or index; `ANALYZE` of the whole database also covers the history table and is refused.
 - `adopt` checks structure only. It refuses migrations 1 to N when they hold data statements you
   wrote (a seed `INSERT`, a `migrate` fill), unless you pass `--confirm-data`: make sure the
   database already reflects those changes first.

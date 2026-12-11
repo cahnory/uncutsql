@@ -17,6 +17,7 @@ export const selectCore: Section = {
       form: "SELECT DISTINCT",
       probes: ["CREATE VIEW v AS SELECT DISTINCT a FROM t;"],
       reference: `${select}#distinct`,
+      rejects: ["CREATE VIEW v AS SELECT ALL DISTINCT a FROM t;"],
       setup: tables,
     },
     {
@@ -65,6 +66,11 @@ export const selectCore: Section = {
       form: "WHERE",
       probes: ["CREATE VIEW v AS SELECT a FROM t WHERE a > 1;"],
       reference: `${select}#whereclause`,
+      rejects: [
+        "SELECT a FROM t LIMIT 1 WHERE a = 1;",
+        "SELECT a FROM t GROUP BY a WHERE a = 1;",
+        "SELECT a FROM t ORDER BY a WHERE a = 1;",
+      ],
       setup: tables,
     },
     {
@@ -80,6 +86,7 @@ export const selectCore: Section = {
       form: "GROUP BY … HAVING",
       probes: ["CREATE VIEW v AS SELECT b FROM t GROUP BY b HAVING count(*) > 1;"],
       reference: `${select}#resultset`,
+      rejects: ["SELECT b FROM t HAVING count(*) > 1 GROUP BY b;"],
       setup: tables,
     },
     {
@@ -232,13 +239,21 @@ export const joins: Section = {
       "CREATE VIEW v AS SELECT b, d FROM t FULL JOIN u ON t.a = u.a;",
       "CREATE VIEW v AS SELECT b, d FROM t FULL OUTER JOIN u ON t.a = u.a;",
     ),
-    join(
-      "NATURAL JOIN",
-      "fromclause",
-      "CREATE VIEW v AS SELECT b, d FROM t NATURAL JOIN u;",
-      "CREATE VIEW v AS SELECT b, d FROM t NATURAL INNER JOIN u;",
-      "CREATE VIEW v AS SELECT b, d FROM t NATURAL CROSS JOIN u;",
-    ),
+    {
+      ...join(
+        "NATURAL JOIN",
+        "fromclause",
+        "CREATE VIEW v AS SELECT b, d FROM t NATURAL JOIN u;",
+        "CREATE VIEW v AS SELECT b, d FROM t NATURAL INNER JOIN u;",
+        "CREATE VIEW v AS SELECT b, d FROM t NATURAL CROSS JOIN u;",
+      ),
+      rejects: [
+        "SELECT b FROM t NATURAL JOIN u ON t.a = u.a;",
+        "SELECT b FROM t NATURAL JOIN u USING (a);",
+        "SELECT b FROM t OUTER JOIN u;",
+        "SELECT b FROM t INNER OUTER JOIN u;",
+      ],
+    },
     join(
       "NATURAL LEFT / RIGHT / FULL [OUTER] JOIN",
       "fromclause",
@@ -345,6 +360,10 @@ export const compound: Section = {
       form: "ORDER BY on a compound SELECT",
       probes: ["CREATE VIEW v AS SELECT a FROM t UNION SELECT a FROM u ORDER BY 1 DESC;"],
       reference: `${select}#orderby`,
+      rejects: [
+        "SELECT a FROM t ORDER BY a UNION SELECT a FROM u;",
+        "SELECT a FROM t LIMIT 1 UNION SELECT a FROM u;",
+      ],
       setup: tables,
     },
     {
@@ -360,6 +379,11 @@ export const compound: Section = {
       form: "LIMIT … OFFSET",
       probes: ["CREATE VIEW v AS SELECT a FROM t LIMIT 10 OFFSET 5;"],
       reference: `${select}#limitoffset`,
+      rejects: [
+        "SELECT a FROM t OFFSET 5;",
+        "SELECT a FROM t OFFSET 5 LIMIT 10;",
+        "SELECT a FROM t LIMIT 10 ORDER BY a;",
+      ],
       setup: tables,
     },
     {

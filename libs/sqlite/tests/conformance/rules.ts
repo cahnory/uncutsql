@@ -132,9 +132,17 @@ export const shared: RuleCorpus = {
     accepted: [`INDEXED BY "i"`, "NOT INDEXED"],
     rejected: ["INDEXED", "NOT", "INDEXED BY select"],
   },
+  "lexical.names.bareName": {
+    accepted: ["a", `"a b"`, "'a'", "abort", `"select"`],
+    rejected: ["select", "ON", "1"],
+  },
   "lexical.names.collationName": {
     accepted: ["nocase", `"nocase"`, "'x'"],
     rejected: ["select", "LEFT", "1"],
+  },
+  "lexical.names.databaseName": {
+    accepted: ["a", `"cast"`, "'a'", "current_date"],
+    rejected: ["select", "CAST", "RAISE", "1"],
   },
   "lexical.names.functionName": {
     accepted: ["abs", `"abs"`, "replace"],
@@ -147,6 +155,10 @@ export const shared: RuleCorpus = {
   "lexical.names.nameIdentifier": {
     accepted: ["a", `"a"`, "'a'", "abort"],
     rejected: ["select", "1"],
+  },
+  "lexical.names.pragmaValueName": {
+    accepted: ["a", "ON", "delete", "DEFAULT", "FULL", `"a b"`],
+    rejected: ["select", "NULL", "1"],
   },
   "lexical.names.qualifierName": {
     accepted: ["a", `"a"`, "abort"],
@@ -207,7 +219,6 @@ export const shared: RuleCorpus = {
     ],
     rejected: [`${createTableSource}\n${createTableSource}`],
   },
-  // The ALTER, data, session, transaction and DROP statements read from their first word.
   "statements.ALTER.codec": {
     accepted: [
       `ALTER TABLE "main"."t" RENAME TO "u"`,
@@ -215,22 +226,44 @@ export const shared: RuleCorpus = {
       "alter table t add b",
       `ALTER TABLE "t" RENAME COLUMN "a" TO "b"`,
       `ALTER TABLE "t" RENAME "a" TO "b"`,
+      `ALTER TABLE "t" DROP COLUMN "a"`,
+      "alter table t drop a",
     ],
     rejected: [
       `ALTER TABLE "t" RENAME TO "u";`,
       `ALTER TABLE "t" RENAME COLUMN TO "b"`,
-      `ALTER TABLE "t" DROP COLUMN "a"`,
+      `ALTER TABLE "t" DROP`,
       `ALTER TABLE "t" ADD`,
     ],
   },
-  "statements.BEGIN.codec": {
-    accepted: ["BEGIN", "BEGIN IMMEDIATE"],
-    rejected: ["BEGIN;", "BEGIN EXCLUSIVE", "COMMIT"],
+  // The ALTER, data, session, transaction and DROP statements read from their first word.
+  "statements.ANALYZE.codec": {
+    accepted: ["ANALYZE", `ANALYZE "main"."t"`, "analyze t"],
+    rejected: ["ANALYZE;", "ANALYZE a.b.c", "REINDEX"],
   },
-  "statements.COMMIT.codec": { accepted: ["COMMIT"], rejected: ["COMMIT;", "ROLLBACK"] },
+  "statements.ATTACH.codec": {
+    accepted: [`ATTACH ':memory:' AS "x"`, "attach database ':mem' || 'ory:' as x"],
+    rejected: [`ATTACH ':memory:'`, `ATTACH ':memory:' AS "x";`, `DETACH "x"`],
+  },
+  "statements.BEGIN.codec": {
+    accepted: ["BEGIN", "BEGIN IMMEDIATE", "BEGIN DEFERRED TRANSACTION", "BEGIN EXCLUSIVE"],
+    rejected: ["BEGIN;", "BEGIN CONCURRENT", "COMMIT"],
+  },
+  "statements.COMMIT.codec": {
+    accepted: ["COMMIT", "COMMIT TRANSACTION"],
+    rejected: ["COMMIT;", "ROLLBACK"],
+  },
   "statements.DELETE.codec": {
-    accepted: [`DELETE FROM "main"."t" WHERE "a" > 0`, "delete from t"],
-    rejected: [`DELETE FROM "t";`, "DELETE FROM", "DELETE FROM t RETURNING a"],
+    accepted: [
+      `DELETE FROM "main"."t" WHERE "a" > 0`,
+      "delete from t",
+      `DELETE FROM "t" AS "x" NOT INDEXED RETURNING *`,
+    ],
+    rejected: [`DELETE FROM "t";`, "DELETE FROM", "DELETE FROM t x"],
+  },
+  "statements.DETACH.codec": {
+    accepted: [`DETACH "x"`, "detach database x"],
+    rejected: ["DETACH", "DETACH x;", `ATTACH ':memory:' AS "x"`],
   },
   "statements.DROP.codec": {
     accepted: [
@@ -242,6 +275,19 @@ export const shared: RuleCorpus = {
     rejected: [`DROP TABLE "t";`, `DROP TABLE "a", "b"`, `DROP SCHEMA "s"`, "DROP TABLE"],
   },
   // Each other member reads from CREATE, without terminator, and only its own kind.
+  "statements.END.codec": {
+    accepted: ["END", "end transaction"],
+    rejected: ["END;", "ROLLBACK"],
+  },
+  "statements.EXPLAIN.codec": {
+    accepted: ["EXPLAIN SELECT 1", `explain query plan DELETE FROM "t"`, "EXPLAIN VACUUM"],
+    rejected: [
+      "EXPLAIN",
+      "EXPLAIN SELECT 1;",
+      "EXPLAIN EXPLAIN SELECT 1",
+      "EXPLAIN QUERY SELECT 1",
+    ],
+  },
   "statements.INDEX.codec": {
     accepted: [`CREATE UNIQUE INDEX "i" ON "t" ("a" DESC) WHERE "a" > 0`],
     rejected: [`CREATE INDEX "i" ON "t" ();`, `CREATE VIEW "v" AS SELECT 1`],
@@ -257,17 +303,47 @@ export const shared: RuleCorpus = {
     rejected: [
       `INSERT INTO "t" SELECT 1;`,
       "INSERT INTO t",
-      "INSERT INTO t VALUES (1) RETURNING a",
+      "INSERT INTO t VALUES (1) RETURNING t.*",
       "INSERT OR NOTHING INTO t VALUES (1)",
     ],
   },
   "statements.PRAGMA.codec": {
-    accepted: ["PRAGMA foreign_keys=ON", "pragma FOREIGN_KEYS = off"],
-    rejected: ["PRAGMA foreign_keys", "PRAGMA foreign_keys=1", "PRAGMA journal_mode=ON"],
+    accepted: [
+      "PRAGMA foreign_keys=ON",
+      "pragma FOREIGN_KEYS = off",
+      "PRAGMA main.user_version",
+      "PRAGMA table_info('t')",
+      "PRAGMA cache_size=-2000",
+    ],
+    rejected: ["PRAGMA", "PRAGMA a=", "PRAGMA a()", "PRAGMA a=1;"],
+  },
+  "statements.REINDEX.codec": {
+    accepted: ["REINDEX", `REINDEX "main"."t"`, "reindex nocase"],
+    rejected: ["REINDEX;", "REINDEX a.b.c", "ANALYZE"],
+  },
+  "statements.RELEASE.codec": {
+    accepted: [`RELEASE "sp"`, "release savepoint sp"],
+    rejected: ["RELEASE", "RELEASE savepoint", "RELEASE sp;"],
+  },
+  "statements.REPLACE.codec": {
+    accepted: [`REPLACE INTO "t" ("a") VALUES (1) RETURNING *`],
+    rejected: ["REPLACE OR IGNORE INTO t VALUES (1)", "REPLACE t VALUES (1)"],
+  },
+  "statements.ROLLBACK.codec": {
+    accepted: ["ROLLBACK", "ROLLBACK TRANSACTION", `ROLLBACK TRANSACTION TO SAVEPOINT "sp"`],
+    rejected: ["ROLLBACK;", "COMMIT"],
+  },
+  "statements.SAVEPOINT.codec": {
+    accepted: [`SAVEPOINT "sp"`, "savepoint sp"],
+    rejected: ["SAVEPOINT", "SAVEPOINT sp;"],
   },
   "statements.SELECT.codec": {
-    accepted: [`SELECT * FROM "main"."v" LIMIT 0`],
-    rejected: ["SELECT 1;", "VALUES (1)", "SELECT"],
+    accepted: [
+      `SELECT * FROM "main"."v" LIMIT 0`,
+      "VALUES (1)",
+      "WITH c AS (SELECT 1) SELECT * FROM c",
+    ],
+    rejected: ["SELECT 1;", "SELECT"],
   },
   "statements.TABLE.codec": {
     accepted: [createTableSource, createTableAsSource],
@@ -282,17 +358,42 @@ export const shared: RuleCorpus = {
       `UPDATE "main"."t" SET "a" = 1, "b" = "a" WHERE "a" > 0`,
       "update t set a = 1",
       `UPDATE "t" SET "a" = "u"."x" FROM "u" WHERE "u"."x" = "t"."a"`,
+      `UPDATE OR ROLLBACK "t" AS "x" INDEXED BY "i" SET ("a", "b") = (1, 2) RETURNING "a"`,
     ],
     rejected: [
       `UPDATE "t" SET "a" = 1;`,
       "UPDATE t",
-      "UPDATE t SET (a) = 1",
-      "UPDATE OR ROLLBACK t SET a = 1",
+      "UPDATE t x SET a = 1",
+      "UPDATE t SET a = 1 RETURNING t.*",
     ],
+  },
+  "statements.VACUUM.codec": {
+    accepted: ["VACUUM", `VACUUM "main"`, "vacuum main into ''"],
+    rejected: ["VACUUM;", "VACUUM main.t", "VACUUM INTO"],
+  },
+  "statements.VALUES.codec": {
+    accepted: ["VALUES (1), (2)"],
+    rejected: ["VALUES", "VALUES (1);"],
   },
   "statements.VIEW.codec": {
     accepted: [`CREATE VIEW "v" AS SELECT "a" FROM "t"`],
     rejected: [`CREATE VIEW "v" AS`, createTableSource],
+  },
+  "statements.VIRTUAL.codec": {
+    accepted: [
+      `CREATE VIRTUAL TABLE "t" USING fts5(body, tokenize = 'porter')`,
+      "create virtual table if not exists main.t using dbstat",
+    ],
+    rejected: [`CREATE VIRTUAL TABLE "t"`, `CREATE VIRTUAL TABLE "t" USING m(`, createTableSource],
+  },
+  "statements.WITH.codec": {
+    accepted: [
+      "WITH c AS (SELECT 1) SELECT * FROM c",
+      `WITH "c" AS (SELECT 1) INSERT INTO "t" SELECT * FROM "c"`,
+      `WITH "c" AS (SELECT 1) UPDATE "t" SET "a" = 1`,
+      `WITH "c" AS (SELECT 1) DELETE FROM "t"`,
+    ],
+    rejected: ["WITH c AS (SELECT 1)", "WITH c AS (SELECT 1) DROP TABLE t"],
   },
   tableConstraint: {
     accepted: [`PRIMARY KEY ("a", "b")`, "CHECK (a > 0)", `FOREIGN KEY ("a") REFERENCES "u"`],
@@ -361,8 +462,11 @@ const bareArray: Readonly<Record<string, readonly string[]>> = {
   "lexical.aliases.sourceAlias": ["AS array", "array"],
   "lexical.constraintLabels.constraintLabel": ["CONSTRAINT array"],
   "lexical.indexHint": ["INDEXED BY array"],
+  "lexical.names.bareName": ["array"],
   "lexical.names.collationName": ["array"],
+  "lexical.names.databaseName": ["array"],
   "lexical.names.nameIdentifier": ["array"],
+  "lexical.names.pragmaValueName": ["array"],
   "lexical.names.qualifierName": ["array"],
   "lexical.names.typeWordName": ["array"],
   "lexical.tableReference": ["array", `"main".array`],

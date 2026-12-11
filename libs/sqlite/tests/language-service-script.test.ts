@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { Effect } from "effect";
+
 import {
   completionCandidates,
   definitions,
@@ -11,7 +13,7 @@ import {
 } from "@uncutsql/core";
 import type { SchemaAnalysis, SourceSpan } from "@uncutsql/core";
 
-import { languageService } from "../src/index.ts";
+import { dialect, languageService } from "../src/index.ts";
 
 const { analyze } = languageService;
 
@@ -43,6 +45,36 @@ test("shows each precondition failure at its statement", () => {
   );
   assert.match(found[0]![1]!, /already has this column/);
   assert.equal(analyze(source).diagnostics[1]!.start, source.lastIndexOf("DROP"));
+});
+
+test("shows a statement that is not modelled yet, and still formats and outlines it", () => {
+  const statement = "CREATE TABLE t2 AS SELECT 1 AS a;";
+  const source = `CREATE TABLE t (a);\n${statement}\nCREATE INDEX i ON t2 (a);`;
+  assert.deepEqual(failures(source), [
+    [statement, "CREATE TABLE main.t2 AS: tables created from a query are not supported yet"],
+  ]);
+  assert.deepEqual(
+    analyze(source).symbols.map((item) => item.name),
+    ["t", "t2", "i"],
+  );
+  const parse = (sql: string) => Effect.runSync(dialect.parse(sql));
+  const formatted = Effect.runSync(dialect.format(parse(statement)));
+  assert.match(formatted, /^CREATE TABLE "t2" AS\b/);
+  assert.deepEqual(parse(formatted), parse(statement));
+});
+
+test("shows an unmatched transaction statement at its statement, without an outline entry", () => {
+  const source = "CREATE TABLE t (a);\nSAVEPOINT sp;\nRELEASE sp;\nROLLBACK TO sp;";
+  assert.deepEqual(failures(source), [
+    ["ROLLBACK TO sp;", "ROLLBACK TO sp: no savepoint sp is open"],
+  ]);
+  assert.deepEqual(
+    analyze(source).symbols.map((item) => item.name),
+    ["t"],
+  );
+  for (const alone of ["COMMIT;", "END;", "ROLLBACK;", "RELEASE sp;"]) {
+    assert.equal(failures(alone).length, 1, alone);
+  }
 });
 
 test("does not report statements on objects the document never declares", () => {
@@ -259,6 +291,17 @@ test("offers the structure as of the statement, and the final one to foreign key
   assert.deepEqual(candidates(`CREATE TABLE a (x);${later}\nCREATE INDEX i ON ▮`), ["b"]);
 });
 
+/** Where the occurrence at `offset` is declared. */
+const declarationsOf = (source: string) => {
+  const analysis = analyze(source);
+  return (offset: number) => {
+    const { key } = analysis.occurrences!.find((item) => item.start === offset)!;
+    return analysis.declarations
+      .filter((item) => item.key === key)
+      .map((item) => item.selection.start);
+  };
+};
+
 test("a column's lifetime ends at RENAME COLUMN and a new one starts at the target", () => {
   const source = [
     "CREATE TABLE t (a PRIMARY KEY, other);",
@@ -275,13 +318,7 @@ test("a column's lifetime ends at RENAME COLUMN and a new one starts at the targ
   const again = nth(source, "a;");
   assert.deepEqual(goesTo(source, nth(source, "a));")), [first]);
   // Index terms and the rename source are occurrences of the lifetime they name.
-  const analysis = analyze(source);
-  const declaredAt = (offset: number) => {
-    const { key } = analysis.occurrences!.find((item) => item.start === offset)!;
-    return analysis.declarations
-      .filter((item) => item.key === key)
-      .map((item) => item.selection.start);
-  };
+  const declaredAt = declarationsOf(source);
   assert.deepEqual(declaredAt(nth(source, "a);")), [first]);
   assert.deepEqual(declaredAt(nth(source, "a TO")), [first]);
   assert.deepEqual(declaredAt(nth(source, "bb);")), [renamed]);
@@ -326,7 +363,7 @@ test("reports the new data forms at their statement, and gives them no symbol", 
     "CREATE TABLE u (x);",
     "DELETE FROM t WHERE y = 1;",
     "INSERT INTO t (y) VALUES (1);",
-    "INSERT INTO t DEFAULT VALUES ON CONFLICT DO NOTHING;",
+    "INSERT INTO t DEFAULT VALUES;",
     "INSERT INTO t (a) VALUES (1) ON CONFLICT (a) DO UPDATE SET b = excluded.y;",
     "UPDATE t SET a = u.y FROM u;",
     "DELETE FROM t;",
@@ -347,7 +384,19 @@ test("reports the new data forms at their statement, and gives them no symbol", 
 });
 
 test("a syntax error in a new data form is reported at the form", () => {
-  const source = "CREATE TABLE t (a); DELETE FROM t RETURNING a;";
+  const source = "CREATE TABLE t (a); DELETE FROM t RETURNING t.*;";
   const [item] = analyze(source).diagnostics;
   assert.match(item!.message, /not supported yet$/);
+});
+
+test("a column's lifetime ends at DROP COLUMN", () => {
+  const head = "CREATE TABLE t (a, b);\n";
+  const drop = "ALTER TABLE t DROP COLUMN a;";
+  const source = `${head}${drop}`;
+  assert.deepEqual(failures(source), []);
+  assert.deepEqual(declarationsOf(source)(nth(source, "a;")), [nth(source, "a, b")]);
+  assert.deepEqual(candidates(`${head}CREATE INDEX i ON t (▮);\n${drop}`, false), ["a", "b"]);
+  assert.deepEqual(candidates(`${source}\nCREATE INDEX i ON t (▮`, false), ["b"]);
+  // A view over a relation that another document may declare is not reported.
+  assert.deepEqual(failures(`${head}CREATE VIEW v AS SELECT * FROM Other;\n${drop}`), []);
 });

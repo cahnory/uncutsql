@@ -37,12 +37,13 @@ import type { ColumnDefinition } from "./codecs/column-definition/column-definit
 import type { CreateIndex } from "./codecs/create-index/create-index-rule.ts";
 import type { CreateTable } from "./codecs/create-table-statement/create-table-statement-rule.ts";
 import type { CreateTrigger } from "./codecs/create-trigger/create-trigger-rule.ts";
-import type { DataStatement, Insert, Update } from "./codecs/data-statements.ts";
+import { assignedColumns, columnAssignments } from "./codecs/data-statements.ts";
+import type { DataStatement, Insert, Update, UpsertAction } from "./codecs/data-statements.ts";
 import type { Expression } from "./codecs/expression/types.ts";
 import type { FromClause, Query, TableSource } from "./codecs/query/types.ts";
 import { resolveDataStatement } from "./data-resolution.ts";
 import type { Catalog } from "./data-resolution.ts";
-import { insertVerbOption } from "./fit-guard.ts";
+import { statementVerbOption } from "./fit-guard.ts";
 import { indexModel } from "./indexes.ts";
 import { trivia } from "./operators/trivia.ts";
 import { generatedReads } from "./phases.ts";
@@ -311,6 +312,18 @@ const structureSteps = (statement: Statement, at: StatementStructure): readonly 
         { _tag: "TableRenamed", from, to: { ...from, name: foldIdentifier(statement.newName) } },
       ];
     }
+    case "AlterTableDropColumn": {
+      const table = declared(statement.name, statement.schema);
+      return table
+        ? [
+            {
+              _tag: "ColumnDropped",
+              column: foldIdentifier(statement.column),
+              table: table.model.identity,
+            },
+          ]
+        : [];
+    }
     case "AlterTableRenameColumn": {
       const table = declared(statement.name, statement.schema);
       return table
@@ -423,7 +436,7 @@ const aggregates = new Set([
 ]);
 
 /** `min` and `max` aggregate with one argument only. */
-const aggregated = (value: unknown) =>
+export const aggregated = (value: unknown) =>
   taggedNodes(value, "FunctionCall").some((call) => {
     const name = foldIdentifier(call["name"] as string);
     return (
@@ -1162,24 +1175,30 @@ const flowDomains = (
   })),
 });
 
+/** The domains with the statement's `OR` verb, which the table states for the fit guard hook. */
+const verbDomains = (
+  domains: NonNullable<DataFlow["domains"]>,
+  verb: Insert["or"],
+): NonNullable<DataFlow["domains"]> =>
+  verb
+    ? {
+        ...domains,
+        table: {
+          ...domains.table!,
+          options: { ...domains.table!.options, [statementVerbOption]: verb },
+        },
+      }
+    : domains;
+
 /**
- * The domains of an insert: a rowid SQLite picks is always valid, so it is not checked, and the
- * table states the statement's `OR` verb for the fit guard hook.
+ * The domains of an insert: a rowid SQLite picks is always valid, so it is not checked.
  */
 const insertDomains = (
   domains: NonNullable<DataFlow["domains"]>,
   assignments: DataFlow["assignments"],
   verb: Insert["or"],
 ): NonNullable<DataFlow["domains"]> => ({
-  ...domains,
-  ...(verb
-    ? {
-        table: {
-          ...domains.table!,
-          options: { ...domains.table!.options, [insertVerbOption]: verb },
-        },
-      }
-    : {}),
+  ...verbDomains(domains, verb),
   targets: domains.targets.filter(
     ({ column }) => !assignments.some((item) => item.column === column && item.value === identity),
   ),
@@ -1262,12 +1281,11 @@ const comparisonAffinity = (value: Expression, scope: readonly ScopedTable[]) =>
  * Whether each target row matches at most one row of the `FROM` table: the `WHERE` equates every
  * column of one of its keys with the target row, as the key compares them.
  */
-const matchesOnce = (statement: Update, target: DeclaredTable, at: StatementStructure) => {
+const matchesOnce = (statement: Update, own: ScopedTable, at: StatementStructure) => {
   const source = fromTable(statement.from, at);
   if (!source || !statement.where) {
     return false;
   }
-  const own: ScopedTable = { table: target };
   const scope = [own, source];
   const { columns, keys } = deriveTableKeys({
     ...source.table.model,
@@ -1503,7 +1521,7 @@ const insertAssignments = (
     return every;
   };
   const updates = (statement.upsert ?? []).flatMap(({ action }) =>
-    action._tag === "DoUpdate" ? action.assignments : [],
+    action._tag === "DoUpdate" ? columnAssignments(action.assignments) : [],
   );
   const columns = new Set([
     ...listed,
@@ -1568,6 +1586,13 @@ const insertAssignments = (
 type WriteKind = "delete" | "insert" | "update";
 type ForeignKey = Extract<CreateTable["tableConstraints"][number], { readonly _tag: "ForeignKey" }>;
 
+/** The conflict verb of an insert: `REPLACE INTO` is `INSERT OR REPLACE INTO`. */
+const verbOf = (insert: {
+  readonly conflict?: Insert["or"];
+  readonly or?: Insert["or"];
+  readonly replace?: true;
+}): Insert["or"] => (insert.replace ? "REPLACE" : (insert.or ?? insert.conflict));
+
 /** The foreign keys of a table, with their referencing columns. */
 const foreignKeys = (table: CreateTable) => [
   ...table.columns.flatMap((column) =>
@@ -1582,7 +1607,8 @@ const foreignKeys = (table: CreateTable) => [
 
 const declaresReplace = (table: CreateTable) =>
   [...table.columns.flatMap((column) => column.constraints), ...table.tableConstraints].some(
-    (item) => "onConflict" in item && item.onConflict === "REPLACE",
+    // SQLite ignores the clause of a CHECK.
+    (item) => item._tag !== "Check" && "onConflict" in item && item.onConflict === "REPLACE",
   );
 
 /**
@@ -1654,13 +1680,24 @@ const sideWrites = (
           unresolved = true;
           continue;
         }
+        const upserted = action._tag === "TriggerInsert" ? (action.value.upsert ?? []) : [];
         found.push(
+          ...upserted.flatMap(({ action: done }) =>
+            done._tag === "DoUpdate"
+              ? expanded({
+                  columns: done.assignments.flatMap(assignedColumns).map(foldIdentifier),
+                  kind: "update",
+                  or: verbOf(action.value as Parameters<typeof verbOf>[0]),
+                  table: { catalog: relation.schema!, name },
+                })
+              : [],
+          ),
           ...expanded({
             table: { catalog: relation.schema, name },
             ...(action._tag === "TriggerDelete"
               ? { kind: "delete" }
               : action._tag === "TriggerInsert"
-                ? { kind: "insert", or: action.value.conflict }
+                ? { kind: "insert", or: verbOf(action.value) }
                 : {
                     columns: action.value.assignments.map((item) => foldIdentifier(item.column)),
                     kind: "update",
@@ -1718,8 +1755,8 @@ const statementWrites = (
   statement: DataStatement,
   table: TableIdentity,
 ): Parameters<typeof sideWrites>[2] => {
-  const updated = (assignments: readonly { readonly column: string }[]) => ({
-    columns: assignments.map((item) => foldIdentifier(item.column)),
+  const updated = (assignments: Extract<UpsertAction, { _tag: "DoUpdate" }>["assignments"]) => ({
+    columns: assignments.flatMap(assignedColumns).map(foldIdentifier),
     kind: "update" as const,
     table,
   });
@@ -1744,6 +1781,19 @@ const statementWrites = (
   }
 };
 
+/** Whether a table that `value` names, in a FROM clause, subquery or `IN`, is one of `names`. */
+const readsName = (value: unknown, names: ReadonlySet<string>): boolean =>
+  names.size > 0 &&
+  nodes(value).some((node) => {
+    const table = (node as { readonly table?: unknown }).table;
+    return (
+      isRecord(table) &&
+      table["schema"] === undefined &&
+      typeof table["name"] === "string" &&
+      names.has(foldIdentifier(table["name"]))
+    );
+  });
+
 /** The flow of a data statement that is not a generated form. */
 const ordinaryFlow = (statement: DataStatement, at: StatementStructure): Flow => {
   const { access, failures, readsOf } = resolveDataStatement(
@@ -1758,7 +1808,7 @@ const ordinaryFlow = (statement: DataStatement, at: StatementStructure): Flow =>
   const fired = target
     ? sideWrites(
         at,
-        statement._tag === "Insert" ? statement.or : undefined,
+        statement._tag === "Insert" || statement._tag === "Update" ? verbOf(statement) : undefined,
         statementWrites(statement, target),
       )
     : undefined;
@@ -1772,7 +1822,27 @@ const ordinaryFlow = (statement: DataStatement, at: StatementStructure): Flow =>
   const domains = (write: DataFlow["write"]) =>
     own ? { domains: flowDomains(own, write, every, at) } : {};
   // Nothing of an unresolved statement is modeled.
-  const modeled = unresolved || !own ? undefined : { table: own };
+  const modeled =
+    unresolved || !own
+      ? undefined
+      : {
+          alias:
+            statement._tag === "Delete" || statement._tag === "Update"
+              ? statement.alias && foldIdentifier(statement.alias)
+              : undefined,
+          table: own,
+        };
+  // A WITH before the statement is a derived source: what reads one of its names is not modeled.
+  const ctes = new Set(
+    statement._tag === "Select"
+      ? []
+      : statement.with?.expressions.map((item) => foldIdentifier(item.name)),
+  );
+  /** The condition of UPDATE without FROM or of DELETE. */
+  const condition = (where: Expression | undefined, feeds: boolean): RowShape =>
+    where !== undefined && feeds
+      ? { _tag: "Filtered", condition: { _tag: "OpaqueCondition", reads: every } }
+      : filtered(where, reads, modeled);
   const shaped = (rows: DataFlow["rows"]): DataFlow["rows"] =>
     unresolved ? { ...rows, shape: { _tag: "Opaque" } } : rows;
   switch (statement._tag) {
@@ -1791,17 +1861,24 @@ const ordinaryFlow = (statement: DataStatement, at: StatementStructure): Flow =>
         _tag: "DataFlow",
         assignments: [],
         ...domains("delete"),
-        rows: shaped({ shape: filtered(statement.where, reads, modeled), sources: [target!] }),
+        rows: shaped({
+          shape: condition(statement.where, readsName(statement.where, ctes)),
+          sources: [target!],
+        }),
         target: target!,
         write: "delete",
       };
     }
     case "Update": {
       const { sources } = fromSources(statement.from, at.catalog);
+      const derived = readsName(statement.from, ctes);
       // Values of an UPDATE … FROM are not modeled, except a top-level explicit cast, which is
       // lowered with no row in scope (ADR 0048 Decision 7).
       const sameRow = statement.from === undefined ? modeled : undefined;
       const assigned = (column: string, value: Expression) => {
+        if (derived || readsName(value, ctes)) {
+          return opaque(every);
+        }
         const side =
           modeled && (sameRow || value._tag === "CastExpression")
             ? sideOf(modeled.table, column)
@@ -1810,43 +1887,60 @@ const ordinaryFlow = (statement: DataStatement, at: StatementStructure): Flow =>
           ? assignedValue(value, side, sameRow ? [sameRow] : [], reads)
           : opaque(reads(value));
       };
+      const shape = (): RowShape => {
+        // Conflicting rows are skipped or replaced instead.
+        if (statement.or === "IGNORE" || statement.or === "REPLACE" || derived) {
+          return { _tag: "Opaque" };
+        }
+        const feeds = readsName(statement.where, ctes);
+        if (statement.from === undefined) {
+          return condition(statement.where, feeds);
+        }
+        return modeled && matchesOnce(statement, modeled, at)
+          ? filtered(statement.where, reads, undefined)
+          : { _tag: "MayMultiply" };
+      };
       return {
         ...base,
         _tag: "DataFlow",
-        assignments: statement.assignments.map(({ column, value }) => ({
+        assignments: columnAssignments(statement.assignments).map(({ column, value }) => ({
           column: foldIdentifier(column),
           value: assigned(foldIdentifier(column), value),
         })),
-        ...(own ? { defaults: columnDefaults(own) } : {}),
-        ...domains("update"),
+        ...(own
+          ? {
+              defaults: columnDefaults(own),
+              domains: verbDomains(flowDomains(own, "update", every, at), statement.or),
+            }
+          : {}),
         rows: shaped({
-          shape:
-            statement.from === undefined
-              ? filtered(statement.where, reads, modeled)
-              : own && matchesOnce(statement, own, at)
-                ? filtered(statement.where, reads, undefined)
-                : { _tag: "MayMultiply" },
-          sources: tables([target!, ...sources]),
+          shape: shape(),
+          sources: tables([target!, ...(derived ? access.readTables : sources)]),
         }),
         target: target!,
         write: "update",
       };
     }
     case "Insert": {
+      const verb = verbOf(statement);
+      // A WITH before the insert makes its rows a derived source, as a WITH of the source does.
+      const source =
+        statement.query && statement.with
+          ? { ...statement.query, with: statement.with }
+          : statement.query;
       const rows: DataFlow["rows"] =
-        statement.query === undefined
+        source === undefined
           ? { shape: { _tag: "Total" }, sources: [] }
-          : queryRows(statement.query, at.catalog, reads, access.readTables, at);
+          : queryRows(source, at.catalog, reads, access.readTables, at);
       // Conflicting rows are skipped, replaced or updated instead.
-      const conflicts =
-        statement.upsert !== undefined || statement.or === "IGNORE" || statement.or === "REPLACE";
+      const conflicts = statement.upsert !== undefined || verb === "IGNORE" || verb === "REPLACE";
       const assignments = insertAssignments(
-        statement,
+        source === statement.query ? statement : { ...statement, query: source! },
         own,
         access.write!.columns,
         reads,
         every,
-        modeled && insertedValue(statement.query, at, reads),
+        modeled && insertedValue(source, at, reads),
         modeled !== undefined,
       );
       return {
@@ -1855,11 +1949,7 @@ const ordinaryFlow = (statement: DataStatement, at: StatementStructure): Flow =>
         assignments,
         ...(own
           ? {
-              domains: insertDomains(
-                flowDomains(own, "insert", every, at),
-                assignments,
-                statement.or,
-              ),
+              domains: insertDomains(flowDomains(own, "insert", every, at), assignments, verb),
             }
           : {}),
         rows: shaped(conflicts ? { ...rows, shape: { _tag: "Opaque" } } : rows),
@@ -1991,6 +2081,7 @@ const recognizer = (codecs: ProfileCodecs) => {
       const { columns, query } = statement;
       if (
         statement.schema === undefined ||
+        statement.with !== undefined ||
         !columns ||
         query?._tag !== "SelectQuery" ||
         Object.entries(query).some(
@@ -2174,6 +2265,9 @@ const recognizer = (codecs: ProfileCodecs) => {
       if (
         statement.columns ||
         statement.upsert ||
+        statement.replace ||
+        statement.with ||
+        statement.returning ||
         (statement.or !== undefined && statement.or !== "ROLLBACK") ||
         foldIdentifier(source.table.name) !== "sqlite_schema" ||
         source.table.schema === undefined ||
@@ -2296,7 +2390,7 @@ const recognizer = (codecs: ProfileCodecs) => {
         statement._tag === "Insert" &&
         scratch(statement.name, "rebuild") &&
         !statement.upsert &&
-        (statement.or === undefined || statement.or === "ROLLBACK")
+        (verbOf(statement) === undefined || verbOf(statement) === "ROLLBACK")
       ) {
         const copy = yield* rebuildCopyFlow(statement, at);
         return copy
@@ -2348,9 +2442,17 @@ const writes = (statement: Statement, at: StatementStructure): boolean => {
   switch (statement._tag) {
     case "Begin":
     case "Commit":
-    case "PragmaForeignKeys":
+    case "Explain":
+    case "Pragma":
+    case "Release":
+    case "Rollback":
+    case "Savepoint":
     case "Select": {
       return false;
+    }
+    // VACUUM INTO only reads the database.
+    case "Vacuum": {
+      return statement.into === undefined;
     }
     // Creating what exists and dropping what does not have no effect.
     case "CreateTable": {
@@ -2411,6 +2513,18 @@ const structureCosts = (statement: Statement, at: StatementStructure): readonly 
   }
   return [];
 };
+
+/**
+ * The flow of a statement that a later rollback undoes: no effect on content. It keeps its costs,
+ * since the engine runs it.
+ */
+export const rolledBack = ({ costs, document, statement }: StatementFlow): StatementFlow => ({
+  _tag: "StructureFlow",
+  ...(costs === undefined ? {} : { costs }),
+  ...(document === undefined ? {} : { document }),
+  statement,
+  steps: [],
+});
 
 /**
  * The flow of each statement, given the structure before it applies. One lowering serves one

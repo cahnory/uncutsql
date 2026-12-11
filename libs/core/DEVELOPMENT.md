@@ -224,8 +224,8 @@ Static replay ([ADR 0036](../../docs/adr/0036-script-semantics.md) Decisions 3 a
   `Dialect.normalizeSchema` on both sides (identity when absent); two structures are equal when
   it reports no change. `generate` keeps raw `diffDatabases`. No dialect has a normal form yet.
 - `DiffDiagnostic.statement` and `.document` locate a failing statement (0-based; `document`
-  indexes the parts given to `combineSchemas`, absent for one document). No dialect sets them yet,
-  and `SchemaDiffError.message` does not include them.
+  indexes the parts given to `combineSchemas`, absent for one document).
+  `SchemaDiffError.message` does not include them.
 - `toDatabaseSchema(ast, side, { externals })` seeds the structure with externals declared
   elsewhere when `Dialect.supportsExternals` is true; other dialects ignore the options
   ([amendment A2](../../docs/adr/0036-script-semantics.md#amendment-2026-12-03-scr-14-1--externals-in-static-replay)).
@@ -313,6 +313,17 @@ Decided by [ADR 0032](../../docs/adr/0032-postgresql-adopt.md) Decision 1.
   kept in it. It can carry credentials.
 - Not breaking: existing callers and implementers compile unchanged. SQLite, libSQL and D1 ignore
   the options.
+
+Statement outcomes ([ADR 0053](../../docs/adr/0053-full-grammar-and-statement-outcomes.md)
+Decisions 3, 4.2 and 6) are `DiffDiagnostic` codes of static replay, exported as constants and the
+type `StatementOutcomeCode`. Dialects set them and locate them with `statement` and `document`, as
+every replay diagnostic (ADR 0036 Decision 3.3).
+
+- `NotModelledYet`: the model does not handle the statement yet. The message ends with "not
+  supported yet" (`CREATE DOMAIN public.email: domains are not supported yet`).
+- `OpaqueStatement`: no check can see the statement's effect. The message says what to write
+  instead ("write the statements directly").
+- `UnmatchedTransaction`: a precondition failure, a rollback without a matching start.
 
 ### Compact result
 

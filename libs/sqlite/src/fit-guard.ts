@@ -11,8 +11,8 @@ import { deriveTableKeys } from "./semantic-keys.ts";
 import { affinity, strict } from "./type-change.ts";
 import type { Affinity } from "./type-change.ts";
 
-/** The table option under which the flow states the `OR` verb of an `INSERT`. */
-export const insertVerbOption = "sqlite:insert OR";
+/** The table option under which the flow states the `OR` verb of an `INSERT` or `UPDATE`. */
+export const statementVerbOption = "sqlite:statement OR";
 
 /** The integers a REAL holds exactly: those from -2^53 to 2^53. */
 const exactReal = 2n ** 53n;
@@ -88,7 +88,7 @@ const nullAlteration = (model: DatabaseTable, column: string): string | undefine
   const { constraints } = model.columns.find((item) => item.key === column)!;
   const declared = constraints.findLast(({ kind }) => kind === "NotNull")?.properties.onConflict;
   // The statement's verb overrides the constraint's.
-  const verb = model.options[insertVerbOption] ?? declared;
+  const verb = model.options[statementVerbOption] ?? declared;
   if (verb === "IGNORE") {
     return "ON CONFLICT IGNORE skips the row that holds the NULL";
   }

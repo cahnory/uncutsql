@@ -2,7 +2,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { classify, splitScript } from "../src/script.ts";
+import { splitScript } from "@uncutsql/sqlite-driver";
+
+import { classify } from "../src/script.ts";
 
 const texts = (sql: string) => splitScript(sql).map((statement) => statement.sql);
 

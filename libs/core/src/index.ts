@@ -9,6 +9,8 @@ export {
   tableKey,
   triggerKey,
 } from "./model.ts";
+export { NotModelledYet, OpaqueStatement, UnmatchedTransaction } from "./statement-outcomes.ts";
+export type { StatementOutcomeCode } from "./statement-outcomes.ts";
 export type {
   CommentObject,
   CommentTarget,

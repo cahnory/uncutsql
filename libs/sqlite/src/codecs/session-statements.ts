@@ -1,77 +1,263 @@
-// The session and transaction statements of ADR 0036 Decision 1. They have no structural effect.
+// The session and transaction statements of ADR 0036 Decision 1 and ADR 0053 Decision 4. They
+// keep their optional words, so that formatting writes them back.
 import { Effect, Result } from "effect";
 
-import { EncodeError, make, read } from "@uncutsql/codec";
+import { read, taggedUnion, transform } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
 import { keywordChoice } from "../operators/keyword-choice.ts";
 import { keyword } from "../operators/keyword.ts";
 import { punctuation } from "../operators/punctuation.ts";
+import { accept, statement, words } from "../operators/statement-words.ts";
+import type { SqliteLexical } from "./lexical.ts";
+import { numericLiteral } from "./numeric-literal.ts";
+import type { NumericLiteral } from "./numeric-literal.ts";
+import { signedNumber } from "./signed-number.ts";
+import type { SignedNumber } from "./signed-number.ts";
+import { stringLiteral } from "./string-literal.ts";
+import type { StringLiteral } from "./string-literal.ts";
 
-/** `BEGIN` or `BEGIN IMMEDIATE`. */
+/** `BEGIN [DEFERRED | IMMEDIATE | EXCLUSIVE] [TRANSACTION]`. */
 export interface Begin {
   readonly _tag: "Begin";
-  readonly mode?: "IMMEDIATE";
+  readonly mode?: "DEFERRED" | "IMMEDIATE" | "EXCLUSIVE";
+  readonly transaction?: true;
 }
 
-/** `COMMIT`. */
+/** `COMMIT [TRANSACTION]` or `END [TRANSACTION]`. */
 export interface Commit {
   readonly _tag: "Commit";
+  readonly keyword: "COMMIT" | "END";
+  readonly transaction?: true;
 }
 
-/** `PRAGMA foreign_keys=ON` or `OFF`. */
-export interface PragmaForeignKeys {
-  readonly _tag: "PragmaForeignKeys";
-  readonly value: "ON" | "OFF";
+/** `ROLLBACK [TRANSACTION] [TO [SAVEPOINT] name]`. */
+export interface Rollback {
+  readonly _tag: "Rollback";
+  readonly to?: { readonly name: string; readonly savepoint?: true };
+  readonly transaction?: true;
 }
 
-export type SessionStatement = Begin | Commit | PragmaForeignKeys;
+/** `SAVEPOINT name`. */
+export interface Savepoint {
+  readonly _tag: "Savepoint";
+  readonly name: string;
+}
+
+/** `RELEASE [SAVEPOINT] name`. */
+export interface Release {
+  readonly _tag: "Release";
+  readonly name: string;
+  readonly savepoint?: true;
+}
+
+/** A name or keyword as a pragma value, such as `ON`, `WAL` or `DELETE`. */
+export interface PragmaName {
+  readonly _tag: "PragmaName";
+  readonly value: string;
+}
+
+export type PragmaValue = NumericLiteral | SignedNumber | StringLiteral | PragmaName;
+
+/** `PRAGMA [schema.]name`, `… = value` or `…(value)`. */
+export interface Pragma {
+  readonly _tag: "Pragma";
+  readonly name: string;
+  readonly schema?: string;
+  readonly value?: { readonly form: "=" | "()"; readonly value: PragmaValue };
+}
+
+export type SessionStatement = Begin | Commit | Rollback | Savepoint | Release | Pragma;
 
 const beginKeyword = keyword("BEGIN");
-const immediate = keyword("IMMEDIATE");
+const modes = keywordChoice(["DEFERRED", "IMMEDIATE", "EXCLUSIVE"]);
+const commitKeywords = keywordChoice(["COMMIT", "END"]);
+const rollbackKeyword = keyword("ROLLBACK");
+const savepointKeyword = keyword("SAVEPOINT");
+const releaseKeyword = keyword("RELEASE");
+const transactionKeyword = keyword("TRANSACTION");
+const toKeyword = keyword("TO");
 
-export const beginStatement: Codec<Begin> = make<Begin>({
-  decode: (cursor) =>
+export const beginStatement: Codec<Begin> = statement<Begin>(
+  "Begin",
+  (cursor) =>
     Effect.gen(function* () {
       const { next } = yield* beginKeyword.decode(cursor);
-      const mode = yield* Effect.result(immediate.decode(next));
-      return Result.isSuccess(mode)
-        ? read<Begin>({ _tag: "Begin", mode: "IMMEDIATE" }, mode.success.next)
-        : read<Begin>({ _tag: "Begin" }, next);
+      const mode = yield* Effect.result(modes.decode(next));
+      const transaction = yield* accept(
+        transactionKeyword,
+        Result.isSuccess(mode) ? mode.success.next : next,
+      );
+      return read<Begin>(
+        {
+          _tag: "Begin",
+          ...(Result.isSuccess(mode) ? { mode: mode.success.value } : {}),
+          ...(transaction.found ? { transaction: true } : {}),
+        },
+        transaction.next,
+      );
     }),
-  encode: (value) =>
-    value._tag === "Begin" && (value.mode === undefined || value.mode === "IMMEDIATE")
-      ? Effect.succeed(value.mode === undefined ? "BEGIN" : "BEGIN IMMEDIATE")
-      : Effect.fail(new EncodeError({ message: "Expected BEGIN or BEGIN IMMEDIATE" })),
-});
+  ({ mode, transaction }) => Effect.succeed(words("BEGIN", mode, transaction && "TRANSACTION")),
+);
 
-const commitKeyword = keyword("COMMIT");
+/** Reads `COMMIT` and `END`, so the statement members of both keywords share it. */
+export const commitStatement: Codec<Commit> = statement<Commit>(
+  "Commit",
+  (cursor) =>
+    Effect.gen(function* () {
+      const written = yield* commitKeywords.decode(cursor);
+      const transaction = yield* accept(transactionKeyword, written.next);
+      return read<Commit>(
+        {
+          _tag: "Commit",
+          keyword: written.value,
+          ...(transaction.found ? { transaction: true } : {}),
+        },
+        transaction.next,
+      );
+    }),
+  (value) => Effect.succeed(words(value.keyword, value.transaction && "TRANSACTION")),
+);
 
-export const commitStatement: Codec<Commit> = make<Commit>({
-  decode: (cursor) =>
-    Effect.map(commitKeyword.decode(cursor), ({ next }) => read<Commit>({ _tag: "Commit" }, next)),
-  encode: (value) =>
-    value._tag === "Commit"
-      ? Effect.succeed("COMMIT")
-      : Effect.fail(new EncodeError({ message: "Expected COMMIT" })),
+/** Builds `ROLLBACK`, `SAVEPOINT` and `RELEASE`, over the names of `lexical`. */
+export const savepointStatementRules = ({
+  names: { nameIdentifier },
+}: SqliteLexical): {
+  readonly release: Codec<Release>;
+  readonly rollback: Codec<Rollback>;
+  readonly savepoint: Codec<Savepoint>;
+} => ({
+  release: statement<Release>(
+    "Release",
+    (cursor) =>
+      Effect.gen(function* () {
+        const savepoint = yield* accept(
+          savepointKeyword,
+          (yield* releaseKeyword.decode(cursor)).next,
+        );
+        const name = yield* nameIdentifier.decode(savepoint.next);
+        return read<Release>(
+          { _tag: "Release", name: name.value, ...(savepoint.found ? { savepoint: true } : {}) },
+          name.next,
+          name.nodes,
+        );
+      }),
+    (value) =>
+      Effect.map(nameIdentifier.encode(value.name), (name) =>
+        words("RELEASE", value.savepoint && "SAVEPOINT", name),
+      ),
+  ),
+  rollback: statement<Rollback>(
+    "Rollback",
+    (cursor) =>
+      Effect.gen(function* () {
+        const transaction = yield* accept(
+          transactionKeyword,
+          (yield* rollbackKeyword.decode(cursor)).next,
+        );
+        const base: Rollback = {
+          _tag: "Rollback",
+          ...(transaction.found ? { transaction: true } : {}),
+        };
+        const to = yield* accept(toKeyword, transaction.next);
+        if (!to.found) {
+          return read(base, to.next);
+        }
+        const savepoint = yield* accept(savepointKeyword, to.next);
+        const name = yield* nameIdentifier.decode(savepoint.next);
+        return read<Rollback>(
+          {
+            ...base,
+            to: { name: name.value, ...(savepoint.found ? { savepoint: true } : {}) },
+          },
+          name.next,
+          name.nodes,
+        );
+      }),
+    ({ to, transaction }) => {
+      const head = words("ROLLBACK", transaction && "TRANSACTION");
+      return to === undefined
+        ? Effect.succeed(head)
+        : Effect.map(nameIdentifier.encode(to.name), (name) =>
+            words(head, "TO", to.savepoint && "SAVEPOINT", name),
+          );
+    },
+  ),
+  savepoint: statement<Savepoint>(
+    "Savepoint",
+    (cursor) =>
+      Effect.gen(function* () {
+        const name = yield* nameIdentifier.decode((yield* savepointKeyword.decode(cursor)).next);
+        return read<Savepoint>({ _tag: "Savepoint", name: name.value }, name.next, name.nodes);
+      }),
+    (value) => Effect.map(nameIdentifier.encode(value.name), (name) => `SAVEPOINT ${name}`),
+  ),
 });
 
 const pragmaKeyword = keyword("PRAGMA");
-const foreignKeys = keyword("FOREIGN_KEYS");
+const dot = punctuation(".");
+// SQLite reads `==` as `=`; the longer token is tried first.
+const doubleEquals = punctuation("==");
 const equals = punctuation("=");
-const onOff = keywordChoice(["ON", "OFF"]);
+const open = punctuation("(");
+const close = punctuation(")");
 
-export const pragmaForeignKeysStatement: Codec<PragmaForeignKeys> = make<PragmaForeignKeys>({
-  decode: (cursor) =>
-    Effect.gen(function* () {
-      let { next } = yield* pragmaKeyword.decode(cursor);
-      next = (yield* foreignKeys.decode(next)).next;
-      next = (yield* equals.decode(next)).next;
-      const value = yield* onOff.decode(next);
-      return read<PragmaForeignKeys>({ _tag: "PragmaForeignKeys", value: value.value }, value.next);
+/** Builds `PRAGMA`, over the names of `lexical`. Any pragma name is read (ADR 0053 Decision 2). */
+export const pragmaStatementRule = ({
+  names: { bareName, pragmaValueName },
+}: SqliteLexical): Codec<Pragma> => {
+  const pragmaValue: Codec<PragmaValue> = taggedUnion({
+    NumericLiteral: numericLiteral,
+    UnaryExpression: signedNumber,
+    // Before names, which also read string tokens.
+    StringLiteral: stringLiteral,
+    PragmaName: transform(pragmaValueName, {
+      decode: (value): PragmaName => ({ _tag: "PragmaName", value }),
+      encode: (name: PragmaName) => name.value,
     }),
-  encode: (value) =>
-    value._tag === "PragmaForeignKeys" && (value.value === "ON" || value.value === "OFF")
-      ? Effect.succeed(`PRAGMA foreign_keys=${value.value}`)
-      : Effect.fail(new EncodeError({ message: "Expected PRAGMA foreign_keys=ON or OFF" })),
-});
+  });
+  return statement<Pragma>(
+    "Pragma",
+    (cursor) =>
+      Effect.gen(function* () {
+        let name = yield* bareName.decode((yield* pragmaKeyword.decode(cursor)).next);
+        let schema: string | undefined;
+        const nodes = [...name.nodes];
+        const qualified = yield* accept(dot, name.next);
+        if (qualified.found) {
+          schema = name.value;
+          name = yield* bareName.decode(qualified.next);
+          nodes.push(...name.nodes);
+        }
+        const base: Pragma = {
+          _tag: "Pragma",
+          name: name.value,
+          ...(schema === undefined ? {} : { schema }),
+        };
+        const doubled = yield* accept(doubleEquals, name.next);
+        const assigned = doubled.found ? doubled : yield* accept(equals, name.next);
+        const called = assigned.found ? assigned : yield* accept(open, name.next);
+        if (!called.found) {
+          return read(base, name.next, nodes);
+        }
+        const value = yield* pragmaValue.decode(called.next);
+        const next = assigned.found ? value.next : (yield* close.decode(value.next)).next;
+        nodes.push(...value.nodes);
+        return read<Pragma>(
+          { ...base, value: { form: assigned.found ? "=" : "()", value: value.value } },
+          next,
+          nodes,
+        );
+      }),
+    ({ name, schema, value }) =>
+      Effect.gen(function* () {
+        const prefix = schema === undefined ? "" : `${yield* bareName.encode(schema)}.`;
+        const head = `PRAGMA ${prefix}${yield* bareName.encode(name)}`;
+        if (value === undefined) {
+          return head;
+        }
+        const written = yield* pragmaValue.encode(value.value);
+        return value.form === "=" ? `${head}=${written}` : `${head}(${written})`;
+      }),
+  );
+};

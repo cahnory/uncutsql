@@ -150,27 +150,27 @@ standard input.
 All commands accept `--config`, `--dialect`, `--driver`, `--experimental-dialect`,
 `--experimental-driver`, `--schema` and `--migrations`, and `--help`.
 
-| Command                                              | What it does                                                                                      |
-| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `uncutsql init`                                      | Create or complete the project configuration.                                                     |
-| `uncutsql check [schema]`                            | Validate the schema syntax. Nothing is executed.                                                  |
-| `uncutsql format [schema]`                           | Print the schema as canonical SQL on stdout. Files are never modified.                            |
-| `uncutsql diff [schema]`                             | Show what changed since the last generated migration, as JSON. Read-only.                         |
-| `uncutsql` (no command)                              | Same as `uncutsql diff`.                                                                          |
-| `uncutsql diff <before> <after>`                     | Compare two schemas.                                                                              |
-| `uncutsql migration <before> <after>`                | Print the migration SQL between two schemas, without writing a migration.                         |
-| `uncutsql decisions <before> <after>`                | Print migration decision questions between two schemas, as JSON.                                  |
-| `uncutsql generate [schema] [migrations]`            | Write the next numbered migration and update the lock, or a [draft](#drafts-and-data-migrations). |
-| `uncutsql finalize [migrations]`                     | Check the draft and publish it as the next migration.                                             |
-| `uncutsql discard [migrations]`                      | Remove the draft.                                                                                 |
-| `uncutsql verify [migrations]`                       | Check the whole migration chain and the lock, without a database.                                 |
-| `uncutsql apply <database> [migrations]`             | Apply pending migrations. `up` is an alias.                                                       |
-| `uncutsql down <database> [migrations]`              | Roll back the most recently applied migration.                                                    |
-| `uncutsql extract <database> [destination]`          | Write the schema of an existing database.                                                         |
-| `uncutsql adopt <database> <N> [migrations]`         | Mark migrations 1 to N as already applied to an existing database.                                |
-| `uncutsql compact <N> [migrations]`                  | Replace migrations 1 to N with a single baseline.                                                 |
-| `uncutsql rebase --onto <dir> [schema] [migrations]` | Replay this branch's migrations after another chain. See [Rebase migrations](#rebase-migrations). |
-| `uncutsql codegen [generator]`                       | Run the configured code generators.                                                               |
+| Command                                              | What it does                                                                                                                                  |
+| ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `uncutsql init`                                      | Create or complete the project configuration.                                                                                                 |
+| `uncutsql check [schema]`                            | Validate the schema syntax and report statements that are not supported yet, opaque or unmatched transaction statements. Nothing is executed. |
+| `uncutsql format [schema]`                           | Print the schema as canonical SQL on stdout. Files are never modified.                                                                        |
+| `uncutsql diff [schema]`                             | Show what changed since the last generated migration, as JSON. Read-only.                                                                     |
+| `uncutsql` (no command)                              | Same as `uncutsql diff`.                                                                                                                      |
+| `uncutsql diff <before> <after>`                     | Compare two schemas.                                                                                                                          |
+| `uncutsql migration <before> <after>`                | Print the migration SQL between two schemas, without writing a migration.                                                                     |
+| `uncutsql decisions <before> <after>`                | Print migration decision questions between two schemas, as JSON.                                                                              |
+| `uncutsql generate [schema] [migrations]`            | Write the next numbered migration and update the lock, or a [draft](#drafts-and-data-migrations).                                             |
+| `uncutsql finalize [migrations]`                     | Check the draft and publish it as the next migration.                                                                                         |
+| `uncutsql discard [migrations]`                      | Remove the draft.                                                                                                                             |
+| `uncutsql verify [migrations]`                       | Check the whole migration chain and the lock, without a database.                                                                             |
+| `uncutsql apply <database> [migrations]`             | Apply pending migrations. `up` is an alias.                                                                                                   |
+| `uncutsql down <database> [migrations]`              | Roll back the most recently applied migration.                                                                                                |
+| `uncutsql extract <database> [destination]`          | Write the schema of an existing database.                                                                                                     |
+| `uncutsql adopt <database> <N> [migrations]`         | Mark migrations 1 to N as already applied to an existing database.                                                                            |
+| `uncutsql compact <N> [migrations]`                  | Replace migrations 1 to N with a single baseline.                                                                                             |
+| `uncutsql rebase --onto <dir> [schema] [migrations]` | Replay this branch's migrations after another chain. See [Rebase migrations](#rebase-migrations).                                             |
+| `uncutsql codegen [generator]`                       | Run the configured code generators.                                                                                                           |
 
 `adopt` and `compact` accept `--replay-database <url>`: an empty database to replay the migrations
 in, for drivers that replay in a database. Drivers that replay in memory ignore it. It has no
@@ -1096,7 +1096,7 @@ The [code generation guide](../../docs/codegen.md) walks through Kysely, Effect 
 
 ```sh
 uncutsql verify             # migrations are intact and lead to the lock's schema
-uncutsql check              # schema files parse
+uncutsql check              # schema files parse and hold no refused statement
 uncutsql codegen --check    # generated code is up to date
 ```
 
@@ -1114,10 +1114,15 @@ lock.
 - A statement that cannot apply (for example, it changes a table that does not exist) fails
   `verify`, which names the file and the statement number. A resulting schema that differs from
   the lock fails it too, and the changes are listed.
-- A migration with a statement that is not supported yet, or that UncutSQL cannot read, gives a
+- A migration with a statement that UncutSQL cannot read gives a
   warning with the file, the line and the last migration checked. That migration, the later ones
   and the comparison with the lock are then not checked. The warning alone does not fail
   `verify`.
+- A statement that UncutSQL reads but does not support yet (for example,
+  `CREATE TABLE … AS SELECT` in SQLite) gives a warning with the file and the statement number.
+  The structure is checked up to that statement only; the later migrations and the comparison
+  with the lock are not checked. The warning alone does not fail `verify`, but a statement that
+  cannot apply before it still does.
 - After [compaction](#compact-old-migrations), replay starts from the baseline file, followed by
   the later migrations.
 - PostgreSQL: the `DECLARE EXTERNAL` declarations of your `schema` files are what the

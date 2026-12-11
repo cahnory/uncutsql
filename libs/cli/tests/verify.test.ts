@@ -214,6 +214,85 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
   });
 }
 
+test("sqlite: verify warns on a statement that is not modelled yet", () => {
+  const a = "CREATE TABLE a (id integer);";
+  const f = project(
+    "sqlite",
+    a,
+    `${a} CREATE TABLE b (id integer);`,
+    `${a} CREATE TABLE b (id integer); CREATE TABLE c (id integer);`,
+  );
+  try {
+    const ctas = "CREATE TABLE x AS SELECT 1 AS a;";
+    f.rewrite({ 2: append(ctas), 3: append("DROP TABLE missing;") });
+    const result = f.run("verify");
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, "Verified 3 migration(s).\n");
+    assert.match(
+      result.stderr,
+      /Warning: migrations\/000002\.up\.sql: statement \d+: .*not supported yet\nThe structure is checked up to that statement only; the later migrations and the lock's schema are not compared\./,
+    );
+    assert.doesNotMatch(result.stderr, /missing/);
+
+    // A failure in an earlier file, then earlier in the same file.
+    f.rewrite({ 1: append("DROP TABLE missing;") });
+    const earlier = f.run("verify");
+    assert.equal(earlier.status, 1);
+    assert.match(earlier.stderr, /000001\.up\.sql: statement \d+: .*missing/);
+    f.rewrite({ 1: replaceBody(`${a}\nDROP TABLE missing;\n${ctas}`) });
+    const same = f.run("verify");
+    assert.equal(same.status, 1);
+    assert.match(same.stderr, /000001\.up\.sql: statement 2: .*missing/);
+  } finally {
+    f.close();
+  }
+});
+
+// `NotModelledYet` is a limit of UncutSQL, so verify only warns; the other outcomes fail it.
+for (const { code, message, statement, verifyStatus } of [
+  {
+    code: "UnmatchedTransaction",
+    message: "ROLLBACK TO sp: no savepoint sp is open",
+    statement: "ROLLBACK TO sp;",
+    verifyStatus: 1,
+  },
+  {
+    code: "NotModelledYet",
+    message: "CREATE TABLE main\\.x AS: tables created from a query are not supported yet",
+    statement: "CREATE TABLE x AS SELECT 1 AS a;",
+    verifyStatus: 0,
+  },
+  {
+    code: "OpaqueStatement",
+    message: "PRAGMA writable_schema: .*write the statements directly",
+    statement: "PRAGMA writable_schema = ON;",
+    verifyStatus: 1,
+  },
+]) {
+  test(`sqlite: check and verify report ${code} at its statement`, () => {
+    const a = "CREATE TABLE a (id integer);";
+    const f = project("sqlite", a, `${a} CREATE TABLE b (id integer);`);
+    try {
+      mkdirSync(f.path("schema"));
+      writeFileSync(f.path("schema/a.uncut.sql"), a);
+      writeFileSync(f.path("schema/b.uncut.sql"), statement);
+      const checked = f.run("check", "schema");
+      assert.equal(checked.status, 1);
+      assert.match(checked.stderr, new RegExp(`schema/b\\.uncut\\.sql: statement 1: ${message}`));
+
+      f.rewrite({ 2: replaceBody(statement) });
+      const verified = f.run("verify");
+      assert.equal(verified.status, verifyStatus, verified.stderr);
+      assert.match(
+        verified.stderr,
+        new RegExp(`migrations/000002\\.up\\.sql: statement 1: ${message}`),
+      );
+    } finally {
+      f.close();
+    }
+  });
+}
+
 test("postgresql: verify seeds replay with the externals of the schema files", () => {
   const users = "DECLARE EXTERNAL TABLE auth.users (id uuid NOT NULL PRIMARY KEY);";
   const posts = "CREATE TABLE posts (author uuid REFERENCES auth.users (id));";
@@ -293,12 +372,11 @@ test("sqlite: verify warns on a baseline statement not supported yet", async () 
   const c = "CREATE TABLE c (id integer);";
   const f = project("sqlite", a, `${a}\n${b}`, `${a}\n${b}\n${c}`);
   try {
-    // A baseline from a driver that writes a statement the dialect does not parse (`RETURNING`).
+    // A baseline from a driver that writes a statement the dialect does not parse.
     await Effect.runPromise(
       compactGenerated(
         {
-          compact: () =>
-            Effect.succeed(`${a}\n${b}\nINSERT INTO a (id) VALUES (1) RETURNING id;\n`),
+          compact: () => Effect.succeed(`${a}\n${b}\nFROBNICATE a;\n`),
           dialect: "sqlite",
         } as unknown as MigrationExecutor,
         f.path("migrations"),

@@ -8,26 +8,27 @@ Bidirectional SQLite syntax codecs and migration rendering, built on
 
 ## Progress at a glance
 
-The current focus is **table-schema management**, not a general-purpose SQLite
-query parser. Schema files support table, standalone index and view declarations. Expression support is substantial but incomplete.
+The dialect parses every statement class of ADR 0053 Decision 2 and gives each parsed statement
+its effect. The [syntax report](../../docs/syntax-coverage/sqlite.md) reads 100.0% of its catalog
+(431 forms, every probe parsed, every rejection probe refused). Forms outside the catalog are
+listed under [other statement families](#other-statement-families-still-to-implement).
 
-| Area                   | Status                    | Current boundary                                                                                      |
-| ---------------------- | ------------------------- | ----------------------------------------------------------------------------------------------------- |
-| Lexical syntax         | Supported subset          | Comments, quoted identifiers, literals and operators; contextual keyword fallbacks remain limited     |
-| Expressions            | Partial                   | Arithmetic, comparisons, calls, IN/BETWEEN, COLLATE and JSON extraction; remaining forms listed below |
-| CREATE TABLE           | Supported subset          | Columns, constraints, references, generated columns and table options; including AS queries           |
-| Schema files           | Supported subset          | Ordered table, index and view declarations, empty statements and optional final semicolon             |
-| Queries                | Supported subset          | SELECT/VALUES, joins, compounds, subqueries and WITH/recursive CTEs                                   |
-| Other input statements | Not implemented           | Other DDL, DML and administrative statements                                                          |
-| AST ↔ database model   | Tables, indexes and views | Columns, constraints, options, view queries and schema identity                                       |
-| Migration output       | Supported subset          | Create, drop, add column and rebuild; this is separate from input parsing                             |
-| Database execution     | Separate package          | `@uncutsql/sqlite-driver` owns native SQLite access                                                   |
+| Area                   | Status                 | Current boundary                                                                                       |
+| ---------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------ |
+| Lexical syntax         | Covered by the catalog | Comments, quoted identifiers, literals, operators and contextual keywords; legacy quoting remains      |
+| Expressions            | Covered by the catalog | Operators, calls, CASE, CAST, RAISE, windows, subqueries and row values                                |
+| CREATE TABLE           | Covered by the catalog | Columns, constraints, references, generated columns, table options and `AS` queries (not modelled)     |
+| Schema files           | Covered by the catalog | Every statement class: structural, data, session, operational, environment and opaque (see the README) |
+| Queries                | Covered by the catalog | SELECT/VALUES, joins, compounds, subqueries and WITH/recursive CTEs                                    |
+| Other input statements | Covered by the catalog | DDL, DML, pragmas, transactions, maintenance, `ALTER TABLE`, `ATTACH`/`DETACH`, virtual tables         |
+| AST ↔ database model   | Partial                | Structural statements, transactions and savepoints, `foreign_keys`; the others are `NotModelledYet`    |
+| Migration output       | Supported subset       | Create, drop, add column and rebuild; this is separate from input parsing                              |
+| Database execution     | Separate package       | `@uncutsql/sqlite-driver` owns native SQLite access                                                    |
 
-There is no overall syntax percentage yet: a keyword count would overstate
-coverage, and a grammar-production count would give very different weights to
-small clauses and entire SELECT statements. The checklists below track concrete
-capabilities. **Checked means implemented within the stated limits, not complete
-SQLite conformance.** Update this checklist when adding a grammar feature.
+The coverage report counts forms, not statements or conformance: a parsed form can still
+be refused by replay. The checklists below track concrete capabilities.
+**Checked means implemented within the stated limits, not complete SQLite conformance.**
+Update this checklist when adding a grammar feature.
 
 ## Lexical syntax
 
@@ -108,8 +109,8 @@ context restrictions, including prohibiting subqueries.
 ## Language service inside a script (ADR 0036 Decision 6)
 
 - `src/script-diagnostics.ts` runs `toDatabaseSchema` on the document and drops failures about
-  names the document never declares, and `UnsupportedSchemaStatement` (`CREATE TABLE … AS`). It
-  tells end-of-script failures and the missing name of a refused rename from the message text:
+  names the document never declares. [Statement outcomes](#statement-outcomes-adr-0053) are shown
+  at their statement. It tells end-of-script failures and the missing name of a refused rename from the message text:
   change both together.
 - `src/script-lifetimes.ts` holds tables and their lifetimes. A statement that failed changes
   nothing. Foreign-key parent tokens stay unbound until a rename of the name (SQLite rewrites
@@ -152,12 +153,12 @@ Limits:
 - [x] STRICT and WITHOUT ROWID, retaining order and repeated options.
 - [x] Semicolon-separated schema statements, comments and empty statements.
 - [x] CREATE TABLE AS SELECT/VALUES/WITH, with schema qualification and TEMP/IF NOT EXISTS.
-      Parsing/formatting supports these statements; declarative schema comparison rejects them
+      Parsing and formatting support these statements; replay refuses them with `NotModelledYet`,
       because deriving columns and populating data requires query evaluation.
-- [x] CREATE TRIGGER with optional timing, UPDATE OF columns, FOR EACH ROW and WHEN. Use `createTrigger` for one declaration or `schema` for a file. Bodies support queries, INSERT from VALUES or a query, UPDATE assignments and DELETE with an optional WHERE. UPSERT and UPDATE FROM are outside the current body grammar.
+- [x] CREATE TRIGGER with optional timing, UPDATE OF columns, FOR EACH ROW and WHEN. Use `createTrigger` for one declaration or `schema` for a file. Bodies support queries, INSERT from VALUES or a query, UPDATE assignments and DELETE with an optional WHERE. INSERT takes REPLACE and upsert clauses; as SQLite, it has no WITH before it, DEFAULT VALUES, RETURNING or schema. SQLite also accepts a table alias there, not read yet (its renames then fail). UPDATE FROM is outside the current body grammar. Renaming an upsert's target table rewrites its `excluded.<column>` to the new name, as SQLite 3.54.1 does.
 - [x] Contextual and single-quoted names for trigger UPDATE OF columns, INSERT targets and column lists, UPDATE targets and SET columns, and DELETE targets.
 - [x] CREATE VIEW, including TEMP, IF NOT EXISTS, schema qualification, optional column names and AS queries. Use `createView` for one declaration.
-- [ ] CREATE VIRTUAL TABLE and module-specific arguments.
+- [x] CREATE VIRTUAL TABLE, parsed and formatted but [not modelled](#virtual-tables-adr-0053-decision-3).
 - [ ] Remaining SQLite grammar edge cases beyond this explicit subset; this is
       not a claim of exhaustive CREATE TABLE compatibility.
 
@@ -167,6 +168,29 @@ for either explicit columns or AS queries, `schema` for a schema file, and
 rather than being silently discarded. Parsing does not perform full schema
 validation: conflicting constraints, STRICT type restrictions, name resolution
 and generated-column dependencies remain SQLite's responsibility.
+
+### Statement outcomes (ADR 0053)
+
+Statements that parse but that `toDatabaseSchema` refuses, by core code
+([`@uncutsql/core`](../core/DEVELOPMENT.md#replay)):
+
+| Code                   | Statements                                                                                             |
+| ---------------------- | ------------------------------------------------------------------------------------------------------ |
+| `NotModelledYet`       | `CREATE TABLE … AS`, `CREATE VIRTUAL TABLE`, `ATTACH`, `DETACH`, `PRAGMA legacy_alter_table` turned on |
+| `OpaqueStatement`      | `PRAGMA writable_schema`                                                                               |
+| `UnmatchedTransaction` | `COMMIT`, `END`, `ROLLBACK`, `RELEASE` and `ROLLBACK TO` without a match; `BEGIN` inside a transaction |
+
+### Virtual tables (ADR 0053 Decision 3)
+
+- Replay refuses `CREATE VIRTUAL TABLE` with `NotModelledYet`: the name is not declared, so a later
+  `DROP TABLE` of it is undeclared. No data-flow step.
+- SQLite passes each module argument to the module as text, unread. `ModuleArgument` is its token
+  sequence, the one place where the grammar keeps tokens. `spaced` records that whitespace or
+  comments preceded a token, and prints as one space: modules read the difference (`rtree` accepts
+  `+label` but not `+ label`).
+- `arguments` is absent without parentheses and `[]` for `()`. An empty argument (`(a,)`) is kept.
+- The language service declares the table name only, with no columns.
+- Tests: `tests/create-virtual-table.test.ts`.
 
 ### Static replay (ADR 0036, S3-1)
 
@@ -264,6 +288,54 @@ Corrections to ADR 0036, observed natively:
 
 Tests: `tests/alter-table.test.ts`.
 
+#### Constraint actions (SQLite 3.53)
+
+`ADD [CONSTRAINT n] CHECK (…) [ON CONFLICT …]`, `DROP CONSTRAINT n` and `ALTER [COLUMN] c SET NOT
+NULL [ON CONFLICT …] | DROP NOT NULL` (`src/alter-constraint.ts`). Existing rows are not checked,
+and there is no data-flow step. A table `CHECK` also reads `ON CONFLICT`, which SQLite stores and
+ignores.
+
+Native facts (bundled SQLite 3.54.1; `libs/sqlite-driver/tests/replay-alter.test.ts`):
+
+- Views and triggers are not reparsed: broken ones do not prevent these actions.
+- `ADD CONSTRAINT` refuses a name that any constraint of the table has. `ADD CHECK` refuses
+  undeclared columns (double-quoted ones included), subqueries, parameters, aggregates, window
+  functions and `RAISE`.
+- `DROP CONSTRAINT` takes the first constraint of the name: it drops `CHECK`, `NOT NULL` and
+  foreign keys, drops only the name of `DEFAULT`, `COLLATE` and generated columns, and refuses
+  `PRIMARY KEY` and `UNIQUE`.
+- `DROP NOT NULL` removes the column's first `NOT NULL` and accepts a column without one.
+  `SET NOT NULL` does the same and appends the new one with the statement's conflict clause.
+
+Every refusal is `IncompatibleChange`, except `UndeclaredTable`, `UndeclaredColumn` and
+`WrongObjectKind` (a view).
+
+- [ ] Not mirrored:
+  - Function names, argument counts and collations of an added `CHECK` are not checked.
+  - A label that names no constraint (`a CONSTRAINT x, b`) is not in the model.
+  - Table constraints written after one label without a comma keep its name when SQLite removes
+    the label.
+
+### Static replay: DROP COLUMN (ADR 0036 Decision 3)
+
+Native facts (bundled SQLite 3.54.1; `libs/sqlite-driver/tests/replay-alter.test.ts`):
+
+- Refused (`IncompatibleChange`): a `PRIMARY KEY` or `UNIQUE` column, the last column that is not
+  generated, and a rowid alias on a rowid table (3.50.4 accepts that one).
+- Refused (`DependentObject`): an index (a string term and the partial `WHERE` included), a `CHECK`
+  of the table or of another column, a table `FOREIGN KEY` child column, a generated column, and a
+  view or trigger that does not resolve before or after the drop (conflict targets, `USING` and
+  compound column counts included).
+- Accepted: the column's own constraints, a foreign key that names it as parent, and trigger
+  `UPDATE OF` lists, `INSERT` column lists and `SET` targets.
+- Dropping the last column rebuilds the label that the first table constraint takes from the last
+  column's last constraint; a matching name on that table constraint is treated as carried
+  (`withoutColumn`, `src/alter-constraint.ts`).
+
+`src/drop-column.ts` holds the table and index checks; views and triggers are traced as for
+`RENAME COLUMN`. The replay adds no `Rewrite` cost, which ADR 0049 Decision 7 gives only to the
+rebuild copy.
+
 ### Static replay: RENAME COLUMN (ADR 0047 Decision 4)
 
 Native facts, on bundled SQLite and libSQL (SQLite 3.45.1), with foreign keys on or off
@@ -304,13 +376,26 @@ refuses what no longer resolves or is ambiguous. What cannot be mirrored is `Dep
       (repeatable) and `UPDATE … SET … FROM … [WHERE]`. `Insert.or` replaces `orRollback`; an
       `Insert` without `query` is `DEFAULT VALUES`. Resolution: `excluded.<column>` reads the
       target's columns; `UPDATE … FROM` sources resolve like `SELECT` sources; conflict-target
-      columns and `SET` columns are checked against the target. `RETURNING`, `WITH`,
-      `UPDATE OR <verb>`, `REPLACE INTO`, a target alias and `SET (a, b) = …` stay not supported yet.
+      columns and `SET` columns are checked against the target.
       The language service reports their diagnostics and offers no symbols, as for `INSERT`/`UPDATE`.
       Native checks: `sqlite-driver`, `libsql-driver` and `d1-driver` apply every form.
+- [x] Queries and inserts (SQG-06-1): `Select` is any query (`VALUES`, `WITH`); `Insert` has
+      `with`, `replace` (`REPLACE INTO`, never with `or`), `alias` and `returning` (no `table.*`). An
+      upsert `SET` item is `Assignment`: `column` or `columns`, with `columnAssignments` splitting a
+      row value. The `WITH`, `REPLACE` and `VALUES` statement members are aliases of `Select` and
+      `Insert`. Resolution: an alias hides the table's name in upsert clauses; `RETURNING` reaches
+      the table by its unqualified name only, not the alias, `excluded` or result aliases; `WITH`
+      names are relations everywhere but as the target.
+- [x] `UPDATE` and `DELETE` (SQG-06-2): both have `with`, `alias`, `indexed` and `returning`;
+      `Update` has `or` and `Assignment` items. An alias hides the table's name in `SET`, `WHERE` and
+      `FROM`; `RETURNING` reaches the target by its table name only, as for `INSERT`, and no `FROM`
+      source. `INDEXED BY` is checked as in `FROM`. Trigger bodies take no `WITH`, `RETURNING` or
+      `INDEXED BY`, as in SQLite. Tests: `tests/update-delete-forms.test.ts`.
 - [ ] Not checked: ambiguous names, column counts, whether a view target has an `INSTEAD OF`
       trigger, and the columns of table-valued functions other than `pragma_foreign_key_check`.
-- [ ] Stricter than SQLite: an unresolved double-quoted name is not read as a string.
+- [ ] Stricter than SQLite: an unresolved double-quoted name is not read as a string, and a `WITH`
+      query is resolved even when nothing reads it.
+- [ ] Looser than SQLite: `INDEXED BY` accepts any index of the table's schema, not only its own.
 
 Tests: `tests/data-statements.test.ts`.
 
@@ -319,9 +404,9 @@ that has a `BEGIN … COMMIT` envelope, `toDatabaseSchema` reports, located at t
 `PragmaInTransaction` for `PRAGMA foreign_keys` between `BEGIN` and `COMMIT` (SQLite ignores it in a
 transaction; before `BEGIN` and after `COMMIT` it stays valid, as the generator writes it) and
 `DataStatementOutsideTransaction` for `INSERT`, `UPDATE`, `DELETE` or `SELECT` before `BEGIN` or after
-`COMMIT`. Scripts without an envelope (no-envelope mode, D1) are unaffected. Only
-`PRAGMA foreign_keys` is parsed; other pragmas are already refused as unsupported. Tests:
-`tests/transaction-rules.test.ts`.
+`COMMIT`. Scripts without an envelope (no-envelope mode, D1) are unaffected. Of the pragmas, only
+setting `PRAGMA foreign_keys` is restricted; the [other pragmas](#pragma-adr-0053-decisions-2-43-6) are
+not. Tests: `tests/transaction-rules.test.ts`.
 
 **Read and write sets (ADR 0046 Decision 1.4, DMG-03-2).** `toDatabaseSchema(statements, side,
 { onDataStatement })` calls it once per `INSERT`, `UPDATE`, `DELETE` and `SELECT`, in order, after
@@ -332,15 +417,16 @@ is no second resolver. The contract (`DataStatementUse`) is in
 - `kind`: `insert`, `update`, `delete`, `query`. `target`: the written table, `{ catalog: schema,
   name }` folded; absent for `query`.
 - `overwrites`: the `UPDATE` `SET` columns and the `ON CONFLICT DO UPDATE` `SET` columns;
-  `"every column"` for `INSERT OR REPLACE`, for an unresolved write and for a write to a view
+  `"every column"` for `INSERT OR REPLACE`, `REPLACE INTO` and `UPDATE OR REPLACE` (which deletes the
+  rows that conflict), for an unresolved write and for a write to a view
   (its triggers write elsewhere); `[]` otherwise, `DELETE` included.
 - `reads`: tables and columns read anywhere (`FROM`, joins and `USING`, subqueries, `WHERE`, `SET`
-  values, conflict clauses; `*` reads every column of its sources). A view is listed with the
+  values, conflict clauses, `RETURNING` (which also reads the target table); `*` reads every column of its sources). A view is listed with the
   tables its query reads, recursively. `UPDATE`, `DELETE` and any `ON CONFLICT` also read the
   target table; `INSERT … VALUES` does not. `excluded.*` and the conflict-target columns are not
   reads. A table-valued function reads "every table".
 - `writes`: the target table with the assigned columns (`UPDATE`, `ON CONFLICT DO UPDATE`), the
-  listed columns or all of them (`INSERT` without a list, `DEFAULT VALUES`, `OR REPLACE`); no
+  listed columns or all of them (`INSERT` without a list, `DEFAULT VALUES`, `OR REPLACE`, `REPLACE`); no
   columns for `DELETE`.
 - Any failed name makes `reads` and `writes` "every table", the statement being reported even
   when the replay fails.
@@ -376,6 +462,69 @@ Without a catalog, an unqualified column belongs to the innermost query level th
       (up, and up then teardown) and on rebuild, rename, add-column, drop and drop-guard
       transitions. The SQLite list of fixtures not replayable yet is empty.
 
+### Static replay: transactions and savepoints (ADR 0053 Decision 4)
+
+Transaction state is per document, and a document starts with no open transaction.
+
+| Statement          | Effect on replay                                                                        | `UnmatchedTransaction` when |
+| ------------------ | --------------------------------------------------------------------------------------- | --------------------------- |
+| `BEGIN` (any mode) | Saves the state                                                                         | a transaction is open       |
+| `COMMIT`, `END`    | Closes the transaction and clears the savepoints                                        | none is open                |
+| `ROLLBACK`         | Restores the state at the transaction start and clears the savepoints                   | none is open                |
+| `SAVEPOINT name`   | Saves the state; opens a transaction if none is open                                    | never                       |
+| `RELEASE name`     | Drops the latest savepoint of the name and those after it; ends a transaction it opened | no savepoint matches        |
+| `ROLLBACK TO name` | Restores the latest savepoint of the name, keeps it and drops those after it            | no savepoint matches        |
+
+- Names match case-insensitively.
+- The restored state carries no trace of the undone statements: objects, failed names and pending
+  end-of-script references. Diagnostics they already reported stay.
+- `toDataFlow` turns the flow of each undone statement into a `StructureFlow` without steps, keeping
+  its costs. `onDataStatement` still reports every data statement.
+- Every `BEGIN` form opens the envelope of the transaction rules, and `END` closes it as `COMMIT` does.
+- Tests: `tests/transaction-rules.test.ts`.
+
+### PRAGMA (ADR 0053 Decisions 2, 4.3, 6)
+
+Any name parses to `Pragma`; the grammar does not enumerate names. The canonical print is
+`PRAGMA [schema.]name`, `…name=value` or `…name(value)`, with names and values as written. Replay
+compares names case-insensitively and ignores the schema.
+
+| Class                                                                                               | Pragmas of [sqlite.org/pragma.html](https://sqlite.org/pragma.html)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| --------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `foreign_keys` rules: no structural effect; setting it inside the envelope is `PragmaInTransaction` | `foreign_keys`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `NotModelledYet` when set to a value SQLite reads as true; otherwise no effect                      | `legacy_alter_table`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `OpaqueStatement`, every form, the query included                                                   | `writable_schema`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| No structural effect, no data-flow step                                                             | `analysis_limit`, `application_id`, `auto_vacuum`, `automatic_index`, `busy_timeout`, `cache_size`, `cache_spill`, `cell_size_check`, `checkpoint_fullfsync`, `collation_list`, `compile_options`, `data_version`, `database_list`, `defer_foreign_keys`, `encoding`, `foreign_key_check`, `foreign_key_list`, `freelist_count`, `fullfsync`, `function_list`, `hard_heap_limit`, `ignore_check_constraints`, `incremental_vacuum`, `index_info`, `index_list`, `index_xinfo`, `integrity_check`, `journal_mode`, `journal_size_limit`, `legacy_file_format`, `locking_mode`, `max_page_count`, `mmap_size`, `module_list`, `optimize`, `page_count`, `page_size`, `pragma_list`, `query_only`, `quick_check`, `read_uncommitted`, `recursive_triggers`, `reverse_unordered_selects`, `schema_version`, `secure_delete`, `shrink_memory`, `soft_heap_limit`, `stats`, `synchronous`, `table_info`, `table_list`, `table_xinfo`, `temp_store`, `threads`, `trusted_schema`, `user_version`, `wal_autocheckpoint`, `wal_checkpoint` |
+
+- Deprecated, debug-only and unknown names have no structural effect, as unknown names have in SQLite.
+- Modelled settings (Decision 4.3): `foreign_keys`, and `legacy_alter_table`, which changes what a
+  later `RENAME` does and is refused when on. No other setting changes how replay reads statements.
+- True is ON, YES, TRUE or a nonzero integer, bare or as a string. As in SQLite, a negative number is
+  false.
+- Parsing does not make a pragma runnable: the [driver](../sqlite-driver/DEVELOPMENT.md) authorizer
+  is unchanged.
+- Tests: `tests/pragma.test.ts`.
+
+### Operational and environment statements (ADR 0053 Decisions 2, 3, 5)
+
+| Statement | Replay                                                                                   |
+| --------- | ---------------------------------------------------------------------------------------- |
+| `ANALYZE` | `main` or `temp` alone is a schema; any other name is a table, view or index             |
+| `REINDEX` | `BINARY`, `NOCASE`, `RTRIM` and `EXPRESSIONS` alone; any other name as for `ANALYZE`     |
+| `VACUUM`  | The schema is `main` or `temp`; the names in the `INTO` expression resolve with no table |
+| `EXPLAIN` | Applies its statement, keeps the diagnostics and restores the structure (`snapshot`)     |
+| `ATTACH`  | `NotModelledYet`                                                                         |
+| `DETACH`  | `NotModelledYet`                                                                         |
+
+- A missing name is `UndeclaredTable` (`UndeclaredColumn` inside `INTO`). SQLite's autoindex names
+  and `sqlite_stat1` are not modelled, so they count as missing.
+- The explained statement never reaches `transactionReplay`, `transactionRules` or
+  `onDataStatement`, and has no data-flow step. `EXPLAIN EXPLAIN` is a parse error, as in SQLite.
+- The language service gives a table name of `ANALYZE` and `REINDEX` as an occurrence of the table,
+  and nothing inside `EXPLAIN`.
+- Parsing does not make a statement runnable in a migration: that is the driver's decision.
+- Tests: `tests/database-statements.test.ts`.
+
 ### Table options hook
 
 `sqliteGrammar({ tableOptions })` replaces the options read after a CREATE TABLE
@@ -392,15 +541,31 @@ and `tests/types.typecheck.ts`. Type checks that compare option arrays of a new
 option type cost about 1,800 instantiations (TypeScript instantiates every array
 method); compare the element types instead ([record](../../docs/dialects-poc.md#dia-13-2-table-options-hook)).
 
+## Parser refusals (ADR 0053 Decision 1.4)
+
+The rejection probes of `apps/syntax-coverage/catalogs/sqlite` hold the grammar to what SQLite's
+parser refuses; `tests/rejections.test.ts` compares these rules with `node:sqlite`. A rule that
+depends on several parts of a node uses `restricted` (`src/operators/restricted.ts`), which refuses
+on decoding and encoding.
+
+- Only the last `ON CONFLICT` clause may omit its target, and `DEFAULT VALUES` takes none.
+- A window frame cannot go from `CURRENT ROW` to `PRECEDING`, or from `FOLLOWING` to `PRECEDING` or
+  `CURRENT ROW`. Without `BETWEEN`, it ends at `CURRENT ROW`.
+- `?0` is not a parameter. The upper bound is a build option of SQLite and is not checked.
+- `ATTACH` and `DETACH` names are expressions to SQLite, so bare `CAST` and `RAISE` are refused
+  (`names.databaseName`).
+
 ## Other statement families still to implement
+
+Forms that the catalog does not list, so the syntax report does not count them. Each is a parse
+error today.
 
 | Family                  | Remaining input syntax                                                 |
 | ----------------------- | ---------------------------------------------------------------------- |
 | Queries                 | Contextual-keyword/legacy-quoting compatibility and further edge cases |
-| Schema DDL              | ALTER TABLE RENAME COLUMN and DROP COLUMN                              |
-| Data changes            | INSERT/REPLACE, UPSERT, UPDATE, DELETE and RETURNING                   |
-| Transactions            | Other BEGIN forms, END, ROLLBACK, SAVEPOINT and RELEASE                |
-| Database administration | ATTACH/DETACH, other pragmas, VACUUM, ANALYZE, REINDEX and EXPLAIN     |
+| Data changes            | In trigger bodies: a table alias, row-value `SET`, `UPDATE … FROM`     |
+| Transactions            | The undocumented name after TRANSACTION (`BEGIN TRANSACTION t`)        |
+| Database administration | `ATTACH … KEY`, an expression as the name of `ATTACH` or `DETACH`      |
 
 The migration renderer can emit some of these statements without exposing parsers
 for them. For example, generating INSERT … SELECT does **not** mean that
@@ -478,7 +643,9 @@ transactional batch SQL on bundled SQLite.
 Tests combine fixtures from the previous implementation, parse/encode round trips,
 source-map assertions, compile-only type checks and native SQLite behavior checks.
 SQLite is used **in tests**, not imported by the dialect's production code.
-Coverage is evidence for the implemented subset, not an exhaustive conformance score.
+The syntax report ([SQLite](../../docs/syntax-coverage/sqlite.md)) measures the grammar form by form
+against node:sqlite; `tests/rejections.test.ts` checks the rejection probes. It is not a conformance
+score: the [forms outside the catalog](#other-statement-families-still-to-implement) are not counted.
 
 `tests/conformance.test.ts` runs the shared `@uncutsql/conformance` grammar and model checks.
 The development-only export `@uncutsql/sqlite/conformance` (`tests/conformance/corpus.ts`)
@@ -495,6 +662,47 @@ scripts whose comments mean nothing, exported by `@uncutsql/sqlite/conformance`;
 test files has its own `notReplayableYet` literal, from fixture name to the ADR's slice expected to
 make it pass. A listed fixture that starts passing fails the test until it is removed from the list,
 in every target that lists it.
+
+## Parser speed budget (SQLite grammar roadmap, ADR 0053 Decision 7.3)
+
+Baseline of the [SQLite grammar roadmap](../../docs/roadmaps/sqlite-grammar.md), from
+`pnpm bench:dialects`:
+
+- command: `pnpm bench:dialects --runs 30 --warmup 5 --tables 200 --synthetic-runs 3 --synthetic-warmup 0 --postgresql-tables 25`
+- commit: 59044e2c
+- node: v24.22.3
+- os: darwin 25.6.0 arm64
+- cpu: Apple M1 Pro (10 logical cores)
+
+| Document                                       | Bytes  | Stmts | Operation                             | Median ms | p95 ms   |
+| ---------------------------------------------- | ------ | ----- | ------------------------------------- | --------- | -------- |
+| synthetic (200 tables)                         | 257203 | 766   | parse                                 | 671.809   | 678.532  |
+| synthetic (200 tables)                         | 257203 | 766   | format (encode)                       | 117.953   | 132.871  |
+| synthetic (200 tables)                         | 257203 | 766   | toDatabaseSchema                      | 337.316   | 460.066  |
+| synthetic (200 tables)                         | 257203 | 766   | analyzeSchema (diagnostics + outline) | 1163.747  | 1337.641 |
+| synthetic (200 tables) + trailing syntax error | 257249 | 767   | analyzeSchema (diagnostics + outline) | 672.268   | 680.294  |
+
+Sum of the `parse` medians of the 9 SQLite demo files: 8.058 ms.
+
+Budget: at SQG-09, run `pnpm bench:dialects` with default parameters on the SQG-01 commit and on the
+final commit, on the same machine, in the same session. The SQLite synthetic (200 tables) `parse`
+median and `analyzeSchema (diagnostics + outline)` median, and the sum of the demo files' `parse`
+medians, may each be at most 25% higher on the final commit. Comparing both commits on one machine
+removes machine variance; the absolute numbers above are for reference only. Above budget, SQG-09
+does not close until the parser is brought back within it.
+
+**Result (SQG-09, rerun on the branch head).** `pnpm bench:dialects` with default parameters, both
+commits measured in one session on the same machine (node v24.22.3, Apple M1 Pro), alternating
+base and head, two runs each. Medians in ms, run 1 / run 2:
+
+| Measure                                                        | `59044e2c` (SQG-01) | `15123e34` (final)  | Ratio       | Limit |
+| -------------------------------------------------------------- | ------------------- | ------------------- | ----------- | ----- |
+| synthetic (200 tables) `parse`                                 | 917.167 / 716.379   | 718.593 / 690.404   | 0.78 / 0.96 | 1.25  |
+| synthetic (200 tables) `analyzeSchema (diagnostics + outline)` | 1241.004 / 1193.617 | 1196.145 / 1289.436 | 0.96 / 1.08 | 1.25  |
+| sum of the 9 SQLite demo files' `parse`                        | 8.077 / 8.547       | 8.253 / 8.193       | 1.02 / 0.96 | 1.25  |
+
+All three are within budget in both runs. The base's first synthetic `parse` (917 ms) is an outlier
+of a three-sample measure; the earlier SQG-09-3 run on `0758087c` gave 1.01, 1.08 and 1.00.
 
 ## Migration script format
 
@@ -513,8 +721,8 @@ A plan with no operation is `BEGIN;`, `COMMIT;`, or `""` in a profile without an
 
 Inside the envelope, the scratch tables live in `temp`: `temp.__uncutsql_drop_guard` for a drop
 guard (`CREATE TABLE`, `INSERT OR ROLLBACK INTO`, `DROP TABLE`) and `temp.__uncutsql_migration_guard`
-for a rebuild or view drop. The driver accepts `main` and `temp` names only and no ATTACH,
-DETACH or SAVEPOINT. Its only other body PRAGMA is `foreign_key_check`.
+for a rebuild or view drop. The driver accepts `main` and `temp` names only and no ATTACH or
+DETACH; savepoints are allowed in the body. Its only other body PRAGMA is `foreign_key_check`.
 
 This format is a contract. A change to it is a breaking change of this package and is recorded
 under [Breaking changes](#breaking-changes).
@@ -644,6 +852,30 @@ transaction envelope and with `envelope: "none"` inside a caller transaction.
 Changes to the published entry points (`index.ts`, `tokens.ts`, `language-service.ts`) made
 while the grammar is assembled from factories
 ([ADR 0002](../../docs/adr/0002-multi-dialect-grammar-composition.md), Decision 11).
+
+### `CREATE VIRTUAL TABLE` parses (SQG-08)
+
+- `Statement` has `CreateVirtualTable` (`ModuleArgument`, `ModuleToken` exported);
+  `SqliteStatementMembers` has `VIRTUAL` and `SqliteSchemaStatements` has `createVirtualTable`.
+- The "Expected TABLE or INDEX or VIEW or TRIGGER" message also lists `VIRTUAL`.
+
+### Maintenance, `ATTACH`, `DETACH` and `EXPLAIN` (SQG-05)
+
+- `Statement` has `DatabaseStatement` (`Analyze`, `Reindex`, `Vacuum`, `Attach`, `Detach`) and
+  `Explain`; `SqliteStatementMembers` and `SqliteSchemaStatements` have members for them.
+
+### Generic `PRAGMA` (SQG-04)
+
+- `PragmaForeignKeys` is replaced by `Pragma` (`PragmaValue`, `PragmaName` exported). Names and values
+  print as written, no longer normalized to `foreign_keys=ON | OFF`.
+- `SqliteSchemaStatements` has a `pragma` member; `SqliteNames` has `bareName` and `pragmaValueName`.
+
+### Transaction statements (SQG-03)
+
+- `Commit` has a required `keyword`; `Begin.mode` and `transaction` cover every form.
+  `SessionStatement` has `Rollback`, `Savepoint` and `Release`.
+- `SqliteStatementMembers` and `SqliteSchemaStatements` have members for the new statements.
+- Replay refuses a `COMMIT` without a transaction and a nested `BEGIN` (`UnmatchedTransaction`).
 
 ### No `create-table` subpath
 
@@ -1029,6 +1261,11 @@ service. No grammar or codec changes.
   (`withoutCreate`).
 - **Migration:** narrow on `_tag`: `Select` has no `name`.
 
+### `CREATE TABLE … AS` is `NotModelledYet` (SQG-02-1)
+
+- The diagnostic code `UnsupportedSchemaStatement` and its message are replaced; the language
+  service now shows the diagnostic.
+
 ## Canonical prints of data statements (ADR 0046 Decision 3, DMG-05-1)
 
 `DataStatementUse.print` is the codec encoding of the parsed statement, and core hashes it into the
@@ -1045,7 +1282,7 @@ spelling table per form: `INSERT` values, query, `DEFAULT VALUES`, `ON CONFLICT`
 `toDataFlow` replays a script with `toDatabaseSchema`'s loop and lowers each statement from the
 structure before it (`src/data-flow.ts`). `sqliteModel` provides it, so libSQL and D1 share it.
 
-- Structure: `TableCreated`, `TableDropped`, `TableRenamed`, `ColumnAdded` and `ColumnRenamed`;
+- Structure: `TableCreated`, `TableDropped`, `TableRenamed`, `ColumnAdded`, `ColumnRenamed` and `ColumnDropped`;
   other structural statements have no step. Columns hold their default or `Null`; expression
   defaults and generated values are `Opaque`.
 - Generated columns are marked with the table's columns their expression reads (`generatedReads`,
@@ -1070,8 +1307,18 @@ structure before it (`src/data-flow.ts`). `sqliteModel` provides it, so libSQL a
 - `sideWrites` (ADR 0048, D2): the tables written by the declared triggers the statement fires
   (`UPDATE OF` by assigned column, rowid names being one) and by `ON DELETE` and `ON UPDATE` actions
   other than `NO ACTION` and `RESTRICT`, followed through what those writes fire. An upsert also
-  updates; `OR REPLACE` and `ON CONFLICT REPLACE` also delete. A trigger body writing a view or a
-  name not declared at the statement gives `every table`.
+  updates; `OR REPLACE`, `REPLACE` and `ON CONFLICT REPLACE` also delete. A trigger body writing a
+  view or a name not declared at the statement gives `every table`.
+- `REPLACE INTO` lowers as `INSERT OR REPLACE INTO`. An alias, `INDEXED BY` and `RETURNING` change
+  nothing written (`RETURNING` adds reads).
+- `UPDATE OR IGNORE` and `OR REPLACE` rows are `Opaque`; an `UPDATE`'s `OR` verb also governs its
+  side writes and the fit guard, as an insert's does.
+- A `WITH` before `UPDATE` or `DELETE` makes opaque only what reads one of its names: such a value
+  is `Opaque`, such a `WHERE` an `OpaqueCondition`, and such a `FROM` makes every value and the rows
+  `Opaque`.
+- `SET (a, b) = (x, y)` lowers as `a = x, b = y`; from a subquery, `a` and `b` are `Opaque`.
+- A `WITH` before an insert, or starting its source or a query, makes the rows and inserted values
+  `Opaque`, casts included. A generated form with a `WITH` or `REPLACE` is an ordinary statement.
 
 ### Values and domains
 
@@ -1302,6 +1549,7 @@ See the [workspace roadmap](../../docs/roadmaps/workspace.md) for the core and e
 
 - [ ] Match SQLite's declared-type trimming when bare GENERATED ALWAYS ends a type without AS or when comments immediately precede GENERATED or occur between GENERATED and ALWAYS.
 - [ ] Match SQLite's acceptance of standalone NULL and DEFERRABLE column constraints.
+- [ ] Read the `ON INSERT` action of a foreign key clause, which SQLite takes and ignores.
 
 ```sh
 pnpm --filter @uncutsql/sqlite check
@@ -1315,6 +1563,7 @@ are documented in the [workspace README](../../DEVELOPMENT.md).
 ## Query progress
 
 - [x] Standalone VALUES queries, with one or more nonempty rows.
+- [x] VALUES and WITH queries as statements.
 - [x] Reuse expression codecs for each cell, including bind parameters.
 - [x] SELECT cores, DISTINCT/ALL, wildcards and explicit/implicit aliases.
 - [x] FROM tables and table functions, with schema qualifiers and comma-separated sources.

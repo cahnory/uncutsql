@@ -1,4 +1,12 @@
-import { optional, prefixed, repeat, struct, taggedUnion, transform } from "@uncutsql/codec";
+import {
+  commit,
+  optional,
+  prefixed,
+  repeat,
+  struct,
+  taggedUnion,
+  transform,
+} from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
 import { keywordChoice } from "../../operators/keyword-choice.ts";
@@ -6,6 +14,8 @@ import { keywordSequence } from "../../operators/keyword-sequence.ts";
 import { keyword } from "../../operators/keyword.ts";
 import { parenthesized } from "../../operators/parenthesized.ts";
 import { punctuation } from "../../operators/punctuation.ts";
+import { insertVerb, upsertClauses } from "../data-statements.ts";
+import type { Upsert } from "../data-statements.ts";
 import type { Expression, ExpressionNode } from "../expression/types.ts";
 import type { SqliteLexical } from "../lexical.ts";
 import type { Query } from "../query/types.ts";
@@ -28,14 +38,17 @@ interface TriggerSelect<Self extends ExpressionNode = Expression> {
   readonly value: Query<Self>;
 }
 
-/** An INSERT statement of a trigger body. */
+/** An INSERT or REPLACE statement of a trigger body. */
 interface TriggerInsert<Self extends ExpressionNode = Expression> {
   readonly _tag: "TriggerInsert";
   readonly value: {
     readonly columns: readonly string[] | undefined;
     readonly conflict: TriggerConflict | undefined;
+    /** Written `REPLACE INTO`. */
+    readonly replace?: true;
     readonly source: Query<Self>;
     readonly table: string;
+    readonly upsert?: readonly Upsert<Self>[];
   };
 }
 
@@ -79,20 +92,52 @@ const action = <const Tag extends string, A>(tag: Tag, syntax: Codec<A>) =>
 /** Builds a statement of a trigger body. */
 export const triggerActionRule = <Self extends ExpressionNode>({
   expression,
-  lexical: {
-    names: { nameIdentifier },
-  },
+  lexical,
   select,
 }: TriggerRules<Self>): Codec<TriggerAction<Self>> => {
+  const { nameIdentifier } = lexical.names;
   const where = optional(prefixed(keyword("WHERE"), expression, " "));
-  const insert = struct(
+  // SQLite's grammar gives a trigger no WITH before the verb, DEFAULT VALUES, RETURNING or schema.
+  const insert = transform(
+    struct(
+      {
+        verb: insertVerb,
+        rest: commit(
+          struct(
+            {
+              table: prefixed(keyword("INTO"), nameIdentifier, " "),
+              columns: optional(parenthesized(list(nameIdentifier))),
+              source: select,
+              upsert: upsertClauses(expression, lexical),
+            },
+            " ",
+          ),
+        ),
+      },
+      " ",
+    ),
     {
-      conflict: onConflict,
-      table: prefixed(keyword("INTO"), nameIdentifier, " "),
-      columns: optional(parenthesized(list(nameIdentifier))),
-      source: select,
+      decode: ({ rest, verb }): TriggerInsert<Self>["value"] => ({
+        columns: rest.columns,
+        conflict: verb.or,
+        source: rest.source,
+        table: rest.table,
+        ...(verb.replace ? { replace: verb.replace } : {}),
+        ...(rest.upsert.length === 0 ? {} : { upsert: rest.upsert }),
+      }),
+      encode: (value: TriggerInsert<Self>["value"]) => ({
+        rest: {
+          columns: value.columns,
+          source: value.source,
+          table: value.table,
+          upsert: value.upsert ?? [],
+        },
+        verb: {
+          ...(value.conflict === undefined ? {} : { or: value.conflict }),
+          ...(value.replace ? { replace: value.replace } : {}),
+        },
+      }),
     },
-    " ",
   );
   const update = struct(
     {
@@ -115,7 +160,7 @@ export const triggerActionRule = <Self extends ExpressionNode>({
   const remove = struct({ table: nameIdentifier, where }, " ");
   return taggedUnion({
     TriggerSelect: action("TriggerSelect", select),
-    TriggerInsert: action("TriggerInsert", prefixed(keyword("INSERT"), insert, " ")),
+    TriggerInsert: action("TriggerInsert", insert),
     TriggerUpdate: action("TriggerUpdate", prefixed(keyword("UPDATE"), update, " ")),
     TriggerDelete: action(
       "TriggerDelete",

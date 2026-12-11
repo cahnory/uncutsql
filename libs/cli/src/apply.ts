@@ -32,8 +32,8 @@ import { replayOptions } from "./replay.ts";
 
 /**
  * Static replay of ADR 0036 Decision 7: each file is one document, parsed and converted by the
- * dialect alone. Returns the warning when a file does not parse; nothing from that file on is
- * checked then.
+ * dialect alone. Returns the warning when a file does not parse or a statement is not modelled
+ * yet; nothing from that file or statement on is checked then.
  */
 const verifyChain = <Ast, Plan, E extends Error, R>(
   directory: string,
@@ -53,12 +53,21 @@ const verifyChain = <Ast, Plan, E extends Error, R>(
               ),
             )).externals
         : undefined;
-    const { parts, replayed, unparsed } = yield* replayChain(directory, files, dialect, externals);
-    if (unparsed) {
-      const checked = parts.length
-        ? `The structure is checked up to ${files[parts.length - 1]!.path} only`
-        : "No migration structure is checked";
-      return `${unparsed}\n${checked}; the later migrations and the lock's schema are not compared.`;
+    const { parts, replayed, unmodelled, unparsed } = yield* replayChain(
+      directory,
+      files,
+      dialect,
+      externals,
+    );
+    const stopped = unmodelled ?? unparsed;
+    if (stopped !== undefined) {
+      const checked =
+        unmodelled !== undefined
+          ? "The structure is checked up to that statement only"
+          : parts.length
+            ? `The structure is checked up to ${files[parts.length - 1]!.path} only`
+            : "No migration structure is checked";
+      return `${stopped}\n${checked}; the later migrations and the lock's schema are not compared.`;
     }
     const diff = yield* diffStructures(dialect, lock.database, replayed!).pipe(
       Effect.mapError((error) => new ApplicationError({ message: error.message })),

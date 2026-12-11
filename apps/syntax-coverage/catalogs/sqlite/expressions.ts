@@ -478,6 +478,10 @@ export const windowDefinitions: Section = {
       form: "Frame start only: expr PRECEDING",
       probes: ["CREATE VIEW v AS SELECT sum(a) OVER (ORDER BY a ROWS 2 PRECEDING) FROM t;"],
       reference: `${windows}#frameboundary`,
+      rejects: [
+        "CREATE VIEW v AS SELECT sum(a) OVER (ORDER BY a ROWS 1 FOLLOWING) FROM t;",
+        "CREATE VIEW v AS SELECT sum(a) OVER (ORDER BY a ROWS UNBOUNDED FOLLOWING) FROM t;",
+      ],
       setup: tables,
     },
     {
@@ -511,6 +515,10 @@ export const windowDefinitions: Section = {
         "CREATE VIEW v AS SELECT sum(a) OVER (ORDER BY a ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING) FROM t;",
       ],
       reference: `${windows}#frameboundary`,
+      rejects: [
+        "CREATE VIEW v AS SELECT sum(a) OVER (ORDER BY a ROWS BETWEEN CURRENT ROW AND 1 PRECEDING) FROM t;",
+        "CREATE VIEW v AS SELECT sum(a) OVER (ORDER BY a ROWS BETWEEN CURRENT ROW AND UNBOUNDED PRECEDING) FROM t;",
+      ],
       setup: tables,
     },
     {
@@ -520,6 +528,10 @@ export const windowDefinitions: Section = {
         "CREATE VIEW v AS SELECT sum(a) OVER (ORDER BY a ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING) FROM t;",
       ],
       reference: `${windows}#frameboundary`,
+      rejects: [
+        "CREATE VIEW v AS SELECT sum(a) OVER (ORDER BY a RANGE BETWEEN 1 FOLLOWING AND CURRENT ROW) FROM t;",
+        "CREATE VIEW v AS SELECT sum(a) OVER (ORDER BY a GROUPS BETWEEN 1 FOLLOWING AND 1 PRECEDING) FROM t;",
+      ],
       setup: tables,
     },
     {

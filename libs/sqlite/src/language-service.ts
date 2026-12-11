@@ -23,9 +23,10 @@ import { uppercaseAscii } from "@uncutsql/core/utils";
 import type { AlterTableStatement } from "./codecs/alter-table.ts";
 import type { ColumnDefinition } from "./codecs/column-definition/column-definition-rule.ts";
 import type { DataStatement } from "./codecs/data-statements.ts";
+import type { Analyze, DatabaseStatement, Explain, Reindex } from "./codecs/database-statements.ts";
 import type { DropStatement } from "./codecs/drop-statement.ts";
 import type { SessionStatement } from "./codecs/session-statements.ts";
-import { toDatabaseSchema } from "./database.ts";
+import { reindexNames, schemaNames, toDatabaseSchema } from "./database.ts";
 import { combineDocuments } from "./documents.ts";
 import { grammar } from "./grammar.ts";
 import { identifierPart } from "./lexer/characters.ts";
@@ -41,7 +42,12 @@ type MutableSymbol = Omit<SchemaSymbol, "children"> & { children: SchemaSymbol[]
 const kinds: Record<
   Exclude<
     Statement,
-    AlterTableStatement | DataStatement | DropStatement | SessionStatement
+    | AlterTableStatement
+    | DatabaseStatement
+    | DataStatement
+    | DropStatement
+    | Explain<Statement>
+    | SessionStatement
   >["_tag"],
   SchemaSymbolKind
 > = {
@@ -50,7 +56,11 @@ const kinds: Record<
   CreateTableAs: "table",
   CreateTrigger: "trigger",
   CreateView: "view",
+  CreateVirtualTable: "table",
 };
+
+/** What ANALYZE and REINDEX read as other than a table or index. */
+const nonTables = { Analyze: schemaNames, Reindex: reindexNames } as const;
 
 function* descendants(node: SourceNode, kind: string): Generator<SourceNode> {
   for (const child of node.children) {
@@ -339,7 +349,8 @@ const walk = (source: string, parsed = parse(source), probe?: number) => {
       (statement) =>
         ((statement._tag === "CreateTable" ||
           statement._tag === "CreateTableAs" ||
-          statement._tag === "CreateView") &&
+          statement._tag === "CreateView" ||
+          statement._tag === "CreateVirtualTable") &&
           uppercaseAscii(statement.name) === uppercaseAscii(name)) ||
         (statement._tag === "AlterTableRename" &&
           uppercaseAscii(statement.newName) === uppercaseAscii(name)),
@@ -376,6 +387,26 @@ const walk = (source: string, parsed = parse(source), probe?: number) => {
     if (found && unconvertedTables.has(found)) {
       unconverted.add(index);
     }
+    if (statement._tag === "AlterTableDropConstraint") {
+      occurrence(token, key);
+      return;
+    }
+    if (statement._tag === "AlterTableAddCheck") {
+      occurrence(token, key);
+      const check = node.children.find((child) => child.kind === "TableConstraint")!;
+      reportConstraints([{ node: check, tag: statement.constraint._tag }]);
+      return;
+    }
+    if (statement._tag === "AlterTableSetNotNull" || statement._tag === "AlterTableDropNotNull") {
+      occurrence(token, key);
+      const table = found ?? tables.external(namespace, statement.name, renamable);
+      columnUse(
+        node.children.find((child) => child.kind === "Identifier")!,
+        index,
+        table,
+      );
+      return;
+    }
     if (statement._tag === "AlterTableRename") {
       const taken = tables.at(namespace, statement.newName);
       if (taken !== undefined) {
@@ -393,16 +424,21 @@ const walk = (source: string, parsed = parse(source), probe?: number) => {
       declareTable(renamed, index, span(node.children.at(-1)!));
       return;
     }
-    if (statement._tag === "AlterTableRenameColumn") {
-      const [from, to] = [statement.column, statement.newColumn].map(uppercaseAscii);
-      if (from !== to && found?.columns.has(to!)) {
-        return;
+    if (statement._tag === "AlterTableDropColumn" || statement._tag === "AlterTableRenameColumn") {
+      if (statement._tag === "AlterTableRenameColumn") {
+        const [from, to] = [statement.column, statement.newColumn].map(uppercaseAscii);
+        if (from !== to && found?.columns.has(to!)) {
+          return;
+        }
       }
       occurrence(token, key);
       const table = found ?? tables.external(namespace, statement.name, renamable);
       const [source, target] = node.children.filter((child) => child.kind === "Identifier");
-      occurrence(source!, tables.renameColumn(table, statement.column, index));
-      declareColumn(table, index, target!);
+      occurrence(source!, tables.endColumn(table, statement.column, index));
+      // DROP COLUMN writes no new name.
+      if (target !== undefined) {
+        declareColumn(table, index, target);
+      }
       return;
     }
     const column = uppercaseAscii(statement.column.name);
@@ -417,10 +453,47 @@ const walk = (source: string, parsed = parse(source), probe?: number) => {
     foreignKeys(definition, index, table);
   };
 
+  /**
+   * The name of ANALYZE or REINDEX, which may be that of a table. As for DROP INDEX, an index name
+   * is not a reference.
+   */
+  const maintained = (statement: Analyze | Reindex, index: number, node: SourceNode) => {
+    const { target } = statement;
+    if (target === undefined || failed.has(index)) {
+      return;
+    }
+    const found = tables.find(target.name, target.schema);
+    const namespace = found?.namespace ?? target.schema ?? "main";
+    const name = uppercaseAscii(target.name);
+    // Without a declaration here, a schema, a collation, an index or a view is no table.
+    if (
+      found === undefined &&
+      (creates(target.name) ||
+        relations.some((item) => uppercaseAscii(item.name) === name) ||
+        (target.schema === undefined && nonTables[statement._tag].has(foldIdentifier(target.name))))
+    ) {
+      return;
+    }
+    const header = node.children.find((child) => child.kind === "TableReference")!;
+    occurrence(
+      header.children.at(-1)!,
+      found ? tables.tableKey(found, target.name) : () => keyOf(namespace, target.name),
+    );
+  };
+
   for (const [index, statement] of statements.entries()) {
     const node = parsed.success.sourceMap[index]!;
+    if (statement._tag === "Analyze" || statement._tag === "Reindex") {
+      maintained(statement, index, node);
+      continue;
+    }
     if (
+      statement._tag === "AlterTableAddCheck" ||
       statement._tag === "AlterTableAddColumn" ||
+      statement._tag === "AlterTableDropConstraint" ||
+      statement._tag === "AlterTableDropNotNull" ||
+      statement._tag === "AlterTableSetNotNull" ||
+      statement._tag === "AlterTableDropColumn" ||
       statement._tag === "AlterTableRename" ||
       statement._tag === "AlterTableRenameColumn" ||
       statement._tag === "DropTable"
@@ -437,13 +510,20 @@ const walk = (source: string, parsed = parse(source), probe?: number) => {
       changes = true;
       continue;
     }
-    // Data, session and transaction statements declare no symbol.
+    // Data, session, transaction, environment and EXPLAIN statements declare no symbol.
     if (
+      statement._tag === "Attach" ||
       statement._tag === "Begin" ||
       statement._tag === "Commit" ||
       statement._tag === "Delete" ||
+      statement._tag === "Detach" ||
+      statement._tag === "Explain" ||
+      statement._tag === "Vacuum" ||
       statement._tag === "Insert" ||
-      statement._tag === "PragmaForeignKeys" ||
+      statement._tag === "Pragma" ||
+      statement._tag === "Release" ||
+      statement._tag === "Rollback" ||
+      statement._tag === "Savepoint" ||
       statement._tag === "Select" ||
       statement._tag === "Update"
     ) {
@@ -524,17 +604,18 @@ const walk = (source: string, parsed = parse(source), probe?: number) => {
         }
       }
     }
-    if (statement._tag !== "CreateTable" && statement._tag !== "CreateTableAs") {
+    if (
+      statement._tag !== "CreateTable" &&
+      statement._tag !== "CreateTableAs" &&
+      statement._tag !== "CreateVirtualTable"
+    ) {
       continue;
     }
-    const namespace = statement.schema ?? (statement.temporary ? "temp" : "main");
+    const temporary = statement._tag !== "CreateVirtualTable" && statement.temporary;
+    const namespace = statement.schema ?? (temporary ? "temp" : "main");
     const existing = tables.at(namespace, symbol.name);
-    const table = tables.create(
-      namespace,
-      symbol.name,
-      !statement.temporary && isRenamable(namespace),
-    );
-    if (statement._tag === "CreateTableAs" || failed.has(index)) {
+    const table = tables.create(namespace, symbol.name, !temporary && isRenamable(namespace));
+    if (statement._tag !== "CreateTable" || failed.has(index)) {
       unconverted.add(index);
       if (existing === undefined) {
         unconvertedTables.add(table);
@@ -543,6 +624,10 @@ const walk = (source: string, parsed = parse(source), probe?: number) => {
       unconvertedTables.delete(table);
     }
     declareTable(table, index, symbol.selection);
+    // The module arguments are unread: a virtual table declares its name only.
+    if (statement._tag === "CreateVirtualTable") {
+      continue;
+    }
     if (statement._tag === "CreateTableAs") {
       report("query", afterHeader(node, header));
     } else {

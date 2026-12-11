@@ -42,7 +42,8 @@ const declaredNames = (statements: readonly Statement[]) => {
       case "CreateTable":
       case "CreateTableAs":
       case "CreateTrigger":
-      case "CreateView": {
+      case "CreateView":
+      case "CreateVirtualTable": {
         const temporary = "temporary" in statement && statement.temporary;
         (statement._tag === "CreateTrigger" ? triggers : relations).push({
           name: foldIdentifier(statement.name),
@@ -89,7 +90,10 @@ const external = (statements: readonly Statement[]) => {
     if (diagnostic.code === "DependentObject" && statement._tag === "AlterTableRename") {
       return missingReads().some((name) => diagnostic.message.includes(` reads ${name}, `));
     }
-    if (diagnostic.code === "DependentObject" && statement._tag === "AlterTableRenameColumn") {
+    if (
+      diagnostic.code === "DependentObject" &&
+      (statement._tag === "AlterTableDropColumn" || statement._tag === "AlterTableRenameColumn")
+    ) {
       const message = foldIdentifier(diagnostic.message);
       return missingReads().some((name) => message.includes(`: table ${name} is not declared`));
     }
@@ -121,11 +125,7 @@ export const scriptDiagnostics = (statements: readonly Statement[]): ScriptDiagn
   const isExternal = external(statements);
   for (const diagnostic of result.failure.diagnostics) {
     const index = diagnostic.statement!;
-    // CREATE TABLE AS is a limit of the model, not a failed precondition of the script.
-    if (
-      diagnostic.code === "UnsupportedSchemaStatement" ||
-      isExternal(statements[index]!, diagnostic)
-    ) {
+    if (isExternal(statements[index]!, diagnostic)) {
       continue;
     }
     if (!atEnd(diagnostic)) {

@@ -6,6 +6,7 @@ import { test } from "node:test";
 
 import { Effect } from "effect";
 
+import type { SchemaDiffError } from "@uncutsql/core";
 import { dialect } from "@uncutsql/sqlite";
 
 const open = (sql: string, foreignKeys = "ON") => {
@@ -254,5 +255,177 @@ test("static replay refuses the column renames it cannot mirror, naming the depe
     const result = replay(`${declarations}; ALTER TABLE t RENAME ${rename};`);
     assert.equal(result._tag, "Failure", holder);
     assert.match(JSON.stringify(result), /DependentObject.*view v /, holder);
+  }
+});
+
+const engine = String(
+  new DatabaseSync(":memory:").prepare("SELECT sqlite_version() v").get()!["v"],
+);
+
+test("static replay refuses each DROP COLUMN that SQLite refuses", () => {
+  const base = "CREATE TABLE t (a, b, c); CREATE TABLE u (x, b)";
+  const table = (body: string) => `CREATE TABLE t (${body}); CREATE TABLE u (x, b)`;
+  for (const [declarations, code, column = "b"] of [
+    [base, "UndeclaredColumn", "z"],
+    [table("a, b PRIMARY KEY"), "IncompatibleChange"],
+    [table("a, b, PRIMARY KEY (a, b)"), "IncompatibleChange"],
+    [table("a, b UNIQUE"), "IncompatibleChange"],
+    [table("a, b, UNIQUE (a, b)"), "IncompatibleChange"],
+    [table("b"), "IncompatibleChange"],
+    [table("b, g AS (1)"), "IncompatibleChange"],
+    [`${base}; CREATE INDEX i ON t (b)`, "DependentObject"],
+    [`${base}; CREATE INDEX i ON t (lower(b))`, "DependentObject"],
+    [`${base}; CREATE INDEX i ON t ('b' COLLATE NOCASE)`, "DependentObject"],
+    [`${base}; CREATE INDEX i ON t (a) WHERE b > 0`, "DependentObject"],
+    [table("a CHECK (b > 0), b"), "DependentObject"],
+    [table("a, b, CHECK (t.b > 0)"), "DependentObject"],
+    [
+      `CREATE TABLE p (id PRIMARY KEY); ${table("a, b, FOREIGN KEY (b) REFERENCES p")}`,
+      "DependentObject",
+    ],
+    [table("a, b, c AS (b)"), "DependentObject"],
+    [`${base}; CREATE VIEW v AS SELECT b FROM t`, "DependentObject"],
+    [`${base}; CREATE TEMP VIEW v AS SELECT b FROM t`, "DependentObject"],
+    [
+      `${base}; CREATE VIEW v AS SELECT * FROM t; CREATE VIEW w AS SELECT b FROM v`,
+      "DependentObject",
+    ],
+    [`${base}; CREATE VIEW v AS SELECT * FROM t UNION SELECT 1, 2, 3`, "DependentObject"],
+    [`${base}; CREATE VIEW v AS SELECT a FROM t JOIN u USING (b)`, "DependentObject"],
+    [`${base}; CREATE VIEW v AS SELECT missing FROM u`, "DependentObject"],
+    [`${base}; CREATE TRIGGER g AFTER INSERT ON t BEGIN SELECT new.b; END`, "DependentObject"],
+    [
+      `${base}; CREATE TRIGGER g AFTER INSERT ON u BEGIN DELETE FROM t WHERE b; END`,
+      "DependentObject",
+    ],
+    [
+      `${base}; CREATE TRIGGER g AFTER INSERT ON u BEGIN INSERT INTO t (a) VALUES (1) ON CONFLICT (b) DO NOTHING; END`,
+      "DependentObject",
+    ],
+  ] as const) {
+    const statement = `ALTER TABLE t DROP COLUMN ${column}`;
+    assert.equal(accepts(declarations, statement), false, declarations);
+    const result = replay(`${declarations}; ${statement};`);
+    assert.match(JSON.stringify(result), new RegExp(`"code":"${code}"`), declarations);
+  }
+});
+
+test("static replay accepts the DROP COLUMN that SQLite accepts", () => {
+  const base = "CREATE TABLE t (a, b, c); CREATE TABLE u (x, b)";
+  const table = (body: string) => `CREATE TABLE t (${body}); CREATE TABLE u (x, b)`;
+  for (const declarations of [
+    base,
+    `CREATE TABLE p (id PRIMARY KEY); ${table("a, b REFERENCES p")}`,
+    // A foreign key that names the column as its parent.
+    `${base}; CREATE TABLE child (p REFERENCES t (b))`,
+    table("a, b, c, FOREIGN KEY (c) REFERENCES t (b)"),
+    table("a, b CHECK (a > 0) DEFAULT 1 NOT NULL"),
+    table("a, b AS (a)"),
+    `${base}; CREATE INDEX i ON t (a) WHERE a <> 'b'; CREATE INDEX j ON u (b)`,
+    `${base}; CREATE VIEW v AS SELECT * FROM t; CREATE VIEW w (p, q, r) AS SELECT * FROM t`,
+    `${base}; CREATE VIEW v AS SELECT * FROM t NATURAL JOIN u UNION SELECT 1, 2, 3, 4`,
+    `${base}; CREATE VIEW v AS SELECT (SELECT b FROM t) FROM u`,
+    `${base}; CREATE TRIGGER g AFTER UPDATE OF b ON t BEGIN SELECT 1; END`,
+    `${base}; CREATE TRIGGER g AFTER INSERT ON u BEGIN UPDATE t SET b = 1; INSERT INTO t (b) VALUES (1); END`,
+  ]) {
+    const statement = "ALTER TABLE t DROP b";
+    assert.ok(accepts(declarations, statement), declarations);
+    const result = replay(`${declarations}; ${statement};`);
+    assert.equal(result._tag, "Success", `${declarations}: ${JSON.stringify(result)}`);
+  }
+});
+
+test("static replay refuses to drop a rowid alias, on which SQLite versions disagree", () => {
+  const declarations = "CREATE TABLE t (rowid, a)";
+  // SQLite 3.50 accepts it; 3.54 refuses it.
+  if (engine.startsWith("3.54")) {
+    assert.equal(accepts(declarations, "ALTER TABLE t DROP rowid"), false);
+  }
+  const result = replay(`${declarations}; ALTER TABLE t DROP rowid;`);
+  assert.match(JSON.stringify(result), /"code":"IncompatibleChange"/);
+});
+
+test("static replay refuses each constraint action that SQLite refuses", () => {
+  const setup = `CREATE TABLE t (a CONSTRAINT u UNIQUE, b, CONSTRAINT k PRIMARY KEY (b));
+    CREATE VIEW v AS SELECT a FROM t;`;
+  for (const [statement, code, native] of [
+    ["x ADD CHECK (1)", "UndeclaredTable", /no such table/],
+    ["x DROP CONSTRAINT u", "UndeclaredTable", /no such table/],
+    ["x ALTER a SET NOT NULL", "UndeclaredTable", /no such table/],
+    ["x ALTER a DROP NOT NULL", "UndeclaredTable", /no such table/],
+    ["v ADD CHECK (a)", "WrongObjectKind", /cannot edit constraints of view/],
+    ["v DROP CONSTRAINT u", "WrongObjectKind", /cannot edit constraints of view/],
+    ["v ALTER a SET NOT NULL", "WrongObjectKind", /cannot edit constraints of view/],
+    ["v ALTER a DROP NOT NULL", "WrongObjectKind", /cannot edit constraints of view/],
+    ["t ADD CONSTRAINT U CHECK (a)", "IncompatibleChange", /constraint U already exists/],
+    ["t ADD CONSTRAINT k CHECK (a)", "IncompatibleChange", /constraint k already exists/],
+    ["t ADD CHECK (z > 0)", "UndeclaredColumn", /no such column: z/],
+    ["t ADD CHECK (x.a)", "UndeclaredColumn", /no such column: x\.a/],
+    ["t ADD CHECK (temp.t.a)", "UndeclaredColumn", /no such column: temp\.t\.a/],
+    ['t ADD CHECK (a <> "z")', "UndeclaredColumn", /no such column: "z"/],
+    ["t ADD CHECK (a IN (SELECT 1))", "IncompatibleChange", /subqueries prohibited/],
+    ["t ADD CHECK (EXISTS (SELECT 1))", "IncompatibleChange", /subqueries prohibited/],
+    ["t ADD CHECK (a IN t)", "IncompatibleChange", /subqueries prohibited/],
+    ["t ADD CHECK (a > ?)", "IncompatibleChange", /parameters prohibited/],
+    ["t ADD CHECK (RAISE(ABORT, 'trigger only'))", "IncompatibleChange", /trigger/],
+    ["t ADD CHECK (count(a))", "IncompatibleChange", /aggregate function/],
+    ["t ADD CHECK (max(a))", "IncompatibleChange", /aggregate function/],
+    ["t ADD CHECK (sum(a) OVER ())", "IncompatibleChange", /window function/],
+    ["t DROP CONSTRAINT z", "IncompatibleChange", /no such constraint/],
+    ["t DROP CONSTRAINT u", "IncompatibleChange", /may not be dropped/],
+    ["t DROP CONSTRAINT k", "IncompatibleChange", /may not be dropped/],
+    ["t ALTER z SET NOT NULL", "UndeclaredColumn", /no such column/],
+    ["t ALTER z DROP NOT NULL", "UndeclaredColumn", /no such column/],
+    ["t ALTER rowid SET NOT NULL", "UndeclaredColumn", /no such column/],
+  ] as const) {
+    const database = open(setup);
+    assert.throws(() => database.exec(`ALTER TABLE ${statement}`), native, statement);
+    const result = replay(`${setup} ALTER TABLE ${statement};`);
+    assert.equal(result._tag, "Failure", statement);
+    if (result._tag === "Failure") {
+      assert.deepEqual(
+        (result.failure as SchemaDiffError).diagnostics.map((item) => item.code),
+        [code],
+        statement,
+      );
+    }
+  }
+});
+
+test("the constraint actions leave the structure that SQLite stores", () => {
+  const broken = "CREATE VIEW broken AS SELECT * FROM gone;";
+  for (const [declaration, actions] of [
+    ["a, b", ["ADD CHECK (t.a > rowid)", "ADD CONSTRAINT x CHECK (main.t.b) ON CONFLICT IGNORE"]],
+    ["a, b CONSTRAINT x NOT NULL", ["ADD CHECK (a)"]],
+    ["a CONSTRAINT x CHECK (a), b CONSTRAINT x CHECK (b)", ["DROP CONSTRAINT X"]],
+    ["a, CONSTRAINT x CHECK (a), CONSTRAINT x UNIQUE (a)", ["DROP CONSTRAINT x"]],
+    ["a CONSTRAINT x REFERENCES p, b", ["DROP CONSTRAINT x"]],
+    ["a, CONSTRAINT x FOREIGN KEY (a) REFERENCES p", ["DROP CONSTRAINT x"]],
+    ["a CONSTRAINT x DEFAULT 1", ["DROP CONSTRAINT x"]],
+    ["a CONSTRAINT x COLLATE nocase", ["DROP CONSTRAINT x"]],
+    ["a, b CONSTRAINT x AS (a)", ["DROP CONSTRAINT x"]],
+    ["a CONSTRAINT x DEFAULT 1 NOT NULL, CHECK (a)", ["DROP CONSTRAINT x"]],
+    ["a CONSTRAINT x NOT NULL DEFAULT 1", ["ALTER a DROP NOT NULL"]],
+    ["a CONSTRAINT x NOT NULL ON CONFLICT IGNORE DEFAULT 1", ["ALTER a SET NOT NULL"]],
+    ["a NOT NULL ON CONFLICT IGNORE UNIQUE NOT NULL", ["ALTER a SET NOT NULL ON CONFLICT FAIL"]],
+    ["a CONSTRAINT x CHECK (a), b", ["ALTER COLUMN a SET NOT NULL"]],
+    ["a, b AS (a)", ["ALTER b SET NOT NULL", "ALTER b DROP NOT NULL", "ALTER a DROP NOT NULL"]],
+    ["a, b CONSTRAINT x NOT NULL, CHECK (a)", ["DROP b"]],
+    ["a CONSTRAINT y NOT NULL, b, CHECK (a)", ["DROP b"]],
+    ["a, b CONSTRAINT x NOT NULL, CHECK (a)", ["DROP b", "ADD CONSTRAINT x CHECK (a)"]],
+  ] as const) {
+    // Unlike the constraint actions, DROP COLUMN is refused while a view does not resolve.
+    const view = (actions as readonly string[]).includes("DROP b") ? "" : broken;
+    const script = `CREATE TABLE t (${declaration}); ${view}
+      ${actions.map((action) => `ALTER TABLE t ${action};`).join(" ")}`;
+    assert.deepEqual(
+      structure(script),
+      structure(
+        stored(open(script))
+          .map((sql) => `${sql};`)
+          .join("\n"),
+      ),
+      script,
+    );
   }
 });

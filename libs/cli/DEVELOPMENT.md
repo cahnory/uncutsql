@@ -115,6 +115,15 @@ the other kind refused, a `git merge-file` of two answered copies, recorded line
 - A parse failure becomes `warning` in the result, after the files before it have been
   replayed. A precondition failure fails with `ApplicationError`, located by the diagnostics'
   `document` and `statement`.
+- [ADR 0053](../../docs/adr/0053-full-grammar-and-statement-outcomes.md) Decision 3.4: a failed
+  replay is a `warning` instead when a `NotModelledYet` diagnostic has no diagnostic of another
+  code before it, in `(document, statement)` order; one without `statement` counts as before. It
+  names the first such statement and takes precedence over the warning of a later unparsed file.
+  `OpaqueStatement` and `UnmatchedTransaction` are precondition failures. Strict replay and the
+  externals derivation of `apply` do not make this exception.
+- `uncutsql check` replays the schema files (`toDatabaseSchema`, no extra externals) and fails on
+  the three statement outcome codes only: other precondition failures are left out, since one
+  file of a multi-file schema may refer to its siblings. A standalone down is checked in full.
 - At the tip the replayed model is compared with the lock's `database` with `diffStructures`.
 - A compacted chain is replayed from the baseline file, as its first document. SQLite and
   PostgreSQL baselines, rows included, replay like any other migration.

@@ -123,7 +123,7 @@ test("a failed statement applies nothing and silences later errors on what it na
         CREATE INDEX k ON missing (a);`),
     ),
     [
-      { code: "UnsupportedSchemaStatement", document: undefined, statement: 0 },
+      { code: "NotModelledYet", document: undefined, statement: 0 },
       { code: "UndeclaredTable", document: undefined, statement: 3 },
     ],
   );
@@ -227,6 +227,7 @@ test("IF NOT EXISTS over another kind of object or another target is refused", (
 
 const session = [
   "BEGIN",
+  "COMMIT",
   "BEGIN IMMEDIATE",
   "COMMIT",
   "PRAGMA foreign_keys=ON",
@@ -241,7 +242,11 @@ test("session statements round-trip and have no structural effect", () => {
   assert.deepEqual(parse(formatted), ast);
   assert.deepEqual(parse("begin immediate; pragma Foreign_Keys = off"), [
     { _tag: "Begin", mode: "IMMEDIATE" },
-    { _tag: "PragmaForeignKeys", value: "OFF" },
+    {
+      _tag: "Pragma",
+      name: "Foreign_Keys",
+      value: { form: "=", value: { _tag: "PragmaName", value: "off" } },
+    },
   ]);
   assert.deepEqual(model(source), { tables: [] });
   const table = "CREATE TABLE t (a);";
@@ -257,17 +262,14 @@ test("session statements round-trip and have no structural effect", () => {
 test("a statement that is not read is a parse error at that statement", () => {
   const prefix = "CREATE TABLE t (a);\n  ";
   for (const [statement, word] of [
-    ["SAVEPOINT s", "SAVEPOINT"],
-    ["ROLLBACK", "ROLLBACK"],
-    ["BEGIN EXCLUSIVE", "BEGIN"],
-    ["BEGIN TRANSACTION", "BEGIN"],
-    ["COMMIT TRANSACTION", "COMMIT"],
-    ["PRAGMA journal_mode=WAL", "PRAGMA"],
-    ["PRAGMA foreign_keys", "PRAGMA"],
+    ["VACUUM main.t", "VACUUM"],
+    ["ROLLBACK TO", "ROLLBACK"],
+    ["RELEASE savepoint", "RELEASE"],
+    ["PRAGMA journal_mode=NULL", "PRAGMA"],
     ["DROP TABLE t, u", "DROP"],
     ["DROP SCHEMA s", "DROP"],
-    ["alter TABLE t DROP COLUMN b", "ALTER"],
-    ["INSERT INTO t VALUES (1) RETURNING a", "INSERT"],
+    ["alter TABLE t ADD UNIQUE (a)", "ALTER"],
+    ["UPDATE t SET a = 1 RETURNING t.*", "UPDATE"],
   ] as const) {
     const error = Effect.runSync(Effect.flip(dialect.parse(`${prefix}${statement};`)));
     assert.ok(error instanceof ParseError, statement);

@@ -216,10 +216,10 @@ export const lifetimes = (source: string) => {
   };
 
   /**
-   * RENAME COLUMN: ends the lifetime of `from` and returns its key. The foreign-key tokens that
-   * named it keep that key, as SQLite rewrites them.
+   * RENAME COLUMN and DROP COLUMN: ends the lifetime of `from` and returns its key. The
+   * foreign-key tokens that named it keep that key.
    */
-  const renameColumn = (renamed: Table, from: string, statement: number): Key => {
+  const endColumn = (renamed: Table, from: string, statement: number): Key => {
     const key = columnKey(renamed, from);
     const folded = uppercaseAscii(from);
     for (const entry of parents) {
@@ -244,11 +244,11 @@ export const lifetimes = (source: string) => {
     columnScope,
     create,
     drop,
+    endColumn,
     external,
     find,
     parent,
     rename,
-    renameColumn,
     suffix,
     tableKey,
   };

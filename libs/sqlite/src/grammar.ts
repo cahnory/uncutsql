@@ -411,6 +411,7 @@ const assemble = <
     columnDefinition,
     expression,
     from,
+    isExpression: expressions.isExpression,
     lexical,
     queries,
   });

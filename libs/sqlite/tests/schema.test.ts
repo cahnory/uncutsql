@@ -51,7 +51,7 @@ test("empty schemas, empty statements and optional final terminators", () => {
 test("schema files require separators and reject unsupported trailing statements", () => {
   for (const source of [
     "CREATE TABLE a (x) CREATE TABLE b (x)",
-    "CREATE TABLE a (x); DELETE FROM a RETURNING x;",
+    "CREATE TABLE a (x); DELETE FROM a LIMIT 1;",
     "CREATE INDEX idx ON a();",
     "CREATE TABLE a (x); garbage",
   ]) {
@@ -84,8 +84,11 @@ test("schema errors and source maps retain original file positions", () => {
 
 test("statement dispatch keeps its error messages and positions", () => {
   for (const [source, message] of [
-    ["CREATE FOO x", 'Expected TABLE or INDEX or VIEW or TRIGGER at 1:8, found "FOO x"'],
-    ["CREATE UNIQUE FOO", 'Expected TABLE or INDEX or VIEW or TRIGGER at 1:15, found "FOO"'],
+    ["CREATE FOO x", 'Expected TABLE or INDEX or VIEW or TRIGGER or VIRTUAL at 1:8, found "FOO x"'],
+    [
+      "CREATE UNIQUE FOO",
+      'Expected TABLE or INDEX or VIEW or TRIGGER or VIRTUAL at 1:15, found "FOO"',
+    ],
     ["CREATE UNIQUE TABLE t (a)", 'Expected TABLE at 1:8, found "UNIQUE TABLE t ("'],
     ["CREATE TEMP INDEX i ON t (a)", 'Expected INDEX at 1:8, found "TEMP INDEX i ON "'],
     ["CREATE VIEW v AS", "Expected SELECT or VALUES at 1:17, found end of input"],
@@ -107,8 +110,13 @@ test("statement kinds dispatch by tag and validate their record at assembly", ()
     "INDEX",
     "VIEW",
     "TRIGGER",
+    "VIRTUAL",
     "BEGIN",
     "COMMIT",
+    "END",
+    "ROLLBACK",
+    "SAVEPOINT",
+    "RELEASE",
     "PRAGMA",
     "DROP",
     "ALTER",
@@ -116,6 +124,15 @@ test("statement kinds dispatch by tag and validate their record at assembly", ()
     "DELETE",
     "UPDATE",
     "SELECT",
+    "REPLACE",
+    "VALUES",
+    "WITH",
+    "ANALYZE",
+    "REINDEX",
+    "VACUUM",
+    "ATTACH",
+    "DETACH",
+    "EXPLAIN",
   ]);
   const { INDEX, TABLE } = grammar.statements;
   // Typed loosely: these calls need not infer member types.

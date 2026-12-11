@@ -44,8 +44,11 @@ import type {
   CreateTableStatement,
   CreateTrigger,
   CreateView,
+  CreateVirtualTable,
+  DatabaseStatement,
   DataStatement,
   DropStatement,
+  Explain,
   IndexTerm,
   SessionStatement,
   SqliteColumnConstraintMembers,
@@ -533,10 +536,13 @@ type _DefaultStatement = Assert<
     | CreateIndex
     | CreateView
     | CreateTrigger
+    | CreateVirtualTable
     | AlterTableStatement
     | DataStatement
     | DropStatement
     | SessionStatement
+    | DatabaseStatement
+    | Explain<Statement>
   >
 >;
 g.createTableStatement.encode({
@@ -667,10 +673,13 @@ type _MiniSchemaStatements = Assert<
     | CreateIndex<MiniExpression>
     | CreateView<MiniExpression>
     | CreateTrigger<MiniExpression>
-    | AlterTableStatement<ColumnDefinition<MiniColumnConstraint>>
+    | CreateVirtualTable
+    | AlterTableStatement<ColumnDefinition<MiniColumnConstraint>, MiniExpression>
     | DataStatement<MiniExpression>
     | DropStatement
     | SessionStatement
+    | DatabaseStatement<MiniExpression>
+    | Explain<MiniStatement>
   >
 >;
 // The default grammar's statements keep the published SQLite types.

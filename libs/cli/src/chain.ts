@@ -3,12 +3,13 @@ import { join } from "node:path";
 import { Data, Effect, Result } from "effect";
 
 import { ParseError } from "@uncutsql/codec";
-import { describeChange, diffDatabases, SchemaDiffError } from "@uncutsql/core";
+import { describeChange, diffDatabases, NotModelledYet, SchemaDiffError } from "@uncutsql/core";
 import type {
   DatabaseDiff,
   DatabaseSchema,
   DataStatementUse,
   Dialect,
+  DiffDiagnostic,
   ExternalUse,
   MigrationCheckpoint,
   MigrationSource,
@@ -127,7 +128,7 @@ export interface ReplayFile {
 }
 
 export const preconditionMessage = (
-  files: readonly ReplayFile[],
+  files: readonly Pick<ReplayFile, "path">[],
   error: Error,
   directory: string,
 ) => {
@@ -200,10 +201,36 @@ export const parseDocuments = <Ast, Plan, E extends Error, R>(
     return { parts, unparsed: undefined };
   });
 
+/** Replay order of two diagnostics; one without a statement comes before every statement. */
+const compareLocations = (a: DiffDiagnostic, b: DiffDiagnostic) =>
+  a.statement === undefined || b.statement === undefined
+    ? Number(b.statement === undefined) - Number(a.statement === undefined)
+    : (a.document ?? 0) - (b.document ?? 0) || a.statement - b.statement;
+
+/**
+ * The first `NotModelledYet` statement of a failed replay, when no failure of another code comes
+ * before it: the replay is then only incomplete from there (ADR 0053 Decision 3.4).
+ */
+const notModelledStop = (error: Error) => {
+  if (!(error instanceof SchemaDiffError)) {
+    return undefined;
+  }
+  const first = error.diagnostics
+    .filter(({ code, statement }) => code === NotModelledYet && statement !== undefined)
+    .sort(compareLocations)[0];
+  return first &&
+    !error.diagnostics.some(
+      (other) => other.code !== NotModelledYet && compareLocations(other, first) < 0,
+    )
+    ? new SchemaDiffError({ diagnostics: [first] })
+    : undefined;
+};
+
 /**
  * Replays the files as documents seeded with `externals`; statement failures are located by file
  * and statement. Not strict, a file that does not parse ends the replay and is returned as
- * `unparsed`; strict, it fails (the mode of finalize and the direct generate path).
+ * `unparsed`, and a statement that is not modelled yet is returned as `unmodelled`, without a
+ * structure; strict, both fail (the mode of finalize and the direct generate path).
  */
 export const replayChain = <Ast, Plan, E extends Error, R>(
   directory: string,
@@ -216,16 +243,28 @@ export const replayChain = <Ast, Plan, E extends Error, R>(
   Effect.gen(function* () {
     const { parts, unparsed } = yield* parseDocuments(dialect, files, strict);
     let replayed: DatabaseSchema | undefined;
+    let unmodelled: string | undefined;
     if (parts.length) {
-      replayed = yield* replayDocuments(dialect, parts, externals, undefined, onDataStatement).pipe(
-        Effect.mapError((error) =>
-          error instanceof ApplicationError
-            ? error
-            : new ApplicationError({ message: preconditionMessage(files, error, directory) }),
-        ),
+      const result = yield* Effect.result(
+        replayDocuments(dialect, parts, externals, undefined, onDataStatement),
       );
+      if (Result.isSuccess(result)) {
+        replayed = result.success;
+      } else {
+        const error = result.failure;
+        if (error instanceof ApplicationError) {
+          return yield* Effect.fail(error);
+        }
+        const stop = strict ? undefined : notModelledStop(error);
+        if (!stop) {
+          return yield* Effect.fail(
+            new ApplicationError({ message: preconditionMessage(files, error, directory) }),
+          );
+        }
+        unmodelled = preconditionMessage(files, stop, directory);
+      }
     }
-    return { parts, replayed, unparsed };
+    return { parts, replayed, unmodelled, unparsed };
   });
 
 export const replayFile = (

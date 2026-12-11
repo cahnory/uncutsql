@@ -26,10 +26,23 @@ import type { CreateTrigger } from "./codecs/create-trigger/create-trigger-rule.
 import { triggerActionRule } from "./codecs/create-trigger/trigger-action-rule.ts";
 import { createViewBodyRule } from "./codecs/create-view/create-view-rule.ts";
 import type { CreateView } from "./codecs/create-view/create-view-rule.ts";
+import { createVirtualTableRule } from "./codecs/create-virtual-table.ts";
+import type { CreateVirtualTable } from "./codecs/create-virtual-table.ts";
 import { dataStatementRules } from "./codecs/data-statements.ts";
 import type { DataStatement, Delete, Insert, Select, Update } from "./codecs/data-statements.ts";
+import { databaseStatementRules, explainStatementRule } from "./codecs/database-statements.ts";
+import type {
+  Analyze,
+  Attach,
+  DatabaseStatement,
+  Detach,
+  Explain,
+  Reindex,
+  Vacuum,
+} from "./codecs/database-statements.ts";
 import { dropStatementRule } from "./codecs/drop-statement.ts";
 import type { DropStatement } from "./codecs/drop-statement.ts";
+import type { ExpressionGrammar } from "./codecs/expression/expression-rule.ts";
 import type { Expression, ExpressionNode } from "./codecs/expression/types.ts";
 import type { SqliteLexical } from "./codecs/lexical.ts";
 import type { ResultColumnContext } from "./codecs/query/result-column.ts";
@@ -37,14 +50,19 @@ import type { FromClause, Query } from "./codecs/query/types.ts";
 import {
   beginStatement,
   commitStatement,
-  pragmaForeignKeysStatement,
+  pragmaStatementRule,
+  savepointStatementRules,
 } from "./codecs/session-statements.ts";
 import type {
   Begin,
   Commit,
-  PragmaForeignKeys,
+  Pragma,
+  Release,
+  Rollback,
+  Savepoint,
   SessionStatement,
 } from "./codecs/session-statements.ts";
+import { checkTableConstraint } from "./codecs/table-constraint/check-table-constraint.ts";
 import type { TableDefinition } from "./codecs/table-definition/table-definition-rule.ts";
 import { identifierPart } from "./lexer/characters.ts";
 import { keywordChoice } from "./operators/keyword-choice.ts";
@@ -64,20 +82,24 @@ export type Statement<
   Self extends ExpressionNode = Expression,
   Column = ColumnDefinition,
 > =
-  | AlterTableStatement<Column>
+  | AlterTableStatement<Column, Self>
   | CreateTableBody
   | CreateIndex<Self>
   | CreateView<Self>
   | CreateTrigger<Self>
+  | CreateVirtualTable
   | DataStatement<Self>
+  | DatabaseStatement<Self>
   | DropStatement
-  | SessionStatement;
+  | SessionStatement
+  | Explain<Statement<CreateTableBody, Self, Column>>;
 
 /**
  * The SQLite statements other than CREATE TABLE with explicit columns: CREATE
- * TABLE AS, INDEX, VIEW and TRIGGER, over the expression type `Self`, ALTER
- * TABLE over the column definition `Column`, the DROP statements and the data
- * statements.
+ * TABLE AS, INDEX, VIEW, TRIGGER and VIRTUAL TABLE, over the expression type `Self`, ALTER
+ * TABLE over the column definition `Column`, the DROP statements, the data
+ * statements, the statements that name a savepoint, maintenance, ATTACH and
+ * DETACH.
  */
 export interface SqliteSchemaStatements<
   Self extends ExpressionNode = Expression,
@@ -85,16 +107,27 @@ export interface SqliteSchemaStatements<
   E = never,
   R = never,
 > {
-  readonly alterTable: Codec<AlterTableStatement<Column>, E, R>;
+  readonly alterTable: Codec<AlterTableStatement<Column, Self>, E, R>;
+  readonly analyze: Codec<Analyze>;
+  readonly attach: Codec<Attach<Self>>;
   readonly createIndexBody: Codec<CreateIndex<Self>>;
   readonly createTableAs: Codec<CreateTableAsDefinition<Self>>;
   readonly createTriggerBody: Codec<CreateTrigger<Self>>;
   readonly createViewBody: Codec<CreateView<Self>>;
+  readonly createVirtualTable: Codec<CreateVirtualTable>;
   readonly delete: Codec<Delete<Self>>;
+  readonly detach: Codec<Detach>;
   readonly dropStatement: Codec<DropStatement>;
   readonly insert: Codec<Insert<Self>>;
+  readonly pragma: Codec<Pragma>;
+  readonly reindex: Codec<Reindex>;
+  readonly release: Codec<Release>;
+  readonly rollback: Codec<Rollback>;
+  readonly savepoint: Codec<Savepoint>;
   readonly select: Codec<Select<Self>>;
   readonly update: Codec<Update<Self>>;
+  readonly vacuum: Codec<Vacuum<Self>>;
+  readonly withStatement: Codec<DataStatement<Self>>;
 }
 
 /**
@@ -111,6 +144,8 @@ export interface SqliteStatementSources<
   readonly expression: Codec<Self>;
   /** The FROM clause of the queries. */
   readonly from: Codec<FromClause<Self>>;
+  /** Which nodes are expressions of `Self`, as CHECK requires. */
+  readonly isExpression: ExpressionGrammar<Self>["isExpression"];
   /** The names, table references and CREATE headers of the statements. */
   readonly lexical: SqliteLexical;
   readonly queries: Readonly<Record<ResultColumnContext, Codec<Query<Self>>>>;
@@ -126,10 +161,15 @@ export const sqliteSchemaStatements = <
   columnDefinition,
   expression,
   from,
+  isExpression,
   lexical,
   queries,
 }: SqliteStatementSources<Self, Column, E, R>): SqliteSchemaStatements<Self, Column, E, R> => ({
-  alterTable: alterTableRule({ columnDefinition, lexical }),
+  alterTable: alterTableRule({
+    check: checkTableConstraint({ expression, isExpression, query: queries.result }),
+    columnDefinition,
+    lexical,
+  }),
   createIndexBody: createIndexBodyRule(expression, lexical),
   createTableAs: createTableAsRule(queries.schema),
   createTriggerBody: createTriggerBodyRule(
@@ -138,8 +178,12 @@ export const sqliteSchemaStatements = <
     lexical,
   ),
   createViewBody: createViewBodyRule(queries.schema, lexical),
+  createVirtualTable: createVirtualTableRule(lexical),
   dropStatement: dropStatementRule(lexical),
-  ...dataStatementRules({ expression, from, lexical, query: queries.result }),
+  ...dataStatementRules({ cte: queries.cte, expression, from, lexical, query: queries.result }),
+  pragma: pragmaStatementRule(lexical),
+  ...savepointStatementRules(lexical),
+  ...databaseStatementRules(expression, lexical),
 });
 
 /** A schema statement: tagged. */
@@ -150,6 +194,11 @@ type AnyStatement = { readonly _tag: string };
  * `withoutCreate`, the statements whose first word is the key.
  */
 export interface StatementMember<A extends AnyStatement, E = never, R = never> {
+  /**
+   * Another member writes these tags: this one reads the same statements under a second key, as
+   * END does for COMMIT.
+   */
+  readonly alias?: true;
   /** Reads from the first word and writes the whole statement. */
   readonly codec: Codec<A, E, R>;
   /** Words accepted between CREATE and the key. Used for dispatch only. */
@@ -169,6 +218,7 @@ export interface StatementMember<A extends AnyStatement, E = never, R = never> {
  * member of any tagged statement type is one.
  */
 interface AnyStatementMember {
+  readonly alias?: true;
   readonly codec: {
     decode(cursor: Cursor): Effect.Effect<Read<AnyStatement>, unknown, unknown>;
     encode(value: AnyStatement): Effect.Effect<string, unknown, unknown>;
@@ -195,19 +245,33 @@ export type SqliteStatementMembers<
   Self extends ExpressionNode = Expression,
   Column = ColumnDefinition,
 > = {
-  readonly ALTER: StatementMember<AlterTableStatement<Column>, E, R>;
+  readonly ALTER: StatementMember<AlterTableStatement<Column, Self>, E, R>;
+  readonly ANALYZE: StatementMember<Analyze>;
+  readonly ATTACH: StatementMember<Attach<Self>>;
   readonly BEGIN: StatementMember<Begin>;
   readonly COMMIT: StatementMember<Commit>;
   readonly DELETE: StatementMember<Delete<Self>>;
+  readonly DETACH: StatementMember<Detach>;
   readonly DROP: StatementMember<DropStatement>;
+  readonly END: StatementMember<Commit>;
+  readonly EXPLAIN: StatementMember<Explain<Statement<CreateTableBody, Self, Column>>, E, R>;
   readonly INDEX: StatementMember<CreateIndex<Self>>;
   readonly INSERT: StatementMember<Insert<Self>>;
-  readonly PRAGMA: StatementMember<PragmaForeignKeys>;
+  readonly PRAGMA: StatementMember<Pragma>;
+  readonly REINDEX: StatementMember<Reindex>;
+  readonly RELEASE: StatementMember<Release>;
+  readonly REPLACE: StatementMember<Insert<Self>>;
+  readonly ROLLBACK: StatementMember<Rollback>;
+  readonly SAVEPOINT: StatementMember<Savepoint>;
   readonly SELECT: StatementMember<Select<Self>>;
   readonly TABLE: StatementMember<CreateTableBody, E, R>;
   readonly TRIGGER: StatementMember<CreateTrigger<Self>>;
   readonly UPDATE: StatementMember<Update<Self>>;
+  readonly VACUUM: StatementMember<Vacuum<Self>>;
+  readonly VALUES: StatementMember<Select<Self>>;
   readonly VIEW: StatementMember<CreateView<Self>>;
+  readonly VIRTUAL: StatementMember<CreateVirtualTable>;
+  readonly WITH: StatementMember<DataStatement<Self>>;
 };
 
 /** The rules the SQLite statement kinds are built from. */
@@ -230,7 +294,24 @@ const temporary = ["TEMP", "TEMPORARY"];
  * calls it directly: it types `schema` through `Statement` (ADR 0002, fallback
  * F2), so inferring the typed record there would only cost instantiations.
  */
-export const sqliteStatements = ({
+export const sqliteStatements = (rules: SqliteStatementRules<AnyStatement>): StatementMembers => {
+  const explained = explainedStatements(rules);
+  return {
+    ...explained,
+    EXPLAIN: {
+      // SQLite reads one EXPLAIN: its statements are all the others.
+      codec: explainStatementRule(
+        statementBodyRule<StatementMembers>(explained) as Codec<AnyStatement>,
+      ),
+      modifiers: [],
+      tags: { Explain: true },
+      withoutCreate: true,
+    },
+  };
+};
+
+/** The statement kinds that EXPLAIN can prefix: all but EXPLAIN. */
+const explainedStatements = ({
   createTable,
   statements,
 }: SqliteStatementRules<AnyStatement>): StatementMembers => ({
@@ -252,14 +333,49 @@ export const sqliteStatements = ({
     tags: { CreateTrigger: true },
   },
 
+  VIRTUAL: {
+    codec: statements.createVirtualTable,
+    modifiers: [],
+    tags: { CreateVirtualTable: true },
+  },
+
   BEGIN: { codec: beginStatement, modifiers: [], tags: { Begin: true }, withoutCreate: true },
 
   COMMIT: { codec: commitStatement, modifiers: [], tags: { Commit: true }, withoutCreate: true },
 
-  PRAGMA: {
-    codec: pragmaForeignKeysStatement,
+  END: {
+    alias: true,
+    codec: commitStatement,
     modifiers: [],
-    tags: { PragmaForeignKeys: true },
+    tags: { Commit: true },
+    withoutCreate: true,
+  },
+
+  ROLLBACK: {
+    codec: statements.rollback,
+    modifiers: [],
+    tags: { Rollback: true },
+    withoutCreate: true,
+  },
+
+  SAVEPOINT: {
+    codec: statements.savepoint,
+    modifiers: [],
+    tags: { Savepoint: true },
+    withoutCreate: true,
+  },
+
+  RELEASE: {
+    codec: statements.release,
+    modifiers: [],
+    tags: { Release: true },
+    withoutCreate: true,
+  },
+
+  PRAGMA: {
+    codec: statements.pragma,
+    modifiers: [],
+    tags: { Pragma: true },
     withoutCreate: true,
   },
 
@@ -273,7 +389,16 @@ export const sqliteStatements = ({
   ALTER: {
     codec: statements.alterTable,
     modifiers: [],
-    tags: { AlterTableAddColumn: true, AlterTableRename: true, AlterTableRenameColumn: true },
+    tags: {
+      AlterTableAddCheck: true,
+      AlterTableAddColumn: true,
+      AlterTableDropColumn: true,
+      AlterTableDropConstraint: true,
+      AlterTableDropNotNull: true,
+      AlterTableRename: true,
+      AlterTableRenameColumn: true,
+      AlterTableSetNotNull: true,
+    },
     withoutCreate: true,
   },
 
@@ -284,6 +409,50 @@ export const sqliteStatements = ({
   UPDATE: { codec: statements.update, modifiers: [], tags: { Update: true }, withoutCreate: true },
 
   SELECT: { codec: statements.select, modifiers: [], tags: { Select: true }, withoutCreate: true },
+
+  REPLACE: {
+    alias: true,
+    codec: statements.insert,
+    modifiers: [],
+    tags: { Insert: true },
+    withoutCreate: true,
+  },
+
+  VALUES: {
+    alias: true,
+    codec: statements.select,
+    modifiers: [],
+    tags: { Select: true },
+    withoutCreate: true,
+  },
+
+  WITH: {
+    alias: true,
+    codec: statements.withStatement,
+    modifiers: [],
+    tags: { Delete: true, Insert: true, Select: true, Update: true },
+    withoutCreate: true,
+  },
+
+  ANALYZE: {
+    codec: statements.analyze,
+    modifiers: [],
+    tags: { Analyze: true },
+    withoutCreate: true,
+  },
+
+  REINDEX: {
+    codec: statements.reindex,
+    modifiers: [],
+    tags: { Reindex: true },
+    withoutCreate: true,
+  },
+
+  VACUUM: { codec: statements.vacuum, modifiers: [], tags: { Vacuum: true }, withoutCreate: true },
+
+  ATTACH: { codec: statements.attach, modifiers: [], tags: { Attach: true }, withoutCreate: true },
+
+  DETACH: { codec: statements.detach, modifiers: [], tags: { Detach: true }, withoutCreate: true },
 });
 
 /**
@@ -345,7 +514,7 @@ const statementBody = (members: StatementMembers): Codec<AnyStatement, unknown, 
     for (const modifier of member.modifiers) {
       modifiers.add(modifier);
     }
-    for (const tag of Object.keys(member.tags)) {
+    for (const tag of member.alias ? [] : Object.keys(member.tags)) {
       if (writers.has(tag)) {
         // oxlint-disable-next-line workspace/no-throw -- grammar construction from a code-authored member record; a shared tag is a bug in our grammar
         throw new TypeError(`statementBodyRule found ${tag} in two statement members`);

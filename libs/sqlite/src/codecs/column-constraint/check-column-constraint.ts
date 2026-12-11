@@ -13,7 +13,7 @@ export interface CheckColumnConstraint<Self = Expression> {
 
 /** `CHECK (expr)`, over the expression of `grammar`. */
 export const checkColumnConstraint = <Self extends ExpressionNode>(
-  grammar: ExpressionGrammar<Self>,
+  grammar: Pick<ExpressionGrammar<Self>, "expression" | "isExpression" | "query">,
 ): Codec<CheckColumnConstraint<Self>> =>
   transform(prefixed(keyword("CHECK"), groupedExpression(grammar), " "), {
     decode: (expression): CheckColumnConstraint<Self> => ({ _tag: "Check", expression }),

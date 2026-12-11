@@ -2,6 +2,7 @@
 // (ADR 0036 Decision 6). Another document may declare what this one never does.
 import { Effect } from "effect";
 
+import { NotModelledYet, OpaqueStatement, UnmatchedTransaction } from "@uncutsql/core";
 import type { DiffDiagnostic } from "@uncutsql/core";
 
 import type { Statement } from "./codecs/schema.ts";
@@ -14,6 +15,16 @@ import { defaultNamespace } from "./model/identity.ts";
  */
 const preconditions =
   /^(?:Undeclared\w+|Duplicate\w+|RelationNameCollision|IgnoredIfNotExists|AlterTableTargetNotTable|WrongObjectKind|DependentObject|IncompatibleChange|UnknownEnumValue|MissingReferencedKey|PredefinedNamespace|NotASequence|SequenceOwner\w+|InvalidColumnDefault)$/;
+
+/**
+ * The statement outcomes of ADR 0053 (Decision 3.3). The language service shows them at their
+ * statement too; the other model limits are left to the CLI.
+ */
+const outcomes: ReadonlySet<string> = new Set([
+  NotModelledYet,
+  OpaqueStatement,
+  UnmatchedTransaction,
+]);
 
 /** The names that the statements of a document give to objects. */
 export const declaredNames = (statements: readonly Statement[]) => {
@@ -148,7 +159,10 @@ export const scriptDiagnostics = (statements: readonly Statement[]): ScriptDiagn
       continue;
     }
     hasLocalFailure = true;
-    if (index === undefined || !preconditions.test(diagnostic.code)) {
+    if (
+      index === undefined ||
+      !(preconditions.test(diagnostic.code) || outcomes.has(diagnostic.code))
+    ) {
       continue;
     }
     failed.add(index);

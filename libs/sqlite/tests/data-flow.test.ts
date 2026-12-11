@@ -611,3 +611,14 @@ test("a rebuild keeps the generated column of its table, and stays plumbing", ()
     new Map([[tableKey(id("t")), new Map([["g", ["a"]]])]]),
   );
 });
+
+test("DROP COLUMN is a ColumnDropped step with folded names", () => {
+  const found = Effect.runSync(
+    dialect.toDataFlow!(
+      Effect.runSync(dialect.parse("CREATE TABLE t (a, b); ALTER TABLE T DROP COLUMN B;")),
+    ),
+  );
+  assert.deepEqual((found[1] as StructureFlow).steps, [
+    { _tag: "ColumnDropped", column: "b", table: id("t") },
+  ]);
+});

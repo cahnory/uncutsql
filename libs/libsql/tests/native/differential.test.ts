@@ -68,10 +68,13 @@ const ruleWrappers: Readonly<Record<string, Wrap>> = {
   "lexical.foreignKeyOption": (input) => `CREATE TABLE "x" ("a" REFERENCES "u" ${input})`,
   "lexical.indexedColumn": indexedColumn,
   "lexical.indexHint": select((input) => `SELECT 1 FROM t ${input}`),
+  "lexical.names.bareName": (input) => `PRAGMA ${input}`,
   "lexical.names.collationName": select((input) => `SELECT 'a' COLLATE ${input}`),
+  "lexical.names.databaseName": (input) => `ATTACH ':memory:' AS ${input}`,
   "lexical.names.functionName": select((input) => `SELECT ${input}(1)`),
   "lexical.names.identifier": select((input) => `SELECT 1 AS ${input}`),
   "lexical.names.nameIdentifier": (input) => `CREATE TABLE ${input} ("a")`,
+  "lexical.names.pragmaValueName": (input) => `PRAGMA user_version=${input}`,
   "lexical.names.qualifierName": select((input) => `SELECT ${input}.a FROM t AS ${input}`),
   "lexical.names.tableKeyColumnName": (input) =>
     `CREATE TABLE "x" (${input}, PRIMARY KEY (${input}))`,
@@ -96,18 +99,32 @@ const ruleWrappers: Readonly<Record<string, Wrap>> = {
   schema: statement,
   schemaGrammar: statement,
   "statements.ALTER.codec": statement,
+  "statements.ANALYZE.codec": statement,
+  "statements.ATTACH.codec": statement,
   "statements.BEGIN.codec": statement,
   "statements.COMMIT.codec": (input) => `BEGIN; ${input}`,
   "statements.DELETE.codec": statement,
+  "statements.DETACH.codec": (input) => `ATTACH ':memory:' AS x; ${input}`,
   "statements.DROP.codec": statement,
+  "statements.END.codec": (input) => `BEGIN; ${input}`,
+  "statements.EXPLAIN.codec": statement,
   "statements.INDEX.codec": statement,
   "statements.INSERT.codec": statement,
   "statements.PRAGMA.codec": statement,
+  "statements.REINDEX.codec": statement,
+  "statements.RELEASE.codec": (input) => `SAVEPOINT sp; ${input}`,
+  "statements.REPLACE.codec": statement,
+  "statements.ROLLBACK.codec": (input) => `SAVEPOINT sp; ${input}`,
+  "statements.SAVEPOINT.codec": statement,
   "statements.SELECT.codec": statement,
   "statements.TABLE.codec": statement,
   "statements.TRIGGER.codec": statement,
   "statements.UPDATE.codec": statement,
+  "statements.VACUUM.codec": statement,
+  "statements.VALUES.codec": statement,
   "statements.VIEW.codec": statement,
+  "statements.VIRTUAL.codec": statement,
+  "statements.WITH.codec": statement,
   tableConstraint,
   "tableConstraints.Check": tableConstraint,
   "tableConstraints.ForeignKey": tableConstraint,
@@ -193,7 +210,7 @@ const terminated = (sql: string): string => (/;\s*$/.test(sql) ? sql : `${sql};`
 const succeeds = <A, E>(effect: Effect.Effect<A, E>): boolean =>
   Result.isSuccess(Effect.runSync(Effect.result(effect)));
 
-/** Whether `grammar` reads `sql`: a query document, or a schema of CREATE statements. */
+/** Whether `grammar` reads `sql`: a query document, or a schema of statements. */
 const reads = <
   G extends Pick<SqliteGrammar, "queries"> & {
     readonly schema: { readonly decode: (source: string) => Effect.Effect<unknown, unknown> };
@@ -202,9 +219,8 @@ const reads = <
   grammar: G,
   sql: string,
 ): boolean =>
-  isQuery(sql)
-    ? succeeds(document(grammar.queries.result, trivia).decode(sql))
-    : succeeds(grammar.schema.decode(terminated(sql)));
+  (isQuery(sql) && succeeds(document(grammar.queries.result, trivia).decode(sql))) ||
+  succeeds(grammar.schema.decode(terminated(sql)));
 const sqliteReads = (sql: string) => reads(sqliteGrammar, sql);
 const libsqlReads = (sql: string) => reads(libsqlGrammar, sql);
 
