@@ -49,6 +49,8 @@ const roundTrips: readonly (readonly [string, string, string?])[] = [
     "Insert",
     "INSERT INTO t VALUES (1) ON CONFLICT (a, b) DO UPDATE SET a = 2, b = DEFAULT WHERE t.a < 3",
   ],
+  ["Update", "UPDATE t * SET a = 1 WHERE CURRENT OF c", "UPDATE t SET a = 1 WHERE CURRENT OF c"],
+  ["Delete", "delete from t * where current of c", "DELETE FROM t WHERE CURRENT OF c"],
   ["Truncate", "TRUNCATE TABLE a"],
   ["Truncate", "TRUNCATE TABLE a, s.b"],
   ["Truncate", "TRUNCATE a, s.b", "TRUNCATE TABLE a, s.b"],
@@ -73,10 +75,8 @@ test("each data statement form parses, round-trips and keeps its tag", () => {
 test("the written variants stay not supported yet", () => {
   const variants: readonly (readonly [string, string])[] = [
     ["UPDATE t SET a = 1 RETURNING a", "RETURNING"],
-    ["UPDATE t SET (a, b) = (1, 2)", "SET (columns)"],
     ["DELETE FROM t RETURNING a", "RETURNING"],
     ["INSERT INTO t VALUES (1) RETURNING a", "RETURNING"],
-    ["INSERT INTO t VALUES (1) ON CONFLICT ON CONSTRAINT c DO NOTHING", "ON CONFLICT ON"],
     ["MERGE INTO t USING u ON t.a = u.a WHEN MATCHED THEN DELETE", "MERGE"],
   ];
   for (const [source, form] of variants) {
@@ -115,7 +115,7 @@ test("a DO block is refused, saying to write the statements directly", () => {
 });
 
 test("data statements have no structural effect on replay", () => {
-  const table = "CREATE TABLE public.t (a integer, b integer);";
+  const table = "CREATE TABLE public.t (a integer UNIQUE, b integer);";
   const base = Effect.runSync(Effect.flatMap(dialect.parse(table), dialect.toDatabaseSchema));
   const script = `${table}
 UPDATE t SET a = 1 WHERE b = 2;

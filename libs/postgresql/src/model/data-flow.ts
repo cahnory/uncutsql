@@ -32,7 +32,8 @@ import type {
 import { taggedNodes, uniqueSorted } from "@uncutsql/core/utils";
 
 import type { AlterTable, AlterTableColumnType } from "../codecs/alter-table.ts";
-import type { Update } from "../codecs/data-statements.ts";
+import { assignedColumns } from "../codecs/data-statements.ts";
+import type { AssignedColumn, SetTarget } from "../codecs/data-statements.ts";
 import type { Expression } from "../codecs/expression/types.ts";
 import type { FromItem, Query, SelectCore, TableReference } from "../codecs/query/types.ts";
 import type { Statement } from "../codecs/schema.ts";
@@ -729,6 +730,10 @@ const placedInsert = (statement: Insert, state: ReplayState): Insert => {
     : { ...rest, query: placed };
 };
 
+/** The columns that a target writes only a subfield or element of (ADR 0054 Decision 5.1). */
+const partlyWritten = (targets: readonly SetTarget[]): ReadonlySet<string> =>
+  new Set(targets.flatMap((item) => (item.path === undefined ? [] : [item.column])));
+
 /** Whether `node` reads the row an upsert failed to insert. */
 const readsExcluded = (node: unknown) =>
   taggedNodes(node, "ColumnReference").some((reference) => reference["table"] === "excluded");
@@ -755,7 +760,7 @@ const insertAssignments = (
   const names = table?.columns.map((column) => column.name) ?? [];
   const listed = statement.defaultValues
     ? []
-    : (statement.columns ??
+    : (statement.columns?.map((item) => item.column) ??
       names.slice(
         0,
         values?.[0]?.length ??
@@ -771,7 +776,9 @@ const insertAssignments = (
       ? resolution.readsOf(item.expression, resolution.scopeOf(core!.from))
       : every;
   };
-  const updates = onConflict?.update?.assignments ?? [];
+  const updates = assignedColumns(onConflict?.update?.assignments ?? []);
+  const partlyInserted = partlyWritten(statement.columns ?? []);
+  const partlyUpdated = partlyWritten(updates);
   const generated = new Set(
     table?.columns.filter((item) => constraintOf(item, "Generated")).map((item) => item.name),
   );
@@ -793,8 +800,17 @@ const insertAssignments = (
       const index = ignored.has(column) ? -1 : listed.indexOf(column);
       const updated = updates.filter((item) => item.column === column);
       const definition = columnOf(table, column);
+      /** What the targets of the column read. */
+      const insertedReads = () =>
+        listed.flatMap((name, at) => (name === column && !ignored.has(name) ? inserted(at) : []));
       /** What the new row holds. */
       const proposed = (): ValueExpression => {
+        if (index >= 0 && partlyInserted.has(column)) {
+          const paths = statement.columns!.map((item) => item.column === column && item.path);
+          return opaque(
+            columnRefs([...insertedReads(), ...resolution.readsOf(paths, { entries: [] })]),
+          );
+        }
         if (index < 0) {
           return definition ? defaultContent(definition, schema) : opaque();
         }
@@ -807,13 +823,16 @@ const insertAssignments = (
       if (!updated.length) {
         return { column, value: proposed() };
       }
-      if (!modeled || !definition) {
+      const partly = partlyUpdated.has(column);
+      if (partly || !modeled || !definition) {
         return {
           column,
           value: opaque(
             columnRefs([
-              ...(index >= 0 ? inserted(index) : []),
-              ...updated.flatMap((item) => updateReads(item.value)),
+              ...insertedReads(),
+              // A subfield or subscript keeps the rest of the old value.
+              ...(partly ? [{ column, table: resolution.facts.target! }] : []),
+              ...updated.flatMap((item) => updateReads([item.value, item.path])),
             ]),
           ),
         };
@@ -992,7 +1011,7 @@ const dataFlow = (statement: DataStatement, state: ReplayState): Flow | readonly
         : statement._tag === "Insert"
           ? statement.onConflict?.update?.assignments
           : undefined;
-    const columns = assignments?.map((item) => item.column);
+    const columns = assignments && assignedColumns(assignments).map((item) => item.column);
     return targets.flatMap((table): FiringWrite[] =>
       kind === "insert" && columns
         ? [
@@ -1126,19 +1145,38 @@ const dataFlow = (statement: DataStatement, state: ReplayState): Flow | readonly
       // Values of an UPDATE … FROM are not modeled, except a top-level explicit cast, which is
       // lowered with no row in scope (ADR 0048 Decision 7).
       const sameRow = from === undefined ? modeled : undefined;
-      const assigned = (name: string, value: Update["assignments"][number]["value"]) => {
+      const assigned = ({ column: name, fromQuery, value }: AssignedColumn) => {
         const column = columnOf(modeled?.table, name);
         return (
-          (column && value._tag !== "DefaultValue" && (sameRow || value._tag === "CastExpression")
+          (column &&
+          !fromQuery &&
+          value._tag !== "DefaultValue" &&
+          (sameRow || value._tag === "CastExpression")
             ? assignedValue(value, column, { reads, schema: modeled!.schema, scoped: sameRow })
             : undefined) ?? opaque(reads(value))
         );
       };
+      const set = assignedColumns(statement.assignments);
+      const partly = partlyWritten(set);
+      /** A subfield or subscript assignment writes the whole column, over its old value. */
+      const rewritten = [...partly].map((column) => ({
+        column,
+        value: opaque(
+          columnRefs([
+            { column, table: target! },
+            ...set
+              .filter((item) => item.column === column)
+              .flatMap((item) => reads([item.value, item.path])),
+          ]),
+        ),
+      }));
       return writing("update", [target!], {
-        assignments: statement.assignments.map(({ column, value }) => ({
-          column,
-          value: assigned(column, value),
-        })),
+        assignments: [
+          ...set
+            .filter((item) => !partly.has(item.column))
+            .map((item) => ({ column: item.column, value: assigned(item) })),
+          ...rewritten,
+        ],
         ...(own ? { defaults: columnDefaults(own.table, own.schema) } : {}),
         rows: shaped({
           shape: opaqueSource(from, namesOf(state))

@@ -174,9 +174,14 @@ export type {
 export type { DroppedTable, DropTable } from "./codecs/drop-table.ts";
 export type {
   Assignment,
+  ConflictTarget,
   DefaultValue,
   Delete,
+  Indirection,
   OnConflict,
+  RowAssignment,
+  SetClause,
+  SetTarget,
   Truncate,
   Update,
   Value,

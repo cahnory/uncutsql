@@ -1714,13 +1714,15 @@ also when the replay fails; `print` is `grammar.statement` and `condition` is `g
 - `kind`: `insert`, `update`, `delete`, `truncate`, `lock` and `query` (the identity position copy
   of a migration is a `query` too, which `database.ts` resolves itself). `target`: the written table, the first one for `TRUNCATE`;
   absent for `lock` and `query`. A temporary table is `pg_temp.name`.
-- `overwrites`: the `SET` columns of `UPDATE` and of `ON CONFLICT DO UPDATE`; `[]` otherwise (`DELETE` and
+- `overwrites`: the `SET` columns of `UPDATE` and of `ON CONFLICT DO UPDATE`, each once, the column
+  of a subfield or subscript target included; `[]` otherwise (`DELETE` and
   `TRUNCATE` included); "every column" when a name does not resolve.
 - `reads`: tables and columns read in `FROM`, `USING`, subqueries, `WHERE` and `SET` values; `*` and a
   whole-row reference read every column of their relation. A view is listed with the tables and
   columns its query reads, recursively. `UPDATE`, `DELETE` and any `ON CONFLICT` also read the target
-  table; `INSERT … VALUES`, `TRUNCATE` and `LOCK TABLE` do not. `excluded.*` and the conflict-target
-  columns are not reads.
+  table; `INSERT … VALUES`, `TRUNCATE` and `LOCK TABLE` do not. `excluded.*`, the conflict-target
+  columns and expressions and the constraint name are not reads (the conflict-target predicate is). A
+  subfield or subscript assignment of `UPDATE` or `DO UPDATE` reads its column.
 - `writes`: the target with the assigned columns (`UPDATE`), the listed columns or all of them (`INSERT`
   without a list, `DEFAULT VALUES`), and for `ON CONFLICT DO UPDATE` the inserted columns followed by
   the `SET` columns, without duplicates; no columns for `DELETE`; every truncated table of a `TRUNCATE`. Any
@@ -1737,6 +1739,28 @@ also when the replay fails; `print` is `grammar.statement` and `condition` is `g
   data form.
 
 Tests: `tests/data-statement-use.test.ts`.
+
+### INSERT, UPDATE and DELETE clauses (ADR 0054 Decisions 5.1 and 7, PGQ-05-1)
+
+- AST: a `SET` list is `SetClause[]`, an `Assignment` (`column`, `path?`, `value`) or a
+  `RowAssignment` (`targets`, `values` or `query`); `assignedColumns` gives one entry per column.
+  `Insert.columns` is `SetTarget[]`. `OnConflict.target` is `{ terms, where? }` (index terms) or
+  `{ constraint }`. `Update` and `Delete` keep the cursor of `WHERE CURRENT OF` in `cursor`.
+- Refused by the parser, as PostgreSQL does: `ASC`, `DESC` and `NULLS` in a conflict target,
+  `DEFAULT` for a subfield or element, and a row value that is not `ROW (…)`, a list of two or more or
+  a subquery, or whose length differs from the column list. The result count of `= (query)` is not
+  checked.
+- Arbiters (`arbiterRefusal` in `model/alterations.ts`): the declared primary key, unique
+  constraints and unique indexes, matched on the set of columns, the expressions, `COLLATE` and the
+  operator class. `ON CONSTRAINT` takes a primary key or unique constraint. Not decided, so accepted:
+  - whether a written predicate implies a partial index's own (without a predicate, a partial index
+    never matches);
+  - the collation of an expression index term without `COLLATE`.
+- An external table is matched against its declaration, which has no indexes and no constraint names
+  (ADR 0024): only its declared `PRIMARY KEY` and `UNIQUE`, under their derived names.
+- Not refused: a deferrable constraint as arbiter, which PostgreSQL refuses at execution.
+
+Tests: `tests/data-statement-clauses.test.ts`, `tests/native/arbiters.ts`.
 
 **Statements that cannot run in the transaction (ADR 0045 Decision 4.3, DMG-02-3).** In a document
 that has a `BEGIN … COMMIT` envelope, `toDatabaseSchema` reports, located at the statement (tests:
@@ -1923,7 +1947,10 @@ item (`unsupported`).
   `implicit` otherwise (generated columns).
 - Data statements: a written column is `Opaque` over the reads of its value, except as below; an
   insert's omitted columns hold their default. Rows are `Filtered` by a `WHERE` and `MayMultiply`
-  with `USING` or a join. They are `Opaque` for `ON CONFLICT`, `DISTINCT [ON]`, grouping (grouping
+  with `USING` or a join. A subfield or subscript target writes its column `Opaque` over the values'
+  reads, the subscripts' and, for `UPDATE` and `DO UPDATE`, the old value. A row-value `SET` gives
+  each column its element, lowered as a single `SET`; `= (subquery)` is `Opaque` over the subquery's
+  reads. Rows are `Opaque` for `ON CONFLICT`, `DISTINCT [ON]`, grouping (grouping
   sets, `ROLLUP` and `CUBE` included), a `WINDOW` clause, `LIMIT`, `OFFSET`, `FETCH`, `SKIP LOCKED`, `WITH`, compounds, views as sources, and result columns calling a function that is not known to be scalar.
 - `FROM` items (ADR 0054 Decision 3.3): `ONLY`, `*`, alias column lists, `USING … AS` and aliased
   joins lower as the table or join they name; a comma list or `NATURAL` join is a join

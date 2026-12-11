@@ -107,11 +107,18 @@ To apply those migrations, also install
   `CREATE TEMPORARY | TEMP TABLE … [ON COMMIT DROP]` (the table lasts until its `DROP TABLE`, the
   `COMMIT` for `ON COMMIT DROP`, or the end of the schema, and is never part of the schema), and
   these data statements:
-  - `UPDATE [ONLY] t [[AS] a] SET … [FROM item] [WHERE …]`;
-  - `DELETE FROM [ONLY] t [[AS] a] [USING item] [WHERE …]`;
-  - `INSERT INTO t [(columns)] <query> | VALUES (…), … | DEFAULT VALUES`, with an optional
+  - `UPDATE [ONLY] t [*] [[AS] a] SET … [FROM item, …] [WHERE …]`;
+  - `DELETE FROM [ONLY] t [*] [[AS] a] [USING item, …] [WHERE …]`;
+  - `INSERT INTO t [AS a] [(columns)] <query> | VALUES (…), … | DEFAULT VALUES`, with an optional
     `OVERRIDING { SYSTEM | USER } VALUE` before a query or `VALUES`, an optional
-    `ON CONFLICT [(columns) [WHERE …]] DO NOTHING | DO UPDATE SET … [WHERE …]`, and `DEFAULT` allowed as a value;
+    `ON CONFLICT [target] DO NOTHING | DO UPDATE SET … [WHERE …]`, and `DEFAULT` allowed as a value.
+    The target is `(column or expression [COLLATE c] [opclass], …) [WHERE …]` or
+    `ON CONSTRAINT name`. As in PostgreSQL, a target that no primary key, unique constraint or
+    unique index of the table matches is refused;
+  - in `SET` and in an `INSERT` column list, a subfield or element (`c.f`, `c[1]`, `c[1:2]`); in
+    `SET`, `(a, b) = (…)` and `(a, b) = (SELECT …)`;
+  - `UPDATE` and `DELETE … WHERE CURRENT OF cursor` are read, but refused (`NotModelledYet`):
+    cursors are not supported yet;
   - `TRUNCATE [TABLE] [ONLY] t [*] [, …] [RESTART IDENTITY | CONTINUE IDENTITY]
     [CASCADE | RESTRICT]`. As in PostgreSQL, it is refused (`DependentObject`) without `CASCADE`
     when a table outside the list references a listed one.
@@ -133,8 +140,7 @@ To apply those migrations, also install
 
 - **Not supported yet**: other statements on a temporary table, its foreign keys, other lock modes,
   other session statements (`SAVEPOINT`, `ROLLBACK`, `SET`, `BEGIN` or `COMMIT` with options),
-  `RETURNING`, `WITH` before a data statement, `MERGE`, `ON CONFLICT ON CONSTRAINT`, `SET (columns) = …`,
-  `FROM` or `USING` lists with commas, and
+  `RETURNING`, `WITH` before a data statement, `MERGE`, and
   `DO` blocks, refused with "DO blocks are not supported yet: their body is PL/pgSQL, so write the
   statements directly".
 - **`CREATE [UNIQUE] INDEX name ON table [USING method] (…) [INCLUDE (…)] [WHERE …]`** on columns or

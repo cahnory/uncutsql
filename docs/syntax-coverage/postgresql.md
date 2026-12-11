@@ -6,7 +6,7 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **25.1%**. Of 1856 forms, 440 are covered, 58 partial and 1358 missing; 893 of 3989 probes parse.
+Coverage: **26.0%**. Of 1856 forms, 455 are covered, 58 partial and 1343 missing; 916 of 3989 probes parse.
 
 Rejection probes: the dialect refuses 8 of 8.
 
@@ -78,9 +78,9 @@ Rejection probes: the dialect refuses 8 of 8.
 | [Query: locking clause](#query-locking-clause) | 100.0% | 9 | 9 | 0 | 0 | 13 / 13 |
 | [Query: WITH](#query-with) | 23.5% | 17 | 4 | 0 | 13 | 5 / 21 |
 | [Query: VALUES, TABLE and SELECT INTO](#query-values-table-and-select-into) | 55.6% | 9 | 5 | 0 | 4 | 14 / 24 |
-| [INSERT](#insert) | 51.9% | 27 | 14 | 0 | 13 | 23 / 47 |
-| [UPDATE](#update) | 40.0% | 15 | 6 | 0 | 9 | 11 / 29 |
-| [DELETE](#delete) | 45.5% | 11 | 5 | 0 | 6 | 9 / 19 |
+| [INSERT](#insert) | 81.5% | 27 | 22 | 0 | 5 | 36 / 47 |
+| [UPDATE](#update) | 73.3% | 15 | 11 | 0 | 4 | 19 / 29 |
+| [DELETE](#delete) | 63.6% | 11 | 7 | 0 | 4 | 11 / 19 |
 | [MERGE](#merge) | 0.0% | 22 | 0 | 0 | 22 | 0 / 43 |
 | [TRUNCATE](#truncate) | 100.0% | 5 | 5 | 0 | 0 | 12 / 12 |
 | [COPY](#copy) | 0.0% | 33 | 0 | 0 | 33 | 0 / 73 |
@@ -110,7 +110,7 @@ Rejection probes: the dialect refuses 8 of 8.
 | [XML functions and predicates](#xml-functions-and-predicates) | 7.9% | 19 | 1 | 1 | 17 | 2 / 42 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 |
 | [Data types](#data-types) | 41.4% | 122 | 50 | 1 | 71 | 71 / 160 |
-| **All** | 25.1% | 1856 | 440 | 58 | 1358 | 893 / 3989 |
+| **All** | 26.0% | 1856 | 455 | 58 | 1343 | 916 / 3989 |
 
 ## CREATE TABLE
 
@@ -3768,8 +3768,8 @@ Rejection probes: the dialect refuses 8 of 8.
 | [INSERT INTO table_name VALUES ( … )](https://www.postgresql.org/docs/18/sql-insert.html) | covered | 2 / 2 |
 | [INSERT … VALUES ( … ), ( … )](https://www.postgresql.org/docs/18/sql-insert.html) | covered | 1 / 1 |
 | [INSERT INTO table_name ( column_name [, ...] )](https://www.postgresql.org/docs/18/sql-insert.html) | covered | 2 / 2 |
-| [INSERT INTO table_name AS alias](https://www.postgresql.org/docs/18/sql-insert.html) | missing | 0 / 2 |
-| [INSERT column with subfield or subscript](https://www.postgresql.org/docs/18/sql-insert.html) | missing | 0 / 2 |
+| [INSERT INTO table_name AS alias](https://www.postgresql.org/docs/18/sql-insert.html) | covered | 2 / 2 |
+| [INSERT column with subfield or subscript](https://www.postgresql.org/docs/18/sql-insert.html) | covered | 2 / 2 |
 | [INSERT … VALUES ( DEFAULT )](https://www.postgresql.org/docs/18/sql-insert.html) | covered | 2 / 2 |
 | [INSERT … DEFAULT VALUES](https://www.postgresql.org/docs/18/sql-insert.html) | covered | 1 / 1 |
 | [INSERT … query](https://www.postgresql.org/docs/18/sql-insert.html) | covered | 5 / 5 |
@@ -3778,15 +3778,15 @@ Rejection probes: the dialect refuses 8 of 8.
 | [WITH … INSERT](https://www.postgresql.org/docs/18/sql-insert.html) | missing | 0 / 2 |
 | [ON CONFLICT DO NOTHING (no conflict target)](https://www.postgresql.org/docs/18/sql-insert.html#SQL-ON-CONFLICT) | covered | 1 / 1 |
 | [ON CONFLICT ( index_column_name [, ...] )](https://www.postgresql.org/docs/18/sql-insert.html#SQL-ON-CONFLICT) | covered | 1 / 1 |
-| [ON CONFLICT ( ( index_expression ) )](https://www.postgresql.org/docs/18/sql-insert.html#SQL-ON-CONFLICT) | missing | 0 / 1 |
-| [ON CONFLICT ( … COLLATE collation )](https://www.postgresql.org/docs/18/sql-insert.html#SQL-ON-CONFLICT) | missing | 0 / 1 |
-| [ON CONFLICT ( … opclass )](https://www.postgresql.org/docs/18/sql-insert.html#SQL-ON-CONFLICT) | missing | 0 / 2 |
+| [ON CONFLICT ( ( index_expression ) )](https://www.postgresql.org/docs/18/sql-insert.html#SQL-ON-CONFLICT) | covered | 1 / 1 |
+| [ON CONFLICT ( … COLLATE collation )](https://www.postgresql.org/docs/18/sql-insert.html#SQL-ON-CONFLICT) | covered | 1 / 1 |
+| [ON CONFLICT ( … opclass )](https://www.postgresql.org/docs/18/sql-insert.html#SQL-ON-CONFLICT) | covered | 2 / 2 |
 | [ON CONFLICT ( … ) WHERE index_predicate](https://www.postgresql.org/docs/18/sql-insert.html#SQL-ON-CONFLICT) | covered | 1 / 1 |
-| [ON CONFLICT ON CONSTRAINT constraint_name](https://www.postgresql.org/docs/18/sql-insert.html#SQL-ON-CONFLICT) | missing | 0 / 1 |
+| [ON CONFLICT ON CONSTRAINT constraint_name](https://www.postgresql.org/docs/18/sql-insert.html#SQL-ON-CONFLICT) | covered | 1 / 1 |
 | [ON CONFLICT … DO UPDATE SET column_name = expression](https://www.postgresql.org/docs/18/sql-insert.html#SQL-ON-CONFLICT) | covered | 2 / 2 |
 | [ON CONFLICT … DO UPDATE SET column_name = DEFAULT](https://www.postgresql.org/docs/18/sql-insert.html#SQL-ON-CONFLICT) | covered | 1 / 1 |
-| [ON CONFLICT … DO UPDATE SET ( column_name [, ...] ) = [ ROW ] ( … )](https://www.postgresql.org/docs/18/sql-insert.html#SQL-ON-CONFLICT) | missing | 0 / 3 |
-| [ON CONFLICT … DO UPDATE SET ( column_name [, ...] ) = ( sub-SELECT )](https://www.postgresql.org/docs/18/sql-insert.html#SQL-ON-CONFLICT) | missing | 0 / 1 |
+| [ON CONFLICT … DO UPDATE SET ( column_name [, ...] ) = [ ROW ] ( … )](https://www.postgresql.org/docs/18/sql-insert.html#SQL-ON-CONFLICT) | covered | 3 / 3 |
+| [ON CONFLICT … DO UPDATE SET ( column_name [, ...] ) = ( sub-SELECT )](https://www.postgresql.org/docs/18/sql-insert.html#SQL-ON-CONFLICT) | covered | 1 / 1 |
 | [ON CONFLICT … DO UPDATE … WHERE condition](https://www.postgresql.org/docs/18/sql-insert.html#SQL-ON-CONFLICT) | covered | 1 / 1 |
 | [INSERT … RETURNING *](https://www.postgresql.org/docs/18/sql-insert.html) | missing | 0 / 1 |
 | [INSERT … RETURNING output_expression [ [ AS ] output_name ]](https://www.postgresql.org/docs/18/sql-insert.html) | missing | 0 / 3 |
@@ -3795,21 +3795,8 @@ Rejection probes: the dialect refuses 8 of 8.
 
 <details><summary>Probes not parsed yet</summary>
 
-- INSERT INTO table_name AS alias: `INSERT INTO st_i AS x (a) VALUES (1);`
-- INSERT INTO table_name AS alias: `INSERT INTO st_i AS x VALUES (1);`
-- INSERT column with subfield or subscript: `INSERT INTO st_c (arr[1]) VALUES (5);`
-- INSERT column with subfield or subscript: `INSERT INTO st_c (p.x, p.y) VALUES (1, 2);`
 - WITH … INSERT: `WITH w AS (SELECT a FROM st_t) INSERT INTO st_i (a) SELECT a FROM w;`
 - WITH … INSERT: `WITH RECURSIVE w (n) AS (SELECT 1) INSERT INTO st_i (a) SELECT n FROM w;`
-- ON CONFLICT ( ( index_expression ) ): `INSERT INTO st_i (a, b) VALUES (1, 'x') ON CONFLICT ((lower(b))) DO NOTHING;`
-- ON CONFLICT ( … COLLATE collation ): `INSERT INTO st_i (a, b) VALUES (1, 'x') ON CONFLICT (b COLLATE "C") DO NOTHING;`
-- ON CONFLICT ( … opclass ): `INSERT INTO st_i (a, b) VALUES (1, 'x') ON CONFLICT (b text_pattern_ops) DO NOTHING;`
-- ON CONFLICT ( … opclass ): `INSERT INTO st_i (a, b) VALUES (1, 'x') ON CONFLICT (b COLLATE "C" text_pattern_ops) DO NOTHING;`
-- ON CONFLICT ON CONSTRAINT constraint_name: `INSERT INTO st_i (a) VALUES (1) ON CONFLICT ON CONSTRAINT st_i_a DO NOTHING;`
-- ON CONFLICT … DO UPDATE SET ( column_name [, ...] ) = [ ROW ] ( … ): `INSERT INTO st_i (a) VALUES (1) ON CONFLICT (a) DO UPDATE SET (a, b) = (2, 'y');`
-- ON CONFLICT … DO UPDATE SET ( column_name [, ...] ) = [ ROW ] ( … ): `INSERT INTO st_i (a) VALUES (1) ON CONFLICT (a) DO UPDATE SET (a, b) = ROW (2, DEFAULT);`
-- ON CONFLICT … DO UPDATE SET ( column_name [, ...] ) = [ ROW ] ( … ): `INSERT INTO st_i (a) VALUES (1) ON CONFLICT (a) DO UPDATE SET (b) = ROW ('y');`
-- ON CONFLICT … DO UPDATE SET ( column_name [, ...] ) = ( sub-SELECT ): `INSERT INTO st_i (a) VALUES (1) ON CONFLICT (a) DO UPDATE SET (a, b) = (SELECT a, b FROM st_t LIMIT 1);`
 - INSERT … RETURNING *: `INSERT INTO st_i (a) VALUES (1) RETURNING *;`
 - INSERT … RETURNING output_expression [ [ AS ] output_name ]: `INSERT INTO st_i (a) VALUES (1) RETURNING a;`
 - INSERT … RETURNING output_expression [ [ AS ] output_name ]: `INSERT INTO st_i (a) VALUES (1) RETURNING a AS x, i + 1 y;`
@@ -3828,15 +3815,15 @@ Rejection probes: the dialect refuses 8 of 8.
 | ---- | ------ | ------ |
 | [UPDATE table_name SET column_name = expression](https://www.postgresql.org/docs/18/sql-update.html) | covered | 3 / 3 |
 | [UPDATE … SET column_name = DEFAULT](https://www.postgresql.org/docs/18/sql-update.html) | covered | 1 / 1 |
-| [UPDATE … SET ( column_name [, ...] ) = [ ROW ] ( … )](https://www.postgresql.org/docs/18/sql-update.html) | missing | 0 / 3 |
-| [UPDATE … SET ( column_name [, ...] ) = ( sub-SELECT )](https://www.postgresql.org/docs/18/sql-update.html) | missing | 0 / 1 |
-| [UPDATE … SET column with subfield or subscript](https://www.postgresql.org/docs/18/sql-update.html) | missing | 0 / 2 |
+| [UPDATE … SET ( column_name [, ...] ) = [ ROW ] ( … )](https://www.postgresql.org/docs/18/sql-update.html) | covered | 3 / 3 |
+| [UPDATE … SET ( column_name [, ...] ) = ( sub-SELECT )](https://www.postgresql.org/docs/18/sql-update.html) | covered | 1 / 1 |
+| [UPDATE … SET column with subfield or subscript](https://www.postgresql.org/docs/18/sql-update.html) | covered | 2 / 2 |
 | [UPDATE ONLY table_name](https://www.postgresql.org/docs/18/sql-update.html) | covered | 1 / 1 |
-| [UPDATE table_name *](https://www.postgresql.org/docs/18/sql-update.html) | missing | 0 / 1 |
+| [UPDATE table_name *](https://www.postgresql.org/docs/18/sql-update.html) | covered | 1 / 1 |
 | [UPDATE table_name [ AS ] alias](https://www.postgresql.org/docs/18/sql-update.html) | covered | 2 / 2 |
 | [UPDATE … FROM from_item [, ...]](https://www.postgresql.org/docs/18/sql-update.html) | covered | 3 / 3 |
 | [UPDATE … WHERE condition](https://www.postgresql.org/docs/18/sql-update.html) | covered | 1 / 1 |
-| [UPDATE … WHERE CURRENT OF cursor_name](https://www.postgresql.org/docs/18/sql-update.html) | missing | 0 / 1 |
+| [UPDATE … WHERE CURRENT OF cursor_name](https://www.postgresql.org/docs/18/sql-update.html) | covered | 1 / 1 |
 | [UPDATE … RETURNING](https://www.postgresql.org/docs/18/sql-update.html) | missing | 0 / 3 |
 | [UPDATE … RETURNING old / new references](https://www.postgresql.org/docs/18/sql-update.html) | missing | 0 / 2 |
 | [UPDATE … RETURNING WITH ( { OLD \| NEW } AS output_alias [, ...] )](https://www.postgresql.org/docs/18/sql-update.html) | missing | 0 / 3 |
@@ -3844,14 +3831,6 @@ Rejection probes: the dialect refuses 8 of 8.
 
 <details><summary>Probes not parsed yet</summary>
 
-- UPDATE … SET ( column_name [, ...] ) = [ ROW ] ( … ): `UPDATE st_t SET (a, b) = (1, 'z');`
-- UPDATE … SET ( column_name [, ...] ) = [ ROW ] ( … ): `UPDATE st_t SET (a, b) = ROW (1, DEFAULT);`
-- UPDATE … SET ( column_name [, ...] ) = [ ROW ] ( … ): `UPDATE st_t SET (b) = ROW ('z');`
-- UPDATE … SET ( column_name [, ...] ) = ( sub-SELECT ): `UPDATE st_t SET (a, b) = (SELECT a, c FROM st_u WHERE st_u.a = st_t.a);`
-- UPDATE … SET column with subfield or subscript: `UPDATE st_c SET arr[1] = 5;`
-- UPDATE … SET column with subfield or subscript: `UPDATE st_c SET p.x = 3;`
-- UPDATE table_name *: `UPDATE st_t * SET b = 'z';`
-- UPDATE … WHERE CURRENT OF cursor_name: `UPDATE st_t SET b = 'z' WHERE CURRENT OF st_cur;`
 - UPDATE … RETURNING: `UPDATE st_t SET b = 'z' RETURNING *;`
 - UPDATE … RETURNING: `UPDATE st_t SET b = 'z' RETURNING a AS x, b y;`
 - UPDATE … RETURNING: `UPDATE st_t SET b = st_u.c FROM st_u WHERE st_t.a = st_u.a RETURNING st_t.a, st_u.*;`
@@ -3871,11 +3850,11 @@ Rejection probes: the dialect refuses 8 of 8.
 | ---- | ------ | ------ |
 | [DELETE FROM table_name](https://www.postgresql.org/docs/18/sql-delete.html) | covered | 2 / 2 |
 | [DELETE FROM ONLY table_name](https://www.postgresql.org/docs/18/sql-delete.html) | covered | 1 / 1 |
-| [DELETE FROM table_name *](https://www.postgresql.org/docs/18/sql-delete.html) | missing | 0 / 1 |
+| [DELETE FROM table_name *](https://www.postgresql.org/docs/18/sql-delete.html) | covered | 1 / 1 |
 | [DELETE FROM table_name [ AS ] alias](https://www.postgresql.org/docs/18/sql-delete.html) | covered | 2 / 2 |
 | [DELETE … USING from_item [, ...]](https://www.postgresql.org/docs/18/sql-delete.html) | covered | 3 / 3 |
 | [DELETE … WHERE condition](https://www.postgresql.org/docs/18/sql-delete.html) | covered | 1 / 1 |
-| [DELETE … WHERE CURRENT OF cursor_name](https://www.postgresql.org/docs/18/sql-delete.html) | missing | 0 / 1 |
+| [DELETE … WHERE CURRENT OF cursor_name](https://www.postgresql.org/docs/18/sql-delete.html) | covered | 1 / 1 |
 | [DELETE … RETURNING](https://www.postgresql.org/docs/18/sql-delete.html) | missing | 0 / 3 |
 | [DELETE … RETURNING old / new references](https://www.postgresql.org/docs/18/sql-delete.html) | missing | 0 / 1 |
 | [DELETE … RETURNING WITH ( { OLD \| NEW } AS output_alias [, ...] )](https://www.postgresql.org/docs/18/sql-delete.html) | missing | 0 / 2 |
@@ -3883,8 +3862,6 @@ Rejection probes: the dialect refuses 8 of 8.
 
 <details><summary>Probes not parsed yet</summary>
 
-- DELETE FROM table_name *: `DELETE FROM st_t *;`
-- DELETE … WHERE CURRENT OF cursor_name: `DELETE FROM st_t WHERE CURRENT OF st_cur;`
 - DELETE … RETURNING: `DELETE FROM st_t RETURNING *;`
 - DELETE … RETURNING: `DELETE FROM st_t RETURNING a AS x, b y;`
 - DELETE … RETURNING: `DELETE FROM st_t USING st_u WHERE st_t.a = st_u.a RETURNING st_t.a, st_u.*;`

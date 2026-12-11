@@ -56,7 +56,8 @@ import type {
   CreateEnumType,
 } from "./codecs/create-type.ts";
 import type { CreateView } from "./codecs/create-view.ts";
-import type { Delete, Update } from "./codecs/data-statements.ts";
+import { assignedColumns } from "./codecs/data-statements.ts";
+import type { Delete, SetClause, Update } from "./codecs/data-statements.ts";
 import type {
   DeclareExternalExtension,
   DeclareExternalFunction,
@@ -531,8 +532,27 @@ const visitDataLabels = (
   const typeOf = (column: string | undefined) =>
     table?.columns.find((item) => item.name === column)?.dataType ?? null;
   const target = { ...(table === undefined ? {} : { columns: table.columns }), identity };
+  /** The literals of a `SET` list: those of `= (query)` by the position of its result columns. */
+  const assigned = (clauses: readonly SetClause[]) => {
+    for (const clause of clauses) {
+      if ("targets" in clause && clause.query !== undefined) {
+        visitInsertEnumLiterals(
+          modelUserTypes(clause.query),
+          tables,
+          clause.targets.map(({ column }) => ({ dataType: typeOf(column) })),
+          visit,
+          owner,
+        );
+      }
+    }
+    return assignedColumns(clauses).flatMap(({ column, fromQuery, value }) =>
+      fromQuery ? [] : [[modelUserTypes(value), typeOf(column)] as const],
+    );
+  };
   if (statement._tag === "Insert") {
-    const names = statement.columns ?? (table?.columns ?? []).map((column) => column.name);
+    const names =
+      statement.columns?.map((item) => item.column) ??
+      (table?.columns ?? []).map((column) => column.name);
     if (statement.query !== undefined) {
       visitInsertEnumLiterals(
         modelUserTypes(statement.query),
@@ -550,14 +570,14 @@ const visitDataLabels = (
             ...(statement.values ?? []).flatMap((row) =>
               row.map((value, at) => [modelUserTypes(value), typeOf(names[at])] as const),
             ),
-            ...(conflict?.update?.assignments ?? []).map(
-              (assignment) =>
-                [modelUserTypes(assignment.value), typeOf(assignment.column)] as const,
-            ),
+            ...assigned(conflict?.update?.assignments ?? []),
           ],
           excluded: true,
-          read: modelUserTypes([conflict?.target?.where, conflict?.update?.where]),
-          target,
+          read: modelUserTypes([conflict?.target, conflict?.update?.where]),
+          target: {
+            ...target,
+            ...(statement.alias === undefined ? {} : { alias: statement.alias }),
+          },
         },
         tables,
         visit,
@@ -569,11 +589,7 @@ const visitDataLabels = (
   const update = statement._tag === "Update";
   visitDataEnumLiterals(
     {
-      assigned: update
-        ? statement.assignments.map(
-            (assignment) => [modelUserTypes(assignment.value), typeOf(assignment.column)] as const,
-          )
-        : [],
+      assigned: update ? assigned(statement.assignments) : [],
       from: modelUserTypes(update ? statement.from : statement.using),
       read: modelUserTypes([statement.where]),
       target: { ...target, ...(statement.alias === undefined ? {} : { alias: statement.alias }) },
@@ -2197,9 +2213,9 @@ const replay = (
             : [statement];
       const columns =
         statement._tag === "Insert"
-          ? statement.columns
+          ? statement.columns?.map((item) => item.column)
           : statement._tag === "Update"
-            ? statement.assignments.map((assignment) => assignment.column)
+            ? assignedColumns(statement.assignments).map((item) => item.column)
             : [];
       for (const { name, schema } of named) {
         if (temporaryOf(temporaries, schema, name) === undefined) {

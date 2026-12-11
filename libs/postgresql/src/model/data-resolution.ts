@@ -1,7 +1,7 @@
 // Name resolution and read/write sets of data statements (ADR 0046 Decisions 1.2–1.4). A data
 // statement changes no structure: its names must resolve in the structure at the statement.
 // Queries resolve through `unresolvedNames`, the walk that `INSERT … SELECT` and views use.
-import { tableKey } from "@uncutsql/core";
+import { NotModelledYet, tableKey } from "@uncutsql/core";
 import type {
   DatabaseTable,
   DataStatementSet,
@@ -9,13 +9,21 @@ import type {
   TableIdentity,
 } from "@uncutsql/core";
 
-import type { Delete, Truncate, Update } from "../codecs/data-statements.ts";
+import { assignedColumns } from "../codecs/data-statements.ts";
+import type { Delete, SetClause, Truncate, Update } from "../codecs/data-statements.ts";
 import type { Insert, LockTable, QueryStatement } from "../codecs/session-data.ts";
 import { identitySequenceOf } from "../migration/names.ts";
-import { columnsOf, missingColumn, tableEntry, truncatedTables } from "./alterations.ts";
+import {
+  arbiterRefusal,
+  columnsOf,
+  missingColumn,
+  tableEntry,
+  truncatedTables,
+} from "./alterations.ts";
 import type { Refusal, Structure } from "./alterations.ts";
 import { unresolvedNames } from "./column-uses.ts";
 import { relationIdentity } from "./identity.ts";
+import { termColumn } from "./indexes.ts";
 import { relationOfKey } from "./scopes.ts";
 import type { ColumnsOf, Entry, UnresolvedName } from "./scopes.ts";
 import {
@@ -259,8 +267,9 @@ export const resolveDataStatement = (
     verb: string,
     nodes: readonly unknown[],
     nodeScope: NodeScope,
+    into = statementReads,
   ) => {
-    for (const item of reads(qualified(nodes, temporaries), nodeScope, true)) {
+    for (const item of reads(qualified(nodes, temporaries), nodeScope, true, into)) {
       refusals.push({
         identity: place?.identity ?? item.relation ?? { name: "" },
         refusal: {
@@ -296,6 +305,34 @@ export const resolveDataStatement = (
     ];
   };
 
+  /** What a `SET` list evaluates: values, subqueries and the subscripts of its targets. */
+  const evaluated = (clauses: readonly SetClause[]): readonly unknown[] =>
+    clauses.flatMap((clause): readonly unknown[] =>
+      "targets" in clause
+        ? [clause.query ?? clause.values, clause.targets.map((item) => item.path)]
+        : [clause.value, clause.path],
+    );
+  /**
+   * The columns a `SET` list writes. A subfield or subscript keeps the rest of the column, so its
+   * old value is read.
+   */
+  const setColumns = (
+    place: Target,
+    verb: string,
+    own: readonly Entry[],
+    clauses: readonly SetClause[],
+  ): readonly string[] => {
+    const items = assignedColumns(clauses);
+    const names = [...new Set(items.map((item) => item.column))];
+    checkColumns(place, verb, names);
+    for (const { column, path } of items) {
+      if (path !== undefined && own[0] !== undefined) {
+        onColumn(statementReads, own[0], column);
+      }
+    }
+    return names;
+  };
+
   let kind: DataStatementUse["kind"] = kinds[statement._tag];
   let target: TableIdentity | undefined;
   let overwrites: readonly string[] = [];
@@ -307,43 +344,63 @@ export const resolveDataStatement = (
       const verb = (identity: TableIdentity) => `INSERT INTO ${labelOf(identity)}`;
       const place = targetOf(statement, verb, "an INSERT into a view");
       const where = verb(place.identity);
-      checkColumns(place, where, statement.columns);
+      const listed = statement.columns && [
+        ...new Set(statement.columns.map((item) => item.column)),
+      ];
+      checkColumns(place, where, listed);
       const { onConflict } = statement;
-      checkColumns(place, where, onConflict?.target?.columns);
-      checkColumns(
-        place,
-        where,
-        onConflict?.update?.assignments.map((assignment) => assignment.column),
-      );
-      const own = entryOf(place, undefined);
+      const conflict = onConflict?.target;
+      const own = entryOf(place, statement.alias);
       const excluded = own.map((entry) => ({ columns: entry.columns, name: "excluded" }));
       scope = { entries: [...own, ...excluded] };
+      const updated = setColumns(place, where, own, onConflict?.update?.assignments ?? []);
+      if (statement.columns !== undefined) {
+        resolveNodes(place, where, [statement.columns.map((item) => item.path)], { entries: [] });
+      }
       if (statement.query !== undefined) {
         resolveNodes(place, where, [statement.query], { entries: [] });
       }
       if (statement.values !== undefined) {
         resolveNodes(place, where, [statement.values], { entries: [] });
       }
-      if (onConflict?.target?.where !== undefined) {
-        resolveNodes(place, where, [onConflict.target.where], { entries: own });
+      if (conflict !== undefined && "terms" in conflict) {
+        const expressions = conflict.terms.map((term) => term.expression);
+        checkColumns(
+          place,
+          where,
+          expressions.flatMap((item) => termColumn(item) ?? []),
+        );
+        // The terms only choose the arbiter: their names are checked and nothing is read.
+        resolveNodes(
+          place,
+          where,
+          expressions.filter((item) => termColumn(item) === undefined),
+          { entries: own },
+          collector(),
+        );
+        if (conflict.where !== undefined) {
+          resolveNodes(place, where, [conflict.where], { entries: own });
+        }
       }
       if (onConflict?.update !== undefined) {
         resolveNodes(
           place,
           where,
-          [
-            onConflict.update.assignments.map((assignment) => assignment.value),
-            onConflict.update.where,
-          ],
+          [evaluated(onConflict.update.assignments), onConflict.update.where],
           scope,
         );
       }
+      if (conflict !== undefined && place.table !== undefined && refusals.length === 0) {
+        const refusal = arbiterRefusal(state, place.table, conflict);
+        if (refusal !== undefined) {
+          refusals.push({ identity: place.identity, refusal, verb: where });
+        }
+      }
       reading = onConflict !== undefined;
       target = place.identity;
-      overwrites = onConflict?.update?.assignments.map((assignment) => assignment.column) ?? [];
+      overwrites = updated;
       writes = [place.identity];
-      const inserted =
-        statement.columns ?? (place.table?.columns ?? []).map((column) => column.name);
+      const inserted = listed ?? (place.table?.columns ?? []).map((column) => column.name);
       written = [...new Set([...inserted, ...overwrites])].map((column) => ({
         column,
         table: place.identity,
@@ -357,24 +414,28 @@ export const resolveDataStatement = (
         `${update ? "UPDATE" : "DELETE FROM"} ${labelOf(identity)}`;
       const place = targetOf(statement, verb, `${update ? "an UPDATE" : "a DELETE"} of a view`);
       const where = verb(place.identity);
-      const assigned = update ? statement.assignments.map((assignment) => assignment.column) : [];
-      checkColumns(place, where, assigned);
+      const own = entryOf(place, statement.alias);
+      const assigned = update ? setColumns(place, where, own, statement.assignments) : [];
       const item = update ? statement.from : statement.using;
       // The written table comes first in the level of the `FROM` or `USING` item.
       scope = {
-        entries: entryOf(place, statement.alias),
+        entries: own,
         ...(item === undefined ? {} : { from: qualified(item, temporaries) }),
       };
       if (place.table !== undefined) {
         resolveNodes(
           place,
           where,
-          [
-            update ? statement.assignments.map((assignment) => assignment.value) : [],
-            statement.where,
-          ],
+          [update ? evaluated(statement.assignments) : [], statement.where],
           scope,
         );
+      }
+      if (statement.cursor !== undefined) {
+        refusals.push({
+          identity: place.identity,
+          refusal: { code: NotModelledYet, reason: "cursors are not supported yet" },
+          verb: `${where} … WHERE CURRENT OF`,
+        });
       }
       reading = true;
       target = place.identity;

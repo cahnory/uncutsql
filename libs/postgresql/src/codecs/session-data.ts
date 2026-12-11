@@ -7,9 +7,9 @@ import type { Codec } from "@uncutsql/codec";
 
 import { trivia } from "../lexer/trivia.ts";
 import { parseRegclass, regclassLiteral } from "../model/sequences.ts";
+import type { IndexTerm } from "./create-index.ts";
 import {
   closeParen,
-  columnList,
   comma,
   decodeQualifiedName,
   encodeQualifiedName,
@@ -19,18 +19,21 @@ import {
   peek,
   phrase,
   reader,
+  sequence,
   take,
 } from "./create-table/clauses.ts";
 import type { QualifiedName, Reader } from "./create-table/clauses.ts";
 import {
   assignmentsRule,
+  defaultRefusal,
   notYet,
   onConflictRule,
   rejectWords,
+  targetListRule,
   valueRule,
   valuesRule,
 } from "./data-statements.ts";
-import type { OnConflict, Value } from "./data-statements.ts";
+import type { OnConflict, SetTarget, Value } from "./data-statements.ts";
 import { rejectAt } from "./expression/members.ts";
 import type { Expression } from "./expression/types.ts";
 import { keyword } from "./lexical.ts";
@@ -72,15 +75,16 @@ export interface SequencePositionCopy {
 }
 
 /**
- * `INSERT INTO [schema.]name [(column, …)] [OVERRIDING { SYSTEM | USER } VALUE] source
+ * `INSERT INTO [schema.]name [AS alias] [(target, …)] [OVERRIDING { SYSTEM | USER } VALUE] source
  * [ON CONFLICT …]`, where the source is a query, `VALUES (…), …` or `DEFAULT VALUES`. Exactly one of
  * `query`, `values` and `defaultValues` is present. As in PostgreSQL, `OVERRIDING` does not go with
  * `DEFAULT VALUES`.
  */
 export interface Insert {
   readonly _tag: "Insert";
-  /** At least one column when present. */
-  readonly columns?: readonly string[];
+  readonly alias?: string;
+  /** At least one target when present. */
+  readonly columns?: readonly SetTarget[];
   readonly defaultValues?: true;
   readonly name: string;
   readonly onConflict?: OnConflict;
@@ -131,6 +135,7 @@ export const commitRule = (): Codec<Commit> =>
   bare("Commit", "COMMIT", ["AND", "PREPARED", "TRANSACTION", "WORK"]);
 
 const words = {
+  as: keyword("AS"),
   copied: [comma, keyword("last_value"), comma, keyword("is_called"), closeParen, keyword("FROM")],
   defaultValues: phrase("DEFAULT VALUES"),
   insert: keyword("INSERT"),
@@ -141,6 +146,12 @@ const words = {
   on: keyword("ON"),
   only: keyword("ONLY"),
   overriding: keyword("OVERRIDING"),
+  /** What starts a parenthesized query, not a column list: `values` alone is a column name. */
+  parenthesizedQuery: [
+    ...["SELECT", "WITH", "TABLE"].map((word) => sequence(`(${word}`, [openParen, keyword(word)])),
+    sequence("(VALUES (", [openParen, keyword("VALUES"), openParen]),
+    sequence("((", [openParen, openParen]),
+  ],
   queryContinuations: [
     "UNION",
     "INTERSECT",
@@ -312,18 +323,21 @@ export const insertRule = ({
   expression,
   names,
   query,
+  term,
 }: {
   readonly expression: Codec<Expression>;
   readonly names: PostgresNames;
   readonly query: Codec<Query>;
+  /** An index term, as `ON CONFLICT` names it. */
+  readonly term: Codec<IndexTerm>;
 }): Codec<Insert> => {
-  const columns = columnList(names);
-  const value = valueRule(expression);
-  const rows = valuesRule(value);
+  const columns = targetListRule(names, expression);
+  const rows = valuesRule(valueRule(expression));
   const conflict = onConflictRule({
-    assignments: assignmentsRule(names, value),
+    assignments: assignmentsRule(names, expression),
     expression,
     names,
+    term,
   });
   /**
    * A bare `VALUES` list, which may hold `DEFAULT`, is `values`; every other source is `query`,
@@ -364,8 +378,18 @@ export const insertRule = ({
             return yield* Effect.fail(parseError(cursor, "INSERT INTO"));
           }
           const target = yield* decodeQualifiedName(names, state);
-          yield* rejectWords(state, "INSERT …", ["AS"]);
-          const list = (yield* peek(state, openParen)) ? yield* need(state, columns) : undefined;
+          const alias =
+            (yield* take(state, words.as)) === undefined
+              ? undefined
+              : yield* need(state, names.columnId);
+          // A parenthesis starts the column list unless it starts the query.
+          let queryNext = false;
+          for (const start of words.parenthesizedQuery) {
+            queryNext ||= yield* peek(state, start);
+          }
+          const listStart = state.cursor;
+          const list =
+            !queryNext && (yield* peek(state, openParen)) ? yield* need(state, columns) : undefined;
           const overriding = yield* decodeOverriding(state);
           if (overriding !== undefined && (yield* peek(state, words.defaultValues))) {
             return yield* rejectAt(state.cursor, "VALUES or a query after OVERRIDING … VALUE");
@@ -378,9 +402,18 @@ export const insertRule = ({
             ? { onConflict: yield* need(state, conflict) }
             : {};
           yield* rejectWords(state, "INSERT …", ["RETURNING"]);
+          for (const row of "values" in source ? source.values : []) {
+            for (const [at, item] of (list ?? []).entries()) {
+              const refused = defaultRefusal(item, row[at]);
+              if (refused !== undefined) {
+                return yield* rejectAt(listStart, refused);
+              }
+            }
+          }
           return finish(state, {
             _tag: "Insert" as const,
             ...target,
+            ...(alias === undefined ? {} : { alias }),
             ...(list === undefined ? {} : { columns: list }),
             ...(overriding === undefined ? {} : { overriding }),
             ...source,
@@ -389,7 +422,9 @@ export const insertRule = ({
         }),
       encode: (value) =>
         Effect.gen(function* () {
-          const target = yield* encodeQualifiedName(names, value);
+          const alias =
+            value.alias === undefined ? "" : ` AS ${yield* names.columnId.encode(value.alias)}`;
+          const target = `${yield* encodeQualifiedName(names, value)}${alias}`;
           const list =
             value.columns === undefined ? "" : ` ${yield* columns.encode(value.columns)}`;
           const sources = [value.defaultValues, value.query, value.values].filter(

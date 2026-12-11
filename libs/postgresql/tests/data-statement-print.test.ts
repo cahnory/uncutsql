@@ -9,7 +9,7 @@ import type { DataStatementUse } from "@uncutsql/core";
 import { dialect } from "@uncutsql/postgresql";
 
 const structure =
-  "CREATE TABLE t (id integer PRIMARY KEY, a integer, b text); CREATE TABLE u (x integer, y integer);\n";
+  'CREATE TABLE t (id integer PRIMARY KEY, a integer, b text); CREATE TABLE u (x integer, y integer); CREATE UNIQUE INDEX t_b ON t (lower(b), b COLLATE "C" text_pattern_ops);\n';
 
 const prints = (sql: string): string[] => {
   const found: DataStatementUse[] = [];
@@ -27,10 +27,12 @@ const groups: Record<string, string[]> = {
     "DELETE FROM t WHERE (a = 1);",
   ],
   "delete all": ["DELETE FROM t;", "delete from t"],
+  "delete star": ["DELETE FROM t;", "delete from t *"],
   "delete using": [
     "DELETE FROM t USING u WHERE t.id = u.x;",
     "delete from t using u where t.id=u.x",
   ],
+  "insert alias": ["INSERT INTO t AS x (a) VALUES (1);", "insert into t as x(a) values(1)"],
   "insert default values": ["INSERT INTO t DEFAULT VALUES;", "insert into t default  values"],
   "insert on conflict": [
     "INSERT INTO t (id, a) VALUES (1, 2) ON CONFLICT (id) DO UPDATE SET a = excluded.a;",
@@ -50,10 +52,18 @@ const groups: Record<string, string[]> = {
     "INSERT INTO t (id, a) OVERRIDING USER VALUE SELECT x, y FROM u;",
     "insert into t (id,a) overriding user\nvalue select x,y from u",
   ],
+  "insert parenthesized query": [
+    "INSERT INTO t SELECT 1 UNION SELECT 2;",
+    "insert into t ((select 1) union (select 2))",
+  ],
   "insert query": [
     "INSERT INTO t (a, b) SELECT x, 'k' FROM u WHERE x > 1;",
     "insert into t (a,b) select x,'k' from u where x>1",
     "INSERT INTO t (a, b) SELECT x, 'k' FROM u WHERE (x > 1);",
+  ],
+  "insert subscript": [
+    "INSERT INTO t (a[1], b.f) VALUES (1, 2);",
+    "insert into t(a[1],b.f)values(1,2)",
   ],
   "insert table": ["INSERT INTO t (id, a) TABLE u;", "insert into t(id,a) table u *"],
   "insert values": [
@@ -66,6 +76,14 @@ const groups: Record<string, string[]> = {
     "insert into t(id) (values(1),(2)) order by 1 limit 1",
   ],
   lock: ["LOCK TABLE t IN ACCESS EXCLUSIVE MODE;", "lock table t in access exclusive mode"],
+  "on conflict expression": [
+    'INSERT INTO t (id) VALUES (1) ON CONFLICT (lower(b), b COLLATE "C" text_pattern_ops) DO NOTHING;',
+    'insert into t(id) values(1) on conflict((lower(b)), (b) collate "C" text_pattern_ops) do nothing',
+  ],
+  "on conflict on constraint": [
+    "INSERT INTO t (id) VALUES (1) ON CONFLICT ON CONSTRAINT t_pkey DO NOTHING;",
+    "insert into t(id) values(1) on  conflict on constraint t_pkey do nothing",
+  ],
   query: [
     "SELECT a FROM t WHERE a = 1;",
     "select a from t where (a=1)",
@@ -75,6 +93,16 @@ const groups: Record<string, string[]> = {
   "query empty list": ["SELECT FROM t;", "select all from t"],
   "query table": ["TABLE t;", "table t *", "(table t)"],
   "query values": ["VALUES (1, 'a');", "values(1,'a')"],
+  "row set": ["UPDATE t SET (a, b) = (1, DEFAULT);", "update t set (a,b) = row(1, default)"],
+  "row set from a query": [
+    "UPDATE t SET (a, b) = (SELECT x, 'k' FROM u);",
+    "update t set (a,b)=((select x,'k' from u))",
+  ],
+  "row set of one column": ["UPDATE t SET (a) = ROW (1);", "update t set(a)=row(1)"],
+  "subscript and subfield set": [
+    "UPDATE t SET a[1] = 1, a[2:] = 2, a[:3] = 3, b.f[1].g = 4;",
+    "update t set a [ 1 ]=1, a[2 :]=2, a[: 3]=3, b . f [1] . g=4",
+  ],
   truncate: [
     "TRUNCATE t;",
     "TRUNCATE TABLE t;",
@@ -98,10 +126,15 @@ const groups: Record<string, string[]> = {
     "UPDATE t -- c\n SET a = 1, /* c */ b = 'x' WHERE (id = 3)",
   ],
   "update alias": ["UPDATE t AS z SET a = 1;", "UPDATE t z SET a = 1;", "update t as z set a = 1"],
+  "update every from item": [
+    "UPDATE t SET a = d.k FROM u, (SELECT 1 AS k) AS d, generate_series(1, 2) AS g;",
+    "update t set a=d.k from u,(select 1 as k) d,generate_series(1,2) g",
+  ],
   "update from": [
     "UPDATE t SET a = u.x FROM u WHERE t.id = u.y;",
     "update t set a = u.x from u where t.id=u.y",
   ],
+  "update star": ["UPDATE t SET a = 1;", "UPDATE t * SET a = 1;"],
 };
 
 for (const [name, spellings] of Object.entries(groups)) {

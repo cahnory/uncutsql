@@ -1,6 +1,6 @@
 // `DROP` and `ALTER TABLE` over the structure that the statements before them give (ADR 0036
 // Decision 3). Each change checks every precondition first, then applies whole.
-import { tableKey } from "@uncutsql/core";
+import { schemaValueEqual, tableKey } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseColumn,
@@ -15,9 +15,12 @@ import type {
   SchemaValue,
   TableIdentity,
 } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
 import type { AlterIdentityChange } from "../codecs/alter-table.ts";
+import type { IndexTerm } from "../codecs/create-index.ts";
 import type { SequenceOption } from "../codecs/create-table/types.ts";
+import type { ConflictTarget } from "../codecs/data-statements.ts";
 import type { Expression } from "../codecs/expression/types.ts";
 import { identitySequence } from "../migration/canonical.ts";
 import { retypableWithoutUsing } from "../migration/casts.ts";
@@ -40,6 +43,7 @@ import { functionDependents, functionResultColumns } from "./function-calls.ts";
 import type { FunctionDependent } from "./function-calls.ts";
 import { maxNameBytes, nameTooLong, relationIdentity } from "./identity.ts";
 import { includeOption, termColumn } from "./indexes.ts";
+import { isDefaultOperatorClass } from "./operator-classes.ts";
 import type { ColumnsOf, Entry } from "./scopes.ts";
 import { canonicalSequenceValues, sequenceProperties } from "./sequences.ts";
 import { isMaterialized, queryRelations } from "./views.ts";
@@ -287,6 +291,152 @@ const setIndexes = (state: Structure, table: string, next: readonly DatabaseInde
   } else {
     state.tableIndexes.delete(table);
   }
+};
+
+/**
+ * An index expression as `ON CONFLICT` compares it: every column is of the one table, and both
+ * spellings of a cast are one.
+ */
+const compared = (node: unknown): unknown => {
+  if (Array.isArray(node)) {
+    return node.map(compared);
+  }
+  if (!isRecord(node)) {
+    return node;
+  }
+  if (node["_tag"] === "ColumnReference") {
+    return { _tag: "ColumnReference", column: node["column"] };
+  }
+  return Object.fromEntries(
+    Object.entries(node).map(([key, item]) => [
+      key,
+      key === "syntax" && node["_tag"] === "CastExpression" ? "CAST" : compared(item),
+    ]),
+  );
+};
+
+/** The classes of one operator family and input type as another of its names. */
+const operatorClassAliases: Readonly<Record<string, string>> = {
+  cidr_ops: "inet_ops",
+  varchar_ops: "text_ops",
+  varchar_pattern_ops: "text_pattern_ops",
+};
+const operatorClass = (name: string) => operatorClassAliases[name] ?? name;
+
+interface KeyTerm {
+  readonly collation?: string;
+  readonly expression: Expression;
+  readonly opclass?: string;
+}
+
+/**
+ * Whether `element` of an `ON CONFLICT` target is the key `term`: the same column or expression,
+ * and the term has the collation and operator class the element writes. The collation of an
+ * expression term without `COLLATE` is not inferred, so any written one is accepted.
+ */
+const inferred = (table: DatabaseTable, element: IndexTerm, term: KeyTerm): boolean => {
+  const name = termColumn(term.expression);
+  if (
+    name !== termColumn(element.expression) ||
+    (name === undefined &&
+      !schemaValueEqual(
+        compared(element.expression) as SchemaValue,
+        compared(term.expression) as SchemaValue,
+      ))
+  ) {
+    return false;
+  }
+  const column = table.columns.find((item) => item.name === name);
+  const collation =
+    term.collation ??
+    (column === undefined
+      ? undefined
+      : ((column.constraints.find((item) => item.kind === collateKind)?.properties["collation"] as
+          | string
+          | undefined) ?? "default"));
+  if (
+    element.collation !== undefined &&
+    collation !== undefined &&
+    element.collation !== collation
+  ) {
+    return false;
+  }
+  if (element.opclass === undefined) {
+    return true;
+  }
+  const written = operatorClass(element.opclass.name);
+  return term.opclass === undefined
+    ? isDefaultOperatorClass("btree", written, column?.dataType as unknown as DataType | undefined)
+    : written === operatorClass(term.opclass);
+};
+
+/**
+ * Why `ON CONFLICT` finds no arbiter on `table`, as PostgreSQL infers one from its declared keys and
+ * unique indexes. A partial index matches any written predicate: whether it implies the index's own
+ * is not decided.
+ */
+export const arbiterRefusal = (
+  state: Structure,
+  table: DatabaseTable,
+  target: ConflictTarget,
+): Refusal | undefined => {
+  const key = tableKey(table.identity);
+  const keys = namedConstraints(table).filter(
+    (item) => item.kind === "PrimaryKey" || item.kind === "Unique",
+  );
+  if ("constraint" in target) {
+    const name = target.constraint;
+    if (keys.some((item) => item.name === name)) {
+      return undefined;
+    }
+    return namedConstraints(table).some((item) => item.name === name) ||
+      constraintTrigger(state, key, name) !== undefined
+      ? refusal("IncompatibleChange", "constraint in ON CONFLICT clause has no associated index")
+      : refusal(
+          "UndeclaredConstraint",
+          `constraint ${JSON.stringify(name)} for table ${JSON.stringify(table.identity.name)} does not exist`,
+          { missing: missingConstraint(key, name) },
+        );
+  }
+  const candidates: { readonly partial: boolean; readonly terms: readonly KeyTerm[] }[] = [
+    ...keys.map((item) => ({
+      partial: false,
+      terms: ownColumns(item).map((column) => ({
+        expression: { _tag: "ColumnReference" as const, column },
+      })),
+    })),
+    ...(state.tableIndexes.get(key) ?? [])
+      .filter((index) => index.unique)
+      .map((index) => ({
+        partial: index.where !== null,
+        terms: index.terms as unknown as readonly KeyTerm[],
+      })),
+  ];
+  const columnsIn = (terms: readonly { readonly expression: Expression }[]) => [
+    ...new Set(terms.flatMap((term) => termColumn(term.expression) ?? [])),
+  ];
+  // `((t.a))` names the column `a`.
+  const elements = target.terms.map((element) => ({
+    ...element,
+    expression: compared(element.expression) as Expression,
+  }));
+  const found = candidates.some(
+    ({ partial, terms }) =>
+      (!partial || target.where !== undefined) &&
+      sameSet(columnsIn(terms), columnsIn(elements)) &&
+      elements.every((element) => terms.some((term) => inferred(table, element, term))) &&
+      terms.every(
+        (term) =>
+          termColumn(term.expression) !== undefined ||
+          elements.some(({ expression }) => inferred(table, { expression }, term)),
+      ),
+  );
+  return found
+    ? undefined
+    : refusal(
+        "IncompatibleChange",
+        "there is no unique or exclusion constraint matching the ON CONFLICT specification",
+      );
 };
 
 /**

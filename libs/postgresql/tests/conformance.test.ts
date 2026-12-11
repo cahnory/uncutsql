@@ -270,6 +270,7 @@ const insert = {
     "INSERT INTO t (a) SELECT 1 ON CONFLICT DO NOTHING",
     "INSERT INTO t VALUES (1) ON CONFLICT (a) WHERE a > 0 DO NOTHING",
     "INSERT INTO t VALUES (1) ON CONFLICT (a, b) DO UPDATE SET a = 2, b = DEFAULT WHERE t.a < 3",
+    "INSERT INTO t AS x (p.f) VALUES (1) ON CONFLICT ON CONSTRAINT c DO NOTHING",
   ],
   rejected: [
     "INSERT INTO t",
@@ -279,11 +280,11 @@ const insert = {
     "INSERT INTO t OVERRIDING VALUE VALUES (1)",
     "INSERT INTO t OVERRIDING SYSTEM VALUES (1)",
     "INSERT INTO t OVERRIDING SYSTEM VALUE DEFAULT VALUES",
-    "INSERT INTO t VALUES (1) ON CONFLICT ON CONSTRAINT c DO NOTHING",
     "INSERT INTO t VALUES (1) ON CONFLICT DO UPDATE SET a = 1",
-    "INSERT INTO t VALUES (1) ON CONFLICT (a) DO UPDATE SET (a, b) = (1, 2)",
+    "INSERT INTO t VALUES (1) ON CONFLICT (a DESC) DO NOTHING",
+    "INSERT INTO t VALUES (1) ON CONFLICT (a) DO UPDATE SET (a, b) = (1)",
     "INSERT INTO t VALUES ()",
-    "INSERT INTO t AS x VALUES (1)",
+    "INSERT INTO t x VALUES (1)",
   ],
 };
 const deleteStatement = {
@@ -312,14 +313,15 @@ const update = {
     "UPDATE t SET a = 1",
     "UPDATE ONLY s.t AS x SET a = DEFAULT, b = x.b + 1 FROM u WHERE x.a = u.a",
     "UPDATE t x SET a = (SELECT max(b) FROM u) FROM u JOIN v ON u.a = v.a",
+    "UPDATE t * SET (a, b) = (1, DEFAULT), c[1:2] = '{1}' WHERE CURRENT OF c",
   ],
   rejected: [
     "UPDATE t",
     "UPDATE t SET",
     "UPDATE t SET a = 1 RETURNING a",
-    "UPDATE t SET (a, b) = (1, 2)",
+    "UPDATE t SET (a) = (1)",
     "UPDATE t SET a = 1 FROM u,",
-    "UPDATE t SET a = 1 WHERE CURRENT OF c",
+    "UPDATE t SET a = 1 WHERE CURRENT OF",
   ],
 };
 const lockTable = {

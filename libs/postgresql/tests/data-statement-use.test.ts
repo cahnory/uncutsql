@@ -315,7 +315,7 @@ test("a write to a view is refused as not supported yet", () => {
 });
 
 // The label a transaction adds to an enum cannot be used in the same transaction.
-const enumHead = `CREATE TYPE public.s AS ENUM ('a');\nCREATE TABLE public.e (a public.s, n integer);\nBEGIN;\nALTER TYPE public.s ADD VALUE 'b';\n`;
+const enumHead = `CREATE TYPE public.s AS ENUM ('a');\nCREATE TABLE public.e (a public.s, n integer UNIQUE);\nBEGIN;\nALTER TYPE public.s ADD VALUE 'b';\n`;
 const labelCodes = (statement: string) =>
   diagnostics(`${enumHead}${statement};\nCOMMIT;`).map((item) => `${item.code}@${item.statement}`);
 

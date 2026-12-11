@@ -151,8 +151,11 @@ const bare = (expression: Expression): boolean => {
 
 const termShape = "a column, a function call or a parenthesized expression";
 
-/** Builds one index term. */
-const indexTermRule = ({ expression, names }: CreateIndexRules): Codec<IndexTerm> =>
+/** Builds one index term, also an `ON CONFLICT` target. */
+export const indexTermRule = ({
+  expression,
+  names,
+}: Pick<CreateIndexRules, "expression" | "names">): Codec<IndexTerm> =>
   make<IndexTerm>({
     decode: (cursor) =>
       Effect.gen(function* () {

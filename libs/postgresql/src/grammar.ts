@@ -11,7 +11,7 @@ import { alterExtensionRule, createExtensionRule } from "./codecs/create-extensi
 import type { AlterExtensionUpdate, CreateExtension } from "./codecs/create-extension.ts";
 import { createFunctionRule } from "./codecs/create-function.ts";
 import type { CreateFunction } from "./codecs/create-function.ts";
-import { createIndexRule } from "./codecs/create-index.ts";
+import { createIndexRule, indexTermRule } from "./codecs/create-index.ts";
 import type { CreateIndex } from "./codecs/create-index.ts";
 import { createSchemaRule } from "./codecs/create-schema.ts";
 import type { CreateSchema } from "./codecs/create-schema.ts";
@@ -291,7 +291,13 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   );
   const begin = beginRule();
   const commit = commitRule();
-  const insert = insertRule({ expression, names, query });
+  const indexExpression = withoutSubqueries(expression, "index expressions");
+  const insert = insertRule({
+    expression,
+    names,
+    query,
+    term: indexTermRule({ expression: indexExpression, names }),
+  });
   const dataRules = {
     expression,
     from: fromItemRule(
@@ -308,7 +314,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const queryStatement = queryStatementRule(query);
   const createFunction = createFunctionRule({ defaultExpression, names, typeName: type });
   const createIndex = createIndexRule({
-    expression: withoutSubqueries(expression, "index expressions"),
+    expression: indexExpression,
     names,
     predicate: withoutSubqueries(expression, "index predicates"),
   });

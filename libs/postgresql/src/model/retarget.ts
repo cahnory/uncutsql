@@ -310,7 +310,12 @@ const retargetRelation = (statement: Statement, rename: Rename): Statement => {
         ...(statement.query === undefined ? {} : { query: rewrite(statement.query) }),
         ...(statement.columns === undefined
           ? {}
-          : { columns: columnNames(own, statement.columns) }),
+          : {
+              columns: statement.columns.map((item) => ({
+                ...item,
+                column: columnNames(own, [item.column])[0]!,
+              })),
+            }),
       });
     }
     default:

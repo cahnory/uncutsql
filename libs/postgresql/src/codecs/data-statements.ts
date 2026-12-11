@@ -1,20 +1,22 @@
-// The data statements of migrations (ADR 0046 Decision 1): UPDATE, DELETE, TRUNCATE, the VALUES and
-// ON CONFLICT parts of INSERT, and the refusal of DO. Only the written forms are read; their
-// variants are committed "not supported yet" errors.
+// The data statements of migrations (ADR 0046 Decision 1, ADR 0054 Decision 5.1): UPDATE, DELETE,
+// TRUNCATE, the SET, VALUES and ON CONFLICT parts of INSERT, and the refusal of DO. RETURNING is a
+// committed "not supported yet" error.
 import { Effect } from "effect";
 
 import { encodeError, located, make, parseError } from "@uncutsql/codec";
 import type { Codec, ParseError } from "@uncutsql/codec";
 
+import type { IndexTerm } from "./create-index.ts";
 import {
   closeParen,
-  columnList,
   comma,
   decodeQualifiedName,
   decodeRelationExpr,
+  dot,
   encodeQualifiedName,
   finish,
   need,
+  nonEmpty,
   openParen,
   peek,
   phrase,
@@ -23,10 +25,10 @@ import {
 } from "./create-table/clauses.ts";
 import type { QualifiedName, Reader } from "./create-table/clauses.ts";
 import { rejectAt } from "./expression/members.ts";
-import type { Expression } from "./expression/types.ts";
-import { keyword, operator } from "./lexical.ts";
+import type { Expression, ScalarSubquery } from "./expression/types.ts";
+import { keyword, operator, punctuation } from "./lexical.ts";
 import type { PostgresNames } from "./lexical.ts";
-import type { FromItem } from "./query/types.ts";
+import type { FromItem, Query } from "./query/types.ts";
 
 /** `DEFAULT` where a value is written: a `VALUES` cell or the right side of an assignment. */
 export interface DefaultValue {
@@ -36,35 +38,93 @@ export interface DefaultValue {
 /** A written value: an expression, or `DEFAULT`. */
 export type Value = DefaultValue | Expression;
 
-/** `column = value`. */
-export interface Assignment {
+/** One step of a subfield or subscript target, PostgreSQL's `indirection_el`. */
+export type Indirection =
+  | { readonly _tag: "FieldSelector"; readonly field: string }
+  | { readonly _tag: "Slice"; readonly lower?: Expression; readonly upper?: Expression }
+  | { readonly _tag: "Subscript"; readonly index: Expression };
+
+/** What is written: a column, or a subfield or element of it, as PostgreSQL's `set_target`. */
+export interface SetTarget {
   readonly column: string;
+  /** At least one step when present. */
+  readonly path?: readonly Indirection[];
+}
+
+/** `target = value`. */
+export interface Assignment extends SetTarget {
   readonly value: Value;
 }
 
 /**
- * `ON CONFLICT [(column, …) [WHERE predicate]] DO NOTHING | DO UPDATE SET … [WHERE condition]`.
- * `update` is absent for `DO NOTHING`; `DO UPDATE` always has a target.
+ * `(target, …) = [ROW] (value, …)` or `= (query)`. Exactly one of `query` and `values` is present.
+ * `ROW` is not kept: it is written for one column only, where PostgreSQL requires it.
+ */
+export interface RowAssignment {
+  readonly query?: Query;
+  /** At least one target. */
+  readonly targets: readonly SetTarget[];
+  /** One value per target. */
+  readonly values?: readonly Value[];
+}
+
+export type SetClause = Assignment | RowAssignment;
+
+/** One column of a `SET` list: a row assignment gives each of its targets one. */
+export interface AssignedColumn extends Assignment {
+  /** Set for a target of `= (query)`, whose `value` is the whole query. */
+  readonly fromQuery?: true;
+}
+
+export const assignedColumns = (clauses: readonly SetClause[]): readonly AssignedColumn[] =>
+  clauses.flatMap((clause): readonly AssignedColumn[] => {
+    if (!("targets" in clause)) {
+      return [clause];
+    }
+    const { query, targets, values } = clause;
+    return targets.map((target, index) =>
+      query === undefined
+        ? { ...target, value: values![index]! }
+        : { ...target, fromQuery: true, value: { _tag: "ScalarSubquery", query } },
+    );
+  });
+
+/**
+ * What `ON CONFLICT` names: `ON CONSTRAINT name`, or `(term, …) [WHERE predicate]`, whose terms are
+ * index terms without `ASC`, `DESC` or `NULLS`.
+ */
+export type ConflictTarget =
+  | { readonly constraint: string }
+  | {
+      /** At least one term. */
+      readonly terms: readonly IndexTerm[];
+      readonly where?: Expression;
+    };
+
+/**
+ * `ON CONFLICT [target] DO NOTHING | DO UPDATE SET … [WHERE condition]`. `update` is absent for
+ * `DO NOTHING`; `DO UPDATE` always has a target.
  */
 export interface OnConflict {
-  readonly target?: {
-    /** At least one column. */
-    readonly columns: readonly string[];
-    readonly where?: Expression;
-  };
+  readonly target?: ConflictTarget;
   readonly update?: {
-    /** At least one assignment. */
-    readonly assignments: readonly Assignment[];
+    /** At least one clause. */
+    readonly assignments: readonly SetClause[];
     readonly where?: Expression;
   };
 }
 
-/** `UPDATE [ONLY] [schema.]name [[AS] alias] SET column = value, … [FROM item] [WHERE condition]`. */
+/**
+ * `UPDATE [ONLY] [schema.]name [[AS] alias] SET clause, … [FROM item] [WHERE condition | WHERE
+ * CURRENT OF cursor]`. `name *` and `ONLY (name)` read as `name` and `ONLY name`.
+ */
 export interface Update {
   readonly _tag: "Update";
   readonly alias?: string;
-  /** At least one assignment. */
-  readonly assignments: readonly Assignment[];
+  /** At least one clause. */
+  readonly assignments: readonly SetClause[];
+  /** The cursor of `WHERE CURRENT OF`, never with `where`. */
+  readonly cursor?: string;
   readonly from?: FromItem;
   readonly name: string;
   readonly only?: true;
@@ -72,10 +132,15 @@ export interface Update {
   readonly where?: Expression;
 }
 
-/** `DELETE FROM [ONLY] [schema.]name [[AS] alias] [USING item] [WHERE condition]`. */
+/**
+ * `DELETE FROM [ONLY] [schema.]name [[AS] alias] [USING item] [WHERE condition | WHERE CURRENT OF
+ * cursor]`.
+ */
 export interface Delete {
   readonly _tag: "Delete";
   readonly alias?: string;
+  /** The cursor of `WHERE CURRENT OF`, never with `where`. */
+  readonly cursor?: string;
   readonly name: string;
   readonly only?: true;
   readonly schema?: string;
@@ -116,15 +181,17 @@ const words = {
   cascade: keyword("CASCADE"),
   conflict: keyword("CONFLICT"),
   continueIdentity: phrase("CONTINUE IDENTITY"),
+  currentOf: phrase("CURRENT OF"),
   default: keyword("DEFAULT"),
   delete: keyword("DELETE"),
   doNothing: phrase("DO NOTHING"),
   doUpdate: phrase("DO UPDATE"),
   from: keyword("FROM"),
   on: keyword("ON"),
-  only: keyword("ONLY"),
+  onConstraint: phrase("ON CONSTRAINT"),
   restartIdentity: phrase("RESTART IDENTITY"),
   restrict: keyword("RESTRICT"),
+  row: keyword("ROW"),
   set: keyword("SET"),
   table: keyword("TABLE"),
   truncate: keyword("TRUNCATE"),
@@ -135,7 +202,9 @@ const words = {
 };
 
 const equals = operator("=");
-const star = operator("*");
+const openBracket = punctuation("[");
+const closeBracket = punctuation("]");
+const colon = punctuation(":");
 
 /** What the data statements are built from. */
 export interface DataRules {
@@ -160,41 +229,195 @@ export const valueRule = (expression: Codec<Expression>): Codec<Value> =>
       value._tag === "DefaultValue" ? Effect.succeed("DEFAULT") : expression.encode(value),
   });
 
-/** `column = value, …`, at least one. A parenthesized column list is "not supported yet". */
-export const assignmentsRule = (
-  names: PostgresNames,
-  value: Codec<Value>,
-): Codec<readonly Assignment[]> =>
-  make<readonly Assignment[]>({
+/** `column` then its subfields, subscripts and slices. */
+const setTargetRule = (names: PostgresNames, expression: Codec<Expression>): Codec<SetTarget> =>
+  make<SetTarget>({
     decode: (cursor) =>
       Effect.gen(function* () {
         const state = reader(cursor);
-        const assignments: Assignment[] = [];
+        const column = yield* need(state, names.columnId);
+        const path: Indirection[] = [];
         while (true) {
-          if (yield* peek(state, openParen)) {
-            return yield* rejectAt(state.cursor, notYet("SET (columns) = …"));
-          }
-          const column = yield* need(state, names.columnId);
-          yield* need(state, equals);
-          assignments.push({ column, value: yield* need(state, value) });
-          if ((yield* take(state, comma)) === undefined) {
-            break;
+          if ((yield* take(state, dot)) !== undefined) {
+            path.push({ _tag: "FieldSelector", field: yield* need(state, names.columnLabel) });
+          } else if ((yield* take(state, openBracket)) !== undefined) {
+            const lower = (yield* peek(state, colon)) ? undefined : yield* need(state, expression);
+            if ((yield* take(state, colon)) === undefined) {
+              path.push({ _tag: "Subscript", index: lower! });
+            } else {
+              const upper = (yield* peek(state, closeBracket))
+                ? undefined
+                : yield* need(state, expression);
+              path.push({
+                _tag: "Slice",
+                ...(lower === undefined ? {} : { lower }),
+                ...(upper === undefined ? {} : { upper }),
+              });
+            }
+            yield* need(state, closeBracket);
+          } else {
+            return finish(state, path.length === 0 ? { column } : { column, path });
           }
         }
-        return finish(state, assignments);
       }),
-    encode: (assignments) =>
+    encode: ({ column, path = [] }) =>
       Effect.gen(function* () {
-        if (assignments.length === 0) {
-          return yield* encodeError("Expected at least one assignment");
+        let text = yield* names.columnId.encode(column);
+        const bound = (value: Expression | undefined) =>
+          value === undefined ? Effect.succeed("") : expression.encode(value);
+        for (const step of path) {
+          text +=
+            step._tag === "FieldSelector"
+              ? `.${yield* names.columnLabel.encode(step.field)}`
+              : step._tag === "Subscript"
+                ? `[${yield* expression.encode(step.index)}]`
+                : `[${yield* bound(step.lower)}:${yield* bound(step.upper)}]`;
         }
+        return text;
+      }),
+  });
+
+/** `(target, …)`, at least one: an `INSERT` column list, or the left side of a row `SET`. */
+export const targetListRule = (
+  names: PostgresNames,
+  expression: Codec<Expression>,
+): Codec<readonly SetTarget[]> => {
+  const target = setTargetRule(names, expression);
+  return make<readonly SetTarget[]>({
+    decode: (cursor) =>
+      Effect.gen(function* () {
+        const state = reader(cursor);
+        yield* need(state, openParen);
+        const targets: SetTarget[] = [];
+        do {
+          targets.push(yield* need(state, target));
+        } while ((yield* take(state, comma)) !== undefined);
+        yield* need(state, closeParen);
+        return finish(state, targets);
+      }),
+    encode: (targets) =>
+      Effect.gen(function* () {
+        const parts: string[] = [];
+        for (const item of yield* nonEmpty(targets, "column")) {
+          parts.push(yield* target.encode(item));
+        }
+        return `(${parts.join(", ")})`;
+      }),
+  });
+};
+
+/** Why PostgreSQL refuses `DEFAULT` for a subfield or element, when `value` is one. */
+export const defaultRefusal = (
+  { path }: SetTarget,
+  value: Value | undefined,
+): string | undefined =>
+  path === undefined || value?._tag !== "DefaultValue"
+    ? undefined
+    : `a value (PostgreSQL cannot set ${path[0]!._tag === "FieldSelector" ? "a subfield" : "an array element"} to DEFAULT)`;
+
+/** `target = value` and `(target, …) = …`, at least one, separated by commas. */
+export const assignmentsRule = (
+  names: PostgresNames,
+  expression: Codec<Expression>,
+): Codec<readonly SetClause[]> => {
+  const value = valueRule(expression);
+  const target = setTargetRule(names, expression);
+  const targets = targetListRule(names, expression);
+
+  const decodeValues = (state: Reader) =>
+    Effect.gen(function* () {
+      yield* need(state, openParen);
+      const values: Value[] = [];
+      do {
+        values.push(yield* need(state, value));
+      } while ((yield* take(state, comma)) !== undefined);
+      yield* need(state, closeParen);
+      return values;
+    });
+
+  /** `[ROW] (value, …)` or `(query)`, the right side of a row assignment. */
+  const decodeRow = (state: Reader, list: readonly SetTarget[]) =>
+    Effect.gen(function* () {
+      const start = state.cursor;
+      const row = (yield* take(state, words.row)) !== undefined;
+      // A parenthesized query is an expression; a list of values is not.
+      const found = row ? undefined : yield* Effect.option(expression.decode(state.cursor));
+      if (found?._tag === "Some" && found.value.value._tag === "ScalarSubquery") {
+        const subquery = yield* need(state, expression);
+        return { query: (subquery as ScalarSubquery).query, targets: list };
+      }
+      const values = yield* decodeValues(state);
+      if (!row && values.length === 1) {
+        return yield* rejectAt(start, "a sub-SELECT or ROW() expression");
+      }
+      if (values.length !== list.length) {
+        return yield* rejectAt(start, "as many values as columns");
+      }
+      return { targets: list, values };
+    });
+
+  const decodeClause = (state: Reader) =>
+    Effect.gen(function* () {
+      const start = state.cursor;
+      const row = yield* peek(state, openParen);
+      const list = row ? yield* need(state, targets) : [yield* need(state, target)];
+      yield* need(state, equals);
+      const clause: SetClause = row
+        ? yield* decodeRow(state, list)
+        : { ...list[0]!, value: yield* need(state, value) };
+      for (const item of assignedColumns([clause])) {
+        const refused = defaultRefusal(item, item.value);
+        if (refused !== undefined) {
+          return yield* rejectAt(start, refused);
+        }
+      }
+      return clause;
+    });
+
+  const encodeClause = (clause: SetClause) =>
+    Effect.gen(function* () {
+      if (!("targets" in clause)) {
+        const { value: written, ...left } = clause;
+        return `${yield* target.encode(left)} = ${yield* value.encode(written)}`;
+      }
+      const left = yield* targets.encode(clause.targets);
+      if ((clause.query === undefined) === (clause.values === undefined)) {
+        return yield* encodeError("Expected exactly one of query and values");
+      }
+      if (clause.query !== undefined) {
+        const source = yield* expression.encode({ _tag: "ScalarSubquery", query: clause.query });
+        return `${left} = ${source}`;
+      }
+      if (clause.values!.length !== clause.targets.length) {
+        return yield* encodeError("Expected as many values as columns");
+      }
+      const printed: string[] = [];
+      for (const item of clause.values!) {
+        printed.push(yield* value.encode(item));
+      }
+      return `${left} = ${printed.length === 1 ? "ROW " : ""}(${printed.join(", ")})`;
+    });
+
+  return make<readonly SetClause[]>({
+    decode: (cursor) =>
+      Effect.gen(function* () {
+        const state = reader(cursor);
+        const clauses: SetClause[] = [];
+        do {
+          clauses.push(yield* decodeClause(state));
+        } while ((yield* take(state, comma)) !== undefined);
+        return finish(state, clauses);
+      }),
+    encode: (clauses) =>
+      Effect.gen(function* () {
         const printed: string[] = [];
-        for (const { column, value: item } of assignments) {
-          printed.push(`${yield* names.columnId.encode(column)} = ${yield* value.encode(item)}`);
+        for (const clause of yield* nonEmpty(clauses, "assignment")) {
+          printed.push(yield* encodeClause(clause));
         }
         return printed.join(", ");
       }),
   });
+};
 
 /** `VALUES (value, …), …`: the rows of an INSERT. */
 export const valuesRule = (value: Codec<Value>): Codec<readonly (readonly Value[])[]> =>
@@ -237,27 +460,59 @@ export const onConflictRule = ({
   assignments,
   expression,
   names,
+  term,
 }: {
-  readonly assignments: Codec<readonly Assignment[]>;
+  readonly assignments: Codec<readonly SetClause[]>;
   readonly expression: Codec<Expression>;
   readonly names: PostgresNames;
+  readonly term: Codec<IndexTerm>;
 }): Codec<OnConflict> => {
-  const columns = columnList(names);
+  /** `(term, …)`, refusing the ordering that PostgreSQL refuses here. */
+  const decodeTerms = (state: Reader) =>
+    Effect.gen(function* () {
+      yield* need(state, openParen);
+      const terms: IndexTerm[] = [];
+      do {
+        const start = state.cursor;
+        const item = yield* need(state, term);
+        if (item.order !== undefined || item.nulls !== undefined) {
+          const what = item.order === undefined ? "NULLS FIRST/LAST" : "ASC/DESC";
+          return yield* rejectAt(start, `a conflict target without ${what}`);
+        }
+        terms.push(item);
+      } while ((yield* take(state, comma)) !== undefined);
+      yield* need(state, closeParen);
+      return terms;
+    });
+  const encodeConflictTarget = (target: ConflictTarget) =>
+    Effect.gen(function* () {
+      if ("constraint" in target) {
+        return ` ON CONSTRAINT ${yield* names.columnId.encode(target.constraint)}`;
+      }
+      const printed: string[] = [];
+      for (const item of yield* nonEmpty(target.terms, "conflict target")) {
+        printed.push(yield* term.encode(item));
+      }
+      const where =
+        target.where === undefined ? "" : ` WHERE ${yield* expression.encode(target.where)}`;
+      return ` (${printed.join(", ")})${where}`;
+    });
   return make<OnConflict>({
     decode: (cursor) =>
       Effect.gen(function* () {
         const state = reader(cursor);
         yield* need(state, words.on);
         yield* need(state, words.conflict);
-        yield* rejectWords(state, "ON CONFLICT", ["ON"]);
         let target: OnConflict["target"];
-        if (yield* peek(state, openParen)) {
-          const list = yield* need(state, columns);
+        if ((yield* take(state, words.onConstraint)) !== undefined) {
+          target = { constraint: yield* need(state, names.columnId) };
+        } else if (yield* peek(state, openParen)) {
+          const terms = yield* decodeTerms(state);
           const where =
             (yield* take(state, words.where)) === undefined
               ? undefined
               : yield* need(state, expression);
-          target = { columns: list, ...(where === undefined ? {} : { where }) };
+          target = { terms, ...(where === undefined ? {} : { where }) };
         }
         if ((yield* take(state, words.doNothing)) !== undefined) {
           return finish(state, target === undefined ? {} : { target });
@@ -283,10 +538,7 @@ export const onConflictRule = ({
       Effect.gen(function* () {
         let text = "ON CONFLICT";
         if (value.target !== undefined) {
-          text += ` ${yield* columns.encode(value.target.columns)}`;
-          if (value.target.where !== undefined) {
-            text += ` WHERE ${yield* expression.encode(value.target.where)}`;
-          }
+          text += yield* encodeConflictTarget(value.target);
         }
         if (value.update === undefined) {
           return `${text} DO NOTHING`;
@@ -300,19 +552,13 @@ export const onConflictRule = ({
   });
 };
 
-/** `[ONLY] [schema.]name [[AS] alias]`, with the key word `stop` ending the name. */
-const decodeTarget = (
-  names: PostgresNames,
-  state: Reader,
-  statement: string,
-  stop: Codec<void> | undefined,
-) =>
+/** `relation_expr [[AS] alias]`, with the key word `stop` ending the name. */
+const decodeTarget = (names: PostgresNames, state: Reader, stop: Codec<void> | undefined) =>
   Effect.gen(function* () {
-    const only = (yield* take(state, words.only)) !== undefined;
-    const target = yield* decodeQualifiedName(names, state);
-    if (yield* peek(state, star)) {
-      return yield* rejectAt(state.cursor, notYet(`${statement} … *`));
-    }
+    const { only, value: target } = yield* decodeRelationExpr(
+      state,
+      decodeQualifiedName(names, state),
+    );
     let alias: string | undefined;
     if (stop === undefined || !(yield* peek(state, stop))) {
       alias =
@@ -334,15 +580,31 @@ const encodeTarget = (
     return `${value.only ? "ONLY " : ""}${target}${alias}`;
   });
 
-const optionalWhere = (state: Reader, expression: Codec<Expression>) =>
+/** `WHERE condition` or `WHERE CURRENT OF cursor`, of `UPDATE` and `DELETE`. */
+const optionalWhere = (names: PostgresNames, state: Reader, expression: Codec<Expression>) =>
   Effect.gen(function* () {
-    return (yield* take(state, words.where)) === undefined
-      ? {}
-      : { where: yield* need(state, expression) };
+    if ((yield* take(state, words.where)) === undefined) {
+      return {};
+    }
+    return (yield* take(state, words.currentOf)) === undefined
+      ? { where: yield* need(state, expression) }
+      : { cursor: yield* need(state, names.columnId) };
+  });
+
+const encodeWhere = (
+  names: PostgresNames,
+  expression: Codec<Expression>,
+  { cursor, where }: Pick<Update, "cursor" | "where">,
+) =>
+  Effect.gen(function* () {
+    if (cursor !== undefined) {
+      return ` WHERE CURRENT OF ${yield* names.columnId.encode(cursor)}`;
+    }
+    return where === undefined ? "" : ` WHERE ${yield* expression.encode(where)}`;
   });
 
 export const updateRule = ({ expression, from, names }: DataRules): Codec<Update> => {
-  const assignments = assignmentsRule(names, valueRule(expression));
+  const assignments = assignmentsRule(names, expression);
   return located(
     "Update",
     make<Update>({
@@ -352,14 +614,14 @@ export const updateRule = ({ expression, from, names }: DataRules): Codec<Update
           if ((yield* take(state, words.update)) === undefined) {
             return yield* Effect.fail(parseError(cursor, "UPDATE"));
           }
-          const target = yield* decodeTarget(names, state, "UPDATE", words.set);
+          const target = yield* decodeTarget(names, state, words.set);
           yield* need(state, words.set);
           const set = yield* need(state, assignments);
           const source =
             (yield* take(state, words.from)) === undefined
               ? {}
               : { from: yield* need(state, from) };
-          const where = yield* optionalWhere(state, expression);
+          const where = yield* optionalWhere(names, state, expression);
           yield* rejectWords(state, "UPDATE …", ["RETURNING"]);
           return finish(state, {
             _tag: "Update" as const,
@@ -375,10 +637,7 @@ export const updateRule = ({ expression, from, names }: DataRules): Codec<Update
           if (value.from !== undefined) {
             text += ` FROM ${yield* from.encode(value.from)}`;
           }
-          if (value.where !== undefined) {
-            text += ` WHERE ${yield* expression.encode(value.where)}`;
-          }
-          return text;
+          return text + (yield* encodeWhere(names, expression, value));
         }),
     }),
   );
@@ -397,12 +656,12 @@ export const deleteRule = ({ expression, from, names }: DataRules): Codec<Delete
           ) {
             return yield* Effect.fail(parseError(cursor, "DELETE FROM"));
           }
-          const target = yield* decodeTarget(names, state, "DELETE FROM", undefined);
+          const target = yield* decodeTarget(names, state, undefined);
           const source =
             (yield* take(state, words.using)) === undefined
               ? {}
               : { using: yield* need(state, from) };
-          const where = yield* optionalWhere(state, expression);
+          const where = yield* optionalWhere(names, state, expression);
           yield* rejectWords(state, "DELETE …", ["RETURNING"]);
           return finish(state, { _tag: "Delete" as const, ...target, ...source, ...where });
         }),
@@ -412,10 +671,7 @@ export const deleteRule = ({ expression, from, names }: DataRules): Codec<Delete
           if (value.using !== undefined) {
             text += ` USING ${yield* from.encode(value.using)}`;
           }
-          if (value.where !== undefined) {
-            text += ` WHERE ${yield* expression.encode(value.where)}`;
-          }
-          return text;
+          return text + (yield* encodeWhere(names, expression, value));
         }),
     }),
   );
