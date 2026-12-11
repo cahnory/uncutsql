@@ -255,3 +255,24 @@ test("the language service completes table names in a query", () => {
     );
   }
 });
+
+test("set_config on search_path, or on an unknown setting name, is NotModelledYet", () => {
+  for (const sql of [
+    "SELECT pg_catalog.set_config('search_path', '', false);",
+    "SELECT set_config('SEARCH_PATH', 'x', true);",
+    "SELECT set_config(current_setting('a'), 'x', true);",
+    "INSERT INTO u SELECT set_config('search_path', 'x', false), 'y';",
+    "WITH s AS (SELECT set_config('search_path', 'x', false)) SELECT * FROM s;",
+  ]) {
+    const found = failures(sql);
+    assert.equal(found.length, 1, sql);
+    assert.equal(found[0]![0], "NotModelledYet", sql);
+    assert.match(String(found[0]![1]), /search_path/, sql);
+  }
+  for (const sql of [
+    "SELECT set_config('application_name', 'x', false);",
+    "SELECT other.set_config('search_path', 'x', false);",
+  ]) {
+    assert.deepEqual(failures(sql), [], sql);
+  }
+});

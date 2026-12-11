@@ -1690,7 +1690,9 @@ be empty), `ValuesBody` (columns `column1`, …), `TableBody` (`SELECT * FROM na
 to one) and compounds. A query is a data statement of kind `query` without target: it writes and
 overwrites nothing, changes no structure in any document, and `ONLY` and `*` read the named table.
 Its refusals are reported on the missing relation. After `COMMIT` it is `DataStatementAfterCommit`.
-A data statement may read an identity sequence. In an `INSERT`, a bare `VALUES` list is `values`;
+A data statement calling `set_config` (unqualified or `pg_catalog`) with the setting `search_path`,
+or with a non-literal setting name, is `NotModelledYet` (ADR 0053 Decision 4.3); other settings are
+accepted. A data statement may read an identity sequence. In an `INSERT`, a bare `VALUES` list is `values`;
 with clauses or set operators it is a `query`. Tests: `tests/top-level-query.test.ts`.
 
 **Breaking changes:** `Statement` gains `QueryStatement`; `QueryBody` gains `TableBody` and

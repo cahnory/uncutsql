@@ -53,34 +53,35 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 
 | Rank | Form                                          | Schemas | Occurrences |
 | ---- | --------------------------------------------- | ------- | ----------- |
-| 1    | `model: UndeclaredTable`                      | 3       | 115         |
-| 2    | `model: UndeclaredType`                       | 2       | 14          |
-| 3    | `model: UndeclaredFunction`                   | 2       | 6           |
-| 4    | `CREATE TABLE`                                | 2       | 3           |
-| 5    | `ALTER TABLE … ATTACH PARTITION`              | 1       | 55          |
-| 6    | `regconfig`                                   | 1       | 21          |
-| 7    | `CREATE POLICY`                               | 1       | 12          |
-| 8    | `ALTER TABLE … ENABLE ROW`                    | 1       | 11          |
-| 9    | `model: UndeclaredSequenceOwner`              | 1       | 8           |
-| 10   | `CREATE EVENT TRIGGER`                        | 1       | 6           |
-| 11   | `CREATE FUNCTION`                             | 1       | 6           |
-| 12   | `inet`                                        | 1       | 6           |
-| 13   | `model: AmbiguousFunctionCall`                | 1       | 4           |
-| 14   | `CREATE DOMAIN`                               | 1       | 2           |
-| 15   | `CREATE INDEX`                                | 1       | 2           |
-| 16   | `ALTER INDEX`                                 | 1       | 1           |
-| 17   | `ALTER TABLE … ALTER COLUMN … SET STATISTICS` | 1       | 1           |
-| 18   | `ALTER TABLE … ALTER COLUMN … SET STORAGE`    | 1       | 1           |
-| 19   | `CREATE AGGREGATE`                            | 1       | 1           |
-| 20   | `CREATE OPERATOR`                             | 1       | 1           |
-| 21   | `CREATE PUBLICATION`                          | 1       | 1           |
-| 22   | `FILTER`                                      | 1       | 1           |
-| 23   | `PARTITION BY`                                | 1       | 1           |
-| 24   | `UNLOGGED`                                    | 1       | 1           |
-| 25   | `bit`                                         | 1       | 1           |
-| 26   | `model: UnknownExtension`                     | 1       | 1           |
-| 27   | `model: UnsupportedMaterializedViewIndex`     | 1       | 1           |
-| 28   | `tsvector`                                    | 1       | 1           |
+| 1    | `model: NotModelledYet`                       | 5       | 5           |
+| 2    | `model: UndeclaredTable`                      | 3       | 115         |
+| 3    | `model: UndeclaredType`                       | 2       | 14          |
+| 4    | `model: UndeclaredFunction`                   | 2       | 6           |
+| 5    | `CREATE TABLE`                                | 2       | 3           |
+| 6    | `ALTER TABLE … ATTACH PARTITION`              | 1       | 55          |
+| 7    | `regconfig`                                   | 1       | 21          |
+| 8    | `CREATE POLICY`                               | 1       | 12          |
+| 9    | `ALTER TABLE … ENABLE ROW`                    | 1       | 11          |
+| 10   | `model: UndeclaredSequenceOwner`              | 1       | 8           |
+| 11   | `CREATE EVENT TRIGGER`                        | 1       | 6           |
+| 12   | `CREATE FUNCTION`                             | 1       | 6           |
+| 13   | `inet`                                        | 1       | 6           |
+| 14   | `model: AmbiguousFunctionCall`                | 1       | 4           |
+| 15   | `CREATE DOMAIN`                               | 1       | 2           |
+| 16   | `CREATE INDEX`                                | 1       | 2           |
+| 17   | `ALTER INDEX`                                 | 1       | 1           |
+| 18   | `ALTER TABLE … ALTER COLUMN … SET STATISTICS` | 1       | 1           |
+| 19   | `ALTER TABLE … ALTER COLUMN … SET STORAGE`    | 1       | 1           |
+| 20   | `CREATE AGGREGATE`                            | 1       | 1           |
+| 21   | `CREATE OPERATOR`                             | 1       | 1           |
+| 22   | `CREATE PUBLICATION`                          | 1       | 1           |
+| 23   | `FILTER`                                      | 1       | 1           |
+| 24   | `PARTITION BY`                                | 1       | 1           |
+| 25   | `UNLOGGED`                                    | 1       | 1           |
+| 26   | `bit`                                         | 1       | 1           |
+| 27   | `model: UnknownExtension`                     | 1       | 1           |
+| 28   | `model: UnsupportedMaterializedViewIndex`     | 1       | 1           |
+| 29   | `tsvector`                                    | 1       | 1           |
 
 ## Blocking forms: Overall
 
@@ -89,55 +90,56 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | Rank | Form                                          | Schemas | Occurrences |
 | ---- | --------------------------------------------- | ------- | ----------- |
 | 1    | `model: UndeclaredTable`                      | 6       | 233         |
-| 2    | `DO`                                          | 4       | 115         |
-| 3    | `model: UndeclaredType`                       | 4       | 31          |
-| 4    | `model: UndeclaredColumn`                     | 3       | 21          |
-| 5    | `ALTER TABLE … DROP COLUMN`                   | 3       | 14          |
-| 6    | `window function`                             | 3       | 9           |
-| 7    | `CREATE TABLE`                                | 3       | 4           |
-| 8    | `ALTER TABLE … ADD COLUMN`                    | 2       | 54          |
-| 9    | `PARTITION BY`                                | 2       | 44          |
-| 10   | `ALTER TABLE … ALTER COLUMN … SET DATA TYPE`  | 2       | 18          |
-| 11   | `DROP TABLE`                                  | 2       | 15          |
-| 12   | `DROP INDEX`                                  | 2       | 10          |
-| 13   | `CREATE FUNCTION`                             | 2       | 8           |
-| 14   | `multiple ALTER TABLE actions`                | 2       | 8           |
-| 15   | `model: UndeclaredFunction`                   | 2       | 6           |
-| 16   | `DROP TRIGGER`                                | 2       | 3           |
-| 17   | `model: DuplicateFunction`                    | 2       | 3           |
-| 18   | `tsvector`                                    | 2       | 2           |
-| 19   | `ALTER TABLE … ATTACH PARTITION`              | 1       | 55          |
-| 20   | `regconfig`                                   | 1       | 21          |
-| 21   | `ALTER TABLE … SET`                           | 1       | 14          |
-| 22   | `CREATE POLICY`                               | 1       | 12          |
-| 23   | `ALTER TABLE … ENABLE ROW`                    | 1       | 11          |
-| 24   | `model: UndeclaredSequenceOwner`              | 1       | 8           |
-| 25   | `CREATE EVENT TRIGGER`                        | 1       | 6           |
-| 26   | `inet`                                        | 1       | 6           |
-| 27   | `model: AmbiguousFunctionCall`                | 1       | 4           |
-| 28   | `ALTER TABLE … DROP CONSTRAINT`               | 1       | 3           |
-| 29   | `CREATE DOMAIN`                               | 1       | 2           |
-| 30   | `CREATE INDEX`                                | 1       | 2           |
-| 31   | `EXCLUDE`                                     | 1       | 2           |
-| 32   | `model: UndeclaredIndex`                      | 1       | 2           |
-| 33   | `ALTER INDEX`                                 | 1       | 1           |
-| 34   | `ALTER TABLE IF EXISTS`                       | 1       | 1           |
-| 35   | `ALTER TABLE … ALTER COLUMN … SET STATISTICS` | 1       | 1           |
-| 36   | `ALTER TABLE … ALTER COLUMN … SET STORAGE`    | 1       | 1           |
-| 37   | `CREATE AGGREGATE`                            | 1       | 1           |
-| 38   | `CREATE OPERATOR`                             | 1       | 1           |
-| 39   | `CREATE PUBLICATION`                          | 1       | 1           |
-| 40   | `CREATE TYPE … AS RANGE`                      | 1       | 1           |
-| 41   | `DROP FUNCTION`                               | 1       | 1           |
-| 42   | `FILTER`                                      | 1       | 1           |
-| 43   | `UNLOGGED`                                    | 1       | 1           |
-| 44   | `UPDATE`                                      | 1       | 1           |
-| 45   | `bit`                                         | 1       | 1           |
-| 46   | `model: DuplicateTrigger`                     | 1       | 1           |
-| 47   | `model: NameTooLong`                          | 1       | 1           |
-| 48   | `model: UnboundSequenceReference`             | 1       | 1           |
-| 49   | `model: UnknownExtension`                     | 1       | 1           |
-| 50   | `model: UnsupportedMaterializedViewIndex`     | 1       | 1           |
+| 2    | `model: NotModelledYet`                       | 5       | 5           |
+| 3    | `DO`                                          | 4       | 115         |
+| 4    | `model: UndeclaredType`                       | 4       | 31          |
+| 5    | `model: UndeclaredColumn`                     | 3       | 21          |
+| 6    | `ALTER TABLE … DROP COLUMN`                   | 3       | 14          |
+| 7    | `window function`                             | 3       | 9           |
+| 8    | `CREATE TABLE`                                | 3       | 4           |
+| 9    | `ALTER TABLE … ADD COLUMN`                    | 2       | 54          |
+| 10   | `PARTITION BY`                                | 2       | 44          |
+| 11   | `ALTER TABLE … ALTER COLUMN … SET DATA TYPE`  | 2       | 18          |
+| 12   | `DROP TABLE`                                  | 2       | 15          |
+| 13   | `DROP INDEX`                                  | 2       | 10          |
+| 14   | `CREATE FUNCTION`                             | 2       | 8           |
+| 15   | `multiple ALTER TABLE actions`                | 2       | 8           |
+| 16   | `model: UndeclaredFunction`                   | 2       | 6           |
+| 17   | `DROP TRIGGER`                                | 2       | 3           |
+| 18   | `model: DuplicateFunction`                    | 2       | 3           |
+| 19   | `tsvector`                                    | 2       | 2           |
+| 20   | `ALTER TABLE … ATTACH PARTITION`              | 1       | 55          |
+| 21   | `regconfig`                                   | 1       | 21          |
+| 22   | `ALTER TABLE … SET`                           | 1       | 14          |
+| 23   | `CREATE POLICY`                               | 1       | 12          |
+| 24   | `ALTER TABLE … ENABLE ROW`                    | 1       | 11          |
+| 25   | `model: UndeclaredSequenceOwner`              | 1       | 8           |
+| 26   | `CREATE EVENT TRIGGER`                        | 1       | 6           |
+| 27   | `inet`                                        | 1       | 6           |
+| 28   | `model: AmbiguousFunctionCall`                | 1       | 4           |
+| 29   | `ALTER TABLE … DROP CONSTRAINT`               | 1       | 3           |
+| 30   | `CREATE DOMAIN`                               | 1       | 2           |
+| 31   | `CREATE INDEX`                                | 1       | 2           |
+| 32   | `EXCLUDE`                                     | 1       | 2           |
+| 33   | `model: UndeclaredIndex`                      | 1       | 2           |
+| 34   | `ALTER INDEX`                                 | 1       | 1           |
+| 35   | `ALTER TABLE IF EXISTS`                       | 1       | 1           |
+| 36   | `ALTER TABLE … ALTER COLUMN … SET STATISTICS` | 1       | 1           |
+| 37   | `ALTER TABLE … ALTER COLUMN … SET STORAGE`    | 1       | 1           |
+| 38   | `CREATE AGGREGATE`                            | 1       | 1           |
+| 39   | `CREATE OPERATOR`                             | 1       | 1           |
+| 40   | `CREATE PUBLICATION`                          | 1       | 1           |
+| 41   | `CREATE TYPE … AS RANGE`                      | 1       | 1           |
+| 42   | `DROP FUNCTION`                               | 1       | 1           |
+| 43   | `FILTER`                                      | 1       | 1           |
+| 44   | `UNLOGGED`                                    | 1       | 1           |
+| 45   | `UPDATE`                                      | 1       | 1           |
+| 46   | `bit`                                         | 1       | 1           |
+| 47   | `model: DuplicateTrigger`                     | 1       | 1           |
+| 48   | `model: NameTooLong`                          | 1       | 1           |
+| 49   | `model: UnboundSequenceReference`             | 1       | 1           |
+| 50   | `model: UnknownExtension`                     | 1       | 1           |
+| 51   | `model: UnsupportedMaterializedViewIndex`     | 1       | 1           |
 
 ## Environment forms
 

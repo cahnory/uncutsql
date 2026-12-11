@@ -33,7 +33,7 @@ import type {
   StatementFlow,
   TableIdentity,
 } from "@uncutsql/core";
-import { compareCodePoints } from "@uncutsql/core/utils";
+import { compareCodePoints, taggedNodes } from "@uncutsql/core/utils";
 
 import type { AlterSequence } from "./codecs/alter-sequence.ts";
 import type {
@@ -697,6 +697,34 @@ const visitDataLabels = (
     visit,
     owner,
   );
+};
+
+/**
+ * The refusal message when a data statement calls `set_config` on `search_path`, or on a setting
+ * name that cannot be known statically (ADR 0053 Decision 4.3).
+ */
+const setsSearchPath = (statement: Statement): string | undefined => {
+  for (const call of taggedNodes(statement, "FunctionCall")) {
+    const schema = call["schema"] as string | undefined;
+    if (
+      (call["name"] as string).toLowerCase() !== "set_config" ||
+      (schema !== undefined && schema.toLowerCase() !== "pg_catalog")
+    ) {
+      continue;
+    }
+    const args = call["arguments"] as readonly { _tag: string; value?: string }[] | "*";
+    const first = args === "*" ? undefined : args[0];
+    if (first === undefined) {
+      continue;
+    }
+    if (first._tag !== "StringLiteral") {
+      return "set_config(…) with a setting name that cannot be known statically may set search_path, which changes name resolution and is not modelled yet";
+    }
+    if (first.value?.toLowerCase() === "search_path") {
+      return "set_config('search_path', …) changes name resolution and is not modelled yet";
+    }
+  }
+  return undefined;
 };
 
 /** The object a statement's diagnostics are reported on. */
@@ -2800,6 +2828,18 @@ const replay = (
       // `SELECT … INTO` is the structural `CREATE TABLE … AS` (ADR 0054 Decision 6).
       const statement = read._tag === "QueryStatement" ? (selectIntoTable(read) ?? read) : read;
       transactionRules(statement, position);
+      const searchPath =
+        statement._tag === "QueryStatement" ||
+        statement._tag === "Insert" ||
+        statement._tag === "Update" ||
+        statement._tag === "Delete"
+          ? setsSearchPath(statement)
+          : undefined;
+      if (searchPath !== undefined) {
+        report(statementIdentity(statement), NotModelledYet, searchPath);
+        locate(before, position);
+        continue;
+      }
       const onTemporary = temporaryTarget(temporaries, statement);
       if (onTemporary !== undefined) {
         report(

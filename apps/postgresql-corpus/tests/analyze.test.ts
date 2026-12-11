@@ -52,6 +52,11 @@ test("records parse rejections with their form, category and location", () => {
       "dump/02-objects.sql:24:1",
     ],
   );
+  assert.ok(
+    analysis.rejections.some(
+      (item) => item.stage === "model" && item.form === "model: NotModelledYet",
+    ),
+  );
   assert.deepEqual(
     analysis.rejections.filter((item) => item.category === "environment").map((item) => item.form),
     ["psql meta-command", "SET", "SET", "ALTER FUNCTION … OWNER TO", "psql meta-command"],
