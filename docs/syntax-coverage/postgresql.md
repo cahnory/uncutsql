@@ -6,7 +6,7 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **26.5%**. Of 1856 forms, 465 are covered, 58 partial and 1333 missing; 939 of 3989 probes parse.
+Coverage: **27.6%**. Of 1856 forms, 486 are covered, 58 partial and 1312 missing; 981 of 3989 probes parse.
 
 Rejection probes: the dialect refuses 8 of 8.
 
@@ -81,7 +81,7 @@ Rejection probes: the dialect refuses 8 of 8.
 | [INSERT](#insert) | 96.3% | 27 | 26 | 0 | 1 | 45 / 47 |
 | [UPDATE](#update) | 93.3% | 15 | 14 | 0 | 1 | 27 / 29 |
 | [DELETE](#delete) | 90.9% | 11 | 10 | 0 | 1 | 17 / 19 |
-| [MERGE](#merge) | 0.0% | 22 | 0 | 0 | 22 | 0 / 43 |
+| [MERGE](#merge) | 95.5% | 22 | 21 | 0 | 1 | 42 / 43 |
 | [TRUNCATE](#truncate) | 100.0% | 5 | 5 | 0 | 0 | 12 / 12 |
 | [COPY](#copy) | 0.0% | 33 | 0 | 0 | 33 | 0 / 73 |
 | [Transactions](#transactions) | 2.8% | 24 | 0 | 2 | 22 | 2 / 71 |
@@ -110,7 +110,7 @@ Rejection probes: the dialect refuses 8 of 8.
 | [XML functions and predicates](#xml-functions-and-predicates) | 7.9% | 19 | 1 | 1 | 17 | 2 / 42 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 |
 | [Data types](#data-types) | 41.4% | 122 | 50 | 1 | 71 | 71 / 160 |
-| **All** | 26.5% | 1856 | 465 | 58 | 1333 | 939 / 3989 |
+| **All** | 27.6% | 1856 | 486 | 58 | 1312 | 981 / 3989 |
 
 ## CREATE TABLE
 
@@ -3854,73 +3854,31 @@ Rejection probes: the dialect refuses 8 of 8.
 
 | Form | Status | Parsed |
 | ---- | ------ | ------ |
-| [MERGE INTO target USING source ON join_condition](https://www.postgresql.org/docs/18/sql-merge.html) | missing | 0 / 2 |
-| [MERGE INTO [ ONLY ] target_table_name [ * ]](https://www.postgresql.org/docs/18/sql-merge.html) | missing | 0 / 2 |
-| [MERGE INTO target [ AS ] target_alias](https://www.postgresql.org/docs/18/sql-merge.html) | missing | 0 / 2 |
-| [MERGE … USING [ ONLY ] source_table_name [ * ] [ [ AS ] source_alias ]](https://www.postgresql.org/docs/18/sql-merge.html) | missing | 0 / 4 |
-| [MERGE … USING ( source_query ) [ [ AS ] source_alias ]](https://www.postgresql.org/docs/18/sql-merge.html) | missing | 0 / 4 |
-| [WHEN MATCHED [ AND condition ] THEN …](https://www.postgresql.org/docs/18/sql-merge.html) | missing | 0 / 1 |
-| [WHEN MATCHED THEN UPDATE SET column_name = { expression \| DEFAULT }](https://www.postgresql.org/docs/18/sql-merge.html) | missing | 0 / 2 |
-| [merge_update SET ( column_name [, ...] ) = [ ROW ] ( … )](https://www.postgresql.org/docs/18/sql-merge.html) | missing | 0 / 2 |
-| [merge_update SET ( column_name [, ...] ) = ( sub-SELECT )](https://www.postgresql.org/docs/18/sql-merge.html) | missing | 0 / 1 |
-| [WHEN MATCHED THEN DO NOTHING](https://www.postgresql.org/docs/18/sql-merge.html) | missing | 0 / 1 |
-| [WHEN NOT MATCHED BY SOURCE [ AND condition ] THEN …](https://www.postgresql.org/docs/18/sql-merge.html) | missing | 0 / 3 |
-| [WHEN NOT MATCHED [ BY TARGET ] [ AND condition ] THEN INSERT …](https://www.postgresql.org/docs/18/sql-merge.html) | missing | 0 / 4 |
-| [merge_insert ( column_name [, ...] ) VALUES ( { expression \| DEFAULT } … )](https://www.postgresql.org/docs/18/sql-merge.html) | missing | 0 / 2 |
-| [merge_insert DEFAULT VALUES](https://www.postgresql.org/docs/18/sql-merge.html) | missing | 0 / 1 |
-| [merge_insert OVERRIDING { SYSTEM \| USER } VALUE](https://www.postgresql.org/docs/18/sql-merge.html) | missing | 0 / 2 |
-| [WHEN NOT MATCHED THEN DO NOTHING](https://www.postgresql.org/docs/18/sql-merge.html) | missing | 0 / 2 |
-| [Several WHEN clauses](https://www.postgresql.org/docs/18/sql-merge.html) | missing | 0 / 1 |
-| [MERGE … RETURNING](https://www.postgresql.org/docs/18/sql-merge.html) | missing | 0 / 2 |
-| [MERGE … RETURNING merge_action()](https://www.postgresql.org/docs/18/sql-merge.html) | missing | 0 / 1 |
-| [MERGE … RETURNING old / new references](https://www.postgresql.org/docs/18/sql-merge.html) | missing | 0 / 1 |
-| [MERGE … RETURNING WITH ( { OLD \| NEW } AS output_alias [, ...] )](https://www.postgresql.org/docs/18/sql-merge.html) | missing | 0 / 2 |
+| [MERGE INTO target USING source ON join_condition](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 2 / 2 |
+| [MERGE INTO [ ONLY ] target_table_name [ * ]](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 2 / 2 |
+| [MERGE INTO target [ AS ] target_alias](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 2 / 2 |
+| [MERGE … USING [ ONLY ] source_table_name [ * ] [ [ AS ] source_alias ]](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 4 / 4 |
+| [MERGE … USING ( source_query ) [ [ AS ] source_alias ]](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 4 / 4 |
+| [WHEN MATCHED [ AND condition ] THEN …](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 1 / 1 |
+| [WHEN MATCHED THEN UPDATE SET column_name = { expression \| DEFAULT }](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 2 / 2 |
+| [merge_update SET ( column_name [, ...] ) = [ ROW ] ( … )](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 2 / 2 |
+| [merge_update SET ( column_name [, ...] ) = ( sub-SELECT )](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 1 / 1 |
+| [WHEN MATCHED THEN DO NOTHING](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 1 / 1 |
+| [WHEN NOT MATCHED BY SOURCE [ AND condition ] THEN …](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 3 / 3 |
+| [WHEN NOT MATCHED [ BY TARGET ] [ AND condition ] THEN INSERT …](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 4 / 4 |
+| [merge_insert ( column_name [, ...] ) VALUES ( { expression \| DEFAULT } … )](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 2 / 2 |
+| [merge_insert DEFAULT VALUES](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 1 / 1 |
+| [merge_insert OVERRIDING { SYSTEM \| USER } VALUE](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 2 / 2 |
+| [WHEN NOT MATCHED THEN DO NOTHING](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 2 / 2 |
+| [Several WHEN clauses](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 1 / 1 |
+| [MERGE … RETURNING](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 2 / 2 |
+| [MERGE … RETURNING merge_action()](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 1 / 1 |
+| [MERGE … RETURNING old / new references](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 1 / 1 |
+| [MERGE … RETURNING WITH ( { OLD \| NEW } AS output_alias [, ...] )](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 2 / 2 |
 | [WITH … MERGE](https://www.postgresql.org/docs/18/sql-merge.html) | missing | 0 / 1 |
 
 <details><summary>Probes not parsed yet</summary>
 
-- MERGE INTO target USING source ON join_condition: `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN MATCHED THEN DELETE;`
-- MERGE INTO target USING source ON join_condition: `MERGE INTO public.st_t USING public.st_u ON st_t.a = st_u.a WHEN MATCHED THEN DELETE;`
-- MERGE INTO [ ONLY ] target_table_name [ * ]: `MERGE INTO ONLY st_t USING st_u ON st_t.a = st_u.a WHEN MATCHED THEN DELETE;`
-- MERGE INTO [ ONLY ] target_table_name [ * ]: `MERGE INTO st_t * USING st_u ON st_t.a = st_u.a WHEN MATCHED THEN DELETE;`
-- MERGE INTO target [ AS ] target_alias: `MERGE INTO st_t AS x USING st_u ON x.a = st_u.a WHEN MATCHED THEN DELETE;`
-- MERGE INTO target [ AS ] target_alias: `MERGE INTO st_t x USING st_u ON x.a = st_u.a WHEN MATCHED THEN DELETE;`
-- MERGE … USING [ ONLY ] source_table_name [ * ] [ [ AS ] source_alias ]: `MERGE INTO st_u USING ONLY st_t ON st_u.a = st_t.a WHEN MATCHED THEN DELETE;`
-- MERGE … USING [ ONLY ] source_table_name [ * ] [ [ AS ] source_alias ]: `MERGE INTO st_u USING st_t * ON st_u.a = st_t.a WHEN MATCHED THEN DELETE;`
-- MERGE … USING [ ONLY ] source_table_name [ * ] [ [ AS ] source_alias ]: `MERGE INTO st_u USING st_t AS s ON st_u.a = s.a WHEN MATCHED THEN DELETE;`
-- MERGE … USING [ ONLY ] source_table_name [ * ] [ [ AS ] source_alias ]: `MERGE INTO st_u USING st_t s ON st_u.a = s.a WHEN MATCHED THEN DELETE;`
-- MERGE … USING ( source_query ) [ [ AS ] source_alias ]: `MERGE INTO st_t USING (SELECT a FROM st_u) AS s ON st_t.a = s.a WHEN MATCHED THEN DELETE;`
-- MERGE … USING ( source_query ) [ [ AS ] source_alias ]: `MERGE INTO st_t USING (SELECT a FROM st_u) s ON st_t.a = s.a WHEN MATCHED THEN DELETE;`
-- MERGE … USING ( source_query ) [ [ AS ] source_alias ]: `MERGE INTO st_t USING (SELECT a AS z FROM st_u) ON st_t.a = z WHEN MATCHED THEN DELETE;`
-- MERGE … USING ( source_query ) [ [ AS ] source_alias ]: `MERGE INTO st_t USING (VALUES (1)) AS s (a) ON st_t.a = s.a WHEN MATCHED THEN DELETE;`
-- WHEN MATCHED [ AND condition ] THEN …: `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN MATCHED AND st_u.c = 'z' THEN DELETE;`
-- WHEN MATCHED THEN UPDATE SET column_name = { expression \| DEFAULT }: `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN MATCHED THEN UPDATE SET b = st_u.c;`
-- WHEN MATCHED THEN UPDATE SET column_name = { expression \| DEFAULT }: `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN MATCHED THEN UPDATE SET b = DEFAULT, a = 3;`
-- merge_update SET ( column_name [, ...] ) = [ ROW ] ( … ): `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN MATCHED THEN UPDATE SET (a, b) = (st_u.a, st_u.c);`
-- merge_update SET ( column_name [, ...] ) = [ ROW ] ( … ): `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN MATCHED THEN UPDATE SET (a, b) = ROW (1, DEFAULT);`
-- merge_update SET ( column_name [, ...] ) = ( sub-SELECT ): `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN MATCHED THEN UPDATE SET (a, b) = (SELECT 1, 'w');`
-- WHEN MATCHED THEN DO NOTHING: `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN MATCHED THEN DO NOTHING;`
-- WHEN NOT MATCHED BY SOURCE [ AND condition ] THEN …: `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN NOT MATCHED BY SOURCE THEN DELETE;`
-- WHEN NOT MATCHED BY SOURCE [ AND condition ] THEN …: `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN NOT MATCHED BY SOURCE AND st_t.a > 1 THEN UPDATE SET b = 'gone';`
-- WHEN NOT MATCHED BY SOURCE [ AND condition ] THEN …: `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN NOT MATCHED BY SOURCE THEN DO NOTHING;`
-- WHEN NOT MATCHED [ BY TARGET ] [ AND condition ] THEN INSERT …: `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN NOT MATCHED THEN INSERT VALUES (st_u.a, st_u.c);`
-- WHEN NOT MATCHED [ BY TARGET ] [ AND condition ] THEN INSERT …: `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN NOT MATCHED BY TARGET THEN INSERT VALUES (st_u.a, st_u.c);`
-- WHEN NOT MATCHED [ BY TARGET ] [ AND condition ] THEN INSERT …: `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN NOT MATCHED AND st_u.a > 0 THEN INSERT VALUES (st_u.a, st_u.c);`
-- WHEN NOT MATCHED [ BY TARGET ] [ AND condition ] THEN INSERT …: `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN NOT MATCHED BY TARGET AND st_u.a > 0 THEN INSERT VALUES (st_u.a, st_u.c);`
-- merge_insert ( column_name [, ...] ) VALUES ( { expression \| DEFAULT } … ): `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN NOT MATCHED THEN INSERT (a) VALUES (st_u.a);`
-- merge_insert ( column_name [, ...] ) VALUES ( { expression \| DEFAULT } … ): `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN NOT MATCHED THEN INSERT (a, b) VALUES (st_u.a, DEFAULT);`
-- merge_insert DEFAULT VALUES: `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN NOT MATCHED THEN INSERT DEFAULT VALUES;`
-- merge_insert OVERRIDING { SYSTEM \| USER } VALUE: `MERGE INTO st_m USING st_u ON st_m.a = st_u.a WHEN NOT MATCHED THEN INSERT (a, i) OVERRIDING SYSTEM VALUE VALUES (st_u.a, 5);`
-- merge_insert OVERRIDING { SYSTEM \| USER } VALUE: `MERGE INTO st_m USING st_u ON st_m.a = st_u.a WHEN NOT MATCHED THEN INSERT (a, i) OVERRIDING USER VALUE VALUES (st_u.a, 5);`
-- WHEN NOT MATCHED THEN DO NOTHING: `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN NOT MATCHED THEN DO NOTHING;`
-- WHEN NOT MATCHED THEN DO NOTHING: `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN NOT MATCHED BY TARGET THEN DO NOTHING;`
-- Several WHEN clauses: `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN MATCHED AND st_u.c IS NULL THEN DELETE WHEN MATCHED THEN UPDATE SET b = st_u.c WHEN NOT MATCHED BY SOURCE THEN DELETE WHEN NOT MATCHED THEN INSERT VALUES (st_u.a, st_u.c);`
-- MERGE … RETURNING: `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN MATCHED THEN DELETE RETURNING *;`
-- MERGE … RETURNING: `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN MATCHED THEN UPDATE SET b = 'w' RETURNING st_t.a AS x, st_u.c y;`
-- MERGE … RETURNING merge_action(): `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN MATCHED THEN DELETE RETURNING merge_action(), st_t.a;`
-- MERGE … RETURNING old / new references: `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN MATCHED THEN UPDATE SET b = 'w' RETURNING old.b, new.b;`
-- MERGE … RETURNING WITH ( { OLD \| NEW } AS output_alias [, ...] ): `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN MATCHED THEN UPDATE SET b = 'w' RETURNING WITH (OLD AS o, NEW AS n) o.b, n.b;`
-- MERGE … RETURNING WITH ( { OLD \| NEW } AS output_alias [, ...] ): `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN MATCHED THEN DELETE RETURNING WITH (OLD AS o) o.*;`
 - WITH … MERGE: `WITH w AS (SELECT a FROM st_u) MERGE INTO st_t USING w ON st_t.a = w.a WHEN MATCHED THEN DELETE;`
 
 </details>

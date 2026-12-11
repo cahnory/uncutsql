@@ -5,6 +5,7 @@ import { test } from "node:test";
 
 import { Effect, Result } from "effect";
 
+import type { SchemaDiffError } from "@uncutsql/core";
 import { dialect } from "@uncutsql/postgresql";
 
 import type { Statement } from "../src/index.ts";
@@ -72,15 +73,48 @@ test("each data statement form parses, round-trips and keeps its tag", () => {
   }
 });
 
-test("the written variants stay not supported yet", () => {
-  const variants: readonly (readonly [string, string])[] = [
-    ["MERGE INTO t USING u ON t.a = u.a WHEN MATCHED THEN DELETE", "MERGE"],
+test("a MERGE form PostgreSQL does not read is a parse error at its position", () => {
+  const on = "MERGE INTO t USING u ON t.a = u.a";
+  // The word PostgreSQL 18 reports its syntax error at.
+  const refused: readonly (readonly [string, string])[] = [
+    [`${on} WHEN MATCHED THEN INSERT VALUES (1)`, "INSERT"],
+    [`${on} WHEN NOT MATCHED BY SOURCE THEN INSERT VALUES (1)`, "INSERT"],
+    [`${on} WHEN NOT MATCHED THEN UPDATE SET a = 1`, "UPDATE"],
+    [`${on} WHEN NOT MATCHED BY TARGET THEN DELETE`, "DELETE"],
+    [`${on} WHEN NOT MATCHED THEN INSERT OVERRIDING SYSTEM VALUE DEFAULT VALUES`, "DEFAULT"],
+    [`${on} WHEN NOT MATCHED THEN INSERT (a) DEFAULT VALUES`, "DEFAULT"],
+    [`${on} WHEN NOT MATCHED THEN INSERT VALUES (1), (2)`, ", (2)"],
+    ["MERGE INTO t USING u, v ON TRUE WHEN MATCHED THEN DELETE", ", v"],
   ];
-  for (const [source, form] of variants) {
-    const message = refusal(source);
-    assert.ok(message.includes("not supported yet"), `${source}: ${message}`);
-    assert.ok(message.includes(form), `${source}: ${message}`);
+  for (const [source, at] of refused) {
+    const column = source.lastIndexOf(at) + 1;
+    assert.match(refusal(source), new RegExp(`at 1:${column}\\b`), source);
   }
+  assert.match(refusal(on), /WHEN/);
+  assert.match(
+    refusal("SELECT merge_action()"),
+    /can only be used in the RETURNING list of a MERGE/,
+  );
+  assert.match(
+    refusal(`${on} WHEN MATCHED AND merge_action() = 'x' THEN DELETE`),
+    /can only be used in the RETURNING list of a MERGE/,
+  );
+});
+
+test("replay refuses every MERGE as not modelled yet, at the statement", () => {
+  const source = `CREATE TABLE t (a integer);
+MERGE INTO t USING t AS s ON t.a = s.a WHEN MATCHED THEN DELETE;
+MERGE INTO app.x USING missing ON TRUE WHEN NOT MATCHED THEN DO NOTHING;`;
+  const failure = Effect.runSync(
+    Effect.flip(Effect.flatMap(dialect.parse(source), dialect.toDatabaseSchema)),
+  ) as SchemaDiffError;
+  assert.deepEqual(
+    failure.diagnostics.map(({ code, message, statement }) => [code, statement, message]),
+    [
+      ["NotModelledYet", 1, "MERGE INTO public.t: MERGE is not supported yet"],
+      ["NotModelledYet", 2, "MERGE INTO app.x: MERGE is not supported yet"],
+    ],
+  );
 });
 
 test("an incomplete OVERRIDING clause is a parse error at the statement", () => {

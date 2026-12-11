@@ -203,6 +203,7 @@ const words = {
   from: keyword("FROM"),
   on: keyword("ON"),
   onConstraint: phrase("ON CONSTRAINT"),
+  overriding: keyword("OVERRIDING"),
   restartIdentity: phrase("RESTART IDENTITY"),
   restrict: keyword("RESTRICT"),
   returning: keyword("RETURNING"),
@@ -211,9 +212,11 @@ const words = {
   returningWith: keyword("WITH"),
   row: keyword("ROW"),
   set: keyword("SET"),
+  systemValue: phrase("SYSTEM VALUE"),
   table: keyword("TABLE"),
   truncate: keyword("TRUNCATE"),
   update: keyword("UPDATE"),
+  userValue: phrase("USER VALUE"),
   using: keyword("USING"),
   values: keyword("VALUES"),
   where: keyword("WHERE"),
@@ -329,6 +332,45 @@ export const valueRule = (expression: Codec<Expression>): Codec<Value> =>
       value._tag === "DefaultValue" ? Effect.succeed("DEFAULT") : expression.encode(value),
   });
 
+/** The optional `OVERRIDING { SYSTEM | USER } VALUE` of an `INSERT`. */
+export const decodeOverriding = (state: Reader) =>
+  Effect.gen(function* () {
+    if ((yield* take(state, words.overriding)) === undefined) {
+      return undefined;
+    }
+    if ((yield* take(state, words.systemValue)) !== undefined) {
+      return "system" as const;
+    }
+    if ((yield* take(state, words.userValue)) !== undefined) {
+      return "user" as const;
+    }
+    return yield* rejectAt(state.cursor, "SYSTEM VALUE or USER VALUE");
+  });
+
+export const encodeOverriding = (overriding: "system" | "user" | undefined): string =>
+  overriding === undefined ? "" : ` OVERRIDING ${overriding.toUpperCase()} VALUE`;
+
+/** `(value, …)`: one row of `VALUES`, or the right side of a row assignment. */
+export const decodeValueList = (state: Reader, value: Codec<Value>) =>
+  Effect.gen(function* () {
+    yield* need(state, openParen);
+    const values: Value[] = [];
+    do {
+      values.push(yield* need(state, value));
+    } while ((yield* take(state, comma)) !== undefined);
+    yield* need(state, closeParen);
+    return values;
+  });
+
+export const encodeValueList = (value: Codec<Value>, values: readonly Value[]) =>
+  Effect.gen(function* () {
+    const cells: string[] = [];
+    for (const cell of yield* nonEmpty(values, "value")) {
+      cells.push(yield* value.encode(cell));
+    }
+    return `(${cells.join(", ")})`;
+  });
+
 /** `column` then its subfields, subscripts and slices. */
 const setTargetRule = (names: PostgresNames, expression: Codec<Expression>): Codec<SetTarget> =>
   make<SetTarget>({
@@ -424,17 +466,6 @@ export const assignmentsRule = (
   const target = setTargetRule(names, expression);
   const targets = targetListRule(names, expression);
 
-  const decodeValues = (state: Reader) =>
-    Effect.gen(function* () {
-      yield* need(state, openParen);
-      const values: Value[] = [];
-      do {
-        values.push(yield* need(state, value));
-      } while ((yield* take(state, comma)) !== undefined);
-      yield* need(state, closeParen);
-      return values;
-    });
-
   /** `[ROW] (value, …)` or `(query)`, the right side of a row assignment. */
   const decodeRow = (state: Reader, list: readonly SetTarget[]) =>
     Effect.gen(function* () {
@@ -446,7 +477,7 @@ export const assignmentsRule = (
         const subquery = yield* need(state, expression);
         return { query: (subquery as ScalarSubquery).query, targets: list };
       }
-      const values = yield* decodeValues(state);
+      const values = yield* decodeValueList(state, value);
       if (!row && values.length === 1) {
         return yield* rejectAt(start, "a sub-SELECT or ROW() expression");
       }
@@ -528,13 +559,7 @@ export const valuesRule = (value: Codec<Value>): Codec<readonly (readonly Value[
         yield* need(state, words.values);
         const rows: Value[][] = [];
         do {
-          yield* need(state, openParen);
-          const row: Value[] = [];
-          do {
-            row.push(yield* need(state, value));
-          } while ((yield* take(state, comma)) !== undefined);
-          yield* need(state, closeParen);
-          rows.push(row);
+          rows.push(yield* decodeValueList(state, value));
         } while ((yield* take(state, comma)) !== undefined);
         return finish(state, rows);
       }),
@@ -653,7 +678,7 @@ export const onConflictRule = ({
 };
 
 /** `relation_expr [[AS] alias]`, with the key word `stop` ending the name. */
-const decodeTarget = (names: PostgresNames, state: Reader, stop: Codec<void> | undefined) =>
+export const decodeTarget = (names: PostgresNames, state: Reader, stop: Codec<void> | undefined) =>
   Effect.gen(function* () {
     const { only, value: target } = yield* decodeRelationExpr(
       state,
@@ -669,7 +694,7 @@ const decodeTarget = (names: PostgresNames, state: Reader, stop: Codec<void> | u
     return { ...target, ...(only ? { only: true as const } : {}), ...(alias ? { alias } : {}) };
   });
 
-const encodeTarget = (
+export const encodeTarget = (
   names: PostgresNames,
   value: QualifiedName & { readonly alias?: string; readonly only?: true },
 ) =>

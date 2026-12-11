@@ -63,6 +63,7 @@ import type {
   InSubquery,
   IsExpression,
   LogicalExpression,
+  MergeActionCall,
   NotExpression,
   NullLiteral,
   NumericLiteral,
@@ -82,6 +83,8 @@ import type {
 export interface ExpressionLexical {
   /** COL_NAME_KEYWORD words: `word(` with one of them is special syntax, rejected unless known. */
   readonly columnNameKeywords: ReadonlySet<string>;
+  /** Set for the `RETURNING` list of `MERGE`, the one place that reads `merge_action()`. */
+  readonly mergeAction?: true;
   readonly names: PostgresNames;
   readonly typeName: Codec<TypeName>;
 }
@@ -102,6 +105,7 @@ export interface PostgresqlExpressionMembers {
   readonly InExpression: InfixMember<InExpression, Expression>;
   readonly IsExpression: InfixMember<IsExpression, Expression>;
   readonly LogicalExpression: InfixMember<LogicalExpression, Expression>;
+  readonly MergeActionCall: ExpressionMember<MergeActionCall, Expression>;
   readonly NotExpression: ExpressionMember<NotExpression, Expression>;
   readonly NullLiteral: ExpressionMember<NullLiteral, Expression>;
   readonly NumericLiteral: ExpressionMember<NumericLiteral, Expression>;
@@ -931,6 +935,30 @@ export const postgresqlExpressionMembers = (
     ),
   };
 
+  const mergeActionWord = keyword("merge_action");
+  /** `merge_action()` at the cursor, where this grammar reads it. */
+  const MergeActionCall: ExpressionMember<MergeActionCall, Expression> = {
+    bExpr: true,
+    decode: (cursor) =>
+      Effect.gen(function* () {
+        const word = lexical.mergeAction ? yield* attempt(mergeActionWord, cursor) : undefined;
+        const open = word && (yield* attempt(openParen, word.next));
+        if (open === undefined) {
+          return yield* Effect.fail(parseError(cursor, "expression"));
+        }
+        const close = yield* expect(closeParen, open.next);
+        return built("MergeActionCall", { _tag: "MergeActionCall" }, cursor, close.next, []);
+      }),
+    encode: () =>
+      lexical.mergeAction
+        ? Effect.succeed("merge_action()")
+        : encodeError("merge_action() is written in the RETURNING list of a MERGE only"),
+    precedence: precedence.primary,
+    ...(lexical.mergeAction
+      ? firstOfRefusal([mergeActionWord], "expression")
+      : { refuse: (cursor: Cursor) => parseError(cursor, "expression") }),
+  };
+
   const CastExpression: InfixMember<CastExpression, Expression> = {
     bExpr: true,
     continuation: infix<Expression, void>({
@@ -1621,7 +1649,11 @@ export const postgresqlExpressionMembers = (
             : ["all", "any", "some"].includes(name)
               ? "ANY, ALL and SOME outside `expr op ANY | SOME | ALL (…)` with =, <>, <, <=, > or >="
               : `the ${uppercaseAscii(name)}(…) syntax`;
-        return yield* Effect.fail(parseError(cursor, unsupported(what), true));
+        const expected =
+          name === "merge_action"
+            ? "an expression (PostgreSQL: MERGE_ACTION() can only be used in the RETURNING list of a MERGE)"
+            : unsupported(what);
+        return yield* Effect.fail(parseError(cursor, expected, true));
       }),
     encode: absurd,
     precedence: precedence.primary,
@@ -1685,6 +1717,9 @@ export const postgresqlExpressionMembers = (
 
     // After the function call: `current_schema()` is a call.
     SqlValueFunction,
+
+    // Before the special syntax, which refuses it.
+    MergeActionCall,
 
     // After the forms that read `COALESCE(`… and before the column reference.
     SpecialSyntax,

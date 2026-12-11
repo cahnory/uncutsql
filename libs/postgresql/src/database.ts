@@ -4,6 +4,7 @@ import { document, EncodeError } from "@uncutsql/codec";
 import {
   functionKey,
   functionLabel,
+  NotModelledYet,
   SchemaDiffError,
   schemaValueEqual,
   tableKey,
@@ -2506,6 +2507,15 @@ const replay = (
         case "SequencePositionCopy":
           copyPosition(statement, position);
           break;
+        case "Merge": {
+          // Parsed, not modelled yet (ADR 0053 Decision 3.5).
+          const identity = statementIdentity(statement);
+          refused(identity, `MERGE INTO ${identity.schema}.${identity.name}`, {
+            code: NotModelledYet,
+            reason: "MERGE is not supported yet",
+          });
+          break;
+        }
         case "CommentOn":
           // A signature type that does not resolve is reported above.
           if (!extended.problems.length && !problems.length) {

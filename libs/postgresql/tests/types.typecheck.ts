@@ -62,6 +62,7 @@ import type {
   Insert,
   Join,
   LockTable,
+  Merge,
   PostgresqlColumnConstraintMembers,
   PostgresqlStatementMembers,
   PostgresqlTableConstraintMembers,
@@ -121,6 +122,7 @@ assertType<
     | AlterTypeRenameValue
     | CommentOn
     | SequencePositionCopy
+    | Merge
     | CreateEnumType
     | CreateExtension
     | CreateFunction

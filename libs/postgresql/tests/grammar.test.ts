@@ -88,10 +88,10 @@ test("assembly runs no decoder; reading and writing build no codec", () => {
   // Names and the type name once; the member record once per mode (full and b_expr).
   const assembled = Object.fromEntries(calls);
   assert.deepEqual(assembled, {
-    expressionFamily: 1,
-    expressionMembers: 2,
+    expressionFamily: 2,
+    expressionMembers: 4,
     postgresNames: 1,
-    query: 1,
+    query: 2,
     typeName: 1,
   });
   const requestedAtAssembly = requested;

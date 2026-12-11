@@ -6,12 +6,18 @@ import { test } from "node:test";
 import { Effect } from "effect";
 
 import type { DataStatementUse } from "@uncutsql/core";
-import { dialect } from "@uncutsql/postgresql";
+import { dialect, grammar } from "@uncutsql/postgresql";
 
 const structure =
   'CREATE TABLE t (id integer PRIMARY KEY, a integer, b text); CREATE TABLE u (x integer, y integer); CREATE UNIQUE INDEX t_b ON t (lower(b), b COLLATE "C" text_pattern_ops);\n';
 
 const prints = (sql: string): string[] => {
+  // MERGE is not modelled yet, so replay tells no print of it.
+  if (/^merge\b/i.test(sql)) {
+    return Effect.runSync(dialect.parse(sql)).map((statement) =>
+      Effect.runSync(grammar.statement.encode(statement)),
+    );
+  }
   const found: DataStatementUse[] = [];
   const run = Effect.flatMap(dialect.parse(`${structure}${sql}`), (ast) =>
     dialect.toDatabaseSchema(ast, "after", { onDataStatement: (u) => found.push(u) }),
@@ -89,6 +95,30 @@ const groups: Record<string, string[]> = {
     "insert into t(id) (values(1),(2)) order by 1 limit 1",
   ],
   lock: ["LOCK TABLE t IN ACCESS EXCLUSIVE MODE;", "lock table t in access exclusive mode"],
+  "merge actions": [
+    "MERGE INTO t USING u ON t.a = u.a WHEN MATCHED AND u.b > 0 THEN UPDATE SET b = u.b, (c, d) = (1, DEFAULT), e[1] = 2 WHEN MATCHED THEN DELETE WHEN NOT MATCHED BY SOURCE AND t.a > 1 THEN DO NOTHING WHEN NOT MATCHED THEN INSERT (a, b) VALUES (u.a, DEFAULT);",
+    "merge into t * using u * on (t.a=u.a) when matched and u.b>0 then update set b=u.b,(c,d)=row(1,default),e[1]=2 when matched then delete when not matched by source and t.a>1 then do nothing when not matched by target then insert(a,b)values(u.a,default)",
+  ],
+  "merge default values": [
+    "MERGE INTO t USING u ON t.a = u.a WHEN NOT MATCHED THEN INSERT DEFAULT VALUES WHEN NOT MATCHED THEN DO NOTHING;",
+    "merge into t using u on t.a=u.a when not matched by target then insert default values when not matched then do nothing",
+  ],
+  "merge insert overriding": [
+    "MERGE INTO t USING u ON t.a = u.a WHEN NOT MATCHED THEN INSERT OVERRIDING SYSTEM VALUE VALUES (u.a) WHEN NOT MATCHED THEN INSERT (a) OVERRIDING USER VALUE VALUES (1);",
+    "merge into t using u on t.a=u.a when not matched then insert overriding system value values(u.a) when not matched then insert(a)overriding user value values(1)",
+  ],
+  "merge joined source": [
+    "MERGE INTO t USING u INNER JOIN v ON u.a = v.a ON t.a = u.a WHEN MATCHED THEN DELETE;",
+    "merge into t using u inner join v on u.a=v.a on t.a=u.a when matched then delete",
+  ],
+  "merge query source": [
+    "MERGE INTO ONLY public.t AS x USING (SELECT a FROM u) AS s (k) ON x.a = s.k WHEN MATCHED THEN DELETE;",
+    "merge into only (public.t) x using (select a from u) s(k) on x.a=s.k when matched then delete",
+  ],
+  "merge returning": [
+    "MERGE INTO t USING u ON t.a = u.a WHEN MATCHED THEN DELETE RETURNING WITH (OLD AS o) merge_action() AS m, o.a, lower(merge_action()), (SELECT merge_action()), t.*;",
+    "MERGE INTO t USING u ON t.a = u.a when matched then delete returning with(old as o) merge_action ( ) m,o.a,lower(merge_action()),(select merge_action()),t.*",
+  ],
   "on conflict expression": [
     'INSERT INTO t (id) VALUES (1) ON CONFLICT (lower(b), b COLLATE "C" text_pattern_ops) DO NOTHING;',
     'insert into t(id) values(1) on conflict((lower(b)), (b) collate "C" text_pattern_ops) do nothing',

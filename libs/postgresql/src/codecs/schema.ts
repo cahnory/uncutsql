@@ -40,6 +40,7 @@ import type {
   DropView,
 } from "./drop-objects.ts";
 import type { DropTable } from "./drop-table.ts";
+import type { Merge } from "./merge.ts";
 import type {
   Begin,
   Commit,
@@ -106,6 +107,7 @@ export type Statement =
   | Delete
   | Insert
   | LockTable
+  | Merge
   | QueryStatement
   | SequencePositionCopy
   | Truncate
@@ -169,6 +171,7 @@ export interface PostgresqlStatementMembers {
   readonly STATEMENT_DELETE: StatementMember<Delete>;
   readonly STATEMENT_INSERT: StatementMember<Insert>;
   readonly STATEMENT_LOCK: StatementMember<LockTable>;
+  readonly STATEMENT_MERGE: StatementMember<Merge>;
   /**
    * Queries, also read under the leading words `VALUES`, `TABLE`, `WITH` and `(`, and the identity
    * position copy.
@@ -254,6 +257,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly dropView: Codec<DropView>;
   readonly insert: Codec<Insert>;
   readonly lockTable: Codec<LockTable>;
+  readonly merge: Codec<Merge>;
   readonly queryStatement: Codec<QueryStatement>;
   readonly sequencePositionCopy: Codec<SequencePositionCopy>;
   readonly truncate: Codec<Truncate>;
@@ -324,6 +328,7 @@ export const postgresqlStatementMembers = (codecs: {
   STATEMENT_DELETE: { codec: codecs.deleteStatement, modifiers: [], tags: { Delete: true } },
   STATEMENT_INSERT: { codec: codecs.insert, modifiers: [], tags: { Insert: true } },
   STATEMENT_LOCK: { codec: codecs.lockTable, modifiers: [], tags: { LockTable: true } },
+  STATEMENT_MERGE: { codec: codecs.merge, modifiers: [], tags: { Merge: true } },
   STATEMENT_SELECT: {
     codec: selectRule(codecs.sequencePositionCopy, codecs.queryStatement),
     modifiers: [],

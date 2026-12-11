@@ -464,7 +464,12 @@ const decodeJoinKind = (state: Reader): Effect.Effect<JoinKind | undefined, Pars
  * without an alias it keeps no node of its own, and it must hold a join, as PostgreSQL's
  * `joined_table`. `ON` reads the full expression. A comma binds looser than `JOIN`.
  */
-export const fromItemRule = (rules: FromRules, table: Codec<TableReference>): Codec<FromItem> => {
+export const fromItemRule = (
+  rules: FromRules,
+  table: Codec<TableReference>,
+  /** `single` reads one table expression and stops at a comma. */
+  { single = false }: { readonly single?: boolean } = {},
+): Codec<FromItem> => {
   const { expression, names } = rules;
   const query = lazy(rules.query);
 
@@ -680,7 +685,7 @@ export const fromItemRule = (rules: FromRules, table: Codec<TableReference>): Co
         }
         const first = yield* decodeTree(state);
         const items = [first];
-        while ((yield* take(state, comma)) !== undefined) {
+        while (!single && (yield* take(state, comma)) !== undefined) {
           items.push(yield* decodeTree(state));
         }
         return finish<FromItem>(state, items.length === 1 ? first : { _tag: "FromList", items });
@@ -689,6 +694,9 @@ export const fromItemRule = (rules: FromRules, table: Codec<TableReference>): Co
       Effect.gen(function* () {
         if (typeof value !== "object" || value === null || value._tag !== "FromList") {
           return yield* encodeExpression(value as TableExpression);
+        }
+        if (single) {
+          return yield* encodeError("Expected one FROM item, not a list");
         }
         if (value.items.length < 2) {
           return yield* encodeError("A FROM list needs at least two items");

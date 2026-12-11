@@ -145,7 +145,8 @@ To apply those migrations, also install
 
 - **Not supported yet**: other statements on a temporary table, its foreign keys, other lock modes,
   other session statements (`SAVEPOINT`, `ROLLBACK`, `SET`, `BEGIN` or `COMMIT` with options),
-  `WITH` before a data statement, `MERGE`, and
+  `WITH` before a data statement, `MERGE` (read and formatted, then refused with `NotModelledYet`:
+  "MERGE is not supported yet"), and
   `DO` blocks, refused with "DO blocks are not supported yet: their body is PL/pgSQL, so write the
   statements directly".
 - **`CREATE [UNIQUE] INDEX name ON table [USING method] (…) [INCLUDE (…)] [WHERE …]`** on columns or

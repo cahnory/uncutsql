@@ -1869,6 +1869,23 @@ relation (`ONLY (t)` prints as `ONLY t`) and `*` is not, since descendants are t
 `TRUNCATE` keeps `RESTART IDENTITY` and `CASCADE`, and drops `TABLE`, `CONTINUE IDENTITY` and
 `RESTRICT`. `UPDATE` and `DELETE` targets do not read `*` yet.
 
+`MERGE` (`codecs/merge.ts`) prints `MERGE INTO [ONLY ]name[ AS alias] USING source ON condition`, then
+each `WHEN MATCHED | NOT MATCHED BY SOURCE | NOT MATCHED[ AND condition] THEN action`, then
+`RETURNING`. `*` and `BY TARGET` are dropped. `source` is one `FROM` item, never a list. Actions are
+`UPDATE SET …`, `DELETE`, `DO NOTHING` and `INSERT[ (target, …)][ OVERRIDING … VALUE] VALUES (…)` or
+`INSERT DEFAULT VALUES`, which takes neither a column list nor `OVERRIDING`. `merge_action()` is a
+`MergeActionCall` node that only the `RETURNING` list of `MERGE` reads, its subqueries included: the
+grammar builds a second expression and query for it. The syntax refusals are at PostgreSQL's
+positions (`tests/native/merge.ts`).
+
+**Interim (ADR 0053 Decision 3.5):** replay refuses every `MERGE` with `NotModelledYet`,
+`MERGE INTO schema.table: MERGE is not supported yet`. It has no name checks, flows or
+`DataStatementUse`. Not yet refused, though PostgreSQL does: a `WHEN` clause after an unconditional
+one of its kind.
+
+**Breaking changes:** `Statement` gains `Merge`, `Expression` gains `MergeActionCall`, and the
+grammar gains `merge` and the `STATEMENT_MERGE` member.
+
 `FROM` items and joins (`codecs/query/from.ts`) print as:
 
 - `[ONLY ]name[ AS alias[ (c, …)]][ TABLESAMPLE method (arg, …)[ REPEATABLE (seed)]]`

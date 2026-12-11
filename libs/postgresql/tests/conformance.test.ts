@@ -319,6 +319,22 @@ const truncate = {
     "TRUNCATE a CASCADE RESTART IDENTITY",
   ],
 };
+const merge = {
+  accepted: [
+    "MERGE INTO t USING u ON t.a = u.a WHEN MATCHED THEN DELETE",
+    "MERGE INTO ONLY s.t x USING (SELECT a FROM u) AS q ON x.a = q.a WHEN MATCHED AND q.a > 0 THEN UPDATE SET b = DEFAULT WHEN NOT MATCHED BY SOURCE THEN DO NOTHING",
+    "MERGE INTO t USING u ON t.a = u.a WHEN NOT MATCHED THEN INSERT (a) OVERRIDING SYSTEM VALUE VALUES (u.a) WHEN NOT MATCHED BY TARGET THEN INSERT DEFAULT VALUES",
+    "MERGE INTO t USING u ON t.a = u.a WHEN MATCHED THEN DELETE RETURNING merge_action(), old.*",
+  ],
+  rejected: [
+    "MERGE INTO t USING u ON t.a = u.a",
+    "MERGE t USING u ON TRUE WHEN MATCHED THEN DELETE",
+    "MERGE INTO t USING u, v ON TRUE WHEN MATCHED THEN DELETE",
+    "MERGE INTO t USING u ON TRUE WHEN MATCHED THEN INSERT VALUES (1)",
+    "MERGE INTO t USING u ON TRUE WHEN NOT MATCHED THEN DELETE",
+    "MERGE INTO t USING u ON TRUE WHEN NOT MATCHED THEN INSERT (a) DEFAULT VALUES",
+  ],
+};
 const update = {
   accepted: [
     "UPDATE t SET a = 1",
@@ -726,6 +742,7 @@ const postgresqlCorpus: RuleCorpus = {
   },
   insert,
   lockTable,
+  merge,
   "names.columnId": {
     accepted: ["a", `"Mixed Case"`, "period", "exclude"],
     rejected: ["select", "1a", `""`],
@@ -870,6 +887,7 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.STATEMENT_DELETE.codec": deleteStatement,
   "statements.STATEMENT_INSERT.codec": insert,
   "statements.STATEMENT_LOCK.codec": lockTable,
+  "statements.STATEMENT_MERGE.codec": merge,
   "statements.STATEMENT_SELECT.codec": {
     accepted: [
       ...sequencePositionCopy.accepted,

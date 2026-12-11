@@ -25,7 +25,9 @@ import {
 import type { QualifiedName, Reader } from "./create-table/clauses.ts";
 import {
   assignmentsRule,
+  decodeOverriding,
   defaultRefusal,
+  encodeOverriding,
   encodeReturning,
   notYet,
   onConflictRule,
@@ -148,7 +150,6 @@ const words = {
   nowait: keyword("NOWAIT"),
   on: keyword("ON"),
   only: keyword("ONLY"),
-  overriding: keyword("OVERRIDING"),
   /** What starts a parenthesized query, not a column list: `values` alone is a column name. */
   parenthesizedQuery: [
     ...["SELECT", "WITH", "TABLE"].map((word) => sequence(`(${word}`, [openParen, keyword(word)])),
@@ -167,9 +168,7 @@ const words = {
   ].map((word) => keyword(word)),
   select: keyword("SELECT"),
   setval: keyword("setval"),
-  systemValue: phrase("SYSTEM VALUE"),
   table: keyword("TABLE"),
-  userValue: phrase("USER VALUE"),
   values: keyword("VALUES"),
 };
 
@@ -307,21 +306,6 @@ export const queryStatementRule = (query: Codec<Query>): Codec<QueryStatement> =
     }),
   );
 
-/** The optional `OVERRIDING { SYSTEM | USER } VALUE` of an `INSERT`. */
-const decodeOverriding = (state: Reader) =>
-  Effect.gen(function* () {
-    if ((yield* take(state, words.overriding)) === undefined) {
-      return undefined;
-    }
-    if ((yield* take(state, words.systemValue)) !== undefined) {
-      return "system" as const;
-    }
-    if ((yield* take(state, words.userValue)) !== undefined) {
-      return "user" as const;
-    }
-    return yield* rejectAt(state.cursor, "SYSTEM VALUE or USER VALUE");
-  });
-
 export const insertRule = ({
   expression,
   names,
@@ -442,10 +426,7 @@ export const insertRule = ({
           if (value.overriding !== undefined && value.defaultValues === true) {
             return yield* encodeError("OVERRIDING does not go with DEFAULT VALUES");
           }
-          const overriding =
-            value.overriding === undefined
-              ? ""
-              : ` OVERRIDING ${value.overriding.toUpperCase()} VALUE`;
+          const overriding = encodeOverriding(value.overriding);
           const source =
             value.defaultValues === true
               ? "DEFAULT VALUES"

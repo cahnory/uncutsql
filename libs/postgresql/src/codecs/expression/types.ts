@@ -92,6 +92,11 @@ export interface SqlValueFunction {
   readonly name: (typeof sqlValueFunctions)[number];
 }
 
+/** `merge_action()`, read in the `RETURNING` list of `MERGE` only. */
+export interface MergeActionCall {
+  readonly _tag: "MergeActionCall";
+}
+
 /** `expr::type` (`syntax: "::"`) or `CAST(expr AS type)` (`syntax: "CAST"`). */
 export interface CastExpression {
   readonly _tag: "CastExpression";
@@ -279,6 +284,7 @@ export type Expression =
   | InSubquery
   | IsExpression
   | LogicalExpression
+  | MergeActionCall
   | NotExpression
   | NullLiteral
   | NumericLiteral

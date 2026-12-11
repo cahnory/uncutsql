@@ -970,6 +970,21 @@ const walk = (
         }
         return true;
       }
+      case "Merge": {
+        // As a query: the target and the source tables are references and completion sites.
+        addTarget(
+          references,
+          node.children.find((child) => child.kind === "QualifiedName")!,
+          statement,
+          true,
+        );
+        addRelations(node, value, statement, true);
+        addCalls(node, statement);
+        if (!completing) {
+          report("query", identifiersIn(node, new Set()));
+        }
+        return true;
+      }
       case "CreateTemporaryTable": {
         if (applies) {
           temporaries.set(value.table.name, value.onCommitDrop === true);
@@ -1383,6 +1398,13 @@ const listTails = [...closers, ") REFERENCES uncutsql_target);", ") REFERENCES u
 const setDefaultTail = " SET DEFAULT 0;";
 /** Tried after a word or `.`: `CREATE INDEX … ON`, `ALTER TABLE` and `ALTER TABLE t ALTER`. */
 const wordTails = [...closers, " (uncutsql_target);", " ADD CHECK (true);", setDefaultTail];
+/** Tried too in a `MERGE`, which is not complete before its first `WHEN` action. */
+const mergeTails = [
+  " USING uncutsql_target ON TRUE WHEN MATCHED THEN DELETE;",
+  " ON TRUE WHEN MATCHED THEN DELETE;",
+  ") WHEN MATCHED THEN DELETE;",
+  ") THEN DELETE;",
+];
 /** The bounds of the backward scan for the start of the statement being typed (ADR 0025). */
 const maxBoundaries = 4;
 const maxScan = 64 * 1024;
@@ -1540,7 +1562,7 @@ const complete = (
   for (const boundary of boundaries(source, start)) {
     const head = source.slice(boundary, start);
     let failedBefore = false;
-    for (const tail of tails) {
+    for (const tail of /\bMERGE\b/i.test(head) ? [...tails, ...mergeTails] : tails) {
       // No tail repairs a failure before the placeholder, except that an unfinished
       // `ALTER TABLE t ALTER column` is refused at its action, so `SET DEFAULT` is still tried.
       if (failedBefore && tail !== setDefaultTail) {

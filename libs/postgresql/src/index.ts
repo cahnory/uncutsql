@@ -187,6 +187,7 @@ export type {
   Update,
   Value,
 } from "./codecs/data-statements.ts";
+export type { Merge, MergeAction, MergeInsert, MergeWhen } from "./codecs/merge.ts";
 export type {
   Begin,
   Commit,
@@ -299,6 +300,7 @@ export type {
   InSubquery,
   IsExpression,
   LogicalExpression,
+  MergeActionCall,
   NotExpression,
   NullLiteral,
   NumericLiteral,

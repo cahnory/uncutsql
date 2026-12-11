@@ -90,10 +90,12 @@ import {
 import type { Expression } from "./codecs/expression/types.ts";
 import { postgresNames } from "./codecs/lexical.ts";
 import type { PostgresNames } from "./codecs/lexical.ts";
+import { mergeRule } from "./codecs/merge.ts";
+import type { Merge } from "./codecs/merge.ts";
 import { fromItemRule, tableReferenceRule } from "./codecs/query/from.ts";
 import { queryRule } from "./codecs/query/query.ts";
 import { bareLabelRule, resultColumnRule } from "./codecs/query/result-columns.ts";
-import type { Query } from "./codecs/query/types.ts";
+import type { Query, TableExpression } from "./codecs/query/types.ts";
 import { postgresqlStatementMembers, schemaRule, statementRule } from "./codecs/schema.ts";
 import type { PostgresqlStatementMembers, Statement } from "./codecs/schema.ts";
 import {
@@ -206,6 +208,8 @@ export interface PostgresqlGrammar {
   readonly lexicon: PostgresLexicon;
   /** `LOCK TABLE [schema.]name IN ACCESS EXCLUSIVE MODE`. */
   readonly lockTable: Codec<LockTable>;
+  /** `MERGE INTO target USING source ON condition when … [RETURNING …]`. */
+  readonly merge: Codec<Merge>;
   readonly names: PostgresNames;
   /**
    * The query of ADR 0003 Decision 4, used by views and statements: SELECT cores, `VALUES`,
@@ -293,9 +297,10 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const begin = beginRule();
   const commit = commitRule();
   const indexExpression = withoutSubqueries(expression, "index expressions");
+  const bareLabel = bareLabelRule(lexicon);
   const returning = returningRule({
     names,
-    output: resultColumnRule({ bareLabel: bareLabelRule(lexicon), expression, names }),
+    output: resultColumnRule({ bareLabel, expression, names }),
   });
   const insert = insertRule({
     expression,
@@ -313,6 +318,29 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     names,
     returning,
   };
+  // The RETURNING list of MERGE reads `merge_action()`, its subqueries included, so it has its
+  // own expression and query.
+  const mergeOutput: Codec<Expression> = lazy(() => mergeFamily.expression);
+  const mergeSubquery: Codec<Query> = lazy(() => mergeQuery);
+  const mergeFamily: ExpressionFamily<Expression> = rules.expressionFamily({
+    expression: mergeOutput,
+    members: (context) =>
+      rules.expressionMembers(context, { ...lexical, mergeAction: true }, mergeSubquery),
+  });
+  const mergeQuery = rules.query({ expression: mergeOutput, lexicon, names, typeName: type });
+  const merge = mergeRule({
+    expression,
+    names,
+    returning: returningRule({
+      names,
+      output: resultColumnRule({ bareLabel, expression: mergeOutput, names }),
+    }),
+    source: fromItemRule(
+      { expression, names, query: () => query, typeName: type },
+      tableReferenceRule({ expression, names }),
+      { single: true },
+    ) as Codec<TableExpression>,
+  });
   const updateStatement = updateRule(dataRules);
   const deleteStatement = deleteRule(dataRules);
   const truncate = truncateRule(names);
@@ -394,6 +422,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       dropView,
       insert,
       lockTable,
+      merge,
       queryStatement,
       sequencePositionCopy,
       truncate,
@@ -441,6 +470,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     insert,
     lexicon: freezeLexicon(lexicon),
     lockTable,
+    merge,
     names,
     query,
     schema: schemaRule(statement),
