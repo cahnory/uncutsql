@@ -4,6 +4,7 @@ import { document, EncodeError } from "@uncutsql/codec";
 import {
   functionKey,
   functionLabel,
+  NotModelledYet,
   SchemaDiffError,
   schemaValueEqual,
   tableKey,
@@ -47,7 +48,11 @@ import type { CreateFunction } from "./codecs/create-function.ts";
 import type { CreateIndex } from "./codecs/create-index.ts";
 import type { CreateSchema } from "./codecs/create-schema.ts";
 import type { CreateSequence, SequenceOwnerName } from "./codecs/create-sequence.ts";
-import type { CreateTable, CreateTemporaryTable } from "./codecs/create-table/types.ts";
+import type {
+  CreateTable,
+  CreateTableAs,
+  CreateTemporaryTable,
+} from "./codecs/create-table/types.ts";
 import type { CreateTrigger } from "./codecs/create-trigger.ts";
 import type {
   AlterTypeAddValue,
@@ -133,7 +138,12 @@ import {
 } from "./model/constraints.ts";
 import { flowLowering } from "./model/data-flow.ts";
 import type { ReplayState } from "./model/data-flow.ts";
-import { mergeAssignments, queryVerb, resolveDataStatement } from "./model/data-resolution.ts";
+import {
+  mergeAssignments,
+  qualified,
+  queryVerb,
+  resolveDataStatement,
+} from "./model/data-resolution.ts";
 import type { DataFacts, DataStatement } from "./model/data-resolution.ts";
 import { toDataType } from "./model/data-type.ts";
 import type { DataType } from "./model/data-type.ts";
@@ -198,6 +208,11 @@ import { indexModel, methodViolations, undeclaredIndexColumns } from "./model/in
 import { dropNamespace } from "./model/namespace-changes.ts";
 import { namespaceStatement } from "./model/namespaces.ts";
 import { cteQuery } from "./model/query-nodes.ts";
+import {
+  createTableInsert,
+  queryResultTypes,
+  selectIntoTable,
+} from "./model/query-result-types.ts";
 import { seedExternals } from "./model/seeded-externals.ts";
 import {
   alteredSequenceModel,
@@ -706,6 +721,10 @@ const statementIdentity = (statement: Statement): TableIdentity => {
       return { name: "" };
     case "CreateTemporaryTable":
       return relationIdentity(statement.table.schema ?? temporarySchema, statement.table.name);
+    case "CreateTableAs":
+      return statement.persistence === "UNLOGGED" || statement.persistence === undefined
+        ? relationIdentity(statement.schema, statement.name)
+        : relationIdentity(statement.schema ?? temporarySchema, statement.name);
     case "DropSequence":
       return relationIdentity(statement.sequences[0]!.schema, statement.sequences[0]!.name);
     case "DropFunction":
@@ -827,6 +846,11 @@ const replay = (
         case "CreateTable":
         case "CreateView":
           declaredRelations.add(tableKey(relationIdentity(statement.schema, statement.name)));
+          break;
+        case "CreateTableAs":
+          if (statement.persistence === undefined || statement.persistence === "UNLOGGED") {
+            declaredRelations.add(tableKey(relationIdentity(statement.schema, statement.name)));
+          }
           break;
       }
     }
@@ -1373,6 +1397,22 @@ const replay = (
         });
       }
     };
+    /** Reports each of `names` that PostgreSQL would truncate. */
+    const tooLong = (
+      identity: TableIdentity,
+      label: string,
+      names: readonly (string | undefined)[],
+    ) => {
+      for (const name of names) {
+        if (name !== undefined && nameTooLong(name)) {
+          report(
+            identity,
+            "NameTooLong",
+            `Name ${JSON.stringify(name)} in ${label} is longer than ${maxNameBytes} bytes; PostgreSQL would truncate it`,
+          );
+        }
+      }
+    };
     const createTable = (statement: CreateTable) => {
       const identity = relationIdentity(statement.schema, statement.name);
       const { serials, table } = tableModel(
@@ -1521,15 +1561,7 @@ const replay = (
     const createView = (statement: CreateView) => {
       const identity = relationIdentity(statement.schema, statement.name);
       const label = `view ${identity.schema}.${identity.name}`;
-      for (const name of [statement.schema, statement.name, ...(statement.columns ?? [])]) {
-        if (name !== undefined && nameTooLong(name)) {
-          report(
-            identity,
-            "NameTooLong",
-            `Name ${JSON.stringify(name)} in ${label} is longer than ${maxNameBytes} bytes; PostgreSQL would truncate it`,
-          );
-        }
-      }
+      tooLong(identity, label, [statement.schema, statement.name, ...(statement.columns ?? [])]);
       if (!namespaces.has(identity.schema!)) {
         report(
           identity,
@@ -2027,7 +2059,9 @@ const replay = (
         const other = indexes.has(key) ? "an index" : sequences.has(key) ? "a sequence" : undefined;
         const later = statements.some(
           (item) =>
-            (item._tag === "CreateTable" || item._tag === "CreateView") &&
+            (item._tag === "CreateTable" ||
+              item._tag === "CreateTableAs" ||
+              item._tag === "CreateView") &&
             tableKey(relationIdentity(item.schema, item.name)) === key,
         );
         // External tables resolve in any order (ADR 0024 Decision 3).
@@ -2373,6 +2407,199 @@ const replay = (
         statement,
       });
     };
+    /** The schema the replay holds, before the comments and the model form of the user types. */
+    const declaredSchema = (): DatabaseSchema => ({
+      namespaces: [...namespaces.values()],
+      tables: [...relations].map(([key, table]) => {
+        const items = tableIndexes.get(key);
+        return items === undefined ? table : { ...table, indexes: items };
+      }),
+      ...(enums.size ? { enums: [...enums.values()] } : {}),
+      ...(sequences.size ? { sequences: [...sequences.values()] } : {}),
+      ...(functions.size ? { functions: [...functions.values()] } : {}),
+      ...(views.size ? { views: [...views.values()] } : {}),
+      ...(triggers.size ? { triggers: [...triggers.values()] } : {}),
+      ...(extensions.length ? { extensions } : {}),
+      ...(externalEnums.length ||
+      externalTables.length ||
+      externalFunctions.length ||
+      externalExtensions.length
+        ? {
+            externals: {
+              ...(externalEnums.length ? { enums: externalEnums } : {}),
+              ...(externalExtensions.length ? { extensions: externalExtensions } : {}),
+              ...(externalFunctions.length ? { functions: externalFunctions } : {}),
+              ...(externalTables.length ? { tables: externalTables } : {}),
+            },
+          }
+        : {}),
+    });
+    /**
+     * `CREATE TABLE … AS` and its `SELECT … INTO` form (ADR 0054 Decision 6): the table has the
+     * result columns of the query, nullable, and `WITH DATA` inserts the query's rows.
+     */
+    const createTableAs = (statement: CreateTableAs, position: number) => {
+      const temporary = statement.persistence === "TEMP" || statement.persistence === "TEMPORARY";
+      const identity = relationIdentity(
+        statement.schema ?? (temporary ? temporarySchema : undefined),
+        statement.name,
+      );
+      const label = `CREATE TABLE ${identity.schema}.${identity.name} AS`;
+      const { query } = statement;
+      if (query._tag === "ExecutePrepared") {
+        report(
+          identity,
+          NotModelledYet,
+          `${label} EXECUTE: prepared statements are not supported yet`,
+        );
+        return;
+      }
+      if (temporary && identity.schema !== temporarySchema) {
+        report(
+          identity,
+          "InvalidTemporaryTable",
+          `Temporary table ${identity.schema}.${identity.name} cannot be in schema ${identity.schema}; PostgreSQL creates it in ${temporarySchema}`,
+        );
+        return;
+      }
+      if (!temporary && statement.onCommit !== undefined) {
+        report(
+          identity,
+          "InvalidTemporaryTable",
+          `${label}: ON COMMIT can only be used on temporary tables`,
+        );
+        return;
+      }
+      tooLong(identity, label, [statement.schema, statement.name, ...(statement.columns ?? [])]);
+      if (!temporary && !namespaces.has(identity.schema!)) {
+        report(
+          identity,
+          "UndeclaredNamespace",
+          `Table ${identity.schema}.${identity.name} is in schema ${identity.schema}, which no earlier CREATE SCHEMA declares; ${externalHint}`,
+        );
+      }
+      // The query's names are checked as a top-level query's are.
+      const reported = diagnostics.length;
+      const reading: QueryStatement = { _tag: "QueryStatement", query };
+      if (statement.noData === true) {
+        data(reading, position);
+      } else {
+        for (const { identity: at, refusal, verb } of resolveDataStatement(
+          structure,
+          temporaries,
+          reading,
+        ).refusals) {
+          refused(at, verb, refusal);
+        }
+      }
+      if (diagnostics.length > reported) {
+        return;
+      }
+      const schema = modelUserTypes<DatabaseSchema>(declaredSchema());
+      const result = queryResultTypes(qualified(query, temporaries), {
+        ...schema,
+        externals: {
+          ...schema.externals,
+          tables: [
+            ...new Map(
+              [...externalTables, ...structure.externalTables].map((item) => [
+                tableKey(item.identity),
+                item,
+              ]),
+            ).values(),
+          ],
+        },
+        tables: [...schema.tables, ...[...temporaries.values()].map(({ table }) => table)],
+      });
+      if (result === undefined) {
+        report(
+          identity,
+          NotModelledYet,
+          `${label} the columns of the query are not known to UncutSQL; this is not supported yet`,
+        );
+        return;
+      }
+      const listed = statement.columns ?? [];
+      if (listed.length > result.length) {
+        report(identity, "IncompatibleChange", `${label} too many column names were specified`);
+        return;
+      }
+      const columns = result.map((item, at) => ({ ...item, written: listed[at] ?? item.name }));
+      const duplicate = columns.find(
+        (item, at) => columns.findIndex((other) => other.written === item.written) !== at,
+      );
+      if (duplicate !== undefined) {
+        report(
+          identity,
+          "DuplicateColumn",
+          `${label} column "${duplicate.written}" specified more than once`,
+          duplicate.written,
+        );
+        return;
+      }
+      const untyped = columns.find((item) => item.type === "untyped");
+      if (untyped !== undefined) {
+        report(
+          identity,
+          NotModelledYet,
+          `${label} column ${untyped.name} has a type UncutSQL cannot infer (add a cast, such as ${untyped.name}::text); this is not supported yet`,
+          untyped.written,
+        );
+        return;
+      }
+      const table: DatabaseTable = {
+        columns: columns.map(({ type, written }) => ({
+          constraints: [],
+          dataType: type as DataType,
+          key: written,
+          name: written,
+        })),
+        constraints: [],
+        identity,
+        name: identity.name,
+        options: {},
+      };
+      if (temporary) {
+        const existing = temporaries.get(identity.name);
+        if (existing !== undefined) {
+          if (statement.ifNotExists && sameDeclaration(existing.table, table)) {
+            return;
+          }
+          report(
+            identity,
+            statement.ifNotExists ? "IgnoredIfNotExists" : "RelationNameCollision",
+            statement.ifNotExists
+              ? `CREATE TABLE IF NOT EXISTS ${identity.schema}.${identity.name} AS differs from the existing relation and would be skipped`
+              : `Temporary table ${identity.schema}.${identity.name} is declared twice`,
+          );
+          return;
+        }
+        temporaries.set(identity.name, { onCommitDrop: statement.onCommit === "DROP", table });
+      } else {
+        const key = tableKey(identity);
+        if (taken(key)) {
+          const existing = relations.get(key);
+          if (
+            !statement.ifNotExists ||
+            existing === undefined ||
+            !sameDeclaration(existing, table)
+          ) {
+            report(
+              identity,
+              statement.ifNotExists ? "IgnoredIfNotExists" : "RelationNameCollision",
+              statement.ifNotExists
+                ? `CREATE TABLE IF NOT EXISTS ${identity.schema}.${identity.name} AS differs from the existing relation and would be skipped`
+                : `Relation ${identity.schema}.${identity.name} is declared twice in its schema`,
+            );
+          }
+          return;
+        }
+        relations.set(key, table);
+      }
+      if (statement.noData !== true) {
+        data(createTableInsert(statement, query), position);
+      }
+    };
     /** At the end of a document: the schema holds no renamed identity sequence. */
     const refuseRenamedSequences = () => {
       for (const { column, name, table } of takeRenamedSequences(structure)) {
@@ -2566,10 +2793,12 @@ const replay = (
       );
       problems.forEach(reportEnum);
       // Outside a migration, the identity position copy is an ordinary query (ADR 0036 Decision 2.1).
-      const statement =
+      const read =
         resolved._tag === "SequencePositionCopy" && !inMigration(position)
           ? positionCopyQuery(resolved)
           : resolved;
+      // `SELECT … INTO` is the structural `CREATE TABLE … AS` (ADR 0054 Decision 6).
+      const statement = read._tag === "QueryStatement" ? (selectIntoTable(read) ?? read) : read;
       transactionRules(statement, position);
       const onTemporary = temporaryTarget(temporaries, statement);
       if (onTemporary !== undefined) {
@@ -2590,6 +2819,9 @@ const replay = (
           break;
         case "CreateTemporaryTable":
           createTemporaryTable(statement);
+          break;
+        case "CreateTableAs":
+          createTableAs(statement, position);
           break;
         case "Insert":
         case "LockTable":
@@ -2689,7 +2921,11 @@ const replay = (
           declareExternalTable(statement);
           break;
       }
-      if (statement._tag === "CreateTable" || statement._tag === "CreateView") {
+      if (
+        statement._tag === "CreateTable" ||
+        statement._tag === "CreateTableAs" ||
+        statement._tag === "CreateView"
+      ) {
         const key = tableKey(statementIdentity(statement));
         if (!origin.has(key)) {
           origin.set(key, position);
@@ -2805,32 +3041,7 @@ const replay = (
       [...extensions, ...externalExtensions],
     ).forEach(reportEnum);
     // Casts keep their type names while the statements are read; the model holds enum values.
-    const declarations: DatabaseSchema = {
-      namespaces: [...namespaces.values()],
-      tables: [...relations].map(([key, table]) => {
-        const items = tableIndexes.get(key);
-        return items === undefined ? table : { ...table, indexes: items };
-      }),
-      ...(enums.size ? { enums: [...enums.values()] } : {}),
-      ...(sequences.size ? { sequences: [...sequences.values()] } : {}),
-      ...(functions.size ? { functions: [...functions.values()] } : {}),
-      ...(views.size ? { views: [...views.values()] } : {}),
-      ...(triggers.size ? { triggers: [...triggers.values()] } : {}),
-      ...(extensions.length ? { extensions } : {}),
-      ...(externalEnums.length ||
-      externalTables.length ||
-      externalFunctions.length ||
-      externalExtensions.length
-        ? {
-            externals: {
-              ...(externalEnums.length ? { enums: externalEnums } : {}),
-              ...(externalExtensions.length ? { extensions: externalExtensions } : {}),
-              ...(externalFunctions.length ? { functions: externalFunctions } : {}),
-              ...(externalTables.length ? { tables: externalTables } : {}),
-            },
-          }
-        : {}),
-    };
+    const declarations = declaredSchema();
     const database = modelUserTypes<DatabaseSchema>(applyComments(declarations, comments));
     for (const { column, identity, message } of unknownEnumValues(database)) {
       report(identity, "UnknownEnumValue", message, column);

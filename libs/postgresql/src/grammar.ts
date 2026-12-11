@@ -22,6 +22,7 @@ import {
   postgresqlColumnConstraintMembers,
 } from "./codecs/create-table/column-constraints.ts";
 import type { PostgresqlColumnConstraintMembers } from "./codecs/create-table/column-constraints.ts";
+import { createTableAsRule } from "./codecs/create-table/create-table-as.ts";
 import {
   columnDefinitionRule,
   createTableRule,
@@ -36,6 +37,7 @@ import type {
   ColumnConstraint,
   ColumnDefinition,
   CreateTable,
+  CreateTableAs,
   CreateTemporaryTable,
   TableConstraint,
 } from "./codecs/create-table/types.ts";
@@ -161,6 +163,8 @@ export interface PostgresqlGrammar {
   readonly createSequence: Codec<CreateSequence>;
   /** `CREATE TABLE [IF NOT EXISTS] [schema.]name ( element [, …] )`. */
   readonly createTable: Codec<CreateTable>;
+  /** `CREATE TABLE … AS query` and `AS EXECUTE`, with their options. */
+  readonly createTableAs: Codec<CreateTableAs>;
   /** `CREATE TEMPORARY | TEMP TABLE … [ON COMMIT DROP]`. */
   readonly createTemporaryTable: Codec<CreateTemporaryTable>;
   /** `CREATE [OR REPLACE] [CONSTRAINT] TRIGGER name …`: the syntax of ADR 0027 Decision 1. */
@@ -293,6 +297,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const createSchema = createSchemaRule(names);
   const createSequence = createSequenceRule({ names, typeName: type });
   const createTable = createTableRule({ columnDefinition, names, tableConstraint });
+  const createTableAs = placed(createTableAsRule({ expression, names, query }));
   const createTemporaryTable = temporaryTableRule(
     { columnDefinition, names, tableConstraint },
     createTable,
@@ -426,6 +431,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       createSchema,
       createSequence,
       createTable,
+      createTableAs,
       createTemporaryTable,
       createTrigger,
       createView,
@@ -472,6 +478,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     createSchema,
     createSequence,
     createTable,
+    createTableAs,
     createTemporaryTable,
     createTrigger,
     createView,
@@ -603,6 +610,7 @@ export const createSequence: Codec<CreateSequence> = grammar.createSequence;
 
 /** `CREATE TABLE` of the default grammar. */
 export const createTable: Codec<CreateTable> = grammar.createTable;
+export const createTableAs: Codec<CreateTableAs> = grammar.createTableAs;
 
 /** `CREATE TRIGGER` of the default grammar. */
 export const createTrigger: Codec<CreateTrigger> = grammar.createTrigger;

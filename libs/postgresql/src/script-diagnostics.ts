@@ -55,6 +55,14 @@ export const declaredNames = (statements: readonly Statement[]) => {
         add("pg_temp", statement.table.name);
         break;
       }
+      case "CreateTableAs": {
+        if (statement.persistence === "TEMP" || statement.persistence === "TEMPORARY") {
+          add("pg_temp", statement.name);
+        } else {
+          relation(statement.schema, statement.name);
+        }
+        break;
+      }
       case "AlterTable": {
         if (statement.action._tag === "RenameTable") {
           relation(statement.schema, statement.action.target);

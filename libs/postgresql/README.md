@@ -30,6 +30,11 @@ To apply those migrations, also install
   `MATCH FULL | SIMPLE`, actions and deferrability), `COLLATE`, identity columns
   (`GENERATED ALWAYS | BY DEFAULT AS IDENTITY`, with sequence options) and generated columns
   (`GENERATED ALWAYS AS (…) STORED | VIRTUAL`).
+- **`CREATE TABLE … AS query`** and **`SELECT … INTO [TEMPORARY | TEMP | UNLOGGED] [TABLE] name`**
+  (also `IF NOT EXISTS`, a column list, `USING`, `WITH (…)`, `WITHOUT OIDS`, `ON COMMIT`,
+  `TABLESPACE`, `WITH [NO] DATA`). The table has the query's columns, nullable, with no default or
+  constraint. A column whose type UncutSQL cannot infer is reported as not supported yet: add a cast,
+  such as `x::text`. `CREATE TABLE … AS EXECUTE` parses and is not supported yet.
 - **`ALTER TABLE [ONLY] table ADD [CONSTRAINT name] constraint`** for `PRIMARY KEY`, `UNIQUE`,
   `FOREIGN KEY` and `CHECK`, as `pg_dump` writes them. It must follow the `CREATE TABLE` it targets
   and gives the same schema as writing the constraint inside the table; a constraint name already

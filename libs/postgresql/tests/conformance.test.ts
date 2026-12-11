@@ -652,6 +652,25 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE TABLE t (LIKE p)",
     ],
   },
+  createTableAs: {
+    accepted: [
+      "CREATE TABLE t AS SELECT 1",
+      `create global temp table if not exists s."T" (x, y) using heap with (fillfactor = 70, toast.autovacuum_enabled = false) on commit drop tablespace pg_default as select a, b from u with no data`,
+      "CREATE UNLOGGED TABLE t WITHOUT OIDS AS TABLE u WITH DATA",
+      "CREATE TABLE t AS EXECUTE q (1, 'a')",
+      "CREATE TABLE t AS VALUES (1)",
+    ],
+    rejected: [
+      "CREATE TABLE t (a integer)",
+      "CREATE TABLE t",
+      "CREATE TABLE t () AS SELECT 1",
+      "CREATE TABLE t AS",
+      "CREATE TABLE t WITH () AS SELECT 1",
+      "CREATE TABLE t AS SELECT 1 INTO u",
+      "CREATE TABLE t AS EXECUTE",
+      "CREATE GLOBAL UNLOGGED TABLE t AS SELECT 1",
+    ],
+  },
   createTemporaryTable,
   createTrigger: {
     accepted: [
@@ -898,8 +917,10 @@ const postgresqlCorpus: RuleCorpus = {
       "TABLE t",
       "WITH x AS (SELECT 1) SELECT * FROM x",
       "(SELECT 1) UNION SELECT 2",
+      "SELECT a INTO b",
+      "SELECT a INTO TEMP TABLE b FROM t",
     ],
-    rejected: ["CREATE SCHEMA s", "SELECT a INTO b"],
+    rejected: ["CREATE SCHEMA s", "SELECT a FROM t INTO b", "SELECT 1 UNION SELECT 2 INTO b"],
   },
   "statements.STATEMENT_TRUNCATE.codec": truncate,
   "statements.STATEMENT_UPDATE.codec": update,

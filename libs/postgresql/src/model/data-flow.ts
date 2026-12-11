@@ -96,6 +96,7 @@ import {
 } from "./derived-tables.ts";
 import type { NamesOf } from "./derived-tables.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
+import { createTableInsert } from "./query-result-types.ts";
 import { nextvalDefault } from "./sequences.ts";
 import { externalTable, temporaryOf, temporarySchema } from "./temporary-tables.ts";
 import type { Temporaries } from "./temporary-tables.ts";
@@ -475,23 +476,34 @@ const structureSteps = (
       table: identity,
     };
   };
+  /** The step of a table the statement creates; IF NOT EXISTS over an existing table has none. */
+  const persistent = (schema: string | undefined, name: string) => {
+    const key = tableKey(relationIdentity(schema, name));
+    const existed = structure.relations.has(key);
+    return () => {
+      const table = structure.relations.get(key);
+      return existed || !table ? [] : [created(table, table.identity)];
+    };
+  };
+  const temporary = (name: string) => {
+    const existed = temporaries.has(name);
+    return () => {
+      const table = temporaries.get(name)?.table;
+      return existed || !table ? [] : [created(table, { name, schema: temporarySchema })];
+    };
+  };
   switch (statement._tag) {
     case "CreateTable": {
-      const key = tableKey(relationIdentity(statement.schema, statement.name));
-      // IF NOT EXISTS over an existing table has no effect.
-      const existed = structure.relations.has(key);
-      return () => {
-        const table = structure.relations.get(key);
-        return existed || !table ? [] : [created(table, table.identity)];
-      };
+      return persistent(statement.schema, statement.name);
     }
     case "CreateTemporaryTable": {
-      const { name } = statement.table;
-      const existed = temporaries.has(name);
-      return () => {
-        const table = temporaries.get(name)?.table;
-        return existed || !table ? [] : [created(table, { name, schema: temporarySchema })];
-      };
+      return temporary(statement.table.name);
+    }
+    case "CreateTableAs": {
+      const { name, persistence, schema } = statement;
+      return persistence === "TEMP" || persistence === "TEMPORARY"
+        ? temporary(name)
+        : persistent(schema, name);
     }
     case "Commit": {
       const dropped = [...temporaries].filter(([, item]) => item.onCommitDrop);
@@ -1501,6 +1513,36 @@ const dataFlow = (
   }
 };
 
+/**
+ * The flows of a data statement: those of its data-modifying CTEs first, all on the statement's
+ * snapshot, then its own.
+ */
+const writeFlows = (statement: DataStatement, state: ReplayState): readonly Flow[] => {
+  const holder: WithClause =
+    statement._tag === "QueryStatement" ? statement.query : "with" in statement ? statement : {};
+  const ctes = holder.with ?? [];
+  const parts = ctes.flatMap((cte, at) =>
+    isCteWrite(cte.query)
+      ? [
+          dataFlow(
+            {
+              ...cte.query,
+              ...(at === 0
+                ? {}
+                : {
+                    ...(holder.recursive ? { recursive: true as const } : {}),
+                    with: [...ctes.slice(0, at), ...(cte.query.with ?? [])],
+                  }),
+            },
+            state,
+            at,
+          ),
+        ]
+      : [],
+  );
+  return [...parts, dataFlow(statement, state, ctes.length)].flat();
+};
+
 export const flowLowering = (statements: readonly Statement[]) => {
   /** The type change a guard precedes: the next retype of the column in its document. */
   const retype = (position: number, key: string, column: string, state: ReplayState) => {
@@ -1656,37 +1698,30 @@ export const flowLowering = (statements: readonly Statement[]) => {
         const guarded: Pick<DataFlow, "costs" | "guard"> = guard
           ? { costs: [{ _tag: "Scan", reason: "guard", table: guard.table! }], guard }
           : {};
-        // The flows of the data-modifying CTEs come first, all on the statement's snapshot.
-        const holder: WithClause =
-          statement._tag === "QueryStatement"
-            ? statement.query
-            : "with" in statement
-              ? statement
-              : {};
-        const ctes = holder.with ?? [];
-        const parts = ctes.flatMap((cte, at) =>
-          isCteWrite(cte.query)
-            ? [
-                dataFlow(
-                  {
-                    ...cte.query,
-                    ...(at === 0
-                      ? {}
-                      : {
-                          ...(holder.recursive ? { recursive: true as const } : {}),
-                          with: [...ctes.slice(0, at), ...(cte.query.with ?? [])],
-                        }),
-                  },
-                  state,
-                  at,
-                ),
-              ]
-            : [],
-        );
-        const flows = [...parts, dataFlow(statement, state, ctes.length)]
-          .flat()
-          .map((flow) => ({ ...flow, ...guarded, ...location }));
+        const flows = writeFlows(statement, state).map((flow) => ({
+          ...flow,
+          ...guarded,
+          ...location,
+        }));
         return () => flows;
+      }
+      case "CreateTableAs": {
+        const steps = structureSteps(statement, statements[position]!, state);
+        return () => {
+          const own = steps();
+          const structural: StatementFlow = {
+            _tag: "StructureFlow",
+            steps: own,
+            ...location,
+          };
+          const { query } = statement;
+          // A table that existed is not created, and its query does not run.
+          if (statement.noData === true || !own.length || query._tag === "ExecutePrepared") {
+            return structural;
+          }
+          const written = writeFlows(createTableInsert(statement, query), state);
+          return [structural, ...written.map((flow) => ({ ...flow, ...location }))];
+        };
       }
       default: {
         const steps = structureSteps(statement, statements[position]!, state);

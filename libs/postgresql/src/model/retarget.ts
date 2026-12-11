@@ -283,6 +283,11 @@ const retargetRelation = (statement: Statement, rename: Rename): Statement => {
         ...(when === undefined ? {} : { when: rewrite(when, of(schema, table, "old", "new")) }),
       });
     }
+    case "CreateTableAs":
+      return result({
+        name: relationName(statement.schema, statement.name),
+        query: rewrite(statement.query),
+      });
     case "CreateView":
     case "QueryStatement":
       return result({ query: rewrite(statement.query) });

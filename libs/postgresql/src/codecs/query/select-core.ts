@@ -6,6 +6,8 @@ import type { Codec } from "@uncutsql/codec";
 import {
   closeParen,
   comma,
+  decodeQualifiedName,
+  encodeQualifiedName,
   finish,
   need,
   nonEmpty,
@@ -15,15 +17,25 @@ import {
   rejectForms,
   take,
 } from "../create-table/clauses.ts";
+import { rejectAt } from "../expression/members.ts";
 import type { Expression } from "../expression/types.ts";
 import { keyword } from "../lexical.ts";
-import type { FromItem, GroupingElement, NamedWindow, ResultColumn, SelectCore } from "./types.ts";
+import type { PostgresNames } from "../lexical.ts";
+import type {
+  FromItem,
+  GroupingElement,
+  IntoClause,
+  NamedWindow,
+  ResultColumn,
+  SelectCore,
+} from "./types.ts";
 
 /** The codecs a SELECT core is built from. */
 export interface SelectCoreRules {
   readonly expression: Codec<Expression>;
   readonly from: Codec<FromItem>;
   readonly grouping: Codec<GroupingElement>;
+  readonly names: PostgresNames;
   readonly resultColumn: Codec<ResultColumn>;
   readonly windows: Codec<readonly NamedWindow[]>;
 }
@@ -32,10 +44,17 @@ const words = {
   all: keyword("ALL"),
   distinct: keyword("DISTINCT"),
   from: keyword("FROM"),
+  global: keyword("GLOBAL"),
   groupBy: phrase("GROUP BY"),
   having: keyword("HAVING"),
+  into: keyword("INTO"),
+  local: keyword("LOCAL"),
   on: keyword("ON"),
   select: keyword("SELECT"),
+  table: keyword("TABLE"),
+  temp: keyword("TEMP"),
+  temporary: keyword("TEMPORARY"),
+  unlogged: keyword("UNLOGGED"),
   where: keyword("WHERE"),
   window: keyword("WINDOW"),
 };
@@ -53,6 +72,7 @@ export const selectCoreRule = ({
   expression,
   from,
   grouping,
+  names,
   resultColumn,
   windows,
 }: SelectCoreRules): Codec<SelectCore> =>
@@ -89,7 +109,30 @@ export const selectCoreRule = ({
               columns.push(yield* need(state, resultColumn));
             }
           }
-          yield* rejectForms(state, rejectedClauses);
+          let into: IntoClause | undefined;
+          if ((yield* take(state, words.into)) !== undefined) {
+            const scoped =
+              (yield* take(state, words.global)) !== undefined ||
+              (yield* take(state, words.local)) !== undefined;
+            const persistence =
+              (yield* take(state, words.temp)) !== undefined
+                ? ("TEMP" as const)
+                : (yield* take(state, words.temporary)) !== undefined
+                  ? ("TEMPORARY" as const)
+                  : !scoped && (yield* take(state, words.unlogged)) !== undefined
+                    ? ("UNLOGGED" as const)
+                    : undefined;
+            if (scoped && persistence === undefined) {
+              return yield* rejectAt(state.cursor, "TEMPORARY or TEMP");
+            }
+            yield* take(state, words.table);
+            const target = yield* decodeQualifiedName(names, state);
+            into = {
+              name: target.name,
+              ...(persistence === undefined ? {} : { persistence }),
+              ...(target.schema === undefined ? {} : { schema: target.schema }),
+            };
+          }
           const source =
             (yield* take(state, words.from)) === undefined ? undefined : yield* need(state, from);
           const where =
@@ -126,6 +169,7 @@ export const selectCoreRule = ({
             ...(groupBy === undefined ? {} : { groupBy }),
             ...(groupByDistinct ? { groupByDistinct: true as const } : {}),
             ...(having === undefined ? {} : { having }),
+            ...(into === undefined ? {} : { into }),
             ...(where === undefined ? {} : { where }),
             ...(named === undefined ? {} : { windows: named }),
           });
@@ -155,6 +199,14 @@ export const selectCoreRule = ({
             quantifier += ` ON (${on.join(", ")})`;
           }
           const parts = [`SELECT${quantifier}${list}`];
+          if (core.into !== undefined) {
+            const { name, persistence, schema } = core.into;
+            const target = yield* encodeQualifiedName(
+              names,
+              schema === undefined ? { name } : { name, schema },
+            );
+            parts.push(`INTO ${persistence === undefined ? "" : `${persistence} `}${target}`);
+          }
           if (core.from !== undefined) {
             parts.push(`FROM ${yield* from.encode(core.from)}`);
           }

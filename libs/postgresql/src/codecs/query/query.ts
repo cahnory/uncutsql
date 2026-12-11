@@ -60,6 +60,7 @@ export const queryRule = ({
         expression,
         from,
         grouping: groupingElementRule(expression),
+        names,
         resultColumn,
         windows: windowListRule({ expression, names, orderTerm }),
       }),

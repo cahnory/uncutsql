@@ -1115,7 +1115,7 @@ is synchronous and total:
     in order; a named constraint's label is the first direct identifier and is skipped. String
     literals, function names (`FunctionName` is not entered) and type names (`TypeName` is not entered) are not
     reported there. The `trigger`, `type` and `comment` contexts are described under triggers, enum
-    types and comments (above). `CREATE TABLE AS` and `TEMP` are outside the subset.
+    types and comments (above). `CREATE TABLE AS` contexts are those of its query.
   - Node addition: `ColumnReference` now has its one to three `Identifier` nodes as children
     (it had none). The AST and encoding are unchanged.
   - `name(input)`: trimmed input that is exactly one `ColId` token keeps its text, with the
@@ -1857,7 +1857,7 @@ target with the updated and inserted columns; `overwrites` are the updated ones.
 
 `queryResultTypes(query, structure)` (`model/query-result-types.ts`) gives each result column of a
 query its name and its type (`DataType`) or `untyped`, over the structure at the statement. It is
-the one typing helper; view columns may use it later. Until PGQ-08-2 only tests call it
+the one typing helper; view columns may use it later. `CREATE TABLE … AS` calls it (below); tests also call it
 (`tests/query-result-types.test.ts`, and `tests/native/query-result-types.ts`, which compares each
 case with `pg_attribute` after `CREATE TABLE … AS` on PostgreSQL 18; the cases are
 `tests/fixtures/query-result-cases.ts`). The result is `undefined` when the columns themselves are
@@ -1900,6 +1900,37 @@ literals) as a parameter; `enumRules` keep the enum walk as it was, and views go
   the operator's conversion (`text` for strings).
 - Known limits: the `SEARCH` and `CYCLE` columns of a recursive CTE, and columns of table functions
   and `USING` joins of different types, are untyped; a lateral item does not see the items before it.
+
+### CREATE TABLE … AS and SELECT … INTO (ADR 0054 Decisions 6 and 7, PGQ-08-2)
+
+- AST: `CreateTableAs` (`codecs/create-table/types.ts`, codec `create-table-as.ts`) with `persistence`
+  (`TEMP`, `TEMPORARY` or `UNLOGGED`; `GLOBAL` and `LOCAL` are read and not kept), `columns`, `using`,
+  `parameters` (`StorageParameter`, a number, string or word value), `withoutOids`, `onCommit`,
+  `tablespace`, `noData` (the default `WITH DATA` is not kept) and `query`: a `Query`, or
+  `ExecutePrepared` for `AS EXECUTE`. `SELECT … INTO` is `SelectCore.into` (`IntoClause`; `TABLE`,
+  `GLOBAL` and `LOCAL` are not kept). The statement member `TABLE` tries `CreateTableAs` first: it
+  fails uncommitted, and the other forms read, unless the head has no element list.
+- Placement (`codecs/query/with-placement.ts`): `INTO` stands only in the first core of the query of
+  a top-level query statement; elsewhere `SELECT ... INTO is not allowed here`, after a set operator
+  `INTO is only allowed on first SELECT of UNION/INTERSECT/EXCEPT`, in `CREATE TABLE AS`
+  `CREATE TABLE AS cannot specify INTO`. `INTO` after `FROM` is refused as before.
+- Replay (`createTableAs` in `database.ts`): a `QueryStatement` with `INTO` becomes the
+  `CreateTableAs` without it (`selectIntoTable`). The query's names are checked as a top-level
+  query's (its refusals stop the statement); the columns come from `queryResultTypes` over the
+  structure at the statement, temporary tables included, renamed by the column list, nullable, with
+  no default or constraint. `DuplicateColumn`, `IncompatibleChange` (`too many column names were
+  specified`), `NotModelledYet` (`AS EXECUTE`; a column of an untyped type, with the cast hint; columns
+  the helper cannot know), `InvalidTemporaryTable` (`ON COMMIT` on a table that is not temporary; a
+  temporary table in another schema). `ON COMMIT DROP` is as for `CREATE TEMPORARY TABLE`;
+  `DELETE ROWS` and `PRESERVE ROWS`, `USING`, `WITH (…)`, `WITHOUT OIDS` and `TABLESPACE` have no
+  structural effect. `IF NOT EXISTS` over an equal table skips the statement.
+- Flows (`flowLowering`): a `StructureFlow` with `TableCreated` (every column `Null`), then, unless
+  `WITH NO DATA` or the table existed, the flows of `createTableInsert` (`INSERT INTO t SELECT …`,
+  the query's `WITH` lifted as in `WITH … INSERT`), lowered once the table exists; all carry the
+  statement's location. The data facts are those of that insert (`query` with `WITH NO DATA`).
+- A model from `CREATE TABLE AS` equals the model of the equivalent `CREATE TABLE`, so code generation
+  and diffs see the same table. Tests: `tests/create-table-as-parse.test.ts`,
+  `tests/create-table-as.test.ts`.
 
 ## Canonical prints of data statements (ADR 0046 Decision 3, DMG-05-1)
 

@@ -372,7 +372,7 @@ test("WITH queries reject duplicate names, long column lists and a second WITH",
 
 test("every Out form of Decision 4 is a committed error naming the form", () => {
   // Forms beside the Out list, rejected by name too.
-  unsupported("SELECT a INTO b FROM t", "SELECT INTO");
+  unsupported("SELECT a FROM t INTO b", "SELECT INTO");
 });
 
 test("schema.table.* and DISTINCT ON", () => {

@@ -521,6 +521,7 @@ const assignment = (
       // Session statements and temporary tables are never in an extracted schema.
       case "Begin":
       case "Commit":
+      case "CreateTableAs":
       case "CreateTemporaryTable":
       case "Insert":
       case "LockTable":

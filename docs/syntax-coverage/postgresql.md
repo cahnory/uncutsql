@@ -6,7 +6,7 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **28.5%**. Of 1856 forms, 503 are covered, 58 partial and 1295 missing; 1004 of 3989 probes parse.
+Coverage: **29.5%**. Of 1856 forms, 520 are covered, 58 partial and 1278 missing; 1041 of 3989 probes parse.
 
 Rejection probes: the dialect refuses 13 of 13.
 
@@ -15,7 +15,7 @@ Rejection probes: the dialect refuses 13 of 13.
 | [CREATE TABLE](#create-table) | 10.1% | 43 | 4 | 1 | 38 | 8 / 91 |
 | [CREATE TABLE: column constraints](#create-table-column-constraints) | 77.4% | 24 | 18 | 1 | 5 | 45 / 59 |
 | [CREATE TABLE: table constraints](#create-table-table-constraints) | 32.6% | 33 | 10 | 1 | 22 | 32 / 73 |
-| [CREATE TABLE AS](#create-table-as) | 0.0% | 13 | 0 | 0 | 13 | 0 / 27 |
+| [CREATE TABLE AS](#create-table-as) | 100.0% | 13 | 13 | 0 | 0 | 27 / 27 |
 | [ALTER TABLE: forms](#alter-table-forms) | 6.7% | 5 | 0 | 1 | 4 | 1 / 11 |
 | [ALTER TABLE: columns](#alter-table-columns) | 54.2% | 28 | 12 | 6 | 10 | 40 / 76 |
 | [ALTER TABLE: constraints](#alter-table-constraints) | 8.7% | 11 | 0 | 3 | 8 | 5 / 34 |
@@ -77,7 +77,7 @@ Rejection probes: the dialect refuses 13 of 13.
 | [Query: ORDER BY, LIMIT, OFFSET, FETCH](#query-order-by-limit-offset-fetch) | 100.0% | 11 | 11 | 0 | 0 | 31 / 31 |
 | [Query: locking clause](#query-locking-clause) | 100.0% | 9 | 9 | 0 | 0 | 13 / 13 |
 | [Query: WITH](#query-with) | 100.0% | 17 | 17 | 0 | 0 | 21 / 21 |
-| [Query: VALUES, TABLE and SELECT INTO](#query-values-table-and-select-into) | 55.6% | 9 | 5 | 0 | 4 | 14 / 24 |
+| [Query: VALUES, TABLE and SELECT INTO](#query-values-table-and-select-into) | 100.0% | 9 | 9 | 0 | 0 | 24 / 24 |
 | [INSERT](#insert) | 100.0% | 27 | 27 | 0 | 0 | 47 / 47 |
 | [UPDATE](#update) | 100.0% | 15 | 15 | 0 | 0 | 29 / 29 |
 | [DELETE](#delete) | 100.0% | 11 | 11 | 0 | 0 | 19 / 19 |
@@ -110,7 +110,7 @@ Rejection probes: the dialect refuses 13 of 13.
 | [XML functions and predicates](#xml-functions-and-predicates) | 7.9% | 19 | 1 | 1 | 17 | 2 / 42 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 |
 | [Data types](#data-types) | 41.4% | 122 | 50 | 1 | 71 | 71 / 160 |
-| **All** | 28.5% | 1856 | 503 | 58 | 1295 | 1004 / 3989 |
+| **All** | 29.5% | 1856 | 520 | 58 | 1278 | 1041 / 3989 |
 
 ## CREATE TABLE
 
@@ -384,51 +384,19 @@ Rejection probes: the dialect refuses 13 of 13.
 
 | Form | Status | Parsed |
 | ---- | ------ | ------ |
-| [CREATE TABLE … AS query](https://www.postgresql.org/docs/18/sql-createtableas.html) | missing | 0 / 4 |
-| [CREATE TABLE … AS EXECUTE](https://www.postgresql.org/docs/18/sql-createtableas.html) | missing | 0 / 2 |
-| [CREATE TABLE … ( column_name [, ...] ) AS](https://www.postgresql.org/docs/18/sql-createtableas.html) | missing | 0 / 2 |
-| [CREATE [ GLOBAL \| LOCAL ] { TEMPORARY \| TEMP } TABLE … AS](https://www.postgresql.org/docs/18/sql-createtableas.html) | missing | 0 / 6 |
-| [CREATE UNLOGGED TABLE … AS](https://www.postgresql.org/docs/18/sql-createtableas.html) | missing | 0 / 1 |
-| [CREATE TABLE IF NOT EXISTS … AS](https://www.postgresql.org/docs/18/sql-createtableas.html) | missing | 0 / 1 |
-| [CREATE TABLE … USING method AS](https://www.postgresql.org/docs/18/sql-createtableas.html) | missing | 0 / 1 |
-| [CREATE TABLE … WITH ( storage_parameter ) AS](https://www.postgresql.org/docs/18/sql-createtableas.html) | missing | 0 / 2 |
-| [CREATE TABLE … WITHOUT OIDS AS](https://www.postgresql.org/docs/18/sql-createtableas.html) | missing | 0 / 1 |
-| [CREATE TABLE … ON COMMIT … AS](https://www.postgresql.org/docs/18/sql-createtableas.html) | missing | 0 / 3 |
-| [CREATE TABLE … TABLESPACE … AS](https://www.postgresql.org/docs/18/sql-createtableas.html) | missing | 0 / 1 |
-| [CREATE TABLE … AS … WITH [ NO ] DATA](https://www.postgresql.org/docs/18/sql-createtableas.html) | missing | 0 / 2 |
-| [CREATE TABLE … AS with every option](https://www.postgresql.org/docs/18/sql-createtableas.html) | missing | 0 / 1 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- CREATE TABLE … AS query: `CREATE TABLE rel_t AS SELECT 1 AS a`
-- CREATE TABLE … AS query: `CREATE TABLE public.rel_t AS SELECT 1 AS a`
-- CREATE TABLE … AS query: `CREATE TABLE rel_t AS TABLE rel_src`
-- CREATE TABLE … AS query: `CREATE TABLE rel_t AS VALUES (1)`
-- CREATE TABLE … AS EXECUTE: `CREATE TABLE rel_t AS EXECUTE rel_q`
-- CREATE TABLE … AS EXECUTE: `CREATE TABLE rel_t AS EXECUTE rel_qp (1)`
-- CREATE TABLE … ( column_name [, ...] ) AS: `CREATE TABLE rel_t (x) AS SELECT 1 AS a`
-- CREATE TABLE … ( column_name [, ...] ) AS: `CREATE TABLE rel_t (x, y) AS SELECT 1 AS a, 2 AS b`
-- CREATE [ GLOBAL \| LOCAL ] { TEMPORARY \| TEMP } TABLE … AS: `CREATE TEMPORARY TABLE rel_t AS SELECT 1 AS a`
-- CREATE [ GLOBAL \| LOCAL ] { TEMPORARY \| TEMP } TABLE … AS: `CREATE TEMP TABLE rel_t AS SELECT 1 AS a`
-- CREATE [ GLOBAL \| LOCAL ] { TEMPORARY \| TEMP } TABLE … AS: `CREATE GLOBAL TEMPORARY TABLE rel_t AS SELECT 1 AS a`
-- CREATE [ GLOBAL \| LOCAL ] { TEMPORARY \| TEMP } TABLE … AS: `CREATE GLOBAL TEMP TABLE rel_t AS SELECT 1 AS a`
-- CREATE [ GLOBAL \| LOCAL ] { TEMPORARY \| TEMP } TABLE … AS: `CREATE LOCAL TEMPORARY TABLE rel_t AS SELECT 1 AS a`
-- CREATE [ GLOBAL \| LOCAL ] { TEMPORARY \| TEMP } TABLE … AS: `CREATE LOCAL TEMP TABLE rel_t AS SELECT 1 AS a`
-- CREATE UNLOGGED TABLE … AS: `CREATE UNLOGGED TABLE rel_t AS SELECT 1 AS a`
-- CREATE TABLE IF NOT EXISTS … AS: `CREATE TABLE IF NOT EXISTS rel_t AS SELECT 1 AS a`
-- CREATE TABLE … USING method AS: `CREATE TABLE rel_t USING heap AS SELECT 1 AS a`
-- CREATE TABLE … WITH ( storage_parameter ) AS: `CREATE TABLE rel_t WITH (fillfactor = 70) AS SELECT 1 AS a`
-- CREATE TABLE … WITH ( storage_parameter ) AS: `CREATE TABLE rel_t WITH (fillfactor = 70, autovacuum_enabled) AS SELECT 1 AS a`
-- CREATE TABLE … WITHOUT OIDS AS: `CREATE TABLE rel_t WITHOUT OIDS AS SELECT 1 AS a`
-- CREATE TABLE … ON COMMIT … AS: `CREATE TEMP TABLE rel_t ON COMMIT PRESERVE ROWS AS SELECT 1 AS a`
-- CREATE TABLE … ON COMMIT … AS: `CREATE TEMP TABLE rel_t ON COMMIT DELETE ROWS AS SELECT 1 AS a`
-- CREATE TABLE … ON COMMIT … AS: `CREATE TEMP TABLE rel_t ON COMMIT DROP AS SELECT 1 AS a`
-- CREATE TABLE … TABLESPACE … AS: `CREATE TABLE rel_t TABLESPACE pg_default AS SELECT 1 AS a`
-- CREATE TABLE … AS … WITH [ NO ] DATA: `CREATE TABLE rel_t AS SELECT 1 AS a WITH DATA`
-- CREATE TABLE … AS … WITH [ NO ] DATA: `CREATE TABLE rel_t AS SELECT 1 AS a WITH NO DATA`
-- CREATE TABLE … AS with every option: `CREATE TEMP TABLE IF NOT EXISTS rel_t (x) USING heap WITH (fillfactor = 70) ON COMMIT PRESERVE ROWS TABLESPACE pg_default AS SELECT 1 AS a WITH NO DATA`
-
-</details>
+| [CREATE TABLE … AS query](https://www.postgresql.org/docs/18/sql-createtableas.html) | covered | 4 / 4 |
+| [CREATE TABLE … AS EXECUTE](https://www.postgresql.org/docs/18/sql-createtableas.html) | covered | 2 / 2 |
+| [CREATE TABLE … ( column_name [, ...] ) AS](https://www.postgresql.org/docs/18/sql-createtableas.html) | covered | 2 / 2 |
+| [CREATE [ GLOBAL \| LOCAL ] { TEMPORARY \| TEMP } TABLE … AS](https://www.postgresql.org/docs/18/sql-createtableas.html) | covered | 6 / 6 |
+| [CREATE UNLOGGED TABLE … AS](https://www.postgresql.org/docs/18/sql-createtableas.html) | covered | 1 / 1 |
+| [CREATE TABLE IF NOT EXISTS … AS](https://www.postgresql.org/docs/18/sql-createtableas.html) | covered | 1 / 1 |
+| [CREATE TABLE … USING method AS](https://www.postgresql.org/docs/18/sql-createtableas.html) | covered | 1 / 1 |
+| [CREATE TABLE … WITH ( storage_parameter ) AS](https://www.postgresql.org/docs/18/sql-createtableas.html) | covered | 2 / 2 |
+| [CREATE TABLE … WITHOUT OIDS AS](https://www.postgresql.org/docs/18/sql-createtableas.html) | covered | 1 / 1 |
+| [CREATE TABLE … ON COMMIT … AS](https://www.postgresql.org/docs/18/sql-createtableas.html) | covered | 3 / 3 |
+| [CREATE TABLE … TABLESPACE … AS](https://www.postgresql.org/docs/18/sql-createtableas.html) | covered | 1 / 1 |
+| [CREATE TABLE … AS … WITH [ NO ] DATA](https://www.postgresql.org/docs/18/sql-createtableas.html) | covered | 2 / 2 |
+| [CREATE TABLE … AS with every option](https://www.postgresql.org/docs/18/sql-createtableas.html) | covered | 1 / 1 |
 
 ## ALTER TABLE: forms
 
@@ -3720,25 +3688,10 @@ Rejection probes: the dialect refuses 13 of 13.
 | [VALUES … LIMIT / OFFSET](https://www.postgresql.org/docs/18/sql-values.html) | covered | 4 / 4 |
 | [VALUES … FETCH { FIRST \| NEXT } … ONLY](https://www.postgresql.org/docs/18/sql-values.html) | covered | 2 / 2 |
 | [TABLE [ ONLY ] table_name [ * ] as a query](https://www.postgresql.org/docs/18/sql-select.html#SQL-TABLE) | covered | 3 / 3 |
-| [SELECT … INTO [ TABLE ] new_table](https://www.postgresql.org/docs/18/sql-selectinto.html) | missing | 0 / 2 |
-| [SELECT … INTO { TEMPORARY \| TEMP } [ TABLE ] new_table](https://www.postgresql.org/docs/18/sql-selectinto.html) | missing | 0 / 3 |
-| [SELECT … INTO UNLOGGED [ TABLE ] new_table](https://www.postgresql.org/docs/18/sql-selectinto.html) | missing | 0 / 2 |
-| [SELECT … INTO with other clauses](https://www.postgresql.org/docs/18/sql-selectinto.html) | missing | 0 / 3 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- SELECT … INTO [ TABLE ] new_table: `SELECT a INTO st_new FROM st_t;`
-- SELECT … INTO [ TABLE ] new_table: `SELECT a INTO TABLE st_new FROM st_t;`
-- SELECT … INTO { TEMPORARY \| TEMP } [ TABLE ] new_table: `SELECT a INTO TEMPORARY st_new FROM st_t;`
-- SELECT … INTO { TEMPORARY \| TEMP } [ TABLE ] new_table: `SELECT a INTO TEMP st_new FROM st_t;`
-- SELECT … INTO { TEMPORARY \| TEMP } [ TABLE ] new_table: `SELECT a INTO TEMPORARY TABLE st_new FROM st_t;`
-- SELECT … INTO UNLOGGED [ TABLE ] new_table: `SELECT a INTO UNLOGGED st_new FROM st_t;`
-- SELECT … INTO UNLOGGED [ TABLE ] new_table: `SELECT a INTO UNLOGGED TABLE st_new FROM st_t;`
-- SELECT … INTO with other clauses: `SELECT DISTINCT a INTO st_new FROM st_t WHERE a > 0 ORDER BY a LIMIT 1;`
-- SELECT … INTO with other clauses: `WITH w AS (SELECT a FROM st_t) SELECT a INTO st_new FROM w;`
-- SELECT … INTO with other clauses: `SELECT * INTO st_new FROM st_t;`
-
-</details>
+| [SELECT … INTO [ TABLE ] new_table](https://www.postgresql.org/docs/18/sql-selectinto.html) | covered | 2 / 2 |
+| [SELECT … INTO { TEMPORARY \| TEMP } [ TABLE ] new_table](https://www.postgresql.org/docs/18/sql-selectinto.html) | covered | 3 / 3 |
+| [SELECT … INTO UNLOGGED [ TABLE ] new_table](https://www.postgresql.org/docs/18/sql-selectinto.html) | covered | 2 / 2 |
+| [SELECT … INTO with other clauses](https://www.postgresql.org/docs/18/sql-selectinto.html) | covered | 3 / 3 |
 
 ## INSERT
 

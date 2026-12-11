@@ -24,6 +24,59 @@ const holdsWriteCte = (node: unknown): boolean =>
 const without = (node: object, key: string) =>
   Object.fromEntries(Object.entries(node).filter(([name]) => name !== key));
 
+/** The core `INTO` of a top-level query reads: the first of its body, through a compound's left. */
+const intoCore = (query: unknown): unknown => {
+  let node = isRecord(query) && query["_tag"] === "Query" ? query["body"] : query;
+  while (isRecord(node)) {
+    if (node["_tag"] === "CompoundSelect") {
+      node = node["left"];
+    } else if (node["_tag"] === "Query") {
+      node = node["body"];
+    } else {
+      return node;
+    }
+  }
+  return undefined;
+};
+
+/** The `SELECT … INTO` cores inside `node`, and whether each stands right of a set operator. */
+const intoCores = (node: unknown, right: boolean, found: [unknown, boolean][] = []) => {
+  if (Array.isArray(node)) {
+    node.forEach((item) => intoCores(item, right, found));
+  } else if (isRecord(node)) {
+    if (node["_tag"] === "SelectCore" && node["into"] !== undefined) {
+      found.push([node, right]);
+    }
+    const compound = node["_tag"] === "CompoundSelect";
+    for (const [key, value] of Object.entries(node)) {
+      intoCores(value, right || (compound && key === "right"), found);
+    }
+  }
+  return found;
+};
+
+/**
+ * Why PostgreSQL refuses a `SELECT … INTO` of `statement`, or `undefined`: only the first core of
+ * the query of a top-level `QueryStatement` may have one.
+ */
+const intoProblem = (statement: unknown): string | undefined => {
+  const top = isRecord(statement) ? statement["_tag"] : undefined;
+  const first =
+    top === "QueryStatement"
+      ? intoCore((statement as Record<string, unknown>)["query"])
+      : undefined;
+  for (const [core, right] of intoCores(statement, false)) {
+    if (core !== first) {
+      return top === "CreateTableAs"
+        ? "CREATE TABLE AS cannot specify INTO"
+        : right && top === "QueryStatement"
+          ? "INTO is only allowed on first SELECT of UNION/INTERSECT/EXCEPT"
+          : "SELECT ... INTO is not allowed here";
+    }
+  }
+  return undefined;
+};
+
 /**
  * Why PostgreSQL refuses the data-modifying CTEs of `statement`, or `undefined`. Only the `WITH`
  * of the statement itself, or of the query of a view or `QueryStatement`, may hold them.
@@ -32,9 +85,15 @@ const placementProblem = (statement: unknown): string | undefined => {
   if (!isRecord(statement)) {
     return undefined;
   }
+  const into = intoProblem(statement);
+  if (into !== undefined) {
+    return into;
+  }
   const view = statement["_tag"] === "CreateView";
   const top = (
-    view || statement["_tag"] === "QueryStatement" ? statement["query"] : statement
+    view || statement["_tag"] === "QueryStatement" || statement["_tag"] === "CreateTableAs"
+      ? statement["query"]
+      : statement
   ) as WithClause & Record<string, unknown>;
   if (!isRecord(top)) {
     return undefined;

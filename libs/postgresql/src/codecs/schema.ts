@@ -1,6 +1,6 @@
 import { Effect, Option } from "effect";
 
-import { EncodeError, make, ParseError, parseError, read } from "@uncutsql/codec";
+import { attempt, EncodeError, make, ParseError, parseError, read } from "@uncutsql/codec";
 import type { Codec, Cursor, Read, SourceNode } from "@uncutsql/codec";
 
 import { word } from "../lexer/identifier.ts";
@@ -14,7 +14,7 @@ import { rejectedCreateForms } from "./create-function.ts";
 import type { CreateIndex } from "./create-index.ts";
 import type { CreateSchema } from "./create-schema.ts";
 import type { CreateSequence } from "./create-sequence.ts";
-import type { CreateTable, CreateTemporaryTable } from "./create-table/types.ts";
+import type { CreateTable, CreateTableAs, CreateTemporaryTable } from "./create-table/types.ts";
 import { rejectAlterTrigger } from "./create-trigger.ts";
 import type { CreateTrigger } from "./create-trigger.ts";
 import type { AlterType, CreateEnumType } from "./create-type.ts";
@@ -88,6 +88,7 @@ export type Statement =
   | CreateSchema
   | CreateSequence
   | CreateTable
+  | CreateTableAs
   | CreateTemporaryTable
   | CreateTrigger
   | CreateView
@@ -179,32 +180,42 @@ export interface PostgresqlStatementMembers {
   readonly STATEMENT_SELECT: StatementMember<QueryStatement | SequencePositionCopy>;
   readonly STATEMENT_TRUNCATE: StatementMember<Truncate>;
   readonly STATEMENT_UPDATE: StatementMember<Update>;
-  /** `CREATE TABLE` and `CREATE TEMPORARY TABLE`. */
-  readonly TABLE: StatementMember<CreateTable | CreateTemporaryTable>;
+  /** `CREATE TABLE`, `CREATE TEMPORARY TABLE` and `CREATE TABLE … AS`. */
+  readonly TABLE: StatementMember<CreateTable | CreateTableAs | CreateTemporaryTable>;
   readonly TRIGGER: StatementMember<CreateTrigger>;
   readonly TYPE: StatementMember<CreateEnumType>;
   readonly VIEW: StatementMember<CreateView>;
 }
 
-/** `CREATE [TEMPORARY | TEMP] TABLE`: each form to its codec. */
+/** `CREATE TABLE`: `AS` when the head reads as one, else each form to its codec. */
 const anyTableRule = (
   createTable: Codec<CreateTable>,
+  createTableAs: Codec<CreateTableAs>,
   temporary: Codec<CreateTemporaryTable>,
-): Codec<CreateTable | CreateTemporaryTable> =>
-  make<CreateTable | CreateTemporaryTable>({
+): Codec<CreateTable | CreateTableAs | CreateTemporaryTable> => {
+  type Created = CreateTable | CreateTableAs | CreateTemporaryTable;
+  return make<Created>({
     decode: (cursor) =>
-      Effect.suspend(() => {
+      Effect.gen(function* () {
+        const as = yield* attempt(createTableAs, cursor);
+        if (as !== undefined) {
+          return as as Read<Created>;
+        }
         const create = word(cursor);
-        return Effect.flatMap(trivia.decode(create?.next ?? cursor), ({ next }) => {
-          const found = word(next)?.word;
-          return (found === "temp" || found === "temporary" ? temporary : createTable).decode(
-            cursor,
-          ) as Effect.Effect<Read<CreateTable | CreateTemporaryTable>, ParseError>;
-        });
+        const { next } = yield* trivia.decode(create?.next ?? cursor);
+        const found = word(next)?.word;
+        return (yield* (found === "temp" || found === "temporary" ? temporary : createTable).decode(
+          cursor,
+        )) as Read<Created>;
       }),
     encode: (value) =>
-      value._tag === "CreateTemporaryTable" ? temporary.encode(value) : createTable.encode(value),
+      value._tag === "CreateTemporaryTable"
+        ? temporary.encode(value)
+        : value._tag === "CreateTableAs"
+          ? createTableAs.encode(value)
+          : createTable.encode(value),
   });
+};
 
 /**
  * The identity position copy when the text is exactly it, else a query; after a `WITH`, the data
@@ -257,6 +268,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly createSchema: Codec<CreateSchema>;
   readonly createSequence: Codec<CreateSequence>;
   readonly createTable: Codec<CreateTable>;
+  readonly createTableAs: Codec<CreateTableAs>;
   readonly createTemporaryTable: Codec<CreateTemporaryTable>;
   readonly createTrigger: Codec<CreateTrigger>;
   readonly createView: Codec<CreateView>;
@@ -362,10 +374,10 @@ export const postgresqlStatementMembers = (codecs: {
   STATEMENT_TRUNCATE: { codec: codecs.truncate, modifiers: [], tags: { Truncate: true } },
   STATEMENT_UPDATE: { codec: codecs.update, modifiers: [], tags: { Update: true } },
   TABLE: {
-    codec: anyTableRule(codecs.createTable, codecs.createTemporaryTable),
+    codec: anyTableRule(codecs.createTable, codecs.createTableAs, codecs.createTemporaryTable),
     // Those but TEMP and TEMPORARY are rejected by the CREATE TABLE codec, which names them.
     modifiers: ["global", "local", "temp", "temporary", "unlogged"],
-    tags: { CreateTable: true, CreateTemporaryTable: true },
+    tags: { CreateTable: true, CreateTableAs: true, CreateTemporaryTable: true },
   },
   TRIGGER: {
     codec: codecs.createTrigger,

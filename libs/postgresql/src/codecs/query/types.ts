@@ -179,6 +179,13 @@ export interface NamedWindow {
   readonly name: string;
 }
 
+/** `INTO [TEMPORARY | TEMP | UNLOGGED] [TABLE] [schema.]name`; `TABLE`, `GLOBAL` and `LOCAL` are not kept. */
+export interface IntoClause {
+  readonly name: string;
+  readonly persistence?: "TEMP" | "TEMPORARY" | "UNLOGGED";
+  readonly schema?: string;
+}
+
 /**
  * `SELECT [ALL | DISTINCT [ON (expr [, …])]] [column [, …]] [FROM item] [WHERE expr]
  * [GROUP BY [ALL | DISTINCT] element [, …]] [HAVING expr] [WINDOW name AS (…) [, …]]`. `ALL` is
@@ -196,6 +203,8 @@ export interface SelectCore {
   /** `GROUP BY DISTINCT`. */
   readonly groupByDistinct?: true;
   readonly having?: Expression;
+  /** `INTO`, only in the query of a top-level statement (ADR 0054 Decision 6). */
+  readonly into?: IntoClause;
   readonly where?: Expression;
   /** At least one window when present, with distinct names. */
   readonly windows?: readonly NamedWindow[];

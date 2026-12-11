@@ -139,7 +139,6 @@ const rejectedPersistence: readonly (readonly [Codec<void>, string])[] = [
 const rejectedHeads: readonly (readonly [Codec<void>, string])[] = [
   [keyword("OF"), "OF type"],
   [phrase("PARTITION OF"), "PARTITION OF"],
-  [keyword("AS"), "CREATE TABLE AS"],
 ];
 
 /** Elements outside the subset. */

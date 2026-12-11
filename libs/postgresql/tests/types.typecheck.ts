@@ -37,6 +37,7 @@ import type {
   CreateSchema,
   CreateSequence,
   CreateTable,
+  CreateTableAs,
   CreateTemporaryTable,
   CreateTrigger,
   CreateView,
@@ -149,6 +150,7 @@ assertType<
     | Begin
     | Commit
     | CreateTemporaryTable
+    | CreateTableAs
     | Delete
     | Insert
     | LockTable

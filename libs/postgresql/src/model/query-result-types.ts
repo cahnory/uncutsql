@@ -8,8 +8,10 @@ import { extensionObjects } from "@uncutsql/core";
 import type { DatabaseFunction, DatabaseSchema } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
+import type { CreateTableAs } from "../codecs/create-table/types.ts";
 import type { Expression } from "../codecs/expression/types.ts";
-import type { Query } from "../codecs/query/types.ts";
+import type { IntoClause, Query, QueryBody, QueryOperand } from "../codecs/query/types.ts";
+import type { Insert, QueryStatement } from "../codecs/session-data.ts";
 import { isRegclass, typeNames } from "../codecs/type-name.ts";
 import type { CastTypeName } from "../codecs/type-name.ts";
 import { dataTypeLabel, isEnumDataType, toDataType } from "./data-type.ts";
@@ -659,4 +661,65 @@ export const queryResultTypes = (
     rules,
   });
   return columns?.map(([name, type]) => ({ name, type: resolved(type) ?? "untyped" }));
+};
+
+/**
+ * The `INSERT … SELECT` that fills the table of a `CREATE TABLE … AS` (ADR 0054 Decision 6.4): the
+ * query's `WITH` stands before the insert, as in `WITH … INSERT`, and the columns are the table's.
+ */
+export const createTableInsert = (
+  { name, schema }: Pick<CreateTableAs, "name" | "schema">,
+  query: Query,
+): Insert => {
+  const { recursive, with: ctes, ...body } = query;
+  return {
+    _tag: "Insert",
+    name,
+    ...(schema === undefined ? {} : { schema }),
+    ...(ctes === undefined ? {} : { with: ctes, ...(recursive === true ? { recursive } : {}) }),
+    query: body,
+  };
+};
+
+/** The core `INTO` of a query, taken out: the query without it, and the clause. */
+const withoutInto = (
+  operand: QueryOperand,
+): readonly [operand: QueryOperand, into: IntoClause] | undefined => {
+  switch (operand._tag) {
+    case "SelectCore": {
+      const { into, ...rest } = operand;
+      return into === undefined ? undefined : [rest, into];
+    }
+    case "CompoundSelect": {
+      const found = withoutInto(operand.left);
+      return found && [{ ...operand, left: found[0] }, found[1]];
+    }
+    case "Query": {
+      const found = withoutInto(operand.body);
+      return found && [{ ...operand, body: found[0] as QueryBody }, found[1]];
+    }
+    default: {
+      return undefined;
+    }
+  }
+};
+
+/**
+ * The `CREATE TABLE … AS` that a `SELECT … INTO` is, or `undefined` for any other query
+ * (ADR 0054 Decision 6).
+ */
+export const selectIntoTable = ({ query }: QueryStatement): CreateTableAs | undefined => {
+  const found = withoutInto(query);
+  if (found === undefined) {
+    return undefined;
+  }
+  const [stripped, { name, persistence, schema }] = found;
+  return {
+    _tag: "CreateTableAs",
+    ifNotExists: false,
+    name,
+    ...(persistence === undefined ? {} : { persistence }),
+    query: stripped as Query,
+    ...(schema === undefined ? {} : { schema }),
+  };
 };
