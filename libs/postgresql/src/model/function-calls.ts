@@ -120,7 +120,8 @@ const isTrigger = (fn: DatabaseFunction): boolean => {
   return isRecord(type) && type["kind"] === undefined && type["name"] === "trigger";
 };
 
-const isSetReturning = (fn: DatabaseFunction): boolean => {
+/** Whether a declared function returns a set. */
+export const returnsSet = (fn: DatabaseFunction): boolean => {
   const returns = returnsOf(fn);
   return returns["setOf"] === true || Array.isArray(returns["table"]);
 };
@@ -171,7 +172,7 @@ interface Candidate {
 const declaredCandidate = (fn: DatabaseFunction): Candidate => ({
   immutable: isImmutable(fn),
   label: label(fn),
-  setReturning: isSetReturning(fn),
+  setReturning: returnsSet(fn),
   trigger: isTrigger(fn),
 });
 

@@ -307,13 +307,6 @@ test("temporary tables resolve, and a guard INSERT into one reports pg_temp", ()
   );
 });
 
-test("a write to a view is refused as not supported yet", () => {
-  for (const sql of ["UPDATE v SET x = 1", "DELETE FROM v", "INSERT INTO v VALUES (1)"]) {
-    const [first] = diagnostics(`${sql};`);
-    assert.equal(first?.code, "UnsupportedStatement", sql);
-  }
-});
-
 // The label a transaction adds to an enum cannot be used in the same transaction.
 const enumHead = `CREATE TYPE public.s AS ENUM ('a');\nCREATE TABLE public.e (a public.s, n integer UNIQUE);\nBEGIN;\nALTER TYPE public.s ADD VALUE 'b';\n`;
 const labelCodes = (statement: string) =>

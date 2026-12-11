@@ -751,6 +751,8 @@ const insertAssignments = (
   every: readonly ColumnRef[],
   state: ReplayState,
   modeled: boolean,
+  /** The column that a name of `excluded` is: another one through a view. */
+  excludedColumn: (name: string) => string,
 ): DataFlow["assignments"] => {
   const schema = enumSchema(state.structure);
   const { onConflict, query, values } = statement;
@@ -845,7 +847,7 @@ const insertAssignments = (
           (value) =>
             value._tag !== "ColumnReference" ||
             value.table !== "excluded" ||
-            value.column !== column,
+            excludedColumn(value.column) !== column,
         )
         .map(
           (value) =>
@@ -990,11 +992,16 @@ const valueDomains = (
 };
 
 /** The flow of a data statement, guards apart; one per truncated table for a `TRUNCATE`. */
-const dataFlow = (statement: DataStatement, state: ReplayState): Flow | readonly Flow[] => {
-  const resolution = resolveDataStatement(state.structure, state.temporaries, statement);
-  const { facts } = resolution;
+const dataFlow = (authored: DataStatement, state: ReplayState): Flow | readonly Flow[] => {
+  const resolution = resolveDataStatement(state.structure, state.temporaries, authored);
+  const { facts, view } = resolution;
+  const through = view?._tag === "Table" ? view : undefined;
+  // A write through a view is lowered as the write of its base table.
+  const statement: DataStatement = through?.statement ?? authored;
   const unresolved =
-    facts.reads === "every table" || resolution.opaque || callsDeclared(statement, state);
+    facts.reads === "every table" ||
+    resolution.opaque ||
+    callsDeclared([authored, through?.levels], state);
   const every = facts.reads === "every table" ? [] : columnRefs(facts.reads.columns);
   const reads: Reads = (node) => columnRefs(resolution.readsOf(node));
   const base = {
@@ -1052,9 +1059,41 @@ const dataFlow = (statement: DataStatement, state: ReplayState): Flow | readonly
   const target = facts.target;
   const own =
     target &&
-    scopedTable(state, target, "alias" in statement ? (statement.alias as string) : undefined);
+    scopedTable(
+      state,
+      target,
+      "alias" in statement ? (statement.alias as string) : undefined,
+      through?.columnAliases,
+    );
   // Nothing of an unresolved statement is modeled.
   const modeled = unresolved ? undefined : own;
+  if (view?._tag === "Trigger") {
+    const kind =
+      statement._tag === "Insert" ? "insert" : statement._tag === "Update" ? "update" : "delete";
+    return writing(kind, [view.on], {
+      assignments: [],
+      rows: { shape: { _tag: "Opaque" }, sources: tables(resolution.sourceReads.tables) },
+    });
+  }
+  /** The rows a write keeps are also those the `WHERE` of each written view keeps. */
+  const viewed = (shape: RowShape): RowShape => {
+    if (!through?.filters.length || (shape._tag !== "Total" && shape._tag !== "Filtered")) {
+      return shape;
+    }
+    const conditions = [
+      ...(shape._tag === "Filtered" ? [shape.condition] : []),
+      ...through.filters.map(({ alias, columnAliases, condition, scope }) => {
+        const read: Reads = (node) => columnRefs(resolution.readsOf(node, scope));
+        return modeled
+          ? loweredCondition(condition, { ...modeled, alias, columnAliases }, read)
+          : { _tag: "OpaqueCondition" as const, reads: read(condition) };
+      }),
+    ];
+    return {
+      _tag: "Filtered",
+      condition: conditions.length === 1 ? conditions[0]! : { _tag: "And", conditions },
+    };
+  };
   switch (statement._tag) {
     case "LockTable": {
       return { ...base, rows: { shape: { _tag: "Total" }, sources: [] }, write: "none" };
@@ -1086,7 +1125,7 @@ const dataFlow = (statement: DataStatement, state: ReplayState): Flow | readonly
             ? { _tag: "Opaque" }
             : item
               ? { _tag: "MayMultiply" }
-              : filtered(statement.where, reads, modeled),
+              : viewed(filtered(statement.where, reads, modeled)),
           sources: tables([target!, ...fromSources(item, state).sources]),
         }),
         target: target!,
@@ -1182,9 +1221,11 @@ const dataFlow = (statement: DataStatement, state: ReplayState): Flow | readonly
         rows: shaped({
           shape: opaqueSource(from, namesOf(state))
             ? { _tag: "Opaque" }
-            : from === undefined
-              ? filtered(where, reads, modeled)
-              : (keyed() ?? { _tag: "MayMultiply" }),
+            : viewed(
+                from === undefined
+                  ? filtered(where, reads, modeled)
+                  : (keyed() ?? { _tag: "MayMultiply" }),
+              ),
           sources: tables([target!, ...sources]),
         }),
         target: target!,
@@ -1203,6 +1244,7 @@ const dataFlow = (statement: DataStatement, state: ReplayState): Flow | readonly
           facts.reads === "every table" ? [] : columnRefs(resolution.sourceReads.columns),
           state,
           !unresolved,
+          through?.baseName ?? ((name) => name),
         ),
         // Conflicting rows are skipped or updated instead.
         rows: shaped(statement.onConflict ? { ...rows, shape: { _tag: "Opaque" } } : rows),

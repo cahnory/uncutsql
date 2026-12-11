@@ -2389,10 +2389,16 @@ const replay = (
           statement._tag !== "SequencePositionCopy"
         ) {
           const used = new Set<string>();
+          // A write through a view stores its values in the base table.
+          const view = views.has(tableKey(identity))
+            ? resolveDataStatement(structure, temporaries, statement).view
+            : undefined;
+          const written = view?._tag === "Table" ? view.statement : statement;
+          const target = view?._tag === "Table" ? statementIdentity(view.statement) : identity;
           visitDataLabels(
-            statement,
-            identity,
-            relations.get(tableKey(identity)),
+            written,
+            target,
+            relations.get(tableKey(target)),
             [...relations.values()],
             (label, type) => {
               if (addedLabels.has(`${tableKey(type)}\u0000${label}`)) {

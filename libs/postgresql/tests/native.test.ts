@@ -78,6 +78,7 @@ import {
 } from "./native/server.ts";
 import { tailRecreationTests } from "./native/tail-recreation.ts";
 import { truncateTests } from "./native/truncate.ts";
+import { viewWriteTests } from "./native/view-writes.ts";
 import { windowTests } from "./native/windows.ts";
 import { modelOf, script, upMigration } from "./workflow.ts";
 import type { Resolutions } from "./workflow.ts";
@@ -1886,6 +1887,7 @@ foldedGuardTests(native, server);
 collationTests(native, server);
 fitDifferentialTests(native, server);
 truncateTests(native, server);
+viewWriteTests(native, server);
 arbiterTests(native, server);
 windowTests(native, server);
 queryTailTests(native, server);

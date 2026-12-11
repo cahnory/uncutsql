@@ -45,6 +45,11 @@ export interface Entry {
   readonly renames?: { readonly aliases: readonly string[]; readonly item: Entry };
   /** Present when the entry goes by the relation's own name, which a rename then changes. */
   readonly schema?: string;
+  /** On the written view of a data statement: the base columns each of its columns reads. */
+  readonly through?: ReadonlyMap<
+    string,
+    readonly { readonly column: string; readonly table: { name: string; schema?: string } }[]
+  >;
 }
 
 /** A relation column a name reads; `column` is `undefined` for every column of `entry`. */

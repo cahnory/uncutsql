@@ -62,7 +62,7 @@ export const conjunction = (
 type ColumnReference = Extract<Expression, { readonly _tag: "ColumnReference" }>;
 
 /** `node` with `map` applied to its column references, and `nested` to its subqueries. */
-const mapReferences = (
+export const mapReferences = (
   node: unknown,
   map: (reference: ColumnReference) => unknown,
   nested: (subquery: unknown) => unknown,

@@ -127,7 +127,9 @@ To apply those migrations, also install
     when a table outside the list references a listed one.
 
   Data statements must sit between `BEGIN` and `COMMIT`. The tables and columns they name must
-  resolve in the schema at that statement. A write to a view is not supported yet. `finalize`,
+  resolve in the schema at that statement. A view is written as in PostgreSQL: by its
+  `INSTEAD OF` trigger, or into its base table when it is automatically updatable; any other write
+  to it is refused. `finalize`,
   `generate` and `rebase` refuse an authored write whose value can never fit its column, such as a
   string longer than its `varchar(n)`, or may be altered without an error, such as a `varchar(255)`
   written into a `varchar(50)`; write the conversion with `CAST` to accept it.

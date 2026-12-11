@@ -529,6 +529,14 @@ export const builtinResultColumns: ReadonlyMap<string, ResultColumns> = new Map<
   ),
 ]);
 
+/** The `pg_catalog` functions returning a set that a view's result columns may plausibly call. */
+export const builtinSetReturningNames: ReadonlySet<string> = new Set([
+  ...builtinResultColumns.keys(),
+  ...["json", "jsonb"].flatMap((type) => [`${type}_populate_recordset`, `${type}_to_recordset`]),
+  "jsonb_path_query",
+  "jsonb_path_query_tz",
+]);
+
 /** The `pg_catalog` functions returning `trigger` that a trigger can execute (ADR 0027). */
 export const builtinTriggerFunctions: ReadonlySet<string> = new Set([
   "suppress_redundant_updates_trigger",

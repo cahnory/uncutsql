@@ -25,17 +25,17 @@ Decided with the user (2026-12-11):
 
 ## Milestones
 
-| ID     | Owner             | Depends on     | Deliverable                                               | Relative effort | Status         |
-| ------ | ----------------- | -------------- | --------------------------------------------------------- | --------------- | -------------- |
-| PGQ-01 | Docs              | —              | ADR 0054 accepted, speed budget                           | Low             | ✅ Done        |
-| PGQ-02 | Core / PostgreSQL | PGQ-01         | Several flows per statement, `TRUNCATE`                   | Medium          | ✅ Done        |
-| PGQ-03 | PostgreSQL        | PGQ-01         | Query statements and clauses                              | Medium          | ✅ Done        |
-| PGQ-04 | PostgreSQL        | PGQ-03         | `FROM` items and joins                                    | Medium–high     | ✅ Done        |
-| PGQ-05 | PostgreSQL        | PGQ-02, PGQ-04 | `INSERT`, `UPDATE`, `DELETE`, writes to views             | Medium–high     | 🚧 In progress |
-| PGQ-06 | PostgreSQL        | PGQ-05         | `MERGE`                                                   | Medium–high     | ⏳ Pending     |
-| PGQ-07 | PostgreSQL        | PGQ-06         | `WITH`, read-only and data-modifying                      | High            | ⏳ Pending     |
-| PGQ-08 | PostgreSQL        | PGQ-02, PGQ-07 | Query result typing, `CREATE TABLE … AS`, `SELECT … INTO` | High            | ⏳ Pending     |
-| PGQ-09 | Harness / all     | PGQ-02..08     | Rejection probes, 100%, documentation, release            | Medium          | ⏳ Pending     |
+| ID     | Owner             | Depends on     | Deliverable                                               | Relative effort | Status     |
+| ------ | ----------------- | -------------- | --------------------------------------------------------- | --------------- | ---------- |
+| PGQ-01 | Docs              | —              | ADR 0054 accepted, speed budget                           | Low             | ✅ Done    |
+| PGQ-02 | Core / PostgreSQL | PGQ-01         | Several flows per statement, `TRUNCATE`                   | Medium          | ✅ Done    |
+| PGQ-03 | PostgreSQL        | PGQ-01         | Query statements and clauses                              | Medium          | ✅ Done    |
+| PGQ-04 | PostgreSQL        | PGQ-03         | `FROM` items and joins                                    | Medium–high     | ✅ Done    |
+| PGQ-05 | PostgreSQL        | PGQ-02, PGQ-04 | `INSERT`, `UPDATE`, `DELETE`, writes to views             | Medium–high     | ✅ Done    |
+| PGQ-06 | PostgreSQL        | PGQ-05         | `MERGE`                                                   | Medium–high     | ⏳ Pending |
+| PGQ-07 | PostgreSQL        | PGQ-06         | `WITH`, read-only and data-modifying                      | High            | ⏳ Pending |
+| PGQ-08 | PostgreSQL        | PGQ-02, PGQ-07 | Query result typing, `CREATE TABLE … AS`, `SELECT … INTO` | High            | ⏳ Pending |
+| PGQ-09 | Harness / all     | PGQ-02..08     | Rejection probes, 100%, documentation, release            | Medium          | ⏳ Pending |
 
 ```mermaid
 flowchart TD
@@ -49,8 +49,7 @@ flowchart TD
     Q8 --> Q9[PGQ-09 Rejection probes, 100%, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class Q1,Q2,Q3,Q4 done
-    class Q5 active
+    class Q1,Q2,Q3,Q4,Q5 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -121,7 +120,8 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] `RETURNING` on all three: `*`, expressions with aliases, `old` / `new`, `WITH (OLD AS …, NEW AS …)`.
       PGQ-05-2 done; see [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#returning-adr-0054-decision-51-pgq-05-2).
 - [x] `WHERE CURRENT OF cursor` parses; replay refuses it with `NotModelledYet` (ADR 0054 Decision 7).
-- [ ] Writes through automatically updatable views, `WITH CHECK OPTION`, `INSTEAD OF` triggers, and the refusals, as [ADR 0054 Decision 5.2](../adr/0054-postgresql-queries-and-data-statements.md#decision-5--insert-update-delete-merge-truncate) states, in name resolution, read and write sets and data flow.
+- [x] Writes through automatically updatable views, `WITH CHECK OPTION`, `INSTEAD OF` triggers, and the refusals, as [ADR 0054 Decision 5.2](../adr/0054-postgresql-queries-and-data-statements.md#decision-5--insert-update-delete-merge-truncate) states, in name resolution, read and write sets and data flow.
+      PGQ-05-3 done; `CREATE VIEW` does not parse `WITH CHECK OPTION` yet, see [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#writes-through-views-adr-0054-decision-52-pgq-05-3).
 
 **Acceptance:** the coverage report shows `INSERT`, `UPDATE` and `DELETE` covered, except the `WITH …` forms (PGQ-07). Tests cover each view-write outcome against PostgreSQL with a native test per refusal, and the data-migration corpus passes unchanged.
 **Depends on:** PGQ-02, PGQ-04

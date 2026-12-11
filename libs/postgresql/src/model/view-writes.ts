@@ -1,0 +1,288 @@
+// Writes through views (ADR 0054 Decision 5.2), by PostgreSQL's rules: an `INSTEAD OF` trigger
+// writes, else an automatically updatable view writes its base table, else the write is refused.
+import { tableKey } from "@uncutsql/core";
+import type { DatabaseTable, DatabaseView, TableIdentity } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
+
+import { subqueryTags } from "../codecs/expression/types.ts";
+import type { Expression } from "../codecs/expression/types.ts";
+import type { Query, ResultColumn, TableReference } from "../codecs/query/types.ts";
+import { viewColumnRefusal, viewRefusal } from "./alterations.ts";
+import type { Refusal, Structure } from "./alterations.ts";
+import { builtinAggregateNames, builtinSetReturningNames } from "./builtin-functions.ts";
+import { dataTypeOf } from "./data-flow-values.ts";
+import { selectBody } from "./derived-tables.ts";
+import { returnsSet } from "./function-calls.ts";
+import { namingColumn, systemColumns } from "./scopes.ts";
+import { externalTable } from "./temporary-tables.ts";
+import { isMaterialized } from "./views.ts";
+
+export type ViewOperation = "delete" | "insert" | "update";
+
+/** One result column of an updatable view. */
+export interface ViewOutput {
+  /** The column of the `FROM` relation it is, by position; absent for any other expression. */
+  readonly at?: number;
+  /** PostgreSQL's detail for a column that cannot be written. */
+  readonly detail?: string;
+  readonly expression: Expression;
+  /** Absent when PostgreSQL names it otherwise than a column or a function call. */
+  readonly name?: string;
+}
+
+/** One automatically updatable view on the way to the base table. */
+export interface ViewLevel {
+  readonly from: TableReference;
+  readonly identity: TableIdentity;
+  /** The names `from` exposes, its alias column list applied. */
+  readonly names: readonly string[];
+  readonly outputs: readonly ViewOutput[];
+  readonly where?: Expression;
+}
+
+export type ViewPath =
+  /** `on` is the view whose `INSTEAD OF` trigger writes. */
+  | { readonly _tag: "Trigger"; readonly on: TableIdentity }
+  | { readonly _tag: "Refused"; readonly refusal: Refusal }
+  /** `levels` go from the written view down; `columns` are the written base columns. */
+  | {
+      readonly _tag: "Table";
+      readonly columns: readonly string[];
+      readonly levels: readonly ViewLevel[];
+      readonly table: DatabaseTable;
+    };
+
+/** Whether the columns or `ORDER BY` of a query call a function `matches`, outside subqueries. */
+const calls = (node: unknown, matches: (name: string, schema?: string) => boolean): boolean => {
+  if (Array.isArray(node)) {
+    return node.some((item) => calls(item, matches));
+  }
+  if (!isRecord(node) || subqueryTags.has(node["_tag"] as string)) {
+    return false;
+  }
+  return (
+    (node["_tag"] === "FunctionCall" &&
+      matches(node["name"] as string, node["schema"] as string | undefined)) ||
+    Object.values(node).some((item) => calls(item, matches))
+  );
+};
+
+const single =
+  "Views that do not select from a single table or view are not automatically updatable.";
+
+/** Why a view's query is not automatically updatable, in PostgreSQL's words and order. */
+const notUpdatable = (state: Structure, query: Query): string | undefined => {
+  const why = (what: string) => `Views ${what} are not automatically updatable.`;
+  const core = selectBody(query);
+  if (core?.distinct) {
+    return why("containing DISTINCT");
+  }
+  if (core?.groupBy !== undefined) {
+    return why("containing GROUP BY");
+  }
+  if (core?.having !== undefined) {
+    return why("containing HAVING");
+  }
+  if (query.body._tag === "CompoundSelect") {
+    return why("containing UNION, INTERSECT, or EXCEPT");
+  }
+  if (query.with !== undefined) {
+    return why("containing WITH");
+  }
+  if (query.limit !== undefined || query.offset !== undefined) {
+    return why("containing LIMIT or OFFSET");
+  }
+  const outputs = [core?.columns, query.orderBy];
+  const builtin = (schema?: string) => schema === undefined || schema === "pg_catalog";
+  if (calls(outputs, (name, schema) => builtin(schema) && builtinAggregateNames.has(name))) {
+    return why("that return aggregate functions");
+  }
+  const declared = [...state.functions.values(), ...state.declaredExternalFunctions];
+  const sets = (name: string, schema?: string) =>
+    (builtin(schema) && builtinSetReturningNames.has(name)) ||
+    declared.some(
+      (fn) => fn.name === name && fn.identity.schema === (schema ?? "public") && returnsSet(fn),
+    );
+  if (calls(outputs, sets)) {
+    return why("that return set-returning functions");
+  }
+  if (core?.from?._tag !== "TableReference") {
+    return single;
+  }
+  return core.from.sample === undefined ? undefined : why("containing TABLESAMPLE");
+};
+
+const renamed = (
+  names: readonly string[],
+  aliases: readonly string[] | undefined,
+): readonly string[] => names.map((name, at) => aliases?.[at] ?? name);
+
+/** The result columns of an updatable view over `from`, whose relation has `table` if a table. */
+const outputsOf = (
+  view: DatabaseView,
+  columns: readonly ResultColumn[],
+  from: TableReference,
+  names: readonly string[],
+  table: DatabaseTable | undefined,
+): readonly ViewOutput[] => {
+  const relation = from.alias ?? from.table;
+  /** The column a reference is; a cast to the column's own type is the column. */
+  const plain = (expression: Expression): Omit<ViewOutput, "expression" | "name"> => {
+    if (expression._tag === "CastExpression") {
+      const inner = plain(expression.expression);
+      const type = inner.at === undefined ? undefined : table?.columns[inner.at]?.dataType;
+      return type !== undefined &&
+        JSON.stringify(dataTypeOf(expression.type)) === JSON.stringify(type)
+        ? inner
+        : {};
+    }
+    if (expression._tag !== "ColumnReference") {
+      return {};
+    }
+    const at = names.indexOf(expression.column);
+    if (at >= 0) {
+      return { at };
+    }
+    return systemColumns.has(expression.column)
+      ? { detail: "View columns that refer to system columns are not updatable." }
+      : expression.table === undefined && expression.column === relation
+        ? { detail: "View columns that return whole-row references are not updatable." }
+        : {};
+  };
+  const outputs = columns.flatMap((item): readonly ViewOutput[] => {
+    if (item._tag === "AllColumns") {
+      return names.map((column, at) => ({
+        at,
+        expression: { _tag: "ColumnReference", column },
+        name: column,
+      }));
+    }
+    const { expression, label } = item;
+    const name =
+      label ??
+      namingColumn(expression) ??
+      (expression._tag === "FunctionCall" ? expression.name : undefined);
+    return [{ ...plain(expression), expression, ...(name === undefined ? {} : { name }) }];
+  });
+  return outputs.map((output, at) => {
+    const name = view.columns?.[at] ?? output.name;
+    return name === undefined ? output : { ...output, name };
+  });
+};
+
+/**
+ * Where a write of the columns `written` of a view goes. `columnsOf` reads the names of a relation
+ * the view selects from.
+ */
+export const viewPath = (
+  state: Structure,
+  columnsOf: (schema: string, name: string) => readonly string[] | undefined,
+  identity: TableIdentity,
+  operation: ViewOperation,
+  written: readonly string[],
+): ViewPath => {
+  const key = tableKey(identity);
+  const view = state.views.get(key)!;
+  const triggered = [...state.triggers.values()].some(({ definition, target }) => {
+    const { events, timing } = definition as {
+      readonly events: readonly string[];
+      readonly timing: string;
+    };
+    return tableKey(target) === key && timing === "instead of" && events.includes(operation);
+  });
+  if (triggered) {
+    return { _tag: "Trigger", on: identity };
+  }
+  const query = view.query as unknown as Query;
+  const refused = (detail: string): ViewPath => ({
+    _tag: "Refused",
+    refusal: viewRefusal(operation, identity.name, detail),
+  });
+  const detail = notUpdatable(state, query);
+  if (detail !== undefined) {
+    return refused(detail);
+  }
+  const core = selectBody(query)!;
+  const from = core.from as TableReference;
+  const base = { name: from.table, schema: from.schema! };
+  const baseKey = tableKey(base);
+  const table = state.relations.get(baseKey) ?? externalTable(state, baseKey);
+  const below = table === undefined ? state.views.get(baseKey) : undefined;
+  if (table === undefined && (below === undefined || isMaterialized(below))) {
+    return refused(single);
+  }
+  const names = renamed(
+    table?.columns.map((column) => column.name) ?? columnsOf(base.schema, base.name) ?? [],
+    from.columnAliases,
+  );
+  const outputs = outputsOf(view, core.columns, from, names, table);
+  const positions: number[] = [];
+  for (const column of written) {
+    const found = outputs.find((output) => output.name === column);
+    if (found?.at === undefined) {
+      return {
+        _tag: "Refused",
+        refusal: viewColumnRefusal(
+          operation,
+          identity.name,
+          column,
+          found?.detail ??
+            "View columns that are not columns of their base relation are not updatable.",
+        ),
+      };
+    }
+    positions.push(found.at);
+  }
+  const level: ViewLevel = {
+    from,
+    identity,
+    names,
+    outputs,
+    ...(core.where === undefined ? {} : { where: core.where }),
+  };
+  if (table !== undefined) {
+    return {
+      _tag: "Table",
+      columns: positions.map((at) => table.columns[at]!.name),
+      levels: [level],
+      table,
+    };
+  }
+  const columns = columnsOf(base.schema, base.name) ?? [];
+  const next = viewPath(
+    state,
+    columnsOf,
+    base,
+    operation,
+    positions.map((at) => columns[at]!),
+  );
+  return next._tag === "Table" ? { ...next, levels: [level, ...next.levels] } : next;
+};
+
+/**
+ * The output names of a view as a write names them, `undefined` when one is not known. A view that
+ * is not automatically updatable reads them as a query does.
+ */
+export const writtenViewColumns = (
+  state: Structure,
+  columnsOf: (schema: string, name: string) => readonly string[] | undefined,
+  identity: TableIdentity,
+): readonly string[] | undefined => {
+  const view = state.views.get(tableKey(identity))!;
+  const query = view.query as unknown as Query;
+  const core = selectBody(query);
+  const from = core?.from;
+  const below =
+    from?._tag === "TableReference" && notUpdatable(state, query) === undefined
+      ? columnsOf(from.schema!, from.table)
+      : undefined;
+  if (below === undefined) {
+    return columnsOf(identity.schema!, identity.name);
+  }
+  const reference = from as TableReference;
+  const names = renamed(below, reference.columnAliases);
+  const outputs = outputsOf(view, core!.columns, reference, names, undefined);
+  return outputs.every((output) => output.name !== undefined)
+    ? outputs.map((output) => output.name!)
+    : undefined;
+};

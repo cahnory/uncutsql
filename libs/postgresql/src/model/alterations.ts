@@ -439,6 +439,38 @@ export const arbiterRefusal = (
       );
 };
 
+const viewWrites = {
+  delete: { action: "delete from", enable: "deleting from", event: "DELETE" },
+  insert: { action: "insert into", enable: "inserting into", event: "INSERT" },
+  update: { action: "update", enable: "updating", event: "UPDATE" },
+} as const;
+
+/** A write to a view that is not automatically updatable, in the words of PostgreSQL. */
+export const viewRefusal = (
+  operation: keyof typeof viewWrites,
+  view: string,
+  detail: string,
+): Refusal => {
+  const { action, enable, event } = viewWrites[operation];
+  return refusal(
+    "IncompatibleChange",
+    `cannot ${action} view ${JSON.stringify(view)}. ${detail} To enable ${enable} the view, provide an INSTEAD OF ${event} trigger or an unconditional ON ${event} DO INSTEAD rule.`,
+  );
+};
+
+/** A write to a view column that is not a column of its base relation. */
+export const viewColumnRefusal = (
+  operation: keyof typeof viewWrites,
+  view: string,
+  column: string,
+  detail: string,
+): Refusal =>
+  refusal(
+    "IncompatibleChange",
+    `cannot ${operation === "insert" ? "insert into" : "update"} column ${JSON.stringify(column)} of view ${JSON.stringify(view)}. ${detail}`,
+    { column },
+  );
+
 /**
  * What a `TRUNCATE` of `listed` empties (ADR 0054 Decision 5.4): each listed table once, then with
  * `CASCADE` the tables that reference one of them, recursively. Without it, such a table refuses

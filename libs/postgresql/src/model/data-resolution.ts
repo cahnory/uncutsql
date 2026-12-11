@@ -10,7 +10,16 @@ import type {
 } from "@uncutsql/core";
 
 import { assignedColumns } from "../codecs/data-statements.ts";
-import type { Delete, Returning, SetClause, Truncate, Update } from "../codecs/data-statements.ts";
+import type {
+  ConflictTarget,
+  Delete,
+  Returning,
+  SetClause,
+  Truncate,
+  Update,
+} from "../codecs/data-statements.ts";
+import type { Expression } from "../codecs/expression/types.ts";
+import { resultCount } from "../codecs/query/compound.ts";
 import type { Insert, LockTable, QueryStatement } from "../codecs/session-data.ts";
 import { identitySequenceOf } from "../migration/names.ts";
 import {
@@ -21,8 +30,9 @@ import {
   truncatedTables,
 } from "./alterations.ts";
 import type { Refusal, Structure } from "./alterations.ts";
-import { unresolvedNames } from "./column-uses.ts";
+import { queryColumns, unresolvedNames } from "./column-uses.ts";
 import type { ReturningReads } from "./column-uses.ts";
+import { mapReferences } from "./derived-tables.ts";
 import { relationIdentity } from "./identity.ts";
 import { termColumn } from "./indexes.ts";
 import { relationOfKey } from "./scopes.ts";
@@ -35,6 +45,8 @@ import {
   undeclared,
 } from "./temporary-tables.ts";
 import type { Temporaries } from "./temporary-tables.ts";
+import { viewPath, writtenViewColumns } from "./view-writes.ts";
+import type { ViewLevel, ViewOperation, ViewPath } from "./view-writes.ts";
 import { isMaterialized, resolveQuery, rewriteReferences } from "./views.ts";
 
 export type DataStatement = Delete | Insert | LockTable | QueryStatement | Truncate | Update;
@@ -62,6 +74,33 @@ export interface NodeScope {
   readonly from?: unknown;
 }
 
+/** A `WHERE` of a written view, over the relation that view selects from. */
+export interface ViewFilter {
+  readonly alias: string;
+  /** The names it reads the base table's columns by. */
+  readonly columnAliases: readonly string[];
+  readonly condition: Expression;
+  readonly scope: NodeScope;
+}
+
+/** How a write to a view is done (ADR 0054 Decision 5.2). */
+export type ViewWrite =
+  /** The `INSTEAD OF` trigger of `on` writes. */
+  | { readonly _tag: "Trigger"; readonly on: TableIdentity }
+  /** The base table is written. */
+  | {
+      readonly _tag: "Table";
+      /** The name and the column names the statement reads the base table by. */
+      readonly alias: string;
+      /** The base column that a view column is. */
+      readonly baseName: (name: string) => string;
+      readonly columnAliases: readonly string[];
+      readonly filters: readonly ViewFilter[];
+      readonly levels: readonly ViewLevel[];
+      /** The statement with its target and written columns named on the base table. */
+      readonly statement: Delete | Insert | Update;
+    };
+
 export interface DataResolution {
   readonly facts: DataFacts;
   /** Whether a read cannot be enumerated: every column of a relation whose columns are unknown. */
@@ -82,6 +121,8 @@ export interface DataResolution {
     readonly columns: readonly { readonly column: string; readonly table: TableIdentity }[];
     readonly tables: readonly TableIdentity[];
   };
+  /** Present for a write to a view. */
+  readonly view?: ViewWrite;
 }
 
 const kinds = {
@@ -164,6 +205,17 @@ export const resolveDataStatement = (
   };
 
   const onColumn = (into: ReturnType<typeof collector>, entry: Entry, column?: string) => {
+    if (entry.through !== undefined) {
+      const found =
+        column === undefined ? [...entry.through.values()] : [entry.through.get(column)];
+      for (const refs of found) {
+        opaque ||= refs === undefined;
+        for (const ref of refs ?? []) {
+          into.columns.set(JSON.stringify([tableKey(ref.table), ref.column]), ref);
+        }
+      }
+      return;
+    }
     if (entry.relation === undefined) {
       return;
     }
@@ -212,18 +264,27 @@ export const resolveDataStatement = (
       },
     );
 
+  const ownReads = (node: unknown, nodeScope: NodeScope) => {
+    const into = collector();
+    reads(qualified(node, temporaries), nodeScope, false, into);
+    return [...into.columns.values()];
+  };
+
   interface Target {
     readonly identity: TableIdentity;
+    readonly isView?: true;
     readonly table: DatabaseTable | undefined;
+    /** The output names of a written view, each absent when not known. */
+    readonly view?: readonly (string | undefined)[] | undefined;
   }
   /**
-   * The table a statement writes or locks; the refusal when it names none. `view` words the
-   * refusal of a view where PostgreSQL would accept one.
+   * The table a statement writes or locks; the refusal when it names none. With `writable`, a
+   * view is a target too.
    */
   const targetOf = (
     named: { readonly name: string; readonly schema?: string },
     verb: (identity: TableIdentity) => string,
-    view?: string,
+    writable = false,
   ): Target => {
     const temporary = temporaryOf(temporaries, named.schema, named.name)?.table;
     const identity =
@@ -234,38 +295,217 @@ export const resolveDataStatement = (
     const table = temporary ?? state.relations.get(key) ?? externalTable(state, key);
     if (table === undefined) {
       const found = state.views.get(key);
+      if (writable && found !== undefined && !isMaterialized(found)) {
+        return {
+          identity,
+          isView: true,
+          table,
+          view: writtenViewColumns(state, columns, identity),
+        };
+      }
       refusals.push({
         identity,
-        refusal:
-          view !== undefined && found !== undefined && !isMaterialized(found)
-            ? { code: "UnsupportedStatement", reason: `${view} is not supported yet` }
-            : undeclared(state, key, labelOf(identity)),
+        refusal: undeclared(state, key, labelOf(identity)),
         verb: verb(identity),
       });
     }
     return { identity, table };
   };
-  /** `UndeclaredColumn` for each of `names` that `table` does not have. */
-  const checkColumns = (
-    { identity, table }: Target,
-    verb: string,
-    names: readonly string[] | undefined,
-  ) => {
+  /** The column names of a target, when all are known. */
+  const columnNames = ({ table, view }: Target): readonly string[] | undefined =>
+    table?.columns.map((column) => column.name) ??
+    (view?.every((name) => name !== undefined) === true ? (view as string[]) : undefined);
+  /** `UndeclaredColumn` for each of `names` that the target does not have. */
+  const checkColumns = (place: Target, verb: string, names: readonly string[] | undefined) => {
+    const { identity, isView: view } = place;
+    const declared = columnNames(place);
     for (const column of names ?? []) {
-      if (table !== undefined && !table.columns.some((item) => item.name === column)) {
+      if (declared !== undefined && !declared.includes(column)) {
         refusals.push({
           identity,
           refusal: {
             code: "UndeclaredColumn",
             column,
-            missing: missingColumn(tableKey(table.identity), column),
-            reason: `table ${labelOf(identity)} has no column ${column}`,
+            missing: missingColumn(tableKey(identity), column),
+            reason: `${view ? "view" : "table"} ${labelOf(identity)} has no column ${column}`,
           },
           verb,
         });
       }
     }
   };
+
+  let viewRefused: DataRefusal | undefined;
+  let viewWrite: ViewWrite | undefined;
+  /** The written table or view as a scope entry, under its alias when it has one. */
+  const entryOf = (place: Target, alias: string | undefined): readonly Entry[] => {
+    const { identity, isView: view, table } = place;
+    if (view) {
+      return [
+        {
+          columns: columnNames(place),
+          name: alias ?? identity.name,
+          relation: tableKey(identity),
+          ...(alias === undefined ? { schema: identity.schema! } : {}),
+        },
+      ];
+    }
+    if (table === undefined) {
+      return [];
+    }
+    const own = tableEntry(table);
+    return [
+      alias === undefined ? own : { columns: own.columns, name: alias, relation: own.relation! },
+    ];
+  };
+
+  /**
+   * Where a write of the columns `written` of a view goes, with the scope entry of the view: its
+   * columns read the base columns when the base table is written.
+   */
+  const throughView = (
+    place: Target,
+    verb: string,
+    alias: string | undefined,
+    operation: ViewOperation,
+    written: readonly string[],
+  ) => {
+    const own = entryOf(place, alias);
+    const path = viewPath(state, columns, place.identity, operation, written);
+    if (path._tag !== "Table") {
+      if (path._tag === "Refused") {
+        viewRefused = { identity: place.identity, refusal: path.refusal, verb };
+      }
+      return { own, path };
+    }
+    const base = path.table;
+    let row = base.columns.map((column) => ({
+      base: column.name as string | undefined,
+      name: column.name as string | undefined,
+      reads: [{ column: column.name, table: base.identity }] as ReturnType<typeof ownReads>,
+    }));
+    let below: TableIdentity = base.identity;
+    const aliases = (from: typeof row) =>
+      base.columns.map(
+        (column) => from.find((item) => item.base === column.name)?.name ?? "\u0000",
+      );
+    const filters: ViewFilter[] = [];
+    for (const level of path.levels.toReversed()) {
+      const from = level.names.map((name, at) => ({ ...row[at]!, name }));
+      const entry: Entry = {
+        columns: level.names,
+        name: level.from.alias ?? level.from.table,
+        relation: tableKey(below),
+        through: new Map(from.map((item) => [item.name, item.reads])),
+        ...(level.from.alias === undefined ? { schema: below.schema! } : {}),
+      };
+      if (level.where !== undefined) {
+        filters.push({
+          alias: entry.name,
+          columnAliases: aliases(from),
+          condition: level.where,
+          scope: { entries: [entry] },
+        });
+      }
+      row = level.outputs.map((output) => {
+        const found = output.at === undefined ? undefined : from[output.at];
+        return {
+          base: found?.base,
+          name: output.name,
+          reads: found?.reads ?? ownReads(output.expression, { entries: [entry] }),
+        };
+      });
+      below = level.identity;
+    }
+    const through = new Map(
+      row.flatMap((item) => (item.name === undefined ? [] : [[item.name, item.reads] as const])),
+    );
+    const baseName = (name: string) =>
+      row.find((item) => item.name === name)?.base ?? `\u0000${name}`;
+    return {
+      own: [{ ...own[0]!, through }],
+      path,
+      write: {
+        _tag: "Table" as const,
+        alias: alias ?? place.identity.name,
+        baseName,
+        columnAliases: aliases(row),
+        filters,
+        levels: path.levels,
+      },
+    };
+  };
+
+  /** The statement on the base table, with each written column named there. */
+  const onBase = <S extends Delete | Insert | Update>(
+    statement: S,
+    { alias, baseName }: { alias: string; baseName: (name: string) => string },
+    { identity }: DatabaseTable,
+  ): S => {
+    const renamed = <A extends { readonly column: string }>(item: A): A => ({
+      ...item,
+      column: baseName(item.column),
+    });
+    const clauses = (list: readonly SetClause[]): readonly SetClause[] =>
+      list.map((clause) =>
+        "targets" in clause ? { ...clause, targets: clause.targets.map(renamed) } : renamed(clause),
+      );
+    const target = { ...statement, alias, name: identity.name, schema: identity.schema! };
+    if (target._tag === "Update") {
+      return { ...target, assignments: clauses((target as Update).assignments) };
+    }
+    if (target._tag !== "Insert") {
+      return target;
+    }
+    const { columns: listed, onConflict } = target as Insert;
+    return {
+      ...target,
+      ...(listed === undefined ? {} : { columns: listed.map(renamed) }),
+      ...(onConflict?.update === undefined
+        ? {}
+        : {
+            onConflict: {
+              ...onConflict,
+              update: {
+                ...onConflict.update,
+                assignments: clauses(onConflict.update.assignments),
+              },
+            },
+          }),
+    };
+  };
+
+  /** Why an `ON CONFLICT` target names no arbiter, of a table or of the base table of a view. */
+  const conflictRefusal = (
+    place: Target,
+    path: ViewPath | undefined,
+    conflict: ConflictTarget,
+  ): Refusal | undefined => {
+    if (path === undefined) {
+      return place.table && arbiterRefusal(state, place.table, conflict);
+    }
+    // A view has no constraint and no index of its own.
+    if ("constraint" in conflict || path._tag !== "Table" || viewWrite?._tag !== "Table") {
+      const { identity } = place;
+      return arbiterRefusal(
+        state,
+        { columns: [], constraints: [], identity, name: identity.name, options: {} },
+        conflict,
+      );
+    }
+    const { baseName } = viewWrite;
+    const onColumns = (node: Expression) =>
+      mapReferences(
+        node,
+        (reference) => ({ _tag: "ColumnReference", column: baseName(reference.column) }),
+        (subquery) => subquery,
+      ) as Expression;
+    return arbiterRefusal(state, path.table, {
+      ...conflict,
+      terms: conflict.terms.map((term) => ({ ...term, expression: onColumns(term.expression) })),
+    });
+  };
+
   /**
    * The names of `nodes` that do not resolve, reported on the written table; a query, which has
    * none, reports on the missing relation.
@@ -308,17 +548,6 @@ export const resolveDataStatement = (
         verb,
       });
     }
-  };
-
-  /** The written table as a scope entry, under its alias when it has one. */
-  const entryOf = ({ table }: Target, alias: string | undefined): readonly Entry[] => {
-    if (table === undefined) {
-      return [];
-    }
-    const own = tableEntry(table);
-    return [
-      alias === undefined ? own : { columns: own.columns, name: alias, relation: own.relation! },
-    ];
   };
 
   /** The `RETURNING` of a statement on `own`, the written table; none when it is not declared. */
@@ -366,7 +595,7 @@ export const resolveDataStatement = (
   switch (statement._tag) {
     case "Insert": {
       const verb = (identity: TableIdentity) => `INSERT INTO ${labelOf(identity)}`;
-      const place = targetOf(statement, verb, "an INSERT into a view");
+      const place = targetOf(statement, verb, true);
       const where = verb(place.identity);
       const listed = statement.columns && [
         ...new Set(statement.columns.map((item) => item.column)),
@@ -374,7 +603,50 @@ export const resolveDataStatement = (
       checkColumns(place, where, listed);
       const { onConflict } = statement;
       const conflict = onConflict?.target;
-      const own = entryOf(place, statement.alias);
+      // Without a column list, a view's first columns are written, as many as the rows have.
+      const count =
+        statement.values?.[0]?.length ??
+        (statement.query &&
+          (queryColumns(qualified(statement.query, temporaries), columns)?.length ??
+            resultCount(statement.query)));
+      const positional =
+        listed === undefined && !statement.defaultValues
+          ? (place.view ?? []).slice(0, count).map((name) => name ?? "?column?")
+          : [];
+      const declared = columnNames(place);
+      const throughTo = place.isView
+        ? throughView(
+            place,
+            where,
+            statement.alias,
+            "insert",
+            // Without a known count, no column is certainly written.
+            [
+              ...(listed ?? (count === undefined ? [] : positional)),
+              ...assignedColumns(onConflict?.update?.assignments ?? []).map((item) => item.column),
+            ].filter((name) => declared?.includes(name) !== false),
+          )
+        : undefined;
+      let inserting = statement;
+      if (throughTo?.path._tag === "Table") {
+        const { baseName } = throughTo.write!;
+        const base = onBase(statement, throughTo.write!, throughTo.path.table);
+        inserting =
+          positional.length === 0
+            ? base
+            : {
+                ...base,
+                columns: positional
+                  .map((name) => ({ column: baseName(name) }))
+                  .filter((item) => !item.column.startsWith("\u0000")),
+              };
+        viewWrite = { ...throughTo.write!, statement: inserting };
+      } else if (throughTo?.path._tag === "Trigger") {
+        viewWrite = throughTo.path;
+      }
+      const own = throughTo?.own ?? entryOf(place, statement.alias);
+      const writtenTo =
+        throughTo?.path._tag === "Table" ? throughTo.path.table.identity : place.identity;
       const excluded = own.map((entry) => ({ columns: entry.columns, name: "excluded" }));
       scope = { entries: [...own, ...excluded] };
       const updated = setColumns(place, where, own, onConflict?.update?.assignments ?? []);
@@ -414,15 +686,15 @@ export const resolveDataStatement = (
           scope,
         );
       }
-      if (conflict !== undefined && place.table !== undefined && refusals.length === 0) {
-        const refusal = arbiterRefusal(state, place.table, conflict);
+      if (conflict !== undefined && refusals.length === 0 && viewRefused === undefined) {
+        const refusal = conflictRefusal(place, throughTo?.path, conflict);
         if (refusal !== undefined) {
           refusals.push({ identity: place.identity, refusal, verb: where });
         }
       }
       sourced = {
         columns: [...readColumns.values()],
-        tables: tables([...readTables.values(), ...(onConflict ? [place.identity] : [])]),
+        tables: tables([...readTables.values(), ...(onConflict ? [writtenTo] : [])]),
       };
       const returning = returningOf(statement.returning, own);
       if (returning !== undefined) {
@@ -431,14 +703,19 @@ export const resolveDataStatement = (
       }
       reading =
         onConflict !== undefined ||
-        [...readColumns.values()].some((item) => tableKey(item.table) === tableKey(place.identity));
-      target = place.identity;
-      overwrites = updated;
-      writes = [place.identity];
-      const inserted = listed ?? (place.table?.columns ?? []).map((column) => column.name);
+        [...readColumns.values()].some((item) => tableKey(item.table) === tableKey(writtenTo));
+      target = writtenTo;
+      overwrites = throughTo?.write === undefined ? updated : updated.map(throughTo.write.baseName);
+      writes = [writtenTo];
+      const inserted =
+        inserting.columns?.map((item) => item.column) ??
+        (throughTo?.path._tag === "Table" ? throughTo.path.table : place.table)?.columns.map(
+          (column) => column.name,
+        ) ??
+        [];
       written = [...new Set([...inserted, ...overwrites])].map((column) => ({
         column,
-        table: place.identity,
+        table: writtenTo,
       }));
       break;
     }
@@ -447,17 +724,41 @@ export const resolveDataStatement = (
       const update = statement._tag === "Update";
       const verb = (identity: TableIdentity) =>
         `${update ? "UPDATE" : "DELETE FROM"} ${labelOf(identity)}`;
-      const place = targetOf(statement, verb, `${update ? "an UPDATE" : "a DELETE"} of a view`);
+      const place = targetOf(statement, verb, true);
       const where = verb(place.identity);
-      const own = entryOf(place, statement.alias);
+      const declared = columnNames(place);
+      const throughTo = place.isView
+        ? throughView(
+            place,
+            where,
+            statement.alias,
+            update ? "update" : "delete",
+            update
+              ? [
+                  ...new Set(assignedColumns(statement.assignments).map((item) => item.column)),
+                ].filter((name) => declared?.includes(name) !== false)
+              : [],
+          )
+        : undefined;
+      if (throughTo?.path._tag === "Table") {
+        viewWrite = {
+          ...throughTo.write!,
+          statement: onBase(statement, throughTo.write!, throughTo.path.table),
+        };
+      } else if (throughTo?.path._tag === "Trigger") {
+        viewWrite = throughTo.path;
+      }
+      const own = throughTo?.own ?? entryOf(place, statement.alias);
       const assigned = update ? setColumns(place, where, own, statement.assignments) : [];
+      const writtenTo =
+        throughTo?.path._tag === "Table" ? throughTo.path.table.identity : place.identity;
       const item = update ? statement.from : statement.using;
       // The written table comes first in the level of the `FROM` or `USING` item.
       scope = {
         entries: own,
         ...(item === undefined ? {} : { from: qualified(item, temporaries) }),
       };
-      if (place.table !== undefined) {
+      if (place.table !== undefined || place.isView) {
         resolveNodes(
           place,
           where,
@@ -475,10 +776,11 @@ export const resolveDataStatement = (
         });
       }
       reading = true;
-      target = place.identity;
-      overwrites = assigned;
-      writes = [place.identity];
-      written = assigned.map((column) => ({ column, table: place.identity }));
+      target = writtenTo;
+      overwrites =
+        throughTo?.write === undefined ? assigned : assigned.map(throughTo.write.baseName);
+      writes = [writtenTo];
+      written = overwrites.map((column) => ({ column, table: writtenTo }));
       break;
     }
     case "QueryStatement": {
@@ -514,15 +816,36 @@ export const resolveDataStatement = (
     }
   }
 
+  // The names of the statement resolve before PostgreSQL rewrites the view.
+  if (viewRefused !== undefined && refusals.length === 0) {
+    refusals.push(viewRefused);
+  }
+  if (viewWrite !== undefined) {
+    const { name, schema } = statement as Insert;
+    const identity = relationIdentity(schema, name);
+    // The view and what its query reads.
+    resolveNodes(
+      { identity },
+      "",
+      [{ _tag: "TableReference", schema: identity.schema, table: identity.name }],
+      { entries: [] },
+    );
+  }
+  if (viewWrite?._tag === "Trigger") {
+    target = undefined;
+  }
   if (reading && target !== undefined) {
     readTables.set(tableKey(target), target);
   }
   const unknown = refusals.length > 0;
+  // An `INSTEAD OF` trigger may write anything.
+  const unbounded = viewWrite?._tag === "Trigger";
   return {
     facts: {
       kind,
       overwrites:
-        unknown && statement._tag !== "LockTable" && statement._tag !== "QueryStatement"
+        unbounded ||
+        (unknown && statement._tag !== "LockTable" && statement._tag !== "QueryStatement")
           ? "every column"
           : overwrites,
       reads: unknown
@@ -530,18 +853,15 @@ export const resolveDataStatement = (
         : { columns: [...readColumns.values()], tables: [...readTables.values()] },
       ...(target === undefined ? {} : { target }),
       writes:
-        unknown && statement._tag !== "QueryStatement"
+        unbounded || (unknown && statement._tag !== "QueryStatement")
           ? "every table"
           : { columns: written, tables: writes },
     },
     // The statement's own walk above has met every read `readsOf` can.
     opaque,
-    readsOf: (node, nodeScope = scope) => {
-      const into = collector();
-      reads(qualified(node, temporaries), nodeScope, false, into);
-      return [...into.columns.values()];
-    },
+    readsOf: (node, nodeScope = scope) => ownReads(node, nodeScope),
     refusals,
+    ...(viewWrite === undefined ? {} : { view: viewWrite }),
     scopeOf: (item) => ({
       entries: [],
       ...(item === undefined ? {} : { from: qualified(item, temporaries) }),

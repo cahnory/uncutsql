@@ -1697,7 +1697,7 @@ holds their lifetimes and the name checks of data statements.
 - `COMMIT` drops `ON COMMIT DROP` tables. Without a transaction they last to the end of the script,
   though PostgreSQL drops them at once.
 - Data statements check relations and columns only. A column of a relation whose columns are not
-  all known is taken as declared. A write (`INSERT`, `UPDATE`, `DELETE`) to a view is not supported yet.
+  all known is taken as declared. Writes to views: [below](#writes-through-views-adr-0054-decision-52-pgq-05-3).
 - Data statement codecs (DMG-03-3, `codecs/data-statements.ts`): `Update`, `Delete`, `Truncate`, and `Insert` with `values`, `defaultValues` and `onConflict` next to `query` (exactly one source). A value is an expression or `{ _tag: "DefaultValue" }`. Name checks and read/write sets: see below. `DO` is refused in `statementRule` with `doRefusal`.
 
 **Data statement resolution and read/write sets (ADR 0046 Decisions 1.2–1.4, DMG-03-4).**
@@ -1801,6 +1801,27 @@ constraints (`physicalConstraints`, referenced columns resolved), sorted by name
 `LockTable`; `PostgresqlStatementMembers` gains the `STATEMENT_*` members, and `TABLE` also writes
 `CreateTemporaryTable`; `dialect` gains `normalizeSchema`. New codes: `InvalidTemporaryTable`,
 `UnsupportedTemporaryTable`, `UnsupportedStatement`.
+
+### Writes through views (ADR 0054 Decision 5.2, PGQ-05-3)
+
+`model/view-writes.ts` follows PostgreSQL, one view at a time, for `INSERT`, `UPDATE` and `DELETE`:
+
+1. An `INSTEAD OF` trigger for the operation writes. The flow has no `target` and
+   `sideWrites: "every table"`; the sets write every table.
+2. An automatically updatable view (one table or updatable view in `FROM`; no `DISTINCT`,
+   `GROUP BY`, `HAVING`, set operation, `WITH`, `LIMIT`, `OFFSET`, `FETCH`, `TABLESAMPLE`,
+   aggregate or set-returning function) writes its base table. Columns map to base columns, omitted
+   ones take the base defaults, each view's `WHERE` joins the rows condition, and the base table's
+   triggers and foreign-key actions fire. `ON CONFLICT` infers on the base table.
+3. Anything else is `IncompatibleChange` in PostgreSQL's words, as is writing a view column that is
+   not a column of its base relation. `ON CONSTRAINT` on a view is `UndeclaredConstraint`.
+   `TRUNCATE` of a view and any write to a materialized view are `WrongObjectKind`.
+
+- `WITH CHECK OPTION` cannot be declared: `CREATE VIEW` refuses it. Every write flow already has
+  `mayAbort: true`.
+- The model keeps no view column default.
+- Aggregates of extensions are not recognized, and window functions do not parse yet.
+- A condition naming a renamed view column is not checked for a new enum label.
 
 ## Canonical prints of data statements (ADR 0046 Decision 3, DMG-05-1)
 
