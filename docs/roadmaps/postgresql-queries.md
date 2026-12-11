@@ -106,7 +106,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 **Acceptance:** the coverage report shows `Query: FROM items` and `Query: joins` covered. The corpus report's `derived table`, `LATERAL`, `comma-separated FROM list` and `table function` blockers are gone. The three `Query: locking clause` forms whose probes use a comma-separated `FROM` list (`FOR lock_strength OF from_reference [, ...]`, `FOR lock_strength … NOWAIT`, `Several locking clauses`) are covered too; `OF` resolves against comma-list items.
 **Depends on:** PGQ-03
 **Design:** ADR 0054 Decision 3.
-**Status:** Decision 2026-12-11: FROM-clause reference refusals reuse `DuplicateRelation` and `IncompatibleChange` ([ADR 0054](../adr/0054-postgresql-queries-and-data-statements.md#refusals-mirrored-from-postgresql)). Decision 2026-12-11: a value's reads take a `FROM` item's reads only for the items it references, never `ON` conditions or `TABLESAMPLE` arguments ([data flow](../../libs/postgresql/DEVELOPMENT.md#data-flow-lowering-adr-0048)).
+**Status:** Decision 2026-12-11: FROM-clause reference refusals reuse `DuplicateRelation` and `IncompatibleChange` ([ADR 0054](../adr/0054-postgresql-queries-and-data-statements.md#refusals-mirrored-from-postgresql)). Decision 2026-12-11: a value's reads take a `FROM` item's reads only for the items it references, never `ON` conditions or `TABLESAMPLE` arguments ([data flow](../../libs/postgresql/DEVELOPMENT.md#data-flow-lowering-adr-0048)); implemented in `readsOf` (PGQ-04-3-b).
 
 ### PGQ-05 — `INSERT`, `UPDATE`, `DELETE`, writes to views
 

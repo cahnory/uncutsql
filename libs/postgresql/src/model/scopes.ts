@@ -550,14 +550,22 @@ const builtinSamples = new Set(["bernoulli", "system"]);
  * rename the first ones, LATERAL items see the items before them, `USING` and `NATURAL` merge
  * columns, and an aliased joined table hides the names inside it. `scope` is the scope outside
  * the query. The parts of the item are told to `resolver.visit`, and the refusals to
- * `resolver.report`; `node` is the item with the parts `visit` returned.
+ * `resolver.report`; `node` is the item with the parts `visit` returned. `sources` gives, for the
+ * leaf entry of a derived table, a table function or a relation (the one `originsOf` returns), the
+ * part that makes its columns and the scope that reads it: its query, its functions, its reference
+ * without `TABLESAMPLE`. A CTE reference and an `ON` condition have none.
  */
 export const fromLevel = (
   item: unknown,
   scope: Scope,
   resolver: Resolver,
   leading: readonly Entry[] = [],
-): { readonly level: Level; readonly node: unknown } => {
+): {
+  readonly level: Level;
+  readonly node: unknown;
+  readonly sources: ReadonlyMap<Entry, { readonly node: unknown; readonly scope: Scope }>;
+} => {
+  const sources = new Map<Entry, { readonly node: unknown; readonly scope: Scope }>();
   const { columnsOf, isView, report = () => undefined, visit = (node) => node } = resolver;
   const within = (level: Level): Scope => ({ ctes: scope.ctes, levels: [level, ...scope.levels] });
   /** Two named items of one name, but two tables of different relations without alias. */
@@ -696,12 +704,9 @@ export const fromLevel = (
         const inner = within(node["lateral"] === true ? lateral : hiddenLevel(rtable));
         const query = visit(node["query"], inner);
         const outputs = outputList(node["query"] as Record_, inner, columnsOf);
-        const entry = renamed(
-          { columns: allNamed(outputs), name: alias ?? "" },
-          aliases,
-          "table",
-          outputs,
-        );
+        const leaf: Entry = { columns: allNamed(outputs), name: alias ?? "" };
+        sources.set(leaf, { node: node["query"], scope: inner });
+        const entry = renamed(leaf, aliases, "table", outputs);
         return {
           item: entry,
           named: alias === undefined ? [] : [entry],
@@ -713,11 +718,9 @@ export const fromLevel = (
         const item = node as unknown as TableFunction;
         // PostgreSQL reads every function of FROM as LATERAL, written so or not.
         const functions = visit(node["functions"], within(lateral));
-        const entry = renamed(
-          { columns: functionColumns(item), name: functionItemName(item) },
-          aliases,
-          "table",
-        );
+        const leaf: Entry = { columns: functionColumns(item), name: functionItemName(item) };
+        sources.set(leaf, { node: node["functions"], scope: within(lateral) });
+        const entry = renamed(leaf, aliases, "table");
         return {
           item: entry,
           named: [entry],
@@ -846,6 +849,10 @@ export const fromLevel = (
           const arguments_ = visit(sample, within(hiddenLevel([...rtable, own])));
           written = arguments_ === sample ? node : { ...node, sample: arguments_ };
         }
+        if (schema !== undefined) {
+          const { sample: _sample, ...bare } = node as Record_;
+          sources.set(own, { node: bare, scope: within(hiddenLevel(rtable)) });
+        }
         const entry = renamed(own, aliases, "table", cte ?? own.columns);
         return {
           item: entry,
@@ -883,5 +890,6 @@ export const fromLevel = (
   return {
     level: { hidden: rtable.filter((entry) => !named.includes(entry)), items, named },
     node,
+    sources,
   };
 };

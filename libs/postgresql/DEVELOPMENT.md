@@ -2028,7 +2028,9 @@ cannot reference (`hidden`) and the items a LATERAL reference may not use (`bloc
 is a relation, a CTE, a derived table, a join (`join`) or one of them under an alias column list
 (`renames`); `originsOf` maps its columns to the relation columns they read, for read sets and
 renames. `ONLY` and `*` read the table. `outputNames` and `queryColumns` read derived tables, CTEs
-and `*` over joins through the same levels.
+and `*` over joins through the same levels. `fromLevel` also returns each item's `sources` (its
+derived query, function arguments or relation reference), which `NameReads.lazyFrom` walks for
+`readsOf` only when the node reads a column of the item.
 
 The columns of a table function, decided for each of its functions:
 

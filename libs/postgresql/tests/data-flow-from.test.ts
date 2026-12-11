@@ -179,3 +179,41 @@ test("a derived table that does not lower makes rows opaque and values Opaque", 
   // A view stays a source with rows of its own.
   shapes("Opaque", ["SELECT * FROM (SELECT a FROM w) AS d"]);
 });
+
+/** The reads of the value assigned to `k`, sorted, when the value is `Opaque`. */
+const opaqueReads = (source: string) => {
+  const found = flow(source);
+  const value = found.assignments.find((item) => item.column === "k")!.value;
+  assert.equal(value._tag, "Opaque", source);
+  return (value as Extract<ValueExpression, { _tag: "Opaque" }>).reads
+    .map((read) => `${read.table.name}.${read.column}`)
+    .toSorted();
+};
+
+test("a value reads a FROM item's parts only for the items it references", () => {
+  // ON conditions are not reads of the value.
+  assert.deepEqual(
+    opaqueReads("UPDATE z SET k = t.a + 1 FROM t JOIN u ON t.b = u.d WHERE z.k = t.a"),
+    ["t.a"],
+  );
+  assert.deepEqual(opaqueReads("INSERT INTO z (k) SELECT t.a + 1 FROM t JOIN u ON t.b = u.d"), [
+    "t.a",
+  ]);
+  // A derived table referenced is read whole; one that is not, is not.
+  assert.deepEqual(
+    opaqueReads("UPDATE z SET k = d.p FROM (SELECT a AS p FROM t WHERE t.b > 0 LIMIT 1) AS d"),
+    ["t.a", "t.b"],
+  );
+  assert.deepEqual(
+    opaqueReads("UPDATE z SET k = t.a + 1 FROM t, (SELECT d FROM u) AS w2 WHERE z.k = t.a"),
+    ["t.a"],
+  );
+  // The arguments of a referenced table function are read.
+  assert.ok(
+    opaqueReads(
+      "UPDATE z SET k = g.n FROM t, generate_series(1, t.a) AS g(n) WHERE z.k = t.a",
+    ).includes("t.a"),
+  );
+  // A view's base column stays read.
+  assert.deepEqual(opaqueReads("UPDATE z SET k = w.a + 1 FROM w"), ["t.a", "w.a"]);
+});

@@ -295,6 +295,7 @@ export const resolveDataStatement = (
     into = statementReads,
     returning?: ReturningReads,
     ctes = clause,
+    lazyFrom = false,
   ): readonly UnresolvedName[] =>
     unresolvedNames(
       node,
@@ -308,6 +309,7 @@ export const resolveDataStatement = (
       {
         entries,
         ...(from === undefined ? {} : { from }),
+        ...(lazyFrom ? { lazyFrom: true as const } : {}),
         ...(merge === undefined ? {} : { merge }),
         ...(returning === undefined ? {} : { returning }),
         isView,
@@ -326,7 +328,7 @@ export const resolveDataStatement = (
 
   const ownReads = (node: unknown, nodeScope: NodeScope) => {
     const into = collector();
-    reads(qualified(node, temporaries, cteNames), nodeScope, false, into);
+    reads(qualified(node, temporaries, cteNames), nodeScope, false, into, undefined, clause, true);
     return [...into.columns.values()];
   };
 

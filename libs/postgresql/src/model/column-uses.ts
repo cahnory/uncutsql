@@ -145,6 +145,12 @@ export interface NameReads {
   readonly from?: unknown;
   /** Whether a relation is a view that is not materialized, for `TABLESAMPLE`. */
   readonly isView?: (schema: string, name: string) => boolean;
+  /**
+   * The `from` level only gives names, and a part of it is read only when the node reads a column
+   * of the item it makes (`ON` conditions and `TABLESAMPLE` arguments never are). For the reads of
+   * one node of a data statement.
+   */
+  readonly lazyFrom?: true;
   /** For `MERGE`, whose target is `entries` and source `from`: which of them the node sees. */
   readonly merge?: MergeSides;
   /** A column of a relation that a reference or a `*` reads; `undefined` stands for every column. */
@@ -224,10 +230,17 @@ export const unresolvedNames = (
     const item = concealedReference(problem, concealed);
     found.set(JSON.stringify([item.code, item.name, item.reason]), item);
   };
+  let sources: ReadonlyMap<Entry, { readonly node: unknown; readonly scope: Scope }> = new Map();
+  const sourced = new Set<Entry>();
   const read = (origins: readonly Origin[]) => {
     for (const { column, entry } of origins) {
       if (column === undefined || !systemColumns.has(column)) {
         reads.onColumn?.(entry, column);
+      }
+      const source = sources.get(entry);
+      if (source !== undefined && !sourced.has(entry)) {
+        sourced.add(entry);
+        walk(source.node, source.scope);
       }
     }
   };
@@ -403,12 +416,20 @@ export const unresolvedNames = (
 
   const leading = reads.entries ?? [];
   const root = withCtes(reads.with ?? {}, emptyScope, columnsOf);
-  const top = fromLevel(
+  const names =
+    reads.lazyFrom === true
+      ? { columnsOf, ...(reads.isView === undefined ? {} : { isView: reads.isView }) }
+      : resolver;
+  const built = fromLevel(
     reads.from,
     root,
-    reads.merge === undefined ? resolver : { ...resolver, separateNames: true },
+    reads.merge === undefined ? names : { ...names, separateNames: true as const },
     leading,
-  ).level;
+  );
+  const top = built.level;
+  if (reads.lazyFrom === true) {
+    sources = built.sources;
+  }
   let visible = top;
   if (reads.merge !== undefined) {
     const target = leading[0]?.name;
