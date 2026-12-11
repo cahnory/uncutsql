@@ -111,6 +111,12 @@ const kindText: Readonly<Record<MergeWhen["kind"], string>> = {
   notMatchedBySource: "NOT MATCHED BY SOURCE",
 };
 
+const unreachable = "unreachable WHEN clause specified after unconditional WHEN clause";
+
+/** Whether a clause follows one of its kind that has no condition. */
+const isUnreachable = (before: readonly MergeWhen[], { kind }: MergeWhen): boolean =>
+  before.some((when) => when.kind === kind && when.condition === undefined);
+
 /** Whether PostgreSQL reads `action` after a `WHEN` of `kind`. */
 const goesWith = (kind: MergeWhen["kind"], action: MergeAction["_tag"]): boolean =>
   action === "MergeDoNothing" || (action === "MergeInsert") === (kind === "notMatched");
@@ -247,8 +253,16 @@ export const mergeRule = ({
           yield* need(state, words.on);
           const on = yield* need(state, expression);
           const whens: MergeWhen[] = [];
-          while ((yield* take(state, words.when)) !== undefined) {
-            whens.push(yield* decodeWhen(state));
+          for (;;) {
+            const start = state.cursor;
+            if ((yield* take(state, words.when)) === undefined) {
+              break;
+            }
+            const when = yield* decodeWhen(state);
+            if (isUnreachable(whens, when)) {
+              return yield* rejectAt(start, `a reachable WHEN clause (PostgreSQL: ${unreachable})`);
+            }
+            whens.push(when);
           }
           if (whens.length === 0) {
             return yield* rejectAt(state.cursor, "WHEN");
@@ -266,7 +280,12 @@ export const mergeRule = ({
       encode: (merge) =>
         Effect.gen(function* () {
           let text = `MERGE INTO ${yield* encodeTarget(names, merge)} USING ${yield* source.encode(merge.source)} ON ${yield* expression.encode(merge.on)}`;
-          for (const { action, condition, kind } of yield* nonEmpty(merge.whens, "WHEN clause")) {
+          const whens = yield* nonEmpty(merge.whens, "WHEN clause");
+          for (const [at, when] of whens.entries()) {
+            const { action, condition, kind } = when;
+            if (isUnreachable(whens.slice(0, at), when)) {
+              return yield* encodeError(unreachable);
+            }
             if (!goesWith(kind, action._tag)) {
               return yield* encodeError(`${action._tag} does not go with WHEN ${kindText[kind]}`);
             }

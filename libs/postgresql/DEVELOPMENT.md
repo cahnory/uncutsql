@@ -1804,7 +1804,8 @@ constraints (`physicalConstraints`, referenced columns resolved), sorted by name
 
 ### Writes through views (ADR 0054 Decision 5.2, PGQ-05-3)
 
-`model/view-writes.ts` follows PostgreSQL, one view at a time, for `INSERT`, `UPDATE` and `DELETE`:
+`model/view-writes.ts` follows PostgreSQL, one view at a time, for `INSERT`, `UPDATE`, `DELETE` and
+the actions of `MERGE`:
 
 1. An `INSTEAD OF` trigger for the operation writes. The flow has no `target` and
    `sideWrites: "every table"`; the sets write every table.
@@ -1817,11 +1818,27 @@ constraints (`physicalConstraints`, referenced columns resolved), sorted by name
    not a column of its base relation. `ON CONSTRAINT` on a view is `UndeclaredConstraint`.
    `TRUNCATE` of a view and any write to a materialized view are `WrongObjectKind`.
 
+A `MERGE` needs an `INSTEAD OF` trigger for each of its actions, or none: triggers for some only
+refuse an updatable view, and a view that is not updatable is refused for its first action without
+one. `DO NOTHING` needs nothing.
+
 - `WITH CHECK OPTION` cannot be declared: `CREATE VIEW` refuses it. Every write flow already has
   `mayAbort: true`.
 - The model keeps no view column default.
 - Aggregates of extensions are not recognized, and window functions do not parse yet.
 - A condition naming a renamed view column is not checked for a new enum label.
+
+### MERGE names and sets (ADR 0054 Decision 5.3, PGQ-06-2)
+
+`resolveDataStatement` resolves `MERGE` as `UPDATE … FROM` with the source as the `FROM` item.
+`NameReads.merge` (`column-uses.ts`) hides the side a clause cannot see: the target in `NOT MATCHED`,
+the source in `NOT MATCHED BY SOURCE`, with PostgreSQL's message and detail. A target and a source of
+one name are `DuplicateRelation`.
+
+The sets read what `ON`, the conditions, the values, `RETURNING` and the source read, and write the
+target with the updated and inserted columns; `overwrites` are the updated ones.
+`DataStatementUse.kind` is `delete` with a `DELETE` action, so that core asks about deleted rows
+(its question then names no overwritten column), `insert` with `INSERT` actions only, else `update`.
 
 ## Canonical prints of data statements (ADR 0046 Decision 3, DMG-05-1)
 
@@ -1878,10 +1895,7 @@ each `WHEN MATCHED | NOT MATCHED BY SOURCE | NOT MATCHED[ AND condition] THEN ac
 grammar builds a second expression and query for it. The syntax refusals are at PostgreSQL's
 positions (`tests/native/merge.ts`).
 
-**Interim (ADR 0053 Decision 3.5):** replay refuses every `MERGE` with `NotModelledYet`,
-`MERGE INTO schema.table: MERGE is not supported yet`. It has no name checks, flows or
-`DataStatementUse`. Not yet refused, though PostgreSQL does: a `WHEN` clause after an unconditional
-one of its kind.
+A `WHEN` clause after an unconditional one of its kind is a parse error in PostgreSQL's words.
 
 **Breaking changes:** `Statement` gains `Merge`, `Expression` gains `MergeActionCall`, and the
 grammar gains `merge` and the `STATEMENT_MERGE` member.
@@ -2110,6 +2124,18 @@ item (`unsupported`).
   its `target` and the statement's index; `sideWrites`, triggers and costs are those of that table.
   `RESTART IDENTITY` and `CONTINUE IDENTITY` give the same flows. PostgreSQL parses no standalone
   query.
+- `MERGE` gives at most one `update`, one `delete` and one `insert` flow, in that order, all with
+  `disjointGroup: 0`; `DO NOTHING` gives none.
+  - Rows of `update` and `delete` are `Filtered` by an `OpaqueCondition` over `ON` and every `AND`
+    condition (and the `WHERE` of a written view). They never multiply.
+  - An updated column is a `Case` over the `UPDATE` actions that assign it, in clause order, else
+    the column. A `WHEN MATCHED` value is lowered as in `UPDATE … FROM`, a `NOT MATCHED BY SOURCE`
+    one as in `UPDATE`. `defaults` as for `UPDATE`.
+  - Each `INSERT` action is lowered as `INSERT … SELECT` from the source, a `DEFAULT` value leaving
+    its column out; several are a `Case` per column, or the value they all store. Rows are the
+    source's, filtered: `MayMultiply` and `Opaque` stay.
+  - `sideWrites`, triggers and domains are those of the corresponding write. Into a view written by
+    triggers, each flow has no `target`.
 - Guards: an insert into `pg_temp."__uncutsql_drop_guard"` is a `drop` or `type_change` guard only
   when `dropGuardInsert` or `typeChangeGuardInsert` (`src/migration/encode.ts`) writes the same
   statement. A type-change guard is matched against the next retype of its column.

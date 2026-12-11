@@ -226,6 +226,38 @@ const isRelation = (entry: Entry): boolean => (entry.renames?.item ?? entry).rel
 const invalidReference = (name: string) =>
   `invalid reference to FROM-clause entry for table "${name}"`;
 
+/** PostgreSQL's detail for a table that a part of the query cannot reference. */
+const unreferenceable = (name: string) =>
+  `There is an entry for table "${name}", but it cannot be referenced from this part of the query.`;
+
+/**
+ * `problem` with PostgreSQL's words when what it misses is in `concealed`, the items of the query
+ * that the part cannot reference.
+ */
+export const concealedReference = (
+  problem: UnresolvedName,
+  concealed: readonly Entry[],
+): UnresolvedName => {
+  const { code, column, name, reason } = problem;
+  if (code === "UndeclaredTable" && reason === invalidReference(name)) {
+    return concealed.some((entry) => entry.name === name)
+      ? { ...problem, reason: `${reason}. ${unreferenceable(name)}` }
+      : problem;
+  }
+  const holder =
+    code === "UndeclaredColumn" && reason === undefined && name === column
+      ? concealed.find((entry) => entry.columns?.includes(name))
+      : undefined;
+  return holder === undefined
+    ? problem
+    : {
+        code,
+        column: name,
+        name,
+        reason: `column "${name}" does not exist. There is a column named "${name}" in table "${holder.name}", but it cannot be referenced from this part of the query.`,
+      };
+};
+
 /** The refusal of a LATERAL reference to `entry` that `level` blocks. */
 const blockedReference = (level: Level, entry: Entry): UnresolvedName | undefined => {
   const why = level.blocked?.get(entry);
@@ -458,6 +490,8 @@ export interface Resolver {
   readonly isView?: (schema: string, name: string) => boolean;
   /** A reference PostgreSQL refuses while it builds the FROM. */
   readonly report?: (problem: UnresolvedName) => void;
+  /** Whether the items may repeat the name of a leading entry: `MERGE` has its own refusal. */
+  readonly separateNames?: true;
   /**
    * Each part of the FROM with the scope that reads it: the table references, `TABLESAMPLE`
    * arguments, derived queries and `ON` conditions. Returns the part, changed or the same.
@@ -808,19 +842,16 @@ export const fromLevel = (
   const list = isRecord(item) && item["_tag"] === "FromList";
   const elements = (list ? item["items"] : item === undefined ? [] : [item]) as readonly Record_[];
   // The written table of a data statement is not for its FROM items to read.
-  const blocked = new Map(
-    leading.map((entry) => [
-      entry,
-      `There is an entry for table "${entry.name}", but it cannot be referenced from this part of the query.`,
-    ]),
-  );
+  const blocked = new Map(leading.map((entry) => [entry, unreferenceable(entry.name)]));
   let named = leading;
   let items = leading;
   let rtable = leading;
   const nodes: unknown[] = [];
   for (const element of elements) {
     const built = build(element, { blocked, hidden: rtable, items, named }, rtable);
-    conflicts(named, built.named);
+    if (resolver.separateNames !== true) {
+      conflicts(named, built.named);
+    }
     named = [...named, ...built.named];
     items = [...items, built.item];
     rtable = [...rtable, ...built.rtable];

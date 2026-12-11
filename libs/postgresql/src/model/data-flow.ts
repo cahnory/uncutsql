@@ -15,6 +15,7 @@ import {
 } from "@uncutsql/core";
 import type {
   ColumnRef,
+  Condition,
   CostItem,
   DatabaseColumn,
   DatabaseSchema,
@@ -33,8 +34,9 @@ import { taggedNodes, uniqueSorted } from "@uncutsql/core/utils";
 
 import type { AlterTable, AlterTableColumnType } from "../codecs/alter-table.ts";
 import { assignedColumns } from "../codecs/data-statements.ts";
-import type { AssignedColumn, SetTarget } from "../codecs/data-statements.ts";
+import type { AssignedColumn, SetClause, SetTarget } from "../codecs/data-statements.ts";
 import type { Expression } from "../codecs/expression/types.ts";
+import type { Merge, MergeInsert, MergeWhen } from "../codecs/merge.ts";
 import type { FromItem, Query, SelectCore, TableReference } from "../codecs/query/types.ts";
 import type { Statement } from "../codecs/schema.ts";
 import type { Insert } from "../codecs/session-data.ts";
@@ -63,7 +65,7 @@ import {
   typeDomain,
 } from "./data-flow-values.ts";
 import type { ScopedTable, ValueContext } from "./data-flow-values.ts";
-import { resolveDataStatement } from "./data-resolution.ts";
+import { mergeAssignments, mergeSides, resolveDataStatement } from "./data-resolution.ts";
 import type { DataStatement } from "./data-resolution.ts";
 import { dataTypeLabel } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
@@ -859,6 +861,43 @@ const insertAssignments = (
     });
 };
 
+/** `SELECT columns FROM from`. */
+const selectFrom = (columns: SelectCore["columns"], from: FromItem): Query => ({
+  _tag: "Query",
+  body: { _tag: "SelectCore", columns, distinct: false, from },
+});
+
+/**
+ * An `INSERT` action as the `INSERT … SELECT` from the source it is. A `DEFAULT` value leaves its
+ * column out. `names` are the columns of the target, in order.
+ */
+const mergeInsert = (
+  { alias, name, schema, source }: Merge,
+  { columns, overriding, values }: MergeInsert,
+  names: readonly string[],
+): Insert => {
+  const kept = (values ?? []).flatMap((expression, at) => {
+    const target = columns ? columns[at] : names[at] && { column: names[at] };
+    return expression._tag === "DefaultValue" || !target ? [] : [{ expression, target }];
+  });
+  return {
+    _tag: "Insert",
+    name,
+    ...(alias === undefined ? {} : { alias }),
+    ...(schema === undefined ? {} : { schema }),
+    ...(overriding === undefined ? {} : { overriding }),
+    ...(kept.length
+      ? {
+          columns: kept.map(({ target }) => target),
+          query: selectFrom(
+            kept.map(({ expression }) => ({ _tag: "ExpressionColumn", expression })),
+            source,
+          ),
+        }
+      : { defaultValues: true }),
+  };
+};
+
 /**
  * Whether a `LOCK TABLE` is the lock `generate` writes before a guard, recognized by writing it
  * again. Any other lock, such as one without a schema, is an ordinary write-none flow.
@@ -1018,7 +1057,9 @@ const dataFlow = (authored: DataStatement, state: ReplayState): Flow | readonly 
         ? statement.assignments
         : statement._tag === "Insert"
           ? statement.onConflict?.update?.assignments
-          : undefined;
+          : statement._tag === "Merge" && kind === "update"
+            ? mergeAssignments(statement)
+            : undefined;
     const columns = assignments && assignedColumns(assignments).map((item) => item.column);
     return targets.flatMap((table): FiringWrite[] =>
       kind === "insert" && columns
@@ -1067,13 +1108,33 @@ const dataFlow = (authored: DataStatement, state: ReplayState): Flow | readonly 
     );
   // Nothing of an unresolved statement is modeled.
   const modeled = unresolved ? undefined : own;
+  /** The write of each `MERGE` action kind, in the order of their flows. */
+  const mergeKinds = ({ whens }: Merge) =>
+    (
+      [
+        ["MergeUpdate", "update"],
+        ["MergeDelete", "delete"],
+        ["MergeInsert", "insert"],
+      ] as const
+    ).flatMap(([tag, kind]) => (whens.some(({ action }) => action._tag === tag) ? [kind] : []));
+  /** PostgreSQL keeps the rows of the actions of one `MERGE` apart. */
+  const disjointGroup = 0;
   if (view?._tag === "Trigger") {
+    const flow = {
+      assignments: [],
+      rows: {
+        shape: { _tag: "Opaque" as const },
+        sources: tables(resolution.sourceReads.tables),
+      },
+    };
+    if (statement._tag === "Merge") {
+      return mergeKinds(statement).map((kind) =>
+        writing(kind, [view.on], { ...flow, disjointGroup }),
+      );
+    }
     const kind =
       statement._tag === "Insert" ? "insert" : statement._tag === "Update" ? "update" : "delete";
-    return writing(kind, [view.on], {
-      assignments: [],
-      rows: { shape: { _tag: "Opaque" }, sources: tables(resolution.sourceReads.tables) },
-    });
+    return writing(kind, [view.on], flow);
   }
   /** The rows a write keeps are also those the `WHERE` of each written view keeps. */
   const viewed = (shape: RowShape): RowShape => {
@@ -1094,7 +1155,187 @@ const dataFlow = (authored: DataStatement, state: ReplayState): Flow | readonly 
       condition: conditions.length === 1 ? conditions[0]! : { _tag: "And", conditions },
     };
   };
+  /**
+   * What a `SET` list assigns. `sameRow` is the target when its row is the only one the values
+   * read.
+   */
+  const setValues = (
+    clauses: readonly SetClause[],
+    sameRow: ScopedTable | undefined,
+    read: Reads,
+  ): DataFlow["assignments"] => {
+    const assigned = ({ column: name, fromQuery, value }: AssignedColumn) => {
+      const column = columnOf(modeled?.table, name);
+      return (
+        (column &&
+        !fromQuery &&
+        value._tag !== "DefaultValue" &&
+        (sameRow || value._tag === "CastExpression")
+          ? assignedValue(value, column, {
+              reads: read,
+              schema: modeled!.schema,
+              scoped: sameRow,
+            })
+          : undefined) ?? opaque(read(value))
+      );
+    };
+    const set = assignedColumns(clauses);
+    const partly = partlyWritten(set);
+    /** A subfield or subscript assignment writes the whole column, over its old value. */
+    const rewritten = [...partly].map((column) => ({
+      column,
+      value: opaque(
+        columnRefs([
+          { column, table: target! },
+          ...set
+            .filter((item) => item.column === column)
+            .flatMap((item) => read([item.value, item.path])),
+        ]),
+      ),
+    }));
+    return [
+      ...set
+        .filter((item) => !partly.has(item.column))
+        .map((item) => ({ column: item.column, value: assigned(item) })),
+      ...rewritten,
+    ];
+  };
+  /** One flow per action kind (ADR 0054 Decision 5.3). */
+  const mergeFlows = (merge: Merge): readonly Flow[] => {
+    const { source, whens } = merge;
+    const sideReads = (when: MergeWhen): Reads => {
+      const scope = resolution.sidesOf(mergeSides(when));
+      return (node) => columnRefs(resolution.readsOf(node, scope));
+    };
+    const joinReads = [
+      ...reads(merge.on),
+      ...(through?.filters ?? []).flatMap(({ condition, scope }) =>
+        resolution.readsOf(condition, scope),
+      ),
+    ];
+    /** Which rows the join and the `AND` conditions of `clauses` choose. */
+    const chosen = (clauses: readonly MergeWhen[]): Condition => ({
+      _tag: "OpaqueCondition",
+      reads: columnRefs([
+        ...joinReads,
+        ...clauses.flatMap((when) => (when.condition ? sideReads(when)(when.condition) : [])),
+      ]),
+    });
+    const sources = fromSources(source, state).sources;
+    // A target row matches at most one source row, or PostgreSQL aborts.
+    const matched = (): DataFlow["rows"] =>
+      shaped({
+        shape: viewed({ _tag: "Filtered", condition: chosen(whens) }),
+        sources: tables([target!, ...sources]),
+      });
+    const updates = whens.flatMap((when) => {
+      const { action } = when;
+      if (action._tag !== "MergeUpdate") {
+        return [];
+      }
+      const sameRow = mergeSides(when) === "target" ? modeled : undefined;
+      return [
+        {
+          set: setValues(action.assignments, sameRow, sideReads(when)),
+          when: chosen([when]),
+        },
+      ];
+    });
+    const inserts = whens.flatMap((when) =>
+      when.action._tag === "MergeInsert" ? [{ action: when.action, when }] : [],
+    );
+    const updateFlow = (): Flow => {
+      const columns = [...new Set(updates.flatMap(({ set }) => set.map((item) => item.column)))];
+      return writing("update", [target!], {
+        assignments: columns.map((column) => ({
+          column,
+          value: {
+            _tag: "Case",
+            branches: updates.flatMap(({ set, when }) =>
+              set
+                .filter((item) => item.column === column)
+                // oxlint-disable-next-line unicorn/no-thenable -- ADR 0048 names the field.
+                .map((item) => ({ then: item.value, when })),
+            ),
+            else: { _tag: "Column", column, table: target! },
+          },
+        })),
+        ...(own ? { defaults: columnDefaults(own.table, own.schema) } : {}),
+        disjointGroup,
+        rows: matched(),
+        target: target!,
+      });
+    };
+    const insertFlow = (): Flow => {
+      const names = own?.table.columns.map((column) => column.name) ?? [];
+      const branches = inserts.map(({ action, when }) => ({
+        assignments: insertAssignments(
+          placedInsert(mergeInsert(merge, action, names), state),
+          own?.table,
+          resolution,
+          [],
+          state,
+          !unresolved,
+          (name) => name,
+        ),
+        when: chosen([when]),
+      }));
+      const rows = queryRows(selectFrom([{ _tag: "AllColumns" }], source), resolution, state);
+      const { shape } = rows;
+      return writing("insert", [target!], {
+        assignments: branches[0]!.assignments.map(({ column }) => {
+          const values = branches.map(({ assignments, when }) => ({
+            value: assignments.find((item) => item.column === column)!.value,
+            when,
+          }));
+          const last = values.at(-1)!.value;
+          return {
+            column,
+            value: values.every(({ value }) => same(value, last))
+              ? last
+              : {
+                  _tag: "Case",
+                  branches: values
+                    .slice(0, -1)
+                    // oxlint-disable-next-line unicorn/no-thenable -- ADR 0048 names the field.
+                    .map(({ value, when }) => ({ then: value, when })),
+                  else: last,
+                },
+          };
+        }),
+        disjointGroup,
+        rows: shaped({
+          ...rows,
+          shape:
+            shape._tag === "Total"
+              ? { _tag: "Filtered", condition: chosen(whens) }
+              : shape._tag === "Filtered"
+                ? {
+                    _tag: "Filtered",
+                    condition: { _tag: "And", conditions: [shape.condition, chosen(whens)] },
+                  }
+                : shape,
+        }),
+        target: target!,
+      });
+    };
+    return mergeKinds(merge).map((kind) =>
+      kind === "update"
+        ? updateFlow()
+        : kind === "insert"
+          ? insertFlow()
+          : writing("delete", [target!], {
+              assignments: [],
+              disjointGroup,
+              rows: matched(),
+              target: target!,
+            }),
+    );
+  };
   switch (statement._tag) {
+    case "Merge": {
+      return mergeFlows(statement);
+    }
     case "LockTable": {
       return { ...base, rows: { shape: { _tag: "Total" }, sources: [] }, write: "none" };
     }
@@ -1185,38 +1426,8 @@ const dataFlow = (authored: DataStatement, state: ReplayState): Flow | readonly 
       // Values of an UPDATE … FROM are not modeled, except a top-level explicit cast, which is
       // lowered with no row in scope (ADR 0048 Decision 7).
       const sameRow = from === undefined ? modeled : undefined;
-      const assigned = ({ column: name, fromQuery, value }: AssignedColumn) => {
-        const column = columnOf(modeled?.table, name);
-        return (
-          (column &&
-          !fromQuery &&
-          value._tag !== "DefaultValue" &&
-          (sameRow || value._tag === "CastExpression")
-            ? assignedValue(value, column, { reads, schema: modeled!.schema, scoped: sameRow })
-            : undefined) ?? opaque(reads(value))
-        );
-      };
-      const set = assignedColumns(statement.assignments);
-      const partly = partlyWritten(set);
-      /** A subfield or subscript assignment writes the whole column, over its old value. */
-      const rewritten = [...partly].map((column) => ({
-        column,
-        value: opaque(
-          columnRefs([
-            { column, table: target! },
-            ...set
-              .filter((item) => item.column === column)
-              .flatMap((item) => reads([item.value, item.path])),
-          ]),
-        ),
-      }));
       return writing("update", [target!], {
-        assignments: [
-          ...set
-            .filter((item) => !partly.has(item.column))
-            .map((item) => ({ column: item.column, value: assigned(item) })),
-          ...rewritten,
-        ],
+        assignments: setValues(statement.assignments, sameRow, reads),
         ...(own ? { defaults: columnDefaults(own.table, own.schema) } : {}),
         rows: shaped({
           shape: opaqueSource(from, namesOf(state))
@@ -1401,6 +1612,7 @@ export const flowLowering = (statements: readonly Statement[]) => {
       case "Delete":
       case "Insert":
       case "LockTable":
+      case "Merge":
       case "QueryStatement":
       case "Truncate":
       case "Update": {

@@ -120,6 +120,13 @@ To apply those migrations, also install
   - on `INSERT`, `UPDATE` and `DELETE`, `RETURNING [WITH (OLD AS a, NEW AS b)]` followed by `*`,
     `table.*` or expressions with optional aliases. Its names are the written table (by its alias),
     the `FROM` or `USING` items, and `old` and `new` or their aliases;
+  - `MERGE INTO [ONLY] t [[AS] alias] USING source ON condition` with `WHEN MATCHED`,
+    `WHEN NOT MATCHED [BY TARGET]` and `WHEN NOT MATCHED BY SOURCE` clauses, their `AND` conditions
+    and `UPDATE SET`, `DELETE`, `INSERT` or `DO NOTHING` actions, then `RETURNING`, which also
+    reads `merge_action()`. As in PostgreSQL, a `NOT MATCHED` clause sees the source only and a
+    `NOT MATCHED BY SOURCE` clause the target only, and a clause after an unconditional one of its
+    kind is refused. A `MERGE` with a `DELETE` action is asked about as a statement that deletes
+    rows;
   - `UPDATE` and `DELETE … WHERE CURRENT OF cursor` are read, but refused (`NotModelledYet`):
     cursors are not supported yet;
   - `TRUNCATE [TABLE] [ONLY] t [*] [, …] [RESTART IDENTITY | CONTINUE IDENTITY]
@@ -145,8 +152,7 @@ To apply those migrations, also install
 
 - **Not supported yet**: other statements on a temporary table, its foreign keys, other lock modes,
   other session statements (`SAVEPOINT`, `ROLLBACK`, `SET`, `BEGIN` or `COMMIT` with options),
-  `WITH` before a data statement, `MERGE` (read and formatted, then refused with `NotModelledYet`:
-  "MERGE is not supported yet"), and
+  `WITH` before a data statement, and
   `DO` blocks, refused with "DO blocks are not supported yet: their body is PL/pgSQL, so write the
   statements directly".
 - **`CREATE [UNIQUE] INDEX name ON table [USING method] (…) [INCLUDE (…)] [WHERE …]`** on columns or

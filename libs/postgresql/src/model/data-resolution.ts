@@ -19,6 +19,7 @@ import type {
   Update,
 } from "../codecs/data-statements.ts";
 import type { Expression } from "../codecs/expression/types.ts";
+import type { Merge, MergeAction, MergeWhen } from "../codecs/merge.ts";
 import { resultCount } from "../codecs/query/compound.ts";
 import type { Insert, LockTable, QueryStatement } from "../codecs/session-data.ts";
 import { identitySequenceOf } from "../migration/names.ts";
@@ -31,7 +32,7 @@ import {
 } from "./alterations.ts";
 import type { Refusal, Structure } from "./alterations.ts";
 import { queryColumns, unresolvedNames } from "./column-uses.ts";
-import type { ReturningReads } from "./column-uses.ts";
+import type { MergeSides, ReturningReads } from "./column-uses.ts";
 import { mapReferences } from "./derived-tables.ts";
 import { relationIdentity } from "./identity.ts";
 import { termColumn } from "./indexes.ts";
@@ -49,7 +50,28 @@ import { viewPath, writtenViewColumns } from "./view-writes.ts";
 import type { ViewLevel, ViewOperation, ViewPath } from "./view-writes.ts";
 import { isMaterialized, resolveQuery, rewriteReferences } from "./views.ts";
 
-export type DataStatement = Delete | Insert | LockTable | QueryStatement | Truncate | Update;
+export type DataStatement =
+  | Delete
+  | Insert
+  | LockTable
+  | Merge
+  | QueryStatement
+  | Truncate
+  | Update;
+
+const mergeOperations: Partial<Record<MergeAction["_tag"], ViewOperation>> = {
+  MergeDelete: "delete",
+  MergeInsert: "insert",
+  MergeUpdate: "update",
+};
+
+/** Which side of a `MERGE` the condition and action of a `WHEN` clause see. */
+export const mergeSides = ({ kind }: MergeWhen): MergeSides =>
+  kind === "matched" ? "both" : kind === "notMatched" ? "source" : "target";
+
+/** The `SET` lists of the `UPDATE` actions of a `MERGE`, as one. */
+export const mergeAssignments = ({ whens }: Merge): readonly SetClause[] =>
+  whens.flatMap(({ action }) => (action._tag === "MergeUpdate" ? action.assignments : []));
 
 /** A name of a data statement that does not resolve, with the object it is reported on. */
 export interface DataRefusal {
@@ -72,6 +94,7 @@ export interface DataFacts {
 export interface NodeScope {
   readonly entries: readonly Entry[];
   readonly from?: unknown;
+  readonly merge?: MergeSides;
 }
 
 /** A `WHERE` of a written view, over the relation that view selects from. */
@@ -98,7 +121,7 @@ export type ViewWrite =
       readonly filters: readonly ViewFilter[];
       readonly levels: readonly ViewLevel[];
       /** The statement with its target and written columns named on the base table. */
-      readonly statement: Delete | Insert | Update;
+      readonly statement: Delete | Insert | Merge | Update;
     };
 
 export interface DataResolution {
@@ -116,6 +139,8 @@ export interface DataResolution {
   readonly refusals: readonly DataRefusal[];
   /** The scope of a `FROM` item alone, for `readsOf`. */
   readonly scopeOf: (item: unknown) => NodeScope;
+  /** The scope of a clause of a `MERGE` that sees `sides`, for `readsOf`. */
+  readonly sidesOf: (sides: MergeSides) => NodeScope;
   /** The reads without those of an `INSERT`'s `RETURNING`: what its rows and values come from. */
   readonly sourceReads: {
     readonly columns: readonly { readonly column: string; readonly table: TableIdentity }[];
@@ -233,7 +258,7 @@ export const resolveDataStatement = (
   };
   const reads = (
     node: unknown,
-    { entries, from }: NodeScope,
+    { entries, from, merge }: NodeScope,
     outer: boolean,
     into = statementReads,
     returning?: ReturningReads,
@@ -250,6 +275,7 @@ export const resolveDataStatement = (
       {
         entries,
         ...(from === undefined ? {} : { from }),
+        ...(merge === undefined ? {} : { merge }),
         ...(returning === undefined ? {} : { returning }),
         isView,
         onColumn: (entry, column) => onColumn(into, entry, column),
@@ -367,11 +393,12 @@ export const resolveDataStatement = (
     place: Target,
     verb: string,
     alias: string | undefined,
-    operation: ViewOperation,
+    operations: readonly ViewOperation[],
     written: readonly string[],
+    merge = false,
   ) => {
     const own = entryOf(place, alias);
-    const path = viewPath(state, columns, place.identity, operation, written);
+    const path = viewPath(state, columns, place.identity, operations, written, merge);
     if (path._tag !== "Table") {
       if (path._tag === "Refused") {
         viewRefused = { identity: place.identity, refusal: path.refusal, verb };
@@ -436,8 +463,18 @@ export const resolveDataStatement = (
     };
   };
 
+  /** The scope entry of the written relation, and the table or view that takes the rows. */
+  const writtenAs = (
+    place: Target,
+    alias: string | undefined,
+    throughTo: ReturnType<typeof throughView> | undefined,
+  ) => ({
+    own: throughTo?.own ?? entryOf(place, alias),
+    writtenTo: throughTo?.path._tag === "Table" ? throughTo.path.table.identity : place.identity,
+  });
+
   /** The statement on the base table, with each written column named there. */
-  const onBase = <S extends Delete | Insert | Update>(
+  const onBase = <S extends Delete | Insert | Merge | Update>(
     statement: S,
     { alias, baseName }: { alias: string; baseName: (name: string) => string },
     { identity }: DatabaseTable,
@@ -453,6 +490,17 @@ export const resolveDataStatement = (
     const target = { ...statement, alias, name: identity.name, schema: identity.schema! };
     if (target._tag === "Update") {
       return { ...target, assignments: clauses((target as Update).assignments) };
+    }
+    if (target._tag === "Merge") {
+      const whens = (target as Merge).whens.map((when) => {
+        const { action } = when;
+        return action._tag === "MergeUpdate"
+          ? { ...when, action: { ...action, assignments: clauses(action.assignments) } }
+          : action._tag === "MergeInsert" && action.columns !== undefined
+            ? { ...when, action: { ...action, columns: action.columns.map(renamed) } }
+            : when;
+      });
+      return { ...target, whens };
     }
     if (target._tag !== "Insert") {
       return target;
@@ -585,7 +633,8 @@ export const resolveDataStatement = (
     return names;
   };
 
-  let kind: DataStatementUse["kind"] = kinds[statement._tag];
+  let kind: DataStatementUse["kind"] =
+    statement._tag === "Merge" ? "update" : kinds[statement._tag];
   let target: TableIdentity | undefined;
   let overwrites: readonly string[] = [];
   let written: readonly { column: string; table: TableIdentity }[] = [];
@@ -619,7 +668,7 @@ export const resolveDataStatement = (
             place,
             where,
             statement.alias,
-            "insert",
+            ["insert"],
             // Without a known count, no column is certainly written.
             [
               ...(listed ?? (count === undefined ? [] : positional)),
@@ -644,9 +693,7 @@ export const resolveDataStatement = (
       } else if (throughTo?.path._tag === "Trigger") {
         viewWrite = throughTo.path;
       }
-      const own = throughTo?.own ?? entryOf(place, statement.alias);
-      const writtenTo =
-        throughTo?.path._tag === "Table" ? throughTo.path.table.identity : place.identity;
+      const { own, writtenTo } = writtenAs(place, statement.alias, throughTo);
       const excluded = own.map((entry) => ({ columns: entry.columns, name: "excluded" }));
       scope = { entries: [...own, ...excluded] };
       const updated = setColumns(place, where, own, onConflict?.update?.assignments ?? []);
@@ -732,7 +779,7 @@ export const resolveDataStatement = (
             place,
             where,
             statement.alias,
-            update ? "update" : "delete",
+            [update ? "update" : "delete"],
             update
               ? [
                   ...new Set(assignedColumns(statement.assignments).map((item) => item.column)),
@@ -748,10 +795,8 @@ export const resolveDataStatement = (
       } else if (throughTo?.path._tag === "Trigger") {
         viewWrite = throughTo.path;
       }
-      const own = throughTo?.own ?? entryOf(place, statement.alias);
+      const { own, writtenTo } = writtenAs(place, statement.alias, throughTo);
       const assigned = update ? setColumns(place, where, own, statement.assignments) : [];
-      const writtenTo =
-        throughTo?.path._tag === "Table" ? throughTo.path.table.identity : place.identity;
       const item = update ? statement.from : statement.using;
       // The written table comes first in the level of the `FROM` or `USING` item.
       scope = {
@@ -781,6 +826,128 @@ export const resolveDataStatement = (
         throughTo?.write === undefined ? assigned : assigned.map(throughTo.write.baseName);
       writes = [writtenTo];
       written = overwrites.map((column) => ({ column, table: writtenTo }));
+      break;
+    }
+    case "Merge": {
+      const verb = (identity: TableIdentity) => `MERGE INTO ${labelOf(identity)}`;
+      const place = targetOf(statement, verb, true);
+      const where = verb(place.identity);
+      const declared = columnNames(place);
+      const operations = [
+        ...new Set(statement.whens.flatMap(({ action }) => mergeOperations[action._tag] ?? [])),
+      ];
+      // Without a column list, a view's first columns are written, as many as the values.
+      const listed: Merge = place.isView
+        ? {
+            ...statement,
+            whens: statement.whens.map((when) => {
+              const { action } = when;
+              if (action._tag !== "MergeInsert" || action.columns || !action.values) {
+                return when;
+              }
+              const names = (place.view ?? []).slice(0, action.values.length);
+              return names.length === 0
+                ? when
+                : {
+                    ...when,
+                    action: {
+                      ...action,
+                      columns: names.map((name) => ({ column: name ?? "?column?" })),
+                    },
+                  };
+            }),
+          }
+        : statement;
+      const insertedBy = ({ whens }: Merge) =>
+        whens.flatMap(({ action }) => (action._tag === "MergeInsert" ? [action] : []));
+      const throughTo =
+        place.isView && operations.length > 0
+          ? throughView(
+              place,
+              where,
+              statement.alias,
+              operations,
+              [
+                ...assignedColumns(mergeAssignments(listed)),
+                ...insertedBy(listed).flatMap((action) => action.columns ?? []),
+              ]
+                .map((item) => item.column)
+                .filter((name) => declared?.includes(name) !== false),
+              true,
+            )
+          : undefined;
+      let merging = statement;
+      if (throughTo?.path._tag === "Table") {
+        merging = onBase(listed, throughTo.write!, throughTo.path.table);
+        viewWrite = { ...throughTo.write!, statement: merging };
+      } else if (throughTo?.path._tag === "Trigger") {
+        viewWrite = throughTo.path;
+      }
+      const { own, writtenTo } = writtenAs(place, statement.alias, throughTo);
+      scope = { entries: own, from: qualified(statement.source, temporaries), merge: "both" };
+      if (place.table !== undefined || place.isView) {
+        resolveNodes(
+          place,
+          where,
+          [statement.on],
+          scope,
+          statementReads,
+          returningOf(statement.returning, own),
+        );
+        for (const when of statement.whens) {
+          const { action, condition } = when;
+          const values =
+            action._tag === "MergeUpdate"
+              ? evaluated(action.assignments)
+              : action._tag === "MergeInsert"
+                ? [action.values]
+                : [];
+          resolveNodes(place, where, [condition, values], { ...scope, merge: mergeSides(when) });
+          if (action._tag === "MergeInsert" && action.columns !== undefined) {
+            checkColumns(place, where, [...new Set(action.columns.map((item) => item.column))]);
+            resolveNodes(place, where, [action.columns.map((item) => item.path)], {
+              entries: [],
+            });
+          }
+        }
+      }
+      const assigned = setColumns(place, where, own, mergeAssignments(statement));
+      // An unqualified name in the source is reported by each clause that resolves it.
+      const once = new Map(refusals.map((item) => [JSON.stringify(item), item]));
+      refusals.splice(0, refusals.length, ...once.values());
+      // A view that nothing writes is still read.
+      if (place.isView && operations.length === 0) {
+        resolveNodes(
+          place,
+          where,
+          [{ _tag: "TableReference", ...place.identity, table: place.identity.name }],
+          {
+            entries: [],
+          },
+        );
+      }
+      reading = true;
+      target = writtenTo;
+      overwrites =
+        throughTo?.write === undefined ? assigned : assigned.map(throughTo.write.baseName);
+      // A delete is asked about first: core words the question of a statement by its kind.
+      kind = operations.includes("delete")
+        ? "delete"
+        : operations.length === 1 && operations[0] === "insert"
+          ? "insert"
+          : "update";
+      writes = [writtenTo];
+      const table = throughTo?.path._tag === "Table" ? throughTo.path.table : place.table;
+      const inserted = insertedBy(merging).flatMap(
+        (action) =>
+          action.columns?.map((item) => item.column) ??
+          table?.columns.map((column) => column.name) ??
+          [],
+      );
+      written = [...new Set([...inserted, ...overwrites])].map((column) => ({
+        column,
+        table: writtenTo,
+      }));
       break;
     }
     case "QueryStatement": {
@@ -866,6 +1033,7 @@ export const resolveDataStatement = (
       entries: [],
       ...(item === undefined ? {} : { from: qualified(item, temporaries) }),
     }),
+    sidesOf: (sides) => ({ ...scope, merge: sides }),
     sourceReads: sourced ?? {
       columns: [...readColumns.values()],
       tables: [...readTables.values()],

@@ -5,7 +5,6 @@ import { test } from "node:test";
 
 import { Effect, Result } from "effect";
 
-import type { SchemaDiffError } from "@uncutsql/core";
 import { dialect } from "@uncutsql/postgresql";
 
 import type { Statement } from "../src/index.ts";
@@ -98,22 +97,6 @@ test("a MERGE form PostgreSQL does not read is a parse error at its position", (
   assert.match(
     refusal(`${on} WHEN MATCHED AND merge_action() = 'x' THEN DELETE`),
     /can only be used in the RETURNING list of a MERGE/,
-  );
-});
-
-test("replay refuses every MERGE as not modelled yet, at the statement", () => {
-  const source = `CREATE TABLE t (a integer);
-MERGE INTO t USING t AS s ON t.a = s.a WHEN MATCHED THEN DELETE;
-MERGE INTO app.x USING missing ON TRUE WHEN NOT MATCHED THEN DO NOTHING;`;
-  const failure = Effect.runSync(
-    Effect.flip(Effect.flatMap(dialect.parse(source), dialect.toDatabaseSchema)),
-  ) as SchemaDiffError;
-  assert.deepEqual(
-    failure.diagnostics.map(({ code, message, statement }) => [code, statement, message]),
-    [
-      ["NotModelledYet", 1, "MERGE INTO public.t: MERGE is not supported yet"],
-      ["NotModelledYet", 2, "MERGE INTO app.x: MERGE is not supported yet"],
-    ],
   );
 });
 

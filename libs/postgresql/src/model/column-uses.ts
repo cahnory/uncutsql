@@ -13,6 +13,7 @@ import {
   valuesColumns,
 } from "./query-nodes.ts";
 import {
+  concealedReference,
   emptyScope,
   fromLevel,
   knownCount,
@@ -136,6 +137,8 @@ export interface NameReads {
   readonly from?: unknown;
   /** Whether a relation is a view that is not materialized, for `TABLESAMPLE`. */
   readonly isView?: (schema: string, name: string) => boolean;
+  /** For `MERGE`, whose target is `entries` and source `from`: which of them the node sees. */
+  readonly merge?: MergeSides;
   /** A column of a relation that a reference or a `*` reads; `undefined` stands for every column. */
   readonly onColumn?: (entry: Entry, column: string | undefined) => void;
   /** A relation read in `FROM`, at any depth, as written (qualified). */
@@ -143,6 +146,9 @@ export interface NameReads {
   /** The `RETURNING` of a data statement, resolved after the node, in the same first level. */
   readonly returning?: ReturningReads;
 }
+
+/** `ON`, `WHEN MATCHED` and `RETURNING` see both; each `NOT MATCHED` kind sees one side. */
+export type MergeSides = "both" | "source" | "target";
 
 export interface ReturningReads {
   readonly newAlias?: string;
@@ -203,8 +209,11 @@ export const unresolvedNames = (
   reads: NameReads = {},
 ): readonly UnresolvedName[] => {
   const found = new Map<string, UnresolvedName>();
-  const add = (item: UnresolvedName) =>
+  let concealed: readonly Entry[] = [];
+  const add = (problem: UnresolvedName) => {
+    const item = concealedReference(problem, concealed);
     found.set(JSON.stringify([item.code, item.name, item.reason]), item);
+  };
   const read = (origins: readonly Origin[]) => {
     for (const { column, entry } of origins) {
       if (column === undefined || !systemColumns.has(column)) {
@@ -371,8 +380,35 @@ export const unresolvedNames = (
     Object.values(value).forEach((item) => walk(item, scope));
   };
 
-  const top = fromLevel(reads.from, emptyScope, resolver, reads.entries ?? []).level;
-  walk(query, { ctes: new Map(), levels: [top] });
+  const leading = reads.entries ?? [];
+  const top = fromLevel(
+    reads.from,
+    emptyScope,
+    reads.merge === undefined ? resolver : { ...resolver, separateNames: true },
+    leading,
+  ).level;
+  let visible = top;
+  if (reads.merge !== undefined) {
+    const target = leading[0]?.name;
+    if (target !== undefined && top.items[leading.length]?.name === target) {
+      add({
+        code: "DuplicateRelation",
+        name: target,
+        reason: `name "${target}" specified more than once. The name is used both as MERGE target table and data source.`,
+      });
+    }
+    if (reads.merge !== "both") {
+      const sees = (entry: Entry) => leading.includes(entry) === (reads.merge === "target");
+      concealed = [...new Set([...top.items, ...top.named])].filter((entry) => !sees(entry));
+      visible = {
+        ...top,
+        hidden: [...top.hidden, ...concealed],
+        items: top.items.filter(sees),
+        named: top.named.filter(sees),
+      };
+    }
+  }
+  walk(query, { ctes: new Map(), levels: [visible] });
   if (reads.returning !== undefined) {
     const level = withReturnedRows(top, reads.returning, add);
     walk(reads.returning.outputs, { ctes: new Map(), levels: [level] });

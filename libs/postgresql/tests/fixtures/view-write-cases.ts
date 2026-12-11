@@ -24,9 +24,18 @@ CREATE VIEW over_stored AS SELECT id FROM stored;
 CREATE FUNCTION skip() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END';
 CREATE TRIGGER insert_joined INSTEAD OF INSERT ON joined FOR EACH ROW EXECUTE FUNCTION skip();
 CREATE TRIGGER update_joined INSTEAD OF UPDATE ON joined FOR EACH ROW EXECUTE FUNCTION skip();
-CREATE VIEW over_joined AS SELECT id FROM joined;`;
+CREATE VIEW over_joined AS SELECT id FROM joined;
+CREATE VIEW partial AS SELECT id, a FROM t;
+CREATE TRIGGER insert_partial INSTEAD OF INSERT ON partial FOR EACH ROW EXECUTE FUNCTION skip();`;
 
 const updatable = "IncompatibleChange";
+
+const merged = (view: string, clauses: string, sqlstate: string) => ({
+  code: updatable,
+  sql: `MERGE INTO ${view} USING u ON u.k = 1 ${clauses}`,
+  sqlstate,
+  verb: `MERGE INTO public.${view}`,
+});
 
 const notUpdatable = (view: string) => ({
   code: updatable,
@@ -41,6 +50,13 @@ export const refusedViewWrites: readonly {
   readonly sqlstate: string;
   readonly verb: string;
 }[] = [
+  merged("grouped", "WHEN MATCHED THEN DELETE", "55000"),
+  merged("grouped", "WHEN MATCHED THEN UPDATE SET a = 1", "55000"),
+  merged("grouped", "WHEN NOT MATCHED THEN INSERT VALUES (1)", "55000"),
+  merged("joined", "WHEN NOT MATCHED THEN INSERT VALUES (1) WHEN MATCHED THEN DELETE", "55000"),
+  merged("partial", "WHEN NOT MATCHED THEN INSERT VALUES (1) WHEN MATCHED THEN DELETE", "0A000"),
+  merged("computed", "WHEN MATCHED THEN UPDATE SET next = 1", "0A000"),
+  merged("computed", "WHEN NOT MATCHED THEN INSERT VALUES (1, 2)", "0A000"),
   ...[
     "distinct_view",
     "grouped",
@@ -140,4 +156,9 @@ export const acceptedViewWrites: readonly string[] = [
   "INSERT INTO joined VALUES (1) ON CONFLICT DO NOTHING",
   "UPDATE joined SET id = 1",
   "UPDATE over_joined SET id = 1",
+  "MERGE INTO simple USING u ON simple.id = u.k WHEN MATCHED AND u.k = 0 THEN DELETE WHEN MATCHED THEN UPDATE SET n = u.k WHEN NOT MATCHED THEN INSERT VALUES (u.k, 1, 'm') WHEN NOT MATCHED BY SOURCE THEN UPDATE SET b = b RETURNING merge_action(), simple.*",
+  "MERGE INTO nested USING u ON nested.key = u.k WHEN NOT MATCHED THEN INSERT VALUES (u.k, 3)",
+  "MERGE INTO joined USING u ON joined.id = u.k WHEN MATCHED THEN UPDATE SET id = u.k WHEN NOT MATCHED THEN INSERT VALUES (u.k)",
+  "MERGE INTO partial USING u ON partial.id = u.k WHEN MATCHED THEN DELETE",
+  "MERGE INTO grouped USING u ON grouped.a = u.k WHEN MATCHED THEN DO NOTHING",
 ];

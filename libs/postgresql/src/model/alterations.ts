@@ -445,31 +445,47 @@ const viewWrites = {
   update: { action: "update", enable: "updating", event: "UPDATE" },
 } as const;
 
-/** A write to a view that is not automatically updatable, in the words of PostgreSQL. */
+/**
+ * A write to a view that is not automatically updatable, in the words of PostgreSQL; `merge` for
+ * an action of `MERGE`, which no rule enables.
+ */
 export const viewRefusal = (
   operation: keyof typeof viewWrites,
   view: string,
   detail: string,
+  merge: boolean,
 ): Refusal => {
   const { action, enable, event } = viewWrites[operation];
+  const hint = merge
+    ? `the view using MERGE, provide an INSTEAD OF ${event} trigger.`
+    : `the view, provide an INSTEAD OF ${event} trigger or an unconditional ON ${event} DO INSTEAD rule.`;
   return refusal(
     "IncompatibleChange",
-    `cannot ${action} view ${JSON.stringify(view)}. ${detail} To enable ${enable} the view, provide an INSTEAD OF ${event} trigger or an unconditional ON ${event} DO INSTEAD rule.`,
+    `cannot ${action} view ${JSON.stringify(view)}. ${detail} To enable ${enable} ${hint}`,
   );
 };
 
+/** A `MERGE` into an updatable view that has `INSTEAD OF` triggers for some of its actions. */
+export const viewMergeRefusal = (view: string): Refusal =>
+  refusal(
+    "IncompatibleChange",
+    `cannot merge into view ${JSON.stringify(view)}. MERGE is not supported for views with INSTEAD OF triggers for some actions but not all. To enable merging into the view, either provide a full set of INSTEAD OF triggers or drop the existing INSTEAD OF triggers.`,
+  );
+
 /** A write to a view column that is not a column of its base relation. */
 export const viewColumnRefusal = (
-  operation: keyof typeof viewWrites,
+  operation: keyof typeof viewWrites | "merge",
   view: string,
   column: string,
   detail: string,
-): Refusal =>
-  refusal(
+): Refusal => {
+  const action = { delete: "update", insert: "insert into", merge: "merge into", update: "update" };
+  return refusal(
     "IncompatibleChange",
-    `cannot ${operation === "insert" ? "insert into" : "update"} column ${JSON.stringify(column)} of view ${JSON.stringify(view)}. ${detail}`,
+    `cannot ${action[operation]} column ${JSON.stringify(column)} of view ${JSON.stringify(view)}. ${detail}`,
     { column },
   );
+};
 
 /**
  * What a `TRUNCATE` of `listed` empties (ADR 0054 Decision 5.4): each listed table once, then with

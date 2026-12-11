@@ -7,7 +7,7 @@ import { isRecord } from "@uncutsql/core/utils";
 import { subqueryTags } from "../codecs/expression/types.ts";
 import type { Expression } from "../codecs/expression/types.ts";
 import type { Query, ResultColumn, TableReference } from "../codecs/query/types.ts";
-import { viewColumnRefusal, viewRefusal } from "./alterations.ts";
+import { viewColumnRefusal, viewMergeRefusal, viewRefusal } from "./alterations.ts";
 import type { Refusal, Structure } from "./alterations.ts";
 import { builtinAggregateNames, builtinSetReturningNames } from "./builtin-functions.ts";
 import { dataTypeOf } from "./data-flow-values.ts";
@@ -171,36 +171,44 @@ const outputsOf = (
 };
 
 /**
- * Where a write of the columns `written` of a view goes. `columnsOf` reads the names of a relation
- * the view selects from.
+ * Where a write of the columns `written` of a view goes. `operations` are the write of the
+ * statement, or with `merge` the actions of a `MERGE` in clause order. `columnsOf` reads the names
+ * of a relation the view selects from.
  */
 export const viewPath = (
   state: Structure,
   columnsOf: (schema: string, name: string) => readonly string[] | undefined,
   identity: TableIdentity,
-  operation: ViewOperation,
+  operations: readonly ViewOperation[],
   written: readonly string[],
+  merge: boolean,
 ): ViewPath => {
   const key = tableKey(identity);
   const view = state.views.get(key)!;
-  const triggered = [...state.triggers.values()].some(({ definition, target }) => {
-    const { events, timing } = definition as {
-      readonly events: readonly string[];
-      readonly timing: string;
-    };
-    return tableKey(target) === key && timing === "instead of" && events.includes(operation);
-  });
-  if (triggered) {
+  const triggered = new Set(
+    [...state.triggers.values()].flatMap(({ definition, target }) => {
+      const { events, timing } = definition as {
+        readonly events: readonly string[];
+        readonly timing: string;
+      };
+      return tableKey(target) === key && timing === "instead of" ? events : [];
+    }),
+  );
+  const missing = operations.find((operation) => !triggered.has(operation));
+  if (missing === undefined) {
     return { _tag: "Trigger", on: identity };
   }
   const query = view.query as unknown as Query;
   const refused = (detail: string): ViewPath => ({
     _tag: "Refused",
-    refusal: viewRefusal(operation, identity.name, detail),
+    refusal: viewRefusal(missing, identity.name, detail, merge),
   });
   const detail = notUpdatable(state, query);
   if (detail !== undefined) {
     return refused(detail);
+  }
+  if (operations.some((operation) => triggered.has(operation))) {
+    return { _tag: "Refused", refusal: viewMergeRefusal(identity.name) };
   }
   const core = selectBody(query)!;
   const from = core.from as TableReference;
@@ -223,7 +231,7 @@ export const viewPath = (
       return {
         _tag: "Refused",
         refusal: viewColumnRefusal(
-          operation,
+          merge ? "merge" : missing,
           identity.name,
           column,
           found?.detail ??
@@ -253,8 +261,9 @@ export const viewPath = (
     state,
     columnsOf,
     base,
-    operation,
+    operations,
     positions.map((at) => columns[at]!),
+    merge,
   );
   return next._tag === "Table" ? { ...next, levels: [level, ...next.levels] } : next;
 };

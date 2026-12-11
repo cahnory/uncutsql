@@ -4,7 +4,6 @@ import { document, EncodeError } from "@uncutsql/codec";
 import {
   functionKey,
   functionLabel,
-  NotModelledYet,
   SchemaDiffError,
   schemaValueEqual,
   tableKey,
@@ -77,6 +76,7 @@ import type {
 } from "./codecs/drop-objects.ts";
 import type { DropTable } from "./codecs/drop-table.ts";
 import type { Expression } from "./codecs/expression/types.ts";
+import type { Merge } from "./codecs/merge.ts";
 import type { Statement } from "./codecs/schema.ts";
 import { positionCopyQuery } from "./codecs/session-data.ts";
 import type { Insert, QueryStatement, SequencePositionCopy } from "./codecs/session-data.ts";
@@ -131,7 +131,7 @@ import {
 } from "./model/constraints.ts";
 import { flowLowering } from "./model/data-flow.ts";
 import type { ReplayState } from "./model/data-flow.ts";
-import { queryVerb, resolveDataStatement } from "./model/data-resolution.ts";
+import { mergeAssignments, queryVerb, resolveDataStatement } from "./model/data-resolution.ts";
 import type { DataFacts, DataStatement } from "./model/data-resolution.ts";
 import { toDataType } from "./model/data-type.ts";
 import type { DataType } from "./model/data-type.ts";
@@ -500,6 +500,7 @@ const dataVerbs = {
   Delete: "DELETE FROM",
   Insert: "INSERT INTO",
   LockTable: "LOCK TABLE",
+  Merge: "MERGE INTO",
   SequencePositionCopy: "SELECT setval of",
   Truncate: "TRUNCATE",
   Update: "UPDATE",
@@ -511,7 +512,7 @@ const dataVerbs = {
  * comparisons of conditions and the casts.
  */
 const visitDataLabels = (
-  statement: Delete | Insert | QueryStatement | Update,
+  statement: Delete | Insert | Merge | QueryStatement | Update,
   identity: TableIdentity,
   table: DatabaseTable | undefined,
   tables: readonly DatabaseTable[],
@@ -596,6 +597,33 @@ const visitDataLabels = (
         owner,
       );
     }
+    return;
+  }
+  if (statement._tag === "Merge") {
+    visitDataEnumLiterals(
+      {
+        assigned: [
+          ...assigned(mergeAssignments(statement)),
+          ...statement.whens.flatMap(({ action }) =>
+            action._tag === "MergeInsert"
+              ? (action.values ?? []).map(
+                  (value, at) =>
+                    [
+                      modelUserTypes(value),
+                      typeOf(action.columns?.[at]?.column ?? table?.columns[at]?.name),
+                    ] as const,
+                )
+              : [],
+          ),
+        ],
+        from: modelUserTypes(statement.source),
+        read: modelUserTypes([statement.on, statement.whens.map(({ condition }) => condition)]),
+        ...written,
+      },
+      tables,
+      visit,
+      owner,
+    );
     return;
   }
   const update = statement._tag === "Update";
@@ -2228,7 +2256,14 @@ const replay = (
           ? statement.columns?.map((item) => item.column)
           : statement._tag === "Update"
             ? assignedColumns(statement.assignments).map((item) => item.column)
-            : [];
+            : statement._tag === "Merge"
+              ? [
+                  ...assignedColumns(mergeAssignments(statement)),
+                  ...statement.whens.flatMap(({ action }) =>
+                    action._tag === "MergeInsert" ? (action.columns ?? []) : [],
+                  ),
+                ].map((item) => item.column)
+              : [];
       for (const { name, schema } of named) {
         if (temporaryOf(temporaries, schema, name) === undefined) {
           uses.relation(relationIdentity(schema, name), columns);
@@ -2365,6 +2400,7 @@ const replay = (
         statement._tag === "Delete" ||
         statement._tag === "Truncate" ||
         statement._tag === "LockTable" ||
+        statement._tag === "Merge" ||
         statement._tag === "QueryStatement" ||
         statement._tag === "SequencePositionCopy"
       ) {
@@ -2498,6 +2534,7 @@ const replay = (
           break;
         case "Insert":
         case "LockTable":
+        case "Merge":
         case "QueryStatement":
         case "Update":
         case "Delete":
@@ -2507,15 +2544,6 @@ const replay = (
         case "SequencePositionCopy":
           copyPosition(statement, position);
           break;
-        case "Merge": {
-          // Parsed, not modelled yet (ADR 0053 Decision 3.5).
-          const identity = statementIdentity(statement);
-          refused(identity, `MERGE INTO ${identity.schema}.${identity.name}`, {
-            code: NotModelledYet,
-            reason: "MERGE is not supported yet",
-          });
-          break;
-        }
         case "CommentOn":
           // A signature type that does not resolve is reported above.
           if (!extended.problems.length && !problems.length) {

@@ -100,12 +100,12 @@ const groups: Record<string, string[]> = {
     "merge into t * using u * on (t.a=u.a) when matched and u.b>0 then update set b=u.b,(c,d)=row(1,default),e[1]=2 when matched then delete when not matched by source and t.a>1 then do nothing when not matched by target then insert(a,b)values(u.a,default)",
   ],
   "merge default values": [
-    "MERGE INTO t USING u ON t.a = u.a WHEN NOT MATCHED THEN INSERT DEFAULT VALUES WHEN NOT MATCHED THEN DO NOTHING;",
-    "merge into t using u on t.a=u.a when not matched by target then insert default values when not matched then do nothing",
+    "MERGE INTO t USING u ON t.a = u.a WHEN NOT MATCHED AND u.a > 0 THEN INSERT DEFAULT VALUES WHEN NOT MATCHED THEN DO NOTHING;",
+    "merge into t using u on t.a=u.a when not matched by target and u.a>0 then insert default values when not matched then do nothing",
   ],
   "merge insert overriding": [
-    "MERGE INTO t USING u ON t.a = u.a WHEN NOT MATCHED THEN INSERT OVERRIDING SYSTEM VALUE VALUES (u.a) WHEN NOT MATCHED THEN INSERT (a) OVERRIDING USER VALUE VALUES (1);",
-    "merge into t using u on t.a=u.a when not matched then insert overriding system value values(u.a) when not matched then insert(a)overriding user value values(1)",
+    "MERGE INTO t USING u ON t.a = u.a WHEN NOT MATCHED AND u.a > 0 THEN INSERT OVERRIDING SYSTEM VALUE VALUES (u.a) WHEN NOT MATCHED THEN INSERT (a) OVERRIDING USER VALUE VALUES (1);",
+    "merge into t using u on t.a=u.a when not matched and u.a>0 then insert overriding system value values(u.a) when not matched then insert(a)overriding user value values(1)",
   ],
   "merge joined source": [
     "MERGE INTO t USING u INNER JOIN v ON u.a = v.a ON t.a = u.a WHEN MATCHED THEN DELETE;",
