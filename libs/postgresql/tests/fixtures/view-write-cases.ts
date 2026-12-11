@@ -26,7 +26,9 @@ CREATE TRIGGER insert_joined INSTEAD OF INSERT ON joined FOR EACH ROW EXECUTE FU
 CREATE TRIGGER update_joined INSTEAD OF UPDATE ON joined FOR EACH ROW EXECUTE FUNCTION skip();
 CREATE VIEW over_joined AS SELECT id FROM joined;
 CREATE VIEW partial AS SELECT id, a FROM t;
-CREATE TRIGGER insert_partial INSTEAD OF INSERT ON partial FOR EACH ROW EXECUTE FUNCTION skip();`;
+CREATE TRIGGER insert_partial INSTEAD OF INSERT ON partial FOR EACH ROW EXECUTE FUNCTION skip();
+CREATE VIEW lowered AS SELECT id, lower(b) FROM t;
+CREATE VIEW over_lowered AS SELECT id FROM lowered;`;
 
 const updatable = "IncompatibleChange";
 
@@ -161,4 +163,7 @@ export const acceptedViewWrites: readonly string[] = [
   "MERGE INTO joined USING u ON joined.id = u.k WHEN MATCHED THEN UPDATE SET id = u.k WHEN NOT MATCHED THEN INSERT VALUES (u.k)",
   "MERGE INTO partial USING u ON partial.id = u.k WHEN MATCHED THEN DELETE",
   "MERGE INTO grouped USING u ON grouped.a = u.k WHEN MATCHED THEN DO NOTHING",
+  // Last: the earlier writes leave rows, and these keep the primary key free of conflicts.
+  "UPDATE over_lowered SET id = id + 1000",
+  "INSERT INTO over_lowered VALUES (900)",
 ];

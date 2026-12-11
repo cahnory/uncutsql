@@ -26,8 +26,7 @@ export interface ViewOutput {
   /** PostgreSQL's detail for a column that cannot be written. */
   readonly detail?: string;
   readonly expression: Expression;
-  /** Absent when PostgreSQL names it otherwise than a column or a function call. */
-  readonly name?: string;
+  readonly name: string;
 }
 
 /** One automatically updatable view on the way to the base table. */
@@ -117,6 +116,16 @@ const renamed = (
   aliases: readonly string[] | undefined,
 ): readonly string[] => names.map((name, at) => aliases?.[at] ?? name);
 
+/** The relation a view selects from, and its table when it is one. */
+const baseOf = (
+  state: Structure,
+  from: TableReference,
+): { readonly base: TableIdentity; readonly table: DatabaseTable | undefined } => {
+  const base = { name: from.table, schema: from.schema! };
+  const key = tableKey(base);
+  return { base, table: state.relations.get(key) ?? externalTable(state, key) };
+};
+
 /** The result columns of an updatable view over `from`, whose relation has `table` if a table. */
 const outputsOf = (
   view: DatabaseView,
@@ -161,13 +170,42 @@ const outputsOf = (
     const name =
       label ??
       namingColumn(expression) ??
-      (expression._tag === "FunctionCall" ? expression.name : undefined);
-    return [{ ...plain(expression), expression, ...(name === undefined ? {} : { name }) }];
+      (expression._tag === "FunctionCall" ? expression.name : "?column?");
+    return [{ ...plain(expression), expression, name }];
   });
   return outputs.map((output, at) => {
-    const name = view.columns?.[at] ?? output.name;
+    const name = view.columns?.[at];
     return name === undefined ? output : { ...output, name };
   });
+};
+
+/**
+ * The output names of a view as PostgreSQL names them: column list, label, column, function name,
+ * else `?column?`. `undefined` when a view that is not automatically updatable has an unknown one.
+ */
+const viewNames = (
+  state: Structure,
+  columnsOf: (schema: string, name: string) => readonly string[] | undefined,
+  identity: TableIdentity,
+): readonly string[] | undefined => {
+  const view = state.views.get(tableKey(identity))!;
+  const query = view.query as unknown as Query;
+  const core = selectBody(query);
+  const from = core?.from;
+  if (from?._tag === "TableReference" && notUpdatable(state, query) === undefined) {
+    const { base, table } = baseOf(state, from);
+    const below =
+      table === undefined
+        ? state.views.has(tableKey(base))
+          ? viewNames(state, columnsOf, base)
+          : undefined
+        : table.columns.map((column) => column.name);
+    if (below !== undefined) {
+      const names = renamed(below, from.columnAliases);
+      return outputsOf(view, core!.columns, from, names, table).map((output) => output.name);
+    }
+  }
+  return columnsOf(identity.schema!, identity.name);
 };
 
 /**
@@ -212,15 +250,13 @@ export const viewPath = (
   }
   const core = selectBody(query)!;
   const from = core.from as TableReference;
-  const base = { name: from.table, schema: from.schema! };
-  const baseKey = tableKey(base);
-  const table = state.relations.get(baseKey) ?? externalTable(state, baseKey);
-  const below = table === undefined ? state.views.get(baseKey) : undefined;
+  const { base, table } = baseOf(state, from);
+  const below = table === undefined ? state.views.get(tableKey(base)) : undefined;
   if (table === undefined && (below === undefined || isMaterialized(below))) {
     return refused(single);
   }
   const names = renamed(
-    table?.columns.map((column) => column.name) ?? columnsOf(base.schema, base.name) ?? [],
+    table?.columns.map((column) => column.name) ?? viewNames(state, columnsOf, base) ?? [],
     from.columnAliases,
   );
   const outputs = outputsOf(view, core.columns, from, names, table);
@@ -256,7 +292,7 @@ export const viewPath = (
       table,
     };
   }
-  const columns = columnsOf(base.schema, base.name) ?? [];
+  const columns = viewNames(state, columnsOf, base) ?? [];
   const next = viewPath(
     state,
     columnsOf,
@@ -272,26 +308,4 @@ export const viewPath = (
  * The output names of a view as a write names them, `undefined` when one is not known. A view that
  * is not automatically updatable reads them as a query does.
  */
-export const writtenViewColumns = (
-  state: Structure,
-  columnsOf: (schema: string, name: string) => readonly string[] | undefined,
-  identity: TableIdentity,
-): readonly string[] | undefined => {
-  const view = state.views.get(tableKey(identity))!;
-  const query = view.query as unknown as Query;
-  const core = selectBody(query);
-  const from = core?.from;
-  const below =
-    from?._tag === "TableReference" && notUpdatable(state, query) === undefined
-      ? columnsOf(from.schema!, from.table)
-      : undefined;
-  if (below === undefined) {
-    return columnsOf(identity.schema!, identity.name);
-  }
-  const reference = from as TableReference;
-  const names = renamed(below, reference.columnAliases);
-  const outputs = outputsOf(view, core!.columns, reference, names, undefined);
-  return outputs.every((output) => output.name !== undefined)
-    ? outputs.map((output) => output.name!)
-    : undefined;
-};
+export const writtenViewColumns = viewNames;

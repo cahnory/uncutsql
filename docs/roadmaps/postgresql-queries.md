@@ -117,7 +117,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
       PGQ-05-2 done; see [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#returning-adr-0054-decision-51-pgq-05-2).
 - [x] `WHERE CURRENT OF cursor` parses; replay refuses it with `NotModelledYet` (ADR 0054 Decision 7).
 - [x] Writes through automatically updatable views, `WITH CHECK OPTION`, `INSTEAD OF` triggers, and the refusals, as [ADR 0054 Decision 5.2](../adr/0054-postgresql-queries-and-data-statements.md#decision-5--insert-update-delete-merge-truncate) states, in name resolution, read and write sets and data flow.
-      PGQ-05-3 done; `CREATE VIEW` does not parse `WITH CHECK OPTION` yet, see [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#writes-through-views-adr-0054-decision-52-pgq-05-3).
+      PGQ-05-3 done; PGQ-05-4 names a base view's unlabelled outputs as PostgreSQL does. `CREATE VIEW` does not parse `WITH CHECK OPTION` yet, see [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#writes-through-views-adr-0054-decision-52-pgq-05-3).
 
 **Acceptance:** the coverage report shows `INSERT`, `UPDATE` and `DELETE` covered, except the `WITH …` forms (PGQ-07). Tests cover each view-write outcome against PostgreSQL with a native test per refusal, and the data-migration corpus passes unchanged.
 **Depends on:** PGQ-02, PGQ-04

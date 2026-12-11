@@ -1833,6 +1833,10 @@ the actions of `MERGE`:
    not a column of its base relation. `ON CONSTRAINT` on a view is `UndeclaredConstraint`.
    `TRUNCATE` of a view and any write to a materialized view are `WrongObjectKind`.
 
+A base view's outputs are named as PostgreSQL does (`viewNames`): the `CREATE VIEW` column list, then
+the item's label, then the column it is, then the function name, else `?column?`; an unlabelled
+expression never hides the other columns.
+
 A `MERGE` needs an `INSTEAD OF` trigger for each of its actions, or none: triggers for some only
 refuse an updatable view, and a view that is not updatable is refused for its first action without
 one. `DO NOTHING` needs nothing.
