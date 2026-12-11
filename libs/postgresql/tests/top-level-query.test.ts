@@ -4,7 +4,12 @@ import { test } from "node:test";
 
 import { Effect } from "effect";
 
-import { completionCandidates, referenceAt, SchemaDiffError } from "@uncutsql/core";
+import {
+  completionCandidates,
+  referenceAt,
+  SchemaDiffError,
+  statementQuestions,
+} from "@uncutsql/core";
 import type { DataFlow, DataStatementUse } from "@uncutsql/core";
 import { dialect, languageService } from "@uncutsql/postgresql";
 
@@ -275,4 +280,40 @@ test("set_config on search_path, or on an unknown setting name, is NotModelledYe
   ]) {
     assert.deepEqual(failures(sql), [], sql);
   }
+});
+
+const callee = (volatility: string) =>
+  `CREATE FUNCTION f() RETURNS int LANGUAGE sql ${volatility} AS $$ SELECT 1 $$;\n`;
+const writer = "CREATE FUNCTION f() RETURNS void LANGUAGE sql AS $$ DELETE FROM t $$;\n";
+
+test("a call of a declared function that may write writes every table", () => {
+  for (const declaration of [writer, callee("VOLATILE")]) {
+    const { flow, use } = only(`${declaration}SELECT f();`);
+    assert.equal(flow.sideWrites, "every table", declaration);
+    assert.equal(flow.write, "none", declaration);
+    assert.equal(use.writes, "every table", declaration);
+    assert.equal(use.overwrites, "every column", declaration);
+  }
+});
+
+test("finalize asks about a query that calls a declared function that may write", () => {
+  const { uses } = replay(`${writer}SELECT f();`);
+  const [question] = statementQuestions({ file: "up", uses });
+  assert.match(question!.question, /may write or delete anything/);
+});
+
+test("a call of an IMMUTABLE or STABLE declared function writes nothing", () => {
+  for (const volatility of ["IMMUTABLE", "STABLE"]) {
+    const { flow, use } = only(`${callee(volatility)}SELECT f();`);
+    assert.deepEqual(flow.sideWrites, [], volatility);
+    assert.deepEqual(use.writes, { columns: [], tables: [] }, volatility);
+    assert.deepEqual(use.overwrites, [], volatility);
+  }
+  assert.deepEqual(replay(`${callee("STABLE")}SELECT f();`).uses.length, 1);
+});
+
+test("a data statement that calls a function that may write writes every table", () => {
+  const { flow, use } = only(`${writer}UPDATE t SET a = f() WHERE id = 1;`);
+  assert.equal(flow.sideWrites, "every table");
+  assert.equal(use.writes, "every table");
 });

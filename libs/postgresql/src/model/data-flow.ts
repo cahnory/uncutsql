@@ -74,6 +74,8 @@ import {
 } from "./data-flow-values.ts";
 import type { ScopedTable, ValueContext } from "./data-flow-values.ts";
 import {
+  callsDeclared,
+  callsVolatileDeclared,
   mergeAssignments,
   mergeSides,
   qualified,
@@ -535,17 +537,6 @@ const structureSteps = (
       return () => [];
     }
   }
-};
-
-/** Whether `node` calls a function the document declares, whose body is not modeled. */
-const callsDeclared = (node: unknown, { structure }: ReplayState) => {
-  const declared = [...structure.functions.values(), ...structure.declaredExternalFunctions];
-  return taggedNodes(node, "FunctionCall").some((call) =>
-    declared.some(
-      ({ identity }) =>
-        identity.name === call["name"] && identity.schema === (call["schema"] ?? defaultNamespace),
-    ),
-  );
 };
 
 /** The relation a table reference reads. */
@@ -1090,7 +1081,9 @@ const dataFlow = (
   const unresolved =
     facts.reads === "every table" ||
     resolution.opaque ||
-    callsDeclared([authored, through?.levels], state);
+    callsDeclared([authored, through?.levels], state.structure);
+  // The body of a function that may write is not modeled: it may write any table.
+  const mayWrite = callsVolatileDeclared([authored, through?.levels], state.structure);
   const every = facts.reads === "every table" ? [] : columnRefs(facts.reads.columns);
   const reads: Reads = (node) => columnRefs(resolution.readsOf(node));
   const base = {
@@ -1098,7 +1091,7 @@ const dataFlow = (
     assignments: [],
     mayAbort: true,
     reads: unresolved ? ("every table" as const) : every,
-    sideWrites: [],
+    sideWrites: mayWrite ? ("every table" as const) : [],
   };
   /** The writes that fire triggers and actions: an upsert also updates. */
   const firing = (kind: FiringWrite["kind"], targets: readonly TableIdentity[]) => {
@@ -1132,7 +1125,7 @@ const dataFlow = (
       ...base,
       ...flow,
       ...(fired.triggers.length ? { costs: fired.triggers } : {}),
-      sideWrites: fired.tables,
+      sideWrites: mayWrite ? "every table" : fired.tables,
       write: kind,
     };
     // A BEFORE row trigger may replace what the statement writes.

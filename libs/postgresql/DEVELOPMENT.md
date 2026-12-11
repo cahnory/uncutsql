@@ -1688,7 +1688,8 @@ writes it and is also read under `VALUES`, `TABLE`, `WITH` and `(`. Bodies: `Sel
 be empty), `ValuesBody` (columns `column1`, …), `TableBody` (`SELECT * FROM name`; `tableBodyCore` in
 `model/query-nodes.ts` gives walks that core, and a column rename that reaches its `*` rewrites it
 to one) and compounds. A query is a data statement of kind `query` without target: it writes and
-overwrites nothing, changes no structure in any document, and `ONLY` and `*` read the named table.
+overwrites nothing, except as below (a query that calls a declared function that may write writes
+every table; see Data flow lowering), changes no structure in any document, and `ONLY` and `*` read the named table.
 Its refusals are reported on the missing relation. After `COMMIT` it is `DataStatementAfterCommit`.
 A data statement calling `set_config` (unqualified or `pg_catalog`) with the setting `search_path`,
 or with a non-literal setting name, is `NotModelledYet` (ADR 0053 Decision 4.3); other settings are
@@ -2180,6 +2181,20 @@ item (`unsupported`).
   lower.
 - Queries: one `DataFlow` with `write: "none"`, the query's reads, rows as for the query of an
   `INSERT`, and no cost. `TABLE name` lowers as `SELECT * FROM name`, also in an `INSERT`.
+- Calls that may write (decision 2026-12-11, review of the PostgreSQL queries roadmap). A data
+  statement (a top-level query included) that calls a declared or external function whose
+  volatility is absent or `VOLATILE` may write any table: its function body is not modelled. Every
+  flow of the statement gets `sideWrites: "every table"`, and its `DataStatementUse` gets
+  `writes: "every table"` and `overwrites: "every column"`, so finalize asks core's existing "could
+  not be resolved and may write or delete anything" question. This applies ADR 0048's settled D2
+  rule (an unmodelled function body that runs writes every table, as for trigger functions), ADR
+  0046's rejected alternative (a statement whose effect is unknown is treated as writing and
+  deleting everything) and ADR 0054 Decision 1.3. A call of an `IMMUTABLE` or `STABLE` function
+  keeps the existing lowering (reads every table, no side write), because PostgreSQL refuses data
+  changes inside a non-volatile function. The calls looked at are those `callsDeclared` sees: the
+  statement as written (every clause, CTEs and `RETURNING` included) and the queries of the views
+  it writes through. Calls reached through views it reads, column defaults and constraints are not
+  followed.
 - ADR 0048 Decision 7 (4): a single `SELECT` not from one table (or grouped, aggregated, `LIMIT`ed)
   lowers only its top-level casts, with no row in scope. A column a `DO UPDATE` assigns is a `Case`
   of the inserted and updated values (`upsertValue` in core): `excluded.c` adds nothing, and casts to

@@ -92,7 +92,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 **Acceptance:** the coverage report shows `Query statements`, `Query: select list and DISTINCT`, `Query: WHERE, GROUP BY, HAVING, WINDOW`, `Query: set operations`, `Query: ORDER BY, LIMIT, OFFSET, FETCH`, `Query: locking clause` (except the three forms whose probes use a comma-separated FROM list, accepted at PGQ-04) and the `VALUES` and `TABLE` forms of `Query: VALUES, TABLE and SELECT INTO` covered. The language service highlights, outlines and completes inside a top-level query.
 **Depends on:** PGQ-01
 **Design:** ADR 0054 Decision 3.
-**Status:** Decision 2026-12-11: the locking-clause forms whose probes need a comma `FROM` list are accepted at PGQ-04 (comma lists are PGQ-04 scope); PGQ-03 implements `OF`, `NOWAIT` and several clauses and tests them with joins.
+**Status:** Decision 2026-12-11: the locking-clause forms whose probes need a comma `FROM` list are accepted at PGQ-04 (comma lists are PGQ-04 scope); PGQ-03 implements `OF`, `NOWAIT` and several clauses and tests them with joins. PGQ-03-5 (2026-12-11): a data statement or query that calls a declared function that may write now writes every table ([decision](../../libs/postgresql/DEVELOPMENT.md#data-flow-lowering-adr-0048)).
 
 ### PGQ-04 — `FROM` items and joins
 

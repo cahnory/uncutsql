@@ -9,6 +9,7 @@ import type {
   DataStatementUse,
   TableIdentity,
 } from "@uncutsql/core";
+import { taggedNodes } from "@uncutsql/core/utils";
 
 import { assignedColumns } from "../codecs/data-statements.ts";
 import type {
@@ -37,7 +38,7 @@ import type { Refusal, Structure } from "./alterations.ts";
 import { queryColumns, unresolvedNames } from "./column-uses.ts";
 import type { MergeSides, ReturningReads } from "./column-uses.ts";
 import { mapReferences } from "./derived-tables.ts";
-import { relationIdentity } from "./identity.ts";
+import { defaultNamespace, relationIdentity } from "./identity.ts";
 import { termColumn } from "./indexes.ts";
 import { cteQuery, partCtes } from "./query-nodes.ts";
 import { relationOfKey } from "./scopes.ts";
@@ -207,6 +208,31 @@ export const qualified = <Node>(
     ) as Node,
     ctes,
   );
+
+/** The declared and declared external functions `node` calls, matched by name and schema. */
+const declaredCalled = (node: unknown, structure: Structure) => {
+  const declared = [...structure.functions.values(), ...structure.declaredExternalFunctions];
+  return taggedNodes(node, "FunctionCall").flatMap((call) =>
+    declared.filter(
+      ({ identity }) =>
+        identity.name === call["name"] && identity.schema === (call["schema"] ?? defaultNamespace),
+    ),
+  );
+};
+
+/** Whether `node` calls a function the document declares, whose body is not modeled. */
+export const callsDeclared = (node: unknown, structure: Structure): boolean =>
+  declaredCalled(node, structure).length > 0;
+
+/**
+ * Whether `node` calls a declared function that may write: without a declared volatility, or
+ * `VOLATILE`. Its body is not modeled, so it may write any table.
+ */
+export const callsVolatileDeclared = (node: unknown, structure: Structure): boolean =>
+  declaredCalled(node, structure).some(({ definition }) => {
+    const volatility = definition["volatility"];
+    return volatility === undefined || String(volatility).toLowerCase() === "volatile";
+  });
 
 /**
  * Every name of a data statement that does not resolve in the structure at the statement, and what
@@ -1131,7 +1157,13 @@ export const resolveDataStatement = (
   }
   const unknown = refusals.length > 0 || partReadsEvery;
   // An `INSTEAD OF` trigger may write anything.
-  const unbounded = viewWrite?._tag === "Trigger" || partWrites.every;
+  const unbounded =
+    viewWrite?._tag === "Trigger" ||
+    partWrites.every ||
+    callsVolatileDeclared(
+      [statement, viewWrite?._tag === "Table" ? viewWrite.levels : undefined],
+      state,
+    );
   return {
     facts: {
       kind,
