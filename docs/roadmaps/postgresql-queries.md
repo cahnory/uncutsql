@@ -73,7 +73,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] Core: a statement may lower to several flows; composition applies them on one snapshot, and two flows of one statement writing the same table make those flows `opaque` unless the dialect marks them as disjoint ([ADR 0054 Decision 2](../adr/0054-postgresql-queries-and-data-statements.md#decision-2--several-flows-per-statement-one-snapshot)). The fit, loss and cost checks read them so. SQLite flows are unchanged.
       Done: [contract](../../libs/core/DEVELOPMENT.md#several-flows-per-statement).
 - [x] `TRUNCATE`: `ONLY name`, `name *`, `RESTART IDENTITY`, `CONTINUE IDENTITY`, `CASCADE`, `RESTRICT`. One `truncate` flow per table, `CASCADE` adding the referencing tables recursively; `RESTRICT` refused as PostgreSQL refuses it (ADR 0054 Decision 5.4).
-      Done: [replay](../../libs/postgresql/DEVELOPMENT.md#static-replay-session-data-and-normal-form-adr-0036-s5-6) and [flows](../../libs/postgresql/DEVELOPMENT.md#data-flow-lowering-adr-0048).
+      Done: [replay](../../libs/postgresql/DEVELOPMENT.md#static-replay-session-data-and-normal-form-adr-0036-s5-6), [flows](../../libs/postgresql/DEVELOPMENT.md#data-flow-lowering-adr-0048).
 
 **Acceptance:** the coverage report shows `TRUNCATE` covered. Core tests cover one-snapshot reads and the same-table rule; the existing data-flow, fit and data-migration corpus tests pass unchanged except the several-table `TRUNCATE` cases, which now name their targets.
 **Depends on:** PGQ-01
