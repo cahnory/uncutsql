@@ -1853,6 +1853,54 @@ target with the updated and inserted columns; `overwrites` are the updated ones.
 `DataStatementUse.kind` is `delete` with a `DELETE` action, so that core asks about deleted rows
 (its question then names no overwritten column), `insert` with `INSERT` actions only, else `update`.
 
+### Query result typing (ADR 0054 Decisions 6.2 and 6.3, PGQ-08-1)
+
+`queryResultTypes(query, structure)` (`model/query-result-types.ts`) gives each result column of a
+query its name and its type (`DataType`) or `untyped`, over the structure at the statement. It is
+the one typing helper; view columns may use it later. Until PGQ-08-2 only tests call it
+(`tests/query-result-types.test.ts`, and `tests/native/query-result-types.ts`, which compares each
+case with `pg_attribute` after `CREATE TABLE … AS` on PostgreSQL 18; the cases are
+`tests/fixtures/query-result-cases.ts`). The result is `undefined` when the columns themselves are
+not known: `*` over a function in `FROM`, a `USING` or `NATURAL` join, or an unknown relation.
+
+The scope (tables, views, CTEs, derived tables, aliased joins, column aliases) is the one of the
+enum literals walk: `model/enum-literals.ts` keeps each column's `DataType` and takes the output
+rules (`OutputRules`: an expression column, a compound or `VALUES` body, the settling of unknown
+literals) as a parameter; `enumRules` keep the enum walk as it was, and views go through
+`modelRelation`. The query is resolved with `resolveQuery` first.
+
+- Names: the alias, else the column, else the function name, else `?column?`, as `FigureColname`:
+  a cast takes its operand's name or the type's internal name (`int4`, `varchar`), `CASE` the name of
+  its `ELSE`, else `case`; `coalesce`, `greatest`, `least`, `nullif`, `array`, `exists`, a scalar
+  subquery its column's name, and the SQL value functions their own name.
+- Types: column references keep their modifiers; casts and typed literals give the written type; an
+  integer literal is `integer` within int4, `bigint` within int8, else `numeric` (a `-` before it is
+  part of it), a decimal or exponent is `numeric`, a string or `NULL` is `text` once nothing else
+  resolves it; comparisons, `IS`, `IN`, `LIKE`, `BETWEEN`, `EXISTS` and logical operators are
+  `boolean`; `||` is `text` (also `bytea`, `jsonb`), `->`, `#>` and `->>` follow `json` and `jsonb`;
+  arithmetic is the wider integer, `numeric`, `real` or `double precision` without modifiers.
+  Date and time arithmetic, other operators and unknown functions are untyped.
+- Functions: the function table of [Data flow lowering](#data-flow-lowering-adr-0048)
+  (`lower`, `upper`, `btrim`, `ltrim`, `rtrim`, `substr`, `substring` give `text`, `length` and
+  `char_length` `integer`), `now()` and the clock values, declared functions (their `RETURNS`
+  without modifiers, as PostgreSQL gives the call; `SETOF`, `TABLE`, `OUT` parameters and
+  polymorphic results are untyped) and the catalog functions of declared extensions (the result when
+  every overload that accepts the arity agrees). A declared function that shares a name with a
+  known one is not guessed. Aggregates: `count`, `sum`, `avg`, `min`, `max`, `bool_and`, `bool_or`,
+  `every`, `string_agg` and `array_agg` over the supported argument types, as `pg_aggregate`; others
+  are untyped (window calls do not parse).
+- Union resolution (`CASE`, `COALESCE`, `NULLIF`, `GREATEST`, `LEAST`, set operations, `VALUES`,
+  `ARRAY[…]`): one type gives that type; unknowns take the other type; two numbers give the wider
+  (`smallint`, `integer`, `bigint`, `numeric`, `real`, `double precision`), two date and time types
+  the wider (`date`, `timestamp`, `timestamptz`; `time`, `timetz`), two strings the first one, as
+  `select_common_type` (the `ELSE` of a `CASE` comes first); any other mix is untyped, where
+  PostgreSQL fails or the dialect does not model the cast. Modifiers stay only when every input has
+  the same type and modifiers, a `NULL` argument of `COALESCE` being dropped first; a bare
+  `character` (PostgreSQL's `bpchar`) is untyped. `NULLIF` has the type of its first argument after
+  the operator's conversion (`text` for strings).
+- Known limits: the `SEARCH` and `CYCLE` columns of a recursive CTE, and columns of table functions
+  and `USING` joins of different types, are untyped; a lateral item does not see the items before it.
+
 ## Canonical prints of data statements (ADR 0046 Decision 3, DMG-05-1)
 
 `DataStatementUse.print` is the codec encoding of the parsed statement, and core hashes it into the

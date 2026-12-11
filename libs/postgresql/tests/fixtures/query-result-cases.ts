@@ -1,0 +1,367 @@
+// The cases of query result typing (ADR 0054 Decision 6.3), one or more per rule. The unit test
+// checks the helper against `expected`; the native test checks the helper against `pg_attribute`
+// after `CREATE TABLE … AS` on PostgreSQL 18, for every case that has no `untyped` column.
+import { Effect } from "effect";
+
+import { document } from "@uncutsql/codec";
+import type { DatabaseSchema } from "@uncutsql/core";
+
+import { query, schema, toDatabaseSchema } from "../../src/index.ts";
+import type { DataType } from "../../src/model/data-type.ts";
+import { queryResultTypes } from "../../src/model/query-result-types.ts";
+import { trivia } from "../../src/tokens.ts";
+
+export const structure = `CREATE TYPE mood AS ENUM ('happy', 'sad');
+CREATE TABLE s (
+  a numeric(10, 2), b numeric(10, 2), v varchar(5), w varchar(5), c char(3), t text, i integer,
+  r real, d date, ts timestamp(3), tz timestamptz, m mood, bi bigint, si smallint,
+  dp double precision, ok boolean, j jsonb, ia integer[]
+);
+CREATE TABLE u (a integer, z varchar(9));
+CREATE VIEW sv (x, y) AS SELECT a, v FROM s;
+CREATE FUNCTION two() RETURNS integer LANGUAGE sql AS 'SELECT 2';
+CREATE FUNCTION wide(integer) RETURNS numeric(10, 2) LANGUAGE sql AS 'SELECT 1.5';
+CREATE FUNCTION rows() RETURNS SETOF integer LANGUAGE sql AS 'SELECT 1';`;
+
+/** `name:type` of each result column, `type` as `format_type` writes it, or `untyped`. */
+export interface QueryResultCase {
+  readonly expected: readonly string[];
+  readonly rule: string;
+  readonly sql: string;
+}
+
+const group = (rule: string, entries: readonly (readonly [string, ...string[]])[]) =>
+  entries.map(([sql, ...expected]): QueryResultCase => ({ expected, rule, sql }));
+
+export const queryResultCases: readonly QueryResultCase[] = [
+  ...group("column names", [
+    [
+      "SELECT a, b AS bee, a + 1 AS plus FROM s",
+      "a:numeric(10,2)",
+      "bee:numeric(10,2)",
+      "plus:numeric",
+    ],
+    ["SELECT a + 1 FROM s", "?column?:numeric"],
+    ["SELECT count(*), now()", "count:bigint", "now:timestamp with time zone"],
+    [
+      "SELECT i::bigint, 1::int8, CAST(1 AS numeric), 'x'::varchar(3), DATE '2026-01-01', a::numeric(8,1) FROM s",
+      "i:bigint",
+      "int8:bigint",
+      "numeric:numeric",
+      "varchar:character varying(3)",
+      "date:date",
+      "a:numeric(8,1)",
+    ],
+    [
+      "SELECT CASE WHEN i > 0 THEN i END, coalesce(i, 1), nullif(i, 1), greatest(i, 2), least(i, 2) FROM s",
+      "case:integer",
+      "coalesce:integer",
+      "nullif:integer",
+      "greatest:integer",
+      "least:integer",
+    ],
+    [
+      "SELECT CASE WHEN i > 0 THEN 1 ELSE i END, CASE WHEN i > 0 THEN 1 ELSE 2 END FROM s",
+      "i:integer",
+      "case:integer",
+    ],
+    [
+      "SELECT EXISTS (SELECT 1), ARRAY[1], (SELECT 1), (SELECT 1 AS z)",
+      "exists:boolean",
+      "array:integer[]",
+      "?column?:integer",
+      "z:integer",
+    ],
+    ["SELECT ARRAY(SELECT 1)", "array:integer[]"],
+    [
+      "SELECT current_date, localtime, localtimestamp, current_time, current_timestamp",
+      "current_date:date",
+      "localtime:time without time zone",
+      "localtimestamp:timestamp without time zone",
+      "current_time:time with time zone",
+      "current_timestamp:timestamp with time zone",
+    ],
+  ]),
+  ...group("column references keep their modifiers", [
+    [
+      "SELECT a, v, c, ts, m, ia, ok, j FROM s",
+      "a:numeric(10,2)",
+      "v:character varying(5)",
+      "c:character(3)",
+      "ts:timestamp(3) without time zone",
+      "m:mood",
+      "ia:integer[]",
+      "ok:boolean",
+      "j:jsonb",
+    ],
+    ["SELECT * FROM u", "a:integer", "z:character varying(9)"],
+    ["SELECT x.a, x.v FROM s AS x", "a:numeric(10,2)", "v:character varying(5)"],
+    ["SELECT p, q FROM s AS x (p, q)", "p:numeric(10,2)", "q:numeric(10,2)"],
+    ["SELECT s.a, public.u.z FROM s JOIN u ON TRUE", "a:numeric(10,2)", "z:character varying(9)"],
+    [
+      "SELECT j.z, j.v FROM (s JOIN u ON TRUE) AS j",
+      "z:character varying(9)",
+      "v:character varying(5)",
+    ],
+    [
+      "SELECT * FROM u, (SELECT i, w FROM s) AS q",
+      "a:integer",
+      "z:character varying(9)",
+      "i:integer",
+      "w:character varying(5)",
+    ],
+    ["SELECT e.k FROM (SELECT a FROM s) AS e (k)", "k:numeric(10,2)"],
+    [
+      "WITH k AS (SELECT a, v FROM s) SELECT a, v FROM k",
+      "a:numeric(10,2)",
+      "v:character varying(5)",
+    ],
+    [
+      "WITH k (p) AS (SELECT a, v FROM s) SELECT * FROM k",
+      "p:numeric(10,2)",
+      "v:character varying(5)",
+    ],
+    [
+      "WITH RECURSIVE k (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM k WHERE n < 3) SELECT n FROM k",
+      "n:integer",
+    ],
+    ["SELECT x, y FROM sv", "x:numeric(10,2)", "y:character varying(5)"],
+    ["SELECT * FROM sv", "x:numeric(10,2)", "y:character varying(5)"],
+    ["SELECT a FROM s AS l JOIN s AS r USING (a)", "a:numeric(10,2)"],
+    ["SELECT (SELECT a FROM s LIMIT 1) AS x", "x:numeric(10,2)"],
+    ["SELECT a FROM s ORDER BY 1 LIMIT 1", "a:numeric(10,2)"],
+    ["TABLE u", "a:integer", "z:character varying(9)"],
+    ["SELECT n FROM (SELECT NULL AS n) AS q", "n:text"],
+  ]),
+  ...group("casts", [
+    [
+      "SELECT i::numeric(8,1) AS x1, CAST(i AS varchar(3)) AS x2, v::text AS x3, i::double precision AS x4, i::char AS x5, DATE '2026-01-01'::timestamptz AS x6, TIMESTAMP(2) '2026-01-01' AS x7, d::timestamp(1) AS x8, m::text AS x9, t::mood AS x10, ok::int AS x11 FROM s",
+      "x1:numeric(8,1)",
+      "x2:character varying(3)",
+      "x3:text",
+      "x4:double precision",
+      "x5:character(1)",
+      "x6:timestamp with time zone",
+      "x7:timestamp(2) without time zone",
+      "x8:timestamp(1) without time zone",
+      "x9:text",
+      "x10:mood",
+      "x11:integer",
+    ],
+  ]),
+  ...group("literals", [
+    [
+      "SELECT 1 AS x1, 2147483647 AS x2, 2147483648 AS x3, 9223372036854775807 AS x4, 9223372036854775808 AS x5, -2147483648 AS x6, -9223372036854775808 AS x7, +1 AS x8",
+      "x1:integer",
+      "x2:integer",
+      "x3:bigint",
+      "x4:bigint",
+      "x5:numeric",
+      "x6:integer",
+      "x7:bigint",
+      "x8:integer",
+    ],
+    [
+      "SELECT 1.5 AS x1, 1e3 AS x2, .5 AS x3, 1.0 AS x4, 1E-2 AS x5",
+      ...[1, 2, 3, 4, 5].map((at) => `x${at}:numeric`),
+    ],
+    [
+      "SELECT 'x' AS x1, NULL AS x2, true AS x3, FALSE AS x4",
+      "x1:text",
+      "x2:text",
+      "x3:boolean",
+      "x4:boolean",
+    ],
+  ]),
+  ...group("operators", [
+    [
+      "SELECT t || t AS x1, t || 1 AS x2, 'a' || 'b' AS x3, 'x'::bytea || 'y'::bytea AS x4, j -> 'a' AS x5, j ->> 'a' AS x6, j #> '{a}' AS x7 FROM s",
+      "x1:text",
+      "x2:text",
+      "x3:text",
+      "x4:bytea",
+      "x5:jsonb",
+      "x6:text",
+      "x7:jsonb",
+    ],
+    [
+      "SELECT i + si AS x1, si + si AS x2, i + bi AS x3, i + a AS x4, r + r AS x5, r + i AS x6, dp + i AS x7, i / 2 AS x8, i % 2 AS x9, i ^ 2 AS x10, a ^ 2 AS x11, -a AS x12, -i AS x13, NULL + 1 AS x14, '1' + 1 AS x15 FROM s",
+      "x1:integer",
+      "x2:smallint",
+      "x3:bigint",
+      "x4:numeric",
+      "x5:real",
+      "x6:double precision",
+      "x7:double precision",
+      "x8:integer",
+      "x9:integer",
+      "x10:double precision",
+      "x11:numeric",
+      "x12:numeric",
+      "x13:integer",
+      "x14:integer",
+      "x15:integer",
+    ],
+    [
+      "SELECT i = 1 AS x1, i IS NULL AS x2, i BETWEEN 1 AND 2 AS x3, i IN (1, 2) AS x4, NOT ok AS x5, ok AND ok AS x6, t LIKE 'a%' AS x7, EXISTS (SELECT 1) AS x8, i = ANY (ia) AS x9, i IN (SELECT i FROM s) AS x10, t ~ 'a' AS x11 FROM s",
+      ...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((at) => `x${at}:boolean`),
+    ],
+  ]),
+  ...group("functions", [
+    [
+      "SELECT lower(v) AS x1, upper(t) AS x2, btrim(t) AS x3, ltrim(t, 'a') AS x4, rtrim(v) AS x5, substr(t, 1, 2) AS x6, \"substring\"(t, 2) AS x7, length(t) AS x8, char_length(v) AS x9, lower('A') AS x10 FROM s",
+      "x1:text",
+      "x2:text",
+      "x3:text",
+      "x4:text",
+      "x5:text",
+      "x6:text",
+      "x7:text",
+      "x8:integer",
+      "x9:integer",
+      "x10:text",
+    ],
+    [
+      "SELECT now() AS x1, two() AS x2, wide(1) AS x3, public.two() AS x4",
+      "x1:timestamp with time zone",
+      "x2:integer",
+      "x3:numeric",
+      "x4:integer",
+    ],
+  ]),
+  ...group("CASE", [
+    [
+      "SELECT CASE WHEN i > 0 THEN a ELSE b END AS x1, CASE WHEN i > 0 THEN a ELSE NULL END AS x2, CASE WHEN i > 0 THEN a ELSE i END AS x3, CASE WHEN i > 0 THEN v ELSE t END AS x4, CASE WHEN i > 0 THEN v ELSE 'x' END AS x5, CASE WHEN i > 0 THEN 1 ELSE 2.5 END AS x6, CASE WHEN i > 0 THEN d ELSE ts END AS x7, CASE WHEN i > 0 THEN m END AS x8, CASE i WHEN 1 THEN 'a' ELSE 'b' END AS x9 FROM s",
+      "x1:numeric(10,2)",
+      "x2:numeric",
+      "x3:numeric",
+      "x4:text",
+      "x5:character varying",
+      "x6:numeric",
+      "x7:timestamp without time zone",
+      "x8:mood",
+      "x9:text",
+    ],
+  ]),
+  ...group("COALESCE, NULLIF, GREATEST and LEAST", [
+    [
+      "SELECT coalesce(a, b) AS x1, coalesce(a, NULL) AS x2, coalesce(v, 'x') AS x3, coalesce(NULL, NULL) AS x4, coalesce(i, bi) AS x5 FROM s",
+      "x1:numeric(10,2)",
+      "x2:numeric(10,2)",
+      "x3:character varying",
+      "x4:text",
+      "x5:bigint",
+    ],
+    [
+      "SELECT nullif(a, b) AS x1, nullif(a, 1) AS x2, nullif(v, 'x') AS x3, nullif(i, 1.5) AS x4, nullif(a, NULL) AS x5 FROM s",
+      "x1:numeric(10,2)",
+      "x2:numeric(10,2)",
+      "x3:text",
+      "x4:numeric",
+      "x5:numeric(10,2)",
+    ],
+    [
+      "SELECT greatest(a, b) AS x1, least(v, w) AS x2, greatest(a, 1) AS x3, greatest(i, bi, si) AS x4 FROM s",
+      "x1:numeric(10,2)",
+      "x2:character varying(5)",
+      "x3:numeric",
+      "x4:bigint",
+    ],
+  ]),
+  ...group("set operations", [
+    ["SELECT a FROM s UNION SELECT b FROM s", "a:numeric(10,2)"],
+    ["SELECT a FROM s UNION SELECT NULL", "a:numeric"],
+    ["SELECT v FROM s UNION ALL SELECT w FROM s", "v:character varying(5)"],
+    ["SELECT v FROM s UNION SELECT t FROM s", "v:character varying"],
+    ["SELECT t FROM s UNION SELECT v FROM s", "t:text"],
+    ["SELECT i::smallint FROM s INTERSECT SELECT i FROM s", "i:integer"],
+    ["SELECT i::bigint FROM s EXCEPT SELECT r FROM s", "i:real"],
+    ["SELECT d FROM s UNION SELECT ts FROM s UNION SELECT tz FROM s", "d:timestamp with time zone"],
+    ["SELECT 1 AS x UNION SELECT 1.5 AS y", "x:numeric"],
+    ["SELECT 'a' AS x UNION SELECT 'b'", "x:text"],
+    ["(SELECT a FROM s) UNION (SELECT b FROM s ORDER BY 1 LIMIT 1)", "a:numeric(10,2)"],
+    ["SELECT a, v FROM s UNION SELECT b, w FROM s", "a:numeric(10,2)", "v:character varying(5)"],
+  ]),
+  ...group("VALUES", [
+    ["VALUES (1, 'a'), (2, NULL)", "column1:integer", "column2:text"],
+    ["VALUES (1.5), (2)", "column1:numeric"],
+    ["VALUES (NULL), (NULL)", "column1:text"],
+    ["VALUES (1), (2147483648)", "column1:bigint"],
+    ["VALUES (CAST(1 AS numeric(5,1))), (CAST(2 AS numeric(5,1)))", "column1:numeric(5,1)"],
+    ["SELECT * FROM (VALUES (1, 2.5)) AS q (x, y)", "x:integer", "y:numeric"],
+  ]),
+  ...group("aggregates", [
+    [
+      "SELECT count(a) AS x1, sum(si) AS x2, sum(i) AS x3, sum(bi) AS x4, sum(a) AS x5, sum(r) AS x6, sum(dp) AS x7, avg(i) AS x8, avg(a) AS x9, avg(r) AS x10, avg(dp) AS x11, min(a) AS x12, max(v) AS x13, min(ts) AS x14, max(d) AS x15, min(m) AS x16, bool_and(ok) AS x17, bool_or(ok) AS x18, every(ok) AS x19, string_agg(t, ',') AS x20, array_agg(a) AS x21, array_agg(m) AS x22, max(i) AS x23, count(DISTINCT i) AS x24 FROM s",
+      "x1:bigint",
+      "x2:bigint",
+      "x3:bigint",
+      "x4:numeric",
+      "x5:numeric",
+      "x6:real",
+      "x7:double precision",
+      "x8:numeric",
+      "x9:numeric",
+      "x10:double precision",
+      "x11:double precision",
+      "x12:numeric",
+      "x13:text",
+      "x14:timestamp without time zone",
+      "x15:date",
+      "x16:mood",
+      "x17:boolean",
+      "x18:boolean",
+      "x19:boolean",
+      "x20:text",
+      "x21:numeric[]",
+      "x22:mood[]",
+      "x23:integer",
+      "x24:bigint",
+    ],
+  ]),
+];
+
+/** Queries whose types the helper does not give: untyped, PostgreSQL's function or `char` result. */
+export const untypedCases: readonly QueryResultCase[] = group("untyped", [
+  [
+    "SELECT abs(i) AS x1, i + d AS x2, ts - ts AS x3, current_user AS x4, rows() AS x5 FROM s",
+    ...[1, 2, 3, 4, 5].map((at) => `x${at}:untyped`),
+  ],
+  ["SELECT max(c) AS x1, stddev(i) AS x2 FROM s", ...[1, 2].map((at) => `x${at}:untyped`)],
+  ["SELECT a FROM s JOIN u USING (a)", "a:untyped"],
+  ["SELECT c FROM s UNION SELECT t FROM s", "c:untyped"],
+  ["SELECT g FROM generate_series(1, 2) AS g", "g:untyped"],
+]);
+
+/** Queries PostgreSQL rejects, where the helper gives `untyped` as well. */
+export const rejectedCases: readonly QueryResultCase[] = group("failures", [
+  ["SELECT CASE WHEN i > 0 THEN i ELSE d END AS x FROM s", "x:untyped"],
+  ["SELECT d FROM s UNION SELECT i FROM s", "d:untyped"],
+]);
+
+const formatType = (type: DataType): string => {
+  const { dimensions = 0, modifiers, name } = type;
+  const [word, ...rest] = name.split(" ");
+  const written =
+    modifiers === undefined
+      ? name
+      : /^time|^interval/.test(name)
+        ? [`${word}(${modifiers.join(",")})`, ...rest].join(" ")
+        : `${name}(${modifiers.join(",")})`;
+  return `${written}${"[]".repeat(dimensions)}`.replace(/^public\./, "");
+};
+
+const labelOf = (name: string, type: DataType | "untyped"): string =>
+  `${name}:${type === "untyped" ? type : formatType(type)}`;
+
+const run = <A, E>(effect: Effect.Effect<A, E>): A => Effect.runSync(effect);
+
+/** The model of `sql`, a script of statements. */
+export const modelOf = (sql: string): DatabaseSchema =>
+  run(toDatabaseSchema(run(document(schema, trivia).decode(sql))));
+
+/** The helper's `name:type` for each result column of `sql` over `model`; `undefined`: not known. */
+export const resultLabels = (sql: string, model: DatabaseSchema): readonly string[] | undefined =>
+  queryResultTypes(run(document(query).decode(sql)), model)?.map(({ name, type }) =>
+    labelOf(name, type),
+  );

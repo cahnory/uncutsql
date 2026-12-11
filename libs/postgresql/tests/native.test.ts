@@ -64,6 +64,7 @@ import { foldedGuardTests } from "./native/folded-guard.ts";
 import { fromScopeTests } from "./native/from-scopes.ts";
 import { mergeTests } from "./native/merge.ts";
 import { migrationTests } from "./native/migrations.ts";
+import { queryResultTypesTests } from "./native/query-result-types.ts";
 import { queryTailTests } from "./native/query-tail.ts";
 import { returningTests } from "./native/returning.ts";
 import {
@@ -1897,6 +1898,7 @@ fromScopeTests(native, server);
 returningTests(native, server);
 mergeTests(native, server);
 withTests(native, server);
+queryResultTypesTests(native, server);
 
 // The dialect side of `extract` (ADR 0031 Decisions 5 and 6): H1 and H2.
 extractTests(
