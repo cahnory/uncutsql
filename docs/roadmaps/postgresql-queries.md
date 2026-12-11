@@ -4,7 +4,7 @@
 
 The PostgreSQL dialect parses 21.3% of PostgreSQL 18's grammar ([syntax coverage report](../syntax-coverage/postgresql.md)). Queries and data statements are what data migrations are made of, and the [corpus report](../postgresql-corpus-report.md) shows them blocking real schemas (`WITH`, derived tables, `LATERAL`, the comma `FROM` list, table functions).
 
-This roadmap brings these report sections to 100%, parsed and modelled as [ADR 0054](../adr/0054-postgresql-queries-and-data-statements.md) decides: `Query statements`, the nine `Query:` sections, `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `TRUNCATE` and `CREATE TABLE AS` (210 forms, about 59 covered today; the report goes from 21.3% to about 29%). It is the second step of [ADR 0053 Decision 7](../adr/0053-full-grammar-and-statement-outcomes.md#decision-7--order-of-the-work).
+This roadmap brings these report sections to 100%, parsed and modelled as [ADR 0054](../adr/0054-postgresql-queries-and-data-statements.md) decides: `Query statements`, the nine `Query:` sections, `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `TRUNCATE` and `CREATE TABLE AS` (210 forms, 51 covered and 13 partial today; the report goes from 21.3% to about 28%). It is the second step of [ADR 0053 Decision 7](../adr/0053-full-grammar-and-statement-outcomes.md#decision-7--order-of-the-work).
 
 Decided with the user (2026-12-11):
 
@@ -27,7 +27,7 @@ Decided with the user (2026-12-11):
 
 | ID     | Owner             | Depends on     | Deliverable                                               | Relative effort | Status     |
 | ------ | ----------------- | -------------- | --------------------------------------------------------- | --------------- | ---------- |
-| PGQ-01 | Docs              | —              | ADR 0054 accepted, speed budget                           | Low             | ⏳ Pending |
+| PGQ-01 | Docs              | —              | ADR 0054 accepted, speed budget                           | Low             | ✅ Done    |
 | PGQ-02 | Core / PostgreSQL | PGQ-01         | Several flows per statement, `TRUNCATE`                   | Medium          | ⏳ Pending |
 | PGQ-03 | PostgreSQL        | PGQ-01         | Query statements and clauses                              | Medium          | ⏳ Pending |
 | PGQ-04 | PostgreSQL        | PGQ-03         | `FROM` items and joins                                    | Medium–high     | ⏳ Pending |
@@ -49,22 +49,24 @@ flowchart TD
     Q8 --> Q9[PGQ-09 Rejection probes, 100%, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
+    class Q1 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
 
 ### PGQ-01 — ADR 0054 accepted, speed budget
 
-- [ ] Check ADR 0054 against the code: `resolveDataStatement` and its read and write sets, `toDataFlow` and `data-flow-values.ts`, core's `StatementFlow` and the composition, fit, loss and cost checks that consume flows (`libs/core/src/data-flow.ts` and its callers), view resolution (`model/views.ts`), the existing diagnostic codes ADR 0054 reuses (`UndeclaredTable`, `UndeclaredColumn`, `DuplicateColumn`, the view-write refusal). Cite the paths it relies on in a "Code this relies on" section.
-- [ ] List each refusal ADR 0054 mirrors from PostgreSQL (non-updatable view column, `ON CONFLICT` with no matching index, `TRUNCATE` without `CASCADE`, duplicate result column) with the existing code it uses. A refusal no existing code fits returns rescope.
-- [ ] Confirm ADR number 0054 is free on `origin/main` and every `roadmap/*` branch; renumber here if not.
-- [ ] If a finding contradicts a decision, return rescope.
-- [ ] Mark ADR 0054 **Accepted** with the date, linking this roadmap.
-- [ ] Record `pnpm bench:dialects` for PostgreSQL and set the speed budget in `libs/postgresql/DEVELOPMENT.md`, as SQLite's (synthetic `parse` and `analyzeSchema` medians, demo `parse` sum; both commits measured in one session at PGQ-09).
+- [x] Check ADR 0054 against the code: `resolveDataStatement` and its read and write sets, `toDataFlow` and `data-flow-values.ts`, core's `StatementFlow` and the composition, fit, loss and cost checks that consume flows (`libs/core/src/data-flow.ts` and its callers), view resolution (`model/views.ts`), the existing diagnostic codes ADR 0054 reuses (`UndeclaredTable`, `UndeclaredColumn`, `DuplicateColumn`, the view-write refusal). Cite the paths it relies on in a "Code this relies on" section.
+- [x] List each refusal ADR 0054 mirrors from PostgreSQL (non-updatable view column, `ON CONFLICT` with no matching index, `TRUNCATE` without `CASCADE`, duplicate result column) with the existing code it uses. A refusal no existing code fits returns rescope.
+- [x] Confirm ADR number 0054 is free on `origin/main` and every `roadmap/*` branch; renumber here if not.
+- [x] If a finding contradicts a decision, return rescope.
+- [x] Mark ADR 0054 **Accepted** with the date, linking this roadmap.
+- [x] Record `pnpm bench:dialects` for PostgreSQL and set the speed budget in `libs/postgresql/DEVELOPMENT.md`, as SQLite's (synthetic `parse` and `analyzeSchema` medians, demo `parse` sum; both commits measured in one session at PGQ-09).
 
 **Acceptance:** ADR 0054 is Accepted and cites existing paths; the baseline and budget are recorded.
 **Depends on:** —
 **Design:** ADR 0054, this roadmap's invariants.
+**Status:** Done. ADR 0054 is Accepted and lists the code and refusal codes it relies on; the baseline and budget are in [`libs/postgresql/DEVELOPMENT.md`](../../libs/postgresql/DEVELOPMENT.md#parser-speed-budget-postgresql-queries-roadmap-adr-0054).
 
 ### PGQ-02 — Several flows per statement, `TRUNCATE`
 

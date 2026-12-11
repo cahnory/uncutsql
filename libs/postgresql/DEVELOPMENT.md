@@ -2162,6 +2162,39 @@ triggers and comments are dropped and created again), with these differences:
 Tests: `tests/tail-recreation.test.ts`, `tests/native/expand-fill-contract.ts` (cases in
 `tests/fixtures/tail-cases.ts`).
 
+## Parser speed budget (PostgreSQL queries roadmap, ADR 0054)
+
+Baseline of the [PostgreSQL queries roadmap](../../docs/roadmaps/postgresql-queries.md), from
+`pnpm bench:dialects`:
+
+- command: `pnpm bench:dialects --runs 30 --warmup 5 --tables 200 --synthetic-runs 3 --synthetic-warmup 0 --postgresql-tables 25`
+- commit: 02afb0f2
+- node: v24.22.3
+- os: darwin 25.6.0 arm64
+- cpu: Apple M1 Pro (10 logical cores)
+
+The PostgreSQL rows use the demo iteration counts; `languageService.analyze` is the operation that
+SQLite's rows call `analyzeSchema (diagnostics + outline)`.
+
+| Document                                      | Bytes | Stmts | Operation               | Median ms | p95 ms |
+| --------------------------------------------- | ----- | ----- | ----------------------- | --------- | ------ |
+| synthetic (25 tables)                         | 19709 | 60    | parse                   | 54.112    | 59.163 |
+| synthetic (25 tables)                         | 19709 | 60    | format (encode)         | 2.512     | 6.759  |
+| synthetic (25 tables)                         | 19709 | 60    | toDatabaseSchema        | 4.080     | 5.261  |
+| synthetic (25 tables)                         | 19709 | 60    | languageService.analyze | 66.613    | 85.929 |
+| synthetic (25 tables) + trailing syntax error | 19755 | 61    | languageService.analyze | 55.282    | 61.150 |
+
+`bench:dialects` measures no PostgreSQL demo: its PostgreSQL files are the 28 fixtures of
+`tests/fixtures/schema/valid`, which stand for the demo files. Sum of their `parse` medians:
+27.000 ms.
+
+Budget: at PGQ-09, run `pnpm bench:dialects` with default parameters on the PGQ-01 commit and on the
+final commit, on the same machine, in the same session. The PostgreSQL synthetic (25 tables) `parse`
+median and `analyzeSchema (diagnostics + outline)` median, and the sum of the demo files' `parse`
+medians (the fixtures that both commits have), may each be at most 25% higher on the final commit.
+Comparing both commits on one machine removes machine variance; the absolute numbers above are for
+reference only. Above budget, PGQ-09 does not close until the parser is brought back within it.
+
 ## Roadmap
 
 See [docs/roadmaps/dialects.md](../../docs/roadmaps/dialects.md), section DIA-04, for the status of the

@@ -1,12 +1,12 @@
 # ADR 0054 — PostgreSQL queries and data statements, parsed and modelled
 
-**Proposed (2026-12-11)** ([PostgreSQL queries roadmap](../roadmaps/postgresql-queries.md)). The second step of [ADR 0053 Decision 7](0053-full-grammar-and-statement-outcomes.md#decision-7--order-of-the-work): the PostgreSQL dialect parses every query form and every `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `TRUNCATE`, `CREATE TABLE … AS` and `SELECT … INTO` form of PostgreSQL 18, and models each one: replay checks it and the data-flow model ([ADR 0048](0048-data-flow-model.md)) lowers it. It amends ADR 0048 Decisions 2 and 4. Paths are relative to the repository root.
+**Accepted (2026-12-11)** ([PostgreSQL queries roadmap](../roadmaps/postgresql-queries.md)). The second step of [ADR 0053 Decision 7](0053-full-grammar-and-statement-outcomes.md#decision-7--order-of-the-work): the PostgreSQL dialect parses every query form and every `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `TRUNCATE`, `CREATE TABLE … AS` and `SELECT … INTO` form of PostgreSQL 18, and models each one: replay checks it and the data-flow model ([ADR 0048](0048-data-flow-model.md)) lowers it. It amends ADR 0048 Decisions 2 and 4. Paths are relative to the repository root.
 
 ## Context
 
-- **Coverage.** The [PostgreSQL report](../syntax-coverage/postgresql.md) covers 21.3% of 1856 forms. The sections this ADR covers (`Query statements`, the nine `Query:` sections, `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `TRUNCATE`, `CREATE TABLE AS`) hold 210 forms, of which about 59 are covered today. Reaching 100% of them brings the report to about 29%.
+- **Coverage.** The [PostgreSQL report](../syntax-coverage/postgresql.md) covers 21.3% of 1856 forms. The sections this ADR covers (`Query statements`, the nine `Query:` sections, `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `TRUNCATE`, `CREATE TABLE AS`) hold 210 forms, of which 51 are covered and 13 partial today. Reaching 100% of them brings the report to about 28%.
 - **Real schemas need them.** In the [corpus report](../postgresql-corpus-report.md), `WITH` blocks 3 schemas, and derived tables, `LATERAL`, the comma-separated `FROM` list, table functions and `UPDATE` forms block others.
-- **What is modelled today** ([`libs/postgresql/DEVELOPMENT.md`](../../libs/postgresql/DEVELOPMENT.md#static-replay-session-data-and-normal-form-adr-0036-s5-6)). `resolveDataStatement` (`libs/postgresql/src/model/data-resolution.ts`) checks names and builds read and write sets for `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE` and `LOCK TABLE`. `toDataFlow` (`libs/postgresql/src/model/data-flow.ts`) lowers them, with rows `opaque` for `ON CONFLICT`, `DISTINCT`, grouping, `LIMIT`, `WITH`, compounds and views as sources. A write to a view is "not supported yet". `TRUNCATE` of several tables has no target. No standalone query parses.
+- **What is modelled today** ([`libs/postgresql/DEVELOPMENT.md`](../../libs/postgresql/DEVELOPMENT.md#static-replay-session-data-and-normal-form-adr-0036-s5-6)). `resolveDataStatement` (`libs/postgresql/src/model/data-resolution.ts`) checks names and builds read and write sets for `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE` and `LOCK TABLE`. `toDataFlow` (`libs/postgresql/src/database.ts`) lowers them with `libs/postgresql/src/model/data-flow.ts`, with rows `opaque` for `ON CONFLICT` and, in an `INSERT … SELECT`, for `DISTINCT`, grouping, `LIMIT`, `WITH`, compounds and views as sources. A write to a view is "not supported yet". `TRUNCATE` of several tables has no target. No standalone query parses, apart from the generated identity position copy ([ADR 0047 Decision 6](0047-migrate-answer-and-expand-fill-contract.md#decision-6--down) (j)).
 - **One flow per statement.** ADR 0048 Decision 2 gives each data statement one `DataFlow` with one `write` kind. `MERGE` inserts, updates and deletes in one statement; a data-modifying `WITH` writes several tables; `CREATE TABLE … AS` creates a table and fills it.
 - **Result types.** View columns are typed only through column references (aliases, joins, CTEs, other views); a computed column is unknown. A table created from a query needs a type for every column.
 
@@ -54,6 +54,46 @@ ADR 0048 Decisions 2 and 4 are amended.
 ## Decision 7 — Forms that wait for a later roadmap
 
 `UPDATE … WHERE CURRENT OF` and `DELETE … WHERE CURRENT OF` need a cursor, and `CREATE TABLE … AS EXECUTE` a prepared statement; cursors and prepared statements are operational statements (ADR 0053 Decision 2) that a later roadmap parses. Until then these forms parse and replay refuses them with `NotModelledYet`.
+
+## Code this relies on
+
+| Path                                            | Symbols                                                                        | Relied on for                                                                               |
+| ----------------------------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
+| `libs/postgresql/src/model/data-resolution.ts`  | `resolveDataStatement`, `DataFacts`                                            | Name checks, read and write sets, the current view-write refusal (`UnsupportedStatement`).  |
+| `libs/postgresql/src/database.ts`               | `toDataFlow`                                                                   | The flows of a script, from the same replay as `toDatabaseSchema`; one per statement today. |
+| `libs/postgresql/src/model/data-flow.ts`        | `flowLowering`, `dataFlow`, `queryRows`                                        | Lowering of data statements; `opaque` rows; no `target` for a several-table `TRUNCATE`.     |
+| `libs/postgresql/src/model/data-flow-values.ts` | `assignedValue`, `loweredCondition`, `matchesOnce`                             | Values, conditions and the key rule of a join.                                              |
+| `libs/postgresql/src/model/views.ts`            | `resolveQuery`, `rewriteReferences`, `viewModel`, `isMaterialized`             | The query of a view and the references in it.                                               |
+| `libs/postgresql/src/model/enum-literals.ts`    | column typing in view queries                                                  | The only typing of view columns today, through column references.                           |
+| `libs/core/src/data-flow.ts`                    | `StatementFlow`, `DataFlow`, `StructureFlow`, `classifyFlows`, `structuralKey` | The flow contract, classification and the key of a statement's flows.                       |
+| `libs/core/src/net-flow.ts`                     | `foldFlows`, `composeFlows`                                                    | Composition, which applies flows one at a time today.                                       |
+| `libs/core/src/data-checks.ts`                  | `checkDataFlows`                                                               | Fit and loss checks.                                                                        |
+| `libs/core/src/cost-preview.ts`                 | `costPreview`                                                                  | Cost preview.                                                                               |
+| `libs/core/src/dialect.ts`                      | `toDataFlow`                                                                   | The dialect contract that returns the flows.                                                |
+| `libs/cli/src/data-tables.ts`                   | callers of `toDataFlow`                                                        | Flows of the files of a migration.                                                          |
+| `libs/cli/src/rebase.ts`, `rebase-carried.ts`   | flows by statement index, `regeneratedStep`                                    | Carried and regenerated statements.                                                         |
+| `libs/cli/src/finalize.ts`                      | flow lookup by statement index                                                 | Takes the first flow of a statement.                                                        |
+| `libs/cli/src/generate.ts`, `draft.ts`          | `dialect.toDataFlow`                                                           | Flows exist only for a dialect that lowers them.                                            |
+| `libs/core/src/statement-outcomes.ts`           | `NotModelledYet`                                                               | Decisions 6.3 and 7.                                                                        |
+
+`UndeclaredTable`, `UndeclaredColumn` (Decision 3.2) and `DuplicateColumn` are produced by `data-resolution.ts`, `database.ts` and `model/alterations.ts` under `libs/postgresql/src`.
+
+### Refusals mirrored from PostgreSQL
+
+Codes are those of [ADR 0036 Decision 3](0036-script-semantics.md#decision-3--preconditions-and-diagnostics) (`NotModelledYet`: [ADR 0053](0053-full-grammar-and-statement-outcomes.md)); the language service's list of them is in `libs/postgresql/src/script-diagnostics.ts`.
+
+| Refusal (Decision)                                                | Code                   | Where the code is defined or produced                                     |
+| ----------------------------------------------------------------- | ---------------------- | ------------------------------------------------------------------------- |
+| Write to a view column that is not a plain column reference (5.2) | `IncompatibleChange`   | `libs/postgresql/src/model/alterations.ts`                                |
+| Write to a view that is not updatable (5.2)                       | `IncompatibleChange`   | `libs/postgresql/src/model/alterations.ts`                                |
+| `TRUNCATE` of a view (5.2)                                        | `WrongObjectKind`      | `libs/postgresql/src/model/temporary-tables.ts` (`undeclared`)            |
+| `ON CONFLICT` target with no matching unique index (5.1)          | `IncompatibleChange`   | `libs/postgresql/src/model/alterations.ts`                                |
+| `ON CONSTRAINT` naming no constraint (5.1)                        | `UndeclaredConstraint` | `libs/postgresql/src/model/alterations.ts`                                |
+| `ON CONSTRAINT` naming a constraint with no unique index (5.1)    | `IncompatibleChange`   | `libs/postgresql/src/model/alterations.ts`                                |
+| `TRUNCATE` without `CASCADE`, referencing table not listed (5.4)  | `DependentObject`      | `libs/postgresql/src/model/alterations.ts`                                |
+| Two result columns of one name (6.2)                              | `DuplicateColumn`      | `libs/postgresql/src/database.ts`, `libs/core/src/diff.ts`                |
+| `WHERE CURRENT OF`, `CREATE TABLE … AS EXECUTE` (7)               | `NotModelledYet`       | `libs/core/src/statement-outcomes.ts` (a limit, not a PostgreSQL refusal) |
+| Result column the dialect cannot type (6.3)                       | `NotModelledYet`       | `libs/core/src/statement-outcomes.ts` (a limit, not a PostgreSQL refusal) |
 
 ## Consequences
 
