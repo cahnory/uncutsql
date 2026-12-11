@@ -2,7 +2,7 @@
  * The net flow of a file (ADR 0048 Decision 4): what each surviving column and row set holds, as
  * expressions over the schema the file starts from. It reads only flow values, never SQL text.
  */
-import { columnsRead, conditionValues, generatedColumns } from "./data-flow.ts";
+import { columnsRead, conditionValues, generatedColumns, statementGroups } from "./data-flow.ts";
 import type {
   ColumnRef,
   Condition,
@@ -71,15 +71,17 @@ type Read = (ref: ColumnRef) => ValueExpression | undefined;
 
 const unknown: ValueExpression = { _tag: "Opaque", reads: [] };
 
-const composeReads = (reads: readonly ColumnRef[], read: Read): readonly ColumnRef[] => {
+/** Each column the values read, once. */
+const readsIn = (values: readonly ValueExpression[]): readonly ColumnRef[] => {
   const found = new Map<string, ColumnRef>();
-  for (const ref of reads) {
-    for (const { column, table } of columnsRead(read(ref) ?? unknown)) {
-      found.set(JSON.stringify([tableKey(table), column]), { column, table });
-    }
+  for (const { column, table } of values.flatMap(columnsRead)) {
+    found.set(JSON.stringify([tableKey(table), column]), { column, table });
   }
   return [...found.values()];
 };
+
+const composeReads = (reads: readonly ColumnRef[], read: Read): readonly ColumnRef[] =>
+  readsIn(reads.map((ref) => read(ref) ?? unknown));
 
 /** `value` with each column it reads replaced by that column's content. */
 const compose = (value: ValueExpression, read: Read): ValueExpression => {
@@ -196,24 +198,36 @@ const inOrder = (writers: readonly Location[]): readonly Location[] =>
     .toSorted((a, b) => (a.document ?? 0) - (b.document ?? 0) || a.statement - b.statement)
     .reduce(written, []);
 
-/** Gives `column` the value of `value`, in the carried rows and in each added row. */
+/**
+ * The new content of a column: `read` gives what the statement reads, `held` what the column holds
+ * so far, which another write of the same statement to other rows may have changed.
+ */
+type Next = (read: Read, held: ValueExpression) => ValueExpression;
+
+const composed =
+  (value: ValueExpression): Next =>
+  (read) =>
+    compose(value, read);
+
+/** Gives `column` the content `next`, in the carried rows and in each added row. */
 const assign = (
   state: TableState,
   before: Tables,
   location: Location,
   column: string,
-  value: ValueExpression,
+  next: Next,
 ) => {
+  const found = state.columns.get(column);
   state.columns.set(column, {
-    content: compose(value, carriedRead(before)),
-    writers: written(state.columns.get(column)?.writers ?? [], location),
+    content: next(carriedRead(before), found?.content ?? unknown),
+    writers: written(found?.writers ?? [], location),
   });
   const previous = before.get(tableKey(state.table))?.added;
   state.added = state.added.map((row, index) => ({
     ...row,
     values: new Map(row.values).set(
       column,
-      compose(value, addedRead(before, state.table, previous?.[index])),
+      next(addedRead(before, state.table, previous?.[index]), row.values.get(column) ?? unknown),
     ),
   }));
 };
@@ -233,7 +247,8 @@ const blur = (
       : uniqueSorted(touched, tableKey).flatMap((table) => tables.get(tableKey(table)) ?? []);
   for (const state of states) {
     for (const column of state.columns.keys()) {
-      assign(state, before, location, column, { _tag: "Opaque", reads: [self(state, column)] });
+      const value: ValueExpression = { _tag: "Opaque", reads: [self(state, column)] };
+      assign(state, before, location, column, composed(value));
     }
     state.rows = { _tag: "Opaque" };
     state.added = state.added.map((row) => ({
@@ -310,17 +325,13 @@ const applyStep = (tables: Tables, before: Tables, location: Location, step: Str
     case "ColumnRecomputed": {
       const state = tables.get(tableKey(step.table));
       if (state) {
-        assign(
-          state,
-          before,
-          location,
-          step.column,
+        const value: ValueExpression =
           step._tag === "ColumnAdded"
             ? step.content
             : step._tag === "ColumnConverted"
               ? step.value
-              : { _tag: "Opaque", reads: step.reads.map((column) => self(state, column)) },
-        );
+              : { _tag: "Opaque", reads: step.reads.map((column) => self(state, column)) };
+        assign(state, before, location, step.column, composed(value));
         if (step._tag === "ColumnAdded") {
           state.columns.set(step.column, { ...state.columns.get(step.column)!, fresh: true });
         }
@@ -353,22 +364,26 @@ const applyUpdate = (
     if (!state.columns.has(column)) {
       continue;
     }
-    const previous: ValueExpression = { _tag: "Column", ...self(state, column) };
-    let next = value;
+    let next = composed(value);
     if (!own) {
       const conditionReads =
         shape._tag === "Filtered" ? conditionValues(shape.condition).flatMap(columnsRead) : [];
-      next = {
+      next = (read, held) => ({
         _tag: "Opaque",
-        reads: [...columnsRead(value), ...conditionReads, self(state, column)],
-      };
+        reads: readsIn([
+          ...[...columnsRead(value), ...conditionReads].map((ref) => read(ref) ?? unknown),
+          held,
+        ]),
+      });
     } else if (shape._tag === "Filtered") {
-      next = {
+      next = (read, held) => ({
         _tag: "Case",
-        // oxlint-disable-next-line unicorn/no-thenable -- ADR 0048 names the field.
-        branches: [{ then: value, when: shape.condition }],
-        else: previous,
-      };
+        branches: [
+          // oxlint-disable-next-line unicorn/no-thenable -- ADR 0048 names the field.
+          { then: compose(value, read), when: composeCondition(shape.condition, read) },
+        ],
+        else: held,
+      });
     }
     assign(state, before, location, column, next);
   }
@@ -446,33 +461,61 @@ const removeRows = (state: TableState, before: Tables, { rows, write }: DataFlow
         }
       : { _tag: "Opaque" };
   state.rows = thenShape(state.rows, kept(carriedRead(before)));
-  state.added = state.added.map((row) => ({
+  const previous = before.get(tableKey(state.table))?.added;
+  state.added = state.added.map((row, index) => ({
     ...row,
     rows: {
       ...row.rows,
-      shape: thenShape(row.rows.shape, kept(addedRead(before, state.table, row))),
+      shape: thenShape(row.rows.shape, kept(addedRead(before, state.table, previous?.[index]))),
     },
   }));
 };
 
-const applyData = (tables: Tables, location: Location, flow: DataFlow) => {
-  const { sideWrites, target, write } = flow;
-  if (flow.guard) {
+const isInsert = (flow: StatementFlow): flow is DataFlow =>
+  flow._tag === "DataFlow" && flow.write === "insert" && !flow.guard;
+
+/** The write of `flow` to its target, without its side writes. */
+const applyData = (tables: Tables, before: Tables, location: Location, flow: DataFlow) => {
+  const { target, write } = flow;
+  const state =
+    !flow.guard && write !== "none" && target ? tables.get(tableKey(target)) : undefined;
+  if (!state) {
     return;
   }
-  const state = write !== "none" && target ? tables.get(tableKey(target)) : undefined;
-  if (state) {
-    const before = snapshot(tables);
-    if (write === "update") {
-      applyUpdate(state, before, location, flow);
-    } else if (write === "insert") {
-      applyInsert(tables, before, state, location, flow);
-      state.inserted = true;
+  if (write === "update") {
+    applyUpdate(state, before, location, flow);
+  } else if (write === "insert") {
+    applyInsert(tables, before, state, location, flow);
+    state.inserted = true;
+  } else {
+    removeRows(state, before, flow);
+  }
+};
+
+/** Applies the flows of one statement, which all read `before`, the state it starts from. */
+const applyStatement = (
+  tables: Tables,
+  before: Tables,
+  location: Location,
+  group: readonly StatementFlow[],
+) => {
+  // Inserts come last: no other write of the statement sees the rows it adds.
+  for (const flow of [...group.filter((flow) => !isInsert(flow)), ...group.filter(isInsert)]) {
+    if (flow._tag === "DataFlow") {
+      applyData(tables, before, location, flow);
     } else {
-      removeRows(state, before, flow);
+      for (const step of flow.steps) {
+        applyStep(tables, before, location, step);
+      }
     }
   }
-  blur(tables, location, write !== "none" && !target ? "every table" : sideWrites);
+  // Then side writes: triggers and actions may reach any row the statement leaves.
+  for (const flow of group) {
+    if (flow._tag === "DataFlow" && !flow.guard) {
+      const unknownTarget = flow.write !== "none" && !flow.target;
+      blur(tables, location, unknownTarget ? "every table" : flow.sideWrites);
+    }
+  }
 };
 
 /**
@@ -484,25 +527,28 @@ const recompute = (
   before: Tables,
   generated: ReturnType<typeof generatedColumns>,
   location: Location,
-  flow: StatementFlow,
+  group: readonly StatementFlow[],
 ) => {
   const after = snapshot(tables);
   // An insert writes its added rows only, which leaves the target's column entries as they were.
-  const insert = flow._tag === "DataFlow" && flow.write === "insert" && !flow.guard;
-  const inserted = new Set(insert ? flow.assignments.map(({ column }) => column) : []);
+  const inserts = group.filter(isInsert);
   for (const [key, state] of tables) {
     const previous = before.get(key)?.columns;
     const written = (name: string) =>
-      (insert && flow.target && tableKey(flow.target) === key && inserted.has(name)) ||
+      inserts.some(
+        ({ assignments, target }) =>
+          target && tableKey(target) === key && assignments.some(({ column }) => column === name),
+      ) ||
       (previous !== undefined &&
         state.columns.has(name) &&
         state.columns.get(name) !== previous.get(name));
     for (const [column, reads] of generated.get(key) ?? []) {
       if (reads.some(written)) {
-        assign(state, after, location, column, {
+        const value: ValueExpression = {
           _tag: "Opaque",
           reads: reads.map((name) => self(state, name)),
-        });
+        };
+        assign(state, after, location, column, composed(value));
       }
     }
   }
@@ -525,10 +571,10 @@ interface FoldInput {
   readonly schema: DatabaseSchema;
 }
 
-/** `composeFlows`, showing `visit` the state before each flow. */
+/** `composeFlows`, showing `visit` the flows of each statement and the state before it. */
 export const foldFlows = (
   { flows, schema }: FoldInput,
-  visit?: (flow: StatementFlow, tables: FoldState) => void,
+  visit?: (group: readonly StatementFlow[], tables: FoldState) => void,
 ): NetFlow => {
   const tables: Tables = new Map(
     schema.tables.map(({ columns, identity }) => [
@@ -548,27 +594,21 @@ export const foldFlows = (
       },
     ]),
   );
-  for (const [index, flow] of flows.entries()) {
-    const location: Location = {
-      ...(flow.document === undefined ? {} : { document: flow.document }),
-      statement: flow.statement,
-    };
-    visit?.(flow, tables);
+  let end = 0;
+  for (const group of statementGroups(flows)) {
+    const { document, statement } = group[0]!;
+    const location: Location = { ...(document === undefined ? {} : { document }), statement };
+    end += group.length;
+    visit?.(group, tables);
     const before = snapshot(tables);
-    if (flow._tag === "DataFlow") {
-      applyData(tables, location, flow);
-    } else {
-      for (const step of flow.steps) {
-        applyStep(tables, before, location, step);
-      }
-    }
-    recompute(tables, before, generatedColumns(flows.slice(0, index + 1)), location, flow);
+    applyStatement(tables, before, location, group);
+    recompute(tables, before, generatedColumns(flows.slice(0, end)), location, group);
   }
   return [...tables.values()].map(toNetTable);
 };
 
 /**
  * Folds the flows of one file, in order, from `schema`, the schema the file starts from. Each read
- * of a statement sees the content from before the statement.
+ * of a statement, by any of its flows, sees the content from before the statement.
  */
 export const composeFlows = (input: FoldInput): NetFlow => foldFlows(input);

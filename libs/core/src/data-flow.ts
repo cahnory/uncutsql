@@ -138,6 +138,12 @@ export interface DataFlow extends FlowBase {
    * `INSERT` column. A column without an entry has no default to compare with.
    */
   readonly defaults?: readonly { readonly column: string; readonly value: ValueExpression }[];
+  /**
+   * Flows of one statement with the same `disjointGroup` write rows the engine keeps apart (the
+   * actions of one MERGE); the same-table rule does not apply between them. The dialect sets it;
+   * absent means no such guarantee.
+   */
+  readonly disjointGroup?: number;
   /** What the fit verdicts compare, at the statement. Absent: no verdict for the flow. */
   readonly domains?: {
     /** The values each column the flow reads may hold. */
@@ -729,39 +735,89 @@ const isPlumbingFlow = (
   );
 };
 
+const writesRows = (flow: StatementFlow): flow is DataFlow =>
+  flow._tag === "DataFlow" && flow.write !== "none";
+
+/** Whether the engine may let two writes of one statement meet on a row. */
+const mayCollide = (a: DataFlow, b: DataFlow) =>
+  (!a.target || !b.target || sameTable(a.target, b.target)) &&
+  (a.disjointGroup === undefined || a.disjointGroup !== b.disjointGroup);
+
+/** `flow` when which rows it writes, and with what, cannot be known. */
+const unpredictable = (flow: DataFlow): DataFlow => ({
+  ...flow,
+  assignments: flow.assignments.map(({ column, value }) => ({
+    column,
+    value: {
+      _tag: "Opaque",
+      reads: columnsRead(value).map(({ column, table }) => ({ column, table })),
+    },
+  })),
+  rows: { ...flow.rows, shape: { _tag: "Opaque" } },
+});
+
+/**
+ * The flows of each statement, in order, as composition and the checks read them (ADR 0054
+ * Decision 2): writes of one statement that may meet on a row are unpredictable. Applying it again
+ * changes nothing.
+ */
+export const statementGroups = (
+  flows: readonly StatementFlow[],
+): readonly (readonly StatementFlow[])[] => {
+  const groups: StatementFlow[][] = [];
+  for (const flow of flows) {
+    const group = groups.at(-1);
+    if (group?.[0]!.statement === flow.statement && group[0].document === flow.document) {
+      group.push(flow);
+    } else {
+      groups.push([flow]);
+    }
+  }
+  return groups.map((group) =>
+    group.map((flow, index) =>
+      writesRows(flow) &&
+      group.some((other, at) => at !== index && writesRows(other) && mayCollide(flow, other))
+        ? unpredictable(flow)
+        : flow,
+    ),
+  );
+};
+
 /**
  * Classifies each data flow and each `ColumnConverted` step of a file (ADR 0048 Decision 6,
  * "First classification"). What the correspondence does not explain is authored.
  */
 export const classifyFlows = (input: ClassifyFlowsInput): readonly FlowClass[] =>
-  input.flows.flatMap((flow, index): FlowClass[] => {
-    const earlier = structureSteps(input.flows.slice(0, index));
-    const later = structureSteps(input.flows.slice(index + 1));
-    const entry = (plumbing: boolean): FlowClass => ({
-      class: plumbing ? "plumbing" : "authored",
-      ...(flow.document === undefined ? {} : { document: flow.document }),
-      statement: flow.statement,
-    });
-    if (flow._tag === "DataFlow") {
-      return [entry(isPlumbingFlow(input, flow, earlier, later))];
-    }
-    return flow.steps.flatMap((step, at) =>
-      step._tag === "ColumnConverted"
-        ? [
-            entry(
-              isPlumbingAssignment(
-                input,
-                [...earlier, ...flow.steps.slice(0, at)],
-                [...flow.steps.slice(at + 1), ...later],
-                step,
-                step.table,
-                step.value,
+  statementGroups(input.flows)
+    .flat()
+    .flatMap((flow, index, flows): FlowClass[] => {
+      const earlier = structureSteps(flows.slice(0, index));
+      const later = structureSteps(flows.slice(index + 1));
+      const entry = (plumbing: boolean): FlowClass => ({
+        class: plumbing ? "plumbing" : "authored",
+        ...(flow.document === undefined ? {} : { document: flow.document }),
+        statement: flow.statement,
+      });
+      if (flow._tag === "DataFlow") {
+        return [entry(isPlumbingFlow(input, flow, earlier, later))];
+      }
+      return flow.steps.flatMap((step, at) =>
+        step._tag === "ColumnConverted"
+          ? [
+              entry(
+                isPlumbingAssignment(
+                  input,
+                  [...earlier, ...flow.steps.slice(0, at)],
+                  [...flow.steps.slice(at + 1), ...later],
+                  step,
+                  step.table,
+                  step.value,
+                ),
               ),
-            ),
-          ]
-        : [],
-    );
-  });
+            ]
+          : [],
+      );
+    });
 
 /** The identity the engine gives a new row: a rowid, an identity or a sequence value. */
 export const identityCall: ValueExpression = {

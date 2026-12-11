@@ -269,9 +269,10 @@ export interface Dialect<
   ) => Effect.Effect<DatabaseSchema, E, R>;
   /**
    * Replays `ast` as `toDatabaseSchema` does, with the same externals and combined documents, and
-   * returns one flow per statement of every document, in order (ADR 0048 Decision 3). A document
-   * that does not replay fails as it does there. Absent means every data statement is `Opaque`
-   * with `opaque` rows.
+   * returns the flows of every statement of every document, in order (ADR 0048 Decision 3): at
+   * least one per statement, several consecutive ones when it has several effects (ADR 0054
+   * Decision 2). A document that does not replay fails as it does there. Absent means every data
+   * statement is `Opaque` with `opaque` rows.
    */
   readonly toDataFlow?: (
     ast: Ast,

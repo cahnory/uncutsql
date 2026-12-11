@@ -1066,3 +1066,77 @@ test("a fit guard does not stand for a drop or type change guard", () => {
     ),
   );
 });
+
+// Several flows of one statement (ADR 0054 Decision 2).
+
+/** The checks of one statement whose flows are `flows`. */
+const together = (flows: readonly StatementFlow[], extra: Extra = {}) =>
+  checkDataFlows({ after: schema, answers: [], flows, schema, ...extra });
+
+test("a statement's flows read before its steps destroy anything", () => {
+  const archiveFull = data([column("full")]);
+  const { refusals } = together([structure(drop("full")), archiveFull], { after: withoutFull });
+  assert.deepEqual(refusals, []);
+});
+
+test("fit and loss are checked for every flow of a statement", () => {
+  const flows = [
+    fitting(numberText),
+    data([], {
+      assignments: [{ column: "first", value: literal }],
+      domains: { reads: [], targets: [into("first")] },
+      rows: { shape: whereFull, sources: [users] },
+      target: users,
+      write: "insert",
+    }),
+  ];
+  const result = together(flows, {
+    fitGuard: () => ({ _tag: "NoGuardPossible", coercion: "it rounds" }),
+  });
+  assert.deepEqual(
+    result.refusals.map((item) => [item.code, item.statement, item.table]),
+    [
+      ["NeverFits", 0, archive],
+      ["NoFitGuard", 0, users],
+    ],
+  );
+  assert.ok(
+    result.risks.some(
+      ({ statement, text }) =>
+        statement === 0 && text === "copies only the rows of `users` matching its condition",
+    ),
+  );
+  assert.equal(result.harmlessWrites.length, 1);
+});
+
+test("a statement has one entry of fit guards and of harmless writes", () => {
+  const targets = [into("target0"), into("first")];
+  const result = together(
+    [
+      data([unknown], { domains: { reads: [], targets } }),
+      data([], {
+        assignments: [{ column: "first", value: unknown }],
+        domains: { reads: [], targets },
+        target: users,
+      }),
+    ],
+    { fitGuard: ({ column: name }) => ({ _tag: "Guard", statements: [`check ${name}`] }) },
+  );
+  assert.deepEqual(result.fitGuards, [
+    { statement: 0, statements: ["check target0", "check first"] },
+  ]);
+  assert.deepEqual(result.harmlessWrites, [{ columns: [], statement: 0 }]);
+});
+
+test("writes of one table are checked as unpredictable", () => {
+  const result = together([fitting(numberText), fitting(numberText)]);
+  assert.deepEqual(
+    result.refusals.filter(({ code }) => code === "NeverFits"),
+    [],
+  );
+});
+
+test("a write into a table the statement creates destroys nothing", () => {
+  const { harmlessWrites } = together([create(["first"]), copy(["first"])]);
+  assert.deepEqual(harmlessWrites, [{ columns: "every column", statement: 0 }]);
+});

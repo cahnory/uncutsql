@@ -16,6 +16,7 @@ import {
   sameTable,
   sourceColumn,
   sourceTable,
+  statementGroups,
   traceBack,
   valueReads,
 } from "./data-flow.ts";
@@ -102,7 +103,10 @@ export interface DataChecks {
     readonly statement: number;
     readonly statements: readonly string[];
   }[];
-  /** One entry per data flow with a known target and per flow without steps. */
+  /**
+   * One entry per statement that writes a known target or has a flow without steps: what every one
+   * of its writes is harmless on.
+   */
   readonly harmlessWrites: readonly HarmlessWrites[];
   /** In statement order. */
   readonly refusals: readonly DiffDiagnostic[];
@@ -420,20 +424,28 @@ const carriedRefusals = (
     }
   };
 
-  for (const flow of flows) {
-    if (flow._tag === "DataFlow") {
-      if (flow.guard) {
-        guard(flow);
-        continue;
-      }
-      for (const { value } of flow.assignments) {
-        for (const ref of columnsRead(value)) {
-          const found = startingColumn(ref);
-          if (found) {
-            read.add(columnKey(found.table, found.column));
-          }
+  const readBy = (flow: DataFlow) => {
+    if (flow.guard) {
+      guard(flow);
+      return;
+    }
+    for (const { value } of flow.assignments) {
+      for (const ref of columnsRead(value)) {
+        const found = startingColumn(ref);
+        if (found) {
+          read.add(columnKey(found.table, found.column));
         }
       }
+    }
+  };
+
+  // A statement reads before any of its steps destroys anything.
+  const ordered = statementGroups(flows).flatMap((group) =>
+    group.toSorted((a, b) => Number(a._tag !== "DataFlow") - Number(b._tag !== "DataFlow")),
+  );
+  for (const flow of ordered) {
+    if (flow._tag === "DataFlow") {
+      readBy(flow);
       continue;
     }
     for (const step of flow.steps) {
@@ -815,19 +827,59 @@ const harmlessColumns = (flow: DataFlow, tables: FoldState): HarmlessWrites["col
   });
 };
 
+/** The columns harmless in both. */
+const commonColumns = (
+  a: HarmlessWrites["columns"],
+  b: HarmlessWrites["columns"],
+): HarmlessWrites["columns"] => {
+  if (a === "every column") {
+    return b;
+  }
+  return b === "every column" ? a : a.filter((column) => b.includes(column));
+};
+
+/**
+ * What each write of a statement is harmless on, `tables` being the content before the statement;
+ * `undefined` for a write without a known target.
+ */
+const harmlessOf = (
+  group: readonly StatementFlow[],
+  tables: FoldState,
+): readonly (HarmlessWrites["columns"] | undefined)[] => {
+  const created = new Set(
+    group.flatMap((flow) =>
+      flow._tag === "StructureFlow"
+        ? flow.steps.flatMap((step) => (step._tag === "TableCreated" ? [tableKey(step.table)] : []))
+        : [],
+    ),
+  );
+  return group.flatMap((flow): (HarmlessWrites["columns"] | undefined)[] => {
+    if (flow._tag === "StructureFlow") {
+      // A data statement the dialect lowers this way, as SQLite's sequence carry, changes no content.
+      return flow.steps.length === 0 ? ["every column"] : [];
+    }
+    if (flow.write === "none") {
+      return [];
+    }
+    if (!flow.target) {
+      return [undefined];
+    }
+    return [created.has(tableKey(flow.target)) ? "every column" : harmlessColumns(flow, tables)];
+  });
+};
+
 const harmlessWritesOf = (
   schema: DatabaseSchema,
   flows: readonly StatementFlow[],
 ): readonly HarmlessWrites[] => {
   const found: HarmlessWrites[] = [];
-  foldFlows({ flows, schema }, (flow, tables) => {
-    if (flow._tag === "DataFlow") {
-      if (flow.target && flow.write !== "none") {
-        found.push({ columns: harmlessColumns(flow, tables), statement: flow.statement });
-      }
-    } else if (flow.steps.length === 0) {
-      // A data statement the dialect lowers this way, as SQLite's sequence carry, changes no content.
-      found.push({ columns: "every column", statement: flow.statement });
+  foldFlows({ flows, schema }, (group, tables) => {
+    const writes = harmlessOf(group, tables);
+    if (writes.some((columns) => columns !== undefined)) {
+      const columns = writes
+        .map((item) => item ?? [])
+        .reduce<HarmlessWrites["columns"]>(commonColumns, "every column");
+      found.push({ columns, statement: group[0]!.statement });
     }
   });
   return found;
@@ -912,12 +964,9 @@ const fitVerdicts = (
   const fitGuards: DataChecks["fitGuards"][number][] = [];
   const refusals: DiffDiagnostic[] = [];
   const empty = new Set<string>();
-  for (const flow of flows) {
-    // Read before this flow's own write is counted.
-    const first = flow._tag === "DataFlow" && flow.target && empty.has(tableKey(flow.target));
-    trackEmpty(empty, flow);
-    if (flow._tag !== "DataFlow" || flow.guard || !flow.domains || !flow.target) {
-      continue;
+  const check = (flow: DataFlow, first: boolean): readonly string[] => {
+    if (flow.guard || !flow.domains || !flow.target) {
+      return [];
     }
     const guards: string[] = [];
     const asked = authored.has(location(flow)) ? fitGuard : undefined;
@@ -978,8 +1027,25 @@ const fitVerdicts = (
         emptyOnly.push(lineAt(flow, reason));
       }
     }
-    if (guards.length > 0) {
-      fitGuards.push({ ...at(flow), statements: guards });
+    return guards;
+  };
+  for (const group of statementGroups(flows)) {
+    // The tables the statement creates count; its own writes do not.
+    for (const flow of group.filter((flow) => flow._tag === "StructureFlow")) {
+      trackEmpty(empty, flow);
+    }
+    const writes = group
+      .filter((flow) => flow._tag === "DataFlow")
+      .map((flow) => ({
+        first: flow.target !== undefined && empty.has(tableKey(flow.target)),
+        flow,
+      }));
+    for (const { flow } of writes) {
+      trackEmpty(empty, flow);
+    }
+    const statements = writes.flatMap(({ first, flow }) => check(flow, first));
+    if (statements.length > 0) {
+      fitGuards.push({ ...at(group[0]!), statements });
     }
   }
   return { emptyOnly, fitGuards, refusals };
@@ -990,11 +1056,11 @@ const byStatement = (a: { statement?: number }, b: { statement?: number }) =>
 
 /** The checks of one file. */
 export const checkDataFlows = (input: DataChecksInput): DataChecks => {
-  const { flows } = input;
-  if (!flows) {
+  if (!input.flows) {
     const refusals = uncheckedMigrations(input.answers);
     return { emptyOnly: [], fitGuards: [], harmlessWrites: [], refusals, risks: [] };
   }
+  const flows = statementGroups(input.flows).flat();
   const answers = tableAnswers(input.answers);
   const classification: ClassifyFlowsInput = {
     after: input.after,

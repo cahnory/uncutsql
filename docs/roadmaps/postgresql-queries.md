@@ -25,17 +25,17 @@ Decided with the user (2026-12-11):
 
 ## Milestones
 
-| ID     | Owner             | Depends on     | Deliverable                                               | Relative effort | Status     |
-| ------ | ----------------- | -------------- | --------------------------------------------------------- | --------------- | ---------- |
-| PGQ-01 | Docs              | —              | ADR 0054 accepted, speed budget                           | Low             | ✅ Done    |
-| PGQ-02 | Core / PostgreSQL | PGQ-01         | Several flows per statement, `TRUNCATE`                   | Medium          | ⏳ Pending |
-| PGQ-03 | PostgreSQL        | PGQ-01         | Query statements and clauses                              | Medium          | ⏳ Pending |
-| PGQ-04 | PostgreSQL        | PGQ-03         | `FROM` items and joins                                    | Medium–high     | ⏳ Pending |
-| PGQ-05 | PostgreSQL        | PGQ-02, PGQ-04 | `INSERT`, `UPDATE`, `DELETE`, writes to views             | Medium–high     | ⏳ Pending |
-| PGQ-06 | PostgreSQL        | PGQ-05         | `MERGE`                                                   | Medium–high     | ⏳ Pending |
-| PGQ-07 | PostgreSQL        | PGQ-06         | `WITH`, read-only and data-modifying                      | High            | ⏳ Pending |
-| PGQ-08 | PostgreSQL        | PGQ-02, PGQ-07 | Query result typing, `CREATE TABLE … AS`, `SELECT … INTO` | High            | ⏳ Pending |
-| PGQ-09 | Harness / all     | PGQ-02..08     | Rejection probes, 100%, documentation, release            | Medium          | ⏳ Pending |
+| ID     | Owner             | Depends on     | Deliverable                                               | Relative effort | Status         |
+| ------ | ----------------- | -------------- | --------------------------------------------------------- | --------------- | -------------- |
+| PGQ-01 | Docs              | —              | ADR 0054 accepted, speed budget                           | Low             | ✅ Done        |
+| PGQ-02 | Core / PostgreSQL | PGQ-01         | Several flows per statement, `TRUNCATE`                   | Medium          | 🚧 In progress |
+| PGQ-03 | PostgreSQL        | PGQ-01         | Query statements and clauses                              | Medium          | ⏳ Pending     |
+| PGQ-04 | PostgreSQL        | PGQ-03         | `FROM` items and joins                                    | Medium–high     | ⏳ Pending     |
+| PGQ-05 | PostgreSQL        | PGQ-02, PGQ-04 | `INSERT`, `UPDATE`, `DELETE`, writes to views             | Medium–high     | ⏳ Pending     |
+| PGQ-06 | PostgreSQL        | PGQ-05         | `MERGE`                                                   | Medium–high     | ⏳ Pending     |
+| PGQ-07 | PostgreSQL        | PGQ-06         | `WITH`, read-only and data-modifying                      | High            | ⏳ Pending     |
+| PGQ-08 | PostgreSQL        | PGQ-02, PGQ-07 | Query result typing, `CREATE TABLE … AS`, `SELECT … INTO` | High            | ⏳ Pending     |
+| PGQ-09 | Harness / all     | PGQ-02..08     | Rejection probes, 100%, documentation, release            | Medium          | ⏳ Pending     |
 
 ```mermaid
 flowchart TD
@@ -50,6 +50,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class Q1 done
+    class Q2 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -70,7 +71,8 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### PGQ-02 — Several flows per statement, `TRUNCATE`
 
-- [ ] Core: a statement may lower to several flows; composition applies them on one snapshot, and two flows of one statement writing the same table make those flows `opaque` unless the dialect marks them as disjoint ([ADR 0054 Decision 2](../adr/0054-postgresql-queries-and-data-statements.md#decision-2--several-flows-per-statement-one-snapshot)). The fit, loss and cost checks read them so. SQLite flows are unchanged.
+- [x] Core: a statement may lower to several flows; composition applies them on one snapshot, and two flows of one statement writing the same table make those flows `opaque` unless the dialect marks them as disjoint ([ADR 0054 Decision 2](../adr/0054-postgresql-queries-and-data-statements.md#decision-2--several-flows-per-statement-one-snapshot)). The fit, loss and cost checks read them so. SQLite flows are unchanged.
+      Done: [contract](../../libs/core/DEVELOPMENT.md#several-flows-per-statement).
 - [ ] `TRUNCATE`: `ONLY name`, `name *`, `RESTART IDENTITY`, `CONTINUE IDENTITY`, `CASCADE`, `RESTRICT`. One `truncate` flow per table, `CASCADE` adding the referencing tables recursively; `RESTRICT` refused as PostgreSQL refuses it (ADR 0054 Decision 5.4).
 
 **Acceptance:** the coverage report shows `TRUNCATE` covered. Core tests cover one-snapshot reads and the same-table rule; the existing data-flow, fit and data-migration corpus tests pass unchanged except the several-table `TRUNCATE` cases, which now name their targets.

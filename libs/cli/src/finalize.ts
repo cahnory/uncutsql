@@ -28,7 +28,12 @@ import type {
 
 import { ApplicationError, describeChanges, loadRange, replayChain, replayFile } from "./chain.ts";
 import type { ReplayFile } from "./chain.ts";
-import { collectDataUses, collectPairFlows, holdsDataStatements } from "./data-tables.ts";
+import {
+  collectDataUses,
+  collectPairFlows,
+  holdsDataStatements,
+  tableLabel,
+} from "./data-tables.ts";
 import type { PairFlows } from "./data-tables.ts";
 import { chainHeaderPattern, schemaDigest } from "./lock.ts";
 import type { SchemaLock } from "./lock.ts";
@@ -380,14 +385,24 @@ const unwrittenFitGuards = (
   flows: DataChecksInput["flows"],
 ): DiffDiagnostic[] =>
   fitGuards.map(({ document, statement }) => {
-    const flow = flows?.find((item) => item.statement === statement && item.document === document);
+    const targets = (flows ?? []).flatMap((flow) =>
+      flow._tag === "DataFlow" &&
+      flow.domains &&
+      flow.target &&
+      flow.statement === statement &&
+      flow.document === document
+        ? [flow.target]
+        : [],
+    );
+    // Several tables of one statement: the entry does not say which asked.
+    const [target] = new Set(targets.map(tableLabel)).size === 1 ? targets : [];
     return {
       code: "UnwrittenFitGuard",
       ...(document === undefined ? {} : { document }),
       message: `${name} answers a fit guard for this write, but fit guards are not written yet (ADR 0049 Decision 4). Write the conversion explicitly, for example with CAST.`,
       side: "after",
       statement,
-      table: (flow?._tag === "DataFlow" && flow.target) || { name: "" },
+      table: target ?? { name: "" },
     };
   });
 
