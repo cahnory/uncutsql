@@ -96,6 +96,7 @@ import {
 } from "./derived-tables.ts";
 import type { NamesOf } from "./derived-tables.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
+import { partCtes } from "./query-nodes.ts";
 import { createTableInsert } from "./query-result-types.ts";
 import { nextvalDefault } from "./sequences.ts";
 import { externalTable, temporaryOf, temporarySchema } from "./temporary-tables.ts";
@@ -1527,25 +1528,27 @@ const writeFlows = (statement: DataStatement, state: ReplayState): readonly Flow
   const holder: WithClause =
     statement._tag === "QueryStatement" ? statement.query : "with" in statement ? statement : {};
   const ctes = holder.with ?? [];
-  const parts = ctes.flatMap((cte, at) =>
-    isCteWrite(cte.query)
-      ? [
-          dataFlow(
-            {
-              ...cte.query,
-              ...(at === 0
-                ? {}
-                : {
-                    ...(holder.recursive ? { recursive: true as const } : {}),
-                    with: [...ctes.slice(0, at), ...(cte.query.with ?? [])],
-                  }),
-            },
-            state,
-            at,
-          ),
-        ]
-      : [],
-  );
+  const parts = ctes.flatMap((cte, at) => {
+    if (!isCteWrite(cte.query)) {
+      return [];
+    }
+    const visible = partCtes(holder, cte, at);
+    return [
+      dataFlow(
+        {
+          ...cte.query,
+          ...(visible.length === 0
+            ? {}
+            : {
+                ...(holder.recursive ? { recursive: true as const } : {}),
+                with: [...visible, ...(cte.query.with ?? [])],
+              }),
+        },
+        state,
+        at,
+      ),
+    ];
+  });
   return [...parts, dataFlow(statement, state, ctes.length)].flat();
 };
 

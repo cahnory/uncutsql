@@ -133,6 +133,19 @@ export const cteReferences = (node: unknown, names: ReadonlySet<string>): readon
 export const selfReferencing = (clause: WithClause, cte: CommonTableExpression): boolean =>
   clause.recursive === true && cteReferences(cte.query, new Set([cte.name])).length > 0;
 
+/**
+ * The CTEs a data-modifying CTE `cte`, at position `at` of `holder`, can read: the ones before it,
+ * or every other one under `WITH RECURSIVE`.
+ */
+export const partCtes = (
+  holder: WithClause,
+  cte: CommonTableExpression,
+  at: number,
+): readonly CommonTableExpression[] =>
+  holder.recursive
+    ? (holder.with ?? []).filter((item) => item !== cte)
+    : (holder.with ?? []).slice(0, at);
+
 /** The other CTEs of a `WITH RECURSIVE` that `cte` reads. */
 export const cteDependencies = (
   clause: WithClause,

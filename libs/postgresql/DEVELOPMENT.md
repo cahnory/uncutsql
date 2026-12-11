@@ -2127,7 +2127,8 @@ item (`unsupported`).
   `INSERT … SELECT` `Opaque` (no test or corpus expectation held it). A placed derived table keeps
   its column names, so a chain of CTEs or derived tables lowers.
 - Data-modifying CTEs (ADR 0054 Decisions 4.2 and 4.3): `resolveDataStatement` resolves each as the
-  same statement over the CTEs before it; its reads and writes join the statement's, and
+  same statement over the CTEs before it, or over all the others under `RECURSIVE` (`partCtes` in
+  `src/model/query-nodes.ts`, used by `flowLowering` too); its reads and writes join the statement's, and
   `DataFacts.parts` (core `DataStatementPart`) lists its kind, target and overwrites, which finalize
   asks about one by one (kind and target of the use stay the statement's). Name checks see the
   structure before the statement. `flowLowering` gives the CTEs' flows first, in `WITH` order, then
@@ -2135,7 +2136,8 @@ item (`unsupported`).
   same-table rule makes two parts writing one table `opaque`. A reference to a data-modifying CTE
   is placed as `carriedWrite` (`src/model/cte-sources.ts`): for `DELETE` and `UPDATE`, the query of
   its target, `FROM` or `USING` and `WHERE` whose `RETURNING` columns are the assigned value (`new`,
-  unqualified) or the column before the statement (`old`, `DELETE`). `INSERT`, `MERGE`, `WHERE
+  unqualified) or the column before the statement (`old`, `DELETE`). In a `DELETE`, `new` (or the new alias)
+  carries NULL, as PostgreSQL 18 returns. `INSERT`, `MERGE`, `WHERE
   CURRENT OF`, a column set to `DEFAULT` or to a subfield, a subquery in `RETURNING` and a `*`
   beside several `FROM` items have no exact carry: the source is `opaque` (as a recursive CTE).
   Harmless overwrites are per statement, so a CTE's overwrites always ask.

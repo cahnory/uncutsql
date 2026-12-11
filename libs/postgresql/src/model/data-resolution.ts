@@ -39,7 +39,7 @@ import type { MergeSides, ReturningReads } from "./column-uses.ts";
 import { mapReferences } from "./derived-tables.ts";
 import { relationIdentity } from "./identity.ts";
 import { termColumn } from "./indexes.ts";
-import { cteQuery } from "./query-nodes.ts";
+import { cteQuery, partCtes } from "./query-nodes.ts";
 import { relationOfKey } from "./scopes.ts";
 import type { ColumnsOf, Entry, UnresolvedName } from "./scopes.ts";
 import {
@@ -717,7 +717,10 @@ export const resolveDataStatement = (
     if (!isCteWrite(cte.query)) {
       continue;
     }
-    const before = ctes.slice(0, at).map((item) => ({ ...item, query: cteQuery(item.query) }));
+    const before = partCtes(holder, cte, at).map((item) => ({
+      ...item,
+      query: cteQuery(item.query),
+    }));
     const inner = resolveDataStatement(
       state,
       temporaries,

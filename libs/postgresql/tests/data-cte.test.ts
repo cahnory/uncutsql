@@ -97,6 +97,45 @@ test("DELETE carries the columns before the statement", () => {
   assert.deepEqual(values["a"], { _tag: "Column", column: "a", table: t });
 });
 
+const assigned = (sql: string, column: string, at = 1) =>
+  flows(sql)[at]!.assignments.find((item) => item.column === column)!.value;
+
+test("`new` in a DELETE's RETURNING is NULL; old and unqualified names carry the column", () => {
+  const into = (output: string) =>
+    `WITH d AS (DELETE FROM t RETURNING ${output}) INSERT INTO s (id, a) SELECT 1, a FROM d`;
+  const nothing = assigned(
+    "WITH d AS (DELETE FROM t RETURNING id) INSERT INTO s (id, a) SELECT 1, NULL FROM d",
+    "a",
+  );
+  for (const output of ["new.a", "WITH (NEW AS n) n.a AS a", "new.*"]) {
+    const sql =
+      output === "new.*"
+        ? "WITH d AS (DELETE FROM t RETURNING new.*) INSERT INTO s (id, a) SELECT id, a FROM d"
+        : into(output);
+    const value = assigned(sql, "a");
+    assert.notDeepEqual(value, { _tag: "Column", column: "a", table: t }, output);
+    assert.equal(value._tag, nothing._tag, output);
+  }
+  for (const output of ["a", "old.a"]) {
+    assert.deepEqual(assigned(into(output), "a"), { _tag: "Column", column: "a", table: t });
+  }
+});
+
+test("under RECURSIVE a data-modifying CTE reads later CTEs; otherwise only earlier ones", () => {
+  const recursive =
+    "WITH RECURSIVE d AS (DELETE FROM t WHERE id IN (SELECT n FROM r) RETURNING id), r (n) AS (SELECT 1) SELECT id FROM d";
+  const [part] = flows(recursive);
+  assert.equal(part!.write, "delete");
+  // The CTE `r` shadows a table of the same name.
+  const shadowing = flows(`CREATE TABLE r (n integer);\n${recursive}`).filter(
+    (flow) => flow.write === "delete",
+  );
+  assert.equal(shadowing.length, 1);
+  assert.ok(!JSON.stringify(shadowing[0]!.reads).includes('"name":"r"'));
+  assert.ok(!JSON.stringify(shadowing[0]!.rows).includes('"name":"r"'));
+  assert.deepEqual(diagnostics(recursive.replace("WITH RECURSIVE", "WITH")), ["UndeclaredTable"]);
+});
+
 // Core's same-table rule (ADR 0054 Decision 2.3) reads `disjointGroup`: flows of one statement that
 // write one table are unpredictable unless they share a group, which only a MERGE gives its own.
 test("parts writing one table share no group; each MERGE has its own", () => {

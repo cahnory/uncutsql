@@ -21,7 +21,9 @@ import { namingColumn } from "./scopes.ts";
  * `FROM` or `USING` items, its `WHERE`, and its outputs with the assigned values for `new`.
  * `undefined` when the carried values are not known exactly (the source is then `opaque`): an
  * `INSERT` or `MERGE`, `WHERE CURRENT OF`, a column set to `DEFAULT`, to a subfield or to a
- * subscript, a subquery in an output, or a `*` beside several `FROM` items.
+ * subscript, a subquery in an output, or a `*` beside several `FROM` items. In a `DELETE`, `new`
+ * (or the new alias) is NULL, as PostgreSQL 18 returns; `old`, the alias and unqualified names
+ * keep the column before the statement.
  */
 export const carriedWrite =
   (namesOf: NamesOf) =>
@@ -53,6 +55,7 @@ export const carriedWrite =
           : (target.value as Expression),
       );
     }
+    const deleted = write._tag === "Delete";
     let exact = true;
     /** The value of a target column: `after` for `new` and unqualified names. */
     const column = (name: string, after: boolean): Expression => {
@@ -83,6 +86,9 @@ export const carriedWrite =
             ? columns.includes(name)
             : table === alias || old.has(table) || fresh.has(table))
         ) {
+          if (deleted && table !== undefined && fresh.has(table) && !old.has(table)) {
+            return columns.includes(name) ? { _tag: "NullLiteral" } : node;
+          }
           return column(name, table === undefined || !old.has(table));
         }
         return node;
@@ -109,7 +115,10 @@ export const carriedWrite =
         outputs.push(
           ...columns.map((name): ResultColumn => ({
             _tag: "ExpressionColumn",
-            expression: column(name, after),
+            expression:
+              deleted && table !== undefined && fresh.has(table) && !old.has(table)
+                ? { _tag: "NullLiteral" }
+                : column(name, after),
             label: name,
           })),
         );
