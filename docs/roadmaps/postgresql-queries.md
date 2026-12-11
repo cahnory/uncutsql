@@ -126,10 +126,8 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 ### PGQ-06 — `MERGE`
 
 - [x] Parse every `MERGE` form of the catalog: `ONLY`, aliases, table or query source, `WHEN MATCHED`, `WHEN NOT MATCHED [BY TARGET]`, `WHEN NOT MATCHED BY SOURCE`, `AND` conditions, `UPDATE SET` (row-value forms included), `DELETE`, `INSERT` (column list, `OVERRIDING`, `DEFAULT VALUES`), `DO NOTHING`, several `WHEN` clauses, `RETURNING` with `merge_action()` and `old` / `new`.
-      Done.
 - [x] Name checks, read and write sets, and the flows of ADR 0054 Decision 5.3; triggers and foreign-key actions as for the other writes.
-      Done: see [MERGE names and sets](../../libs/postgresql/DEVELOPMENT.md#merge-names-and-sets-adr-0054-decision-53-pgq-06-2).
-      Status (PGQ-06-3): done; `INSERT` lists that differ between the `MERGE`'s branches union their columns, so an unknown column refuses instead of crashing.
+      Done: [MERGE names and sets](../../libs/postgresql/DEVELOPMENT.md#merge-names-and-sets-adr-0054-decision-53-pgq-06-2); PGQ-06-3 unions `INSERT` columns across branches.
 
 **Acceptance:** the coverage report shows `MERGE` covered, except `WITH … MERGE` (PGQ-07). Data-flow tests cover each action kind and a mixed `MERGE`; a differential test against PostgreSQL checks the written values of a representative `MERGE`.
 **Depends on:** PGQ-05
