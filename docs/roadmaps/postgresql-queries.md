@@ -165,6 +165,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] `pnpm bench:dialects` is within the PGQ-01 budget. Done: all three measures are within +25% of 02afb0f2 ([record](../../libs/postgresql/DEVELOPMENT.md#budget-check-at-pgq-09-2026-12-11)).
 - [x] `libs/postgresql/README.md` covers queries, data statements, `CREATE TABLE … AS` and their effects; `libs/postgresql/DEVELOPMENT.md` and `libs/core/DEVELOPMENT.md` match; the root README is current. Changesets for each changed package. Done: README and changesets updated; the root README needed no change.
 - [x] PGQ-09-4: migrations accept every query and data statement form the dialect parses before `COMMIT` (ADR 0046 Decision 2.1); the driver allowlist no longer refuses `MERGE`, `RETURNING`, `TRUNCATE` options, `SELECT … INTO` or data-modifying `WITH`. Done: `allowed()` in the driver and its tests; after-`COMMIT` refusal unchanged.
+- [x] PGQ-09-5: `.changeset/postgresql-queries-with-postgresql.md` is `major`, with a `Breaking:` line per concern. Done: the AST, schema-file, view-write, `TRUNCATE`, `set_config` and volatile-function changes are listed; the branch's other breaking entries in `libs/postgresql/DEVELOPMENT.md` are added.
 
 **Acceptance:** `pnpm verify` passes; the sections of this roadmap read 100% in the PostgreSQL report.
 **Depends on:** PGQ-02, PGQ-03, PGQ-04, PGQ-05, PGQ-06, PGQ-07, PGQ-08
