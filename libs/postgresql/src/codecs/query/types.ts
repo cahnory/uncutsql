@@ -169,11 +169,27 @@ export type QueryBody = CompoundSelect | SelectCore | TableBody | ValuesBody;
  */
 export type QueryOperand = Query | QueryBody;
 
-/** `expr [ASC | DESC] [NULLS FIRST | LAST]`. */
+/** The operator of `USING`, which is not resolved. `!=` reads as `<>`. */
+export interface SortOperator {
+  readonly operator: string;
+  readonly schema?: string;
+}
+
+/** `expr [ASC | DESC | USING operator] [NULLS FIRST | LAST]`. */
 export interface OrderTerm {
   readonly expression: Expression;
   readonly nulls?: "FIRST" | "LAST";
   readonly order?: "ASC" | "DESC";
+  /** Never with `order`. */
+  readonly using?: SortOperator;
+}
+
+/** `FOR strength [OF name [, …]] [NOWAIT | SKIP LOCKED]`. */
+export interface LockingClause {
+  /** At least one `FROM` item name of the query when present. */
+  readonly of?: readonly string[];
+  readonly strength: "KEY SHARE" | "NO KEY UPDATE" | "SHARE" | "UPDATE";
+  readonly wait?: "NOWAIT" | "SKIP LOCKED";
 }
 
 /**
@@ -191,17 +207,22 @@ export interface CommonTableExpression {
 }
 
 /**
- * A query: `[WITH cte [, …]]`, a body, then `[ORDER BY term [, …]] [LIMIT n] [OFFSET n]`. `LIMIT`
- * and `OFFSET` hold unsigned integers as their source text and are written in that order. A query
+ * A query: `[WITH cte [, …]]`, a body, then `[ORDER BY term [, …]] [LIMIT expr] [OFFSET expr]
+ * [locking …]`, written in that order. `FETCH … ONLY` is the `limit`; `LIMIT ALL` is no limit.
+ * With `withTies` the limit is written `FETCH FIRST count ROWS WITH TIES`, after `OFFSET`. A query
  * with a `WITH` is always written in parentheses as a compound operand.
  */
 export interface Query {
   readonly _tag: "Query";
   readonly body: QueryBody;
-  readonly limit?: string;
-  readonly offset?: string;
+  readonly limit?: Expression;
+  /** At least one clause when present. */
+  readonly locking?: readonly LockingClause[];
+  readonly offset?: Expression;
   /** At least one term when present. */
   readonly orderBy?: readonly OrderTerm[];
   /** At least one CTE when present, with distinct names. */
   readonly with?: readonly CommonTableExpression[];
+  /** Needs `limit` and `orderBy`. */
+  readonly withTies?: true;
 }

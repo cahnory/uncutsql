@@ -746,7 +746,7 @@ const postgresqlCorpus: RuleCorpus = {
       "SELECT * FROM (SELECT 1) x",
       "SELECT * FROM a, b",
       "SELECT a WINDOW w AS (v)",
-      "SELECT a FROM t FOR UPDATE",
+      "SELECT a FROM t FOR DELETE",
       "SELECT * FROM (a JOIN b ON TRUE) AS j",
       "SELECT * FROM LATERAL (SELECT 1) x",
     ],

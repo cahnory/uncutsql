@@ -18,11 +18,15 @@ import {
 } from "../create-table/clauses.ts";
 import type { Reader } from "../create-table/clauses.ts";
 import { rejectAt } from "../expression/members.ts";
+import type { Expression } from "../expression/types.ts";
 import { keyword } from "../lexical.ts";
 import type { PostgresNames } from "../lexical.ts";
-import { rowCount } from "./order-limit.ts";
+import { lockingClauseRule, tailError } from "./locking.ts";
+import { limitsRule } from "./order-limit.ts";
+import type { Limits } from "./order-limit.ts";
 import type {
   CommonTableExpression,
+  LockingClause,
   OrderTerm,
   Query,
   QueryOperand,
@@ -36,8 +40,7 @@ const words = {
   all: keyword("ALL"),
   as: keyword("AS"),
   distinct: keyword("DISTINCT"),
-  limit: keyword("LIMIT"),
-  offset: keyword("OFFSET"),
+  for: keyword("FOR"),
   orderBy: phrase("ORDER BY"),
   recursive: keyword("RECURSIVE"),
   with: keyword("WITH"),
@@ -71,12 +74,6 @@ const rejectedCteTails: readonly (readonly [Codec<void>, string])[] = [
   [keyword("CYCLE"), "CYCLE"],
 ];
 
-/** Clauses after a query, outside the subset. */
-const rejectedTails: readonly (readonly [Codec<void>, string])[] = [
-  [keyword("FETCH"), "FETCH FIRST"],
-  [keyword("FOR"), "a locking clause"],
-];
-
 /** The operators of each level, loosest first. INTERSECT binds tighter than UNION and EXCEPT. */
 const levels: readonly (readonly (readonly [Codec<void>, SetOperator])[])[] = [
   [
@@ -93,12 +90,13 @@ const isOperator = (value: unknown): value is SetOperator =>
   value === "UNION" || value === "INTERSECT" || value === "EXCEPT";
 
 /** The clauses after a query body. */
-type Clauses = Pick<Query, "limit" | "offset" | "orderBy">;
+type Clauses = Limits & Pick<Query, "locking" | "orderBy">;
 
 const hasClauses = (query: Query): boolean =>
   query.orderBy !== undefined ||
   query.limit !== undefined ||
   query.offset !== undefined ||
+  query.locking !== undefined ||
   query.with !== undefined;
 
 /**
@@ -142,7 +140,8 @@ export interface QuerySyntax {
 /**
  * Builds the query syntax of ADR 0003 Decision 4: SELECT cores, `VALUES` and `TABLE` joined by
  * `UNION | INTERSECT | EXCEPT [ALL | DISTINCT]`, with PostgreSQL's precedence (INTERSECT tighter) and left
- * associativity, then `[ORDER BY term [, …]]` and `LIMIT n` / `OFFSET n` in either order.
+ * associativity, then `[ORDER BY term [, …]]`, and the limit clauses and locking clauses, either
+ * group first (see `limitsRule` and `lockingClauseRule`).
  *
  * An operand may be a parenthesized query, nested to any depth. Parentheses that hold only a body
  * keep no node: `(SELECT …)` is its core and `(a UNION b)` its compound. A parenthesized query with
@@ -151,16 +150,18 @@ export interface QuerySyntax {
  */
 export const querySyntax = (
   primaries: QueryPrimaries,
-  orderTerm: Codec<OrderTerm>,
+  { expression, orderTerm }: { expression: Codec<Expression>; orderTerm: Codec<OrderTerm> },
   names: PostgresNames,
 ): QuerySyntax => {
   const columns = columnList(names);
+  const limits = limitsRule(expression);
+  const lockingClause = lockingClauseRule(names);
   const core = primaries.SelectCore;
 
   /** The clauses at the reader, added to `inner`'s; a clause given twice is a committed error. */
   const decodeClauses = (state: Reader, inner: Clauses): Effect.Effect<Clauses, ParseError> =>
     Effect.gen(function* () {
-      let { limit, offset, orderBy } = inner;
+      let { orderBy } = inner;
       const start = state.cursor;
       if ((yield* take(state, words.orderBy)) !== undefined) {
         if (orderBy !== undefined) {
@@ -172,26 +173,18 @@ export const querySyntax = (
         } while ((yield* take(state, comma)) !== undefined);
         orderBy = terms;
       }
-      while (true) {
-        const at = state.cursor;
-        if ((yield* take(state, words.limit)) !== undefined) {
-          if (limit !== undefined) {
-            return yield* rejectAt(at, "a single LIMIT clause");
-          }
-          limit = yield* need(state, rowCount);
-        } else if ((yield* take(state, words.offset)) !== undefined) {
-          if (offset !== undefined) {
-            return yield* rejectAt(at, "a single OFFSET clause");
-          }
-          offset = yield* need(state, rowCount);
-        } else {
-          break;
-        }
+      // The locking clauses stand together, before or after the limit clauses.
+      const before = yield* limits.decode(state, inner);
+      const locking: LockingClause[] = [...(inner.locking ?? [])];
+      const held = locking.length;
+      while (yield* peek(state, words.for)) {
+        locking.push(yield* need(state, lockingClause));
       }
-      yield* rejectForms(state, rejectedTails);
+      const { read, ...found } =
+        !before.read && locking.length > held ? yield* limits.decode(state, before) : before;
       return {
-        ...(limit === undefined ? {} : { limit }),
-        ...(offset === undefined ? {} : { offset }),
+        ...found,
+        ...(locking.length === 0 ? {} : { locking }),
         ...(orderBy === undefined ? {} : { orderBy }),
       };
     });
@@ -322,12 +315,14 @@ export const querySyntax = (
       }
       const clauses = yield* decodeClauses(state, inner ?? {});
       const withClause = ctes ?? inner?.with;
-      return {
+      const query = {
         _tag: "Query" as const,
         body: inner?.body ?? (body as Query["body"]),
         ...clauses,
         ...(withClause === undefined ? {} : { with: withClause }),
       };
+      const error = tailError(query);
+      return error === undefined ? query : yield* rejectAt(start, `a valid query (${error})`);
     });
 
   /** Writes `operand` at `level`, in parentheses when it binds looser than its position. */
@@ -398,13 +393,14 @@ export const querySyntax = (
         }
         parts.push(`ORDER BY ${terms.join(", ")}`);
       }
-      if (query.limit !== undefined) {
-        parts.push(`LIMIT ${yield* rowCount.encode(query.limit)}`);
+      parts.push(...(yield* limits.encode(query)));
+      if (query.locking !== undefined) {
+        for (const clause of yield* nonEmpty(query.locking, "locking clause")) {
+          parts.push(yield* lockingClause.encode(clause));
+        }
       }
-      if (query.offset !== undefined) {
-        parts.push(`OFFSET ${yield* rowCount.encode(query.offset)}`);
-      }
-      return parts.join(" ");
+      const error = tailError(query);
+      return error === undefined ? parts.join(" ") : yield* encodeError(error);
     });
 
   return { decode: decodeQuery, encode: encodeQuery };

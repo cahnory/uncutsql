@@ -259,9 +259,10 @@ export const resolveDataStatement = (
                 },
               }),
           reason:
-            item.code === "UndeclaredTable"
+            item.reason ??
+            (item.code === "UndeclaredTable"
               ? `relation ${item.name} is not declared by an earlier statement`
-              : `column ${item.name} is not declared`,
+              : `column ${item.name} is not declared`),
         },
         verb,
       });

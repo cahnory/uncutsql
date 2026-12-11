@@ -73,6 +73,14 @@ export const groupingExpressions = (element: unknown): readonly Record<string, u
   }
 };
 
+/** The locking clauses of a query with the `OF` name `from` written `to`. */
+export const renameLocked = (locking: unknown, from: string, to: string): unknown =>
+  mapChildren(locking, (clause) =>
+    mapChildren(clause, (names, key) =>
+      key === "of" ? mapChildren(names, (name) => (name === from ? to : name)) : names,
+    ),
+  );
+
 /** Whether a `FROM` item is or contains a `USING` join. */
 export const hasUsing = (item: unknown): boolean =>
   isRecord(item) &&

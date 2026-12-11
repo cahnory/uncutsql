@@ -26,18 +26,25 @@ const refused = [
   "w AS (GROUPS CURRENT ROW)",
 ];
 
+/** PostgreSQL refuses `sql`, and the query codec does with the same message. */
+export const assertRefusedAlike = async (
+  client: { readonly query: (sql: string) => Promise<unknown> },
+  sql: string,
+): Promise<void> => {
+  const { message } = (await client.query(sql).then(
+    () => assert.fail(`${sql} was accepted`),
+    (error: unknown) => error,
+  )) as { message: string };
+  const error = await Effect.runPromise(Effect.flip(document(query).decode(sql)));
+  assert.ok(String(error).includes(`(${message})`), `${sql}: ${message} / ${String(error)}`);
+};
+
 export const windowTests = (native: Native, server: NativeServer): void => {
   native("WINDOW clauses are refused by PostgreSQL and the parser alike", () =>
     server.withDatabase(async (client) => {
       await client.query("CREATE TABLE t (a integer)");
       for (const clause of refused) {
-        const sql = `SELECT a FROM t WINDOW ${clause}`;
-        const { message } = (await client.query(sql).then(
-          () => assert.fail(`${sql} was accepted`),
-          (error: unknown) => error,
-        )) as { message: string };
-        const error = await Effect.runPromise(Effect.flip(document(query).decode(sql)));
-        assert.ok(String(error).includes(`(${message})`), `${sql}: ${message} / ${String(error)}`);
+        await assertRefusedAlike(client, `SELECT a FROM t WINDOW ${clause}`);
       }
     }),
   );

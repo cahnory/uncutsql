@@ -25,17 +25,17 @@ Decided with the user (2026-12-11):
 
 ## Milestones
 
-| ID     | Owner             | Depends on     | Deliverable                                               | Relative effort | Status         |
-| ------ | ----------------- | -------------- | --------------------------------------------------------- | --------------- | -------------- |
-| PGQ-01 | Docs              | —              | ADR 0054 accepted, speed budget                           | Low             | ✅ Done        |
-| PGQ-02 | Core / PostgreSQL | PGQ-01         | Several flows per statement, `TRUNCATE`                   | Medium          | ✅ Done        |
-| PGQ-03 | PostgreSQL        | PGQ-01         | Query statements and clauses                              | Medium          | 🚧 In progress |
-| PGQ-04 | PostgreSQL        | PGQ-03         | `FROM` items and joins                                    | Medium–high     | ⏳ Pending     |
-| PGQ-05 | PostgreSQL        | PGQ-02, PGQ-04 | `INSERT`, `UPDATE`, `DELETE`, writes to views             | Medium–high     | ⏳ Pending     |
-| PGQ-06 | PostgreSQL        | PGQ-05         | `MERGE`                                                   | Medium–high     | ⏳ Pending     |
-| PGQ-07 | PostgreSQL        | PGQ-06         | `WITH`, read-only and data-modifying                      | High            | ⏳ Pending     |
-| PGQ-08 | PostgreSQL        | PGQ-02, PGQ-07 | Query result typing, `CREATE TABLE … AS`, `SELECT … INTO` | High            | ⏳ Pending     |
-| PGQ-09 | Harness / all     | PGQ-02..08     | Rejection probes, 100%, documentation, release            | Medium          | ⏳ Pending     |
+| ID     | Owner             | Depends on     | Deliverable                                               | Relative effort | Status     |
+| ------ | ----------------- | -------------- | --------------------------------------------------------- | --------------- | ---------- |
+| PGQ-01 | Docs              | —              | ADR 0054 accepted, speed budget                           | Low             | ✅ Done    |
+| PGQ-02 | Core / PostgreSQL | PGQ-01         | Several flows per statement, `TRUNCATE`                   | Medium          | ✅ Done    |
+| PGQ-03 | PostgreSQL        | PGQ-01         | Query statements and clauses                              | Medium          | ✅ Done    |
+| PGQ-04 | PostgreSQL        | PGQ-03         | `FROM` items and joins                                    | Medium–high     | ⏳ Pending |
+| PGQ-05 | PostgreSQL        | PGQ-02, PGQ-04 | `INSERT`, `UPDATE`, `DELETE`, writes to views             | Medium–high     | ⏳ Pending |
+| PGQ-06 | PostgreSQL        | PGQ-05         | `MERGE`                                                   | Medium–high     | ⏳ Pending |
+| PGQ-07 | PostgreSQL        | PGQ-06         | `WITH`, read-only and data-modifying                      | High            | ⏳ Pending |
+| PGQ-08 | PostgreSQL        | PGQ-02, PGQ-07 | Query result typing, `CREATE TABLE … AS`, `SELECT … INTO` | High            | ⏳ Pending |
+| PGQ-09 | Harness / all     | PGQ-02..08     | Rejection probes, 100%, documentation, release            | Medium          | ⏳ Pending |
 
 ```mermaid
 flowchart TD
@@ -49,8 +49,7 @@ flowchart TD
     Q8 --> Q9[PGQ-09 Rejection probes, 100%, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class Q1,Q2 done
-    class Q3 active
+    class Q1,Q2,Q3 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -86,9 +85,9 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] Select list: `table.*` everywhere it is accepted, `DISTINCT ON (…)`. Done.
 - [x] `GROUP BY ALL | DISTINCT`, `()`, parenthesized lists, `GROUPING SETS`, `ROLLUP`, `CUBE`, nested elements; `WINDOW name AS (…)`. Done.
 - [x] Set operations with `VALUES` and `TABLE` operands, and the partial `UNION` / `INTERSECT` / `EXCEPT` forms. Done.
-- [ ] `ORDER BY … USING operator`, `NULLS FIRST | LAST` everywhere, `LIMIT ALL`, `OFFSET … ROW | ROWS`, `FETCH FIRST | NEXT … ROW | ROWS ONLY | WITH TIES`.
-- [ ] Locking clause: `FOR UPDATE | NO KEY UPDATE | SHARE | KEY SHARE`, `OF`, `NOWAIT`, `SKIP LOCKED`, several clauses, after `LIMIT` / `OFFSET`.
-- [ ] Data flow: the row rules of ADR 0054 Decision 3.3 for these clauses.
+- [x] `ORDER BY … USING operator`, `NULLS FIRST | LAST` everywhere, `LIMIT ALL`, `OFFSET … ROW | ROWS`, `FETCH FIRST | NEXT … ROW | ROWS ONLY | WITH TIES`. Done: [canonical prints](../../libs/postgresql/DEVELOPMENT.md#canonical-prints-of-data-statements-adr-0046-decision-3-dmg-05-1).
+- [x] Locking clause: `FOR UPDATE | NO KEY UPDATE | SHARE | KEY SHARE`, `OF`, `NOWAIT`, `SKIP LOCKED`, several clauses, after `LIMIT` / `OFFSET`. Done.
+- [x] Data flow: the row rules of ADR 0054 Decision 3.3 for these clauses. Done.
 
 **Acceptance:** the coverage report shows `Query statements`, `Query: select list and DISTINCT`, `Query: WHERE, GROUP BY, HAVING, WINDOW`, `Query: set operations`, `Query: ORDER BY, LIMIT, OFFSET, FETCH`, `Query: locking clause` (except the three forms whose probes use a comma-separated FROM list, accepted at PGQ-04) and the `VALUES` and `TABLE` forms of `Query: VALUES, TABLE and SELECT INTO` covered. The language service highlights, outlines and completes inside a top-level query.
 **Depends on:** PGQ-01

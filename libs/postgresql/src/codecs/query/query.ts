@@ -28,9 +28,7 @@ export interface QueryRules {
 
 /**
  * Builds the query of ADR 0003 Decision 4: a body of SELECT cores, `VALUES`, `TABLE`
- * and set operators, then
- * `[ORDER BY term [, …]]` and `LIMIT n` / `OFFSET n` in either order, each at most once (see
- * `querySyntax`). Every sub-rule is built once here, over the expression passed in; reading and
+ * and set operators, then the clauses of `querySyntax`. Every sub-rule is built once here, over the expression passed in; reading and
  * writing build nothing.
  */
 export const queryRule = ({ expression, lexicon, names }: QueryRules): Codec<Query> => {
@@ -40,7 +38,7 @@ export const queryRule = ({ expression, lexicon, names }: QueryRules): Codec<Que
     names,
   });
   const from = fromItemRule({ expression, names }, tableReferenceRule(names));
-  const orderTerm = orderTermRule(expression);
+  const orderTerm = orderTermRule(expression, names);
   const syntax = querySyntax(
     {
       SelectCore: selectCoreRule({
@@ -53,7 +51,7 @@ export const queryRule = ({ expression, lexicon, names }: QueryRules): Codec<Que
       TableBody: tableBodyRule(names),
       ValuesBody: valuesBodyRule(expression),
     },
-    orderTerm,
+    { expression, orderTerm },
     names,
   );
   return located(

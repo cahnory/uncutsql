@@ -180,7 +180,8 @@ To apply those migrations, also install
   refused (`SerialSequenceNameCollision`): declare the sequence and the default explicitly.
 - **`CREATE VIEW`** with `SELECT`, `VALUES` and `TABLE` queries: `[schema.]table.*`, `DISTINCT [ON (…)]`,
   joins, `GROUP BY` (with `GROUPING SETS`, `ROLLUP`, `CUBE`) / `HAVING`, `WINDOW` (calls with `OVER` are
-  not supported yet), `UNION` / `INTERSECT` / `EXCEPT [ALL | DISTINCT]`, `ORDER BY`, `LIMIT` / `OFFSET`. Joins and compound operands can be parenthesized, as
+  not supported yet), `UNION` / `INTERSECT` / `EXCEPT [ALL | DISTINCT]`, `ORDER BY` (with `USING operator`), `LIMIT` / `OFFSET` / `FETCH`, locking clauses (`FOR UPDATE` and
+  the like; `FOR READ ONLY` is not supported yet). `FETCH … ONLY` is written back as `LIMIT`. Joins and compound operands can be parenthesized, as
   `pg_dump` writes them (`FROM (a JOIN b ON …)`, `… UNION (SELECT … LIMIT 1)`); formatting keeps
   only the parentheses that change the meaning. Expressions in view queries can use subqueries:
   scalar `(SELECT …)`, `[NOT] EXISTS (SELECT …)`, `ARRAY(SELECT …)`, `x [NOT] IN (SELECT …)` and `x op ANY | SOME | ALL (SELECT …)`. The

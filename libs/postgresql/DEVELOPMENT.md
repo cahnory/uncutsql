@@ -1791,6 +1791,20 @@ input column in a window.
 and `windows`, and `groupBy` holds `GroupingElement`s; a `table.*` that names no `FROM` item is now
 refused.
 
+Ordering, limit and locking (`codecs/query/order-limit.ts`, `locking.ts`), matching PostgreSQL's
+deparse: `LIMIT ALL` and the `ROW`/`ROWS` of `OFFSET` are dropped; `FETCH … ONLY` is the limit and
+prints `LIMIT count`, 1 without a count; `WITH TIES` prints `OFFSET … FETCH FIRST count ROWS WITH
+TIES`, with `count` in parentheses unless PostgreSQL reads it bare. `USING OPERATOR(op)` without a
+schema prints `USING op`, `!=` prints `<>`; the operator is not resolved. Locking clauses print after
+`LIMIT`/`OFFSET`. PostgreSQL's refusals are parse errors in its words (`tests/native/query-tail.ts`);
+of the aggregates, only built-in ones are known. An `OF` name that is no `FROM` item of its query
+level is `UndeclaredTable`, in views too (their only checked names). `LIMIT` and `OFFSET` do not
+see their own query's columns. In the language service an `OF` name of an unaliased table refers to
+it, and `OF` completes any table. `FOR READ ONLY` is not supported yet.
+
+**Breaking changes:** `Query.limit` and `offset` are expressions, not integer texts; `Query` gains
+`withTies` and `locking`, and `OrderTerm` gains `using`.
+
 Relation names, the rule for every statement of the PostgreSQL queries roadmap: `ONLY` is kept per
 relation (`ONLY (t)` prints as `ONLY t`) and `*` is not, since descendants are the default. Likewise
 `TRUNCATE` keeps `RESTART IDENTITY` and `CASCADE`, and drops `TABLE`, `CONTINUE IDENTITY` and
@@ -1821,7 +1835,7 @@ relation (`ONLY (t)` prints as `ONLY t`) and `*` is not, since descendants are t
 - Data statements: a written column is `Opaque` over the reads of its value, except as below; an
   insert's omitted columns hold their default. Rows are `Filtered` by a `WHERE` and `MayMultiply`
   with `USING` or a join. They are `Opaque` for `ON CONFLICT`, `DISTINCT [ON]`, grouping (grouping
-  sets, `ROLLUP` and `CUBE` included), a `WINDOW` clause, `LIMIT`, `WITH`, compounds, views as sources, and result columns calling a function that is not known to be scalar.
+  sets, `ROLLUP` and `CUBE` included), a `WINDOW` clause, `LIMIT`, `OFFSET`, `FETCH`, `SKIP LOCKED`, `WITH`, compounds, views as sources, and result columns calling a function that is not known to be scalar.
 - Queries: one `DataFlow` with `write: "none"`, the query's reads, rows as for the query of an
   `INSERT`, and no cost. `TABLE name` lowers as `SELECT * FROM name`, also in an `INSERT`.
 - ADR 0048 Decision 7 (4): a single `SELECT` not from one table (or grouped, aggregated, `LIMIT`ed)

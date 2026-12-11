@@ -408,6 +408,35 @@ const walk = (
     }
   };
   /**
+   * The `FOR … OF` names under `node`: each is the unaliased `FROM` item of that name before it, so
+   * a reference to its table; any other is only a completion site.
+   */
+  const addLocked = (node: SourceNode, statement: number, completes: boolean) => {
+    const items = [...descendants(node, "TableReference")];
+    for (const clause of descendants(node, "LockingClause")) {
+      for (const written of clause.children.filter((child) => child.kind === "QualifiedName")) {
+        const token = qualified(written).name;
+        const item = items.findLast((candidate) => {
+          if (candidate.start > written.start) {
+            return false;
+          }
+          const alias = identifiers(candidate)[0];
+          const target = candidate.children.find((child) => child.kind === "QualifiedName")!;
+          return nameOf(alias ?? qualified(target).name) === nameOf(token);
+        });
+        const target = item?.children.find((child) => child.kind === "QualifiedName");
+        if (item !== undefined && identifiers(item)[0] === undefined) {
+          const [namespace, name] = relationOf(target!);
+          const found = names.tables.at(keyOf(namespace, name), statement);
+          tableUse(references, written, token, names.tableKey(found, namespace, name));
+        }
+        if (completes) {
+          site(token, statement, "table", () => keyOf(defaultNamespace));
+        }
+      }
+    }
+  };
+  /**
    * The tables the `FROM` items under a `CREATE VIEW` or a query read. An unqualified name that a
    * `WITH` of it shadows anywhere gives no reference. `completes` makes each a completion site.
    */
@@ -427,6 +456,7 @@ const walk = (
       }
       addTarget(references, target, statement, completes);
     }
+    addLocked(node, statement, completes);
   };
   /** The function calls under `node`, resolved once every declaration is known. */
   const calls: {

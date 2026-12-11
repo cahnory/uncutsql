@@ -64,6 +64,27 @@ export const operatorToken = (table: readonly string[]): Codec<string> => {
 };
 
 /**
+ * Any one operator token, for the places that take an operator by name. `!=` reads as `<>`, as in
+ * PostgreSQL's scanner, and `=>` is not an operator.
+ */
+export const anyOperatorToken: Codec<string> = make<string>({
+  decode: (cursor) => {
+    const end = scanOperator(cursor.source, cursor.offset);
+    const token = cursor.source.slice(cursor.offset, end);
+    return token === "" || token === "=>"
+      ? Effect.fail(parseError(cursor, "an operator"))
+      : Effect.succeed(read(token === "!=" ? "<>" : token, { ...cursor, offset: end }));
+  },
+  encode: (value) =>
+    typeof value === "string" &&
+    value !== "" &&
+    value !== "=>" &&
+    scanOperator(value, 0) === value.length
+      ? Effect.succeed(value)
+      : Effect.fail(new EncodeError({ message: `Unsupported operator: ${String(value)}` })),
+});
+
+/**
  * Exactly the operator token `text`. Unlike `operatorToken`, another token fails uncommitted,
  * so alternatives can try other operators at the same position.
  */

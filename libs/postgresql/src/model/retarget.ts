@@ -6,6 +6,7 @@ import { isRecord } from "@uncutsql/core/utils";
 
 import type { Statement } from "../codecs/schema.ts";
 import { relationIdentity } from "./identity.ts";
+import { renameLocked } from "./query-nodes.ts";
 
 type Record_ = Readonly<Record<string, unknown>>;
 
@@ -109,10 +110,15 @@ const walk = (rename: Rename, value: unknown, scope: Scope): unknown => {
         from === undefined
           ? inner
           : { ctes, levels: [sources(rename, from, ctes), ...scope.levels] };
+      const locked =
+        rename.column === undefined &&
+        core.levels[0]?.some((source) => source.isTarget && !source.aliased);
       return Object.fromEntries(
         Object.entries(value).map(([key, item]) => [
           key,
-          walk(rename, item, key === "orderBy" ? core : inner),
+          key === "locking" && locked
+            ? renameLocked(item, rename.table.name, rename.to)
+            : walk(rename, item, key === "orderBy" ? core : inner),
         ]),
       );
     }

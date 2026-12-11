@@ -3,10 +3,12 @@
 import { tableKey } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
+import type { LockingClause } from "../codecs/query/types.ts";
 import {
   groupingExpressions,
   hasUsing,
   mapChildren,
+  renameLocked,
   starEntries,
   tableBodyCore,
   valuesColumns,
@@ -177,6 +179,8 @@ export interface UnresolvedName {
   readonly column?: string;
   /** What is not declared, as messages write it. */
   readonly name: string;
+  /** The message, when it is not the one of the code. */
+  readonly reason?: string;
   /** The missing table, or the one that misses the column when the reference tells which. */
   readonly relation?: { readonly name: string; readonly schema: string };
 }
@@ -216,7 +220,8 @@ export const unresolvedNames = (
   reads: NameReads = {},
 ): readonly UnresolvedName[] => {
   const found = new Map<string, UnresolvedName>();
-  const add = (item: UnresolvedName) => found.set(JSON.stringify([item.code, item.name]), item);
+  const add = (item: UnresolvedName) =>
+    found.set(JSON.stringify([item.code, item.name, item.reason]), item);
 
   const columnReference = (reference: Record_, scope: Scope): void => {
     const name = reference["column"] as string;
@@ -354,6 +359,20 @@ export const unresolvedNames = (
           before = withCtes({ with: [cte] }, before, columnsOf);
         }
         walk(body, inner);
+        // `LIMIT` and `OFFSET` do not see the columns of their own query.
+        walk(value["limit"], inner);
+        walk(value["offset"], inner);
+        for (const { of = [], strength } of (value["locking"] ?? []) as readonly LockingClause[]) {
+          for (const name of of) {
+            if (!order.levels[0]?.some((entry) => entry.name === name)) {
+              add({
+                code: "UndeclaredTable",
+                name,
+                reason: `relation "${name}" in FOR ${strength} clause not found in FROM clause`,
+              });
+            }
+          }
+        }
         // The order of a compound query only names its outputs.
         for (const term of (core === undefined && rows === undefined
           ? []
@@ -554,6 +573,15 @@ export const rewriteRelation = <T>(
         const core = coreOf(value["body"] as Record_);
         const order = core === undefined ? inner : coreScope(core, inner, columnsOf);
         return mapChildren(value, (item, key) => {
+          if (key === "locking") {
+            // `OF` names a table by its own name where its `FROM` item has no alias.
+            const renamed = order.levels[0]?.find(
+              (entry) => entry.relation === relation && entry.schema !== undefined,
+            )?.name;
+            return table === undefined || core === undefined || renamed === undefined
+              ? item
+              : renameLocked(item, renamed, table);
+          }
           if (key === "with") {
             let before = scope;
             return mapChildren(item, (cte) => {

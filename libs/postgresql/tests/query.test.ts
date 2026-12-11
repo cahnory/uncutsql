@@ -210,7 +210,7 @@ test("a parenthesized operand with its own ORDER BY, LIMIT or OFFSET is a Query 
     assert.equal(body.left._tag, "SelectCore");
     assert.equal(body.right._tag, "Query");
     if (body.right._tag === "Query") {
-      assert.equal(body.right.limit, "1");
+      assert.deepEqual(body.right.limit, { _tag: "NumericLiteral", value: "1" });
       assert.equal(body.right.body._tag, "SelectCore");
     }
   }
@@ -250,7 +250,6 @@ test("a parenthesized operand with its own ORDER BY, LIMIT or OFFSET is a Query 
     failure(source);
   }
   roundTrip("SELECT 1 UNION (VALUES (1))", "SELECT 1 UNION VALUES (1)");
-  unsupported("(SELECT 1 FOR UPDATE)", "a locking clause");
 });
 
 test("parenthesized joins: left nesting is not kept, right nesting is", () => {
@@ -308,12 +307,11 @@ test("ORDER BY, LIMIT and OFFSET", () => {
   roundTrip("SELECT a UNION SELECT b ORDER BY 1 LIMIT 1");
   const value = decode("SELECT a UNION SELECT b ORDER BY 1 LIMIT 2 OFFSET 3");
   assert.equal(value.body._tag, "CompoundSelect");
-  assert.equal(value.limit, "2");
-  assert.equal(value.offset, "3");
+  assert.deepEqual(value.limit, { _tag: "NumericLiteral", value: "2" });
+  assert.deepEqual(value.offset, { _tag: "NumericLiteral", value: "3" });
   assert.ok(failure("SELECT a LIMIT 1 LIMIT 2").includes("a single LIMIT clause"));
   assert.ok(failure("SELECT a OFFSET 1 OFFSET 2").includes("a single OFFSET clause"));
-  assert.ok(failure("SELECT a LIMIT 1.5").includes("an integer"));
-  assert.ok(failure("SELECT a LIMIT x").includes("an integer"));
+  roundTrip("SELECT a FROM t LIMIT 1.5 OFFSET x");
 });
 
 test("WITH queries round trip and keep their structure", () => {
@@ -398,10 +396,6 @@ test("every Out form of Decision 4 is a committed error naming the form", () => 
   unsupported("SELECT * FROM a, LATERAL f(a.x)", "a comma-separated FROM list");
   unsupported("SELECT * FROM LATERAL f()", "LATERAL");
   unsupported("SELECT * FROM a CROSS JOIN LATERAL f()", "LATERAL");
-  unsupported("SELECT a FROM t FETCH FIRST 1 ROW ONLY", "FETCH FIRST");
-  unsupported("SELECT a FROM t ORDER BY a FETCH NEXT 1 ROWS ONLY", "FETCH FIRST");
-  unsupported("SELECT a FROM t FOR UPDATE", "a locking clause");
-  unsupported("SELECT a FROM t LIMIT 1 FOR SHARE", "a locking clause");
   unsupported("SELECT a FROM t TABLESAMPLE system (10)", "TABLESAMPLE");
   unsupported("SELECT a FROM t AS x TABLESAMPLE bernoulli (5)", "TABLESAMPLE");
   // Forms beside the Out list, rejected by name too.
@@ -410,7 +404,6 @@ test("every Out form of Decision 4 is a committed error naming the form", () => 
   unsupported("SELECT * FROM ONLY t", "ONLY");
   unsupported("SELECT * FROM generate_series(1, 2)", "a table function");
   unsupported("SELECT * FROM t AS x (a, b)", "a column alias list");
-  unsupported("SELECT a FROM t ORDER BY a USING <", "ORDER BY … USING");
   unsupported("SELECT a INTO b FROM t", "SELECT INTO");
 });
 
@@ -598,7 +591,8 @@ test("encoding rejects malformed nodes", () => {
       _tag: "Query",
       body: { _tag: "TableBody", relation: { _tag: "TableReference", alias: "x", table: "t" } },
     },
-    { _tag: "Query", body: core("a"), limit: "-1" },
+    { _tag: "Query", body: core("a"), locking: [] },
+    { _tag: "Query", body: core("a"), limit: column("n"), withTies: true },
     { _tag: "Query", body: core("a"), orderBy: [] },
     { _tag: "Query", body: { ...core("a"), groupBy: [] } },
     {

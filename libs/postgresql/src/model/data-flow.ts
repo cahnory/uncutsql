@@ -595,6 +595,7 @@ const queryRows = (query: Query, resolution: Resolution, state: ReplayState): Da
     core.groupBy !== undefined ||
     core.having !== undefined ||
     core.windows !== undefined ||
+    query.locking?.some((clause) => clause.wait === "SKIP LOCKED") === true ||
     taggedNodes(core.columns, "FunctionCall").some(
       (call) => call["schema"] !== undefined || !scalarFunctions.has(call["name"] as string),
     );

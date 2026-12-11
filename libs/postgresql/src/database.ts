@@ -106,6 +106,7 @@ import {
   takeRenamedSequences,
 } from "./model/alterations.ts";
 import type { ColumnAlteration, Refusal } from "./model/alterations.ts";
+import { unresolvedNames } from "./model/column-uses.ts";
 import {
   applyComments,
   commentStatements,
@@ -2615,6 +2616,16 @@ const replay = (
         }
       }
       for (const view of views.values()) {
+        // Of a view's names, only those of `FOR … OF` are checked: they need no catalog.
+        for (const { code, reason } of unresolvedNames(
+          view.query,
+          () => true,
+          () => undefined,
+        )) {
+          if (code === "UndeclaredTable" && reason !== undefined) {
+            report(view.identity, code, `View ${view.identity.schema}.${view.name}: ${reason}`);
+          }
+        }
         for (const relation of queryRelations(view.query)) {
           const key = tableKey(relation);
           if (!targets.has(key) && !views.has(key) && !sequences.has(key)) {

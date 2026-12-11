@@ -6,7 +6,7 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **22.7%**. Of 1856 forms, 390 are covered, 67 partial and 1399 missing; 808 of 3989 probes parse.
+Coverage: **23.5%**. Of 1856 forms, 406 are covered, 63 partial and 1387 missing; 839 of 3989 probes parse.
 
 Rejection probes: the dialect refuses 8 of 8.
 
@@ -74,10 +74,10 @@ Rejection probes: the dialect refuses 8 of 8.
 | [Query: joins](#query-joins) | 69.7% | 11 | 7 | 1 | 3 | 15 / 27 |
 | [Query: WHERE, GROUP BY, HAVING, WINDOW](#query-where-group-by-having-window) | 100.0% | 13 | 13 | 0 | 0 | 22 / 22 |
 | [Query: set operations](#query-set-operations) | 100.0% | 7 | 7 | 0 | 0 | 16 / 16 |
-| [Query: ORDER BY, LIMIT, OFFSET, FETCH](#query-order-by-limit-offset-fetch) | 50.8% | 11 | 4 | 3 | 4 | 14 / 31 |
-| [Query: locking clause](#query-locking-clause) | 0.0% | 9 | 0 | 0 | 9 | 0 / 13 |
+| [Query: ORDER BY, LIMIT, OFFSET, FETCH](#query-order-by-limit-offset-fetch) | 100.0% | 11 | 11 | 0 | 0 | 31 / 31 |
+| [Query: locking clause](#query-locking-clause) | 72.2% | 9 | 6 | 1 | 2 | 9 / 13 |
 | [Query: WITH](#query-with) | 17.6% | 17 | 3 | 0 | 14 | 4 / 21 |
-| [Query: VALUES, TABLE and SELECT INTO](#query-values-table-and-select-into) | 35.2% | 9 | 2 | 2 | 5 | 9 / 24 |
+| [Query: VALUES, TABLE and SELECT INTO](#query-values-table-and-select-into) | 55.6% | 9 | 5 | 0 | 4 | 14 / 24 |
 | [INSERT](#insert) | 51.9% | 27 | 14 | 0 | 13 | 23 / 47 |
 | [UPDATE](#update) | 37.8% | 15 | 5 | 1 | 9 | 10 / 29 |
 | [DELETE](#delete) | 42.4% | 11 | 4 | 1 | 6 | 8 / 19 |
@@ -110,7 +110,7 @@ Rejection probes: the dialect refuses 8 of 8.
 | [XML functions and predicates](#xml-functions-and-predicates) | 7.9% | 19 | 1 | 1 | 17 | 2 / 42 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 |
 | [Data types](#data-types) | 41.4% | 122 | 50 | 1 | 71 | 71 / 160 |
-| **All** | 22.7% | 1856 | 390 | 67 | 1399 | 808 / 3989 |
+| **All** | 23.5% | 1856 | 406 | 63 | 1387 | 839 / 3989 |
 
 ## CREATE TABLE
 
@@ -3723,66 +3723,35 @@ Rejection probes: the dialect refuses 8 of 8.
 | [ORDER BY expression](https://www.postgresql.org/docs/18/sql-select.html#SQL-ORDERBY) | covered | 3 / 3 |
 | [ORDER BY output column position or name](https://www.postgresql.org/docs/18/sql-select.html#SQL-ORDERBY) | covered | 2 / 2 |
 | [ORDER BY … ASC \| DESC](https://www.postgresql.org/docs/18/sql-select.html#SQL-ORDERBY) | covered | 2 / 2 |
-| [ORDER BY … USING operator](https://www.postgresql.org/docs/18/sql-select.html#SQL-ORDERBY) | missing | 0 / 3 |
-| [ORDER BY … NULLS { FIRST \| LAST }](https://www.postgresql.org/docs/18/sql-select.html#SQL-ORDERBY) | partial | 3 / 4 |
-| [LIMIT count](https://www.postgresql.org/docs/18/sql-select.html#SQL-LIMIT) | partial | 1 / 2 |
-| [LIMIT ALL](https://www.postgresql.org/docs/18/sql-select.html#SQL-LIMIT) | missing | 0 / 1 |
-| [OFFSET start [ ROW \| ROWS ]](https://www.postgresql.org/docs/18/sql-select.html#SQL-LIMIT) | partial | 1 / 3 |
+| [ORDER BY … USING operator](https://www.postgresql.org/docs/18/sql-select.html#SQL-ORDERBY) | covered | 3 / 3 |
+| [ORDER BY … NULLS { FIRST \| LAST }](https://www.postgresql.org/docs/18/sql-select.html#SQL-ORDERBY) | covered | 4 / 4 |
+| [LIMIT count](https://www.postgresql.org/docs/18/sql-select.html#SQL-LIMIT) | covered | 2 / 2 |
+| [LIMIT ALL](https://www.postgresql.org/docs/18/sql-select.html#SQL-LIMIT) | covered | 1 / 1 |
+| [OFFSET start [ ROW \| ROWS ]](https://www.postgresql.org/docs/18/sql-select.html#SQL-LIMIT) | covered | 3 / 3 |
 | [LIMIT … OFFSET … (either order)](https://www.postgresql.org/docs/18/sql-select.html#SQL-LIMIT) | covered | 2 / 2 |
-| [FETCH { FIRST \| NEXT } [ count ] { ROW \| ROWS } ONLY](https://www.postgresql.org/docs/18/sql-select.html#SQL-LIMIT) | missing | 0 / 7 |
-| [FETCH … WITH TIES](https://www.postgresql.org/docs/18/sql-select.html#SQL-LIMIT) | missing | 0 / 2 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- ORDER BY … USING operator: `CREATE VIEW st_v AS SELECT a FROM st_t ORDER BY a USING <;`
-- ORDER BY … USING operator: `CREATE VIEW st_v AS SELECT a FROM st_t ORDER BY a USING >;`
-- ORDER BY … USING operator: `CREATE VIEW st_v AS SELECT a FROM st_t ORDER BY a USING OPERATOR(pg_catalog.<);`
-- ORDER BY … NULLS { FIRST \| LAST }: `CREATE VIEW st_v AS SELECT a FROM st_t ORDER BY a USING < NULLS FIRST;`
-- LIMIT count: `CREATE VIEW st_v AS SELECT a FROM st_t LIMIT (1 + 1);`
-- LIMIT ALL: `CREATE VIEW st_v AS SELECT a FROM st_t LIMIT ALL;`
-- OFFSET start [ ROW \| ROWS ]: `CREATE VIEW st_v AS SELECT a FROM st_t OFFSET 1 ROW;`
-- OFFSET start [ ROW \| ROWS ]: `CREATE VIEW st_v AS SELECT a FROM st_t OFFSET 1 ROWS;`
-- FETCH { FIRST \| NEXT } [ count ] { ROW \| ROWS } ONLY: `CREATE VIEW st_v AS SELECT a FROM st_t FETCH FIRST 2 ROWS ONLY;`
-- FETCH { FIRST \| NEXT } [ count ] { ROW \| ROWS } ONLY: `CREATE VIEW st_v AS SELECT a FROM st_t FETCH NEXT 2 ROWS ONLY;`
-- FETCH { FIRST \| NEXT } [ count ] { ROW \| ROWS } ONLY: `CREATE VIEW st_v AS SELECT a FROM st_t FETCH FIRST 1 ROW ONLY;`
-- FETCH { FIRST \| NEXT } [ count ] { ROW \| ROWS } ONLY: `CREATE VIEW st_v AS SELECT a FROM st_t FETCH FIRST ROW ONLY;`
-- FETCH { FIRST \| NEXT } [ count ] { ROW \| ROWS } ONLY: `CREATE VIEW st_v AS SELECT a FROM st_t FETCH NEXT ROWS ONLY;`
-- FETCH { FIRST \| NEXT } [ count ] { ROW \| ROWS } ONLY: `CREATE VIEW st_v AS SELECT a FROM st_t OFFSET 1 ROWS FETCH FIRST 1 ROW ONLY;`
-- FETCH { FIRST \| NEXT } [ count ] { ROW \| ROWS } ONLY: `CREATE VIEW st_v AS SELECT a FROM st_t FETCH FIRST (1 + 1) ROWS ONLY;`
-- FETCH … WITH TIES: `CREATE VIEW st_v AS SELECT a FROM st_t ORDER BY a FETCH FIRST 1 ROWS WITH TIES;`
-- FETCH … WITH TIES: `CREATE VIEW st_v AS SELECT a FROM st_t ORDER BY a FETCH NEXT ROW WITH TIES;`
-
-</details>
+| [FETCH { FIRST \| NEXT } [ count ] { ROW \| ROWS } ONLY](https://www.postgresql.org/docs/18/sql-select.html#SQL-LIMIT) | covered | 7 / 7 |
+| [FETCH … WITH TIES](https://www.postgresql.org/docs/18/sql-select.html#SQL-LIMIT) | covered | 2 / 2 |
 
 ## Query: locking clause
 
 | Form | Status | Parsed |
 | ---- | ------ | ------ |
-| [FOR UPDATE](https://www.postgresql.org/docs/18/sql-select.html#SQL-FOR-UPDATE-SHARE) | missing | 0 / 1 |
-| [FOR NO KEY UPDATE](https://www.postgresql.org/docs/18/sql-select.html#SQL-FOR-UPDATE-SHARE) | missing | 0 / 1 |
-| [FOR SHARE](https://www.postgresql.org/docs/18/sql-select.html#SQL-FOR-UPDATE-SHARE) | missing | 0 / 1 |
-| [FOR KEY SHARE](https://www.postgresql.org/docs/18/sql-select.html#SQL-FOR-UPDATE-SHARE) | missing | 0 / 1 |
+| [FOR UPDATE](https://www.postgresql.org/docs/18/sql-select.html#SQL-FOR-UPDATE-SHARE) | covered | 1 / 1 |
+| [FOR NO KEY UPDATE](https://www.postgresql.org/docs/18/sql-select.html#SQL-FOR-UPDATE-SHARE) | covered | 1 / 1 |
+| [FOR SHARE](https://www.postgresql.org/docs/18/sql-select.html#SQL-FOR-UPDATE-SHARE) | covered | 1 / 1 |
+| [FOR KEY SHARE](https://www.postgresql.org/docs/18/sql-select.html#SQL-FOR-UPDATE-SHARE) | covered | 1 / 1 |
 | [FOR lock_strength OF from_reference [, ...]](https://www.postgresql.org/docs/18/sql-select.html#SQL-FOR-UPDATE-SHARE) | missing | 0 / 2 |
-| [FOR lock_strength … NOWAIT](https://www.postgresql.org/docs/18/sql-select.html#SQL-FOR-UPDATE-SHARE) | missing | 0 / 2 |
-| [FOR lock_strength … SKIP LOCKED](https://www.postgresql.org/docs/18/sql-select.html#SQL-FOR-UPDATE-SHARE) | missing | 0 / 2 |
+| [FOR lock_strength … NOWAIT](https://www.postgresql.org/docs/18/sql-select.html#SQL-FOR-UPDATE-SHARE) | partial | 1 / 2 |
+| [FOR lock_strength … SKIP LOCKED](https://www.postgresql.org/docs/18/sql-select.html#SQL-FOR-UPDATE-SHARE) | covered | 2 / 2 |
 | [Several locking clauses](https://www.postgresql.org/docs/18/sql-select.html#SQL-FOR-UPDATE-SHARE) | missing | 0 / 1 |
-| [Locking clause after LIMIT / OFFSET](https://www.postgresql.org/docs/18/sql-select.html#SQL-FOR-UPDATE-SHARE) | missing | 0 / 2 |
+| [Locking clause after LIMIT / OFFSET](https://www.postgresql.org/docs/18/sql-select.html#SQL-FOR-UPDATE-SHARE) | covered | 2 / 2 |
 
 <details><summary>Probes not parsed yet</summary>
 
-- FOR UPDATE: `SELECT a FROM st_t FOR UPDATE;`
-- FOR NO KEY UPDATE: `SELECT a FROM st_t FOR NO KEY UPDATE;`
-- FOR SHARE: `SELECT a FROM st_t FOR SHARE;`
-- FOR KEY SHARE: `SELECT a FROM st_t FOR KEY SHARE;`
 - FOR lock_strength OF from_reference [, ...]: `SELECT st_t.a FROM st_t, st_u FOR UPDATE OF st_t;`
 - FOR lock_strength OF from_reference [, ...]: `SELECT x.a FROM st_t AS x, st_u FOR SHARE OF x, st_u;`
-- FOR lock_strength … NOWAIT: `SELECT a FROM st_t FOR UPDATE NOWAIT;`
 - FOR lock_strength … NOWAIT: `SELECT st_t.a FROM st_t, st_u FOR SHARE OF st_t NOWAIT;`
-- FOR lock_strength … SKIP LOCKED: `SELECT a FROM st_t FOR UPDATE SKIP LOCKED;`
-- FOR lock_strength … SKIP LOCKED: `SELECT a FROM st_t FOR KEY SHARE SKIP LOCKED;`
 - Several locking clauses: `SELECT st_t.a FROM st_t, st_u FOR UPDATE OF st_t FOR SHARE OF st_u NOWAIT;`
-- Locking clause after LIMIT / OFFSET: `SELECT a FROM st_t ORDER BY a LIMIT 1 FOR UPDATE;`
-- Locking clause after LIMIT / OFFSET: `SELECT a FROM st_t FOR UPDATE LIMIT 1;`
 
 </details>
 
@@ -3835,9 +3804,9 @@ Rejection probes: the dialect refuses 8 of 8.
 | Form | Status | Parsed |
 | ---- | ------ | ------ |
 | [VALUES ( expression [, ...] ) [, ...] as a query](https://www.postgresql.org/docs/18/sql-values.html) | covered | 2 / 2 |
-| [VALUES … ORDER BY](https://www.postgresql.org/docs/18/sql-values.html) | partial | 2 / 3 |
-| [VALUES … LIMIT / OFFSET](https://www.postgresql.org/docs/18/sql-values.html) | partial | 2 / 4 |
-| [VALUES … FETCH { FIRST \| NEXT } … ONLY](https://www.postgresql.org/docs/18/sql-values.html) | missing | 0 / 2 |
+| [VALUES … ORDER BY](https://www.postgresql.org/docs/18/sql-values.html) | covered | 3 / 3 |
+| [VALUES … LIMIT / OFFSET](https://www.postgresql.org/docs/18/sql-values.html) | covered | 4 / 4 |
+| [VALUES … FETCH { FIRST \| NEXT } … ONLY](https://www.postgresql.org/docs/18/sql-values.html) | covered | 2 / 2 |
 | [TABLE [ ONLY ] table_name [ * ] as a query](https://www.postgresql.org/docs/18/sql-select.html#SQL-TABLE) | covered | 3 / 3 |
 | [SELECT … INTO [ TABLE ] new_table](https://www.postgresql.org/docs/18/sql-selectinto.html) | missing | 0 / 2 |
 | [SELECT … INTO { TEMPORARY \| TEMP } [ TABLE ] new_table](https://www.postgresql.org/docs/18/sql-selectinto.html) | missing | 0 / 3 |
@@ -3846,11 +3815,6 @@ Rejection probes: the dialect refuses 8 of 8.
 
 <details><summary>Probes not parsed yet</summary>
 
-- VALUES … ORDER BY: `CREATE VIEW st_v AS VALUES (1), (2) ORDER BY 1 USING >;`
-- VALUES … LIMIT / OFFSET: `CREATE VIEW st_v AS VALUES (1), (2) LIMIT ALL;`
-- VALUES … LIMIT / OFFSET: `CREATE VIEW st_v AS VALUES (1), (2) OFFSET 1 ROWS;`
-- VALUES … FETCH { FIRST \| NEXT } … ONLY: `CREATE VIEW st_v AS VALUES (1), (2) FETCH FIRST 1 ROW ONLY;`
-- VALUES … FETCH { FIRST \| NEXT } … ONLY: `CREATE VIEW st_v AS VALUES (1), (2) FETCH NEXT 1 ROWS ONLY;`
 - SELECT … INTO [ TABLE ] new_table: `SELECT a INTO st_new FROM st_t;`
 - SELECT … INTO [ TABLE ] new_table: `SELECT a INTO TABLE st_new FROM st_t;`
 - SELECT … INTO { TEMPORARY \| TEMP } [ TABLE ] new_table: `SELECT a INTO TEMPORARY st_new FROM st_t;`
