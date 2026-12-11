@@ -45,7 +45,7 @@ Entry point `replayProbe` (`@uncutsql/core`, added by MCV-02); budget 3 s ([DEVE
 - [x] Setup replay is cached per form; one probe's failure never stops the run.
 - [x] Tests: one fixture catalog per outcome, both dialects.
 
-Status: ✅ Done. `replayProbe` in `@uncutsql/core`; `analyzeCatalog` returns `model` per probe. PostgreSQL has no form that replays as `OpaqueStatement` yet, so `refused by design` is tested on SQLite only.
+Status: ✅ Done. `replayProbe` (`@uncutsql/core`) gives `analyzeCatalog` its per-probe `model`; `refused by design` is tested on SQLite only (no PostgreSQL form replays as `OpaqueStatement` yet).
 
 **Acceptance:** the analyzer returns a model outcome for every probe of both catalogs; tests cover each outcome.
 
