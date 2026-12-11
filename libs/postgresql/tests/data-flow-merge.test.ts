@@ -205,6 +205,35 @@ test("a mixed MERGE gives update, delete and insert in one disjoint group", () =
   );
 });
 
+test("INSERT lists that name different columns refuse instead of crashing the flows", () => {
+  const refused = (sql: string, structure?: string) => {
+    const error = Effect.runSync(
+      Effect.flip(Effect.flatMap(parsed(sql, structure), (ast) => dialect.toDataFlow!(ast))),
+    ) as SchemaDiffError;
+    const schema = Effect.runSync(
+      Effect.flip(Effect.flatMap(parsed(sql, structure), (ast) => dialect.toDatabaseSchema(ast))),
+    ) as SchemaDiffError;
+    assert.deepEqual(
+      error.diagnostics.map((item) => item.code),
+      schema.diagnostics.map((item) => item.code),
+      sql,
+    );
+    return error.diagnostics.map((item) => item.code);
+  };
+  assert.deepEqual(
+    refused(
+      `${on} WHEN NOT MATCHED AND s.n > 0 THEN INSERT (zz) VALUES (1) WHEN NOT MATCHED THEN INSERT (id) VALUES (s.id)`,
+    ),
+    ["UndeclaredColumn"],
+  );
+  assert.deepEqual(
+    refused(
+      "MERGE INTO nope USING s ON nope.id = s.id WHEN NOT MATCHED AND s.n > 0 THEN INSERT (a) VALUES (1) WHEN NOT MATCHED THEN INSERT (b) VALUES (2)",
+    ),
+    ["UndeclaredTable"],
+  );
+});
+
 test("DO NOTHING gives no flow", () => {
   assert.deepEqual(
     flows(`${on} WHEN MATCHED THEN DO NOTHING WHEN NOT MATCHED THEN DO NOTHING`),

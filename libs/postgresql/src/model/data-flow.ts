@@ -1331,9 +1331,15 @@ const dataFlow = (
       const rows = queryRows(selectFrom([{ _tag: "AllColumns" }], source), resolution, state);
       const { shape } = rows;
       return writing("insert", [target!], {
-        assignments: branches[0]!.assignments.map(({ column }) => {
+        assignments: [
+          ...new Set(branches.flatMap(({ assignments }) => assignments.map((item) => item.column))),
+        ].map((column) => {
+          const definition = columnOf(own?.table, column);
+          // A branch that does not list the column stores its default, as `insertAssignments` does.
           const values = branches.map(({ assignments, when }) => ({
-            value: assignments.find((item) => item.column === column)!.value,
+            value:
+              assignments.find((item) => item.column === column)?.value ??
+              (definition ? defaultContent(definition, enumSchema(state.structure)) : opaque()),
             when,
           }));
           const last = values.at(-1)!.value;
