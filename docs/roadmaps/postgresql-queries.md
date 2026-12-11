@@ -50,6 +50,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class Q1,Q2,Q3 done
+    class Q4 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -105,6 +106,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 **Acceptance:** the coverage report shows `Query: FROM items` and `Query: joins` covered. The corpus report's `derived table`, `LATERAL`, `comma-separated FROM list` and `table function` blockers are gone. The three `Query: locking clause` forms whose probes use a comma-separated `FROM` list (`FOR lock_strength OF from_reference [, ...]`, `FOR lock_strength … NOWAIT`, `Several locking clauses`) are covered too; `OF` resolves against comma-list items.
 **Depends on:** PGQ-03
 **Design:** ADR 0054 Decision 3.
+**Status:** Decision 2026-12-11: FROM-clause reference refusals reuse `DuplicateRelation` and `IncompatibleChange` ([ADR 0054](../adr/0054-postgresql-queries-and-data-statements.md#refusals-mirrored-from-postgresql)).
 
 ### PGQ-05 — `INSERT`, `UPDATE`, `DELETE`, writes to views
 

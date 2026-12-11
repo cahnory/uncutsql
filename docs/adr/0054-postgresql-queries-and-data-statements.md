@@ -82,18 +82,31 @@ ADR 0048 Decisions 2 and 4 are amended.
 
 Codes are those of [ADR 0036 Decision 3](0036-script-semantics.md#decision-3--preconditions-and-diagnostics) (`NotModelledYet`: [ADR 0053](0053-full-grammar-and-statement-outcomes.md)); the language service's list of them is in `libs/postgresql/src/script-diagnostics.ts`.
 
-| Refusal (Decision)                                                | Code                   | Where the code is defined or produced                                     |
-| ----------------------------------------------------------------- | ---------------------- | ------------------------------------------------------------------------- |
-| Write to a view column that is not a plain column reference (5.2) | `IncompatibleChange`   | `libs/postgresql/src/model/alterations.ts`                                |
-| Write to a view that is not updatable (5.2)                       | `IncompatibleChange`   | `libs/postgresql/src/model/alterations.ts`                                |
-| `TRUNCATE` of a view (5.2)                                        | `WrongObjectKind`      | `libs/postgresql/src/model/temporary-tables.ts` (`undeclared`)            |
-| `ON CONFLICT` target with no matching unique index (5.1)          | `IncompatibleChange`   | `libs/postgresql/src/model/alterations.ts`                                |
-| `ON CONSTRAINT` naming no constraint (5.1)                        | `UndeclaredConstraint` | `libs/postgresql/src/model/alterations.ts`                                |
-| `ON CONSTRAINT` naming a constraint with no unique index (5.1)    | `IncompatibleChange`   | `libs/postgresql/src/model/alterations.ts`                                |
-| `TRUNCATE` without `CASCADE`, referencing table not listed (5.4)  | `DependentObject`      | `libs/postgresql/src/model/alterations.ts`                                |
-| Two result columns of one name (6.2)                              | `DuplicateColumn`      | `libs/postgresql/src/database.ts`, `libs/core/src/diff.ts`                |
-| `WHERE CURRENT OF`, `CREATE TABLE … AS EXECUTE` (7)               | `NotModelledYet`       | `libs/core/src/statement-outcomes.ts` (a limit, not a PostgreSQL refusal) |
-| Result column the dialect cannot type (6.3)                       | `NotModelledYet`       | `libs/core/src/statement-outcomes.ts` (a limit, not a PostgreSQL refusal) |
+| Refusal (Decision)                                                                                                        | Code                   | Where the code is defined or produced                                     |
+| ------------------------------------------------------------------------------------------------------------------------- | ---------------------- | ------------------------------------------------------------------------- |
+| Write to a view column that is not a plain column reference (5.2)                                                         | `IncompatibleChange`   | `libs/postgresql/src/model/alterations.ts`                                |
+| Write to a view that is not updatable (5.2)                                                                               | `IncompatibleChange`   | `libs/postgresql/src/model/alterations.ts`                                |
+| `TRUNCATE` of a view (5.2)                                                                                                | `WrongObjectKind`      | `libs/postgresql/src/model/temporary-tables.ts` (`undeclared`)            |
+| `ON CONFLICT` target with no matching unique index (5.1)                                                                  | `IncompatibleChange`   | `libs/postgresql/src/model/alterations.ts`                                |
+| `ON CONSTRAINT` naming no constraint (5.1)                                                                                | `UndeclaredConstraint` | `libs/postgresql/src/model/alterations.ts`                                |
+| `ON CONSTRAINT` naming a constraint with no unique index (5.1)                                                            | `IncompatibleChange`   | `libs/postgresql/src/model/alterations.ts`                                |
+| `TRUNCATE` without `CASCADE`, referencing table not listed (5.4)                                                          | `DependentObject`      | `libs/postgresql/src/model/alterations.ts`                                |
+| Two result columns of one name (6.2)                                                                                      | `DuplicateColumn`      | `libs/postgresql/src/database.ts`, `libs/core/src/diff.ts`                |
+| Two `FROM` items exposing one name (`FROM t, t`, a repeated alias) (3.2)                                                  | `DuplicateRelation`    | `libs/postgresql/src/model/` scopes (PGQ-04)                              |
+| Alias column list longer than the item's columns: table, view, CTE reference, derived table, `VALUES`, joined table (3.2) | `IncompatibleChange`   | `libs/postgresql/src/model/` scopes (PGQ-04)                              |
+| `LATERAL` reference to an item across a `RIGHT` or `FULL` join (3.2)                                                      | `IncompatibleChange`   | `libs/postgresql/src/model/` scopes (PGQ-04)                              |
+| Ambiguous column or table reference; a `NATURAL` / `USING` common column appearing twice on one side (3.2)                | `IncompatibleChange`   | `libs/postgresql/src/model/` scopes (PGQ-04)                              |
+| `WHERE CURRENT OF`, `CREATE TABLE … AS EXECUTE` (7)                                                                       | `NotModelledYet`       | `libs/core/src/statement-outcomes.ts` (a limit, not a PostgreSQL refusal) |
+| Result column the dialect cannot type (6.3)                                                                               | `NotModelledYet`       | `libs/core/src/statement-outcomes.ts` (a limit, not a PostgreSQL refusal) |
+
+**FROM-clause reference refusals (decision 2026-12-11, PGQ-04).** PostgreSQL refuses four reference errors that Decision 3.2 implies. Each reuses an existing code, chosen by PostgreSQL's SQLSTATE class in the same way this table maps `ON CONFLICT` with no matching index (SQLSTATE 42P10, invalid_column_reference) to `IncompatibleChange`:
+
+- A duplicate `FROM` name (42712 duplicate_alias, `table name "t" specified more than once`) is `DuplicateRelation`. That is ADR 0036's code for a name already taken in its name space, and the `FROM` clause is a name space.
+- Too many column aliases (42P10, `table "x" has 3 columns available but 4 columns specified` and PostgreSQL's wording for `VALUES` and joins) is `IncompatibleChange`.
+- A `LATERAL` reference across a `RIGHT` or `FULL` join (42P10, `invalid reference to FROM-clause entry for table "t"`, detail `The combining JOIN type must be INNER or LEFT for a LATERAL reference.`) is `IncompatibleChange`.
+- An ambiguous reference (42702, `column reference "a" is ambiguous`, `common column name "a" appears more than once in left table`; 42P09, `table reference "t" is ambiguous`) is `IncompatibleChange`. That is ADR 0036's code for a refusal whose reason the message gives.
+
+A non-`LATERAL` subquery that references an earlier item stays `UndeclaredTable` (42P01). Messages are PostgreSQL 18's, checked on the engine by the implementing task. Ambiguity is checked at PGQ-04 wherever scopes resolve (views, top-level queries, data statements). A reference is refused as ambiguous only when the resolution is certain: the same query level, after PostgreSQL's precedence rules (merged `USING` / `NATURAL` columns, output names first for a bare `ORDER BY` name, input columns first for `GROUP BY`). Where the resolution cannot be certain, it is not refused. Leaving these forms accepted was rejected: refusals mirror PostgreSQL's (roadmap invariant 1). A new code was rejected: no new diagnostic code (roadmap scope).
 
 ## Consequences
 
