@@ -871,8 +871,10 @@ const postgresqlCorpus: RuleCorpus = {
     accepted: [
       "ALTER TABLE ONLY s.t ADD CONSTRAINT k PRIMARY KEY (a)",
       "ALTER TABLE t ADD UNIQUE (a)",
+      "ALTER TABLE t OWNER TO u, CLUSTER ON i",
+      "ALTER TABLE ALL IN TABLESPACE a OWNED BY u SET TABLESPACE b NOWAIT",
     ],
-    rejected: ["CREATE TABLE t ()", "ALTER TABLE t OWNER TO u"],
+    rejected: ["CREATE TABLE t ()", "ALTER TABLE t SET SCHEMA u"],
   },
   "statements.ALTER_TYPE.codec": alterType,
   "statements.COMMENT_ON.codec": commentOn,

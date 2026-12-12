@@ -159,8 +159,39 @@ export interface AlterTableRenameTable {
   readonly target: string;
 }
 
-/** The table-level `SET LOGGED | UNLOGGED`, `SET ACCESS METHOD`, `SET TABLESPACE`, `SET (…)`, `RESET (…)` and `SET WITHOUT OIDS`. */
+/** The role words of `OWNER TO` and `OWNED BY` that denote the running role. */
+const ownerWords = ["CURRENT_ROLE", "CURRENT_USER", "SESSION_USER"] as const;
+
+/** Whether a role of `OWNER TO` or `OWNED BY` is one of the words that denote the running role. */
+export const isOwnerWord = (role: string): boolean =>
+  (ownerWords as readonly string[]).includes(role);
+
+/**
+ * `ALTER TABLE ALL IN TABLESPACE tablespace [OWNED BY role [, …]] SET TABLESPACE target [NOWAIT]`.
+ * A role is a folded name or one of `ownerWords`.
+ */
+export interface AlterTableMoveAll {
+  readonly _tag: "AlterTableMoveAll";
+  readonly nowait?: true;
+  readonly owners?: readonly string[];
+  readonly tablespace: string;
+  readonly target: string;
+}
+
+/**
+ * The table-level `SET LOGGED | UNLOGGED`, `SET ACCESS METHOD`, `SET TABLESPACE`, `SET (…)`,
+ * `RESET (…)`, `SET WITHOUT OIDS`, `OWNER TO`, `CLUSTER ON`, `SET WITHOUT CLUSTER` and `REPLICA
+ * IDENTITY`.
+ */
 export type AlterTablePropertyAction =
+  /** `role` is a folded name, or one of `ownerWords`. */
+  | { readonly _tag: "OwnerTo"; readonly role: string }
+  | { readonly _tag: "ClusterOn"; readonly index: string }
+  | { readonly _tag: "SetWithoutCluster" }
+  | {
+      readonly _tag: "ReplicaIdentity";
+      readonly identity: "DEFAULT" | "FULL" | "NOTHING" | { readonly index: string };
+    }
   | { readonly _tag: "SetPersistence"; readonly persistence: "LOGGED" | "UNLOGGED" }
   /** `method` is absent for `DEFAULT`. */
   | { readonly _tag: "SetAccessMethod"; readonly method?: string }
@@ -219,10 +250,12 @@ export interface AlterTableRules {
 const words = {
   accessMethod: phrase("ACCESS METHOD"),
   add: keyword("ADD"),
+  allInTablespace: phrase("ALL IN TABLESPACE"),
   alter: keyword("ALTER"),
   always: keyword("ALWAYS"),
   as: keyword("AS"),
   byDefault: phrase("BY DEFAULT"),
+  clusterOn: phrase("CLUSTER ON"),
   collate: keyword("COLLATE"),
   column: keyword("COLUMN"),
   constraint: keyword("CONSTRAINT"),
@@ -230,18 +263,25 @@ const words = {
   default: keyword("DEFAULT"),
   drop: keyword("DROP"),
   expression: keyword("EXPRESSION"),
+  full: keyword("FULL"),
   generated: keyword("GENERATED"),
   identity: keyword("IDENTITY"),
   ifExists: phrase("IF EXISTS"),
   ifNotExists: phrase("IF NOT EXISTS"),
   logged: keyword("LOGGED"),
   not: keyword("NOT"),
+  nothing: keyword("NOTHING"),
+  nowait: keyword("NOWAIT"),
   null: keyword("NULL"),
+  ownedBy: phrase("OWNED BY"),
+  ownerTo: phrase("OWNER TO"),
   primaryKey: phrase("PRIMARY KEY"),
   rename: keyword("RENAME"),
+  replicaIdentity: phrase("REPLICA IDENTITY"),
   reset: keyword("RESET"),
   restart: keyword("RESTART"),
   set: keyword("SET"),
+  setTablespace: phrase("SET TABLESPACE"),
   table: keyword("TABLE"),
   tablespace: keyword("TABLESPACE"),
   to: keyword("TO"),
@@ -250,8 +290,25 @@ const words = {
   unlogged: keyword("UNLOGGED"),
   using: keyword("USING"),
   usingIndex: phrase("USING INDEX"),
+  withoutCluster: phrase("WITHOUT CLUSTER"),
   withoutOids: phrase("WITHOUT OIDS"),
 };
+
+const ownerKeywords = ownerWords.map((word) => [word, keyword(word)] as const);
+
+/** `role_spec`: `CURRENT_ROLE`, `CURRENT_USER`, `SESSION_USER` or a role name. */
+const roleSpec = (names: PostgresNames, state: Reader) =>
+  Effect.gen(function* () {
+    for (const [word, codec] of ownerKeywords) {
+      if ((yield* take(state, codec)) !== undefined) {
+        return word as string;
+      }
+    }
+    return yield* need(state, names.columnId);
+  });
+
+const encodeRole = (names: PostgresNames, role: string) =>
+  isOwnerWord(role) ? Effect.succeed(role) : names.columnId.encode(role);
 
 const notYet = (what: string): string => `supported syntax (${what} is not supported yet)`;
 
@@ -354,6 +411,15 @@ const propertyActionTag = ([first, second, third]: readonly (string | undefined)
   if (first === "RESET") {
     return second === "(" ? "ResetParameters" : undefined;
   }
+  if (first === "OWNER") {
+    return second === "TO" ? "OwnerTo" : undefined;
+  }
+  if (first === "CLUSTER") {
+    return second === "ON" ? "ClusterOn" : undefined;
+  }
+  if (first === "REPLICA") {
+    return second === "IDENTITY" ? "ReplicaIdentity" : undefined;
+  }
   if (first !== "SET") {
     return undefined;
   }
@@ -368,7 +434,11 @@ const propertyActionTag = ([first, second, third]: readonly (string | undefined)
     case "(":
       return "SetParameters";
     case "WITHOUT":
-      return third === "OIDS" ? "SetWithoutOids" : undefined;
+      return third === "OIDS"
+        ? "SetWithoutOids"
+        : third === "CLUSTER"
+          ? "SetWithoutCluster"
+          : undefined;
     default:
       return undefined;
   }
@@ -381,9 +451,6 @@ const propertyActionTag = ([first, second, third]: readonly (string | undefined)
 const rejectAction = (names: PostgresNames, state: Reader): Effect.Effect<never, ParseError> =>
   Effect.gen(function* () {
     const [action, second] = yield* tokensAt(state.cursor, 2);
-    if (action === "OWNER" && second === "TO") {
-      return yield* rejectAt(state.cursor, unsupported("ALTER TABLE … OWNER TO"));
-    }
     if (action === "ENABLE" || action === "DISABLE") {
       const [, next, third] = yield* tokensAt(state.cursor, 3);
       const firing = next === "REPLICA" || next === "ALWAYS" ? `${next} ` : "";
@@ -428,9 +495,12 @@ const actionTags: ReadonlySet<string> = new Set<AlterTableStatementAction["_tag"
   "DropExpression",
   "DropIdentity",
   "DropNotNull",
+  "ClusterOn",
+  "OwnerTo",
   "RenameColumn",
   "RenameConstraint",
   "RenameTable",
+  "ReplicaIdentity",
   "ResetParameters",
   "SetAccessMethod",
   "SetDefault",
@@ -440,6 +510,7 @@ const actionTags: ReadonlySet<string> = new Set<AlterTableStatementAction["_tag"
   "SetParameters",
   "SetPersistence",
   "SetTablespace",
+  "SetWithoutCluster",
   "SetWithoutOids",
 ]);
 
@@ -585,8 +656,33 @@ export const alterTableRule = ({
         yield* need(state, words.reset);
         return { _tag: tag, parameters: yield* storage.readParameters(state) };
       }
+      if (tag === "OwnerTo") {
+        yield* need(state, words.ownerTo);
+        return { _tag: tag, role: yield* roleSpec(names, state) };
+      }
+      if (tag === "ClusterOn") {
+        yield* need(state, words.clusterOn);
+        return { _tag: tag, index: yield* need(state, names.columnId) };
+      }
+      if (tag === "ReplicaIdentity") {
+        yield* need(state, words.replicaIdentity);
+        if ((yield* take(state, words.default)) !== undefined) {
+          return { _tag: tag, identity: "DEFAULT" as const };
+        }
+        if ((yield* take(state, words.full)) !== undefined) {
+          return { _tag: tag, identity: "FULL" as const };
+        }
+        if ((yield* take(state, words.nothing)) !== undefined) {
+          return { _tag: tag, identity: "NOTHING" as const };
+        }
+        yield* need(state, words.usingIndex);
+        return { _tag: tag, identity: { index: yield* need(state, names.columnId) } };
+      }
       yield* need(state, words.set);
       switch (tag) {
+        case "SetWithoutCluster":
+          yield* need(state, words.withoutCluster);
+          return { _tag: tag };
         case "SetPersistence":
           return {
             _tag: tag,
@@ -615,6 +711,21 @@ export const alterTableRule = ({
   const encodePropertyAction = (action: AlterTablePropertyAction) =>
     Effect.gen(function* () {
       switch (action._tag) {
+        case "OwnerTo":
+          return `OWNER TO ${yield* encodeRole(names, action.role)}`;
+        case "ClusterOn":
+          return `CLUSTER ON ${yield* names.columnId.encode(action.index)}`;
+        case "SetWithoutCluster":
+          return "SET WITHOUT CLUSTER";
+        case "ReplicaIdentity": {
+          const { identity: kind } = action;
+          if (typeof kind === "object" && kind !== null) {
+            return `REPLICA IDENTITY USING INDEX ${yield* names.columnId.encode(kind.index)}`;
+          }
+          return kind === "DEFAULT" || kind === "FULL" || kind === "NOTHING"
+            ? `REPLICA IDENTITY ${kind}`
+            : yield* encodeError(`Unknown replica identity ${String(kind)}`);
+        }
         case "SetPersistence":
           return action.persistence === "LOGGED" || action.persistence === "UNLOGGED"
             ? `SET ${action.persistence}`
@@ -716,11 +827,15 @@ export const alterTableRule = ({
           return `RENAME CONSTRAINT ${yield* name(action.name)} TO ${yield* name(action.target)}`;
         case "RenameTable":
           return `RENAME TO ${yield* name(action.target)}`;
+        case "OwnerTo":
+        case "ClusterOn":
+        case "ReplicaIdentity":
         case "SetPersistence":
         case "SetAccessMethod":
         case "SetTablespace":
         case "SetParameters":
         case "ResetParameters":
+        case "SetWithoutCluster":
         case "SetWithoutOids":
           return yield* encodePropertyAction(action);
         default:
@@ -918,3 +1033,66 @@ export const alterTableRule = ({
     }),
   );
 };
+
+/** Whether the statement at `cursor` is `ALTER TABLE ALL IN TABLESPACE`, which no table is named after. */
+export const startsMoveAll = (cursor: Cursor): Effect.Effect<boolean, ParseError> =>
+  Effect.map(tokensAt(cursor, 5), (found) => found.join(" ") === "ALTER TABLE ALL IN TABLESPACE");
+
+/**
+ * Builds `ALTER TABLE ALL IN TABLESPACE name [OWNED BY role [, …]] SET TABLESPACE name [NOWAIT]`
+ * (ADR 0056 Decision 3).
+ */
+export const alterTableMoveAllRule = (names: PostgresNames): Codec<AlterTableMoveAll> =>
+  located(
+    "AlterTableMoveAll",
+    make<AlterTableMoveAll>({
+      decode: (cursor) =>
+        Effect.gen(function* () {
+          const state = reader(cursor);
+          if (
+            (yield* take(state, words.alter)) === undefined ||
+            (yield* take(state, words.table)) === undefined ||
+            (yield* take(state, words.allInTablespace)) === undefined
+          ) {
+            return yield* Effect.fail(parseError(cursor, "ALTER TABLE ALL IN TABLESPACE"));
+          }
+          const tablespace = yield* need(state, names.columnId);
+          const owners: string[] = [];
+          if ((yield* take(state, words.ownedBy)) !== undefined) {
+            owners.push(yield* roleSpec(names, state));
+            while ((yield* take(state, comma)) !== undefined) {
+              owners.push(yield* roleSpec(names, state));
+            }
+          }
+          yield* need(state, words.setTablespace);
+          const target = yield* need(state, names.columnId);
+          const nowait = (yield* take(state, words.nowait)) !== undefined;
+          return finish(state, {
+            _tag: "AlterTableMoveAll" as const,
+            ...(nowait ? { nowait: true as const } : {}),
+            ...(owners.length === 0 ? {} : { owners }),
+            tablespace,
+            target,
+          });
+        }),
+      encode: (value) =>
+        Effect.gen(function* () {
+          const parts = [
+            `ALTER TABLE ALL IN TABLESPACE ${yield* names.columnId.encode(value.tablespace)}`,
+          ];
+          if (value.owners !== undefined) {
+            const owners = yield* nonEmpty(value.owners, "owner role");
+            const written: string[] = [];
+            for (const role of owners) {
+              written.push(yield* encodeRole(names, role));
+            }
+            parts.push(`OWNED BY ${written.join(", ")}`);
+          }
+          parts.push(`SET TABLESPACE ${yield* names.columnId.encode(value.target)}`);
+          if (value.nowait === true) {
+            parts.push("NOWAIT");
+          }
+          return parts.join(" ");
+        }),
+    }),
+  );

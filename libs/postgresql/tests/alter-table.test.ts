@@ -147,7 +147,7 @@ test("a rename is a statement of its own: no comma before or after it, none trai
 });
 
 test("an unsupported action inside a list is named as when alone", () => {
-  unsupported("ALTER TABLE t DROP c, OWNER TO someone", "ALTER TABLE … OWNER TO");
+  unsupported("ALTER TABLE t DROP c, ENABLE ROW LEVEL SECURITY", "ALTER TABLE … ENABLE ROW");
   unsupported(
     "ALTER TABLE t ADD UNIQUE (a), ADD EXCLUDE USING gist (a WITH =)",
     "ALTER TABLE … ADD EXCLUDE",
@@ -208,12 +208,8 @@ test("every other action, form and statement is a committed error that names it"
       "ALTER TABLE … ALTER COLUMN … SET STATISTICS",
     ],
     ["ALTER TABLE t SET SCHEMA s", "ALTER TABLE … SET SCHEMA"],
-    ["ALTER TABLE t SET WITHOUT CLUSTER", "ALTER TABLE … SET WITHOUT"],
-    ["ALTER TABLE t CLUSTER ON i", "ALTER TABLE … CLUSTER ON"],
-    ["ALTER TABLE t REPLICA IDENTITY FULL", "ALTER TABLE … REPLICA IDENTITY"],
     ["ALTER TABLE t ATTACH PARTITION p FOR VALUES IN (1)", "ALTER TABLE … ATTACH PARTITION"],
     ["ALTER TABLE t ENABLE ROW LEVEL SECURITY", "ALTER TABLE … ENABLE ROW"],
-    ["ALTER TABLE t OWNER TO someone", "ALTER TABLE … OWNER TO"],
     ["ALTER TABLE t ADD CONSTRAINT c UNIQUE USING INDEX i", "USING INDEX"],
     ["ALTER TABLE t ADD PRIMARY KEY USING INDEX i", "USING INDEX"],
     ["ALTER TABLE t ADD CONSTRAINT c CHECK (a > 0) NOT VALID", "NOT VALID"],

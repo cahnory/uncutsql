@@ -3,7 +3,7 @@ import type { Codec } from "@uncutsql/codec";
 
 import { alterSequenceRule } from "./codecs/alter-sequence.ts";
 import type { AlterSequence } from "./codecs/alter-sequence.ts";
-import { alterTableRule } from "./codecs/alter-table.ts";
+import { alterTableMoveAllRule, alterTableRule } from "./codecs/alter-table.ts";
 import type { AlterTable } from "./codecs/alter-table.ts";
 import { commentOnRule } from "./codecs/comment.ts";
 import type { CommentOn } from "./codecs/comment.ts";
@@ -406,6 +406,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     typeName: type,
     usingExpression: withoutSubqueries(expression, "USING expressions"),
   });
+  const alterTableMoveAll = alterTableMoveAllRule(names);
   const alterSequence = alterSequenceRule(names, type);
   const createExtension = createExtensionRule(names);
   const declareExternalExtension = declareExternalExtensionRule(names);
@@ -420,6 +421,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       alterExtension,
       alterSequence,
       alterTable,
+      alterTableMoveAll,
       alterType,
       begin,
       commentOn,

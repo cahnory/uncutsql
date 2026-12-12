@@ -42,6 +42,11 @@ import type { DataType } from "./data-type.ts";
 import { functionDependents, functionResultColumns } from "./function-calls.ts";
 import type { FunctionDependent } from "./function-calls.ts";
 import { maxNameBytes, nameTooLong, relationIdentity } from "./identity.ts";
+import {
+  inReplicaIdentity,
+  withRenamedIndexProperties,
+  withSettledIndexProperties,
+} from "./index-properties.ts";
 import { includeOption, termColumn } from "./indexes.ts";
 import { isDefaultOperatorClass } from "./operator-classes.ts";
 import type { ColumnsOf, Entry } from "./scopes.ts";
@@ -1020,6 +1025,7 @@ export const dropIndexes = (
       table,
       state.tableIndexes.get(table)!.filter((item) => !dropped.has(item)),
     );
+    state.relations.set(table, withSettledIndexProperties(state, state.relations.get(table)!));
   }
   moveComments(state, (kind, owner, name) =>
     kind === "index" && found.has(owner) ? undefined : slot(kind, owner, name),
@@ -1574,7 +1580,7 @@ export const dropColumn = (
       .map((index) => tableKey(relationIdentity(table.identity.schema, index.name))),
   ]);
   setIndexes(state, key, kept);
-  state.relations.set(key, next);
+  state.relations.set(key, withSettledIndexProperties(state, next));
   for (const sequenceKey of owned) {
     state.sequences.delete(sequenceKey);
   }
@@ -1896,6 +1902,15 @@ export const alterColumn = (
     return undeclaredColumn(table, name);
   }
   if (change._tag === "DropNotNull") {
+    if (inReplicaIdentity(state, table, name)) {
+      return refusal(
+        "IncompatibleChange",
+        `column "${name}" is in index used as replica identity`,
+        {
+          column: name,
+        },
+      );
+    }
     const target = namedConstraints(table).find(
       (item) => item.kind === "NotNull" && item.column === name,
     );
@@ -2058,7 +2073,7 @@ export const dropConstraint = (
       constraints: table.constraints.filter((item) => item !== target.constraint),
     };
   }
-  state.relations.set(key, next);
+  state.relations.set(key, withSettledIndexProperties(state, next));
   moveComments(state, (kind, owner, item) =>
     kind === "constraint" && owner === key && item === name ? undefined : slot(kind, owner, item),
   );
@@ -2108,7 +2123,12 @@ export const renameConstraint = (
   if (taken !== undefined) {
     return taken;
   }
-  state.relations.set(key, nameConstraint(table, target, to));
+  state.relations.set(
+    key,
+    target.kind === "PrimaryKey" || target.kind === "Unique"
+      ? withRenamedIndexProperties(nameConstraint(table, target, to), name, to)
+      : nameConstraint(table, target, to),
+  );
   moveComments(state, (kind, owner, item) =>
     slot(kind, owner, kind === "constraint" && owner === key && item === name ? to : item),
   );

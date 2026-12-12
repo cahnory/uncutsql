@@ -40,6 +40,7 @@ import type {
   AlterTable,
   AlterTableAddColumn,
   AlterTableColumnAction,
+  AlterTableMoveAll,
   AlterTablePropertyAction,
   AlterTableStatementAction,
 } from "./codecs/alter-table.ts";
@@ -207,6 +208,7 @@ import {
   relationIdentity,
   reservedNamespaceName,
 } from "./model/identity.ts";
+import { clusterOn, replicaIdentityIndex } from "./model/index-properties.ts";
 import { indexModel, methodViolations, undeclaredIndexColumns } from "./model/indexes.ts";
 import { dropNamespace } from "./model/namespace-changes.ts";
 import { namespaceStatement } from "./model/namespaces.ts";
@@ -230,10 +232,13 @@ import { serialColumns } from "./model/serial.ts";
 import {
   accessMethodOf,
   alteredTableOptions,
+  clusterOnOption,
+  movedByAll,
+  replicaIdentityOption,
   tableOptionsOf,
   unloggedOption,
 } from "./model/table-options.ts";
-import { tableStatements } from "./model/tables.ts";
+import { tablePropertyStatements, tableStatements } from "./model/tables.ts";
 import {
   endTransaction,
   externalTable,
@@ -479,10 +484,24 @@ const actionText = (action: AlterTableStatementAction): string => {
       return "RESET (…)";
     case "SetWithoutOids":
       return "SET WITHOUT OIDS";
+    case "OwnerTo":
+      return `OWNER TO ${action.role}`;
+    case "ClusterOn":
+      return `CLUSTER ON ${action.index}`;
+    case "SetWithoutCluster":
+      return "SET WITHOUT CLUSTER";
+    case "ReplicaIdentity":
+      return typeof action.identity === "object"
+        ? `REPLICA IDENTITY USING INDEX ${action.identity.index}`
+        : `REPLICA IDENTITY ${action.identity}`;
   }
 };
 
 const propertyActionTags: ReadonlySet<string> = new Set<AlterTablePropertyAction["_tag"]>([
+  "ClusterOn",
+  "OwnerTo",
+  "ReplicaIdentity",
+  "SetWithoutCluster",
   "ResetParameters",
   "SetAccessMethod",
   "SetParameters",
@@ -788,6 +807,7 @@ const statementIdentity = (statement: Statement): TableIdentity => {
     case "Begin":
     case "Commit":
     case "QueryStatement":
+    case "AlterTableMoveAll":
       // Names no object.
       return { name: "" };
     case "CreateTemporaryTable":
@@ -2148,12 +2168,54 @@ const replay = (
       if (table === undefined) {
         return;
       }
+      if (action._tag === "ClusterOn" || action._tag === "ReplicaIdentity") {
+        const using = action._tag === "ClusterOn" ? action.index : action.identity;
+        const problem =
+          typeof using !== "string"
+            ? replicaIdentityIndex(structure, table, using.index)
+            : action._tag === "ClusterOn"
+              ? clusterOn(structure, table, using)
+              : undefined;
+        if (problem !== undefined) {
+          refused(target, verb, problem);
+          return;
+        }
+        const options = { ...table.options };
+        if (action._tag === "ClusterOn") {
+          options[clusterOnOption] = action.index;
+        } else if (action.identity === "DEFAULT") {
+          delete options[replicaIdentityOption];
+        } else {
+          options[replicaIdentityOption] =
+            typeof action.identity === "object"
+              ? { index: action.identity.index }
+              : action.identity === "FULL"
+                ? "full"
+                : "nothing";
+        }
+        relations.set(tableKey(target), { ...table, options });
+        return;
+      }
       const next = alteredTableOptions(table.options, action);
       if ("refusal" in next) {
         refused(target, verb, { code: "IncompatibleChange", reason: next.refusal });
         return;
       }
       relations.set(tableKey(target), { ...table, options: next.options });
+    };
+    /** `ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE …`: the matching tables move. */
+    const moveAllTables = (statement: AlterTableMoveAll) => {
+      for (const [key, table] of relations) {
+        if (movedByAll(table.options, statement)) {
+          const moved = alteredTableOptions(table.options, {
+            _tag: "SetTablespace",
+            tablespace: statement.target,
+          });
+          if ("options" in moved) {
+            relations.set(key, { ...table, options: moved.options });
+          }
+        }
+      }
     };
     const alterAction = (
       statement: AlterTable,
@@ -3230,6 +3292,9 @@ const replay = (
         case "AlterTable":
           alterTable(statement, before);
           break;
+        case "AlterTableMoveAll":
+          moveAllTables(statement);
+          break;
         case "DropTable":
           dropAnyTable(statement);
           break;
@@ -3644,29 +3709,34 @@ export const fromDatabaseSchema = (
         ]),
     );
     const tableGroups = yield* Effect.forEach(tables, (table) =>
-      Effect.map(tableStatements(table, declared, serials), ([created, ...indexes]) => [
-        created!,
-        ...tableComments(table),
-        // The sequence of a serial column is declared by its table.
-        ...(model.sequences ?? [])
-          .filter(
-            (item) =>
-              serials.sequences.has(tableKey(item.identity)) &&
-              tableKey(item.owner!.table) === tableKey(table.identity),
-          )
-          .flatMap(sequenceComment),
-        ...indexes.flatMap((statement, at) => {
-          const index = table.indexes![at]!;
-          return [
-            statement,
-            ...commentStatements(index.comment, () => ({
-              kind: "INDEX",
-              name: index.name,
-              schema: table.identity.schema!,
-            })),
-          ];
-        }),
-      ]),
+      Effect.map(
+        Effect.zip(tableStatements(table, declared, serials), tablePropertyStatements(table)),
+        ([[created, ...indexes], properties]) => [
+          created!,
+          ...tableComments(table),
+          // The sequence of a serial column is declared by its table.
+          ...(model.sequences ?? [])
+            .filter(
+              (item) =>
+                serials.sequences.has(tableKey(item.identity)) &&
+                tableKey(item.owner!.table) === tableKey(table.identity),
+            )
+            .flatMap(sequenceComment),
+          ...indexes.flatMap((statement, at) => {
+            const index = table.indexes![at]!;
+            return [
+              statement,
+              ...commentStatements(index.comment, () => ({
+                kind: "INDEX",
+                name: index.name,
+                schema: table.identity.schema!,
+              })),
+            ];
+          }),
+          // After the indexes and constraints they may name.
+          ...properties,
+        ],
+      ),
     );
     const owners = (yield* Effect.forEach(standalone, alterSequenceSyntax)).filter(
       (item) => item !== undefined,

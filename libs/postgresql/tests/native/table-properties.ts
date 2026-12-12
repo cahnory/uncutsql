@@ -19,11 +19,11 @@ import type { NativeServer } from "./server.ts";
 
 const documentCodec = document(schema, trivia);
 
-const replay = (sql: string) =>
+export const replay = (sql: string) =>
   Effect.flatMap(dialect.parse(sql), (ast) => dialect.toDatabaseSchema(ast, "after"));
 
 /** The SQL the model of `sql` writes back. */
-const throughModel = (sql: string): Promise<string> =>
+export const throughModel = (sql: string): Promise<string> =>
   Effect.runPromise(
     Effect.flatMap(replay(sql), (model) =>
       Effect.flatMap(fromDatabaseSchema(JSON.parse(JSON.stringify(model))), documentCodec.encode),
@@ -100,9 +100,12 @@ export const tablePropertiesTests = (native: Native, server: NativeServer): void
           const row = direct.tables.find((item) => (item as { name: string }).name === "t");
           assert.deepEqual(row, {
             accessMethod: "heap",
+            clusterOn: null,
             name: "t",
+            owner: null,
             parameters: [],
             persistence: "p",
+            replicaIdentity: null,
             schema: "public",
             tablespace: null,
             ...expected,

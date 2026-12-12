@@ -21,6 +21,7 @@ import type {
   AlterExtensionUpdate,
   AlterSequence,
   AlterTable,
+  AlterTableMoveAll,
   AlterTypeAddValue,
   AlterTypeRename,
   AlterTypeRenameValue,
@@ -118,6 +119,7 @@ assertType<
     Statement,
     | AlterSequence
     | AlterTable
+    | AlterTableMoveAll
     | AlterTypeAddValue
     | AlterTypeRename
     | AlterTypeRenameValue

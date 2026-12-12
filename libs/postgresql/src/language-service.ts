@@ -891,8 +891,12 @@ const walk = (
         case "DropConstraint":
         case "RenameConstraint":
         // The table properties name no column, constraint or table of the document.
+        case "ClusterOn":
+        case "OwnerTo":
+        case "ReplicaIdentity":
         case "ResetParameters":
         case "SetAccessMethod":
+        case "SetWithoutCluster":
         case "SetParameters":
         case "SetPersistence":
         case "SetTablespace":

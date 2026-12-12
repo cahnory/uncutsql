@@ -1,7 +1,8 @@
 import type { DatabaseTable, SchemaValue } from "@uncutsql/core";
-import { compareCodePoints } from "@uncutsql/core/utils";
+import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
 
-import type { AlterTablePropertyAction } from "../codecs/alter-table.ts";
+import { isOwnerWord } from "../codecs/alter-table.ts";
+import type { AlterTableMoveAll, AlterTablePropertyAction } from "../codecs/alter-table.ts";
 import type { StorageParameter, StorageValue } from "../codecs/create-table/types.ts";
 import { tableStorageParameters } from "./storage-parameters.ts";
 
@@ -14,6 +15,9 @@ export const unloggedOption = "postgresql:unlogged";
 const accessMethodOption = "postgresql:accessMethod";
 const parametersOption = "postgresql:parameters";
 const tablespaceOption = "postgresql:tablespace";
+const ownerOption = "postgresql:owner";
+export const replicaIdentityOption = "postgresql:replicaIdentity";
+export const clusterOnOption = "postgresql:clusterOn";
 
 /** The access method and tablespace PostgreSQL uses when none is written. */
 const defaultAccessMethod = "heap";
@@ -56,7 +60,25 @@ export const tableOptionsOf = (
 };
 
 /** The option keys of a table that this module owns, in the order `CREATE TABLE` writes them. */
-const knownKeys = [unloggedOption, accessMethodOption, parametersOption, tablespaceOption] as const;
+const knownKeys = [
+  unloggedOption,
+  accessMethodOption,
+  parametersOption,
+  tablespaceOption,
+  ownerOption,
+  replicaIdentityOption,
+  clusterOnOption,
+] as const;
+
+/**
+ * Whether the owner of a table with `options` is the one a role of `OWNER TO` or `OWNED BY`
+ * denotes: an owner word is the running role, which owns a table with no recorded owner (ADR 0056
+ * Decision 3.1).
+ */
+const ownedBy = (options: DatabaseTable["options"] | undefined, role: string): boolean => {
+  const owner = options?.[ownerOption];
+  return isOwnerWord(role) ? owner === undefined : owner === role;
+};
 
 /** The access method of a table: `heap` when none is recorded. */
 export const accessMethodOf = (options: DatabaseTable["options"] | undefined): string => {
@@ -69,6 +91,19 @@ export const tablespaceOf = (options: DatabaseTable["options"] | undefined): str
   const tablespace = options?.[tablespaceOption];
   return typeof tablespace === "string" ? tablespace : defaultTablespace;
 };
+
+/**
+ * Whether `ALTER TABLE ALL IN TABLESPACE` moves a table with `options`: it is in the tablespace
+ * (`pg_default` when none is recorded), owned by one of the `OWNED BY` roles if any, and the target
+ * is another tablespace.
+ */
+export const movedByAll = (
+  options: DatabaseTable["options"] | undefined,
+  statement: Pick<AlterTableMoveAll, "owners" | "tablespace" | "target">,
+): boolean =>
+  tablespaceOf(options) === statement.tablespace &&
+  statement.tablespace !== statement.target &&
+  (statement.owners === undefined || statement.owners.some((role) => ownedBy(options, role)));
 
 /** `options` with `key` set to `value`, or without it when `value` is undefined. */
 const withOption = (
@@ -99,9 +134,19 @@ const parameterKey = (text: string): string => text.slice(0, text.indexOf("="));
  */
 export const alteredTableOptions = (
   options: DatabaseTable["options"],
-  action: AlterTablePropertyAction,
+  action: Exclude<AlterTablePropertyAction, { readonly _tag: "ClusterOn" | "ReplicaIdentity" }>,
 ): { readonly options: NonNullable<DatabaseTable["options"]> } | { readonly refusal: string } => {
   switch (action._tag) {
+    case "OwnerTo":
+      return {
+        options: withOption(
+          options,
+          ownerOption,
+          isOwnerWord(action.role) ? undefined : action.role,
+        ),
+      };
+    case "SetWithoutCluster":
+      return { options: withOption(options, clusterOnOption, undefined) };
     case "SetPersistence":
       return {
         options: withOption(
@@ -241,3 +286,42 @@ export const tableClauses = (
 /** Whether an option key is one of the table properties of this module. */
 export const isTableOption = (key: string): boolean =>
   (knownKeys as readonly string[]).includes(key);
+
+/**
+ * The `ALTER TABLE` actions that write the owner, the clustering index and the replica identity of
+ * a table model, in that order, or the key whose value PostgreSQL cannot write. They follow the
+ * table's indexes, which they may name.
+ */
+export const propertyActionsOf = (
+  options: DatabaseTable["options"],
+): { readonly actions: readonly AlterTablePropertyAction[] } | { readonly malformed: string } => {
+  const actions: AlterTablePropertyAction[] = [];
+  const owner = options?.[ownerOption];
+  if (owner !== undefined) {
+    if (typeof owner !== "string" || owner === "" || isOwnerWord(owner)) {
+      return { malformed: ownerOption };
+    }
+    actions.push({ _tag: "OwnerTo", role: owner });
+  }
+  const cluster = options?.[clusterOnOption];
+  if (cluster !== undefined) {
+    if (typeof cluster !== "string" || cluster === "") {
+      return { malformed: clusterOnOption };
+    }
+    actions.push({ _tag: "ClusterOn", index: cluster });
+  }
+  const identity = options?.[replicaIdentityOption];
+  if (identity !== undefined) {
+    const index = isRecord(identity) ? identity["index"] : undefined;
+    if (identity === "full") {
+      actions.push({ _tag: "ReplicaIdentity", identity: "FULL" });
+    } else if (identity === "nothing") {
+      actions.push({ _tag: "ReplicaIdentity", identity: "NOTHING" });
+    } else if (typeof index === "string" && index !== "") {
+      actions.push({ _tag: "ReplicaIdentity", identity: { index } });
+    } else {
+      return { malformed: replicaIdentityOption };
+    }
+  }
+  return { actions };
+};

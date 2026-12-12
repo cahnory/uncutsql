@@ -102,12 +102,8 @@ test("every other ALTER SEQUENCE action is rejected under the corpus key", () =>
   for (const [source, what] of cases) {
     unsupported(source, what);
   }
-  // pg_dump's `ALTER TABLE seq OWNER TO` keeps its ALTER TABLE rejection.
-  assert.ok(
-    failure(documents as unknown as typeof statements, "ALTER TABLE s OWNER TO me").includes(
-      "(ALTER TABLE … OWNER TO is not supported)",
-    ),
-  );
+  // pg_dump's `ALTER TABLE seq OWNER TO` is a table action: it parses, and replay refuses a sequence.
+  assert.ok(Result.isSuccess(run(Effect.result(documents.decode("ALTER TABLE s OWNER TO me")))));
   for (const source of ["ALTER SEQUENCE", "ALTER SEQUENCE s", "ALTER SEQUENCE s OWNED BY t"]) {
     failure(statements, source);
   }

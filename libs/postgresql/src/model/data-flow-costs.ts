@@ -26,7 +26,7 @@ import { constant } from "./data-flow-values.ts";
 import type { DataType } from "./data-type.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
 import { parametersLockExclusively } from "./storage-parameters.ts";
-import { accessMethodOf, tablespaceOf, unloggedOption } from "./table-options.ts";
+import { accessMethodOf, movedByAll, tablespaceOf, unloggedOption } from "./table-options.ts";
 import { temporaryOf } from "./temporary-tables.ts";
 import type { Temporaries } from "./temporary-tables.ts";
 import type { TypeStructure } from "./type-changes.ts";
@@ -299,6 +299,11 @@ const alterCosts = (
       case "ResetParameters": {
         return parametersLockExclusively(action.parameters) ? tableLock(table) : [];
       }
+      // `CLUSTER ON` and `SET WITHOUT CLUSTER` take SHARE UPDATE EXCLUSIVE (`AlterTableGetLockLevel`).
+      case "ClusterOn":
+      case "SetWithoutCluster": {
+        return [];
+      }
       case "SetNotNull": {
         return [...tableLock(table), { _tag: "Scan", reason: "not null", table }];
       }
@@ -327,6 +332,16 @@ export const structureCosts = (
         alterCosts(statement, action, structure),
       );
       return (steps) => unionCosts(actionCosts.flatMap((costs) => costs(steps)));
+    }
+    case "AlterTableMoveAll": {
+      // Each table of the tablespace is rewritten into the new one, under ACCESS EXCLUSIVE.
+      const moved = [...structure.relations.values()]
+        .filter((table) => movedByAll(table.options, statement))
+        .map((table) => table.identity);
+      return () => [
+        ...locks(moved.map((table) => [table, "ACCESS EXCLUSIVE"] as const)),
+        ...moved.map((table) => ({ _tag: "Rewrite", table }) as const),
+      ];
     }
     case "CreateTable": {
       const key = keyOf(statement.schema, statement.name);

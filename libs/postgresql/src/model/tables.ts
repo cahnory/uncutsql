@@ -19,7 +19,12 @@ import type { DataTypeError } from "./data-type.ts";
 import { indexSyntax } from "./indexes.ts";
 import { serialColumnKey } from "./serial.ts";
 import type { SerialColumns } from "./serial.ts";
-import { isTableOption, storageParameterOf, tableClauses } from "./table-options.ts";
+import {
+  isTableOption,
+  propertyActionsOf,
+  storageParameterOf,
+  tableClauses,
+} from "./table-options.ts";
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
 
@@ -121,6 +126,32 @@ export const tableSyntax = (
       ...(unlogged === undefined ? {} : { unlogged }),
       ...(using === undefined ? {} : { using }),
     };
+  });
+
+/**
+ * The `ALTER TABLE` of a table's owner, clustering index and replica identity: none when it has no
+ * such property. It follows the table's indexes and constraints, which it may name.
+ */
+export const tablePropertyStatements = (
+  table: DatabaseTable,
+): Effect.Effect<readonly Statement[], EncodeError> =>
+  Effect.gen(function* () {
+    const found = propertyActionsOf(table.options);
+    if ("malformed" in found) {
+      return yield* refuse(
+        `Table ${table.identity.schema}.${table.name} has a malformed ${found.malformed} option`,
+      );
+    }
+    return found.actions.length === 0
+      ? []
+      : [
+          {
+            _tag: "AlterTable" as const,
+            actions: found.actions,
+            schema: table.identity.schema!,
+            table: table.name,
+          },
+        ];
   });
 
 /** The statements of a table: `CREATE TABLE`, then each of its indexes in order. */

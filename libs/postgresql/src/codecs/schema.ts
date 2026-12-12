@@ -6,7 +6,8 @@ import type { Codec, Cursor, Read, SourceNode } from "@uncutsql/codec";
 import { word } from "../lexer/identifier.ts";
 import { trivia } from "../lexer/trivia.ts";
 import type { AlterSequence } from "./alter-sequence.ts";
-import type { AlterTable } from "./alter-table.ts";
+import { startsMoveAll } from "./alter-table.ts";
+import type { AlterTable, AlterTableMoveAll } from "./alter-table.ts";
 import type { CommentOn } from "./comment.ts";
 import type { AlterExtensionUpdate, CreateExtension } from "./create-extension.ts";
 import type { CreateFunction } from "./create-function.ts";
@@ -77,6 +78,7 @@ export type Statement =
   | AlterExtensionUpdate
   | AlterSequence
   | AlterTable
+  | AlterTableMoveAll
   | AlterType
   | Begin
   | CommentOn
@@ -131,7 +133,7 @@ export interface PostgresqlStatementMembers {
   /** Under `ALTER_SEQUENCE`, the key of the statements read after `ALTER SEQUENCE`. */
   readonly ALTER_SEQUENCE: StatementMember<AlterSequence>;
   /** Under `ALTER_TABLE`, the key of the statements read after `ALTER TABLE`. */
-  readonly ALTER_TABLE: StatementMember<AlterTable>;
+  readonly ALTER_TABLE: StatementMember<AlterTable | AlterTableMoveAll>;
   /** Under `ALTER_TYPE`, the key of the statements read after `ALTER TYPE`. */
   readonly ALTER_TYPE: StatementMember<AlterType>;
   /** Under `COMMENT_ON`, the key of the statements that start with `COMMENT`. */
@@ -186,6 +188,23 @@ export interface PostgresqlStatementMembers {
   readonly TYPE: StatementMember<CreateEnumType>;
   readonly VIEW: StatementMember<CreateView>;
 }
+
+/** `ALTER TABLE`: `ALL IN TABLESPACE` moves tables, any other head names the table. */
+const anyAlterTableRule = (
+  alterTable: Codec<AlterTable>,
+  moveAll: Codec<AlterTableMoveAll>,
+): Codec<AlterTable | AlterTableMoveAll> =>
+  make<AlterTable | AlterTableMoveAll>({
+    decode: (cursor) =>
+      Effect.gen(function* () {
+        const moves = yield* startsMoveAll(cursor);
+        return (yield* (moves ? moveAll : alterTable).decode(cursor)) as Read<
+          AlterTable | AlterTableMoveAll
+        >;
+      }),
+    encode: (value) =>
+      value._tag === "AlterTableMoveAll" ? moveAll.encode(value) : alterTable.encode(value),
+  });
 
 /** `CREATE TABLE`: `AS` when the head reads as one, else each form to its codec. */
 const anyTableRule = (
@@ -259,6 +278,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly alterExtension: Codec<AlterExtensionUpdate>;
   readonly alterSequence: Codec<AlterSequence>;
   readonly alterTable: Codec<AlterTable>;
+  readonly alterTableMoveAll: Codec<AlterTableMoveAll>;
   readonly alterType: Codec<AlterType>;
   readonly begin: Codec<Begin>;
   readonly commentOn: Codec<CommentOn>;
@@ -307,7 +327,11 @@ export const postgresqlStatementMembers = (codecs: {
     modifiers: [],
     tags: { AlterSequence: true, AlterSequenceOptions: true, AlterSequenceRename: true },
   },
-  ALTER_TABLE: { codec: codecs.alterTable, modifiers: [], tags: { AlterTable: true } },
+  ALTER_TABLE: {
+    codec: anyAlterTableRule(codecs.alterTable, codecs.alterTableMoveAll),
+    modifiers: [],
+    tags: { AlterTable: true, AlterTableMoveAll: true },
+  },
   ALTER_TYPE: {
     codec: codecs.alterType,
     modifiers: [],

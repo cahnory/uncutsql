@@ -172,9 +172,12 @@ export const alterTableActionsTests = (native: Native, server: NativeServer): vo
     (await catalogSnapshot(client)).tables.find((item) => (item as { name: string }).name === "t");
   const rowOf = (expected: object) => ({
     accessMethod: "heap",
+    clusterOn: null,
     name: "t",
+    owner: null,
     parameters: [],
     persistence: "p",
+    replicaIdentity: null,
     schema: "public",
     tablespace: null,
     ...expected,

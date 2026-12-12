@@ -62,8 +62,13 @@ To apply those migrations, also install
   `ADD [COLUMN] [IF NOT EXISTS]`, `DROP [COLUMN] [IF EXISTS] … [CASCADE | RESTRICT]`,
   `RENAME [COLUMN] a TO b`, `DROP CONSTRAINT [IF EXISTS] … [CASCADE | RESTRICT]` or
   `RENAME CONSTRAINT a TO b`, `SET LOGGED | UNLOGGED`, `SET ACCESS METHOD`, `SET TABLESPACE`,
-  `SET (parameter [= value], …)`, `RESET (parameter, …)` and `SET WITHOUT OIDS`, which change the
-  properties above and are refused as PostgreSQL refuses them; `RESTRICT` is the default. They apply where they are written, to what
+  `SET (parameter [= value], …)`, `RESET (parameter, …)`, `SET WITHOUT OIDS`, `OWNER TO`,
+  `CLUSTER ON index`, `SET WITHOUT CLUSTER` and `REPLICA IDENTITY`, which change the
+  properties above and are refused as PostgreSQL refuses them; `RESTRICT` is the default. A role of
+  `OWNER TO` is recorded, not checked; `CURRENT_USER`, `CURRENT_ROLE` and `SESSION_USER` mean the
+  role that creates the tables. The clustering and replica identity index follow its rename and go
+  with it when it is dropped. **`ALTER TABLE ALL IN TABLESPACE a [OWNED BY role, …] SET TABLESPACE b
+  [NOWAIT]`** moves the tables declared in `a`. They apply where they are written, to what
   the statements before them declare, and fail at that statement when PostgreSQL would refuse them.
   Several actions apply all or none, in PostgreSQL's order: at the first refusal the statement
   changes nothing. `IF EXISTS` skips a name that nothing declares; another kind of relation, or an

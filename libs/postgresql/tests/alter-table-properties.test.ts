@@ -125,11 +125,7 @@ test("malformed table-level actions and the unsupported ones are refused", () =>
     "ALTER TABLE t SET TABLESPACE",
     "ALTER TABLE t SET WITHOUT",
     "ALTER TABLE t SET LOGGED UNLOGGED",
-    "ALTER TABLE t SET WITHOUT CLUSTER",
     "ALTER TABLE t SET SCHEMA s",
-    "ALTER TABLE t CLUSTER ON i",
-    "ALTER TABLE t REPLICA IDENTITY FULL",
-    "ALTER TABLE t OWNER TO someone",
   ]) {
     assert.ok(Result.isFailure(Effect.runSync(Effect.result(documentCodec.decode(sql)))), sql);
   }

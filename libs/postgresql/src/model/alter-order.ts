@@ -30,9 +30,13 @@ const alterPass = (action: AlterTableStatementAction): number => {
     case "AddIdentity":
     case "SetDefault":
       return 10;
+    case "ClusterOn":
+    case "OwnerTo":
+    case "ReplicaIdentity":
     case "ResetParameters":
     case "SetAccessMethod":
     case "SetIdentity":
+    case "SetWithoutCluster":
     case "SetParameters":
     case "SetPersistence":
     case "SetTablespace":

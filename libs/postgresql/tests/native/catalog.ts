@@ -110,9 +110,19 @@ const queries = {
     ORDER BY 1, 2`,
   // Every trigger but those of constraints, as PostgreSQL deparses it.
   // The structural properties of a table: persistence, access method, storage parameters (those of
-  // its TOAST table prefixed `toast.`, all sorted) and tablespace (null for the database's default).
+  // its TOAST table prefixed `toast.`, all sorted), tablespace (null for the database's default),
+  // owner (null for the role that runs the statements), the effective replica identity (null for
+  // the default; an `i` with no `indisreplident` index behaves as nothing) and the clustered index.
   tables: `
     SELECT n.nspname AS schema, c.relname AS name, c.relpersistence AS persistence,
+      CASE WHEN c.relowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+        THEN NULL ELSE pg_get_userbyid(c.relowner) END AS owner,
+      CASE c.relreplident WHEN 'd' THEN NULL WHEN 'f' THEN 'full' WHEN 'n' THEN 'nothing'
+        ELSE coalesce((SELECT 'index ' || i.relname FROM pg_index x
+          JOIN pg_class i ON i.oid = x.indexrelid
+          WHERE x.indrelid = c.oid AND x.indisreplident), 'nothing') END AS "replicaIdentity",
+      (SELECT i.relname FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid
+        WHERE x.indrelid = c.oid AND x.indisclustered) AS "clusterOn",
       am.amname AS "accessMethod",
       ARRAY(SELECT o FROM unnest(
         coalesce(c.reloptions, '{}') ||

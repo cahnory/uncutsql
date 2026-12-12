@@ -518,6 +518,8 @@ const assignment = (
     switch (statement._tag) {
       case "CreateSchema":
       case "DropSchema":
+      // Never in an extracted schema.
+      case "AlterTableMoveAll":
       // Session statements and temporary tables are never in an extracted schema.
       case "Begin":
       case "Commit":
