@@ -1,0 +1,305 @@
+// One scenario, run on SQLite and on PostgreSQL: the same definitions give the same results.
+import assert from "node:assert/strict";
+
+import { Effect, Result } from "effect";
+
+import { checkMutation, checkQuery, runMutation, runQuery } from "../src/index.ts";
+import type { GraphExecutor, GraphSchema } from "../src/index.ts";
+
+export const seedSql = `
+INSERT INTO users (email, first_name, nickname) VALUES ('ada@example.com', 'Ada', NULL), ('bob@example.com', 'Bob', 'bob');
+INSERT INTO posts (user_id, content, likes) VALUES (1, 'Hello', 80), (2, 'World', 3);
+INSERT INTO comments (post_id, user_id, parent_id, message) VALUES (1, 1, NULL, 'first'), (1, 2, 1, 'reply'), (2, 1, NULL, 'nice');
+`;
+
+const feed = {
+  postList: {
+    from: "posts",
+    select: {
+      author: { from: "author", select: { id: "id", name: "first_name", nickname: "nickname" } },
+      authorPostCount: { count: "author/posts" },
+      body: "content",
+      commentList: {
+        from: "comments",
+        select: {
+          authorName: "author/first_name",
+          body: "message",
+          label: { concat: ["author/first_name", { value: ": " }, "message"] },
+          parent: { from: "parent", select: { id: "id" } },
+        },
+        // `.` is the comment, `..` the post around it
+        where: { or: [{ eq: ["user_id", "../user_id"] }, { gt: ["../likes", 75] }] },
+      },
+      id: "id",
+      isPopular: { gt: ["likes", { param: "minLikes" }] },
+      nbComments: { count: "comments" },
+      nbShownComments: { count: "$commentList" },
+      totalLikes: { sum: "/posts/likes" },
+    },
+  },
+  topAuthor: {
+    from: "users",
+    limit: 1,
+    select: { id: "id", name: "first_name" },
+    where: { gt: [{ count: "posts" }, 0] },
+  },
+};
+
+const read = (executor: GraphExecutor, schema: GraphSchema, definition: unknown, params = {}) => {
+  const checked = checkQuery(schema, definition);
+  assert.deepEqual(checked.issues, []);
+  return Effect.runPromise(runQuery(executor, checked, params));
+};
+
+const write = (executor: GraphExecutor, schema: GraphSchema, definition: unknown, params = {}) => {
+  const checked = checkMutation(schema, definition);
+  assert.deepEqual(checked.issues, []);
+  return Effect.runPromise(Effect.result(runMutation(executor, checked, params)));
+};
+
+const success = <A, E>(result: Result.Result<A, E>): A => {
+  assert.ok(Result.isSuccess(result), JSON.stringify(result));
+  return result.success;
+};
+
+/** Runs every step on a database that holds the schema and the seed. */
+export const scenario = async (executor: GraphExecutor, schema: GraphSchema): Promise<void> => {
+  assert.deepEqual(await read(executor, schema, feed, { minLikes: 10 }), {
+    postList: [
+      {
+        author: { id: 1, name: "Ada", nickname: null },
+        authorPostCount: 1,
+        body: "Hello",
+        commentList: [
+          { authorName: "Ada", body: "first", label: "Ada: first", parent: null },
+          { authorName: "Bob", body: "reply", label: "Bob: reply", parent: { id: 1 } },
+        ],
+        id: 1,
+        isPopular: true,
+        nbComments: 2,
+        nbShownComments: 2,
+        totalLikes: 83,
+      },
+      {
+        author: { id: 2, name: "Bob", nickname: "bob" },
+        authorPostCount: 1,
+        body: "World",
+        commentList: [],
+        id: 2,
+        isPopular: false,
+        nbComments: 1,
+        nbShownComments: 0,
+        totalLikes: 83,
+      },
+    ],
+    topAuthor: [{ id: 1, name: "Ada" }],
+  });
+
+  // References between aliases: a value is inlined, a node gives its rows (its where, its limit).
+  assert.deepEqual(
+    await read(executor, schema, {
+      postList: {
+        from: "posts",
+        select: {
+          commentList: {
+            from: "comments",
+            select: { id: "id", siblings: { count: "../$commentList" } },
+          },
+          firstCommentId: { min: "$commentList/id" },
+          heading: { concat: ["$title", { value: "!" }] },
+          latest: { from: "comments", limit: 1, select: { id: "id" } },
+          nbLatest: { count: "$latest" },
+          title: "content",
+        },
+        where: { eq: ["id", 1] },
+      },
+    }),
+    {
+      postList: [
+        {
+          commentList: [
+            { id: 1, siblings: 2 },
+            { id: 2, siblings: 2 },
+          ],
+          firstCommentId: 1,
+          heading: "Hello!",
+          latest: [{ id: 1 }],
+          nbLatest: 1,
+          title: "Hello",
+        },
+      ],
+    },
+  );
+
+  // NULL: honest result types, explicit intent.
+  assert.deepEqual(
+    await read(executor, schema, {
+      commentList: {
+        from: "comments",
+        select: {
+          id: "id",
+          isReply: { not: [{ isNull: ["parent_id"] }] },
+          isTopLevel: { isNotDistinct: ["parent_id", null] },
+          notBob: { isDistinct: ["author/nickname", { value: "bob" }] },
+          repliesToAda: { eq: ["parent/author/first_name", { value: "Ada" }] },
+        },
+        where: { not: [{ isNotDistinct: ["author/nickname", { value: "bob" }] }] },
+      },
+    }),
+    {
+      commentList: [
+        { id: 1, isReply: false, isTopLevel: true, notBob: true, repliesToAda: null },
+        { id: 3, isReply: false, isTopLevel: true, notBob: true, repliesToAda: null },
+      ],
+    },
+  );
+
+  // Create a post and its first comment: the foreign key comes from the parent, `..` reads it.
+  assert.deepEqual(
+    success(
+      await write(
+        executor,
+        schema,
+        {
+          create: "posts",
+          select: {
+            authorName: "author/first_name",
+            comments: { from: "comments", select: { by: "author/first_name", message: "message" } },
+            id: "id",
+            likes: "likes",
+            slug: "slug",
+          },
+          values: {
+            comments: [{ message: { param: "firstComment" }, user_id: "../user_id" }],
+            content: { param: "content" },
+            user_id: { param: "authorId" },
+          },
+        },
+        { authorId: 2, content: "New Post", firstComment: "me first" },
+      ),
+    ),
+    {
+      authorName: "Bob",
+      comments: [{ by: "Bob", message: "me first" }],
+      id: 3,
+      likes: 0,
+      slug: "new post",
+    },
+  );
+
+  // Upsert: refresh the name of an existing user; DO NOTHING leaves the existing row out.
+  const signIn = {
+    create: "users",
+    onConflict: { on: ["email"], set: { first_name: "~new/first_name" } },
+    select: { id: "id", name: "first_name" },
+    values: { email: { param: "email" }, first_name: { param: "firstName" } },
+  };
+  assert.deepEqual(
+    success(
+      await write(executor, schema, signIn, { email: "ada@example.com", firstName: "Ada L." }),
+    ),
+    {
+      id: 1,
+      name: "Ada L.",
+    },
+  );
+  assert.deepEqual(
+    success(
+      await write(executor, schema, {
+        create: "users",
+        onConflict: { on: ["email"], set: "nothing" },
+        select: { email: "email" },
+        values: [
+          { email: { value: "bob@example.com" }, first_name: { value: "Robert" } },
+          { email: { value: "cy@example.com" }, first_name: { value: "Cy" } },
+        ],
+      }),
+    ),
+    [{ email: "cy@example.com" }],
+  );
+
+  // Update: `likes` in set is the value before; select reads the row after.
+  assert.deepEqual(
+    success(
+      await write(
+        executor,
+        schema,
+        {
+          select: { likes: "likes", nbComments: { count: "comments" } },
+          set: { likes: { add: ["likes", 1] } },
+          update: "posts",
+          where: { eq: ["id", { param: "postId" }] },
+        },
+        { postId: 1 },
+      ),
+    ),
+    [{ likes: 81, nbComments: 2 }],
+  );
+  assert.equal(
+    success(await write(executor, schema, { set: { likes: 0 }, update: "posts", where: true })),
+    3,
+  );
+
+  // Delete: select reads the deleted rows' columns; without select, the number of rows.
+  assert.deepEqual(
+    success(
+      await write(
+        executor,
+        schema,
+        {
+          delete: "comments",
+          select: { message: "message" },
+          where: { eq: ["post_id", { param: "postId" }] },
+        },
+        { postId: 3 },
+      ),
+    ),
+    [{ message: "me first" }],
+  );
+  assert.equal(
+    success(
+      await write(executor, schema, {
+        delete: "comments",
+        where: { gt: [{ count: "comments" }, 5] },
+      }),
+    ),
+    0,
+  );
+
+  // A failing nested row rolls the whole mutation back: `required` says NULL is a mistake.
+  const failed = await write(executor, schema, {
+    create: "users",
+    values: {
+      email: { value: "dan@example.com" },
+      first_name: { value: "Dan" },
+      posts: [{ content: { required: ["../nickname"] } }],
+    },
+  });
+  assert.ok(Result.isFailure(failed));
+  assert.equal(failed.failure._tag, "GraphExecutionError");
+  assert.deepEqual(
+    await read(executor, schema, {
+      dan: {
+        from: "users",
+        select: { id: "id" },
+        where: { eq: ["email", { value: "dan@example.com" }] },
+      },
+    }),
+    { dan: [] },
+  );
+
+  // Params are checked against their position before anything is sent.
+  const wrongParam = await write(executor, schema, signIn, {
+    email: 1,
+    firstName: "x",
+    other: true,
+  });
+  assert.ok(Result.isFailure(wrongParam));
+  assert.equal(wrongParam.failure._tag, "GraphParamError");
+  assert.deepEqual(
+    wrongParam.failure._tag === "GraphParamError"
+      ? wrongParam.failure.issues.map(({ message }) => message)
+      : [],
+    ["✗ param 'email' is not a string", "✗ unknown param 'other'"],
+  );
+};

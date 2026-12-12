@@ -1,0 +1,466 @@
+// Running checked definitions: one transaction per mutation, params checked against the codec of
+// their position before they reach the database, results decoded from the JSON they come back as.
+import { Data, Effect } from "effect";
+
+import type { CreateRow, GraphIssue, Mutation } from "./ast.ts";
+import { Checker } from "./check.ts";
+import type { ParamType, Scope } from "./check.ts";
+import { Compiler, quote, shapeOf } from "./compile.ts";
+import type { Env, Shape, Slot, SqlDialect, Statement } from "./compile.ts";
+import type { Checked, CheckedMutation, CheckedQuery } from "./define.ts";
+
+/** The definition does not check: run is refused before anything reaches the database. */
+export class GraphCheckError extends Data.TaggedError("GraphCheckError")<{
+  readonly issues: readonly GraphIssue[];
+  readonly message: string;
+}> {}
+
+/** A param is missing, unknown, or does not fit its position. */
+export class GraphParamError extends Data.TaggedError("GraphParamError")<{
+  readonly issues: readonly GraphIssue[];
+  readonly message: string;
+}> {}
+
+/** The database refused a statement. */
+export class GraphExecutionError extends Data.TaggedError("GraphExecutionError")<{
+  readonly cause: unknown;
+  readonly message: string;
+  readonly sql: string;
+}> {}
+
+export type Row = Readonly<Record<string, unknown>>;
+
+/** What the graph needs from a connection. `sqliteExecutor` and `postgresqlExecutor` adapt drivers. */
+export interface GraphExecutor {
+  readonly all: (
+    sql: string,
+    params: readonly unknown[],
+  ) => Effect.Effect<readonly Row[], GraphExecutionError>;
+  readonly dialect: SqlDialect;
+  readonly transaction: <A, E>(
+    body: Effect.Effect<A, E>,
+  ) => Effect.Effect<A, E | GraphExecutionError>;
+}
+
+const executionError = (sql: string) => (cause: unknown) =>
+  new GraphExecutionError({
+    cause,
+    message: cause instanceof Error ? cause.message : String(cause),
+    sql,
+  });
+
+const transactionOf =
+  (all: GraphExecutor["all"]): GraphExecutor["transaction"] =>
+  (body) =>
+    Effect.flatMap(all("BEGIN", []), () =>
+      Effect.matchCauseEffect(body, {
+        onFailure: (cause) =>
+          Effect.flatMap(Effect.ignore(all("ROLLBACK", [])), () => Effect.failCause(cause)),
+        onSuccess: (value) => Effect.as(all("COMMIT", []), value),
+      }),
+    );
+
+/** A `node:sqlite` `DatabaseSync`, or anything with the same `prepare(sql).all(...)`. */
+export interface SqliteConnection {
+  readonly prepare: (sql: string) => { readonly all: (...params: never[]) => unknown[] };
+}
+
+export const sqliteExecutor = (connection: SqliteConnection): GraphExecutor => {
+  const all: GraphExecutor["all"] = (sql, params) =>
+    Effect.try({
+      catch: executionError(sql),
+      try: () => connection.prepare(sql).all(...(params as never[])) as Row[],
+    });
+  return { all, dialect: "sqlite", transaction: transactionOf(all) };
+};
+
+/** A `pg` `Client`, or anything with the same `query(text, values)`. */
+export interface PostgresqlConnection {
+  readonly query: (text: string, values: unknown[]) => Promise<{ readonly rows: unknown[] }>;
+}
+
+export const postgresqlExecutor = (connection: PostgresqlConnection): GraphExecutor => {
+  const all: GraphExecutor["all"] = (sql, params) =>
+    Effect.tryPromise({
+      catch: executionError(sql),
+      try: async () => (await connection.query(sql, [...params])).rows as Row[],
+    });
+  return { all, dialect: "postgresql", transaction: transactionOf(all) };
+};
+
+// ---------------------------------------------------------------------------
+// Params
+
+const fitsParam = (value: unknown, type: ParamType): string | undefined => {
+  if (value === null) {
+    return type.nullable ? undefined : "is NULL, its position is NOT NULL";
+  }
+  switch (type.scalar) {
+    case "string":
+      return typeof value === "string" ? undefined : "is not a string";
+    case "number":
+      if (typeof value !== "number" || !Number.isFinite(value)) {
+        return "is not a finite number";
+      }
+      return type.column === "integer" && !Number.isSafeInteger(value)
+        ? "is not an integer"
+        : undefined;
+    case "boolean":
+      return typeof value === "boolean" ? undefined : "is not a boolean";
+    case "binary":
+      return value instanceof Uint8Array ? undefined : "is not a Uint8Array";
+    default:
+      return undefined;
+  }
+};
+
+/** Checks the params against their positions; refuses missing and unknown ones. */
+export const checkParams = (
+  types: ReadonlyMap<string, ParamType>,
+  params: Readonly<Record<string, unknown>>,
+): readonly GraphIssue[] => {
+  const issues: GraphIssue[] = [];
+  for (const [name, type] of types) {
+    if (!Object.hasOwn(params, name)) {
+      issues.push({ location: [name], message: `✗ missing param '${name}'` });
+      continue;
+    }
+    const problem = fitsParam(params[name], type);
+    if (problem !== undefined) {
+      issues.push({ location: [name], message: `✗ param '${name}' ${problem}` });
+    }
+  }
+  for (const name of Object.keys(params)) {
+    if (!types.has(name)) {
+      issues.push({ location: [name], message: `✗ unknown param '${name}'` });
+    }
+  }
+  return issues;
+};
+
+const driverValue = (dialect: SqlDialect, value: unknown, type: ParamType | undefined): unknown => {
+  if (value === undefined) {
+    return null;
+  }
+  if (type?.scalar === "json" && value !== null) {
+    return JSON.stringify(value);
+  }
+  if (dialect === "sqlite" && typeof value === "boolean") {
+    return value ? 1 : 0;
+  }
+  return value;
+};
+
+const bind = (
+  dialect: SqlDialect,
+  slots: readonly Slot[],
+  params: Readonly<Record<string, unknown>>,
+  types: ReadonlyMap<string, ParamType>,
+): unknown[] =>
+  slots.map((slot) =>
+    slot.kind === "param"
+      ? driverValue(dialect, params[slot.name], types.get(slot.name))
+      : driverValue(dialect, slot.value, undefined),
+  );
+
+// ---------------------------------------------------------------------------
+// Decoding
+
+const decodeValue = (value: unknown, shape: Shape): unknown => {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  if (shape.kind === "object") {
+    const fields = (row: unknown) =>
+      Object.fromEntries(
+        Object.entries(shape.fields).map(([alias, field]) => [
+          alias,
+          decodeValue((row as Record<string, unknown>)[alias], field),
+        ]),
+      );
+    return shape.many ? (value as unknown[]).map(fields) : fields(value);
+  }
+  if (shape.type.scalar === "boolean") {
+    return value === true || value === 1;
+  }
+  return value;
+};
+
+const decodeObject = (value: unknown, fields: Readonly<Record<string, Shape>>): unknown =>
+  decodeValue(typeof value === "string" ? JSON.parse(value) : value, {
+    fields,
+    kind: "object",
+    many: false,
+    nullable: false,
+  });
+
+// ---------------------------------------------------------------------------
+// Checked definitions
+
+const refuse = (issues: readonly GraphIssue[]) =>
+  new GraphCheckError({
+    issues,
+    message: issues
+      .map(({ location, message }) => `${location.join(".") || "(root)"}: ${message}`)
+      .join("\n"),
+  });
+
+/** The SQL of a query, for one dialect. */
+export const compileQuery = (checked: CheckedQuery, dialect: SqlDialect): Statement => {
+  const checker = new Checker(checked.schema);
+  return new Compiler(checker, dialect, checked.params).query(checked.query);
+};
+
+const prepare = (
+  executor: GraphExecutor,
+  checked: Checked,
+  params: Readonly<Record<string, unknown>>,
+) => {
+  if (checked.issues.length > 0) {
+    return Effect.fail(refuse(checked.issues));
+  }
+  const issues = checkParams(checked.params, params);
+  return issues.length > 0
+    ? Effect.fail(
+        new GraphParamError({ issues, message: issues.map(({ message }) => message).join("\n") }),
+      )
+    : Effect.succeed(executor);
+};
+
+const runStatement = (
+  executor: GraphExecutor,
+  statement: Statement,
+  params: Readonly<Record<string, unknown>>,
+  types: ReadonlyMap<string, ParamType>,
+) => executor.all(statement.sql, bind(executor.dialect, statement.slots, params, types));
+
+export const runQuery = (
+  executor: GraphExecutor,
+  checked: CheckedQuery,
+  params: Readonly<Record<string, unknown>>,
+): Effect.Effect<unknown, GraphCheckError | GraphExecutionError | GraphParamError> =>
+  Effect.gen(function* () {
+    yield* prepare(executor, checked, params);
+    const checker = new Checker(checked.schema);
+    const statement = new Compiler(checker, executor.dialect, checked.params).query(checked.query);
+    const rows = yield* runStatement(executor, statement, params, checked.params);
+    return decodeObject(
+      rows[0]?.["result"],
+      shapeOf(checker, checked.query, checker.queryScope(checked.query)),
+    );
+  });
+
+/** Reads the written row back by its key, with the read grammar. */
+const readBack = (
+  executor: GraphExecutor,
+  checked: CheckedMutation,
+  mutation: Mutation,
+  key: readonly string[],
+  row: Row,
+) =>
+  Effect.gen(function* () {
+    const checker = new Checker(checked.schema);
+    const compiler = new Compiler(checker, executor.dialect, checked.params);
+    const scope = checker.rowScope(mutation.table, mutation.select ?? {}, "read");
+    const alias = "w";
+    const env: Env = new Map([[scope.id, { alias }]]);
+    const object = compiler.object(mutation.select ?? {}, scope, env);
+    const conds = key.map(
+      (name) =>
+        `${alias}.${quote(name)} = ${compiler.slot({ kind: "value", value: row[name] ?? null })}`,
+    );
+    const statement = compiler.finish(
+      `SELECT ${object} AS result FROM ${compiler.table(mutation.table)} AS ${alias} WHERE ${conds.join(" AND ")}`,
+    );
+    const rows = yield* runStatement(executor, statement, {}, checked.params);
+    return decodeObject(rows[0]?.["result"], shapeOf(checker, mutation.select ?? {}, scope));
+  });
+
+export const runMutation = (
+  executor: GraphExecutor,
+  checked: CheckedMutation,
+  params: Readonly<Record<string, unknown>>,
+): Effect.Effect<unknown, GraphCheckError | GraphExecutionError | GraphParamError> =>
+  Effect.gen(function* () {
+    yield* prepare(executor, checked, params);
+    const mutation = checked.mutation!;
+    const table = checked.schema.tables[mutation.table]!;
+    const key = table.keys[0] ?? [];
+    const body = Effect.gen(function* () {
+      const written = yield* write(executor, checked, mutation, params);
+      if (mutation.select === undefined) {
+        return written.count;
+      }
+      if (mutation.kind === "delete") {
+        return written.rows;
+      }
+      const rows: unknown[] = [];
+      for (const row of written.returned) {
+        rows.push(
+          row === undefined ? null : yield* readBack(executor, checked, mutation, key, row),
+        );
+      }
+      if (mutation.kind === "create" && !Array.isArray(mutation.values)) {
+        return rows[0] ?? null;
+      }
+      return rows.filter((row) => row !== null);
+    });
+    return yield* executor.transaction(body);
+  });
+
+interface Written {
+  readonly count: number;
+  /** The rows of a create or an update as the database returned them (undefined: not created). */
+  readonly returned: readonly (Row | undefined)[];
+  /** The decoded `select` of a delete. */
+  readonly rows: readonly unknown[];
+}
+
+const write = (
+  executor: GraphExecutor,
+  checked: CheckedMutation,
+  mutation: Mutation,
+  params: Readonly<Record<string, unknown>>,
+): Effect.Effect<Written, GraphExecutionError> =>
+  Effect.gen(function* () {
+    const checker = new Checker(checked.schema);
+    const compiler = () => new Compiler(checker, executor.dialect, checked.params);
+    const target = quote(mutation.table);
+    const run = (statement: Statement) => runStatement(executor, statement, params, checked.params);
+    switch (mutation.kind) {
+      case "create": {
+        const rows = Array.isArray(mutation.values)
+          ? mutation.values
+          : [mutation.values as CreateRow];
+        const returned: (Row | undefined)[] = [];
+        for (const row of rows) {
+          const scope = checker.creatingScope(mutation.table, null, "");
+          returned.push(
+            yield* createRow(
+              executor,
+              checked,
+              checker,
+              mutation,
+              row,
+              mutation.table,
+              scope,
+              new Map(),
+              [],
+              params,
+              true,
+            ),
+          );
+        }
+        return { count: returned.filter((row) => row !== undefined).length, returned, rows: [] };
+      }
+      case "update": {
+        const c = compiler();
+        const scope = checker.rowScope(mutation.table, null, "set");
+        const env: Env = new Map([[scope.id, { alias: target }]]);
+        const set = Object.entries(mutation.set).map(
+          ([name, expr]) => `${quote(name)} = ${c.expr(expr, scope, env)}`,
+        );
+        const where = c.expr(mutation.where!, checker.rowScope(mutation.table, null, "read"), env);
+        const statement = c.finish(
+          `UPDATE ${c.table(mutation.table)} SET ${set.join(", ")} WHERE ${where} RETURNING *`,
+        );
+        const returned = yield* run(statement);
+        return { count: returned.length, returned, rows: [] };
+      }
+      case "delete": {
+        const c = compiler();
+        const scope = checker.rowScope(mutation.table, mutation.select ?? {}, "returning");
+        const env: Env = new Map([[scope.id, { alias: target }]]);
+        const where = c.expr(mutation.where!, checker.rowScope(mutation.table, null, "read"), env);
+        const returning =
+          mutation.select === undefined
+            ? "1 AS result"
+            : `${c.object(mutation.select, scope, env)} AS result`;
+        const statement = c.finish(
+          `DELETE FROM ${c.table(mutation.table)} WHERE ${where} RETURNING ${returning}`,
+        );
+        const deleted = yield* run(statement);
+        const fields = shapeOf(checker, mutation.select ?? {}, scope);
+        return {
+          count: deleted.length,
+          returned: [],
+          rows: deleted.map((row) => decodeObject(row["result"], fields)),
+        };
+      }
+    }
+  });
+
+/**
+ * Creates one row, then the rows of its `many` relations: their foreign key is filled from the
+ * row the database returned, and `..` reads that row.
+ */
+const createRow = (
+  executor: GraphExecutor,
+  checked: CheckedMutation,
+  checker: Checker,
+  mutation: Extract<Mutation, { kind: "create" }>,
+  row: CreateRow,
+  tableName: string,
+  scope: Scope,
+  env: Env,
+  filled: readonly (readonly [string, unknown])[],
+  params: Readonly<Record<string, unknown>>,
+  root: boolean,
+): Effect.Effect<Row | undefined, GraphExecutionError> =>
+  Effect.gen(function* () {
+    const c = new Compiler(checker, executor.dialect, checked.params);
+    const names = [...filled.map(([name]) => name), ...Object.keys(row.columns)];
+    const values = [
+      ...filled.map(([, value]) => c.slot({ kind: "value", value })),
+      ...Object.values(row.columns).map((expr) => c.expr(expr, scope, env)),
+    ];
+    const target = c.table(tableName);
+    let sql =
+      names.length === 0
+        ? `INSERT INTO ${target} DEFAULT VALUES`
+        : `INSERT INTO ${target} (${names.map(quote).join(", ")}) VALUES (${values.join(", ")})`;
+    const conflict = root ? mutation.onConflict : undefined;
+    if (conflict !== undefined) {
+      const on = conflict.on.map(quote).join(", ");
+      if (conflict.set === "nothing") {
+        sql += ` ON CONFLICT (${on}) DO NOTHING`;
+      } else {
+        const existing = checker.conflictScope(tableName);
+        const conflictEnv: Env = new Map([[existing.id, { alias: quote(tableName) }]]);
+        const set = Object.entries(conflict.set).map(
+          ([name, expr]) => `${quote(name)} = ${c.expr(expr, existing, conflictEnv)}`,
+        );
+        sql += ` ON CONFLICT (${on}) DO UPDATE SET ${set.join(", ")}`;
+      }
+    }
+    const statement = c.finish(`${sql} RETURNING *`);
+    const [created] = yield* runStatement(executor, statement, params, checked.params);
+    if (created === undefined) {
+      return undefined;
+    }
+    const table = checked.schema.tables[tableName]!;
+    const childEnv: Env = new Map(env).set(scope.id, { row: created });
+    for (const [name, children] of Object.entries(row.children)) {
+      const relation = table.relations[name]!;
+      const childFilled = relation.on.map(
+        ([local, remote]) => [remote, created[local] ?? null] as const,
+      );
+      for (const child of children) {
+        const childScope = checker.creatingScope(relation.table, scope, `${scope.id}/${name}`);
+        yield* createRow(
+          executor,
+          checked,
+          checker,
+          mutation,
+          child,
+          relation.table,
+          childScope,
+          childEnv,
+          childFilled,
+          params,
+          false,
+        );
+      }
+    }
+    return created;
+  });
