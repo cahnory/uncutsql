@@ -41,8 +41,9 @@ To apply those migrations, also install
   on the table is an error. `ALTER TABLE [ONLY] table ALTER [COLUMN] column SET DEFAULT expression`
   is accepted the same way: it sets or replaces the column default, and is an error on an identity
   or generated column.
-- **`ALTER TABLE [ONLY] table ALTER [COLUMN] column`** with `DROP DEFAULT`, `SET NOT NULL`,
-  `DROP NOT NULL`, `TYPE type [COLLATE collation] [USING expression]`,
+- **`ALTER TABLE … ALTER [COLUMN] column`** (the table as in the next bullet) with `DROP DEFAULT`,
+  `SET NOT NULL`, `DROP NOT NULL`, `TYPE type [COLLATE collation] [USING expression]` (`SET DATA TYPE`
+  is the same),
   `ADD GENERATED ALWAYS | BY DEFAULT AS IDENTITY [(…)]`, `SET GENERATED …` and `SET` identity
   sequence options, `DROP IDENTITY`, `SET EXPRESSION AS (…)` or `DROP EXPRESSION`. They fail where
   PostgreSQL refuses them: identity actions on the wrong kind of column (adding one also needs a
@@ -50,12 +51,19 @@ To apply those migrations, also install
   generated (`DROP EXPRESSION` needs a stored one), `DROP NOT NULL` on a primary key or identity
   column, and `TYPE` without `USING` when PostgreSQL has no cast (casts of extension types are not
   known yet) or while a view, generated column or trigger uses the column. Existing rows are not
-  checked. `SET DATA TYPE`, `RESTART`, `IF EXISTS` and other `ALTER COLUMN` actions are not
-  supported yet.
-- **`DROP TABLE a [, …]`** and **`ALTER TABLE [ONLY] table`** with `RENAME TO`,
-  `ADD [COLUMN]`, `DROP [COLUMN]`, `RENAME [COLUMN] a TO b`, `DROP CONSTRAINT` or
-  `RENAME CONSTRAINT a TO b`. They apply where they are written, to what the statements before them
-  declare, and fail at that statement when PostgreSQL would refuse them. `DROP TABLE` also removes
+  checked. `RESTART` and other `ALTER COLUMN` actions are not supported yet. `DROP EXPRESSION IF
+  EXISTS` and `DROP IDENTITY IF EXISTS` have no effect when there is nothing to drop.
+- **`DROP TABLE [IF EXISTS] a [, …] [CASCADE | RESTRICT]`** and
+  **`ALTER TABLE [IF EXISTS] { [ONLY] name [*] | ONLY (name) } action [, …]`**, with `RENAME TO`,
+  `ADD [COLUMN] [IF NOT EXISTS]`, `DROP [COLUMN] [IF EXISTS] … [CASCADE | RESTRICT]`,
+  `RENAME [COLUMN] a TO b`, `DROP CONSTRAINT [IF EXISTS] … [CASCADE | RESTRICT]` or
+  `RENAME CONSTRAINT a TO b`; `RESTRICT` is the default. They apply where they are written, to what
+  the statements before them declare, and fail at that statement when PostgreSQL would refuse them.
+  Several actions apply all or none, in PostgreSQL's order: at the first refusal the statement
+  changes nothing. `IF EXISTS` skips a name that nothing declares; another kind of relation, or an
+  external table, is still refused. `ADD [COLUMN] IF NOT EXISTS` skips a column that exists, and
+  reports an `IgnoredIfNotExists` diagnostic only when the existing column differs from the one
+  added. `DROP TABLE` also removes
   the table's indexes, constraints, triggers, owned sequences and comments; a view reading it or
   another table's foreign key refuses it (a list may drop both), unless the statement ends with
   `CASCADE`: then the views that read it (and their readers) and the foreign keys of other tables go
@@ -66,9 +74,8 @@ To apply those migrations, also install
   column, a trigger or another default uses it, or when it is the last column. A rename carries
   into foreign keys, views, indexes, triggers, sequences, checks and comments, and constraints keep
   their names. A column or constraint added by `ALTER TABLE` can only reference what is declared
-  before it. Every other `ALTER TABLE` action, several actions, `USING INDEX` and `NOT VALID` are
-  not supported yet, and rejected with a message naming them. `IF EXISTS`, `IF NOT EXISTS`,
-  `CASCADE` and `RESTRICT` on these statements are not supported yet either.
+  before it. Every other `ALTER TABLE` action, `USING INDEX` and `NOT VALID` are not supported yet,
+  and rejected with a message naming them.
 - **`DROP SCHEMA schema`**, **`ALTER EXTENSION name UPDATE TO version`** and
   **`DROP EXTENSION name`**, on what an earlier statement creates; external extensions cannot be
   changed. A dropped schema must be empty (`DependentObject`), and `public` cannot be dropped yet.
@@ -77,14 +84,16 @@ To apply those migrations, also install
   access method or operator class of the extension; uses of its operators and inside function
   bodies are not seen. `IF EXISTS`, `CASCADE`, `RESTRICT`, lists and other `ALTER EXTENSION`
   actions are not supported yet.
-- **`DROP INDEX [CONCURRENTLY] index`**, **`DROP [MATERIALIZED] VIEW view`** and
-  **`DROP TRIGGER name ON table`**, one object per statement. They apply where they are written and
-  fail at that statement when the object is not declared or is of another kind. A dropped view
-  takes its triggers and comments with it, and is refused while another view reads it. An index of
-  a `PRIMARY KEY` or `UNIQUE` constraint is dropped with its constraint only, and a unique index is
-  kept while a foreign key needs it, unless `DROP INDEX` ends with `CASCADE`, which drops that
-  foreign key (`CONCURRENTLY` refuses `CASCADE`, as PostgreSQL does). `IF EXISTS`, `RESTRICT` and
-  lists of objects are not supported yet, except for `DROP INDEX`.
+- **`DROP INDEX [CONCURRENTLY] [IF EXISTS] index [, …] [CASCADE | RESTRICT]`**. It applies where it
+  is written and fails at that statement when an index is not declared or is of another kind; a list
+  is all or none, and `IF EXISTS` skips a name that nothing declares. An index of a `PRIMARY KEY` or
+  `UNIQUE` constraint is dropped with its constraint only, and a unique index is kept while a foreign
+  key needs it, unless the statement ends with `CASCADE`, which drops that foreign key.
+  `CONCURRENTLY` refuses a list and `CASCADE`, as PostgreSQL does.
+- **`DROP [MATERIALIZED] VIEW view`** and **`DROP TRIGGER name ON table`**, one object per statement.
+  They apply where they are written and fail at that statement when the object is not declared or is
+  of another kind. A dropped view takes its triggers and comments with it, and is refused while
+  another view reads it. `IF EXISTS`, `RESTRICT` and lists of objects are not supported yet.
 - **`DROP TYPE type`**, **`ALTER TYPE type RENAME TO name`** and
   **`ALTER TYPE type RENAME VALUE 'a' TO 'b'`**, on a type that an earlier `CREATE TYPE` declares.
   `DROP TYPE` is refused (`DependentObject`) while a column, constraint, index, view, trigger or
