@@ -76,7 +76,7 @@ As of acceptance:
 
 ## Consequences
 
-- The coverage reports can reach 100% while the model still refuses some statements by name. Model coverage needs its own measure later: a second column in the reports, from replaying each probe with its setup.
+- The coverage reports can reach 100% while the model still refuses some statements by name. Model coverage has its own measure: the Modelled column of both syntax coverage reports, from replaying each probe with its setup, decided by [ADR 0055](0055-model-coverage.md).
 - About a fifth of the missing PostgreSQL forms become cheap: they need a parser rule and a class, no model.
 - Users of `format` and the editor gain immediately from parsed forms, even before they are modelled.
 - `NotModelledYet`, `UnmatchedTransaction` and `OpaqueStatement` are new diagnostic codes in core.

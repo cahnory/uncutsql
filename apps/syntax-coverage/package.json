@@ -10,6 +10,7 @@
     "test": "node --test --test-reporter=../../scripts/test-reporter.ts tests/*.test.ts"
   },
   "dependencies": {
+    "@uncutsql/core": "workspace:*",
     "@uncutsql/postgresql": "workspace:*",
     "@uncutsql/sqlite": "workspace:*",
     "effect": "4.1.4"

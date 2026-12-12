@@ -69,6 +69,55 @@ native("every data statement form runs inside a migration", async () => {
   });
 });
 
+const queueStructure = `CREATE TABLE public.target (id integer PRIMARY KEY, v integer);
+CREATE TABLE public.source (id integer PRIMARY KEY, v integer);
+CREATE TABLE public.archive (id integer PRIMARY KEY);`;
+
+native(
+  "MERGE delete, INSERT RETURNING, data-modifying WITH and SELECT INTO run through apply",
+  async () => {
+    await server.withDatabase(async (client) => {
+      const target = (await server.cluster()).url(client.database!);
+      const file = migrationSource({
+        down: { reason: "test" },
+        id: 1,
+        up: [
+          "BEGIN;",
+          queueStructure,
+          "INSERT INTO public.target VALUES (1, 10), (2, 20), (3, 30);",
+          "INSERT INTO public.source VALUES (2, 0), (4, 40);",
+          "MERGE INTO public.target AS t USING public.source AS s ON t.id = s.id WHEN MATCHED THEN DELETE WHEN NOT MATCHED THEN INSERT (id, v) VALUES (s.id, s.v);",
+          "INSERT INTO public.target (id, v) VALUES (5, 50) RETURNING id;",
+          "WITH d AS (DELETE FROM public.target WHERE v < 20 RETURNING id) INSERT INTO public.archive SELECT id FROM d;",
+          "SELECT id, v INTO public.copy FROM public.target ORDER BY id;",
+          "COMMIT;",
+          "",
+        ].join("\n"),
+      });
+      // `SELECT … INTO` creates `public.copy`; the expected schema is its CREATE TABLE equivalent.
+      const schema = modelOf(
+        `${queueStructure}\nCREATE TABLE public.copy (id integer, v integer);`,
+      );
+      const result = await Effect.runPromise(applyMigrations(target, [file], schema, accept));
+      assert.deepEqual(result, { appliedIds: [1], lastAppliedId: 1 });
+      // Seeds 1, 2, 3 and source 2, 4: MERGE deletes 2 and inserts 4; the insert adds 5; the WITH
+      // deletes 1 (v < 20) into archive; SELECT INTO copies the remaining 3, 4, 5.
+      const rows = (sql: string) => client.query(sql).then((r) => r.rows);
+      assert.deepEqual(await rows("SELECT id, v FROM public.target ORDER BY id"), [
+        { id: 3, v: 30 },
+        { id: 4, v: 40 },
+        { id: 5, v: 50 },
+      ]);
+      assert.deepEqual(await rows("SELECT id FROM public.archive ORDER BY id"), [{ id: 1 }]);
+      assert.deepEqual(await rows("SELECT id, v FROM public.copy ORDER BY id"), [
+        { id: 3, v: 30 },
+        { id: 4, v: 40 },
+        { id: 5, v: 50 },
+      ]);
+    });
+  },
+);
+
 native("a data statement after COMMIT is refused", async () => {
   await server.withDatabase(async (client) => {
     const target = (await server.cluster()).url(client.database!);

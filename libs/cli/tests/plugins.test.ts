@@ -132,14 +132,17 @@ test("CLI check reports a statement not supported yet with its file, and no othe
   const other = f.run(["check"]);
   assert.equal(other.status, 0, other.stderr);
 
-  f.put("schema/b.uncut.sql", "CREATE TABLE b (id integer);\nCREATE TABLE x AS SELECT 1 AS a;\n");
+  f.put(
+    "schema/b.uncut.sql",
+    "CREATE TABLE b (id integer);\nCREATE VIRTUAL TABLE x USING fts5(a);\n",
+  );
   const result = f.run(["check"]);
   assert.equal(result.status, 1);
   assert.equal(result.stdout, "");
   assert.match(result.stderr, /schema\/b\.uncut\.sql: statement 2: .*not supported yet/);
   assert.doesNotMatch(result.stderr, /missing/);
 
-  const stdin = f.run(["check", "-"], "CREATE TABLE x AS SELECT 1 AS a;");
+  const stdin = f.run(["check", "-"], "CREATE VIRTUAL TABLE x USING fts5(a);");
   assert.equal(stdin.status, 1);
   assert.match(stdin.stderr, /<stdin>: statement 1: .*not supported yet/);
 });

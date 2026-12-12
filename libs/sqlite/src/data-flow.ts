@@ -35,6 +35,7 @@ import { isRecord, taggedNodes, uniqueSorted } from "@uncutsql/core/utils";
 
 import type { ColumnDefinition } from "./codecs/column-definition/column-definition-rule.ts";
 import type { CreateIndex } from "./codecs/create-index/create-index-rule.ts";
+import type { CreateTableAs } from "./codecs/create-table-as/create-table-as-rule.ts";
 import type { CreateTable } from "./codecs/create-table-statement/create-table-statement-rule.ts";
 import type { CreateTrigger } from "./codecs/create-trigger/create-trigger-rule.ts";
 import { assignedColumns, columnAssignments } from "./codecs/data-statements.ts";
@@ -81,7 +82,7 @@ import {
 import type { Affinity, CheckValue, Declaration } from "./type-change.ts";
 
 /** A table of the structure, with the statement that declares it. */
-interface DeclaredTable {
+export interface DeclaredTable {
   readonly indexes: readonly CreateIndex[];
   /** Without the indexes. */
   readonly model: DatabaseTable;
@@ -91,6 +92,8 @@ interface DeclaredTable {
 /** The replay's structure before a statement applies. Names are folded. */
 export interface StatementStructure {
   readonly catalog: Catalog;
+  /** The table that CREATE TABLE … AS creates; `undefined` when its columns are not known. */
+  readonly created: (statement: CreateTableAs) => DeclaredTable | undefined;
   readonly table: (schema: string, name: string) => DeclaredTable | undefined;
   readonly tables: () => Iterable<DeclaredTable>;
   readonly triggers: () => Iterable<{
@@ -296,7 +299,15 @@ const structureSteps = (statement: Statement, at: StatementStructure): readonly 
       ];
     }
     case "CreateTableAs": {
-      return [{ _tag: "Opaque", tables: "every table" }];
+      const { name, schema } = tableIdentity(statement);
+      // IF NOT EXISTS over an existing table has no effect.
+      if (at.table(schema, name)) {
+        return [];
+      }
+      const created = at.created(statement);
+      return created
+        ? structureSteps(created.statement, at)
+        : [{ _tag: "Opaque", tables: "every table" }];
     }
     case "DropTable": {
       const table = declared(statement.name, statement.schema);
@@ -360,6 +371,29 @@ const structureSteps = (statement: Statement, at: StatementStructure): readonly 
       return [];
     }
   }
+};
+
+/** The structure once `created` exists, which is what the insert of CREATE TABLE … AS runs on. */
+const withTable = (at: StatementStructure, created: DeclaredTable): StatementStructure => {
+  const { catalog: schema, name } = created.model.identity;
+  const own = (table: string, holder: string | undefined) => table === name && holder === schema;
+  return {
+    ...at,
+    catalog: {
+      hasIndex: at.catalog.hasIndex,
+      relation: (table, holder) =>
+        own(table, holder)
+          ? {
+              columns: created.model.columns.map((column) => column.key),
+              kind: "table",
+              rowid: true,
+              schema: schema!,
+            }
+          : at.catalog.relation(table, holder),
+    },
+    table: (holder, table) => (own(table, holder) ? created : at.table(holder, table)),
+    tables: () => [...at.tables(), created],
+  };
 };
 
 /** The source when a FROM clause is one table named alone. */
@@ -2537,7 +2571,7 @@ export const flowLowering = (codecs: ProfileCodecs) => {
     statement: Statement,
     location: Location,
     at: StatementStructure,
-  ): Effect.Effect<StatementFlow, EncodeError> => {
+  ): Effect.Effect<readonly StatementFlow[], EncodeError> => {
     const lock: CostItem[] = [];
     if (!locked.has(location.document) && writes(statement, at)) {
       locked.add(location.document);
@@ -2553,16 +2587,36 @@ export const flowLowering = (codecs: ProfileCodecs) => {
       case "Insert":
       case "Select":
       case "Update": {
-        return Effect.map(data(statement, at), located);
+        return Effect.map(data(statement, at), (flow) => [located(flow)]);
+      }
+      // The table, then the rows of the query, which read the structure before the statement.
+      case "CreateTableAs": {
+        return Effect.sync(() => {
+          const { name, schema } = tableIdentity(statement);
+          const created = at.table(schema, name) ? undefined : at.created(statement);
+          const structure = located({
+            _tag: "StructureFlow",
+            costs: structureCosts(statement, at),
+            steps: structureSteps(statement, at),
+          });
+          if (created === undefined) {
+            return [structure];
+          }
+          const insert = ordinaryFlow(
+            { _tag: "Insert", name: statement.name, query: statement.query, schema },
+            withTable(at, created),
+          );
+          return [structure, { ...insert, ...location } as StatementFlow];
+        });
       }
       default: {
-        return Effect.sync(() =>
+        return Effect.sync(() => [
           located({
             _tag: "StructureFlow",
             costs: structureCosts(statement, at),
             steps: structureSteps(statement, at),
           }),
-        );
+        ]);
       }
     }
   };

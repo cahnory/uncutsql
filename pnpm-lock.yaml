@@ -315,6 +315,9 @@ importers:
 
   apps/syntax-coverage:
     dependencies:
+      '@uncutsql/core':
+        specifier: workspace:*
+        version: link:../../libs/core
       '@uncutsql/postgresql':
         specifier: workspace:*
         version: link:../../libs/postgresql

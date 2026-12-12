@@ -3,7 +3,8 @@ import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 
 import { analyzeCatalog, statusOf } from "../src/analyze.ts";
-import type { Catalog } from "../src/catalog.ts";
+import type { ItemResult, ProbeModel } from "../src/analyze.ts";
+import type { Catalog, Item } from "../src/catalog.ts";
 import { catalogProblems } from "../src/catalog.ts";
 import { renderReport } from "../src/render.ts";
 import { sqliteFailures } from "../src/sqlite-native.ts";
@@ -194,4 +195,95 @@ test("the report counts refused rejection probes and lists those the dialect acc
 test("the committed reports equal the regenerated ones", () => {
   const result = spawnSync(process.execPath, [cli, "--check"], { encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
+});
+
+test("the report counts the Modelled share and lists the probes that are not modelled", () => {
+  const report = renderReport(sample, analyzeCatalog(sample), "Checked.", "cmd");
+  assert.match(
+    report,
+    /\nModelled: \*\*50\.0%\*\*\. Of 5 probes, 3 are modelled, 0 refused by design, 0 not modelled yet, 0 blocked by setup and 0 defects; 2 do not parse\.\n/,
+  );
+  assert.match(report, /\nModel defects: none\.\n/);
+  assert.match(
+    report,
+    /\| 50\.0% \| 3 \| 1 \| 1 \| 1 \| 3 \/ 5 \| 50\.0% \| 3 \/ 5 \| 0 \| 0 \| 0 \| 0 \|/,
+  );
+  assert.match(report, /\| \[CREATE TABLE\]\(.*\) \| covered \| 2 \/ 2 \| modelled \| 2 \/ 2 \|/);
+  assert.match(report, /\| \[ATTACH KEY\]\(.*\) \| missing \| 0 \/ 1 \| not modelled \| 0 \/ 1 \|/);
+  assert.match(report, /\| \[DROP TABLE\]\(.*\) \| partial \| 1 \/ 2 \| partial \| 1 \/ 2 \|/);
+
+  const [section] = analyzeCatalog(sample);
+  const model = (outcome: ProbeModel["outcome"], rest: Partial<ProbeModel> = {}): ProbeModel => ({
+    outcome,
+    ...rest,
+  });
+  const forms: ItemResult[] = [
+    {
+      item: { form: "A", probes: ["p1", "p2"], reference: "r" },
+      model: [
+        model("defect", { code: "Boom", message: "a | b" }),
+        model("not modelled yet", { code: "NotModelledYet", message: "later" }),
+      ],
+      parsed: [true, true],
+      refused: [],
+      status: "covered",
+    },
+    {
+      item: { form: "B", probes: ["p3", "p4", "p5"], reference: "r" },
+      model: [
+        model("blocked by setup", { message: "bad setup", setupStatement: 2 }),
+        model("blocked by setup", { message: "unparsed setup" }),
+        model("refused by design", { code: "OpaqueStatement", message: "by design" }),
+      ],
+      parsed: [true, true, true],
+      refused: [],
+      status: "covered",
+    },
+  ];
+  const sections = [{ items: forms, title: section?.title ?? "S" }];
+  const text = renderReport(sample, sections, "Checked.", "cmd");
+  assert.match(
+    text,
+    /Modelled: \*\*16\.7%\*\*\. Of 5 probes, 0 are modelled, 1 refused by design, 1 not modelled yet, 2 blocked by setup and 1 defects; 0 do not parse\./,
+  );
+  assert.match(text, /Model defects: \*\*1\*\*, in \[Sample \\\| one\]\(#sample--one\)\./);
+  assert.match(text, /\| \[A\]\(r\) \| covered \| 2 \/ 2 \| not modelled \| 0 \/ 2 \|/);
+  assert.match(text, /\| \[B\]\(r\) \| covered \| 3 \/ 3 \| partial \| 1 \/ 3 \|/);
+  assert.match(
+    text,
+    /<summary>Model defects<\/summary>\n\n- A: `p1` — Boom: a \\\| b\n\n<\/details>/,
+  );
+  assert.match(
+    text,
+    /<summary>Probes not modelled yet<\/summary>\n\n- A: `p2` — NotModelledYet: later\n/,
+  );
+  assert.match(
+    text,
+    /<summary>Probes blocked by setup<\/summary>\n\n- B: `p3` — setup statement 2: bad setup\n- B: `p4` — unparsed setup\n/,
+  );
+  assert.match(
+    text,
+    /<summary>Refused by design<\/summary>\n\n- B: `p5` — OpaqueStatement: by design\n/,
+  );
+});
+
+test("openTransaction needs a setup and must match the engine", () => {
+  const catalogOf = (item: Omit<Item, "form" | "reference">): Catalog => ({
+    ...sample,
+    sections: [{ items: [{ form: "T", reference: "r", ...item }], title: "S" }],
+  });
+  assert.deepEqual(catalogProblems(catalogOf({ openTransaction: true, probes: ["COMMIT;"] })), [
+    "openTransaction without setup in S / T",
+  ]);
+  assert.deepEqual(
+    sqliteFailures(catalogOf({ openTransaction: true, probes: ["COMMIT;"], setup: "BEGIN;" })),
+    [],
+  );
+  assert.deepEqual(sqliteFailures(catalogOf({ probes: ["COMMIT;"], setup: "BEGIN;" })), [
+    "S / T: the setup leaves a transaction open but openTransaction is not set in COMMIT;",
+  ]);
+  assert.deepEqual(
+    sqliteFailures(catalogOf({ openTransaction: true, probes: ["SELECT 1;"], setup: "SELECT 1;" })),
+    ["S / T: openTransaction is set but the setup leaves no transaction open in SELECT 1;"],
+  );
 });

@@ -174,11 +174,11 @@ and generated-column dependencies remain SQLite's responsibility.
 Statements that parse but that `toDatabaseSchema` refuses, by core code
 ([`@uncutsql/core`](../core/DEVELOPMENT.md#replay)):
 
-| Code                   | Statements                                                                                             |
-| ---------------------- | ------------------------------------------------------------------------------------------------------ |
-| `NotModelledYet`       | `CREATE TABLE … AS`, `CREATE VIRTUAL TABLE`, `ATTACH`, `DETACH`, `PRAGMA legacy_alter_table` turned on |
-| `OpaqueStatement`      | `PRAGMA writable_schema`                                                                               |
-| `UnmatchedTransaction` | `COMMIT`, `END`, `ROLLBACK`, `RELEASE` and `ROLLBACK TO` without a match; `BEGIN` inside a transaction |
+| Code                   | Statements                                                                                                                                                |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NotModelledYet`       | `CREATE VIRTUAL TABLE`, `ATTACH`, `DETACH`, `PRAGMA legacy_alter_table` turned on; `CREATE TABLE … AS` whose column name or type needs the engine (below) |
+| `OpaqueStatement`      | `PRAGMA writable_schema`                                                                                                                                  |
+| `UnmatchedTransaction` | `COMMIT`, `END`, `ROLLBACK`, `RELEASE` and `ROLLBACK TO` without a match; `BEGIN` inside a transaction                                                    |
 
 ### Virtual tables (ADR 0053 Decision 3)
 
@@ -1261,10 +1261,38 @@ service. No grammar or codec changes.
   (`withoutCreate`).
 - **Migration:** narrow on `_tag`: `Select` has no `name`.
 
-### `CREATE TABLE … AS` is `NotModelledYet` (SQG-02-1)
+### `CREATE TABLE … AS` (MCV-04-1)
 
-- The diagnostic code `UnsupportedSchemaStatement` and its message are replaced; the language
-  service now shows the diagnostic.
+Structural (ADR 0053 Decision 2). Replay (`createTableAs` in `src/database.ts`, typing in
+`src/result-columns.ts`) resolves the query's names, then declares the ordinary rowid table that
+SQLite makes ([createtabas](https://sqlite.org/lang_createtable.html#createtabas)) as a
+`CreateTable` that replaces the statement: no key, constraint, default or collation, in `temp` for
+`TEMP`. A taken name, a temporary table outside `temp` and an `IF NOT EXISTS` over an equal table
+(no effect) or a different one (`IgnoredIfNotExists`) are those of `CREATE TABLE`. Facts checked on
+`node:sqlite` (`tests/create-table-as.test.ts`, `replay-native.test.ts`):
+
+- **Name.** The alias; else, for a column reference (through `COLLATE`, `likely`, `unlikely` and
+  `likelihood`), the column's declared name; else the expression text, which the parser keeps as
+  the alias in schema statements. A `*` takes the sources' names; `USING` and `NATURAL` leave out
+  the merged column of the right source. A repeated name (ASCII case-insensitive, a `:digits`
+  suffix stripped first) takes `:1` to `:4`; a fifth is made unique with a random number.
+- **Type.** SQLite writes the affinity of the expression: `INT`, `TEXT`, `NUM`, `REAL`, and nothing
+  for BLOB or none. A column reference has its column's affinity (a STRICT `ANY` has none), also
+  through `*`, aliases, subqueries, CTEs (with a column list) and views; `CAST` has the affinity of
+  its type; `COLLATE` and a scalar subquery pass theirs on. Every other expression has none:
+  literals, operators, functions (`likely` included), aggregates, `CASE`, `IS NULL`.
+- **Compound queries and `VALUES`.** SQLite combines the affinities of the queries by a rule that
+  depends on the operator and their order (`a UNION 1` is `INT`, `b UNION 1` has none). Only a
+  column with the same affinity in every query is typed.
+- **`NotModelledYet`** (message `CREATE TABLE s.t AS: <what> is not supported yet`), never a
+  guess: a compound column whose queries differ; a name SQLite takes from how `TRUE`/`FALSE`
+  resolves; a column made unique at random; a reference that is not a declared column (`rowid`);
+  `RIGHT`/`FULL JOIN` with `USING` or `NATURAL`; a table-valued function or a table of SQLite's own as
+  a source; a recursive CTE read through its own columns.
+- **Flows.** `toDataFlow` gives a `StructureFlow` with `TableCreated` (null content), then the
+  `insert` flow of `INSERT INTO new SELECT …` lowered by the `INSERT … SELECT` code over the structure
+  that holds the new table. `IF NOT EXISTS` over an existing table gives an empty `StructureFlow`
+  only. A structural statement, it is not reported to `onDataStatement`.
 
 ## Canonical prints of data statements (ADR 0046 Decision 3, DMG-05-1)
 

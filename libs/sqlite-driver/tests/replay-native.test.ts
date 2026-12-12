@@ -430,3 +430,27 @@ for (const [name, transition] of Object.entries(transitions)) {
       }),
     ));
 }
+
+test("static replay of CREATE TABLE AS equals the schema the driver reads back", () => {
+  const scripts = [
+    "BEGIN;" +
+      "CREATE TABLE t (a INTEGER PRIMARY KEY, b TEXT, c NUMERIC, d REAL, e BLOB, f, g VARCHAR(10));" +
+      "CREATE VIEW v AS SELECT a, b || 'x' AS bx, c FROM t;" +
+      "CREATE TABLE u (a INT, z UNSIGNED BIG INT);" +
+      "COMMIT;",
+    "BEGIN;" +
+      "CREATE TABLE copy AS SELECT a, b FROM t;" +
+      "CREATE TABLE IF NOT EXISTS copy2 AS SELECT * FROM t WHERE a > 0;" +
+      "CREATE TABLE copy3 AS WITH c AS (SELECT 1 AS x) SELECT x FROM c;" +
+      "CREATE TABLE typed AS SELECT CAST(a AS TEXT), -a, a, a, a COLLATE NOCASE, (SELECT g FROM t) FROM t;" +
+      "CREATE TABLE joined AS SELECT * FROM v JOIN u USING (a);" +
+      "COMMIT;",
+  ];
+  Effect.runSync(
+    Effect.gen(function* () {
+      const statically = yield* replay(scripts);
+      assert.ok(statically.tables.some((table) => table.name === "typed"));
+      yield* assertSame(yield* native(scripts), statically, "static against native");
+    }),
+  );
+});
