@@ -253,8 +253,8 @@ const columnsOf = (query: Query, structure: TypingStructure) => {
     for (const column of columns) {
       let name = column.name;
       if (taken.has(foldIdentifier(name))) {
-        const colon = name.search(/:\d+$/);
-        const base = colon > 0 ? name.slice(0, colon) : name;
+        const colon = name.search(/:\d*$/);
+        const base = colon >= 0 ? name.slice(0, colon) : name;
         const free = [1, 2, 3, 4]
           .map((count) => `${base}:${count}`)
           .find((candidate) => !taken.has(foldIdentifier(candidate)));

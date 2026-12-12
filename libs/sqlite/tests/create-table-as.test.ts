@@ -152,6 +152,16 @@ test("CREATE TABLE AS gives the columns and declared types that SQLite writes", 
   }
 });
 
+test("CREATE TABLE AS names repeated columns that end or start with a colon as SQLite does", () => {
+  const select = `SELECT 1 AS "a:", 2 AS "a:", 3 AS ":5", 4 AS ":5"`;
+  const { native, replayed } = columnsOfR(select);
+  assert.deepEqual(replayed, native, select);
+  assert.deepEqual(
+    native.map(([name]) => name),
+    ["a:", "a:1", ":5", ":1"],
+  );
+});
+
 test("CREATE TABLE AS declares an ordinary table without keys, defaults or collations", () => {
   const result = replayed(`${setup};\nCREATE TABLE main.r AS SELECT a, b FROM t;`);
   assert.ok(Result.isSuccess(result));
