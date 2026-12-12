@@ -6,8 +6,8 @@ import type { Constraint, DatabaseTable, SchemaValue } from "@uncutsql/core";
 import type {
   ColumnConstraint,
   Deferrability,
+  IdentityOption,
   ReferenceClause,
-  SequenceOption,
   TableConstraint,
 } from "../codecs/create-table/types.ts";
 import { defaultNamespace } from "./identity.ts";
@@ -228,7 +228,15 @@ export const foreignKeyReferences = (table: DatabaseTable): readonly ForeignKeyR
 
 const deferrabilityKeys = ["deferrable", "initially"];
 const referenceKeys = ["schema", "table", "match", "onDelete", "onUpdate"];
-const sequenceKeys = ["start", "increment", "minValue", "maxValue", "cache", "cycle"];
+const sequenceKeys = [
+  "start",
+  "increment",
+  "minValue",
+  "maxValue",
+  "cache",
+  "cycle",
+  "sequenceName",
+];
 
 /** The properties each kind may hold. Anything else is refused rather than dropped. */
 const columnKinds: Readonly<Record<string, readonly string[]>> = {
@@ -274,7 +282,10 @@ const checked = (
     : Effect.succeed({ ...item.properties });
 };
 
-const sequenceOptions = (properties: Properties): readonly SequenceOption[] => [
+const sequenceOptions = (properties: Properties): readonly IdentityOption[] => [
+  ...(properties["sequenceName"] === undefined
+    ? []
+    : [{ _tag: "SequenceName" as const, name: properties["sequenceName"] as string }]),
   ...(["start", "increment", "minValue", "maxValue", "cache"] as const).flatMap((key) =>
     properties[key] === undefined
       ? []

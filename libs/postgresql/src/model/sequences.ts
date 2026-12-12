@@ -10,7 +10,7 @@ import type {
   CreateSequenceOption,
   SequenceOwnerName,
 } from "../codecs/create-sequence.ts";
-import type { SequenceOption } from "../codecs/create-table/types.ts";
+import type { IdentityOption, SequenceOption } from "../codecs/create-table/types.ts";
 import type { Expression } from "../codecs/expression/types.ts";
 import { isUserTypeName, regclassName } from "../codecs/type-name.ts";
 import { defaultNamespace } from "./identity.ts";
@@ -52,7 +52,7 @@ const integer = (text: string): string => {
 };
 
 /** The sequence options by name as properties, with canonical integers. */
-export const sequenceProperties = (options: readonly SequenceOption[] = []): Properties => {
+export const sequenceProperties = (options: readonly IdentityOption[] = []): Properties => {
   const properties: Properties = {};
   for (const option of options) {
     switch (option._tag) {
@@ -75,6 +75,9 @@ export const sequenceProperties = (options: readonly SequenceOption[] = []): Pro
         if (option.cycle) {
           properties["cycle"] = true;
         }
+        break;
+      case "SequenceName":
+        properties["sequenceName"] = option.name;
         break;
       case "NoMinValue":
       case "NoMaxValue":

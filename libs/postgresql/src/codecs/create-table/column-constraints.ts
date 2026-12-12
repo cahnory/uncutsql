@@ -14,6 +14,7 @@ import {
   encodeDeferrability,
   encodeReferences,
   finish,
+  identityOptions,
   need,
   openParen,
   peek,
@@ -21,7 +22,6 @@ import {
   reader,
   rejectedAttributes,
   rejectForms,
-  sequenceOptions,
   take,
 } from "./clauses.ts";
 import type { Reader } from "./clauses.ts";
@@ -162,6 +162,7 @@ export const postgresqlColumnConstraintMembers = ({
   names,
 }: ConstraintLexical): PostgresqlColumnConstraintMembers => {
   const column = referencedColumn(names);
+  const identityOptionList = identityOptions(names);
   const generatedLead = make<void>({
     // GENERATED ALWAYS AS ( : the expression form; GENERATED … AS IDENTITY is the next member.
     decode: (cursor) =>
@@ -248,7 +249,7 @@ export const postgresqlColumnConstraintMembers = ({
               : (yield* need(state, words.byDefault), "BY DEFAULT" as const);
           yield* need(state, words.as);
           yield* need(state, words.identity);
-          const options = yield* take(state, sequenceOptions);
+          const options = yield* take(state, identityOptionList);
           return {
             _tag: "Identity" as const,
             generation,
@@ -261,7 +262,9 @@ export const postgresqlColumnConstraintMembers = ({
             return yield* encodeError(`Unknown identity generation ${String(value.generation)}`);
           }
           const options =
-            value.options === undefined ? "" : ` ${yield* sequenceOptions.encode(value.options)}`;
+            value.options === undefined
+              ? ""
+              : ` ${yield* identityOptionList.encode(value.options)}`;
           return `GENERATED ${value.generation} AS IDENTITY${options}`;
         }),
     ),

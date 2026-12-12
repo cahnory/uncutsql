@@ -152,6 +152,7 @@ const queries = (scope: readonly string[]) => ({
     ORDER BY n.nspname, p.proname, pg_get_function_identity_arguments(p.oid) COLLATE "C"`,
   identitySequences: `
     SELECT n.nspname AS schema, c.relname AS "table", a.attname AS "column",
+      sc.relname AS name,
       format_type(s.seqtypid, NULL) AS type, s.seqstart AS start, s.seqincrement AS increment,
       s.seqmin AS min, s.seqmax AS max, s.seqcache AS cache, s.seqcycle AS cycle
     FROM pg_attribute a
@@ -160,6 +161,7 @@ const queries = (scope: readonly string[]) => ({
     JOIN pg_depend dep ON dep.refclassid = 'pg_class'::regclass AND dep.refobjid = a.attrelid
       AND dep.refobjsubid = a.attnum AND dep.classid = 'pg_class'::regclass AND dep.deptype = 'i'
     JOIN pg_sequence s ON s.seqrelid = dep.objid
+    JOIN pg_class sc ON sc.oid = s.seqrelid
     WHERE a.attidentity <> '' AND NOT a.attisdropped
       AND ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
       AND ${notExtensionRelation("c")}

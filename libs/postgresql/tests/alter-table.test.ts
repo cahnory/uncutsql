@@ -152,10 +152,6 @@ test("an unsupported action inside a list is named as when alone", () => {
     "ALTER TABLE t ADD UNIQUE (a), ADD EXCLUDE USING gist (a WITH =)",
     "ALTER TABLE … ADD EXCLUDE",
   );
-  unsupported(
-    "ALTER TABLE t DROP c, ALTER COLUMN a RESTART",
-    "ALTER TABLE … ALTER COLUMN … RESTART",
-  );
 });
 
 test("the head reads IF EXISTS, ONLY, ONLY (name) and name *, also for the renames", () => {
@@ -202,7 +198,6 @@ test("a schema document dispatches ALTER TABLE and keeps statement order", () =>
 test("every other action, form and statement is a committed error that names it", () => {
   const cases: readonly (readonly [string, string])[] = [
     ["ALTER TABLE t ADD EXCLUDE USING gist (a WITH =)", "ALTER TABLE … ADD EXCLUDE"],
-    ["ALTER TABLE ONLY s.t ALTER COLUMN a RESTART", "ALTER TABLE … ALTER COLUMN … RESTART"],
     ["ALTER TABLE t ATTACH PARTITION p FOR VALUES IN (1)", "ALTER TABLE … ATTACH PARTITION"],
     ["ALTER TABLE t ENABLE ROW LEVEL SECURITY", "ALTER TABLE … ENABLE ROW"],
     ["ALTER TABLE t ADD CONSTRAINT c UNIQUE USING INDEX i", "USING INDEX"],

@@ -19,6 +19,7 @@ import type {
   ColumnDefinition,
   CreateTable,
   IdentityColumnConstraint,
+  IdentityOption,
   SequenceOption,
   TableConstraint,
 } from "../codecs/create-table/types.ts";
@@ -180,7 +181,7 @@ export type AlterTableAction =
       readonly _tag: "AddIdentity";
       readonly column: string;
       readonly generation: Generation;
-      readonly options: readonly SequenceOption[];
+      readonly options: readonly IdentityOption[];
     }
   | {
       readonly _tag: "SetIdentity";

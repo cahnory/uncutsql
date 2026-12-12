@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **31.9%**. Of 1856 forms, 570 are covered, 47 partial and 1239 missing; 1149 of 3989 probes parse.
+Coverage: **32.0%**. Of 1856 forms, 573 are covered, 46 partial and 1237 missing; 1156 of 3989 probes parse.
 
-Modelled: **26.2%**. Of 3989 probes, 981 are modelled, 0 refused by design, 0 not modelled yet, 168 blocked by setup and 0 defects; 2840 do not parse.
+Modelled: **26.4%**. Of 3989 probes, 988 are modelled, 0 refused by design, 0 not modelled yet, 168 blocked by setup and 0 defects; 2833 do not parse.
 
 Rejection probes: the dialect refuses 49 of 49.
 
@@ -17,11 +17,11 @@ Model defects: none.
 | Section | Coverage | Forms | Covered | Partial | Missing | Probes parsed | Modelled | Probes modelled | Refused by design | Not modelled yet | Blocked by setup | Defects |
 | ------- | -------- | ----- | ------- | ------- | ------- | ------------- | -------- | --------------- | ----------------- | ---------------- | ---------------- | ------- |
 | [CREATE TABLE](#create-table) | 36.0% | 43 | 15 | 1 | 27 | 31 / 91 | 36.0% | 31 / 91 | 0 | 0 | 0 | 0 |
-| [CREATE TABLE: column constraints](#create-table-column-constraints) | 77.4% | 24 | 18 | 1 | 5 | 45 / 59 | 77.4% | 45 / 59 | 0 | 0 | 0 | 0 |
+| [CREATE TABLE: column constraints](#create-table-column-constraints) | 78.0% | 24 | 18 | 1 | 5 | 46 / 59 | 78.0% | 46 / 59 | 0 | 0 | 0 | 0 |
 | [CREATE TABLE: table constraints](#create-table-table-constraints) | 32.6% | 33 | 10 | 1 | 22 | 32 / 73 | 32.6% | 32 / 73 | 0 | 0 | 0 | 0 |
 | [CREATE TABLE AS](#create-table-as) | 100.0% | 13 | 13 | 0 | 0 | 27 / 27 | 92.3% | 25 / 27 | 0 | 0 | 2 | 0 |
 | [ALTER TABLE: forms](#alter-table-forms) | 100.0% | 5 | 5 | 0 | 0 | 11 / 11 | 100.0% | 11 / 11 | 0 | 0 | 0 | 0 |
-| [ALTER TABLE: columns](#alter-table-columns) | 91.7% | 28 | 25 | 1 | 2 | 70 / 76 | 91.7% | 70 / 76 | 0 | 0 | 0 | 0 |
+| [ALTER TABLE: columns](#alter-table-columns) | 100.0% | 28 | 28 | 0 | 0 | 76 / 76 | 100.0% | 76 / 76 | 0 | 0 | 0 | 0 |
 | [ALTER TABLE: constraints](#alter-table-constraints) | 22.1% | 11 | 2 | 1 | 8 | 11 / 34 | 22.1% | 11 / 34 | 0 | 0 | 0 | 0 |
 | [ALTER TABLE: triggers, rules and row security](#alter-table-triggers-rules-and-row-security) | 0.0% | 10 | 0 | 0 | 10 | 0 / 16 | 0.0% | 0 / 16 | 0 | 0 | 0 | 0 |
 | [ALTER TABLE: storage and ownership](#alter-table-storage-and-ownership) | 76.5% | 17 | 13 | 0 | 4 | 30 / 34 | 64.7% | 22 / 34 | 0 | 0 | 8 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 7.9% | 19 | 1 | 1 | 17 | 2 / 42 | 5.3% | 1 / 42 | 0 | 0 | 1 | 0 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 | 0.0% | 0 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 41.4% | 122 | 50 | 1 | 71 | 71 / 160 | 41.4% | 71 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 31.9% | 1856 | 570 | 47 | 1239 | 1149 / 3989 | 26.2% | 981 / 3989 | 0 | 0 | 168 | 0 |
+| **All** | 32.0% | 1856 | 573 | 46 | 1237 | 1156 / 3989 | 26.4% | 988 / 3989 | 0 | 0 | 168 | 0 |
 
 ## CREATE TABLE
 
@@ -242,7 +242,7 @@ Model defects: none.
 | [column_constraint DEFAULT](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-DEFAULT) | covered | 2 / 2 | modelled | 2 / 2 |
 | [column_constraint GENERATED ALWAYS AS ( generation_expr )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-GENERATED-STORED) | covered | 3 / 3 | modelled | 3 / 3 |
 | [column_constraint GENERATED { ALWAYS \| BY DEFAULT } AS IDENTITY](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-GENERATED-IDENTITY) | covered | 2 / 2 | modelled | 2 / 2 |
-| [column_constraint GENERATED … AS IDENTITY ( sequence_options )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-GENERATED-IDENTITY) | partial | 4 / 7 | partial | 4 / 7 |
+| [column_constraint GENERATED … AS IDENTITY ( sequence_options )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-GENERATED-IDENTITY) | partial | 5 / 7 | partial | 5 / 7 |
 | [column_constraint UNIQUE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-UNIQUE) | covered | 3 / 3 | modelled | 3 / 3 |
 | [column_constraint PRIMARY KEY](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-PRIMARY-KEY) | covered | 1 / 1 | modelled | 1 / 1 |
 | [column_constraint index_parameters WITH ( storage_parameter )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-UNIQUE) | missing | 0 / 2 | not modelled | 0 / 2 |
@@ -263,7 +263,6 @@ Model defects: none.
 - column_constraint NOT NULL NO INHERIT: `CREATE TABLE rel_t (a integer NOT NULL NO INHERIT)`
 - column_constraint NOT NULL NO INHERIT: `CREATE TABLE rel_t (a integer CONSTRAINT rel_a_nn NOT NULL NO INHERIT)`
 - column_constraint CHECK … NO INHERIT: `CREATE TABLE rel_t (a integer CHECK (a > 0) NO INHERIT)`
-- column_constraint GENERATED … AS IDENTITY ( sequence_options ): `CREATE TABLE rel_t (a integer GENERATED ALWAYS AS IDENTITY (SEQUENCE NAME rel_t_seq))`
 - column_constraint GENERATED … AS IDENTITY ( sequence_options ): `CREATE TABLE rel_t (a integer GENERATED ALWAYS AS IDENTITY (LOGGED))`
 - column_constraint GENERATED … AS IDENTITY ( sequence_options ): `CREATE TABLE rel_t (a integer GENERATED ALWAYS AS IDENTITY (UNLOGGED))`
 - column_constraint index_parameters WITH ( storage_parameter ): `CREATE TABLE rel_t (a integer UNIQUE WITH (fillfactor = 70))`
@@ -416,11 +415,11 @@ Model defects: none.
 | [ALTER TABLE … ALTER [ COLUMN ] … DROP NOT NULL](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-DROP-NOT-NULL) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER TABLE … ALTER [ COLUMN ] … SET EXPRESSION AS](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-EXPRESSION) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER TABLE … ALTER [ COLUMN ] … DROP EXPRESSION](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DROP-EXPRESSION) | covered | 4 / 4 | modelled | 4 / 4 |
-| [ALTER TABLE … ALTER [ COLUMN ] … ADD GENERATED … AS IDENTITY](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-GENERATED-IDENTITY) | partial | 2 / 3 | partial | 2 / 3 |
+| [ALTER TABLE … ALTER [ COLUMN ] … ADD GENERATED … AS IDENTITY](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-GENERATED-IDENTITY) | covered | 3 / 3 | modelled | 3 / 3 |
 | [ALTER TABLE … ALTER [ COLUMN ] … SET GENERATED { ALWAYS \| BY DEFAULT }](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-GENERATED-IDENTITY) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER TABLE … ALTER [ COLUMN ] … SET sequence_option](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-SEQUENCE-OPTION) | covered | 6 / 6 | modelled | 6 / 6 |
-| [ALTER TABLE … ALTER [ COLUMN ] … RESTART [ [ WITH ] restart ]](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-SEQUENCE-OPTION) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER TABLE … ALTER [ COLUMN ] … identity options [...]](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-SEQUENCE-OPTION) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [ALTER TABLE … ALTER [ COLUMN ] … RESTART [ [ WITH ] restart ]](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-SEQUENCE-OPTION) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER TABLE … ALTER [ COLUMN ] … identity options [...]](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-SEQUENCE-OPTION) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER TABLE … ALTER [ COLUMN ] … DROP IDENTITY](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-GENERATED-IDENTITY) | covered | 4 / 4 | modelled | 4 / 4 |
 | [ALTER TABLE … ALTER [ COLUMN ] … SET STATISTICS](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-STATISTICS) | covered | 3 / 3 | modelled | 3 / 3 |
 | [ALTER TABLE … ALTER [ COLUMN ] … SET ( attribute_option )](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-ATTRIBUTE-OPTION) | covered | 2 / 2 | modelled | 2 / 2 |
@@ -428,17 +427,6 @@ Model defects: none.
 | [ALTER TABLE … ALTER [ COLUMN ] … SET STORAGE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-STORAGE) | covered | 5 / 5 | modelled | 5 / 5 |
 | [ALTER TABLE … ALTER [ COLUMN ] … SET COMPRESSION](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-COMPRESSION) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER TABLE … RENAME [ COLUMN ]](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-RENAME) | covered | 4 / 4 | modelled | 4 / 4 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- ALTER TABLE … ALTER [ COLUMN ] … ADD GENERATED … AS IDENTITY: `ALTER TABLE rel_t ALTER COLUMN a ADD GENERATED ALWAYS AS IDENTITY (START WITH 10 SEQUENCE NAME rel_t_a_seq)`
-- ALTER TABLE … ALTER [ COLUMN ] … RESTART [ [ WITH ] restart ]: `ALTER TABLE rel_t ALTER COLUMN a RESTART`
-- ALTER TABLE … ALTER [ COLUMN ] … RESTART [ [ WITH ] restart ]: `ALTER TABLE rel_t ALTER COLUMN a RESTART 5`
-- ALTER TABLE … ALTER [ COLUMN ] … RESTART [ [ WITH ] restart ]: `ALTER TABLE rel_t ALTER a RESTART WITH 5`
-- ALTER TABLE … ALTER [ COLUMN ] … identity options [...]: `ALTER TABLE rel_t ALTER COLUMN a SET GENERATED ALWAYS SET INCREMENT BY 2 RESTART`
-- ALTER TABLE … ALTER [ COLUMN ] … identity options [...]: `ALTER TABLE rel_t ALTER COLUMN a SET MAXVALUE 1000 SET NO CYCLE RESTART WITH 3`
-
-</details>
 
 ## ALTER TABLE: constraints
 

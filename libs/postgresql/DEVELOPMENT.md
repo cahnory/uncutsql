@@ -1640,16 +1640,18 @@ union of `AlterSequenceOwner` (tag `AlterSequence`, whose `owner` can be `"NONE"
 table or column changes code as above. `ALTER SEQUENCE … RENAME TO`, options and `OWNED BY NONE`
 are no longer rejected.
 
-### Identity sequence rename and position copy (ADR 0047 Decision 6 (j))
+### Identity sequence rename and position copy (ADR 0047 Decision 6 (j), ADR 0056 Decision 2.9)
 
-Two forms of a generated down, accepted in migration documents (those with a `BEGIN … COMMIT`
-envelope) only. Tests: `tests/identity-position.test.ts`.
+Two forms of a generated down. The position copy is read in any document since PGT-04-4 reads the
+rename the same way. Tests: `tests/identity-position.test.ts`, `tests/identity-options.test.ts`.
 
-- `ALTER SEQUENCE s RENAME TO n`, `s` being the implicit sequence of an identity column:
-  `renameIdentitySequence` records `n` on the `Identity` constraint (`renamedSequenceProperty`), so
-  the record follows the column and ends with it or its identity. `identitySequences`
-  (`migration/names.ts`) gives each identity's current sequence name. A record left at the end of a
-  document is `RenamedIdentitySequence`, and no replayed schema holds one.
+- `ALTER SEQUENCE s RENAME TO n`, `s` being the sequence of an identity column, in any document and
+  any number of times: `renameIdentitySequence` records `n` as the `sequenceName` of the `Identity`
+  constraint (`sequenceNameProperty`; no record when `n` is the derived name), so the name follows
+  the column and ends with it or its identity. It is schema state (see "Identity options" below), no
+  longer a record that a document must clear. `identitySequences` and `identitySequenceOf`
+  (`migration/names.ts`) give each identity's actual sequence name; `identitySequenceName` is only the
+  derived one.
 - `SELECT setval('[schema.]sequence', last_value, is_called) FROM [schema.]sequence`
   (`SequencePositionCopy`, `codecs/session-data.ts`; any other `SELECT` is a query). In a
   migration, both names must be a declared or identity sequence (`UndeclaredSequence`), it changes
@@ -2853,6 +2855,63 @@ of `attoptions` is not an option and is left out.
 snapshot rows of `columns` gain `storage`, `compression`, `statistics` and `options`. `STORAGE`,
 `COMPRESSION` and the five `ALTER COLUMN` forms are accepted instead of refused, so the out-of-scope
 fixtures `storage.sql` and `compression.sql` are gone.
+
+## Identity options (ADR 0056 Decisions 2.5 and 2.9, PGT-04)
+
+PGT-04-4. `SEQUENCE NAME`, `RESTART` and several identity changes in one `ALTER COLUMN`. `LOGGED`,
+`UNLOGGED` and a schema-qualified `SEQUENCE NAME` wait for the user's decision (the roadmap item stays
+open): they are parse errors that say `… is not supported yet`, because `generate` could change them in
+place only with `ALTER SEQUENCE … SET LOGGED | SET SCHEMA`, forms of the Sequences section.
+
+**Parse.** `IdentityOption` is a `SequenceOption` or `{ _tag: "SequenceName", name }`; the options of
+`GENERATED … AS IDENTITY ( … )` in `CREATE TABLE`, `ADD COLUMN` and `ALTER COLUMN … ADD GENERATED` are
+`IdentityOption`s, at most one per group. `AlterIdentityChange` is `Generation`, an `IdentityOption` or
+`{ _tag: "Restart", value?, withKeyword? }` (the optional `WITH` is kept as written, as `columnKeyword`
+is). An `ALTER COLUMN` holds one or more changes in written order (`SET GENERATED …`, `SET <option>`,
+`RESTART [[WITH] n]`, including `RESTART` alone), each kind once as PostgreSQL's
+`alter_identity_column_option_list` requires. `SET RESTART` is a PostgreSQL error (`sequence option
+"restart" not supported here`) and stays a parse error here. `SET SEQUENCE NAME x` parses and replay
+refuses it with `IncompatibleChange` and PostgreSQL's text, `invalid sequence option SEQUENCE NAME`
+(42601).
+
+**Model.** `sequenceName` is a property of the `Identity` entry, absent when it is
+`<table>_<column>_seq` (`withoutDerivedSequenceName`). `RENAME TO` and `RENAME COLUMN` keep PostgreSQL's
+name: `keepSequenceNames` (`model/alterations.ts`, next to `keepNames`) records the name the sequence
+had when it no longer equals the derived one, and drops the record when it does again; `SET SCHEMA`
+moves the sequence under its name. `applyRenames` (`migration/canonical.ts`) applies the same rule to the
+renames of a diff, so `diff` sees a changed `sequenceName`. A `SEQUENCE NAME` that is a relation of the
+schema, the table itself, a constraint index of the table or another explicit name of the table is
+`RelationNameCollision` (`relation "x" already exists`, `identityNameProblem`); an explicit name also
+collides with the derived sequence of a table that exists. A derived name is only checked at `generate`
+(`ImplicitSequenceNameCollision`), since PostgreSQL picks another one. `RESTART` changes nothing in
+the model and gives no row flow; it is checked against the bounds the same statement leaves
+(`RESTART value (n) cannot be less than MINVALUE (m)`, `… greater than MAXVALUE (m)`, 22023). It takes
+ACCESS EXCLUSIVE on the table, as every identity change (`pg_locks`, confirmed natively with the
+sequence's RowExclusive and ShareRowExclusive locks, which no cost reports). `introspect` of the driver
+reads the name too (`inspect.ts`), and its fingerprint shows it.
+
+**Generate.** A new identity writes `SEQUENCE NAME` in its options (`columnConstraintSyntax`). A changed
+`sequenceName` of a kept identity is `ALTER SEQUENCE [schema.]old RENAME TO new`, in phase 8 after the
+table, column and owned-sequence renames (`identityRenameOps` in `migration/lower.ts`), up and down.
+This changes the output of a table or column rename of an identity column on purpose: it renames the
+sequence to the name the target declares. ADR 0047's tail re-creation keeps its rule (the old sequence
+is renamed aside, the position copied) with the actual name of the old and of the new sequence.
+
+**Native checks** (`tests/native/identity-options.ts`, PostgreSQL 18.7): the sequence names of
+`pg_class` and `pg_depend` after `SEQUENCE NAME`, renames, `SET SCHEMA`, `ALTER SEQUENCE … RENAME TO`
+and `RESTART`, replayed and written back; the refusals and their codes; the locks. Migration fixtures
+`identity-sequence-name` and `rename-table-identity`, applied up and down.
+
+**Breaking changes:** `RenamedIdentitySequence` and `takeRenamedSequences` are removed;
+`renamedSequenceProperty` is `sequenceNameProperty` and the `renamed` field of `identitySequences` is
+`explicit`; `IdentityColumnConstraint.options`, `AlterTableAddIdentity.options` and the plan's
+`AddIdentity.options` are `IdentityOption[]`; `AlterIdentityChange` gains `Restart` and
+`SequenceName`; `rejectedSequenceOptions` no longer lists `SEQUENCE NAME` and `RESTART` (the sequence
+statements keep their own lists); `sequenceOptions` is `identityOptions(names)`; the fingerprint of the
+driver gains the identity sequence `name`; `identitySequenceName` is exported.
+
+**Changed messages:** `LOGGED`, `UNLOGGED` and a qualified `SEQUENCE NAME` in identity options read
+`… is not supported yet`; `ALTER COLUMN … RESTART` is no longer refused.
 
 ## Parser speed budget (PostgreSQL queries roadmap, ADR 0054)
 

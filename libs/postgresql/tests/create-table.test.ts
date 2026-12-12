@@ -370,7 +370,6 @@ test("each out-of-scope form of CREATE SCHEMA and CREATE TABLE is a parse error 
     ["CREATE TABLE t (a int CHECK (a > 0) NOT ENFORCED)", "NOT ENFORCED"],
     ["CREATE TABLE t (a int REFERENCES p ENFORCED)", "ENFORCED"],
     ["CREATE TABLE t (a int, FOREIGN KEY (a) REFERENCES p NOT ENFORCED)", "NOT ENFORCED"],
-    ["CREATE TABLE t (a int GENERATED ALWAYS AS IDENTITY (SEQUENCE NAME s))", "SEQUENCE NAME"],
     ["CREATE TABLE t (a int GENERATED ALWAYS AS IDENTITY (AS bigint))", "AS type"],
     ["CREATE TABLE t (a int GENERATED ALWAYS AS IDENTITY (OWNED BY t.a))", "OWNED BY"],
     ["CREATE TABLE t (a int, b int, UNIQUE (a) INCLUDE (b))", "INCLUDE"],

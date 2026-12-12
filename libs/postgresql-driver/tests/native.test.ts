@@ -636,19 +636,21 @@ native(
   },
 );
 
-native(
-  "the fingerprint uses ordinal positions and leaves out identity sequence names",
-  async () => {
-    const reference = await live("CREATE TABLE t (a integer GENERATED ALWAYS AS IDENTITY, b text)");
-    // Another sequence name (`t_a_seq1`) and attnum 3 for `b`.
-    const other = await live(`CREATE SEQUENCE t_a_seq;
-    CREATE TABLE t (a integer GENERATED ALWAYS AS IDENTITY, x integer, b text);
-    ALTER TABLE t DROP COLUMN x; DROP SEQUENCE t_a_seq`);
-    assert.deepEqual(other.fingerprint, reference.fingerprint);
-    assert.ok(!reference.fingerprint.relations.some((row) => row["kind"] === "S"));
-    assert.equal(reference.fingerprint.identitySequences.length, 1);
-  },
-);
+native("the fingerprint uses ordinal positions and shows identity sequence names", async () => {
+  const reference = await live("CREATE TABLE t (a integer GENERATED ALWAYS AS IDENTITY, b text)");
+  // Attnum 3 for `b`, and the same sequence name once the other one is dropped.
+  const other =
+    await live(`CREATE TABLE t (a integer GENERATED ALWAYS AS IDENTITY, x integer, b text);
+    ALTER TABLE t DROP COLUMN x`);
+  assert.deepEqual(other.fingerprint, reference.fingerprint);
+  // The sequence name is state: another name shows in the fingerprint.
+  const renamed = await live(`CREATE TABLE t (a integer GENERATED ALWAYS AS IDENTITY, b text);
+    ALTER SEQUENCE t_a_seq RENAME TO n`);
+  assert.notDeepEqual(renamed.fingerprint, reference.fingerprint);
+  assert.equal(renamed.fingerprint.identitySequences[0]?.["name"], "n");
+  assert.ok(!reference.fingerprint.relations.some((row) => row["kind"] === "S"));
+  assert.equal(reference.fingerprint.identitySequences.length, 1);
+});
 
 native("the fingerprint is read inside a transaction only", async () => {
   await server.withDatabase(async (client) => {

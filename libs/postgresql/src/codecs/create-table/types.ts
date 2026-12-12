@@ -71,11 +71,16 @@ export type SequenceOption =
   | { readonly _tag: "Cache"; readonly value: string }
   | { readonly _tag: "Cycle"; readonly cycle: boolean };
 
+/** An identity option: a sequence option or `SEQUENCE NAME name` (unqualified, ADR 0056 2.9). */
+export type IdentityOption =
+  | SequenceOption
+  | { readonly _tag: "SequenceName"; readonly name: string };
+
 /** `GENERATED ALWAYS | BY DEFAULT AS IDENTITY [(option …)]`. */
 export interface IdentityColumnConstraint extends ConstraintName {
   readonly _tag: "Identity";
   readonly generation: "ALWAYS" | "BY DEFAULT";
-  readonly options?: readonly SequenceOption[];
+  readonly options?: readonly IdentityOption[];
 }
 
 export interface UniqueColumnConstraint extends ConstraintName, Deferrability {

@@ -42,10 +42,13 @@ import { isMaterialized, materializedOption, viewSyntax } from "../model/views.t
 import {
   checkName,
   foreignKeyName,
+  identitySequenceName,
+  identitySequenceNameOf,
   primaryKeyColumns,
   primaryKeyName,
   resolvedTableKey,
   retarget,
+  sequenceNameProperty,
   uniqueName,
 } from "./names.ts";
 import { MigrationPlanError } from "./plan.ts";
@@ -492,14 +495,32 @@ const renameRelations = (model: DatabaseSchema, renames: Renames): DatabaseSchem
     const name = identity.name;
     return {
       ...table,
-      columns: table.columns.map((column): DatabaseColumn => ({
-        ...column,
-        constraints: column.constraints.map((item) =>
-          renameConstraint(item, table.identity, renames),
-        ),
-        key: columns.get(column.key) ?? column.key,
-        name: columns.get(column.name) ?? column.name,
-      })),
+      columns: table.columns.map((column): DatabaseColumn => {
+        const columnName = columns.get(column.name) ?? column.name;
+        // PostgreSQL keeps the name of an identity's sequence under a new table or column name.
+        const kept = column.constraints.some((item) => item.kind === "Identity")
+          ? identitySequenceNameOf(table, column.name)
+          : undefined;
+        return {
+          ...column,
+          constraints: column.constraints.map((item) => {
+            const renamedItem = renameConstraint(item, table.identity, renames);
+            if (kept === undefined || item.kind !== "Identity") {
+              return renamedItem;
+            }
+            const { [sequenceNameProperty]: _record, ...rest } = renamedItem.properties;
+            return {
+              ...renamedItem,
+              properties:
+                kept === identitySequenceName(name, columnName)
+                  ? rest
+                  : { ...rest, [sequenceNameProperty]: kept },
+            };
+          }),
+          key: columns.get(column.key) ?? column.key,
+          name: columnName,
+        };
+      }),
       constraints: table.constraints.map((item) => renameConstraint(item, table.identity, renames)),
       identity,
       ...(table.indexes === undefined
@@ -555,6 +576,7 @@ const canonicalIdentity = (properties: Readonly<Properties>, dataType: SchemaVal
       "maxValue",
       "cache",
       "cycle",
+      "sequenceName",
     ]),
     isRecord(dataType) ? String(dataType["name"]) : "",
   );

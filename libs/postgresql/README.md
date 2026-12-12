@@ -28,7 +28,8 @@ To apply those migrations, also install
 - **`CREATE TABLE`** with columns and the constraints `NOT NULL`, `CHECK`, `DEFAULT`,
   `UNIQUE [NULLS [NOT] DISTINCT]`, `PRIMARY KEY`, `REFERENCES` / `FOREIGN KEY` (with
   `MATCH FULL | SIMPLE`, actions and deferrability), `COLLATE`, identity columns
-  (`GENERATED ALWAYS | BY DEFAULT AS IDENTITY`, with sequence options) and generated columns
+  (`GENERATED ALWAYS | BY DEFAULT AS IDENTITY`, with sequence options and an unqualified
+  `SEQUENCE NAME name`) and generated columns
   (`GENERATED ALWAYS AS (…) STORED | VIRTUAL`), then `[USING method] [WITH (parameter [= value], …) |
   WITHOUT OIDS] [TABLESPACE name]` and `CREATE UNLOGGED TABLE`. These properties are part of the
   table in the model, with PostgreSQL's storage parameter names, bounds and messages; `WITH (oids =
@@ -59,14 +60,20 @@ To apply those migrations, also install
 - **`ALTER TABLE … ALTER [COLUMN] column`** (the table as in the next bullet) with `DROP DEFAULT`,
   `SET NOT NULL`, `DROP NOT NULL`, `TYPE type [COLLATE collation] [USING expression]` (`SET DATA TYPE`
   is the same),
-  `ADD GENERATED ALWAYS | BY DEFAULT AS IDENTITY [(…)]`, `SET GENERATED …` and `SET` identity
-  sequence options, `DROP IDENTITY`, `SET EXPRESSION AS (…)` or `DROP EXPRESSION`. They fail where
+  `ADD GENERATED ALWAYS | BY DEFAULT AS IDENTITY [(…)]`, `SET GENERATED …`, `SET` identity
+  sequence options and `RESTART [[WITH] n]` (any number of them in one action, each kind once),
+  `DROP IDENTITY`, `SET EXPRESSION AS (…)` or `DROP EXPRESSION`. They fail where
   PostgreSQL refuses them: identity actions on the wrong kind of column (adding one also needs a
   `NOT NULL` integer column without a default), expression actions on a column that is not
   generated (`DROP EXPRESSION` needs a stored one), `DROP NOT NULL` on a primary key or identity
   column, and `TYPE` without `USING` when PostgreSQL has no cast (casts of extension types are not
   known yet) or while a view, generated column or trigger uses the column. Existing rows are not
-  checked. `RESTART` and other `ALTER COLUMN` actions are not supported yet. `DROP EXPRESSION IF
+  checked. `RESTART` changes the sequence's position, which is data: nothing in the schema changes.
+  `SET SEQUENCE NAME` fails as in PostgreSQL. A schema-qualified `SEQUENCE NAME`, and the `LOGGED` and
+  `UNLOGGED` identity options, are not supported yet. A table or column rename keeps the identity
+  sequence's name, as PostgreSQL does, and a generated rename of either also renames the sequence
+  (`ALTER SEQUENCE … RENAME TO`) to the name the schema declares. Other `ALTER COLUMN` actions are
+  not supported yet. `DROP EXPRESSION IF
   EXISTS` and `DROP IDENTITY IF EXISTS` have no effect when there is nothing to drop.
 - **`DROP TABLE [IF EXISTS] a [, …] [CASCADE | RESTRICT]`** and
   **`ALTER TABLE [IF EXISTS] { [ONLY] name [*] | ONLY (name) } action [, …]`**, with `RENAME TO`,
@@ -193,8 +200,7 @@ To apply those migrations, also install
 - **Identity position copy**: generated downs that re-create an identity column
   rename its sequence (`ALTER SEQUENCE table_column_seq RENAME TO name`) and copy its position with
   `SELECT setval('sequence', last_value, is_called) FROM sequence`, between `BEGIN` and `COMMIT`.
-  In a migration, the renamed sequence must be gone, with its column or
-  identity, by the end of the migration.
+  `ALTER SEQUENCE … RENAME TO` of an identity sequence is accepted in any document.
 
 - **Not supported yet**: other statements on a temporary table, its foreign keys, other lock modes,
   other session statements (`SAVEPOINT`, `ROLLBACK`, `SET`, `BEGIN` or `COMMIT` with options),

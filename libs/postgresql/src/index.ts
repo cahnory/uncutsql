@@ -120,6 +120,7 @@ export type {
   IndexTerm,
   OperatorClassName,
 } from "./codecs/create-index.ts";
+export { identitySequenceName } from "./migration/names.ts";
 export { isOperatorClassOf, operatorClasses } from "./model/operator-classes.ts";
 export type { OperatorClass } from "./model/operator-classes.ts";
 export {
@@ -277,6 +278,7 @@ export type {
   ForeignKeyTableConstraint,
   GeneratedColumnConstraint,
   IdentityColumnConstraint,
+  IdentityOption,
   NotNullColumnConstraint,
   NullColumnConstraint,
   NullsTreatment,

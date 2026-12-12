@@ -95,11 +95,10 @@ export const identitySequenceName = (table: string, column: string): string =>
   makeObjectName(table, column, "seq");
 
 /**
- * The property of an `Identity` constraint where replay records the name `ALTER SEQUENCE … RENAME
- * TO` gave its sequence (ADR 0047 Decision 6 (j)). It never reaches a replayed schema: a document
- * that ends with one is refused.
+ * The property of an `Identity` constraint that holds its sequence's name when it is not
+ * `<table>_<column>_seq` (ADR 0056 Decision 2.9).
  */
-export const renamedSequenceProperty = "sequenceName";
+export const sequenceNameProperty = "sequenceName";
 
 /** The sequence of each identity column of `tables`, under the name it has. */
 export const identitySequences = (tables: Iterable<DatabaseTable>) =>
@@ -109,12 +108,13 @@ export const identitySequences = (tables: Iterable<DatabaseTable>) =>
       if (identity === undefined) {
         return [];
       }
-      const renamed = identity.properties[renamedSequenceProperty] as string | undefined;
+      const recorded = identity.properties[sequenceNameProperty] as string | undefined;
       return [
         {
           column: column.name,
-          name: renamed ?? identitySequenceName(table.name, column.name),
-          renamed: renamed !== undefined,
+          /** Whether the name is declared or renamed: a derived name is not taken by replay. */
+          explicit: recorded !== undefined,
+          name: recorded ?? identitySequenceName(table.name, column.name),
           table: { name: table.name, schema: schemaOf(table.identity) },
         },
       ];
@@ -126,6 +126,11 @@ export const identitySequenceOf = (tables: Iterable<DatabaseTable>, key: string)
   identitySequences(tables).find(
     ({ name, table }) => tableKey({ name, schema: table.schema }) === key,
   );
+
+/** The name of the sequence of identity column `column` of `table`, as the model has it. */
+export const identitySequenceNameOf = (table: DatabaseTable, column: string): string =>
+  identitySequences([table]).find((item) => item.column === column)?.name ??
+  identitySequenceName(table.name, column);
 
 /** The sequence a serial column owns (ADR 0022 Decision 3): named as an identity column's. */
 export const serialSequenceName = identitySequenceName;

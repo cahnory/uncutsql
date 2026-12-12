@@ -109,6 +109,7 @@ import {
   dropTables,
   dropTrigger,
   dropView,
+  identityNameProblem,
   missingColumn,
   missingConstraint,
   moveTable,
@@ -118,7 +119,7 @@ import {
   renameIdentitySequence,
   renameSequence,
   renameTable,
-  takeRenamedSequences,
+  withoutDerivedSequenceName,
 } from "./model/alterations.ts";
 import type { ColumnAlteration, Refusal } from "./model/alterations.ts";
 import { definedEntries } from "./model/column-properties.ts";
@@ -427,7 +428,9 @@ const tableModel = (
       }
     }
     columns.push({
-      constraints: columnConstraints,
+      constraints: columnConstraints.map((item) =>
+        withoutDerivedSequenceName(item, identity.name, element.name),
+      ),
       dataType: Result.isSuccess(dataType) ? dataType.success : null,
       key: element.name,
       name: element.name,
@@ -482,7 +485,7 @@ const actionText = (action: AlterTableStatementAction): string => {
     case "AddIdentity":
       return `ALTER COLUMN ${action.column} ADD GENERATED`;
     case "SetIdentity":
-      return `ALTER COLUMN ${action.column} SET ${action.changes[0]?._tag === "Generation" ? "GENERATED" : "identity options"}`;
+      return `ALTER COLUMN ${action.column} ${action.changes[0]?._tag === "Restart" ? "RESTART" : `SET ${action.changes[0]?._tag === "Generation" ? "GENERATED" : "identity options"}`}`;
     case "SetStorage":
       return `ALTER COLUMN ${action.column} SET STORAGE`;
     case "SetCompression":
@@ -976,7 +979,7 @@ const replay = (
       indexes.has(key) ||
       views.has(key) ||
       sequences.has(key) ||
-      identitySequenceOf(relations.values(), key)?.renamed === true;
+      identitySequenceOf(relations.values(), key)?.explicit === true;
     const scan = (identity: TableIdentity, place: string, node: unknown, column?: string) => {
       for (const name of sequenceFunctionCalls(node)) {
         report(
@@ -1118,9 +1121,7 @@ const replay = (
       }
       return undefined;
     };
-    // The statement that gave each renamed identity sequence its name.
-    const renamedAt = new Map<string, number>();
-    const alterSequence = (statement: AlterSequence, position: number) => {
+    const alterSequence = (statement: AlterSequence) => {
       const identity = relationIdentity(statement.schema, statement.name);
       const key = tableKey(identity);
       const label = `${identity.schema}.${identity.name}`;
@@ -1146,18 +1147,13 @@ const replay = (
       const sequence = sequences.get(key);
       if (sequence === undefined) {
         const other = relationKindOf(structure, key);
-        // In a migration, an identity's implicit sequence can be renamed (ADR 0047, 6 (j)).
-        const owned =
-          statement._tag === "AlterSequenceRename" && other === undefined && inMigration(position)
-            ? identitySequenceOf(relations.values(), key)
-            : undefined;
-        if (statement._tag === "AlterSequenceRename" && owned?.renamed === false) {
+        // An identity's sequence can be renamed in any document (ADR 0056 Decision 2.9).
+        const owned = other === undefined ? identitySequenceOf(relations.values(), key) : undefined;
+        if (statement._tag === "AlterSequenceRename" && owned !== undefined) {
           const refusal = renameIdentitySequence(structure, owned, statement.target);
           if (refusal !== undefined) {
             refused(identity, verb, refusal);
-            return;
           }
-          renamedAt.set(tableKey({ ...identity, name: statement.target }), position);
           return;
         }
         refused(
@@ -1573,6 +1569,19 @@ const replay = (
       const key = tableKey(identity);
       const existing = relations.get(key);
       if (!taken(key)) {
+        const collision = identityNameProblem(
+          structure,
+          table,
+          table.columns.map((column) => column.name),
+        );
+        if (collision !== undefined) {
+          report(
+            identity,
+            collision.code,
+            `CREATE TABLE ${identity.schema}.${identity.name}: ${collision.reason}`,
+            collision.column,
+          );
+        }
         relations.set(key, table);
         addSerialSequences(identity, serials);
       } else if (
@@ -1938,6 +1947,11 @@ const replay = (
         );
         if (problem !== undefined) {
           refused(target, verb, problem);
+          return;
+        }
+        const collision = identityNameProblem(structure, next, [name]);
+        if (collision !== undefined) {
+          refused(target, verb, collision);
           return;
         }
         // Problems of the type or of an expression are reported above.
@@ -3060,22 +3074,6 @@ const replay = (
         );
       }
     };
-    /** At the end of a document: the schema holds no renamed identity sequence. */
-    const refuseRenamedSequences = () => {
-      for (const { column, name, table } of takeRenamedSequences(structure)) {
-        const before = diagnostics.length;
-        report(
-          table,
-          "RenamedIdentitySequence",
-          `Sequence ${table.schema}.${name} is still the identity sequence of column ${column} of table ${table.schema}.${table.name} at the end of the migration: an identity keeps its default sequence name, so drop the column or its identity before the end`,
-          column,
-        );
-        const at = renamedAt.get(tableKey({ name, schema: table.schema }));
-        if (at !== undefined) {
-          locate(before, at);
-        }
-      }
-    };
     // The statement that declares each table and view, for the checks made on the whole document.
     const origin = new Map<string, number>();
     // Every external enum and table of the document, which resolve in any order.
@@ -3229,9 +3227,6 @@ const replay = (
     };
     for (const [position, written] of statements.entries()) {
       seed.sync();
-      if (position > 0 && documentOf(position) !== documentOf(position - 1)) {
-        refuseRenamedSequences();
-      }
       const before = diagnostics.length;
       // What a declaration of an external names is not a use of it.
       uses.at(written._tag.startsWith("DeclareExternal") ? undefined : position);
@@ -3345,7 +3340,7 @@ const replay = (
         case "AlterSequence":
         case "AlterSequenceOptions":
         case "AlterSequenceRename":
-          alterSequence(statement, position);
+          alterSequence(statement);
           break;
         case "AlterTable":
           alterTable(statement, before);
@@ -3410,7 +3405,6 @@ const replay = (
       locate(before, position);
     }
     seed.sync();
-    refuseRenamedSequences();
     // Requirements resolve against every declared extension, managed or external.
     for (const problem of requirementProblems([...extensions, ...externalExtensions])) {
       // A seeded external causes no diagnostic by existing.

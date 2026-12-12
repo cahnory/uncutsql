@@ -9,21 +9,21 @@ import {
   closeParen,
   comma,
   decodeColumnSetting,
+  decodeIdentityOption,
   decodeQualifiedName,
   decodeRelationExpr,
-  decodeSequenceOption,
   encodeColumnSetting,
+  encodeIdentityOption,
   encodeQualifiedName,
-  encodeSequenceOption,
   finish,
+  identityOptionGroup,
   need,
   nonEmpty,
   openParen,
   peek,
   phrase,
   reader,
-  rejectedSequenceOptions,
-  sequenceOptionGroup,
+  signedInteger,
   statisticsTarget,
   take,
   takeDropBehavior,
@@ -35,7 +35,7 @@ import { storageClauseCodecs } from "./create-table/storage-clauses.ts";
 import type {
   ColumnDefinition,
   IdentityColumnConstraint,
-  SequenceOption,
+  IdentityOption,
   StorageParameter,
   TableConstraint,
 } from "./create-table/types.ts";
@@ -91,13 +91,17 @@ export interface AlterTableColumnType extends AlterColumn {
 export interface AlterTableAddIdentity extends AlterColumn {
   readonly _tag: "AddIdentity";
   readonly generation: IdentityColumnConstraint["generation"];
-  readonly options?: readonly SequenceOption[];
+  readonly options?: readonly IdentityOption[];
 }
 
-/** One `SET GENERATED …` or `SET <sequence option>` of an identity column. */
+/**
+ * One change of an identity column: `SET GENERATED …`, `SET <identity option>` or
+ * `RESTART [[WITH] value]`, with the optional `WITH` kept as written.
+ */
 export type AlterIdentityChange =
   | { readonly _tag: "Generation"; readonly generation: IdentityColumnConstraint["generation"] }
-  | SequenceOption;
+  | { readonly _tag: "Restart"; readonly value?: string; readonly withKeyword?: true }
+  | IdentityOption;
 
 /** `ALTER [COLUMN] column SET … [SET …]`, the changes of an identity column in written order. */
 export interface AlterTableSetIdentity extends AlterColumn {
@@ -341,6 +345,7 @@ const words = {
   unlogged: keyword("UNLOGGED"),
   using: keyword("USING"),
   usingIndex: phrase("USING INDEX"),
+  with: keyword("WITH"),
   withoutCluster: phrase("WITHOUT CLUSTER"),
   withoutOids: phrase("WITHOUT OIDS"),
 };
@@ -360,8 +365,6 @@ const roleSpec = (names: PostgresNames, state: Reader) =>
 
 const encodeRole = (names: PostgresNames, role: string) =>
   isOwnerWord(role) ? Effect.succeed(role) : names.columnId.encode(role);
-
-const notYet = (what: string): string => `supported syntax (${what} is not supported yet)`;
 
 /** Words that start a table constraint after `ADD`; the corpus classifier reads the same list. */
 const constraintStarts = ["CHECK", "CONSTRAINT", "EXCLUDE", "FOREIGN", "PRIMARY", "UNIQUE"];
@@ -414,6 +417,7 @@ const identityStarts = [
   "MAXVALUE",
   "MINVALUE",
   "NO",
+  "SEQUENCE",
   "START",
 ];
 
@@ -443,6 +447,9 @@ const columnActionTag = ([first, second]: readonly string[]):
   }
   if (first === "RESET") {
     return second === "(" ? "ResetColumnOptions" : undefined;
+  }
+  if (first === "RESTART") {
+    return "SetIdentity";
   }
   if (first !== "SET" || second === undefined) {
     return undefined;
@@ -587,7 +594,11 @@ const actionTags: ReadonlySet<string> = new Set<AlterTableStatementAction["_tag"
 ]);
 
 const changeGroup = (change: AlterIdentityChange): string =>
-  change._tag === "Generation" ? "generation" : sequenceOptionGroup(change);
+  change._tag === "Generation"
+    ? "generation"
+    : change._tag === "Restart"
+      ? "restart"
+      : identityOptionGroup(change);
 
 /**
  * Builds `ALTER TABLE [IF EXISTS] [ONLY] [schema.]table action [, action …]`; the actions are `ADD
@@ -605,34 +616,47 @@ export const alterTableRule = ({
   typeName,
   usingExpression,
 }: AlterTableRules): Codec<AlterTable> => {
-  /** One or more `SET GENERATED …` or `SET <option>`, each kind at most once. */
+  /** One or more `SET GENERATED …`, `SET <option>` or `RESTART`, each kind at most once. */
   const identityChanges = (state: Reader) =>
     Effect.gen(function* () {
       const changes: AlterIdentityChange[] = [];
       const groups = new Set<string>();
-      while ((yield* take(state, words.set)) !== undefined) {
-        const at = state.cursor;
+      while (true) {
+        const written = state.cursor;
+        let at = written;
         let change: AlterIdentityChange | undefined;
-        if ((yield* take(state, words.generated)) !== undefined) {
+        if ((yield* take(state, words.restart)) !== undefined) {
+          const withKeyword = (yield* take(state, words.with)) !== undefined;
+          const read = withKeyword
+            ? { value: yield* need(state, signedInteger) }
+            : yield* take(state, signedInteger);
+          change = {
+            _tag: "Restart",
+            ...(read === undefined ? {} : { value: read.value }),
+            ...(withKeyword ? { withKeyword: true as const } : {}),
+          };
+        } else if ((yield* take(state, words.set)) === undefined) {
+          break;
+        } else if (((at = state.cursor), (yield* take(state, words.generated)) !== undefined)) {
           const generation =
             (yield* take(state, words.always)) !== undefined
               ? ("ALWAYS" as const)
               : (yield* need(state, words.byDefault), "BY DEFAULT" as const);
           change = { _tag: "Generation", generation };
         } else {
-          change = yield* decodeSequenceOption(state, rejectedSequenceOptions);
+          change = yield* decodeIdentityOption(names, state);
         }
         if (change === undefined) {
           return yield* rejectAt(at, "GENERATED or a sequence option");
         }
         if (groups.has(changeGroup(change))) {
-          return yield* rejectAt(at, "identity changes without conflicting or redundant options");
+          return yield* rejectAt(
+            written,
+            "identity changes without conflicting or redundant options",
+          );
         }
         groups.add(changeGroup(change));
         changes.push(change);
-      }
-      if (yield* peek(state, words.restart)) {
-        return yield* rejectAt(state.cursor, notYet("ALTER TABLE … ALTER COLUMN … RESTART"));
       }
       return changes;
     });
@@ -901,8 +925,18 @@ export const alterTableRule = ({
           }
           const parts = [head];
           for (const change of action.changes as readonly AlterIdentityChange[]) {
+            if (change._tag === "Restart") {
+              const value =
+                change.value === undefined ? "" : ` ${yield* signedInteger.encode(change.value)}`;
+              parts.push(
+                change.value === undefined
+                  ? "RESTART"
+                  : `RESTART${change.withKeyword === true ? " WITH" : ""}${value}`,
+              );
+              continue;
+            }
             if (change._tag !== "Generation") {
-              parts.push(`SET ${yield* encodeSequenceOption(change)}`);
+              parts.push(`SET ${yield* encodeIdentityOption(names, change)}`);
               continue;
             }
             if (change.generation !== "ALWAYS" && change.generation !== "BY DEFAULT") {

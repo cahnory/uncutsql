@@ -91,7 +91,7 @@ import {
   checkName,
   derivedNameCollisions,
   expressionColumns,
-  identitySequenceName,
+  identitySequenceNameOf,
   implicitSequenceCollisions,
   notNullName,
   primaryKeyColumns,
@@ -1462,6 +1462,8 @@ export const lowerMigration = (
       readonly table: TableIdentity;
     }[] = [];
     const sequenceAside: MigrationOperation[] = [];
+    /** Phase 8: the identity sequences whose name changes (ADR 0056 Decision 2.9). */
+    const identityRenameOps: MigrationOperation[] = [];
     const tailRestrictions: MigrationOperation[] = [];
     const tailDrops: MigrationOperation[] = [];
     /** Before table key → name each column has after expand, where it is not its before name. */
@@ -2118,6 +2120,16 @@ export const lowerMigration = (
           afterIdentity !== undefined &&
           !schemaValueEqual(unnamed(beforeIdentity), unnamed(afterIdentity))
         ) {
+          // The sequence's name changes after the table and column renames.
+          const was = identitySequenceNameOf(renamed, name);
+          const now = identitySequenceNameOf(afterTable, name);
+          if (was !== now && !tail.has(name)) {
+            identityRenameOps.push({
+              _tag: "AlterSequence",
+              action: { _tag: "Rename", target: now },
+              sequence: { name: was, schema: newId.schema },
+            });
+          }
           const change = identityChange(
             beforeIdentity,
             afterIdentity,
@@ -2701,15 +2713,19 @@ export const lowerMigration = (
               // Decision 6 (j): the old sequence leaves its name, and gives its position.
               if (findKind(copy.before, "Identity") !== undefined) {
                 const sequence = {
-                  name: identitySequenceName(newId.name, column.name),
+                  name: identitySequenceNameOf(afterTable, column.name),
                   schema: newId.schema,
                 };
-                const aside = { ...sequence, name: temporaryName(sequence.name) };
-                identityNames.push({ kind: "sequence", name: sequence.name, table: newId });
+                const old = {
+                  name: identitySequenceNameOf(renamed, column.name),
+                  schema: newId.schema,
+                };
+                const aside = { ...old, name: temporaryName(old.name) };
+                identityNames.push({ kind: "sequence", name: old.name, table: newId });
                 sequenceAside.push({
                   _tag: "AlterSequence",
                   action: { _tag: "Rename", target: aside.name },
-                  sequence,
+                  sequence: old,
                 });
                 tailRestrictions.push({
                   _tag: "CopySequencePosition",
@@ -3248,6 +3264,7 @@ export const lowerMigration = (
             ...enums.ensure,
             ...tableRenameOps,
             ...sequenceRenameOps,
+            ...identityRenameOps,
             ...createSequenceOps,
             ...createTableOps,
           ]),
@@ -3571,6 +3588,7 @@ export const lowerMigration = (
       ...(temporary?.columnRenames ?? []),
       ...columnRenameOps,
       ...sequenceRenameOps,
+      ...identityRenameOps,
       ...sequenceAside,
       ...(temporary?.tailRenames ?? []),
     );

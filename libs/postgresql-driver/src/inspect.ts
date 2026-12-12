@@ -23,6 +23,7 @@ import {
   accessMethodExtension,
   extensionOperatorClass,
   extensionType,
+  identitySequenceName,
   isOperatorClassOf,
 } from "@uncutsql/postgresql";
 import type { DataType, DataTypeName, IndexMethod } from "@uncutsql/postgresql";
@@ -202,7 +203,8 @@ const queries = (scope: readonly string[]) => ({
           AND dep.refclassid = 'pg_class'::regclass AND dep.deptype = 'n' AND sc.relkind = 'S'
           AND pg_get_expr(d.adbin, d.adrelid)
             = format('nextval(%L::regclass)', sc.oid::regclass::text)) AS "nextval",
-      s.seqstart::text AS start, s.seqincrement::text AS increment, s.seqmin::text AS "minValue",
+      s."sequenceName", s.seqstart::text AS start, s.seqincrement::text AS increment,
+      s.seqmin::text AS "minValue",
       s.seqmax::text AS "maxValue", s.seqcache::text AS cache, s.seqcycle AS cycle,
       CASE NULLIF(a.attstorage, ty.typstorage) WHEN 'p' THEN 'PLAIN' WHEN 'e' THEN 'EXTERNAL'
         WHEN 'm' THEN 'MAIN' WHEN 'x' THEN 'EXTENDED' END AS "columnStorage",
@@ -218,7 +220,10 @@ const queries = (scope: readonly string[]) => ({
     LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
     LEFT JOIN pg_collation co ON co.oid = a.attcollation
     LEFT JOIN LATERAL (
-      SELECT seq.* FROM pg_depend dep JOIN pg_sequence seq ON seq.seqrelid = dep.objid
+      SELECT seq.*, sc.relname AS "sequenceName"
+      FROM pg_depend dep
+      JOIN pg_sequence seq ON seq.seqrelid = dep.objid
+      JOIN pg_class sc ON sc.oid = seq.seqrelid
       WHERE a.attidentity <> '' AND dep.classid = 'pg_class'::regclass
         AND dep.refclassid = 'pg_class'::regclass AND dep.refobjid = a.attrelid
         AND dep.refobjsubid = a.attnum AND dep.deptype = 'i'
@@ -410,7 +415,8 @@ const queries = (scope: readonly string[]) => ({
   sequences: `
     SELECT ${unitAddress("pg_class", "c.oid")} AS unit,
       n.nspname AS schema, c.relname AS name, format_type(s.seqtypid, NULL) AS type,
-      s.seqstart::text AS start, s.seqincrement::text AS increment, s.seqmin::text AS "minValue",
+      s.seqstart::text AS start, s.seqincrement::text AS increment,
+      s.seqmin::text AS "minValue",
       s.seqmax::text AS "maxValue", s.seqcache::text AS cache, s.seqcycle AS cycle,
       o.schema AS "ownerSchema", o.name AS "ownerTable", o.kind AS "ownerKind",
       o."column" AS "ownerColumn", ${description("pg_class", "c.oid")} AS comment
@@ -902,7 +908,13 @@ const sequenceValues = (
 
 /** The identity properties of the canonical model. */
 const identityProperties = (row: Row, type: DataType): Record<string, SchemaValue> =>
-  sequenceValues(row, type, { generation: row["identity"] === "a" ? "ALWAYS" : "BY DEFAULT" });
+  sequenceValues(row, type, {
+    generation: row["identity"] === "a" ? "ALWAYS" : "BY DEFAULT",
+    // ADR 0056 Decision 2.9: the sequence keeps its name under renames, so the name is state.
+    ...(row["sequenceName"] === identitySequenceName(text(row["table"]), text(row["name"]))
+      ? {}
+      : { sequenceName: text(row["sequenceName"]) }),
+  });
 
 const sequenceKey = (schema: unknown, name: unknown): string =>
   JSON.stringify([text(schema), text(name)]);

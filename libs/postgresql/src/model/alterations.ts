@@ -26,11 +26,13 @@ import { identitySequence } from "../migration/canonical.ts";
 import { retypableWithoutUsing } from "../migration/casts.ts";
 import {
   expressionColumns,
+  identitySequenceName,
+  identitySequenceNameOf,
   identitySequenceOf,
   identitySequences,
   namedConstraints,
   primaryKeyColumns,
-  renamedSequenceProperty,
+  sequenceNameProperty,
   tableConstraintNames,
 } from "../migration/names.ts";
 import type { NamedConstraint } from "../migration/names.ts";
@@ -158,7 +160,7 @@ const holderOfName = (state: Structure, identity: TableIdentity): string | undef
   if (state.externalTables.some((table) => tableKey(table.identity) === key)) {
     return "an external table";
   }
-  if (identitySequenceOf(state.relations.values(), key)?.renamed) {
+  if (identitySequenceOf(state.relations.values(), key)?.explicit === true) {
     return "an identity sequence";
   }
   const backed = [...state.relations.values()].some(
@@ -839,7 +841,7 @@ const relocateSequence = (
   return undefined;
 };
 
-/** Writes or removes the recorded sequence name of the identity of column `column`. */
+/** Writes or removes the sequence name that the identity of column `column` records. */
 const recordSequenceName = (
   state: Structure,
   key: string,
@@ -857,11 +859,10 @@ const recordSequenceName = (
               if (constraint.kind !== "Identity") {
                 return constraint;
               }
-              const { [renamedSequenceProperty]: _record, ...rest } = constraint.properties;
+              const { [sequenceNameProperty]: _record, ...rest } = constraint.properties;
               return {
                 ...constraint,
-                properties:
-                  name === undefined ? rest : { ...rest, [renamedSequenceProperty]: name },
+                properties: name === undefined ? rest : { ...rest, [sequenceNameProperty]: name },
               };
             }),
           }
@@ -871,8 +872,9 @@ const recordSequenceName = (
 };
 
 /**
- * `ALTER SEQUENCE … RENAME TO` of an identity column's implicit sequence, in a migration (ADR 0047
- * Decision 6 (j)). The name is recorded on the identity, so it follows the column and ends with it.
+ * `ALTER SEQUENCE … RENAME TO` of an identity column's sequence (ADR 0056 Decision 2.9). The name
+ * is recorded on the identity, so it follows the column; it is not recorded when it is the derived
+ * name.
  */
 export const renameIdentitySequence = (
   state: Structure,
@@ -892,17 +894,69 @@ export const renameIdentitySequence = (
   if (holder !== undefined) {
     return refusal("RelationNameCollision", `the name is taken by ${holder}`);
   }
-  recordSequenceName(state, tableKey(table), column, name);
+  recordSequenceName(
+    state,
+    tableKey(table),
+    column,
+    name === identitySequenceName(table.name, column) ? undefined : name,
+  );
   return undefined;
 };
 
-/** The identities that still have a recorded sequence name, which it removes from them. */
-export const takeRenamedSequences = (state: Structure) => {
-  const renamed = identitySequences(state.relations.values()).filter((item) => item.renamed);
-  for (const { column, table } of renamed) {
-    recordSequenceName(state, tableKey(table), column, undefined);
+/** The identity `constraint` of column `column` of `table`, without a sequence name that is derived. */
+export const withoutDerivedSequenceName = (
+  constraint: Constraint,
+  table: string,
+  column: string,
+): Constraint => {
+  if (
+    constraint.kind !== "Identity" ||
+    constraint.properties[sequenceNameProperty] !== identitySequenceName(table, column)
+  ) {
+    return constraint;
   }
-  return renamed;
+  const { [sequenceNameProperty]: _derived, ...rest } = constraint.properties;
+  return { ...constraint, properties: rest };
+};
+
+/**
+ * The refusal when the sequence name that identity column `columns` of `table` write is a
+ * relation already: `state` holds the table as it is before the change (ADR 0056 Decision 2.9).
+ */
+export const identityNameProblem = (
+  state: Structure,
+  table: DatabaseTable,
+  columns: readonly string[],
+): Refusal | undefined => {
+  const sequences = identitySequences([table]);
+  for (const { column, name } of sequences) {
+    if (!columns.includes(column)) {
+      continue;
+    }
+    const written = table.columns
+      .find((item) => item.name === column)
+      ?.constraints.find((item) => item.kind === "Identity")?.properties[sequenceNameProperty];
+    if (written === undefined) {
+      continue;
+    }
+    const taken =
+      name === table.name ||
+      sequences.some((item) => item.explicit && item.column !== column && item.name === name) ||
+      identitySequenceOf(state.relations.values(), tableKey({ ...table.identity, name })) !==
+        undefined ||
+      tableConstraintNames(table).some(
+        (item) =>
+          !item.derived &&
+          item.name === name &&
+          (item.kind === "PrimaryKey" || item.kind === "Unique"),
+      ) ||
+      holderOfName(state, { ...table.identity, name }) !== undefined ||
+      state.enums.has(tableKey({ ...table.identity, name }));
+    if (taken) {
+      return refusal("RelationNameCollision", `relation "${name}" already exists`, { column });
+    }
+  }
+  return undefined;
 };
 
 /** What depends on a function, as messages write it. */
@@ -1171,13 +1225,43 @@ const nameConstraint = (
 };
 
 /**
+ * `after`, which has the identities of `before` under a new table or column name, with the
+ * sequence name PostgreSQL keeps recorded when it is no longer the derived one, and the record
+ * dropped when it is (ADR 0056 Decision 2.9). Columns pair by position.
+ */
+const keepSequenceNames = (before: DatabaseTable, after: DatabaseTable): DatabaseTable => ({
+  ...after,
+  columns: after.columns.map((column, at) => {
+    const was = before.columns[at];
+    if (was === undefined || !was.constraints.some((item) => item.kind === "Identity")) {
+      return column;
+    }
+    const kept = identitySequenceNameOf(before, was.name);
+    const record = kept === identitySequenceName(after.name, column.name) ? undefined : kept;
+    return {
+      ...column,
+      constraints: column.constraints.map((item) => {
+        if (item.kind !== "Identity") {
+          return item;
+        }
+        const { [sequenceNameProperty]: _record, ...rest } = item.properties;
+        return {
+          ...item,
+          properties: record === undefined ? rest : { ...rest, [sequenceNameProperty]: record },
+        };
+      }),
+    };
+  }),
+});
+
+/**
  * `after`, which has the constraints of `before` under a new table or column name, with an
  * explicit name on each constraint whose derived name would change: PostgreSQL keeps the name it
  * gave.
  */
 const keepNames = (before: DatabaseTable, after: DatabaseTable): DatabaseTable => {
   const names = namedConstraints(before);
-  let result = after;
+  let result = keepSequenceNames(before, after);
   for (const [at, item] of names.entries()) {
     const next = namedConstraints(result)[at]!;
     if (item.derived && next.name !== item.name) {
@@ -1757,7 +1841,7 @@ const changedIdentity = (
   dataType: DatabaseColumn["dataType"],
   changes: readonly AlterIdentityChange[],
 ): Constraint => {
-  const { generation, name, [renamedSequenceProperty]: record, ...written } = properties(identity);
+  const { generation, name, [sequenceNameProperty]: record, ...written } = properties(identity);
   const resolved = identitySequence(written as Record<string, SchemaValue>, dataType);
   const values: Record<string, SchemaValue> =
     resolved === undefined
@@ -1777,6 +1861,9 @@ const changedIdentity = (
       nextGeneration = change.generation;
       continue;
     }
+    if (change._tag === "Restart" || change._tag === "SequenceName") {
+      continue;
+    }
     if (change._tag === "NoMinValue") {
       delete values["minValue"];
     } else if (change._tag === "NoMaxValue") {
@@ -1790,7 +1877,7 @@ const changedIdentity = (
     ...identity,
     properties: {
       ...(name === undefined ? {} : { name: name as SchemaValue }),
-      ...(record === undefined ? {} : { [renamedSequenceProperty]: record as SchemaValue }),
+      ...(record === undefined ? {} : { [sequenceNameProperty]: record as SchemaValue }),
       generation: nextGeneration as SchemaValue,
       ...canonicalSequenceValues(
         { ...values, ...sequenceProperties(options) },
@@ -1901,19 +1988,63 @@ const alteredColumn = (
                 : type !== null && !isIntegerType(type)
                   ? "is not smallint, integer or bigint, as an identity column must be"
                   : undefined;
-      return reason === undefined
-        ? { ...column, constraints: [...column.constraints, change.constraint] }
-        : incompatible(reason);
+      if (reason !== undefined) {
+        return incompatible(reason);
+      }
+      const added = {
+        ...column,
+        constraints: [
+          ...column.constraints,
+          withoutDerivedSequenceName(change.constraint, table.name, name),
+        ],
+      };
+      return (
+        identityNameProblem(
+          state,
+          { ...table, columns: table.columns.map((item) => (item === column ? added : item)) },
+          [name],
+        ) ?? added
+      );
     }
     case "SetIdentity":
-      return identity === undefined
-        ? incompatible("is not an identity column")
-        : {
-            ...column,
-            constraints: column.constraints.map((item) =>
-              item === identity ? changedIdentity(item, column.dataType, change.changes) : item,
-            ),
-          };
+      // PostgreSQL's parser takes `SET SEQUENCE NAME`; the sequence code refuses it (42601).
+      if (identity !== undefined && change.changes.some((item) => item._tag === "SequenceName")) {
+        return refusal("IncompatibleChange", "invalid sequence option SEQUENCE NAME", {
+          column: name,
+        });
+      }
+      if (identity === undefined) {
+        return incompatible("is not an identity column");
+      }
+      {
+        const next = changedIdentity(identity, column.dataType, change.changes);
+        const restart = change.changes.find((item) => item._tag === "Restart")?.value;
+        const resolved = identitySequence(
+          next.properties as Record<string, SchemaValue>,
+          column.dataType,
+        );
+        if (restart !== undefined && resolved !== undefined) {
+          const value = BigInt(restart);
+          if (value < resolved.minValue) {
+            return refusal(
+              "IncompatibleChange",
+              `RESTART value (${value}) cannot be less than MINVALUE (${resolved.minValue})`,
+              { column: name },
+            );
+          }
+          if (value > resolved.maxValue) {
+            return refusal(
+              "IncompatibleChange",
+              `RESTART value (${value}) cannot be greater than MAXVALUE (${resolved.maxValue})`,
+              { column: name },
+            );
+          }
+        }
+        return {
+          ...column,
+          constraints: column.constraints.map((item) => (item === identity ? next : item)),
+        };
+      }
     case "SetStorage":
     case "SetCompression":
     case "SetStatistics":

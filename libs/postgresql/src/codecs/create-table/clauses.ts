@@ -7,7 +7,13 @@ import { trivia } from "../../lexer/trivia.ts";
 import { rejectAt } from "../expression/members.ts";
 import { keyword, numberValue, operator, punctuation } from "../lexical.ts";
 import type { PostgresNames } from "../lexical.ts";
-import type { Deferrability, ReferenceClause, ReferentialAction, SequenceOption } from "./types.ts";
+import type {
+  Deferrability,
+  IdentityOption,
+  ReferenceClause,
+  ReferentialAction,
+  SequenceOption,
+} from "./types.ts";
 
 /*
  * Clauses shared by CREATE SCHEMA, CREATE TABLE and its constraints. Every codec here is built
@@ -459,7 +465,7 @@ const minus = operator("-");
 const plus = operator("+");
 
 /** A signed integer constant, kept as its text without a leading `+`. */
-const signedInteger: Codec<string> = make<string>({
+export const signedInteger: Codec<string> = make<string>({
   decode: (cursor) =>
     Effect.gen(function* () {
       const state = reader(cursor);
@@ -568,15 +574,46 @@ const cache = keyword("CACHE");
 const cycle = keyword("CYCLE");
 const noWord = keyword("NO");
 
-/** Sequence options outside the subset. */
-export const rejectedSequenceOptions: readonly (readonly [Codec<void>, string])[] = [
-  [phrase("SEQUENCE NAME"), "SEQUENCE NAME"],
+/** Identity options outside the subset. */
+const rejectedSequenceOptions: readonly (readonly [Codec<void>, string])[] = [
   [keyword("AS"), "AS type"],
   [phrase("OWNED BY"), "OWNED BY"],
-  [keyword("RESTART"), "RESTART"],
-  [keyword("LOGGED"), "LOGGED"],
-  [keyword("UNLOGGED"), "UNLOGGED"],
 ];
+
+/** `LOGGED` and `UNLOGGED` wait for the user's decision (ADR 0056 Decision 2.9). */
+const persistenceOptions: readonly (readonly [Codec<void>, string])[] = [
+  [keyword("LOGGED"), "the LOGGED identity option"],
+  [keyword("UNLOGGED"), "the UNLOGGED identity option"],
+];
+
+const sequenceNameWords = phrase("SEQUENCE NAME");
+
+/**
+ * Reads `SEQUENCE NAME name` or an identity sequence option, or `undefined` when none starts here.
+ * A schema-qualified name and `LOGGED` and `UNLOGGED` are refused as not supported yet.
+ */
+export const decodeIdentityOption = (
+  names: PostgresNames,
+  state: Reader,
+): Effect.Effect<IdentityOption | undefined, ParseError> =>
+  Effect.gen(function* () {
+    for (const [codec, what] of persistenceOptions) {
+      if (yield* peek(state, codec)) {
+        return yield* rejectAt(state.cursor, `supported syntax (${what} is not supported yet)`);
+      }
+    }
+    if ((yield* take(state, sequenceNameWords)) !== undefined) {
+      const name = yield* need(state, names.columnId);
+      if (yield* peek(state, dot)) {
+        return yield* rejectAt(
+          state.cursor,
+          "supported syntax (a schema-qualified SEQUENCE NAME is not supported yet)",
+        );
+      }
+      return { _tag: "SequenceName", name };
+    }
+    return yield* decodeSequenceOption(state, rejectedSequenceOptions);
+  });
 
 /** Reads one option, or `undefined` when none starts here. `rejected` are the forms refused first. */
 export const decodeSequenceOption = (
@@ -645,38 +682,52 @@ export const encodeSequenceOption = (option: SequenceOption): Effect.Effect<stri
     }
   });
 
+/** The text of one identity option. */
+export const encodeIdentityOption = (
+  names: PostgresNames,
+  option: IdentityOption,
+): Effect.Effect<string, EncodeError> =>
+  option._tag === "SequenceName"
+    ? Effect.map(names.columnId.encode(option.name), (name) => `SEQUENCE NAME ${name}`)
+    : encodeSequenceOption(option);
+
+/** The group of an identity option: `SEQUENCE NAME` is its own group. */
+export const identityOptionGroup = (option: IdentityOption): OptionGroup | "name" =>
+  option._tag === "SequenceName" ? "name" : sequenceOptionGroup(option);
+
 /** `( option … )`: at least one option, each kind at most once, without commas. */
-export const sequenceOptions: Codec<readonly SequenceOption[]> = make<readonly SequenceOption[]>({
-  decode: (cursor) =>
-    Effect.gen(function* () {
-      const state = reader((yield* openParen.decode(cursor)).next);
-      const options: SequenceOption[] = [];
-      const groups = new Set<OptionGroup>();
-      while (true) {
-        const at = state.cursor;
-        const option = yield* decodeSequenceOption(state);
-        if (option === undefined) {
-          break;
+export const identityOptions = (names: PostgresNames): Codec<readonly IdentityOption[]> =>
+  make<readonly IdentityOption[]>({
+    decode: (cursor) =>
+      Effect.gen(function* () {
+        const state = reader((yield* openParen.decode(cursor)).next);
+        const options: IdentityOption[] = [];
+        const groups = new Set<OptionGroup | "name">();
+        while (true) {
+          const at = state.cursor;
+          const option = yield* decodeIdentityOption(names, state);
+          if (option === undefined) {
+            break;
+          }
+          const group = identityOptionGroup(option);
+          if (groups.has(group)) {
+            return yield* rejectAt(at, "sequence options without conflicting or redundant options");
+          }
+          groups.add(group);
+          options.push(option);
         }
-        const group = sequenceOptionGroup(option);
-        if (groups.has(group)) {
-          return yield* rejectAt(at, "sequence options without conflicting or redundant options");
+        if (options.length === 0) {
+          return yield* rejectAt(state.cursor, "a sequence option");
         }
-        groups.add(group);
-        options.push(option);
-      }
-      if (options.length === 0) {
-        return yield* rejectAt(state.cursor, "a sequence option");
-      }
-      yield* need(state, closeParen);
-      return finish(state, options);
-    }),
-  encode: (options) =>
-    Effect.gen(function* () {
-      const parts: string[] = [];
-      for (const option of yield* nonEmpty(options, "sequence option")) {
-        parts.push(yield* encodeSequenceOption(option));
-      }
-      return `(${parts.join(" ")})`;
-    }),
-});
+        yield* need(state, closeParen);
+        return finish(state, options);
+      }),
+    encode: (options) =>
+      Effect.gen(function* () {
+        const parts: string[] = [];
+        for (const option of yield* nonEmpty(options, "sequence option")) {
+          parts.push(yield* encodeIdentityOption(names, option));
+        }
+        return `(${parts.join(" ")})`;
+      }),
+  });
