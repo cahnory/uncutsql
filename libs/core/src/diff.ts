@@ -809,6 +809,26 @@ const ownerAfterRenames = (sequence: DatabaseSequence, renames: SequenceRenames)
 const ownerKey = (owner: { column: string; table: TableIdentity } | undefined) =>
   owner ? JSON.stringify([tableKey(owner.table), owner.column]) : null;
 
+/**
+ * The identity whose namespace a `before` sequence pairs in. An owned sequence of a table that
+ * moves schema follows the table (`ALTER TABLE … SET SCHEMA` moves its owned sequences); any other
+ * sequence keeps its own namespace.
+ */
+const sequenceNamespaceAfterRenames = (
+  sequence: DatabaseSequence,
+  renames: SequenceRenames,
+): TableIdentity => {
+  const owner = sequence.owner;
+  if (!owner) {
+    return sequence.identity;
+  }
+  const next = renames.tables.get(tableKey(owner.table));
+  const moved =
+    next !== undefined &&
+    JSON.stringify(namespaceOf(next) ?? null) !== JSON.stringify(namespaceOf(owner.table) ?? null);
+  return moved ? next : sequence.identity;
+};
+
 /** Function changes. A changed signature is another key: a removal and an addition. */
 const diffFunctions = (
   before: DatabaseSchema,
@@ -864,8 +884,8 @@ export const diffSequences = (
       changes.push({ _tag: "SequenceChanged", after: sequence, before: old });
     }
   }
-  const groupKey = (sequence: DatabaseSequence, owner: string) =>
-    JSON.stringify([namespaceOf(sequence.identity) ?? null, owner]);
+  const groupKey = (namespaceSource: TableIdentity, owner: string) =>
+    JSON.stringify([namespaceOf(namespaceSource) ?? null, owner]);
   const groups = new Map<string, { added: DatabaseSequence[]; removed: DatabaseSequence[] }>();
   const group = (key: string) => {
     const found = groups.get(key) ?? { added: [], removed: [] };
@@ -875,13 +895,15 @@ export const diffSequences = (
   for (const sequence of removed) {
     const owner = ownerKey(ownerAfterRenames(sequence, renames));
     if (owner !== null) {
-      group(groupKey(sequence, owner)).removed.push(sequence);
+      group(groupKey(sequenceNamespaceAfterRenames(sequence, renames), owner)).removed.push(
+        sequence,
+      );
     }
   }
   for (const sequence of added) {
     const owner = ownerKey(sequence.owner);
     if (owner !== null) {
-      group(groupKey(sequence, owner)).added.push(sequence);
+      group(groupKey(sequence.identity, owner)).added.push(sequence);
     }
   }
   const paired = new Set<DatabaseSequence>();
