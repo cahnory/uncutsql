@@ -1000,6 +1000,8 @@ const sideWrites = (
               tableKey(key.target) !== tableKey(table) ||
               action === undefined ||
               action === "RESTRICT" ||
+              // A NOT ENFORCED foreign key runs no action (ADR 0056 Decision 8).
+              key.notEnforced === true ||
               // A foreign key whose action triggers do not fire in this role runs no action.
               firesOnlyOutsideOrigin(key.actionTriggers)
             ) {
@@ -1033,9 +1035,19 @@ const sideWrites = (
   };
 };
 
-/** Whether a column refuses `NULL`. */
-const notNull = (table: DatabaseTable, column: DatabaseColumn) =>
-  ["Identity", "NotNull", "PrimaryKey"].some((kind) => constraintOf(column, kind)) ||
+/**
+ * Whether a column refuses `NULL`: what a read may assume of the stored rows (`writing` false), or
+ * what a new row is checked against (`writing`). A `NOT VALID` NOT NULL is not assumed of existing
+ * rows but still checks new ones; a `NOT ENFORCED` one checks nothing (ADR 0056 Decision 8).
+ */
+const notNull = (table: DatabaseTable, column: DatabaseColumn, writing: boolean) =>
+  ["Identity", "PrimaryKey"].some((kind) => constraintOf(column, kind)) ||
+  column.constraints.some(
+    (item) =>
+      item.kind === "NotNull" &&
+      item.properties["notEnforced"] !== true &&
+      (writing || item.properties["notValid"] !== true),
+  ) ||
   table.constraints.some(
     (item) =>
       item.kind === "PrimaryKey" &&
@@ -1047,7 +1059,7 @@ const valueDomains = (
   state: ReplayState,
   { assignments, reads, target }: Flow,
 ): DataFlow["domains"] => {
-  const columnDomain = ({ column, table }: ColumnRef) => {
+  const columnDomain = ({ column, table }: ColumnRef, writing: boolean) => {
     const scoped = scopedTable(state, table);
     const found = columnOf(scoped?.table, column);
     if (!found) {
@@ -1055,7 +1067,7 @@ const valueDomains = (
     }
     const domain = typeDomain(found.dataType as unknown as DataType, scoped!.schema);
     return {
-      nullable: !notNull(scoped!.table, found),
+      nullable: !notNull(scoped!.table, found, writing),
       values: domain ? [domain] : ("anything" as const),
     };
   };
@@ -1063,7 +1075,7 @@ const valueDomains = (
   return {
     ...(table ? { table } : {}),
     reads: (reads === "every table" ? [] : reads).flatMap((column) => {
-      const found = columnDomain(column);
+      const found = columnDomain(column, false);
       return found
         ? [
             {
@@ -1077,7 +1089,7 @@ const valueDomains = (
         : [];
     }),
     targets: assignments.flatMap(({ column }) => {
-      const found = columnDomain({ column, table: target! });
+      const found = columnDomain({ column, table: target! }, true);
       return found ? [{ accepts: found, column }] : [];
     }),
   };

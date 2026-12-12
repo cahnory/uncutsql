@@ -131,13 +131,23 @@ const addedColumnCosts = (
     : [];
 };
 
+const scanReasons: Readonly<Record<string, "check" | "foreign key" | "not null">> = {
+  Check: "check",
+  ForeignKey: "foreign key",
+  NotNull: "not null",
+};
+
 /** The index builds and validation scans of the constraints `after` has and `before` has not. */
 const constraintCosts = (before: DatabaseTable, after: DatabaseTable): readonly CostItem[] => {
   const table = before.identity;
   const had = new Set(namedConstraints(before).map((item) => item.name));
   return namedConstraints(after)
     .filter((item) => !had.has(item.name))
-    .flatMap(({ kind, name }): CostItem[] => {
+    .flatMap(({ constraint, kind, name }): CostItem[] => {
+      // A NOT VALID or NOT ENFORCED constraint scans nothing; VALIDATE scans later.
+      if (constraint?.properties["notValid"] === true) {
+        return [];
+      }
       switch (kind) {
         case "PrimaryKey":
         case "Unique": {
@@ -315,6 +325,32 @@ const alterCosts = (
       // does, and rewrite and scan nothing.
       case "SetTriggerState": {
         return locks([own("SHARE ROW EXCLUSIVE")]);
+      }
+      // `VALIDATE CONSTRAINT` takes SHARE UPDATE EXCLUSIVE (below what a cost reports) and scans
+      // the rows when the constraint was not valid; a valid one returns early.
+      case "ValidateConstraint": {
+        const found = namedConstraints(before).find((item) => item.name === action.name);
+        const notValid =
+          found?.kind === "NotNull"
+            ? before.columns
+                .find((item) => item.name === found.column)
+                ?.constraints.some(
+                  (item) => item.kind === "NotNull" && item.properties["notValid"] === true,
+                )
+            : found?.constraint?.properties["notValid"] === true;
+        return notValid && found
+          ? [{ _tag: "Scan", reason: scanReasons[found.kind] ?? "check", table }]
+          : [];
+      }
+      // `ALTER CONSTRAINT` takes SHARE ROW EXCLUSIVE; enforcing a foreign key validates it.
+      case "AlterConstraint": {
+        const found = namedConstraints(before).find((item) => item.name === action.name);
+        const enforcing =
+          action.enforced === true && found?.constraint?.properties["notEnforced"] === true;
+        return [
+          ...locks([own("SHARE ROW EXCLUSIVE")]),
+          ...(enforcing ? [{ _tag: "Scan", reason: "foreign key", table } as const] : []),
+        ];
       }
       case "SetNotNull": {
         return [...tableLock(table), { _tag: "Scan", reason: "not null", table }];

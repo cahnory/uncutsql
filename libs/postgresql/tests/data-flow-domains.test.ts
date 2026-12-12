@@ -494,3 +494,25 @@ test("a written nextval default is a sequence value too", () => {
     "implicit bigint integer",
   );
 });
+
+test("a NOT VALID NOT NULL is not assumed of existing rows but checks new ones (D8)", () => {
+  const nullable = (sql: string) => {
+    const found = lastFlow(`CREATE TABLE v (a integer); ${sql} UPDATE v SET a = a + 1;`);
+    return [
+      found.domains?.reads.find((item) => item.column.column === "a")?.holds.null,
+      found.domains?.targets.find((item) => item.column === "a")?.accepts.nullable,
+    ];
+  };
+  assert.deepEqual(nullable("ALTER TABLE v ADD CONSTRAINT n NOT NULL a;"), ["never", false]);
+  assert.deepEqual(nullable("ALTER TABLE v ADD CONSTRAINT n NOT NULL a NOT VALID;"), [
+    "maybe",
+    false,
+  ]);
+  assert.deepEqual(
+    nullable(
+      "ALTER TABLE v ADD CONSTRAINT n NOT NULL a NOT VALID; ALTER TABLE v VALIDATE CONSTRAINT n;",
+    ),
+    ["never", false],
+  );
+  assert.deepEqual(nullable(""), ["maybe", true]);
+});

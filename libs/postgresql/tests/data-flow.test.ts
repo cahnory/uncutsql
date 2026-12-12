@@ -621,3 +621,52 @@ test("COMMIT empties the ON COMMIT DELETE ROWS temporary tables and keeps the ot
     { name: "y", schema: "pg_temp" },
   ]);
 });
+
+test("a NOT ENFORCED foreign key adds no side write; a NOT VALID one still does (D8)", () => {
+  const remove = "DELETE FROM p;";
+  const keyed = (state: string) => child(`ON DELETE CASCADE ${state}`);
+  assert.deepEqual(sideWrites(`${keyed("")} ${remove}`), [onP("c")]);
+  assert.deepEqual(sideWrites(`${keyed("NOT ENFORCED")} ${remove}`), []);
+  assert.deepEqual(
+    sideWrites(
+      `${child("")} ALTER TABLE c ADD FOREIGN KEY (p) REFERENCES p (id) ON DELETE CASCADE NOT VALID; ${remove}`,
+    ),
+    [onP("c")],
+  );
+  assert.deepEqual(
+    sideWrites(`${keyed("")} ALTER TABLE c ALTER CONSTRAINT c_p_fkey NOT ENFORCED; ${remove}`),
+    [],
+  );
+});
+
+test("NOT VALID and NOT ENFORCED scan nothing; VALIDATE and ENFORCED scan (D8.5)", () => {
+  const reasons = (sql: string) => {
+    const last = flows(
+      `CREATE TABLE p (id integer PRIMARY KEY); CREATE TABLE t (a integer, p integer); ${sql}`,
+    ).at(-1)!;
+    return (last._tag === "StructureFlow" ? (last.costs ?? []) : []).flatMap((item) =>
+      item._tag === "Scan" ? [item.reason] : [],
+    );
+  };
+  const add = "ALTER TABLE t ADD CONSTRAINT k FOREIGN KEY (p) REFERENCES p (id)";
+  assert.deepEqual(reasons(`${add};`), ["foreign key"]);
+  assert.deepEqual(reasons(`${add} NOT VALID;`), []);
+  assert.deepEqual(reasons(`${add} NOT ENFORCED;`), []);
+  assert.deepEqual(reasons(`${add} NOT VALID; ALTER TABLE t VALIDATE CONSTRAINT k;`), [
+    "foreign key",
+  ]);
+  assert.deepEqual(reasons(`${add} NOT ENFORCED; ALTER TABLE t ALTER CONSTRAINT k ENFORCED;`), [
+    "foreign key",
+  ]);
+  const check = "ALTER TABLE t ADD CONSTRAINT c CHECK (a > 0)";
+  assert.deepEqual(reasons(`${check} NOT VALID;`), []);
+  assert.deepEqual(reasons(`${check} NOT VALID; ALTER TABLE t VALIDATE CONSTRAINT c;`), ["check"]);
+  assert.deepEqual(
+    reasons(
+      `ALTER TABLE t ADD CONSTRAINT n NOT NULL a NOT VALID; ALTER TABLE t VALIDATE CONSTRAINT n;`,
+    ),
+    ["not null"],
+  );
+  // A valid constraint validates without a scan.
+  assert.deepEqual(reasons(`${check}; ALTER TABLE t VALIDATE CONSTRAINT c;`), []);
+});

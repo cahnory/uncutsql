@@ -238,6 +238,8 @@ export interface ForeignKeyReference {
   readonly column?: string;
   /** The referencing columns. */
   readonly columns: readonly string[];
+  /** `true` for a `NOT ENFORCED` key: it runs no check and no action. */
+  readonly notEnforced?: true;
   /** Absent for `NO ACTION`. */
   readonly onDelete?: string;
   readonly onUpdate?: string;
@@ -264,6 +266,7 @@ export const foreignKeyReferences = (table: DatabaseTable): readonly ForeignKeyR
       ...(column === undefined ? {} : { column }),
       columns:
         column === undefined ? (properties["columns"] as unknown as readonly string[]) : [column],
+      ...(properties["notEnforced"] === true ? { notEnforced: true as const } : {}),
       ...(onDelete === undefined ? {} : { onDelete }),
       ...(onUpdate === undefined ? {} : { onUpdate }),
       referenced:
