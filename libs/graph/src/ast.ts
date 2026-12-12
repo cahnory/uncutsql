@@ -1,0 +1,90 @@
+// The canonical form: what the checker and the compiler consume. The sugar form (what people write)
+// is turned into it by `normalize.ts`.
+
+export const comparisons = ["eq", "neq", "lt", "lte", "gt", "gte"] as const;
+/** NULL is compared as a value: the result is never unknown (`IS [NOT] DISTINCT FROM`, SQLite `IS [NOT]`). */
+export const nullSafeComparisons = ["isDistinct", "isNotDistinct"] as const;
+export const logicals = ["and", "or", "not", "isNull"] as const;
+export const arithmetics = ["add", "sub", "mul", "div"] as const;
+export const valueFns = ["concat", "coalesce", "required"] as const;
+export const scalarFns = [
+  ...comparisons,
+  ...nullSafeComparisons,
+  ...logicals,
+  ...arithmetics,
+  ...valueFns,
+] as const;
+export const aggregateFns = ["count", "sum", "min", "max"] as const;
+
+export type Comparison = (typeof comparisons)[number];
+export type NullSafeComparison = (typeof nullSafeComparisons)[number];
+export type Arithmetic = (typeof arithmetics)[number];
+export type ScalarFn = (typeof scalarFns)[number];
+export type AggregateFn = (typeof aggregateFns)[number];
+
+export type Literal = boolean | null | number | string;
+
+export type Expr =
+  | { readonly arg: Expr; readonly fn: AggregateFn; readonly kind: "aggregate" }
+  | { readonly args: readonly Expr[]; readonly fn: ScalarFn; readonly kind: "call" }
+  | { readonly kind: "param"; readonly name: string }
+  | { readonly kind: "ref"; readonly path: string }
+  | { readonly kind: "value"; readonly value: Literal }
+  | NodeExpr;
+
+export interface NodeExpr {
+  readonly from: string;
+  readonly kind: "node";
+  readonly limit?: number;
+  /** Null when the node has no `select`: its rows are only counted or walked through. */
+  readonly select: Readonly<Record<string, Expr>> | null;
+  readonly where?: Expr;
+}
+
+export type Query = Readonly<Record<string, NodeExpr>>;
+
+/** One row to create: its columns, and the rows to create through its `many` relations. */
+export interface CreateRow {
+  readonly children: Readonly<Record<string, readonly CreateRow[]>>;
+  readonly columns: Readonly<Record<string, Expr>>;
+}
+
+export interface Create {
+  readonly kind: "create";
+  /** `set: "nothing"` keeps the existing row and returns nothing for it. */
+  readonly onConflict?: {
+    readonly on: readonly string[];
+    readonly set: Readonly<Record<string, Expr>> | "nothing";
+  };
+  readonly select?: Readonly<Record<string, Expr>>;
+  readonly table: string;
+  /** One row (the result is one row) or a list (the result is a list). */
+  readonly values: CreateRow | readonly CreateRow[];
+}
+
+export interface Update {
+  readonly kind: "update";
+  readonly select?: Readonly<Record<string, Expr>>;
+  readonly set: Readonly<Record<string, Expr>>;
+  readonly table: string;
+  /** Required: the checker refuses a write without one (`where: true` writes every row). */
+  readonly where?: Expr;
+}
+
+export interface Delete {
+  readonly kind: "delete";
+  readonly select?: Readonly<Record<string, Expr>>;
+  readonly table: string;
+  readonly where?: Expr;
+}
+
+export type Mutation = Create | Delete | Update;
+
+/** Where a problem is, as property keys and array indexes of the written definition. */
+export type Location = readonly (number | string)[];
+
+export interface GraphIssue {
+  readonly location: Location;
+  /** The message, as the types show it: `✗ ...`. */
+  readonly message: string;
+}

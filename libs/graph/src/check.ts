@@ -1,0 +1,1271 @@
+// The checker: resolves paths, types expressions and reports what is wrong, with the messages the
+// types show. It is the runtime twin of `types/`: a definition built dynamically is only checked
+// here. The compiler reuses its resolution (`Checker.resolve`, `Checker.typeOf`).
+import { arithmetics, comparisons, nullSafeComparisons } from "./ast.ts";
+import type {
+  Create,
+  CreateRow,
+  Delete,
+  Expr,
+  GraphIssue,
+  Location,
+  Mutation,
+  NodeExpr,
+  Query,
+  ScalarFn,
+  Update,
+} from "./ast.ts";
+import type {
+  GraphColumn,
+  GraphColumnType,
+  GraphRelation,
+  GraphSchema,
+  GraphTable,
+} from "./schema.ts";
+
+export type Scalar = "binary" | "boolean" | "json" | "number" | "string" | "unknown";
+
+/** The type of one value: its scalar, whether it may be NULL, and the column it comes from. */
+export interface ValueType {
+  readonly column?: GraphColumnType;
+  readonly nullable: boolean;
+  /** `null` for the literal null: it has no type of its own. */
+  readonly scalar: Scalar | null;
+}
+
+/**
+ * A scope is a row the paths start from: a node of a query, a row being written, the root.
+ * - `creating`: the row being created; its own columns cannot be read in its values.
+ * - `write`: what a path may reach: everything (`read`), the columns of the current and parent rows
+ *   only (`values`, `set`), or the columns of the deleted row (`returning`).
+ */
+export interface Scope {
+  readonly creating?: true;
+  readonly id: string;
+  readonly parent: Scope | null;
+  /** `~new` is the row proposed to an upsert (`EXCLUDED`). */
+  readonly proposed?: Scope;
+  readonly root: Scope | null;
+  readonly select: Readonly<Record<string, Expr>> | null;
+  readonly table: string | null;
+  readonly write: "read" | "returning" | "set" | "values";
+}
+
+export type Hop =
+  | { readonly kind: "new"; readonly scope: Scope }
+  | { readonly inner: Scope; readonly kind: "node"; readonly node: NodeExpr; readonly scope: Scope }
+  | { readonly kind: "relation"; readonly relation: GraphRelation; readonly table: string }
+  | { readonly kind: "table"; readonly table: string };
+
+export type End =
+  | { readonly column: GraphColumn; readonly kind: "column"; readonly name: string }
+  | { readonly expr: Expr; readonly kind: "field"; readonly scope: Scope }
+  | { readonly kind: "rows" };
+
+export interface Value {
+  readonly kind: "value";
+  readonly many: boolean;
+  /** Set when the value is a param: its type comes from the position it is written in. */
+  readonly param?: string;
+  readonly type: ValueType;
+}
+
+export interface Rows {
+  readonly kind: "rows";
+  readonly many: boolean;
+  readonly nullable: boolean;
+  readonly scope: Scope;
+}
+
+export interface Fail {
+  readonly hint?: {
+    readonly prefix: string;
+    readonly scope: Scope;
+    readonly trail: readonly string[];
+  };
+  readonly kind: "fail";
+  readonly message: string;
+}
+
+export type Result = Fail | Rows | Value;
+
+export interface Resolution {
+  /** The scope the walk starts from, after `..` and `/`. */
+  readonly anchor: Scope;
+  readonly end: End;
+  readonly hops: readonly Hop[];
+  readonly result: Result;
+}
+
+type Expectation =
+  | "boolean"
+  | "field"
+  | "known"
+  | "number"
+  | "rows"
+  | "set"
+  | "string"
+  | "value"
+  | "values";
+
+const expected: Record<Expectation, string> = {
+  boolean: "a boolean",
+  field: "a single value or a node",
+  known:
+    "a boolean that is never unknown (NOT unknown stays unknown, the NULL rows would be dropped): compare with isDistinct/isNotDistinct or test isNull",
+  number: "a number",
+  rows: "rows",
+  set: "a set of rows or values",
+  string: "a string",
+  value: "a single value",
+  values: "a set of values",
+};
+
+export const scalarOf = (type: GraphColumnType): Scalar => {
+  switch (type) {
+    case "integer":
+    case "real":
+      return "number";
+    case "boolean":
+      return "boolean";
+    case "json":
+      return "json";
+    case "binary":
+      return "binary";
+    default:
+      return "string";
+  }
+};
+
+const typeName = (type: ValueType) =>
+  type.scalar === null ? "null" : `${type.scalar}${type.nullable ? " | null" : ""}`;
+
+const describe = (result: Result) =>
+  result.kind === "value"
+    ? result.many
+      ? `a set of ${typeName(result.type)} (the path crosses a 'many' relation)`
+      : `a single ${typeName(result.type)}`
+    : result.kind === "rows"
+      ? result.many
+        ? "a set of rows"
+        : "a row"
+      : "an invalid expression";
+
+const fits = (result: Result, expectation: Expectation): boolean => {
+  switch (expectation) {
+    case "field":
+    case "value":
+      return result.kind === "value" && !result.many;
+    case "boolean":
+      return (
+        result.kind === "value" &&
+        !result.many &&
+        (result.type.scalar === "boolean" ||
+          result.type.scalar === "unknown" ||
+          result.type.scalar === null)
+      );
+    case "known":
+      return (
+        result.kind === "value" &&
+        !result.many &&
+        (result.type.scalar === "boolean" || result.type.scalar === "unknown") &&
+        !result.type.nullable
+      );
+    case "number":
+      return (
+        result.kind === "value" &&
+        !result.many &&
+        (result.type.scalar === "number" || result.type.scalar === "unknown")
+      );
+    case "string":
+      return (
+        result.kind === "value" &&
+        !result.many &&
+        (result.type.scalar === "string" || result.type.scalar === "unknown")
+      );
+    case "values":
+      return result.kind === "value" && result.many;
+    case "set":
+      return (result.kind === "rows" || result.kind === "value") && result.many;
+    case "rows":
+      return result.kind === "rows";
+  }
+};
+
+const mismatch = (result: Result, expectation: Expectation) =>
+  `got ${describe(result)}, expected ${expected[expectation]}`;
+
+const single = (type: ValueType): Value => ({ kind: "value", many: false, type });
+const boolean = (nullable: boolean): Value => single({ nullable, scalar: "boolean" });
+const fail = (message: string, hint?: Fail["hint"]): Fail =>
+  hint === undefined ? { kind: "fail", message } : { hint, kind: "fail", message };
+
+const isIn = <T extends string>(list: readonly T[], key: string): key is T =>
+  (list as readonly string[]).includes(key);
+
+const split = (path: string) => path.split("/");
+const rootOf = (scope: Scope): Scope => scope.root ?? scope;
+const join = (trail: readonly string[]) => trail.join(" → ");
+const aliasId = (scope: Scope, alias: string) => `${scope.id}/$${alias}`;
+const quoteKeys = (keys: readonly (readonly string[])[]) =>
+  keys.map((key) => JSON.stringify(key.join(", "))).join(" | ");
+
+/** The param types a definition needs, merged across the positions each param is written in. */
+export interface ParamType {
+  readonly column?: GraphColumnType;
+  readonly nullable: boolean;
+  readonly scalar: Scalar;
+}
+
+export class Checker {
+  readonly issues: GraphIssue[] = [];
+  readonly params = new Map<string, ParamType>();
+  private readonly paramConflicts = new Set<string>();
+
+  readonly schema: GraphSchema;
+
+  constructor(schema: GraphSchema) {
+    this.schema = schema;
+  }
+
+  private table(name: string | null): GraphTable | undefined {
+    return name === null ? undefined : this.schema.tables[name];
+  }
+
+  private issue(location: Location, message: string) {
+    this.issues.push({ location, message: message.startsWith("✗") ? message : `✗ ${message}` });
+  }
+
+  // -------------------------------------------------------------------------
+  // Path walk: one segment at a time, carrying cardinality and nullability.
+
+  resolve(path: string, scope: Scope, trail: readonly string[]): Resolution {
+    let anchor = scope;
+    let segments = split(path);
+    let prefix = "";
+    if (path.startsWith("/")) {
+      anchor = rootOf(scope);
+      segments = segments.slice(1);
+      prefix = "/";
+      if (scope.write !== "read") {
+        return this.stop(anchor, `'${path}': ${this.noRead(scope)}`);
+      }
+    }
+    // `.` and `..` only at the start: `..` after going down is refused, a `.` anywhere is skipped.
+    let index = 0;
+    for (; index < segments.length; index += 1) {
+      const head = segments[index]!;
+      if (head === ".") {
+        prefix += "./";
+        continue;
+      }
+      if (head === "..") {
+        if (anchor.parent === null) {
+          return this.stop(anchor, `'${path}': nothing above the query root`);
+        }
+        anchor = anchor.parent;
+        prefix += "../";
+        continue;
+      }
+      break;
+    }
+    const hops: Hop[] = [];
+    let current = anchor;
+    let many = false;
+    let nullable = false;
+    const rest = segments.slice(index);
+    for (let position = 0; position < rest.length; position += 1) {
+      const head = rest[position]!;
+      const last = position === rest.length - 1;
+      if (head === ".") {
+        prefix += "./";
+        continue;
+      }
+      if (head === "..") {
+        return this.stop(anchor, `'${path}': '..' is only allowed at the start of a path`);
+      }
+      if (head === "~new") {
+        if (position !== 0 || current.proposed === undefined) {
+          return this.stop(
+            anchor,
+            `'${path}': '~new' is the row proposed to an upsert, it only starts a path in onConflict.set`,
+          );
+        }
+        current = current.proposed;
+        hops.push({ kind: "new", scope: current });
+        prefix += "~new/";
+        continue;
+      }
+      if (head.startsWith("$")) {
+        if (current.write !== "read") {
+          return this.stop(anchor, `'${path}': ${this.noRead(current)}`);
+        }
+        const alias = head.slice(1);
+        const field = current.select?.[alias];
+        if (
+          field === undefined ||
+          current.select === null ||
+          !Object.hasOwn(current.select, alias)
+        ) {
+          return this.stop(anchor, `'${path}': unknown segment '${head}'`, {
+            prefix,
+            scope: current,
+            trail,
+          });
+        }
+        const id = aliasId(current, alias);
+        if (trail.includes(id)) {
+          return this.stop(anchor, `'${path}': cycle ${join([...trail, id])}`, {
+            prefix,
+            scope: current,
+            trail,
+          });
+        }
+        if (field.kind === "node") {
+          const rows = this.nodeOf(field, current, id, [...trail, id]);
+          if (rows.kind === "fail") {
+            return this.stop(anchor, `'${path}' → ${rows.message}`, {
+              prefix,
+              scope: current,
+              trail,
+            });
+          }
+          if (rows.kind !== "rows") {
+            return this.stop(anchor, `'${path}': '${head}' is not rows`);
+          }
+          hops.push({ inner: rows.scope, kind: "node", node: field, scope: current });
+          many ||= rows.many;
+          nullable ||= rows.nullable;
+          current = rows.scope;
+          prefix += `${head}/`;
+          continue;
+        }
+        if (!last) {
+          return this.stop(anchor, `'${path}': '${head}' is a value, the path cannot go further`);
+        }
+        const result = this.typeOf(field, current, [...trail, id]);
+        if (result.kind === "fail") {
+          return this.stop(anchor, `'${path}' → ${result.message}`, {
+            prefix,
+            scope: current,
+            trail,
+          });
+        }
+        if (result.kind !== "value" || result.many) {
+          return this.stop(anchor, `'${path}': '${head}' is not a single value`);
+        }
+        return {
+          anchor,
+          end: { expr: field, kind: "field", scope: current },
+          hops,
+          result: {
+            kind: "value",
+            many,
+            type: { ...result.type, nullable: result.type.nullable || nullable },
+          },
+        };
+      }
+      const table = this.table(current.table);
+      if (table === undefined) {
+        // At the root: a table.
+        const target = this.schema.tables[head];
+        if (target === undefined || current.write !== "read") {
+          return this.stop(
+            anchor,
+            current.write === "read"
+              ? `'${path}': unknown segment '${head}'${prefix === "" ? literalHint : ""}`
+              : `'${path}': ${this.noRead(current)}`,
+            { prefix, scope: current, trail },
+          );
+        }
+        hops.push({ kind: "table", table: head });
+        current = {
+          id: `/${head}`,
+          parent: current,
+          root: rootOf(current),
+          select: null,
+          table: head,
+          write: "read",
+        };
+        many = true;
+        prefix += `${head}/`;
+        continue;
+      }
+      const column = table.columns[head];
+      if (column !== undefined && Object.hasOwn(table.columns, head)) {
+        if (!last) {
+          return this.stop(anchor, `'${path}': '${head}' is a column, the path cannot go further`);
+        }
+        if (
+          current.creating === true &&
+          hops.length === 0 &&
+          current === anchor &&
+          anchor === scope
+        ) {
+          return this.stop(
+            anchor,
+            `'${path}': the row being created cannot be read in its own values, use '..' for the parent row or a param`,
+          );
+        }
+        return {
+          anchor,
+          end: { column, kind: "column", name: head },
+          hops,
+          result: {
+            kind: "value",
+            many,
+            type: {
+              column: column.type,
+              nullable: column.nullable || nullable,
+              scalar: scalarOf(column.type),
+            },
+          },
+        };
+      }
+      const relation = table.relations[head];
+      if (relation !== undefined && Object.hasOwn(table.relations, head)) {
+        if (current.write !== "read") {
+          return this.stop(anchor, `'${path}': ${this.noRead(current)}`);
+        }
+        hops.push({ kind: "relation", relation, table: relation.table });
+        current = {
+          id: `${current.id}/${head}`,
+          parent: current,
+          root: rootOf(current),
+          select: null,
+          table: relation.table,
+          write: "read",
+        };
+        many ||= relation.cardinality === "many";
+        nullable ||= relation.nullable;
+        prefix += `${head}/`;
+        continue;
+      }
+      return this.stop(
+        anchor,
+        `'${path}': unknown segment '${head}'${prefix === "" ? literalHint : ""}`,
+        { prefix, scope: current, trail },
+      );
+    }
+    return {
+      anchor,
+      end: { kind: "rows" },
+      hops,
+      result: { kind: "rows", many, nullable, scope: current },
+    };
+  }
+
+  private noRead(scope: Scope) {
+    switch (scope.write) {
+      case "values":
+        return "values cannot read other rows in v1, pass it as a param";
+      case "set":
+        return "set cannot read other rows in v1, pass it as a param";
+      default:
+        return "the select of a delete reads the columns of the deleted row only";
+    }
+  }
+
+  private stop(anchor: Scope, message: string, hint?: Fail["hint"]): Resolution {
+    return { anchor, end: { kind: "rows" }, hops: [], result: fail(message, hint) };
+  }
+
+  /** Valid next segments after `prefix`: schema names, and aliases that do not close a cycle. */
+  suggestions(hint: NonNullable<Fail["hint"]>): string[] {
+    const { prefix, scope, trail } = hint;
+    const table = this.table(scope.table);
+    const names =
+      table === undefined
+        ? scope.write === "read"
+          ? Object.keys(this.schema.tables)
+          : []
+        : [
+            ...Object.keys(table.columns),
+            ...(scope.write === "read" ? Object.keys(table.relations) : []),
+          ];
+    const aliases =
+      scope.select === null || scope.write !== "read"
+        ? []
+        : Object.keys(scope.select)
+            .filter((alias) => this.resolve(`$${alias}`, scope, trail).result.kind !== "fail")
+            .map((alias) => `$${alias}`);
+    return [...names, ...aliases].map((name) => `${prefix}${name}`);
+  }
+
+  // A node's `from` is resolved in the scope around it. A filtered `one` node becomes nullable:
+  // the `where` can reject the only row.
+  nodeScope(node: NodeExpr, scope: Scope, id: string, trail: readonly string[]): Result {
+    const { result } = this.resolve(node.from, scope, trail);
+    if (result.kind === "fail") {
+      return result;
+    }
+    if (result.kind !== "rows") {
+      return fail(`'${node.from}': 'from' must lead to rows, not to a value`);
+    }
+    return {
+      kind: "rows",
+      many: result.many,
+      nullable: result.many ? false : node.where !== undefined ? true : result.nullable,
+      scope: {
+        id,
+        parent: scope,
+        root: rootOf(scope),
+        select: node.select,
+        table: result.scope.table,
+        write: "read",
+      },
+    };
+  }
+
+  // Referencing a node depends on its rows: its `from` and its `where`.
+  nodeOf(node: NodeExpr, scope: Scope, id: string, trail: readonly string[]): Result {
+    const rows = this.nodeScope(node, scope, id, trail);
+    if (rows.kind !== "rows" || node.where === undefined) {
+      return rows;
+    }
+    const where = this.typeOf(node.where, rows.scope, trail);
+    return where.kind === "fail" ? where : rows;
+  }
+
+  // -------------------------------------------------------------------------
+  // Expression typing. SQL logic has three values: a comparison with a NULL operand is unknown,
+  // returned as NULL, so it is typed `boolean | null` as soon as an operand may be NULL.
+
+  typeOf(expr: Expr, scope: Scope, trail: readonly string[]): Result {
+    switch (expr.kind) {
+      case "ref":
+        return this.resolve(expr.path, scope, trail).result;
+      case "value":
+        return single({
+          nullable: expr.value === null,
+          scalar:
+            expr.value === null
+              ? null
+              : typeof expr.value === "string"
+                ? "string"
+                : typeof expr.value === "number"
+                  ? "number"
+                  : "boolean",
+        });
+      case "param":
+        return {
+          kind: "value",
+          many: false,
+          param: expr.name,
+          type: { nullable: false, scalar: "unknown" },
+        };
+      case "node":
+        return this.nodeOf(expr, scope, `${scope.id}/~inline`, trail);
+      case "aggregate": {
+        const arg = this.typeOf(expr.arg, scope, trail);
+        if (arg.kind === "fail") {
+          return arg;
+        }
+        if (expr.fn === "count") {
+          return single({ nullable: false, scalar: "number" });
+        }
+        if (expr.fn === "sum") {
+          return single({ nullable: true, scalar: "number" });
+        }
+        return arg.kind === "value"
+          ? single({ ...arg.type, nullable: true })
+          : fail("min/max takes a set of values");
+      }
+      case "call":
+        return this.typeOfCall(expr.fn, expr.args, scope, trail);
+    }
+  }
+
+  private firstFail(
+    args: readonly Expr[],
+    scope: Scope,
+    trail: readonly string[],
+  ): Fail | undefined {
+    for (const arg of args) {
+      const result = this.typeOf(arg, scope, trail);
+      if (result.kind === "fail") {
+        return result;
+      }
+    }
+    return undefined;
+  }
+
+  private anyNull(args: readonly Expr[], scope: Scope, trail: readonly string[]) {
+    return args.some((arg) => {
+      const result = this.typeOf(arg, scope, trail);
+      return result.kind === "value" && (result.type.nullable || result.type.scalar === null);
+    });
+  }
+
+  private typeOfCall(
+    fn: ScalarFn,
+    args: readonly Expr[],
+    scope: Scope,
+    trail: readonly string[],
+  ): Result {
+    const failed = this.firstFail(args, scope, trail);
+    if (failed !== undefined) {
+      return failed;
+    }
+    if (fn === "isNull" || isIn(nullSafeComparisons, fn)) {
+      return boolean(false);
+    }
+    if (isIn(comparisons, fn) || fn === "and" || fn === "or" || fn === "not") {
+      return boolean(this.anyNull(args, scope, trail));
+    }
+    if (fn === "concat") {
+      return single({ nullable: this.anyNull(args, scope, trail), scalar: "string" });
+    }
+    if (isIn(arithmetics, fn)) {
+      return single({ nullable: this.anyNull(args, scope, trail), scalar: "number" });
+    }
+    const types = args.map((arg) => this.typeOf(arg, scope, trail));
+    const first = types.find(
+      (result): result is Value =>
+        result.kind === "value" && result.type.scalar !== null && result.type.scalar !== "unknown",
+    );
+    if (fn === "required") {
+      const [only] = types;
+      return only?.kind === "value"
+        ? single({ ...only.type, nullable: false })
+        : fail("required takes one value");
+    }
+    // coalesce: NULL only when every operand may be NULL.
+    return single({
+      ...(first?.type.column === undefined ? {} : { column: first.type.column }),
+      nullable: types.every(
+        (result) => result.kind !== "value" || result.type.nullable || result.type.scalar === null,
+      ),
+      scalar: first?.type.scalar ?? "unknown",
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // Validation: reports each wrong leaf, at its location.
+
+  private param(name: string, type: ParamType, at: Location) {
+    const known = this.params.get(name);
+    if (known === undefined) {
+      this.params.set(name, type);
+      return;
+    }
+    if (known.scalar !== type.scalar) {
+      if (!this.paramConflicts.has(name)) {
+        this.paramConflicts.add(name);
+        this.issue(at, `param '${name}' is used as ${known.scalar} and as ${type.scalar}`);
+      }
+      return;
+    }
+    // A value that fits every position: NULL only if every position takes it.
+    this.params.set(name, {
+      ...(known.column === "integer" || type.column === undefined
+        ? known.column === undefined
+          ? {}
+          : { column: known.column }
+        : { column: type.column }),
+      nullable: known.nullable && type.nullable,
+      scalar: known.scalar,
+    });
+  }
+
+  /** Validates `expr` where `expectation` is wanted; `position` types a param written there. */
+  validate(
+    expr: Expr,
+    scope: Scope,
+    expectation: Expectation,
+    trail: readonly string[],
+    at: Location,
+    position?: ParamType,
+  ): void {
+    switch (expr.kind) {
+      case "ref":
+        return this.validatePath(expr.path, scope, expectation, trail, at);
+      case "param": {
+        const type =
+          position ??
+          (expectation === "boolean" || expectation === "known"
+            ? { nullable: false, scalar: "boolean" as const }
+            : expectation === "number"
+              ? { nullable: false, scalar: "number" as const }
+              : expectation === "string"
+                ? { nullable: false, scalar: "string" as const }
+                : undefined);
+        if (type === undefined || type.scalar === "unknown") {
+          this.issue(
+            [...at, "param"],
+            `cannot infer the type of '${expr.name}': write it where a column or an operand gives it a type`,
+          );
+          return;
+        }
+        return this.param(expr.name, type, [...at, "param"]);
+      }
+      case "value": {
+        const result = this.typeOf(expr, scope, trail);
+        if (!fits(result, expectation)) {
+          this.issue(at, mismatch(result, expectation));
+        }
+        return;
+      }
+      case "node":
+        return this.validateNode(expr, scope, expectation, trail, at, `${scope.id}/~inline`);
+      case "aggregate": {
+        // As the types do: an operator that does not fit is reported whole, its operands are not.
+        const result = this.typeOf(expr, scope, trail);
+        if (result.kind !== "fail" && !fits(result, expectation)) {
+          this.issue(at, mismatch(result, expectation));
+          return;
+        }
+        return this.validate(expr.arg, scope, expr.fn === "count" ? "set" : "values", trail, [
+          ...at,
+          expr.fn,
+        ]);
+      }
+      case "call":
+        return this.validateCall(expr.fn, expr.args, scope, expectation, trail, at, position);
+    }
+  }
+
+  private validatePath(
+    path: string,
+    scope: Scope,
+    expectation: Expectation,
+    trail: readonly string[],
+    at: Location,
+  ) {
+    const { result } = this.resolve(path, scope, trail);
+    if (result.kind === "fail") {
+      const suggestions = result.hint === undefined ? [] : this.suggestions(result.hint);
+      this.issue(
+        at,
+        suggestions.length === 0
+          ? result.message
+          : `${result.message} (valid: ${suggestions.map((name) => `'${name}'`).join(", ")})`,
+      );
+      return;
+    }
+    if (!fits(result, expectation)) {
+      this.issue(at, `'${path}': ${mismatch(result, expectation)}`);
+    }
+  }
+
+  validateNode(
+    node: NodeExpr,
+    scope: Scope,
+    expectation: Expectation,
+    trail: readonly string[],
+    at: Location,
+    id: string,
+  ): void {
+    if (expectation !== "field" && expectation !== "rows" && expectation !== "set") {
+      this.issue(at, `got a node, expected ${expected[expectation]}`);
+      return;
+    }
+    const nodeTrail = trail.includes(id) ? trail : [...trail, id];
+    const rows = this.nodeScope(node, scope, id, nodeTrail);
+    if (rows.kind !== "rows") {
+      this.validatePath(node.from, scope, "rows", nodeTrail, [...at, "from"]);
+      return;
+    }
+    if (expectation === "set" && !rows.many) {
+      this.issue(at, mismatch(rows, expectation));
+    }
+    this.validateFields(node.select, rows.scope, [...at, "select"]);
+    if (node.where !== undefined) {
+      this.validate(node.where, rows.scope, "boolean", nodeTrail, [...at, "where"]);
+    }
+  }
+
+  validateFields(select: Readonly<Record<string, Expr>> | null, scope: Scope, at: Location): void {
+    for (const [alias, field] of Object.entries(select ?? {})) {
+      const id = aliasId(scope, alias);
+      if (field.kind === "node") {
+        this.validateNode(field, scope, "field", [id], [...at, alias], id);
+      } else {
+        this.validate(field, scope, "field", [id], [...at, alias]);
+      }
+    }
+  }
+
+  private validateCall(
+    fn: ScalarFn,
+    args: readonly Expr[],
+    scope: Scope,
+    expectation: Expectation,
+    trail: readonly string[],
+    at: Location,
+    position?: ParamType,
+  ) {
+    const own = [...at, fn];
+    const result = this.typeOfCall(fn, args, scope, trail);
+    if (result.kind !== "fail" && !fits(result, expectation)) {
+      this.issue(at, mismatch(result, expectation));
+      return;
+    }
+    if (isIn(comparisons, fn) || isIn(nullSafeComparisons, fn)) {
+      return this.validateComparison(fn, args, scope, trail, own);
+    }
+    switch (fn) {
+      case "and":
+      case "or":
+        return args.forEach((arg, index) =>
+          this.validate(arg, scope, "boolean", trail, [...own, index]),
+        );
+      case "not":
+        if (args.length !== 1) {
+          return this.issue(own, "not takes exactly one operand");
+        }
+        return this.validate(args[0]!, scope, "known", trail, [...own, 0]);
+      case "isNull":
+        if (args.length !== 1) {
+          return this.issue(own, "isNull takes exactly one operand");
+        }
+        return this.validate(args[0]!, scope, "value", trail, [...own, 0]);
+      case "concat":
+        return args.forEach((arg, index) =>
+          this.validate(arg, scope, "value", trail, [...own, index], {
+            nullable: false,
+            scalar: "string",
+          }),
+        );
+      case "add":
+      case "sub":
+      case "mul":
+      case "div":
+        if (args.length < 2) {
+          return this.issue(own, `${fn} takes at least two operands`);
+        }
+        return args.forEach((arg, index) =>
+          this.validate(arg, scope, "number", trail, [...own, index]),
+        );
+      case "required":
+        if (args.length !== 1) {
+          return this.issue(own, "required takes exactly one operand");
+        }
+        return this.validate(
+          args[0]!,
+          scope,
+          "value",
+          trail,
+          [...own, 0],
+          position && { ...position, nullable: false },
+        );
+      case "coalesce": {
+        if (args.length < 2) {
+          return this.issue(own, "coalesce takes at least two operands");
+        }
+        const known = args
+          .map((arg) => this.typeOf(arg, scope, trail))
+          .find(
+            (type): type is Value =>
+              type.kind === "value" && type.type.scalar !== null && type.type.scalar !== "unknown",
+          );
+        const operand: ParamType | undefined = known
+          ? {
+              ...(known.type.column === undefined ? {} : { column: known.type.column }),
+              nullable: false,
+              scalar: known.type.scalar as Scalar,
+            }
+          : position;
+        args.forEach((arg, index) => {
+          this.validate(
+            arg,
+            scope,
+            "value",
+            trail,
+            [...own, index],
+            operand && {
+              ...operand,
+              nullable: index === args.length - 1 && (position?.nullable ?? false),
+            },
+          );
+          const type = this.typeOf(arg, scope, trail);
+          if (
+            known &&
+            type.kind === "value" &&
+            type.type.scalar !== null &&
+            type.type.scalar !== "unknown" &&
+            type.type.scalar !== known.type.scalar
+          ) {
+            this.issue(
+              [...own, index],
+              `cannot mix ${known.type.scalar} and ${type.type.scalar} in coalesce`,
+            );
+          }
+        });
+        return;
+      }
+      default:
+        return;
+    }
+  }
+
+  private validateComparison(
+    fn: ScalarFn,
+    args: readonly Expr[],
+    scope: Scope,
+    trail: readonly string[],
+    at: Location,
+  ) {
+    if (args.length !== 2) {
+      return this.issue(at, `${fn} takes exactly two operands`);
+    }
+    const [a, b] = args as [Expr, Expr];
+    const nullSafe = isIn(nullSafeComparisons, fn);
+    const ta = this.typeOf(a, scope, trail);
+    const tb = this.typeOf(b, scope, trail);
+    if (a.kind === "param" && b.kind === "param") {
+      this.issue([...at, 0], `cannot infer the type of '${a.name}': both operands are params`);
+      return;
+    }
+    const operand = (expr: Expr, self: Result, other: Result, index: number) => {
+      const location = [...at, index];
+      if (expr.kind === "value" && expr.value === null) {
+        if (!nullSafe) {
+          this.issue(
+            location,
+            "comparing with null never matches in SQL, use { isNull: [...] } or { isNotDistinct: [...] }",
+          );
+        }
+        return;
+      }
+      if (fn === "neq" && self.kind === "value" && self.type.nullable && self.param === undefined) {
+        this.issue(
+          location,
+          "neq on a nullable operand is unknown for NULL, those rows never match: use { isDistinct: [...] }",
+        );
+        return;
+      }
+      const position =
+        other.kind === "value" &&
+        other.param === undefined &&
+        other.type.scalar !== null &&
+        other.type.scalar !== "unknown"
+          ? {
+              ...(other.type.column === undefined ? {} : { column: other.type.column }),
+              nullable: nullSafe && other.type.nullable,
+              scalar: other.type.scalar,
+            }
+          : undefined;
+      this.validate(expr, scope, "value", trail, location, position);
+    };
+    operand(a, ta, tb, 0);
+    if (
+      ta.kind === "value" &&
+      tb.kind === "value" &&
+      !ta.many &&
+      !tb.many &&
+      ta.type.scalar !== null &&
+      tb.type.scalar !== null &&
+      ta.type.scalar !== "unknown" &&
+      tb.type.scalar !== "unknown" &&
+      ta.type.scalar !== tb.type.scalar
+    ) {
+      this.issue(
+        [...at, 1],
+        `cannot compare ${typeName({ ...ta.type, nullable: false })} with ${typeName({ ...tb.type, nullable: false })}`,
+      );
+      return;
+    }
+    operand(b, tb, ta, 1);
+  }
+
+  // -------------------------------------------------------------------------
+  // Definitions
+
+  /** The root of a query: no row, its select holds the query's nodes, the tables hang from it. */
+  queryScope(query: Query): Scope {
+    return { id: "", parent: null, root: null, select: query, table: null, write: "read" };
+  }
+
+  checkQuery(query: Query): void {
+    this.validateFields(query, this.queryScope(query), []);
+  }
+
+  /** The root of a mutation: no row, the tables are reached with `/`. */
+  private mutationRoot(): Scope {
+    return { id: "", parent: null, root: null, select: null, table: null, write: "read" };
+  }
+
+  /** The row a mutation writes, or reads after writing. */
+  rowScope(
+    table: string,
+    select: Readonly<Record<string, Expr>> | null,
+    write: Scope["write"],
+  ): Scope {
+    const root = this.mutationRoot();
+    return { id: "", parent: null, root, select, table, write };
+  }
+
+  /**
+   * A row being created: its own columns cannot be read in its values, its parent's can (`..`),
+   * which is the row created just before it.
+   */
+  creatingScope(table: string, parent: Scope | null, id: string): Scope {
+    const readable = (scope: Scope): Scope => {
+      const { creating: _, ...rest } = scope;
+      return rest;
+    };
+    return {
+      creating: true,
+      id,
+      parent: parent === null ? null : readable(parent),
+      root: parent?.root ?? this.mutationRoot(),
+      select: null,
+      table,
+      write: "values",
+    };
+  }
+
+  /** The existing row of an upsert's `set`, with `~new` the row proposed. */
+  conflictScope(table: string): Scope {
+    const existing = this.rowScope(table, null, "set");
+    return { ...existing, proposed: { ...existing, id: "/~new" } };
+  }
+
+  checkMutation(mutation: Mutation): void {
+    const table = this.schema.tables[mutation.table];
+    const verb = mutation.kind;
+    if (table === undefined) {
+      this.issue(
+        [verb],
+        `unknown table '${mutation.table}' (valid: ${Object.keys(this.schema.tables)
+          .map((name) => `'${name}'`)
+          .join(", ")})`,
+      );
+      return;
+    }
+    switch (mutation.kind) {
+      case "create":
+        return this.checkCreate(mutation, table);
+      case "update":
+        return this.checkUpdate(mutation, table);
+      case "delete":
+        return this.checkDelete(mutation, table);
+    }
+  }
+
+  private checkSelectAfterWrite(mutation: Mutation, table: GraphTable) {
+    if (mutation.select === undefined) {
+      return;
+    }
+    if (mutation.kind !== "delete" && table.keys.length === 0) {
+      this.issue(["select"], `'${mutation.table}' has no key: reading the written rows needs one`);
+      return;
+    }
+    this.validateFields(
+      mutation.select,
+      this.rowScope(
+        mutation.table,
+        mutation.select,
+        mutation.kind === "delete" ? "returning" : "read",
+      ),
+      ["select"],
+    );
+  }
+
+  /** A value written into a column: its type, its nullability, a param typed by the column. */
+  private validateWrite(expr: Expr, scope: Scope, name: string, column: GraphColumn, at: Location) {
+    const position: ParamType = {
+      column: column.type,
+      nullable: column.nullable,
+      scalar: scalarOf(column.type),
+    };
+    if (expr.kind === "value" && expr.value === null) {
+      if (!column.nullable) {
+        this.issue(at, `'${name}' is NOT NULL`);
+      }
+      return;
+    }
+    const before = this.issues.length;
+    this.validate(expr, scope, "value", [], at, position);
+    if (this.issues.length > before) {
+      return;
+    }
+    const result = this.typeOf(expr, scope, []);
+    if (result.kind !== "value" || result.param !== undefined) {
+      return;
+    }
+    const written = result.type;
+    if (
+      written.scalar !== null &&
+      written.scalar !== "unknown" &&
+      written.scalar !== position.scalar
+    ) {
+      this.issue(at, `cannot write a ${written.scalar} into '${name}' (${position.scalar})`);
+      return;
+    }
+    if (written.nullable && !column.nullable) {
+      this.issue(
+        at,
+        `${expr.kind === "ref" ? `'${expr.path}': ` : ""}got a single ${typeName(written)}, '${name}' is NOT NULL: use { coalesce: [...] } or { required: [...] }`,
+      );
+    }
+  }
+
+  private checkCreate(mutation: Create, table: GraphTable) {
+    const rows = Array.isArray(mutation.values) ? mutation.values : [mutation.values as CreateRow];
+    const at: Location = ["values"];
+    rows.forEach((row, index) => {
+      const scope = this.creatingScope(mutation.table, null, "");
+      this.checkRow(
+        row,
+        mutation.table,
+        table,
+        scope,
+        Array.isArray(mutation.values) ? [...at, index] : at,
+        new Set(),
+      );
+    });
+    const conflict = mutation.onConflict;
+    if (conflict !== undefined) {
+      const matches = table.keys.some(
+        (key) =>
+          key.length === conflict.on.length && key.every((name) => conflict.on.includes(name)),
+      );
+      if (!matches) {
+        this.issue(
+          ["onConflict", "on"],
+          `'${conflict.on.join(", ")}' is not a key of '${mutation.table}': on needs one (${quoteKeys(table.keys)})`,
+        );
+      }
+      if (conflict.set !== "nothing") {
+        const scope = this.conflictScope(mutation.table);
+        for (const [name, expr] of Object.entries(conflict.set)) {
+          this.checkSetColumn(name, expr, mutation.table, table, scope, [
+            "onConflict",
+            "set",
+            name,
+          ]);
+        }
+      }
+    }
+    this.checkSelectAfterWrite(mutation, table);
+  }
+
+  private checkRow(
+    row: CreateRow,
+    tableName: string,
+    table: GraphTable,
+    scope: Scope,
+    at: Location,
+    filled: ReadonlySet<string>,
+  ) {
+    for (const [name, expr] of Object.entries(row.columns)) {
+      const column = table.columns[name];
+      if (column === undefined || !Object.hasOwn(table.columns, name)) {
+        const relation = table.relations[name];
+        if (relation !== undefined && relation.cardinality === "one") {
+          this.issue(
+            [...at, name],
+            `'${name}' is a 'one' relation: write its foreign key ${relation.on.map(([local]) => `'${local}'`).join(", ")}`,
+          );
+        } else if (relation !== undefined) {
+          this.issue([...at, name], `'${name}' is a 'many' relation: it takes a list of rows`);
+        } else {
+          this.issue([...at, name], `unknown column '${name}' of '${tableName}'`);
+        }
+        continue;
+      }
+      if (filled.has(name)) {
+        this.issue([...at, name], `'${name}' is filled from the parent row`);
+        continue;
+      }
+      if (column.insert === "forbidden") {
+        this.issue([...at, name], `'${name}' is generated, it cannot be written`);
+        continue;
+      }
+      this.validateWrite(expr, scope, name, column, [...at, name]);
+    }
+    for (const [name, column] of Object.entries(table.columns)) {
+      if (column.insert === "required" && !Object.hasOwn(row.columns, name) && !filled.has(name)) {
+        this.issue([...at, name], `'${name}' is NOT NULL without default`);
+      }
+    }
+    for (const [name, children] of Object.entries(row.children)) {
+      const relation = table.relations[name];
+      if (relation === undefined || !Object.hasOwn(table.relations, name)) {
+        this.issue(
+          [...at, name],
+          table.columns[name] === undefined
+            ? `unknown relation '${name}' of '${tableName}'`
+            : `'${name}' is a column: it takes one value, not a list`,
+        );
+        continue;
+      }
+      if (relation.cardinality === "one") {
+        this.issue(
+          [...at, name],
+          `'${name}' is a 'one' relation: write its foreign key ${relation.on.map(([local]) => `'${local}'`).join(", ")}`,
+        );
+        continue;
+      }
+      const target = this.schema.tables[relation.table]!;
+      const childFilled = new Set(relation.on.map(([, remote]) => remote));
+      children.forEach((child, index) => {
+        const childScope = this.creatingScope(relation.table, scope, `${scope.id}/${name}`);
+        this.checkRow(child, relation.table, target, childScope, [...at, name, index], childFilled);
+      });
+    }
+  }
+
+  private checkSetColumn(
+    name: string,
+    expr: Expr,
+    tableName: string,
+    table: GraphTable,
+    scope: Scope,
+    at: Location,
+  ) {
+    const column = table.columns[name];
+    if (column === undefined || !Object.hasOwn(table.columns, name)) {
+      this.issue(
+        at,
+        table.relations[name] === undefined
+          ? `unknown column '${name}' of '${tableName}'`
+          : `'${name}' is a relation: an update writes columns`,
+      );
+      return;
+    }
+    if (!column.update) {
+      this.issue(at, `'${name}' is generated, it cannot be written`);
+      return;
+    }
+    this.validateWrite(expr, scope, name, column, at);
+  }
+
+  private checkUpdate(mutation: Update, table: GraphTable) {
+    const scope = this.rowScope(mutation.table, null, "set");
+    for (const [name, expr] of Object.entries(mutation.set)) {
+      this.checkSetColumn(name, expr, mutation.table, table, scope, ["set", name]);
+    }
+    if (Object.keys(mutation.set).length === 0) {
+      this.issue(["set"], "an update writes at least one column");
+    }
+    this.checkWhere(mutation);
+    this.checkSelectAfterWrite(mutation, table);
+  }
+
+  private checkDelete(mutation: Delete, table: GraphTable) {
+    this.checkWhere(mutation);
+    this.checkSelectAfterWrite(mutation, table);
+  }
+
+  private checkWhere(mutation: Delete | Update) {
+    if (mutation.where === undefined) {
+      this.issue(
+        ["where"],
+        `${mutation.kind} without where changes every row of '${mutation.table}': write where: true if that is the intent`,
+      );
+      return;
+    }
+    this.validate(
+      mutation.where,
+      this.rowScope(mutation.table, null, "read"),
+      "boolean",
+      [],
+      ["where"],
+    );
+  }
+}
+
+const literalHint = ' (a string is a path; a string literal is written { value: "..." })';

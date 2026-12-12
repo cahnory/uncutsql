@@ -1,0 +1,58 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { checkMutation, checkQuery } from "../src/index.ts";
+import { mutationCases, queryCases } from "./check-cases.ts";
+import { graphOf, sqliteSql } from "./fixtures.ts";
+
+const schema = graphOf("sqlite", sqliteSql);
+const issuesOf = (issues: readonly { location: readonly (number | string)[]; message: string }[]) =>
+  issues.map(({ location, message }) => [location.join("."), message]);
+
+test("the checker refuses wrong queries with the messages of the types", () => {
+  for (const [definition, expected] of queryCases) {
+    assert.deepEqual(
+      issuesOf(checkQuery(schema, definition).issues),
+      expected,
+      JSON.stringify(definition),
+    );
+  }
+});
+
+test("the checker refuses wrong mutations with the messages of the types", () => {
+  for (const [definition, expected] of mutationCases) {
+    assert.deepEqual(
+      issuesOf(checkMutation(schema, definition).issues),
+      expected,
+      JSON.stringify(definition),
+    );
+  }
+});
+
+test("params are typed by their position", () => {
+  const { issues, params } = checkMutation(schema, {
+    create: "users",
+    values: {
+      email: { param: "email" },
+      first_name: { param: "name" },
+      nickname: { param: "nick" },
+    },
+  });
+  assert.deepEqual(issues, []);
+  assert.deepEqual(Object.fromEntries(params), {
+    email: { column: "text", nullable: false, scalar: "string" },
+    name: { column: "text", nullable: false, scalar: "string" },
+    nick: { column: "text", nullable: true, scalar: "string" },
+  });
+  // A param written where NULL is taken and where it is not must not be NULL.
+  const both = checkQuery(schema, {
+    u: {
+      from: "users",
+      select: {
+        a: { isNotDistinct: ["nickname", { param: "n" }] },
+        b: { eq: ["nickname", { param: "n" }] },
+      },
+    },
+  });
+  assert.deepEqual(both.params.get("n"), { column: "text", nullable: false, scalar: "string" });
+});

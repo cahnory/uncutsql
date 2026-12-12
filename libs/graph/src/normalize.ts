@@ -1,0 +1,256 @@
+// Sugar form → canonical form. Only the shape is checked here (one operator per object, known
+// operators, arrays where arrays go); what the shape means is the checker's job.
+import { aggregateFns, scalarFns } from "./ast.ts";
+import type {
+  AggregateFn,
+  CreateRow,
+  Expr,
+  GraphIssue,
+  Location,
+  Mutation,
+  NodeExpr,
+  Query,
+  ScalarFn,
+} from "./ast.ts";
+
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const isIn = <T extends string>(list: readonly T[], key: string): key is T =>
+  (list as readonly string[]).includes(key);
+
+const nodeKeys = ["from", "limit", "select", "where"];
+
+class Normalizer {
+  readonly issues: GraphIssue[] = [];
+
+  fail(location: Location, message: string): Expr {
+    this.issues.push({ location, message: `✗ ${message}` });
+    return { kind: "value", value: null };
+  }
+
+  expr(value: unknown, at: Location): Expr {
+    if (typeof value === "string") {
+      return { kind: "ref", path: value };
+    }
+    if (value === null || typeof value === "boolean") {
+      return { kind: "value", value };
+    }
+    if (typeof value === "number") {
+      return Number.isFinite(value)
+        ? { kind: "value", value }
+        : this.fail(at, `${value} is not a finite number`);
+    }
+    if (!isRecord(value)) {
+      return this.fail(at, "an expression is a path, a literal or an object with one operator");
+    }
+    if ("from" in value) {
+      return this.node(value, at);
+    }
+    const keys = Object.keys(value);
+    if (keys.length !== 1) {
+      return this.fail(
+        at,
+        keys.length === 0
+          ? "an expression holds one operator, got none"
+          : `an expression holds one operator, got ${keys.join(", ")}`,
+      );
+    }
+    const key = keys[0]!;
+    const arg = value[key];
+    if (key === "value") {
+      if (typeof arg === "string" && arg.includes("\u0000")) {
+        return this.fail([...at, key], "a string literal cannot hold NUL");
+      }
+      return typeof arg === "string" ||
+        typeof arg === "boolean" ||
+        arg === null ||
+        (typeof arg === "number" && Number.isFinite(arg))
+        ? { kind: "value", value: arg }
+        : this.fail([...at, key], "a literal is a string, a finite number, a boolean or null");
+    }
+    if (key === "param") {
+      return typeof arg === "string" && arg.length > 0
+        ? { kind: "param", name: arg }
+        : this.fail([...at, key], "a param is named by a non-empty string");
+    }
+    if (isIn<AggregateFn>(aggregateFns, key)) {
+      return { arg: this.expr(arg, [...at, key]), fn: key, kind: "aggregate" };
+    }
+    if (isIn<ScalarFn>(scalarFns, key)) {
+      if (!Array.isArray(arg)) {
+        return this.fail([...at, key], `${key} takes a list of operands`);
+      }
+      return {
+        args: arg.map((item: unknown, index) => this.expr(item, [...at, key, index])),
+        fn: key,
+        kind: "call",
+      };
+    }
+    return this.fail(at, `unknown operator '${key}'`);
+  }
+
+  node(value: Readonly<Record<string, unknown>>, at: Location): NodeExpr {
+    for (const key of Object.keys(value)) {
+      if (!nodeKeys.includes(key)) {
+        this.fail([...at, key], `a node holds from, select, where and limit, not '${key}'`);
+      }
+    }
+    const from = typeof value["from"] === "string" ? value["from"] : "";
+    if (typeof value["from"] !== "string") {
+      this.fail([...at, "from"], "from is a path");
+    }
+    const { limit } = value;
+    if (
+      limit !== undefined &&
+      !(typeof limit === "number" && Number.isSafeInteger(limit) && limit >= 0)
+    ) {
+      this.fail([...at, "limit"], "limit is a non-negative integer");
+    }
+    return {
+      from,
+      kind: "node",
+      select:
+        value["select"] === undefined ? null : this.fields(value["select"], [...at, "select"]),
+      ...(typeof limit === "number" ? { limit } : {}),
+      ...(value["where"] === undefined
+        ? {}
+        : { where: this.expr(value["where"], [...at, "where"]) }),
+    };
+  }
+
+  fields(value: unknown, at: Location): Readonly<Record<string, Expr>> {
+    if (!isRecord(value)) {
+      this.fail(at, "a selection is an object of fields");
+      return {};
+    }
+    return Object.fromEntries(
+      Object.entries(value).map(([key, field]) => [key, this.expr(field, [...at, key])]),
+    );
+  }
+
+  row(value: unknown, at: Location): CreateRow {
+    if (!isRecord(value)) {
+      this.fail(at, "a row is an object of columns and relations");
+      return { children: {}, columns: {} };
+    }
+    const columns: Record<string, Expr> = {};
+    const children: Record<string, readonly CreateRow[]> = {};
+    for (const [key, item] of Object.entries(value)) {
+      if (Array.isArray(item)) {
+        children[key] = item.map((child: unknown, index) => this.row(child, [...at, key, index]));
+      } else {
+        columns[key] = this.expr(item, [...at, key]);
+      }
+    }
+    return { children, columns };
+  }
+
+  table(value: unknown, at: Location): string {
+    if (typeof value !== "string") {
+      this.fail(at, "the target is a table name");
+      return "";
+    }
+    return value;
+  }
+
+  allowed(value: Readonly<Record<string, unknown>>, keys: readonly string[], verb: string): void {
+    for (const key of Object.keys(value)) {
+      if (!keys.includes(key)) {
+        this.fail([key], `${verb} takes ${keys.join(", ")}, not '${key}'`);
+      }
+    }
+  }
+
+  mutation(value: unknown): Mutation | undefined {
+    if (!isRecord(value)) {
+      this.fail([], "a mutation is an object");
+      return undefined;
+    }
+    const select =
+      value["select"] === undefined ? {} : { select: this.fields(value["select"], ["select"]) };
+    const where =
+      value["where"] === undefined ? {} : { where: this.expr(value["where"], ["where"]) };
+    if ("create" in value) {
+      this.allowed(value, ["create", "values", "onConflict", "select"], "create");
+      const values = value["values"];
+      const rows = Array.isArray(values)
+        ? values.map((row: unknown, index) => this.row(row, ["values", index]))
+        : this.row(values, ["values"]);
+      return {
+        kind: "create",
+        table: this.table(value["create"], ["create"]),
+        values: rows,
+        ...this.onConflict(value["onConflict"]),
+        ...select,
+      };
+    }
+    if ("update" in value) {
+      this.allowed(value, ["update", "set", "where", "select"], "update");
+      return {
+        kind: "update",
+        set: this.fields(value["set"] ?? {}, ["set"]),
+        table: this.table(value["update"], ["update"]),
+        ...where,
+        ...select,
+      };
+    }
+    if ("delete" in value) {
+      this.allowed(value, ["delete", "where", "select"], "delete");
+      return {
+        kind: "delete",
+        table: this.table(value["delete"], ["delete"]),
+        ...where,
+        ...select,
+      };
+    }
+    this.fail([], "a mutation is a create, an update or a delete");
+    return undefined;
+  }
+
+  onConflict(value: unknown): Pick<Extract<Mutation, { kind: "create" }>, "onConflict"> {
+    if (value === undefined) {
+      return {};
+    }
+    if (!isRecord(value)) {
+      this.fail(["onConflict"], "onConflict is { on, set }");
+      return {};
+    }
+    const on = value["on"];
+    if (!Array.isArray(on) || !on.every((item) => typeof item === "string")) {
+      this.fail(["onConflict", "on"], "on lists the columns of a key");
+    }
+    const set =
+      value["set"] === "nothing"
+        ? ("nothing" as const)
+        : this.fields(value["set"], ["onConflict", "set"]);
+    return { onConflict: { on: Array.isArray(on) ? on.map(String) : [], set } };
+  }
+}
+
+export const normalizeQuery = (
+  value: unknown,
+): { readonly issues: readonly GraphIssue[]; readonly query: Query } => {
+  const normalizer = new Normalizer();
+  if (!isRecord(value)) {
+    normalizer.fail([], "a query is an object of nodes");
+    return { issues: normalizer.issues, query: {} };
+  }
+  const query: Record<string, NodeExpr> = {};
+  for (const [alias, node] of Object.entries(value)) {
+    if (isRecord(node) && "from" in node) {
+      query[alias] = normalizer.node(node, [alias]);
+    } else {
+      normalizer.fail([alias], "a query field is a node: { from, select, where, limit }");
+    }
+  }
+  return { issues: normalizer.issues, query };
+};
+
+export const normalizeMutation = (
+  value: unknown,
+): { readonly issues: readonly GraphIssue[]; readonly mutation: Mutation | undefined } => {
+  const normalizer = new Normalizer();
+  const mutation = normalizer.mutation(value);
+  return { issues: normalizer.issues, mutation };
+};

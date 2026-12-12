@@ -1,0 +1,309 @@
+// The negative cases: each definition and the messages the checker gives, location by location.
+// The types give the same messages at the same places (see types.test.ts).
+export const queryCases: readonly (readonly [unknown, readonly (readonly [string, string])[]])[] = [
+  [
+    { p: { from: "posts", select: { x: "../nope" } } },
+    [
+      [
+        "p.select.x",
+        "✗ '../nope': unknown segment 'nope' (valid: '../users', '../posts', '../comments', '../$p')",
+      ],
+    ],
+  ],
+  [
+    { p: { from: "posts", select: { x: "comments/message" } } },
+    [
+      [
+        "p.select.x",
+        "✗ 'comments/message': got a set of string (the path crosses a 'many' relation), expected a single value or a node",
+      ],
+    ],
+  ],
+  [
+    { p: { from: "posts", select: { x: { count: "author" } } } },
+    [["p.select.x.count", "✗ 'author': got a row, expected a set of rows or values"]],
+  ],
+  [
+    { p: { from: "posts", select: { id: "id" }, where: "content" } },
+    [["p.where", "✗ 'content': got a single string, expected a boolean"]],
+  ],
+  [
+    { p: { from: "posts", select: { id: "id" }, where: { eq: ["likes", "content"] } } },
+    [["p.where.eq.1", "✗ cannot compare number with string"]],
+  ],
+  [
+    { p: { from: "comments", select: { id: "id" }, where: { eq: ["parent_id", null] } } },
+    [
+      [
+        "p.where.eq.1",
+        "✗ comparing with null never matches in SQL, use { isNull: [...] } or { isNotDistinct: [...] }",
+      ],
+    ],
+  ],
+  [
+    { p: { from: "posts", select: { x: "author/../id" } } },
+    [["p.select.x", "✗ 'author/../id': '..' is only allowed at the start of a path"]],
+  ],
+  [
+    { p: { from: "posts", select: { x: "content/length" } } },
+    [["p.select.x", "✗ 'content/length': 'content' is a column, the path cannot go further"]],
+  ],
+  [
+    { p: { from: "posts", select: { id: "id" }, where: { eq: ["content", "hello"] } } },
+    [
+      [
+        "p.where.eq.1",
+        "✗ 'hello': unknown segment 'hello' (a string is a path; a string literal is written { value: \"...\" }) (valid: 'id', 'user_id', 'content', 'likes', 'slug', 'author', 'comments', '$id')",
+      ],
+    ],
+  ],
+  [
+    {
+      p: {
+        from: "users",
+        select: { id: "id" },
+        where: { not: [{ eq: ["nickname", { value: "bob" }] }] },
+      },
+    },
+    [
+      [
+        "p.where.not.0",
+        "✗ got a single boolean | null, expected a boolean that is never unknown (NOT unknown stays unknown, the NULL rows would be dropped): compare with isDistinct/isNotDistinct or test isNull",
+      ],
+    ],
+  ],
+  [
+    { p: { from: "users", select: { id: "id" }, where: { neq: ["nickname", { value: "bob" }] } } },
+    [
+      [
+        "p.where.neq.0",
+        "✗ neq on a nullable operand is unknown for NULL, those rows never match: use { isDistinct: [...] }",
+      ],
+    ],
+  ],
+  [
+    {
+      p: { from: "comments", select: { id: "id" }, where: { neq: ["parent/user_id", "user_id"] } },
+    },
+    [
+      [
+        "p.where.neq.0",
+        "✗ neq on a nullable operand is unknown for NULL, those rows never match: use { isDistinct: [...] }",
+      ],
+    ],
+  ],
+  [
+    { p: { from: "posts", select: { a: "$a", id: "id" } } },
+    [
+      [
+        "p.select.a",
+        "✗ '$a': cycle /$p/$a → /$p/$a (valid: 'id', 'user_id', 'content', 'likes', 'slug', 'author', 'comments', '$id')",
+      ],
+    ],
+  ],
+  [
+    { p: { from: "posts", select: { a: "$b", b: "$a", id: "id" } } },
+    [
+      [
+        "p.select.a",
+        "✗ '$b' → '$a': cycle /$p/$a → /$p/$b → /$p/$a (valid: 'id', 'user_id', 'content', 'likes', 'slug', 'author', 'comments', '$id')",
+      ],
+      [
+        "p.select.b",
+        "✗ '$a' → '$b': cycle /$p/$b → /$p/$a → /$p/$b (valid: 'id', 'user_id', 'content', 'likes', 'slug', 'author', 'comments', '$id')",
+      ],
+    ],
+  ],
+  [
+    {
+      p: {
+        from: "posts",
+        select: {
+          list: { from: "comments", select: { id: "id" }, where: { gt: ["../$n", 1] } },
+          n: { count: "$list" },
+        },
+      },
+    },
+    [
+      [
+        "p.select.list.where.gt.0",
+        "✗ '../$n' → '$list': cycle /$p/$list → /$p/$n → /$p/$list (valid: '../id', '../user_id', '../content', '../likes', '../slug', '../author', '../comments')",
+      ],
+      [
+        "p.select.n.count",
+        "✗ '$list' → '../$n': cycle /$p/$n → /$p/$list → /$p/$n (valid: 'id', 'user_id', 'content', 'likes', 'slug', 'author', 'comments')",
+      ],
+    ],
+  ],
+  [
+    { p: { from: "posts", select: { x: { eq: [{ param: "a" }, { param: "b" }] } } } },
+    [["p.select.x.eq.0", "✗ cannot infer the type of 'a': both operands are params"]],
+  ],
+  [
+    { p: { from: "posts", select: { x: { param: "a" } } } },
+    [
+      [
+        "p.select.x.param",
+        "✗ cannot infer the type of 'a': write it where a column or an operand gives it a type",
+      ],
+    ],
+  ],
+  [
+    {
+      p: {
+        from: "posts",
+        select: { a: { eq: ["likes", { param: "x" }] }, b: { eq: ["content", { param: "x" }] } },
+      },
+    },
+    [["p.select.b.eq.1.param", "✗ param 'x' is used as number and as string"]],
+  ],
+  [
+    { p: { from: "posts", select: { a: { add: ["likes", "content"] } } } },
+    [["p.select.a.add.1", "✗ 'content': got a single string, expected a number"]],
+  ],
+  [
+    { p: { from: "posts", select: { a: { eq: ["likes"] } } } },
+    [["p.select.a.eq", "✗ eq takes exactly two operands"]],
+  ],
+  [
+    { p: { from: "posts", select: { a: { eq: ["likes", 1], gt: ["likes", 1] } } } },
+    [["p.select.a", "✗ an expression holds one operator, got eq, gt"]],
+  ],
+  [
+    { p: { from: "posts", select: { a: { like: ["likes", 1] } } } },
+    [["p.select.a", "✗ unknown operator 'like'"]],
+  ],
+];
+
+export const mutationCases: readonly (readonly [
+  unknown,
+  readonly (readonly [string, string])[],
+])[] = [
+  [
+    { set: { likes: 1 }, update: "posts" },
+    [
+      [
+        "where",
+        "✗ update without where changes every row of 'posts': write where: true if that is the intent",
+      ],
+    ],
+  ],
+  [
+    { delete: "posts" },
+    [
+      [
+        "where",
+        "✗ delete without where changes every row of 'posts': write where: true if that is the intent",
+      ],
+    ],
+  ],
+  [
+    { create: "posts", values: { content: { value: "x" } } },
+    [["values.user_id", "✗ 'user_id' is NOT NULL without default"]],
+  ],
+  [
+    { create: "posts", values: { content: { value: "x" }, slug: { value: "x" }, user_id: 1 } },
+    [["values.slug", "✗ 'slug' is generated, it cannot be written"]],
+  ],
+  [
+    { create: "posts", values: { author: 1, content: { value: "x" }, user_id: 1 } },
+    [["values.author", "✗ 'author' is a 'one' relation: write its foreign key 'user_id'"]],
+  ],
+  [
+    {
+      create: "comments",
+      values: { message: { value: "m" }, post_id: "parent/post_id", user_id: 1 },
+    },
+    [
+      [
+        "values.post_id",
+        "✗ 'parent/post_id': values cannot read other rows in v1, pass it as a param",
+      ],
+    ],
+  ],
+  [
+    { create: "comments", values: { message: "user_id", post_id: 1, user_id: 1 } },
+    [
+      [
+        "values.message",
+        "✗ 'user_id': the row being created cannot be read in its own values, use '..' for the parent row or a param",
+      ],
+    ],
+  ],
+  [
+    {
+      create: "posts",
+      values: {
+        comments: [{ message: { value: "m" }, post_id: 1, user_id: "../user_id" }],
+        content: { value: "x" },
+        user_id: 1,
+      },
+    },
+    [["values.comments.0.post_id", "✗ 'post_id' is filled from the parent row"]],
+  ],
+  [
+    {
+      create: "users",
+      onConflict: { on: ["nickname"], set: "nothing" },
+      values: { email: { param: "e" }, first_name: { param: "f" } },
+    },
+    [["onConflict.on", "✗ 'nickname' is not a key of 'users': on needs one (\"id\" | \"email\")"]],
+  ],
+  [
+    { create: "users", values: { email: { param: "e" }, first_name: null } },
+    [["values.first_name", "✗ 'first_name' is NOT NULL"]],
+  ],
+  [
+    { create: "users", values: { email: { param: "e" }, first_name: { value: 1 } } },
+    [["values.first_name", "✗ cannot write a number into 'first_name' (string)"]],
+  ],
+  [
+    { set: { post_id: "parent_id" }, update: "comments", where: true },
+    [
+      [
+        "set.post_id",
+        "✗ 'parent_id': got a single number | null, 'post_id' is NOT NULL: use { coalesce: [...] } or { required: [...] }",
+      ],
+    ],
+  ],
+  [
+    { set: { content: "author/first_name" }, update: "posts", where: true },
+    [
+      [
+        "set.content",
+        "✗ 'author/first_name': set cannot read other rows in v1, pass it as a param",
+      ],
+    ],
+  ],
+  [
+    { set: { slug: { value: "x" } }, update: "posts", where: true },
+    [["set.slug", "✗ 'slug' is generated, it cannot be written"]],
+  ],
+  [
+    { delete: "posts", select: { n: { count: "comments" } }, where: true },
+    [
+      [
+        "select.n.count",
+        "✗ 'comments': the select of a delete reads the columns of the deleted row only",
+      ],
+    ],
+  ],
+  [
+    {
+      create: "users",
+      onConflict: { on: ["email"], set: { first_name: "~new/first_name" } },
+      select: { x: "~new/email" },
+      values: { email: { param: "e" }, first_name: { param: "f" } },
+    },
+    [
+      [
+        "select.x",
+        "✗ '~new/email': '~new' is the row proposed to an upsert, it only starts a path in onConflict.set",
+      ],
+    ],
+  ],
+  [
+    { create: "nope", values: {} },
+    [["create", "✗ unknown table 'nope' (valid: 'users', 'posts', 'comments')"]],
+  ],
+];
