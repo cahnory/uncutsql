@@ -415,3 +415,65 @@ test("the table-level actions have no row flows", () => {
   assert.ok(alter?._tag === "StructureFlow");
   assert.deepEqual(alter.steps, []);
 });
+
+test("ROW LEVEL SECURITY actions parse, print canonically and replay as independent properties", () => {
+  assert.deepEqual(
+    roundTrip(
+      "alter table t enable row level security, force row level security, no force row level security, disable row level security",
+      "ALTER TABLE t ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY, NO FORCE ROW LEVEL SECURITY, DISABLE ROW LEVEL SECURITY",
+    ).actions.map(
+      (action) => action._tag === "SetRowSecurity" || action._tag === "SetForceRowSecurity",
+    ),
+    [true, true, true, true],
+  );
+  const base = "CREATE TABLE t (a integer);";
+  assert.deepEqual(optionsOf(`${base} ALTER TABLE t ENABLE ROW LEVEL SECURITY`), {
+    "postgresql:rowSecurity": true,
+  });
+  assert.deepEqual(optionsOf(`${base} ALTER TABLE t FORCE ROW LEVEL SECURITY`), {
+    "postgresql:forceRowSecurity": true,
+  });
+  assert.deepEqual(
+    optionsOf(
+      `${base} ALTER TABLE t ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY, DISABLE ROW LEVEL SECURITY`,
+    ),
+    { "postgresql:forceRowSecurity": true },
+  );
+  assert.deepEqual(
+    optionsOf(`${base} ALTER TABLE t FORCE ROW LEVEL SECURITY, NO FORCE ROW LEVEL SECURITY`),
+    {},
+  );
+});
+
+test("the row security actions lock ACCESS EXCLUSIVE, rewrite nothing and have no row flows", () => {
+  assert.deepEqual(
+    costsOf(
+      "CREATE TABLE t (a integer)",
+      "ALTER TABLE t ENABLE ROW LEVEL SECURITY; ALTER TABLE t NO FORCE ROW LEVEL SECURITY",
+    ),
+    [["lock ACCESS EXCLUSIVE t"], ["lock ACCESS EXCLUSIVE t"]],
+  );
+});
+
+test("ENABLE and DISABLE RULE parse to typed actions and print canonically", () => {
+  assert.deepEqual(
+    roundTrip(
+      "alter table t enable rule r1, enable replica rule r2, enable always rule r3, disable rule r4",
+      "ALTER TABLE t ENABLE RULE r1, ENABLE REPLICA RULE r2, ENABLE ALWAYS RULE r3, DISABLE RULE r4",
+    ).actions,
+    [
+      { _tag: "SetRule", mode: "ENABLE", name: "r1" },
+      { _tag: "SetRule", mode: "REPLICA", name: "r2" },
+      { _tag: "SetRule", mode: "ALWAYS", name: "r3" },
+      { _tag: "SetRule", mode: "DISABLE", name: "r4" },
+    ],
+  );
+});
+
+test("replay refuses a whole ALTER TABLE that enables or disables a rule", () => {
+  const found = diagnostics(
+    "CREATE TABLE t (a integer); ALTER TABLE t ENABLE ROW LEVEL SECURITY, ENABLE RULE r",
+  );
+  assert.equal(found.length, 1);
+  assert.match(found[0]!, /^NotModelledYet: .*ENABLE RULE r: rules are not modelled yet/);
+});

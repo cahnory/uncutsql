@@ -120,7 +120,7 @@ const queries = {
   // The structural properties of a table: persistence, access method, storage parameters (those of
   // its TOAST table prefixed `toast.`, all sorted), tablespace (null for the database's default),
   // owner (null for the role that runs the statements), the effective replica identity (null for
-  // the default; an `i` with no `indisreplident` index behaves as nothing) and the clustered index.
+  // the default; an `i` with no `indisreplident` index behaves as nothing) the clustered index, and the row security flags (null when off).
   tables: `
     SELECT n.nspname AS schema, c.relname AS name, c.relpersistence AS persistence,
       CASE WHEN c.relowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
@@ -131,6 +131,8 @@ const queries = {
           WHERE x.indrelid = c.oid AND x.indisreplident), 'nothing') END AS "replicaIdentity",
       (SELECT i.relname FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid
         WHERE x.indrelid = c.oid AND x.indisclustered) AS "clusterOn",
+      CASE WHEN c.relrowsecurity THEN true END AS "rowSecurity",
+      CASE WHEN c.relforcerowsecurity THEN true END AS "forceRowSecurity",
       am.amname AS "accessMethod",
       ARRAY(SELECT o FROM unnest(
         coalesce(c.reloptions, '{}') ||

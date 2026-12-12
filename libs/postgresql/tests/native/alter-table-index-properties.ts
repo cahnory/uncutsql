@@ -28,11 +28,13 @@ CREATE UNIQUE INDEX j ON t (a, c);\n`;
 const rowOf = (expected: object) => ({
   accessMethod: "heap",
   clusterOn: null,
+  forceRowSecurity: null,
   name: "t",
   owner: null,
   parameters: [],
   persistence: "p",
   replicaIdentity: null,
+  rowSecurity: null,
   schema: "public",
   tablespace: null,
   ...expected,

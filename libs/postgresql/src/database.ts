@@ -514,6 +514,12 @@ const actionText = (action: AlterTableStatementAction): string => {
       return `CLUSTER ON ${action.index}`;
     case "SetWithoutCluster":
       return "SET WITHOUT CLUSTER";
+    case "SetRowSecurity":
+      return `${action.enabled ? "ENABLE" : "DISABLE"} ROW LEVEL SECURITY`;
+    case "SetForceRowSecurity":
+      return `${action.forced ? "" : "NO "}FORCE ROW LEVEL SECURITY`;
+    case "SetRule":
+      return `${action.mode === "DISABLE" ? "DISABLE" : "ENABLE"}${action.mode === "REPLICA" || action.mode === "ALWAYS" ? ` ${action.mode}` : ""} RULE ${action.name}`;
     case "ReplicaIdentity":
       return typeof action.identity === "object"
         ? `REPLICA IDENTITY USING INDEX ${action.identity.index}`
@@ -528,8 +534,10 @@ const propertyActionTags: ReadonlySet<string> = new Set<AlterTablePropertyAction
   "SetWithoutCluster",
   "ResetParameters",
   "SetAccessMethod",
+  "SetForceRowSecurity",
   "SetParameters",
   "SetPersistence",
+  "SetRowSecurity",
   "SetTablespace",
   "SetWithoutOids",
 ]);
@@ -2445,6 +2453,17 @@ const replay = (
         relationKindOf(structure, key) === undefined &&
         externalTable(structure, key) === undefined
       ) {
+        return;
+      }
+      // Rules are not modelled: the whole statement is refused, whatever its other actions are.
+      const rule = statement.actions.find((action) => action._tag === "SetRule");
+      if (rule !== undefined) {
+        const target = relationIdentity(statement.schema, statement.table);
+        report(
+          target,
+          NotModelledYet,
+          `ALTER TABLE ${target.schema}.${target.name} ${actionText(rule)}: rules are not modelled yet (CREATE RULE is a form of the schema objects roadmap)`,
+        );
         return;
       }
       if (refusedBeforeApplying(statement)) {

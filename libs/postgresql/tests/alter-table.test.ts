@@ -147,7 +147,10 @@ test("a rename is a statement of its own: no comma before or after it, none trai
 });
 
 test("an unsupported action inside a list is named as when alone", () => {
-  unsupported("ALTER TABLE t DROP c, ENABLE ROW LEVEL SECURITY", "ALTER TABLE … ENABLE ROW");
+  unsupported(
+    "ALTER TABLE t DROP c, ATTACH PARTITION p FOR VALUES IN (1)",
+    "ALTER TABLE … ATTACH PARTITION",
+  );
   unsupported(
     "ALTER TABLE t ADD UNIQUE (a), ADD EXCLUDE USING gist (a WITH =)",
     "ALTER TABLE … ADD EXCLUDE",
@@ -199,7 +202,6 @@ test("every other action, form and statement is a committed error that names it"
   const cases: readonly (readonly [string, string])[] = [
     ["ALTER TABLE t ADD EXCLUDE USING gist (a WITH =)", "ALTER TABLE … ADD EXCLUDE"],
     ["ALTER TABLE t ATTACH PARTITION p FOR VALUES IN (1)", "ALTER TABLE … ATTACH PARTITION"],
-    ["ALTER TABLE t ENABLE ROW LEVEL SECURITY", "ALTER TABLE … ENABLE ROW"],
     ["ALTER TABLE t ADD CONSTRAINT c UNIQUE USING INDEX i", "USING INDEX"],
     ["ALTER TABLE t ADD PRIMARY KEY USING INDEX i", "USING INDEX"],
     ["ALTER TABLE t ADD CONSTRAINT c CHECK (a > 0) NOT VALID", "NOT VALID"],

@@ -101,11 +101,13 @@ export const tablePropertiesTests = (native: Native, server: NativeServer): void
           assert.deepEqual(row, {
             accessMethod: "heap",
             clusterOn: null,
+            forceRowSecurity: null,
             name: "t",
             owner: null,
             parameters: [],
             persistence: "p",
             replicaIdentity: null,
+            rowSecurity: null,
             schema: "public",
             tablespace: null,
             ...expected,

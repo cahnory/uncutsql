@@ -898,7 +898,10 @@ const walk = (
         case "SetAccessMethod":
         case "SetWithoutCluster":
         case "SetParameters":
+        case "SetForceRowSecurity":
         case "SetPersistence":
+        case "SetRowSecurity":
+        case "SetRule":
         case "SetTablespace":
         case "SetWithoutOids": {
           return;

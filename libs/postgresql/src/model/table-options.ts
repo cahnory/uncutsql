@@ -18,6 +18,8 @@ export const tablespaceOption = "postgresql:tablespace";
 export const ownerOption = "postgresql:owner";
 export const replicaIdentityOption = "postgresql:replicaIdentity";
 export const clusterOnOption = "postgresql:clusterOn";
+export const rowSecurityOption = "postgresql:rowSecurity";
+export const forceRowSecurityOption = "postgresql:forceRowSecurity";
 
 /** The access method and tablespace PostgreSQL uses when none is written. */
 const defaultAccessMethod = "heap";
@@ -68,6 +70,8 @@ export const knownKeys = [
   ownerOption,
   replicaIdentityOption,
   clusterOnOption,
+  rowSecurityOption,
+  forceRowSecurityOption,
 ] as const;
 
 /**
@@ -175,6 +179,10 @@ export const alteredTableOptions = (
       };
     case "SetWithoutOids":
       return { options: { ...options } };
+    case "SetRowSecurity":
+      return { options: withOption(options, rowSecurityOption, action.enabled || undefined) };
+    case "SetForceRowSecurity":
+      return { options: withOption(options, forceRowSecurityOption, action.forced || undefined) };
     case "SetParameters": {
       const checked = tableStorageParameters(action.parameters, true);
       if ("refusal" in checked) {
@@ -294,6 +302,8 @@ const nonEmpty = (value: SchemaValue | undefined): boolean =>
 const hasPropertyShape = (key: string, value: SchemaValue | undefined): boolean => {
   switch (key) {
     case unloggedOption:
+    case rowSecurityOption:
+    case forceRowSecurityOption:
       return value === true;
     case parametersOption:
       return (
@@ -359,6 +369,18 @@ export const propertyActionsOf = (
     } else {
       return { malformed: replicaIdentityOption };
     }
+  }
+  if (options?.[rowSecurityOption] !== undefined) {
+    if (options[rowSecurityOption] !== true) {
+      return { malformed: rowSecurityOption };
+    }
+    actions.push({ _tag: "SetRowSecurity", enabled: true });
+  }
+  if (options?.[forceRowSecurityOption] !== undefined) {
+    if (options[forceRowSecurityOption] !== true) {
+      return { malformed: forceRowSecurityOption };
+    }
+    actions.push({ _tag: "SetForceRowSecurity", forced: true });
   }
   return { actions };
 };

@@ -616,13 +616,13 @@ test("an out-of-line foreign key references its target table and columns; ALTER 
     "CREATE TABLE orders (account integer, code text);\n" +
     "ALTER TABLE ONLY orders ADD CONSTRAINT fk FOREIGN KEY (account, code) REFERENCES app.accounts (id, Code) ON DELETE CASCADE;\n" +
     "ALTER TABLE orders ADD PRIMARY KEY (account);\n" +
-    "ALTER TABLE orders ENABLE ROW LEVEL SECURITY;";
+    "ALTER TABLE orders ENABLE TRIGGER ALL;";
   const analysis = analyze(source);
   assert.deepEqual(
     analysis.diagnostics.map((item) => item.start),
-    [source.indexOf("ENABLE ROW")],
+    [source.indexOf("ENABLE TRIGGER")],
   );
-  const valid = source.slice(0, source.indexOf("\nALTER TABLE orders ENABLE ROW"));
+  const valid = source.slice(0, source.indexOf("\nALTER TABLE orders ENABLE TRIGGER"));
   const result = analyze(valid);
   assert.deepEqual(result.diagnostics, []);
   assert.deepEqual(

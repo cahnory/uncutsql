@@ -41,7 +41,10 @@ const alterPass = (action: AlterTableStatementAction): number => {
     case "SetIdentity":
     case "SetWithoutCluster":
     case "SetParameters":
+    case "SetForceRowSecurity":
     case "SetPersistence":
+    case "SetRowSecurity":
+    case "SetRule":
     case "SetStatistics":
     case "SetStorage":
     case "SetTablespace":

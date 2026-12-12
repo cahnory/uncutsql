@@ -7,9 +7,11 @@ import type { StorageParameter } from "../codecs/create-table/types.ts";
 import {
   accessMethodOption,
   clusterOnOption,
+  forceRowSecurityOption,
   ownerOption,
   parametersOption,
   replicaIdentityOption,
+  rowSecurityOption,
   storageParameterOf,
   tablespaceOption,
   unloggedOption,
@@ -127,6 +129,14 @@ export const propertyChanges = (
   const owner = after?.[ownerOption];
   if (!sameValue(before?.[ownerOption], owner)) {
     storage.push({ _tag: "OwnerTo", role: typeof owner === "string" ? owner : "CURRENT_USER" });
+  }
+  const secured = after?.[rowSecurityOption] === true;
+  if ((before?.[rowSecurityOption] === true) !== secured) {
+    storage.push({ _tag: "SetRowSecurity", enabled: secured });
+  }
+  const forced = after?.[forceRowSecurityOption] === true;
+  if ((before?.[forceRowSecurityOption] === true) !== forced) {
+    storage.push({ _tag: "SetForceRowSecurity", forced });
   }
   const properties: readonly {
     readonly key: string;

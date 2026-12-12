@@ -1,0 +1,12 @@
+CREATE TABLE notes (id integer, body text);
+ALTER TABLE notes ENABLE ROW LEVEL SECURITY;
+CREATE TABLE ledger (id integer, code text);
+CREATE TABLE audit (id integer);
+ALTER TABLE audit ENABLE ROW LEVEL SECURITY;
+ALTER TABLE audit FORCE ROW LEVEL SECURITY;
+CREATE TABLE plain (id integer);
+CREATE TABLE docs (id integer);
+ALTER TABLE docs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE docs FORCE ROW LEVEL SECURITY;
+CREATE TABLE forced_only (id integer);
+ALTER TABLE forced_only FORCE ROW LEVEL SECURITY;

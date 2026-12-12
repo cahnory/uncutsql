@@ -249,7 +249,21 @@ export type AlterTablePropertyAction =
   | { readonly _tag: "SetParameters"; readonly parameters: readonly StorageParameter[] }
   /** A value is parsed; replay refuses it, as PostgreSQL does. */
   | { readonly _tag: "ResetParameters"; readonly parameters: readonly StorageParameter[] }
-  | { readonly _tag: "SetWithoutOids" };
+  | { readonly _tag: "SetWithoutOids" }
+  /** `ENABLE ROW LEVEL SECURITY` (`enabled`) or `DISABLE ROW LEVEL SECURITY`. */
+  | { readonly _tag: "SetRowSecurity"; readonly enabled: boolean }
+  /** `FORCE ROW LEVEL SECURITY` (`forced`) or `NO FORCE ROW LEVEL SECURITY`. */
+  | { readonly _tag: "SetForceRowSecurity"; readonly forced: boolean };
+
+/**
+ * `ENABLE [REPLICA | ALWAYS] RULE name` or `DISABLE RULE name`. Replay refuses it: rules are not
+ * modelled yet (ADR 0056 Decision 11.2).
+ */
+export interface AlterTableSetRule {
+  readonly _tag: "SetRule";
+  readonly mode: "ALWAYS" | "DISABLE" | "ENABLE" | "REPLICA";
+  readonly name: string;
+}
 
 /** The `ALTER TABLE` actions the dialect accepts. */
 export type AlterTableStatementAction =
@@ -262,6 +276,7 @@ export type AlterTableStatementAction =
   | AlterTableRenameColumn
   | AlterTableRenameConstraint
   | AlterTableRenameTable
+  | AlterTableSetRule
   | AlterTableSetSchema;
 
 /**
@@ -313,14 +328,18 @@ const words = {
   constraint: keyword("CONSTRAINT"),
   data: keyword("DATA"),
   default: keyword("DEFAULT"),
+  disable: keyword("DISABLE"),
   drop: keyword("DROP"),
+  enable: keyword("ENABLE"),
   expression: keyword("EXPRESSION"),
+  force: keyword("FORCE"),
   full: keyword("FULL"),
   generated: keyword("GENERATED"),
   identity: keyword("IDENTITY"),
   ifExists: phrase("IF EXISTS"),
   ifNotExists: phrase("IF NOT EXISTS"),
   logged: keyword("LOGGED"),
+  no: keyword("NO"),
   not: keyword("NOT"),
   nothing: keyword("NOTHING"),
   nowait: keyword("NOWAIT"),
@@ -329,9 +348,12 @@ const words = {
   ownerTo: phrase("OWNER TO"),
   primaryKey: phrase("PRIMARY KEY"),
   rename: keyword("RENAME"),
+  replica: keyword("REPLICA"),
   replicaIdentity: phrase("REPLICA IDENTITY"),
   reset: keyword("RESET"),
   restart: keyword("RESTART"),
+  rowLevelSecurity: phrase("ROW LEVEL SECURITY"),
+  rule: keyword("RULE"),
   set: keyword("SET"),
   setSchema: phrase("SET SCHEMA"),
   setTablespace: phrase("SET TABLESPACE"),
@@ -477,8 +499,24 @@ const columnActionTag = ([first, second]: readonly string[]):
 /** The table-level `SET …` or `RESET (…)` action that the words at the action start, if any. */
 const propertyActionTag = ([first, second, third]: readonly (string | undefined)[]):
   | AlterTablePropertyAction["_tag"]
+  | "SetRule"
   | "SetSchema"
   | undefined => {
+  if (first === "ENABLE" || first === "DISABLE") {
+    if (second === "ROW") {
+      return "SetRowSecurity";
+    }
+    return second === "RULE" ||
+      (first === "ENABLE" && (second === "REPLICA" || second === "ALWAYS") && third === "RULE")
+      ? "SetRule"
+      : undefined;
+  }
+  if (first === "FORCE") {
+    return second === "ROW" ? "SetForceRowSecurity" : undefined;
+  }
+  if (first === "NO") {
+    return second === "FORCE" ? "SetForceRowSecurity" : undefined;
+  }
   if (first === "RESET") {
     return second === "(" ? "ResetParameters" : undefined;
   }
@@ -584,8 +622,11 @@ const actionTags: ReadonlySet<string> = new Set<AlterTableStatementAction["_tag"
   "SetExpression",
   "SetIdentity",
   "SetNotNull",
+  "SetForceRowSecurity",
   "SetParameters",
   "SetPersistence",
+  "SetRowSecurity",
+  "SetRule",
   "SetStatistics",
   "SetStorage",
   "SetTablespace",
@@ -769,9 +810,38 @@ export const alterTableRule = ({
   /** The table-level action at the reader, whose tag `propertyActionTag` gave. */
   const decodePropertyAction = (
     state: Reader,
-    tag: AlterTablePropertyAction["_tag"] | "SetSchema",
+    tag: AlterTablePropertyAction["_tag"] | "SetRule" | "SetSchema",
   ) =>
     Effect.gen(function* () {
+      if (tag === "SetRowSecurity") {
+        const enabled = (yield* take(state, words.enable)) !== undefined;
+        if (!enabled) {
+          yield* need(state, words.disable);
+        }
+        yield* need(state, words.rowLevelSecurity);
+        return { _tag: tag, enabled };
+      }
+      if (tag === "SetForceRowSecurity") {
+        const forced = (yield* take(state, words.no)) === undefined;
+        yield* need(state, words.force);
+        yield* need(state, words.rowLevelSecurity);
+        return { _tag: tag, forced };
+      }
+      if (tag === "SetRule") {
+        const enabled = (yield* take(state, words.enable)) !== undefined;
+        if (!enabled) {
+          yield* need(state, words.disable);
+        }
+        const mode = !enabled
+          ? ("DISABLE" as const)
+          : (yield* take(state, words.replica)) !== undefined
+            ? ("REPLICA" as const)
+            : (yield* take(state, words.always)) !== undefined
+              ? ("ALWAYS" as const)
+              : ("ENABLE" as const);
+        yield* need(state, words.rule);
+        return { _tag: tag, mode, name: yield* need(state, names.columnId) };
+      }
       if (tag === "ResetParameters") {
         yield* need(state, words.reset);
         return { _tag: tag, parameters: yield* storage.readParameters(state) };
@@ -864,6 +934,10 @@ export const alterTableRule = ({
           return `RESET ${yield* storage.encodeParameters(action.parameters)}`;
         case "SetWithoutOids":
           return "SET WITHOUT OIDS";
+        case "SetRowSecurity":
+          return `${action.enabled ? "ENABLE" : "DISABLE"} ROW LEVEL SECURITY`;
+        case "SetForceRowSecurity":
+          return `${action.forced ? "" : "NO "}FORCE ROW LEVEL SECURITY`;
       }
     });
   const encodeColumnAction = (action: AlterTableColumnAction) =>
@@ -983,7 +1057,20 @@ export const alterTableRule = ({
         case "ResetParameters":
         case "SetWithoutCluster":
         case "SetWithoutOids":
+        case "SetRowSecurity":
+        case "SetForceRowSecurity":
           return yield* encodePropertyAction(action);
+        case "SetRule": {
+          const word = {
+            ALWAYS: "ENABLE ALWAYS",
+            DISABLE: "DISABLE",
+            ENABLE: "ENABLE",
+            REPLICA: "ENABLE REPLICA",
+          }[action.mode];
+          return word === undefined
+            ? yield* encodeError(`Unknown rule mode ${String(action.mode)}`)
+            : `${word} RULE ${yield* name(action.name)}`;
+        }
         default:
           return yield* encodeColumnAction(action);
       }
