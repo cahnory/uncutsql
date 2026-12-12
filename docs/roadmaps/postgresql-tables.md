@@ -95,8 +95,7 @@ Status: ADR 0056 accepted 2026-12-12; baseline at 235e9cdf and speed budget (at 
 **Depends on:** PGT-01
 **Design:** ADR 0056 Decisions 7 and 9; ADR 0036 Decision 3.
 **Status:** PGT-02-1 to PGT-02-3 done: several actions replay all or none in PostgreSQL's pass order, with `IF EXISTS`, `ONLY (name)`, `name *` and action-level `IF [NOT] EXISTS` ([DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#alter-table-statements-adr-0056-decision-7-pgt-02)).
-PGT-02-4: `DROP TABLE IF EXISTS`, `DROP INDEX` lists and `IF EXISTS`, and `RESTRICT` are done ([DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#drops-if-exists-lists-restrict-and-cascade-adr-0056-decision-9-pgt-02)); PGT-02-5: `CASCADE` drops the dependents the model knows, recursively, checked natively per dependent kind ([DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#drops-if-exists-lists-restrict-and-cascade-adr-0056-decision-9-pgt-02)); PGT-02 is done.
-PGT-02-6: external tables are not skipped by `IF EXISTS`, and `ADD COLUMN IF NOT EXISTS` after a same-name `DROP COLUMN` adds the column ([DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#alter-table-statements-adr-0056-decision-7-pgt-02)).
+PGT-02-4 and PGT-02-5 done: drops with `IF EXISTS`, `DROP INDEX` lists, `RESTRICT`, and recursive `CASCADE` of the dependents the model knows ([DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#drops-if-exists-lists-restrict-and-cascade-adr-0056-decision-9-pgt-02)); PGT-02-6 done: `IF EXISTS` does not skip external tables, and `ADD COLUMN IF NOT EXISTS` after a same-name `DROP COLUMN` adds the column.
 
 ### PGT-03 — Table properties in the model, `diff` and `generate`
 
