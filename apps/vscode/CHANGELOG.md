@@ -1,5 +1,11 @@
 # uncutsql-vscode
 
+## 0.10.0
+
+### Minor Changes
+
+- 2cfe38b: SQLite `CREATE TABLE … AS SELECT` is no longer shown as not supported yet: the table gets the typed columns of its query.
+
 ## 0.9.0
 
 ### Minor Changes
