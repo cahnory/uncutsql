@@ -56,7 +56,12 @@ import { functionText } from "../model/labels.ts";
 import { defaultSyntax, integerLimits, sequenceSyntax } from "../model/sequences.ts";
 import { knownKeys, propertyActionsOf, unsupportedOptionKeys } from "../model/table-options.ts";
 import { columnSyntax, tableSyntax } from "../model/tables.ts";
-import { orderTriggers, triggerStatements } from "../model/triggers.ts";
+import { triggerStateOf, withTriggerState } from "../model/trigger-states.ts";
+import {
+  orderTriggers,
+  triggerStatements,
+  withoutUnreproducibleStates,
+} from "../model/triggers.ts";
 import { isMaterialized, rewriteReferences, viewSyntax } from "../model/views.ts";
 import {
   applyRenames,
@@ -121,6 +126,7 @@ import type {
 } from "./plan.ts";
 import { namedIndex, propertyChanges } from "./table-properties.ts";
 import { columnNumberWarnings, copyColumn, tailNames } from "./tail.ts";
+import { triggerStateOperations } from "./trigger-states.ts";
 import { generatedReaders, typeChangeAction, typeConversion } from "./type-change.ts";
 
 /*
@@ -1133,8 +1139,8 @@ export const lowerMigration = (
       return yield* fail(unsupported);
     }
     // Lowering refuses exactly what materialization refuses.
-    yield* fromDatabaseSchema(original);
-    const afterStatements = yield* fromDatabaseSchema(after);
+    yield* fromDatabaseSchema(withoutUnreproducibleStates(original));
+    const afterStatements = yield* fromDatabaseSchema(withoutUnreproducibleStates(after));
     // ADR 0028 Decision 4: PostgreSQL carries enum renames into every dependent, so the rest of
     // the plan reads the before model as renamed. Phase 2d runs before anything that names them.
     const carried = enumRenames(migration.procedures);
@@ -1474,6 +1480,8 @@ export const lowerMigration = (
      * with another comment; indexes of existing tables that phase 12 creates.
      */
     const createdConstraints = new Set<string>();
+    /** Slot of a kept constraint → the before constraint it continues (for trigger states). */
+    const keptConstraints = new Map<string, Constraint>();
     const createdIndexes = new Set<string>();
     const changedConstraints = new Set<string>();
     /** Non-foreign-key constraints added to existing tables (phase 11, first). */
@@ -2349,6 +2357,7 @@ export const lowerMigration = (
         createdConstraints.add(constraintSlot(newId, nameOf(item)));
       }
       for (const [item, entry] of matched) {
+        keptConstraints.set(constraintSlot(newId, nameOf(item)), entry);
         if (item.comment !== entry.comment) {
           changedConstraints.add(constraintSlot(newId, nameOf(item)));
         }
@@ -3127,7 +3136,11 @@ export const lowerMigration = (
           const renamed = renamedTriggers.get(triggerKey(procedure.before))!;
           if (
             tableKey(renamed.target) !== tableKey(procedure.after.target) ||
-            !schemaValueEqual(renamed.definition, procedure.after.definition)
+            // A state alone never recreates the trigger: `ENABLE | DISABLE TRIGGER` sets it.
+            !schemaValueEqual(
+              withTriggerState(renamed, undefined).definition,
+              withTriggerState(procedure.after, undefined).definition,
+            )
           ) {
             changed.add(triggerKey(procedure.before));
             triggerCreates.add(triggerKey(procedure.after));
@@ -3848,6 +3861,35 @@ export const lowerMigration = (
     operations.push(...comments.transaction);
     // ADR 0047 Decision 6: the end of a tail re-creation, NOT NULL last, then the old columns.
     operations.push(...tailRestrictions, ...tailDrops);
+    // Trigger states (ADR 0056 Decision 8.4): after the last statement that creates a trigger.
+    {
+      const rewritten = new Map<string, Set<string>>();
+      for (const columns of [retyped, readded]) {
+        for (const [key, names] of columns) {
+          rewritten.set(key, new Set([...(rewritten.get(key) ?? []), ...names]));
+        }
+      }
+      const states = yield* triggerStateOperations({
+        after,
+        created,
+        createdConstraints,
+        keptConstraints,
+        physical: (table) => physicalConstraints(table, after),
+        resolvedKey: resolvedTableKey,
+        rewritten,
+        triggerBefore: new Map(
+          (before.triggers ?? []).map((trigger, index) => [
+            triggerKey(renamedBefore.triggers![index]!),
+            triggerStateOf(trigger),
+          ]),
+        ),
+        triggerCreates,
+      });
+      if (states.diagnostics.length) {
+        return yield* fail(states.diagnostics);
+      }
+      operations.push(...states.operations);
+    }
     if (tailDrops.length) {
       operations.push(...typeDrops, ...extensions.drop);
     }

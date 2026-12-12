@@ -9,6 +9,7 @@ import type {
   AlterTableSetCompression,
   AlterTableSetStatistics,
   AlterTableSetStorage,
+  AlterTableSetTriggerState,
 } from "../codecs/alter-table.ts";
 import type { CommentTarget } from "../codecs/comment.ts";
 import type { CreateExtension } from "../codecs/create-extension.ts";
@@ -194,7 +195,9 @@ export type AlterTableAction =
   | { readonly _tag: "RenameConstraint"; readonly name: string; readonly target: string }
   /** A table or column property (ADR 0056 Decision 2.4), written by the codec of `ALTER TABLE`. */
   | AlterTableColumnPropertyAction
-  | AlterTablePropertyAction;
+  | AlterTablePropertyAction
+  /** `ENABLE | DISABLE TRIGGER` (ADR 0056 Decision 8.4), written by the codec of `ALTER TABLE`. */
+  | AlterTableSetTriggerState;
 
 /** The `ALTER COLUMN` actions of the column properties: storage, compression, statistics, options. */
 export type AlterTableColumnPropertyAction =

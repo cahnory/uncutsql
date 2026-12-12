@@ -34,9 +34,11 @@ import {
   hasRecheckTrigger,
   isForeignKeyConstraint,
   isTriggerState,
+  mapTableConstraints,
   modeOfState,
   recheckTriggerKey,
   triggerStateOf,
+  withConstraintState,
 } from "./trigger-states.ts";
 import type { TriggerMode, TriggerState } from "./trigger-states.ts";
 
@@ -544,7 +546,7 @@ interface InternalSlot {
  * The message of `UnreproducibleTriggerState` for the internal triggers of `table`: static SQL
  * reproduces one mode for all of them (`DISABLE TRIGGER ALL`), and no mode but `disabled`.
  */
-const unreproducibleStatesMessage = (
+export const unreproducibleStatesMessage = (
   table: TableIdentity,
   slots: readonly { readonly label: string; readonly state: string | undefined }[],
 ): string =>
@@ -609,6 +611,47 @@ const internalSlots = (model: DatabaseSchema): ReadonlyMap<string, readonly Inte
   return slots;
 };
 
+/** Whether static SQL gives these internal triggers their states: one mode, `origin` or `disabled`. */
+const reproducible = (slots: readonly InternalSlot[]): boolean => {
+  const states = new Set(slots.map(({ state }) => state));
+  const [uniform] = [...states];
+  return !(states.size > 1 || (uniform !== undefined && uniform !== "disabled"));
+};
+
+/**
+ * The model without the internal trigger states of the tables whose states static SQL cannot
+ * write. A migration refuses them only when it must write them (`UnreproducibleTriggerState`).
+ */
+export const withoutUnreproducibleStates = (model: DatabaseSchema): DatabaseSchema => {
+  const refused = new Set(
+    [...internalSlots(model)].filter(([, slots]) => !reproducible(slots)).map(([key]) => key),
+  );
+  if (refused.size === 0) {
+    return model;
+  }
+  return {
+    ...model,
+    tables: model.tables.map((table) => {
+      const own = refused.has(tableKey(table.identity));
+      return mapTableConstraints(table, (item) => {
+        if (isForeignKeyConstraint(item)) {
+          const checked = own ? withConstraintState(item, checkTriggersKey, undefined) : item;
+          const target = tableKey({
+            name: item.properties["table"] as string,
+            schema: item.properties["schema"] as string,
+          });
+          return refused.has(target)
+            ? withConstraintState(checked, actionTriggersKey, undefined)
+            : checked;
+        }
+        return own && hasRecheckTrigger(item)
+          ? withConstraintState(item, recheckTriggerKey, undefined)
+          : item;
+      });
+    }),
+  };
+};
+
 /**
  * The `ALTER TABLE … ENABLE | DISABLE TRIGGER` statements that give a model its trigger states,
  * for the end of a document. Per table, `… TRIGGER ALL` sets its internal triggers, and the user
@@ -626,11 +669,10 @@ export const stateStatements = (
     for (const table of model.tables) {
       const identity = table.identity;
       const slots = internal.get(tableKey(identity)) ?? [];
-      const states = new Set(slots.map(({ state }) => state));
-      const [uniform] = [...states];
-      if (states.size > 1 || (uniform !== undefined && uniform !== "disabled")) {
+      if (!reproducible(slots)) {
         return yield* refuse(unreproducibleStatesMessage(identity, slots));
       }
+      const [uniform] = new Set(slots.map(({ state }) => state));
       const own = triggers.filter((trigger) => tableKey(trigger.target) === tableKey(identity));
       for (const trigger of own) {
         const value = (trigger.definition as { readonly enabled?: unknown })[enabledKey];

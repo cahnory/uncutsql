@@ -37,7 +37,12 @@ import {
 } from "../model/sequences.ts";
 import { canonicalTableOptions } from "../model/table-options.ts";
 import { tableStatements } from "../model/tables.ts";
-import { actionTriggersKey, checkTriggersKey, recheckTriggerKey } from "../model/trigger-states.ts";
+import {
+  actionTriggersKey,
+  checkTriggersKey,
+  internalStateKeys,
+  recheckTriggerKey,
+} from "../model/trigger-states.ts";
 import { triggerStatements } from "../model/triggers.ts";
 import { isMaterialized, materializedOption, viewSyntax } from "../model/views.ts";
 import {
@@ -542,9 +547,23 @@ const withoutName = (item: Constraint): SchemaValue => {
   return { kind: item.kind, properties };
 };
 
-/** Whether two physical constraints have the same definition, whatever their names. */
+/** A constraint without its name and its trigger states, which `ENABLE | DISABLE TRIGGER` set. */
+const withoutStates = (item: Constraint): SchemaValue => {
+  const { properties } = withoutName(item) as { properties: Record<string, SchemaValue> };
+  return {
+    kind: item.kind,
+    properties: Object.fromEntries(
+      Object.entries(properties).filter(([key]) => !internalStateKeys.includes(key)),
+    ),
+  };
+};
+
+/**
+ * Whether two physical constraints have the same definition, whatever their names and trigger
+ * states: a state alone never rebuilds a constraint (ADR 0056 Decision 8.4).
+ */
 export const sameDefinition = (left: Constraint, right: Constraint): boolean =>
-  schemaValueEqual(withoutName(left), withoutName(right));
+  schemaValueEqual(withoutStates(left), withoutStates(right));
 
 /** The options of an index that are live state: all but the `CONCURRENTLY` opt-in (ADR 0030). */
 const liveOptions = (index: DatabaseIndex): NonNullable<DatabaseIndex["options"]> => {

@@ -43,9 +43,22 @@ To apply those migrations, also install
   `ALTER COLUMN … SET STORAGE | SET COMPRESSION | SET STATISTICS | SET (n_distinct …) | RESET (…)`.
   They are part of the column in the model and are checked as PostgreSQL checks them (a storage the
   type does not allow, an unknown method, a statistics target below -1, an unknown option). A value
-  equal to the default is no property. A new table or column written by `generate` carries its
-  `STORAGE` and `COMPRESSION`; `generate` does not yet write a change of these properties, or a
-  new table's statistics target and options.
+  equal to the default is no property. `generate` writes new and changed properties.
+- **Row-level security as table properties**: `ENABLE | DISABLE ROW LEVEL SECURITY` and
+  `[NO] FORCE ROW LEVEL SECURITY`, written by `generate` like the other table properties.
+  `ENABLE [REPLICA | ALWAYS] RULE` and `DISABLE RULE` parse and are refused as not supported yet.
+- **Trigger states**: `ALTER TABLE … ENABLE | DISABLE [REPLICA | ALWAYS] TRIGGER name` and
+  `ENABLE | DISABLE TRIGGER ALL | USER` (there is no `SYSTEM`). A foreign key keeps the state of
+  its two internal triggers (on the referencing and on the referenced table) and a deferrable
+  key the state of its recheck trigger, so `DISABLE TRIGGER ALL` is modelled; naming an internal
+  trigger (`RI_ConstraintTrigger_…`) is refused, as its name changes between databases. A trigger
+  that is disabled, or enabled only for replication, does not fire in checks of data changes.
+  `generate` changes a state in place and never rebuilds a trigger or key for it; after a
+  migration adds or rebuilds a foreign key or deferrable key, it writes `TRIGGER ALL` for the table,
+  then `USER` or the triggers by name. A table whose internal triggers need more than one mode, or
+  `REPLICA` or `ALWAYS`, cannot be written as static SQL: `generate` refuses it with
+  `UnreproducibleTriggerState`, naming the table and the constraints; write those statements in
+  a hand-written migration.
 - **`CREATE TABLE … AS query`** and **`SELECT … INTO [TEMPORARY | TEMP | UNLOGGED] [TABLE] name`**
   (also `IF NOT EXISTS`, a column list, `USING`, `WITH (…)`, `WITHOUT OIDS`, `ON COMMIT`,
   `TABLESPACE`, `WITH [NO] DATA`). The table has the query's columns, nullable, with no default or
@@ -318,7 +331,7 @@ A trigger name is unique per table or view. Limits:
 
 - a `WHEN` condition changed in the database is found by `@uncutsql/postgresql-driver` through its
   catalog fingerprint, not by comparing it with the schema files;
-- there are no trigger renames, and `ALTER TRIGGER` and disabling a trigger are not supported yet;
+- there are no trigger renames, and `ALTER TRIGGER` is not supported yet;
 - function bodies are opaque: the tables a trigger function reads or writes are not tracked;
 - whole-row `OLD` and `NEW` in `WHEN` are not supported yet;
 - code generation ignores triggers: a required column that a trigger fills is still required on
@@ -687,7 +700,7 @@ Triggers are never altered in place: a changed one is dropped early in the scrip
 its end. A trigger that is only carried through a table or column rename stays. An unchanged one is
 also dropped and created when the migration changes the type of, or drops, a column its
 `UPDATE OF` or `WHEN` names, drops or recreates a function it executes or calls, or recreates its
-view. A recreated trigger loses comments and an enabled or disabled state set outside UncutSQL.
+view. A recreated trigger gets its declared state again after its creation.
 The triggers of a dropped table are dropped explicitly. A rebuilt table or a function changed in
 place leaves other triggers as they are.
 
