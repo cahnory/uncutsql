@@ -90,6 +90,8 @@ export type MigrationOperation =
   | { readonly _tag: "CreateTable"; readonly definition: CreateTable } // no foreign keys, all constraints named
   | { readonly _tag: "DropTables"; readonly tables: readonly TableIdentity[] }
   | { readonly _tag: "RenameTable"; readonly table: TableIdentity; readonly target: string }
+  /** `ALTER TABLE … SET SCHEMA`, which moves the owned sequences along. */
+  | { readonly _tag: "SetTableSchema"; readonly schema: string; readonly table: TableIdentity }
   | {
       readonly _tag: "AlterTable";
       readonly action: AlterTableAction;

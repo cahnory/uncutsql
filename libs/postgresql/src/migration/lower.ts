@@ -1743,12 +1743,23 @@ export const lowerMigration = (
       }
 
       // Phase 8: the table, then its columns.
+      // A cross-schema rename moves first (its owned sequences follow), then renames in the new one.
+      const moves = oldId.schema !== newId.schema;
+      if (moves) {
+        tableRenameOps.push({
+          _tag: "SetTableSchema",
+          schema: newId.schema,
+          table: oldId,
+        });
+      }
       if (oldId.name !== newId.name) {
         tableRenameOps.push({
           _tag: "RenameTable",
-          table: oldId,
+          table: moves ? { ...oldId, schema: newId.schema } : oldId,
           target: newId.name,
         });
+      }
+      if (moves || oldId.name !== newId.name) {
         touched.add(newKey);
         viewSeeds.add(oldKey);
       }
@@ -3062,12 +3073,31 @@ export const lowerMigration = (
     warnings.push(...steps.warnings);
 
     // The statements of phases 8, 8b and 10, built ahead: they take names.
-    const sequenceRenameOps: readonly MigrationOperation[] = renamedSequences.map(
-      ({ after: next, before: old }) => ({
-        _tag: "AlterSequence",
-        action: { _tag: "Rename", target: next.name },
-        sequence: qualified(old.identity),
-      }),
+    // An owned sequence of a table that changes schema moves with the table's SET SCHEMA: it is
+    // renamed under its new schema, and nothing is written when only the schema differs.
+    const sequenceRenameOps: readonly MigrationOperation[] = renamedSequences.flatMap(
+      ({ after: next, before: old }): readonly MigrationOperation[] => {
+        const from = qualified(old.identity);
+        const to = qualified(next.identity);
+        if (from.schema === to.schema) {
+          return [
+            {
+              _tag: "AlterSequence",
+              action: { _tag: "Rename", target: next.name },
+              sequence: from,
+            },
+          ];
+        }
+        return from.name === next.name
+          ? []
+          : [
+              {
+                _tag: "AlterSequence",
+                action: { _tag: "Rename", target: next.name },
+                sequence: { ...from, schema: to.schema },
+              },
+            ];
+      },
     );
     const createSequenceOps: MigrationOperation[] = [];
     for (const sequence of createdSequences) {

@@ -106,6 +106,12 @@ export const takenNames = (operations: readonly MigrationOperation[]): readonly 
           { ...identityOf(operation.table), name: operation.target },
           ["relation", "type"],
         );
+      case "SetTableSchema":
+        return take(
+          "moving a table to",
+          { name: identityOf(operation.table).name, schema: operation.schema },
+          ["relation", "type"],
+        );
       case "AlterSequence":
         return operation.action._tag === "Rename"
           ? take(

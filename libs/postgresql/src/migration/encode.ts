@@ -226,6 +226,8 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
       }
       case "RenameTable":
         return `ALTER TABLE ${yield* qualified(operation.table)} RENAME TO ${yield* name(operation.target)}`;
+      case "SetTableSchema":
+        return `ALTER TABLE ${yield* qualified(operation.table)} SET SCHEMA ${yield* name(operation.schema)}`;
       case "AlterTable":
         return `ALTER TABLE ${yield* qualified(operation.table)} ${yield* encodeAction(operation.action)}`;
       case "CreateIndex":

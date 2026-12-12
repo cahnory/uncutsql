@@ -146,6 +146,12 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       column as references and does not outline the statement. Fixtures: `valid/alter-sequence.sql`
       (with `pg_dump`'s spelling of a serial column), two `rejected/invalid` and three
       `rejected/out-of-scope`.
+- [x] 9f. Cross-schema table renames (PGT-03-6-d): phase 8 writes `SetTableSchema`
+      (`ALTER TABLE a.t SET SCHEMA b`) first, then `RenameTable` on `b.t` when the name changes
+      too; `takenNames` counts `b.t` between the two. The owned sequences of the table move with
+      `SET SCHEMA` and pair as `SequenceRenamed`: nothing is written when only their schema
+      differs, otherwise one `ALTER SEQUENCE b.old RENAME TO new` after the table statements. They
+      are never dropped and created. Native: pair case `rename-table-schema`, up and down.
 - [x] 9e. Sequence migrations (PGA-03-7, ADR 0022 Decision 5): `lowerMigration` adds phase 6a
       (`DROP DEFAULT` of defaults reading a removed sequence, `OWNED BY NONE` of surviving
       sequences whose owner is dropped or changes, `DROP IDENTITY`), phase 7b (`DROP SEQUENCE …
