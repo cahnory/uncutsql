@@ -67,9 +67,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### PGT-01 — ADR 0056 accepted, speed budget
 
-Status: ADR 0056 accepted 2026-12-12. Baseline at 235e9cdf: synthetic `parse` 53.537 ms, `languageService.analyze` 64.898 ms, fixtures' `parse` sum 43.066 ms; budget (at most 1.25×, checked at PGT-10) in `libs/postgresql/DEVELOPMENT.md`.
-
-Decided 2026-12-12: FINALIZE justification (D5.6), partition parent move (D6.2/6.4), internal-trigger policy and `UnreproducibleTriggerState` (D8.4), no `SYSTEM` selector. D8.4 extended at review to the recheck triggers of deferrable `UNIQUE`, `PRIMARY KEY` and `EXCLUDE` constraints (Claude, under the user's delegation; open to the user's review).
+Status: ADR 0056 accepted 2026-12-12; baseline at 235e9cdf and speed budget (at most 1.25×, checked at PGT-10) in `libs/postgresql/DEVELOPMENT.md`. Settled in ADR 0056: FINALIZE justification (D5.6), partition parent move (D6.2/6.4), internal-trigger policy and `UnreproducibleTriggerState` (D8.4, extended to deferrable `UNIQUE`/`PRIMARY KEY`/`EXCLUDE` recheck triggers, open to the user's review), no `SYSTEM` selector.
 
 - [x] Check ADR 0056 against the code: the `CREATE TABLE`, `ALTER TABLE`, `DROP` and `CREATE INDEX` codecs and their named rejections, `DatabaseTable.options` and `TableOptionsChanged` in core, `UnsupportedTableOption` in `migration/lower.ts`, the drop dependents of `model/alterations.ts`, temporary tables (`model/temporary-tables.ts`), the data-flow uses of constraints and triggers (`model/data-flow.ts`, `model/data-flow-costs.ts`), the driver allowlist. Correct the "Code this relies on" section where it is wrong.
 - [x] Confirm that `UnsupportedTableOption` fits the changes PostgreSQL cannot make in place (Decision 6.4).
