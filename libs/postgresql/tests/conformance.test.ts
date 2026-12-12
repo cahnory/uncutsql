@@ -638,6 +638,8 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE INDEX ON t (a)",
       "CREATE UNIQUE INDEX CONCURRENTLY ON s.t USING btree (a) INCLUDE (b) NULLS NOT DISTINCT WHERE a > 0",
       "CREATE INDEX i ON t (a) NULLS DISTINCT",
+      "CREATE INDEX i ON t (a text_ops(siglen = 8), b)",
+      "CREATE INDEX i ON t (a) INCLUDE (b) NULLS NOT DISTINCT WITH (fillfactor = 70, deduplicate_items) TABLESPACE x WHERE a > 0",
     ],
     rejected: [
       "CREATE INDEX IF NOT EXISTS ON t (a)",
@@ -647,7 +649,9 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE INDEX i ON t (a + 1)",
       "CREATE INDEX i ON t USING gin (a my_ops)",
       "CREATE INDEX i ON t (a public.text_pattern_ops)",
-      "CREATE INDEX i ON t (a text_ops(siglen = 8))",
+      "CREATE INDEX i ON t (a text_ops(siglen = 8)",
+      "CREATE INDEX i ON t (a) TABLESPACE x WITH (fillfactor = 70)",
+      "CREATE INDEX i ON t (a) WITH ()",
       "CREATE INDEX i ON t (a) INCLUDE (lower(b))",
       "CREATE INDEX i ON t (a) NULLS NOT",
       "CREATE INDEX i ON t (a) NULLS NOT DISTINCT INCLUDE (b)",
@@ -940,8 +944,12 @@ const postgresqlCorpus: RuleCorpus = {
     rejected: ["CREATE TABLE t ()", "CREATE FUNCTION f() RETURNS int LANGUAGE c AS 'x'"],
   },
   "statements.INDEX.codec": {
-    accepted: ["CREATE INDEX i ON t (a)", "CREATE UNIQUE INDEX i ON t (lower(a)) WHERE a <> ''"],
-    rejected: ["CREATE TABLE t ()", "CREATE INDEX i ON t (a) TABLESPACE x"],
+    accepted: [
+      "CREATE INDEX i ON t (a)",
+      "CREATE UNIQUE INDEX i ON t (lower(a)) WHERE a <> ''",
+      "CREATE INDEX i ON t (a) TABLESPACE x",
+    ],
+    rejected: ["CREATE TABLE t ()", "CREATE INDEX i ON t (a) TABLESPACE"],
   },
   "statements.SCHEMA.codec": {
     accepted: ["CREATE SCHEMA s"],

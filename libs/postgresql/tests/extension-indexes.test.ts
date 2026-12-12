@@ -188,9 +188,8 @@ test("an operator class follows the declaration, qualifier and method rules", ()
   }
 });
 
-test("class parameters and unknown names stay rejected", () => {
+test("unknown names stay rejected", () => {
   for (const [sql, form] of [
-    ["USING gist (title gist_trgm_ops(siglen = 32))", "an operator class with parameters"],
     ["USING rum (title)", "index access method rum"],
     ["USING gin (title public.gin_other_ops)", "operator class public.gin_other_ops"],
   ] as const) {

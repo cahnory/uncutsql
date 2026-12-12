@@ -220,7 +220,12 @@ import {
   reservedNamespaceName,
 } from "./model/identity.ts";
 import { clusterOn, replicaIdentityIndex } from "./model/index-properties.ts";
-import { indexModel, methodViolations, undeclaredIndexColumns } from "./model/indexes.ts";
+import {
+  indexModel,
+  indexParameterRefusal,
+  methodViolations,
+  undeclaredIndexColumns,
+} from "./model/indexes.ts";
 import { dropNamespace } from "./model/namespace-changes.ts";
 import { namespaceStatement } from "./model/namespaces.ts";
 import { cteQuery } from "./model/query-nodes.ts";
@@ -1701,6 +1706,15 @@ const replay = (
         );
       }
       if (undeclared.length) {
+        return;
+      }
+      const refusedParameters = indexParameterRefusal(statement);
+      if (refusedParameters !== undefined) {
+        report(
+          identity,
+          "IncompatibleChange",
+          `CREATE INDEX ${identity.schema}.${identity.name}: ${refusedParameters}`,
+        );
         return;
       }
       const resolved: NamedCreateIndex = {

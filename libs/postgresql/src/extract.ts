@@ -34,6 +34,7 @@ import { defaultNamespace, relationIdentity } from "./model/identity.ts";
 import { indexModel } from "./model/indexes.ts";
 import { nextvalDefault, sequenceFunctionCalls } from "./model/sequences.ts";
 import { serialColumns } from "./model/serial.ts";
+import { parametersOption, tablespaceOption } from "./model/table-options.ts";
 import { isMaterialized, resolveQuery } from "./model/views.ts";
 
 // ---------------------------------------------------------------------------
@@ -306,7 +307,18 @@ export const restoreDefinitions = (
               | DataType
               | undefined,
         );
-        return { ...index, terms: parsed.terms, where: parsed.where };
+        // The definition also holds the storage parameters and the tablespace (ADR 0056 Decision 2).
+        const stored = Object.fromEntries(
+          Object.entries(parsed.options ?? {}).filter(
+            ([key]) => key === parametersOption || key === tablespaceOption,
+          ),
+        );
+        return {
+          ...index,
+          ...(Object.keys(stored).length === 0 ? {} : { options: { ...index.options, ...stored } }),
+          terms: parsed.terms,
+          where: parsed.where,
+        };
       });
 
     const restoreTable = (table: DatabaseTable): Effect.Effect<DatabaseTable | undefined> =>

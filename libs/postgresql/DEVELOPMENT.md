@@ -2954,6 +2954,36 @@ PGT-06-1: `CREATE INDEX` without a name and `NULLS [NOT] DISTINCT`.
 
 **Breaking changes:** `CreateIndex.name` is optional and `CreateIndex` gains `nulls`; the "an unnamed index" and `NULLS [NOT] DISTINCT` rejections are removed; the index option `postgresql:nullsNotDistinct`; `makeObjectName` callers are unchanged; `figure` of `model/query-result-types.ts` is exported.
 
+PGT-06-2: `WITH (…)`, `TABLESPACE` and operator class parameters.
+
+**Parse.** After `NULLS`: `[WITH (name [= value], …)] [TABLESPACE name]`, then `WHERE`, PostgreSQL's order. `CreateIndex.parameters` and `CreateIndex.tablespace` are present exactly when written; `IndexTerm.opclassParameters` holds `opclass (name = value, …)`. All reuse `storageClauseCodecs` of `codecs/create-table/storage-clauses.ts`. The "operator class with parameters", `WITH` and `TABLESPACE` rejections are removed.
+
+**Model** (index options and term keys; absent when equal to the default):
+
+| Key                      | Value                                                                                                                                                                                                  |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `postgresql:parameters`  | sorted `name=value` reloptions texts, as the table key; `WITH (deduplicate_items)` is `deduplicate_items=true`                                                                                         |
+| `postgresql:tablespace`  | the name; `pg_default` is absent (Decision 3.2)                                                                                                                                                        |
+| term `opclassParameters` | `name=value` texts in written order, as `pg_attribute.attoptions` stores them; recorded, never checked (Decision 3.3). A term with parameters keeps its operator class even when it is the default one |
+
+**Checks** (`indexStorageParameters`, `model/storage-parameters.ts`, `reloptions.c` of PostgreSQL 18; replay reports `IncompatibleChange` as `CREATE INDEX schema.name: <PostgreSQL's 22023 message>`, before anything is modelled). Namespaces are refused first (`unrecognized parameter namespace "toast"`), then each name, repeat and value in written order, as for tables. Lists, verified against 18.7:
+
+| Method       | Parameters                                                                                                                    |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| btree        | `fillfactor` 10..100, `deduplicate_items` bool, `vacuum_cleanup_index_scale_factor` real 0..1e10 (deprecated, still accepted) |
+| hash, spgist | `fillfactor` 10..100                                                                                                          |
+| gist         | `fillfactor` 10..100, `buffering` enum `on`, `off`, `auto`                                                                    |
+| gin          | `fastupdate` bool, `gin_pending_list_limit` 64..INT_MAX                                                                       |
+| brin         | `pages_per_range` 1..131072, `autosummarize` bool                                                                             |
+
+Parameters of an extension access method (`hnsw`, `ivfflat`) are recorded as written (sorted), unchecked. Constraint indexes (PGT-05-4) call the same `indexStorageParameters`.
+
+**Generate.** `indexSyntax` writes the clauses of a new index (values as strings, which PostgreSQL reads for every type); `canonical` keeps the keys, so a changed property is still the drop-and-create lowering until PGT-06-4. `extract` takes the two options from the parsed `pg_get_indexdef`.
+
+**Native checks** (`tests/native/index-properties.ts`, PostgreSQL 18.7): each method's parameters, every clause together, operator class parameters and a real tablespace, replayed, written back and compared by `catalogSnapshot` (now with `reloptions`, tablespace and `attoptions` per index); 20 bound and name refusals compared with PostgreSQL's message; operator class parameters PostgreSQL refuses are recorded. Fixture `migrations-driver-pending/index-properties-create`: the driver refuses indexes with storage parameters, a tablespace or operator class parameters (`Unsupported live schema object index`); move it to `migrations` when it reads them.
+
+**Breaking changes:** `CreateIndex` gains `parameters` and `tablespace`, `IndexTerm` gains `opclassParameters`; the index options `postgresql:parameters` and `postgresql:tablespace` and the term key `opclassParameters`; `defaultTablespace` of `model/table-options.ts` is exported.
+
 ## Parser speed budget (PostgreSQL queries roadmap, ADR 0054)
 
 Baseline of the [PostgreSQL queries roadmap](../../docs/roadmaps/postgresql-queries.md), from

@@ -58,9 +58,9 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | 13   | `inet`                                    | 1       | 6           |
 | 14   | `model: AmbiguousFunctionCall`            | 1       | 4           |
 | 15   | `CREATE DOMAIN`                           | 1       | 2           |
-| 16   | `CREATE INDEX`                            | 1       | 2           |
-| 17   | `ALTER INDEX`                             | 1       | 1           |
-| 18   | `CREATE AGGREGATE`                        | 1       | 1           |
+| 16   | `ALTER INDEX`                             | 1       | 1           |
+| 17   | `CREATE AGGREGATE`                        | 1       | 1           |
+| 18   | `CREATE INDEX`                            | 1       | 1           |
 | 19   | `CREATE OPERATOR`                         | 1       | 1           |
 | 20   | `CREATE PUBLICATION`                      | 1       | 1           |
 | 21   | `FILTER`                                  | 1       | 1           |
@@ -97,11 +97,11 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | 20   | `inet`                                    | 1       | 6           |
 | 21   | `model: AmbiguousFunctionCall`            | 1       | 4           |
 | 22   | `CREATE DOMAIN`                           | 1       | 2           |
-| 23   | `CREATE INDEX`                            | 1       | 2           |
-| 24   | `EXCLUDE`                                 | 1       | 2           |
-| 25   | `model: UndeclaredIndex`                  | 1       | 2           |
-| 26   | `ALTER INDEX`                             | 1       | 1           |
-| 27   | `CREATE AGGREGATE`                        | 1       | 1           |
+| 23   | `EXCLUDE`                                 | 1       | 2           |
+| 24   | `model: UndeclaredIndex`                  | 1       | 2           |
+| 25   | `ALTER INDEX`                             | 1       | 1           |
+| 26   | `CREATE AGGREGATE`                        | 1       | 1           |
+| 27   | `CREATE INDEX`                            | 1       | 1           |
 | 28   | `CREATE OPERATOR`                         | 1       | 1           |
 | 29   | `CREATE PUBLICATION`                      | 1       | 1           |
 | 30   | `CREATE TYPE … AS RANGE`                  | 1       | 1           |
@@ -137,7 +137,7 @@ Session and ownership forms (`SET`, `set_config`, `OWNER TO`, `GRANT`, `REVOKE`,
 | Id                  | Kind    | Origin      | License      | PostgreSQL  | Statements | Rejected | Accepted | Native                                                                                             | Extract                                                       |
 | ------------------- | ------- | ----------- | ------------ | ----------- | ---------- | -------- | -------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
 | atuin-server        | ddl     | application | MIT          | 14          | 35         | 2        | no       | valid on 18.7                                                                                      | round-trips on 18.7                                           |
-| danbooru            | pg_dump | rails       | BSD-2-Clause | unspecified | 844        | 45       | no       | valid on 18.7                                                                                      | omissions on 18.7: 36 unsupported, 363 dependent              |
+| danbooru            | pg_dump | rails       | BSD-2-Clause | unspecified | 844        | 44       | no       | valid on 18.7                                                                                      | omissions on 18.7: 36 unsupported, 363 dependent              |
 | dittofeed           | ddl     | drizzle     | MIT          | 15          | 193        | 80       | no       | valid on 18.7                                                                                      | round-trips on 18.7                                           |
 | feedbin             | pg_dump | rails       | MIT          | unspecified | 345        | 11       | no       | valid on 18.7                                                                                      | omissions on 18.7: 1 unsupported                              |
 | graphile-starter    | pg_dump | other       | MIT          | 13.4        | 289        | 127      | no       | valid on 18.7                                                                                      | omissions on 18.7: 15 unsupported, 23 unmanaged, 30 dependent |

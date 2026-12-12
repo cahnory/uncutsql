@@ -23,6 +23,8 @@ import {
   unsupported,
 } from "./create-table/clauses.ts";
 import type { Reader } from "./create-table/clauses.ts";
+import { storageClauseCodecs } from "./create-table/storage-clauses.ts";
+import type { StorageParameter } from "./create-table/types.ts";
 import { rejectAt } from "./expression/members.ts";
 import type { Expression } from "./expression/types.ts";
 import { keyword } from "./lexical.ts";
@@ -41,6 +43,8 @@ export interface IndexTerm {
   readonly expression: Expression;
   readonly nulls?: "FIRST" | "LAST";
   readonly opclass?: OperatorClassName;
+  /** `opclass (name = value, …)`, present exactly when the parentheses were written (ADR 0056 Decision 2). */
+  readonly opclassParameters?: readonly StorageParameter[];
   readonly order?: "ASC" | "DESC";
 }
 
@@ -72,8 +76,12 @@ export interface CreateIndex {
   readonly method?: string;
   readonly name?: string;
   readonly nulls?: "DISTINCT" | "NOT DISTINCT";
+  /** `WITH (…)`, present exactly when written. */
+  readonly parameters?: readonly StorageParameter[];
   readonly schema?: string;
   readonly table: string;
+  /** `TABLESPACE name`, present exactly when written. */
+  readonly tablespace?: string;
   readonly terms: readonly IndexTerm[];
   readonly unique: boolean;
   readonly where?: Expression;
@@ -108,6 +116,7 @@ const words = {
   unique: keyword("UNIQUE"),
   using: keyword("USING"),
   where: keyword("WHERE"),
+  with: keyword("WITH"),
 };
 
 /** Forms after ON, outside the subset. */
@@ -134,12 +143,6 @@ const isAcceptedClass = (name: string, schema: string | undefined): boolean =>
   extensionOperatorClassNames.has(name) ||
   (operatorClassNames.has(name) && (schema === undefined || schema === "pg_catalog"));
 
-/** Index options after the term list, outside the subset. */
-const rejectedOptions: readonly (readonly [Codec<void>, string])[] = [
-  [keyword("WITH"), "WITH (…) storage parameters"],
-  [keyword("TABLESPACE"), "TABLESPACE"],
-];
-
 /** Whether `expression` is written without parentheses as a term: a column or a function call. */
 const bare = (expression: Expression): boolean => {
   switch (expression._tag) {
@@ -161,8 +164,9 @@ const termShape = "a column, a function call or a parenthesized expression";
 export const indexTermRule = ({
   expression,
   names,
-}: Pick<CreateIndexRules, "expression" | "names">): Codec<IndexTerm> =>
-  make<IndexTerm>({
+}: Pick<CreateIndexRules, "expression" | "names">): Codec<IndexTerm> => {
+  const storage = storageClauseCodecs(names);
+  return make<IndexTerm>({
     decode: (cursor) =>
       Effect.gen(function* () {
         const state = reader(cursor);
@@ -226,6 +230,10 @@ export const indexTermRule = ({
           !(yield* peekOrdering(state)) && (yield* peek(state, names.columnId))
             ? yield* decodeOperatorClass(names, state)
             : undefined;
+        const opclassParameters =
+          opclass !== undefined && (yield* peek(state, openParen))
+            ? yield* storage.readParameters(state)
+            : undefined;
         const order =
           (yield* take(state, words.asc)) !== undefined
             ? "ASC"
@@ -243,6 +251,7 @@ export const indexTermRule = ({
           expression: value,
           ...(nulls === undefined ? {} : { nulls }),
           ...(opclass === undefined ? {} : { opclass }),
+          ...(opclassParameters === undefined ? {} : { opclassParameters }),
           ...(order === undefined ? {} : { order }),
         } as IndexTerm);
       }),
@@ -270,6 +279,11 @@ export const indexTermRule = ({
           parts.push(
             yield* encodeQualifiedName(names, schema === undefined ? { name } : { name, schema }),
           );
+          if (term.opclassParameters !== undefined) {
+            parts[parts.length - 1] += yield* storage.encodeParameters(term.opclassParameters);
+          }
+        } else if (term.opclassParameters !== undefined) {
+          return yield* encodeError("Operator class parameters need an operator class");
         }
         if (term.order !== undefined) {
           if (term.order !== "ASC" && term.order !== "DESC") {
@@ -286,6 +300,7 @@ export const indexTermRule = ({
         return parts.join(" ");
       }),
   });
+};
 
 /** `[COLLATE collation]` after a parenthesized term; a qualified collation is rejected. */
 const decodeCollation = (
@@ -305,8 +320,8 @@ const decodeCollation = (
 
 /**
  * `[schema.]opclass` after a term. A name that is neither built-in nor in the extension catalog, a
- * built-in class qualified by another schema than `pg_catalog` (a user-defined one) and class
- * parameters `(…)` are rejected with their name (ADR 0020 Decision 3, ADR 0026 Decision 3).
+ * built-in class qualified by another schema than `pg_catalog` (a user-defined one) are rejected
+ * with their name (ADR 0020 Decision 3, ADR 0026 Decision 3).
  */
 const decodeOperatorClass = (
   names: PostgresNames,
@@ -319,9 +334,6 @@ const decodeOperatorClass = (
     // A quoted name keeps its case, so `"TEXT_OPS"` is unknown too, as in PostgreSQL.
     if (!isAcceptedClass(written.name, written.schema)) {
       return yield* rejectAt(start, unsupported(label));
-    }
-    if (yield* peek(state, openParen)) {
-      return yield* rejectAt(state.cursor, unsupported("an operator class with parameters"));
     }
     return written.schema === undefined
       ? { name: written.name }
@@ -341,7 +353,8 @@ const peekOrdering = (state: Reader): Effect.Effect<boolean, ParseError> =>
 
 /**
  * Builds `CREATE [UNIQUE] INDEX [CONCURRENTLY] [IF NOT EXISTS] name ON [schema.]table
- * [USING method] ( term [, …] ) [INCLUDE ( column [, …] )] [NULLS [NOT] DISTINCT] [WHERE predicate]`.
+ * [USING method] ( term [, …] ) [INCLUDE ( column [, …] )] [NULLS [NOT] DISTINCT]
+ * [WITH ( parameter [= value] [, …] )] [TABLESPACE name] [WHERE predicate]`.
  * The name is optional except after `IF NOT EXISTS`. The predicate and parenthesized terms read the full
  * `expression`. The forms of ADR 0003 Decision 3's Out list and a method that is
  * neither in `indexMethods` nor in the extension catalog are rejected with committed errors; a qualified index name is a committed error
@@ -350,6 +363,7 @@ const peekOrdering = (state: Reader): Effect.Effect<boolean, ParseError> =>
 export const createIndexRule = (rules: CreateIndexRules): Codec<CreateIndex> => {
   const { names, predicate } = rules;
   const term = indexTermRule(rules);
+  const storage = storageClauseCodecs(names);
   return located(
     "CreateIndex",
     make<CreateIndex>({
@@ -411,7 +425,11 @@ export const createIndexRule = (rules: CreateIndexRules): Codec<CreateIndex> => 
               : (yield* take(state, words.nullsDistinct)) !== undefined
                 ? ("DISTINCT" as const)
                 : undefined;
-          yield* rejectForms(state, rejectedOptions);
+          const parameters =
+            (yield* take(state, words.with)) === undefined
+              ? undefined
+              : yield* storage.readParameters(state);
+          const tablespace = yield* storage.readTablespace(state);
           const where =
             (yield* take(state, words.where)) === undefined
               ? undefined
@@ -424,8 +442,10 @@ export const createIndexRule = (rules: CreateIndexRules): Codec<CreateIndex> => 
             ...(method === undefined ? {} : { method }),
             ...(name === undefined ? {} : { name }),
             ...(nulls === undefined ? {} : { nulls }),
+            ...(parameters === undefined ? {} : { parameters }),
             ...(target.schema === undefined ? {} : { schema: target.schema }),
             table: target.name,
+            ...(tablespace === undefined ? {} : { tablespace }),
             terms,
             unique,
             ...(where === undefined ? {} : { where }),
@@ -462,6 +482,12 @@ export const createIndexRule = (rules: CreateIndexRules): Codec<CreateIndex> => 
             `(${parts.join(", ")})`,
             value.include === undefined ? "" : ` INCLUDE (${included.join(", ")})`,
             value.nulls === undefined ? "" : ` NULLS ${value.nulls}`,
+            value.parameters === undefined
+              ? ""
+              : ` WITH ${yield* storage.encodeParameters(value.parameters)}`,
+            value.tablespace === undefined
+              ? ""
+              : ` ${yield* storage.encodeTablespace(value.tablespace)}`,
             value.where === undefined ? "" : ` WHERE ${yield* predicate.encode(value.where)}`,
           ].join("");
         }),

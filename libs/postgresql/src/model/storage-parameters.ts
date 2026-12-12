@@ -1,11 +1,13 @@
 import { compareCodePoints } from "@uncutsql/core/utils";
 
+import { isIndexMethod } from "../codecs/create-index.ts";
+import type { IndexMethod } from "../codecs/create-index.ts";
 import type { StorageParameter, StorageValue } from "../codecs/create-table/types.ts";
 
 /*
- * Storage parameters of the built-in table access method, checked as PostgreSQL 18 checks them
- * (`src/backend/access/common/reloptions.c`: the heap and TOAST lists, `parse_one_reloption`,
- * `transformRelOptions`). The index lists join them at PGT-06.
+ * Storage parameters of the built-in table and index access methods, checked as PostgreSQL 18
+ * checks them (`src/backend/access/common/reloptions.c`: the heap, TOAST and index lists,
+ * `parse_one_reloption`, `transformRelOptions`).
  */
 
 type Kind =
@@ -187,6 +189,29 @@ const valueRefusal = (name: string, kind: Kind, text: string): string | undefine
   }
 };
 
+/** The parameters of an index of each built-in access method, as `reloptions.c` of PostgreSQL 18 lists them. */
+const indexSpecs: Readonly<Record<IndexMethod, Readonly<Record<string, Spec>>>> = {
+  brin: {
+    autosummarize: heapOnly(bool),
+    pages_per_range: heapOnly(integer(1, 131072)),
+  },
+  btree: {
+    deduplicate_items: heapOnly(bool),
+    fillfactor: heapOnly(integer(10, 100)),
+    vacuum_cleanup_index_scale_factor: heapOnly(real(0, 1e10)),
+  },
+  gin: {
+    fastupdate: heapOnly(bool),
+    gin_pending_list_limit: heapOnly(integer(64, int32Max)),
+  },
+  gist: {
+    buffering: heapOnly({ type: "enum", values: ["on", "off", "auto"] }),
+    fillfactor: heapOnly(integer(10, 100)),
+  },
+  hash: { fillfactor: heapOnly(integer(10, 100)) },
+  spgist: { fillfactor: heapOnly(integer(10, 100)) },
+};
+
 /** The checked storage parameters of a table, or the refusal of PostgreSQL (SQLSTATE 22023 or 0A000). */
 export type TableParameters =
   | {
@@ -278,6 +303,45 @@ export const tableStorageParameters = (
   }
   return { parameters: stored.toSorted(compareCodePoints) };
 };
+
+/**
+ * Checks the `WITH (…)` list of an index of access method `method`, as `transformRelOptions` and
+ * the access method's `amoptions` do: a namespace is refused first, then each name, repeat and
+ * value in written order. The parameters of an extension method are recorded as written, sorted,
+ * unchecked. Also used for the indexes of constraints.
+ */
+export const indexStorageParameters = (
+  method: string,
+  parameters: readonly StorageParameter[],
+): TableParameters => {
+  for (const item of parameters) {
+    if (item.namespace !== undefined) {
+      return { refusal: `unrecognized parameter namespace "${item.namespace}"` };
+    }
+  }
+  if (!isIndexMethod(method)) {
+    return {
+      parameters: parameters
+        .map((item) => `${item.name}=${valueText(item.value)}`)
+        .toSorted(compareCodePoints),
+    };
+  }
+  const checked = checkedItems(parameters, indexSpecs[method], "");
+  return "refusal" in checked
+    ? checked
+    : { parameters: checked.parameters.toSorted(compareCodePoints) };
+};
+
+/**
+ * The `name=value` texts of operator class parameters in written order, as
+ * `pg_attribute.attoptions` stores them for an index column; they are not checked (ADR 0056
+ * Decision 3.3).
+ */
+export const opclassParameterTexts = (parameters: readonly StorageParameter[]): readonly string[] =>
+  parameters.map(
+    (item) =>
+      `${item.namespace === undefined ? "" : `${item.namespace}.`}${item.name}=${valueText(item.value)}`,
+  );
 
 /**
  * The attribute options of a column (`attribute_reloptions`, `ALTER COLUMN … SET (…)`): both are

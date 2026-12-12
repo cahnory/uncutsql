@@ -23,7 +23,7 @@ export const forceRowSecurityOption = "postgresql:forceRowSecurity";
 
 /** The access method and tablespace PostgreSQL uses when none is written. */
 const defaultAccessMethod = "heap";
-const defaultTablespace = "pg_default";
+export const defaultTablespace = "pg_default";
 
 /** The properties a `CREATE TABLE` or `CREATE TABLE … AS` writes. */
 export interface TableProperties {

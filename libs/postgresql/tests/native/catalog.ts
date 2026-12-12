@@ -79,7 +79,11 @@ const queries = {
     ORDER BY 1, 2, 3`,
   indexes: `
     SELECT n.nspname AS schema, t.relname AS "table", i.relname AS name,
-      pg_get_indexdef(i.oid) AS definition, x.indnullsnotdistinct AS "nullsNotDistinct"
+      pg_get_indexdef(i.oid) AS definition, x.indnullsnotdistinct AS "nullsNotDistinct",
+      (SELECT array_agg(o ORDER BY o) FROM unnest(i.reloptions) o) AS parameters,
+      (SELECT s.spcname FROM pg_tablespace s WHERE s.oid = i.reltablespace) AS tablespace,
+      (SELECT json_agg(json_build_object('column', a.attnum, 'options', a.attoptions) ORDER BY a.attnum)
+        FROM pg_attribute a WHERE a.attrelid = i.oid AND a.attoptions IS NOT NULL) AS "columnOptions"
     FROM pg_index x
     JOIN pg_class i ON i.oid = x.indexrelid
     JOIN pg_class t ON t.oid = x.indrelid

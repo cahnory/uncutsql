@@ -146,11 +146,11 @@ PGT-04-6 parses, replays, models and writes back trigger states and gives them t
 ### PGT-06 — Indexes and `ALTER INDEX`
 
 - [x] Unnamed indexes, named as PostgreSQL derives them, collisions included (Decision 10.2).
-- [ ] `NULLS [NOT] DISTINCT`, operator class parameters, `WITH (…)`, `TABLESPACE`, every clause together, as `postgresql:` index options.
+- [x] `NULLS [NOT] DISTINCT`, operator class parameters, `WITH (…)`, `TABLESPACE`, every clause together, as `postgresql:` index options.
 - [ ] `ALTER INDEX [IF EXISTS] … RENAME TO`, `SET TABLESPACE`, `SET (…)`, `RESET (…)`, `ALTER [COLUMN] n SET STATISTICS` (expression columns only, as PostgreSQL requires), `[NO] DEPENDS ON EXTENSION` (Decision 3.4), `ALTER INDEX ALL IN TABLESPACE … [OWNED BY …] SET TABLESPACE [NOWAIT]`.
 - [ ] `generate` writes the changed index properties with `ALTER INDEX`; migration fixtures applied natively.
 
-Status: PGT-06-1 done: an index without a name takes PostgreSQL's derived name in replay, with collision suffixes, and `NULLS [NOT] DISTINCT` is the `postgresql:nullsNotDistinct` option ([record](../../libs/postgresql/DEVELOPMENT.md#indexes-adr-0056-decisions-2-3-and-102-pgt-06)); the other index options and `ALTER INDEX` remain.
+Status: PGT-06-1 done: an index without a name takes PostgreSQL's derived name in replay, with collision suffixes, and `NULLS [NOT] DISTINCT` is the `postgresql:nullsNotDistinct` option ([record](../../libs/postgresql/DEVELOPMENT.md#indexes-adr-0056-decisions-2-3-and-102-pgt-06)). PGT-06-2 done: `WITH (…)`, `TABLESPACE` and operator class parameters are `postgresql:parameters`, `postgresql:tablespace` and the term key `opclassParameters`, checked against PostgreSQL 18's per-method lists (same record); `ALTER INDEX` and changed-property lowering remain.
 
 **Acceptance:** the coverage report shows `CREATE INDEX` covered and modelled except `ON ONLY` (PGT-08) and the setups ADR 0056 settled question 1 settles; `ALTER INDEX and DROP INDEX` covered and modelled except `ATTACH PARTITION` (PGT-08) and the role-setup probes.
 **Depends on:** PGT-03
