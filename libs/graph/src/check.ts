@@ -652,7 +652,8 @@ export class Checker {
     if (known.scalar !== type.scalar) {
       if (!this.paramConflicts.has(name)) {
         this.paramConflicts.add(name);
-        this.issue(at, `param '${name}' is used as ${known.scalar} and as ${type.scalar}`);
+        const [first, second] = [known.scalar, type.scalar].sort();
+        this.issue(at, `param '${name}' is used as ${first} and as ${second}`);
       }
       return;
     }
@@ -768,6 +769,7 @@ export class Checker {
     }
     if (expectation === "set" && !rows.many) {
       this.issue(at, mismatch(rows, expectation));
+      return;
     }
     this.validateFields(node.select, rows.scope, [...at, "select"]);
     if (node.where !== undefined) {

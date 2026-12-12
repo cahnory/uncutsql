@@ -1,0 +1,144 @@
+// Compile-only: the result and param types the types infer from literal definitions.
+import type { Effect } from "effect";
+
+import { graph, run } from "../src/index.ts";
+import type { GraphExecutor, ParamsOf, ResultOf } from "../src/index.ts";
+import { schema } from "./generated/schema.ts";
+
+type Equal<A, B> =
+  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
+const assertType = <T extends true>(): T => true as T;
+
+const db = graph(schema);
+
+const feed = db.query({
+  postList: {
+    from: "posts",
+    select: {
+      author: { from: "author", select: { id: "id", name: "first_name", nickname: "nickname" } },
+      authorPostCount: { count: "author/posts" },
+      body: "content",
+      commentList: {
+        from: "comments",
+        select: {
+          authorName: "author/first_name",
+          label: { concat: ["author/first_name", { value: ": " }, "message"] },
+          parent: { from: "parent", select: { id: "id" } },
+        },
+        where: { or: [{ eq: ["user_id", "../user_id"] }, { gt: ["../likes", 75] }] },
+      },
+      firstCommentId: { min: "$commentList/id" },
+      isPopular: { gt: ["likes", { param: "minLikes" }] },
+      nbShownComments: { count: "$commentList" },
+      totalLikes: { sum: "/posts/likes" },
+    },
+  },
+  topAuthor: {
+    from: "users",
+    limit: 1,
+    select: { name: "first_name" },
+    where: { gt: [{ count: "posts" }, 0] },
+  },
+});
+assertType<
+  Equal<
+    ResultOf<typeof feed>,
+    {
+      postList: {
+        author: { id: number; name: string; nickname: string | null };
+        authorPostCount: number;
+        body: string;
+        commentList: { authorName: string; label: string; parent: { id: number } | null }[];
+        firstCommentId: number | null;
+        isPopular: boolean;
+        nbShownComments: number;
+        totalLikes: number | null;
+      }[];
+      topAuthor: { name: string }[];
+    }
+  >
+>();
+assertType<Equal<ParamsOf<typeof feed>, { minLikes: number }>>();
+
+const nulls = db.query({
+  commentList: {
+    from: "comments",
+    select: {
+      isReply: { not: [{ isNull: ["parent_id"] }] },
+      notBob: { isDistinct: ["author/nickname", { param: "nickname" }] },
+      repliesToAda: { eq: ["parent/author/first_name", { value: "Ada" }] },
+    },
+  },
+});
+assertType<
+  Equal<
+    ResultOf<typeof nulls>,
+    { commentList: { isReply: boolean; notBob: boolean; repliesToAda: boolean | null }[] }
+  >
+>();
+// A NULL-safe comparison with a nullable operand takes NULL.
+assertType<Equal<ParamsOf<typeof nulls>, { nickname: string | null }>>();
+
+const publish = db.mutation({
+  create: "posts",
+  select: { comments: { from: "comments", select: { id: "id" } }, id: "id", slug: "slug" },
+  values: {
+    comments: [{ message: { param: "firstComment" }, user_id: "../user_id" }],
+    content: { param: "content" },
+    user_id: { param: "authorId" },
+  },
+});
+assertType<
+  Equal<ResultOf<typeof publish>, { comments: { id: number }[]; id: number; slug: string | null }>
+>();
+assertType<
+  Equal<ParamsOf<typeof publish>, { authorId: number; content: string; firstComment: string }>
+>();
+
+const ensureUser = db.mutation({
+  create: "users",
+  onConflict: { on: ["email"], set: "nothing" },
+  select: { id: "id" },
+  values: {
+    email: { param: "email" },
+    first_name: { param: "firstName" },
+    nickname: { param: "nickname" },
+  },
+});
+assertType<Equal<ResultOf<typeof ensureUser>, { id: number } | null>>();
+assertType<
+  Equal<ParamsOf<typeof ensureUser>, { email: string; firstName: string; nickname: string | null }>
+>();
+
+const like = db.mutation({
+  select: { likes: "likes" },
+  set: { likes: { add: ["likes", 1] } },
+  update: "posts",
+  where: { eq: ["id", { param: "postId" }] },
+});
+assertType<Equal<ResultOf<typeof like>, { likes: number }[]>>();
+
+const purge = db.mutation({ delete: "comments", where: { eq: ["post_id", { param: "postId" }] } });
+assertType<Equal<ResultOf<typeof purge>, number>>();
+
+// `run` takes the params of the definition and gives its result.
+declare const executor: GraphExecutor;
+const liked = run(executor, like, { postId: 1 });
+assertType<Equal<Effect.Success<typeof liked>, { likes: number }[]>>();
+// @ts-expect-error a param of the wrong type
+run(executor, like, { postId: "1" });
+// @ts-expect-error a missing param
+run(executor, like, {});
+// A definition without params takes none.
+run(executor, db.query({ u: { from: "users", select: { id: "id" } } }));
+
+// Missing keys are reported where they are missing.
+// @ts-expect-error update without where
+db.mutation({ set: { likes: 0 }, update: "posts" });
+// @ts-expect-error a param with two types
+db.query({
+  p: {
+    from: "posts",
+    select: { a: { eq: ["likes", { param: "x" }] }, b: { eq: ["content", { param: "x" }] } },
+  },
+});

@@ -1,0 +1,233 @@
+// Params: each `{ param }` gets its type from the position it is written in (a column, the other
+// operand of a comparison, an arithmetic or logical operand). The same param in several positions
+// must have one scalar; it may be NULL only if every position takes NULL.
+import type { GraphSchema } from "../schema.ts";
+import type {
+  AliasId,
+  ConflictScope,
+  CreatingScope,
+  NodeScope,
+  Position,
+  QueryScope,
+  Rows,
+  RowScope,
+  Scalar,
+  ScalarOfColumn,
+  Scope,
+  StringKey,
+  TsOf,
+  TypeOf,
+  Value,
+} from "./read.ts";
+
+type Entry<N, P> = P extends Position
+  ? { name: N; nullable: P["nullable"]; scalar: P["scalar"] }
+  : never;
+
+type Comparison = "eq" | "gt" | "gte" | "lt" | "lte" | "neq" | "isDistinct" | "isNotDistinct";
+
+type Other<Op, R> =
+  R extends Value<infer V, infer N, false, infer P>
+    ? [P] extends [never]
+      ? V extends "null" | "unknown"
+        ? never
+        : { nullable: Op extends "isDistinct" | "isNotDistinct" ? N : false; scalar: V }
+      : never
+    : never;
+
+type Known<A, S extends Scope> = A extends readonly [infer Head, ...infer Rest]
+  ? TypeOf<Head, S> extends Value<infer V, boolean, boolean, infer P>
+    ? [P] extends [never]
+      ? V extends "null" | "unknown"
+        ? Known<Rest, S>
+        : V
+      : Known<Rest, S>
+    : Known<Rest, S>
+  : never;
+
+type Each<A, S extends Scope, P> = A extends readonly unknown[]
+  ? { [I in keyof A]: Collect<A[I], S, P> }[number]
+  : never;
+
+type Boolean = { nullable: false; scalar: "boolean" };
+
+/** The params of an expression, as entries `{ name, scalar, nullable }`. */
+export type Collect<X, S extends Scope, P> = X extends { param: infer N }
+  ? Entry<N, P>
+  : X extends string | number | boolean | null | { value: unknown }
+    ? never
+    : X extends { from: string }
+      ? CollectNode<X, S, `${S["id"]}/~inline`>
+      : X extends { count: infer A } | { sum: infer A } | { min: infer A } | { max: infer A }
+        ? Collect<A, S, never>
+        : keyof X extends infer Op
+          ? X[Op & keyof X] extends infer A
+            ? Op extends Comparison
+              ? A extends readonly [infer L, infer R]
+                ? Collect<L, S, Other<Op, TypeOf<R, S>>> | Collect<R, S, Other<Op, TypeOf<L, S>>>
+                : never
+              : Op extends "and" | "or" | "not"
+                ? Each<A, S, Boolean>
+                : Op extends "concat"
+                  ? Each<A, S, { nullable: false; scalar: "string" }>
+                  : Op extends "add" | "sub" | "mul" | "div"
+                    ? Each<A, S, { nullable: false; scalar: "number" }>
+                    : Op extends "required"
+                      ? Each<
+                          A,
+                          S,
+                          P extends Position ? { nullable: false; scalar: P["scalar"] } : never
+                        >
+                      : Op extends "coalesce"
+                        ? Each<
+                            A,
+                            S,
+                            [Known<A, S>] extends [never]
+                              ? P
+                              : { nullable: false; scalar: Known<A, S> }
+                          >
+                        : never
+            : never
+          : never;
+
+type CollectFields<Sel, S extends Scope> = {
+  [F in keyof Sel]: Sel[F] extends { from: string }
+    ? CollectNode<Sel[F], S, AliasId<S, F & string>>
+    : Collect<Sel[F], S, never>;
+}[keyof Sel];
+
+type CollectNode<X extends { from: string }, S extends Scope, Id extends string> =
+  NodeScope<X, S, Id> extends Rows<infer Inner extends Scope, boolean, boolean>
+    ?
+        | (X extends { where: infer W } ? Collect<W, Inner, Boolean> : never)
+        | (X extends { select: infer Sel } ? CollectFields<Sel, Inner> : never)
+    : never;
+
+type Columns<DB extends GraphSchema, T extends string> = DB["tables"][T]["columns"];
+
+type CollectRow<DB extends GraphSchema, Row, T extends string, S extends Scope> = {
+  [K in keyof Row]: K extends StringKey<Columns<DB, T>>
+    ? Collect<
+        Row[K],
+        S,
+        {
+          nullable: Columns<DB, T>[K]["nullable"];
+          scalar: ScalarOfColumn<Columns<DB, T>[K]["type"]>;
+        }
+      >
+    : K extends StringKey<DB["tables"][T]["relations"]>
+      ? Row[K] extends readonly unknown[]
+        ? DB["tables"][T]["relations"][K]["table"] extends infer Target extends string
+          ? CollectRow<DB, Row[K][number], Target, CreatingScope<DB, Target, S, `${S["id"]}/${K}`>>
+          : never
+        : never
+      : never;
+}[keyof Row];
+
+type CollectSet<DB extends GraphSchema, Set, T extends string, S extends Scope> = {
+  [K in keyof Set]: K extends StringKey<Columns<DB, T>>
+    ? Collect<
+        Set[K],
+        S,
+        {
+          nullable: Columns<DB, T>[K]["nullable"];
+          scalar: ScalarOfColumn<Columns<DB, T>[K]["type"]>;
+        }
+      >
+    : never;
+}[keyof Set];
+
+type CollectMutation<DB extends GraphSchema, M> = M extends { create: infer T extends string }
+  ?
+      | (M extends { values: infer V }
+          ? CollectRow<
+              DB,
+              V extends readonly unknown[] ? V[number] : V,
+              T,
+              CreatingScope<DB, T, null, "">
+            >
+          : never)
+      | (M extends { onConflict: { set: infer Set } }
+          ? Set extends "nothing"
+            ? never
+            : CollectSet<DB, Set, T, ConflictScope<DB, T>>
+          : never)
+      | (M extends { select: infer Sel } ? CollectFields<Sel, RowScope<DB, T, Sel, "read">> : never)
+  : M extends { update: infer T extends string }
+    ?
+        | (M extends { set: infer Set }
+            ? CollectSet<DB, Set, T, RowScope<DB, T, null, "set">>
+            : never)
+        | (M extends { where: infer W }
+            ? Collect<W, RowScope<DB, T, null, "read">, Boolean>
+            : never)
+        | (M extends { select: infer Sel }
+            ? CollectFields<Sel, RowScope<DB, T, Sel, "read">>
+            : never)
+    : M extends { delete: infer T extends string }
+      ?
+          | (M extends { where: infer W }
+              ? Collect<W, RowScope<DB, T, null, "read">, Boolean>
+              : never)
+          | (M extends { select: infer Sel }
+              ? CollectFields<Sel, RowScope<DB, T, Sel, "returning">>
+              : never)
+      : never;
+
+type ParamsOfEntries<E> = [E] extends [never]
+  ? Record<never, never>
+  : {
+      -readonly [N in E extends { name: infer Name extends string } ? Name : never]: Extract<
+        E,
+        { name: N }
+      > extends infer Of
+        ? Of extends { scalar: infer S extends Scalar }
+          ? TsOf<S> | (Extract<Of, { nullable: false }> extends never ? null : never)
+          : never
+        : never;
+    };
+
+/** Params used with two scalars: each becomes a required key named by the message. */
+type Conflicts<E> = {
+  [N in E extends { name: infer Name extends string } ? Name : never]: Extract<
+    E,
+    { name: N }
+  > extends { scalar: infer S }
+    ? Ordered<S> extends [infer A extends string, infer B extends string, ...string[]]
+      ? `✗ param '${N}' is used as ${A} and as ${B}`
+      : never
+    : never;
+}[E extends { name: infer Name extends string } ? Name : never];
+
+/** The scalars of a union in alphabetical order (the checker sorts them the same way). */
+type Ordered<
+  S,
+  All extends readonly string[] = [
+    "binary",
+    "boolean",
+    "json",
+    "null",
+    "number",
+    "string",
+    "unknown",
+  ],
+> = All extends readonly [infer Head extends string, ...infer Rest extends readonly string[]]
+  ? Head extends S
+    ? [Head, ...Ordered<S, Rest>]
+    : Ordered<S, Rest>
+  : [];
+
+export type QueryParams<DB extends GraphSchema, Q> = ParamsOfEntries<
+  CollectFields<Q, QueryScope<DB, Q>>
+>;
+export type MutationParams<DB extends GraphSchema, M> = ParamsOfEntries<CollectMutation<DB, M>>;
+
+export type ParamConflicts<E> = [Conflicts<E>] extends [never]
+  ? unknown
+  : { [K in Conflicts<E> & string]: never };
+export type QueryParamConflicts<DB extends GraphSchema, Q> = ParamConflicts<
+  CollectFields<Q, QueryScope<DB, Q>>
+>;
+export type MutationParamConflicts<DB extends GraphSchema, M> = ParamConflicts<
+  CollectMutation<DB, M>
+>;

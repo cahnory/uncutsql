@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
+import { renderGraphSchemaModule } from "../src/index.ts";
 import { graphOf, postgresqlSql, sqliteSql } from "./fixtures.ts";
 
 for (const [dialect, sql] of [
@@ -81,4 +83,9 @@ test("two foreign keys to the same table name their reverse sides apart", () => 
   assert.deepEqual(Object.keys(tables["posts"]!.relations), ["author", "editor"]);
   assert.deepEqual(Object.keys(tables["users"]!.relations), ["postsByAuthor", "postsByEditor"]);
   assert.equal(tables["posts"]!.relations["editor"]!.nullable, true);
+});
+
+test("the generated schema module of the tests is up to date", () => {
+  const expected = renderGraphSchemaModule(graphOf("sqlite", sqliteSql), "../../src/index.ts");
+  assert.equal(readFileSync(new URL("generated/schema.ts", import.meta.url), "utf8"), expected);
 });

@@ -1,0 +1,937 @@
+// The read side of the types: scopes, the path walk, expression typing, validation as a mirror of
+// the definition, result types. The twin of `check.ts`: same rules, same messages.
+//
+// Resolution does not carry the alias trail: TypeScript caches an instantiation by its arguments,
+// and a trail argument would make every reference to an alias a new instantiation that retypes
+// its whole definition. The trail lives in a separate, syntactic cycle walk (`CyclePath`), which
+// only runs to name a cycle once a path fails; resolution is guarded by `CycleAt`.
+import type { GraphSchema } from "../schema.ts";
+
+// ---------------------------------------------------------------------------
+// Values
+
+export type Scalar = "binary" | "boolean" | "json" | "null" | "number" | "string" | "unknown";
+
+export type ScalarOfColumn<T> = T extends "integer" | "real"
+  ? "number"
+  : T extends "boolean"
+    ? "boolean"
+    : T extends "json"
+      ? "json"
+      : T extends "binary"
+        ? "binary"
+        : "string";
+
+/** The TypeScript type of a scalar. */
+export type TsOf<S> = S extends "number"
+  ? number
+  : S extends "string"
+    ? string
+    : S extends "boolean"
+      ? boolean
+      : S extends "binary"
+        ? Uint8Array
+        : S extends "null"
+          ? null
+          : unknown;
+
+export type Value<S extends Scalar, N extends boolean, M extends boolean, P = never> = {
+  kind: "value";
+  many: M;
+  nullable: N;
+  param: P;
+  scalar: S;
+};
+
+export type Rows<S extends Scope, M extends boolean, N extends boolean> = {
+  kind: "rows";
+  many: M;
+  nullable: N;
+  scope: S;
+};
+
+export type Fail<Message extends string, H = never> = { hint: H; kind: "fail"; message: Message };
+type Hint<Prefix extends string, S extends Scope> = { prefix: Prefix; scope: S };
+
+export type Then<R, Out> = R extends Fail<string, unknown> ? R : Out;
+
+// ---------------------------------------------------------------------------
+// Scopes
+
+/** A row the paths start from. See `Scope` in check.ts for `creating`, `write` and `proposed`. */
+export type Scope = {
+  creating: boolean;
+  db: GraphSchema;
+  id: string;
+  parent: Scope | null;
+  proposed: Scope | null;
+  root: Scope | null;
+  select: unknown;
+  table: string | null;
+  write: "read" | "returning" | "set" | "values";
+};
+
+export type QueryScope<DB extends GraphSchema, Q> = {
+  creating: false;
+  db: DB;
+  id: "";
+  parent: null;
+  proposed: null;
+  root: null;
+  select: Q;
+  table: null;
+  write: "read";
+};
+
+export type RootOf<S extends Scope> = S["root"] extends infer R extends Scope ? R : S;
+
+type MutationRoot<DB extends GraphSchema> = QueryScope<DB, null>;
+
+export type RowScope<DB extends GraphSchema, T extends string, Sel, W extends Scope["write"]> = {
+  creating: false;
+  db: DB;
+  id: "";
+  parent: null;
+  proposed: null;
+  root: MutationRoot<DB>;
+  select: Sel;
+  table: T;
+  write: W;
+};
+
+export type CreatingScope<
+  DB extends GraphSchema,
+  T extends string,
+  Parent extends Scope | null,
+  Id extends string,
+> = {
+  creating: true;
+  db: DB;
+  id: Id;
+  parent: Parent extends Scope ? Readable<Parent> : null;
+  proposed: null;
+  root: MutationRoot<DB>;
+  select: null;
+  table: T;
+  write: "values";
+};
+
+type Readable<S extends Scope> = { [K in keyof S]: K extends "creating" ? false : S[K] };
+
+export type ConflictScope<DB extends GraphSchema, T extends string> = Omit<
+  RowScope<DB, T, null, "set">,
+  "proposed"
+> & {
+  proposed: {
+    [K in keyof RowScope<DB, T, null, "set">]: K extends "id"
+      ? "/~new"
+      : RowScope<DB, T, null, "set">[K];
+  };
+};
+
+type TableOf<S extends Scope> = S["table"] extends infer T extends keyof S["db"]["tables"]
+  ? S["db"]["tables"][T]
+  : never;
+
+type NoRead<S extends Scope> = S["write"] extends "values"
+  ? "values cannot read other rows in v1, pass it as a param"
+  : S["write"] extends "set"
+    ? "set cannot read other rows in v1, pass it as a param"
+    : "the select of a delete reads the columns of the deleted row only";
+
+export type AliasId<S extends { id: string }, Alias extends string> = `${S["id"]}/$${Alias}`;
+
+export type StringKey<T> = Extract<keyof T, string>;
+type Or<A extends boolean, B extends boolean> = A extends true ? true : B;
+export type SelectOf<X> = X extends { select: infer Sel } ? Sel : null;
+
+export type Join<T extends readonly string[], Sep extends string = " → "> = T extends readonly [
+  infer Head extends string,
+]
+  ? Head
+  : T extends readonly [infer Head extends string, ...infer Rest extends readonly string[]]
+    ? `${Head}${Sep}${Join<Rest, Sep>}`
+    : "";
+
+export type Split<P extends string> = P extends `${infer Head}/${infer Rest}`
+  ? [Head, ...Split<Rest>]
+  : [P];
+
+// ---------------------------------------------------------------------------
+// Cycle walk: alias references only, syntactically, with the trail.
+
+type Ok = { kind: "ok" };
+type CScope = { id: string; parent: unknown; root: unknown; select: unknown };
+type CRoot<S extends CScope> = S["root"] extends infer R extends CScope ? R : S;
+type Chain<P extends string, R> =
+  R extends Fail<infer Message, unknown> ? Fail<`'${P}' → ${Message}`> : R;
+
+export type CyclePath<
+  P extends string,
+  S extends CScope,
+  T extends string[],
+> = P extends `/${infer Rest}`
+  ? CycleWalk<P, Split<Rest>, CRoot<S>, T, false>
+  : CycleWalk<P, Split<P>, S, T, false>;
+
+type CycleWalk<
+  P extends string,
+  Segments extends string[],
+  S extends CScope,
+  T extends string[],
+  Descended extends boolean,
+> = Segments extends [infer Head extends string, ...infer Rest extends string[]]
+  ? Head extends "."
+    ? CycleWalk<P, Rest, S, T, Descended>
+    : Head extends ".."
+      ? Descended extends false
+        ? S["parent"] extends infer Up extends CScope
+          ? CycleWalk<P, Rest, Up, T, false>
+          : Ok
+        : Ok
+      : Head extends `$${infer Alias}`
+        ? CycleAlias<P, Alias, Rest, S, T>
+        : Ok
+  : Ok;
+
+type CycleAlias<
+  P extends string,
+  Alias extends string,
+  Rest extends string[],
+  S extends CScope,
+  T extends string[],
+> =
+  Alias extends StringKey<S["select"]>
+    ? AliasId<S, Alias> extends T[number]
+      ? Fail<`'${P}': cycle ${Join<[...T, AliasId<S, Alias>]>}`>
+      : S["select"][Alias] extends infer Field
+        ? Field extends { from: string }
+          ? Chain<
+              P,
+              CycleRows<Field, S, AliasId<S, Alias>, [...T, AliasId<S, Alias>]>
+            > extends infer R extends Fail<string, unknown>
+            ? R
+            : CycleWalk<
+                P,
+                Rest,
+                { id: AliasId<S, Alias>; parent: S; root: CRoot<S>; select: SelectOf<Field> },
+                T,
+                true
+              >
+          : Rest extends []
+            ? Chain<P, CycleExpr<Field, S, [...T, AliasId<S, Alias>]>>
+            : Ok
+        : never
+    : Ok;
+
+type CycleRows<
+  X extends { from: string },
+  S extends CScope,
+  Id extends string,
+  T extends string[],
+> =
+  CyclePath<X["from"], S, T> extends infer R extends Fail<string, unknown>
+    ? R
+    : X extends { where: infer W }
+      ? CycleExpr<W, { id: Id; parent: S; root: CRoot<S>; select: SelectOf<X> }, T>
+      : Ok;
+
+type CycleExpr<X, S extends CScope, T extends string[]> = X extends string
+  ? CyclePath<X, S, T>
+  : X extends boolean | null | number | { value: unknown } | { param: unknown }
+    ? Ok
+    : X extends { from: string }
+      ? CycleRows<X, S, `${S["id"]}/~inline`, T>
+      : X[keyof X] extends infer A
+        ? A extends readonly unknown[]
+          ? CycleEach<A, S, T>
+          : CycleExpr<A, S, T>
+        : never;
+
+type CycleEach<
+  A extends readonly unknown[],
+  S extends CScope,
+  T extends string[],
+> = A extends readonly [infer Head, ...infer Rest]
+  ? CycleExpr<Head, S, T> extends infer R extends Fail<string, unknown>
+    ? R
+    : CycleEach<Rest, S, T>
+  : Ok;
+
+/** Is this alias on a cycle, or does it lead to one? Keyed by scope and alias only. */
+type CycleAt<S extends Scope, Alias extends string> = CycleAlias<`$${Alias}`, Alias, [], S, []>;
+
+// ---------------------------------------------------------------------------
+// Path walk
+
+type LiteralHint<Prefix extends string> = Prefix extends ""
+  ? ' (a string is a path; a string literal is written { value: "..." })'
+  : "";
+
+export type ResolvePath<P extends string, S extends Scope> = P extends `/${infer Rest}`
+  ? S["write"] extends "read"
+    ? Walk<P, Split<Rest>, RootOf<S>, false, false, "/", false, false>
+    : Fail<`'${P}': ${NoRead<S>}`>
+  : Walk<P, Split<P>, S, false, false, "", false, true>;
+
+type Walk<
+  P extends string,
+  Segments extends string[],
+  S extends Scope,
+  Many extends boolean,
+  Nullable extends boolean,
+  Prefix extends string,
+  Descended extends boolean,
+  Self extends boolean,
+> = Segments extends [infer Head extends string, ...infer Rest extends string[]]
+  ? Head extends "."
+    ? Walk<P, Rest, S, Many, Nullable, `${Prefix}./`, Descended, Self>
+    : Head extends ".."
+      ? Descended extends true
+        ? Fail<`'${P}': '..' is only allowed at the start of a path`>
+        : S["parent"] extends infer Up extends Scope
+          ? Walk<P, Rest, Up, Many, Nullable, `${Prefix}../`, false, false>
+          : Fail<`'${P}': nothing above the query root`>
+      : Head extends "~new"
+        ? [Descended, S["proposed"]] extends [false, infer New extends Scope]
+          ? Walk<P, Rest, New, Many, Nullable, `${Prefix}~new/`, true, false>
+          : Fail<`'${P}': '~new' is the row proposed to an upsert, it only starts a path in onConflict.set`>
+        : Head extends `$${infer Alias}`
+          ? S["write"] extends "read"
+            ? WalkAlias<P, Alias, Rest, S, Many, Nullable, Prefix>
+            : Fail<`'${P}': ${NoRead<S>}`>
+          : WalkSchema<P, Head, Rest, S, Many, Nullable, Prefix, Self>
+  : Rows<S, Many, Nullable>;
+
+type WalkSchema<
+  P extends string,
+  Name extends string,
+  Rest extends string[],
+  S extends Scope,
+  Many extends boolean,
+  Nullable extends boolean,
+  Prefix extends string,
+  Self extends boolean,
+> = [TableOf<S>] extends [never]
+  ? // At the root: a table.
+    S["write"] extends "read"
+    ? Name extends StringKey<S["db"]["tables"]>
+      ? Walk<
+          P,
+          Rest,
+          {
+            creating: false;
+            db: S["db"];
+            id: `/${Name}`;
+            parent: S;
+            proposed: null;
+            root: RootOf<S>;
+            select: null;
+            table: Name;
+            write: "read";
+          },
+          true,
+          false,
+          `${Prefix}${Name}/`,
+          true,
+          false
+        >
+      : Fail<`'${P}': unknown segment '${Name}'${LiteralHint<Prefix>}`, Hint<Prefix, S>>
+    : Fail<`'${P}': ${NoRead<S>}`, Hint<Prefix, S>>
+  : TableOf<S> extends infer Table extends GraphSchema["tables"][string]
+    ? Name extends StringKey<Table["columns"]>
+      ? Rest extends []
+        ? [S["creating"], Self] extends [true, true]
+          ? Fail<`'${P}': the row being created cannot be read in its own values, use '..' for the parent row or a param`>
+          : Value<
+              ScalarOfColumn<Table["columns"][Name]["type"]>,
+              Or<Table["columns"][Name]["nullable"], Nullable>,
+              Many
+            >
+        : Fail<`'${P}': '${Name}' is a column, the path cannot go further`>
+      : Name extends StringKey<Table["relations"]>
+        ? S["write"] extends "read"
+          ? Table["relations"][Name] extends infer Relation extends
+              GraphSchema["tables"][string]["relations"][string]
+            ? Walk<
+                P,
+                Rest,
+                {
+                  creating: false;
+                  db: S["db"];
+                  id: `${S["id"]}/${Name}`;
+                  parent: S;
+                  proposed: null;
+                  root: RootOf<S>;
+                  select: null;
+                  table: Relation["table"];
+                  write: "read";
+                },
+                Or<Many, Relation["cardinality"] extends "many" ? true : false>,
+                Or<Nullable, Relation["nullable"]>,
+                `${Prefix}${Name}/`,
+                true,
+                false
+              >
+            : never
+          : Fail<`'${P}': ${NoRead<S>}`>
+        : Fail<`'${P}': unknown segment '${Name}'${LiteralHint<Prefix>}`, Hint<Prefix, S>>
+    : never;
+
+type WalkAlias<
+  P extends string,
+  Alias extends string,
+  Rest extends string[],
+  S extends Scope,
+  Many extends boolean,
+  Nullable extends boolean,
+  Prefix extends string,
+> =
+  Alias extends StringKey<S["select"]>
+    ? CycleAt<S, Alias> extends Fail<infer Message, unknown>
+      ? Fail<`'${P}' → ${Message}`, Hint<Prefix, S>>
+      : S["select"][Alias] extends infer Field
+        ? Field extends { from: string }
+          ? NodeOf<Field, S, AliasId<S, Alias>> extends infer R
+            ? R extends Rows<infer Inner extends Scope, infer M, infer N>
+              ? Walk<
+                  P,
+                  Rest,
+                  Inner,
+                  Or<Many, M>,
+                  Or<Nullable, N>,
+                  `${Prefix}$${Alias}/`,
+                  true,
+                  false
+                >
+              : R extends Fail<infer Message, unknown>
+                ? Fail<`'${P}' → ${Message}`, Hint<Prefix, S>>
+                : never
+            : never
+          : Rest extends []
+            ? TypeOf<Field, S> extends infer R
+              ? R extends Value<infer V, infer N, false, unknown>
+                ? Value<V, Or<N, Nullable>, Many>
+                : R extends Fail<infer Message, unknown>
+                  ? Fail<`'${P}' → ${Message}`, Hint<Prefix, S>>
+                  : Fail<`'${P}': '$${Alias}' is not a single value`>
+              : never
+            : Fail<`'${P}': '$${Alias}' is a value, the path cannot go further`>
+        : never
+    : Fail<`'${P}': unknown segment '$${Alias}'`, Hint<Prefix, S>>;
+
+// A node's `from` is resolved in the scope around it. A filtered `one` node becomes nullable.
+export type NodeScope<X extends { from: string }, S extends Scope, Id extends string> =
+  ResolvePath<X["from"], S> extends infer R
+    ? R extends Rows<infer Inner extends Scope, infer M, infer N>
+      ? Rows<
+          {
+            creating: false;
+            db: S["db"];
+            id: Id;
+            parent: S;
+            proposed: null;
+            root: RootOf<S>;
+            select: SelectOf<X>;
+            table: Inner["table"];
+            write: "read";
+          },
+          M,
+          M extends true ? false : X extends { where: unknown } ? true : N
+        >
+      : R extends Fail<infer Message, infer H>
+        ? Fail<Message, H>
+        : Fail<`'${X["from"]}': 'from' must lead to rows, not to a value`>
+    : never;
+
+// Referencing a node depends on its rows: its `from` and its `where`.
+type NodeOf<X extends { from: string }, S extends Scope, Id extends string> =
+  NodeScope<X, S, Id> extends infer R
+    ? R extends Rows<infer Inner extends Scope, boolean, boolean>
+      ? X extends { where: infer W }
+        ? Then<TypeOf<W, Inner>, R>
+        : R
+      : R
+    : never;
+
+// ---------------------------------------------------------------------------
+// Expression typing
+
+type Comparison = "eq" | "gt" | "gte" | "lt" | "lte" | "neq";
+type NullSafe = "isDistinct" | "isNotDistinct";
+type Arithmetic = "add" | "div" | "mul" | "sub";
+export type Operator =
+  | Arithmetic
+  | Comparison
+  | NullSafe
+  | "and"
+  | "coalesce"
+  | "concat"
+  | "isNull"
+  | "not"
+  | "or"
+  | "required";
+type Aggregate = "count" | "max" | "min" | "sum";
+
+type ScalarOfLiteral<V> = V extends null
+  ? "null"
+  : V extends string
+    ? "string"
+    : V extends number
+      ? "number"
+      : V extends boolean
+        ? "boolean"
+        : "unknown";
+
+type HasNull<A, S extends Scope> = A extends readonly [infer Head, ...infer Rest]
+  ? TypeOf<Head, S> extends Value<Scalar, true, boolean, unknown>
+    ? true
+    : HasNull<Rest, S>
+  : false;
+
+type FirstFail<A, S extends Scope> = A extends readonly [infer Head, ...infer Rest]
+  ? TypeOf<Head, S> extends infer R
+    ? R extends Fail<string, unknown>
+      ? R
+      : FirstFail<Rest, S>
+    : never
+  : Ok;
+
+/** The first operand whose scalar is known: it types the others (coalesce). */
+type KnownScalar<A, S extends Scope> = A extends readonly [infer Head, ...infer Rest]
+  ? TypeOf<Head, S> extends Value<infer V, boolean, boolean, infer P>
+    ? [P] extends [never]
+      ? V extends "null" | "unknown"
+        ? KnownScalar<Rest, S>
+        : V
+      : KnownScalar<Rest, S>
+    : KnownScalar<Rest, S>
+  : never;
+
+type AllNull<A, S extends Scope> = A extends readonly [infer Head, ...infer Rest]
+  ? TypeOf<Head, S> extends Value<Scalar, true, boolean, unknown>
+    ? AllNull<Rest, S>
+    : false
+  : true;
+
+export type TypeOf<X, S extends Scope> = X extends string
+  ? ResolvePath<X, S>
+  : X extends boolean | null | number
+    ? Value<ScalarOfLiteral<X>, X extends null ? true : false, false>
+    : X extends { value: infer V }
+      ? Value<ScalarOfLiteral<V>, V extends null ? true : false, false>
+      : X extends { param: infer N }
+        ? Value<"unknown", false, false, N>
+        : X extends { from: string }
+          ? NodeOf<X, S, `${S["id"]}/~inline`>
+          : X extends { count: infer A }
+            ? Then<TypeOf<A, S>, Value<"number", false, false>>
+            : X extends { sum: infer A }
+              ? Then<TypeOf<A, S>, Value<"number", true, false>>
+              : X extends { min: infer A } | { max: infer A }
+                ? TypeOf<A, S> extends infer R
+                  ? R extends Value<infer V, boolean, boolean, unknown>
+                    ? Value<V, true, false>
+                    : Then<R, Fail<"min/max takes a set of values">>
+                  : never
+                : TypeOfCall<X, S>;
+
+type TypeOfCall<X, S extends Scope> = keyof X extends infer Op extends Operator
+  ? X[Op & keyof X] extends infer A
+    ? FirstFail<A, S> extends infer F extends Fail<string, unknown>
+      ? F
+      : Op extends NullSafe | "isNull"
+        ? Value<"boolean", false, false>
+        : Op extends Comparison | "and" | "or" | "not"
+          ? Value<"boolean", HasNull<A, S>, false>
+          : Op extends "concat"
+            ? Value<"string", HasNull<A, S>, false>
+            : Op extends Arithmetic
+              ? Value<"number", HasNull<A, S>, false>
+              : Op extends "required"
+                ? A extends readonly [infer Only]
+                  ? TypeOf<Only, S> extends Value<infer V, boolean, false, unknown>
+                    ? Value<V, false, false>
+                    : Fail<"required takes one value">
+                  : Fail<"required takes one value">
+                : // coalesce: NULL only when every operand may be NULL.
+                  Value<
+                    [KnownScalar<A, S>] extends [never] ? "unknown" : KnownScalar<A, S>,
+                    AllNull<A, S>,
+                    false
+                  >
+    : never
+  : Fail<"unknown expression">;
+
+// ---------------------------------------------------------------------------
+// Validation: mirror the definition, replacing each wrong leaf with a message.
+
+export type Expectation =
+  | "boolean"
+  | "field"
+  | "known"
+  | "number"
+  | "rows"
+  | "set"
+  | "string"
+  | "value"
+  | "values";
+
+type Expected = {
+  boolean: "a boolean";
+  field: "a single value or a node";
+  known: "a boolean that is never unknown (NOT unknown stays unknown, the NULL rows would be dropped): compare with isDistinct/isNotDistinct or test isNull";
+  number: "a number";
+  rows: "rows";
+  set: "a set of rows or values";
+  string: "a string";
+  value: "a single value";
+  values: "a set of values";
+};
+
+export type TypeName<S extends Scalar, N extends boolean> = S extends "null"
+  ? "null"
+  : `${S}${N extends true ? " | null" : ""}`;
+
+type Describe<R> =
+  R extends Value<infer S, infer N, infer M, unknown>
+    ? M extends true
+      ? `a set of ${TypeName<S, N>} (the path crosses a 'many' relation)`
+      : `a single ${TypeName<S, N>}`
+    : R extends Rows<Scope, infer M, boolean>
+      ? M extends true
+        ? "a set of rows"
+        : "a row"
+      : "an invalid expression";
+
+type Fits<R, E extends Expectation> = E extends "field" | "value"
+  ? R extends Value<Scalar, boolean, false, unknown>
+    ? true
+    : false
+  : E extends "boolean"
+    ? R extends Value<"boolean" | "unknown" | "null", boolean, false, unknown>
+      ? true
+      : false
+    : E extends "known"
+      ? R extends Value<"boolean" | "unknown", false, false, unknown>
+        ? true
+        : false
+      : E extends "number"
+        ? R extends Value<"number" | "unknown", boolean, false, unknown>
+          ? true
+          : false
+        : E extends "string"
+          ? R extends Value<"string" | "unknown", boolean, false, unknown>
+            ? true
+            : false
+          : E extends "values"
+            ? R extends Value<Scalar, boolean, true, unknown>
+              ? true
+              : false
+            : E extends "set"
+              ? R extends Rows<Scope, true, boolean> | Value<Scalar, boolean, true, unknown>
+                ? true
+                : false
+              : R extends Rows<Scope, boolean, boolean>
+                ? true
+                : false;
+
+type MismatchText<R, E extends Expectation> = `got ${Describe<R>}, expected ${Expected[E]}`;
+export type Mismatch<R, E extends Expectation> = `✗ ${MismatchText<R, E>}`;
+
+/** The type a param gets from its position: a scalar and whether it may be NULL. */
+export type Position = { nullable: boolean; scalar: Scalar };
+
+type ParamFrom<E extends Expectation> = E extends "boolean" | "known"
+  ? { nullable: false; scalar: "boolean" }
+  : E extends "number"
+    ? { nullable: false; scalar: "number" }
+    : E extends "string"
+      ? { nullable: false; scalar: "string" }
+      : never;
+
+export type Validate<
+  X,
+  S extends Scope,
+  E extends Expectation,
+  T extends string[],
+  Pos = never,
+  Id extends string = `${S["id"]}/~inline`,
+> = X extends string
+  ? ValidatePath<X, S, E, T>
+  : X extends { param: infer N extends string }
+    ? [Pos | ParamFrom<E>] extends [never]
+      ? {
+          param: `✗ cannot infer the type of '${N}': write it where a column or an operand gives it a type`;
+        }
+      : X
+    : X extends { from: string }
+      ? ValidateNode<X, S, E, T, Id>
+      : X extends boolean | null | number | { value: unknown }
+        ? Fits<TypeOf<X, S>, E> extends true
+          ? X
+          : Mismatch<TypeOf<X, S>, E>
+        : ValidateOperator<X, S, E, T, Pos>;
+
+type Suggest<H, T extends string[]> = H extends {
+  prefix: infer Prefix extends string;
+  scope: infer S extends Scope;
+}
+  ? `${Prefix}${Candidates<S, T>}`
+  : never;
+
+type Candidates<S extends Scope, T extends string[]> =
+  | ([TableOf<S>] extends [never]
+      ? S["write"] extends "read"
+        ? StringKey<S["db"]["tables"]>
+        : never
+      :
+          | StringKey<TableOf<S>["columns"]>
+          | (S["write"] extends "read" ? StringKey<TableOf<S>["relations"]> : never))
+  | (S["write"] extends "read"
+      ? {
+          [A in StringKey<S["select"]>]: CyclePath<`$${A}`, S, T> extends Fail<string, unknown>
+            ? never
+            : ResolvePath<`$${A}`, S> extends Fail<string, unknown>
+              ? never
+              : `$${A}`;
+        }[StringKey<S["select"]>]
+      : never);
+
+// The trail only matters once a path fails: a cycle is then named from the field being validated.
+type ValidatePath<P extends string, S extends Scope, E extends Expectation, T extends string[]> =
+  ResolvePath<P, S> extends infer R
+    ? R extends Fail<infer Message, infer H>
+      ?
+          | (CyclePath<P, S, T> extends Fail<infer Cycle, unknown> ? `✗ ${Cycle}` : `✗ ${Message}`)
+          | Suggest<H, T>
+      : Fits<R, E> extends true
+        ? P
+        : `✗ '${P}': ${MismatchText<R, E>}`
+    : never;
+
+type ValidateNode<
+  X extends { from: string },
+  S extends Scope,
+  E extends Expectation,
+  T extends string[],
+  Id extends string,
+> = E extends "field" | "rows" | "set"
+  ? [Id extends T[number] ? T : [...T, Id]] extends [infer NodeTrail extends string[]]
+    ? NodeScope<X, S, Id> extends infer R
+      ? R extends Rows<infer Inner extends Scope, infer M, boolean>
+        ? [E, M] extends ["set", false]
+          ? Mismatch<R, E>
+          : {
+              [K in keyof X]: K extends "select"
+                ? ValidateFields<X[K], Inner>
+                : K extends "where"
+                  ? Validate<X[K], Inner, "boolean", NodeTrail>
+                  : K extends "from" | "limit"
+                    ? X[K]
+                    : `✗ a node holds from, select, where and limit, not '${K & string}'`;
+            }
+        : {
+            [K in keyof X]: K extends "from" ? ValidatePath<X["from"], S, "rows", NodeTrail> : X[K];
+          }
+      : never
+    : never
+  : `✗ got a node, expected ${Expected[E]}`;
+
+export type ValidateFields<Sel, Inner extends Scope> = {
+  [F in keyof Sel]: Validate<
+    Sel[F],
+    Inner,
+    "field",
+    [AliasId<Inner, F & string>],
+    never,
+    AliasId<Inner, F & string>
+  >;
+};
+
+// As the types of a whole operator: one that does not fit is reported whole.
+type Accept<R, E extends Expectation, Mirror> =
+  R extends Fail<string, unknown> ? Mirror : Fits<R, E> extends true ? Mirror : Mismatch<R, E>;
+
+type IsUnion<T, U = T> = T extends unknown ? ([U] extends [T] ? false : true) : never;
+
+type Each<A, S extends Scope, E extends Expectation, T extends string[], Pos = never> = {
+  [I in keyof A]: Validate<A[I], S, E, T, Pos>;
+};
+
+type ValidateOperator<X, S extends Scope, E extends Expectation, T extends string[], Pos> = [
+  keyof X,
+] extends [never]
+  ? "✗ an expression holds one operator, got none"
+  : true extends IsUnion<keyof X>
+    ? UnionToTuple<StringKey<X>> extends infer Keys extends readonly string[]
+      ? `✗ an expression holds one operator, got ${Join<Keys, ", ">}`
+      : never
+    : keyof X extends infer Op extends string
+      ? Op extends Aggregate
+        ? Accept<
+            TypeOf<X, S>,
+            E,
+            { [K in Op]: Validate<X[K & keyof X], S, Op extends "count" ? "set" : "values", T> }
+          >
+        : Op extends Operator
+          ? X[Op & keyof X] extends infer A extends readonly unknown[]
+            ? Accept<TypeOf<X, S>, E, { [K in Op]: ValidateArgs<Op, A, S, T, Pos> }>
+            : { [K in Op]: `✗ ${Op} takes a list of operands` }
+          : `✗ unknown operator '${Op}'`
+      : never;
+
+type Arity<
+  Op extends string,
+  A extends readonly unknown[],
+  N extends number,
+  Text extends string,
+> = A["length"] extends N ? true : `✗ ${Op} takes ${Text}`;
+
+type ValidateArgs<
+  Op extends Operator,
+  A extends readonly unknown[],
+  S extends Scope,
+  T extends string[],
+  Pos,
+> = Op extends Comparison | NullSafe
+  ? ValidateComparison<Op, A, S, T>
+  : Op extends "and" | "or"
+    ? Each<A, S, "boolean", T>
+    : Op extends "not"
+      ? Arity<Op, A, 1, "exactly one operand"> extends infer Check extends string
+        ? Check
+        : Each<A, S, "known", T>
+      : Op extends "isNull"
+        ? Arity<Op, A, 1, "exactly one operand"> extends infer Check extends string
+          ? Check
+          : Each<A, S, "value", T>
+        : Op extends "concat"
+          ? Each<A, S, "value", T, { nullable: false; scalar: "string" }>
+          : Op extends Arithmetic
+            ? A extends readonly [unknown, unknown, ...unknown[]]
+              ? Each<A, S, "number", T>
+              : `✗ ${Op} takes at least two operands`
+            : Op extends "required"
+              ? Arity<Op, A, 1, "exactly one operand"> extends infer Check extends string
+                ? Check
+                : Each<
+                    A,
+                    S,
+                    "value",
+                    T,
+                    Pos extends Position ? { nullable: false; scalar: Pos["scalar"] } : never
+                  >
+              : A extends readonly [unknown, unknown, ...unknown[]]
+                ? ValidateCoalesce<A, S, T, Pos>
+                : `✗ coalesce takes at least two operands`;
+
+type ValidateCoalesce<A extends readonly unknown[], S extends Scope, T extends string[], Pos> = {
+  [I in keyof A]: TypeOf<A[I], S> extends Value<infer V, boolean, boolean, never>
+    ? [KnownScalar<A, S>] extends [never]
+      ? Validate<A[I], S, "value", T, Pos>
+      : V extends KnownScalar<A, S> | "null" | "unknown"
+        ? Validate<A[I], S, "value", T, { nullable: false; scalar: KnownScalar<A, S> }>
+        : `✗ cannot mix ${KnownScalar<A, S>} and ${V} in coalesce`
+    : Validate<
+        A[I],
+        S,
+        "value",
+        T,
+        [KnownScalar<A, S>] extends [never] ? Pos : { nullable: false; scalar: KnownScalar<A, S> }
+      >;
+};
+
+type IsNullValue<R> = R extends Value<Scalar, true, boolean, never> ? true : false;
+
+/** The position an operand gives to a param on the other side of a comparison. */
+type PositionFrom<Op, Other> =
+  Other extends Value<infer V, infer N, false, infer P>
+    ? [P] extends [never]
+      ? V extends "null" | "unknown"
+        ? never
+        : { nullable: Op extends NullSafe ? N : false; scalar: V }
+      : never
+    : never;
+
+type Operand<Op, X, Other, S extends Scope, T extends string[]> = X extends null | { value: null }
+  ? Op extends NullSafe
+    ? X
+    : "✗ comparing with null never matches in SQL, use { isNull: [...] } or { isNotDistinct: [...] }"
+  : Op extends "neq"
+    ? IsNullValue<TypeOf<X, S>> extends true
+      ? "✗ neq on a nullable operand is unknown for NULL, those rows never match: use { isDistinct: [...] }"
+      : Validate<X, S, "value", T, PositionFrom<Op, Other>>
+    : Validate<X, S, "value", T, PositionFrom<Op, Other>>;
+
+type ValidateComparison<
+  Op extends Comparison | NullSafe,
+  A extends readonly unknown[],
+  S extends Scope,
+  T extends string[],
+> = A extends readonly [infer L, infer R]
+  ? [L, R] extends [{ param: infer N extends string }, { param: string }]
+    ? readonly [{ param: `✗ cannot infer the type of '${N}': both operands are params` }, R]
+    : readonly [
+        Operand<Op, L, TypeOf<R, S>, S, T>,
+        [TypeOf<L, S>, TypeOf<R, S>] extends [
+          Value<infer VL, boolean, false, never>,
+          Value<infer VR, boolean, false, never>,
+        ]
+          ? [VL | VR] extends [VL & VR]
+            ? Operand<Op, R, TypeOf<L, S>, S, T>
+            : VL extends "null" | "unknown"
+              ? Operand<Op, R, TypeOf<L, S>, S, T>
+              : VR extends "null" | "unknown"
+                ? Operand<Op, R, TypeOf<L, S>, S, T>
+                : `✗ cannot compare ${VL} with ${VR}`
+          : Operand<Op, R, TypeOf<L, S>, S, T>,
+      ]
+  : `✗ ${Op} takes exactly two operands`;
+
+// ---------------------------------------------------------------------------
+// Results
+
+export type ResultOfField<X, S extends Scope, Id extends string> = X extends { from: string }
+  ? NodeScope<X, S, Id> extends Rows<infer Inner extends Scope, infer M, infer N>
+    ? M extends true
+      ? RowOf<X, Inner>[]
+      : RowOf<X, Inner> | (N extends true ? null : never)
+    : never
+  : TypeOf<X, S> extends Value<infer V, infer N, boolean, unknown>
+    ? TsOf<V> | (N extends true ? null : never)
+    : never;
+
+export type RowOf<X, Inner extends Scope> = X extends { select: infer Sel }
+  ? { -readonly [K in keyof Sel]: ResultOfField<Sel[K], Inner, AliasId<Inner, K & string>> }
+  : Record<never, never>;
+
+export type SelectResult<Sel, S extends Scope> = {
+  -readonly [K in keyof Sel]: ResultOfField<Sel[K], S, AliasId<S, K & string>>;
+};
+
+type RootId<K> = `/$${K & string}`;
+
+export type ValidateQuery<DB extends GraphSchema, Q> = {
+  [K in keyof Q]: Q[K] extends { from: string }
+    ? Validate<Q[K], QueryScope<DB, Q>, "field", [RootId<K>], never, RootId<K>>
+    : "✗ a query field is a node: { from, select, where, limit }";
+};
+
+export type QueryResult<DB extends GraphSchema, Q> = {
+  -readonly [K in keyof Q]: ResultOfField<Q[K], QueryScope<DB, Q>, RootId<K>>;
+};
+
+// ---------------------------------------------------------------------------
+// Union to tuple, for messages that list keys.
+
+type UnionToIntersection<U> = (U extends unknown ? (arg: U) => void : never) extends (
+  arg: infer I,
+) => void
+  ? I
+  : never;
+type LastOf<U> =
+  UnionToIntersection<U extends unknown ? () => U : never> extends () => infer R ? R : never;
+export type UnionToTuple<U, Last = LastOf<U>> = [U] extends [never]
+  ? []
+  : [...UnionToTuple<Exclude<U, Last>>, Last];
