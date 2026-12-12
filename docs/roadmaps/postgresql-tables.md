@@ -69,7 +69,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 Status: ADR 0056 accepted 2026-12-12. Baseline at 235e9cdf: synthetic `parse` 53.537 ms, `languageService.analyze` 64.898 ms, fixtures' `parse` sum 43.066 ms; budget (at most 1.25×, checked at PGT-10) in `libs/postgresql/DEVELOPMENT.md`.
 
-Decided 2026-12-12: FINALIZE justification (D5.6), partition parent move (D6.2/6.4), internal-trigger policy and `UnreproducibleTriggerState` (D8.4), no `SYSTEM` selector.
+Decided 2026-12-12: FINALIZE justification (D5.6), partition parent move (D6.2/6.4), internal-trigger policy and `UnreproducibleTriggerState` (D8.4), no `SYSTEM` selector. D8.4 extended at review to the recheck triggers of deferrable `UNIQUE`, `PRIMARY KEY` and `EXCLUDE` constraints (Claude, under the user's delegation; open to the user's review).
 
 - [x] Check ADR 0056 against the code: the `CREATE TABLE`, `ALTER TABLE`, `DROP` and `CREATE INDEX` codecs and their named rejections, `DatabaseTable.options` and `TableOptionsChanged` in core, `UnsupportedTableOption` in `migration/lower.ts`, the drop dependents of `model/alterations.ts`, temporary tables (`model/temporary-tables.ts`), the data-flow uses of constraints and triggers (`model/data-flow.ts`, `model/data-flow-costs.ts`), the driver allowlist. Correct the "Code this relies on" section where it is wrong.
 - [x] Confirm that `UnsupportedTableOption` fits the changes PostgreSQL cannot make in place (Decision 6.4).
@@ -113,7 +113,7 @@ Decided 2026-12-12: FINALIZE justification (D5.6), partition parent move (D6.2/6
 
 - [ ] Column `STORAGE`, `COMPRESSION` in `CREATE TABLE` and `ADD COLUMN`; `ALTER COLUMN … SET STORAGE`, `SET COMPRESSION`, `SET STATISTICS`, `SET (…)`, `RESET (…)`, as column entries next to `Collate`; the type's default storage from a table checked against `pg_type` natively (Decision 2).
 - [ ] Identity: `SEQUENCE NAME`, `LOGGED`, `UNLOGGED` in identity options; several identity options in one `ALTER COLUMN`; `RESTART [WITH]` with no structural effect (Decision 2.5).
-- [ ] Model named user triggers and the `ALL` and `USER` selectors (no `SYSTEM` selector). Track each foreign key's check side (referencing table) and action side (referenced table) with its own enabled state, for fit checks and side writes. Generate static `TRIGGER ALL`, then `USER` or user triggers by name. Use `UnreproducibleTriggerState` in replay for a named internal foreign-key trigger and in diff for states static SQL cannot reproduce (Decision 8.4).
+- [ ] Model named user triggers and the `ALL` and `USER` selectors (no `SYSTEM` selector). Track each foreign key's check side (referencing table) and action side (referenced table) with its own enabled state, and each deferrable `UNIQUE`, `PRIMARY KEY` and `EXCLUDE` constraint's recheck trigger state, for fit checks and side writes. Generate static `TRIGGER ALL` around foreign keys and deferrable keys, then `USER` or user triggers by name. Use `UnreproducibleTriggerState` in replay for a named internal constraint trigger and in diff for states static SQL cannot reproduce (Decision 8.4).
 - [ ] `ENABLE | DISABLE ROW LEVEL SECURITY`, `[NO] FORCE ROW LEVEL SECURITY` as table properties.
 - [ ] `ENABLE [REPLICA | ALWAYS] RULE`, `DISABLE RULE` parse; replay refuses them with `NotModelledYet` (Decision 11.2).
 
