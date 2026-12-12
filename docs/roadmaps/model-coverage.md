@@ -55,7 +55,7 @@ Status: ✅ Done. `replayProbe` (`@uncutsql/core`) gives `analyzeCatalog` its pe
 - [x] `--check` covers the new content; regenerate both reports.
 - [x] The time budget holds.
 
-Status: ✅ Done. Both reports render the Modelled share, counts, per-form Model status and the lists; the median of three runs is 2.66 s ([DEVELOPMENT.md](../../apps/syntax-coverage/DEVELOPMENT.md#time-budget)).
+Status: ✅ Done. Both reports render the Modelled figures and lists; the run is within budget ([DEVELOPMENT.md](../../apps/syntax-coverage/DEVELOPMENT.md#time-budget)).
 
 **Acceptance:** both reports show the parse and model figures; `pnpm coverage:syntax --check` passes; the run is within budget.
 
