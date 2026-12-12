@@ -2696,6 +2696,20 @@ applies (`columnForeignKeys`, `constraintForeignKeys`, `foreignKeysNeeding`). Di
 **Breaking changes:** `DropIndex.name`/`schema` are replaced by `indexes`; `DropIndex` and `DropTable` gain `ifExists`.
 `DropTable`, `DropIndex`, `DropColumn` and `DropConstraint` gain `cascade`.
 
+## Table properties (ADR 0056 Decisions 2 and 3, PGT-03)
+
+| Key                          | Value                                                                                                                     | Absent when                                                       | Set by                                               |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- | ---------------------------------------------------- |
+| `postgresql:unlogged`        | `true`                                                                                                                    | logged                                                            | `UNLOGGED`, `SET UNLOGGED` (`SET LOGGED` removes it) |
+| `postgresql:accessMethod`    | method name, folded                                                                                                       | `heap`, `DEFAULT`                                                 | `USING`, `SET ACCESS METHOD`                         |
+| `postgresql:parameters`      | list of `name=value` texts as `pg_class.reloptions` stores them; TOAST parameters prefixed `toast.`; sorted by code point | no parameter                                                      | `WITH (…)`, `SET (…)`, `RESET (…)`                   |
+| `postgresql:tablespace`      | name, folded                                                                                                              | `pg_default`                                                      | `TABLESPACE`, `SET TABLESPACE`, `ALL IN TABLESPACE`  |
+| `postgresql:owner`           | role name, folded unless quoted                                                                                           | the creating role; `CURRENT_USER`, `CURRENT_ROLE`, `SESSION_USER` | `OWNER TO`                                           |
+| `postgresql:replicaIdentity` | `"full"`, `"nothing"` or `{ "index": name }`                                                                              | `DEFAULT`                                                         | `REPLICA IDENTITY`                                   |
+| `postgresql:clusterOn`       | index name                                                                                                                | no clustering index                                               | `CLUSTER ON` (`SET WITHOUT CLUSTER` removes it)      |
+
+Row-level security keys come at PGT-04. Temporary tables keep their properties on the temporary entry: `TemporaryTable.onCommitDrop` is replaced by `onCommit?: "DELETE ROWS" | "DROP"` (`PRESERVE ROWS`, the default, is absent), and the entry's table carries the access method, parameter and tablespace keys. Several-subcommand and `RESET` value refusals raised by PostgreSQL after parsing (SQLSTATE 42601) parse and are refused in replay with `IncompatibleChange`.
+
 ## Parser speed budget (PostgreSQL queries roadmap, ADR 0054)
 
 Baseline of the [PostgreSQL queries roadmap](../../docs/roadmaps/postgresql-queries.md), from
