@@ -74,14 +74,12 @@ Outcome: `CREATE TABLE … AS` modelled (MCV-04-1, [`libs/sqlite/DEVELOPMENT.md`
 - [x] PostgreSQL driver: one native case that runs a migration with `MERGE INTO … WHEN MATCHED THEN DELETE`, `INSERT … RETURNING id`, `WITH d AS (DELETE … RETURNING id) INSERT … SELECT id FROM d` and `SELECT … INTO public.copy` through `apply` and asserts the resulting rows (review note left by the PostgreSQL queries roadmap).
 - [x] Other sections: no fix here; the report is the backlog of the PostgreSQL roadmaps that follow.
 
-Decision 2026-12-12: the probes of these sections blocked by setup (`INHERITS`, composite `CREATE TYPE … AS (…)`, `PREPARE`, `DECLARE … CURSOR`) belong to the roadmaps of the setup statements' sections (ADR 0055 Decision 1.4): PostgreSQL tables, types and expressions, operational statements.
+Status: ✅ Done. The query and data statement sections had no defect and no `NotModelledYet` probe, so nothing needed fixing. PostgreSQL is 23.9% modelled (881 of 3989 probes). Their 26 probes blocked by setup belong to the roadmap of the setup statement's section (decision 2026-12-12, ADR 0055 Decision 1.4):
 
-Status: ✅ Done. The query and data statement sections have no defect and no `NotModelledYet` probe, so nothing to fix. PostgreSQL: 23.9% modelled (881 of 3989 probes; 160 blocked by setup, 0 defects, 0 not modelled yet). Per the decision above, the 26 blocked probes of those sections are owned as follows:
-
-- `INHERITS` setup, PostgreSQL tables roadmap (18): FROM items `FROM ONLY table_name`, `FROM table_name *`, `FROM ONLY ( table_name )` (3); `UPDATE ONLY`, `UPDATE table_name *` (2); `DELETE FROM ONLY`, `DELETE FROM table_name *` (2); `MERGE INTO [ ONLY ] target` (2) and `MERGE … USING [ ONLY ] source_table_name` (4); `TRUNCATE ONLY` / `name *` (3) and `TRUNCATE name [, ...]` (2).
-- Composite `CREATE TYPE … AS (…)` setup, PostgreSQL types and expressions roadmap (4): `INSERT` column with subfield or subscript (2), `UPDATE … SET` column with subfield or subscript (2).
-- `PREPARE` setup, operational statements roadmap (2): `CREATE TABLE … AS EXECUTE`.
-- `DECLARE … CURSOR` setup, operational statements roadmap (2): `UPDATE` and `DELETE … WHERE CURRENT OF` (one each); they stay `NotModelledYet` once the setup replays (ADR 0054 Decision 7).
+- `INHERITS`, PostgreSQL tables roadmap (18): the `ONLY` / `name *` forms of FROM items, `UPDATE`, `DELETE`, `MERGE` target and source, `TRUNCATE`, plus `TRUNCATE name [, ...]`.
+- Composite `CREATE TYPE … AS (…)`, PostgreSQL types and expressions roadmap (4): `INSERT` and `UPDATE … SET` columns with subfield or subscript.
+- `PREPARE`, operational statements roadmap (2): `CREATE TABLE … AS EXECUTE`.
+- `DECLARE … CURSOR`, operational statements roadmap (2): `UPDATE` / `DELETE … WHERE CURRENT OF`. These stay `NotModelledYet` once the setup replays (ADR 0054 Decision 7).
 
 **Acceptance:** the query and data statement sections of the PostgreSQL report have no defect and no `NotModelledYet` probe; their remaining non-modelled probes are blocked by setup and listed with the roadmap that owns them.
 
