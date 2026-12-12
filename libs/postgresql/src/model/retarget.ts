@@ -357,9 +357,15 @@ export const retargetStatement = (
         : retargetRelation(statement, { column, relation, table, to });
     }
     case "UndeclaredIndex":
-      return statement._tag === "DropIndex" &&
-        tableKey(relationIdentity(statement.schema, statement.name)) === relation
-        ? { ...statement, name: to }
+      return statement._tag === "DropIndex"
+        ? {
+            ...statement,
+            indexes: statement.indexes.map((item) =>
+              tableKey(relationIdentity(item.schema, item.name)) === relation
+                ? { ...item, name: to }
+                : item,
+            ),
+          }
         : statement;
     case "UndeclaredTrigger":
       // The diagnostic is on the table; `DROP TRIGGER` names one trigger.

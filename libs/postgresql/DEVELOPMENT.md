@@ -2651,6 +2651,27 @@ service; the other actions apply. Native checks: `tests/native/alter-table-actio
 
 **Breaking changes:** `AlterTable.action` is replaced by `actions`, a non-empty list in written order; each action is an `AlterTableAction` source node. `AlterTable` gains `ifExists`; several actions replay in PostgreSQL's pass order. `AddColumn` gains `ifNotExists`; `DropColumn`, `DropConstraint`, `DropExpression` and `DropIdentity` gain `ifExists`.
 
+## Drops: IF EXISTS, lists, RESTRICT and CASCADE (ADR 0056 Decision 9, PGT-02)
+
+`DROP TABLE [IF EXISTS] name [, …] [RESTRICT]` and `DROP INDEX [CONCURRENTLY] [IF EXISTS] name [, …]
+[RESTRICT]`. `RESTRICT` is the default behavior: it is read and not kept. `CASCADE` stays "not supported
+yet" until PGT-02-5; the other DROP statements keep `rejectIfExists` and `rejectTail`.
+
+**Replay.** A list is checked together, all or none; dependents inside the list do not hold the drop
+back (`dropTables`, `dropIndexes` in `model/alterations.ts`; a foreign key still needs a key that no
+index of the list removes). With `IF EXISTS` a name that nothing has is skipped and the rest are
+dropped; another kind of relation is still `WrongObjectKind`, and the index of a constraint is still
+`DependentObject`. Temporary tables go through `dropAnyTable`. `DROP INDEX CONCURRENTLY` of several
+indexes is `IncompatibleChange` with PostgreSQL's message (`RemoveRelations`, SQLSTATE 0A000), also with
+`IF EXISTS`; `CONCURRENTLY IF EXISTS` of one index replays as `DROP INDEX CONCURRENTLY`. The driver
+allowlist is unchanged until PGT-10. Native checks: `tests/native/drops.ts`.
+
+**Data flow.** `TableDropped` for each table dropped, nothing for a skipped name. Costs: an
+`ACCESS EXCLUSIVE` lock per table of the dropped indexes, none with `CONCURRENTLY`. Diagnostics of a
+`DROP INDEX` list are reported on its first index.
+
+**Breaking changes:** `DropIndex.name`/`schema` are replaced by `indexes`; `DropIndex` and `DropTable` gain `ifExists`.
+
 ## Parser speed budget (PostgreSQL queries roadmap, ADR 0054)
 
 Baseline of the [PostgreSQL queries roadmap](../../docs/roadmaps/postgresql-queries.md), from

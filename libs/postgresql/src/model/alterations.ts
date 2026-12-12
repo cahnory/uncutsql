@@ -822,13 +822,18 @@ export const dropFunctions = (
   return undefined;
 };
 
-/** The foreign key that needs a unique index over `columns` once `index` of `table` is gone. */
-const foreignKeyNeeding = (state: Structure, table: DatabaseTable, index: DatabaseIndex) => {
+/** The foreign key that needs a unique index over `columns` once the `dropped` indexes are gone. */
+const foreignKeyNeeding = (
+  state: Structure,
+  table: DatabaseTable,
+  index: DatabaseIndex,
+  dropped: ReadonlySet<DatabaseIndex>,
+) => {
   const columns = indexKey(index);
   if (columns === undefined) {
     return undefined;
   }
-  const served = keysOf(state, table, undefined, index).some((item) => sameSet(item, columns));
+  const served = keysOf(state, table, undefined, dropped).some((item) => sameSet(item, columns));
   return served
     ? undefined
     : referencing(state, tableKey(table.identity)).find(({ constraint }) =>
@@ -836,11 +841,23 @@ const foreignKeyNeeding = (state: Structure, table: DatabaseTable, index: Databa
       );
 };
 
-/** `DROP INDEX` of an index that `CREATE INDEX` declares. */
-export const dropIndex = (state: Structure, identity: TableIdentity): Refusal | undefined => {
-  const key = tableKey(identity);
-  const found = state.indexes.get(key);
-  if (found === undefined) {
+/**
+ * `DROP INDEX` of the indexes `CREATE INDEX` declares: all or none. With `ifExists`, a missing
+ * name is skipped; another kind of relation still refuses.
+ */
+export const dropIndexes = (
+  state: Structure,
+  identities: readonly TableIdentity[],
+  ifExists: boolean,
+): Refusal | undefined => {
+  const found = new Map<string, { identity: TableIdentity; index: DatabaseIndex; table: string }>();
+  for (const identity of identities) {
+    const key = tableKey(identity);
+    const index = state.indexes.get(key);
+    if (index !== undefined) {
+      found.set(key, { identity, index: index.index, table: index.table });
+      continue;
+    }
     // PostgreSQL drops the index of a constraint with its constraint only.
     for (const table of state.relations.values()) {
       const owner =
@@ -858,23 +875,30 @@ export const dropIndex = (state: Structure, identity: TableIdentity): Refusal | 
         );
       }
     }
-    return notDroppable(state, identity, "index", "UndeclaredIndex");
+    if (!ifExists || holderOfName(state, identity) !== undefined) {
+      return notDroppable(state, identity, "index", "UndeclaredIndex");
+    }
   }
-  const table = state.relations.get(found.table)!;
-  const foreign = foreignKeyNeeding(state, table, found.index);
-  if (foreign !== undefined) {
-    return refusal(
-      "DependentObject",
-      `constraint ${foreign.item.name} of table ${label(foreign.table.identity)} depends on index ${label(identity)}`,
+  const dropped = new Set([...found.values()].map((item) => item.index));
+  for (const { identity, index, table } of found.values()) {
+    const owner = state.relations.get(table)!;
+    const foreign = foreignKeyNeeding(state, owner, index, dropped);
+    if (foreign !== undefined) {
+      return refusal(
+        "DependentObject",
+        `constraint ${foreign.item.name} of table ${label(foreign.table.identity)} depends on index ${label(identity)}`,
+      );
+    }
+  }
+  for (const table of new Set([...found.values()].map((item) => item.table))) {
+    setIndexes(
+      state,
+      table,
+      state.tableIndexes.get(table)!.filter((item) => !dropped.has(item)),
     );
   }
-  setIndexes(
-    state,
-    found.table,
-    state.tableIndexes.get(found.table)!.filter((item) => item !== found.index),
-  );
   moveComments(state, (kind, owner, name) =>
-    kind === "index" && owner === key ? undefined : slot(kind, owner, name),
+    kind === "index" && found.has(owner) ? undefined : slot(kind, owner, name),
   );
   return undefined;
 };
@@ -1741,7 +1765,7 @@ const keysOf = (
   state: Structure,
   table: DatabaseTable,
   without?: NamedConstraint,
-  withoutIndex?: DatabaseIndex,
+  withoutIndexes?: ReadonlySet<DatabaseIndex>,
 ) => [
   ...namedConstraints(table).flatMap((item) =>
     (item.kind === "PrimaryKey" || item.kind === "Unique") &&
@@ -1750,7 +1774,7 @@ const keysOf = (
       : [],
   ),
   ...(state.tableIndexes.get(tableKey(table.identity)) ?? []).flatMap((index) => {
-    const columns = index === withoutIndex ? undefined : indexKey(index);
+    const columns = withoutIndexes?.has(index) ? undefined : indexKey(index);
     return columns === undefined ? [] : [columns];
   }),
 ];

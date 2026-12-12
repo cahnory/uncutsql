@@ -102,7 +102,7 @@ import {
   dropColumn,
   dropConstraint,
   dropFunctions,
-  dropIndex,
+  dropIndexes,
   dropSequences,
   dropTables,
   dropTrigger,
@@ -744,6 +744,8 @@ const statementIdentity = (statement: Statement): TableIdentity => {
     case "CreateTrigger":
     case "DropTrigger":
       return relationIdentity(statement.schema, statement.table);
+    case "DropIndex":
+      return relationIdentity(statement.indexes[0]!.schema, statement.indexes[0]!.name);
     case "DropTable":
       return relationIdentity(statement.tables[0]!.schema, statement.tables[0]!.name);
     case "Truncate":
@@ -1677,8 +1679,20 @@ const replay = (
       return table;
     };
     const dropTable = (statement: DropTable) => {
-      const targets = statement.tables.map((item) => relationIdentity(item.schema, item.name));
-      const verb = `DROP TABLE ${targets.map((item) => `${item.schema}.${item.name}`).join(", ")}`;
+      const named = statement.tables.map((item) => relationIdentity(item.schema, item.name));
+      const verb = `DROP TABLE ${named.map((item) => `${item.schema}.${item.name}`).join(", ")}`;
+      // IF EXISTS skips the names that nothing has; another kind of relation still refuses.
+      const targets =
+        statement.ifExists === true
+          ? named.filter(
+              (item) =>
+                relations.has(tableKey(item)) ||
+                relationKindOf(structure, tableKey(item)) !== undefined,
+            )
+          : named;
+      if (targets.length === 0) {
+        return;
+      }
       for (const target of targets) {
         const key = tableKey(target);
         const label = `${target.schema}.${target.name}`;
@@ -1712,10 +1726,19 @@ const replay = (
       let refusal: Refusal | undefined;
       let verb: string;
       switch (statement._tag) {
-        case "DropIndex":
-          verb = `DROP INDEX ${label}`;
-          refusal = dropIndex(structure, identity);
+        case "DropIndex": {
+          const named = statement.indexes.map((item) => relationIdentity(item.schema, item.name));
+          verb = `DROP INDEX ${named.map((item) => `${item.schema}.${item.name}`).join(", ")}`;
+          // PostgreSQL: RemoveRelations in tablecmds.c (SQLSTATE 0A000).
+          refusal =
+            statement.concurrently === true && statement.indexes.length > 1
+              ? {
+                  code: "IncompatibleChange",
+                  reason: "DROP INDEX CONCURRENTLY does not support dropping multiple objects",
+                }
+              : dropIndexes(structure, named, statement.ifExists === true);
           break;
+        }
         case "DropTrigger":
           verb = `DROP TRIGGER ${statement.name} ON ${label}`;
           refusal = dropTrigger(structure, identity, statement.name);

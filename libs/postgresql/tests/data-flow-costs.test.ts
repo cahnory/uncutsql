@@ -183,3 +183,11 @@ test("the actions of one statement share their costs: one rewrite, no scan of a 
     [],
   ]);
 });
+
+test("DROP INDEX locks the table of each index, and CONCURRENTLY none", () => {
+  const before =
+    "CREATE TABLE t (a integer, b integer); CREATE TABLE u (a integer); CREATE INDEX i ON t (a); CREATE INDEX j ON t (b); CREATE INDEX k ON u (a)";
+  assert.deepEqual(costs(before, "DROP INDEX i, j, k"), [[exclusive, "lock ACCESS EXCLUSIVE u"]]);
+  assert.deepEqual(costs(before, "DROP INDEX IF EXISTS nope, i"), [[exclusive]]);
+  assert.deepEqual(costs(before, "DROP INDEX CONCURRENTLY IF EXISTS i"), [[]]);
+});

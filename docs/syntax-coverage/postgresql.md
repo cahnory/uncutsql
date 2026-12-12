@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **30.0%**. Of 1856 forms, 532 are covered, 52 partial and 1272 missing; 1068 of 3989 probes parse.
+Coverage: **30.2%**. Of 1856 forms, 536 are covered, 52 partial and 1268 missing; 1076 of 3989 probes parse.
 
-Modelled: **24.4%**. Of 3989 probes, 908 are modelled, 0 refused by design, 0 not modelled yet, 160 blocked by setup and 0 defects; 2921 do not parse.
+Modelled: **24.6%**. Of 3989 probes, 916 are modelled, 0 refused by design, 0 not modelled yet, 160 blocked by setup and 0 defects; 2913 do not parse.
 
 Rejection probes: the dialect refuses 49 of 49.
 
@@ -26,9 +26,9 @@ Model defects: none.
 | [ALTER TABLE: triggers, rules and row security](#alter-table-triggers-rules-and-row-security) | 0.0% | 10 | 0 | 0 | 10 | 0 / 16 | 0.0% | 0 / 16 | 0 | 0 | 0 | 0 |
 | [ALTER TABLE: storage and ownership](#alter-table-storage-and-ownership) | 5.9% | 17 | 1 | 0 | 16 | 2 / 34 | 5.9% | 2 / 34 | 0 | 0 | 0 | 0 |
 | [ALTER TABLE: partitions](#alter-table-partitions) | 0.0% | 5 | 0 | 0 | 5 | 0 / 9 | 0.0% | 0 / 9 | 0 | 0 | 0 | 0 |
-| [DROP TABLE](#drop-table) | 33.3% | 3 | 1 | 0 | 2 | 3 / 7 | 33.3% | 3 / 7 | 0 | 0 | 0 | 0 |
+| [DROP TABLE](#drop-table) | 83.3% | 3 | 2 | 1 | 0 | 6 / 7 | 83.3% | 6 / 7 | 0 | 0 | 0 | 0 |
 | [CREATE INDEX](#create-index) | 60.6% | 18 | 9 | 3 | 6 | 27 / 41 | 55.1% | 21 / 41 | 0 | 0 | 6 | 0 |
-| [ALTER INDEX and DROP INDEX](#alter-index-and-drop-index) | 9.7% | 12 | 0 | 2 | 10 | 3 / 25 | 9.7% | 3 / 25 | 0 | 0 | 0 | 0 |
+| [ALTER INDEX and DROP INDEX](#alter-index-and-drop-index) | 29.2% | 12 | 3 | 1 | 8 | 8 / 25 | 29.2% | 8 / 25 | 0 | 0 | 0 | 0 |
 | [Views](#views) | 12.0% | 18 | 2 | 1 | 15 | 5 / 47 | 12.0% | 5 / 47 | 0 | 0 | 0 | 0 |
 | [Materialized views](#materialized-views) | 15.4% | 27 | 4 | 1 | 22 | 8 / 57 | 15.4% | 8 / 57 | 0 | 0 | 0 | 0 |
 | [Sequences](#sequences) | 66.7% | 28 | 17 | 4 | 7 | 37 / 61 | 66.7% | 37 / 61 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 7.9% | 19 | 1 | 1 | 17 | 2 / 42 | 5.3% | 1 / 42 | 0 | 0 | 1 | 0 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 | 0.0% | 0 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 41.4% | 122 | 50 | 1 | 71 | 71 / 160 | 41.4% | 71 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 30.0% | 1856 | 532 | 52 | 1272 | 1068 / 3989 | 24.4% | 908 / 3989 | 0 | 0 | 160 | 0 |
+| **All** | 30.2% | 1856 | 536 | 52 | 1268 | 1076 / 3989 | 24.6% | 916 / 3989 | 0 | 0 | 160 | 0 |
 
 ## CREATE TABLE
 
@@ -656,15 +656,12 @@ Model defects: none.
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
 | [DROP TABLE](https://www.postgresql.org/docs/18/sql-droptable.html) | covered | 3 / 3 | modelled | 3 / 3 |
-| [DROP TABLE IF EXISTS](https://www.postgresql.org/docs/18/sql-droptable.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [DROP TABLE … CASCADE \| RESTRICT](https://www.postgresql.org/docs/18/sql-droptable.html) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [DROP TABLE IF EXISTS](https://www.postgresql.org/docs/18/sql-droptable.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [DROP TABLE … CASCADE \| RESTRICT](https://www.postgresql.org/docs/18/sql-droptable.html) | partial | 1 / 2 | partial | 1 / 2 |
 
 <details><summary>Probes not parsed yet</summary>
 
-- DROP TABLE IF EXISTS: `DROP TABLE IF EXISTS rel_t`
-- DROP TABLE IF EXISTS: `DROP TABLE IF EXISTS rel_missing, rel_t`
 - DROP TABLE … CASCADE \| RESTRICT: `DROP TABLE rel_t CASCADE`
-- DROP TABLE … CASCADE \| RESTRICT: `DROP TABLE rel_t RESTRICT`
 
 </details>
 
@@ -733,10 +730,10 @@ Model defects: none.
 | [ALTER INDEX … RESET ( storage_parameter )](https://www.postgresql.org/docs/18/sql-alterindex.html) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [ALTER INDEX … ALTER [ COLUMN ] … SET STATISTICS](https://www.postgresql.org/docs/18/sql-alterindex.html) | missing | 0 / 3 | not modelled | 0 / 3 |
 | [ALTER INDEX ALL IN TABLESPACE … SET TABLESPACE](https://www.postgresql.org/docs/18/sql-alterindex.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [DROP INDEX](https://www.postgresql.org/docs/18/sql-dropindex.html) | partial | 2 / 3 | partial | 2 / 3 |
-| [DROP INDEX CONCURRENTLY](https://www.postgresql.org/docs/18/sql-dropindex.html) | partial | 1 / 2 | partial | 1 / 2 |
-| [DROP INDEX IF EXISTS](https://www.postgresql.org/docs/18/sql-dropindex.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [DROP INDEX … CASCADE \| RESTRICT](https://www.postgresql.org/docs/18/sql-dropindex.html) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [DROP INDEX](https://www.postgresql.org/docs/18/sql-dropindex.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [DROP INDEX CONCURRENTLY](https://www.postgresql.org/docs/18/sql-dropindex.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [DROP INDEX IF EXISTS](https://www.postgresql.org/docs/18/sql-dropindex.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [DROP INDEX … CASCADE \| RESTRICT](https://www.postgresql.org/docs/18/sql-dropindex.html) | partial | 1 / 2 | partial | 1 / 2 |
 
 <details><summary>Probes not parsed yet</summary>
 
@@ -756,12 +753,7 @@ Model defects: none.
 - ALTER INDEX … ALTER [ COLUMN ] … SET STATISTICS: `ALTER INDEX IF EXISTS rel_t_i ALTER COLUMN 2 SET STATISTICS -1`
 - ALTER INDEX ALL IN TABLESPACE … SET TABLESPACE: `ALTER INDEX ALL IN TABLESPACE pg_default SET TABLESPACE pg_default`
 - ALTER INDEX ALL IN TABLESPACE … SET TABLESPACE: `ALTER INDEX ALL IN TABLESPACE pg_default OWNED BY cov_rel_owner SET TABLESPACE pg_default NOWAIT`
-- DROP INDEX: `DROP INDEX rel_t_i, rel_t_i2`
-- DROP INDEX CONCURRENTLY: `DROP INDEX CONCURRENTLY IF EXISTS rel_t_i`
-- DROP INDEX IF EXISTS: `DROP INDEX IF EXISTS rel_t_i`
-- DROP INDEX IF EXISTS: `DROP INDEX IF EXISTS rel_missing_i, rel_t_i`
 - DROP INDEX … CASCADE \| RESTRICT: `DROP INDEX rel_t_i CASCADE`
-- DROP INDEX … CASCADE \| RESTRICT: `DROP INDEX rel_t_i RESTRICT`
 
 </details>
 

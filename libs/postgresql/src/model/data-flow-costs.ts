@@ -309,11 +309,16 @@ export const structureCosts = (
       return () => [...lock, ...build];
     }
     case "DropIndex": {
-      const found = structure.indexes.get(keyOf(statement.schema, statement.name));
-      const table =
-        found &&
-        (structure.relations.get(found.table) ?? structure.views.get(found.table))?.identity;
-      return () => (table && !statement.concurrently ? tableLock(table) : []);
+      // One lock per table of the dropped indexes; CONCURRENTLY takes none.
+      const tables = statement.indexes.flatMap(({ name, schema }) => {
+        const found = structure.indexes.get(keyOf(schema, name));
+        const table =
+          found &&
+          (structure.relations.get(found.table) ?? structure.views.get(found.table))?.identity;
+        return table ? [table] : [];
+      });
+      const wanted = tables.map((table) => [table, "ACCESS EXCLUSIVE"] as const);
+      return () => (statement.concurrently ? [] : locks(wanted));
     }
     case "DropTable": {
       const dropped = statement.tables.flatMap(({ name, schema }) => {

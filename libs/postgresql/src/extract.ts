@@ -572,7 +572,12 @@ const assignment = (
       case "DropView":
         return category("7-views");
       case "DropIndex":
-        return indexes.get(key(statement.name, statement.schema))!;
+        // With IF EXISTS, no listed index may be declared: the statement goes with the schemas.
+        return (
+          statement.indexes
+            .map((item) => indexes.get(key(item.name, item.schema)))
+            .find((item) => item !== undefined) ?? category("0-schemas")
+        );
       case "CreateTrigger":
       case "DropTrigger":
         return relation(statement.table, statement.schema);

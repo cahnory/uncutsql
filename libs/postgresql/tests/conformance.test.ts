@@ -217,8 +217,15 @@ const dropFunction = {
   ],
 };
 const dropIndex = {
-  accepted: ["DROP INDEX i", `drop index concurrently s."I"`],
-  rejected: ["DROP INDEX", "DROP INDEX IF EXISTS i", "DROP INDEX i, j", "DROP VIEW v"],
+  accepted: [
+    "DROP INDEX i",
+    `drop index concurrently s."I"`,
+    "DROP INDEX IF EXISTS i",
+    "DROP INDEX i, j",
+    "DROP INDEX CONCURRENTLY IF EXISTS i",
+    "DROP INDEX i RESTRICT",
+  ],
+  rejected: ["DROP INDEX", "DROP INDEX i CASCADE", "DROP INDEX IF i", "DROP VIEW v"],
 };
 const dropTrigger = {
   accepted: ["DROP TRIGGER x ON t", `drop trigger "X" on s.t`],
@@ -229,14 +236,13 @@ const dropView = {
   rejected: ["DROP VIEW", "DROP VIEW IF EXISTS v", "DROP VIEW v CASCADE", "DROP INDEX i"],
 };
 const dropTable = {
-  accepted: ["DROP TABLE t", `drop table s.a, "B"`],
-  rejected: [
-    "DROP TABLE",
+  accepted: [
+    "DROP TABLE t",
+    `drop table s.a, "B"`,
     "DROP TABLE IF EXISTS t",
-    "DROP TABLE t CASCADE",
     "DROP TABLE t RESTRICT",
-    "CREATE TABLE t ()",
   ],
+  rejected: ["DROP TABLE", "DROP TABLE IF t", "DROP TABLE t CASCADE", "CREATE TABLE t ()"],
 };
 const begin = {
   accepted: ["BEGIN", "begin"],

@@ -29,6 +29,9 @@ test("the DROP forms round-trip", () => {
   const source = [
     "DROP INDEX i",
     "DROP INDEX CONCURRENTLY s.i",
+    "DROP INDEX IF EXISTS i",
+    "DROP INDEX CONCURRENTLY IF EXISTS s.i",
+    "DROP INDEX i, s.j",
     "DROP VIEW v",
     'DROP VIEW s."V"',
     "DROP MATERIALIZED VIEW s.m",
@@ -45,9 +48,8 @@ test("the DROP forms round-trip", () => {
 
 test("forms that are not read end with 'is not supported yet'", () => {
   for (const source of [
-    "DROP INDEX IF EXISTS i",
-    "DROP INDEX i, j",
     "DROP INDEX i CASCADE",
+    "DROP INDEX i, j CASCADE",
     "DROP VIEW IF EXISTS v",
     "DROP VIEW v, w",
     "DROP MATERIALIZED VIEW v RESTRICT",
@@ -158,4 +160,127 @@ COMMENT ON INDEX public.i IS 'b'`,
 CREATE INDEX CONCURRENTLY i ON t (b);
 COMMENT ON INDEX i IS 'b'`,
   );
+});
+
+test("RESTRICT is read and not kept; the list and IF EXISTS are", () => {
+  const written = (sql: string) => Effect.runSync(dialect.format(parse(sql)));
+  assert.equal(written("DROP INDEX i RESTRICT"), "DROP INDEX i;");
+  assert.equal(written("DROP TABLE t RESTRICT"), "DROP TABLE t;");
+  assert.equal(written("DROP TABLE IF EXISTS a, b RESTRICT"), "DROP TABLE IF EXISTS a, b;");
+  assert.deepEqual(parse("DROP INDEX CONCURRENTLY IF EXISTS s.i, j"), [
+    {
+      _tag: "DropIndex",
+      concurrently: true,
+      ifExists: true,
+      indexes: [{ name: "i", schema: "s" }, { name: "j" }],
+    },
+  ]);
+});
+
+const indexSetup = `CREATE TABLE t (a integer, b integer);
+CREATE INDEX i ON t (a);
+CREATE INDEX j ON t (b);
+CREATE VIEW v AS SELECT a FROM t;
+`;
+
+test("DROP INDEX of a list is all or none", () => {
+  equal(
+    `${indexSetup}DROP INDEX i, j`,
+    `CREATE TABLE t (a integer, b integer);${"\n"}CREATE VIEW v AS SELECT a FROM t`,
+  );
+  const found = diagnosticsOf(`${indexSetup}DROP INDEX i, nope`);
+  assert.deepEqual(
+    found.map((item) => [item.code, item.statement]),
+    [["UndeclaredIndex", 4]],
+  );
+  // Nothing was dropped: the index is still there to be dropped.
+  equal(`${indexSetup}DROP INDEX i, j;\nCREATE INDEX i ON t (a)`, `${indexSetup}DROP INDEX j`);
+});
+
+test("DROP INDEX IF EXISTS skips the missing names and keeps the other kinds refused", () => {
+  equal(
+    `${indexSetup}DROP INDEX IF EXISTS nope, i, other.nope`,
+    `CREATE TABLE t (a integer, b integer);\nCREATE INDEX j ON t (b);\nCREATE VIEW v AS SELECT a FROM t`,
+  );
+  equal(`${indexSetup}DROP INDEX IF EXISTS nope`, indexSetup);
+  assert.deepEqual(
+    diagnosticsOf(`${indexSetup}DROP INDEX IF EXISTS i, v`).map((item) => item.code),
+    ["WrongObjectKind"],
+  );
+  assert.deepEqual(
+    diagnosticsOf(`${indexSetup}DROP INDEX IF EXISTS t`).map((item) => item.code),
+    ["WrongObjectKind"],
+  );
+  assert.deepEqual(
+    diagnosticsOf("CREATE TABLE t (a integer PRIMARY KEY);\nDROP INDEX IF EXISTS t_pkey").map(
+      (item) => item.code,
+    ),
+    ["DependentObject"],
+  );
+});
+
+test("DROP INDEX CONCURRENTLY refuses a list, and IF EXISTS replays as the plain drop", () => {
+  const found = diagnosticsOf(`${indexSetup}DROP INDEX CONCURRENTLY IF EXISTS i, j`);
+  assert.deepEqual(
+    found.map((item) => item.code),
+    ["IncompatibleChange"],
+  );
+  assert.match(
+    found[0]!.message,
+    /DROP INDEX CONCURRENTLY does not support dropping multiple objects/,
+  );
+  equal(
+    `${indexSetup}DROP INDEX CONCURRENTLY IF EXISTS i`,
+    `CREATE TABLE t (a integer, b integer);\nCREATE INDEX j ON t (b);\nCREATE VIEW v AS SELECT a FROM t`,
+  );
+});
+
+test("a list of indexes counts the keys that remain together", () => {
+  const unique = `CREATE TABLE p (code text);
+CREATE UNIQUE INDEX a ON p (code);
+CREATE UNIQUE INDEX b ON p (code);
+CREATE TABLE c (code text REFERENCES p (code));
+`;
+  assert.deepEqual(
+    diagnosticsOf(`${unique}DROP INDEX a, b`).map((item) => item.code),
+    ["DependentObject"],
+  );
+  equal(
+    `${unique}DROP INDEX a`,
+    `CREATE TABLE p (code text);\nCREATE UNIQUE INDEX b ON p (code);\nCREATE TABLE c (code text REFERENCES p (code))`,
+  );
+});
+
+test("DROP TABLE IF EXISTS skips what is missing and drops the rest", () => {
+  equal(
+    "CREATE TABLE a (x integer);\nCREATE TABLE b (y integer);\nDROP TABLE IF EXISTS a, nope, b",
+    "",
+  );
+  equal("CREATE TABLE a (x integer);\nDROP TABLE IF EXISTS nope", "CREATE TABLE a (x integer)");
+  equal("CREATE TEMP TABLE t (x integer);\nDROP TABLE IF EXISTS t, nope", "");
+  const kinds = diagnosticsOf(`${indexSetup}DROP TABLE IF EXISTS t, v`);
+  assert.deepEqual(
+    kinds.map((item) => item.code),
+    ["WrongObjectKind"],
+  );
+  assert.deepEqual(
+    diagnosticsOf("CREATE TABLE a (x integer);\nDROP TABLE IF EXISTS a;\nDROP TABLE a").map(
+      (item) => item.code,
+    ),
+    ["UndeclaredTable"],
+  );
+});
+
+test("TableDropped is told for each table that is dropped and for no skipped name", () => {
+  const dropped = (sql: string) =>
+    Effect.runSync(Effect.flatMap(dialect.parse(sql), (ast) => dialect.toDataFlow!(ast)))
+      .flatMap((flow) => (flow._tag === "StructureFlow" ? flow.steps : []))
+      .flatMap((step) => (step._tag === "TableDropped" ? [step.table.name] : []));
+  assert.deepEqual(
+    dropped(
+      "CREATE TABLE a (x integer);\nCREATE TABLE b (y integer);\nDROP TABLE IF EXISTS a, nope, b",
+    ),
+    ["a", "b"],
+  );
+  assert.deepEqual(dropped("DROP TABLE IF EXISTS nope"), []);
 });

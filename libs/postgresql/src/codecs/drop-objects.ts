@@ -1,6 +1,7 @@
-// The `DROP` statements of every object but tables, as migrations write them (ADR 0036). Indexes,
-// views, triggers, types, schemas and extensions are dropped one at a time, without a drop behavior; sequences and
-// functions in lists that end with `RESTRICT`. `IF EXISTS` and `CASCADE` are committed errors.
+// The `DROP` statements of every object but tables, as migrations write them (ADR 0036). Views,
+// triggers, types, schemas and extensions are dropped one at a time, without a drop behavior;
+// sequences and functions in lists that end with `RESTRICT`; indexes in lists, with `IF EXISTS` and
+// an optional `RESTRICT` (ADR 0056 Decision 9). `CASCADE` is a committed error.
 import { Effect } from "effect";
 
 import { encodeError, located, make, parseError } from "@uncutsql/codec";
@@ -28,13 +29,21 @@ import { keyword } from "./lexical.ts";
 import type { PostgresNames } from "./lexical.ts";
 import type { TypeName } from "./type-name.ts";
 
-/** `DROP INDEX [CONCURRENTLY] [schema.]name`. */
+/** `[schema.]name` of a dropped index. */
+export interface DroppedIndex {
+  readonly name: string;
+  readonly schema?: string;
+}
+
+/** `DROP INDEX [CONCURRENTLY] [IF EXISTS] [schema.]name [, …] [RESTRICT]`. */
 export interface DropIndex {
   readonly _tag: "DropIndex";
   /** `CONCURRENTLY`, written. */
   readonly concurrently?: true;
-  readonly name: string;
-  readonly schema?: string;
+  /** `IF EXISTS`, written: a missing index is skipped. */
+  readonly ifExists?: true;
+  /** At least one index, in written order. */
+  readonly indexes: readonly DroppedIndex[];
 }
 
 /** `DROP [MATERIALIZED] VIEW [schema.]name`. */
@@ -186,13 +195,21 @@ export const dropIndexRule = (names: PostgresNames): Codec<DropIndex> =>
             return yield* Effect.fail(parseError(cursor, "DROP INDEX"));
           }
           const concurrently = (yield* take(state, words.concurrently)) !== undefined;
-          yield* rejectIfExists(state, "DROP INDEX");
-          const index = yield* decodeQualifiedName(names, state);
-          yield* rejectTail(state, "DROP INDEX");
+          const ifExists = (yield* take(state, words.ifExists)) !== undefined;
+          const indexes: DroppedIndex[] = [yield* decodeQualifiedName(names, state)];
+          while ((yield* take(state, comma)) !== undefined) {
+            indexes.push(yield* decodeQualifiedName(names, state));
+          }
+          if (yield* peek(state, words.cascade)) {
+            return yield* rejectAt(state.cursor, notYet("DROP INDEX … CASCADE"));
+          }
+          // RESTRICT is the default behavior: it is read and not kept.
+          yield* take(state, words.restrict);
           return finish(state, {
             _tag: "DropIndex" as const,
             ...(concurrently ? { concurrently: true as const } : {}),
-            ...index,
+            ...(ifExists ? { ifExists: true as const } : {}),
+            indexes,
           });
         }),
       encode: (value) =>
@@ -200,8 +217,16 @@ export const dropIndexRule = (names: PostgresNames): Codec<DropIndex> =>
           if (value.concurrently !== undefined && value.concurrently !== true) {
             return yield* encodeError("An index drop's concurrently flag is true when present");
           }
-          const index = yield* encodeQualifiedName(names, target(value.name, value.schema));
-          return `DROP INDEX ${value.concurrently === true ? "CONCURRENTLY " : ""}${index}`;
+          if (value.ifExists !== undefined && value.ifExists !== true) {
+            return yield* encodeError("An index drop's ifExists flag is true when present");
+          }
+          if (!Array.isArray(value.indexes) || value.indexes.length === 0) {
+            return yield* encodeError("A DROP INDEX names at least one index");
+          }
+          const written = yield* Effect.forEach(value.indexes as readonly DroppedIndex[], (item) =>
+            encodeQualifiedName(names, target(item.name, item.schema)),
+          );
+          return `DROP INDEX ${value.concurrently === true ? "CONCURRENTLY " : ""}${value.ifExists === true ? "IF EXISTS " : ""}${written.join(", ")}`;
         }),
     }),
   );

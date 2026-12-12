@@ -170,6 +170,7 @@ export type {
   DropFunction,
   DropIndex,
   DroppedFunction,
+  DroppedIndex,
   DropSchema,
   DropSequence,
   DropTrigger,

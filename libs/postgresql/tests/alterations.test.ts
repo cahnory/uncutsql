@@ -48,7 +48,6 @@ test("the new statements round-trip, keeping optional words", () => {
 
 test("forms that are not read end with 'is not supported yet'", () => {
   for (const source of [
-    "DROP TABLE IF EXISTS t",
     "DROP TABLE t CASCADE",
     "ALTER TABLE t DROP COLUMN c CASCADE",
     "ALTER TABLE t DROP CONSTRAINT c CASCADE",
