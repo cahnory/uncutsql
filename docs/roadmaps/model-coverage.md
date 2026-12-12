@@ -89,7 +89,7 @@ Status: ✅ Done. The query and data statement sections had no defect and no `No
 - [x] Changesets for the packages whose behaviour changed (dialect fixes); the harness is private.
 - [x] Run the speed budgets of both dialects; mark this roadmap done.
 
-**Status:** Done 2026-12-12. Docs, ADR 0053 and README updated; changesets: `@uncutsql/core` (existing) and `@uncutsql/sqlite` (the only packages whose `src` changed). `pnpm coverage:syntax` takes 2.57 s (median of three, darwin arm64), within 3 s. Speed budgets: `pnpm bench:dialects` with default parameters, base `3a315645` (parent of the ADR 0055 acceptance commit) and HEAD alternating in one session (Apple M1 Pro, node v24.22.3); medians in ms, run 1 / run 2; all within the 1.25 limit.
+**Status:** Done 2026-12-12. Docs, ADR 0053 and README updated; changesets: `@uncutsql/core` (existing) and `@uncutsql/sqlite` (the only packages whose `src` changed). `pnpm coverage:syntax` takes 2.57 s (median of three, darwin arm64), within 3 s. Speed budgets: `pnpm bench:dialects` with default parameters, base `3a315645` (parent of the ADR 0055 acceptance commit) and HEAD alternating in one session (Apple M1 Pro, node v24.22.3); all `bench:dialects` measures within 1.25 of base `3a315645` (worst ratio 1.12, SQLite demo parse sum).
 
 **Acceptance:** docs describe the measure; checks pass; the roadmap is closed.
 
