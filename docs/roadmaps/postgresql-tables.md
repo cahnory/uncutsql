@@ -17,7 +17,7 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 - **Everything is modelled.** Each form is checked in replay, compared by `diff`, written by `generate`, and lowered in the data-flow model where it changes what data statements read or write. Only typed tables and rules, which need objects of later roadmaps, are `NotModelledYet` (ADR 0056 Decision 11).
 - **Every structural property is in the schema model.** `generate` writes a property only when it differs from PostgreSQL's default (ADR 0056 Decision 2).
 - **Cluster and catalog names are recorded as written.** Tablespaces, roles and table access methods are not checked until the roles and catalog objects roadmaps decide (ADR 0056 Decision 3).
-- **`DETACH PARTITION … CONCURRENTLY` and `FINALIZE` are modelled; the driver refuses them** before running until the operational roadmap gives them a path (ADR 0053 Decision 5.2).
+- **`DETACH PARTITION … CONCURRENTLY` and `FINALIZE` are modelled; the driver refuses both** until the operational roadmap. `CONCURRENTLY` requires execution outside a transaction block. `FINALIZE` requires a pending detach that replay cannot check (ADR 0056 Decision 5.6).
 
 ## Architectural invariants
 
@@ -34,18 +34,18 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 ## Milestones
 
-| ID     | Owner               | Depends on     | Deliverable                                                    | Relative effort | Status     |
-| ------ | ------------------- | -------------- | -------------------------------------------------------------- | --------------- | ---------- |
-| PGT-01 | Docs                | —              | ADR 0056 accepted, speed budget                                | Low             | ⏳ Pending |
-| PGT-02 | PostgreSQL          | PGT-01         | `ALTER TABLE` statements, `IF EXISTS`, drops and `CASCADE`     | Medium–high     | ⏳ Pending |
-| PGT-03 | Core / PostgreSQL   | PGT-02         | Table properties in the model, `diff` and `generate`           | High            | ⏳ Pending |
-| PGT-04 | PostgreSQL          | PGT-03         | Column properties, identity options, triggers and row security | Medium          | ⏳ Pending |
-| PGT-05 | PostgreSQL          | PGT-02, PGT-03 | Constraints: validity, enforcement, `EXCLUDE`, temporal keys   | High            | ⏳ Pending |
-| PGT-06 | PostgreSQL          | PGT-03         | Indexes and `ALTER INDEX`                                      | Medium          | ⏳ Pending |
-| PGT-07 | PostgreSQL          | PGT-04, PGT-05 | Inheritance                                                    | High            | ⏳ Pending |
-| PGT-08 | PostgreSQL / driver | PGT-06, PGT-07 | Partitions and partitioned indexes                             | High            | ⏳ Pending |
-| PGT-09 | PostgreSQL          | PGT-04..06     | `LIKE` and typed tables                                        | Medium          | ⏳ Pending |
-| PGT-10 | Harness / all       | PGT-02..09     | Rejection probes, 100%, documentation, release                 | Medium          | ⏳ Pending |
+| ID     | Owner               | Depends on     | Deliverable                                                    | Relative effort | Status         |
+| ------ | ------------------- | -------------- | -------------------------------------------------------------- | --------------- | -------------- |
+| PGT-01 | Docs                | —              | ADR 0056 accepted, speed budget                                | Low             | 🟡 In progress |
+| PGT-02 | PostgreSQL          | PGT-01         | `ALTER TABLE` statements, `IF EXISTS`, drops and `CASCADE`     | Medium–high     | ⏳ Pending     |
+| PGT-03 | Core / PostgreSQL   | PGT-02         | Table properties in the model, `diff` and `generate`           | High            | ⏳ Pending     |
+| PGT-04 | PostgreSQL          | PGT-03         | Column properties, identity options, triggers and row security | Medium          | ⏳ Pending     |
+| PGT-05 | PostgreSQL          | PGT-02, PGT-03 | Constraints: validity, enforcement, `EXCLUDE`, temporal keys   | High            | ⏳ Pending     |
+| PGT-06 | PostgreSQL          | PGT-03         | Indexes and `ALTER INDEX`                                      | Medium          | ⏳ Pending     |
+| PGT-07 | PostgreSQL          | PGT-04, PGT-05 | Inheritance                                                    | High            | ⏳ Pending     |
+| PGT-08 | PostgreSQL / driver | PGT-06, PGT-07 | Partitions and partitioned indexes                             | High            | ⏳ Pending     |
+| PGT-09 | PostgreSQL          | PGT-04..06     | `LIKE` and typed tables                                        | Medium          | ⏳ Pending     |
+| PGT-10 | Harness / all       | PGT-02..09     | Rejection probes, 100%, documentation, release                 | Medium          | ⏳ Pending     |
 
 ```mermaid
 flowchart TD
@@ -60,17 +60,20 @@ flowchart TD
     T8 & T9 --> T10[PGT-10 Rejection probes, 100%, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
+    class T1 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
 
 ### PGT-01 — ADR 0056 accepted, speed budget
 
+Decided 2026-12-12: FINALIZE justification (D5.6), partition parent move (D6.2/6.4), internal-trigger policy and `UnreproducibleTriggerState` (D8.4), no `SYSTEM` selector.
+
 - [ ] Check ADR 0056 against the code: the `CREATE TABLE`, `ALTER TABLE`, `DROP` and `CREATE INDEX` codecs and their named rejections, `DatabaseTable.options` and `TableOptionsChanged` in core, `UnsupportedTableOption` in `migration/lower.ts`, the drop dependents of `model/alterations.ts`, temporary tables (`model/temporary-tables.ts`), the data-flow uses of constraints and triggers (`model/data-flow.ts`, `model/data-flow-costs.ts`), the driver allowlist. Correct the "Code this relies on" section where it is wrong.
-- [ ] Confirm that `UnsupportedTableOption` fits the changes PostgreSQL cannot make in place (Decision 6.4); if none fits, return rescope.
+- [x] Confirm that `UnsupportedTableOption` fits the changes PostgreSQL cannot make in place (Decision 6.4).
 - [ ] Complete the list of refusals ADR 0056 mirrors from PostgreSQL, each with the existing code it uses and PostgreSQL's SQLSTATE. A refusal no existing code fits returns rescope.
-- [ ] List the probes blocked by setups of later roadmaps from the report (`CREATE TYPE … AS`, `CREATE RULE`, `CREATE ROLE`), with their counts; correct Goal and scope if they differ.
-- [ ] Confirm ADR number 0056 is free on `origin/main` and every `roadmap/*` branch; renumber here if not.
+- [x] Confirm the blocked-probe counts for composite types, rules and roles in Goal and scope against the report.
+- [x] Confirm ADR number 0056 is free on fetched `origin/main` and `origin/roadmap/*` refs.
 - [ ] If a finding contradicts a decision, return rescope.
 - [ ] Mark ADR 0056 **Accepted** with the date, linking this roadmap.
 - [ ] Record `pnpm bench:dialects` for PostgreSQL and set the speed budget in `libs/postgresql/DEVELOPMENT.md`, as the PostgreSQL queries roadmap did (synthetic `parse` and `languageService.analyze` medians, sum of the fixtures' `parse` medians; both commits measured in one session at PGT-10, at most 25% higher).
@@ -108,7 +111,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 - [ ] Column `STORAGE`, `COMPRESSION` in `CREATE TABLE` and `ADD COLUMN`; `ALTER COLUMN … SET STORAGE`, `SET COMPRESSION`, `SET STATISTICS`, `SET (…)`, `RESET (…)`, as column entries next to `Collate`; the type's default storage from a table checked against `pg_type` natively (Decision 2).
 - [ ] Identity: `SEQUENCE NAME`, `LOGGED`, `UNLOGGED` in identity options; several identity options in one `ALTER COLUMN`; `RESTART [WITH]` with no structural effect (Decision 2.5).
-- [ ] `ENABLE [REPLICA | ALWAYS] TRIGGER`, `DISABLE TRIGGER` with a name, `ALL` or `USER`, as a key of the trigger's `definition`; `generate` writes it after creating the trigger. Disabled and replica-only triggers do not fire in the data-flow model; `DISABLE TRIGGER ALL` makes the table's foreign keys not enforced for the checks (Decision 8.4).
+- [ ] Model named user triggers and the `ALL` and `USER` selectors (no `SYSTEM` selector). Track each foreign key's check side (referencing table) and action side (referenced table) with its own enabled state, for fit checks and side writes. Generate static `TRIGGER ALL`, then `USER` or user triggers by name. Use `UnreproducibleTriggerState` in replay for a named internal foreign-key trigger and in diff for states static SQL cannot reproduce (Decision 8.4).
 - [ ] `ENABLE | DISABLE ROW LEVEL SECURITY`, `[NO] FORCE ROW LEVEL SECURITY` as table properties.
 - [ ] `ENABLE [REPLICA | ALWAYS] RULE`, `DISABLE RULE` parse; replay refuses them with `NotModelledYet` (Decision 11.2).
 
@@ -161,7 +164,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [ ] `ALTER TABLE [IF EXISTS] … ATTACH PARTITION … FOR VALUES | DEFAULT`, `DETACH PARTITION`, `DETACH … CONCURRENTLY`, `DETACH … FINALIZE` (Decision 5.6). The driver refuses `CONCURRENTLY` and `FINALIZE` before running, naming the statement.
 - [ ] Writes and reads: one flow per leaf partition, rows `filtered`; key updates `opaque` (Decision 5.4).
 - [ ] Partitioned indexes: `CREATE INDEX` on a partitioned table, `ON ONLY`, `ALTER INDEX … ATTACH PARTITION`, indexes of later partitions (Decision 5.5).
-- [ ] `diff` and `generate`: new partitions with `PARTITION OF`, changed bounds as `DETACH` + `ATTACH` with `RowsMayFail`, refusals with `UnsupportedTableOption`, partitioned indexes as Decision 6.6.
+- [ ] `diff` and `generate`: new partitions with `PARTITION OF`, changed bounds or parents as `DETACH` + `ATTACH` with `RowsMayFail`, refusals with `UnsupportedTableOption`, partitioned indexes as Decision 6.6.
 
 **Acceptance:** the coverage report shows `ALTER TABLE: partitions` covered and modelled (except the `FINALIZE` probe if ADR 0056 settled question 2 keeps it as an exception), and the `PARTITION BY` and `PARTITION OF` forms of `CREATE TABLE`, `CREATE INDEX … ON ONLY` and `ALTER INDEX … ATTACH PARTITION` covered and modelled. A native test per bound refusal; migration fixtures that attach, detach and re-bound a partition, applied natively.
 **Depends on:** PGT-06, PGT-07
