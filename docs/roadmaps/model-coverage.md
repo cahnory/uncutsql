@@ -2,7 +2,7 @@
 
 ## Goal and scope
 
-The syntax coverage reports measure what the SQLite and PostgreSQL dialects parse ([SQLite report](../syntax-coverage/sqlite.md): 100%; [PostgreSQL report](../syntax-coverage/postgresql.md)). A parsed statement can still be refused by replay with `NotModelledYet`, and the reports cannot tell. [ADR 0055](../adr/0055-model-coverage.md) adds a **Modelled** measure: each probe replayed after its form's setup, data statements lowered to data flows.
+**Closed 2026-12-12.** The syntax coverage reports measure what the SQLite and PostgreSQL dialects parse ([SQLite report](../syntax-coverage/sqlite.md): 100%; [PostgreSQL report](../syntax-coverage/postgresql.md)). A parsed statement can still be refused by replay with `NotModelledYet`, and the reports cannot tell. [ADR 0055](../adr/0055-model-coverage.md) adds a **Modelled** measure: each probe replayed after its form's setup, data statements lowered to data flows.
 
 This roadmap builds the measure for both dialects, makes SQLite 100% modelled (its grammar is complete), and publishes the PostgreSQL figure that the following PostgreSQL roadmaps close against. Experimental dialects are out of scope.
 
@@ -18,14 +18,14 @@ This roadmap builds the measure for both dialects, makes SQLite 100% modelled (i
 
 ## Milestones
 
-| ID     | Owner      | Depends on | Deliverable                                          | Relative effort | Status     |
-| ------ | ---------- | ---------- | ---------------------------------------------------- | --------------- | ---------- |
-| MCV-01 | Docs       | —          | ADR accepted, replay entry point chosen, time budget | Low             | ✅ Done    |
-| MCV-02 | Harness    | MCV-01     | Per-probe model outcome, both dialects               | Medium          | ✅ Done    |
-| MCV-03 | Harness    | MCV-02     | Modelled column in the reports, `--check`            | Low–medium      | ✅ Done    |
-| MCV-04 | SQLite     | MCV-03     | SQLite 100% modelled                                 | Medium          | ✅ Done    |
-| MCV-05 | PostgreSQL | MCV-03     | PostgreSQL defects fixed, figure published           | Medium          | ✅ Done    |
-| MCV-06 | Docs / all | MCV-04, 05 | Documentation, ADR 0053 consequence closed, release  | Low             | ⏳ Pending |
+| ID     | Owner      | Depends on | Deliverable                                          | Relative effort | Status  |
+| ------ | ---------- | ---------- | ---------------------------------------------------- | --------------- | ------- |
+| MCV-01 | Docs       | —          | ADR accepted, replay entry point chosen, time budget | Low             | ✅ Done |
+| MCV-02 | Harness    | MCV-01     | Per-probe model outcome, both dialects               | Medium          | ✅ Done |
+| MCV-03 | Harness    | MCV-02     | Modelled column in the reports, `--check`            | Low–medium      | ✅ Done |
+| MCV-04 | SQLite     | MCV-03     | SQLite 100% modelled                                 | Medium          | ✅ Done |
+| MCV-05 | PostgreSQL | MCV-03     | PostgreSQL defects fixed, figure published           | Medium          | ✅ Done |
+| MCV-06 | Docs / all | MCV-04, 05 | Documentation, ADR 0053 consequence closed, release  | Low             | ✅ Done |
 
 ### MCV-01 — ADR accepted, replay entry point, time budget
 
@@ -85,9 +85,20 @@ Status: ✅ Done. The query and data statement sections had no defect and no `No
 
 ### MCV-06 — Documentation, release
 
-- [ ] `apps/syntax-coverage/DEVELOPMENT.md`: method, outcomes, budget. ADR 0053 Consequences: the model measure exists. Root README: the coverage figures if it quotes them.
-- [ ] Changesets for the packages whose behaviour changed (dialect fixes); the harness is private.
-- [ ] Run the speed budgets of both dialects; mark this roadmap done.
+- [x] `apps/syntax-coverage/DEVELOPMENT.md`: method, outcomes, budget. ADR 0053 Consequences: the model measure exists. Root README: the coverage figures if it quotes them.
+- [x] Changesets for the packages whose behaviour changed (dialect fixes); the harness is private.
+- [x] Run the speed budgets of both dialects; mark this roadmap done.
+
+**Status:** Done 2026-12-12. Docs, ADR 0053 and README updated; changesets: `@uncutsql/core` (existing) and `@uncutsql/sqlite` (the only packages whose `src` changed). `pnpm coverage:syntax` takes 2.57 s (median of three, darwin arm64), within 3 s. Speed budgets: `pnpm bench:dialects` with default parameters, base `3a315645` (parent of the ADR 0055 acceptance commit) and HEAD alternating in one session (Apple M1 Pro, node v24.22.3); medians in ms, run 1 / run 2; all within the 1.25 limit.
+
+| Measure                          | Base            | HEAD            | Ratio       |
+| -------------------------------- | --------------- | --------------- | ----------- |
+| SQLite synthetic `parse`         | 665.8 / 677.5   | 700.5 / 682.9   | 1.05 / 1.01 |
+| SQLite synthetic `analyzeSchema` | 1141.5 / 1116.7 | 1159.2 / 1169.1 | 1.02 / 1.05 |
+| SQLite demo `parse` sum          | 7.802 / 7.871   | 8.739 / 8.046   | 1.12 / 1.02 |
+| PostgreSQL synthetic `parse`     | 61.6 / 52.6     | 52.2 / 56.7     | 0.85 / 1.08 |
+| PostgreSQL synthetic `analyze`   | 67.5 / 67.0     | 66.3 / 69.1     | 0.98 / 1.03 |
+| PostgreSQL fixtures `parse` sum  | 42.1 / 41.6     | 40.8 / 42.4     | 0.97 / 1.02 |
 
 **Acceptance:** docs describe the measure; checks pass; the roadmap is closed.
 

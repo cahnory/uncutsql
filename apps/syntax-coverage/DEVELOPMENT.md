@@ -34,10 +34,7 @@ Decided 2026-12-12 (model coverage roadmap, MCV-04).
 ## Catalog fields
 
 - A form can have **rejection probes** ([ADR 0053 Decision 1.4](../../docs/adr/0053-full-grammar-and-statement-outcomes.md#decision-1--what-full-coverage-means)): statements the engine refuses, which the dialect's parser must refuse. Add them where a rule is easy to get too loose (reserved words, clause order, option combinations), not exhaustively. A statement that only replay refuses is not one. The reports count those refused and list those accepted; they do not count in coverage.
-
-## Catalog fields
-
-See `src/catalog.ts`. `setup` runs before each probe and is never parsed. `cleanup` (PostgreSQL) runs on the admin database after each probe, for cluster-wide objects such as roles; their names start with `cov_`. `rejects` lists the form's rejection probes, one statement each, run after the same `setup`: on SQLite each must fail to prepare, on PostgreSQL each must fail when run. `skipNative` gives the reason a probe cannot run on the engine here (a file path, an unavailable extension); the reports count those probes. No two probes or rejection probes of a catalog may have the same text. `openTransaction: true` states that the `setup` leaves a transaction or savepoint open: setup and probe then replay as one document, and the SQLite native check fails when `isTransaction` disagrees ([One-document replay](#one-document-replay-adr-0055-decision-22)).
+- See `src/catalog.ts`. `setup` runs before each probe and is never parsed. `cleanup` (PostgreSQL) runs on the admin database after each probe, for cluster-wide objects such as roles; their names start with `cov_`. `rejects` lists the form's rejection probes, one statement each, run after the same `setup`: on SQLite each must fail to prepare, on PostgreSQL each must fail when run. `skipNative` gives the reason a probe cannot run on the engine here (a file path, an unavailable extension); the reports count those probes. No two probes or rejection probes of a catalog may have the same text. `openTransaction: true` states that the `setup` leaves a transaction or savepoint open: setup and probe then replay as one document, and the SQLite native check fails when `isTransaction` disagrees ([One-document replay](#one-document-replay-adr-0055-decision-22)).
 
 ## Layout
 
@@ -47,3 +44,4 @@ See `src/catalog.ts`. `setup` runs before each probe and is never parsed. `clean
 ## Time budget
 
 `pnpm coverage:syntax` must finish within **3 s**, the model measure of [ADR 0055](../../docs/adr/0055-model-coverage.md) included. Measured 2026-12-12 on darwin arm64, three runs of the parse-only report: 1.42 s, 1.18 s, 1.17 s; median 1.18 s. The budget is twice the median, rounded up to the next whole second. With the model measure, measured 2026-12-12 on darwin arm64: 3.01 s, 2.66 s, 2.60 s; median 2.66 s.
+Today, 2026-12-12 on darwin arm64 (full `pnpm coverage:syntax`, three runs): 2.79 s, 2.57 s, 2.49 s; median 2.57 s, within the 3 s budget.
