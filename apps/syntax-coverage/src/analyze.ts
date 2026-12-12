@@ -76,6 +76,9 @@ const failureOf = (error: unknown): ProbeModel => {
   };
 };
 
+/** ADR 0036: `IF NOT EXISTS` over a different object is refused, so the engine's skip is not silent. */
+const ignoredIfNotExists = "IgnoredIfNotExists";
+
 /** The outcome of a replay that parsed both documents, from its first diagnostic. */
 const classify = (replay: ProbeReplay): ProbeModel => {
   switch (replay._tag) {
@@ -98,7 +101,7 @@ const classify = (replay: ProbeReplay): ProbeModel => {
         return { outcome: "modelled" };
       }
       const outcome: ModelOutcome =
-        first.code === OpaqueStatement
+        first.code === OpaqueStatement || first.code === ignoredIfNotExists
           ? "refused by design"
           : first.code === NotModelledYet
             ? "not modelled yet"

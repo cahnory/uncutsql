@@ -64,7 +64,7 @@ Status: ✅ Done. Both reports render the Modelled figures and lists; the run is
 - [ ] Fix every SQLite defect and `NotModelledYet` the report lists, each with tests, in the dialect (never in the catalog, invariant 7). A form whose modelling needs a decision no ADR covers returns rescope with the options.
 - [ ] Fix setups that do not replay only when the dialect is at fault.
 
-Status: `CREATE TABLE … AS` modelled (MCV-04-1), see [`libs/sqlite/DEVELOPMENT.md`](../../libs/sqlite/DEVELOPMENT.md#create-table--as-mcv-04-1).
+Status: `CREATE TABLE … AS` modelled (MCV-04-1), see [`libs/sqlite/DEVELOPMENT.md`](../../libs/sqlite/DEVELOPMENT.md#create-table--as-mcv-04-1). `IgnoredIfNotExists` counts as refused by design (MCV-04-2, ADR 0055 Decision 1.2 with ADR 0036).
 
 **Acceptance:** the SQLite report shows 100% modelled (refused by design included).
 
