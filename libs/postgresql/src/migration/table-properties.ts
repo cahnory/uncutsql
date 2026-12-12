@@ -1,4 +1,5 @@
 import type { DatabaseTable, SchemaValue } from "@uncutsql/core";
+import { schemaValueEqual } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
 import type { AlterTablePropertyAction } from "../codecs/alter-table.ts";
@@ -35,6 +36,10 @@ export interface PropertyChanges {
 
 /** The key of a stored `name=value` parameter text, `toast.` prefix included. */
 const parameterKey = (text: string): string => text.slice(0, text.indexOf("="));
+
+/** Whether two property values are equal; an absent value equals only another absent one. */
+const sameValue = (before: SchemaValue | undefined, after: SchemaValue | undefined): boolean =>
+  before === undefined || after === undefined ? before === after : schemaValueEqual(before, after);
 
 const texts = (value: SchemaValue | undefined): readonly string[] =>
   Array.isArray(value) ? value.map(String) : [];
@@ -93,7 +98,7 @@ export const propertyChanges = (
         ? ("UNLOGGED" as const)
         : ("LOGGED" as const);
   const method = after?.[accessMethodOption];
-  if (before?.[accessMethodOption] !== method) {
+  if (!sameValue(before?.[accessMethodOption], method)) {
     storage.push({
       _tag: "SetAccessMethod",
       ...(typeof method === "string" ? { method } : {}),
@@ -113,14 +118,14 @@ export const propertyChanges = (
     storage.push({ _tag: "ResetParameters", parameters: reset.map(resetParameter) });
   }
   const tablespace = after?.[tablespaceOption];
-  if (before?.[tablespaceOption] !== tablespace) {
+  if (!sameValue(before?.[tablespaceOption], tablespace)) {
     storage.push({
       _tag: "SetTablespace",
       tablespace: typeof tablespace === "string" ? tablespace : "pg_default",
     });
   }
   const owner = after?.[ownerOption];
-  if (before?.[ownerOption] !== owner) {
+  if (!sameValue(before?.[ownerOption], owner)) {
     storage.push({ _tag: "OwnerTo", role: typeof owner === "string" ? owner : "CURRENT_USER" });
   }
   const properties: readonly {
@@ -162,7 +167,7 @@ export const propertyChanges = (
     const forgotten = old !== undefined && gone(old);
     const named = next !== undefined;
     const rebuilt = named && recreated(next);
-    if (before?.[key] === after?.[key] && !(forgotten && rebuilt)) {
+    if (sameValue(before?.[key], after?.[key]) && !(forgotten && rebuilt)) {
       continue;
     }
     if (forgotten && !rebuilt && !named) {

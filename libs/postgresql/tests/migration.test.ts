@@ -2144,6 +2144,32 @@ test("a foreign key from a table that becomes logged waits for the table it refe
   ]);
 });
 
+test("an index rebuilt under its name is followed by the properties that name it, options unchanged", () => {
+  const before = `CREATE TABLE t (a int NOT NULL, b int NOT NULL);
+     CREATE UNIQUE INDEX t_k ON t (a);
+     CREATE INDEX t_c ON t (a);
+     ALTER TABLE t REPLICA IDENTITY USING INDEX t_k;
+     ALTER TABLE t CLUSTER ON t_c`;
+  const after = before.replaceAll("(a)", "(b)");
+  const text = sqlOf(before, after);
+  assertOrder(text, [
+    "CREATE UNIQUE INDEX t_k",
+    "CREATE INDEX t_c",
+    "ALTER TABLE public.t REPLICA IDENTITY USING INDEX t_k",
+    "ALTER TABLE public.t CLUSTER ON t_c",
+  ]);
+});
+
+test("an unchanged replica identity index is not written again when another property changes", () => {
+  const before = `CREATE TABLE t (a int NOT NULL, b int NOT NULL) WITH (fillfactor = 70);
+     CREATE UNIQUE INDEX t_k ON t (a);
+     ALTER TABLE t REPLICA IDENTITY USING INDEX t_k`;
+  const after = before.replace("fillfactor = 70", "fillfactor = 80");
+  assert.deepEqual(propertyStatements(before, after), [
+    "ALTER TABLE public.t SET (fillfactor = 80);",
+  ]);
+});
+
 test("an unknown table option is refused with its key", () => {
   const before = modelOf("CREATE TABLE t (a integer)");
   const after = {

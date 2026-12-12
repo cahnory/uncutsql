@@ -1,0 +1,8 @@
+BEGIN;
+DROP INDEX public.t_k;
+DROP INDEX public.t_c;
+CREATE UNIQUE INDEX t_k ON public.t (b);
+CREATE INDEX t_c ON public.t (b);
+ALTER TABLE public.t REPLICA IDENTITY USING INDEX t_k;
+ALTER TABLE public.t CLUSTER ON t_c;
+COMMIT;

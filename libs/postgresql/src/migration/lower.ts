@@ -2538,21 +2538,20 @@ export const lowerMigration = (
       }
 
       // Table properties: a change of an index property runs before the index it names is dropped
-      // and after the one it names is created.
-      if (changes.some((change) => change._tag === "TableOptionsChanged")) {
-        const isKey = (item: Constraint) => item.kind === "PrimaryKey" || item.kind === "Unique";
-        const goneKeys = new Set(droppedConstraints.filter(isKey).map(originalName));
-        const addedKeys = new Set([...inline, ...addedConstraints].filter(isKey).map(nameOf));
-        const found = propertyChanges(beforeTable.options, afterTable.options, {
-          gone: (name) => droppedIndexes.has(name) || goneKeys.has(name),
-          recreated: (name) => createdIndexes.has(indexSlot(newId, name)) || addedKeys.has(name),
-        });
-        releasedProperties.push(...found.released.map((action) => on(oldId, action)));
-        storageProperties.push(...found.storage.map((action) => on(newId, action)));
-        indexedProperties.push(...found.indexed.map((action) => on(newId, action)));
-        if (found.persistence !== undefined) {
-          persistenceChanges.push({ persistence: found.persistence, table: newId });
-        }
+      // and after the one it names is created. An index dropped and created again under the same
+      // name is written again even when the options are unchanged.
+      const isKey = (item: Constraint) => item.kind === "PrimaryKey" || item.kind === "Unique";
+      const goneKeys = new Set(droppedConstraints.filter(isKey).map(originalName));
+      const addedKeys = new Set([...inline, ...addedConstraints].filter(isKey).map(nameOf));
+      const found = propertyChanges(beforeTable.options, afterTable.options, {
+        gone: (name) => droppedIndexes.has(name) || goneKeys.has(name),
+        recreated: (name) => createdIndexes.has(indexSlot(newId, name)) || addedKeys.has(name),
+      });
+      releasedProperties.push(...found.released.map((action) => on(oldId, action)));
+      storageProperties.push(...found.storage.map((action) => on(newId, action)));
+      indexedProperties.push(...found.indexed.map((action) => on(newId, action)));
+      if (found.persistence !== undefined) {
+        persistenceChanges.push({ persistence: found.persistence, table: newId });
       }
 
       // Phase 9: drop columns (generated ones first), add columns, then alter columns. Columns
