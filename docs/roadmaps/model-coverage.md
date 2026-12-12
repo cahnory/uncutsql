@@ -66,7 +66,7 @@ Status: ✅ Done. Both reports render the Modelled figures and lists; the run is
 
 Status: `CREATE TABLE … AS` modelled (MCV-04-1), see [`libs/sqlite/DEVELOPMENT.md`](../../libs/sqlite/DEVELOPMENT.md#create-table--as-mcv-04-1). `IgnoredIfNotExists` counts as refused by design (MCV-04-2, ADR 0055 Decision 1.2 with ADR 0036).
 
-Decisions 2026-12-12: transaction probes whose setup leaves a transaction or savepoint open replay setup and probe as one migration document (ADR 0055 Decision 2.2). `ATTACH`/`DETACH` and virtual tables wait for a decision on what UncutSQL manages (see Later); their probes and the probes their setups block are out of this milestone.
+Decisions 2026-12-12: transaction probes whose setup leaves a transaction or savepoint open replay setup and probe as one migration document (ADR 0055 Decision 2.2). `ATTACH`/`DETACH` and virtual tables wait for a decision on what UncutSQL manages (see Later); their probes and the probes their setups block are out of this milestone. How: a catalog field `openTransaction` checked on node:sqlite and a `oneDocument` option of `replayProbe` ([DEVELOPMENT.md](../../apps/syntax-coverage/DEVELOPMENT.md#one-document-replay-adr-0055-decision-22)).
 
 **Acceptance:** the SQLite report shows 100% modelled (refused by design included), except the `ATTACH`/`DETACH` forms, the virtual table forms and the probes blocked by an `ATTACH` or `CREATE VIRTUAL TABLE` setup.
 

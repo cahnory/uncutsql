@@ -20,6 +20,19 @@ UncutSQL's own `DECLARE EXTERNAL …` statements are not engine syntax and have 
 - Each parsed probe is also replayed with `replayProbe` from `@uncutsql/core` (the setup as schema, the probe as migration, data statements lowered to flows) and gets a model outcome ([ADR 0055](../../docs/adr/0055-model-coverage.md)): `modelled`, `refused by design` (`OpaqueStatement` or `IgnoredIfNotExists`), `not modelled yet`, `blocked by setup`, `defect` (any other diagnostic or a thrown error) or `not parsed`. `IgnoredIfNotExists` counts as refused by design: ADR 0036 keeps `IF NOT EXISTS` over a different object as a failure after full coverage, because the engine would skip the statement silently (ADR 0055 Decision 1.2). A setup that does not parse or replay blocks every probe of its form, replayed once. Rejection probes are parse only.
 - A form is **covered** when all its probes parse, **partial** when some do, **missing** when none do. The headline share is the share of probes that parse.
 - The **Modelled** share is the sum over forms of (modelled + refused by design) / probes of the form, divided by the forms: each form weighs the same, like coverage. `blocked by setup` and `not parsed` count as not modelled. The reports list defects, probes not modelled yet, probes blocked by setup and refusals by design with their code and message.
+
+### One-document replay (ADR 0055 Decision 2.2)
+
+Decided 2026-12-12 (model coverage roadmap, MCV-04).
+
+- A catalog item sets `openTransaction: true` when its `setup` leaves a transaction or a savepoint open on the engine. The field states a fact about the setup; it changes no setup and no probe (catalogs are not bent to the measure).
+- The engine checks the field. The SQLite native check (`src/sqlite-native.ts`) runs each item's setup on node:sqlite and fails the run, naming the form, when `database.isTransaction` differs from `item.openTransaction === true`. The PostgreSQL catalog sets the field on no item yet and `src/postgresql-native.ts` does not check it: the PostgreSQL Transactions section belongs to a later PostgreSQL roadmap, which adds both.
+- `catalogProblems` refuses `openTransaction` on an item without `setup`.
+- For such an item the analyzer calls `replayProbe(dialect, setup, probe, { oneDocument: true })`. `replayProbe` then parses setup and probe alone (`SetupUnparsed`, `ProbeUnparsed` as before); replays the setup alone as one document (`combineSchemas([setup])`, `toDatabaseSchema`, then `toDataFlow`) and answers `SetupFailed` with its diagnostics when that fails; parses the setup text, a newline and the probe text as one document (a failure is `ProbeUnparsed`) and replays it the same way. Every diagnostic of that replay is the probe's (`Replayed`): the setup alone replays clean and replay runs in source order. The probe's flows are the flows of that replay whose `statement` index is the index of no flow of the setup-alone replay. Without the option `replayProbe` is unchanged.
+- Why: a field checked on the engine keeps the engine as the reference and keeps core free of dialect AST knowledge. Retrying a probe in one document after an `UnmatchedTransaction` was rejected: it would hide real defects.
+
+## Catalog fields
+
 - A form can have **rejection probes** ([ADR 0053 Decision 1.4](../../docs/adr/0053-full-grammar-and-statement-outcomes.md#decision-1--what-full-coverage-means)): statements the engine refuses, which the dialect's parser must refuse. Add them where a rule is easy to get too loose (reserved words, clause order, option combinations), not exhaustively. A statement that only replay refuses is not one. The reports count those refused and list those accepted; they do not count in coverage.
 
 ## Catalog fields
