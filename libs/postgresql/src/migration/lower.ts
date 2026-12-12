@@ -66,6 +66,7 @@ import {
   sameIndexDefinition,
 } from "./canonical.ts";
 import { castable, enumRetype, involvesExtensionType } from "./casts.ts";
+import { columnPropertyChanges } from "./column-properties.ts";
 import {
   columnSlot,
   commentOperations,
@@ -1858,6 +1859,8 @@ export const lowerMigration = (
       const removals: MigrationOperation[] = [];
       /** `ADD`/`SET` identity and `SET EXPRESSION`, after NOT NULL and defaults. */
       const additions: MigrationOperation[] = [];
+      /** Storage, compression, statistics and options, after the columns and their types exist. */
+      const columnProperties: MigrationOperation[] = [];
       /** Renames of NOT NULL constraints, after the other constraints as `tableConstraintNames`. */
       const notNullRenames: typeof constraintRenames = [];
       /** Warnings of column alterations, after those of removed and added columns. */
@@ -1960,6 +1963,7 @@ export const lowerMigration = (
           !isNotNull &&
           hasFallback &&
           answer.failure.fallback.literal === null;
+        let retypedColumn = false;
         const collation = collationOf(pair.after);
         const collationChanged = collationOf(pair.renamed) !== collation;
         if (unsupportedType) {
@@ -1991,6 +1995,7 @@ export const lowerMigration = (
             name,
           );
         } else if (typeChanged || collationChanged) {
+          retypedColumn = true;
           const readers = generatedReaders(renamed, name);
           for (const reader of readers) {
             report(
@@ -2080,6 +2085,11 @@ export const lowerMigration = (
             });
           }
         }
+        columnProperties.push(
+          ...columnPropertyChanges(pair.renamed, pair.after, retypedColumn).map((action) =>
+            on(newId, action),
+          ),
+        );
         // Identity: added after SET NOT NULL, removed before DROP NOT NULL, or changed in place.
         const beforeIdentity = findKind(pair.renamed, "Identity");
         const afterIdentity = findKind(pair.after, "Identity");
@@ -2620,6 +2630,9 @@ export const lowerMigration = (
           }
           const definition = yield* columnSyntax(written);
           const addition = on(newId, { _tag: "AddColumn", column: definition });
+          columnProperties.push(
+            ...columnPropertyChanges(undefined, column, false).map((action) => on(newId, action)),
+          );
           if (phased) {
             expandColumns.push(addition);
             if (copy !== undefined) {
@@ -2787,7 +2800,14 @@ export const lowerMigration = (
       }
       // A default cannot be set on an identity or generated column, nor an identity added to a
       // column with a default, so removals precede defaults and additions follow them.
-      columnWork.push(...types, ...nulls, ...removals, ...defaults, ...additions);
+      columnWork.push(
+        ...types,
+        ...nulls,
+        ...removals,
+        ...defaults,
+        ...additions,
+        ...columnProperties,
+      );
       warnings.push(...alterationWarnings);
     }
 
@@ -3704,6 +3724,16 @@ export const lowerMigration = (
       if ("actions" in properties) {
         operations.push(
           ...properties.actions.map((action): MigrationOperation => ({
+            _tag: "AlterTable",
+            action,
+            table: identity,
+          })),
+        );
+      }
+      // The statistics targets and attribute options of its columns.
+      for (const column of table.columns ?? []) {
+        operations.push(
+          ...columnPropertyChanges(undefined, column, false).map((action): MigrationOperation => ({
             _tag: "AlterTable",
             action,
             table: identity,

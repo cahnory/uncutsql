@@ -3,7 +3,13 @@ import { Data } from "effect";
 import { tableKey } from "@uncutsql/core";
 import type { TableIdentity } from "@uncutsql/core";
 
-import type { AlterTablePropertyAction } from "../codecs/alter-table.ts";
+import type {
+  AlterTableColumnOptions,
+  AlterTablePropertyAction,
+  AlterTableSetCompression,
+  AlterTableSetStatistics,
+  AlterTableSetStorage,
+} from "../codecs/alter-table.ts";
 import type { CommentTarget } from "../codecs/comment.ts";
 import type { CreateExtension } from "../codecs/create-extension.ts";
 import type { CreateFunction } from "../codecs/create-function.ts";
@@ -185,8 +191,16 @@ export type AlterTableAction =
   | { readonly _tag: "AddConstraint"; readonly constraint: TableConstraint } // always named
   | { readonly _tag: "DropConstraint"; readonly name: string }
   | { readonly _tag: "RenameConstraint"; readonly name: string; readonly target: string }
-  /** A table property (ADR 0056 Decision 2.4), written by the codec of `ALTER TABLE`. */
+  /** A table or column property (ADR 0056 Decision 2.4), written by the codec of `ALTER TABLE`. */
+  | AlterTableColumnPropertyAction
   | AlterTablePropertyAction;
+
+/** The `ALTER COLUMN` actions of the column properties: storage, compression, statistics, options. */
+export type AlterTableColumnPropertyAction =
+  | AlterTableColumnOptions
+  | AlterTableSetCompression
+  | AlterTableSetStatistics
+  | AlterTableSetStorage;
 
 /** The diagnostic codes of ADR 0004 Decision 1. */
 export type MigrationDiagnosticCode =

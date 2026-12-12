@@ -13,6 +13,7 @@ import { fillPoint } from "./phases.ts";
 import type {
   AlterSequenceAction,
   AlterTableAction,
+  AlterTableColumnPropertyAction,
   MigrationOperation,
   MigrationPlan,
 } from "./plan.ts";
@@ -29,7 +30,9 @@ import type { TypeChangeAction } from "./type-change.ts";
 
 const { columnId } = grammar.names;
 
-const propertyTags: ReadonlySet<string> = new Set<AlterTablePropertyAction["_tag"]>([
+const propertyTags: ReadonlySet<string> = new Set<
+  AlterTableColumnPropertyAction["_tag"] | AlterTablePropertyAction["_tag"]
+>([
   "ClusterOn",
   "OwnerTo",
   "ReplicaIdentity",
@@ -40,6 +43,11 @@ const propertyTags: ReadonlySet<string> = new Set<AlterTablePropertyAction["_tag
   "SetTablespace",
   "SetWithoutCluster",
   "SetWithoutOids",
+  "ResetColumnOptions",
+  "SetColumnOptions",
+  "SetCompression",
+  "SetStatistics",
+  "SetStorage",
 ]);
 
 const name = (value: string) => columnId.encode(value);
@@ -128,12 +136,14 @@ const encodeSequenceAction = (
   });
 
 /** Whether an action is a table property, which the codec of `ALTER TABLE` writes. */
-const isPropertyAction = (action: AlterTableAction): action is AlterTablePropertyAction =>
+const isPropertyAction = (
+  action: AlterTableAction,
+): action is AlterTableColumnPropertyAction | AlterTablePropertyAction =>
   propertyTags.has(action._tag);
 
 /** The text after `ALTER TABLE s.t` of one action. */
 const encodeAction = (
-  action: Exclude<AlterTableAction, AlterTablePropertyAction>,
+  action: Exclude<AlterTableAction, AlterTableColumnPropertyAction | AlterTablePropertyAction>,
 ): Effect.Effect<string, EncodeError> =>
   Effect.gen(function* () {
     if (action._tag === "AddColumn") {

@@ -2772,8 +2772,7 @@ Row-level security keys come at PGT-04.
 ## Column properties (ADR 0056 Decision 2, PGT-04)
 
 PGT-04-2 covers column `STORAGE`, `COMPRESSION`, `SET STATISTICS` and the attribute options: parse,
-replay, model and write-back. Their lowering in `diff` and `generate` (changes, `Statistics` and
-`Options` of a new table) is PGT-04-3.
+replay, model and write-back; PGT-04-3 lowers their changes in `generate` (below).
 
 | Entry (`kind`) | Properties                                                      | Absent when                                         | Set by                           |
 | -------------- | --------------------------------------------------------------- | --------------------------------------------------- | -------------------------------- |
@@ -2935,3 +2934,21 @@ fixtures that both commits have) may each be at most 25% higher on the final com
 
 See [docs/roadmaps/dialects.md](../../docs/roadmaps/dialects.md), section DIA-04, for the status of the
 PostgreSQL schema subset.
+
+**Generate (PGT-04-3).** `columnPropertyChanges` (`migration/column-properties.ts`) turns the entries of a
+column into `AlterTableColumnPropertyAction`s (`SetStorage`, `SetCompression`, `SetStatistics`,
+`SetColumnOptions`, `ResetColumnOptions` of the `ALTER TABLE` codec, written like the table properties).
+A new column, in a new or a kept table, writes `STORAGE` and `COMPRESSION` inline (`columnSyntax`) and
+its statistics and options as `ALTER COLUMN` right after it. A kept column writes only what changed, in
+the column work after the type, null and default changes: `SET STORAGE`, `SET COMPRESSION` and `SET
+STATISTICS` take `DEFAULT` for a removed entry, `SET (…)` the added or changed options and `RESET (…)`
+the removed ones; a column is never rebuilt for these entries. After `ALTER COLUMN … TYPE` (or a
+collation change) the wanted storage and compression are written again whether or not they changed,
+since PostgreSQL put them back to the new type's defaults, and an entry the retype leaves at the default
+is not written; statistics and options survive a retype and are compared as usual. A column that a tail
+re-creation or an enum rebuild adds again is a new column: `copyColumn` keeps its `STORAGE` and
+`COMPRESSION` and its statistics and options follow it (in a phased migration, in contract). A down
+migration lowers the reversed models with the same rules. Tests: `tests/migration.test.ts`; fixtures
+`column-properties-{create,retype}` in `tests/fixtures/migrations` and `column-properties-change` in
+`migrations-driver-pending` (the driver's fingerprint does not show a change of these attributes
+alone; move it when it does), applied up and down natively.

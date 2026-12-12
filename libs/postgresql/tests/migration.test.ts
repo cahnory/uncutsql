@@ -32,7 +32,14 @@ import type { MigrationDiagnosticCode, MigrationPlan } from "../src/index.ts";
 import { castable, casts, lossless } from "../src/migration/casts.ts";
 import { viewReferences } from "../src/migration/lower.ts";
 import { typeConversion } from "../src/migration/type-change.ts";
-import { caseModel, caseResolutions, modelOf, script, upMigration } from "./workflow.ts";
+import {
+  caseModel,
+  caseResolutions,
+  downMigration,
+  modelOf,
+  script,
+  upMigration,
+} from "./workflow.ts";
 import type { Resolutions } from "./workflow.ts";
 
 const unsupported = new URL("./fixtures/migrations/unsupported/", import.meta.url);
@@ -2183,4 +2190,89 @@ test("an unknown table option is refused with its key", () => {
     ["UnsupportedTableOption"],
   );
   assert.match(result.failure.diagnostics[0]!.message, /option postgresql:engine, which a /);
+});
+
+test("a new column writes storage and compression inline and the rest as ALTER COLUMN", () => {
+  assert.deepEqual(
+    propertyStatements(
+      "CREATE TABLE t (a integer)",
+      `CREATE TABLE t (a integer, b text STORAGE EXTERNAL COMPRESSION pglz, c integer);
+       ALTER TABLE t ALTER b SET STATISTICS 500;
+       ALTER TABLE t ALTER c SET (n_distinct = 5)`,
+    ),
+    [
+      "ALTER TABLE public.t ADD COLUMN b TEXT STORAGE EXTERNAL COMPRESSION pglz;",
+      "ALTER TABLE public.t ADD COLUMN c INTEGER;",
+      "ALTER TABLE public.t ALTER COLUMN b SET STATISTICS 500;",
+      "ALTER TABLE public.t ALTER COLUMN c SET (n_distinct = 5);",
+    ],
+  );
+  const created = propertyStatements(
+    "",
+    "CREATE TABLE t (b text STORAGE MAIN); ALTER TABLE t ALTER b SET STATISTICS 7",
+  );
+  assert.match(created[0]!, /b TEXT STORAGE MAIN/);
+  assert.equal(created[1], "ALTER TABLE public.t ALTER COLUMN b SET STATISTICS 7;");
+});
+
+test("changed column properties are ALTER COLUMN actions, DEFAULT when removed", () => {
+  const set = `CREATE TABLE t (a text STORAGE EXTERNAL COMPRESSION pglz);
+     ALTER TABLE t ALTER a SET STATISTICS 100;
+     ALTER TABLE t ALTER a SET (n_distinct = 5)`;
+  const none = "CREATE TABLE t (a text)";
+  assert.deepEqual(propertyStatements(none, set), [
+    "ALTER TABLE public.t ALTER COLUMN a SET STORAGE EXTERNAL;",
+    "ALTER TABLE public.t ALTER COLUMN a SET COMPRESSION pglz;",
+    "ALTER TABLE public.t ALTER COLUMN a SET STATISTICS 100;",
+    "ALTER TABLE public.t ALTER COLUMN a SET (n_distinct = 5);",
+  ]);
+  assert.deepEqual(propertyStatements(set, none), [
+    "ALTER TABLE public.t ALTER COLUMN a SET STORAGE DEFAULT;",
+    "ALTER TABLE public.t ALTER COLUMN a SET COMPRESSION DEFAULT;",
+    "ALTER TABLE public.t ALTER COLUMN a SET STATISTICS DEFAULT;",
+    "ALTER TABLE public.t ALTER COLUMN a RESET (n_distinct);",
+  ]);
+  assert.deepEqual(
+    propertyStatements(
+      set,
+      `CREATE TABLE t (a text STORAGE MAIN COMPRESSION pglz);
+       ALTER TABLE t ALTER a SET STATISTICS 100;
+       ALTER TABLE t ALTER a SET (n_distinct_inherited = 6)`,
+    ),
+    [
+      "ALTER TABLE public.t ALTER COLUMN a SET STORAGE MAIN;",
+      "ALTER TABLE public.t ALTER COLUMN a SET (n_distinct_inherited = 6);",
+      "ALTER TABLE public.t ALTER COLUMN a RESET (n_distinct);",
+    ],
+  );
+});
+
+test("a retype writes the storage and compression again, but not the statistics", () => {
+  const lines = propertyStatements(
+    `CREATE TABLE t (a varchar(40) STORAGE EXTERNAL COMPRESSION pglz, b varchar(9) STORAGE MAIN);
+     ALTER TABLE t ALTER a SET STATISTICS 100`,
+    `CREATE TABLE t (a text STORAGE EXTERNAL COMPRESSION pglz, b text);
+     ALTER TABLE t ALTER a SET STATISTICS 100`,
+  );
+  assert.deepEqual(lines.slice(2), [
+    "ALTER TABLE public.t ALTER COLUMN a SET STORAGE EXTERNAL;",
+    "ALTER TABLE public.t ALTER COLUMN a SET COMPRESSION pglz;",
+  ]);
+  assert.match(lines[0]!, /ALTER COLUMN a TYPE TEXT/);
+});
+
+test("a column copied by a down's tail re-creation keeps its storage and compression", () => {
+  const withC = modelOf(
+    `CREATE TABLE t (a integer, c integer, b text STORAGE EXTERNAL COMPRESSION pglz);
+     ALTER TABLE t ALTER b SET (n_distinct = 3)`,
+  );
+  const without = modelOf(
+    `CREATE TABLE t (a integer, b text STORAGE EXTERNAL COMPRESSION pglz);
+     ALTER TABLE t ALTER b SET (n_distinct = 3)`,
+  );
+  const down = downMigration(upMigration(withC, without, { "public.t.c": { action: "migrate" } }));
+  assert.ok(typeof down !== "string", String(down));
+  const text = Effect.runSync(script(down, without, withC));
+  assert.match(text, /ADD COLUMN b TEXT STORAGE EXTERNAL COMPRESSION pglz/);
+  assert.match(text, /-- Contract\nALTER TABLE public.t ALTER COLUMN b SET \(n_distinct = 3\);/);
 });
