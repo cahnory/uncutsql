@@ -11,7 +11,7 @@ import type {
 } from "@uncutsql/core";
 
 import { defaultNamespace, nameTooLong } from "../model/identity.ts";
-import { resolvedTableKey, tableConstraintNames } from "./names.ts";
+import { resolvedTableKey, retarget, tableConstraintNames } from "./names.ts";
 import type { MigrationDiagnostic, MigrationOperation } from "./plan.ts";
 
 /** The line of a phased script that the data step replaces. */
@@ -140,7 +140,7 @@ export interface TemporaryNames {
   /** The temporary renames, which open expand. */
   readonly renames: readonly MigrationOperation[];
   /** The temporary name of each renamed removed table, by `resolvedTableKey` of its old name. */
-  readonly tables: ReadonlyMap<string, string>;
+  readonly tables: ReadonlyMap<string, TableIdentity>;
   /** The temporary renames of a tail re-creation, after the renames back to the parent names. */
   readonly tailRenames: readonly MigrationOperation[];
 }
@@ -187,7 +187,7 @@ export const temporaryNames = ({
 }): TemporaryNames => {
   const diagnostics: MigrationDiagnostic[] = [];
   const renames: MigrationOperation[] = [];
-  const tables = new Map<string, string>();
+  const tables = new Map<string, TableIdentity>();
   const existing = new Set([...namesOf(before), ...namesOf(after)]);
   const reused = namesOf(after);
   /** The temporary name of an object, with its diagnostic when PostgreSQL cannot use it. */
@@ -260,7 +260,7 @@ export const temporaryNames = ({
     const key = resolvedTableKey(identity);
     if (migratedTables.has(key) && reused.has(key)) {
       const target = temporary("table", identity, identity);
-      tables.set(key, target);
+      tables.set(key, { name: target, schema: identity.schema });
       renames.push({ _tag: "RenameTable", table: identity, target });
     }
   }
@@ -297,7 +297,7 @@ export const temporaryNames = ({
           ? {
               constraint: {
                 name: item.identity.name,
-                table: { name: temporaryTable, schema: identity.schema },
+                table: { name: temporaryTable.name, schema: identity.schema },
               },
             }
           : {}),
@@ -374,12 +374,13 @@ export const afterRenames =
     readonly columns: ReadonlyMap<string, ReadonlyMap<string, string>>;
     /** New name by `resolvedTableKey` of the old one. */
     readonly sequences: ReadonlyMap<string, string>;
-    readonly tables: ReadonlyMap<string, string>;
+    /** Target identity by `resolvedTableKey` of the old one. */
+    readonly tables: ReadonlyMap<string, TableIdentity>;
   }) =>
   (operation: MigrationOperation): MigrationOperation => {
-    const moved = (identity: TableIdentity, renames = tables): TableIdentity => {
-      const name = renames.get(resolvedTableKey(identity));
-      return name === undefined ? identity : { ...identity, name };
+    const moved = (identity: TableIdentity): TableIdentity => {
+      const target = tables.get(resolvedTableKey(identity));
+      return target === undefined ? identity : retarget(identity, target);
     };
     switch (operation._tag) {
       case "DropTables":
@@ -387,7 +388,13 @@ export const afterRenames =
       case "DropTrigger":
         return { ...operation, table: moved(operation.table) };
       case "AlterSequence":
-        return { ...operation, sequence: moved(operation.sequence, sequences) };
+        return {
+          ...operation,
+          sequence: {
+            ...operation.sequence,
+            name: sequences.get(resolvedTableKey(operation.sequence)) ?? operation.sequence.name,
+          },
+        };
       case "AlterTable": {
         const { action } = operation;
         const column =
@@ -411,7 +418,7 @@ export const afterRenames =
  */
 export const fillSubjects = (
   migrated: readonly MigratedSubject[],
-  tables: ReadonlyMap<string, string>,
+  tables: ReadonlyMap<string, TableIdentity>,
   labels = false,
 ): readonly string[] =>
   migrated.flatMap((subject) => {
@@ -421,9 +428,7 @@ export const fillSubjects = (
         : [];
     }
     const identity = identityOf(subject.table);
-    const table = text({
-      ...identity,
-      name: tables.get(resolvedTableKey(identity)) ?? identity.name,
-    });
+    const target = tables.get(resolvedTableKey(identity));
+    const table = text(target === undefined ? identity : identityOf(retarget(identity, target)));
     return subject.column === undefined ? `table ${table}` : `${table}.${subject.column}`;
   });

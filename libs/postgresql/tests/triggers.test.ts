@@ -294,7 +294,7 @@ test("applyRenames renames trigger targets, UPDATE OF columns and OLD and NEW re
   const key = resolvedTableKey({ name: "t", schema: "public" });
   const renamed = applyRenames(model, {
     columns: new Map([[key, new Map([["a", "z"]])]]),
-    tables: new Map([[key, "s"]]),
+    tables: new Map([[key, { name: "s", schema: "public" }]]),
   });
   const expected = convert(`${f} CREATE TABLE s (z integer, b integer);
     CREATE TRIGGER x BEFORE UPDATE OF z, b ON s FOR ROW WHEN (old.z > new.b) EXECUTE FUNCTION f();`);

@@ -45,6 +45,7 @@ import {
   primaryKeyColumns,
   primaryKeyName,
   resolvedTableKey,
+  retarget,
   uniqueName,
 } from "./names.ts";
 import { MigrationPlanError } from "./plan.ts";
@@ -221,8 +222,10 @@ export interface Renames extends EnumRenameMaps {
   readonly columns?: ReadonlyMap<string, ReadonlyMap<string, string>>;
   /** `tableKey` of the before sequence identity (with its schema) → after name, in the same schema. */
   readonly sequences?: ReadonlyMap<string, string>;
-  /** `tableKey` of the before identity (with its schema) → after name, in the same schema. */
-  readonly tables?: ReadonlyMap<string, string>;
+  /** `tableKey` of the sequence → the schema it moves to with its owner table (set by `applyRenames`). */
+  readonly sequenceSchemas?: ReadonlyMap<string, string>;
+  /** `tableKey` of the before identity (with its schema) → the identity after the rename. */
+  readonly tables?: ReadonlyMap<string, TableIdentity>;
 }
 
 /** A `nextval` default's sequence reference, renamed with the migration's sequence renames. */
@@ -238,12 +241,19 @@ const renameNextValue = (
   ) {
     return record;
   }
-  const target = renames.sequences?.get(
-    resolvedTableKey({ name: sequence["name"], schema: sequence["schema"] }),
-  );
-  return target === undefined
+  const key = resolvedTableKey({ name: sequence["name"], schema: sequence["schema"] });
+  const target = renames.sequences?.get(key);
+  const schema = renames.sequenceSchemas?.get(key);
+  return target === undefined && schema === undefined
     ? record
-    : { ...record, sequence: { ...(sequence as Properties), name: target } };
+    : {
+        ...record,
+        sequence: {
+          ...(sequence as Properties),
+          ...(target === undefined ? {} : { name: target }),
+          ...(schema === undefined ? {} : { schema }),
+        },
+      };
 };
 
 const noColumns: ReadonlyMap<string, string> = new Map();
@@ -285,7 +295,12 @@ export const renameExpression = (
       return {
         ...record,
         column: columns.get(record["column"]) ?? record["column"],
-        ...(qualifier === undefined || target === undefined ? {} : { table: target }),
+        ...(qualifier === undefined || target === undefined
+          ? {}
+          : {
+              table: target.name,
+              ...(record["schema"] === undefined ? {} : { schema: retarget(table, target).schema }),
+            }),
       };
     }
     return Object.fromEntries(Object.entries(record).map(([name, item]) => [name, visit(item)]));
@@ -313,7 +328,11 @@ const renameConstraint = (item: Constraint, table: TableIdentity, renames: Renam
   if (typeof properties["table"] === "string" && typeof properties["schema"] === "string") {
     const target = resolvedTableKey({ name: properties["table"], schema: properties["schema"] });
     const targetColumns = renames.columns?.get(target) ?? noColumns;
-    properties["table"] = renames.tables?.get(target) ?? properties["table"];
+    const moved = renames.tables?.get(target);
+    if (moved !== undefined) {
+      properties["table"] = moved.name;
+      properties["schema"] = moved.schema ?? defaultNamespace;
+    }
     if (typeof properties["column"] === "string") {
       properties["column"] = targetColumns.get(properties["column"]) ?? properties["column"];
     }
@@ -363,7 +382,7 @@ const renameIndex = (index: DatabaseIndex, table: TableIdentity, renames: Rename
 const renameTrigger = (trigger: DatabaseTrigger, renames: Renames): DatabaseTrigger => {
   const key = resolvedTableKey(trigger.target);
   const columns = renames.columns?.get(key) ?? noColumns;
-  const name = renames.tables?.get(key) ?? trigger.target.name;
+  const moved = renames.tables?.get(key);
   const visit = (node: SchemaValue): SchemaValue => {
     if (Array.isArray(node)) {
       return node.map(visit);
@@ -391,7 +410,7 @@ const renameTrigger = (trigger: DatabaseTrigger, renames: Renames): DatabaseTrig
         : { columns: renameColumns(definition["columns"], columns) }),
       ...(definition["when"] === undefined ? {} : { when: visit(definition["when"]) }),
     },
-    target: { ...trigger.target, name },
+    target: moved === undefined ? trigger.target : retarget(trigger.target, moved),
   };
 };
 
@@ -407,8 +426,23 @@ const renameTrigger = (trigger: DatabaseTrigger, renames: Renames): DatabaseTrig
  */
 export const applyRenames = (database: DatabaseSchema, renames: Renames): DatabaseSchema => {
   const model = renameEnums(database, renames);
-  return renameRelations(model, renames);
+  return renameRelations(model, { ...renames, sequenceSchemas: movedSequences(model, renames) });
 };
+
+/** The schema each sequence owned by a table that moves schema follows it to (AlterSequenceNamespaces). */
+const movedSequences = (model: DatabaseSchema, renames: Renames): ReadonlyMap<string, string> =>
+  new Map(
+    (model.sequences ?? []).flatMap((sequence) => {
+      const moved =
+        sequence.owner === undefined
+          ? undefined
+          : renames.tables?.get(resolvedTableKey(sequence.owner.table));
+      const schema = moved === undefined ? undefined : (moved.schema ?? defaultNamespace);
+      return schema === undefined || schema === (sequence.identity.schema ?? defaultNamespace)
+        ? []
+        : [[resolvedTableKey(sequence.identity), schema] as const];
+    }),
+  );
 
 const renameRelations = (model: DatabaseSchema, renames: Renames): DatabaseSchema => ({
   ...model,
@@ -419,21 +453,32 @@ const renameRelations = (model: DatabaseSchema, renames: Renames): DatabaseSchem
     ? {}
     : {
         sequences: model.sequences.map((sequence): DatabaseSequence => {
-          const name = renames.sequences?.get(resolvedTableKey(sequence.identity));
+          const sequenceKey = resolvedTableKey(sequence.identity);
+          const name = renames.sequences?.get(sequenceKey);
+          const schema = renames.sequenceSchemas?.get(sequenceKey);
           const owner = sequence.owner;
           const ownerKey = owner === undefined ? undefined : resolvedTableKey(owner.table);
           return {
             ...sequence,
-            ...(name === undefined ? {} : { identity: { ...sequence.identity, name }, name }),
+            ...(name === undefined && schema === undefined
+              ? {}
+              : {
+                  identity: {
+                    ...sequence.identity,
+                    ...(name === undefined ? {} : { name }),
+                    ...(schema === undefined ? {} : { schema }),
+                  },
+                  ...(name === undefined ? {} : { name }),
+                }),
             ...(owner === undefined || ownerKey === undefined
               ? {}
               : {
                   owner: {
                     column: renames.columns?.get(ownerKey)?.get(owner.column) ?? owner.column,
-                    table: {
-                      ...owner.table,
-                      name: renames.tables?.get(ownerKey) ?? owner.table.name,
-                    },
+                    table: (() => {
+                      const moved = renames.tables?.get(ownerKey);
+                      return moved === undefined ? owner.table : retarget(owner.table, moved);
+                    })(),
                   },
                 }),
           };
@@ -442,7 +487,9 @@ const renameRelations = (model: DatabaseSchema, renames: Renames): DatabaseSchem
   tables: model.tables.map((table): DatabaseTable => {
     const key = resolvedTableKey(table.identity);
     const columns = renames.columns?.get(key) ?? noColumns;
-    const name = renames.tables?.get(key) ?? table.name;
+    const moved = renames.tables?.get(key);
+    const identity = moved === undefined ? table.identity : retarget(table.identity, moved);
+    const name = identity.name;
     return {
       ...table,
       columns: table.columns.map((column): DatabaseColumn => ({
@@ -454,7 +501,7 @@ const renameRelations = (model: DatabaseSchema, renames: Renames): DatabaseSchem
         name: columns.get(column.name) ?? column.name,
       })),
       constraints: table.constraints.map((item) => renameConstraint(item, table.identity, renames)),
-      identity: { ...table.identity, name },
+      identity,
       ...(table.indexes === undefined
         ? {}
         : { indexes: table.indexes.map((index) => renameIndex(index, table.identity, renames)) }),

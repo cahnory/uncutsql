@@ -1170,7 +1170,7 @@ export const lowerMigration = (
     }
     const droppedKeys = new Set(dropped.map(resolvedTableKey));
     // Renames, and the before model as it is once they are applied (phase 8).
-    const tableRenames = new Map<string, string>();
+    const tableRenames = new Map<string, TableIdentity>();
     const columnRenames = new Map<string, Map<string, string>>();
     const procedureByAfter = new Map<
       string,
@@ -1183,7 +1183,7 @@ export const lowerMigration = (
       const key = resolvedTableKey(procedure.before.identity);
       procedureByAfter.set(resolvedTableKey(procedure.after.identity), procedure);
       if (procedure._tag === "RenameTable") {
-        tableRenames.set(key, procedure.after.name);
+        tableRenames.set(key, procedure.after.identity);
       }
       for (const change of procedure.changes) {
         if (change._tag === "ColumnRenamed") {

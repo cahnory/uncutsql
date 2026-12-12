@@ -381,6 +381,16 @@ export const implicitSequenceCollisions = (model: DatabaseSchema): readonly Name
     .map(({ column, name, table }) => ({ column, name, table }));
 };
 
+/** An identity with the name and, when it differs, the schema of its rename target. */
+export const retarget = (identity: TableIdentity, target: TableIdentity): TableIdentity => {
+  const schema = target.schema ?? defaultNamespace;
+  return {
+    ...identity,
+    name: target.name,
+    ...(schemaOf(identity) === schema ? {} : { schema }),
+  };
+};
+
 /** The key of a table identity, with its schema resolved. */
 export const resolvedTableKey = (identity: TableIdentity): string =>
   tableKey({ name: identity.name, schema: schemaOf(identity) });
