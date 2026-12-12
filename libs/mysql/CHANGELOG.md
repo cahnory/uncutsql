@@ -1,5 +1,13 @@
 # @uncutsql/mysql
 
+## 0.7.3
+
+### Patch Changes
+
+- Updated dependencies [d2315ca]
+- Updated dependencies [2eba7e4]
+  - @uncutsql/core@0.14.0
+
 ## 0.7.2
 
 ### Patch Changes

@@ -1,5 +1,19 @@
 # @uncutsql/postgresql-driver
 
+## 0.8.0
+
+### Minor Changes
+
+- 6f2f582: Migration scripts accept, before `COMMIT`, every query and data statement form the PostgreSQL dialect parses: queries, `SELECT … INTO`, data-modifying `WITH`, `RETURNING`, `MERGE` and every `TRUNCATE` form.
+
+### Patch Changes
+
+- Updated dependencies [d2315ca]
+- Updated dependencies [2eba7e4]
+- Updated dependencies [2eba7e4]
+  - @uncutsql/core@0.14.0
+  - @uncutsql/postgresql@0.9.0
+
 ## 0.7.3
 
 ### Patch Changes

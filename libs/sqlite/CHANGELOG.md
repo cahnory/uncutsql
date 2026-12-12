@@ -1,5 +1,17 @@
 # @uncutsql/sqlite
 
+## 0.10.0
+
+### Minor Changes
+
+- cd2c517: `CREATE TABLE … AS SELECT` replays instead of being refused with `NotModelledYet`: the new table gets the typed columns of its query, and `INSERT`, `UPDATE` and `DELETE` on it get data flows. A query whose columns are not known yet is still refused, naming the construct.
+
+### Patch Changes
+
+- Updated dependencies [d2315ca]
+- Updated dependencies [2eba7e4]
+  - @uncutsql/core@0.14.0
+
 ## 0.9.0
 
 ### Minor Changes

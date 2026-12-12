@@ -1,5 +1,14 @@
 # @uncutsql/cli
 
+## 0.11.1
+
+### Patch Changes
+
+- 2eba7e4: A statement whose `WITH` modifies data counts as a data statement, and finalize asks about each destructive part. The `UnwrittenFitGuard` diagnostic names a table only when the statement writes one table.
+- Updated dependencies [d2315ca]
+- Updated dependencies [2eba7e4]
+  - @uncutsql/core@0.14.0
+
 ## 0.11.0
 
 ### Minor Changes
