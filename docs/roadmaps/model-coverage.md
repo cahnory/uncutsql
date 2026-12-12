@@ -69,7 +69,7 @@ Status: ✅ Done. Both reports render the Modelled figures and lists; the run is
 ### MCV-05 — PostgreSQL defects fixed, figure published
 
 - [ ] Fix every PostgreSQL **defect** (replay errors the engine does not raise) in the sections already 100% parsed: queries, `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `TRUNCATE`, `CREATE TABLE AS`, `WITH`. Their `NotModelledYet` probes are fixed too unless ADR 0054 Decision 7 keeps them (`WHERE CURRENT OF`, `CREATE TABLE … AS EXECUTE`).
-- [ ] PostgreSQL driver: one native case that runs a migration with `MERGE INTO … WHEN MATCHED THEN DELETE`, `INSERT … RETURNING id`, `WITH d AS (DELETE … RETURNING id) INSERT … SELECT id FROM d` and `SELECT … INTO public.copy` through `apply` and asserts the resulting rows (review note left by the PostgreSQL queries roadmap).
+- [x] PostgreSQL driver: one native case that runs a migration with `MERGE INTO … WHEN MATCHED THEN DELETE`, `INSERT … RETURNING id`, `WITH d AS (DELETE … RETURNING id) INSERT … SELECT id FROM d` and `SELECT … INTO public.copy` through `apply` and asserts the resulting rows (review note left by the PostgreSQL queries roadmap).
 - [ ] Other sections: no fix here; the report is the backlog of the PostgreSQL roadmaps that follow.
 
 **Acceptance:** the query and data statement sections of the PostgreSQL report are 100% modelled except the ADR 0054 Decision 7 forms; no defect remains in them.
