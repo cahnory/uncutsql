@@ -34,18 +34,18 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 ## Milestones
 
-| ID     | Owner               | Depends on     | Deliverable                                                    | Relative effort | Status     |
-| ------ | ------------------- | -------------- | -------------------------------------------------------------- | --------------- | ---------- |
-| PGT-01 | Docs                | —              | ADR 0056 accepted, speed budget                                | Low             | ✅ Done    |
-| PGT-02 | PostgreSQL          | PGT-01         | `ALTER TABLE` statements, `IF EXISTS`, drops and `CASCADE`     | Medium–high     | ✅ Done    |
-| PGT-03 | Core / PostgreSQL   | PGT-02         | Table properties in the model, `diff` and `generate`           | High            | ✅ Done    |
-| PGT-04 | PostgreSQL          | PGT-03         | Column properties, identity options, triggers and row security | Medium          | ⏳ Pending |
-| PGT-05 | PostgreSQL          | PGT-02, PGT-03 | Constraints: validity, enforcement, `EXCLUDE`, temporal keys   | High            | ⏳ Pending |
-| PGT-06 | PostgreSQL          | PGT-03         | Indexes and `ALTER INDEX`                                      | Medium          | ⏳ Pending |
-| PGT-07 | PostgreSQL          | PGT-04, PGT-05 | Inheritance                                                    | High            | ⏳ Pending |
-| PGT-08 | PostgreSQL / driver | PGT-06, PGT-07 | Partitions and partitioned indexes                             | High            | ⏳ Pending |
-| PGT-09 | PostgreSQL          | PGT-04..06     | `LIKE` and typed tables                                        | Medium          | ⏳ Pending |
-| PGT-10 | Harness / all       | PGT-02..09     | Rejection probes, 100%, documentation, release                 | Medium          | ⏳ Pending |
+| ID     | Owner               | Depends on     | Deliverable                                                    | Relative effort | Status         |
+| ------ | ------------------- | -------------- | -------------------------------------------------------------- | --------------- | -------------- |
+| PGT-01 | Docs                | —              | ADR 0056 accepted, speed budget                                | Low             | ✅ Done        |
+| PGT-02 | PostgreSQL          | PGT-01         | `ALTER TABLE` statements, `IF EXISTS`, drops and `CASCADE`     | Medium–high     | ✅ Done        |
+| PGT-03 | Core / PostgreSQL   | PGT-02         | Table properties in the model, `diff` and `generate`           | High            | ✅ Done        |
+| PGT-04 | PostgreSQL          | PGT-03         | Column properties, identity options, triggers and row security | Medium          | 🚧 In progress |
+| PGT-05 | PostgreSQL          | PGT-02, PGT-03 | Constraints: validity, enforcement, `EXCLUDE`, temporal keys   | High            | ⏳ Pending     |
+| PGT-06 | PostgreSQL          | PGT-03         | Indexes and `ALTER INDEX`                                      | Medium          | ⏳ Pending     |
+| PGT-07 | PostgreSQL          | PGT-04, PGT-05 | Inheritance                                                    | High            | ⏳ Pending     |
+| PGT-08 | PostgreSQL / driver | PGT-06, PGT-07 | Partitions and partitioned indexes                             | High            | ⏳ Pending     |
+| PGT-09 | PostgreSQL          | PGT-04..06     | `LIKE` and typed tables                                        | Medium          | ⏳ Pending     |
+| PGT-10 | Harness / all       | PGT-02..09     | Rejection probes, 100%, documentation, release                 | Medium          | ⏳ Pending     |
 
 ```mermaid
 flowchart TD
@@ -61,6 +61,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class T1,T2,T3 done
+    class T4 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -118,6 +119,8 @@ Status: done; acceptance holds against the regenerated report. PGT-03-1 recorded
 - [ ] Model named user triggers and the `ALL` and `USER` selectors (no `SYSTEM` selector). Track each foreign key's check side (referencing table) and action side (referenced table) with its own enabled state, and each deferrable `UNIQUE`, `PRIMARY KEY` and `EXCLUDE` constraint's recheck trigger state, for fit checks and side writes. Generate static `TRIGGER ALL` around foreign keys and deferrable keys, then `USER` or user triggers by name. Use `UnreproducibleTriggerState` in replay for a named internal constraint trigger and in diff for states static SQL cannot reproduce (Decision 8.4).
 - [ ] `ENABLE | DISABLE ROW LEVEL SECURITY`, `[NO] FORCE ROW LEVEL SECURITY` as table properties.
 - [ ] `ENABLE [REPLICA | ALWAYS] RULE`, `DISABLE RULE` parse; replay refuses them with `NotModelledYet` (Decision 11.2).
+
+Status: PGT-04-1 recorded the identity sequence name (ADR 0056 Decision 2.9) and the trigger state rules (Decision 8.4). The `LOGGED` and `UNLOGGED` identity options and a schema-qualified `SEQUENCE NAME` wait for the user's decision: changing them in place needs `ALTER SEQUENCE … SET LOGGED | UNLOGGED | SET SCHEMA`, forms of the Sequences section.
 
 **Acceptance:** the coverage report shows `ALTER TABLE: columns`, `ALTER TABLE: forms` and `ALTER TABLE: triggers, rules and row security` covered and modelled, except the rule probes (schema objects roadmap); the `STORAGE` and `COMPRESSION` forms of `CREATE TABLE` and the identity forms of `CREATE TABLE: column constraints` covered and modelled. Data-flow tests cover a disabled trigger and `DISABLE TRIGGER ALL`.
 **Depends on:** PGT-03
