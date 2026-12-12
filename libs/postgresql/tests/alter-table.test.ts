@@ -204,10 +204,6 @@ test("every other action, form and statement is a committed error that names it"
     ["ALTER TABLE t ADD EXCLUDE USING gist (a WITH =)", "ALTER TABLE … ADD EXCLUDE"],
     ["ALTER TABLE ONLY s.t ALTER COLUMN a RESTART", "ALTER TABLE … ALTER COLUMN … RESTART"],
     [
-      "ALTER TABLE t ALTER COLUMN a SET DATA TYPE text",
-      "ALTER TABLE … ALTER COLUMN … SET DATA TYPE",
-    ],
-    [
       "ALTER TABLE t ALTER COLUMN a SET STATISTICS 100",
       "ALTER TABLE … ALTER COLUMN … SET STATISTICS",
     ],
@@ -371,4 +367,97 @@ test("ONLY, ONLY (name) and name * name the table", () => {
     );
   }
   assert.deepEqual(columnsOf("CREATE TABLE t (a integer); ALTER TABLE t * RENAME a TO c"), ["c"]);
+});
+
+test("IF [NOT] EXISTS on actions, SET DATA TYPE and RESTRICT round-trip", () => {
+  roundTrip(
+    "ALTER TABLE t ADD IF NOT EXISTS b integer",
+    "ALTER TABLE t ADD IF NOT EXISTS b INTEGER",
+  );
+  const added = roundTrip(
+    "ALTER TABLE t ADD COLUMN IF NOT EXISTS b integer",
+    "ALTER TABLE t ADD COLUMN IF NOT EXISTS b INTEGER",
+  ).actions[0];
+  assert.equal(added?._tag, "AddColumn");
+  assert.equal((added as { ifNotExists?: true }).ifNotExists, true);
+  roundTrip("ALTER TABLE t DROP COLUMN IF EXISTS b", "ALTER TABLE t DROP COLUMN IF EXISTS b");
+  roundTrip("ALTER TABLE t DROP IF EXISTS b", "ALTER TABLE t DROP IF EXISTS b");
+  roundTrip(
+    "ALTER TABLE t DROP CONSTRAINT IF EXISTS c",
+    "ALTER TABLE t DROP CONSTRAINT IF EXISTS c",
+  );
+  roundTrip(
+    "ALTER TABLE t ALTER COLUMN a DROP EXPRESSION IF EXISTS, ALTER a DROP IDENTITY IF EXISTS",
+    "ALTER TABLE t ALTER COLUMN a DROP EXPRESSION IF EXISTS, ALTER a DROP IDENTITY IF EXISTS",
+  );
+  // RESTRICT is the default: accepted and not kept.
+  roundTrip("ALTER TABLE t DROP COLUMN b RESTRICT", "ALTER TABLE t DROP COLUMN b");
+  roundTrip(
+    "ALTER TABLE t DROP CONSTRAINT IF EXISTS c RESTRICT, DROP b",
+    "ALTER TABLE t DROP CONSTRAINT IF EXISTS c, DROP b",
+  );
+  // SET DATA TYPE is another spelling of TYPE.
+  roundTrip(
+    'ALTER TABLE t ALTER COLUMN a SET DATA TYPE text COLLATE "C" USING a::text',
+    'ALTER TABLE t ALTER COLUMN a TYPE TEXT COLLATE "C" USING a::TEXT',
+  );
+  assert.match(failure(statements, "ALTER TABLE t DROP COLUMN b CASCADE"), /not supported yet/);
+  assert.match(failure(statements, "ALTER TABLE t DROP CONSTRAINT c CASCADE"), /not supported yet/);
+});
+
+test("IF EXISTS skips of columns and constraints have no effect and no diagnostic", () => {
+  const base = "CREATE TABLE t (a integer, b integer);";
+  assert.deepEqual(columnsOf(`${base} ALTER TABLE t DROP COLUMN IF EXISTS zz`), ["a", "b"]);
+  assert.deepEqual(columnsOf(`${base} ALTER TABLE t DROP COLUMN IF EXISTS b`), ["a"]);
+  assert.deepEqual(columnsOf(`${base} ALTER TABLE t DROP CONSTRAINT IF EXISTS zz`), ["a", "b"]);
+  assert.deepEqual(
+    columnsOf(
+      `${base} ALTER TABLE t DROP CONSTRAINT IF EXISTS zz RESTRICT, DROP COLUMN IF EXISTS zz, DROP COLUMN b`,
+    ),
+    ["a"],
+  );
+  assert.deepEqual(
+    columnsOf(
+      `${base} ALTER TABLE t ALTER b DROP EXPRESSION IF EXISTS, ALTER b DROP IDENTITY IF EXISTS`,
+    ),
+    ["a", "b"],
+  );
+  // A missing column or a virtual generated column is still refused.
+  assert.deepEqual(codes(`${base} ALTER TABLE t ALTER zz DROP IDENTITY IF EXISTS`), [
+    "UndeclaredColumn",
+  ]);
+  assert.deepEqual(codes(`${base} ALTER TABLE t DROP CONSTRAINT zz`), ["UndeclaredConstraint"]);
+  // All or none: the skipped action is a no-op, the others still apply or refuse together.
+  assert.deepEqual(codes(`${base} ALTER TABLE t DROP COLUMN IF EXISTS zz, DROP COLUMN yy`), [
+    "UndeclaredColumn",
+  ]);
+});
+
+test("ADD COLUMN IF NOT EXISTS: an equal column has no effect, a different one is IgnoredIfNotExists", () => {
+  const base = "CREATE TABLE t (a integer, b text NOT NULL DEFAULT 'x');";
+  assert.deepEqual(
+    columnsOf(`${base} ALTER TABLE t ADD COLUMN IF NOT EXISTS b text NOT NULL DEFAULT 'x'`),
+    ["a", "b"],
+  );
+  assert.deepEqual(columnsOf(`${base} ALTER TABLE t ADD COLUMN IF NOT EXISTS c integer`), [
+    "a",
+    "b",
+    "c",
+  ]);
+  assert.deepEqual(codes(`${base} ALTER TABLE t ADD COLUMN IF NOT EXISTS b integer`), [
+    "IgnoredIfNotExists",
+  ]);
+  const result = replayModel(`${base} ALTER TABLE t ADD COLUMN IF NOT EXISTS a text`);
+  assert.ok(Result.isFailure(result));
+  assert.match(
+    JSON.stringify(result.failure),
+    /ALTER TABLE public\.t ADD COLUMN IF NOT EXISTS a differs from the existing column and would be skipped/,
+  );
+  // All or none: the other action does not apply either.
+  assert.deepEqual(
+    codes(
+      `${base} ALTER TABLE t ADD COLUMN d integer, ADD COLUMN IF NOT EXISTS a text; ALTER TABLE t ADD COLUMN d integer`,
+    ).includes("DuplicateColumn"),
+    false,
+  );
 });

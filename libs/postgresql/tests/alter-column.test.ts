@@ -53,14 +53,7 @@ test("every ALTER COLUMN action round-trips, keeping optional words and written 
 });
 
 test("other ALTER COLUMN forms are not supported", () => {
-  for (const action of [
-    "SET DATA TYPE text",
-    "SET STATISTICS 100",
-    "RESTART",
-    "SET CYCLE RESTART",
-    "DROP IDENTITY IF EXISTS",
-    "DROP EXPRESSION IF EXISTS",
-  ]) {
+  for (const action of ["SET STATISTICS 100", "RESTART", "SET CYCLE RESTART"]) {
     const source = `ALTER TABLE t ALTER COLUMN c ${action}`;
     const result = Effect.runSync(Effect.result(dialect.parse(source)));
     assert.ok(Result.isFailure(result), source);

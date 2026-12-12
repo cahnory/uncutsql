@@ -64,6 +64,7 @@ import {
 } from "../migration/type-change.ts";
 import { trivia } from "../tokens.ts";
 import { applicationOrder } from "./alter-order.ts";
+import { skippedAction } from "./alterations.ts";
 import { builtinAggregateNames } from "./builtin-functions.ts";
 import { foreignKeyReferences } from "./constraints.ts";
 import { carriedWrite } from "./cte-sources.ts";
@@ -401,6 +402,9 @@ const alterSteps = (
       return [];
     }
     const table = before.identity;
+    if (skippedAction(before, action)) {
+      return [];
+    }
     switch (action._tag) {
       case "RenameTable": {
         return [{ _tag: "TableRenamed", from: table, to: { ...table, name: action.target } }];

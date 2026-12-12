@@ -60,6 +60,8 @@ export interface AlterTableSetDefault extends AlterColumn {
 /** `ALTER [COLUMN] column` with `DROP DEFAULT | IDENTITY | EXPRESSION | NOT NULL` or `SET NOT NULL`. */
 export interface AlterTableColumnSwitch extends AlterColumn {
   readonly _tag: "DropDefault" | "DropExpression" | "DropIdentity" | "DropNotNull" | "SetNotNull";
+  /** `IF EXISTS` of `DROP EXPRESSION` and `DROP IDENTITY`, present when written. */
+  readonly ifExists?: true;
 }
 
 /** `ALTER [COLUMN] column SET EXPRESSION AS (expression)`. */
@@ -68,7 +70,10 @@ export interface AlterTableSetExpression extends AlterColumn {
   readonly expression: Expression;
 }
 
-/** `ALTER [COLUMN] column TYPE type [COLLATE collation] [USING expression]`. */
+/**
+ * `ALTER [COLUMN] column [SET DATA] TYPE type [COLLATE collation] [USING expression]`; `SET DATA`
+ * is not kept and encodes as `TYPE`.
+ */
 export interface AlterTableColumnType extends AlterColumn {
   readonly _tag: "AlterColumnType";
   readonly collation?: string;
@@ -103,18 +108,20 @@ export type AlterTableColumnAction =
   | AlterTableSetExpression
   | AlterTableSetIdentity;
 
-/** `ADD [COLUMN] column_definition`. */
+/** `ADD [COLUMN] [IF NOT EXISTS] column_definition`. */
 export interface AlterTableAddColumn {
   readonly _tag: "AddColumn";
   readonly column: ColumnDefinition;
   readonly columnKeyword?: true;
+  readonly ifNotExists?: true;
 }
 
-/** `DROP [COLUMN] column`. */
+/** `DROP [COLUMN] [IF EXISTS] column [RESTRICT]`; `RESTRICT` is the default and is not kept. */
 export interface AlterTableDropColumn {
   readonly _tag: "DropColumn";
   readonly column: string;
   readonly columnKeyword?: true;
+  readonly ifExists?: true;
 }
 
 /** `RENAME [COLUMN] column TO target`. */
@@ -125,9 +132,10 @@ export interface AlterTableRenameColumn {
   readonly target: string;
 }
 
-/** `DROP CONSTRAINT name`. */
+/** `DROP CONSTRAINT [IF EXISTS] name [RESTRICT]`; `RESTRICT` is not kept. */
 export interface AlterTableDropConstraint {
   readonly _tag: "DropConstraint";
+  readonly ifExists?: true;
   readonly name: string;
 }
 
@@ -199,6 +207,7 @@ const words = {
   collate: keyword("COLLATE"),
   column: keyword("COLUMN"),
   constraint: keyword("CONSTRAINT"),
+  data: keyword("DATA"),
   default: keyword("DEFAULT"),
   drop: keyword("DROP"),
   expression: keyword("EXPRESSION"),
@@ -255,6 +264,7 @@ const alterColumnAction = (rest: readonly string[]): string => {
   if (first === "TYPE") {
     return "TYPE";
   }
+  // The corpus classifier names `SET DATA TYPE` apart from `TYPE`.
   if (first === "SET" && second === "DATA") {
     return "SET DATA TYPE";
   }
@@ -281,6 +291,9 @@ const columnActionTag = ([first, second]: readonly string[]):
   | AlterTableColumnAction["_tag"]
   | undefined => {
   if (first === "TYPE") {
+    return "AlterColumnType";
+  }
+  if (first === "SET" && second === "DATA") {
     return "AlterColumnType";
   }
   if (first === "ADD") {
@@ -433,15 +446,11 @@ export const alterTableRule = ({
         column: yield* need(state, names.columnId),
         ...(columnKeyword ? { columnKeyword: true as const } : {}),
       };
-      const rejectIfExists = (form: string) =>
-        Effect.gen(function* () {
-          if (yield* peek(state, words.ifExists)) {
-            return yield* rejectAt(
-              state.cursor,
-              notYet(`ALTER TABLE … ALTER COLUMN … ${form} IF EXISTS`),
-            );
-          }
-        });
+      const ifExistsFlag = Effect.gen(function* () {
+        return (yield* take(state, words.ifExists)) === undefined
+          ? {}
+          : { ifExists: true as const };
+      });
       switch (tag) {
         case "SetDefault": {
           yield* need(state, words.set);
@@ -462,13 +471,11 @@ export const alterTableRule = ({
         case "DropIdentity":
           yield* need(state, words.drop);
           yield* need(state, words.identity);
-          yield* rejectIfExists("DROP IDENTITY");
-          return { _tag: tag, ...base };
+          return { _tag: tag, ...base, ...(yield* ifExistsFlag) };
         case "DropExpression":
           yield* need(state, words.drop);
           yield* need(state, words.expression);
-          yield* rejectIfExists("DROP EXPRESSION");
-          return { _tag: tag, ...base };
+          return { _tag: tag, ...base, ...(yield* ifExistsFlag) };
         case "SetExpression": {
           yield* need(state, words.set);
           yield* need(state, words.expression);
@@ -479,6 +486,9 @@ export const alterTableRule = ({
           return { _tag: tag, ...base, expression };
         }
         case "AlterColumnType": {
+          if ((yield* take(state, words.set)) !== undefined) {
+            yield* need(state, words.data);
+          }
           yield* need(state, words.type);
           const type = yield* need(state, typeName);
           const collation =
@@ -525,9 +535,9 @@ export const alterTableRule = ({
         case "DropNotNull":
           return `${head} DROP NOT NULL`;
         case "DropIdentity":
-          return `${head} DROP IDENTITY`;
+          return `${head} DROP IDENTITY${action.ifExists === true ? " IF EXISTS" : ""}`;
         case "DropExpression":
-          return `${head} DROP EXPRESSION`;
+          return `${head} DROP EXPRESSION${action.ifExists === true ? " IF EXISTS" : ""}`;
         case "SetExpression":
           return `${head} SET EXPRESSION AS (${yield* generatedExpression.encode(action.expression)})`;
         case "AlterColumnType": {
@@ -584,12 +594,12 @@ export const alterTableRule = ({
           return `ADD ${yield* tableConstraint.encode(action.constraint)}`;
         case "AddColumn": {
           const column = yield* columnDefinition.encode(action.column);
-          return `ADD ${written(action.columnKeyword)}${column}`;
+          return `ADD ${written(action.columnKeyword)}${action.ifNotExists === true ? "IF NOT EXISTS " : ""}${column}`;
         }
         case "DropColumn":
-          return `DROP ${written(action.columnKeyword)}${yield* name(action.column)}`;
+          return `DROP ${written(action.columnKeyword)}${action.ifExists === true ? "IF EXISTS " : ""}${yield* name(action.column)}`;
         case "DropConstraint":
-          return `DROP CONSTRAINT ${yield* name(action.name)}`;
+          return `DROP CONSTRAINT ${action.ifExists === true ? "IF EXISTS " : ""}${yield* name(action.name)}`;
         case "RenameColumn":
           return `RENAME ${written(action.columnKeyword)}${yield* name(action.column)} TO ${yield* name(action.target)}`;
         case "RenameConstraint":
@@ -650,27 +660,19 @@ export const alterTableRule = ({
                   wrapNodes(state, actionFrom, "AlterTableAction", actionStart);
                   return parsed;
                 });
-              /** Rejects `RESTRICT` and `CASCADE` after a `DROP` action. */
+              /** Takes `RESTRICT` (the default, not kept) after a `DROP` action; rejects `CASCADE`. */
               const behavior = (form: string) =>
                 Effect.gen(function* () {
-                  for (const [word, name] of [
-                    [words.cascade, "CASCADE"],
-                    [words.restrict, "RESTRICT"],
-                  ] as const) {
-                    if (yield* peek(state, word)) {
-                      return yield* rejectAt(
-                        state.cursor,
-                        notYet(`ALTER TABLE … ${form} … ${name}`),
-                      );
-                    }
+                  if (yield* peek(state, words.cascade)) {
+                    return yield* rejectAt(state.cursor, notYet(`ALTER TABLE … ${form} … CASCADE`));
                   }
+                  yield* take(state, words.restrict);
                 });
-              const ifExistsOf = (form: string) =>
-                Effect.gen(function* () {
-                  if (yield* peek(state, words.ifExists)) {
-                    return yield* rejectAt(state.cursor, notYet(`ALTER TABLE … ${form} IF EXISTS`));
-                  }
-                });
+              const ifExistsOf = Effect.gen(function* () {
+                return (yield* take(state, words.ifExists)) === undefined
+                  ? {}
+                  : { ifExists: true as const };
+              });
               const columnKeyword = Effect.gen(function* () {
                 return (yield* take(state, words.column)) === undefined
                   ? {}
@@ -683,16 +685,16 @@ export const alterTableRule = ({
                 yield* take(state, words.drop);
                 if (next === "CONSTRAINT") {
                   yield* take(state, words.constraint);
-                  yield* ifExistsOf("DROP CONSTRAINT");
+                  const guard = yield* ifExistsOf;
                   const name = yield* need(state, names.columnId);
                   yield* behavior("DROP CONSTRAINT");
-                  return yield* complete({ _tag: "DropConstraint", name });
+                  return yield* complete({ _tag: "DropConstraint", ...guard, name });
                 }
                 const keywordWritten = yield* columnKeyword;
-                yield* ifExistsOf("DROP COLUMN");
+                const guard = yield* ifExistsOf;
                 const column = yield* need(state, names.columnId);
                 yield* behavior("DROP COLUMN");
-                return yield* complete({ _tag: "DropColumn", column, ...keywordWritten });
+                return yield* complete({ _tag: "DropColumn", column, ...keywordWritten, ...guard });
               }
               if (action === "RENAME") {
                 yield* take(state, words.rename);
@@ -720,14 +722,12 @@ export const alterTableRule = ({
               yield* take(state, words.add);
               if (!constraintStarts.includes(next!)) {
                 const keywordWritten = yield* columnKeyword;
-                if (yield* peek(state, words.ifNotExists)) {
-                  return yield* rejectAt(
-                    state.cursor,
-                    notYet("ALTER TABLE … ADD COLUMN IF NOT EXISTS"),
-                  );
-                }
+                const guard =
+                  (yield* take(state, words.ifNotExists)) === undefined
+                    ? {}
+                    : { ifNotExists: true as const };
                 const column = yield* need(state, columnDefinition);
-                return yield* complete({ _tag: "AddColumn", column, ...keywordWritten });
+                return yield* complete({ _tag: "AddColumn", column, ...keywordWritten, ...guard });
               }
               // `UNIQUE USING INDEX idx` and `PRIMARY KEY USING INDEX idx` adopt an existing index.
               const probe = reader(state.cursor);

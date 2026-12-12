@@ -17,7 +17,7 @@ import type {
 } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
-import type { AlterIdentityChange } from "../codecs/alter-table.ts";
+import type { AlterIdentityChange, AlterTableStatementAction } from "../codecs/alter-table.ts";
 import type { IndexTerm } from "../codecs/create-index.ts";
 import type { SequenceOption } from "../codecs/create-table/types.ts";
 import type { ConflictTarget } from "../codecs/data-statements.ts";
@@ -1235,11 +1235,16 @@ export const renameColumn = (
   return carry(state, { column: { from, to }, relation: key });
 };
 
-export const dropColumn = (state: Structure, key: string, name: string): Refusal | undefined => {
+export const dropColumn = (
+  state: Structure,
+  key: string,
+  name: string,
+  ifExists = false,
+): Refusal | undefined => {
   const table = state.relations.get(key)!;
   const column = table.columns.find((item) => item.name === name);
   if (column === undefined) {
-    return undeclaredColumn(table, name);
+    return ifExists ? undefined : undeclaredColumn(table, name);
   }
   if (table.columns.length === 1) {
     return refusal(
@@ -1382,7 +1387,11 @@ export const dropColumn = (state: Structure, key: string, name: string): Refusal
 /** An `ALTER COLUMN` action other than `SET DEFAULT`, with its types and expressions resolved. */
 export type ColumnAlteration =
   | { readonly _tag: "DropNotNull" }
-  | { readonly _tag: "DropDefault" | "DropExpression" | "DropIdentity" | "SetNotNull" }
+  | {
+      readonly _tag: "DropDefault" | "DropExpression" | "DropIdentity" | "SetNotNull";
+      /** `IF EXISTS` of `DROP EXPRESSION` and `DROP IDENTITY`: no effect when there is none. */
+      readonly ifExists?: true;
+    }
   | { readonly _tag: "SetExpression"; readonly expression: Expression }
   | {
       readonly _tag: "AlterColumnType";
@@ -1643,6 +1652,49 @@ const alteredColumn = (
   }
 };
 
+/**
+ * Whether `DROP EXPRESSION IF EXISTS` or `DROP IDENTITY IF EXISTS` finds nothing to drop on the
+ * column: PostgreSQL only gives a notice, so the action has no effect. A virtual generated column
+ * still refuses.
+ */
+export const skipsColumnDrop = (
+  column: DatabaseColumn,
+  change: { readonly _tag: string; readonly ifExists?: true },
+): boolean =>
+  change.ifExists === true &&
+  ((change._tag === "DropExpression" &&
+    !column.constraints.some((item) => item.kind === "Generated")) ||
+    (change._tag === "DropIdentity" &&
+      !column.constraints.some((item) => item.kind === "Identity")));
+
+/**
+ * Whether an `IF [NOT] EXISTS` action of a statement that applied found nothing to do on the table
+ * as it was before: it gives no step and no cost.
+ */
+export const skippedAction = (table: DatabaseTable, action: AlterTableStatementAction): boolean => {
+  switch (action._tag) {
+    case "AddColumn":
+      return (
+        action.ifNotExists === true &&
+        table.columns.some((item) => item.name === action.column.name)
+      );
+    case "DropColumn":
+      return action.ifExists === true && !table.columns.some((item) => item.name === action.column);
+    case "DropConstraint":
+      return (
+        action.ifExists === true &&
+        !namedConstraints(table).some((item) => item.name === action.name)
+      );
+    case "DropExpression":
+    case "DropIdentity": {
+      const column = table.columns.find((item) => item.name === action.column);
+      return column !== undefined && skipsColumnDrop(column, action);
+    }
+    default:
+      return false;
+  }
+};
+
 export const alterColumn = (
   state: Structure,
   key: string,
@@ -1659,6 +1711,9 @@ export const alterColumn = (
       (item) => item.kind === "NotNull" && item.column === name,
     );
     return target === undefined ? undefined : dropConstraint(state, key, target.name);
+  }
+  if (skipsColumnDrop(column, change)) {
+    return undefined;
   }
   const next = alteredColumn(state, table, column, change);
   if ("reason" in next) {
@@ -1725,11 +1780,13 @@ export const dropConstraint = (
   state: Structure,
   key: string,
   name: string,
+  ifExists = false,
 ): Refusal | undefined => {
   const table = state.relations.get(key)!;
   const target = constraintNamed(state, table, name);
   if ("reason" in target) {
-    return target;
+    // A constraint trigger of that name is still `WrongObjectKind`.
+    return ifExists && target.code === "UndeclaredConstraint" ? undefined : target;
   }
   if (target.kind === "PrimaryKey" || target.kind === "Unique") {
     const columns = ownColumns(target);

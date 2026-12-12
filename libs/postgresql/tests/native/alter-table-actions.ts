@@ -93,6 +93,43 @@ export const alterTableActionsTests = (native: Native, server: NativeServer): vo
     }),
   );
 
+  native("IF EXISTS skips of DROP EXPRESSION, DROP IDENTITY, columns and constraints", () =>
+    server.withDatabase(async (client) => {
+      await client.query(base);
+      for (const sql of [
+        "ALTER TABLE t ALTER b DROP EXPRESSION IF EXISTS",
+        "ALTER TABLE t ALTER COLUMN b DROP IDENTITY IF EXISTS",
+        "ALTER TABLE t DROP COLUMN IF EXISTS zz RESTRICT, DROP CONSTRAINT IF EXISTS zz RESTRICT",
+      ]) {
+        await client.query(sql);
+        assert.deepEqual(await columnsOf(client), ["a integer", "b integer"], sql);
+        assert.deepEqual(await modelColumns(`${sql};`), ["a", "b"], sql);
+      }
+      // A missing column still refuses, IF EXISTS or not.
+      await assert.rejects(client.query("ALTER TABLE t ALTER zz DROP IDENTITY IF EXISTS"), {
+        code: "42703",
+      });
+      assert.deepEqual(await refusedCodes("ALTER TABLE t ALTER zz DROP IDENTITY IF EXISTS;"), [
+        "UndeclaredColumn",
+      ]);
+    }),
+  );
+
+  native("ADD COLUMN IF NOT EXISTS over an equal column has no effect", () =>
+    server.withDatabase(async (client) => {
+      await client.query(base);
+      const sql = "ALTER TABLE t ADD COLUMN IF NOT EXISTS b integer";
+      await client.query(sql);
+      assert.deepEqual(await columnsOf(client), ["a integer", "b integer"]);
+      assert.deepEqual(await modelColumns(`${sql};`), ["a", "b"]);
+      // PostgreSQL skips a different column with a notice; the model refuses the statement.
+      const different = "ALTER TABLE t ADD COLUMN IF NOT EXISTS b text";
+      await client.query(different);
+      assert.deepEqual(await columnsOf(client), ["a integer", "b integer"]);
+      assert.deepEqual(await refusedCodes(`${different};`), ["IgnoredIfNotExists"]);
+    }),
+  );
+
   native("a rename is never in a list, and IF EXISTS skips a missing table", () =>
     server.withDatabase(async (client) => {
       await client.query(base);

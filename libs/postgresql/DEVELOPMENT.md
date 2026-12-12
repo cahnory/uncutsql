@@ -2635,7 +2635,21 @@ actions' costs: locks merge as `locks` does, a table has at most one `Rewrite`, 
 a rewritten table are dropped (PostgreSQL combines the rewrites and scans of one statement in
 `ATRewriteTables`), other equal items appear once.
 
-**Breaking changes:** `AlterTable.action` is replaced by `actions`, a non-empty list in written order; each action is an `AlterTableAction` source node. `AlterTable` gains `ifExists`; several actions replay in PostgreSQL's pass order.
+**Action-level `IF [NOT] EXISTS`, `SET DATA TYPE`, `RESTRICT`.** `SET DATA TYPE` is another spelling
+of `TYPE` and `RESTRICT` after `DROP COLUMN` or `DROP CONSTRAINT` is the default; neither is kept,
+and `CASCADE` stays "not supported yet" until PGT-02-5. Without `IF NOT EXISTS`, `ADD COLUMN` over
+an existing column is `DuplicateColumn`. With it, an equal column (the model the action would add,
+compared as `sameDeclaration` does) has no effect and a different one is `IgnoredIfNotExists`,
+refusing the whole statement. `DROP COLUMN IF EXISTS` of a missing column, `DROP CONSTRAINT IF
+EXISTS` of a missing constraint, `DROP EXPRESSION IF EXISTS` on a column that is not generated and
+`DROP IDENTITY IF EXISTS` on a column that is not an identity column have no effect and no
+diagnostic (PostgreSQL gives a notice); a missing column under `ALTER COLUMN` is still
+`UndeclaredColumn`, a constraint trigger name is still `WrongObjectKind`, and a virtual generated
+column still refuses `DROP EXPRESSION`. A skipped action gives no step and no cost (`skippedAction`,
+read on the table before the statement) and does not end a column's name lifetime in the language
+service; the other actions apply. Native checks: `tests/native/alter-table-actions.ts`.
+
+**Breaking changes:** `AlterTable.action` is replaced by `actions`, a non-empty list in written order; each action is an `AlterTableAction` source node. `AlterTable` gains `ifExists`; several actions replay in PostgreSQL's pass order. `AddColumn` gains `ifNotExists`; `DropColumn`, `DropConstraint`, `DropExpression` and `DropIdentity` gain `ifExists`.
 
 ## Parser speed budget (PostgreSQL queries roadmap, ADR 0054)
 

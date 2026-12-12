@@ -15,6 +15,7 @@ import type { Statement } from "../codecs/schema.ts";
 import { binaryCoercible } from "../migration/casts.ts";
 import { namedConstraints } from "../migration/names.ts";
 import { applicationOrder } from "./alter-order.ts";
+import { skippedAction } from "./alterations.ts";
 import { foreignKeyReferences } from "./constraints.ts";
 import { constant } from "./data-flow-values.ts";
 import type { DataType } from "./data-type.ts";
@@ -199,6 +200,9 @@ const alterCosts = (
       return [];
     }
     const table = before.identity;
+    if (skippedAction(before, action)) {
+      return [];
+    }
     // A renamed table is no longer under its key; no rename has other costs.
     const after = structure.relations.get(key);
     const added = referencedOnlyBy(after, before);

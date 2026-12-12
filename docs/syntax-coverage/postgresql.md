@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **29.7%**. Of 1856 forms, 526 are covered, 55 partial and 1275 missing; 1053 of 3989 probes parse.
+Coverage: **30.0%**. Of 1856 forms, 532 are covered, 52 partial and 1272 missing; 1068 of 3989 probes parse.
 
-Modelled: **24.2%**. Of 3989 probes, 893 are modelled, 0 refused by design, 0 not modelled yet, 160 blocked by setup and 0 defects; 2936 do not parse.
+Modelled: **24.4%**. Of 3989 probes, 908 are modelled, 0 refused by design, 0 not modelled yet, 160 blocked by setup and 0 defects; 2921 do not parse.
 
 Rejection probes: the dialect refuses 49 of 49.
 
@@ -21,8 +21,8 @@ Model defects: none.
 | [CREATE TABLE: table constraints](#create-table-table-constraints) | 32.6% | 33 | 10 | 1 | 22 | 32 / 73 | 32.6% | 32 / 73 | 0 | 0 | 0 | 0 |
 | [CREATE TABLE AS](#create-table-as) | 100.0% | 13 | 13 | 0 | 0 | 27 / 27 | 92.3% | 25 / 27 | 0 | 0 | 2 | 0 |
 | [ALTER TABLE: forms](#alter-table-forms) | 70.0% | 5 | 3 | 1 | 1 | 8 / 11 | 70.0% | 8 / 11 | 0 | 0 | 0 | 0 |
-| [ALTER TABLE: columns](#alter-table-columns) | 56.0% | 28 | 13 | 5 | 10 | 42 / 76 | 56.0% | 42 / 76 | 0 | 0 | 0 | 0 |
-| [ALTER TABLE: constraints](#alter-table-constraints) | 14.8% | 11 | 1 | 2 | 8 | 7 / 34 | 14.8% | 7 / 34 | 0 | 0 | 0 | 0 |
+| [ALTER TABLE: columns](#alter-table-columns) | 71.4% | 28 | 19 | 2 | 7 | 54 / 76 | 71.4% | 54 / 76 | 0 | 0 | 0 | 0 |
+| [ALTER TABLE: constraints](#alter-table-constraints) | 20.3% | 11 | 1 | 2 | 8 | 10 / 34 | 20.3% | 10 / 34 | 0 | 0 | 0 | 0 |
 | [ALTER TABLE: triggers, rules and row security](#alter-table-triggers-rules-and-row-security) | 0.0% | 10 | 0 | 0 | 10 | 0 / 16 | 0.0% | 0 / 16 | 0 | 0 | 0 | 0 |
 | [ALTER TABLE: storage and ownership](#alter-table-storage-and-ownership) | 5.9% | 17 | 1 | 0 | 16 | 2 / 34 | 5.9% | 2 / 34 | 0 | 0 | 0 | 0 |
 | [ALTER TABLE: partitions](#alter-table-partitions) | 0.0% | 5 | 0 | 0 | 5 | 0 / 9 | 0.0% | 0 / 9 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 7.9% | 19 | 1 | 1 | 17 | 2 / 42 | 5.3% | 1 / 42 | 0 | 0 | 1 | 0 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 | 0.0% | 0 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 41.4% | 122 | 50 | 1 | 71 | 71 / 160 | 41.4% | 71 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 29.7% | 1856 | 526 | 55 | 1275 | 1053 / 3989 | 24.2% | 893 / 3989 | 0 | 0 | 160 | 0 |
+| **All** | 30.0% | 1856 | 532 | 52 | 1272 | 1068 / 3989 | 24.4% | 908 / 3989 | 0 | 0 | 160 | 0 |
 
 ## CREATE TABLE
 
@@ -432,27 +432,27 @@ Model defects: none.
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
 | [ALTER TABLE … ADD [ COLUMN ]](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ADD-COLUMN) | covered | 2 / 2 | modelled | 2 / 2 |
-| [ALTER TABLE … ADD [ COLUMN ] IF NOT EXISTS](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ADD-COLUMN) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [ALTER TABLE … ADD [ COLUMN ] IF NOT EXISTS](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ADD-COLUMN) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER TABLE … ADD [ COLUMN ] … COLLATE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ADD-COLUMN) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER TABLE … ADD [ COLUMN ] … column_constraint](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ADD-COLUMN) | covered | 5 / 5 | modelled | 5 / 5 |
 | [ALTER TABLE … DROP [ COLUMN ]](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DROP-COLUMN) | covered | 2 / 2 | modelled | 2 / 2 |
-| [ALTER TABLE … DROP [ COLUMN ] IF EXISTS](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DROP-COLUMN) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER TABLE … DROP [ COLUMN ] … RESTRICT \| CASCADE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DROP-COLUMN) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER TABLE … ALTER [ COLUMN ] … [ SET DATA ] TYPE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-DATA-TYPE) | partial | 2 / 4 | partial | 2 / 4 |
+| [ALTER TABLE … DROP [ COLUMN ] IF EXISTS](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DROP-COLUMN) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER TABLE … DROP [ COLUMN ] … RESTRICT \| CASCADE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DROP-COLUMN) | partial | 1 / 3 | partial | 1 / 3 |
+| [ALTER TABLE … ALTER [ COLUMN ] … [ SET DATA ] TYPE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-DATA-TYPE) | covered | 4 / 4 | modelled | 4 / 4 |
 | [ALTER TABLE … ALTER [ COLUMN ] … TYPE … COLLATE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-DATA-TYPE) | covered | 1 / 1 | modelled | 1 / 1 |
-| [ALTER TABLE … ALTER [ COLUMN ] … TYPE … USING](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-DATA-TYPE) | partial | 1 / 2 | partial | 1 / 2 |
+| [ALTER TABLE … ALTER [ COLUMN ] … TYPE … USING](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-DATA-TYPE) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER TABLE … ALTER [ COLUMN ] … SET DEFAULT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-DROP-DEFAULT) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER TABLE … ALTER [ COLUMN ] … DROP DEFAULT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-DROP-DEFAULT) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER TABLE … ALTER [ COLUMN ] … SET NOT NULL](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-DROP-NOT-NULL) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER TABLE … ALTER [ COLUMN ] … DROP NOT NULL](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-DROP-NOT-NULL) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER TABLE … ALTER [ COLUMN ] … SET EXPRESSION AS](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-EXPRESSION) | covered | 2 / 2 | modelled | 2 / 2 |
-| [ALTER TABLE … ALTER [ COLUMN ] … DROP EXPRESSION](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DROP-EXPRESSION) | partial | 2 / 4 | partial | 2 / 4 |
+| [ALTER TABLE … ALTER [ COLUMN ] … DROP EXPRESSION](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DROP-EXPRESSION) | covered | 4 / 4 | modelled | 4 / 4 |
 | [ALTER TABLE … ALTER [ COLUMN ] … ADD GENERATED … AS IDENTITY](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-GENERATED-IDENTITY) | partial | 2 / 3 | partial | 2 / 3 |
 | [ALTER TABLE … ALTER [ COLUMN ] … SET GENERATED { ALWAYS \| BY DEFAULT }](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-GENERATED-IDENTITY) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER TABLE … ALTER [ COLUMN ] … SET sequence_option](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-SEQUENCE-OPTION) | covered | 6 / 6 | modelled | 6 / 6 |
 | [ALTER TABLE … ALTER [ COLUMN ] … RESTART [ [ WITH ] restart ]](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-SEQUENCE-OPTION) | missing | 0 / 3 | not modelled | 0 / 3 |
 | [ALTER TABLE … ALTER [ COLUMN ] … identity options [...]](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-SEQUENCE-OPTION) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER TABLE … ALTER [ COLUMN ] … DROP IDENTITY](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-GENERATED-IDENTITY) | partial | 2 / 4 | partial | 2 / 4 |
+| [ALTER TABLE … ALTER [ COLUMN ] … DROP IDENTITY](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-GENERATED-IDENTITY) | covered | 4 / 4 | modelled | 4 / 4 |
 | [ALTER TABLE … ALTER [ COLUMN ] … SET STATISTICS](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-STATISTICS) | missing | 0 / 3 | not modelled | 0 / 3 |
 | [ALTER TABLE … ALTER [ COLUMN ] … SET ( attribute_option )](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-ATTRIBUTE-OPTION) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [ALTER TABLE … ALTER [ COLUMN ] … RESET ( attribute_option )](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-ATTRIBUTE-OPTION) | missing | 0 / 2 | not modelled | 0 / 2 |
@@ -462,26 +462,14 @@ Model defects: none.
 
 <details><summary>Probes not parsed yet</summary>
 
-- ALTER TABLE … ADD [ COLUMN ] IF NOT EXISTS: `ALTER TABLE rel_t ADD COLUMN IF NOT EXISTS a integer`
-- ALTER TABLE … ADD [ COLUMN ] IF NOT EXISTS: `ALTER TABLE rel_t ADD IF NOT EXISTS c integer`
-- ALTER TABLE … DROP [ COLUMN ] IF EXISTS: `ALTER TABLE rel_t DROP COLUMN IF EXISTS c`
-- ALTER TABLE … DROP [ COLUMN ] IF EXISTS: `ALTER TABLE rel_t DROP IF EXISTS b`
-- ALTER TABLE … DROP [ COLUMN ] … RESTRICT \| CASCADE: `ALTER TABLE rel_t DROP COLUMN b RESTRICT`
 - ALTER TABLE … DROP [ COLUMN ] … RESTRICT \| CASCADE: `ALTER TABLE rel_t DROP COLUMN b CASCADE`
 - ALTER TABLE … DROP [ COLUMN ] … RESTRICT \| CASCADE: `ALTER TABLE rel_t DROP IF EXISTS b CASCADE`
-- ALTER TABLE … ALTER [ COLUMN ] … [ SET DATA ] TYPE: `ALTER TABLE rel_t ALTER COLUMN a SET DATA TYPE bigint`
-- ALTER TABLE … ALTER [ COLUMN ] … [ SET DATA ] TYPE: `ALTER TABLE rel_t ALTER a SET DATA TYPE bigint`
-- ALTER TABLE … ALTER [ COLUMN ] … TYPE … USING: `ALTER TABLE rel_t ALTER COLUMN b SET DATA TYPE varchar(10) COLLATE "C" USING substr(b, 1, 10)`
-- ALTER TABLE … ALTER [ COLUMN ] … DROP EXPRESSION: `ALTER TABLE rel_t ALTER COLUMN c DROP EXPRESSION IF EXISTS`
-- ALTER TABLE … ALTER [ COLUMN ] … DROP EXPRESSION: `ALTER TABLE rel_t ALTER COLUMN a DROP EXPRESSION IF EXISTS`
 - ALTER TABLE … ALTER [ COLUMN ] … ADD GENERATED … AS IDENTITY: `ALTER TABLE rel_t ALTER COLUMN a ADD GENERATED ALWAYS AS IDENTITY (START WITH 10 SEQUENCE NAME rel_t_a_seq)`
 - ALTER TABLE … ALTER [ COLUMN ] … RESTART [ [ WITH ] restart ]: `ALTER TABLE rel_t ALTER COLUMN a RESTART`
 - ALTER TABLE … ALTER [ COLUMN ] … RESTART [ [ WITH ] restart ]: `ALTER TABLE rel_t ALTER COLUMN a RESTART 5`
 - ALTER TABLE … ALTER [ COLUMN ] … RESTART [ [ WITH ] restart ]: `ALTER TABLE rel_t ALTER a RESTART WITH 5`
 - ALTER TABLE … ALTER [ COLUMN ] … identity options [...]: `ALTER TABLE rel_t ALTER COLUMN a SET GENERATED ALWAYS SET INCREMENT BY 2 RESTART`
 - ALTER TABLE … ALTER [ COLUMN ] … identity options [...]: `ALTER TABLE rel_t ALTER COLUMN a SET MAXVALUE 1000 SET NO CYCLE RESTART WITH 3`
-- ALTER TABLE … ALTER [ COLUMN ] … DROP IDENTITY: `ALTER TABLE rel_t ALTER COLUMN a DROP IDENTITY IF EXISTS`
-- ALTER TABLE … ALTER [ COLUMN ] … DROP IDENTITY: `ALTER TABLE rel_t ALTER COLUMN b DROP IDENTITY IF EXISTS`
 - ALTER TABLE … ALTER [ COLUMN ] … SET STATISTICS: `ALTER TABLE rel_t ALTER COLUMN a SET STATISTICS 100`
 - ALTER TABLE … ALTER [ COLUMN ] … SET STATISTICS: `ALTER TABLE rel_t ALTER a SET STATISTICS -1`
 - ALTER TABLE … ALTER [ COLUMN ] … SET STATISTICS: `ALTER TABLE rel_t ALTER COLUMN a SET STATISTICS DEFAULT`
@@ -512,7 +500,7 @@ Model defects: none.
 | [ALTER TABLE … ALTER CONSTRAINT … ENFORCED \| NOT ENFORCED](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ALTER-CONSTRAINT) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [ALTER TABLE … ALTER CONSTRAINT … INHERIT \| NO INHERIT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ALTER-CONSTRAINT-INHERIT) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [ALTER TABLE … VALIDATE CONSTRAINT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-VALIDATE-CONSTRAINT) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER TABLE … DROP CONSTRAINT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DROP-CONSTRAINT) | partial | 1 / 5 | partial | 1 / 5 |
+| [ALTER TABLE … DROP CONSTRAINT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DROP-CONSTRAINT) | partial | 4 / 5 | partial | 4 / 5 |
 | [ALTER TABLE … RENAME CONSTRAINT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-RENAME) | covered | 3 / 3 | modelled | 3 / 3 |
 
 <details><summary>Probes not parsed yet</summary>
@@ -540,9 +528,6 @@ Model defects: none.
 - ALTER TABLE … ALTER CONSTRAINT … INHERIT \| NO INHERIT: `ALTER TABLE rel_t ALTER CONSTRAINT rel_t_nn NO INHERIT`
 - ALTER TABLE … ALTER CONSTRAINT … INHERIT \| NO INHERIT: `ALTER TABLE rel_t ALTER CONSTRAINT rel_t_nn2 INHERIT`
 - ALTER TABLE … VALIDATE CONSTRAINT: `ALTER TABLE rel_t VALIDATE CONSTRAINT rel_t_ck`
-- ALTER TABLE … DROP CONSTRAINT: `ALTER TABLE rel_t DROP CONSTRAINT IF EXISTS rel_t_ck`
-- ALTER TABLE … DROP CONSTRAINT: `ALTER TABLE rel_t DROP CONSTRAINT IF EXISTS rel_t_missing`
-- ALTER TABLE … DROP CONSTRAINT: `ALTER TABLE rel_t DROP CONSTRAINT rel_t_ck RESTRICT`
 - ALTER TABLE … DROP CONSTRAINT: `ALTER TABLE rel_t DROP CONSTRAINT rel_t_ck CASCADE`
 
 </details>

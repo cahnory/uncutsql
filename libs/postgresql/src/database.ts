@@ -1741,20 +1741,9 @@ const replay = (
       const target = relationIdentity(statement.schema, statement.table);
       const key = tableKey(target);
       const name = action.column.name;
-      const apply = () => {
-        const table = alteredTable(target, verb);
-        if (table === undefined) {
-          return;
-        }
-        if (table.columns.some((column) => column.name === name)) {
-          refused(target, verb, {
-            code: "DuplicateColumn",
-            column: name,
-            reason: `table ${target.schema}.${target.name} already has column ${name}`,
-          });
-          return;
-        }
-        const { serials, table: added } = tableModel(
+      /** The column as a one-column `CREATE TABLE` models it. */
+      const build = () =>
+        tableModel(
           {
             _tag: "CreateTable",
             elements: [action.column],
@@ -1770,6 +1759,34 @@ const replay = (
             scan: (place, node, column) => scan(target, place, node, column),
           },
         );
+      const apply = () => {
+        const table = alteredTable(target, verb);
+        if (table === undefined) {
+          return;
+        }
+        const existing = table.columns.find((column) => column.name === name);
+        if (existing !== undefined && action.ifNotExists === true) {
+          const label = `${target.schema}.${target.name}`;
+          const { table: added } = build();
+          if (!sameDeclaration(existing, added.columns[0])) {
+            report(
+              target,
+              "IgnoredIfNotExists",
+              `ALTER TABLE ${label} ADD COLUMN IF NOT EXISTS ${name} differs from the existing column and would be skipped`,
+              name,
+            );
+          }
+          return;
+        }
+        if (existing !== undefined) {
+          refused(target, verb, {
+            code: "DuplicateColumn",
+            column: name,
+            reason: `table ${target.schema}.${target.name} already has column ${name}`,
+          });
+          return;
+        }
+        const { serials, table: added } = build();
         uses.foreignKeys(added);
         const column = added.columns[0]!;
         const next = { ...table, columns: [...table.columns, column] };
@@ -1864,7 +1881,12 @@ const replay = (
           change = { _tag: action._tag, changes: action.changes };
           break;
         default:
-          change = { _tag: action._tag };
+          change = {
+            _tag: action._tag,
+            ...("ifExists" in action && action.ifExists === true
+              ? { ifExists: true as const }
+              : {}),
+          };
       }
       // Problems of the type or of an expression are reported above.
       if (diagnostics.length > before) {
@@ -1908,10 +1930,10 @@ const replay = (
       if (table !== undefined) {
         switch (action._tag) {
           case "DropColumn":
-            refusal = dropColumn(structure, key, action.column);
+            refusal = dropColumn(structure, key, action.column, action.ifExists === true);
             break;
           case "DropConstraint":
-            refusal = dropConstraint(structure, key, action.name);
+            refusal = dropConstraint(structure, key, action.name, action.ifExists === true);
             break;
           case "RenameColumn":
             refusal = renameColumn(structure, key, action.column, action.target);
