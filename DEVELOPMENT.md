@@ -43,6 +43,7 @@ The [workspace roadmap](docs/roadmaps/workspace.md) tracks shared milestones and
 - `libs/generator-effect` — Effect SQL models with runtime schemas for reads and writes.
 - `libs/generator-zod` — Zod 4 schemas for reads and writes (unreleased).
 - `libs/generator-kysely` — Kysely interfaces and type-only imports.
+- [libs/graph](libs/graph/DEVELOPMENT.md) — `@uncutsql/graph`, the graph grammar prototype (private): typed reads and writes over the replayed schema, compiled for SQLite and PostgreSQL.
 - `libs/sqlite-driver` — `@uncutsql/sqlite-driver`, optional native SQLite execution.
 - [apps/vscode](apps/vscode/DEVELOPMENT.md) — SQLite schema diagnostics, Outline and foreign key navigation for VS Code.
 - `apps/demo` — `@uncutsql/demo`, an executable consumer of both libraries.

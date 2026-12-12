@@ -1,0 +1,122 @@
+# @uncutsql/graph — development notes
+
+The prototype of the graph grammar v1: four operations (select, create with upsert, update,
+delete) over a graph of rows, checked by the types and again at runtime, compiled to SQL for
+SQLite and PostgreSQL.
+
+## Layout
+
+| File                   | Role                                                                                                   |
+| ---------------------- | ------------------------------------------------------------------------------------------------------ |
+| `src/schema.ts`        | The graph schema, derived from the semantic model of the replayed SQL.                                 |
+| `src/schema-module.ts` | The schema as a TypeScript literal, the input of the types.                                            |
+| `src/ast.ts`           | The canonical form.                                                                                    |
+| `src/normalize.ts`     | Sugar → canonical form; only the shape is checked.                                                     |
+| `src/check.ts`         | The checker: path walk, expression typing, validation, write rules, params. Runtime twin of the types. |
+| `src/compile.ts`       | Canonical form → SQL.                                                                                  |
+| `src/execute.ts`       | Executors, transactions, param checks, decoding, mutation runs.                                        |
+| `src/typing/*.ts`      | The types: `read.ts` (walk, typing, mirror, results), `write.ts` (mutations), `params.ts`.             |
+| `src/graph.ts`         | `graph(schema)` and `run`.                                                                             |
+
+## Grammar
+
+- **A string is always a path.** Literals are numbers, booleans, `null` and `{ value: "..." }`; a
+  value given at run time is `{ param: "name" }`.
+- **An object holds one operator key**, except a node (`{ from, select, where, limit }`).
+- Path segments: `name` (column or relation), `$alias` (a field of the selection), `.` (current
+  row, optional), `..` (parent row, only at the start), leading `/` (the root: tables), `~new` (the
+  row proposed to an upsert, only in `onConflict.set`). `..` and a `one` relation give one value,
+  nullable if the relation is; a `many` relation or `/` give a set.
+- Operators: comparisons `eq neq lt lte gt gte`, NULL-safe `isDistinct isNotDistinct`, logic
+  `isNull and or not`, values `concat add sub mul div coalesce required`, aggregates
+  `count sum min max`.
+- NULL: a comparison with a nullable operand is `boolean | null`; `where` keeps only `true`; `not`
+  requires a boolean that is never unknown; `neq` refuses a nullable operand; comparing with `null`
+  is refused except with the NULL-safe comparisons. `required` asserts a value is there: if not,
+  the NOT NULL constraint fails the write. It compiles to nothing.
+- **No read feeds a write.** `values` reads literals, params and `..` (the parent row being
+  created, as the database returned it); `set` also reads the columns of the row before the update;
+  `onConflict.set` also reads `~new`. A path that crosses a relation there is refused. `where`
+  (update, delete) and the `select` of a write use the whole read grammar; a delete's `select`
+  reads the deleted row's columns only.
+- `update` and `delete` need a `where`; `where: true` writes every row on purpose.
+- A param's type comes from its position (the column written, the other operand of a comparison,
+  an arithmetic or logical operand). Two params face to face are refused; a param used with two
+  scalars is refused; a param is nullable only if every position takes NULL.
+
+## Results
+
+A `many` node gives `Row[]`; a `one` node `Row`, or `Row | null` when its relation is nullable or
+it has a `where`; `count` a number; `sum`, `min`, `max` a nullable value. A create of one row gives
+`Row` (`Row | null` with `set: "nothing"`), of a list `Row[]`; update and delete give `Row[]`;
+without `select`, every mutation gives the number of rows written.
+
+## Types and checker: one set of rules, two places
+
+The types check a definition written as a literal, where it is written: the definition is
+mirrored, and each wrong leaf is replaced by its message (`✗ ...`), which TypeScript shows on the
+leaf. The checker (`check.ts`) applies the same rules at runtime, to every definition: one built
+dynamically is only checked there, and its issues are returned, never thrown. `tests/check-cases.ts`
+lists the negative cases with their locations; `tests/types.test.ts` compiles them and expects the
+same messages from the types (the checker also lists the valid next segments).
+
+Decisions that keep the types fast and correct:
+
+- **Resolution carries no alias trail.** TypeScript caches an instantiation by its arguments; a
+  trail argument made every reference to an alias retype its whole definition (~1100
+  instantiations per reference in the sketch, ~90 now). The trail lives in a syntactic cycle walk
+  (`CyclePath`), which only runs to name a cycle once a path fails; resolution is guarded by
+  `CycleAt`, keyed by scope and alias. The guard is quadratic in the depth of an alias chain; a
+  linear one (the set of safe aliases computed once per definition) is the next step if long chains
+  show up.
+- **Scalars, not TypeScript types, in the walk.** Values carry the checker's scalar (`string`,
+  `number`, ...), so messages match; TypeScript types are only produced for results.
+- **Mutations are validated through a homomorphic mirror** (`[K in keyof M]`): a conditional or
+  non-homomorphic mapping in the constraint of `mutation(...)` makes it circular. Keys a mutation
+  must have (`where`, `values`) are added on the parameter instead, where a missing key cannot
+  intersect with a literal into `never`.
+- Mapping over a tuple goes through a helper whose parameter is the tuple (`ValidateChildren`,
+  `KeyMatches`): a mapping over `keyof X["prop"]` is not homomorphic and maps `length` too.
+
+## Compilation
+
+A node is a correlated subquery that aggregates its rows as JSON (SQLite `json_group_array` /
+`json_object`, PostgreSQL `json_agg` / `json_build_object`); the root is one `SELECT` of one JSON
+object. A path is a chain of `FROM` items from the row it starts at; a `$alias` that names a value is
+inlined where it is defined, one that names a node gives its rows (its `from`, `where` and `limit`:
+a limited node becomes a derived table). SQLite loses the JSON subtype across a subquery, so nested
+JSON is wrapped in `json(...)`; its booleans come back as 0 or 1 and are decoded from the result
+shape. PostgreSQL decimals are read as text. Literals are written in the SQL (strings escaped, NUL
+refused); params are placeholders, numbered in the order of the final text, and cast in
+PostgreSQL only where nothing around them gives a type (arithmetic, concat).
+
+Mutations run in one transaction. A create writes one row at a time (`INSERT ... RETURNING *`):
+nested rows get their foreign key from the returned row, and `..` reads it. Upserts are
+`ON CONFLICT ... DO UPDATE / DO NOTHING`. Update and delete use `RETURNING`; the `select` of a
+create or an update reads the written rows back by their first key, with the read grammar.
+
+## Tests
+
+- `schema.test.ts`: the graph schema from SQL, both dialects; the generated module of the tests is
+  up to date (`tests/generated/schema.ts`, regenerate it with `renderGraphSchemaModule`).
+- `check.test.ts`: the checker's messages and locations (`check-cases.ts`), param positions.
+- `types.test.ts`: parity of the types with the checker. `types.check.ts`: result and param types
+  (compile-only, run by `check:types`).
+- `sqlite.test.ts`, `postgresql.native.test.ts`: one scenario (`scenarios.ts`) on both databases;
+  the native test uses the shared embedded server (`UNCUTSQL_POSTGRES=off` skips it).
+- `api.test.ts`: `graph(schema)` and `run`, typed and dynamic.
+
+## Left out of v1
+
+- Several steps in one mutation, a read that feeds a write (`INSERT ... SELECT`, `$step` targets).
+- `~old` in the `select` of an update (needs PostgreSQL 18 `RETURNING old.*`), locks, protection
+  against write skew.
+- Nested writes in an update, creation through a `one` relation, `onConflict` on nested rows.
+- `Row | null` from a `where` that fixes a whole key; `orderBy`.
+- A set of values as a field (`"comments/message"` read as `string[]`), a node without `select` as
+  a field.
+- Column types come from the semantic model's declared domain, not yet from the
+  `@uncutsql/typescript` profiles: a non-STRICT SQLite `BOOLEAN` is a number. PostgreSQL `bigint`
+  values (and `count`) come back through JSON as numbers.
+- A node with a `limit` only starts a path: reached after another hop (`$a/$limited`), its rows
+  would depend on the row before it, which needs `LATERAL`. It is refused.
