@@ -1,0 +1,84 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { graphOf, postgresqlSql, sqliteSql } from "./fixtures.ts";
+
+for (const [dialect, sql] of [
+  ["sqlite", sqliteSql],
+  ["postgresql", postgresqlSql],
+] as const) {
+  test(`derives the graph schema from the SQL (${dialect})`, () => {
+    const { tables } = graphOf(dialect, sql);
+    assert.deepEqual(Object.keys(tables), ["users", "posts", "comments"]);
+
+    // Relations: the constraint names the side that holds the key, the table names the other.
+    assert.deepEqual(tables["posts"]!.relations, {
+      author: { cardinality: "one", nullable: false, on: [["user_id", "id"]], table: "users" },
+      comments: {
+        cardinality: "many",
+        nullable: false,
+        on: [["id", "post_id"]],
+        table: "comments",
+      },
+    });
+    assert.deepEqual(tables["comments"]!.relations, {
+      author: { cardinality: "one", nullable: false, on: [["user_id", "id"]], table: "users" },
+      comments: {
+        cardinality: "many",
+        nullable: false,
+        on: [["id", "parent_id"]],
+        table: "comments",
+      },
+      parent: { cardinality: "one", nullable: true, on: [["parent_id", "id"]], table: "comments" },
+      post: { cardinality: "one", nullable: false, on: [["post_id", "id"]], table: "posts" },
+    });
+    assert.deepEqual(Object.keys(tables["users"]!.relations), ["posts", "comments"]);
+
+    // Writing: what an insert must, may or cannot write; keys for upserts and reads after writes.
+    const posts = tables["posts"]!.columns;
+    assert.equal(posts["user_id"]!.insert, "required");
+    assert.equal(posts["likes"]!.insert, "optional");
+    assert.equal(posts["slug"]!.insert, "forbidden");
+    assert.equal(posts["slug"]!.update, false);
+    assert.equal(posts["id"]!.insert, "optional");
+    assert.deepEqual(tables["users"]!.keys, [["id"], ["email"]]);
+    assert.equal(tables["users"]!.columns["nickname"]!.nullable, true);
+    assert.equal(tables["users"]!.columns["first_name"]!.type, "text");
+    assert.equal(posts["likes"]!.type, "integer");
+  });
+}
+
+test("a reverse relation whose foreign key is a key is a nullable one", () => {
+  const { tables } = graphOf(
+    "sqlite",
+    `CREATE TABLE users (id INTEGER PRIMARY KEY) STRICT;
+     CREATE TABLE profiles (user_id INTEGER PRIMARY KEY REFERENCES users (id), bio TEXT) STRICT;`,
+  );
+  assert.deepEqual(tables["users"]!.relations["profiles"], {
+    cardinality: "one",
+    nullable: true,
+    on: [["id", "user_id"]],
+    table: "profiles",
+  });
+  assert.deepEqual(tables["profiles"]!.relations["user"], {
+    cardinality: "one",
+    nullable: false,
+    on: [["user_id", "id"]],
+    table: "users",
+  });
+});
+
+test("two foreign keys to the same table name their reverse sides apart", () => {
+  const { tables } = graphOf(
+    "sqlite",
+    `CREATE TABLE users (id INTEGER PRIMARY KEY) STRICT;
+     CREATE TABLE posts (
+       id INTEGER PRIMARY KEY,
+       author_id INTEGER NOT NULL REFERENCES users (id),
+       editor_id INTEGER REFERENCES users (id)
+     ) STRICT;`,
+  );
+  assert.deepEqual(Object.keys(tables["posts"]!.relations), ["author", "editor"]);
+  assert.deepEqual(Object.keys(tables["users"]!.relations), ["postsByAuthor", "postsByEditor"]);
+  assert.equal(tables["posts"]!.relations["editor"]!.nullable, true);
+});

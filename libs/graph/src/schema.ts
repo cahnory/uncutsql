@@ -1,0 +1,295 @@
+import type {
+  DatabaseSchema,
+  DatabaseTable,
+  SemanticColumn,
+  SemanticDatabaseSchema,
+  SemanticFact,
+  SemanticValueDomain,
+  TableIdentity,
+} from "@uncutsql/core";
+
+/**
+ * What a column holds, as the graph reads and writes it. It decides the TypeScript type of the
+ * column and how a value is decoded and checked at execution.
+ */
+export type GraphColumnType =
+  | "binary"
+  | "boolean"
+  | "date"
+  | "decimal"
+  | "integer"
+  | "json"
+  | "opaque"
+  | "real"
+  | "text"
+  | "time"
+  | "timestamp";
+
+export interface GraphColumn {
+  /** Whether an insert must, may or cannot write the column (NOT NULL without default, default, generated). */
+  readonly insert: "forbidden" | "optional" | "required";
+  readonly nullable: boolean;
+  readonly type: GraphColumnType;
+  /** Whether an update can write the column (false for generated columns). */
+  readonly update: boolean;
+}
+
+export interface GraphRelation {
+  readonly cardinality: "many" | "one";
+  /** A `one` relation is nullable when the row may have no match (nullable foreign key, reverse side). */
+  readonly nullable: boolean;
+  /** Column pairs `[local, target]`: the target rows are those whose target columns equal the local ones. */
+  readonly on: readonly (readonly [string, string])[];
+  readonly table: string;
+}
+
+export interface GraphTable {
+  readonly columns: { readonly [name: string]: GraphColumn };
+  /** The primary key first, then the unique keys, each as column names. */
+  readonly keys: readonly (readonly string[])[];
+  readonly relations: { readonly [name: string]: GraphRelation };
+  /** The namespace that holds the table, when the dialect has one. */
+  readonly schema?: string;
+}
+
+/** The schema the graph grammar checks and compiles against. Keys are SQL names. */
+export interface GraphSchema {
+  readonly tables: { readonly [name: string]: GraphTable };
+}
+
+export interface GraphSchemaDiagnostic {
+  readonly message: string;
+  readonly severity: "error" | "warning";
+}
+
+const known = <T>(fact: SemanticFact<T>): T | undefined =>
+  fact.status === "known" ? fact.value : undefined;
+
+const typeOfDomain = (domain: SemanticValueDomain | null | undefined): GraphColumnType => {
+  switch (domain?.kind) {
+    case "binary":
+    case "boolean":
+    case "date":
+    case "decimal":
+    case "integer":
+    case "json":
+    case "real":
+    case "text":
+    case "time":
+    case "timestamp":
+      return domain.kind;
+    default:
+      return "opaque";
+  }
+};
+
+const columnOf = (column: SemanticColumn): GraphColumn => {
+  // Unknown facts are read the cautious way: a column may be NULL, may have to be written, may
+  // be written. The database stays the judge of what is left unknown.
+  const allowed = known(column.insert.allowed) ?? true;
+  const omission = known(column.insert.omission) ?? "required";
+  return {
+    insert: allowed ? (omission === "allowed" ? "optional" : "required") : "forbidden",
+    nullable: known(column.readNullable) ?? true,
+    type: typeOfDomain(known(column.type.declared)),
+    update: known(column.update.allowed) ?? true,
+  };
+};
+
+const groupBy = <T>(items: readonly T[], keyOf: (item: T) => string): Map<string, T[]> => {
+  const groups = new Map<string, T[]>();
+  for (const item of items) {
+    const key = keyOf(item);
+    groups.set(key, [...(groups.get(key) ?? []), item]);
+  }
+  return groups;
+};
+
+const sameTable = (a: TableIdentity, b: TableIdentity) =>
+  a.name === b.name &&
+  (a.schema ?? "") === (b.schema ?? "") &&
+  (a.catalog ?? "") === (b.catalog ?? "");
+
+const stripKey = (name: string): string | undefined => {
+  const match = /^(.+?)(?:_id|Id|ID)$/.exec(name);
+  return match?.[1];
+};
+
+/** The names of the foreign key constraints, by their local column keys, from the structural model. */
+const constraintNames = (table: DatabaseTable): Map<string, string> => {
+  const keyOf = (name: string) =>
+    table.columns.find((column) => column.name === name)?.key ??
+    table.columns.find((column) => column.name.toLowerCase() === name.toLowerCase())?.key ??
+    name;
+  const names = new Map<string, string>();
+  for (const constraint of table.constraints) {
+    const { columns, name } = constraint.properties;
+    if (constraint.kind === "ForeignKey" && typeof name === "string" && Array.isArray(columns)) {
+      names.set(JSON.stringify(columns.map((column) => keyOf(String(column)))), name);
+    }
+  }
+  for (const column of table.columns) {
+    for (const constraint of column.constraints) {
+      const { name } = constraint.properties;
+      if (constraint.kind === "References" && typeof name === "string") {
+        names.set(JSON.stringify([column.key]), name);
+      }
+    }
+  }
+  return names;
+};
+
+interface PendingRelation {
+  /** For a reverse side, the name of the forward side of the same foreign key. */
+  readonly forward?: string;
+  readonly name: string;
+  readonly origin: string;
+  readonly relation: GraphRelation;
+  readonly table: string;
+}
+
+/**
+ * The graph schema of a database: its columns and keys from the semantic model, and a relation
+ * for each side of each foreign key. The side that holds the key is named after the constraint
+ * (`CONSTRAINT author FOREIGN KEY (user_id) ...` gives `author`), or after its column without its
+ * `_id` suffix; the other side is named after the table that holds the key. Views and unresolved
+ * relations are left out with a warning.
+ */
+export const graphSchemaOf = (
+  structural: DatabaseSchema,
+  semantic: SemanticDatabaseSchema,
+): { readonly diagnostics: readonly GraphSchemaDiagnostic[]; readonly schema: GraphSchema } => {
+  const diagnostics: GraphSchemaDiagnostic[] = [];
+  const resolved = semantic.relations.flatMap((relation) => {
+    if (relation.status !== "resolved" || relation.kind !== "table") {
+      diagnostics.push({
+        message: `'${relation.name}' is left out: only resolved tables are part of the graph`,
+        severity: "warning",
+      });
+      return [];
+    }
+    return [relation];
+  });
+  const nameOfIdentity = (identity: TableIdentity) =>
+    resolved.find((relation) => sameTable(relation.identity, identity))?.name;
+
+  const tables: Record<
+    string,
+    {
+      columns: Record<string, GraphColumn>;
+      keys: string[][];
+      relations: Record<string, GraphRelation>;
+      schema?: string;
+    }
+  > = {};
+  const pending: PendingRelation[] = [];
+
+  for (const relation of resolved) {
+    if (tables[relation.name] !== undefined) {
+      diagnostics.push({
+        message: `'${relation.name}' exists in several namespaces: the graph keeps the first one`,
+        severity: "warning",
+      });
+      continue;
+    }
+    const nameOfKey = (key: string) =>
+      relation.columns.find((column) => column.identity.key === key)?.name ?? key;
+    const columns = Object.fromEntries(
+      relation.columns.map((column) => [column.name, columnOf(column)]),
+    );
+    const keys = [...relation.keys]
+      .sort((a, b) => (a.kind === b.kind ? 0 : a.kind === "primary" ? -1 : 1))
+      .map((key) => key.columns.map(nameOfKey));
+    tables[relation.name] = {
+      columns,
+      keys,
+      relations: {},
+      ...(relation.identity.schema === undefined ? {} : { schema: relation.identity.schema }),
+    };
+
+    const table = structural.tables.find((candidate) =>
+      sameTable(candidate.identity, relation.identity),
+    );
+    const names = table === undefined ? new Map<string, string>() : constraintNames(table);
+
+    for (const foreignKey of relation.foreignKeys) {
+      if (foreignKey.target.status !== "resolved") {
+        diagnostics.push({
+          message: `a foreign key of '${relation.name}' references '${foreignKey.target.name}', which is not resolved: its relations are left out`,
+          severity: "warning",
+        });
+        continue;
+      }
+      const targetName = nameOfIdentity(foreignKey.target.table);
+      const target = resolved.find((candidate) =>
+        sameTable(candidate.identity, foreignKey.target.table),
+      );
+      if (targetName === undefined || target === undefined) {
+        continue;
+      }
+      const local = foreignKey.columns.map(nameOfKey);
+      const remote = foreignKey.target.columns.map(
+        (key) => target.columns.find((column) => column.identity.key === key)?.name ?? key,
+      );
+      const nullable = local.some((name) => columns[name]?.nullable !== false);
+      const forward =
+        names.get(JSON.stringify(foreignKey.columns)) ??
+        (local.length === 1 ? stripKey(local[0]!) : undefined) ??
+        targetName;
+      pending.push({
+        name: forward,
+        origin: `${relation.name}(${local.join(", ")})`,
+        relation: {
+          cardinality: "one",
+          nullable,
+          on: local.map((name, index) => [name, remote[index]!] as const),
+          table: targetName,
+        },
+        table: relation.name,
+      });
+      // The reverse side is a `one` relation when the foreign key is itself a key: at most one
+      // row holds a given value.
+      const unique = keys.some(
+        (key) => key.length === local.length && key.every((name) => local.includes(name)),
+      );
+      pending.push({
+        forward,
+        name: relation.name,
+        origin: `${relation.name}(${local.join(", ")})`,
+        relation: {
+          cardinality: unique ? "one" : "many",
+          nullable: unique,
+          on: remote.map((name, index) => [name, local[index]!] as const),
+          table: relation.name,
+        },
+        table: targetName,
+      });
+    }
+  }
+
+  // Two relations of a table with the same name, or a relation named like a column, would make a
+  // path ambiguous. A reverse side that collides is named after its table and its forward side
+  // (`postsByEditor`); a forward side that still collides is left out: its constraint can name it.
+  const capitalized = (name: string) => name.replace(/^./, (first) => first.toUpperCase());
+  for (const [tableName, entries] of groupBy(pending, (entry) => entry.table)) {
+    const table = tables[tableName]!;
+    const counts = groupBy(entries, (entry) => entry.name);
+    for (const entry of entries) {
+      const collides = (counts.get(entry.name)?.length ?? 0) > 1 || entry.name in table.columns;
+      const name =
+        collides && entry.forward !== undefined
+          ? `${entry.name}By${capitalized(entry.forward)}`
+          : entry.name;
+      if (name in table.relations || name in table.columns) {
+        diagnostics.push({
+          message: `'${tableName}': the relation from ${entry.origin} would be named '${name}', which is taken: name its foreign key constraint`,
+          severity: "warning",
+        });
+        continue;
+      }
+      table.relations[name] = entry.relation;
+    }
+  }
+
+  return { diagnostics, schema: { tables } };
+};
